@@ -879,11 +879,20 @@ func (s *Scheduler) reconcilePool(ctx context.Context, pool string, a adapter.Ex
 				// Created before a crash: adopt it, unless it was deleted
 				// since the list was read (the terminator then needs the ref).
 				adopted := false
-				_, _ = s.Store.UpdateSandbox(ctx, rec.ID, func(r *store.SandboxRecord) error {
-					r.BackendRef = in.Ref
-					if adopted = r.Status == api.StatusProvisioning; !adopted {
+				_, err := s.Store.UpdateSandbox(ctx, rec.ID, func(r *store.SandboxRecord) error {
+					if r.Pool != pool || (r.BackendRef != "" && r.BackendRef != in.Ref) {
 						return nil
 					}
+					if r.Status == api.StatusTerminating {
+						// A deletion racing provisioning still needs the backend reference.
+						r.BackendRef = in.Ref
+						return nil
+					}
+					if r.Status != api.StatusProvisioning {
+						return nil
+					}
+					adopted = true
+					r.BackendRef = in.Ref
 					r.Status, r.RunningSince, r.UpdatedAt = api.StatusRunning, &now, now
 					if r.StartedAt == nil {
 						r.StartedAt = &now
@@ -894,7 +903,7 @@ func (s *Scheduler) reconcilePool(ctx context.Context, pool string, a adapter.Ex
 					}
 					return nil
 				})
-				if adopted {
+				if err == nil && adopted {
 					metrics.Reconciled.WithLabelValues("adopted", pool).Inc()
 				}
 			} else if stale {
