@@ -265,14 +265,13 @@ type PortURL struct {
 
 // Quota limits. Zero means unlimited at that level.
 type Quota struct {
-	MaxActiveSandboxes int                `json:"maxActiveSandboxes,omitempty"`
-	MaxQueued          int                `json:"maxQueued,omitempty"`
-	MaxCPU             int                `json:"maxCPU,omitempty"`
-	MaxMemoryMiB       int                `json:"maxMemoryMiB,omitempty"`
-	MaxDiskGiB         int                `json:"maxDiskGiB,omitempty"`
-	MaxTTLSeconds      int                `json:"maxTTLSeconds,omitempty"`
-	MaxSnapshots       int                `json:"maxSnapshots,omitempty"`
-	PoolBudgetsPerHour map[string]float64 `json:"poolBudgetsPerHour,omitempty"`
+	MaxActiveSandboxes int `json:"maxActiveSandboxes,omitempty"`
+	MaxQueued          int `json:"maxQueued,omitempty"`
+	MaxCPU             int `json:"maxCPU,omitempty"`
+	MaxMemoryMiB       int `json:"maxMemoryMiB,omitempty"`
+	MaxDiskGiB         int `json:"maxDiskGiB,omitempty"`
+	MaxTTLSeconds      int `json:"maxTTLSeconds,omitempty"`
+	MaxSnapshots       int `json:"maxSnapshots,omitempty"`
 }
 
 // QuotaUsage is the current consumption counted against a quota.

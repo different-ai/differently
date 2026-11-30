@@ -63,8 +63,7 @@
         "maxMemoryMiB": {"$ref": "#/definitions/nonNegativeInt"},
         "maxDiskGiB": {"$ref": "#/definitions/nonNegativeInt"},
         "maxTTLSeconds": {"$ref": "#/definitions/nonNegativeInt"},
-        "maxSnapshots": {"$ref": "#/definitions/nonNegativeInt"},
-        "poolBudgetsPerHour": {"type": "object", "additionalProperties": {"type": "number", "minimum": 0}}
+        "maxSnapshots": {"$ref": "#/definitions/nonNegativeInt"}
       }
     },
     "costModel": {

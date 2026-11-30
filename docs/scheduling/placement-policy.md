@@ -232,9 +232,6 @@ pools:
   removes it) or `differently admin pool budget NAME AMOUNT`; a pool declared
   in the config file takes its budget from the file.
 
-This is separate from the per-tenant `poolBudgetsPerHour` quota field, which
-is still not enforced (§14).
-
 ## 6. Overflow
 
 When the effective mode is `overflow`, an eligible external pool with capacity
@@ -334,7 +331,6 @@ Zero means unlimited. Organization and project quotas are both checked.
 | `maxActiveSandboxes` | | active + 1 > limit → wait |
 | `maxTTLSeconds` | TTL above limit → `429 quota_exceeded` (also checked on `PATCH`) | |
 | `maxSnapshots` | Checked when a snapshot is created, organization level only, outside a transaction | |
-| `poolBudgetsPerHour` | Present in the API type, **not enforced anywhere** | |
 
 Usage is derived from sandbox states:
 stopped sandboxes keep their disk and active-sandbox count but release CPU and
@@ -445,7 +441,6 @@ unless noted.
   tenant quota never times out.
 - Adapter-reported `regions` (Daytona `target`) are not used; only
   `pool.region` is matched.
-- `poolBudgetsPerHour` is accepted and stored but not enforced.
 - Capacity and health come from a cache refreshed every 5 s on each replica.
 - There is no bin-packing, anti-affinity, warm pool or preemption.
 - Overflow is evaluated per sandbox per tick, not against a sustained
