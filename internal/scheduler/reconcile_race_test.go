@@ -33,6 +33,7 @@ func TestAdoptionPreservesConcurrentPlacement(t *testing.T) {
 		status               api.SandboxStatus
 		pool, recorded, want string
 	}{
+		{"requeued", api.StatusQueued, "p", "", ""},
 		{"already placed", api.StatusRunning, "p", "winner", "winner"},
 		{"terminating", api.StatusTerminating, "p", "", "found"},
 		{"termination with known ref", api.StatusTerminating, "p", "winner", "winner"},
