@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -107,7 +108,9 @@ func (m *Manager) azureSecret(ctx context.Context, r PublishRequest) Receipt {
 	if err != nil || token == "" {
 		return Receipt{Target: target, Status: "Failed", Message: "Could not obtain a Key Vault token from az."}
 	}
-	code, version := m.write(ctx, http.MethodPut, host+"/secrets/"+r.Name+"?api-version=2025-07-01", token, map[string]any{"value": r.Value, "tags": map[string]string{"managed-by": "differently"}})
+	// The service address comes from Azure's vault lookup. Validation above
+	// binds it to the requested vault and the public-cloud Key Vault domain.
+	code, version := m.write(ctx, http.MethodPut, uri, "/secrets/"+r.Name, url.Values{"api-version": {"2025-07-01"}}, token, map[string]any{"value": r.Value, "tags": map[string]string{"managed-by": "differently"}})
 	return writeReceipt(target, code, version)
 }
 
@@ -116,20 +119,21 @@ func (m *Manager) googleSecret(ctx context.Context, r PublishRequest) Receipt {
 	if err != nil || token == "" {
 		return Receipt{Target: r.Project, Status: "Failed", Message: "Could not obtain a Google Cloud token from gcloud."}
 	}
-	parent := "https://secretmanager.googleapis.com/v1/projects/" + r.Project + "/secrets"
+	const endpoint = "https://secretmanager.googleapis.com"
+	parent := "/v1/projects/" + r.Project + "/secrets"
 	add := parent + "/" + r.Name + ":addVersion"
 	payload := map[string]any{"payload": map[string][]byte{"data": []byte(r.Value)}}
-	code, version := m.write(ctx, http.MethodPost, add, token, payload)
+	code, version := m.write(ctx, http.MethodPost, endpoint, add, nil, token, payload)
 	if code != http.StatusNotFound {
 		return writeReceipt(r.Project, code, version)
 	}
 	create := map[string]any{"replication": map[string]any{"automatic": struct{}{}}, "labels": map[string]string{"managed-by": "differently"}}
-	code, _ = m.write(ctx, http.MethodPost, parent+"?secretId="+r.Name, token, create)
+	code, _ = m.write(ctx, http.MethodPost, endpoint, parent, url.Values{"secretId": {r.Name}}, token, create)
 	if (code < 200 || code >= 300) && code != http.StatusConflict {
 		return writeReceipt(r.Project, code, "")
 	}
 	created := code != http.StatusConflict
-	code, version = m.write(ctx, http.MethodPost, add, token, payload)
+	code, version = m.write(ctx, http.MethodPost, endpoint, add, nil, token, payload)
 	result := writeReceipt(r.Project, code, version)
 	if created && result.Status != "Saved" {
 		result.Message = "Secret created. " + result.Message
@@ -150,15 +154,17 @@ func writeReceipt(target string, code int, version string) Receipt {
 
 // A Key Vault success body includes the secret. Only extract a version ID;
 // provider bodies and CLI diagnostics must never reach the UI or terminal.
-func (m *Manager) write(ctx context.Context, method, address, token string, payload any) (int, string) {
+func (m *Manager) write(ctx context.Context, method, endpoint, path string, query url.Values, token string, payload any) (int, string) {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return 0, ""
 	}
-	req, err := http.NewRequestWithContext(ctx, method, address, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return 0, ""
 	}
+	req.URL.Path = path
+	req.URL.RawQuery = query.Encode()
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := m.client.Do(req)

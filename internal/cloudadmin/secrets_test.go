@@ -101,3 +101,15 @@ func TestGoogleCreationAndUnconfirmedWrite(t *testing.T) {
 		}
 	}
 }
+
+func TestAzureWritesOnlyToVerifiedVaultEndpoint(t *testing.T) {
+	m := New()
+	m.run = func(context.Context, string, ...string) (string, error) {
+		return "https://other-vault.vault.azure.net/", nil
+	}
+	m.client.Transport = transport(func(*http.Request) (*http.Response, error) { t.Fatal("unexpected network request"); return nil, nil })
+	receipts, err := m.Publish(t.Context(), PublishRequest{Name: "api-key", Value: "fixture", Subscription: subscription, Vault: "team-vault"})
+	if err != nil || len(receipts) != 1 || receipts[0].Status != "Failed" {
+		t.Fatal(receipts, err)
+	}
+}
