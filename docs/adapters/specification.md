@@ -196,7 +196,7 @@ E0.34.
 - Base path `/adapter/v1`. JSON request and response bodies; request JSON is
   limited to 4 MiB.
 - Every response carries `Differently-Adapter-Protocol: 1`; `/info` also
-  returns `info.protocol`. A breaking change bumps the number.
+  returns `info.protocol`. Discovery requires both values to match the supported version. A missing or incompatible version fails the capability probe and makes the pool unavailable for placement. A breaking change bumps the number.
 - Authentication: when the server has a token, every route (including
   `/info` and `/health`) requires `Authorization: Bearer <token>`, compared in
   constant time; failures are `401 unauthenticated`, which Differently's
