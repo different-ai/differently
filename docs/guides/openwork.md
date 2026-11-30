@@ -235,9 +235,8 @@ against a live OpenWork installation.
 - **Idle deletion** is built from TTL extensions: a computer expires
   `HEADLESS_COMPUTER_KEEP_DAYS` after it was last resumed, not after its last
   command. Differently has no idle-based lifecycle of its own yet.
-- **Backstops.** On Daytona and Freestyle, a TTL change does not yet move
-  their own deletion deadline ([backlog E0.20](../backlog.md)). Keep their
-  TTLs generous or unset there.
+- **Backstops.** A TTL change moves the Daytona and Freestyle deletion deadlines.
+  Both receive a five-minute grace period so Differently can record expiry first.
 - **Desktop viewers** need a pool whose backend exposes ports without the
   backend's API key: Freestyle (public TLS host), Daytona (signed preview
   URL), or OpenSandbox behind its ingress gateway (signed URLs on the

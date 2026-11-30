@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -502,3 +503,10 @@ var (
 	_ adapter.Snapshotter      = (*Adapter)(nil)
 	_ adapter.PortExposer      = (*Adapter)(nil)
 )
+
+// SetExpiry moves Daytona's retirement timer, measured in minutes from this call.
+// A zero value disables retirement. Keep a positive timer for elapsed deadlines.
+func (a *Adapter) SetExpiry(ctx context.Context, ref string, at time.Time) error {
+	minutes := max(1, int64(math.Ceil(time.Until(at).Minutes())))
+	return a.c.JSON(ctx, http.MethodPost, "/sandbox/"+url.PathEscape(ref)+"/ttl/"+strconv.FormatInt(minutes, 10), nil, nil)
+}
