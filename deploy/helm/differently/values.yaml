@@ -388,6 +388,8 @@ postgresql:
   external:
     existingSecret: ""
     existingSecretKey: database-url
+    # Existing Secret containing ca.crt for sslrootcert=/etc/differently-db/ca.crt.
+    caSecret: ""
     url: ""
 
 # Schema migrations (`differently-server migrate`, idempotent). Only used
