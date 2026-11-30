@@ -62,13 +62,27 @@ function resources(s) {
     <section class="ds-section"><h2>Sandbox pools</h2><p class="ds-caption">The places where your sandboxes run.</p>${pools}</section>`;
 }
 
+// Readiness is public on the API host. A separately hosted static console
+// cannot read it cross-origin; its operator can check it through the CLI.
+export async function readReadiness(baseURL) {
+  const url = new URL(baseURL.replace(/\/$/, "") + "/readyz", location.origin);
+  if (url.origin !== location.origin) return undefined;
+  try {
+    const response = await fetch(url, {cache: "no-store", signal: AbortSignal.timeout(5000)});
+    const data = await response.json();
+    if (response.ok && data.status === "ready") return "ready";
+    if (response.status === 503 && data.error?.code === "provider_unavailable") return "unavailable";
+  } catch { /* A missing probe gives no reading. */ }
+  return "unknown";
+}
+
 // The signed-in dashboards read the public API under their existing session.
 // The CLI supplies the same fields from its loopback server, including errors
 // before a key or an orchestrator exists.
 export async function connectedSummary({version, identity, adminPools, visiblePools, readiness}) {
   const [v, me, store] = await Promise.allSettled([version(), identity(), readiness?.()]);
   const s = {reachable: v.status === "fulfilled", version: v.value?.version, installation: v.value?.installation,
-    keyId: me.value?.keyId, scopes: me.value?.scopes, store: store.value, pools: []};
+    keyId: me.value?.keyId, scopes: me.value?.scopes, store: v.status === "rejected" && store.value === "unavailable" ? "unknown" : store.value, pools: []};
   if (me.status === "rejected") return {...s, problem: "Could not check your access. Check your connection and sign-in."};
   try {
     s.pools = me.value.operator ? (await adminPools()).map(p => ({

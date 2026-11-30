@@ -7,11 +7,12 @@ import '../../../internal/dashboard/static/summary.css';
 </Console>
 <script>
   import { client, hasKey } from '../lib/connection';
-  import { connectedSummary, mountSummary } from '../../../internal/dashboard/static/summary.js';
+  import { connectedSummary, mountSummary, readReadiness } from '../../../internal/dashboard/static/summary.js';
 
   if (hasKey()) {
     const c = client();
     mountSummary(document.getElementById('summary'), () => connectedSummary({
+      readiness: () => readReadiness(c.baseUrl),
       version: () => c.version(), identity: () => c.me(),
       adminPools: () => c.admin.pools.list(), visiblePools: () => c.capabilities.list(),
     }));

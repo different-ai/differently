@@ -1,6 +1,6 @@
 // Differently console: a thin client over the public API. Every action uses
 // the signed-in key, so the console can do nothing the key cannot.
-import { connectedSummary, mountSummary } from "./summary.js";
+import { connectedSummary, mountSummary, readReadiness } from "./summary.js";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const enc = encodeURIComponent;
@@ -144,10 +144,7 @@ async function render() {
     $("#view").innerHTML = '<div id="summary"></div>';
     return mountSummary($("#summary"), () => connectedSummary({
       version: () => call("GET", "/version"), identity: () => call("GET", "/v1/me"),
-      readiness: async () => {
-        try { return (await call("GET", "/readyz")).status === "ready" ? "ready" : "unknown"; }
-        catch (e) { return e.code === "provider_unavailable" ? "unavailable" : "unknown"; }
-      },
+      readiness: () => readReadiness(location.origin),
       adminPools: async () => (await call("GET", "/v1/admin/pools")).items,
       visiblePools: async () => (await call("GET", "/v1/capabilities")).items,
     }));
