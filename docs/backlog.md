@@ -363,7 +363,7 @@ nothing. **Why** issues found while documenting the code on 2026-10-28
   kinds registered with `pools.Register`, not only `config.KnownAdapters`.
 - ✅ **E0.32 Store deletion parity.** Every driver protects assigned nonterminal sandboxes, including queued rows. The shared store conformance suite checks the assignment guard.
 
-- ✅ **E0.33 Scheduler tests.** Direct tests exercise dispatch, retry timing, expiry, nudge and reconciliation. See the [readiness report](release/v0.1.0-readiness.md#implementation-gates) for the covered transitions.
+- ✅ **E0.33 Scheduler tests.** Direct tests exercise dispatch, retry timing, expiry, nudge and reconciliation. See the [readiness report](https://github.com/different-ai/differently/blob/pre-release/docs/release/v0.1.0-readiness.md#implementation-gates) for the covered transitions.
 
 - ✅ **E0.34 Adapter conformance.** The shared [acid suite](acid-test.md) runs against fake, devhost, the remote HTTP adapter and provider fakes. Seven level-0 checks run against the multi-VM Freestyle fake and a dedicated recording from OpenSandbox Docker 1.2.0. Higher levels have separate live and capability-specific coverage.
 

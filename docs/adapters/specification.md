@@ -468,7 +468,7 @@ sandbox). The Firecracker pool's issues (idempotency across stale agents,
 removes extra owned references after placement, including duplicates on the same pool.
 The three supported remote providers move their own expiry when the TTL changes.
 OpenSandbox synchronous exec and file downloads return errors on oversized output.
-The [readiness report](../release/v0.1.0-readiness.md#implementation-gates)
+The [readiness report](https://github.com/different-ai/differently/blob/pre-release/docs/release/v0.1.0-readiness.md#implementation-gates)
 records the verification for these changes.
 
 Open items include the following.
