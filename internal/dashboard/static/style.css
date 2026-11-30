@@ -26,3 +26,25 @@ form { display: flex; gap: 8px; flex-wrap: wrap; } #key { min-width: 280px; flex
 .token code { flex: 1; user-select: all; word-break: break-all; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
 .contents { display: contents; } td form { flex-wrap: nowrap; } input:disabled, select:disabled { color: var(--muted); }
 .checks { display: flex; flex-wrap: wrap; gap: 4px 12px; flex-basis: 100%; } .checks label { display: inline-flex; gap: 4px; align-items: center; } .checks input { padding: 0; }
+
+/* The local admin and the built-in dashboard share a navigation rail. */
+:root { --bg: #fff; --fg: #121c2c; --muted: #546174; --line: #e3e8ef; --rail: #f8fafc; --selected: #e9eef4; --accent: #007557; }
+@media (prefers-color-scheme: dark) { :root { --bg: #121721; --fg: #f0f3f8; --muted: #b1bdcd; --line: #303b4b; --rail: #171e29; --selected: #293546; --card: #171e29; --accent: #6ddfba; } }
+body { display: grid; grid-template-columns: 196px minmax(0, 1fr); min-height: 100vh; }
+.rail { background: var(--rail); border-right: 1px solid var(--line); padding: 26px 12px; }
+.brand { display: inline-flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 650; letter-spacing: -.04em; padding: 1px 10px; color: var(--fg); text-decoration: none; }
+.brand-mark { display: inline-block; width: 20px; height: 20px; position: relative; }
+.brand-mark::before, .brand-mark::after { content: ''; position: absolute; width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; }
+.brand-mark::before { border: 1.7px solid currentColor; top: 0; right: 0; } .brand-mark::after { background: currentColor; bottom: 0; left: 0; }
+.rail nav { flex-direction: column; gap: 3px; margin: 30px 0 0; }
+.rail nav a, .rail nav button { display: block; padding: 8px 12px; border-radius: 6px; color: var(--muted); text-align: left; text-decoration: none; font-weight: 520; }
+.rail nav a:hover, .rail nav button:hover { background: var(--selected); color: var(--fg); }
+.rail nav a[aria-current] { background: var(--selected); color: var(--fg); font-weight: 650; }
+main { padding: 24px clamp(18px,4vw,62px) 60px; margin: 0; max-width: 1280px; }
+.crumb { margin: 0 0 25px; color: var(--muted); font-size: 13px; } .crumb span { padding: 0 7px; } .crumb strong { font-weight: 550; color: var(--fg); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+@media (max-width: 720px) {
+  body { display: block; } .rail { border-right: 0; border-bottom: 1px solid var(--line); padding: 10px; }
+  .rail nav { flex-direction: row; margin: 8px 0 0; gap: 1px; } .rail nav a, .rail nav button { padding: 6px 8px; }
+  .crumb { margin-bottom: 16px; }
+}

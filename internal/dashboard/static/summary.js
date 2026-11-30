@@ -1,0 +1,108 @@
+// Shared by the CLI, the built-in dashboard and the hosted console.
+const escape = (value) => String(value ?? "").replace(/[&<>"']/g, (char) =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+
+const paths = {
+  services: '<rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.1M7 17h.1"/>',
+  store: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/>',
+  pools: '<path d="m12 3 8.5 5v9L12 22l-8.5-5V8zM4 8l8 5 8-5m-8 5v9"/>',
+  refresh: '<path d="M20 7v5h-5M4 17v-5h5"/><path d="M6 7a7 7 0 0 1 12-1l2 4M4 14l2 4a7 7 0 0 0 12-1"/>',
+};
+function icon(name) {
+  return `<svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${paths[name]}</svg>`;
+}
+
+function pill(label) {
+  const tone = { Answering: "good", Ready: "good", Healthy: "good", Degraded: "warn", Unavailable: "bad", "Check failed": "bad" }[label] || "neutral";
+  return `<span class="ds-pill ${tone}">${escape(label)}</span>`;
+}
+const facts = (rows) => `<dl class="ds-facts">${rows.filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => `<dt>${escape(k)}</dt><dd>${escape(v)}</dd>`).join("")}</dl>`;
+function service(id, glyph, name, role, state, rows) {
+  return `<details class="ds-service" data-resource="${escape(id)}"><summary><i class="ds-caret"></i>${icon(glyph)}<strong>${name}</strong><span class="ds-role">${role}</span>${pill(state)}</summary>${facts(rows)}</details>`;
+}
+
+function poolCard(p) {
+  const health = { healthy: "Healthy", degraded: "Degraded", unavailable: "Unavailable" }[p.health] || "Unknown";
+  const placement = p.draining ? "Draining" : p.enabled ? "Enabled" : "Disabled";
+  const capacity = p.capacity;
+  const rows = [["Placement", { Draining: "Existing sandboxes stay. New sandboxes go elsewhere.", Enabled: "May receive new sandboxes when policy and capacity allow.", Disabled: "Excluded from new placements." }[placement]],
+    ["Occupied slots", p.active], ["Slot limit", p.maxConcurrency || undefined]];
+  if (capacity?.bounded) {
+    if (capacity.totalCPU > 0) rows.push(["Free CPU", `${capacity.freeCPU ?? 0} of ${capacity.totalCPU} vCPU`]);
+    if (capacity.totalMemoryMiB > 0) rows.push(["Free memory", `${(capacity.freeMemoryMiB ?? 0).toLocaleString()} of ${capacity.totalMemoryMiB.toLocaleString()} MiB`]);
+    if (capacity.nodes > 0) rows.push(["Nodes", capacity.nodes]);
+  }
+  if (p.checkedAt && !p.checkedAt.startsWith("0001-")) rows.push(["Health checked", new Date(p.checkedAt).toLocaleString()]);
+  return `<article class="ds-pool"><div class="ds-pool-head">${icon("pools")}<h3>${escape(p.pool)}</h3>${pill(health)}</div>
+    <p>${[p.adapter, p.trust, p.region].filter(Boolean).map(escape).join(" · ")}</p>
+    <div class="ds-load"><span>${placement}</span>${p.active != null ? `<span>${escape(p.active)}${p.maxConcurrency ? " / " + escape(p.maxConcurrency) : ""} slots occupied</span>` : ""}</div>
+    ${p.maxConcurrency > 0 && p.active != null ? `<progress aria-label="Occupied slots" value="${escape(p.active)}" max="${escape(p.maxConcurrency)}"></progress>` : ""}
+    <details data-resource="pool/${escape(p.pool)}"><summary><i class="ds-caret"></i>Pool details</summary>${facts(rows)}</details></article>`;
+}
+
+function resources(s) {
+  const result = s.reachable ? "Answering" : "Check failed";
+  const services = [service("api", "services", "Differently server", "Routes sandbox requests", result, [
+    ["Address", s.url], ["Version", s.version], ["Installation", s.installation], ["Signed in as", s.keyId], ["Access", s.scopes?.join(", ")],
+  ])];
+  if (s.store) services.push(service("store", "store", "State store", "Keeps installation records", {ready:"Ready", unavailable:"Unavailable"}[s.store] || "Unknown", [
+    ["Check", s.store === "ready" ? "The server read its installation record." : s.store === "unavailable" ? "The server could not read its installation record." : "No readiness result was available."],
+  ]));
+  let pools;
+  if (s.problem || s.poolProblem) pools = `<p class="ds-message">${escape(s.problem || s.poolProblem)}</p>`;
+  else if (!s.pools.length) pools = '<p class="ds-message">No pools are visible to this key.</p>';
+  else {
+    const visible = s.pools;
+    const stats = [["Visible pools", visible.length], ["Healthy pools", visible.filter(p => p.health === "healthy").length]];
+    if (visible.every(p => p.active != null)) stats.push(["Occupied slots", visible.reduce((n, p) => n + p.active, 0)]);
+    pools = `<dl class="ds-stats">${stats.map(([label, n]) => `<div><dt>${label}</dt><dd>${escape(n.toLocaleString())}</dd></div>`).join("")}</dl>
+      <div class="ds-grid">${visible.map(poolCard).join("")}</div>`;
+  }
+  return `<section class="ds-section"><h2>Services</h2><div class="ds-services">${services.join("")}</div></section>
+    <section class="ds-section"><h2>Sandbox pools</h2><p class="ds-caption">The places where your sandboxes run.</p>${pools}</section>`;
+}
+
+// The signed-in dashboards read the public API under their existing session.
+// The CLI supplies the same fields from its loopback server, including errors
+// before a key or an orchestrator exists.
+export async function connectedSummary({version, identity, adminPools, visiblePools, readiness}) {
+  const [v, me, store] = await Promise.allSettled([version(), identity(), readiness?.()]);
+  const s = {reachable: v.status === "fulfilled", version: v.value?.version, installation: v.value?.installation,
+    keyId: me.value?.keyId, scopes: me.value?.scopes, store: store.value, pools: []};
+  if (me.status === "rejected") return {...s, problem: "Could not check your access. Check your connection and sign-in."};
+  try {
+    s.pools = me.value.operator ? (await adminPools()).map(p => ({
+      pool: p.name, adapter: p.adapter, trust: p.trust, region: p.region, enabled: p.enabled && !p.draining, draining: p.enabled && p.draining,
+      health: p.health?.status, checkedAt: p.health?.checkedAt, capacity: p.capacity, active: p.active, maxConcurrency: p.maxConcurrency,
+    })) : await visiblePools();
+  } catch {
+    s.poolProblem = "Could not read the pool inventory. Check your connection and try again.";
+  }
+  return s;
+}
+
+export function mountSummary(root, load) {
+  root.classList.add("deployment-summary");
+  root.innerHTML = `<div class="ds-header"><div><h1>Deployment summary</h1><p>Service health and sandbox capacity for this installation.</p></div>
+    <button type="button" class="ds-refresh">${icon("refresh")}Refresh</button></div>
+    <p class="ds-read" role="status"></p><div class="ds-results"></div>`;
+  const button = root.querySelector("button");
+  const read = root.querySelector(".ds-read");
+  const results = root.querySelector(".ds-results");
+  async function refresh() {
+    button.disabled = true;
+    read.textContent = "Checking resources…";
+    try {
+      const s = await load();
+      const open = new Set(Array.from(results.querySelectorAll("details[open]"), el => el.dataset.resource));
+      results.innerHTML = resources(s);
+      for (const el of results.querySelectorAll("details")) el.open = open.has(el.dataset.resource);
+      read.textContent = "Last read at " + new Date().toLocaleTimeString();
+    } catch {
+      results.innerHTML = '<p class="ds-message">Could not read the summary. Check your connection and refresh.</p>';
+      read.textContent = "Check failed";
+    } finally { button.disabled = false; }
+  }
+  button.addEventListener("click", refresh);
+  return refresh();
+}

@@ -387,12 +387,13 @@ Differently is running in dev mode.
   API        %s
   Dashboard  %s/dashboard/
   Token      %s
+  Summary    %s
   Try        %s
 
 Dev mode %s and runs commands on this machine as
 you, with no isolation. Do not run code you do not trust.
 
-`, api, api, token, try, keeps)
+`, api, api, token, cliCommand(listen, dataDir, "differently summary"), try, keeps)
 }
 
 // cliCommand prefixes a CLI command with the settings it needs to reach this

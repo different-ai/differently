@@ -1,6 +1,6 @@
 // Differently console: a thin client over the public API. Every action uses
 // the signed-in key, so the console can do nothing the key cannot.
-"use strict";
+import { connectedSummary, mountSummary } from "./summary.js";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const enc = encodeURIComponent;
@@ -53,12 +53,12 @@ function pickKind() {
 }
 
 const views = {
-  async overview() {
+  async activity() {
     const [sbx, caps, quota] = await Promise.all([call("GET", "/v1/sandboxes?limit=500"), call("GET", "/v1/capabilities"), me.orgId ? call("GET", "/v1/quotas").catch(() => null) : null]);
     const by = {}; sbx.items.forEach((s) => (by[s.status] = (by[s.status] || 0) + 1));
     const cards = ["running", "queued", "provisioning", "stopped", "failed"].map((s) => `<div class="card"><div class="tag">${s}</div><div class="n">${by[s] || 0}</div></div>`).join("");
     const queued = sbx.items.filter((s) => s.status === "queued");
-    return `<h1>Overview</h1><div class="cards">${cards}</div>
+    return `<h1>Live activity</h1><p class="tag">Status of the latest 500 visible sandboxes. Updated at ${esc(new Date().toLocaleTimeString())}.</p><div class="cards">${cards}</div>
       <h2>Pools</h2>${table(["Pool", "Adapter", "Trust", "Region", "State", "Health", "Capabilities"], caps.items.map((p) => [esc(p.pool), esc(p.adapter), esc(p.trust), esc(p.region), stateBadge(poolState(p)), status(p.health), `<code>${esc((p.capabilities || []).join(" "))}</code>`]))}
       <h2>Queue</h2>${table(["Sandbox", "Classification", "Waiting because"], queued.map((s) => [`<code>${esc(s.id)}</code>`, esc(s.classification), esc(s.statusReason)]))}
       ${quota ? `<h2>Quota</h2><pre>${esc(JSON.stringify(quota, null, 2))}</pre>` : ""}`;
@@ -127,14 +127,43 @@ const views = {
   },
 };
 
+let renderID = 0, refreshTimer;
 async function render() {
-  const name = (location.hash || "#overview").slice(1);
-  const view = views[name] || views.overview, note = flash;
+  clearTimeout(refreshTimer);
+  const id = ++renderID;
+  if (!me) return;
+  const hash = location.hash.slice(1);
+  const name = Object.hasOwn(views, hash) ? hash : "overview";
+  const link = document.querySelector(`#nav [href="#${name}"]`);
+  $("#place").textContent = link.textContent;
+  document.querySelectorAll("#nav [aria-current]").forEach(a => a.removeAttribute("aria-current"));
+  link.setAttribute("aria-current", "page");
+  const note = flash;
   flash = "";
-  let html; try { html = await view(); } catch (e) { html = `<p class="error">${esc(e.message)}</p>`; }
+  if (name === "overview") {
+    $("#view").innerHTML = '<div id="summary"></div>';
+    return mountSummary($("#summary"), () => connectedSummary({
+      version: () => call("GET", "/version"), identity: () => call("GET", "/v1/me"),
+      readiness: async () => {
+        try { return (await call("GET", "/readyz")).status === "ready" ? "ready" : "unknown"; }
+        catch (e) { return e.code === "provider_unavailable" ? "unavailable" : "unknown"; }
+      },
+      adminPools: async () => (await call("GET", "/v1/admin/pools")).items,
+      visiblePools: async () => (await call("GET", "/v1/capabilities")).items,
+    }));
+  }
+  let html; try { html = await views[name](); } catch (e) { html = `<p class="error">${esc(e.message)}</p>`; }
+  if (id !== renderID) return;
   $("#view").innerHTML = (note ? `<div class="notice">${note}</div>` : "") + html;
   if ($("#pk-kind")) pickKind();
+  if (name === "activity" && !document.hidden) refreshTimer = setTimeout(render, 10000);
 }
+document.addEventListener("visibilitychange", () => {
+  if (location.hash === "#activity") {
+    clearTimeout(refreshTimer);
+    if (!document.hidden) render();
+  }
+});
 
 // storeSecret reads a value out of its input, clears the input and stores it.
 async function storeSecret(name, input) {

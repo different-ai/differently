@@ -62,8 +62,9 @@ differently run -- echo hello
 That created a sandbox, ran the command in it, printed its output and deleted
 the sandbox. The CLI found the local server and its token by itself.
 
-The dashboard at <http://localhost:8080/dashboard/> shows sandboxes, pools
-and the audit trail.
+Run `differently summary` to open the deployment summary. Expand a resource
+to see what was checked and how much capacity the pool reports. The server
+also serves the summary at <http://localhost:8080/dashboard/> after sign-in.
 
 ## A longer tour
 
