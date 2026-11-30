@@ -350,11 +350,11 @@ func (s *Scheduler) dispatch(ctx context.Context) {
 			s.wait(ctx, rec.ID, "waiting for capacity: "+summarize(res.Decision), res.Decision)
 			continue
 		}
-		s.activate(ctx, rec, res, org, project, active)
+		s.activate(ctx, rec, res, org, project, active, policy.QueueExpired(in))
 	}
 }
 
-func (s *Scheduler) activate(ctx context.Context, rec store.SandboxRecord, res policy.Result, org api.Organization, project api.Project, active map[string]int) {
+func (s *Scheduler) activate(ctx context.Context, rec store.SandboxRecord, res policy.Result, org api.Organization, project api.Project, active map[string]int, queueExpired bool) {
 	for _, name := range res.Ranked {
 		pool, err := s.Store.GetPool(ctx, name)
 		if err != nil {
@@ -380,6 +380,10 @@ func (s *Scheduler) activate(ctx context.Context, rec store.SandboxRecord, res p
 			})
 			return
 		case api.IsCode(err, api.CodeQuotaExceeded):
+			if queueExpired {
+				s.fail(ctx, rec.ID, "queue timeout: tenant quota remained exhausted", res.Decision)
+				return
+			}
 			s.wait(ctx, rec.ID, "waiting for tenant quota: "+err.Error(), res.Decision)
 			return
 		case api.IsCode(err, adapter.CodeInsufficientCapacity):
@@ -388,6 +392,10 @@ func (s *Scheduler) activate(ctx context.Context, rec store.SandboxRecord, res p
 			s.Log.Warn("activation failed", "sandbox", rec.ID, "pool", name, "err", err)
 			return
 		}
+	}
+	if queueExpired {
+		s.fail(ctx, rec.ID, "queue timeout: ranked pools remained full", res.Decision)
+		return
 	}
 	s.wait(ctx, rec.ID, "waiting for capacity: ranked pools filled concurrently", res.Decision)
 }
@@ -620,13 +628,18 @@ func (s *Scheduler) destroy(ctx context.Context, rec store.SandboxRecord) {
 			return
 		}
 	}
+	completed := false
 	out, err := s.Store.UpdateSandbox(ctx, rec.ID, func(r *store.SandboxRecord) error {
+		if r.Status != api.StatusTerminating {
+			return nil
+		}
+		completed = true
 		now := s.Now()
 		stopClock(r, now)
 		r.Status, r.EndedAt, r.UpdatedAt = api.StatusTerminated, &now, now
 		return nil
 	})
-	if err == nil {
+	if err == nil && completed {
 		s.nudge(ctx)
 		metrics.Transitions.WithLabelValues(string(api.StatusTerminated), out.Pool).Inc()
 		s.Audit.Record(ctx, api.AuditEvent{Actor: "scheduler", OrgID: out.OrgID, ProjectID: out.ProjectID, Action: "sandbox.terminated", Resource: out.ID, Details: map[string]string{"pool": out.Pool, "reason": out.StatusReason}})

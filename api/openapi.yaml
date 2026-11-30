@@ -329,7 +329,12 @@ paths:
   /v1/admin/pools/{name}/undrain:
     post: { tags: [Admin], summary: Resume placements on a pool, parameters: [{ name: name, in: path, required: true, schema: { type: string } }], responses: { "200": { description: Pool } } }
   /v1/admin/sandboxes/{id}/terminate:
-    post: { tags: [Admin], summary: Terminate any tenant's sandbox, parameters: [{ $ref: "#/components/parameters/SandboxID" }], responses: { "202": { description: Terminating } } }
+    post:
+      tags: [Admin]
+      summary: Request termination or complete an already terminating sandbox after backend loss
+      parameters: [{ $ref: "#/components/parameters/SandboxID" }]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { reason: {type: string}, skipBackend: {type: boolean, description: "Requires a reason. Releases quota without confirming backend deletion."} } } } } }
+      responses: { "202": {description: Termination requested}, "200": {description: Termination complete}, "409": {$ref: "#/components/responses/Error"} }
   /v1/admin/secrets:
     get: { tags: [Admin], summary: List stored provider credentials (fingerprints and the pools using them; never values), responses: { "200": { description: Secrets, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Secret" } } } } } } } } }
   /v1/admin/secrets/{name}:
