@@ -87,6 +87,13 @@ func TestLiveFreestyle(t *testing.T) {
 		}
 		return nil
 	})
+	r.step("update provider TTL", func() error {
+		ex, ok := any(closed).(adapter.Expirer)
+		if !ok {
+			return fmt.Errorf("adapter lacks provider TTL updates")
+		}
+		return ex.SetExpiry(ctx, a.Ref, time.Now().Add(30*time.Minute))
+	})
 	r.step("idempotent create", func() error {
 		again, err := closed.Create(ctx, reqA)
 		if err == nil && again.Ref != a.Ref {

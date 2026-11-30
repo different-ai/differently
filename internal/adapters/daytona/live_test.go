@@ -77,6 +77,13 @@ func TestLiveDaytona(t *testing.T) {
 	}) {
 		t.FailNow()
 	}
+	r.step("update provider TTL", func() error {
+		ex, ok := any(ct).(adapter.Expirer)
+		if !ok {
+			return fmt.Errorf("adapter lacks provider TTL updates")
+		}
+		return ex.SetExpiry(ctx, a.Ref, time.Now().Add(30*time.Minute))
+	})
 	r.step("idempotent create", func() error {
 		again, err := ct.Create(ctx, reqA)
 		if err == nil && again.Ref != a.Ref {

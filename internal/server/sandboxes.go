@@ -446,18 +446,33 @@ const backendExpiryGrace = 5 * time.Minute
 // moveBackendExpiry keeps a backend's TTL backstop behind Differently's
 // expiry when the TTL changes. Backends without one are left alone.
 func (s *Server) moveBackendExpiry(ctx context.Context, rec store.SandboxRecord) error {
-	a, err := s.Pools.Adapter(rec.Pool)
-	if err != nil {
-		return nil
+	for range 3 {
+		a, err := s.Pools.Adapter(rec.Pool)
+		if err != nil {
+			return api.Errorf(api.CodeProviderUnavailable, "TTL saved but pool unavailable; retry the update")
+		}
+		ex, ok := a.(adapter.Expirer)
+		if !ok {
+			return nil
+		}
+		if err := ex.SetExpiry(ctx, rec.BackendRef, rec.ExpiresAt.Add(backendExpiryGrace)); err != nil {
+			return api.Errorf(api.CodeProviderUnavailable, "the TTL changed, but the backend's own expiry could not be moved; retry the update: %v", err)
+		}
+		// Another replica can finish its provider call before this older one.
+		// Re-read the committed deadline before confirming the provider update.
+		current, err := s.Store.GetSandbox(ctx, rec.ID)
+		if err != nil {
+			return err
+		}
+		if current.Status.Terminal() || current.ExpiresAt == nil || current.BackendRef == "" {
+			return nil
+		}
+		if current.Pool == rec.Pool && current.BackendRef == rec.BackendRef && current.ExpiresAt.Equal(*rec.ExpiresAt) {
+			return nil
+		}
+		rec = current
 	}
-	ex, ok := a.(adapter.Expirer)
-	if !ok {
-		return nil
-	}
-	if err := ex.SetExpiry(ctx, rec.BackendRef, rec.ExpiresAt.Add(backendExpiryGrace)); err != nil {
-		return api.Errorf(api.CodeProviderUnavailable, "the TTL changed, but the backend's own expiry could not be moved; retry the update: %v", err)
-	}
-	return nil
+	return api.Errorf(api.CodeConflict, "TTL changed concurrently; retry the update")
 }
 
 func (s *Server) deleteSandbox(w http.ResponseWriter, r *http.Request, p auth.Principal) error {
