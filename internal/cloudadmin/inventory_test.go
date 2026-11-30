@@ -59,3 +59,26 @@ func TestFreshInventoryAndComparison(t *testing.T) {
 		}
 	}
 }
+
+func TestUntaggedVaultExposesOnlyMarkedSecretMetadata(t *testing.T) {
+	m := New()
+	m.run = func(_ context.Context, _ string, args ...string) (string, error) {
+		switch args[0] {
+		case "group":
+			return "[]", nil
+		case "rest":
+			return `{"value":[{"id":"vault","name":"team-vault","type":"Microsoft.KeyVault/vaults"}]}`, nil
+		case "keyvault":
+			if args[1] != "secret" || args[2] != "list" {
+				t.Fatal(args)
+			}
+			return `[{"name":"api-key","tags":{"Managed-By":"differently"},"enabled":true},{"name":"other-app"}]`, nil
+		}
+		t.Fatal(args)
+		return "", nil
+	}
+	rows, err := m.azureResources(t.Context(), subscription)
+	if err != nil || len(rows) != 1 || rows[0].ID != "vault/secrets/api-key" || rows[0].State != "Enabled" {
+		t.Fatal(rows, err)
+	}
+}

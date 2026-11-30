@@ -23,6 +23,8 @@ with Freestyle and Daytona as external pools.
 
 ## 1. Network, VMs and quota
 
+Give the dedicated resource group the tags `managed-by=differently` and `differently-installation=<installation-name>`. These let a signed-in operator rediscover the group and its resources from another machine. [Cloud inventory](../guides/cloud-environments.md)
+
 - **Nested virtualization.** `Dsv6` sizes expose `/dev/kvm` to Ubuntu 24.04
   with security type `Standard`; check with `ls -l /dev/kvm` on the VM.
 - **Quota.** A new subscription allows 10 regional vCPUs; this layout needs

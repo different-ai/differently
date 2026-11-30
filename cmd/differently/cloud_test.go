@@ -32,3 +32,33 @@ func TestLocalCloudRoutesWithoutProject(t *testing.T) {
 		t.Fatal(code)
 	}
 }
+
+func TestPlacementExportRoundTripsAgainstServer(t *testing.T) {
+	c := realServer(t)
+	f := setup(t, "pools:\n  - name: extra\n    adapter: fake\n    region: eastus\n    maxConcurrency: 3\npolicy:\n  allowedPools: [extra]\ntemplates:\n  - name: standard\n    pools: [extra]\n")
+	mustCLI(t, "apply", "-f", f)
+	output := mustCLI(t, "setup", "export")
+	if strings.Contains(output, "credentials:") || strings.Contains(output, "updatedAt:") {
+		t.Fatal("unexpected fields in exported placement")
+	}
+	if !strings.Contains(output, "extra") {
+		t.Fatal("missing pool")
+	}
+	diff, err := loadPlan(t.Context(), c, setup(t, output), false)
+	if err != nil || len(diff) != 0 {
+		t.Fatalf("round trip: %v, %v", diff, err)
+	}
+}
+
+func TestCloudCLIWithoutCachedData(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	output := mustCLI(t, "cloud", "inventory", "-o", "json")
+	if !strings.Contains(output, "Could not list subscriptions") || !strings.Contains(output, "Could not list projects") {
+		t.Fatal(output)
+	}
+	out, _, err := runCLI(t, "fixture-value", "cloud", "secrets", "publish", "my-key", "--gcp-project", "test-project", "-o", "json")
+	if err == nil || !strings.Contains(out, "Failed") || strings.Contains(out, "fixture-value") {
+		t.Fatalf("redacted failure %v %q", err, out)
+	}
+}

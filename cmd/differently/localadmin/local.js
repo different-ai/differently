@@ -1,5 +1,6 @@
 import { mountSummary } from "/dashboard/summary.js";
 import { createNavigation } from "/dashboard/navigation.js";
+import { cloudAdmin } from "./cloud.js";
 const navigation = createNavigation(true);
 let page = "summary";
 const $ = (s) => document.querySelector(s);
@@ -48,7 +49,7 @@ function showSetup(s, note) {
   const file = `<code>${esc(s.file)}</code>`;
   if (!s.exists && !s.problem) {
     box.innerHTML = `<div class="notice"><strong>No setup file here.</strong> ${file} does not exist.</div>
-      <p class="tag">Create it to keep where work may run in your repository, then “Look again”. Start <code>differently console</code> in the directory that holds it, or name it with <code>-f</code>.
+      <p class="tag">You can inspect <a href="#cloud">Cloud resources</a> without a file. To define orchestrator configuration, create a setup file and select “Look again”. Start <code>differently console</code> in the directory that holds it, or name it with <code>-f</code>.
       <a href="https://different-ai.github.io/differently/docs/guides/setup-file/" target="_blank" rel="noreferrer">What goes in it</a></p>`;
     return;
   }
@@ -92,8 +93,9 @@ async function snapshot() {
   return s;
 }
 
+const cloud = cloudAdmin({ table, esc });
 function navigate() {
-  const pages = { summary: "Summary", "setup-file": "Setup file", machine: "This machine" };
+  const pages = { summary: "Summary", "setup-file": "Setup file", machine: "This machine", cloud: "Cloud resources", "cloud-secrets": "Cloud secrets" };
   const hash = location.hash.slice(1);
   page = Object.hasOwn(pages, hash) ? hash : "summary";
   $("#place").textContent = pages[page];
@@ -104,11 +106,27 @@ function navigate() {
   if (page === "summary") mountSummary($("#summary"), snapshot);
   if (page === "setup-file") setup();
   if (page === "machine") machine();
+  if (page === "cloud") cloud.open();
+  if (page !== "cloud-secrets") cloud.clearValue();
 }
+$("#export-setup").addEventListener("click", async () => {
+  const button = $("#export-setup");
+  button.disabled = true;
+  try {
+    const res = await fetch("/local/setup/export");
+    if (!res.ok) throw new Error((await res.text()).trim());
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement("a");
+    a.href = url; a.download = "differently.yaml"; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    $("#export-status").textContent = "Downloaded pools, templates and global placement policy.";
+  } catch (error) { $("#export-status").textContent = error.message; }
+  finally { button.disabled = false; }
+});
 $("#refresh-setup").addEventListener("click", setup);
 $("#refresh-machine").addEventListener("click", machine);
 navigation.update([]);
-if (["#setup-file", "#machine"].includes(location.hash)) {
+if (["#setup-file", "#machine", "#cloud", "#cloud-secrets"].includes(location.hash)) {
   get("/v1/me").then(me => { navigation.update(me.scopes || []); navigation.select(page); }).catch(() => {});
 }
 window.addEventListener("hashchange", navigate);

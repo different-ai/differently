@@ -3,6 +3,7 @@ package cloudadmin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"path"
@@ -148,20 +149,33 @@ func resourceKey(s ResourceSpec) string {
 	return s.Provider + "\x00" + s.Scope + "\x00" + id
 }
 
+// Azure treats tag names as case-insensitive.
+func azureTags(tags map[string]string) map[string]string {
+	normalized := make(map[string]string, len(tags))
+	for key, value := range tags {
+		normalized[strings.ToLower(key)] = value
+	}
+	return normalized
+}
+
 func (m *Manager) azureResources(ctx context.Context, sub string) ([]Resource, error) {
 	if !subscriptionID.MatchString(sub) {
 		return nil, fmt.Errorf("Invalid subscription ID.")
 	}
 	var out []Resource
+	incompleteVaults := 0
+	seenResources := map[string]bool{}
 	groups := map[string]rawResource{}
 	add := func(r rawResource, evidence, installation string) {
-		if r.ID != "" && evidence != "" {
+		if r.ID != "" && evidence != "" && !seenResources[strings.ToLower(r.ID)] {
+			seenResources[strings.ToLower(r.ID)] = true
 			out = append(out, Resource{ResourceSpec: ResourceSpec{"Azure", sub, r.ID, r.Type, r.Location, installation, r.State}, Name: r.Name, Evidence: evidence})
 		}
 	}
 	var gs []rawResource
 	err := m.read(ctx, &gs, "az", "group", "list", "--subscription", sub, "--query", "[].{id:id,name:name,type:type,location:location,state:properties.provisioningState,tags:tags}", "-o", "json", "--only-show-errors")
 	for _, r := range gs {
+		r.Tags = azureTags(r.Tags)
 		groups[strings.ToLower(r.Name)] = r
 		e, i := ownership(r)
 		add(r, e, i)
@@ -184,6 +198,7 @@ func (m *Manager) azureResources(ctx context.Context, sub string) ([]Resource, e
 			return out, fmt.Errorf("Resource scan incomplete. Check Azure Resource Manager read access.")
 		}
 		for _, r := range page.Value {
+			r.Tags = azureTags(r.Tags)
 			evidence, installation := ownership(r)
 			parts := strings.Split(strings.Trim(r.ID, "/"), "/")
 			if len(parts) >= 4 && strings.EqualFold(parts[2], "resourceGroups") {
@@ -197,11 +212,45 @@ func (m *Manager) azureResources(ctx context.Context, sub string) ([]Resource, e
 				}
 			}
 			add(r, evidence, installation)
+			if strings.EqualFold(r.Type, "Microsoft.KeyVault/vaults") && vaultName.MatchString(r.Name) {
+				// Data-plane secret metadata can be listed without reading secret values.
+				var entries []struct {
+					Name    string
+					Tags    map[string]string
+					Enabled *bool
+				}
+				if e := m.read(ctx, &entries, "az", "keyvault", "secret", "list", "--subscription", sub, "--vault-name", r.Name, "--query", "[].{name:name,tags:tags,enabled:attributes.enabled}", "-o", "json", "--only-show-errors"); e != nil {
+					incompleteVaults++
+					continue
+				}
+				for _, entry := range entries {
+					if !azureName.MatchString(entry.Name) {
+						continue
+					}
+					secret := rawResource{ID: r.ID + "/secrets/" + entry.Name, Name: entry.Name, Type: "Microsoft.KeyVault/vaults/secrets", Location: r.Location, Tags: azureTags(entry.Tags)}
+					if entry.Enabled != nil {
+						if *entry.Enabled {
+							secret.State = "Enabled"
+						} else {
+							secret.State = "Disabled"
+						}
+					}
+					ownership, install := ownership(secret)
+					add(secret, ownership, install)
+				}
+			}
 		}
 		next = page.NextLink
 	}
+	var problems []string
 	if err != nil {
-		return out, fmt.Errorf("Resource groups could not be read. Group ownership is incomplete.")
+		problems = append(problems, "Resource groups could not be read. Group ownership is incomplete.")
+	}
+	if incompleteVaults > 0 {
+		problems = append(problems, fmt.Sprintf("Secret metadata could not be read in %d vault(s).", incompleteVaults))
+	}
+	if len(problems) > 0 {
+		return out, errors.New(strings.Join(problems, " "))
 	}
 	return out, nil
 }
@@ -214,7 +263,7 @@ func (m *Manager) googleResources(ctx context.Context, project string) ([]Resour
 		Name, DisplayName, AssetType, Location, State string
 		Labels                                        map[string]string
 	}
-	err := m.read(ctx, &assets, "gcloud", "asset", "search-all-resources", "--scope=projects/"+project,
+	err := m.read(ctx, &assets, "gcloud", "asset", "search-all-resources", "--scope=projects/"+project, "--project="+project,
 		"--query=labels.managed-by:differently OR labels.differently-installation:* OR name:differently* OR name:dly* OR displayName:differently* OR displayName:dly*",
 		"--read-mask=name,displayName,assetType,location,labels,state", "--format=json", "--quiet")
 	if err != nil {

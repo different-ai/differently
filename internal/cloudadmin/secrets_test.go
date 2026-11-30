@@ -62,3 +62,42 @@ func TestPublishReportsEachDestinationAndPreservesValue(t *testing.T) {
 		t.Fatal("partial write before validation")
 	}
 }
+
+func TestGoogleCreationAndUnconfirmedWrite(t *testing.T) {
+	for _, creation := range []int{201, 409} {
+		ctx := t.Context()
+		m := New()
+		m.run = func(context.Context, string, ...string) (string, error) { return "test-token", nil }
+		count := 0
+		m.client.Transport = transport(func(r *http.Request) (*http.Response, error) {
+			count++
+			code := 404
+			switch count {
+			case 1, 3:
+				if !strings.HasSuffix(r.URL.Path, ":addVersion") {
+					t.Fatal(r.URL)
+				}
+				if count == 3 {
+					code = 503
+				}
+			case 2:
+				if r.URL.Query().Get("secretId") != "key" {
+					t.Fatal(r.URL)
+				}
+				var create struct{ Labels map[string]string }
+				json.NewDecoder(r.Body).Decode(&create)
+				if create.Labels["managed-by"] != "differently" {
+					t.Fatal(create)
+				}
+				code = creation
+			default:
+				t.Fatal("unexpected retry")
+			}
+			return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+		})
+		receipts, err := m.Publish(ctx, PublishRequest{Name: "key", Value: "fixture", Project: "test-project"})
+		if err != nil || count != 3 || receipts[0].Status != "Unconfirmed" {
+			t.Fatal(receipts, err)
+		}
+	}
+}

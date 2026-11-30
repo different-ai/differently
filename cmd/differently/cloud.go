@@ -64,7 +64,7 @@ func cloudCmd() *cobra.Command {
 				for _, r := range report.Resources {
 					rows = append(rows, []string{r.Provider, r.Scope, r.Name, r.Kind, r.Region, r.State, r.Evidence})
 				}
-				tableTo(out, "CLOUD\tSCOPE\tRESOURCE\tTYPE\tREGION\tSTATE\tOWNERSHIP", rows)
+				tableTo(out, "CLOUD\tSCOPE\tRESOURCE\tTYPE\tLOCATION\tSTATE\tOWNERSHIP", rows)
 				fmt.Fprintf(out, "%d resources found.\n", len(rows))
 			}
 			for _, c := range report.Coverage {
