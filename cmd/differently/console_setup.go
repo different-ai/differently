@@ -38,9 +38,21 @@ type setupStatus struct {
 }
 
 func planID(items []planned) string {
-	b, _ := json.Marshal(items)
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:12])
+	hash := sha256.New()
+	enc := json.NewEncoder(hash)
+	_ = enc.Encode(items)
+	for _, item := range items {
+		for _, step := range item.steps {
+			path, body := step.path, step.body
+			if step.resolve != nil {
+				path, body = step.resolve(nil)
+			}
+			// Names in the plan identify parent resources created earlier in this run.
+			// Existing resources contribute their resolved ID through path or body.
+			_ = enc.Encode([]any{step.method, path, body})
+		}
+	}
+	return hex.EncodeToString(hash.Sum(nil))
 }
 
 func (a *localAdmin) client() *client.Client {
@@ -104,6 +116,8 @@ func (a *localAdmin) applySetup(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusBadRequest, "name the plan to apply")
 		return
 	}
+	a.applyMu.Lock()
+	defer a.applyMu.Unlock()
 	st, items := a.setup(r.Context())
 	switch {
 	case st.Problem != "":
