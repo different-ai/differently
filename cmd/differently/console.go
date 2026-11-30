@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -78,6 +79,7 @@ type orchestratorPool struct {
 
 // localAdmin serves the local admin for one run of `differently console`.
 type localAdmin struct {
+	applyMu sync.Mutex // serialize review and execution across local browser tabs
 	// token is this run's secret. The address the command prints carries it
 	// once; after that a cookie does.
 	token string
@@ -125,7 +127,7 @@ func (a *localAdmin) handler() http.Handler {
 	mux.Handle("/v1/", proxy)
 	mux.Handle("GET /version", proxy)
 	mux.Handle("GET /readyz", proxy)
-	return a.guard(mux)
+	return a.guard(http.NewCrossOriginProtection().Handler(mux))
 }
 
 func getOnly(next http.Handler) http.Handler {

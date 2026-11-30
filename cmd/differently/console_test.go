@@ -569,3 +569,26 @@ func TestSummaryShowsScopedPoolsAndDistinguishesInventoryFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestPlanIdentityIncludesMutation(t *testing.T) {
+	plan := func(path, value string) []planned {
+		return []planned{{Kind: "pool", Name: "private", Action: actCreate, steps: []step{call("POST", path, map[string]string{"image": value})}}}
+	}
+	id := planID(plan("/v1/admin/pools", "old"))
+	if id == planID(plan("/v1/admin/pools", "new")) || id == planID(plan("/v1/admin/other", "old")) {
+		t.Fatal("different request has the same review token")
+	}
+}
+func TestConcurrentReviewedApplies(t *testing.T) {
+	file := setup(t, firstSetup)
+	_, c, base := localAdminOnRealServer(t, file)
+	id := getSetupStatus(t, c, base).Plan
+	results := make(chan int, 2)
+	for range 2 {
+		go func() { code, _ := postApply(t, c, base, id); results <- code }()
+	}
+	a, b := <-results, <-results
+	if !(a == 200 && b == 409 || a == 409 && b == 200) {
+		t.Fatalf("apply statuses %d %d", a, b)
+	}
+}
