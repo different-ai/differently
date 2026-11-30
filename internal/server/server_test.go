@@ -986,3 +986,30 @@ func TestLifecycleLimits(t *testing.T) {
 }
 
 func ptrBool(b bool) *bool { return &b }
+
+func TestReconcileDeletesDuplicateOnOnePool(t *testing.T) {
+	h := newHarness(t, api.PlacementPolicy{})
+	_, _, token := h.tenant("duplicates", api.Quota{})
+	ctx := context.Background()
+	sb := h.create(token, api.CreateSandboxRequest{})
+	h.tick()
+	rec, err := h.store.GetSandbox(ctx, sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst, err := h.store.Installation(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	duplicate := h.fc.Inject(sb.ID, inst)
+	h.sched.Reconcile(ctx)
+	if _, err := h.fc.Get(ctx, duplicate); !api.IsCode(err, api.CodeNotFound) {
+		t.Fatalf("duplicate still present: %v", err)
+	}
+	if _, err := h.fc.Get(ctx, rec.BackendRef); err != nil {
+		t.Fatalf("recorded instance was lost: %v", err)
+	}
+	if got := h.get(token, sb.ID); got.Status != api.StatusRunning {
+		t.Fatalf("sandbox status %s", got.Status)
+	}
+}
