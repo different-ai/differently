@@ -60,3 +60,8 @@ Verified 2026-10-28 on Colima (`colima-differently`, arm64) with server
 1.2.0 and `execd` v1.1.0: passes; sandbox creation 0.5–0.9 s. Re-verified
 2026-10-28 with `execd` release-1.2.0 and `lineEndings: kept`: byte-exact
 output and `renew-expiration`.
+
+For the level-0 adapter conformance recording, run the live command above
+with `OPENSANDBOX_SUITE=acid-level-0` and
+`OPENSANDBOX_RECORD=acid-docker-1.2.0`. The seven checks use a fixed seed.
+Use a disposable Docker runtime. The replay runs during ordinary Go tests.

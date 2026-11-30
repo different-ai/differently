@@ -29,12 +29,15 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/different-ai/differently/internal/acid"
+	"github.com/different-ai/differently/internal/acid/acidtest"
 	"github.com/different-ai/differently/pkg/adapter"
 	"github.com/different-ai/differently/pkg/api"
 )
 
 // recording is one scenario run against one real server.
 type recording struct {
+	Suite     string            `json:"suite,omitempty"`
 	Recorded  string            `json:"recorded"`
 	Server    string            `json:"server"`
 	Execd     string            `json:"execd"`
@@ -435,7 +438,7 @@ func TestReplayRecordings(t *testing.T) {
 			// Replayed responses arrive at once: bound waits so a mismatch
 			// fails fast instead of polling for minutes.
 			o.ReadyTimeout, o.PauseStartTimeout = 5*time.Second, time.Second
-			scenario(t, New(o), rec.Runtime, step)
+			runRecordedSuite(t, rec.Suite, New(o), rec.Runtime, step)
 		})
 	}
 }
@@ -455,4 +458,24 @@ func writeRecording(t *testing.T, name string, rec recording) {
 		t.Fatal(err)
 	}
 	t.Logf("wrote %s (%d exchanges)", path, len(rec.Exchanges))
+}
+
+func runRecordedSuite(t *testing.T, suite string, a *Adapter, runtime string, step func(string)) {
+	t.Helper()
+	switch suite {
+	case "":
+		scenario(t, a, runtime, step)
+	case "acid-level-0":
+		for _, test := range acid.Tests() {
+			if test.Level != 0 {
+				continue
+			}
+			step(test.ID)
+			opts := acidtest.Quick()
+			opts.Only = []string{test.ID}
+			acidtest.Check(t, a, opts, map[string]acid.Outcome{test.ID: acid.Pass})
+		}
+	default:
+		t.Fatalf("unknown recording suite %q", suite)
+	}
 }
