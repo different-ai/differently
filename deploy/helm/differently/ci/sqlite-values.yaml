@@ -1,0 +1,6 @@
+config:
+  store:
+    driver: sqlite
+server:
+  replicas: 1
+  dataClaim: differently-data
