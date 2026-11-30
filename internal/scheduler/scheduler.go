@@ -822,8 +822,11 @@ func (s *Scheduler) reconcilePool(ctx context.Context, pool string, a adapter.Ex
 	// twice), so each sees the other's live instances and must leave them be.
 	for _, in := range owned {
 		rec, err := s.Store.GetSandbox(ctx, in.SandboxID)
-		elsewhere := rec.Pool != pool && in.Ref != rec.BackendRef && rec.Status != api.StatusQueued && rec.Status != api.StatusProvisioning
-		orphan := api.IsCode(err, api.CodeNotFound) || (err == nil && (rec.Status.Terminal() || elsewhere))
+		// Once a placement has a recorded reference, delete other references
+		// for the same sandbox even when the pool name matches.
+		placed := rec.Status != api.StatusQueued && rec.Status != api.StatusProvisioning
+		stale := placed && in.Ref != rec.BackendRef && (rec.BackendRef != "" || rec.Pool != pool)
+		orphan := api.IsCode(err, api.CodeNotFound) || (err == nil && (rec.Status.Terminal() || stale))
 		if !orphan {
 			continue
 		}
