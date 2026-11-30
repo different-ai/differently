@@ -87,10 +87,19 @@ spec:
           volumeMounts:
             - {name: config, mountPath: /etc/differently, readOnly: true}
             - {name: tmp, mountPath: /tmp}
+            {{- with .Values.postgresql.external.caSecret }}
+            - {name: database-ca, mountPath: /etc/differently-db, readOnly: true}
+            {{- end }}
       volumes:
         - name: config
           configMap:
             name: {{ $hookName }}
+        {{- with .Values.postgresql.external.caSecret }}
+        - name: database-ca
+          secret:
+            secretName: {{ . | quote }}
+            items: [{key: ca.crt, path: ca.crt}]
+        {{- end }}
         - name: tmp
           emptyDir: {}
       {{- with .Values.server.nodeSelector }}

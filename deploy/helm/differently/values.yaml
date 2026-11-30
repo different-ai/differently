@@ -41,8 +41,7 @@ commonLabels: {}
 # typos fail at `helm install` time.
 #
 # Keys the chart writes itself:
-#   - listen (from server.containerPort), dataDir (/var/lib/differently, an
-#     emptyDir) and metrics (from metrics.port);
+#   - listen (from server.containerPort), dataDir (/var/lib/differently) and metrics (from metrics.port);
 #   - store.driver (memory unless you set it below) and publicURL (the first
 #     ingress host when empty);
 #   - pools: the opensandbox block first, then config.pools, then providers.*.
@@ -63,6 +62,7 @@ config:
   publicURL: ""
 
   store:
+    # file/sqlite - durable on server.dataClaim; requires one replica.
     # memory   - state is lost on restart; requires server.replicas=1.
     #            Evaluation only.
     # postgres - requires postgresql.embedded.enabled (evaluation only) or
@@ -388,6 +388,8 @@ postgresql:
   external:
     existingSecret: ""
     existingSecretKey: database-url
+    # Existing Secret containing ca.crt for sslrootcert=/etc/differently-db/ca.crt.
+    caSecret: ""
     url: ""
 
 # Schema migrations (`differently-server migrate`, idempotent). Only used
@@ -423,6 +425,8 @@ server:
   experimentalAdapters: false
   # Must be 1 with config.store.driver=memory.
   replicas: 1
+  # Existing persistent volume claim for the file or sqlite store.
+  dataClaim: ""
   containerPort: 8080
   # Run `differently-server preflight` as an init container so configuration
   # and environment errors appear in `kubectl logs -c preflight`.

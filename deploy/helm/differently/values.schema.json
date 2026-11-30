@@ -267,7 +267,7 @@
         "store": {
           "type": "object",
           "additionalProperties": false,
-          "properties": {"driver": {"type": "string", "enum": ["memory", "postgres"]}}
+          "properties": {"driver": {"type": "string", "enum": ["memory", "file", "sqlite", "postgres"]}}
         },
         "defaults": {
           "type": "object",
@@ -443,6 +443,7 @@
           "properties": {
             "existingSecret": {"type": "string"},
             "existingSecretKey": {"type": "string", "minLength": 1},
+            "caSecret": {"type": "string"},
             "url": {"type": "string", "pattern": "^$|^postgres(ql)?://"}
           }
         }
@@ -466,6 +467,7 @@
       "additionalProperties": false,
       "properties": {
         "image": {"$ref": "#/definitions/image"},
+        "dataClaim": {"type": "string", "description": "Existing PVC for a file or SQLite store."},
         "experimentalAdapters": {"type": "boolean", "description": "Set when server.image was built with -tags experimental_adapters; allows pools of the experimental adapter kinds."},
         "replicas": {"type": "integer", "minimum": 0},
         "containerPort": {"type": "integer", "minimum": 1, "maximum": 65535},

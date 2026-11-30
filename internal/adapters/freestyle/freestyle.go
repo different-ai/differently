@@ -21,6 +21,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"sort"
@@ -435,3 +436,19 @@ var (
 	_ adapter.Snapshotter      = (*Adapter)(nil)
 	_ adapter.PortExposer      = (*Adapter)(nil)
 )
+
+// SetExpiry converts the absolute deadline to Freestyle's lifetime from VM creation.
+func (a *Adapter) SetExpiry(ctx context.Context, ref string, at time.Time) error {
+	path := "/v5/vms/" + url.PathEscape(ref)
+	var vm struct {
+		CreatedAt time.Time `json:"createdAt"`
+	}
+	if err := a.c.JSON(ctx, http.MethodGet, path, nil, &vm); err != nil {
+		return err
+	}
+	if vm.CreatedAt.IsZero() {
+		return fmt.Errorf("Freestyle VM response is missing createdAt")
+	}
+	seconds := max(1, int64(math.Ceil(at.Sub(vm.CreatedAt).Seconds())))
+	return a.c.JSON(ctx, http.MethodPatch, path, map[string]int64{"ttlSeconds": seconds}, nil)
+}

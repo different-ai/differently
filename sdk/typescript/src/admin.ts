@@ -235,7 +235,7 @@ export class Admin {
   }
 
   /** Terminates any tenant's sandbox. */
-  terminateSandbox(id: string, params: { reason?: string } = {}): Promise<SandboxInfo> {
+  terminateSandbox(id: string, params: { reason?: string; skipBackend?: boolean } = {}): Promise<SandboxInfo> {
     return this.#http.json<SandboxInfo>({ method: "POST", path: `/v1/admin/sandboxes/${enc(id)}/terminate`, json: params });
   }
 

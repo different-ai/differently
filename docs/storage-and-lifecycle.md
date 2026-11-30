@@ -260,8 +260,8 @@ unless noted. Items marked **Fixed** were resolved before the initial import.
 3. **Fixed:** adopting an interrupted provisioning did not set `expiresAt`.
 4. **Fixed:** queue time was added from creation on every activation, so
    retried sandboxes over-reported `queueSeconds`.
-5. Provider TTL backstops (OpenSandbox `timeout`, Daytona, Freestyle) are not
-   updated when the TTL is changed (E0.20).
+5. Provider TTL backstops (OpenSandbox `timeout`, Daytona, Freestyle) follow
+   changes to the Differently TTL (E0.20).
 6. `diskGiB` is not sent to OpenSandbox; the sandbox gets the runtime's
    default disk while quota and cost use the requested size.
 7. OpenSandbox pools report no capacity, so placement treats a private
