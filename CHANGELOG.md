@@ -6,6 +6,10 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+### Removed
+
+- Removed the unenforced tenant quota field `poolBudgetsPerHour`. Before upgrading, remove it from API requests, server config, setup files and Helm values. Existing stored quotas remain readable. Pool-level monthly budgets continue to control placement.
+
 ### Changed (documentation)
 
 - The setup-file guide and the roadmap record a run against a real stack:

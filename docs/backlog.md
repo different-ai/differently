@@ -377,9 +377,7 @@ nothing. **Why** issues found while documenting the code on 2026-10-28
   when activation waits on tenant quota, not only when no pool is ready.
 - **E0.28 Snapshot quota** (P2). Check `maxSnapshots` atomically and at project
   level too.
-- **E0.29 `poolBudgetsPerHour`** (P2). Enforce it at activation (estimated
-  hourly cost of active sandboxes per pool) or remove it from the API, SDKs and
-  OpenAPI document.
+- ✅ **E0.29 Remove the unenforced hourly pool quota.** Removed from quota writes, setup files, Helm values, the API contract and both SDKs.
 - **E0.30 Adapter regions** (P2). Use adapter-reported `regions` in placement
   or stop reporting them.
 - **E0.31 Custom in-process adapter kinds** (P2). Let `config.Validate` accept

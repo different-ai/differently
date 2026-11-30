@@ -612,7 +612,6 @@ components:
         maxDiskGiB: { type: integer }
         maxTTLSeconds: { type: integer }
         maxSnapshots: { type: integer }
-        poolBudgetsPerHour: { type: object, additionalProperties: { type: number } }
     QuotaUsage:
       type: object
       properties: { activeSandboxes: { type: integer }, queued: { type: integer }, cpu: { type: integer }, memoryMiB: { type: integer }, diskGiB: { type: integer }, snapshots: { type: integer } }

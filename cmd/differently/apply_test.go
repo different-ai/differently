@@ -401,6 +401,7 @@ func TestSetupFileMistakesAreRefusedBeforeTheServerIsAsked(t *testing.T) {
 	// No server: every one of these must fail on the file alone.
 	t.Setenv("DIFFERENTLY_URL", "http://127.0.0.1:1")
 	for name, tc := range map[string]struct{ body, want string }{
+		"retired hourly quota": {"organizations: [{name: acme, quota: {poolBudgetsPerHour: {private: 1}}}]", "unknown field"},
 		"an unknown key":       {"pool:\n  - name: a\n", "unknown field"},
 		"a key in a pool":      {"pools:\n  - name: a\n    adapter: fake\n    trsut: private\n", "unknown field"},
 		"a pool with no name":  {"pools:\n  - adapter: fake\n", "has no name"},

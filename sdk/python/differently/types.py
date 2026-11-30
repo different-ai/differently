@@ -167,7 +167,6 @@ class Quota(TypedDict, total=False):
     maxDiskGiB: int
     maxTTLSeconds: int
     maxSnapshots: int
-    poolBudgetsPerHour: Dict[str, float]
 
 
 class QuotaUsage(TypedDict):

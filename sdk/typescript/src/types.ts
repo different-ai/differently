@@ -250,7 +250,6 @@ export interface Quota {
   maxDiskGiB?: number;
   maxTTLSeconds?: number;
   maxSnapshots?: number;
-  poolBudgetsPerHour?: Record<string, number>;
 }
 
 export interface QuotaUsage {
