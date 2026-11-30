@@ -231,3 +231,25 @@ func TestKilledProcessKeepsEveryAcknowledgedWrite(t *testing.T) {
 		t.Errorf("the store does not go on after the kill: %v", err)
 	}
 }
+
+func TestExistingDatabaseIsPrivateOnReopen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "differently.db")
+	s := open(t, path)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0644); err != nil {
+		t.Fatal(err)
+	}
+	s = open(t, path)
+	defer s.Close()
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		st, err := os.Stat(path + suffix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.Mode().Perm()&0077 != 0 {
+			t.Errorf("%s mode %o", filepath.Base(path+suffix), st.Mode().Perm())
+		}
+	}
+}
