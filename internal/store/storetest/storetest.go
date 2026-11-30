@@ -19,6 +19,7 @@ import (
 func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 	t.Run("ConcurrentAdmissionRespectsQueueLimit", func(t *testing.T) { concurrentAdmission(t, newStore(t)) })
 	t.Run("ConcurrentActivationRespectsQuota", func(t *testing.T) { concurrentActivation(t, newStore(t)) })
+	t.Run("AssignedQueuedSandboxPreventsPoolDeletion", func(t *testing.T) { assignedPool(t, newStore(t)) })
 	t.Run("PoolConcurrencyCap", func(t *testing.T) { poolCap(t, newStore(t)) })
 	t.Run("ReleasedSlotsAndReclaim", func(t *testing.T) { releasedSlots(t, newStore(t)) })
 	t.Run("Idempotency", func(t *testing.T) { idempotency(t, newStore(t)) })
@@ -558,5 +559,27 @@ func projectGuard(t *testing.T, s store.Store) {
 	}
 	if err := s.DeleteProject(ctx, p.ID); !api.IsCode(err, api.CodeConflict) {
 		t.Fatalf("want conflict, got %v", err)
+	}
+}
+
+func assignedPool(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	if err := s.UpsertPool(ctx, api.Pool{Name: "pool"}); err != nil {
+		t.Fatal(err)
+	}
+	_, p := seed(t, s, "tenant")
+	r := sandbox(p, 1)
+	r.Pool = "pool"
+	if _, _, err := s.AdmitSandbox(ctx, r, store.Admission{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeletePool(ctx, "pool"); !api.IsCode(err, api.CodeConflict) {
+		t.Fatalf("assigned queued row: %v", err)
+	}
+	if _, err := s.UpdateSandbox(ctx, r.ID, func(r *store.SandboxRecord) error { r.Pool = ""; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeletePool(ctx, "pool"); err != nil {
+		t.Fatal(err)
 	}
 }
