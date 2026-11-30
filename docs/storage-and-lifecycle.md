@@ -250,7 +250,7 @@ Retention policies for records and snapshots are
 ## 12. Known issues
 
 Tracked in [backlog E0](backlog.md#e0-correctness-and-security-fixes-from-the-code-review)
-unless noted. Items marked **Fixed** were resolved before the initial import.
+unless noted. Resolved items include fixes made during release preparation.
 
 1. **Fixed:** `start` re-reserved CPU and memory without a quota check.
 2. **Fixed:** the reconciler follows instance state: a stopped instance under
@@ -260,7 +260,7 @@ unless noted. Items marked **Fixed** were resolved before the initial import.
 3. **Fixed:** adopting an interrupted provisioning did not set `expiresAt`.
 4. **Fixed:** queue time was added from creation on every activation, so
    retried sandboxes over-reported `queueSeconds`.
-5. Provider TTL backstops (OpenSandbox `timeout`, Daytona, Freestyle) follow
+5. **Fixed.** Provider TTL backstops (OpenSandbox `timeout`, Daytona, Freestyle) follow
    changes to the Differently TTL (E0.20).
 6. `diskGiB` is not sent to OpenSandbox; the sandbox gets the runtime's
    default disk while quota and cost use the requested size.
@@ -268,8 +268,9 @@ unless noted. Items marked **Fixed** were resolved before the initial import.
    OpenSandbox pool as unbounded unless `maxConcurrency` is set; overflow to
    external pools then never triggers while the pool is healthy, and an
    overloaded runtime shows up as `Create` failures.
-8. A terminating sandbox whose backend is gone retries `Delete` forever
-   (E0.22).
+8. An operator can complete termination after permanent backend loss. The
+   [day-2 procedure](deploy/day-2.md#complete-termination-after-permanent-backend-loss)
+   records the decision and explains residual backend resources.
 9. Removed with the node agent, no longer applicable: networking
    not recreated on `start` after a host reboot, the heartbeat-partition grace,
    `pending` VMs left by an agent crash.

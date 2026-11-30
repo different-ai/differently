@@ -171,7 +171,7 @@ advertise it; an operation a backend lacks returns `unsupported_operation`
 | `network.egress-control` | ✅ live with `egress: none` or `allowlist` (Kubernetes runtime) | — | ✅ live; firewall (deny by default; `egress: public` to allow) | As advertised | — |
 | Max size | Server and runtime limits | 4 vCPU / 8 GiB / 10 GiB (provider default); the snapshot sets the size | 32 vCPU / 64 GiB / 256 GiB (plan-dependent); the default snapshot boots at 4 vCPU / 8 GiB / 32 GiB | Plugin limits | Host |
 | Idempotent create | Metadata lookup | Label lookup | Slug derived from sandbox ID | Required by the contract (sandbox ID is the key) | Directory per sandbox ID |
-| Provider-side TTL backstop | `timeout` (≥ 60 s) | `ttlMinutes` | `ttlSeconds` | `ttlSeconds` is passed; plugin's choice | n/a |
+| Provider-side TTL backstop | `timeout` and renew-expiration | `ttlMinutes` at creation, then a timer reset in minutes | `ttlSeconds` from VM creation, updated on TTL change | `ttlSeconds` is passed; plugin's choice | n/a |
 
 "e2e" for `opensandbox` means the [end-to-end suite](../test/e2e/README.md)
 and the [live adapter check](../test/opensandbox/README.md) pass against a

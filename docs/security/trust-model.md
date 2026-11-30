@@ -255,7 +255,7 @@ turns them into steps.
 | Memory snapshot protection | Depends on the runtime; Differently reports the snapshot kind the pool declares | [backlog E18](../backlog.md#e18-fast-sandbox-spike) |
 | Webhooks, SSH gateway, PTY | Missing features, each with its own authentication design | Backlog E10, E7 |
 | OIDC/SSO, key lineage, maximum key lifetime | Keys are standalone; child keys outlive revoked parents; no TTL cap | [backlog E0](../backlog.md#e0-correctness-and-security-fixes-from-the-code-review) |
-| Remote plugin protocol has no tests | Its only tests were the removed node agent's | Backlog E0.34 |
+| Third-party remote plugins require verification | Protocol discovery and the reference HTTP implementation have tests. Each deployed plugin needs its own conformance run. | [Adapter conformance](../acid-test.md) |
 | The secrets key cannot be rotated | Sealed values carry no key version and there is no re-encryption; changing the key means storing every value again | [backlog E23](../backlog.md#e23-provider-credential-follow-ups) |
 | No external vault behind `secret:` | Stored credentials live in Differently's database; vault-held values reach the server only as `file:` mounts | [backlog E23](../backlog.md#e23-provider-credential-follow-ups) |
 | One credential per pool for the whole installation | Every organization's sandboxes on a pool use the same provider account | [backlog E23](../backlog.md#e23-provider-credential-follow-ups) |
@@ -278,8 +278,8 @@ Numbers are kept so earlier references stay valid.
 | 8 | A changed bootstrap token un-revoked the bootstrap key. | **Fixed.** A revoked bootstrap key stays revoked. |
 | 9 | Unbounded responses from the guest agent. | **Obsolete** for the guest; see issue 10 for the same class of problem with OpenSandbox. |
 | 10 | Synchronous exec and file downloads could exceed memory limits or silently truncate a file. | Fixed for OpenSandbox. Combined exec output above 16 MiB and downloads above 100 MiB return an explicit error. |
-| 11 | OpenSandbox's own `timeout` is set from the TTL only at creation; extending the TTL through the API does not extend it, so OpenSandbox can delete the sandbox first. | Open (E0.20). |
-| 12 | A pool registered as `firecracker` through the admin API before the upgrade stays in the store with no adapter; its sandboxes cannot be reached and terminating them retries forever. | Open (E0.22). |
+| 11 | A provider deletion timer could expire before an extended Differently TTL. | OpenSandbox, Daytona and Freestyle update their deadlines after a TTL change. See the [readiness evidence](../release/v0.1.0-readiness.md#implementation-gates). |
+| 12 | A stored pool from the removed Firecracker adapter can have unreachable resources. | Operators can [complete termination after backend loss](../deploy/day-2.md#complete-termination-after-permanent-backend-loss) and must account for surviving backend resources. |
 | 13 | Pool registry changes made through the API reach only the replica that handled the call. That covers adding a pool, `use`, drain, undrain and `PATCH`. Other replicas, including the scheduler leader, keep their old view until restart, so a switch or drain may not take effect where placement happens. Credential values are re-read on every replica. Found by reading `internal/pools`; not reproduced. | **Fixed.** Every replica re-reads the pool registry on each refresh (about 5 s). |
 | 14 | `secret.put` and `secret.delete` are not among the trust report's `recentAdminActions`. `pool.update` does not record a changed `credentialRef`. The trust report's `limitations` still describes backend credentials as environment variables or files only. | **Fixed.** |
 

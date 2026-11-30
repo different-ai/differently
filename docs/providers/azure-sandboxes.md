@@ -98,7 +98,7 @@ data-plane endpoint and to `login.microsoftonline.com`.
 - **Idempotent create**: sandbox IDs are assigned by Azure. The adapter looks
   for the label `dly-sandbox=<id>` first, then creates with `dly-sandbox` and
   `dly-installation` labels. Two creates racing could make two sandboxes; the
-  reconciler does not yet catch duplicates (backlog E0.21).
+  reconciler removes extra owned references after placement (E0.21).
 - **List** uses the label selector `dly-installation=<id>`, follows
   `nextLink`, and re-checks the label locally.
 - **Resources** are sent only when the request sets CPU; otherwise Azure's
