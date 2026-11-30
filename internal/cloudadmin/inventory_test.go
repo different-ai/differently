@@ -82,3 +82,15 @@ func TestUntaggedVaultExposesOnlyMarkedSecretMetadata(t *testing.T) {
 		t.Fatal(rows, err)
 	}
 }
+
+func TestAdapterOwnershipConventions(t *testing.T) {
+	e, install := ownership(rawResource{Tags: map[string]string{"dly-installation": "inst_old"}})
+	if e != "Ownership metadata" || install != "inst_old" {
+		t.Fatal(e, install)
+	}
+	for name, want := range map[string]bool{"dly:inst_a:sbx_1": true, "dly:snapshot": false, "dly::unrelated": false} {
+		if named(name) != want {
+			t.Errorf("name %q should match: %v", name, want)
+		}
+	}
+}

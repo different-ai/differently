@@ -20,6 +20,8 @@ differently cloud inventory -o json
 
 Use `managed-by=differently` and a stable `differently-installation` identifier such as `sandbox-eu` on dedicated resources. Either the ownership marker or the installation identifier identifies a resource. On Azure, a tagged **dedicated resource group** also identifies resources inside it. Tag individual resources in a shared group. On Google Cloud, use resource labels where the service supports them. The cloud retains these markers across workstation changes.
 
+The scan also recognizes the Azure sandbox adapter’s `dly-installation` label when the provider exposes it as a resource tag. The Google sandbox adapter’s `dly:<installation>:<sandbox>` display names are candidates when indexed. Sandbox runtime records are available through the connected Differently server.
+
 Older names such as `differently`, `differently-*` and `dly-*` appear under **Possible matches**. Review their ownership before tagging them. An unmarked resource with an unrelated name needs an operator to identify it. Access to the scan does not establish permission to change a resource.
 
 Azure reads Resource Manager inventory and provisioning state. For visible Key Vaults it also lists secret metadata using separate data-plane permissions. Google searches the resource types indexed by Cloud Asset Inventory and uses each scanned project for the request. A cloud may omit a state, restrict visible resources or take time to reflect a change. The coverage row reports an unsuccessful or partial request. [Azure resource inventory](https://learn.microsoft.com/en-us/rest/api/resources/resources/list?view=rest-resources-2021-04-01) · [Cloud Asset Inventory search and permissions](https://docs.cloud.google.com/asset-inventory/docs/search-resources)

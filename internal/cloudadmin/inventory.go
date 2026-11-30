@@ -49,12 +49,20 @@ type rawResource struct {
 
 func named(name string) bool {
 	s := strings.ToLower(name)
+	if strings.HasPrefix(s, "dly:") {
+		installation, sandbox, ok := strings.Cut(s[len("dly:"):], ":")
+		return ok && installation != "" && sandbox != ""
+	}
 	return s == "differently" || strings.HasPrefix(s, "differently-") || strings.HasPrefix(s, "dly-")
 }
 
 func ownership(r rawResource) (string, string) {
-	if r.Tags[ownershipKey] == "differently" || r.Tags[installationKey] != "" {
-		return "Ownership metadata", r.Tags[installationKey]
+	installation := r.Tags[installationKey]
+	if installation == "" {
+		installation = r.Tags["dly-installation"]
+	}
+	if r.Tags[ownershipKey] == "differently" || installation != "" {
+		return "Ownership metadata", installation
 	}
 	if named(r.Name) {
 		return nameEvidence, ""
@@ -235,8 +243,8 @@ func (m *Manager) azureResources(ctx context.Context, sub string) ([]Resource, e
 							secret.State = "Disabled"
 						}
 					}
-					ownership, install := ownership(secret)
-					add(secret, ownership, install)
+					evidence, install := ownership(secret)
+					add(secret, evidence, install)
 				}
 			}
 		}
@@ -264,7 +272,7 @@ func (m *Manager) googleResources(ctx context.Context, project string) ([]Resour
 		Labels                                        map[string]string
 	}
 	err := m.read(ctx, &assets, "gcloud", "asset", "search-all-resources", "--scope=projects/"+project, "--project="+project,
-		"--query=labels.managed-by:differently OR labels.differently-installation:* OR name:differently* OR name:dly* OR displayName:differently* OR displayName:dly*",
+		"--query=labels.managed-by:differently OR labels.differently-installation:* OR labels.dly-installation:* OR name:differently* OR name:dly* OR displayName:differently* OR displayName:dly*",
 		"--read-mask=name,displayName,assetType,location,labels,state", "--format=json", "--quiet")
 	if err != nil {
 		return nil, fmt.Errorf("Could not read Cloud Asset Inventory. Check that the API is enabled and this account can search the project.")
