@@ -359,10 +359,7 @@ nothing. **Why** issues found while documenting the code on 2026-10-28
 
 - **E0.24 Make the jailer switch honest.** *Obsolete: the agent and
   its `--jailer` flag were removed.*
-- **E0.25 Adapter protocol version check** (P1). `adapterhttp.Client` checks
-  `Differently-Adapter-Protocol` and `info.protocol` on discovery and marks the
-  pool unhealthy on an unknown major version. *Acceptance:* test with a server
-  answering protocol `2`.
+- ✅ **E0.25 Adapter protocol version check.** Discovery checks both the response header and the advertised protocol before accepting capabilities. The five rejection cases are covered by TestCapabilitiesRejectsIncompatibleDiscovery.
 - **E0.26 Admin reconcile only on the leader** (P2). `POST
   /v1/admin/reconcile` returns `409` (with the leader's identity if known) on a
   non-leader, or forwards. *Acceptance:* no concurrent reconcile passes in a
