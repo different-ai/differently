@@ -9,8 +9,8 @@ metadata:
 spec:
   replicas: {{ .Values.server.replicas }}
   revisionHistoryLimit: 5
-  {{- if eq (include "differently.storeDriver" .) "memory" }}
-  # The in-memory store cannot be shared, so never run two pods at once.
+  {{- if ne (include "differently.storeDriver" .) "postgres" }}
+  # Local stores have a single writer, so never run two pods at once.
   strategy:
     type: Recreate
   {{- else }}
@@ -153,7 +153,12 @@ spec:
           configMap:
             name: {{ include "differently.configName" . }}
         - name: data
+          {{- if has (include "differently.storeDriver" .) (list "file" "sqlite") }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.server.dataClaim | quote }}
+          {{- else }}
           emptyDir: {}
+          {{- end }}
         - name: tmp
           emptyDir: {}
         {{- with .Values.server.extraVolumes }}
