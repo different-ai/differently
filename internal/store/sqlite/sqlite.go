@@ -464,7 +464,7 @@ func (s *Store) ListPools(ctx context.Context) ([]api.Pool, error) {
 func (s *Store) DeletePool(ctx context.Context, name string) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
 		var busy string
-		err := tx.QueryRowContext(ctx, "SELECT id FROM sandboxes WHERE pool = ?1 AND status NOT IN ('terminated','failed','queued') LIMIT 1", name).Scan(&busy)
+		err := tx.QueryRowContext(ctx, "SELECT id FROM sandboxes WHERE pool = ?1 AND status NOT IN ('terminated','failed') LIMIT 1", name).Scan(&busy)
 		if err == nil {
 			return api.Errorf(api.CodeConflict, "pool %s still hosts sandbox %s; drain it first", name, busy)
 		}
