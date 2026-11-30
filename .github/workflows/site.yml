@@ -45,6 +45,8 @@ concurrency:
 
 jobs:
   build:
+    outputs:
+      release_available: ${{ steps.release.outputs.available }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -61,13 +63,25 @@ jobs:
       # Syncs docs/, SDK READMEs, the OpenAPI spec and CLI help, compiles the simulator to WebAssembly, builds, and validates every internal link.
       - run: npm run build
         working-directory: site
+      - name: Check the release named by the install guide
+        id: release
+        if: github.event_name != 'pull_request'
+        run: |
+          image=$(test/compose/check.sh --default-image)
+          tag="v${image##*:}"
+          status=$(curl -sS -o /dev/null -w '%{http_code}' "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/$tag")
+          case "$status" in
+            200) echo 'available=true' >> "$GITHUB_OUTPUT" ;;
+            404) echo "::notice::Keeping the published install guide until $tag is available." ;;
+            *) echo "::error::Release lookup for $tag returned HTTP $status"; exit 1 ;;
+          esac
       - uses: actions/upload-pages-artifact@v5
         if: github.event_name != 'pull_request'
         with:
           path: site/dist
 
   deploy:
-    if: github.event_name != 'pull_request'
+    if: needs.build.outputs.release_available == 'true'
     needs: build
     runs-on: ubuntu-latest
     permissions:

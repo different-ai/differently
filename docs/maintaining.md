@@ -220,9 +220,9 @@ What the releases so far have shown:
   `docs/deploy/docker.md` (`make compose-lint` fails when they differ; CI's
   published-image job skips itself, with a notice, until the tag is pushed)
   and the version strings in the docs and on the website
-  (`site/src/pages/index.astro`). Merge it and push
-  the tag one after the other, so the website never names a release that
-  is not published yet.
+  (`site/src/pages/index.astro`). Pages keeps the previous install guide while the named release is unpublished.
+  After the signed tag workflow finishes publishing the archives and images, run
+  `gh workflow run site.yml --ref pre-release` to publish the matching guide.
 - The website publishes from `pre-release`, so a page can describe a command
   before any release has it, while `install.sh` still installs the latest
   release. Such a page carries a version note saying what to type with that
