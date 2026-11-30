@@ -11,6 +11,7 @@ import (
 	"github.com/different-ai/differently/internal/auth"
 	"github.com/different-ai/differently/internal/config"
 	"github.com/different-ai/differently/internal/id"
+	"github.com/different-ai/differently/internal/scheduler"
 	"github.com/different-ai/differently/internal/store"
 	"github.com/different-ai/differently/internal/version"
 	"github.com/different-ai/differently/pkg/api"
@@ -540,7 +541,8 @@ func (s *Server) usePool(w http.ResponseWriter, r *http.Request, p auth.Principa
 
 func (s *Server) forceTerminate(w http.ResponseWriter, r *http.Request, p auth.Principal) error {
 	var req struct {
-		Reason string `json:"reason"`
+		Reason      string `json:"reason"`
+		SkipBackend bool   `json:"skipBackend,omitempty"`
 	}
 	if err := decode(r, &req); err != nil {
 		return err
@@ -549,12 +551,53 @@ func (s *Server) forceTerminate(w http.ResponseWriter, r *http.Request, p auth.P
 	if err != nil {
 		return err
 	}
+	if req.SkipBackend {
+		return s.completeTermination(w, r, p, rec, strings.TrimSpace(req.Reason))
+	}
 	out, err := s.markTerminating(r.Context(), rec.ID, "terminated by operator: "+req.Reason)
 	if err != nil {
 		return err
 	}
 	s.audit(r, p, "admin.sandbox_terminate", rec.ID, rec.OrgID, rec.ProjectID, map[string]string{"reason": req.Reason})
 	writeJSON(w, http.StatusAccepted, out.Sandbox)
+	return nil
+}
+
+// completeTermination records the operator's decision before releasing quota.
+// A backend that later returns is still subject to normal orphan reconciliation.
+func (s *Server) completeTermination(w http.ResponseWriter, r *http.Request, p auth.Principal, rec store.SandboxRecord, reason string) error {
+	if reason == "" {
+		return api.Errorf(api.CodeInvalidRequest, "skipBackend requires a reason")
+	}
+	if rec.Status == api.StatusTerminated {
+		writeJSON(w, http.StatusOK, rec.Sandbox)
+		return nil
+	}
+	if rec.Status != api.StatusTerminating {
+		return api.Errorf(api.CodeInvalidState, "sandbox must already be terminating")
+	}
+	ctx := r.Context()
+	ev := api.AuditEvent{Actor: p.Actor(), Action: "admin.sandbox_abandon", OrgID: rec.OrgID, ProjectID: rec.ProjectID, Resource: rec.ID, RequestID: requestID(r), Details: map[string]string{"reason": reason, "pool": rec.Pool, "ref": rec.BackendRef}}
+	if err := s.Audit.Require(ctx, ev); err != nil {
+		return api.Errorf(api.CodeProviderUnavailable, "could not record the operator termination decision")
+	}
+	out, err := s.Store.UpdateSandbox(ctx, rec.ID, func(x *store.SandboxRecord) error {
+		if x.Status == api.StatusTerminated {
+			return nil
+		}
+		if x.Status != api.StatusTerminating || x.BackendRef != rec.BackendRef || x.Pool != rec.Pool {
+			return api.Errorf(api.CodeConflict, "sandbox changed during termination")
+		}
+		now := s.now()
+		scheduler.StopClock(x, now)
+		x.Status, x.EndedAt, x.UpdatedAt = api.StatusTerminated, &now, now
+		x.StatusReason = "operator completed termination without backend confirmation: " + reason
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, out.Sandbox)
 	return nil
 }
 

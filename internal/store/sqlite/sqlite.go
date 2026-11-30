@@ -89,12 +89,19 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	}
 	// Create the file ourselves so it is the owner's alone; SQLite gives its
 	// journal files the same mode.
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		lock.Close()
-		return nil, err
+	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+		flags := os.O_RDWR
+		if suffix == "" {
+			flags |= os.O_CREATE
+		}
+		if err := privateFile(path+suffix, flags); err != nil {
+			if suffix != "" && errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			lock.Close()
+			return nil, err
+		}
 	}
-	f.Close()
 
 	// WAL lets reads go on beside the one writer. synchronous=FULL syncs
 	// every commit: a call that returned is on disk.
@@ -116,6 +123,27 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
 	return &Store{db: db, lock: lock}, nil
+}
+
+// SQLite derives new sidecar modes from the main database. Existing files
+// (including a restored WAL) need their own mode corrected before opening.
+func privateFile(path string, flags int) error {
+	f, err := os.OpenFile(path, flags, 0600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !st.Mode().IsRegular() {
+		return fmt.Errorf("%s must be a regular SQLite file", path)
+	}
+	if st.Mode().Perm() != 0600 {
+		return f.Chmod(0600)
+	}
+	return nil
 }
 
 // Migrate applies pending migrations.

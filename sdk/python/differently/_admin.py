@@ -277,9 +277,9 @@ class Admin:
         """Verifies the hash chain of the whole audit log."""
         return self._http.json("GET", "/v1/admin/audit/verify")
 
-    def terminate_sandbox(self, sandbox_id: str, *, reason: Optional[str] = None) -> SandboxInfo:
+    def terminate_sandbox(self, sandbox_id: str, *, reason: Optional[str] = None, skip_backend: Optional[bool] = None) -> SandboxInfo:
         """Terminates any tenant's sandbox."""
-        body: Any = compact(reason=reason)
+        body: Any = compact(reason=reason, skipBackend=skip_backend)
         return self._http.json("POST", f"/v1/admin/sandboxes/{path_segment(sandbox_id)}/terminate", json=body)
 
     def reconcile(self) -> None:
