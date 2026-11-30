@@ -4,7 +4,7 @@ export interface NavGroup { label?: string; items: NavItem[] }
 
 export const nav: NavGroup[] = [
   { items: [
-    { id: 'home', label: 'Home', href: '', icon: 'home' },
+    { id: 'home', label: 'Summary', href: '', icon: 'home' },
     { id: 'api-keys', label: 'API keys', href: 'api-keys/', icon: 'key' },
   ] },
   { label: 'Sandboxes', items: [

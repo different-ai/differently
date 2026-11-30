@@ -88,7 +88,8 @@ differently run -- echo hello                                           # in a s
 `run` creates a sandbox, runs the command in it and deletes it. Dev mode
 keeps state in memory and runs commands **on your machine with no
 isolation**: it is for learning the API, CLI and SDKs, not for code you do
-not trust. The dashboard is at <http://localhost:8080/dashboard/>.
+not trust. Open the deployment summary with `differently summary`, or sign in to the
+built-in dashboard at <http://localhost:8080/dashboard/>.
 
 **With a coding agent.** Paste this into Claude Code, Codex, Cursor or any
 agent that can run commands:

@@ -1,7 +1,4 @@
-// The local admin's page. It reads two things from the server the CLI
-// started on this machine: what `differently discover` finds, and what the
-// configured orchestrator says. It changes nothing.
-"use strict";
+import { mountSummary } from "/dashboard/summary.js";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
@@ -19,29 +16,6 @@ function nextStep(next) {
   if (!m) return `<code>${esc(next)}</code>`;
   const link = `<a href="${esc(m[2])}" target="_blank" rel="noreferrer">${esc(m[2].replace(/^https?:\/\//, ""))}</a>`;
   return m[1] ? `<code>${esc(m[1])}</code> · ${link}` : link;
-}
-
-async function orchestrator() {
-  const box = $("#orchestrator");
-  let o;
-  try { o = await get("/local/orchestrator"); } catch (e) { box.innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
-  if (!o.reachable) {
-    box.innerHTML = `<div class="notice"><strong>None is running at <code>${esc(o.url)}</code>.</strong>
-      You do not need one to see what you have. Without one, nothing routes sandboxes, enforces placement policy or quotas, or keeps an audit record.</div>
-      <p class="tag">To try one on this machine: <code>differently-server --dev</code>, then “Look again”. To use another: <code>differently login</code>.</p>`;
-    return;
-  }
-  const facts = [["Address", `<code>${esc(o.url)}</code>`], ["Version", esc(o.version)], ["Installation", esc(o.installation || "—")]];
-  if (!o.authenticated) {
-    box.innerHTML = `<dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl><div class="notice"><strong>It answers, but this CLI cannot sign in:</strong> ${esc(o.problem)}</div>`;
-    return;
-  }
-  facts.push(["Signed in as", `<code>${esc(o.keyId)}</code> <span class="tag">${esc((o.scopes || []).join(", "))}</span>`]);
-  const pools = o.pools.length
-    ? table(["Pool", "Trust", "Health"], o.pools.map((p) => [`<code>${esc(p.pool)}</code>`, esc(p.trust), `<span class="${p.health === "healthy" ? "ok" : "warn"}">${esc(p.health)}</span>`]))
-    : "<p class='tag'>It has no pools yet, so it has nowhere to run a sandbox.</p>";
-  box.innerHTML = `<dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>${pools}
-    <p><a class="button" href="/dashboard/">Open its dashboard</a> <span class="tag">sandboxes, keys, pools, audit and the trust report, with this CLI's key</span></p>`;
 }
 
 async function machine() {
@@ -104,9 +78,32 @@ async function applySetup(plan) {
     ? `<div class="notice"><strong>${out.applied ? `Applied ${out.applied}, then stopped.` : "Not applied."}</strong> ${esc(out.problem)}</div>`
     : `<div class="notice"><strong>Applied ${out.applied} change${out.applied === 1 ? "" : "s"}.</strong></div>`;
   if (out.setup) showSetup(out.setup, note); else { await setup(); $("#setup").insertAdjacentHTML("afterbegin", note); }
-  orchestrator();
 }
 
-function look() { orchestrator(); setup(); machine(); }
-$("#refresh").addEventListener("click", look);
-look();
+async function snapshot() {
+  const s = await get("/local/orchestrator");
+  $("#activity-link").hidden = !s.authenticated || !s.scopes?.some(scope => ["admin", "org:admin", "sandboxes:read"].includes(scope));
+  $("#manage-link").hidden = $("#activity-link").hidden;
+  if (!s.reachable) s.problem = `No server answered at ${s.url}. For a local trial, start differently-server --dev and refresh.`;
+  else if (!s.authenticated && (!s.hasKey || s.problem?.includes("refused"))) s.problem = "Sign in with differently login, then restart differently summary to use the saved key.";
+  return s;
+}
+
+function navigate() {
+  const pages = { summary: "Summary", "setup-file": "Setup file", machine: "This machine" };
+  const hash = location.hash.slice(1);
+  const page = Object.hasOwn(pages, hash) ? hash : "summary";
+  $("#place").textContent = pages[page];
+  for (const id of Object.keys(pages)) {
+    $("#" + id).hidden = id !== page;
+    const link = document.querySelector(`nav a[href="#${id}"]`);
+    if (id === page) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
+  }
+  if (page === "summary") mountSummary($("#summary"), snapshot);
+  if (page === "setup-file") setup();
+  if (page === "machine") machine();
+}
+$("#refresh-setup").addEventListener("click", setup);
+$("#refresh-machine").addEventListener("click", machine);
+window.addEventListener("hashchange", navigate);
+navigate();

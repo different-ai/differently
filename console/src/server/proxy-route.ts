@@ -13,15 +13,16 @@ const returned = ['content-type', 'content-disposition', 'content-security-polic
 const problem = (status: number, code: string, message: string) => Response.json({ error: { code, message } }, { status });
 
 /**
- * Forwards /api/v1/* and /api/version to Differently for signed-in people,
+ * Forwards /api/v1/*, /api/version and GET /api/readyz to Differently for signed-in people,
  * with the key only this server holds (DIFFERENTLY_API_KEY). Differently
  * can stay on a private network or behind a tunnel; browsers never see it.
  */
 export const ALL: APIRoute = async ({ request, params, url }) => {
-  // Check the path after resolving it, so an encoded "..%2F" cannot reach anything but /version and /v1/*.
+  // Check the path after resolving it, so an encoded "..%2F" stays within the allowed API routes.
   const dest = new URL(`${params.path ?? ''}${url.search}`, root);
   const rel = dest.pathname.startsWith(root.pathname) ? dest.pathname.slice(root.pathname.length) : '';
-  if (dest.origin !== root.origin || (rel !== 'version' && !rel.startsWith('v1/'))) return problem(404, 'not_found', `no console route for ${url.pathname}`);
+  const readiness = rel === 'readyz' && request.method === 'GET';
+  if (dest.origin !== root.origin || (!readiness && rel !== 'version' && !rel.startsWith('v1/'))) return problem(404, 'not_found', `no console route for ${url.pathname}`);
   // The session is a cookie, so refuse writes sent from another origin.
   const origin = request.headers.get('origin');
   if (request.method !== 'GET' && request.method !== 'HEAD' && origin && origin !== url.origin && origin !== publicOrigin) return problem(403, 'permission_denied', 'cross-origin request refused');

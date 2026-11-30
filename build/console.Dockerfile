@@ -11,6 +11,7 @@ COPY site/src/data/providers.ts site/src/data/providers.ts
 COPY site/public/providers site/public/providers
 COPY console/package.json console/package-lock.json console/
 RUN cd console && npm ci --no-audit --no-fund
+COPY internal/dashboard/static/summary.* internal/dashboard/static/
 COPY console console
 RUN cd console && npm run build:server
 

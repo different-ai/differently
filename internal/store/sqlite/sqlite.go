@@ -29,6 +29,7 @@ import (
 	"github.com/different-ai/differently/internal/id"
 	"github.com/different-ai/differently/internal/store"
 	"github.com/different-ai/differently/internal/store/lockfile"
+	"github.com/different-ai/differently/internal/store/sqltransfer"
 	"github.com/different-ai/differently/pkg/api"
 )
 
@@ -464,7 +465,7 @@ func (s *Store) ListPools(ctx context.Context) ([]api.Pool, error) {
 func (s *Store) DeletePool(ctx context.Context, name string) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
 		var busy string
-		err := tx.QueryRowContext(ctx, "SELECT id FROM sandboxes WHERE pool = ?1 AND status NOT IN ('terminated','failed','queued') LIMIT 1", name).Scan(&busy)
+		err := tx.QueryRowContext(ctx, "SELECT id FROM sandboxes WHERE pool = ?1 AND status NOT IN ('terminated','failed') LIMIT 1", name).Scan(&busy)
 		if err == nil {
 			return api.Errorf(api.CodeConflict, "pool %s still hosts sandbox %s; drain it first", name, busy)
 		}
@@ -899,3 +900,12 @@ func (s *Store) ListAudit(ctx context.Context, f store.AuditFilter) ([]api.Audit
 func (s *Store) TryLeader(context.Context) (bool, error) { return true, nil }
 
 var _ store.Store = (*Store)(nil)
+
+func (s *Store) Export(ctx context.Context) ([]store.Change, error) {
+	db := s.db
+	return sqltransfer.Export(ctx, db)
+}
+func (s *Store) Import(ctx context.Context, records []store.Change) error {
+	db := s.db
+	return sqltransfer.Import(ctx, db, records, false)
+}

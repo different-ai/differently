@@ -20,7 +20,7 @@ when you want the admin UI hosted somewhere else, or want to change it.
 | Server-side setting | `cors.allowedOrigins` when the console is on another origin | None; the console server calls Differently |
 
 Both modes build the same pages. Server mode adds two routes: `/api/auth/*`
-for Better Auth, and `/api/*`, which forwards `/version` and `/v1/*` to
+for Better Auth, and `/api/*`, which forwards `/version`, `GET /readyz` and `/v1/*` to
 Differently with the server's key after checking the session.
 
 ## Static
@@ -44,7 +44,9 @@ cors:
 ```
 
 Origins must be exact (`scheme://host[:port]`, no wildcard and no path). CORS
-covers `/v1/*`, `/version` and `/openapi.yaml`, nothing else.
+covers `/v1/*`, `/version` and `/openapi.yaml`. The summary shows state-store
+readiness on same-origin and server-mode connections. Use `differently summary`
+to read it from a static console deployment on a separate origin.
 
 Any script on the page can read the key, so give the console its own origin,
 add no third-party scripts, and set a Content-Security-Policy on the host if

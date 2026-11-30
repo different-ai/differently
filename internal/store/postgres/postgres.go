@@ -19,10 +19,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/different-ai/differently/internal/audit"
 	"github.com/different-ai/differently/internal/id"
 	"github.com/different-ai/differently/internal/store"
+	"github.com/different-ai/differently/internal/store/sqltransfer"
 	"github.com/different-ai/differently/pkg/api"
 )
 
@@ -371,7 +373,7 @@ func (s *Store) DeletePool(ctx context.Context, name string) error {
 			return err
 		}
 		var busy string
-		err := tx.QueryRow(ctx, "SELECT id FROM sandboxes WHERE pool = $1 AND status NOT IN ('terminated','failed','queued') LIMIT 1", name).Scan(&busy)
+		err := tx.QueryRow(ctx, "SELECT id FROM sandboxes WHERE pool = $1 AND status NOT IN ('terminated','failed') LIMIT 1", name).Scan(&busy)
 		if err == nil {
 			return api.Errorf(api.CodeConflict, "pool %s still hosts sandbox %s; drain it first", name, busy)
 		}
@@ -853,3 +855,14 @@ func (s *Store) TryLeader(ctx context.Context) (bool, error) {
 }
 
 var _ store.Store = (*Store)(nil)
+
+func (s *Store) Export(ctx context.Context) ([]store.Change, error) {
+	db := stdlib.OpenDBFromPool(s.pool)
+	defer db.Close()
+	return sqltransfer.Export(ctx, db)
+}
+func (s *Store) Import(ctx context.Context, records []store.Change) error {
+	db := stdlib.OpenDBFromPool(s.pool)
+	defer db.Close()
+	return sqltransfer.Import(ctx, db, records, true)
+}

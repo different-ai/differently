@@ -782,6 +782,23 @@ func (s *Scheduler) nudge(ctx context.Context) {
 	s.Wake()
 }
 
+// ManualReconcile uses the same leadership and in-process guard as the timer.
+func (s *Scheduler) ManualReconcile(ctx context.Context) error {
+	leader, err := s.Store.TryLeader(ctx)
+	if err != nil {
+		return err
+	}
+	if !leader {
+		return api.Errorf(api.CodeConflict, "retry on the scheduler leader")
+	}
+	if !s.reconciling.CompareAndSwap(false, true) {
+		return api.Errorf(api.CodeConflict, "a reconciliation is already running")
+	}
+	defer s.reconciling.Store(false)
+	s.Reconcile(ctx)
+	return nil
+}
+
 // Reconcile corrects drift between the store and every healthy pool.
 func (s *Scheduler) Reconcile(ctx context.Context) {
 	poolsList, err := s.Store.ListPools(ctx)
@@ -862,11 +879,20 @@ func (s *Scheduler) reconcilePool(ctx context.Context, pool string, a adapter.Ex
 				// Created before a crash: adopt it, unless it was deleted
 				// since the list was read (the terminator then needs the ref).
 				adopted := false
-				_, _ = s.Store.UpdateSandbox(ctx, rec.ID, func(r *store.SandboxRecord) error {
-					r.BackendRef = in.Ref
-					if adopted = r.Status == api.StatusProvisioning; !adopted {
+				_, err := s.Store.UpdateSandbox(ctx, rec.ID, func(r *store.SandboxRecord) error {
+					if r.Pool != pool || (r.BackendRef != "" && r.BackendRef != in.Ref) {
 						return nil
 					}
+					if r.Status == api.StatusTerminating {
+						// A deletion racing provisioning still needs the backend reference.
+						r.BackendRef = in.Ref
+						return nil
+					}
+					if r.Status != api.StatusProvisioning {
+						return nil
+					}
+					adopted = true
+					r.BackendRef = in.Ref
 					r.Status, r.RunningSince, r.UpdatedAt = api.StatusRunning, &now, now
 					if r.StartedAt == nil {
 						r.StartedAt = &now
@@ -877,7 +903,7 @@ func (s *Scheduler) reconcilePool(ctx context.Context, pool string, a adapter.Ex
 					}
 					return nil
 				})
-				if adopted {
+				if err == nil && adopted {
 					metrics.Reconciled.WithLabelValues("adopted", pool).Inc()
 				}
 			} else if stale {

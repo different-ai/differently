@@ -30,7 +30,7 @@ const serverRoutes = {
 };
 
 /**
- * In static development, forwards /v1 and /version to Differently so the
+ * In static development, forwards /v1, /readyz and /version to Differently so the
  * console and the API share an origin and no CORS setup is needed.
  */
 /** @type {import('vite').Plugin} */
@@ -44,7 +44,7 @@ const devForward = {
     const lib = target.protocol === 'https:' ? https : http;
     server.middlewares.use((req, res, next) => {
       const path = req.url ?? '';
-      if (!(path.startsWith('/v1/') || path === '/version' || path.startsWith('/version?'))) return next();
+      if (!(path.startsWith('/v1/') || (path === '/readyz' && req.method === 'GET') || path === '/version' || path.startsWith('/version?'))) return next();
       const upstream = lib.request(
         { protocol: target.protocol, hostname: target.hostname, port: target.port, method: req.method, path: target.pathname.replace(/\/$/, '') + path, headers: { ...req.headers, host: target.host } },
         (r) => { res.writeHead(r.statusCode ?? 502, r.headers); r.pipe(res); },

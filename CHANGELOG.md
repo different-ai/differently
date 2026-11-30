@@ -6,6 +6,12 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+### Added
+
+- `differently summary` opens the self-hosted deployment summary. Use
+  `-o json` for a single snapshot. The built-in dashboard and hosted console
+  also open on service health and pool capacity.
+
 ### Removed
 
 - Removed the unenforced tenant quota field `poolBudgetsPerHour`. Before upgrading, remove it from API requests, server config, setup files and Helm values. Existing stored quotas remain readable. Pool-level monthly budgets continue to control placement.

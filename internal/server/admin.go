@@ -48,7 +48,9 @@ func (s *Server) adminRoutes(authed func(string, handlerFunc)) {
 	s.registerStacks(admin)
 	s.registerTemplates(admin)
 	admin("POST /v1/admin/reconcile", func(w http.ResponseWriter, r *http.Request, p auth.Principal) error {
-		s.Scheduler.Reconcile(r.Context())
+		if err := s.Scheduler.ManualReconcile(r.Context()); err != nil {
+			return err
+		}
 		s.audit(r, p, "admin.reconcile", "installation", "", "", nil)
 		writeJSON(w, 200, map[string]bool{"ok": true})
 		return nil

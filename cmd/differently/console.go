@@ -58,13 +58,23 @@ type orchestratorStatus struct {
 	KeyID         string             `json:"keyId,omitempty"`
 	Scopes        []string           `json:"scopes,omitempty"`
 	Problem       string             `json:"problem,omitempty"`
+	Store         string             `json:"store"`
+	PoolProblem   string             `json:"poolProblem,omitempty"`
 	Pools         []orchestratorPool `json:"pools"`
 }
 
 type orchestratorPool struct {
-	Pool   string `json:"pool"`
-	Trust  string `json:"trust"`
-	Health string `json:"health"`
+	Pool           string            `json:"pool"`
+	Trust          string            `json:"trust"`
+	Health         string            `json:"health"`
+	Adapter        string            `json:"adapter"`
+	Region         string            `json:"region,omitempty"`
+	Enabled        bool              `json:"enabled"`
+	Draining       bool              `json:"draining"`
+	Active         *int              `json:"active,omitempty"`
+	MaxConcurrency int               `json:"maxConcurrency,omitempty"`
+	Capacity       *api.PoolCapacity `json:"capacity,omitempty"`
+	CheckedAt      time.Time         `json:"checkedAt,omitzero"`
 }
 
 // localAdmin serves the local admin for one run of `differently console`.
@@ -109,13 +119,14 @@ func (a *localAdmin) handler() http.Handler {
 		writeLocalJSON(w, discover(r.Context()))
 	})
 	mux.HandleFunc("GET /local/orchestrator", func(w http.ResponseWriter, r *http.Request) {
-		writeLocalJSON(w, a.orchestrator(r.Context()))
+		writeLocalJSON(w, readDeployment(r.Context(), a.orch))
 	})
 	mux.HandleFunc("GET /local/setup", a.getSetup)
 	mux.HandleFunc("POST /local/setup/apply", a.applySetup)
 	proxy := a.proxy()
 	mux.Handle("/v1/", proxy)
 	mux.Handle("GET /version", proxy)
+	mux.Handle("GET /readyz", proxy)
 	return a.guard(http.NewCrossOriginProtection().Handler(mux))
 }
 
@@ -213,38 +224,69 @@ func (a *localAdmin) proxy() http.Handler {
 	}
 }
 
-// orchestrator asks the configured orchestrator who it is and what it has.
+// readDeployment asks the configured orchestrator who it is and what it has.
 // One that does not answer is a normal state here, not an error.
-func (a *localAdmin) orchestrator(ctx context.Context) orchestratorStatus {
-	st := orchestratorStatus{URL: a.orch.URL, HasKey: a.orch.APIKey != "", Pools: []orchestratorPool{}}
+func readDeployment(ctx context.Context, orch settings) orchestratorStatus {
+	st := orchestratorStatus{URL: orch.URL, HasKey: orch.APIKey != "", Store: "unknown", Pools: []orchestratorPool{}}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	c := client.New(a.orch.URL, a.orch.APIKey)
+	c := client.New(orch.URL, orch.APIKey)
 	c.Retries = 0
 	var v api.VersionInfo
 	if err := c.Do(ctx, "GET", "/version", nil, &v); err != nil {
-		st.Problem = "nothing answers at " + a.orch.URL
+		st.Problem = "nothing answers at " + orch.URL
 		return st
 	}
 	st.Reachable, st.Version, st.Installation = true, v.Version, v.Installation
+	var ready struct{ Status string }
+	if err := c.Do(ctx, "GET", "/readyz", nil, &ready); err == nil && ready.Status == "ready" {
+		st.Store = "ready"
+	} else if api.IsCode(err, api.CodeProviderUnavailable) {
+		st.Store = "unavailable"
+	}
 	if !st.HasKey {
 		st.Problem = "no key is saved for it; run: differently login"
 		return st
 	}
 	var me struct {
-		KeyID  string   `json:"keyId"`
-		Scopes []string `json:"scopes"`
+		Operator bool     `json:"operator"`
+		KeyID    string   `json:"keyId"`
+		Scopes   []string `json:"scopes"`
 	}
 	if err := c.Do(ctx, "GET", "/v1/me", nil, &me); err != nil {
-		st.Problem = "it refused the saved key; run: differently login"
+		if api.IsCode(err, api.CodeUnauthenticated) {
+			st.Problem = "it refused the saved key; run: differently login"
+		} else {
+			st.Problem = "could not check the saved key"
+		}
 		return st
 	}
 	st.Authenticated, st.KeyID, st.Scopes = true, me.KeyID, me.Scopes
-	var caps struct {
-		Items []orchestratorPool `json:"items"`
-	}
-	if err := c.Do(ctx, "GET", "/v1/capabilities", nil, &caps); err == nil && caps.Items != nil {
-		st.Pools = caps.Items
+	if me.Operator {
+		var list api.List[api.Pool]
+		if err := c.Do(ctx, "GET", "/v1/admin/pools", nil, &list); err != nil || list.Items == nil {
+			st.PoolProblem = "Could not read the pool inventory."
+			return st
+		}
+		for _, p := range list.Items {
+			row := orchestratorPool{
+				Pool: p.Name, Adapter: p.Adapter, Region: p.Region, Trust: p.Trust,
+				Enabled: p.Enabled && !p.Draining, Draining: p.Enabled && p.Draining,
+				Active: &p.Active, MaxConcurrency: p.MaxConcurrency,
+				Capacity: p.Capacity, Health: "unknown",
+			}
+			if p.Health != nil {
+				row.Health, row.CheckedAt = p.Health.Status, p.Health.CheckedAt
+			}
+			st.Pools = append(st.Pools, row)
+		}
+	} else {
+		var caps api.List[orchestratorPool]
+		if err := c.Do(ctx, "GET", "/v1/capabilities", nil, &caps); err != nil || caps.Items == nil {
+			st.PoolProblem = "Could not read the pools visible to this key."
+		} else {
+			st.Pools = caps.Items
+		}
 	}
 	return st
 }
@@ -282,29 +324,25 @@ func consoleCmd() *cobra.Command {
 	var noOpen bool
 	var file string
 	cmd := &cobra.Command{
-		Use:   "console",
-		Short: "Open the local admin: a page on this machine for what you have and what runs",
-		Long: `Starts the local admin on this machine and opens it in a browser. It stops
-when the command does. Nothing is deployed and nothing is stored.
+		Use:     "console",
+		Aliases: []string{"summary"},
+		Short:   "Open the deployment summary in your browser",
+		Long: `Opens a deployment summary on this machine using the CLI's connection and key.
+The first screen shows service health and sandbox pools. Refresh reads the
+latest status. With -o json, the command prints one snapshot and exits.
 
-It shows what "differently discover" finds through your own cloud tools and,
-when an orchestrator is configured and answers, that orchestrator: its pools
-and its dashboard, reached with the key this CLI already uses. The browser
-never holds the key.
+Open Live activity for a running view of sandbox status. This machine lists
+the resources your cloud tools can reach, as "differently discover" does.
+Setup file compares differently.yaml (or -f FILE) with the server. Its Apply
+button applies the reviewed changes and preserves resources outside the file.
 
-It also shows the setup file (differently.yaml in this directory, or -f):
-what differs between it and the orchestrator, as "differently diff" prints
-it, with a button that applies it as "differently apply" does. The button
-never deletes: pools and templates the file does not name are left alone.
-
-It needs no orchestrator. Without one there is nothing to route sandboxes,
-enforce placement policy or quotas, or keep the audit record: the local admin
-is for looking and setting up, not for enforcing.
-
-It listens on 127.0.0.1 only. The address it prints carries a token for this
-run; other sites, other names for this machine and other users are refused.`,
+You can explore local tools before starting a server. The browser UI listens
+on 127.0.0.1, uses a session-specific link and stops when the command ends.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if flagOutput == "json" {
+				return json.NewEncoder(cmd.OutOrStdout()).Encode(readDeployment(cmd.Context(), load()))
+			}
 			ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 			if err != nil {
 				return fmt.Errorf("cannot listen on 127.0.0.1:%d (%w); choose another with --port", port, err)

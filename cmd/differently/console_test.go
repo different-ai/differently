@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-// fakeOrchestrator answers the three calls the local admin makes and records
+// fakeOrchestrator answers the checks the local admin makes and records
 // what reached it.
 type fakeOrchestrator struct {
 	*httptest.Server
@@ -36,6 +36,10 @@ func newFakeOrchestrator(t *testing.T, key string) *fakeOrchestrator {
 			io.WriteString(w, `{"version":"9.9.9","installation":"inst_1"}`)
 			return
 		}
+		if r.URL.Path == "/readyz" {
+			io.WriteString(w, `{"status":"ready"}`)
+			return
+		}
 		if r.Header.Get("Authorization") != "Bearer "+key {
 			w.WriteHeader(http.StatusUnauthorized)
 			io.WriteString(w, `{"error":{"code":"unauthenticated","message":"bad key"}}`)
@@ -44,8 +48,8 @@ func newFakeOrchestrator(t *testing.T, key string) *fakeOrchestrator {
 		switch r.URL.Path {
 		case "/v1/me":
 			io.WriteString(w, `{"keyId":"key_1","scopes":["admin"],"operator":true}`)
-		case "/v1/capabilities":
-			io.WriteString(w, `{"items":[{"pool":"private","trust":"private","health":"healthy"}]}`)
+		case "/v1/admin/pools":
+			io.WriteString(w, `{"items":[{"name":"private","trust":"private","health":{"status":"healthy"}}]}`)
 		default:
 			io.WriteString(w, `{"path":"`+r.URL.Path+`","method":"`+r.Method+`"}`)
 		}
@@ -187,7 +191,7 @@ func TestLocalAdminServesItsPageDiscoveryAndTheDashboard(t *testing.T) {
 	if code != 200 || !strings.Contains(page, "local admin") || !strings.Contains(page, `src="local.js"`) {
 		t.Errorf("page: status %d\n%s", code, page)
 	}
-	for _, path := range []string{"/local.js", "/local.css", "/dashboard/", "/dashboard/app.js", "/dashboard/style.css"} {
+	for _, path := range []string{"/local.js", "/local.css", "/dashboard/", "/dashboard/app.js", "/dashboard/style.css", "/dashboard/summary.js", "/dashboard/summary.css"} {
 		if code, _ := body(t)(c.Get(base + path)); code != 200 {
 			t.Errorf("GET %s: status %d", path, code)
 		}
@@ -485,6 +489,84 @@ func TestLocalAdminSetupStatesAndGuard(t *testing.T) {
 	a.orch.URL = "http://127.0.0.1:1"
 	if st := getSetupStatus(t, c, base); !st.Exists || !strings.Contains(st.Problem, "read the pools") {
 		t.Errorf("no orchestrator = %+v", st)
+	}
+}
+
+func TestSummaryCLIReportsResourcesWithoutOpeningABrowser(t *testing.T) {
+	orch := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/version":
+			io.WriteString(w, `{"version":"1.2.3"}`)
+		case "/readyz":
+			io.WriteString(w, `{"status":"ready"}`)
+		case "/v1/me":
+			io.WriteString(w, `{"operator":true,"keyId":"key_1","scopes":["admin"]}`)
+		case "/v1/admin/pools":
+			io.WriteString(w, `{"items":[{"name":"lab","enabled":true,"draining":true,"active":2,"health":{"status":"healthy"},"config":{"private":"omit-me"},"capacity":{"bounded":true,"totalMemoryMiB":4096,"freeMemoryMiB":1024}}]}`)
+		default:
+			t.Errorf("unexpected summary request %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer orch.Close()
+	t.Setenv("DIFFERENTLY_URL", orch.URL)
+	t.Setenv("DIFFERENTLY_API_KEY", "server-key")
+	var out strings.Builder
+	cmd := newRoot()
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"summary", "-o", "json"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	var data struct {
+		Store string
+		Pools []struct {
+			Pool, Health string
+			Draining     bool
+			Active       int
+			Capacity     struct{ FreeMemoryMiB int }
+		}
+	}
+	if err := json.Unmarshal([]byte(out.String()), &data); err != nil {
+		t.Fatal(err)
+	}
+	if data.Store != "ready" || len(data.Pools) != 1 || data.Pools[0].Pool != "lab" || !data.Pools[0].Draining || data.Pools[0].Health != "healthy" || data.Pools[0].Active != 2 || data.Pools[0].Capacity.FreeMemoryMiB != 1024 || strings.Contains(out.String(), "omit-me") || strings.Contains(out.String(), "server-key") {
+		t.Fatalf("unexpected summary: %s", out.String())
+	}
+}
+
+func TestSummaryShowsScopedPoolsAndDistinguishesInventoryFailure(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		t.Run(map[bool]string{false: "visible draining pool", true: "inventory unavailable"}[fail], func(t *testing.T) {
+			orch := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/version":
+					io.WriteString(w, `{"version":"1.0"}`)
+				case "/readyz":
+					w.WriteHeader(503)
+					io.WriteString(w, `{"error":{"code":"provider_unavailable"}}`)
+				case "/v1/me":
+					io.WriteString(w, `{"operator":false,"keyId":"project-key"}`)
+				case "/v1/capabilities":
+					if fail {
+						http.Error(w, "unavailable", 503)
+						return
+					}
+					io.WriteString(w, `{"items":[{"pool":"visible","draining":true,"enabled":false,"health":"healthy"}]}`)
+				default:
+					t.Errorf("unexpected request with a scoped key: %s", r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			defer orch.Close()
+			s := readDeployment(t.Context(), settings{URL: orch.URL, APIKey: "test"})
+			if !s.Reachable || !s.Authenticated || s.Store != "unavailable" || (s.PoolProblem != "") != fail {
+				t.Fatalf("summary: %+v", s)
+			}
+			if !fail && (len(s.Pools) != 1 || !s.Pools[0].Draining || s.Pools[0].Active != nil) {
+				t.Fatalf("scoped pools: %+v", s.Pools)
+			}
+		})
 	}
 }
 

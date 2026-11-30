@@ -18,14 +18,24 @@ with `--show-commands`. Today it finds GKE clusters in gcloud's current
 project, kubectl's contexts, a sandbox runtime on the current context and a
 local Docker daemon; it does not list Azure or AWS resources yet.
 
-`differently console` shows the same in a browser: it starts a page on your
-machine (127.0.0.1 only, gone when the command stops) with what `discover`
-finds and, once a Differently server answers, its pools and dashboard, using
-the key the CLI already has. Managing does not need a deployed admin app.
-Routing sandboxes, enforcing policy and quotas and keeping the audit record
-still need the server: that is the part you deploy.
+### Check your deployment
 
-Where each path gets Differently from:
+Run `differently summary` to open the local admin in your browser. It uses
+the server and key from `differently login`, the CLI flags or your environment.
+The summary checks whether the API answers, whether the server can read its
+state store, and which sandbox pools your key can see. Expand a pool for its
+placement state and, with an operator key, its slot use and reported capacity.
+
+Use **Refresh** for another snapshot or **Live activity** to follow sandbox
+status. **This machine** runs discovery on demand. **Setup file** compares
+your configuration with the server. The local admin listens on loopback
+until you stop the command. `differently console` opens the same page.
+
+For a script, run `differently summary -o json`. The command prints one
+snapshot and exits. Check `reachable`, `authenticated`, `store` and any
+`problem` or `poolProblem` when interpreting an empty pool list.
+
+### Installation sources
 
 - **Laptop:** the `differently-server` binary, from a release or built
   from source; no chart and no image.
