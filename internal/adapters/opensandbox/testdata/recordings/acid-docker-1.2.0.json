@@ -1,0 +1,815 @@
+{
+  "suite": "acid-level-0",
+  "recorded": "2026-11-30",
+  "server": "opensandbox/server:release-1.2.0",
+  "execd": "opensandbox/execd:release-1.2.0",
+  "runtime": "docker",
+  "host": "Colima arm64, 2 vCPU, 3 GiB",
+  "config": {
+    "image": "debian:bookworm-slim",
+    "isolation": "container",
+    "lineEndings": "kept"
+  },
+  "exchanges": [
+    {
+      "step": "L0.01",
+      "method": "GET",
+      "path": "/v1/sandboxes?page=1\u0026pageSize=1",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":1,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.01",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-installation%3Dacid-2mn6fycpv6\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.01",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-installation%3Dacid-2mn6fycpv6\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.01",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-installation%3Dacid-2mn6fycpv6-other\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.01",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-installation%3Dacid-2mn6fycpv6-other\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.02",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-sandbox-id%3Dacid-sni4s63q3srk\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.02",
+      "method": "POST",
+      "path": "/v1/sandboxes",
+      "request": "{\"entrypoint\":[\"tail\",\"-f\",\"/dev/null\"],\"env\":null,\"image\":{\"uri\":\"debian:bookworm-slim\"},\"metadata\":{\"differently-installation\":\"acid-2mn6fycpv6\",\"differently-sandbox-id\":\"acid-sni4s63q3srk\",\"name\":\"acid-sni4s63q3srk\"},\"resourceLimits\":{\"cpu\":\"1\",\"memory\":\"1024Mi\"},\"timeout\":3900}",
+      "status": 202,
+      "contentType": "application/json",
+      "body": "{\"id\":\"e804347e-2023-4eb6-b6eb-518cd7fb35a3\",\"status\":{\"state\":\"Running\",\"reason\":\"CONTAINER_RUNNING\",\"message\":\"Sandbox container started successfully.\",\"lastTransitionAt\":\"2026-11-30T21:50:42.551180Z\"},\"metadata\":{\"differently-installation\":\"acid-2mn6fycpv6\",\"differently-sandbox-id\":\"acid-sni4s63q3srk\",\"name\":\"acid-sni4s63q3srk\"},\"expiresAt\":\"2026-11-30T22:55:42.551180Z\",\"createdAt\":\"2026-11-30T21:50:42.551180Z\",\"entrypoint\":[\"tail\",\"-f\",\"/dev/null\"]}"
+    },
+    {
+      "step": "L0.02",
+      "method": "GET",
+      "path": "/v1/sandboxes/e804347e-2023-4eb6-b6eb-518cd7fb35a3",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"id\":\"e804347e-2023-4eb6-b6eb-518cd7fb35a3\",\"image\":{\"uri\":\"debian:bookworm-slim\"},\"status\":{\"state\":\"Running\",\"reason\":\"CONTAINER_RUNNING\",\"message\":\"Sandbox container is running.\",\"lastTransitionAt\":\"2026-11-30T21:50:42.551180Z\"},\"metadata\":{\"differently-installation\":\"acid-2mn6fycpv6\",\"differently-sandbox-id\":\"acid-sni4s63q3srk\",\"name\":\"acid-sni4s63q3srk\"},\"entrypoint\":[\"tail\",\"-f\",\"/dev/null\"],\"expiresAt\":\"2026-11-30T22:55:42.551180Z\",\"createdAt\":\"2026-11-30T21:50:42.551180Z\"}"
+    },
+    {
+      "step": "L0.02",
+      "method": "GET",
+      "path": "/v1/sandboxes/e804347e-2023-4eb6-b6eb-518cd7fb35a3/endpoints/44772?use_server_proxy=true",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"endpoint\":\"{{host}}/v1/sandboxes/e804347e-2023-4eb6-b6eb-518cd7fb35a3/proxy/44772\"}"
+    },
+    {
+      "step": "L0.02",
+      "method": "GET",
+      "path": "/v1/sandboxes/e804347e-2023-4eb6-b6eb-518cd7fb35a3/proxy/44772/ping",
+      "status": 200
+    },
+    {
+      "step": "L0.02",
+      "method": "GET",
+      "path": "/v1/sandboxes/e804347e-2023-4eb6-b6eb-518cd7fb35a3",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"id\":\"e804347e-2023-4eb6-b6eb-518cd7fb35a3\",\"image\":{\"uri\":\"debian:bookworm-slim\"},\"status\":{\"state\":\"Running\",\"reason\":\"CONTAINER_RUNNING\",\"message\":\"Sandbox container is running.\",\"lastTransitionAt\":\"2026-11-30T21:50:42.551180Z\"},\"metadata\":{\"differently-installation\":\"acid-2mn6fycpv6\",\"differently-sandbox-id\":\"acid-sni4s63q3srk\",\"name\":\"acid-sni4s63q3srk\"},\"entrypoint\":[\"tail\",\"-f\",\"/dev/null\"],\"expiresAt\":\"2026-11-30T22:55:42.551180Z\",\"createdAt\":\"2026-11-30T21:50:42.551180Z\"}"
+    },
+    {
+      "step": "L0.02",
+      "method": "POST",
+      "path": "/v1/sandboxes/e804347e-2023-4eb6-b6eb-518cd7fb35a3/proxy/44772/command",
+      "request": "{\"command\":\"true\",\"timeout\":60000}",
+      "status": 200,
+      "contentType": "text/event-stream",
+      "body": "{\"type\":\"init\",\"text\":\"ca035036aba74d6e9b7da882ccf30a17\",\"timestamp\":1796075443445}\n\n{\"type\":\"ping\",\"text\":\"pong\",\"timestamp\":1796075443445}\n\n{\"type\":\"execution_complete\",\"exit_code\":0,\"execution_time\":2,\"timestamp\":1796075443447}\n\n"
+    },
+    {
+      "step": "L0.02",
+      "method": "DELETE",
+      "path": "/v1/sandboxes/e804347e-2023-4eb6-b6eb-518cd7fb35a3",
+      "status": 204
+    },
+    {
+      "step": "L0.02",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-installation%3Dacid-2mn6fycpv6\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.02",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-installation%3Dacid-2mn6fycpv6\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.02",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-installation%3Dacid-2mn6fycpv6-other\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.02",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-installation%3Dacid-2mn6fycpv6-other\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.03",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-sandbox-id%3Dacid-sni4s63q3srk\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.03",
+      "method": "POST",
+      "path": "/v1/sandboxes",
+      "request": "{\"entrypoint\":[\"tail\",\"-f\",\"/dev/null\"],\"env\":null,\"image\":{\"uri\":\"debian:bookworm-slim\"},\"metadata\":{\"differently-installation\":\"acid-2mn6fycpv6\",\"differently-sandbox-id\":\"acid-sni4s63q3srk\",\"name\":\"acid-sni4s63q3srk\"},\"resourceLimits\":{\"cpu\":\"1\",\"memory\":\"1024Mi\"},\"timeout\":3900}",
+      "status": 202,
+      "contentType": "application/json",
+      "body": "{\"id\":\"1799bdee-b341-478f-958e-08d5f50d0825\",\"status\":{\"state\":\"Running\",\"reason\":\"CONTAINER_RUNNING\",\"message\":\"Sandbox container started successfully.\",\"lastTransitionAt\":\"2026-11-30T21:50:43.859650Z\"},\"metadata\":{\"differently-installation\":\"acid-2mn6fycpv6\",\"differently-sandbox-id\":\"acid-sni4s63q3srk\",\"name\":\"acid-sni4s63q3srk\"},\"expiresAt\":\"2026-11-30T22:55:43.859650Z\",\"createdAt\":\"2026-11-30T21:50:43.859650Z\",\"entrypoint\":[\"tail\",\"-f\",\"/dev/null\"]}"
+    },
+    {
+      "step": "L0.03",
+      "method": "GET",
+      "path": "/v1/sandboxes/1799bdee-b341-478f-958e-08d5f50d0825",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"id\":\"1799bdee-b341-478f-958e-08d5f50d0825\",\"image\":{\"uri\":\"debian:bookworm-slim\"},\"status\":{\"state\":\"Running\",\"reason\":\"CONTAINER_RUNNING\",\"message\":\"Sandbox container is running.\",\"lastTransitionAt\":\"2026-11-30T21:50:43.859650Z\"},\"metadata\":{\"differently-installation\":\"acid-2mn6fycpv6\",\"differently-sandbox-id\":\"acid-sni4s63q3srk\",\"name\":\"acid-sni4s63q3srk\"},\"entrypoint\":[\"tail\",\"-f\",\"/dev/null\"],\"expiresAt\":\"2026-11-30T22:55:43.859650Z\",\"createdAt\":\"2026-11-30T21:50:43.859650Z\"}"
+    },
+    {
+      "step": "L0.03",
+      "method": "GET",
+      "path": "/v1/sandboxes/1799bdee-b341-478f-958e-08d5f50d0825/endpoints/44772?use_server_proxy=true",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"endpoint\":\"{{host}}/v1/sandboxes/1799bdee-b341-478f-958e-08d5f50d0825/proxy/44772\"}"
+    },
+    {
+      "step": "L0.03",
+      "method": "GET",
+      "path": "/v1/sandboxes/1799bdee-b341-478f-958e-08d5f50d0825/proxy/44772/ping",
+      "status": 502,
+      "contentType": "application/json",
+      "body": "{\"code\":\"BACKEND_CONNECTION_FAILED\",\"message\":\"Could not connect to the backend sandbox host.docker.internal:42067/proxy/44772: All connection attempts failed\"}"
+    },
+    {
+      "step": "L0.03",
+      "method": "GET",
+      "path": "/v1/sandboxes/1799bdee-b341-478f-958e-08d5f50d0825/endpoints/44772?use_server_proxy=true",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"endpoint\":\"{{host}}/v1/sandboxes/1799bdee-b341-478f-958e-08d5f50d0825/proxy/44772\"}"
+    },
+    {
+      "step": "L0.03",
+      "method": "GET",
+      "path": "/v1/sandboxes/1799bdee-b341-478f-958e-08d5f50d0825/proxy/44772/ping",
+      "status": 200
+    },
+    {
+      "step": "L0.03",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-sandbox-id%3Dacid-sni4s63q3srk\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[{\"id\":\"1799bdee-b341-478f-958e-08d5f50d0825\",\"image\":{\"uri\":\"debian:bookworm-slim\"},\"status\":{\"state\":\"Running\",\"reason\":\"CONTAINER_RUNNING\",\"message\":\"Sandbox container is running.\",\"lastTransitionAt\":\"2026-11-30T21:50:43.859650Z\"},\"metadata\":{\"differently-installation\":\"acid-2mn6fycpv6\",\"differently-sandbox-id\":\"acid-sni4s63q3srk\",\"name\":\"acid-sni4s63q3srk\"},\"entrypoint\":[\"tail\",\"-f\",\"/dev/null\"],\"expiresAt\":\"2026-11-30T22:55:43.859650Z\",\"createdAt\":\"2026-11-30T21:50:43.859650Z\"}],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":1,\"totalPages\":1,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.03",
+      "method": "GET",
+      "path": "/v1/sandboxes/1799bdee-b341-478f-958e-08d5f50d0825",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"id\":\"1799bdee-b341-478f-958e-08d5f50d0825\",\"image\":{\"uri\":\"debian:bookworm-slim\"},\"status\":{\"state\":\"Running\",\"reason\":\"CONTAINER_RUNNING\",\"message\":\"Sandbox container is running.\",\"lastTransitionAt\":\"2026-11-30T21:50:43.859650Z\"},\"metadata\":{\"differently-installation\":\"acid-2mn6fycpv6\",\"differently-sandbox-id\":\"acid-sni4s63q3srk\",\"name\":\"acid-sni4s63q3srk\"},\"entrypoint\":[\"tail\",\"-f\",\"/dev/null\"],\"expiresAt\":\"2026-11-30T22:55:43.859650Z\",\"createdAt\":\"2026-11-30T21:50:43.859650Z\"}"
+    },
+    {
+      "step": "L0.03",
+      "method": "GET",
+      "path": "/v1/sandboxes/1799bdee-b341-478f-958e-08d5f50d0825/proxy/44772/ping",
+      "status": 200
+    },
+    {
+      "step": "L0.03",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-installation%3Dacid-2mn6fycpv6\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[{\"id\":\"1799bdee-b341-478f-958e-08d5f50d0825\",\"image\":{\"uri\":\"debian:bookworm-slim\"},\"status\":{\"state\":\"Running\",\"reason\":\"CONTAINER_RUNNING\",\"message\":\"Sandbox container is running.\",\"lastTransitionAt\":\"2026-11-30T21:50:43.859650Z\"},\"metadata\":{\"differently-installation\":\"acid-2mn6fycpv6\",\"differently-sandbox-id\":\"acid-sni4s63q3srk\",\"name\":\"acid-sni4s63q3srk\"},\"entrypoint\":[\"tail\",\"-f\",\"/dev/null\"],\"expiresAt\":\"2026-11-30T22:55:43.859650Z\",\"createdAt\":\"2026-11-30T21:50:43.859650Z\"}],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":1,\"totalPages\":1,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.03",
+      "method": "DELETE",
+      "path": "/v1/sandboxes/1799bdee-b341-478f-958e-08d5f50d0825",
+      "status": 204
+    },
+    {
+      "step": "L0.03",
+      "method": "DELETE",
+      "path": "/v1/sandboxes/1799bdee-b341-478f-958e-08d5f50d0825",
+      "status": 404,
+      "contentType": "application/json",
+      "body": "{\"code\":\"DOCKER::SANDBOX_NOT_FOUND\",\"message\":\"Sandbox 1799bdee-b341-478f-958e-08d5f50d0825 not found.\"}"
+    },
+    {
+      "step": "L0.03",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-installation%3Dacid-2mn6fycpv6\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.03",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-installation%3Dacid-2mn6fycpv6\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.03",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-installation%3Dacid-2mn6fycpv6-other\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.03",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-installation%3Dacid-2mn6fycpv6-other\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.04",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-sandbox-id%3Dacid-sni4s63q3srk\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.04",
+      "method": "POST",
+      "path": "/v1/sandboxes",
+      "request": "{\"entrypoint\":[\"tail\",\"-f\",\"/dev/null\"],\"env\":null,\"image\":{\"uri\":\"debian:bookworm-slim\"},\"metadata\":{\"differently-installation\":\"acid-2mn6fycpv6\",\"differently-sandbox-id\":\"acid-sni4s63q3srk\",\"name\":\"acid-sni4s63q3srk\"},\"resourceLimits\":{\"cpu\":\"1\",\"memory\":\"1024Mi\"},\"timeout\":3900}",
+      "status": 202,
+      "contentType": "application/json",
+      "body": "{\"id\":\"97b5ed37-4084-4e7a-8a46-3935f1838b68\",\"status\":{\"state\":\"Running\",\"reason\":\"CONTAINER_RUNNING\",\"message\":\"Sandbox container started successfully.\",\"lastTransitionAt\":\"2026-11-30T21:50:44.406754Z\"},\"metadata\":{\"differently-installation\":\"acid-2mn6fycpv6\",\"differently-sandbox-id\":\"acid-sni4s63q3srk\",\"name\":\"acid-sni4s63q3srk\"},\"expiresAt\":\"2026-11-30T22:55:44.406754Z\",\"createdAt\":\"2026-11-30T21:50:44.406754Z\",\"entrypoint\":[\"tail\",\"-f\",\"/dev/null\"]}"
+    },
+    {
+      "step": "L0.04",
+      "method": "GET",
+      "path": "/v1/sandboxes/97b5ed37-4084-4e7a-8a46-3935f1838b68",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"id\":\"97b5ed37-4084-4e7a-8a46-3935f1838b68\",\"image\":{\"uri\":\"debian:bookworm-slim\"},\"status\":{\"state\":\"Running\",\"reason\":\"CONTAINER_RUNNING\",\"message\":\"Sandbox container is running.\",\"lastTransitionAt\":\"2026-11-30T21:50:44.406754Z\"},\"metadata\":{\"differently-installation\":\"acid-2mn6fycpv6\",\"differently-sandbox-id\":\"acid-sni4s63q3srk\",\"name\":\"acid-sni4s63q3srk\"},\"entrypoint\":[\"tail\",\"-f\",\"/dev/null\"],\"expiresAt\":\"2026-11-30T22:55:44.406754Z\",\"createdAt\":\"2026-11-30T21:50:44.406754Z\"}"
+    },
+    {
+      "step": "L0.04",
+      "method": "GET",
+      "path": "/v1/sandboxes/97b5ed37-4084-4e7a-8a46-3935f1838b68/endpoints/44772?use_server_proxy=true",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"endpoint\":\"{{host}}/v1/sandboxes/97b5ed37-4084-4e7a-8a46-3935f1838b68/proxy/44772\"}"
+    },
+    {
+      "step": "L0.04",
+      "method": "GET",
+      "path": "/v1/sandboxes/97b5ed37-4084-4e7a-8a46-3935f1838b68/proxy/44772/ping",
+      "status": 200
+    },
+    {
+      "step": "L0.04",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-sandbox-id%3Dacid-5785hc3q3zpg\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.04",
+      "method": "POST",
+      "path": "/v1/sandboxes",
+      "request": "{\"entrypoint\":[\"tail\",\"-f\",\"/dev/null\"],\"env\":null,\"image\":{\"uri\":\"debian:bookworm-slim\"},\"metadata\":{\"differently-installation\":\"acid-2mn6fycpv6\",\"differently-sandbox-id\":\"acid-5785hc3q3zpg\",\"name\":\"acid-5785hc3q3zpg\"},\"resourceLimits\":{\"cpu\":\"1\",\"memory\":\"1024Mi\"},\"timeout\":3900}",
+      "status": 202,
+      "contentType": "application/json",
+      "body": "{\"id\":\"35809444-38fd-4ccc-aa01-44df97c551ff\",\"status\":{\"state\":\"Running\",\"reason\":\"CONTAINER_RUNNING\",\"message\":\"Sandbox container started successfully.\",\"lastTransitionAt\":\"2026-11-30T21:50:44.726937Z\"},\"metadata\":{\"differently-installation\":\"acid-2mn6fycpv6\",\"differently-sandbox-id\":\"acid-5785hc3q3zpg\",\"name\":\"acid-5785hc3q3zpg\"},\"expiresAt\":\"2026-11-30T22:55:44.726937Z\",\"createdAt\":\"2026-11-30T21:50:44.726937Z\",\"entrypoint\":[\"tail\",\"-f\",\"/dev/null\"]}"
+    },
+    {
+      "step": "L0.04",
+      "method": "GET",
+      "path": "/v1/sandboxes/35809444-38fd-4ccc-aa01-44df97c551ff",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"id\":\"35809444-38fd-4ccc-aa01-44df97c551ff\",\"image\":{\"uri\":\"debian:bookworm-slim\"},\"status\":{\"state\":\"Running\",\"reason\":\"CONTAINER_RUNNING\",\"message\":\"Sandbox container is running.\",\"lastTransitionAt\":\"2026-11-30T21:50:44.726937Z\"},\"metadata\":{\"differently-installation\":\"acid-2mn6fycpv6\",\"differently-sandbox-id\":\"acid-5785hc3q3zpg\",\"name\":\"acid-5785hc3q3zpg\"},\"entrypoint\":[\"tail\",\"-f\",\"/dev/null\"],\"expiresAt\":\"2026-11-30T22:55:44.726937Z\",\"createdAt\":\"2026-11-30T21:50:44.726937Z\"}"
+    },
+    {
+      "step": "L0.04",
+      "method": "GET",
+      "path": "/v1/sandboxes/35809444-38fd-4ccc-aa01-44df97c551ff/endpoints/44772?use_server_proxy=true",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"endpoint\":\"{{host}}/v1/sandboxes/35809444-38fd-4ccc-aa01-44df97c551ff/proxy/44772\"}"
+    },
+    {
+      "step": "L0.04",
+      "method": "GET",
+      "path": "/v1/sandboxes/35809444-38fd-4ccc-aa01-44df97c551ff/proxy/44772/ping",
+      "status": 200
+    },
+    {
+      "step": "L0.04",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-sandbox-id%3Dacid-gsvb6kvqybq2\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.04",
+      "method": "POST",
+      "path": "/v1/sandboxes",
+      "request": "{\"entrypoint\":[\"tail\",\"-f\",\"/dev/null\"],\"env\":null,\"image\":{\"uri\":\"debian:bookworm-slim\"},\"metadata\":{\"differently-installation\":\"acid-2mn6fycpv6-other\",\"differently-sandbox-id\":\"acid-gsvb6kvqybq2\",\"name\":\"acid-gsvb6kvqybq2\"},\"resourceLimits\":{\"cpu\":\"1\",\"memory\":\"1024Mi\"},\"timeout\":3900}",
+      "status": 202,
+      "contentType": "application/json",
+      "body": "{\"id\":\"ce834dc3-089b-4f79-b3e6-03bed47713f4\",\"status\":{\"state\":\"Running\",\"reason\":\"CONTAINER_RUNNING\",\"message\":\"Sandbox container started successfully.\",\"lastTransitionAt\":\"2026-11-30T21:50:45.082288Z\"},\"metadata\":{\"differently-installation\":\"acid-2mn6fycpv6-other\",\"differently-sandbox-id\":\"acid-gsvb6kvqybq2\",\"name\":\"acid-gsvb6kvqybq2\"},\"expiresAt\":\"2026-11-30T22:55:45.082288Z\",\"createdAt\":\"2026-11-30T21:50:45.082288Z\",\"entrypoint\":[\"tail\",\"-f\",\"/dev/null\"]}"
+    },
+    {
+      "step": "L0.04",
+      "method": "GET",
+      "path": "/v1/sandboxes/ce834dc3-089b-4f79-b3e6-03bed47713f4",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"id\":\"ce834dc3-089b-4f79-b3e6-03bed47713f4\",\"image\":{\"uri\":\"debian:bookworm-slim\"},\"status\":{\"state\":\"Running\",\"reason\":\"CONTAINER_RUNNING\",\"message\":\"Sandbox container is running.\",\"lastTransitionAt\":\"2026-11-30T21:50:45.082288Z\"},\"metadata\":{\"differently-installation\":\"acid-2mn6fycpv6-other\",\"differently-sandbox-id\":\"acid-gsvb6kvqybq2\",\"name\":\"acid-gsvb6kvqybq2\"},\"entrypoint\":[\"tail\",\"-f\",\"/dev/null\"],\"expiresAt\":\"2026-11-30T22:55:45.082288Z\",\"createdAt\":\"2026-11-30T21:50:45.082288Z\"}"
+    },
+    {
+      "step": "L0.04",
+      "method": "GET",
+      "path": "/v1/sandboxes/ce834dc3-089b-4f79-b3e6-03bed47713f4/endpoints/44772?use_server_proxy=true",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"endpoint\":\"{{host}}/v1/sandboxes/ce834dc3-089b-4f79-b3e6-03bed47713f4/proxy/44772\"}"
+    },
+    {
+      "step": "L0.04",
+      "method": "GET",
+      "path": "/v1/sandboxes/ce834dc3-089b-4f79-b3e6-03bed47713f4/proxy/44772/ping",
+      "status": 502,
+      "contentType": "application/json",
+      "body": "{\"code\":\"BACKEND_CONNECTION_FAILED\",\"message\":\"Could not connect to the backend sandbox host.docker.internal:49562/proxy/44772: All connection attempts failed\"}"
+    },
+    {
+      "step": "L0.04",
+      "method": "GET",
+      "path": "/v1/sandboxes/ce834dc3-089b-4f79-b3e6-03bed47713f4/endpoints/44772?use_server_proxy=true",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"endpoint\":\"{{host}}/v1/sandboxes/ce834dc3-089b-4f79-b3e6-03bed47713f4/proxy/44772\"}"
+    },
+    {
+      "step": "L0.04",
+      "method": "GET",
+      "path": "/v1/sandboxes/ce834dc3-089b-4f79-b3e6-03bed47713f4/proxy/44772/ping",
+      "status": 502,
+      "contentType": "application/json",
+      "body": "{\"code\":\"BACKEND_CONNECTION_FAILED\",\"message\":\"Could not connect to the backend sandbox host.docker.internal:49562/proxy/44772: All connection attempts failed\"}"
+    },
+    {
+      "step": "L0.04",
+      "method": "GET",
+      "path": "/v1/sandboxes/ce834dc3-089b-4f79-b3e6-03bed47713f4/proxy/44772/ping",
+      "status": 200
+    },
+    {
+      "step": "L0.04",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-installation%3Dacid-2mn6fycpv6\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[{\"id\":\"35809444-38fd-4ccc-aa01-44df97c551ff\",\"image\":{\"uri\":\"debian:bookworm-slim\"},\"status\":{\"state\":\"Running\",\"reason\":\"CONTAINER_RUNNING\",\"message\":\"Sandbox container is running.\",\"lastTransitionAt\":\"2026-11-30T21:50:44.726937Z\"},\"metadata\":{\"differently-installation\":\"acid-2mn6fycpv6\",\"differently-sandbox-id\":\"acid-5785hc3q3zpg\",\"name\":\"acid-5785hc3q3zpg\"},\"entrypoint\":[\"tail\",\"-f\",\"/dev/null\"],\"expiresAt\":\"2026-11-30T22:55:44.726937Z\",\"createdAt\":\"2026-11-30T21:50:44.726937Z\"},{\"id\":\"97b5ed37-4084-4e7a-8a46-3935f1838b68\",\"image\":{\"uri\":\"debian:bookworm-slim\"},\"status\":{\"state\":\"Running\",\"reason\":\"CONTAINER_RUNNING\",\"message\":\"Sandbox container is running.\",\"lastTransitionAt\":\"2026-11-30T21:50:44.406754Z\"},\"metadata\":{\"differently-installation\":\"acid-2mn6fycpv6\",\"differently-sandbox-id\":\"acid-sni4s63q3srk\",\"name\":\"acid-sni4s63q3srk\"},\"entrypoint\":[\"tail\",\"-f\",\"/dev/null\"],\"expiresAt\":\"2026-11-30T22:55:44.406754Z\",\"createdAt\":\"2026-11-30T21:50:44.406754Z\"}],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":2,\"totalPages\":1,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.04",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-installation%3Dacid-2mn6fycpv6-other\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[{\"id\":\"ce834dc3-089b-4f79-b3e6-03bed47713f4\",\"image\":{\"uri\":\"debian:bookworm-slim\"},\"status\":{\"state\":\"Running\",\"reason\":\"CONTAINER_RUNNING\",\"message\":\"Sandbox container is running.\",\"lastTransitionAt\":\"2026-11-30T21:50:45.082288Z\"},\"metadata\":{\"differently-installation\":\"acid-2mn6fycpv6-other\",\"differently-sandbox-id\":\"acid-gsvb6kvqybq2\",\"name\":\"acid-gsvb6kvqybq2\"},\"entrypoint\":[\"tail\",\"-f\",\"/dev/null\"],\"expiresAt\":\"2026-11-30T22:55:45.082288Z\",\"createdAt\":\"2026-11-30T21:50:45.082288Z\"}],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":1,\"totalPages\":1,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.04",
+      "method": "DELETE",
+      "path": "/v1/sandboxes/ce834dc3-089b-4f79-b3e6-03bed47713f4",
+      "status": 204
+    },
+    {
+      "step": "L0.04",
+      "method": "DELETE",
+      "path": "/v1/sandboxes/35809444-38fd-4ccc-aa01-44df97c551ff",
+      "status": 204
+    },
+    {
+      "step": "L0.04",
+      "method": "DELETE",
+      "path": "/v1/sandboxes/97b5ed37-4084-4e7a-8a46-3935f1838b68",
+      "status": 204
+    },
+    {
+      "step": "L0.04",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-installation%3Dacid-2mn6fycpv6\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.04",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-installation%3Dacid-2mn6fycpv6\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.04",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-installation%3Dacid-2mn6fycpv6-other\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.04",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-installation%3Dacid-2mn6fycpv6-other\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.05",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-sandbox-id%3Dacid-sni4s63q3srk\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.05",
+      "method": "POST",
+      "path": "/v1/sandboxes",
+      "request": "{\"entrypoint\":[\"tail\",\"-f\",\"/dev/null\"],\"env\":null,\"image\":{\"uri\":\"debian:bookworm-slim\"},\"metadata\":{\"differently-installation\":\"acid-2mn6fycpv6\",\"differently-sandbox-id\":\"acid-sni4s63q3srk\",\"name\":\"acid-sni4s63q3srk\"},\"resourceLimits\":{\"cpu\":\"1\",\"memory\":\"1024Mi\"},\"timeout\":3900}",
+      "status": 202,
+      "contentType": "application/json",
+      "body": "{\"id\":\"61a326a5-20d2-446a-8ee4-0efe829de4e4\",\"status\":{\"state\":\"Running\",\"reason\":\"CONTAINER_RUNNING\",\"message\":\"Sandbox container started successfully.\",\"lastTransitionAt\":\"2026-11-30T21:50:46.101700Z\"},\"metadata\":{\"differently-installation\":\"acid-2mn6fycpv6\",\"differently-sandbox-id\":\"acid-sni4s63q3srk\",\"name\":\"acid-sni4s63q3srk\"},\"expiresAt\":\"2026-11-30T22:55:46.101700Z\",\"createdAt\":\"2026-11-30T21:50:46.101700Z\",\"entrypoint\":[\"tail\",\"-f\",\"/dev/null\"]}"
+    },
+    {
+      "step": "L0.05",
+      "method": "GET",
+      "path": "/v1/sandboxes/61a326a5-20d2-446a-8ee4-0efe829de4e4",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"id\":\"61a326a5-20d2-446a-8ee4-0efe829de4e4\",\"image\":{\"uri\":\"debian:bookworm-slim\"},\"status\":{\"state\":\"Running\",\"reason\":\"CONTAINER_RUNNING\",\"message\":\"Sandbox container is running.\",\"lastTransitionAt\":\"2026-11-30T21:50:46.101700Z\"},\"metadata\":{\"differently-installation\":\"acid-2mn6fycpv6\",\"differently-sandbox-id\":\"acid-sni4s63q3srk\",\"name\":\"acid-sni4s63q3srk\"},\"entrypoint\":[\"tail\",\"-f\",\"/dev/null\"],\"expiresAt\":\"2026-11-30T22:55:46.101700Z\",\"createdAt\":\"2026-11-30T21:50:46.101700Z\"}"
+    },
+    {
+      "step": "L0.05",
+      "method": "GET",
+      "path": "/v1/sandboxes/61a326a5-20d2-446a-8ee4-0efe829de4e4/endpoints/44772?use_server_proxy=true",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"endpoint\":\"{{host}}/v1/sandboxes/61a326a5-20d2-446a-8ee4-0efe829de4e4/proxy/44772\"}"
+    },
+    {
+      "step": "L0.05",
+      "method": "GET",
+      "path": "/v1/sandboxes/61a326a5-20d2-446a-8ee4-0efe829de4e4/proxy/44772/ping",
+      "status": 502,
+      "contentType": "application/json",
+      "body": "{\"code\":\"BACKEND_CONNECTION_FAILED\",\"message\":\"Could not connect to the backend sandbox host.docker.internal:42573/proxy/44772: All connection attempts failed\"}"
+    },
+    {
+      "step": "L0.05",
+      "method": "GET",
+      "path": "/v1/sandboxes/61a326a5-20d2-446a-8ee4-0efe829de4e4/endpoints/44772?use_server_proxy=true",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"endpoint\":\"{{host}}/v1/sandboxes/61a326a5-20d2-446a-8ee4-0efe829de4e4/proxy/44772\"}"
+    },
+    {
+      "step": "L0.05",
+      "method": "GET",
+      "path": "/v1/sandboxes/61a326a5-20d2-446a-8ee4-0efe829de4e4/proxy/44772/ping",
+      "status": 200
+    },
+    {
+      "step": "L0.05",
+      "method": "DELETE",
+      "path": "/v1/sandboxes/61a326a5-20d2-446a-8ee4-0efe829de4e4",
+      "status": 204
+    },
+    {
+      "step": "L0.05",
+      "method": "DELETE",
+      "path": "/v1/sandboxes/61a326a5-20d2-446a-8ee4-0efe829de4e4",
+      "status": 404,
+      "contentType": "application/json",
+      "body": "{\"code\":\"DOCKER::SANDBOX_NOT_FOUND\",\"message\":\"Sandbox 61a326a5-20d2-446a-8ee4-0efe829de4e4 not found.\"}"
+    },
+    {
+      "step": "L0.05",
+      "method": "GET",
+      "path": "/v1/sandboxes/61a326a5-20d2-446a-8ee4-0efe829de4e4",
+      "status": 404,
+      "contentType": "application/json",
+      "body": "{\"code\":\"DOCKER::SANDBOX_NOT_FOUND\",\"message\":\"Sandbox 61a326a5-20d2-446a-8ee4-0efe829de4e4 not found.\"}"
+    },
+    {
+      "step": "L0.05",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-installation%3Dacid-2mn6fycpv6\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.05",
+      "method": "DELETE",
+      "path": "/v1/sandboxes/61a326a5-20d2-446a-8ee4-0efe829de4e4",
+      "status": 404,
+      "contentType": "application/json",
+      "body": "{\"code\":\"DOCKER::SANDBOX_NOT_FOUND\",\"message\":\"Sandbox 61a326a5-20d2-446a-8ee4-0efe829de4e4 not found.\"}"
+    },
+    {
+      "step": "L0.05",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-installation%3Dacid-2mn6fycpv6\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.05",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-installation%3Dacid-2mn6fycpv6\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.05",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-installation%3Dacid-2mn6fycpv6-other\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.05",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-installation%3Dacid-2mn6fycpv6-other\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.06",
+      "method": "GET",
+      "path": "/v1/sandboxes/acid-missing-sni4s63q3srk",
+      "status": 404,
+      "contentType": "application/json",
+      "body": "{\"code\":\"DOCKER::SANDBOX_NOT_FOUND\",\"message\":\"Sandbox acid-missing-sni4s63q3srk not found.\"}"
+    },
+    {
+      "step": "L0.06",
+      "method": "DELETE",
+      "path": "/v1/sandboxes/acid-missing-sni4s63q3srk",
+      "status": 404,
+      "contentType": "application/json",
+      "body": "{\"code\":\"DOCKER::SANDBOX_NOT_FOUND\",\"message\":\"Sandbox acid-missing-sni4s63q3srk not found.\"}"
+    },
+    {
+      "step": "L0.06",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-sandbox-id%3Dacid-huge-5785hc3q3zpg\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.06",
+      "method": "POST",
+      "path": "/v1/sandboxes",
+      "request": "{\"entrypoint\":[\"tail\",\"-f\",\"/dev/null\"],\"env\":null,\"image\":{\"uri\":\"debian:bookworm-slim\"},\"metadata\":{\"differently-installation\":\"acid-2mn6fycpv6\",\"differently-sandbox-id\":\"acid-huge-5785hc3q3zpg\",\"name\":\"acid-huge-5785hc3q3zpg\"},\"resourceLimits\":{\"cpu\":\"4096\",\"memory\":\"16777216Mi\"},\"timeout\":3900}",
+      "status": 500,
+      "contentType": "application/json",
+      "body": "{\"code\":\"DOCKER::SANDBOX_START_FAILED\",\"message\":\"Failed to create or start container: 400 Client Error for http+docker://localhost/v1.54/containers/create?name=sandbox-bae0147c-5b5b-4afe-87bd-fb5dafb0fe5f: Bad Request (\\\"range of CPUs is from 0.01 to 2.00, as there are only 2 CPUs available\\\")\"}"
+    },
+    {
+      "step": "L0.06",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-installation%3Dacid-2mn6fycpv6\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.06",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-installation%3Dacid-2mn6fycpv6\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.06",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-installation%3Dacid-2mn6fycpv6\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.06",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-installation%3Dacid-2mn6fycpv6-other\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.06",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-installation%3Dacid-2mn6fycpv6-other\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.07",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-sandbox-id%3Dacid-sni4s63q3srk\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.07",
+      "method": "POST",
+      "path": "/v1/sandboxes",
+      "request": "{\"entrypoint\":[\"tail\",\"-f\",\"/dev/null\"],\"env\":null,\"image\":{\"uri\":\"debian:bookworm-slim\"},\"metadata\":{\"differently-installation\":\"acid-2mn6fycpv6\",\"differently-sandbox-id\":\"acid-sni4s63q3srk\",\"name\":\"acid-sni4s63q3srk\"},\"resourceLimits\":{\"cpu\":\"1\",\"memory\":\"1024Mi\"},\"timeout\":3900}",
+      "status": 202,
+      "contentType": "application/json",
+      "body": "{\"id\":\"d9c3cfde-d98c-4d55-8ff5-eda59e8999e2\",\"status\":{\"state\":\"Running\",\"reason\":\"CONTAINER_RUNNING\",\"message\":\"Sandbox container started successfully.\",\"lastTransitionAt\":\"2026-11-30T21:50:46.646395Z\"},\"metadata\":{\"differently-installation\":\"acid-2mn6fycpv6\",\"differently-sandbox-id\":\"acid-sni4s63q3srk\",\"name\":\"acid-sni4s63q3srk\"},\"expiresAt\":\"2026-11-30T22:55:46.646395Z\",\"createdAt\":\"2026-11-30T21:50:46.646395Z\",\"entrypoint\":[\"tail\",\"-f\",\"/dev/null\"]}"
+    },
+    {
+      "step": "L0.07",
+      "method": "GET",
+      "path": "/v1/sandboxes/d9c3cfde-d98c-4d55-8ff5-eda59e8999e2",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"id\":\"d9c3cfde-d98c-4d55-8ff5-eda59e8999e2\",\"image\":{\"uri\":\"debian:bookworm-slim\"},\"status\":{\"state\":\"Running\",\"reason\":\"CONTAINER_RUNNING\",\"message\":\"Sandbox container is running.\",\"lastTransitionAt\":\"2026-11-30T21:50:46.646395Z\"},\"metadata\":{\"differently-installation\":\"acid-2mn6fycpv6\",\"differently-sandbox-id\":\"acid-sni4s63q3srk\",\"name\":\"acid-sni4s63q3srk\"},\"entrypoint\":[\"tail\",\"-f\",\"/dev/null\"],\"expiresAt\":\"2026-11-30T22:55:46.646395Z\",\"createdAt\":\"2026-11-30T21:50:46.646395Z\"}"
+    },
+    {
+      "step": "L0.07",
+      "method": "GET",
+      "path": "/v1/sandboxes/d9c3cfde-d98c-4d55-8ff5-eda59e8999e2/endpoints/44772?use_server_proxy=true",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"endpoint\":\"{{host}}/v1/sandboxes/d9c3cfde-d98c-4d55-8ff5-eda59e8999e2/proxy/44772\"}"
+    },
+    {
+      "step": "L0.07",
+      "method": "GET",
+      "path": "/v1/sandboxes/d9c3cfde-d98c-4d55-8ff5-eda59e8999e2/proxy/44772/ping",
+      "status": 200
+    },
+    {
+      "step": "L0.07",
+      "method": "GET",
+      "path": "/v1/sandboxes/d9c3cfde-d98c-4d55-8ff5-eda59e8999e2/endpoints/8080?use_server_proxy=false",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"endpoint\":\"host.docker.internal:55739\"}"
+    },
+    {
+      "step": "L0.07",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-sandbox-id%3Dacid-5785hc3q3zpg\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.07",
+      "method": "POST",
+      "path": "/v1/sandboxes",
+      "request": "{\"entrypoint\":[\"tail\",\"-f\",\"/dev/null\"],\"env\":null,\"image\":{\"uri\":\"debian:bookworm-slim\"},\"metadata\":{\"differently-installation\":\"acid-2mn6fycpv6\",\"differently-sandbox-id\":\"acid-5785hc3q3zpg\",\"name\":\"acid-5785hc3q3zpg\"},\"resourceLimits\":{\"cpu\":\"1\",\"memory\":\"1024Mi\"},\"timeout\":3900}",
+      "status": 202,
+      "contentType": "application/json",
+      "body": "{\"id\":\"92aa9dbb-2612-4ed3-9ddf-33126a1abdd5\",\"status\":{\"state\":\"Running\",\"reason\":\"CONTAINER_RUNNING\",\"message\":\"Sandbox container started successfully.\",\"lastTransitionAt\":\"2026-11-30T21:50:47.000632Z\"},\"metadata\":{\"differently-installation\":\"acid-2mn6fycpv6\",\"differently-sandbox-id\":\"acid-5785hc3q3zpg\",\"name\":\"acid-5785hc3q3zpg\"},\"expiresAt\":\"2026-11-30T22:55:47.000632Z\",\"createdAt\":\"2026-11-30T21:50:47.000632Z\",\"entrypoint\":[\"tail\",\"-f\",\"/dev/null\"]}"
+    },
+    {
+      "step": "L0.07",
+      "method": "GET",
+      "path": "/v1/sandboxes/92aa9dbb-2612-4ed3-9ddf-33126a1abdd5",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"id\":\"92aa9dbb-2612-4ed3-9ddf-33126a1abdd5\",\"image\":{\"uri\":\"debian:bookworm-slim\"},\"status\":{\"state\":\"Running\",\"reason\":\"CONTAINER_RUNNING\",\"message\":\"Sandbox container is running.\",\"lastTransitionAt\":\"2026-11-30T21:50:47.000632Z\"},\"metadata\":{\"differently-installation\":\"acid-2mn6fycpv6\",\"differently-sandbox-id\":\"acid-5785hc3q3zpg\",\"name\":\"acid-5785hc3q3zpg\"},\"entrypoint\":[\"tail\",\"-f\",\"/dev/null\"],\"expiresAt\":\"2026-11-30T22:55:47.000632Z\",\"createdAt\":\"2026-11-30T21:50:47.000632Z\"}"
+    },
+    {
+      "step": "L0.07",
+      "method": "GET",
+      "path": "/v1/sandboxes/92aa9dbb-2612-4ed3-9ddf-33126a1abdd5/endpoints/44772?use_server_proxy=true",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"endpoint\":\"{{host}}/v1/sandboxes/92aa9dbb-2612-4ed3-9ddf-33126a1abdd5/proxy/44772\"}"
+    },
+    {
+      "step": "L0.07",
+      "method": "GET",
+      "path": "/v1/sandboxes/92aa9dbb-2612-4ed3-9ddf-33126a1abdd5/proxy/44772/ping",
+      "status": 200
+    },
+    {
+      "step": "L0.07",
+      "method": "DELETE",
+      "path": "/v1/sandboxes/92aa9dbb-2612-4ed3-9ddf-33126a1abdd5",
+      "status": 204
+    },
+    {
+      "step": "L0.07",
+      "method": "DELETE",
+      "path": "/v1/sandboxes/d9c3cfde-d98c-4d55-8ff5-eda59e8999e2",
+      "status": 204
+    },
+    {
+      "step": "L0.07",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-installation%3Dacid-2mn6fycpv6\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.07",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-installation%3Dacid-2mn6fycpv6\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.07",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-installation%3Dacid-2mn6fycpv6-other\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    },
+    {
+      "step": "L0.07",
+      "method": "GET",
+      "path": "/v1/sandboxes?metadata=differently-installation%3Dacid-2mn6fycpv6-other\u0026page=1\u0026pageSize=100",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"items\":[],\"pagination\":{\"page\":1,\"pageSize\":100,\"totalItems\":0,\"totalPages\":0,\"hasNextPage\":false}}"
+    }
+  ]
+}

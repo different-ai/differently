@@ -114,10 +114,12 @@ func TestLiveOpenSandbox(t *testing.T) {
 		step = rec.mark
 	}
 	start := time.Now()
-	scenario(t, a, runtime, step)
+	suite := os.Getenv("OPENSANDBOX_SUITE")
+	runRecordedSuite(t, suite, a, runtime, step)
 	t.Logf("scenario passed against %s (%s runtime) in %s", base, runtime, time.Since(start).Round(time.Second))
-	if rec != nil {
+	if rec != nil && !t.Failed() {
 		writeRecording(t, name, recording{
+			Suite:     suite,
 			Recorded:  time.Now().UTC().Format("2006-01-02"),
 			Server:    env("OPENSANDBOX_SERVER", "opensandbox/server:release-1.2.0"),
 			Execd:     env("OPENSANDBOX_EXECD", "opensandbox/execd:release-1.2.0"),
