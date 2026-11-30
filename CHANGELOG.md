@@ -10,7 +10,9 @@ All notable changes are recorded here. The format follows
 
 - `differently summary` opens the self-hosted deployment summary. Use
   `-o json` for a single snapshot. The built-in dashboard and hosted console
-  also open on service health and pool capacity.
+  also open on service health and pool capacity. The summary includes regions,
+  private and external pool counts, and configured slots when reported. The local
+  menu links directly to the management and monitoring pages the CLI key can use.
 
 ### Removed
 

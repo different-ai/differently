@@ -30,21 +30,32 @@ form { display: flex; gap: 8px; flex-wrap: wrap; } #key { min-width: 280px; flex
 /* The local admin and the built-in dashboard share a navigation rail. */
 :root { --bg: #fff; --fg: #121c2c; --muted: #546174; --line: #e3e8ef; --rail: #f8fafc; --selected: #e9eef4; --accent: #007557; }
 @media (prefers-color-scheme: dark) { :root { --bg: #121721; --fg: #f0f3f8; --muted: #b1bdcd; --line: #303b4b; --rail: #171e29; --selected: #293546; --card: #171e29; --accent: #6ddfba; } }
-body { display: grid; grid-template-columns: 196px minmax(0, 1fr); min-height: 100vh; }
-.rail { background: var(--rail); border-right: 1px solid var(--line); padding: 26px 12px; }
+body { display: grid; grid-template-columns: 216px minmax(0, 1fr); min-height: 100vh; }
+.rail { background: var(--rail); border-right: 1px solid var(--line); padding: 27px 14px; }
 .brand { display: inline-flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 650; letter-spacing: -.04em; padding: 1px 10px; color: var(--fg); text-decoration: none; }
 .brand-mark { display: inline-block; width: 20px; height: 20px; position: relative; }
 .brand-mark::before, .brand-mark::after { content: ''; position: absolute; width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; }
 .brand-mark::before { border: 1.7px solid currentColor; top: 0; right: 0; } .brand-mark::after { background: currentColor; bottom: 0; left: 0; }
-.rail nav { flex-direction: column; gap: 3px; margin: 30px 0 0; }
-.rail nav a, .rail nav button { display: block; padding: 8px 12px; border-radius: 6px; color: var(--muted); text-align: left; text-decoration: none; font-weight: 520; }
+.rail { position: sticky; top: 0; height: 100dvh; overflow-y: auto; }
+.rail nav { display: block; margin: 29px 0 0; }
+.nav-group + .nav-group { margin-top: 22px; }
+.nav-label { margin: 0 11px 5px; color: var(--muted); font-size: 12px; font-weight: 550; }
+.rail nav a, .rail nav button { display: flex; align-items: center; gap: 11px; min-height: 38px; padding: 8px 11px; border-radius: 7px; color: var(--muted); text-align: left; text-decoration: none; font-weight: 500; }
+.rail nav svg { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
 .rail nav a:hover, .rail nav button:hover { background: var(--selected); color: var(--fg); }
-.rail nav a[aria-current] { background: var(--selected); color: var(--fg); font-weight: 650; }
-main { padding: 24px clamp(18px,4vw,62px) 60px; margin: 0; max-width: 1280px; }
-.crumb { margin: 0 0 25px; color: var(--muted); font-size: 13px; } .crumb span { padding: 0 7px; } .crumb strong { font-weight: 550; color: var(--fg); }
+.rail nav a[aria-current] { background: color-mix(in srgb, var(--accent) 9%, var(--rail)); color: var(--accent); font-weight: 650; }
+#menu-toggle { display: none; }
+#logout { margin-top: 20px; }
+main { min-width: 0; width: 100%; padding: 26px clamp(22px, 4vw, 64px) 60px; margin: 0 auto; max-width: 1260px; }
+.crumb { margin: 0 0 28px; color: var(--muted); font-size: 13px; } .crumb span { padding: 0 7px; } .crumb strong { font-weight: 550; color: var(--fg); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 @media (max-width: 720px) {
-  body { display: block; } .rail { border-right: 0; border-bottom: 1px solid var(--line); padding: 10px; }
-  .rail nav { flex-direction: row; margin: 8px 0 0; gap: 1px; } .rail nav a, .rail nav button { padding: 6px 8px; }
-  .crumb { margin-bottom: 16px; }
+  body { display: block; }
+  .rail { position: static; height: auto; display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0 12px; border-right: 0; border-bottom: 1px solid var(--line); padding: 11px 16px; }
+  .brand { padding: 0; } #menu-toggle { display: inline-block; }
+  #menu-toggle[aria-expanded="false"] + nav { display: none; }
+  .rail nav { grid-column: 1 / -1; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
+  #menu-links { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; align-items: start; }
+  .nav-group + .nav-group { margin: 0; }
+  main { padding: 20px 16px 40px; } .crumb { margin-bottom: 20px; }
 }

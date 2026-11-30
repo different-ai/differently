@@ -18,7 +18,7 @@ function pill(label) {
 }
 const facts = (rows) => `<dl class="ds-facts">${rows.filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => `<dt>${escape(k)}</dt><dd>${escape(v)}</dd>`).join("")}</dl>`;
 function service(id, glyph, name, role, state, rows) {
-  return `<details class="ds-service" data-resource="${escape(id)}"><summary><i class="ds-caret"></i>${icon(glyph)}<strong>${name}</strong><span class="ds-role">${role}</span>${pill(state)}</summary>${facts(rows)}</details>`;
+  return `<details class="ds-service" data-resource="${escape(id)}"><summary><i class="ds-caret"></i>${icon(glyph)}<strong>${name}</strong><span class="ds-role">${escape(role)}</span>${pill(state)}</summary>${facts(rows)}</details>`;
 }
 
 function poolCard(p) {
@@ -33,16 +33,39 @@ function poolCard(p) {
     if (capacity.nodes > 0) rows.push(["Nodes", capacity.nodes]);
   }
   if (p.checkedAt && !p.checkedAt.startsWith("0001-")) rows.push(["Health checked", new Date(p.checkedAt).toLocaleString()]);
-  return `<article class="ds-pool"><div class="ds-pool-head">${icon("pools")}<h3>${escape(p.pool)}</h3>${pill(health)}</div>
+  return `<article class="ds-pool"><div class="ds-pool-head"><span class="ds-pool-icon">${icon("pools")}</span><h3>${escape(p.pool)}</h3>${pill(health)}</div>
     <p>${[p.adapter, p.trust, p.region].filter(Boolean).map(escape).join(" · ")}</p>
-    <div class="ds-load"><span>${placement}</span>${p.active != null ? `<span>${escape(p.active)}${p.maxConcurrency ? " / " + escape(p.maxConcurrency) : ""} slots occupied</span>` : ""}</div>
+    <div class="ds-load"><span class="ds-placement">${placement}</span>${p.active != null ? `<span>${escape(p.active)}${p.maxConcurrency ? " / " + escape(p.maxConcurrency) : ""} slots occupied</span>` : ""}</div>
     ${p.maxConcurrency > 0 && p.active != null ? `<progress aria-label="Occupied slots" value="${escape(p.active)}" max="${escape(p.maxConcurrency)}"></progress>` : ""}
     <details data-resource="pool/${escape(p.pool)}"><summary><i class="ds-caret"></i>Pool details</summary>${facts(rows)}</details></article>`;
 }
 
+export function poolMetrics(pools) {
+  const count = (field, value) => pools.filter(p => p[field] === value).length;
+  const total = (field) => pools.reduce((n, pool) => n + pool[field], 0).toLocaleString();
+  const knownSlots = pools.every(p => Number.isInteger(p.active));
+  const bounded = pools.every(p => p.maxConcurrency > 0);
+  const regions = [...new Set(pools.map(p => p.region).filter(Boolean))].sort();
+  const healthCounts = new Map();
+  for (const p of pools) {
+    const health = p.health || "unknown";
+    if (health !== "healthy") healthCounts.set(health, (healthCounts.get(health) || 0) + 1);
+  }
+  return [
+    { label: "Visible pools", value: pools.length.toLocaleString(),
+      detail: `${count("trust", "private")} private · ${count("trust", "external")} external` },
+    { label: "Healthy pools", value: count("health", "healthy").toLocaleString(),
+      detail: healthCounts.size ? [...healthCounts].map(([h, n]) => `${n} ${h}`).join(" · ") : "All reporting healthy" },
+    { label: "Occupied slots", value: knownSlots ? total("active") : "—",
+      detail: !knownSlots ? "Usage not reported" : bounded ? `of ${total("maxConcurrency")} configured slots` : "Across visible pools" },
+    { label: "Reported regions", value: regions.length ? regions.length.toLocaleString() : "—",
+      detail: regions.length ? regions.join(" · ") : "No region reported" },
+  ];
+}
+
 function resources(s) {
   const result = s.reachable ? "Answering" : "Check failed";
-  const services = [service("api", "services", "Differently server", "Routes sandbox requests", result, [
+  const services = [service("api", "services", "Differently server", s.version ? `Routes sandbox requests · ${s.version}` : "Routes sandbox requests", result, [
     ["Address", s.url], ["Version", s.version], ["Installation", s.installation], ["Signed in as", s.keyId], ["Access", s.scopes?.join(", ")],
   ])];
   if (s.store) services.push(service("store", "store", "State store", "Keeps installation records", {ready:"Ready", unavailable:"Unavailable"}[s.store] || "Unknown", [
@@ -52,13 +75,13 @@ function resources(s) {
   if (s.problem || s.poolProblem) pools = `<p class="ds-message">${escape(s.problem || s.poolProblem)}</p>`;
   else if (!s.pools.length) pools = '<p class="ds-message">No pools are visible to this key.</p>';
   else {
-    const visible = s.pools;
-    const stats = [["Visible pools", visible.length], ["Healthy pools", visible.filter(p => p.health === "healthy").length]];
-    if (visible.every(p => p.active != null)) stats.push(["Occupied slots", visible.reduce((n, p) => n + p.active, 0)]);
-    pools = `<dl class="ds-stats">${stats.map(([label, n]) => `<div><dt>${label}</dt><dd>${escape(n.toLocaleString())}</dd></div>`).join("")}</dl>
-      <div class="ds-grid">${visible.map(poolCard).join("")}</div>`;
+    pools = `<div class="ds-grid">${s.pools.map(poolCard).join("")}</div>`;
   }
-  return `<section class="ds-section"><h2>Services</h2><div class="ds-services">${services.join("")}</div></section>
+  const metrics = !s.problem && !s.poolProblem && s.pools.length ? poolMetrics(s.pools) : [];
+  const overview = metrics.length ? `<dl class="ds-stats" aria-label="Deployment at a glance">${metrics.map(m =>
+    `<div><dt>${m.label}</dt><dd>${escape(m.value)}</dd><dd class="ds-stat-detail">${escape(m.detail)}</dd></div>`
+  ).join("")}</dl>` : "";
+  return `${overview}<section class="ds-section"><h2>Services</h2><div class="ds-services">${services.join("")}</div></section>
     <section class="ds-section"><h2>Sandbox pools</h2><p class="ds-caption">The places where your sandboxes run.</p>${pools}</section>`;
 }
 
@@ -98,8 +121,8 @@ export async function connectedSummary({version, identity, adminPools, visiblePo
 export function mountSummary(root, load) {
   root.classList.add("deployment-summary");
   root.innerHTML = `<div class="ds-header"><div><h1>Deployment summary</h1><p>Service health and sandbox capacity for this installation.</p></div>
-    <button type="button" class="ds-refresh">${icon("refresh")}Refresh</button></div>
-    <p class="ds-read" role="status"></p><div class="ds-results"></div>`;
+    <div class="ds-actions"><button type="button" class="ds-refresh">${icon("refresh")}Refresh</button><span class="ds-read" role="status"></span></div></div>
+    <div class="ds-results"></div>`;
   const button = root.querySelector("button");
   const read = root.querySelector(".ds-read");
   const results = root.querySelector(".ds-results");
