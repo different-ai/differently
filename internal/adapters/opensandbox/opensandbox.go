@@ -854,22 +854,33 @@ func (a *Adapter) run(ctx context.Context, ref string, req api.ExecRequest, emit
 	return -1, adapter.Unavailable(errors.New("opensandbox: exec stream ended without a completion event"))
 }
 
+const maxExecOutput = 16 << 20
+
+type execOutput struct {
+	stdout, stderr strings.Builder
+}
+
+func (o *execOutput) append(ev api.ExecEvent) error {
+	if len(ev.Data) > maxExecOutput-o.stdout.Len()-o.stderr.Len() {
+		return api.Errorf(api.CodeInvalidRequest, "opensandbox: synchronous exec output exceeds %d bytes; use streaming exec", maxExecOutput)
+	}
+	if ev.Stream == "stderr" {
+		o.stderr.WriteString(ev.Data)
+	} else {
+		o.stdout.WriteString(ev.Data)
+	}
+	return nil
+}
+
 // Exec implements adapter.ExecutionAdapter.
 func (a *Adapter) Exec(ctx context.Context, ref string, req api.ExecRequest) (api.ExecResult, error) {
-	var stdout, stderr strings.Builder
+	var output execOutput
 	start := time.Now()
-	code, err := a.run(ctx, ref, req, func(ev api.ExecEvent) error {
-		if ev.Stream == "stderr" {
-			stderr.WriteString(ev.Data)
-		} else {
-			stdout.WriteString(ev.Data)
-		}
-		return nil
-	})
+	code, err := a.run(ctx, ref, req, output.append)
 	if err != nil {
 		return api.ExecResult{}, err
 	}
-	return api.ExecResult{ExitCode: code, Stdout: stdout.String(), Stderr: stderr.String(), DurationMs: time.Since(start).Milliseconds()}, nil
+	return api.ExecResult{ExitCode: code, Stdout: output.stdout.String(), Stderr: output.stderr.String(), DurationMs: time.Since(start).Milliseconds()}, nil
 }
 
 // ExecStream implements adapter.Streamer.
@@ -883,7 +894,18 @@ func (a *Adapter) ReadFile(ctx context.Context, ref, path string) ([]byte, error
 		return nil, err
 	}
 	defer resp.Body.Close()
-	return io.ReadAll(io.LimitReader(resp.Body, 100<<20))
+	return readFileContent(resp.Body, 100<<20)
+}
+
+func readFileContent(r io.Reader, limit int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, api.Errorf(api.CodeInvalidRequest, "opensandbox: file exceeds the download limit of %d bytes", limit)
+	}
+	return data, nil
 }
 
 func (a *Adapter) WriteFile(ctx context.Context, ref, path string, data []byte) error {
