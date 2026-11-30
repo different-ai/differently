@@ -1,4 +1,4 @@
-# differently
+# differently-sdk
 
 Python SDK for Differently, the self-hosted sandbox and microVM
 platform. Python 3.9 or newer, standard library only.
@@ -8,16 +8,20 @@ picks the pool; the SDK never needs to know which backend runs the sandbox.
 
 ## Install
 
-The SDK is not on PyPI yet. Install it from this repository:
+The Python distribution in this checkout is `differently-sdk`. Install it in a virtual environment from the repository root:
 
 ```sh
-pip install "git+https://github.com/different-ai/differently.git#subdirectory=sdk/python"
+python -m pip install ./sdk/python
+python -c "from differently import Differently"
 ```
 
-or from a checkout: `pip install ./sdk/python`.
+For the published server release `v0.1.0-alpha.9`, install the SDK from the matching tag:
 
-Do not run `pip install differently`: that name on PyPI belongs to an
-unrelated project.
+```sh
+python -m pip install "git+https://github.com/different-ai/differently.git@v0.1.0-alpha.9#subdirectory=sdk/python"
+```
+
+That tag used the older distribution name `differently`. Use a fresh virtual environment when switching between distributions because they provide the same Python import. The PyPI project named `differently` belongs to another publisher.
 
 ## Quickstart
 

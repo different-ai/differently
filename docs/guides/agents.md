@@ -111,9 +111,9 @@ TypeScript (Node.js 20 or newer). The package is not on npm yet, so install
 it from a checkout:
 
 ```bash
-git clone https://github.com/different-ai/differently.git
+git clone --depth 1 --branch v0.1.0-alpha.9 https://github.com/different-ai/differently.git
 (cd differently/sdk/typescript && npm ci && npm run build)
-npm install ./differently/sdk/typescript
+npm install --install-links ./differently/sdk/typescript
 ```
 
 ```ts
@@ -125,11 +125,10 @@ console.log((await sandbox.exec("uname -sm")).stdout);
 await sandbox.delete();
 ```
 
-Python (3.9 or newer). The package is not on PyPI yet. Do not run
-`pip install differently`: that name belongs to an unrelated project.
+Python (3.9 or newer). Use a fresh virtual environment and the same tag as the server. Alpha.9 supplies the `differently` import. The next distribution uses the name `differently-sdk`. The PyPI project named `differently` belongs to another publisher.
 
 ```bash
-pip install "git+https://github.com/different-ai/differently.git#subdirectory=sdk/python"
+python -m pip install "git+https://github.com/different-ai/differently.git@v0.1.0-alpha.9#subdirectory=sdk/python"
 ```
 
 ```python
