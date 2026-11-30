@@ -5,24 +5,34 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Differently: local admin</title>
 <link rel="stylesheet" href="/dashboard/style.css">
+<link rel="stylesheet" href="/dashboard/summary.css">
 <link rel="stylesheet" href="local.css">
 </head>
 <body>
-<header>
-  <strong>Differently</strong><span class="tag">local admin: runs on this machine, deploys nothing, stores nothing</span>
-  <nav><button id="refresh" class="link">Look again</button></nav>
-</header>
+<aside class="rail">
+  <a class="brand" href="#summary"><span class="brand-mark" aria-hidden="true"></span>Differently</a>
+  <nav aria-label="Local admin">
+    <a href="#summary">Summary</a>
+    <a href="#setup-file">Setup file</a>
+    <a href="#machine">This machine</a>
+    <a id="activity-link" href="/dashboard/#activity" hidden>Live activity</a>
+    <a id="manage-link" href="/dashboard/#sandboxes" hidden>Manage sandboxes</a>
+  </nav>
+</aside>
 <main>
-  <h1>Orchestrator</h1>
-  <p class="tag">The part that routes sandboxes, enforces policy and quotas and keeps the audit record. It is separate from this page, and optional while you look around.</p>
-  <section id="orchestrator"><p class="tag">Asking…</p></section>
-
+  <p class="crumb">Local admin <span aria-hidden="true">/</span> <strong id="place">Summary</strong></p>
+  <section id="summary"></section>
+  <section id="setup-file" hidden>
   <h1>Setup file</h1>
   <p class="tag">The pools, policies, templates and organizations this installation should have, kept in your repository. Compared with the orchestrator; nothing is changed until you apply.</p>
+  <button type="button" id="refresh-setup">Look again</button>
   <section id="setup"><p class="tag">Reading…</p></section>
 
+  </section>
+  <section id="machine" hidden>
   <h1>This machine</h1>
   <p class="tag">What your own cloud tools can reach, read through their sign-ins. Nothing here was changed.</p>
+  <button type="button" id="refresh-machine">Look again</button>
   <section id="tools"><p class="tag">Looking at your tools…</p></section>
 
   <h2>Found</h2>
@@ -32,7 +42,8 @@
   <section id="possible"></section>
 
   <details id="commands-box" hidden><summary class="tag">Commands that were run (all read-only)</summary><pre id="commands"></pre></details>
+  </section>
 </main>
-<script src="local.js"></script>
+<script type="module" src="local.js"></script>
 </body>
 </html>

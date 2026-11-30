@@ -5,18 +5,20 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Differently Console</title>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="summary.css">
 </head>
 <body>
-<header>
-  <strong>Differently</strong><span class="tag">your infrastructure, your rules, one API</span>
+<aside class="rail">
+  <a class="brand" href="#overview"><span class="brand-mark" aria-hidden="true"></span>Differently</a>
   <nav id="nav" hidden>
-    <a href="#overview">Overview</a><a href="#sandboxes">Sandboxes</a><a href="#usage">Usage</a><a href="#audit">Audit</a><a href="#keys" data-scope="keys:write">API keys</a>
+    <a href="#overview">Summary</a><a href="#activity" data-scope="sandboxes:read">Live activity</a><a href="#sandboxes">Sandboxes</a><a href="#usage">Usage</a><a href="#audit">Audit</a><a href="#keys" data-scope="keys:write">API keys</a>
     <a href="#pools" class="admin">Pools</a><a href="#tenants" class="admin">Tenants</a><a href="#trust" class="admin">Trust report</a>
-    <a id="local-home" href="/" hidden>This machine</a>
+    <a id="local-home" href="/" hidden>Local admin</a>
     <button id="logout" class="link">Sign out</button>
   </nav>
-</header>
+</aside>
 <main>
+  <p class="crumb">Dashboard <span aria-hidden="true">/</span> <strong id="place">Sign in</strong></p>
   <section id="login" hidden>
     <h1>Sign in</h1>
     <p>Paste an API key. It stays in this browser tab (session storage) and is sent only to this server.</p>
@@ -25,6 +27,6 @@
   </section>
   <section id="view"></section>
 </main>
-<script src="app.js"></script>
+<script type="module" src="app.js"></script>
 </body>
 </html>
