@@ -21,7 +21,16 @@ execFileSync('go', ['build', '-trimpath', '-ldflags=-s -w', '-o', wasm, './cmd/d
   env: { ...process.env, GOOS: 'js', GOARCH: 'wasm' },
 });
 const goroot = execFileSync('go', ['env', 'GOROOT'], { cwd: repo, encoding: 'utf8' }).trim();
-fs.copyFileSync(path.join(goroot, 'lib/wasm/wasm_exec.js'), path.join(out, 'wasm_exec.js'));
+// Downloaded Go toolchains ship this file read-only. Replace the generated
+// loader by rename so a second build can refresh it on the same checkout.
+const loader = path.join(out, 'wasm_exec.js');
+const stagedLoader = loader + '.' + process.pid + '.tmp';
+try {
+  fs.copyFileSync(path.join(goroot, 'lib/wasm/wasm_exec.js'), stagedLoader);
+  fs.renameSync(stagedLoader, loader);
+} finally {
+  fs.rmSync(stagedLoader, { force: true });
+}
 
 const bytes = fs.readFileSync(wasm);
 const mb = (n) => (n / 1e6).toFixed(1);
