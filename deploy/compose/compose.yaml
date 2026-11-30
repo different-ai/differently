@@ -11,7 +11,7 @@
 #    Nothing in this file is a default credential, and the stack refuses to
 #    start without them. An `.env` that is already there is kept:
 #
-#      img=ghcr.io/different-ai/differently-server:0.1.0-alpha.9
+#      img=ghcr.io/different-ai/differently-server:0.1.0-rc.1
 #      if [ -e .env ]; then
 #        echo "Keeping the .env that is already here: it holds the only copy of this stack's secrets."
 #      elif docker run --rm $img version >/dev/null; then
@@ -44,7 +44,7 @@ services:
     image: opensandbox/server:release-1.2.0
     restart: unless-stopped
     extra_hosts:
-      - "host.docker.internal:host-gateway"
+      - "host.docker.internal:${SANDBOX_BRIDGE_GATEWAY:-172.17.0.1}"
     environment:
       SANDBOX_CONFIG_PATH: /etc/opensandbox/config.toml
       OPENSANDBOX_SERVER_API_KEY: "${OPENSANDBOX_API_KEY:?create .env first, as described at the top of compose.yaml}"
@@ -60,7 +60,7 @@ services:
       retries: 30
 
   server:
-    image: "${DIFFERENTLY_IMAGE:-ghcr.io/different-ai/differently-server}:${DIFFERENTLY_VERSION:-0.1.0-alpha.9}"
+    image: "${DIFFERENTLY_IMAGE:-ghcr.io/different-ai/differently-server}:${DIFFERENTLY_VERSION:-0.1.0-rc.1}"
     restart: unless-stopped
     command: ["--config", "/etc/differently/config.yaml"]
     environment:
@@ -164,7 +164,7 @@ configs:
       host_ip = "host.docker.internal"
       # Sandbox ports have no authentication of their own, so they are
       # published on the bridge gateway only, not on every interface.
-      publish_host = "${SANDBOX_PUBLISH_HOST:-172.17.0.1}"
+      publish_host = "${SANDBOX_PUBLISH_HOST:-${SANDBOX_BRIDGE_GATEWAY:-172.17.0.1}}"
       port_range_min = 40000
       port_range_max = 60000
       drop_capabilities = ["AUDIT_WRITE", "MKNOD", "NET_ADMIN", "NET_RAW", "SYS_ADMIN", "SYS_MODULE", "SYS_PTRACE", "SYS_TIME", "SYS_TTY_CONFIG"]

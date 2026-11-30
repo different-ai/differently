@@ -60,6 +60,12 @@ echo "default image: $default_image"
 # depth. The two files stay separate, so check that this one runs the same
 # images and runtime settings. Its Postgres is left out: that stack tests the
 # shared store, and this one keeps its records in a volume.
+step "the Compose runtime reaches the host bridge used for sandbox ports"
+grep -Fq 'host.docker.internal:${SANDBOX_BRIDGE_GATEWAY:-172.17.0.1}' "$file" ||
+    fail "OpenSandbox must resolve sandbox ports on the Docker bridge"
+grep -Fq 'publish_host = "${SANDBOX_PUBLISH_HOST:-${SANDBOX_BRIDGE_GATEWAY:-172.17.0.1}}"' "$file" ||
+    fail "sandbox ports must default to the bridge address"
+
 step "the same images and runtime settings as the end-to-end stack"
 for src in test/e2e/compose.yaml test/e2e/config.yaml test/opensandbox/config.toml; do
 	[ -f "$repo/$src" ] || fail "$src is missing"
@@ -79,7 +85,7 @@ done
 image=${DIFFERENTLY_IMAGE:-${default_image%:*}}:${DIFFERENTLY_VERSION:-${default_image##*:}}
 bind=${DIFFERENTLY_BIND:-127.0.0.1}
 port=${DIFFERENTLY_PORT:-8080}
-publish=${SANDBOX_PUBLISH_HOST:-172.17.0.1}
+publish=${SANDBOX_PUBLISH_HOST:-${SANDBOX_BRIDGE_GATEWAY:-172.17.0.1}}
 # Only the generated .env may supply these.
 unset DIFFERENTLY_BOOTSTRAP_TOKEN DIFFERENTLY_SECRETS_KEY OPENSANDBOX_API_KEY
 # The file names its project `differently`, which is also the project of a

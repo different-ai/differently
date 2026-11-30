@@ -21,9 +21,9 @@ which has no isolation, and before a server for a team
 > deleting it took 9 s. Those times are from the stack as it was through
 > `0.1.0-alpha.7`, with a Postgres container; since `0.1.0-alpha.8` it has
 > none, and the times have not been taken again. The stack without Postgres
-> also ran once on Colima on an Apple-silicon Mac (arm64, Docker Engine
-> 29.5.2), on 2026-11-27, with the image built from the checkout and
-> `SANDBOX_PUBLISH_HOST=0.0.0.0` ([Docker in a VM](#docker-in-a-vm-colima-docker-desktop)).
+> ran on arm64 Colima on 2026-11-30 with a checkout-built candidate image,
+> the default bridge-only binding, and persistent file and SQLite stores.
+> The alpha.9 upgrade rehearsal retained a running sandbox and its files.
 > It has not been run on Docker Desktop, on rootless Docker or on Podman.
 > CI stops after the first sandbox, a recreation of the containers and the
 > backup command: the other sections from
@@ -69,7 +69,7 @@ run the image:
 
 <!-- test/compose/check.sh runs the next block -->
 ```bash
-img=ghcr.io/different-ai/differently-server:0.1.0-alpha.9
+img=ghcr.io/different-ai/differently-server:0.1.0-rc.1
 if [ -e .env ]; then
   echo "Keeping the .env that is already here: it holds the only copy of this stack's secrets."
 elif docker run --rm $img version >/dev/null; then
@@ -183,23 +183,17 @@ right one and add it to `.env`:
 
 ```bash
 docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}'
-# then, in .env:  SANDBOX_PUBLISH_HOST=<that address>
+# then, in .env:  SANDBOX_BRIDGE_GATEWAY=<that address>
 ```
 
 ### Docker in a VM (Colima, Docker Desktop)
 
-It has run once on Colima (2026-11-27, with the setting below) and not on
-Docker Desktop. OpenSandbox reaches a sandbox at
-`host.docker.internal`, which on a Linux host is the bridge gateway. A
-Docker that runs in a VM may point that name at your Mac or PC instead,
-where a port published on `172.17.0.1` does not exist; the first sandbox
-would then never become ready.
-
-`SANDBOX_PUBLISH_HOST=0.0.0.0` in `.env` publishes sandbox ports on every
-interface of the Docker host, which is OpenSandbox's default and how the
-[end-to-end suite](../../test/e2e/README.md) has run on Colima. Use it only
-where no network you distrust can reach those interfaces, such as a VM on
-your own laptop, never on a server.
+OpenSandbox reaches sandbox ports through the Docker bridge inside the VM.
+Compose maps `host.docker.internal` in the OpenSandbox container to
+`SANDBOX_BRIDGE_GATEWAY` and publishes sandbox ports on that address by default.
+On an installation upgrading from alpha.9, remove an old
+`SANDBOX_PUBLISH_HOST=0.0.0.0` setting to use this bridge-only binding.
+Docker Desktop remains unverified.
 
 ## Settings
 
@@ -207,11 +201,12 @@ Add these to `.env`, then run `docker compose up -d --force-recreate`:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `DIFFERENTLY_VERSION` | `0.1.0-alpha.9` | Image tag of the control plane: a [release](https://github.com/different-ai/differently/releases)'s version without its leading `v` |
+| `DIFFERENTLY_VERSION` | `0.1.0-rc.1` | Image tag of the control plane: a [release](https://github.com/different-ai/differently/releases)'s version without its leading `v` |
 | `DIFFERENTLY_IMAGE` | `ghcr.io/different-ai/differently-server` | Image repository, for a mirror or your own build |
 | `DIFFERENTLY_BIND` | `127.0.0.1` | Host address the API is published on |
 | `DIFFERENTLY_PORT` | `8080` | Host port of the API |
-| `SANDBOX_PUBLISH_HOST` | `172.17.0.1` | Host address sandbox ports are published on |
+| `SANDBOX_BRIDGE_GATEWAY` | `172.17.0.1` | Docker host bridge gateway used by OpenSandbox to reach sandbox ports |
+| `SANDBOX_PUBLISH_HOST` | value of `SANDBOX_BRIDGE_GATEWAY` | Host address sandbox ports are published on |
 
 A variable exported in your shell wins over the same name in `.env`. The
 [install script](../guides/quickstart.md#1-install) reads
@@ -261,7 +256,7 @@ new installation, and retain the old volume for recovery.
 The published alpha.9 image still supports the following choices.
 
 - **Keep the records.** Keep the `compose.yaml` you have and change only the
-  version: `DIFFERENTLY_VERSION=0.1.0-alpha.9` in `.env`, then
+  version: `DIFFERENTLY_VERSION=0.1.0-rc.1` in `.env`, then
   `docker compose pull && docker compose up -d`. Postgres remains a store
   the server supports.
 - **Start again without Postgres.** Delete your sandboxes, run
@@ -282,7 +277,7 @@ start on an empty store, with the old records out of sight.
 | The `server` image cannot be pulled because its tag does not exist | `DIFFERENTLY_VERSION` has a leading `v`, usually exported for the install script: `unset DIFFERENTLY_VERSION` |
 | The `server` container cannot publish port 8080 | Something else uses it: set `DIFFERENTLY_PORT` |
 | A sandbox fails to start with a Docker error about publishing a port | Another bridge address: set `SANDBOX_PUBLISH_HOST` as above |
-| The stack is healthy but a sandbox never becomes ready | OpenSandbox cannot reach the sandbox's published ports. On Colima or Docker Desktop, see [Docker in a VM](#docker-in-a-vm-colima-docker-desktop). On Linux, a firewall that denies incoming connections by default, such as ufw, may block the stack's containers from reaching ports 40000 to 60000 on the bridge gateway. Neither case has been tested |
+| The stack is healthy but a sandbox never becomes ready | OpenSandbox cannot reach the sandbox's published ports. On Colima or Docker Desktop, see [Docker in a VM](#docker-in-a-vm-colima-docker-desktop). On Linux, a firewall that denies incoming connections by default, such as ufw, may block the stack's containers from reaching ports 40000 to 60000 on the bridge gateway. Check the host firewall separately |
 | The `server` container exits and its log says the file store cannot write `/var/lib/differently/store` | The `differently-data` volume belongs to another user, usually because it was created by hand or by an image older than `0.1.0-alpha.8`: remove the volume (`docker compose down -v`) and start again |
 
 `docker compose logs server` and `docker compose logs opensandbox-server`

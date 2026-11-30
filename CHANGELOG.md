@@ -6,7 +6,21 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+## [0.1.0-rc.1] — release candidate
+
+This candidate targets self-hosted installations. The [readiness report](docs/release/v0.1.0-readiness.md) records the environments exercised and the outstanding deployment and upgrade checks.
+
+### Fixed
+
+- Reconciliation cleans up duplicate sandboxes, serializes manual passes on the leader and honors queue deadlines. An operator can record the reason for completing termination when its backend is permanently unavailable.
+- TTL changes update Daytona and Freestyle deadlines. OpenSandbox rejects oversized synchronous output and file reads. Remote adapters must agree on the protocol major.
+- The local console verifies the reviewed request before applying it and serializes competing submissions. SQLite restricts permissions on restored databases and journals.
+
 ### Added
+
+- Single-replica Helm installs can use a file or SQLite store on an existing volume. Offline `differently-server store-copy` copies a stopped installation across durable stores and verifies its audit chain.
+- The Python source distribution is named `differently-sdk` and still imports as `differently`. The TypeScript source package is `@differently/sdk`.
+- Local cloud inventory and cloud-secret commands use the workstation's provider credentials. Cloud mutations are outside the candidate's supported release scope.
 
 - `differently summary` opens the self-hosted deployment summary. Use
   `-o json` for a single snapshot. The built-in dashboard and hosted console
@@ -23,8 +37,8 @@ All notable changes are recorded here. The format follows
 - The setup-file guide and the roadmap record a run against a real stack:
   on 2026-11-27 the released `v0.1.0-alpha.9` CLI applied a file to the
   released Docker host stack, and a sandbox ran from the applied template in
-  the applied project. An external provider's pool, Postgres and `--prune`
-  on a real stack have still not run.
+  the applied project. The November 30 source rehearsal also exercised PostgreSQL and `--prune`.
+  Applying to a hosted provider remains a candidate check.
 
 ## [0.1.0-alpha.9] — 2026-11-27
 
@@ -1569,7 +1583,8 @@ OpenSandbox server on its Docker runtime.
     beyond unit and in-process API tests: no live provider account, real
     cluster or multi-replica run yet.
 
-[Unreleased]: https://github.com/different-ai/differently/compare/v0.1.0-alpha.9...pre-release
+[Unreleased]: https://github.com/different-ai/differently/compare/v0.1.0-rc.1...pre-release
+[0.1.0-rc.1]: https://github.com/different-ai/differently/releases/tag/v0.1.0-rc.1
 [0.1.0-alpha.9]: https://github.com/different-ai/differently/releases/tag/v0.1.0-alpha.9
 [0.1.0-alpha.8]: https://github.com/different-ai/differently/releases/tag/v0.1.0-alpha.8
 [0.1.0-alpha.7]: https://github.com/different-ai/differently/releases/tag/v0.1.0-alpha.7
