@@ -380,7 +380,7 @@ paths:
   /v1/admin/audit/verify:
     get: { tags: [Admin], summary: Verify the audit hash chain, responses: { "200": { description: Result } } }
   /v1/admin/reconcile:
-    post: { tags: [Admin], summary: Run the reconciler now, responses: { "200": { description: Done } } }
+    post: { tags: [Admin], summary: Run the reconciler on the scheduler leader, responses: { "409": { description: Replica is a follower or reconciliation is in progress }, "200": { description: Done } } }
 
 components:
   securitySchemes:

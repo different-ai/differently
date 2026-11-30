@@ -769,6 +769,23 @@ func (s *Scheduler) nudge(ctx context.Context) {
 	s.Wake()
 }
 
+// ManualReconcile uses the same leadership and in-process guard as the timer.
+func (s *Scheduler) ManualReconcile(ctx context.Context) error {
+	leader, err := s.Store.TryLeader(ctx)
+	if err != nil {
+		return err
+	}
+	if !leader {
+		return api.Errorf(api.CodeConflict, "retry on the scheduler leader")
+	}
+	if !s.reconciling.CompareAndSwap(false, true) {
+		return api.Errorf(api.CodeConflict, "a reconciliation is already running")
+	}
+	defer s.reconciling.Store(false)
+	s.Reconcile(ctx)
+	return nil
+}
+
 // Reconcile corrects drift between the store and every healthy pool.
 func (s *Scheduler) Reconcile(ctx context.Context) {
 	poolsList, err := s.Store.ListPools(ctx)
