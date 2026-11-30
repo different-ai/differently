@@ -44,7 +44,7 @@ services:
     image: opensandbox/server:release-1.2.0
     restart: unless-stopped
     extra_hosts:
-      - "host.docker.internal:host-gateway"
+      - "host.docker.internal:${SANDBOX_BRIDGE_GATEWAY:-172.17.0.1}"
     environment:
       SANDBOX_CONFIG_PATH: /etc/opensandbox/config.toml
       OPENSANDBOX_SERVER_API_KEY: "${OPENSANDBOX_API_KEY:?create .env first, as described at the top of compose.yaml}"
@@ -164,7 +164,7 @@ configs:
       host_ip = "host.docker.internal"
       # Sandbox ports have no authentication of their own, so they are
       # published on the bridge gateway only, not on every interface.
-      publish_host = "${SANDBOX_PUBLISH_HOST:-172.17.0.1}"
+      publish_host = "${SANDBOX_PUBLISH_HOST:-${SANDBOX_BRIDGE_GATEWAY:-172.17.0.1}}"
       port_range_min = 40000
       port_range_max = 60000
       drop_capabilities = ["AUDIT_WRITE", "MKNOD", "NET_ADMIN", "NET_RAW", "SYS_ADMIN", "SYS_MODULE", "SYS_PTRACE", "SYS_TIME", "SYS_TTY_CONFIG"]

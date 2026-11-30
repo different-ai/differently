@@ -37,8 +37,8 @@ This candidate targets self-hosted installations. The [readiness report](docs/re
 - The setup-file guide and the roadmap record a run against a real stack:
   on 2026-11-27 the released `v0.1.0-alpha.9` CLI applied a file to the
   released Docker host stack, and a sandbox ran from the applied template in
-  the applied project. An external provider's pool, Postgres and `--prune`
-  on a real stack have still not run.
+  the applied project. The November 30 source rehearsal also exercised PostgreSQL and `--prune`.
+  Applying to a hosted provider remains a candidate check.
 
 ## [0.1.0-alpha.9] — 2026-11-27
 
