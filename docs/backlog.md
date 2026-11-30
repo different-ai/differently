@@ -321,7 +321,7 @@ nothing. **Why** issues found while documenting the code on 2026-10-28
   timeout for exec, streams and file transfers: the `adapterhttp` and `httpx`
   clients both allow up to 2 h 15 min, and the request context bounds each
   call.
-- **E0.20 Provider TTL backstops follow TTL changes** (P1). `PATCH ttlSeconds`
+- ✅ **E0.20 Provider TTL backstops follow TTL changes** (P1). `PATCH ttlSeconds`
   updates Daytona (`POST /sandbox/{id}/ttl/{minutes}`) and Freestyle
   (`PATCH /v5/vms/{id}`, noting that its TTL counts from creation), or the
   API refuses extensions beyond the backstop. ✅ for OpenSandbox: the
