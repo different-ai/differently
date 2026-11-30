@@ -250,8 +250,15 @@ pool options.
 ### From a stack with Postgres
 
 Through `0.1.0-alpha.7` this file started a Postgres container and kept the
-records there. The file store does not read them, and there is no tool yet
-that copies records from one store to another. Choose one:
+records there. To change drivers while preserving those records, use a server
+build that includes `store-copy` (introduced after alpha.9). Stop the
+Differently server, keep its Postgres running, and follow the
+[offline copy procedure](day-2.md#copy-an-offline-installation-to-another-store).
+Pass the old database config as the source and mount a new persistent data
+volume for the file or SQLite destination. Keep the sealing key, verify the
+new installation, and retain the old volume for recovery.
+
+The published alpha.9 image still supports the following choices.
 
 - **Keep the records.** Keep the `compose.yaml` you have and change only the
   version: `DIFFERENTLY_VERSION=0.1.0-alpha.9` in `.env`, then

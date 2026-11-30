@@ -48,6 +48,12 @@ Which one:
   installation whose history has grown large.
 - **`postgres`** when more than one replica must share the state.
 
+
+To move a stopped installation between PostgreSQL, file and SQLite, use
+[`differently-server store-copy`](../deploy/day-2.md#copy-an-offline-installation-to-another-store).
+The source and destination configs identify the stores. Preserve the sealing key
+during cutover so existing provider credentials remain usable.
+
 ## The file driver
 
 ```yaml

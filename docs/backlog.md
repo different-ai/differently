@@ -321,22 +321,12 @@ nothing. **Why** issues found while documenting the code on 2026-10-28
   timeout for exec, streams and file transfers: the `adapterhttp` and `httpx`
   clients both allow up to 2 h 15 min, and the request context bounds each
   call.
-- ✅ **E0.20 Provider TTL backstops follow TTL changes** (P1). `PATCH ttlSeconds`
-  updates Daytona (`POST /sandbox/{id}/ttl/{minutes}`) and Freestyle
-  (`PATCH /v5/vms/{id}`, noting that its TTL counts from creation), or the
-  API refuses extensions beyond the backstop. ✅ for OpenSandbox: the
-  optional `adapter.Expirer` moves its expiry (`renew-expiration`) to five
-  minutes after Differently's.
-  *Acceptance:* fake-server tests for each adapter.
-- **E0.21 Detect duplicate instances per sandbox** (P1). The reconciler deletes
-  any instance whose sandbox's `backendRef` differs, even on the same pool.
-  *Acceptance:* test with two instances for one sandbox on one pool.
-- **E0.22 Terminate when a backend is gone** (P1). A terminating sandbox
-  whose pool was removed, or whose backend is permanently unreachable, retries
-  `Delete` on every tick forever (`Scheduler.destroy`). Add an operator path
-  that completes the termination without a backend call (audited). The
-  original item was about deregistered agents. *Acceptance:* a sandbox on a
-  deleted pool can be terminated.
+- ✅ **E0.20 Provider TTL backstops follow TTL changes.** OpenSandbox renews an absolute deadline. Daytona resets its timer in minutes and Freestyle updates the VM lifetime measured from creation. The deadline includes Differently’s five-minute grace. Provider HTTP tests cover both hosted adapters.
+
+- ✅ **E0.21 Duplicate backend instances.** Reconciliation preserves the recorded reference and removes an owned duplicate on the same pool. A matching reference on a shared backend survives. Queued and provisioning records retain their adoption window.
+
+- ✅ **E0.22 Permanently lost backend.** An operator can complete an already-terminating sandbox with `skipBackend` and a reason. The decision must be audited first. See [day-2 operations](deploy/day-2.md#complete-termination-after-permanent-backend-loss).
+
 - ✅ **E0.23 Queue time accounting** (P2). Add only the time since the last
   enqueue on activation.
 
@@ -360,12 +350,10 @@ nothing. **Why** issues found while documenting the code on 2026-10-28
 - **E0.24 Make the jailer switch honest.** *Obsolete: the agent and
   its `--jailer` flag were removed.*
 - ✅ **E0.25 Adapter protocol version check.** Discovery checks both the response header and the advertised protocol before accepting capabilities. The five rejection cases are covered by TestCapabilitiesRejectsIncompatibleDiscovery.
-- **E0.26 Admin reconcile only on the leader** (P2). `POST
-  /v1/admin/reconcile` returns `409` (with the leader's identity if known) on a
-  non-leader, or forwards. *Acceptance:* no concurrent reconcile passes in a
-  two-replica test.
-- **E0.27 `maxQueueSeconds` for quota waits** (P2). Apply the queue deadline
-  when activation waits on tenant quota, not only when no pool is ready.
+- ✅ **E0.26 Manual reconciliation.** The admin endpoint checks scheduler leadership and shares the automatic pass’s overlap guard. Busy or follower replicas return 409.
+
+- ✅ **E0.27 Queue deadlines.** Dispatch honors the queue deadline when activation is blocked by tenant quotas or when ranked pools fill concurrently.
+
 - **E0.28 Snapshot quota** (P2). Check `maxSnapshots` atomically and at project
   level too.
 - ✅ **E0.29 Remove the unenforced hourly pool quota.** Removed from quota writes, setup files, Helm values, the API contract and both SDKs.
@@ -373,29 +361,12 @@ nothing. **Why** issues found while documenting the code on 2026-10-28
   or stop reporting them.
 - **E0.31 Custom in-process adapter kinds** (P2). Let `config.Validate` accept
   kinds registered with `pools.Register`, not only `config.KnownAdapters`.
-- **E0.32 Store parity** (P2). Align `DeletePool` between stores (the memory
-  store counts queued sandboxes with a pool set; Postgres excludes queued).
-- **E0.33 Scheduler unit tests** (P1). Direct tests for `dispatch`, `retry`
-  backoff, `expire`, `nudge` and every `reconcilePool` branch.
-- **E0.34 Adapter conformance suite** (P1). 🟡 Mostly done as levels 0–2 of the
-  [acid test](acid-test.md) (`internal/acid`, run from adapter tests through
-  `internal/acid/acidtest`). It runs against fake, devhost, a `remote` pool
-  served by `adapterhttp.Handler`, the Daytona fake, and live against
-  OpenSandbox's Docker runtime with `differently-acid`. Still missing: the
-  OpenSandbox recordings (they replay a fixed scenario, so the suite needs
-  its own recording) and the Freestyle fake (a single-VM fake inside one
-  test). Original scope: a shared suite (`adaptertest`, like
-  `storetest`) covering the checklist in
-  [adapters/specification.md §11](adapters/specification.md#11-adapter-conformance-checklist),
-  runnable against in-process adapters and against any HTTP endpoint.
-  `pkg/adapter/adapterhttp` has its own round-trip tests against the fake
-  adapter (every operation, error codes, token, unsupported operations), but
-  nothing checks a third-party plugin against the contract. *Acceptance:* runs against fake, devhost, the
-  OpenSandbox, Daytona and Freestyle fakes, a live OpenSandbox server
-  (`-tags live`), and a `remote` pool served by `adapterhttp.Handler`.
-  (`TestStoredProviderSecretReachesBackendAndRotatesLive` now registers a
-  `remote` pool served by `adapterhttp.Handler` through the API and checks
-  health against its bearer token. That is not a conformance run.)
+- ✅ **E0.32 Store deletion parity.** Every driver protects assigned nonterminal sandboxes, including queued rows. The shared store conformance suite checks the assignment guard.
+
+- ✅ **E0.33 Scheduler tests.** Direct tests exercise dispatch, retry timing, expiry, nudge and reconciliation. See the [readiness report](https://github.com/different-ai/differently/blob/pre-release/docs/release/v0.1.0-readiness.md#implementation-gates) for the covered transitions.
+
+- ✅ **E0.34 Adapter conformance.** The shared [acid suite](acid-test.md) runs against fake, devhost, the remote HTTP adapter and provider fakes. Seven level-0 checks run against the multi-VM Freestyle fake and a dedicated recording from OpenSandbox Docker 1.2.0. Higher levels have separate live and capability-specific coverage.
+
 - ✅ **E0.37 Credential changes visible in the trust report** (P2). Done:
   `secret.*` events are among `recentAdminActions`, `pool.update` records
   the new `credentialRef`, and the `limitations` text names stored

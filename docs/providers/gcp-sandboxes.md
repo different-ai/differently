@@ -109,7 +109,7 @@ allows only port 443 to providers by default.
 - **No labels and no client-chosen IDs.** Create looks for the display name
   `dly:<installation>:<sandbox>` before creating, and sets `owner` to the
   installation. Two creates racing could make two sandboxes; the reconciler
-  does not yet catch duplicates (backlog E0.21).
+  removes extra owned references after placement (E0.21).
 - **List** pages through every sandbox of the engine (100 a page) and keeps
   this installation's prefix. Use an engine dedicated to Differently.
 - **Not read:** user credentials (`authorized_user`) and federation

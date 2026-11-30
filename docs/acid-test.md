@@ -372,7 +372,7 @@ features it implements (L0.07 notes them).
 
 | Phase | Delivers | Proves |
 |---|---|---|
-| 1 ✅ | `internal/acid`, `cmd/differently-acid`, levels 0–2, run in `go test` against devhost, fake, a `remote` pool and the Daytona fake, and once live against OpenSandbox's Docker runtime | Most of E0.34. Not done: the OpenSandbox recordings (they replay a fixed scenario; the suite needs a recording of its own) and the Freestyle fake (a single-VM fake inside one test) |
+| 1 ✅ | `internal/acid`, `cmd/differently-acid`, levels 0–2, run in `go test` against devhost, fake, a `remote` pool and the Daytona fake, and once live against OpenSandbox's Docker runtime | The seven level-0 contract checks also run against a dedicated OpenSandbox Docker recording and the multi-VM Freestyle fake. The [readiness report](https://github.com/different-ai/differently/blob/pre-release/docs/release/v0.1.0-readiness.md#phase-2-verification) records the run and its limits. |
 | 2 | `acid-probe`, levels 3–5, budget guard, JSON results; live runs on OpenSandbox, Daytona and Freestyle (the default build) | First real numbers, kept private |
 | 3 | Levels 6–7, `report`, the `/acid/` page; experimental adapters (E2B, Vercel, Morph, Fly, Blaxel, …) | First publication, after the provider review window |
 | 4 | Level 8, scheduled reruns on release candidates (E2.4), provider-submitted results | A living leaderboard |
