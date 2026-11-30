@@ -19,10 +19,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/different-ai/differently/internal/audit"
 	"github.com/different-ai/differently/internal/id"
 	"github.com/different-ai/differently/internal/store"
+	"github.com/different-ai/differently/internal/store/sqltransfer"
 	"github.com/different-ai/differently/pkg/api"
 )
 
@@ -853,3 +855,14 @@ func (s *Store) TryLeader(ctx context.Context) (bool, error) {
 }
 
 var _ store.Store = (*Store)(nil)
+
+func (s *Store) Export(ctx context.Context) ([]store.Change, error) {
+	db := stdlib.OpenDBFromPool(s.pool)
+	defer db.Close()
+	return sqltransfer.Export(ctx, db)
+}
+func (s *Store) Import(ctx context.Context, records []store.Change) error {
+	db := stdlib.OpenDBFromPool(s.pool)
+	defer db.Close()
+	return sqltransfer.Import(ctx, db, records, true)
+}

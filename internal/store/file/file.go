@@ -608,3 +608,27 @@ func (s *Store) TryLeader(ctx context.Context) (bool, error) {
 }
 
 var _ store.Store = (*Store)(nil)
+
+// Export and Import are called with exclusive ownership of an offline store.
+// The command stages file imports in a private directory before publication.
+func (s *Store) Export(ctx context.Context) ([]store.Change, error) {
+	return append(s.mem.Dump(), s.mem.DumpAudit()...), ctx.Err()
+}
+func (s *Store) Import(ctx context.Context, records []store.Change) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.mem.Dump())+len(s.mem.DumpAudit()) != 0 {
+		return errors.New("file destination contains records")
+	}
+	verified, err := store.CheckTransfer(records)
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := s.write(verified); err != nil {
+		return err
+	}
+	return s.mem.Apply(verified)
+}
