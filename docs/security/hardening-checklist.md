@@ -49,9 +49,7 @@ OpenSandbox server, and is marked as such.
 - [ ] Set `rateLimit.requestsPerSecond` and `burst` for your traffic. Limits
       are per key and per replica, so the effective limit is multiplied by the
       replica count.
-- [ ] Size server memory for synchronous exec: the OpenSandbox adapter
-      buffers a command's whole output in the replica **(gap: backlog E0.35)**.
-      Prefer streamed exec for commands with large output.
+- [ ] Size the server for concurrent exec and file transfers. OpenSandbox synchronous exec accepts up to 16 MiB of combined stdout and stderr. Use streamed exec for larger output. File downloads over 100 MiB return an error.
 - [ ] Leave the dashboard on only if you need it (`dashboard.enabled`). It is
       static and uses the viewer's own key.
 - [ ] If you host the [console](../../console/README.md) on another origin,

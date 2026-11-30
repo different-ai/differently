@@ -64,7 +64,7 @@ These are where scale testing should look first. None has been measured.
 | Wait endpoint | `GET .../wait` polls the store every 100 ms per waiting client, up to 300 s | Database load proportional to waiting clients |
 | Trust report, usage, audit verify | Read all sandboxes and the whole audit chain | Slow and memory-heavy on large installations |
 | Data path | Exec output and files stream through API replicas, buffered up to 100 MiB per file; by default `execd` traffic also passes through OpenSandbox's server proxy | Replica memory and bandwidth bound file throughput; one extra hop per call |
-| Synchronous exec | The `opensandbox` adapter collects all stdout and stderr in memory with no cap ([E0.35](backlog.md#e0-correctness-and-security-fixes-from-the-code-review)) | A command with large output can exhaust replica memory |
+| Synchronous exec | OpenSandbox accepts up to 16 MiB across stdout and stderr and reports an error on overflow | Concurrent requests still contribute to replica memory usage |
 | Backend capacity | OpenSandbox reports no capacity; only `maxConcurrency` limits a pool | Without a cap, placement keeps sending work until OpenSandbox's `Create` fails |
 
 ## 4. Benchmark plan

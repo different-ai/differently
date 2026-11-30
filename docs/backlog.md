@@ -283,13 +283,7 @@ nothing. **Why** issues found while documenting the code on 2026-10-28
   `TestRotateAPIKey`.)
   *Acceptance:* minting above the maximum is `400`; revoking with
   `?cascade=true` revokes descendants.
-- **E0.35 Bound synchronous exec output from backends** (P1). The
-  `opensandbox` adapter's `Exec` accumulates stdout and stderr in memory with
-  no cap (only single events are bounded, at 16 MiB), and file reads stop
-  silently at 100 MiB instead of failing. *Acceptance:* a command printing
-  1 GiB through synchronous exec returns an error (or truncated output with a
-  flag) within a fixed memory budget; a file over the limit fails with a clear
-  error.
+- ✅ **E0.35 Bound OpenSandbox transfers.** Synchronous exec rejects combined stdout and stderr above 16 MiB. File reads fail when content exceeds 100 MiB. Covered by TestExecOutputBudgetIsSharedByBothStreams and TestFileReadLimit.
 
 ### Correctness and data safety
 
