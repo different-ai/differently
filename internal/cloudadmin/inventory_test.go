@@ -1,0 +1,61 @@
+package cloudadmin
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+)
+
+func TestFreshInventoryAndComparison(t *testing.T) {
+	m := New()
+	m.run = func(_ context.Context, cli string, args ...string) (string, error) {
+		if cli == "gcloud" {
+			if args[0] == "projects" {
+				return `[{"projectId":"demo-cloud"},{"projectId":"locked-project"}]`, nil
+			}
+			if strings.Contains(strings.Join(args, " "), "locked-project") {
+				return "", errors.New("private provider diagnostic")
+			}
+			return `[{"name":"//compute/projects/1/zones/eu/instances/vm","displayName":"vm","assetType":"compute","state":"RUNNING","labels":{"managed-by":"differently"}}]`, nil
+		}
+		switch args[0] {
+		case "account":
+			return `["` + subscription + `"]`, nil
+		case "group":
+			return `[{"id":"group","name":"team","tags":{"differently-installation":"main"}}]`, nil
+		case "rest":
+			return `{"value":[{"id":"/subscriptions/s/resourceGroups/team/providers/type/vm","name":"worker","state":"Succeeded"},{"id":"legacy","name":"dly-legacy"},{"id":"foreign","name":"unrelated"}]}`, nil
+		}
+		t.Fatalf("unexpected %s %v", cli, args)
+		return "", nil
+	}
+	i := m.Scan(t.Context())
+	d := i.Definition()
+	if len(i.Coverage) != 3 || len(i.Resources) != 4 || len(d.Resources) != 3 {
+		t.Fatalf("inventory %+v, definition %+v", i, d)
+	}
+	if i.Coverage[2].Problem == "" || strings.Contains(i.Coverage[2].Problem, "private") {
+		t.Fatal(i.Coverage)
+	}
+	diff, err := d.Compare(i)
+	if err != nil || len(diff) != 0 {
+		t.Fatal(diff, err)
+	}
+	d.Resources = d.Resources[1:]
+	d.Resources[len(d.Resources)-1].State = "STOPPED"
+	d.Resources = append(d.Resources, ResourceSpec{Provider: "GCP", Scope: "locked-project", ID: "secret"}, ResourceSpec{Provider: "GCP", Scope: "demo-cloud", ID: "gone"})
+	diff, err = d.Compare(i)
+	if err != nil {
+		t.Fatal(err)
+	}
+	statuses := map[string]bool{}
+	for _, row := range diff {
+		statuses[row.Status] = true
+	}
+	for _, s := range []string{"Remote only", "Changed", "Not discovered", "Not verified"} {
+		if !statuses[s] {
+			t.Fatal(diff)
+		}
+	}
+}

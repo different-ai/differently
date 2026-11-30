@@ -121,6 +121,7 @@ func (a *localAdmin) handler() http.Handler {
 	mux.HandleFunc("GET /local/orchestrator", func(w http.ResponseWriter, r *http.Request) {
 		writeLocalJSON(w, readDeployment(r.Context(), a.orch))
 	})
+	localCloudRoutes(mux)
 	mux.HandleFunc("GET /local/setup", a.getSetup)
 	mux.HandleFunc("POST /local/setup/apply", a.applySetup)
 	proxy := a.proxy()
