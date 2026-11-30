@@ -530,3 +530,26 @@ kubectl get ns differently             # NotFound once you deleted it
 ```
 
 Then check OpenSandbox for sandboxes you meant to remove.
+
+## Copy an offline installation to another store
+
+Stop every Differently server using the source or destination, retain a backup,
+and prepare a destination config with the desired durable driver. For a Compose
+PostgreSQL installation, keep its database running and provide the source DSN
+through the environment variable named in the old config. Use the source schema
+from the same server version (run the normal migration on an isolated restore
+first if upgrading). File destinations need a new `store` subdirectory and SQL
+destinations need an empty database or schema. Keep the same sealing key and
+any external credential references when switching configs.
+
+```sh
+differently-server store-copy --config old.yaml --to-config new.yaml
+```
+
+The command copies installation identity, tenant and sandbox records, stored
+credentials, key hashes and the complete audit chain. It verifies the chain and
+compares records before reporting a count. Budget RAM for the complete dataset
+and audit log. A SQL import uses one transaction. File imports are staged and
+reopened before the directory is renamed into place. After a process interruption,
+inspect the destination before retrying. Keep the source offline during cutover
+so a second scheduler cannot act on the same backend instances.

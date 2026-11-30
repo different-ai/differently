@@ -52,12 +52,22 @@ func main() {
 	demoMode := fs.Bool("demo", false, "demo mode: mock connectors and generated traffic, nothing real is called (implies --dev)")
 	listen := fs.String("listen", "", "override the listen address")
 	dataDir := fs.String("data-dir", "", "override the data directory")
+	var destination string
+	if cmd == "store-copy" {
+		fs.StringVar(&destination, "to-config", "", "destination config for offline store copy")
+	}
 	_ = fs.Parse(args)
 
 	var err error
 	switch cmd {
 	case "serve":
 		err = serve(*cfgPath, *dev || *demoMode, *demoMode, *listen, *dataDir)
+	case "store-copy":
+		var count int
+		count, err = copyConfiguredStores(context.Background(), *cfgPath, destination)
+		if err == nil {
+			fmt.Printf("Copied and verified %d records, including audit history.\n", count)
+		}
 	case "migrate":
 		err = migrate(*cfgPath)
 	case "preflight":
@@ -70,7 +80,7 @@ func main() {
 	case "version":
 		fmt.Println(version.Version, version.Commit)
 	default:
-		err = fmt.Errorf("unknown command %q (serve, migrate, preflight, token, secrets-key, version)", cmd)
+		err = fmt.Errorf("unknown command %q (serve, migrate, store-copy, preflight, token, secrets-key, version)", cmd)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)

@@ -29,6 +29,7 @@ import (
 	"github.com/different-ai/differently/internal/id"
 	"github.com/different-ai/differently/internal/store"
 	"github.com/different-ai/differently/internal/store/lockfile"
+	"github.com/different-ai/differently/internal/store/sqltransfer"
 	"github.com/different-ai/differently/pkg/api"
 )
 
@@ -871,3 +872,12 @@ func (s *Store) ListAudit(ctx context.Context, f store.AuditFilter) ([]api.Audit
 func (s *Store) TryLeader(context.Context) (bool, error) { return true, nil }
 
 var _ store.Store = (*Store)(nil)
+
+func (s *Store) Export(ctx context.Context) ([]store.Change, error) {
+	db := s.db
+	return sqltransfer.Export(ctx, db)
+}
+func (s *Store) Import(ctx context.Context, records []store.Change) error {
+	db := s.db
+	return sqltransfer.Import(ctx, db, records, false)
+}
