@@ -2,7 +2,10 @@ package daytona
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/different-ai/differently/pkg/adapter"
 )
@@ -21,5 +24,29 @@ func TestDaytonaBackstopOutlastsTheTTL(t *testing.T) {
 	a := New(Options{APIURL: f.srv.URL + "/api", APIKey: "k", Snapshot: "daytona-small"})
 	if _, err := a.Create(context.Background(), adapter.CreateRequest{ID: "sbx_ttl", Installation: "inst_1", TTLSeconds: 600}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSetExpiryRoundsUpFromNow(t *testing.T) {
+	for _, tc := range []struct {
+		remaining time.Duration
+		path      string
+	}{{125 * time.Second, "/sandbox/ref/ttl/3"}, {-time.Hour, "/sandbox/ref/ttl/1"}} {
+		calls := 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls++
+			if r.Method != http.MethodPost || r.URL.Path != tc.path {
+				t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			}
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		defer srv.Close()
+		ex, ok := any(New(Options{APIURL: srv.URL, APIKey: "k"})).(adapter.Expirer)
+		if !ok {
+			t.Fatal("adapter lacks TTL updates")
+		}
+		if err := ex.SetExpiry(context.Background(), "ref", time.Now().Add(tc.remaining)); err != nil || calls != 1 {
+			t.Fatalf("calls %d, err %v", calls, err)
+		}
 	}
 }

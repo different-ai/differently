@@ -553,3 +553,7 @@ and audit log. A SQL import uses one transaction. File imports are staged and
 reopened before the directory is renamed into place. After a process interruption,
 inspect the destination before retrying. Keep the source offline during cutover
 so a second scheduler cannot act on the same backend instances.
+
+## Complete termination after permanent backend loss
+
+Request normal sandbox deletion first. If the record stays terminating after the backend is permanently lost, an operator may POST to `/v1/admin/sandboxes/{id}/terminate` with `{"skipBackend":true,"reason":"runtime permanently retired"}`. The server records the operator decision, pool and reference before releasing quota. The backend instance can still exist and incur charges. Check the provider inventory when it becomes reachable. Reconciliation can remove a surviving owned instance.
