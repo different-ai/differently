@@ -180,6 +180,13 @@ default pool, first in the pool list (`config.pools` defaults to empty):
 | `opensandbox.apiKey` | empty | Inline API key, stored by the chart in a Secret. Prefer `existingSecret` |
 | `opensandbox.env` | `DIFFERENTLY_OPENSANDBOX_API_KEY` | Environment variable the server reads the key from; the pool refers to it by name |
 
+For a durable single-replica installation, create a ReadWriteOnce PVC on a filesystem
+supporting POSIX locks and fsync in the release namespace. Set
+`config.store.driver=file` or `sqlite`, `server.dataClaim=<PVC name>` and
+`server.replicas=1`. The server and preflight mount the claim at
+`/var/lib/differently`. A Recreate rollout stops the old writer first.
+The claim is managed outside the release and survives pod replacement and uninstall.
+
 Quick evaluation, with the in-memory store and one replica. State is lost
 when the server restarts:
 
@@ -430,9 +437,9 @@ and the comments explain each one. Useful ones:
 | Value | Default | Purpose |
 |---|---|---|
 | `config.*` | server defaults | Rendered into `/etc/differently/config.yaml`: profiles, classifications, pools, policy, quotas, scheduler, audit |
-| `config.store.driver` | `memory` | `postgres` for anything beyond evaluation |
+| `config.store.driver` | `memory` | `file` or `sqlite` with a PVC for one replica, `postgres` for shared storage |
 | `console.enabled`, `console.url`, `console.allowedEmails` | off | The admin console with sign-in, on its own host ([above](#the-console-with-sign-in)) |
-| `server.replicas` | `1` | Must stay 1 with `memory` |
+| `server.replicas` | `1` | Use one replica with `memory`, `file` or `sqlite` |
 | `auth.existingSecret` | chart-managed | Bootstrap token Secret (key `bootstrap-token`) |
 | `secrets.enabled` | `true` | Give the server a secrets key, so provider credentials can be stored in Differently; `false` means none can be stored |
 | `secrets.existingSecret` / `existingSecretKey` | empty (chart generates `<fullname>-secrets-key`) / `secrets-key` | A Secret you manage holding the base64 32-byte key; required for renderers that cannot `lookup` |

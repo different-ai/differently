@@ -349,6 +349,14 @@ Validation. Fails the render with an actionable message. The server's
 {{- if .Values.config.dev -}}
 {{- fail "config.dev is not supported by this chart: dev mode enables the devhost adapter, which has no isolation." -}}
 {{- end -}}
+{{- if has $driver (list "file" "sqlite") -}}
+{{- if ne (int .Values.server.replicas) 1 -}}
+{{- fail "file and sqlite stores require server.replicas=1." -}}
+{{- end -}}
+{{- if not .Values.server.dataClaim -}}
+{{- fail "file and sqlite stores require server.dataClaim naming an existing persistent volume claim." -}}
+{{- end -}}
+{{- end -}}
 {{- if and (eq $driver "memory") (gt (int .Values.server.replicas) 1) -}}
 {{- fail "config.store.driver=memory keeps state in each replica's memory; set server.replicas=1 or use config.store.driver=postgres." -}}
 {{- end -}}
