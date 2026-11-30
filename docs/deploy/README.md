@@ -31,6 +31,8 @@ status. **This machine** runs discovery on demand. **Setup file** compares
 your configuration with the server. The local admin listens on loopback
 until you stop the command. `differently console` opens the same page.
 
+**Cloud resources** finds tagged Azure and Google Cloud infrastructure using your cloud sign-ins. **Cloud secrets** publishes a value to selected vaults and projects. A fresh machine can also export the server's placement settings. [Cloud environments guide](../guides/cloud-environments.md)
+
 For a script, run `differently summary -o json`. The command prints one
 snapshot and exits. Check `reachable`, `authenticated`, `store` and any
 `problem` or `poolProblem` when interpreting an empty pool list.

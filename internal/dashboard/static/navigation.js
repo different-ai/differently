@@ -1,9 +1,9 @@
 // Both embedded pages use the same destinations when served by the CLI.
 const groups = [
   ["", [["summary", "Summary", "home"]]],
-  ["Infrastructure", [["sandboxes", "Sandboxes", "box", "sandboxes:read"], ["pools", "Pools", "server", "admin"], ["machine", "This machine", "monitor"]]],
+  ["Infrastructure", [["sandboxes", "Sandboxes", "box", "sandboxes:read"], ["pools", "Pools", "server", "admin"], ["cloud", "Cloud resources", "cloud"], ["machine", "This machine", "monitor"]]],
   ["Monitoring", [["activity", "Live activity", "pulse", "sandboxes:read"], ["usage", "Usage", "chart", "usage:read"], ["audit", "Audit log", "list", "audit:read"]]],
-  ["Administration", [["setup-file", "Setup file", "settings"], ["keys", "API keys", "key", "keys:write"], ["tenants", "Tenants", "users", "admin"], ["trust", "Trust report", "shield", "admin"]]],
+  ["Administration", [["setup-file", "Setup file", "settings"], ["cloud-secrets", "Cloud secrets", "lock"], ["keys", "API keys", "key", "keys:write"], ["tenants", "Tenants", "users", "admin"], ["trust", "Trust report", "shield", "admin"]]],
 ];
 
 export function hasScope(scopes, scope) {

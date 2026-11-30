@@ -1,0 +1,61 @@
+# Inspect a deployment from a fresh machine
+
+Run `differently summary` from any directory. The summary reads the connected Differently server. **Cloud resources** reads the local Azure and Google Cloud CLI sign-ins. Each works independently. You can start with an empty directory and add a configuration file when you want a baseline.
+
+| Question | Where to look |
+|---|---|
+| Is my installation ready? | **Summary** shows service checks, pool health and capacity visible to the Differently key. |
+| What are my sandboxes doing? | **Sandboxes**, **Live activity**, **Usage** and **Audit log** read the connected installation with the key's permissions. |
+| What infrastructure belongs to my installation? | **Cloud resources** shows ownership evidence, resource type, location and the state reported by the cloud. **Scan coverage** lists each attempted subscription and project. |
+| What differs from my configuration? | **Setup file** compares orchestrator settings. **Cloud resources → Compare a file** compares a cloud inventory definition with a new scan. |
+
+## Find resources without a repository
+
+Use the cloud account you normally use for operations. Azure discovery uses the enabled subscriptions visible to `az account list`. Google discovery uses the active projects visible to `gcloud projects list`. For a new session, sign in to the relevant provider with `az login` or `gcloud auth login`.
+
+```sh
+differently cloud inventory
+differently cloud inventory -o json
+```
+
+Use `managed-by=differently` and a stable `differently-installation` identifier such as `sandbox-eu` on dedicated resources. Either the ownership marker or the installation identifier identifies a resource. On Azure, a tagged **dedicated resource group** also identifies resources inside it. Tag individual resources in a shared group. On Google Cloud, use resource labels where the service supports them. The cloud retains these markers across workstation changes.
+
+The scan also recognizes the Azure sandbox adapter’s `dly-installation` label when the provider exposes it as a resource tag. The Google sandbox adapter’s `dly:<installation>:<sandbox>` display names are candidates when indexed. Sandbox runtime records are available through the connected Differently server.
+
+Older names such as `differently`, `differently-*` and `dly-*` appear under **Possible matches**. Review their ownership before tagging them. An unmarked resource with an unrelated name needs an operator to identify it. Access to the scan does not establish permission to change a resource.
+
+Azure reads Resource Manager inventory and provisioning state. For visible Key Vaults it also lists secret metadata using separate data-plane permissions. Google searches the resource types indexed by Cloud Asset Inventory and uses each scanned project for the request. A cloud may omit a state, restrict visible resources or take time to reflect a change. The coverage row reports an unsuccessful or partial request. [Azure resource inventory](https://learn.microsoft.com/en-us/rest/api/resources/resources/list?view=rest-resources-2021-04-01) · [Cloud Asset Inventory search and permissions](https://docs.cloud.google.com/asset-inventory/docs/search-resources)
+
+## Capture and compare configuration
+
+For Differently placement, start with a new file in any directory. An operator can download the same YAML under **Setup file**.
+
+```sh
+differently setup export > placement.yaml
+differently diff -f placement.yaml
+```
+
+The export covers pool placement settings, templates and global placement policy. Backend connection configuration, credentials and tenancy are outside this starter file. Edit it and run the diff again. The existing setup workflow can apply the reviewed changes. [Setup file guide](setup-file.md)
+
+For cloud infrastructure, download the definition under **Cloud resources**, or use the CLI. Pick a new filename for each baseline you want to retain.
+
+```sh
+differently cloud inventory --export > cloud-baseline.json
+differently cloud inventory --compare cloud-baseline.json
+```
+
+The versioned JSON contains scan coverage and the cloud, scope, ID, type, region, installation and reported state of identified resources. Name-only candidates are excluded. You can edit this file or keep it in source control. Omit an optional field such as `state` to leave it out of comparison. The report distinguishes changed, remote-only, no longer discovered, and unverified resources. Recheck incomplete scopes before interpreting an absence. Cloud comparison is read-only and covers these inventory fields.
+
+## Publish a secret to one or both clouds
+
+In **Cloud secrets**, enter the name and value, select **Azure Key Vault**, **Google Secret Manager**, or both, and fill in the destinations. You can also expand a resource in the inventory and choose **Use as secret destination**. Each submission creates a version at each selected destination. Run it again when you rotate the value.
+
+```sh
+differently cloud secrets publish sandbox-api-key \
+  --azure-subscription "$AZURE_SUBSCRIPTION_ID" --azure-vault "$AZURE_VAULT" \
+  --gcp-project "$GCP_PROJECT" --from-file ./sandbox-api-key.txt
+```
+
+The CLI also accepts UTF-8 input from a pipe. It preserves whitespace, including trailing newlines. The browser's password field masks ordinary values and offers visible multiline entry when needed. The CLI passes the value directly to the provider APIs and returns per-destination receipts. A failed destination can be retried independently. For an **Unconfirmed** receipt, check the provider's version history before submitting again.
+
+Azure publishing verifies the public-cloud vault in the explicit subscription and needs permission to set a secret. Google publishing needs permission to add a version and, for a new secret, to create it. New Google secrets use automatic replication. Pre-create a Google secret with the required replication policy when location matters. Differently marks Azure secret versions and newly created Google secrets for discovery. Publishing to an existing Google secret preserves its metadata. The selected clouds retain their own copies and access policies. Future rotations are explicit publications. [Azure Set Secret](https://learn.microsoft.com/en-us/rest/api/keyvault/secrets/set-secret/set-secret?view=rest-keyvault-secrets-2025-07-01) · [Google Secret Manager versions](https://docs.cloud.google.com/secret-manager/docs/reference/rest/v1/projects.secrets/addVersion)

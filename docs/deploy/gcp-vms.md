@@ -119,7 +119,7 @@ credentials on the metadata server.
 gcloud iam service-accounts create dly-control --display-name="Differently control node"
 
 gcloud compute instances create dly-control --zone=<zone> \
-  --machine-type=n4-standard-8 \
+  --labels=managed-by=differently,differently-installation=differently --machine-type=n4-standard-8 \
   --image-family=ubuntu-2404-lts-amd64 --image-project=ubuntu-os-cloud \
   --boot-disk-type=hyperdisk-balanced --boot-disk-size=128GB \
   --subnet=differently-nodes --private-network-ip=10.20.0.10 \
@@ -128,7 +128,7 @@ gcloud compute instances create dly-control --zone=<zone> \
   --scopes=cloud-platform,userinfo-email --shielded-secure-boot
 
 gcloud compute instances create dly-kvm --zone=<zone> \
-  --machine-type=n4-standard-16 --enable-nested-virtualization \
+  --labels=managed-by=differently,differently-installation=differently --machine-type=n4-standard-16 --enable-nested-virtualization \
   --image-family=ubuntu-2404-lts-amd64 --image-project=ubuntu-os-cloud \
   --boot-disk-type=hyperdisk-balanced --boot-disk-size=128GB \
   --create-disk=name=dly-kvm-state,device-name=fsb-state,type=hyperdisk-balanced,size=256GB,provisioned-throughput=400,auto-delete=no \
@@ -204,9 +204,9 @@ Create two Docker repositories:
 
 ```sh
 gcloud artifacts repositories create opensandbox-snapshots \
-  --repository-format=docker --location=<region>
+  --labels=managed-by=differently,differently-installation=differently --repository-format=docker --location=<region>
 gcloud artifacts repositories create images \
-  --repository-format=docker --location=<region>
+  --labels=managed-by=differently,differently-installation=differently --repository-format=docker --location=<region>
 ```
 
 The image committer pushes each sandbox's snapshot to its own image under
@@ -287,7 +287,7 @@ Store each value without a trailing newline, in the region:
 for name in differently-database-url differently-bootstrap-token \
             differently-secrets-key osb-api-key osb-fsb-api-key; do
   printf '%s' "<value of $name>" | gcloud secrets create "$name" \
-    --replication-policy=user-managed --locations=<region> --data-file=-
+    --labels=managed-by=differently,differently-installation=differently --replication-policy=user-managed --locations=<region> --data-file=-
   gcloud secrets add-iam-policy-binding "$name" \
     --member=serviceAccount:dly-control@<project>.iam.gserviceaccount.com \
     --role=roles/secretmanager.secretAccessor

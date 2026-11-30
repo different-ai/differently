@@ -121,6 +121,8 @@ func (a *localAdmin) handler() http.Handler {
 	mux.HandleFunc("GET /local/orchestrator", func(w http.ResponseWriter, r *http.Request) {
 		writeLocalJSON(w, readDeployment(r.Context(), a.orch))
 	})
+	localCloudRoutes(mux)
+	mux.HandleFunc("GET /local/setup/export", a.downloadPlacement)
 	mux.HandleFunc("GET /local/setup", a.getSetup)
 	mux.HandleFunc("POST /local/setup/apply", a.applySetup)
 	proxy := a.proxy()
@@ -333,6 +335,8 @@ latest status. With -o json, the command prints one snapshot and exits.
 
 Open Live activity for a running view of sandbox status. This machine lists
 the resources your cloud tools can reach, as "differently discover" does.
+Cloud resources scans Azure and Google Cloud with your local sign-ins.
+Cloud secrets publishes new versions to the destinations you select.
 Setup file compares differently.yaml (or -f FILE) with the server. Its Apply
 button applies the reviewed changes and preserves resources outside the file.
 

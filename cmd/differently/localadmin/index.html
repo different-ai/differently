@@ -20,10 +20,47 @@
   <section id="summary"></section>
   <section id="setup-file" hidden>
   <h1>Setup file</h1>
-  <p class="tag">The pools, policies, templates and organizations this installation should have, kept in your repository. Compared with the orchestrator; nothing is changed until you apply.</p>
-  <button type="button" id="refresh-setup">Look again</button>
+  <p class="tag">The pools, policies, templates and organizations this installation should have. Compare a local file with the orchestrator and choose which plan to apply.</p>
+  <div class="cloud-actions"><button type="button" id="refresh-setup">Look again</button>
+    <button type="button" id="export-setup">Download remote placement settings</button></div>
+  <p id="export-status" class="tag" role="status"></p>
   <section id="setup"><p class="tag">Reading…</p></section>
 
+  </section>
+  <section id="cloud" class="cloud-page" hidden>
+    <div class="ds-header"><div><h1>Cloud resources</h1><p>Infrastructure visible through your Azure and Google Cloud sign-ins.</p></div>
+      <button type="button" class="ds-refresh" id="cloud-scan">Refresh inventory</button></div>
+    <p class="cloud-time" id="cloud-status" role="status"></p>
+    <div id="inventory"></div>
+    <section class="ds-section"><h2>Configuration comparison</h2>
+      <p class="ds-caption">Save the identified resources as a definition, or compare a definition with a fresh scan.</p>
+      <div class="cloud-actions"><button type="button" id="cloud-export" disabled>Download definition</button>
+        <button type="button" id="cloud-compare">Compare a file…</button><input type="file" accept=".json,application/json" id="cloud-file" hidden></div>
+      <div id="cloud-diff" role="status"></div>
+    </section>
+  </section>
+  <section id="cloud-secrets" class="cloud-page" hidden>
+    <div class="ds-header"><div><h1>Cloud secrets</h1><p>Publish one value to the environments that use it. Each selected destination receives a new version.</p></div></div>
+    <form id="publish-secret" autocomplete="off">
+      <fieldset><legend>Secret</legend>
+        <label>Name<input id="secret-name" required placeholder="sandbox-api-key" spellcheck="false" autocapitalize="off"></label>
+        <label>Value<input id="secret-value" type="password" autocomplete="new-password" required></label>
+        <label id="multiline-label" hidden>Multiline value<textarea id="secret-multiline" rows="4" spellcheck="false" disabled></textarea></label>
+        <label class="check"><input type="checkbox" id="use-multiline"> Enter a multiline value as visible text</label>
+      </fieldset>
+      <fieldset><legend>Destinations</legend>
+        <p class="tag">Enter a destination below or select one from <a href="#cloud">Cloud resources</a>.</p>
+        <div class="cloud-target"><label class="check"><input type="checkbox" id="use-azure"> Azure Key Vault</label>
+          <div class="cloud-fields" id="azure-fields" hidden>
+            <label>Subscription ID<input id="secret-sub" placeholder="Subscription UUID" required disabled></label>
+            <label>Vault name<input id="secret-vault" placeholder="team-sandbox-vault" required disabled></label></div></div>
+        <div class="cloud-target"><label class="check"><input type="checkbox" id="use-gcp"> Google Secret Manager</label>
+          <div class="cloud-fields" id="gcp-fields" hidden><label>Project ID or number<input id="secret-project" placeholder="team-sandbox" required disabled></label>
+            <p class="tag">New secrets use automatic replication.</p></div></div>
+      </fieldset>
+      <div class="cloud-actions"><button class="primary" id="publish" type="submit" disabled>Publish version</button></div>
+    </form>
+    <div id="publish-result" role="status"></div>
   </section>
   <section id="machine" hidden>
   <h1>This machine</h1>

@@ -35,7 +35,7 @@ open to your own IP only. Every cloud below takes the same
 <summary><b>Azure</b> (verified)</summary>
 
 ```bash
-az group create -n differently -l eastus
+az group create -n differently -l eastus --tags managed-by=differently differently-installation=differently
 az network nsg create -g differently -n differently-nsg
 az network nsg rule create -g differently --nsg-name differently-nsg -n ssh \
   --priority 100 --access Allow --protocol Tcp --destination-port-ranges 22 \
@@ -69,7 +69,7 @@ aws ec2 run-instances --image-id "$AMI" --instance-type m7i.2xlarge \
 <summary><b>Google Cloud</b></summary>
 
 ```bash
-gcloud compute instances create differently --machine-type n2-standard-8 \
+gcloud compute instances create differently --labels=managed-by=differently,differently-installation=differently --machine-type n2-standard-8 \
   --image-family ubuntu-2404-lts-amd64 --image-project ubuntu-os-cloud \
   --boot-disk-size 128GB --metadata-from-file user-data=cloud-init.yaml
 gcloud compute firewall-rules create differently-ssh --allow tcp:22 \
