@@ -620,13 +620,18 @@ func (s *Scheduler) destroy(ctx context.Context, rec store.SandboxRecord) {
 			return
 		}
 	}
+	completed := false
 	out, err := s.Store.UpdateSandbox(ctx, rec.ID, func(r *store.SandboxRecord) error {
+		if r.Status != api.StatusTerminating {
+			return nil
+		}
+		completed = true
 		now := s.Now()
 		stopClock(r, now)
 		r.Status, r.EndedAt, r.UpdatedAt = api.StatusTerminated, &now, now
 		return nil
 	})
-	if err == nil {
+	if err == nil && completed {
 		s.nudge(ctx)
 		metrics.Transitions.WithLabelValues(string(api.StatusTerminated), out.Pool).Inc()
 		s.Audit.Record(ctx, api.AuditEvent{Actor: "scheduler", OrgID: out.OrgID, ProjectID: out.ProjectID, Action: "sandbox.terminated", Resource: out.ID, Details: map[string]string{"pool": out.Pool, "reason": out.StatusReason}})
