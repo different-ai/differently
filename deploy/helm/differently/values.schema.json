@@ -443,6 +443,7 @@
           "properties": {
             "existingSecret": {"type": "string"},
             "existingSecretKey": {"type": "string", "minLength": 1},
+            "caSecret": {"type": "string"},
             "url": {"type": "string", "pattern": "^$|^postgres(ql)?://"}
           }
         }

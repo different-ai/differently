@@ -10,9 +10,10 @@ config:
 postgresql:
   external:
     # kubectl create secret generic differently-database \
-    #   --from-literal=database-url='postgres://differently:...@db.internal:5432/differently?sslmode=verify-full'
+    #   --from-literal=database-url='postgres://differently:...@db.internal:5432/differently?sslmode=verify-full&sslrootcert=/etc/differently-db/ca.crt'
     existingSecret: differently-database
     existingSecretKey: database-url
+    caSecret: differently-database-ca
 
 auth:
   # kubectl create secret generic differently-tokens \

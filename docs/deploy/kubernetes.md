@@ -246,6 +246,10 @@ What the install does:
 
 - **Values check.** `values.schema.json` mirrors the server's strict config
   schema, so a typo such as `config.policy.extrnal` fails here, not at runtime.
+- **Private database CA.** Put `ca.crt` in an existing Secret in the release
+  namespace. Set `postgresql.external.caSecret` to its name and include
+  `sslmode=verify-full&sslrootcert=/etc/differently-db/ca.crt` in the database
+  URL. Server, preflight and both migration modes mount the same certificate.
 - **Migrations.** With `postgres`, a pre-install and pre-upgrade hook Job
   (`dly-differently-migrate`) runs `differently-server migrate`. It runs as a
   server init container instead when you use `postgresql.embedded`.

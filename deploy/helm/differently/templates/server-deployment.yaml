@@ -71,6 +71,9 @@ spec:
             - {name: config, mountPath: /etc/differently, readOnly: true}
             - {name: data, mountPath: /var/lib/differently}
             - {name: tmp, mountPath: /tmp}
+            {{- with .Values.postgresql.external.caSecret }}
+            - {name: database-ca, mountPath: /etc/differently-db, readOnly: true}
+            {{- end }}
             {{- /* file: credentials resolve against the same mounts as the server. */}}
             {{- with .Values.server.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
@@ -93,6 +96,9 @@ spec:
             - {name: config, mountPath: /etc/differently, readOnly: true}
             - {name: data, mountPath: /var/lib/differently}
             - {name: tmp, mountPath: /tmp}
+            {{- with .Values.postgresql.external.caSecret }}
+            - {name: database-ca, mountPath: /etc/differently-db, readOnly: true}
+            {{- end }}
         {{- end }}
       {{- end }}
       containers:
@@ -145,6 +151,9 @@ spec:
             - {name: config, mountPath: /etc/differently, readOnly: true}
             - {name: data, mountPath: /var/lib/differently}
             - {name: tmp, mountPath: /tmp}
+            {{- with .Values.postgresql.external.caSecret }}
+            - {name: database-ca, mountPath: /etc/differently-db, readOnly: true}
+            {{- end }}
             {{- with .Values.server.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -159,6 +168,12 @@ spec:
           {{- else }}
           emptyDir: {}
           {{- end }}
+        {{- with .Values.postgresql.external.caSecret }}
+        - name: database-ca
+          secret:
+            secretName: {{ . | quote }}
+            items: [{key: ca.crt, path: ca.crt}]
+        {{- end }}
         - name: tmp
           emptyDir: {}
         {{- with .Values.server.extraVolumes }}
