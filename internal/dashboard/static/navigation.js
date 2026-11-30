@@ -1,0 +1,61 @@
+// Both embedded pages use the same destinations when served by the CLI.
+const groups = [
+  ["", [["summary", "Summary", "home"]]],
+  ["Infrastructure", [["sandboxes", "Sandboxes", "box", "sandboxes:read"], ["pools", "Pools", "server", "admin"], ["machine", "This machine", "monitor"]]],
+  ["Monitoring", [["activity", "Live activity", "pulse", "sandboxes:read"], ["usage", "Usage", "chart", "usage:read"], ["audit", "Audit log", "list", "audit:read"]]],
+  ["Administration", [["setup-file", "Setup file", "settings"], ["keys", "API keys", "key", "keys:write"], ["tenants", "Tenants", "users", "admin"], ["trust", "Trust report", "shield", "admin"]]],
+];
+
+export function hasScope(scopes, scope) {
+  return scopes.includes("admin") || scopes.includes(scope) || (scope !== "admin" && scopes.includes("org:admin"));
+}
+
+export function navigationGroups(local, scopes) {
+  return groups.map(([label, entries]) => {
+    const items = [];
+    for (const [id, title, glyph, scope] of entries) {
+      const localPage = !scope && id !== "summary";
+      if ((localPage && !local) || (scope && !hasScope(scopes, scope))) continue;
+      let href = "#" + (id === "summary" ? "overview" : id);
+      if (local) href = (localPage || id === "summary") ? "/#" + id : "/dashboard/#" + id;
+      items.push({id, title, glyph, href});
+    }
+    return { label, items };
+  }).filter(group => group.items.length);
+}
+
+const sprite = new URL("./navigation.svg", import.meta.url).href;
+
+export function createNavigation(local) {
+  const menu = document.querySelector("#menu-links");
+  const toggle = document.querySelector("#menu-toggle");
+  const nav = document.querySelector("#nav");
+  function close() {
+    toggle.setAttribute("aria-expanded", "false");
+  }
+  toggle.addEventListener("click", () => toggle.setAttribute("aria-expanded", String(toggle.getAttribute("aria-expanded") !== "true")));
+  nav.addEventListener("click", event => { if (event.target.closest("a")) close(); });
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && toggle.getAttribute("aria-expanded") === "true") {
+      close();
+      toggle.focus();
+    }
+  });
+  return {
+    update(scopes) {
+      menu.innerHTML = navigationGroups(local, scopes).map(({label, items}) =>
+        `<div class="nav-group">${label ? `<div class="nav-label">${label}</div>` : ""}
+        ${items.map(({id, title, glyph, href}) => `<a data-page="${id}" href="${href}"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="${sprite}#${glyph}"></use></svg>${title}</a>`).join("")}</div>`
+      ).join("");
+      nav.hidden = toggle.hidden = false;
+    },
+    select(id) {
+      const current = id === "overview" ? "summary" : id;
+      for (const link of menu.querySelectorAll("a")) {
+        if (link.dataset.page === current) link.setAttribute("aria-current", "page");
+        else link.removeAttribute("aria-current");
+      }
+      return menu.querySelector('[aria-current]')?.textContent;
+    },
+  };
+}

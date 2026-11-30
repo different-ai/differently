@@ -1,6 +1,7 @@
 // Differently console: a thin client over the public API. Every action uses
 // the signed-in key, so the console can do nothing the key cannot.
 import { connectedSummary, mountSummary, readReadiness } from "./summary.js";
+import { createNavigation, hasScope } from "./navigation.js";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const enc = encodeURIComponent;
@@ -11,7 +12,7 @@ let me = null;
 // a new token, so it is never logged or stored.
 let flash = "";
 // can mirrors the server's scope check: admin and org:admin imply tenant scopes.
-const can = (s) => me.scopes.includes("admin") || me.scopes.includes(s) || (s !== "admin" && me.scopes.includes("org:admin"));
+const can = (scope) => hasScope(me.scopes, scope);
 
 function key() { try { return sessionStorage.getItem("dly-key") || ""; } catch { return ""; } }
 async function call(method, path, body) {
@@ -134,10 +135,12 @@ async function render() {
   if (!me) return;
   const hash = location.hash.slice(1);
   const name = Object.hasOwn(views, hash) ? hash : "overview";
-  const link = document.querySelector(`#nav [href="#${name}"]`);
-  $("#place").textContent = link.textContent;
-  document.querySelectorAll("#nav [aria-current]").forEach(a => a.removeAttribute("aria-current"));
-  link.setAttribute("aria-current", "page");
+  const label = navigation.select(name);
+  $("#place").textContent = label || "Dashboard";
+  if (!label) {
+    $("#view").innerHTML = '<p class="notice">This key cannot open this page.</p>';
+    return;
+  }
   const note = flash;
   flash = "";
   if (name === "overview") {
@@ -275,14 +278,14 @@ window.addEventListener("hashchange", render);
 // every call and says so with a cookie naming its port, so there is no key
 // to ask for here, no sign-out, and a way back to that server's own page.
 const local = document.cookie.split("; ").includes("dly_local=" + location.port);
+const navigation = createNavigation(local);
 async function boot() {
-  if (local) { $("#logout").hidden = true; $("#local-home").hidden = false; }
   if (!key() && !local) { $("#login").hidden = false; return; }
   try { me = await call("GET", "/v1/me"); } catch (e) { $("#login").hidden = false; $("#login-error").textContent = e.message; return; }
   me.scopes = me.scopes || [];
-  $("#login").hidden = true; $("#nav").hidden = false;
-  document.querySelectorAll(".admin").forEach((a) => (a.hidden = !me.operator));
-  document.querySelectorAll("[data-scope]").forEach((a) => (a.hidden = !can(a.dataset.scope)));
+  $("#login").hidden = true;
+  $("#logout").hidden = local;
+  navigation.update(me.scopes);
   render();
 }
 boot();

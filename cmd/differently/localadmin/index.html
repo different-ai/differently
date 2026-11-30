@@ -11,12 +11,8 @@
 <body>
 <aside class="rail">
   <a class="brand" href="#summary"><span class="brand-mark" aria-hidden="true"></span>Differently</a>
-  <nav aria-label="Local admin">
-    <a href="#summary">Summary</a>
-    <a href="#setup-file">Setup file</a>
-    <a href="#machine">This machine</a>
-    <a id="activity-link" href="/dashboard/#activity" hidden>Live activity</a>
-    <a id="manage-link" href="/dashboard/#sandboxes" hidden>Manage sandboxes</a>
+  <button type="button" id="menu-toggle" aria-controls="nav" aria-expanded="false" hidden>Menu</button>
+  <nav id="nav" aria-label="Administration" hidden><div id="menu-links"></div>
   </nav>
 </aside>
 <main>

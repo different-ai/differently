@@ -1,4 +1,7 @@
 import { mountSummary } from "/dashboard/summary.js";
+import { createNavigation } from "/dashboard/navigation.js";
+const navigation = createNavigation(true);
+let page = "summary";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
@@ -82,8 +85,8 @@ async function applySetup(plan) {
 
 async function snapshot() {
   const s = await get("/local/orchestrator");
-  $("#activity-link").hidden = !s.authenticated || !s.scopes?.some(scope => ["admin", "org:admin", "sandboxes:read"].includes(scope));
-  $("#manage-link").hidden = $("#activity-link").hidden;
+  navigation.update(s.authenticated ? s.scopes || [] : []);
+  navigation.select(page);
   if (!s.reachable) s.problem = `No server answered at ${s.url}. For a local trial, start differently-server --dev and refresh.`;
   else if (!s.authenticated && (!s.hasKey || s.problem?.includes("refused"))) s.problem = "Sign in with differently login, then restart differently summary to use the saved key.";
   return s;
@@ -92,18 +95,21 @@ async function snapshot() {
 function navigate() {
   const pages = { summary: "Summary", "setup-file": "Setup file", machine: "This machine" };
   const hash = location.hash.slice(1);
-  const page = Object.hasOwn(pages, hash) ? hash : "summary";
+  page = Object.hasOwn(pages, hash) ? hash : "summary";
   $("#place").textContent = pages[page];
   for (const id of Object.keys(pages)) {
     $("#" + id).hidden = id !== page;
-    const link = document.querySelector(`nav a[href="#${id}"]`);
-    if (id === page) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
   }
+  navigation.select(page);
   if (page === "summary") mountSummary($("#summary"), snapshot);
   if (page === "setup-file") setup();
   if (page === "machine") machine();
 }
 $("#refresh-setup").addEventListener("click", setup);
 $("#refresh-machine").addEventListener("click", machine);
+navigation.update([]);
+if (["#setup-file", "#machine"].includes(location.hash)) {
+  get("/v1/me").then(me => { navigation.update(me.scopes || []); navigation.select(page); }).catch(() => {});
+}
 window.addEventListener("hashchange", navigate);
 navigate();
