@@ -350,11 +350,11 @@ func (s *Scheduler) dispatch(ctx context.Context) {
 			s.wait(ctx, rec.ID, "waiting for capacity: "+summarize(res.Decision), res.Decision)
 			continue
 		}
-		s.activate(ctx, rec, res, org, project, active)
+		s.activate(ctx, rec, res, org, project, active, policy.QueueExpired(in))
 	}
 }
 
-func (s *Scheduler) activate(ctx context.Context, rec store.SandboxRecord, res policy.Result, org api.Organization, project api.Project, active map[string]int) {
+func (s *Scheduler) activate(ctx context.Context, rec store.SandboxRecord, res policy.Result, org api.Organization, project api.Project, active map[string]int, queueExpired bool) {
 	for _, name := range res.Ranked {
 		pool, err := s.Store.GetPool(ctx, name)
 		if err != nil {
@@ -380,6 +380,10 @@ func (s *Scheduler) activate(ctx context.Context, rec store.SandboxRecord, res p
 			})
 			return
 		case api.IsCode(err, api.CodeQuotaExceeded):
+			if queueExpired {
+				s.fail(ctx, rec.ID, "queue timeout: tenant quota remained exhausted", res.Decision)
+				return
+			}
 			s.wait(ctx, rec.ID, "waiting for tenant quota: "+err.Error(), res.Decision)
 			return
 		case api.IsCode(err, adapter.CodeInsufficientCapacity):
@@ -388,6 +392,10 @@ func (s *Scheduler) activate(ctx context.Context, rec store.SandboxRecord, res p
 			s.Log.Warn("activation failed", "sandbox", rec.ID, "pool", name, "err", err)
 			return
 		}
+	}
+	if queueExpired {
+		s.fail(ctx, rec.ID, "queue timeout: ranked pools remained full", res.Decision)
+		return
 	}
 	s.wait(ctx, rec.ID, "waiting for capacity: ranked pools filled concurrently", res.Decision)
 }
@@ -817,8 +825,11 @@ func (s *Scheduler) reconcilePool(ctx context.Context, pool string, a adapter.Ex
 	// twice), so each sees the other's live instances and must leave them be.
 	for _, in := range owned {
 		rec, err := s.Store.GetSandbox(ctx, in.SandboxID)
-		elsewhere := rec.Pool != pool && in.Ref != rec.BackendRef && rec.Status != api.StatusQueued && rec.Status != api.StatusProvisioning
-		orphan := api.IsCode(err, api.CodeNotFound) || (err == nil && (rec.Status.Terminal() || elsewhere))
+		// Once a placement has a recorded reference, delete other references
+		// for the same sandbox even when the pool name matches.
+		placed := rec.Status != api.StatusQueued && rec.Status != api.StatusProvisioning
+		stale := placed && in.Ref != rec.BackendRef && (rec.BackendRef != "" || rec.Pool != pool)
+		orphan := api.IsCode(err, api.CodeNotFound) || (err == nil && (rec.Status.Terminal() || stale))
 		if !orphan {
 			continue
 		}
