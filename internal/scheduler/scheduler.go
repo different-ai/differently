@@ -356,8 +356,10 @@ func (s *Scheduler) dispatch(ctx context.Context) {
 
 func (s *Scheduler) activate(ctx context.Context, rec store.SandboxRecord, res policy.Result, org api.Organization, project api.Project, active map[string]int, queueExpired bool) {
 	for _, name := range res.Ranked {
+		// Ranking uses local health and capacity. Another replica may have
+		// acknowledged a drain or disable since this pool view was refreshed.
 		pool, err := s.Store.GetPool(ctx, name)
-		if err != nil {
+		if err != nil || pool.Draining || !pool.Enabled {
 			continue
 		}
 		dec := *res.Decision
@@ -394,10 +396,10 @@ func (s *Scheduler) activate(ctx context.Context, rec store.SandboxRecord, res p
 		}
 	}
 	if queueExpired {
-		s.fail(ctx, rec.ID, "queue timeout: ranked pools remained full", res.Decision)
+		s.fail(ctx, rec.ID, "queue timeout: ranked pools remained unavailable", res.Decision)
 		return
 	}
-	s.wait(ctx, rec.ID, "waiting for capacity: ranked pools filled concurrently", res.Decision)
+	s.wait(ctx, rec.ID, "waiting for capacity: ranked pools are no longer available", res.Decision)
 }
 
 func summarize(d *api.PlacementDecision) string {

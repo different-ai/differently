@@ -12,6 +12,7 @@ import (
 	"github.com/different-ai/differently/internal/adapters/fake"
 	"github.com/different-ai/differently/internal/auditlog"
 	"github.com/different-ai/differently/internal/config"
+	"github.com/different-ai/differently/internal/policy"
 	"github.com/different-ai/differently/internal/pools"
 	"github.com/different-ai/differently/internal/store"
 	"github.com/different-ai/differently/pkg/adapter"
@@ -53,6 +54,38 @@ func (f lifecycle) get(id string) store.SandboxRecord {
 		f.t.Fatal(err)
 	}
 	return r
+}
+
+func TestActivationHonorsPoolStateChangedOnAnotherReplica(t *testing.T) {
+	for _, change := range []string{"drain", "disable"} {
+		t.Run(change, func(t *testing.T) {
+			f := fixture(t)
+			ctx := context.Background()
+			org := api.Organization{ID: "org"}
+			project := api.Project{ID: "project", OrgID: org.ID}
+			if err := f.Store.CreateOrg(ctx, org); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.Store.CreateProject(ctx, project); err != nil {
+				t.Fatal(err)
+			}
+			pool := api.Pool{Name: "old", Enabled: true, Trust: api.TrustPrivate}
+			f.Pools.Set(pool, fake.New(fake.Options{}))
+			// A different replica has acknowledged the operator's change.
+			pool.Enabled = change != "disable"
+			pool.Draining = change == "drain"
+			if err := f.Store.UpsertPool(ctx, pool); err != nil {
+				t.Fatal(err)
+			}
+			rec := store.SandboxRecord{Sandbox: api.Sandbox{ID: "new", Status: api.StatusQueued, OrgID: org.ID, ProjectID: project.ID, CreatedAt: f.now}}
+			f.set(rec)
+			ranked := policy.Result{Ranked: []string{pool.Name}, Decision: &api.PlacementDecision{Pool: pool.Name}}
+			f.activate(ctx, rec, ranked, org, project, map[string]int{}, false)
+			if got := f.get(rec.ID); got.Status != api.StatusQueued || got.Pool != "" {
+				t.Fatalf("activated on %s pool: status %s, pool %q", change, got.Status, got.Pool)
+			}
+		})
+	}
 }
 
 func TestDispatchExpiresTenantQuotaWait(t *testing.T) {
