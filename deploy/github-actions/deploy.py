@@ -17,7 +17,8 @@ def run(*args, timeout=60):
                             text=True, timeout=timeout)
     if result.returncode:
         # Helm manifests and server diagnostics can contain credentials.
-        raise ValueError(f"{Path(args[0]).name} {args[1]} exited {result.returncode}")
+        command = args[3] if args[1:3] == ("--output", "json") else args[1]
+        raise ValueError(f"{Path(args[0]).name} {command} exited {result.returncode}")
     return result.stdout
 
 

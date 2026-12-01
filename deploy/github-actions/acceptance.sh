@@ -51,6 +51,14 @@ opensandbox:
   existingSecret: smoke-runtime
   image: $sandbox_image
   lineEndings: kept
+networkPolicy:
+  server:
+    egress:
+      opensandbox:
+        namespaceSelector: null
+        podSelector: null
+        cidrs: [$gateway/32]
+        port: ${runtime_port##*:}
 config:
   policy:
     external: never
@@ -81,6 +89,14 @@ curl --fail --silent --retry 30 --retry-all-errors --retry-delay 2 "$DIFFERENTLY
 export DIFFERENTLY_API_KEY="$bootstrap"
 DIFFERENTLY_PROJECT=$("$tmp/differently" -o json admin org create ci | jq -er '.project.id')
 export DIFFERENTLY_PROJECT
+echo 'Waiting for the OpenSandbox pool to become healthy'
+for _ in $(seq 15); do
+  if "$tmp/differently" summary -o json | jq -e '.pools[] | select(.pool == "opensandbox") | .health == "healthy"' >/dev/null; then
+    break
+  fi
+  sleep 2
+done
+"$tmp/differently" summary -o json | jq -e '.pools[] | select(.pool == "opensandbox") | {pool, health} | select(.health == "healthy")'
 DIFFERENTLY_API_KEY=$("$tmp/differently" -o json key create ci --key-project "$DIFFERENTLY_PROJECT" \
   --ttl-hours 1 | jq -er '.token')
 verify() {
