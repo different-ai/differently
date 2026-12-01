@@ -1,0 +1,23 @@
+# Install Differently from the local wizard
+
+Run `differently setup install`. The CLI opens a loopback-only browser session. Use the same session to deploy or download a pinned Helm configuration. The browser and the unattended CLI call the same plan and deployment code.
+
+1. Choose Google Cloud or Azure. The wizard identifies the selected GCP project or Azure subscription, lists running GKE or AKS clusters, and checks that the matching Kubernetes API is in your kubeconfig. It displays cloud sign-in separately from the Kubernetes target. Export remains available if you are preparing a plan for a different machine.
+2. Choose a private OpenSandbox runtime, Daytona, or Freestyle. OpenSandbox uses an existing Kubernetes runtime and requires an explicit shared-kernel choice. Fast Sandbox needs KVM and a prepared template. Pick an external provider if it meets your execution requirements. A provider can be the only execution pool on a new control plane. Overflow is off by default and can be enabled for a private pool with one explicit hosted fallback.
+3. Review the deployment. The default uses one control-plane pod, SQLite on one 10 GiB persistent claim, a maximum of three active sandboxes and a 900-second default TTL. It installs into the named namespace of an existing cluster. The plan lists expected resources, required Secrets and the commands it will use. Put node labels, a StorageClass, network ranges, an existing service account, TLS ingress and image overrides under **Additional settings**.
+
+To connect Daytona or Freestyle later, open the installation wizard from local management and select **Existing control plane**. **Connect only** registers and verifies the provider with placement disabled. Choose **Allow overflow** or **Use this provider for new work** to change placement. Existing project and organization restrictions still apply.
+
+The cloud path uses an existing AKS or GKE cluster, and the private-pool path requires an existing OpenSandbox runtime. The wizard lists what is missing before deploying. Deploy creates or reuses the claim and Secrets, then runs Helm upgrade or install and checks rollout readiness. If a run is interrupted, retry the same plan. Already-created credential Secrets are reused. Open management to inspect the readiness and pool limits through a private Kubernetes API forward. **Test sandbox** runs an exec command and waits for sandbox termination. AWS and on-premises have no deploy action in this wizard.
+
+## Use a reviewed plan from a terminal
+
+Export includes the chart archive, version and SHA-256, the Helm values, the reviewed request, prerequisites and the command arguments. Put API keys in Kubernetes Secrets or pass an existing key from a protected local file. The archive contains Secret references.
+
+```bash
+differently setup install plan install-request.json
+differently setup install export install-request.json --archive differently-install.zip
+differently setup install deploy install-request.json --plan-id REVIEWED_PLAN_ID
+```
+
+Use `--provider-key-file` to supply a Daytona or Freestyle API key if the referenced credential does not yet exist. Cloud authentication continues to use the local `gcloud` and `az` sessions. [Kubernetes prerequisites and deployment](../deploy/kubernetes.md) · [Keys and providers](keys-and-providers.md)
