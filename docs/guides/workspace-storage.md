@@ -16,6 +16,9 @@ Add `--helm-values` to emit a values file on stdout and the plan on stderr.
 These commands use the operator's cloud identity. The server uses its own
 runtime identity.
 
+To give projects storage allocations with their own stable IDs, export a
+registered pool with `--storage-pool NAME`. [Storage allocations](storage-allocations.md)
+
 ## Azure Blob Storage
 
 Start with an existing resource group and a Microsoft Entra identity. Pass the

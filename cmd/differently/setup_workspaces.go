@@ -13,8 +13,10 @@ import (
 )
 
 type workspaceStorageOptions struct {
-	apply, helmValues     bool
-	secretName, secretKey string
+	apply, helmValues            bool
+	secretName, secretKey        string
+	pool, ownership, regionAlias string
+	residency                    []string
 }
 
 func workspaceStorageCmd(manager *cloudadmin.WorkspaceStorage) *cobra.Command {
@@ -34,9 +36,17 @@ func workspaceStorageCmd(manager *cloudadmin.WorkspaceStorage) *cobra.Command {
 				if options.secretName != "" && !strings.HasPrefix(req.Storage.CredentialRef, "env:") {
 					return errors.New("--existing-secret requires an env: credential reference")
 				}
+				if options.pool != "" && !options.helmValues {
+					return errors.New("--storage-pool requires --helm-values")
+				}
 				plan, err := manager.Plan(cmd.Context(), req)
 				if err != nil {
 					return err
+				}
+				if options.pool != "" {
+					if err := allocationStorageConfig(plan.Storage, options).Validate(); err != nil {
+						return err
+					}
 				}
 				out := cmd.OutOrStdout()
 				if options.helmValues {
@@ -97,6 +107,10 @@ func workspaceStorageCmd(manager *cloudadmin.WorkspaceStorage) *cobra.Command {
 		flags.StringVar(&req.Storage.Prefix, "prefix", "differently-workspaces", "Dedicated storage prefix")
 		flags.StringSliceVar(&req.Storage.RelayPools, "relay-pools", nil, "Pools that transfer via the control plane's backend connections")
 		flags.BoolVar(&options.helmValues, "helm-values", false, "Print reusable Helm values to stdout and the plan to stderr")
+		flags.StringVar(&options.pool, "storage-pool", "", "export a registered allocation pool with this name")
+		flags.StringVar(&options.ownership, "ownership", "imported", "record ownership as imported or managed")
+		flags.StringVar(&options.regionAlias, "compute-region", "", "compute region used to match locality")
+		flags.StringSliceVar(&options.residency, "residency", nil, "residency labels declared for the pool")
 		root.AddCommand(cmd)
 	}
 	return root
@@ -133,6 +147,9 @@ func writeWorkspaceStoragePlan(out io.Writer, p cloudadmin.WorkspaceStoragePlan,
 
 func workspaceHelmValues(p cloudadmin.WorkspaceStoragePlan, req cloudadmin.WorkspaceStorageRequest, options workspaceStorageOptions) map[string]any {
 	values := map[string]any{"config": map[string]any{"workspaces": p.Storage}}
+	if options.pool != "" {
+		values["config"] = map[string]any{"storage": allocationStorageConfig(p.Storage, options)}
+	}
 	server := map[string]any{}
 	serviceAccount := map[string]any{}
 	if req.ServiceAccount != "" {
@@ -166,4 +183,10 @@ func workspaceHelmValues(p cloudadmin.WorkspaceStoragePlan, req cloudadmin.Works
 		values["server"] = server
 	}
 	return values
+}
+
+func allocationStorageConfig(store config.WorkspaceConfig, opts workspaceStorageOptions) config.StorageConfig {
+	return config.StorageConfig{Catalog: opts.pool, Pools: []config.StoragePoolConfig{
+		{Name: opts.pool, Ownership: opts.ownership, ComputeRegion: opts.regionAlias, Residency: opts.residency, Store: store},
+	}}
 }

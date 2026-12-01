@@ -57,6 +57,9 @@ class Workspaces:
     def publish_seed(self, seed: WorkspaceSeedRef) -> WorkspaceSeed:
         return self._http.json("POST", self._seed_path(seed) + "/complete", query=self._query, retry=True)
 
+    def detach_storage(self, workspace_id: str) -> None:
+        self._http.json("DELETE", self._path(workspace_id) + "/storage", query=self._query)
+
     @staticmethod
     def _path(workspace_id: str) -> str:
         return "/v1/workspaces/" + path_segment(workspace_id)

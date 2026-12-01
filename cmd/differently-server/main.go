@@ -196,6 +196,7 @@ func serve(cfgPath string, dev, demoMode bool, listen, dataDir string) error {
 	go sch.Run(ctx)
 	go srv.Stacks.Run(ctx)
 	go srv.RunWorkspaces(ctx)
+	go srv.RunStorage(ctx)
 
 	handlerHTTP := srv.Handler()
 	if demoMode {

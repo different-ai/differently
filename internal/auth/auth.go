@@ -25,8 +25,10 @@ const TokenPrefix = "dly_"
 
 // Scopes.
 const (
-	ScopeAdmin          = "admin"           // operator: every organization and admin API
-	ScopeOrgAdmin       = "org:admin"       // everything inside one organization
+	ScopeAdmin          = "admin"     // operator: every organization and admin API
+	ScopeOrgAdmin       = "org:admin" // everything inside one organization
+	ScopeStorageRead    = "storage:read"
+	ScopeStorageWrite   = "storage:write"
 	ScopeSandboxesRead  = "sandboxes:read"  // list and inspect sandboxes
 	ScopeSandboxesWrite = "sandboxes:write" // create, delete, lifecycle, snapshots
 	ScopeSandboxesExec  = "sandboxes:exec"  // run commands and transfer files
@@ -38,7 +40,7 @@ const (
 )
 
 // AllScopes lists every grantable scope.
-var AllScopes = []string{ScopeAdmin, ScopeOrgAdmin, ScopeSandboxesRead, ScopeSandboxesWrite, ScopeSandboxesExec, ScopeProjectsWrite, ScopeKeysWrite, ScopeUsageRead, ScopeAuditRead, ScopePoliciesWrite}
+var AllScopes = []string{ScopeAdmin, ScopeOrgAdmin, ScopeSandboxesRead, ScopeSandboxesWrite, ScopeSandboxesExec, ScopeProjectsWrite, ScopeKeysWrite, ScopeUsageRead, ScopeAuditRead, ScopePoliciesWrite, ScopeStorageRead, ScopeStorageWrite}
 
 // Principal is an authenticated caller.
 type Principal struct {

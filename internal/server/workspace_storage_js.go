@@ -12,3 +12,10 @@ func (s *Server) configureWorkspaces(context.Context) error {
 	}
 	return nil
 }
+
+func (s *Server) configureStorage(context.Context) error {
+	if s.Config.Storage != nil && s.Storage == nil {
+		return errors.New("storage allocations need a native Differently server")
+	}
+	return nil
+}

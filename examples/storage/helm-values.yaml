@@ -1,0 +1,62 @@
+config:
+  storage:
+    catalog: azure-east
+    defaultBytes: 268435456
+    pools:
+      - name: azure-east
+        residency: [us]
+        ownership: imported
+        store:
+          driver: azure
+          endpoint: https://differentlyworkspaces.blob.core.windows.net
+          bucket: workspaces
+          prefix: differently-storage
+          region: eastus
+          azureIdentity: workload
+      - name: gcs-east
+        residency: [us]
+        ownership: imported
+        store:
+          driver: gcs
+          bucket: differently-workspaces-example
+          prefix: differently-storage
+          region: us-east1
+          signer: differently-storage@example-project.iam.gserviceaccount.com
+      - name: s3-east
+        residency: [us]
+        ownership: imported
+        computeRegion: us-east1
+        store:
+          driver: s3
+          endpoint: https://objects.example.test
+          bucket: differently-workspaces
+          prefix: differently-storage
+          region: us-east-1
+          credentialRef: env:DIFFERENTLY_WORKSPACE_S3
+  policy:
+    storage:
+      providers: [azure, gcs, s3]
+      residency: [us]
+    storagePreferredRegion: eastus
+  defaults:
+    projectQuota:
+      maxStorageBytes: 1073741824
+serviceAccount:
+  name: differently-storage
+  annotations:
+    azure.workload.identity/client-id: "00000000-0000-4000-8000-000000000001"
+    azure.workload.identity/tenant-id: "00000000-0000-4000-8000-000000000002"
+    iam.gke.io/gcp-service-account: differently-storage@example-project.iam.gserviceaccount.com
+server:
+  podLabels:
+    azure.workload.identity/use: "true"
+  extraEnv:
+    - name: DIFFERENTLY_WORKSPACE_S3
+      valueFrom:
+        secretKeyRef:
+          name: differently-workspace-s3
+          key: credentials.json
+networkPolicy:
+  server:
+    egress:
+      gkeWorkloadIdentity: true

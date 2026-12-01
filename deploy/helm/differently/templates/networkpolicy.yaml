@@ -92,7 +92,7 @@ spec:
         {{- end }}
       {{- end }}
     {{- end }}
-    {{- if or $providers $configExternal $egress.runtimeProviders .Values.config.workspaces }}
+    {{- if or $providers $configExternal $egress.runtimeProviders .Values.config.workspaces .Values.config.storage }}
     # External providers, workspace storage and cloud signing APIs
     - ports:
         - {port: 443, protocol: TCP}

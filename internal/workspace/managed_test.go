@@ -229,6 +229,7 @@ func TestGCSWorkspaceSignedURLScope(t *testing.T) {
 }
 
 func TestGCSWorkspaceConditionalWrites(t *testing.T) {
+	var replacements atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method != http.MethodPost || !strings.Contains(r.URL.Path, "/private-bucket/o") {
@@ -240,6 +241,11 @@ func TestGCSWorkspaceConditionalWrites(t *testing.T) {
 		case "0":
 			w.WriteHeader(http.StatusPreconditionFailed)
 		case "99":
+			if replacements.Add(1) == 1 {
+				w.WriteHeader(http.StatusTooManyRequests)
+				io.WriteString(w, `{"error":{"code":429,"message":"try again"}}`)
+				return
+			}
 			var checksum [4]byte
 			binary.BigEndian.PutUint32(checksum[:], crc32.Checksum([]byte("new"), crc32.MakeTable(crc32.Castagnoli)))
 			fmt.Fprintf(w, `{"name":"prefix/state/id","generation":"100","crc32c":"%s"}`, base64.StdEncoding.EncodeToString(checksum[:]))
@@ -260,6 +266,9 @@ func TestGCSWorkspaceConditionalWrites(t *testing.T) {
 	}
 	if err := gcs.Put(t.Context(), "state/id", []byte("new"), "99"); err != nil {
 		t.Fatal(err)
+	}
+	if replacements.Load() != 2 {
+		t.Fatal("expected one retry with the same generation")
 	}
 	if err := gcs.Put(t.Context(), "state/id", []byte("new"), "invalid"); err != errStorage {
 		t.Fatal("invalid generation was accepted")

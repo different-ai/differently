@@ -66,7 +66,7 @@ func (m *WorkspaceStorage) gcsWorkspace(ctx context.Context, r WorkspaceStorageR
 		if b.DefaultEventBasedHold || jsonSetting(b.RetentionPolicy) != "unset" {
 			return errors.New("use a bucket without a default event-based hold or minimum retention policy so workspace state can be replaced and staging cleaned")
 		}
-		exists, p.Location = true, b.Location
+		exists, p.Location = true, strings.ToLower(b.Location)
 		p.Retention = append(p.Retention, "GCS minimum retention "+jsonSetting(b.RetentionPolicy)+
 			"; soft delete "+jsonSetting(b.SoftDeletePolicy)+"; lifecycle "+jsonSetting(b.Lifecycle)+
 			"; versioning "+jsonSetting(b.Versioning)+".")

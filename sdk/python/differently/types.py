@@ -154,6 +154,7 @@ class _SandboxPreviewRequired(TypedDict):
 
 
 class SandboxPreview(_SandboxPreviewRequired, total=False):
+    storageLocality: StorageLocality
     """What creating ``count`` sandboxes like this would do now; nothing is created."""
 
     refusal: PreviewRefusal
@@ -196,6 +197,7 @@ class PortUrl(_PortUrlRequired, total=False):
 
 
 class Quota(TypedDict, total=False):
+    maxStorageBytes: int
     """Quota limits. Zero or absent means unlimited at that level."""
 
     maxActiveSandboxes: int
@@ -429,6 +431,8 @@ class PoolCapabilities(_PoolCapabilitiesRequired, total=False):
 
 
 class PlacementPolicy(TypedDict, total=False):
+    storage: StorageRequirements
+    storagePreferredRegion: str
     """Scope is "global", "org:<id>" or "project:<id>"."""
 
     scope: str
@@ -620,6 +624,7 @@ class WorkspaceSeedUpload(TypedDict, total=False):
 
 
 class WorkspaceCreateRequest(TypedDict, total=False):
+    storageId: str
     directory: str
     template: str
     projectId: str
@@ -649,6 +654,7 @@ class Workspace(WorkspaceCreateRequest, total=False):
 
 
 class WorkspaceOperationRequest(TypedDict, total=False):
+    readCopy: str
     pool: str
     resources: Resources
     quiesced: bool
@@ -672,6 +678,8 @@ class WorkspaceOperation(TypedDict, total=False):
 
 
 class WorkspaceUsage(TypedDict, total=False):
+    storageId: str
+    storage: StorageUsage
     workspaceId: str
     projectId: str
     sandboxId: str
@@ -683,3 +691,143 @@ class WorkspaceUsage(TypedDict, total=False):
     reusedBytes: int
     restoredBytes: int
     lastCheckpointAt: str
+
+
+class StoragePool(TypedDict, total=False):
+    name: str
+    provider: Literal["azure", "gcs", "s3"]
+    region: str
+    residency: List[str]
+    computeRegion: str
+    ownership: Literal["imported", "managed"]
+    enabled: bool
+
+
+class StorageRequirements(TypedDict, total=False):
+    pool: str
+    providers: List[str]
+    regions: List[str]
+    residency: List[str]
+
+
+class StoragePlacementRequest(StorageRequirements, total=False):
+    projectId: str
+    userRegion: str
+    computePool: str
+    compute: Dict[str, Any]
+    coLocation: Literal["prefer", "require"]
+
+
+class StoragePlacementCandidate(TypedDict, total=False):
+    pool: StoragePool
+    eligible: bool
+    reasons: List[str]
+    computePool: str
+    computeRegion: str
+    crossRegion: bool
+
+
+class StoragePlacementResult(TypedDict, total=False):
+    selected: StoragePlacementCandidate
+    candidates: List[StoragePlacementCandidate]
+
+
+class StorageCreateRequest(StoragePlacementRequest, total=False):
+    maxBytes: int
+    ttlSeconds: int
+    retention: Literal["retain", "purge"]
+    metadata: Dict[str, Any]
+
+
+class StorageUpdateRequest(TypedDict, total=False):
+    maxBytes: int
+    ttlSeconds: int
+    metadata: Dict[str, Any]
+
+
+class StorageUsage(TypedDict):
+    logicalBytes: int
+    retainedBytes: int
+    reservedBytes: int
+    replicaBytes: int
+    oldCopyBytes: int
+    uploadedBytes: int
+    downloadedBytes: int
+    migratedBytes: int
+
+
+class StorageProjectUsage(TypedDict):
+    projectId: str
+    maxBytes: int
+    usage: StorageUsage
+
+
+class StorageOperation(TypedDict, total=False):
+    id: str
+    kind: Literal["migrate", "replica"]
+    status: str
+    source: str
+    destination: str
+    error: str
+    createdAt: str
+    finishedAt: str
+
+
+class StorageCopy(TypedDict, total=False):
+    id: str
+    pool: StoragePool
+    kind: Literal["replica", "retired"]
+    versionId: str
+    bytes: int
+    verifiedAt: str
+    deleting: bool
+
+
+class StorageAllocation(TypedDict, total=False):
+    id: str
+    projectId: str
+    home: StoragePool
+    requirements: StorageRequirements
+    status: str
+    retention: Literal["retain", "purge"]
+    metadata: Dict[str, Any]
+    createdAt: str
+    expiresAt: str
+    releasedAt: str
+    currentVersion: str
+    lastVerifiedAt: str
+    workspaceId: str
+    computePool: str
+    computeRegion: str
+    coLocation: Literal["prefer", "require"]
+    crossRegion: bool
+    usage: StorageUsage
+    maxBytes: int
+    operation: StorageOperation
+    copies: List[StorageCopy]
+
+
+class StorageVersion(TypedDict, total=False):
+    id: str
+    status: str
+    baseVersion: str
+    manifest: WorkspaceManifest
+    bytes: int
+    expiresAt: str
+    committedAt: str
+
+
+class StorageLocalityOption(TypedDict, total=False):
+    mode: Literal["keep", "move", "read-only-copy"]
+    pool: StoragePool
+    eligible: bool
+    reasons: List[str]
+
+
+class StorageLocality(TypedDict, total=False):
+    computePool: str
+    computeRegion: str
+    storageRegion: str
+    crossRegion: bool
+    crossCloud: bool
+    options: List[StorageLocalityOption]

@@ -2,11 +2,12 @@
 // the signed-in key, so the console can do nothing the key cannot.
 import { connectedSummary, mountSummary, readReadiness } from "./summary.js";
 import { createNavigation, hasScope } from "./navigation.js";
+import { createStorageView } from "./storage.js";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const enc = encodeURIComponent;
 const when = (t) => (t ? esc(new Date(t).toLocaleString()) : "—");
-const SCOPES = ["admin", "org:admin", "sandboxes:read", "sandboxes:write", "sandboxes:exec", "projects:write", "keys:write", "usage:read", "audit:read", "policies:write"];
+const SCOPES = ["admin", "org:admin", "sandboxes:read", "sandboxes:write", "sandboxes:exec", "projects:write", "keys:write", "usage:read", "audit:read", "policies:write", "storage:read", "storage:write"];
 let me = null;
 let workspaceProject = "";
 let selectedWorkspace = "";
@@ -22,8 +23,8 @@ let flash = "";
 const can = (scope) => hasScope(me.scopes, scope);
 
 function key() { try { return sessionStorage.getItem("dly-key") || ""; } catch { return ""; } }
-async function call(method, path, body) {
-  const res = await fetch(path, { method, headers: { Authorization: "Bearer " + key(), "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+async function call(method, path, body, extraHeaders = {}) {
+  const res = await fetch(path, { method, headers: { Authorization: "Bearer " + key(), "Content-Type": "application/json", ...extraHeaders }, body: body ? JSON.stringify(body) : undefined });
   if (res.status === 204) return null;
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error((data.error && `${data.error.code}: ${data.error.message}`) || res.statusText), { status: res.status, code: data.error && data.error.code, details: (data.error && data.error.details) || {} });
@@ -60,7 +61,12 @@ function pickKind() {
     : `<input data-cfg="${k}" placeholder="${label}" title="${label}"${required ? " required" : ""}>`).join("");
 }
 
+const storageView = createStorageView({
+  call, esc, table, status, when, bytes: formatBytes, metadata: metadataDetails, me: () => me, can,
+});
+
 const views = {
+  storage: storageView.render,
   async activity() {
     const [sbx, caps, quota] = await Promise.all([call("GET", "/v1/sandboxes?limit=500"), call("GET", "/v1/capabilities"), me.orgId ? call("GET", "/v1/quotas").catch(() => null) : null]);
     const by = {}; sbx.items.forEach((s) => (by[s.status] = (by[s.status] || 0) + 1));
@@ -261,6 +267,10 @@ document.addEventListener("click", async (e) => {
   try {
     if (d.del && confirm(`Delete ${d.del}?`)) { await call("DELETE", "/v1/sandboxes/" + enc(d.del)); render(); }
     if (d.workspaceUsage) { selectedWorkspace = d.workspaceUsage; await render(); }
+    if (Object.keys(d).some((k) => k.startsWith("storage"))) {
+      const receipt = await storageView.click(d);
+      if (receipt !== null) { flash = receipt; await render(); }
+    }
     if (d.drain) { await call("POST", `/v1/admin/pools/${enc(d.drain)}/${d.on === "true" ? "undrain" : "drain"}`); render(); }
     if (d.use) await usePool(d.use);
     if (d.replace) {
@@ -292,6 +302,7 @@ document.addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = e.target;
   try {
+    if (storageView.submit(f)) { await render(); return; }
     if (f.id === "workspace-project-form") {
       workspaceProject = $("#workspace-project").value.trim();
       selectedWorkspace = "";

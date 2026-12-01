@@ -116,6 +116,7 @@ type CreateSandboxRequest struct {
 // request, and how many sandboxes like it to ask about.
 type PreviewSandboxRequest struct {
 	CreateSandboxRequest
+	WorkspaceID string `json:"workspaceId,omitempty"`
 	// Count is how many identical sandboxes to ask about, 1 to
 	// MaxPreviewCount. 0 means 1.
 	Count int `json:"count,omitempty"`
@@ -128,7 +129,8 @@ const MaxPreviewCount = 1000
 // sent Count times. Nothing is created, queued, reserved or audited, and the
 // answer can change by the time the sandboxes are created.
 type SandboxPreview struct {
-	Count int `json:"count"`
+	StorageLocality *StorageLocality `json:"storageLocality,omitempty"`
+	Count           int              `json:"count"`
 	// Accepted is how many of the Count requests would be accepted: 0 when
 	// placement or a per-request quota refuses them, fewer than Count when a
 	// queue limit is reached part way.
@@ -327,13 +329,14 @@ type PortURL struct {
 
 // Quota limits. Zero means unlimited at that level.
 type Quota struct {
-	MaxActiveSandboxes int `json:"maxActiveSandboxes,omitempty"`
-	MaxQueued          int `json:"maxQueued,omitempty"`
-	MaxCPU             int `json:"maxCPU,omitempty"`
-	MaxMemoryMiB       int `json:"maxMemoryMiB,omitempty"`
-	MaxDiskGiB         int `json:"maxDiskGiB,omitempty"`
-	MaxTTLSeconds      int `json:"maxTTLSeconds,omitempty"`
-	MaxSnapshots       int `json:"maxSnapshots,omitempty"`
+	MaxActiveSandboxes int   `json:"maxActiveSandboxes,omitempty"`
+	MaxQueued          int   `json:"maxQueued,omitempty"`
+	MaxCPU             int   `json:"maxCPU,omitempty"`
+	MaxMemoryMiB       int   `json:"maxMemoryMiB,omitempty"`
+	MaxDiskGiB         int   `json:"maxDiskGiB,omitempty"`
+	MaxTTLSeconds      int   `json:"maxTTLSeconds,omitempty"`
+	MaxSnapshots       int   `json:"maxSnapshots,omitempty"`
+	MaxStorageBytes    int64 `json:"maxStorageBytes,omitempty"`
 }
 
 // QuotaUsage is the current consumption counted against a quota.
@@ -543,15 +546,17 @@ type PoolCapacity struct {
 // Scope is "global", "org:<id>" or "project:<id>". More specific scopes can
 // only narrow security constraints; strategy prefers the most specific value.
 type PlacementPolicy struct {
-	Scope           string   `json:"scope"`
-	AllowedPools    []string `json:"allowedPools,omitempty"`
-	DeniedPools     []string `json:"deniedPools,omitempty"`
-	AllowedRegions  []string `json:"allowedRegions,omitempty"`
-	External        string   `json:"external,omitempty"`
-	ExternalPools   []string `json:"externalPools,omitempty"`
-	Strategy        string   `json:"strategy,omitempty"`
-	MaxCostPerHour  float64  `json:"maxCostPerHour,omitempty"`
-	MaxQueueSeconds int      `json:"maxQueueSeconds,omitempty"`
+	Storage                *StorageRequirements `json:"storage,omitempty"`
+	StoragePreferredRegion string               `json:"storagePreferredRegion,omitempty"`
+	Scope                  string               `json:"scope"`
+	AllowedPools           []string             `json:"allowedPools,omitempty"`
+	DeniedPools            []string             `json:"deniedPools,omitempty"`
+	AllowedRegions         []string             `json:"allowedRegions,omitempty"`
+	External               string               `json:"external,omitempty"`
+	ExternalPools          []string             `json:"externalPools,omitempty"`
+	Strategy               string               `json:"strategy,omitempty"`
+	MaxCostPerHour         float64              `json:"maxCostPerHour,omitempty"`
+	MaxQueueSeconds        int                  `json:"maxQueueSeconds,omitempty"`
 	// RequiredAttestations names attestations a pool must hold. Every scope
 	// adds to the list; none can remove what a wider scope requires.
 	RequiredAttestations []string  `json:"requiredAttestations,omitempty"`

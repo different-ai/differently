@@ -82,6 +82,9 @@ func (s *Server) createOrg(w http.ResponseWriter, r *http.Request, p auth.Princi
 	if req.Quota != nil {
 		org.Quota = *req.Quota
 	}
+	if org.Quota.MaxStorageBytes != 0 {
+		return api.Errorf(api.CodeInvalidRequest, "set maxStorageBytes on the project")
+	}
 	if err := s.Store.CreateOrg(r.Context(), org); err != nil {
 		return err
 	}
@@ -115,6 +118,9 @@ func (s *Server) updateOrg(w http.ResponseWriter, r *http.Request, p auth.Princi
 	}
 	if err := decode(r, &req); err != nil {
 		return err
+	}
+	if req.Quota != nil && req.Quota.MaxStorageBytes != 0 {
+		return api.Errorf(api.CodeInvalidRequest, "set maxStorageBytes on the project")
 	}
 	org, err := s.Store.UpdateOrg(r.Context(), r.PathValue("id"), func(o *api.Organization) error {
 		if req.Name != "" {
@@ -175,6 +181,9 @@ func (s *Server) updateProjectQuota(w http.ResponseWriter, r *http.Request, p au
 	}
 	if err := decode(r, &req); err != nil {
 		return err
+	}
+	if req.Quota.MaxStorageBytes < 0 {
+		return api.Errorf(api.CodeInvalidRequest, "project maxStorageBytes must be nonnegative")
 	}
 	proj, err := s.Store.UpdateProject(r.Context(), r.PathValue("id"), func(pr *api.Project) error { pr.Quota = req.Quota; return nil })
 	if err != nil {

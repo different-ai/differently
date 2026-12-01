@@ -23,6 +23,7 @@ func (s *Server) workspaceRoutes(authed func(string, handlerFunc), public func(s
 	authed("GET /v1/workspaces/{workspace}/operations/{operation}", s.workspaceGetOperation)
 	authed("GET /v1/workspaces/{workspace}/checkpoint", s.workspaceGetManifest)
 	authed("GET /v1/workspaces/{workspace}/usage", s.workspaceGetUsage)
+	authed("DELETE /v1/workspaces/{workspace}/storage", s.workspaceDetachStorage)
 	for _, kind := range []string{"attach", "checkpoint", "move", "recover"} {
 		authed("POST /v1/workspaces/{workspace}/"+kind, s.workspaceStart(kind))
 	}
@@ -174,11 +175,16 @@ func (s *Server) workspaceCreate(w http.ResponseWriter, r *http.Request, p auth.
 		return api.Errorf(api.CodeInvalidRequest, "workspace requires a configured portable template")
 	}
 	out := workspace.Record{Tenant: t, Workspace: api.Workspace{
-		ID: id.New("wsp"), ProjectID: t.Project, Template: req.Template, Directory: req.Directory,
+		ID: id.New("wsp"), ProjectID: t.Project, Template: req.Template, Directory: req.Directory, StorageID: req.StorageID,
 		Classification: class, Seed: req.Seed, Metadata: req.Metadata, CheckpointIntervalSeconds: req.CheckpointIntervalSeconds, Status: "detached",
 	}}
-	if err := s.Workspaces.Create(r.Context(), out); err != nil {
-		return workspaceStorageError(err)
+	if out.StorageID != "" {
+		out, err = s.createBoundWorkspace(r, p, out)
+	} else {
+		err = workspaceStorageError(s.Workspaces.Create(r.Context(), out))
+	}
+	if err != nil {
+		return err
 	}
 	writeJSON(w, http.StatusCreated, out.Workspace)
 	return nil
@@ -254,6 +260,23 @@ func (s *Server) workspaceGetManifest(w http.ResponseWriter, r *http.Request, p 
 	if err != nil {
 		return err
 	}
+	if ws.StorageID != "" && s.Storage != nil {
+		if err := p.Require(auth.ScopeStorageRead); err != nil {
+			return err
+		}
+		t, err := s.workspaceStorageTenant(r.Context(), ws.Tenant)
+		if err != nil {
+			return err
+		}
+		a, err := s.Storage.Get(r.Context(), t, ws.StorageID)
+		if err != nil {
+			return err
+		}
+		if a.CurrentVersion != "" {
+			v, err := s.Storage.Version(r.Context(), t, ws.StorageID, a.CurrentVersion)
+			return storageReply(w, 200, v.Manifest, err)
+		}
+	}
 	manifest, err := s.Workspaces.Latest(r.Context(), ws)
 	if err != nil {
 		return workspaceStorageError(err)
@@ -269,6 +292,33 @@ func (s *Server) workspaceGetUsage(w http.ResponseWriter, r *http.Request, p aut
 	ws, err := s.workspaceRecord(r, p, auth.ScopeSandboxesRead)
 	if err != nil {
 		return err
+	}
+	if ws.StorageID != "" && s.Storage != nil {
+		if err := p.Require(auth.ScopeStorageRead); err != nil {
+			return err
+		}
+		t, err := s.workspaceStorageTenant(r.Context(), ws.Tenant)
+		if err != nil {
+			return err
+		}
+		a, err := s.Storage.Get(r.Context(), t, ws.StorageID)
+		if err != nil {
+			return err
+		}
+		usage := api.WorkspaceUsage{WorkspaceID: ws.ID, ProjectID: ws.Project, SandboxID: ws.SandboxID, Metadata: ws.Metadata,
+			StorageID: a.ID, Storage: &a.Usage, LogicalBytes: a.Usage.LogicalBytes, RetainedBytes: a.Usage.RetainedBytes,
+			UploadedBytes: a.Usage.UploadedBytes, LastCheckpointAt: a.LastVerifiedAt}
+		if a.CurrentVersion != "" {
+			v, err := s.Storage.Version(r.Context(), t, ws.StorageID, a.CurrentVersion)
+			if err != nil {
+				return err
+			}
+			usage.Files = len(v.Manifest.Files)
+		}
+		for _, op := range ws.Operations {
+			usage.RestoredBytes += op.RestoredBytes
+		}
+		return storageReply(w, 200, usage, nil)
 	}
 	usage, err := s.Workspaces.Usage(r.Context(), ws)
 	if err != nil {
@@ -298,7 +348,7 @@ func (s *Server) workspaceCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	t := workspace.Tenant{Org: project.OrgID, Project: project.ID}
 	rec, err := s.Workspaces.Load(r.Context(), t, r.PathValue("workspace"))
-	if err != nil || !workspace.CheckToken(rec.Operations[r.PathValue("operation")].TokenHash, token) {
+	if err != nil || rec.StorageID != "" || !workspace.CheckToken(rec.Operations[r.PathValue("operation")].TokenHash, token) {
 		writeErr(w, r, deny)
 		return
 	}
