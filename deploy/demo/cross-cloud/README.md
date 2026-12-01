@@ -198,7 +198,9 @@ gcloud compute disks add-labels "$trial" --project="$project" --zone=us-central1
   --labels="managed-by=differently,differently-installation=$id,purpose=dual-demo" --quiet
 ```
 
-Use the [presenter script](#presenter-script) from here.
+Use the [presenter script](#presenter-script) for the browser demo, or follow
+the [GitHub Actions runbook](actions.md) for two live dispatches. For the
+Actions demo, start with both pools healthy and accepting work.
 
 ## Teardown
 
