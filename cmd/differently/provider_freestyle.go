@@ -101,7 +101,7 @@ func connectFreestyle(ctx context.Context, prompt connectPrompt, run freestyleCo
 	}
 	var list struct{ Teams []freestyleTeam }
 	if forceLogin || freestyleJSON(ctx, run, &list, "team", "list") != nil {
-		if err := prompt.confirm("Open Freestyle in your browser to sign in?"); err != nil {
+		if err := prompt.confirm(ctx, "Open Freestyle in your browser to sign in?"); err != nil {
 			return "", "", err
 		}
 		login, cancel := context.WithTimeout(ctx, 11*time.Minute)
@@ -122,7 +122,7 @@ func connectFreestyle(ctx context.Context, prompt connectPrompt, run freestyleCo
 		fmt.Fprintf(prompt.out, "%d. %q (team %q, account %q, role %q)\n", i+1, team.Name, team.ID, team.Account, team.Role)
 	}
 	if len(list.Teams) > 1 {
-		answer, err := prompt.ask("Freestyle team number: ")
+		answer, err := prompt.ask(ctx, "Freestyle team number: ")
 		if err != nil {
 			return "", "", err
 		}
@@ -155,7 +155,7 @@ func connectFreestyle(ctx context.Context, prompt connectPrompt, run freestyleCo
 		err := freestyleJSON(ctx, run, &keys, "tokens", "list", "--team", team.ID)
 		return keys.Tokens, err
 	}
-	if err := prompt.confirm("Create this Freestyle credential and register the disabled pool?"); err != nil {
+	if err := prompt.confirm(ctx, "Create this Freestyle credential and register the disabled pool?"); err != nil {
 		return "", "", err
 	}
 	keys, err := listTokens()

@@ -297,6 +297,12 @@ func (c *Client) RotateAPIKey(ctx context.Context, id string, grace time.Duratio
 	return out, c.Do(ctx, http.MethodPost, "/v1/api-keys/"+url.PathEscape(id)+"/rotate", api.RotateAPIKeyRequest{GraceSeconds: int(grace / time.Second)}, &out)
 }
 
+// CreateSecret stores a provider credential only if the name is unused (operator keys).
+func (c *Client) CreateSecret(ctx context.Context, name, value string) (api.Secret, error) {
+	var out api.Secret
+	return out, c.Do(ctx, http.MethodPost, "/v1/admin/secrets/"+url.PathEscape(name), api.PutSecretRequest{Value: value}, &out)
+}
+
 // PutSecret stores or replaces a provider credential (operator keys).
 func (c *Client) PutSecret(ctx context.Context, name, value string) (api.Secret, error) {
 	var out api.Secret

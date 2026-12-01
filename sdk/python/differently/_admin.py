@@ -175,6 +175,10 @@ class AdminSecrets:
     def list(self) -> List[Secret]:
         return self._http.json("GET", "/v1/admin/secrets").get("items") or []
 
+    def create(self, name: str, value: str) -> Secret:
+        """Stores a provider credential only if the name is unused."""
+        return self._http.json("POST", f"/v1/admin/secrets/{path_segment(name)}", json={"value": value})
+
     def put(self, name: str, value: str) -> Secret:
         """Stores or replaces a value. Pools using it switch to the new value without a restart."""
         return self._http.json("PUT", f"/v1/admin/secrets/{path_segment(name)}", json={"value": value})

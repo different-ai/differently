@@ -147,6 +147,8 @@ type Store interface {
 	ListKeys(ctx context.Context, orgID, projectID string) ([]KeyRecord, error)
 	UpdateKey(ctx context.Context, id string, fn func(*KeyRecord) error) (KeyRecord, error)
 
+	// CreateSecret inserts a sealed secret or returns a conflict if its name is taken.
+	CreateSecret(ctx context.Context, s SecretRecord) error
 	// PutSecret creates or replaces a sealed secret.
 	PutSecret(ctx context.Context, s SecretRecord) error
 	GetSecret(ctx context.Context, name string) (SecretRecord, error)

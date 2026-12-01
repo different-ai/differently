@@ -23,6 +23,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 	t.Run("PoolConcurrencyCap", func(t *testing.T) { poolCap(t, newStore(t)) })
 	t.Run("ReleasedSlotsAndReclaim", func(t *testing.T) { releasedSlots(t, newStore(t)) })
 	t.Run("Idempotency", func(t *testing.T) { idempotency(t, newStore(t)) })
+	t.Run("ConcurrentSecretCreationPreservesWinner", func(t *testing.T) { concurrentSecretCreation(t, newStore(t)) })
 	t.Run("Secrets", func(t *testing.T) { secrets(t, newStore(t)) })
 	t.Run("Stacks", func(t *testing.T) { stacks(t, newStore(t)) })
 	t.Run("Templates", func(t *testing.T) { templates(t, newStore(t)) })
@@ -409,6 +410,47 @@ func concurrentTemplates(t *testing.T, s store.Store) {
 	got, err := s.GetTemplate(ctx, "python")
 	if err != nil || len(got.Images) != writers {
 		t.Fatalf("%d of %d images survived: %+v %v", len(got.Images), writers, got.Images, err)
+	}
+}
+
+func concurrentSecretCreation(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	type result struct {
+		value string
+		err   error
+	}
+	start := make(chan struct{})
+	results := make(chan result, 2)
+	for _, value := range []string{"first", "second"} {
+		go func() {
+			<-start
+			err := s.CreateSecret(ctx, store.SecretRecord{
+				Secret: api.Secret{Name: "contended-key", Fingerprint: value},
+				Sealed: []byte(value),
+			})
+			results <- result{value, err}
+		}()
+	}
+	close(start)
+	winner := ""
+	conflicts := 0
+	for range 2 {
+		r := <-results
+		switch {
+		case r.err == nil:
+			if winner != "" {
+				t.Fatal("both requests created the same secret")
+			}
+			winner = r.value
+		case api.IsCode(r.err, api.CodeConflict):
+			conflicts++
+		default:
+			t.Fatal(r.err)
+		}
+	}
+	got, err := s.GetSecret(ctx, "contended-key")
+	if err != nil || conflicts != 1 || winner == "" || got.Fingerprint != winner || string(got.Sealed) != winner {
+		t.Fatalf("winner %q, conflicts %d, stored %+v, error %v", winner, conflicts, got, err)
 	}
 }
 

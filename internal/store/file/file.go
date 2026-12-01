@@ -483,6 +483,10 @@ func (s *Store) UpdateKey(ctx context.Context, id string, fn func(*store.KeyReco
 	return run1(s, func() (store.KeyRecord, error) { return s.mem.UpdateKey(ctx, id, fn) })
 }
 
+func (s *Store) CreateSecret(ctx context.Context, sec store.SecretRecord) error {
+	return run0(s, func() error { return s.mem.CreateSecret(ctx, sec) })
+}
+
 func (s *Store) PutSecret(ctx context.Context, sec store.SecretRecord) error {
 	return run0(s, func() error { return s.mem.PutSecret(ctx, sec) })
 }

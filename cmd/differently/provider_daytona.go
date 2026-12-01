@@ -24,7 +24,7 @@ type daytonaKeyDetails struct {
 func daytonaConnect(ctx context.Context, prompt connectPrompt, tty *os.File, secret string) (string, error) {
 	fmt.Fprintf(prompt.out, "Sign in at https://app.daytona.io/dashboard/keys, select the intended organization, and create a dedicated API key named %s.\n", secret)
 	fmt.Fprintln(prompt.out, "Select Write and Delete Sandboxes, choose an expiry, and add Write Snapshots if this pool will create snapshots.")
-	org, err := prompt.ask("Daytona organization ID from the dashboard: ")
+	org, err := prompt.ask(ctx, "Daytona organization ID from the dashboard: ")
 	if err != nil {
 		return "", err
 	}
@@ -51,7 +51,7 @@ func daytonaConnect(ctx context.Context, prompt connectPrompt, tty *os.File, sec
 		expiry = meta.ExpiresAt.UTC().Format(time.RFC3339)
 	}
 	fmt.Fprintf(prompt.out, "Daytona organization: %q\nKey owner ID: %q\nKey name: %q\nPermissions: %q\nExpiry: %s\n", org, meta.UserID, meta.Name, strings.Join(meta.Permissions, ", "), expiry)
-	if err := prompt.confirm("Store this Daytona key and register the disabled pool?"); err != nil {
+	if err := prompt.confirm(ctx, "Store this Daytona key and register the disabled pool?"); err != nil {
 		return "", err
 	}
 	return key, nil

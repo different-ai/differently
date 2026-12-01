@@ -130,6 +130,11 @@ export class AdminSecrets {
     return (await this.#http.json<Page<Secret>>({ method: "GET", path: "/v1/admin/secrets" })).items ?? [];
   }
 
+  /** Stores a provider credential only if the name is unused. */
+  create(name: string, value: string): Promise<Secret> {
+    return this.#http.json<Secret>({ method: "POST", path: `/v1/admin/secrets/${enc(name)}`, json: { value } });
+  }
+
   /** Stores or replaces a value. Pools using it switch to the new value without a restart. */
   put(name: string, value: string): Promise<Secret> {
     return this.#http.json<Secret>({ method: "PUT", path: `/v1/admin/secrets/${enc(name)}`, json: { value } });

@@ -356,6 +356,12 @@ paths:
     get: { tags: [Admin], summary: List stored provider credentials (fingerprints and the pools using them; never values), responses: { "200": { description: Secrets, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Secret" } } } } } } } } }
   /v1/admin/secrets/{name}:
     parameters: [{ name: name, in: path, required: true, schema: { type: string, pattern: "^[a-z0-9][a-z0-9._-]{0,62}$" } }]
+    post:
+      tags: [Admin]
+      summary: Store a provider credential under an unused name
+      description: Atomically refuses an existing name. The value is sealed under the server's secrets key and never returned.
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/PutSecretRequest" } } } }
+      responses: { "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Secret" } } } }, "409": { $ref: "#/components/responses/Error" } }
     put:
       tags: [Admin]
       summary: Store or replace a provider credential

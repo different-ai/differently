@@ -178,3 +178,22 @@ func TestUsePoolSwitchesWhereNewSandboxesGo(t *testing.T) {
 		t.Fatalf("a running sandbox moved or stopped: %+v", got)
 	}
 }
+
+func TestCreateProviderSecretPreservesExistingValue(t *testing.T) {
+	h := newHarness(t, api.PlacementPolicy{})
+	const path = "/v1/admin/secrets/onboarding-key"
+	key := func(value string) api.PutSecretRequest { return api.PutSecretRequest{Value: value} }
+	var first api.Secret
+	h.must(201, "POST", path, operatorToken, key("first-key"), &first)
+	h.must(409, "POST", path, operatorToken, key("second-key"), nil)
+	var listed api.List[api.Secret]
+	h.must(200, "GET", "/v1/admin/secrets", operatorToken, nil, &listed)
+	if len(listed.Items) != 1 || first.Fingerprint == "" || listed.Items[0].Fingerprint != first.Fingerprint {
+		t.Fatalf("create-only conflict changed the credential: %+v", listed.Items)
+	}
+	var rotated api.Secret
+	h.must(200, "PUT", path, operatorToken, key("second-key"), &rotated)
+	if rotated.Fingerprint == first.Fingerprint {
+		t.Fatal("explicit rotation did not change the credential")
+	}
+}

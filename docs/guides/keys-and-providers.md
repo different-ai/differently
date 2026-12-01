@@ -45,8 +45,10 @@ operator key.
 DIFFERENTLY_SECRETS_KEY="$(differently-server secrets-key)" differently-server --dev
 ```
 
-For an existing installation, configure its secrets key before starting
-onboarding with a new provider credential.
+For an existing installation, update the server along with the CLI and
+configure its secrets key before onboarding with a new provider credential.
+Onboarding uses a create-only credential write, so a name claimed by
+another run cannot be overwritten.
 Use `differently admin pool connect` for the same flow from the admin commands.
 The command shows the installation, credential reference and pool name before
 registration. It reports health and capabilities from that installation. The
@@ -64,7 +66,8 @@ untouched.
 3. Answer **n** once at credential confirmation, then rerun. The session is
    available for reuse and the canceled confirmation creates no key. To switch
    accounts, rerun `differently setup connect freestyle --freestyle-login`.
-   You can also press Ctrl+C while the CLI is waiting for browser sign-in.
+   If the pool or its credential already exists, add `--name` with a new pool
+   name. Ctrl+C cancels the CLI prompts and browser sign-in wait.
 4. Confirm key creation. Differently captures the key privately, verifies its
    ID in the selected team's token list and sends it to the Differently secret
    store. The default reference is `secret:freestyle-key`.
@@ -101,8 +104,11 @@ receive the signed-in session and selected organization across CLI versions.
 
 ### Unattended onboarding and export
 
-Pipe a pre-provisioned key from a CI secret or secret manager. The same
-registration path verifies the pool and keeps it disabled.
+Pipe a pre-provisioned key from a CI secret or secret manager for initial
+registration. On a subsequent run, use `--secret` to explicitly reuse the
+stored key. A run supplied with stdin will fail if the pool or credential
+already exists. The same registration path verifies the pool and keeps it
+disabled.
 
 ```sh
 # DAYTONA_API_KEY is a masked CI secret scoped to this job. Keep shell tracing off.
