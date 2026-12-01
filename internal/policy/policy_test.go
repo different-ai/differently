@@ -452,3 +452,37 @@ func TestRecoveryEgressCeilingAndPolicyIntersection(t *testing.T) {
 		t.Fatalf("request bypassed operator egress policy: %+v", res.Decision)
 	}
 }
+
+func TestHostedRuntimeSelectionUsesEffectiveEgress(t *testing.T) {
+	in := input(internal, []api.PlacementPolicy{{Scope: "global", External: api.ExternalAllowed, ExternalPools: []string{"daytona", "freestyle"}}})
+	daytona := pool("daytona", api.TrustExternal, 0, extFeatures, 0.01)
+	daytona.Pool.Adapter = "daytona"
+	freestyle := pool("freestyle", api.TrustExternal, 0, extFeatures, 0.05)
+	freestyle.Pool.Adapter = "freestyle"
+	in.Pools = []PoolView{daytona, freestyle}
+	in.Sandbox.Placement = &api.Placement{Strategy: api.StrategyCost}
+	assertSelection := func(pool, runtime, egress string) {
+		t.Helper()
+		got := Decide(in)
+		if s := got.Decision.Selected; s == nil || s.Pool != pool || s.RuntimeClass != runtime || s.Egress.Mode != egress {
+			t.Fatalf("expected %s/%s/%s, got %+v", pool, runtime, egress, got.Decision)
+		}
+	}
+	assertSelection("daytona", "container", api.EgressUnknown)
+	in.Pools[0].Pool.Config = map[string]string{"class": "linux-vm"}
+	assertSelection("daytona", "microvm", api.EgressUnknown)
+
+	in.Sandbox.Placement.AllowedEgress = []string{api.EgressNone}
+	assertSelection("freestyle", "microvm", api.EgressNone)
+	in.Pools[1].Pool.Config = map[string]string{"egress": "public"}
+	if got := Decide(in); got.Err == nil || got.Decision.Selected != nil {
+		t.Fatalf("deny-all policy accepted unknown or public egress: %+v", got.Decision)
+	}
+	in.Sandbox.Placement.AllowedEgress = nil
+	in.EgressCeiling = &api.Egress{Mode: api.EgressUnknown}
+	if got := Decide(in); got.Err == nil {
+		t.Fatalf("recovery with unknown previous egress must require a deny-all destination: %+v", got.Decision)
+	}
+	in.Pools[1].Pool.Config["egress"] = "none"
+	assertSelection("freestyle", "microvm", api.EgressNone)
+}
