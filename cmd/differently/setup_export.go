@@ -54,7 +54,7 @@ func exportPlacement(ctx context.Context, c *client.Client) ([]byte, error) {
 
 func setupCmd() *cobra.Command {
 	root := &cobra.Command{Use: "setup", Short: "Work with the installation's placement configuration"}
-	root.AddCommand(&cobra.Command{Use: "export", Short: "Print pools, templates and global placement policy as setup YAML", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+	root.AddCommand(providerConnectCmd(), &cobra.Command{Use: "export", Short: "Print pools, templates and global placement policy as setup YAML", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		b, err := exportPlacement(cmd.Context(), cli())
 		if err != nil {
 			return err
