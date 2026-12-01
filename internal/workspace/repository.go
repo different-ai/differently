@@ -125,7 +125,7 @@ func (r Repository) List(ctx context.Context, t Tenant, limit int, cursor string
 	}
 	slices.Sort(keys)
 	slices.Reverse(keys)
-	items := make([]api.Workspace, 0, limit)
+	items := []api.Workspace{}
 	for _, key := range keys {
 		if cursor != "" && key >= prefix+cursor {
 			continue

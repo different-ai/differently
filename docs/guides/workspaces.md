@@ -48,8 +48,17 @@ differently workspace wait WORKSPACE_ID OPERATION_ID
 | `POST /v1/workspaces/{id}/{attach,checkpoint,move,recover}` | Start an asynchronous operation, using the same `Idempotency-Key` on retry. Persist the returned operation ID. |
 | `GET /v1/workspaces/{id}/operations/{operation}` | Follow the durable operation until `succeeded` or `failed`. A successful attach, move or recover reports the destination sandbox ID. |
 | `GET /v1/workspaces/{id}` and `GET .../{id}/checkpoint` | Read the writer, generation, last successful timestamp and complete committed manifest. Before the first checkpoint the manifest is the pinned seed. |
+| `GET /v1/workspaces` and `GET .../{id}/usage` | List project workspaces. With sandbox read and usage scopes, read verified storage and transfer usage for a workspace. |
 
 [OpenAPI contract](../../api/openapi.yaml)
+
+## Caller metadata and usage
+
+Add a `metadata` object when creating a workspace or standalone sandbox. For a new sandbox created by attach, move or recover, use `sandboxMetadata` in that operation. Both accept arbitrary nested JSON up to 16 KiB and 12 levels. Use `--metadata FILE` on workspace or sandbox creation and `--sandbox-metadata FILE` on workspace launch operations. Omit these fields when you need only the existing contract. Flat string labels still serve filtering.
+
+Workspace metadata stays on the stable workspace record. Each launch retains its own metadata, including after a move. The sandbox's workspace ID and project ID come from Differently. Caller metadata is display and correlation context. Avoid putting credentials into metadata because authorized dashboard readers can expand it.
+
+Open **Workspaces** in the local dashboard to browse a project's records, expand metadata and inspect usage. The usage view shows logical file bytes at the last verified version, distinct bytes referenced by the retained seed and checkpoint history, verified upload and reuse activity, successful restore bytes, and the last verified save. Shared blobs can count toward multiple workspaces' retained totals. Transfer totals describe committed logical activity and exclude retries, incomplete traffic and provider invoices. In **Sandboxes**, the individual launch record shows its metadata alongside vCPU hours when the key has usage permission.
 
 ## Checkpoint and recovery behavior
 
@@ -58,5 +67,6 @@ differently workspace wait WORKSPACE_ID OPERATION_ID
 - During a move, stop the application's writers before confirming `quiesced`. The control plane fences new Differently file and exec calls to the source. It cannot pause arbitrary existing processes or terminate an in-flight native browser or externally connected session on confirmation. It retires the old sandbox only after verifying the destination data, then publishes the new writer generation.
 - Immutable blobs are reused within a project. Each restore checks the file hashes, including reused blobs. Completion verifies the manifest and the staged objects before advancing the durable checkpoint pointer. The worker credential is tied to one operation and generation. Duplicate confirmations are idempotent and prior generations cannot become current.
 - Give the S3 `staging/` prefix an expiry rule. Completed operations remove their temporary uploads, and the rule covers uploads abandoned without completion. Keep durable blobs, seeds, state and checkpoint manifests outside that rule. Sandbox teardown does not remove workspace storage.
+- Workspace state and operation history share a 4 MiB object in the current implementation. A workspace with a high checkpoint rate eventually needs history management before it reaches that limit.
 
 [Cross-cloud pilot instructions](../../deploy/demo/workspaces/README.md)
