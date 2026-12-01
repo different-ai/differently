@@ -270,9 +270,17 @@ export interface Snapshot {
   createdBy: string;
 }
 
+export interface PortOptions {
+  mode?: "native" | "gateway";
+  ttlSeconds?: number;
+}
+
 export interface PortUrl {
   port: number;
   url: string;
+  mode?: "native" | "gateway";
+  pool?: string;
+  expiresAt?: string;
 }
 
 /** Quota limits. Zero or absent means unlimited at that level. */

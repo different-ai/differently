@@ -23,6 +23,7 @@ import (
 // SandboxRecord is a sandbox plus fields that never leave the control plane.
 type SandboxRecord struct {
 	api.Sandbox
+	PortRoutes         map[int]PortRoute `json:"portRoutes,omitempty"`
 	BackendRef         string            `json:"backendRef,omitempty"`
 	Env                map[string]string `json:"env,omitempty"`
 	IdempotencyKey     string            `json:"idempotencyKey,omitempty"`
@@ -39,6 +40,12 @@ type SandboxRecord struct {
 	// a backend as given: if the template is removed before it boots, no pool
 	// is eligible.
 	TemplateDefined bool `json:"templateDefined,omitempty"`
+}
+
+// PortRoute is an expiring browser grant for a sandbox port.
+type PortRoute struct {
+	Secret    string    `json:"secret"`
+	ExpiresAt time.Time `json:"expiresAt"`
 }
 
 // KeyRecord is an API key plus its secret hash.

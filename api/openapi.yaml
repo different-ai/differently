@@ -192,8 +192,33 @@ paths:
     post:
       tags: [Lifecycle]
       summary: Expose a service port (backend-dependent)
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [port], properties: { port: { type: integer, minimum: 1, maximum: 65535 } } } } } }
+      description: A configured gateway is the default for signed OpenSandbox pools. Gateway grants default to 900 seconds and are reused until expiry or revocation.
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [port], properties: { port: { type: integer, minimum: 1, maximum: 65535 }, mode: { type: string, enum: [native, gateway] }, ttlSeconds: { type: integer, minimum: 1, maximum: 3600 } } } } } }
       responses: { "200": { description: URL, content: { application/json: { schema: { $ref: "#/components/schemas/PortURL" } } } }, "501": { $ref: "#/components/responses/Error" } }
+  /v1/sandboxes/{id}/ports/{port}:
+    parameters: [{ $ref: "#/components/parameters/SandboxID" }, { name: port, in: path, required: true, schema: { type: integer, minimum: 1, maximum: 65535 } }]
+    delete:
+      tags: [Lifecycle]
+      summary: Revoke the gateway grant for a port
+      responses: { "204": { description: Revoked } }
+  /v1/gateway/resolve:
+    post:
+      tags: [System]
+      summary: Resolve a valid browser grant to its current signed ingress route
+      security: [{ gatewayBearer: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [host, token], properties: { host: { type: string }, token: { type: string } } } } } }
+      responses:
+        "200":
+          description: Private route details for the authorized gateway
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [upstream, pool, expiresAt]
+                properties: { upstream: { type: string, format: uri }, pool: { type: string }, expiresAt: { type: string, format: date-time } }
+        "401": { description: Missing or invalid gateway credential }
+        "404": { description: Route missing or browser grant invalid }
+        "502": { description: Ingress endpoint unavailable }
   /v1/sandboxes/{id}/keepalive:
     parameters: [{ $ref: "#/components/parameters/SandboxID" }]
     post:
@@ -406,6 +431,7 @@ paths:
 
 components:
   securitySchemes:
+    gatewayBearer: { type: http, scheme: bearer, description: Dedicated gateway credential configured on the control plane }
     bearer: { type: http, scheme: bearer, bearerFormat: "dly_<id>_<secret>" }
   parameters:
     SandboxID: { name: id, in: path, required: true, schema: { type: string, example: sbx_01j9z3k6c8x2m4n6p8q0r2s4t6 } }
@@ -653,7 +679,7 @@ components:
       properties: { id: { type: string }, sandboxId: { type: string }, orgId: { type: string }, projectId: { type: string }, pool: { type: string }, kind: { type: string }, status: { type: string }, sizeBytes: { type: integer }, createdAt: { type: string, format: date-time }, createdBy: { type: string } }
     PortURL:
       type: object
-      properties: { port: { type: integer }, url: { type: string } }
+      properties: { port: { type: integer }, url: { type: string }, mode: { type: string, enum: [native, gateway] }, pool: { type: string }, expiresAt: { type: string, format: date-time } }
     Quota:
       type: object
       description: Zero means unlimited at that level.

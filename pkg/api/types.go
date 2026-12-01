@@ -306,10 +306,20 @@ type CreateSnapshotRequest struct {
 	Kind string `json:"kind,omitempty"` // disk (default) | memory
 }
 
+// PortRequest selects a sandbox service port and access mode.
+type PortRequest struct {
+	Port       int    `json:"port"`
+	Mode       string `json:"mode,omitempty"`
+	TTLSeconds int    `json:"ttlSeconds,omitempty"`
+}
+
 // PortURL is a reachable address for a sandbox service port.
 type PortURL struct {
-	Port int    `json:"port"`
-	URL  string `json:"url"`
+	Port      int        `json:"port"`
+	URL       string     `json:"url"`
+	Mode      string     `json:"mode,omitempty"`
+	Pool      string     `json:"pool,omitempty"`
+	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
 }
 
 // Quota limits. Zero means unlimited at that level.

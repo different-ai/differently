@@ -12,6 +12,7 @@ import type {
   ListSandboxesParams,
   Page,
   PlacementExplanation,
+  PortOptions,
   PortUrl,
   SandboxInfo,
   SandboxStatus,
@@ -271,8 +272,13 @@ export class Sandbox {
   }
 
   /** Returns a reachable URL for a port the sandbox listens on. */
-  exposePort(port: number): Promise<PortUrl> {
-    return this.#http.json<PortUrl>({ method: "POST", path: `${this.#path}/ports`, json: { port } });
+  exposePort(port: number, options: PortOptions = {}): Promise<PortUrl> {
+    return this.#http.json<PortUrl>({ method: "POST", path: `${this.#path}/ports`, json: { ...options, port } });
+  }
+
+  /** Revokes the expiring browser grant for this port. */
+  revokePort(port: number): Promise<void> {
+    return this.#http.json<void>({ method: "DELETE", path: `${this.#path}/ports/${port}` });
   }
 
   /** Explains where the sandbox was (or would be) placed and why. */

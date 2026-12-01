@@ -20,6 +20,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -268,8 +269,16 @@ func (c *Client) Fork(ctx context.Context, id string) (api.Sandbox, error) {
 
 // ExposePort returns a URL for a sandbox port where the backend supports it.
 func (c *Client) ExposePort(ctx context.Context, id string, port int) (api.PortURL, error) {
+	return c.ExposePortWithOptions(ctx, id, api.PortRequest{Port: port})
+}
+
+func (c *Client) ExposePortWithOptions(ctx context.Context, id string, req api.PortRequest) (api.PortURL, error) {
 	var out api.PortURL
-	return out, c.Do(ctx, http.MethodPost, "/v1/sandboxes/"+url.PathEscape(id)+"/ports", map[string]int{"port": port}, &out)
+	return out, c.Do(ctx, http.MethodPost, "/v1/sandboxes/"+url.PathEscape(id)+"/ports", req, &out)
+}
+
+func (c *Client) RevokePort(ctx context.Context, id string, port int) error {
+	return c.Do(ctx, http.MethodDelete, "/v1/sandboxes/"+url.PathEscape(id)+"/ports/"+strconv.Itoa(port), nil, nil)
 }
 
 // Placement explains where a sandbox runs and why.
