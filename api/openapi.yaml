@@ -76,6 +76,23 @@ paths:
         - { $ref: "#/components/parameters/Cursor" }
         - { $ref: "#/components/parameters/Limit" }
       responses: { "200": { description: Page, content: { application/json: { schema: { $ref: "#/components/schemas/SandboxList" } } } } }
+  /v1/sandboxes/preview:
+    post:
+      tags: [Sandboxes]
+      summary: Preview creating sandboxes
+      description: |
+        Answers what `POST /v1/sandboxes` would do now with the same body, sent `count`
+        times: the placement decision for one sandbox, how many requests admission would
+        accept, and an estimate of how many could start at once. Nothing is created,
+        queued, reserved or audited, and the answer can change before the sandboxes are
+        created. A request create would reject as malformed fails the same way here; a
+        refusal by placement or a quota is returned in `refusal` with a 200. Requires
+        `sandboxes:write`.
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/PreviewSandboxRequest" } } } }
+      responses:
+        "200": { description: Preview, content: { application/json: { schema: { $ref: "#/components/schemas/SandboxPreview" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
   /v1/sandboxes/{id}:
     parameters: [{ $ref: "#/components/parameters/SandboxID" }]
     get:
@@ -496,6 +513,37 @@ components:
         maxRunSeconds: { type: integer, description: "Pause (or stop) after running this long without a break, busy or not (at least 60); the next call resumes it. 0 uses the operator default, -1 turns it off" }
         maxPausedSeconds: { type: integer, description: "Delete after staying paused or stopped this long (at least 60). 0 uses the operator default, -1 turns it off" }
         preemptible: { type: boolean, description: "false keeps the scheduler from pausing this sandbox to make room on a full pool. Default true" }
+    PreviewSandboxRequest:
+      allOf:
+        - { $ref: "#/components/schemas/CreateSandboxRequest" }
+        - type: object
+          properties:
+            count: { type: integer, minimum: 0, maximum: 1000, description: "How many identical sandboxes to ask about. 0 or absent means 1" }
+    SandboxPreview:
+      type: object
+      required: [count, accepted, startNow, resolved, decision]
+      properties:
+        count: { type: integer }
+        accepted: { type: integer, description: "How many of the requests create would accept: 0 when placement or a per-request quota refuses, fewer than count when a queue limit is reached part way" }
+        startNow: { type: integer, description: "Estimate of how many accepted sandboxes could start at once, from the tenant's concurrency quotas and the free slots and capacity of the pools placement would use. Other tenants' queued work is not counted" }
+        refusal:
+          type: object
+          description: The error create would return for the first request past `accepted`
+          required: [code, message]
+          properties: { code: { type: string }, message: { type: string }, details: { type: object, additionalProperties: { type: string } } }
+        waits: { type: string, description: Why accepted sandboxes beyond `startNow` would wait }
+        resolved:
+          type: object
+          description: The request after operator defaults and the profile apply
+          properties:
+            projectId: { type: string }
+            template: { type: string }
+            profile: { type: string }
+            resources: { $ref: "#/components/schemas/Resources" }
+            capabilities: { type: array, items: { type: string } }
+            classification: { type: string }
+            ttlSeconds: { type: integer }
+        decision: { $ref: "#/components/schemas/PlacementDecision" }
     UpdateSandboxRequest:
       type: object
       properties: { labels: { type: object, additionalProperties: { type: string } }, ttlSeconds: { type: integer, minimum: 1, description: "New lifetime, counted from now; must be positive (delete the sandbox to end it now)" }, idleTimeoutSeconds: { type: integer }, maxRunSeconds: { type: integer }, maxPausedSeconds: { type: integer }, preemptible: { type: boolean } }

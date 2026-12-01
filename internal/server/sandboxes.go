@@ -30,6 +30,7 @@ var KnownFeatures = []string{
 
 func (s *Server) sandboxRoutes(authed func(string, handlerFunc)) {
 	authed("POST /v1/sandboxes", s.createSandbox)
+	authed("POST /v1/sandboxes/preview", s.previewSandbox)
 	authed("GET /v1/sandboxes", s.listSandboxes)
 	authed("GET /v1/sandboxes/{id}", s.getSandbox)
 	authed("PATCH /v1/sandboxes/{id}", s.updateSandbox)

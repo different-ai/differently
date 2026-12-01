@@ -35,6 +35,21 @@ test("create waits until running and sends an idempotency key", async () => {
   assert.equal(wait?.query.get("timeoutSeconds"), "300");
 });
 
+test("preview sends the create body with a count and returns the answer", async () => {
+  const answer = {
+    count: 3, accepted: 3, startNow: 2, waits: "project active sandbox limit 2 reached",
+    resolved: { projectId: "prj_1", resources: { cpu: 1, memoryMiB: 1024, diskGiB: 0 }, classification: "internal", ttlSeconds: 3600 },
+    decision: { pool: "fc", strategy: "private-first", external: "overflow", outcome: "placed", reason: "selected fc", policies: [], candidates: [], evaluatedAt: "2026-12-01T00:00:00Z" },
+  };
+  mock.on("POST /v1/sandboxes/preview", reply(200, answer));
+  const got = await client.sandboxes.preview({ profile: "small", count: 3 });
+  assert.deepEqual(got, answer);
+  const [call] = mock.calls("POST /v1/sandboxes/preview");
+  assert.deepEqual(call?.json(), { profile: "small", count: 3 });
+  assert.equal(call?.headers["idempotency-key"], undefined, "a preview creates nothing, so it needs no key");
+  assert.equal(mock.calls("POST /v1/sandboxes").length, 0);
+});
+
 test("create with wait: false returns the queued sandbox", async () => {
   mock.on("POST /v1/sandboxes", reply(202, sandboxInfo({ status: "queued" })));
   const sandbox = await client.sandboxes.create({}, { wait: false, idempotencyKey: "my-key" });

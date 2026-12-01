@@ -111,6 +111,54 @@ type CreateSandboxRequest struct {
 	Preemptible *bool `json:"preemptible,omitempty"`
 }
 
+// PreviewSandboxRequest is the body of POST /v1/sandboxes/preview: a create
+// request, and how many sandboxes like it to ask about.
+type PreviewSandboxRequest struct {
+	CreateSandboxRequest
+	// Count is how many identical sandboxes to ask about, 1 to
+	// MaxPreviewCount. 0 means 1.
+	Count int `json:"count,omitempty"`
+}
+
+// MaxPreviewCount is the largest count a preview answers for.
+const MaxPreviewCount = 1000
+
+// SandboxPreview is what POST /v1/sandboxes would do now with the same body,
+// sent Count times. Nothing is created, queued, reserved or audited, and the
+// answer can change by the time the sandboxes are created.
+type SandboxPreview struct {
+	Count int `json:"count"`
+	// Accepted is how many of the Count requests would be accepted: 0 when
+	// placement or a per-request quota refuses them, fewer than Count when a
+	// queue limit is reached part way.
+	Accepted int `json:"accepted"`
+	// StartNow estimates how many accepted sandboxes could start at once:
+	// it counts the tenant's concurrency quotas and the free slots and
+	// capacity of the pools placement would use, but not other tenants'
+	// queued work. The rest wait in the queue.
+	StartNow int `json:"startNow"`
+	// Refusal is the error POST /v1/sandboxes would return for the first
+	// request past Accepted.
+	Refusal *Error `json:"refusal,omitempty"`
+	// Waits says why accepted sandboxes beyond StartNow would wait.
+	Waits string `json:"waits,omitempty"`
+	// Resolved is the request after operator defaults and the profile apply.
+	Resolved ResolvedSandbox `json:"resolved"`
+	// Decision is the placement decision for one sandbox of this request.
+	Decision *PlacementDecision `json:"decision"`
+}
+
+// ResolvedSandbox is what a create request asks for once defaults apply.
+type ResolvedSandbox struct {
+	Template       string    `json:"template,omitempty"`
+	Profile        string    `json:"profile,omitempty"`
+	Resources      Resources `json:"resources"`
+	Capabilities   []string  `json:"capabilities,omitempty"`
+	Classification string    `json:"classification"`
+	TTLSeconds     int       `json:"ttlSeconds"`
+	ProjectID      string    `json:"projectId"`
+}
+
 // UpdateSandboxRequest is the body of PATCH /v1/sandboxes/{id}.
 type UpdateSandboxRequest struct {
 	Labels             map[string]string `json:"labels,omitempty"`

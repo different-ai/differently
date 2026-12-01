@@ -127,6 +127,36 @@ class PlacementExplanation(_PlacementExplanationRequired, total=False):
     current: PlacementDecision
 
 
+class ResolvedSandbox(TypedDict, total=False):
+    projectId: str
+    template: str
+    profile: str
+    resources: Resources
+    capabilities: List[str]
+    classification: str
+    ttlSeconds: int
+
+
+class PreviewRefusal(TypedDict, total=False):
+    code: str
+    message: str
+    details: Dict[str, str]
+
+
+class _SandboxPreviewRequired(TypedDict):
+    count: int
+    accepted: int
+    startNow: int
+    resolved: ResolvedSandbox
+    decision: PlacementDecision
+
+
+class SandboxPreview(_SandboxPreviewRequired, total=False):
+    """What creating ``count`` sandboxes like this would do now; nothing is created."""
+
+    refusal: PreviewRefusal
+    waits: str
+
 class FileInfo(TypedDict):
     path: str
     name: str

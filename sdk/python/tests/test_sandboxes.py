@@ -48,6 +48,20 @@ class SandboxTests(unittest.TestCase):
         self.assertEqual(wait.param("status"), "running")
         self.assertEqual(wait.param("timeoutSeconds"), "300")
 
+    def test_preview_sends_the_create_body_with_a_count(self) -> None:
+        answer = {
+            "count": 3, "accepted": 3, "startNow": 2, "waits": "project active sandbox limit 2 reached",
+            "resolved": {"projectId": "prj_1", "resources": {"cpu": 1, "memoryMiB": 1024, "diskGiB": 0}, "classification": "internal", "ttlSeconds": 3600},
+            "decision": {"pool": "fc", "strategy": "private-first", "external": "overflow", "outcome": "placed", "reason": "selected fc", "policies": [], "candidates": [], "evaluatedAt": "2026-12-01T00:00:00Z"},
+        }
+        self.mock.on("POST /v1/sandboxes/preview", reply(200, answer))
+        got = self.client.sandboxes.preview(profile="small", placement={"allowedPools": ["fc"]}, count=3)
+        self.assertEqual(got, answer)
+        call = self.mock.calls("POST /v1/sandboxes/preview")[0]
+        self.assertEqual(call.json(), {"profile": "small", "placement": {"allowedPools": ["fc"]}, "count": 3})
+        self.assertNotIn("idempotency-key", call.headers)
+        self.assertEqual(self.mock.calls("POST /v1/sandboxes"), [])
+
     def test_create_without_wait(self) -> None:
         self.mock.on("POST /v1/sandboxes", reply(202, sandbox_info(status="queued")))
         sandbox = self.client.sandboxes.create(wait=False, idempotency_key="my-key", labels={"team": "ml"})

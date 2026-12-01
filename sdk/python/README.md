@@ -116,7 +116,7 @@ and other POSTs are never retried.
 
 | Namespace | Methods |
 |---|---|
-| `sandboxes` | `create`, `get`, `list`, `iterate`, `update`, `delete`, `wait` |
+| `sandboxes` | `create`, `preview`, `get`, `list`, `iterate`, `update`, `delete`, `wait` |
 | `Sandbox` handle | `exec`, `exec_stream`, `files.list/read/read_text/write`, `stop`, `start`, `pause`, `resume`, `snapshot`, `fork`, `expose_port`, `explain_placement`, `refresh`, `update`, `wait`, `delete` |
 | `snapshots` | `list`, `get`, `delete` |
 | `projects` | `list`, `create`, `get`, `delete` |

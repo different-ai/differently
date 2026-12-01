@@ -270,6 +270,29 @@ adapter and by `remote` plugins that choose to.
 Admission runs the full decision once to fail fast. A suspended organization's
 queued sandboxes wait with reason `organization suspended`.
 
+### 8.1 Previewing a request
+
+`POST /v1/sandboxes/preview` takes the body of `POST /v1/sandboxes` and an
+optional `count` (1 to 1000), and answers what create would do with it now,
+sent `count` times. It runs the same validation, the same decision as
+admission and the quota checks of §12, and changes nothing: no record, no
+queue entry, no audit event. It needs `sandboxes:write`, like create.
+
+| Field | Meaning |
+|---|---|
+| `decision` | The decision above, for one sandbox of the request, with every pool evaluated |
+| `accepted` | How many of the `count` requests admission would accept: 0 on a rejection or a per-request quota, fewer than `count` when `maxQueued` is reached part way |
+| `refusal` | The error create would return for the first request past `accepted` |
+| `startNow` | An estimate of how many accepted sandboxes could start at once: the tenant's `maxActiveSandboxes`, `maxCPU`, `maxMemoryMiB` and `maxDiskGiB` against current usage, and the free slots and reported free CPU and memory of the ranked pools |
+| `waits` | Why accepted sandboxes beyond `startNow` would wait |
+| `resolved` | The request after operator defaults and the profile apply |
+
+The answer is a snapshot. `startNow` does not count other tenants' queued
+sandboxes or this tenant's own earlier queued ones, which go first, and
+pool capacity can change before the sandboxes are created. A malformed request
+fails as it would on create (400, 403, 404); a refusal is a 200 with `refusal`
+set.
+
 ## 9. Activation and fallback
 
 For a `placed` decision the scheduler walks the ranked list
