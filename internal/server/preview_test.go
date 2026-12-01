@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/different-ai/differently/internal/adapters/fake"
+	"github.com/different-ai/differently/pkg/adapter"
 	"github.com/different-ai/differently/pkg/api"
 )
 
@@ -115,6 +117,35 @@ func TestPreviewReportsTheRefusalCreateWouldReturn(t *testing.T) {
 	full := h.preview(token, api.PreviewSandboxRequest{CreateSandboxRequest: api.CreateSandboxRequest{Resources: &api.Resources{CPU: 4, MemoryMiB: 1024}}})
 	if full.Decision.Outcome != "waiting" || full.Accepted != 1 || full.StartNow != 0 || full.Waits != "waiting for capacity: fc (insufficient free capacity)" {
 		t.Fatalf("with the private pool full: %+v", full)
+	}
+}
+
+func TestPreviewExplainsMissingWorkloadCapabilities(t *testing.T) {
+	h := newHarness(t, api.PlacementPolicy{External: api.ExternalNever})
+	pool := api.Pool{Name: "containers", Adapter: "fake", Trust: api.TrustPrivate, Enabled: true}
+	if err := h.store.UpsertPool(t.Context(), pool); err != nil {
+		t.Fatal(err)
+	}
+	h.pools.Set(pool, fake.New(fake.Options{Trust: api.TrustPrivate, Features: []string{adapter.FeatureContainer}}))
+	h.pools.Refresh(t.Context())
+	_, _, token := h.tenant("portable-web", api.Quota{})
+	for _, feature := range []string{adapter.FeatureMicroVM, adapter.FeatureEgressControl, adapter.FeaturePorts} {
+		t.Run(feature, func(t *testing.T) {
+			req := api.CreateSandboxRequest{
+				Placement:    &api.Placement{AllowedPools: []string{pool.Name}},
+				Capabilities: []string{feature},
+			}
+			got := h.preview(token, api.PreviewSandboxRequest{CreateSandboxRequest: req})
+			if got.Accepted != 0 || got.Refusal == nil || got.Refusal.Code != api.CodeUnsupportedCapability || got.Decision == nil {
+				t.Fatalf("preview accepted a capability the selected pool lacks: %+v", got)
+			}
+			for _, candidate := range got.Decision.Candidates {
+				if candidate.Pool == pool.Name && !candidate.Eligible && strings.Contains(strings.Join(candidate.Reasons, " "), feature) {
+					return
+				}
+			}
+			t.Fatalf("preview did not name %s in the selected pool's reasons: %+v", feature, got.Decision)
+		})
 	}
 }
 

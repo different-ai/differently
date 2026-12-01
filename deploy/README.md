@@ -6,6 +6,7 @@ Use Helm for the control plane and runtime releases. Keep reviewed values and or
 
 | Capability | Adoption path | Evidence |
 | --- | --- | --- |
+| Project client on Azure and GCP | Generate Helm values in the CLI or local console. Configure a portable template and give the application its API URL and project key. [Integration guide](../docs/guides/project-client.md) | One control plane launched the same web workload in each cloud. Placement, browser access, egress, routing changes and cleanup passed. [Project client verification](demo/cross-cloud/PROJECT-CLIENT-VERIFICATION.md) |
 | Azure and GCP demo | Install the pinned releases, one SQLite control plane, and two private OpenSandbox pools. | Browser access through signed, presenter-local forwards, per-cloud egress allow and deny, placement switch, SQLite restart, and teardown passed. [Verification](demo/cross-cloud/VERIFICATION.md) |
 | Hosted sandbox gateway | Deploy the standalone Cloudflare Worker for access through a shared wildcard domain. | A separate live Azure and GCP trial verified browser access, route authorization, streaming and WebSockets. [Gateway runbook](gateway/README.md) |
 | External pools | Run `differently setup connect freestyle` or `differently setup connect daytona` from a compatible build. Use the unattended credential options for automation. | Guided onboarding and recovery fixes landed. The full live Freestyle credential-to-sandbox flow and Daytona valid-key end-to-end onboarding remain open. [Provider onboarding guide](../docs/guides/keys-and-providers.md) |

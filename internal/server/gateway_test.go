@@ -116,6 +116,12 @@ func TestSandboxGatewayGrantsAndPermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.must(404, "POST", resolver, credential, renewed, nil)
+	reissued := route(expose(a, 8080, "gateway"))
+	if reissued["host"] != renewed["host"] || reissued["token"] == renewed["token"] {
+		t.Fatal("reissuing an expired grant did not rotate its token on the same hostname")
+	}
+	h.must(200, "POST", resolver, credential, reissued, nil)
+	h.must(404, "POST", resolver, credential, renewed, nil)
 	h.must(200, "POST", resolver, credential, route(sibling), nil)
 	h.must(202, "DELETE", "/v1/sandboxes/"+b.ID, key, nil, nil)
 	h.must(404, "POST", resolver, credential, route(second), nil)
