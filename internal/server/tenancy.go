@@ -353,8 +353,8 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request, p auth.Principal)
 	if groupBy == "" {
 		groupBy = "pool"
 	}
-	if !slices.Contains([]string{"pool", "project", "org", "trust"}, groupBy) {
-		return api.Errorf(api.CodeInvalidRequest, "groupBy must be pool, project, org or trust")
+	if !slices.Contains([]string{"pool", "project", "org", "trust", "sandbox"}, groupBy) {
+		return api.Errorf(api.CodeInvalidRequest, "groupBy must be pool, project, org, trust or sandbox")
 	}
 	f := store.SandboxFilter{OrgID: p.OrgID, ProjectID: p.ProjectID}
 	if p.Operator() {
@@ -375,7 +375,7 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request, p auth.Principal)
 		if rec.CreatedAt.After(to) || (rec.EndedAt != nil && rec.EndedAt.Before(from)) {
 			continue
 		}
-		key := map[string]string{"pool": rec.Pool, "project": rec.ProjectID, "org": rec.OrgID, "trust": rec.Trust}[groupBy]
+		key := map[string]string{"pool": rec.Pool, "project": rec.ProjectID, "org": rec.OrgID, "trust": rec.Trust, "sandbox": rec.ID}[groupBy]
 		if key == "" {
 			key = "(unplaced)"
 		}

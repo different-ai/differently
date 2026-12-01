@@ -85,6 +85,7 @@ export interface CreateSandboxParams {
   maxPausedSeconds?: number;
   /** false keeps the scheduler from pausing this sandbox to make room on a full pool. Default true. */
   preemptible?: boolean;
+  metadata?: Record<string, unknown>;
 }
 
 /** Body of POST /v1/sandboxes/preview: a create request, asked about `count` times. */
@@ -189,6 +190,8 @@ export interface SandboxInfo {
   startedAt?: string;
   endedAt?: string;
   decision?: PlacementDecision;
+  metadata?: Record<string, unknown>;
+  workspaceId?: string;
 }
 
 export interface PlacementDecision {
@@ -841,6 +844,7 @@ export interface WorkspaceCreateRequest {
   classification?: string;
   seed?: WorkspaceSeedRef;
   checkpointIntervalSeconds?: number;
+  metadata?: Record<string, unknown>;
 }
 
 export interface Workspace extends WorkspaceCreateRequest {
@@ -850,13 +854,14 @@ export interface Workspace extends WorkspaceCreateRequest {
   status: "detached" | "ready" | "restoring";
   sandboxId?: string;
   operationId?: string;
-  checkpoint?: { id: string; generation: number; committedAt: string; uploadedBlobs: number; reusedBlobs: number };
+  checkpoint?: { id: string; generation: number; committedAt: string; uploadedBlobs: number; reusedBlobs: number; uploadedBytes: number; reusedBytes: number };
 }
 
 export interface WorkspaceOperationRequest {
   pool?: string;
   resources?: Partial<Resources>;
   quiesced?: boolean;
+  sandboxMetadata?: Record<string, unknown>;
 }
 
 export interface WorkspaceOperation {
@@ -872,4 +877,19 @@ export interface WorkspaceOperation {
   error?: string;
   createdAt: string;
   finishedAt?: string;
+  restoredBytes?: number;
+}
+
+export interface WorkspaceUsage {
+  workspaceId: string;
+  projectId: string;
+  sandboxId?: string;
+  metadata?: Record<string, unknown>;
+  files: number;
+  logicalBytes: number;
+  retainedBytes: number;
+  uploadedBytes: number;
+  reusedBytes: number;
+  restoredBytes: number;
+  lastCheckpointAt?: string;
 }

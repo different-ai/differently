@@ -17,6 +17,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/different-ai/differently/internal/adapters/fake"
+	"github.com/different-ai/differently/internal/config"
 	"github.com/different-ai/differently/internal/workspace"
 	"github.com/different-ai/differently/pkg/adapter"
 	"github.com/different-ai/differently/pkg/api"
@@ -25,8 +26,9 @@ import (
 
 type diskWorkspacePool struct {
 	*fake.Adapter
-	root   string
-	broken bool
+	root         string
+	broken       bool
+	blockStorage bool
 }
 
 func (d *diskWorkspacePool) path(ref, path string) string {
@@ -42,6 +44,9 @@ func (d *diskWorkspacePool) Exec(ctx context.Context, ref string, req api.ExecRe
 	}
 	args := append([]string(nil), req.Args...)
 	if d.broken && args[0] == "python3" && args[len(args)-1] == "restore" {
+		return api.ExecResult{ExitCode: 1}, nil
+	}
+	if d.blockStorage && args[0] == "python3" && (args[len(args)-1] == "upload" || args[len(args)-1] == "download") {
 		return api.ExecResult{ExitCode: 1}, nil
 	}
 	for i, arg := range args[1:] {
@@ -112,6 +117,7 @@ func TestWorkspaceWithS3(t *testing.T) {
 	})
 	h := newHarness(t, api.PlacementPolicy{External: api.ExternalNever})
 	h.api.Workspaces = &workspace.Repository{Objects: objectStore}
+	h.api.Config.Workspaces = &config.WorkspaceConfig{RelayPools: []string{"azure", "broken", "external"}}
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -126,12 +132,12 @@ func TestWorkspaceWithS3(t *testing.T) {
 		if err := h.store.UpsertPool(ctx, pool); err != nil {
 			t.Fatal(err)
 		}
-		p := &diskWorkspacePool{Adapter: fake.New(fake.Options{Trust: trust, Features: []string{adapter.FeatureExec, adapter.FeatureFiles}}), root: filepath.Join(root, name), broken: name == "broken"}
+		p := &diskWorkspacePool{Adapter: fake.New(fake.Options{Trust: trust, Features: []string{adapter.FeatureExec, adapter.FeatureFiles}}), root: filepath.Join(root, name), broken: name == "broken", blockStorage: name != "gcp"}
 		h.pools.Set(pool, p)
 		pools[name] = p
 	}
 	h.pools.Refresh(ctx)
-	_, _, key := h.tenant("workspaces", api.Quota{})
+	orgID, projectID, key := h.tenant("workspaces", api.Quota{})
 	_, _, foreign := h.tenant("other", api.Quota{})
 	h.must(201, "PUT", "/v1/admin/templates/portable", operatorToken, api.PutTemplateRequest{Images: map[string]string{
 		"azure": "fake-azure", "gcp": "fake-gcp", "broken": "fake-broken", "external": "fake-external",
@@ -172,16 +178,22 @@ func TestWorkspaceWithS3(t *testing.T) {
 	upload("v1", map[string]string{"README.md": "start", "delete.txt": "remove", "same.txt": "keep"})
 	upload("v2", map[string]string{"README.md": "next", "version.txt": "2"})
 	h.must(404, "GET", "/v1/workspace-seeds/starter/v1", foreign, nil, nil)
+	meta := api.Metadata{"app": json.RawMessage(`{"request":"nested","items":[1,true,null]}`), "projectId": json.RawMessage(`"not-my-owner"`)}
 	create := func(version string) api.Workspace {
 		t.Helper()
 		var ws api.Workspace
+		var contextData api.Metadata
+		if version == "v1" {
+			contextData = meta
+		}
 		h.must(201, "POST", "/v1/workspaces", key, api.WorkspaceCreateRequest{
 			Directory: "/app/data", Template: "portable", Classification: "private-only", Seed: &api.WorkspaceSeedRef{Name: "starter", Version: version},
+			Metadata: contextData,
 		}, &ws)
 		return ws
 	}
 	w := create("v1")
-	if two := create("v2"); two.Seed.Version != "v2" || two.ID == w.ID {
+	if two := create("v2"); two.Seed.Version != "v2" || two.ID == w.ID || len(two.Metadata) != 0 {
 		t.Fatal("new workspace did not pin v2")
 	}
 	base := "/v1/workspaces/" + w.ID
@@ -190,7 +202,12 @@ func TestWorkspaceWithS3(t *testing.T) {
 
 	start := func(path, pool, requestKey string) (api.WorkspaceOperation, error) {
 		var op api.WorkspaceOperation
-		err := cl.Do(ctx, "POST", base+"/"+path, api.WorkspaceOperationRequest{Pool: pool, Quiesced: true}, &op, http.Header{"Idempotency-Key": {requestKey}})
+		req := api.WorkspaceOperationRequest{Pool: pool, Quiesced: true}
+		if path != "checkpoint" {
+			name, _ := json.Marshal(requestKey)
+			req.SandboxMetadata = api.Metadata{"launch": name}
+		}
+		err := cl.Do(ctx, "POST", base+"/"+path, req, &op, http.Header{"Idempotency-Key": {requestKey}})
 		return op, err
 	}
 	wait := func(op api.WorkspaceOperation, want string) api.WorkspaceOperation {
@@ -271,6 +288,22 @@ func TestWorkspaceWithS3(t *testing.T) {
 	if w.Checkpoint.Reused != 1 || w.Checkpoint.Uploaded != 2 || w.Seed.Version != "v1" {
 		t.Fatalf("unexpected first checkpoint: %+v", w)
 	}
+	if string(w.Metadata["app"]) != string(meta["app"]) || w.ProjectID != projectID ||
+		string(h.get(key, a.Destination).Metadata["launch"]) != `"first"` ||
+		string(h.get(key, first.Destination).Metadata["launch"]) != `"there"` ||
+		h.get(key, first.Destination).WorkspaceID != w.ID {
+		t.Fatal("workspace metadata, project ownership or old launch context changed during the move")
+	}
+	var usage api.WorkspaceUsage
+	h.must(200, "GET", base+"/usage", key, nil, &usage)
+	if usage.ProjectID != projectID || usage.SandboxID != first.Destination || usage.WorkspaceID != w.ID ||
+		usage.Files != 3 || usage.LogicalBytes != 13 || usage.RetainedBytes != 24 || usage.UploadedBytes != 9 ||
+		usage.ReusedBytes != 4 || usage.RestoredBytes != 28 || usage.LastCheckpointAt == nil ||
+		string(usage.Metadata["app"]) != string(meta["app"]) {
+		t.Fatalf("unexpected retained-bytes or usage context: %+v", usage)
+	}
+	h.must(404, "GET", base+"/usage", foreign, nil, nil)
+	h.must(403, "POST", "/v1/workspaces", key, api.WorkspaceCreateRequest{ProjectID: "other-project", Template: "portable", Directory: "/app/data", Metadata: meta}, nil)
 	put(first.Destination, "README.md", "return", 0644)
 	broken := run("move", "broken", "broken", "failed")
 	if broken.Error == "" {
@@ -291,6 +324,55 @@ func TestWorkspaceWithS3(t *testing.T) {
 	if w.Checkpoint.ID != back.Checkpoint {
 		t.Fatal("failed capture replaced a committed checkpoint")
 	}
+	// Freeze a transfer lease so the actual callback route can be exercised
+	// before the helper starts, with a deterministic incomplete payload.
+	opID := "wop_callback"
+	token := strings.Repeat("a", 48)
+	tenant := workspace.Tenant{Org: orgID, Project: projectID}
+	_, err = h.api.Workspaces.Update(ctx, tenant, w.ID, func(ws *workspace.Record) error {
+		ws.OperationID = opID
+		ws.Operations[opID] = workspace.Operation{WorkspaceOperation: api.WorkspaceOperation{
+			ID: opID, Kind: "checkpoint", Status: "capturing", WorkspaceID: w.ID,
+			Generation: w.Generation, Source: back.Destination, CreatedAt: time.Now(),
+		}, TokenHash: workspace.SHA([]byte(token)), LeaseUntil: time.Now().Add(time.Minute)}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	callback := "/v1/workspace-transfers/" + projectID + "/" + w.ID + "/" + opID + "/complete"
+	payload := []byte("committed by callback")
+	sum := workspace.SHA(payload)
+	body := map[string]any{"generation": w.Generation, "manifest": api.WorkspaceManifest{Version: 1, Files: []api.WorkspaceFile{
+		{Path: "callback.txt", Mode: 0644, SHA256: sum, Size: int64(len(payload))},
+	}}}
+	h.must(401, "POST", callback, key, body, nil)
+	h.must(409, "POST", callback, token, body, nil)
+	h.must(200, "GET", base, key, nil, &w)
+	if w.Checkpoint.ID != back.Checkpoint {
+		t.Fatal("interrupted upload replaced the previous checkpoint")
+	}
+	object := "staging/" + workspace.SHA([]byte(orgID+"/"+projectID)) + "/" + opID + "/" + sum
+	if err := objectStore.Put(ctx, object, payload, ""); err != nil {
+		t.Fatal(err)
+	}
+	h.must(200, "POST", callback, token, body, nil)
+	h.must(200, "POST", callback, token, body, nil)
+	current, err := h.store.GetSandbox(ctx, back.Destination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(back.Destination, "unsaved.txt", "live-only", 0644)
+	if err := pools["azure"].Delete(ctx, current.BackendRef); err != nil {
+		t.Fatal(err)
+	}
+	h.sched.Reconcile(ctx)
+	recovered := run("recover", "gcp", "recover", "succeeded")
+	content(recovered.Destination, "callback.txt", string(payload))
+	if _, err := os.Stat(pathAt(recovered.Destination, "unsaved.txt")); !os.IsNotExist(err) {
+		t.Fatal("unsaved file survived loss of the old runtime")
+	}
+	h.must(409, "POST", callback, token, body, nil)
 	staging, err := objectStore.List(ctx, "staging/")
 	if err != nil || len(staging) != 0 {
 		t.Fatalf("staging cleanup: %v %v", staging, err)

@@ -23,6 +23,7 @@ security:
 tags:
   - name: Sandboxes
   - name: Exec and files
+  - name: Workspaces
   - name: Lifecycle
   - name: Tenancy
   - name: Policy
@@ -283,7 +284,7 @@ paths:
       parameters:
         - { name: from, in: query, schema: { type: string, format: date-time } }
         - { name: to, in: query, schema: { type: string, format: date-time } }
-        - { name: groupBy, in: query, schema: { type: string, enum: [pool, project, org, trust], default: pool } }
+        - { name: groupBy, in: query, schema: { type: string, enum: [pool, project, org, trust, sandbox], default: pool } }
       responses: { "200": { description: Report, content: { application/json: { schema: { $ref: "#/components/schemas/UsageReport" } } } } }
   /v1/audit-events:
     get:
@@ -434,17 +435,130 @@ paths:
     get: { tags: [Admin], summary: Verify the audit hash chain, responses: { "200": { description: Result } } }
   /v1/admin/reconcile:
     post: { tags: [Admin], summary: Run the reconciler on the scheduler leader, responses: { "409": { description: Replica is a follower or reconciliation is in progress }, "200": { description: Done } } }
+  /v1/workspace-seeds:
+    post:
+      tags: [Workspaces]
+      summary: Register an immutable seed version and get scoped upload grants
+      requestBody: { required: true, content: { application/json: { schema: { allOf: [{ $ref: "#/components/schemas/WorkspaceSeed" }, { type: object, properties: { projectId: { type: string } } }] } } } }
+      responses:
+        "200":
+          description: Upload missing blobs with PUT and the exact returned headers. URLs expire in five minutes.
+          content: { application/json: { schema: { type: object, required: [seed], properties: { seed: { $ref: "#/components/schemas/WorkspaceSeed" }, uploads: { type: object, additionalProperties: { $ref: "#/components/schemas/WorkspaceBlobURL" } } } } } }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/workspace-seeds/{name}/{version}:
+    parameters: [{ name: name, in: path, required: true, schema: { type: string } }, { name: version, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/WorkspaceProject" }]
+    get:
+      tags: [Workspaces]
+      summary: Read a published seed version
+      responses: { "200": { $ref: "#/components/responses/WorkspaceSeed" }, "404": { $ref: "#/components/responses/Error" } }
+  /v1/workspace-seeds/{name}/{version}/complete:
+    parameters: [{ name: name, in: path, required: true, schema: { type: string } }, { name: version, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/WorkspaceProject" }]
+    post:
+      tags: [Workspaces]
+      summary: Verify and publish a seed version
+      responses: { "200": { $ref: "#/components/responses/WorkspaceSeed" }, "409": { $ref: "#/components/responses/Error" } }
+  /v1/workspaces:
+    get:
+      tags: [Workspaces]
+      summary: List visible workspaces for a project
+      parameters: [{ $ref: "#/components/parameters/WorkspaceProject" }, { $ref: "#/components/parameters/Cursor" }, { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }]
+      responses: { "200": { description: Workspace page, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Workspace" } }, nextCursor: { type: string } } } } } } }
+    post:
+      tags: [Workspaces]
+      summary: Create a detached workspace with an optional pinned seed
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/WorkspaceCreateRequest" } } } }
+      responses: { "201": { $ref: "#/components/responses/Workspace" }, "400": { $ref: "#/components/responses/Error" } }
+  /v1/workspaces/{workspace}:
+    parameters: [{ $ref: "#/components/parameters/WorkspaceID" }, { $ref: "#/components/parameters/WorkspaceProject" }]
+    get:
+      tags: [Workspaces]
+      summary: Read workspace, current writer and last successful checkpoint
+      responses: { "200": { $ref: "#/components/responses/Workspace" }, "404": { $ref: "#/components/responses/Error" } }
+  /v1/workspaces/{workspace}/operations/{operation}:
+    parameters: [{ $ref: "#/components/parameters/WorkspaceID" }, { $ref: "#/components/parameters/WorkspaceProject" }, { $ref: "#/components/parameters/WorkspaceOperationID" }]
+    get:
+      tags: [Workspaces]
+      summary: Read a durable workspace operation
+      responses: { "200": { $ref: "#/components/responses/WorkspaceOperation" }, "404": { $ref: "#/components/responses/Error" } }
+  /v1/workspaces/{workspace}/checkpoint:
+    parameters: [{ $ref: "#/components/parameters/WorkspaceID" }, { $ref: "#/components/parameters/WorkspaceProject" }]
+    get:
+      tags: [Workspaces]
+      summary: Read the last committed manifest or the pinned seed
+      responses: { "200": { description: Complete file tree, content: { application/json: { schema: { $ref: "#/components/schemas/WorkspaceManifest" } } } } }
+    post:
+      tags: [Workspaces]
+      summary: Checkpoint the currently attached sandbox
+      parameters: [{ $ref: "#/components/parameters/WorkspaceIdempotencyKey" }]
+      requestBody: { $ref: "#/components/requestBodies/WorkspaceOperation" }
+      responses: { "202": { $ref: "#/components/responses/WorkspaceOperation" }, "409": { $ref: "#/components/responses/Error" } }
+  /v1/workspaces/{workspace}/usage:
+    parameters: [{ $ref: "#/components/parameters/WorkspaceID" }, { $ref: "#/components/parameters/WorkspaceProject" }]
+    get:
+      tags: [Workspaces]
+      summary: Read logical size, retained storage, transfer activity and caller metadata
+      responses: { "200": { description: Verified workspace usage, content: { application/json: { schema: { $ref: "#/components/schemas/WorkspaceUsage" } } } }, "404": { $ref: "#/components/responses/Error" } }
+  /v1/workspaces/{workspace}/attach:
+    parameters: [{ $ref: "#/components/parameters/WorkspaceID" }, { $ref: "#/components/parameters/WorkspaceProject" }]
+    post:
+      tags: [Workspaces]
+      summary: Restore into a new sandbox and attach it
+      parameters: [{ $ref: "#/components/parameters/WorkspaceIdempotencyKey" }]
+      requestBody: { $ref: "#/components/requestBodies/WorkspaceOperation" }
+      responses: { "202": { $ref: "#/components/responses/WorkspaceOperation" }, "409": { $ref: "#/components/responses/Error" }, "422": { $ref: "#/components/responses/Error" } }
+  /v1/workspaces/{workspace}/move:
+    parameters: [{ $ref: "#/components/parameters/WorkspaceID" }, { $ref: "#/components/parameters/WorkspaceProject" }]
+    post:
+      tags: [Workspaces]
+      summary: Save quiesced source files and hand off to a fresh sandbox
+      parameters: [{ $ref: "#/components/parameters/WorkspaceIdempotencyKey" }]
+      requestBody: { $ref: "#/components/requestBodies/WorkspaceOperation" }
+      responses: { "202": { $ref: "#/components/responses/WorkspaceOperation" }, "409": { $ref: "#/components/responses/Error" }, "422": { $ref: "#/components/responses/Error" } }
+  /v1/workspaces/{workspace}/recover:
+    parameters: [{ $ref: "#/components/parameters/WorkspaceID" }, { $ref: "#/components/parameters/WorkspaceProject" }]
+    post:
+      tags: [Workspaces]
+      summary: Restore the last committed state after the old sandbox ends
+      parameters: [{ $ref: "#/components/parameters/WorkspaceIdempotencyKey" }]
+      requestBody: { $ref: "#/components/requestBodies/WorkspaceOperation" }
+      responses: { "202": { $ref: "#/components/responses/WorkspaceOperation" }, "409": { $ref: "#/components/responses/Error" }, "422": { $ref: "#/components/responses/Error" } }
+  /v1/workspace-transfers/{project}/{workspace}/{operation}/complete:
+    parameters: [{ name: project, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/WorkspaceID" }, { $ref: "#/components/parameters/WorkspaceOperationID" }]
+    post:
+      tags: [Workspaces]
+      summary: Verify and commit a checkpoint with a worker operation credential
+      security: [{ workspaceTransfer: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [generation, manifest], properties: { generation: { type: integer }, manifest: { $ref: "#/components/schemas/WorkspaceManifest" } } } } } }
+      responses: { "200": { $ref: "#/components/responses/WorkspaceOperation" }, "401": { $ref: "#/components/responses/Error" }, "409": { $ref: "#/components/responses/Error" } }
 
 components:
   securitySchemes:
+    workspaceTransfer: { type: http, scheme: bearer, description: Dedicated credential bound to one workspace transfer and writer generation }
     gatewayBearer: { type: http, scheme: bearer, description: Dedicated gateway credential configured on the control plane }
     bearer: { type: http, scheme: bearer, bearerFormat: "dly_<id>_<secret>" }
   parameters:
+    WorkspaceID: { name: workspace, in: path, required: true, schema: { type: string } }
+    WorkspaceOperationID: { name: operation, in: path, required: true, schema: { type: string } }
+    WorkspaceProject: { name: projectId, in: query, description: Required for organization and operator keys, schema: { type: string } }
+    WorkspaceIdempotencyKey: { name: Idempotency-Key, in: header, required: true, schema: { type: string, maxLength: 128 } }
     SandboxID: { name: id, in: path, required: true, schema: { type: string, example: sbx_01j9z3k6c8x2m4n6p8q0r2s4t6 } }
     Path: { name: path, in: query, required: true, schema: { type: string } }
     Cursor: { name: cursor, in: query, schema: { type: string } }
     Limit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 50 } }
+  requestBodies:
+    WorkspaceOperation:
+      required: true
+      content: { application/json: { schema: { type: object, properties: { pool: { type: string }, resources: { $ref: "#/components/schemas/Resources" }, sandboxMetadata: { $ref: "#/components/schemas/Metadata" }, quiesced: { type: boolean, description: Required for a move after stopping all writers } } } } }
   responses:
+    Workspace:
+      description: Workspace state
+      content: { application/json: { schema: { $ref: "#/components/schemas/Workspace" } } }
+    WorkspaceSeed:
+      description: Published seed
+      content: { application/json: { schema: { $ref: "#/components/schemas/WorkspaceSeed" } } }
+    WorkspaceOperation:
+      description: Operation state
+      content: { application/json: { schema: { $ref: "#/components/schemas/WorkspaceOperation" } } }
     Error:
       description: Structured error
       content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } }
@@ -452,6 +566,109 @@ components:
       description: Sandbox
       content: { application/json: { schema: { $ref: "#/components/schemas/Sandbox" } } }
   schemas:
+    Metadata:
+      type: object
+      description: Optional caller correlation and display context with arbitrary nested JSON. Up to 16 KiB and 12 nesting levels. Ownership and usage attribution use Differently IDs.
+      additionalProperties: true
+    WorkspaceUsage:
+      type: object
+      required: [workspaceId, projectId, files, logicalBytes, retainedBytes, uploadedBytes, reusedBytes, restoredBytes]
+      properties:
+        workspaceId: { type: string }
+        projectId: { type: string }
+        sandboxId: { type: string }
+        metadata: { $ref: "#/components/schemas/Metadata" }
+        files: { type: integer }
+        logicalBytes: { type: integer }
+        retainedBytes: { type: integer }
+        uploadedBytes: { type: integer }
+        reusedBytes: { type: integer }
+        restoredBytes: { type: integer }
+        lastCheckpointAt: { type: string, format: date-time }
+    WorkspaceManifest:
+      type: object
+      required: [version, files]
+      properties:
+        version: { type: integer, enum: [1] }
+        files:
+          type: array
+          maxItems: 256
+          items:
+            type: object
+            required: [path, size, mode, sha256]
+            properties:
+              path: { type: string, description: Clean relative file path }
+              size: { type: integer, minimum: 0, maximum: 4194304 }
+              mode: { type: integer, enum: [384, 420, 448, 493], description: 0600 or 0644 or 0700 or 0755 in octal }
+              sha256: { type: string, pattern: "^[0-9a-f]{64}$" }
+    WorkspaceSeedRef:
+      type: object
+      required: [name, version]
+      properties: { name: { type: string }, version: { type: string } }
+    WorkspaceSeed:
+      allOf:
+        - { $ref: "#/components/schemas/WorkspaceSeedRef" }
+        - type: object
+          required: [manifest]
+          properties:
+            manifest: { $ref: "#/components/schemas/WorkspaceManifest" }
+            publishedAt: { type: string, format: date-time, readOnly: true }
+    WorkspaceBlobURL:
+      type: object
+      required: [url]
+      properties:
+        url: { type: string, format: uri }
+        headers: { type: object, additionalProperties: { type: string } }
+    WorkspaceCreateRequest:
+      type: object
+      required: [template, directory]
+      properties:
+        projectId: { type: string }
+        template: { type: string }
+        directory: { type: string, description: Clean absolute directory in the sandbox }
+        classification: { type: string }
+        seed: { $ref: "#/components/schemas/WorkspaceSeedRef" }
+        metadata: { $ref: "#/components/schemas/Metadata" }
+        checkpointIntervalSeconds: { type: integer, description: Zero disables periodic saves. Otherwise use at least 60 seconds. }
+    Workspace:
+      allOf:
+        - { $ref: "#/components/schemas/WorkspaceCreateRequest" }
+        - type: object
+          required: [id, projectId, generation, status]
+          properties:
+            id: { type: string }
+            status: { type: string, enum: [detached, ready, restoring] }
+            sandboxId: { type: string }
+            generation: { type: integer }
+            operationId: { type: string }
+            checkpoint:
+              type: object
+              required: [id, generation, committedAt, uploadedBlobs, reusedBlobs]
+              properties:
+                id: { type: string }
+                generation: { type: integer }
+                committedAt: { type: string, format: date-time }
+                uploadedBlobs: { type: integer }
+                reusedBlobs: { type: integer }
+                uploadedBytes: { type: integer }
+                reusedBytes: { type: integer }
+    WorkspaceOperation:
+      type: object
+      required: [id, workspaceId, kind, status, generation, createdAt]
+      properties:
+        id: { type: string }
+        workspaceId: { type: string }
+        kind: { type: string, enum: [attach, checkpoint, move, recover] }
+        status: { type: string, enum: [capturing, submitting, restoring, fencing, activating, discarding, succeeded, failed] }
+        generation: { type: integer }
+        sourceSandboxId: { type: string }
+        destinationSandboxId: { type: string }
+        pool: { type: string }
+        checkpointId: { type: string }
+        restoredBytes: { type: integer }
+        error: { type: string }
+        createdAt: { type: string, format: date-time }
+        finishedAt: { type: string, format: date-time }
     ErrorEnvelope:
       type: object
       properties:
@@ -539,6 +756,7 @@ components:
         ttlSeconds: { type: integer, minimum: 0, description: "Delete the sandbox this long after it starts. 0 uses the operator default; a negative value is rejected" }
         env: { type: object, additionalProperties: { type: string }, description: Write-only; never returned }
         labels: { type: object, additionalProperties: { type: string } }
+        metadata: { $ref: "#/components/schemas/Metadata" }
         priority: { type: integer }
         fromSnapshot: { type: string }
         idleTimeoutSeconds: { type: integer, description: "Stop or pause after this many seconds with no exec, file, port or keepalive call (at least 60); the next such call wakes it. 0 uses the operator default, -1 turns it off" }
@@ -599,6 +817,8 @@ components:
         trust: { type: string, enum: [private, external] }
         region: { type: string }
         labels: { type: object, additionalProperties: { type: string } }
+        metadata: { $ref: "#/components/schemas/Metadata" }
+        workspaceId: { type: string, readOnly: true }
         envKeys: { type: array, items: { type: string } }
         priority: { type: integer }
         ttlSeconds: { type: integer }

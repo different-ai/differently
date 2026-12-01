@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"reflect"
+	"slices"
 	"time"
 
 	"github.com/different-ai/differently/internal/id"
@@ -28,10 +29,13 @@ type Record struct {
 
 type Operation struct {
 	api.WorkspaceOperation
-	Resources    *api.Resources
-	TokenHash    string
-	ManifestHash string
-	LeaseUntil   time.Time
+	SandboxMetadata api.Metadata
+	UploadedBytes   int64
+	ReusedBytes     int64
+	Resources       *api.Resources
+	TokenHash       string
+	ManifestHash    string
+	LeaseUntil      time.Time
 }
 
 type SeedRecord struct {
@@ -113,6 +117,31 @@ func (r Repository) Active(ctx context.Context) ([]Record, error) {
 	return out, nil
 }
 
+func (r Repository) List(ctx context.Context, t Tenant, limit int, cursor string) ([]api.Workspace, string, error) {
+	prefix := "state/" + t.key() + "/"
+	keys, err := r.Objects.List(ctx, prefix)
+	if err != nil {
+		return nil, "", err
+	}
+	slices.Sort(keys)
+	slices.Reverse(keys)
+	items := make([]api.Workspace, 0, limit)
+	for _, key := range keys {
+		if cursor != "" && key >= prefix+cursor {
+			continue
+		}
+		if len(items) == limit {
+			return items, items[len(items)-1].ID, nil
+		}
+		record, _, err := read[Record](ctx, r.Objects, key)
+		if err != nil {
+			return nil, "", err
+		}
+		items = append(items, record.Workspace)
+	}
+	return items, "", nil
+}
+
 func (r Repository) Seed(ctx context.Context, t Tenant, ref api.WorkspaceSeedRef) (SeedRecord, error) {
 	out, _, err := read[SeedRecord](ctx, r.Objects, seedKey(t, ref))
 	return out, err
@@ -137,7 +166,7 @@ func (r Repository) PublishSeed(ctx context.Context, t Tenant, ref api.Workspace
 	if err != nil || record.PublishedAt != nil {
 		return record, err
 	}
-	if _, _, err := r.VerifyUploads(ctx, t, record.OperationID, record.Manifest); err != nil {
+	if _, err := r.VerifyUploads(ctx, t, record.OperationID, record.Manifest); err != nil {
 		return record, err
 	}
 	record.PublishedAt = &now
@@ -198,7 +227,13 @@ func (r Repository) UploadPlan(ctx context.Context, t Tenant, op string, m api.W
 	return out, nil
 }
 
-func (r Repository) VerifyUploads(ctx context.Context, t Tenant, op string, m api.WorkspaceManifest) (uploaded, reused int, err error) {
+type UploadTotals struct {
+	Uploaded, Reused           int
+	UploadedBytes, ReusedBytes int64
+}
+
+func (r Repository) VerifyUploads(ctx context.Context, t Tenant, op string, m api.WorkspaceManifest) (UploadTotals, error) {
+	var counts UploadTotals
 	seen := map[string]bool{}
 	for _, f := range m.Files {
 		if seen[f.SHA256] {
@@ -208,22 +243,70 @@ func (r Repository) VerifyUploads(ctx context.Context, t Tenant, op string, m ap
 		final := blobKey(t, f.SHA256)
 		have, err := r.Objects.Has(ctx, final, f.Size)
 		if err != nil {
-			return 0, 0, err
+			return counts, err
 		}
 		if have {
-			reused++
+			counts.Reused++
+			counts.ReusedBytes += f.Size
 			continue
 		}
 		data, _, err := r.Objects.Get(ctx, stageKey(t, op, f.SHA256), MaxFileSize)
 		if err != nil || verify(f, data) != nil {
-			return 0, 0, api.Errorf(api.CodeConflict, "workspace upload is incomplete or failed SHA-256 verification")
+			return counts, api.Errorf(api.CodeConflict, "workspace upload is incomplete or failed SHA-256 verification")
 		}
 		if err := r.Objects.Put(ctx, final, data, ""); err != nil && !errors.Is(err, ErrChanged) {
-			return 0, 0, err
+			return counts, err
 		}
-		uploaded++
+		counts.Uploaded++
+		counts.UploadedBytes += f.Size
 	}
-	return uploaded, reused, nil
+	return counts, nil
+}
+
+func (r Repository) Usage(ctx context.Context, ws Record) (api.WorkspaceUsage, error) {
+	usage := api.WorkspaceUsage{WorkspaceID: ws.ID, ProjectID: ws.Project, SandboxID: ws.SandboxID, Metadata: ws.Metadata}
+	current, err := r.Latest(ctx, ws)
+	if err != nil {
+		return usage, err
+	}
+	usage.Files = len(current.Files)
+	for _, file := range current.Files {
+		usage.LogicalBytes += file.Size
+	}
+	seen := map[string]bool{}
+	retain := func(manifest api.WorkspaceManifest) {
+		for _, file := range manifest.Files {
+			if !seen[file.SHA256] {
+				usage.RetainedBytes += file.Size
+				seen[file.SHA256] = true
+			}
+		}
+	}
+	retain(current)
+	if ws.Checkpoint != nil {
+		usage.LastCheckpointAt = &ws.Checkpoint.CommittedAt
+	}
+	if ws.Seed != nil {
+		seed, err := r.Seed(ctx, ws.Tenant, *ws.Seed)
+		if err != nil {
+			return usage, err
+		}
+		retain(seed.Manifest)
+	}
+	for _, op := range ws.Operations {
+		usage.UploadedBytes += op.UploadedBytes
+		usage.ReusedBytes += op.ReusedBytes
+		usage.RestoredBytes += op.RestoredBytes
+		if op.Checkpoint == "" || ws.Checkpoint != nil && ws.Checkpoint.ID == op.Checkpoint {
+			continue
+		}
+		manifest, _, err := read[api.WorkspaceManifest](ctx, r.Objects, checkpointKey(ws.Tenant, ws.ID, op.Checkpoint))
+		if err != nil {
+			return usage, err
+		}
+		retain(manifest)
+	}
+	return usage, nil
 }
 
 func (r Repository) CleanUploads(ctx context.Context, t Tenant, op string, m api.WorkspaceManifest) {

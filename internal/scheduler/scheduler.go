@@ -477,6 +477,9 @@ func (s *Scheduler) startProvisioning(ctx context.Context) {
 		return
 	}
 	for _, rec := range recs {
+		if rec.WorkspaceID != "" && rec.BackendRef != "" {
+			continue // the workspace worker owns the remaining readiness checks
+		}
 		if !s.claim(rec.ID) {
 			continue
 		}

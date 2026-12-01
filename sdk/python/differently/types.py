@@ -7,7 +7,7 @@ TypedDict so editors can complete them. Timestamps are RFC 3339 strings.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, Generic, List, Literal, Optional, TypedDict, TypeVar
+from typing import Any, Dict, Generic, List, Literal, Optional, TypedDict, TypeVar
 
 T = TypeVar("T")
 
@@ -97,6 +97,8 @@ class SandboxInfo(_SandboxRequired, total=False):
     trust: str
     region: str
     labels: Dict[str, str]
+    metadata: Dict[str, Any]
+    workspaceId: str
     envKeys: List[str]
     ttlSeconds: int
     expiresAt: str
@@ -622,6 +624,7 @@ class WorkspaceCreateRequest(TypedDict, total=False):
     template: str
     projectId: str
     classification: str
+    metadata: Dict[str, Any]
     seed: WorkspaceSeedRef
     checkpointIntervalSeconds: int
 
@@ -632,6 +635,8 @@ class WorkspaceCheckpoint(TypedDict):
     committedAt: str
     uploadedBlobs: int
     reusedBlobs: int
+    uploadedBytes: int
+    reusedBytes: int
 
 
 class Workspace(WorkspaceCreateRequest, total=False):
@@ -647,6 +652,7 @@ class WorkspaceOperationRequest(TypedDict, total=False):
     pool: str
     resources: Resources
     quiesced: bool
+    sandboxMetadata: Dict[str, Any]
 
 
 class WorkspaceOperation(TypedDict, total=False):
@@ -662,3 +668,18 @@ class WorkspaceOperation(TypedDict, total=False):
     error: str
     createdAt: str
     finishedAt: str
+    restoredBytes: int
+
+
+class WorkspaceUsage(TypedDict, total=False):
+    workspaceId: str
+    projectId: str
+    sandboxId: str
+    metadata: Dict[str, Any]
+    files: int
+    logicalBytes: int
+    retainedBytes: int
+    uploadedBytes: int
+    reusedBytes: int
+    restoredBytes: int
+    lastCheckpointAt: str

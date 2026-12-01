@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
@@ -29,9 +30,13 @@ func workspaceProject(path string) string {
 func workspaceCmd() *cobra.Command {
 	group := &cobra.Command{Use: "workspace", Short: "Seed, save and move a portable directory"}
 	var opts api.WorkspaceCreateRequest
-	var seed string
+	var seed, metadataFile string
 	create := &cobra.Command{Use: "create", Args: cobra.NoArgs, Short: "Create a detached workspace with a pinned seed version", RunE: func(cmd *cobra.Command, _ []string) error {
 		opts.ProjectID = load().Project
+		var err error
+		if opts.Metadata, err = readMetadata(metadataFile); err != nil {
+			return err
+		}
 		if seed != "" {
 			name, version, ok := strings.Cut(seed, "@")
 			if !ok {
@@ -49,6 +54,7 @@ func workspaceCmd() *cobra.Command {
 	create.Flags().StringVar(&opts.Directory, "directory", "", "absolute directory for workspace files")
 	create.Flags().StringVar(&opts.Classification, "classification", "", "placement classification")
 	create.Flags().StringVar(&seed, "seed", "", "immutable seed NAME@VERSION")
+	create.Flags().StringVar(&metadataFile, "metadata", "", "JSON object file for stable workspace metadata")
 	create.Flags().IntVar(&opts.CheckpointIntervalSeconds, "checkpoint-interval", 0, "periodic checkpoint interval in seconds")
 	group.AddCommand(create,
 		&cobra.Command{Use: "seed NAME VERSION DIRECTORY", Args: cobra.ExactArgs(3), Short: "Publish an immutable starter directory", RunE: publishWorkspaceSeed},
@@ -58,13 +64,19 @@ func workspaceCmd() *cobra.Command {
 		&cobra.Command{Use: "manifest ID", Args: cobra.ExactArgs(1), Short: "Show the committed file tree", RunE: func(_ *cobra.Command, args []string) error {
 			return raw(http.MethodGet, workspaceProject(workspacePath(args[0])+"/checkpoint"), nil)
 		}},
+		&cobra.Command{Use: "usage ID", Args: cobra.ExactArgs(1), Short: "Show metadata, retained bytes and verified transfer activity", RunE: func(_ *cobra.Command, args []string) error {
+			return raw(http.MethodGet, workspaceProject(workspacePath(args[0])+"/usage"), nil)
+		}},
+		&cobra.Command{Use: "list", Args: cobra.NoArgs, Short: "List workspaces in the current project", RunE: func(_ *cobra.Command, _ []string) error {
+			return raw(http.MethodGet, workspaceProject("/v1/workspaces"), nil)
+		}},
 		&cobra.Command{Use: "operation ID OPERATION", Args: cobra.ExactArgs(2), Short: "Show a durable workspace operation", RunE: func(_ *cobra.Command, args []string) error {
 			return raw(http.MethodGet, workspaceProject(workspacePath(args[0])+"/operations/"+url.PathEscape(args[1])), nil)
 		}},
 		&cobra.Command{Use: "wait ID OPERATION", Args: cobra.ExactArgs(2), Short: "Wait for a workspace operation to finish", RunE: waitWorkspace},
 	)
 	for _, kind := range []string{"attach", "checkpoint", "move", "recover"} {
-		var pool, requestID string
+		var pool, requestID, sandboxMetadataFile string
 		var quiesced bool
 		run := &cobra.Command{Use: kind + " ID", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 			key := requestID
@@ -73,7 +85,11 @@ func workspaceCmd() *cobra.Command {
 			}
 			var op api.WorkspaceOperation
 			path := workspaceProject(workspacePath(args[0]) + "/" + kind)
-			req := api.WorkspaceOperationRequest{Pool: pool, Quiesced: quiesced}
+			metadata, err := readMetadata(sandboxMetadataFile)
+			if err != nil {
+				return err
+			}
+			req := api.WorkspaceOperationRequest{Pool: pool, Quiesced: quiesced, SandboxMetadata: metadata}
 			if err := cli().Do(ctx(), http.MethodPost, path, req, &op, http.Header{"Idempotency-Key": {key}}); err != nil {
 				return err
 			}
@@ -81,6 +97,7 @@ func workspaceCmd() *cobra.Command {
 		}}
 		if kind != "checkpoint" {
 			run.Flags().StringVar(&pool, "pool", "", "destination pool")
+			run.Flags().StringVar(&sandboxMetadataFile, "sandbox-metadata", "", "JSON object file for the new sandbox record")
 		}
 		if kind == "move" {
 			run.Flags().BoolVar(&quiesced, "quiesced", false, "confirm that application writers have stopped")
@@ -89,6 +106,23 @@ func workspaceCmd() *cobra.Command {
 		group.AddCommand(run)
 	}
 	return group
+}
+
+func readMetadata(filename string) (api.Metadata, error) {
+	if filename == "" {
+		return nil, nil
+	}
+	file, err := os.Open(filename)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	raw, err := io.ReadAll(io.LimitReader(file, api.MaxMetadataBytes+1))
+	var metadata api.Metadata
+	if err != nil || len(raw) > api.MaxMetadataBytes || json.Unmarshal(raw, &metadata) != nil || metadata == nil {
+		return nil, fmt.Errorf("metadata must be a JSON object of at most %d bytes", api.MaxMetadataBytes)
+	}
+	return metadata, metadata.Validate()
 }
 
 func waitWorkspace(cmd *cobra.Command, args []string) error {

@@ -1,0 +1,62 @@
+# Portable workspaces
+
+A template picks the machine and its runtime. A workspace pins starter files to a stable workspace ID and makes later versions of one directory portable. Attach it to a fresh sandbox on an eligible pool, edit the directory, then checkpoint it or move it to another pool. A move keeps the workspace ID and changes the sandbox ID. Memory, live processes, browser sessions and files outside the configured directory follow the sandbox runtime's lifecycle.
+
+## Configure the installation
+
+Enable the workspace store through `config.workspaces`. Set an existing S3-compatible endpoint, bucket, prefix, region and credential reference. Use HTTPS for shared or production installations. Keep the credential in a Kubernetes Secret or Differently's secret store. The JSON payload of the reference has `accessKey` and `secretKey` fields. The control plane uses the secret to sign object transfers and verify bytes. Sandboxes and project credentials never receive the storage secret. [S3-compatible Helm overlay](../../deploy/demo/workspaces/storage-values.yaml)
+
+Use a store that supports conditional object writes and opaque version tags, bounded reads, HEAD, LIST, DELETE, and presigned PUT and GET. S3 writers use `If-None-Match` for immutable objects and `If-Match` for workspace state transitions. A signed PUT is limited to a single object, uses the returned headers, and expires after five minutes. A helper that can reach the store uses signed URLs. Add the pool name to `relayPools` to route bytes through the adapter's file API instead. Both paths verify the SHA-256 before publishing a checkpoint or installing a restored tree. [S3 conditional requests](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-requests.html)
+
+Configure a portable sandbox template for each eligible pool. Each image or runtime artifact needs Linux with Python 3.9+, backend exec and file operations, and permission to create the workspace and its parent. Leave the destination directory absent or empty on a fresh boot. The scheduler applies normal sandbox quotas, template restrictions and placement policy. A `private-only` workspace can attach or recover only on private pools.
+
+## Client and CLI
+
+Use an API URL and project-scoped credentials. Reads require `sandboxes:read`. Seed publication, creation and workspace operations require `sandboxes:write`. Work in the attached sandbox uses the normal sandbox scopes including `sandboxes:exec`. An operator or organization key must name a project. The Go CLI and Python and TypeScript SDKs expose the same project boundaries.
+
+```bash
+differently workspace seed starter v1 ./starter
+differently workspace create --directory /tmp/workspace --template portable-python \
+  --seed starter@v1 --classification private-only --checkpoint-interval 60
+differently workspace attach WORKSPACE_ID --pool azure --request-id first-attach
+differently workspace wait WORKSPACE_ID OPERATION_ID
+```
+
+Use the returned destination sandbox as the writer after the operation succeeds. Add or change files inside the configured directory, and use the normal sandbox file and exec commands.
+
+```bash
+differently workspace checkpoint WORKSPACE_ID --request-id save-1
+differently workspace manifest WORKSPACE_ID
+# Stop every process or external session that can write to the workspace first.
+differently workspace move WORKSPACE_ID --pool gcp --quiesced --request-id move-to-gcp
+differently workspace wait WORKSPACE_ID OPERATION_ID
+differently workspace get WORKSPACE_ID
+```
+
+Publish a new seed as `starter@v2` for subsequent workspaces. An existing workspace pins its original version. The initial attach uses that version. Movements and recovery use the latest committed complete directory, preserving both edits and deletions. If a destination fails before source retirement, resume work in the surviving source after the move reports failure. If the source has ended, recover into a fresh sandbox with the last committed version.
+
+```bash
+differently workspace recover WORKSPACE_ID --pool azure --request-id recover-1
+differently workspace wait WORKSPACE_ID OPERATION_ID
+```
+
+| HTTP endpoint | Behavior |
+| --- | --- |
+| `POST /v1/workspace-seeds` | Name a seed, version and manifest. Upload each missing digest to its returned URL with its returned headers. Keep URLs out of logs. |
+| `POST /v1/workspace-seeds/{name}/{version}/complete` | Verify the objects and publish the seed. Repeating it returns the existing result. |
+| `POST /v1/workspaces` | Create a detached workspace and pin an optional seed version. |
+| `POST /v1/workspaces/{id}/{attach,checkpoint,move,recover}` | Start an asynchronous operation, using the same `Idempotency-Key` on retry. Persist the returned operation ID. |
+| `GET /v1/workspaces/{id}/operations/{operation}` | Follow the durable operation until `succeeded` or `failed`. A successful attach, move or recover reports the destination sandbox ID. |
+| `GET /v1/workspaces/{id}` and `GET .../{id}/checkpoint` | Read the writer, generation, last successful timestamp and complete committed manifest. Before the first checkpoint the manifest is the pinned seed. |
+
+[OpenAPI contract](../../api/openapi.yaml)
+
+## Checkpoint and recovery behavior
+
+- The manifest captures regular-file paths, sizes, SHA-256 and modes `0600`, `0644`, `0700` and `0755`. The pilot format supports up to 256 files, 4 MiB per file and 64 MiB total. Empty directories, ownership and other metadata are outside this format. Capture refuses symlinks, hard links, devices, FIFOs, sockets and unsupported modes. It scans again before using captured bytes and rejects observed changes. Restore verifies content in a staging directory and installs the complete tree.
+- Periodic saves can run every 60 to 86400 seconds. The last successful checkpoint remains available after failed or incomplete uploads. Work after that checkpoint can be lost if the sandbox disappears. Use an explicit checkpoint before shutdown when the runtime and workload still permit it. Recovery needs no shutdown callback.
+- During a move, stop the application's writers before confirming `quiesced`. The control plane fences new Differently file and exec calls to the source. It cannot pause arbitrary existing processes or terminate an in-flight native browser or externally connected session on confirmation. It retires the old sandbox only after verifying the destination data, then publishes the new writer generation.
+- Immutable blobs are reused within a project. Each restore checks the file hashes, including reused blobs. Completion verifies the manifest and the staged objects before advancing the durable checkpoint pointer. The worker credential is tied to one operation and generation. Duplicate confirmations are idempotent and prior generations cannot become current.
+- Give the S3 `staging/` prefix an expiry rule. Completed operations remove their temporary uploads, and the rule covers uploads abandoned without completion. Keep durable blobs, seeds, state and checkpoint manifests outside that rule. Sandbox teardown does not remove workspace storage.
+
+[Cross-cloud pilot instructions](../../deploy/demo/workspaces/README.md)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -43,9 +44,11 @@ func (s *Server) workspaceRoutes(authed func(string, handlerFunc), public func(s
 	authed("GET /v1/workspace-seeds/{name}/{version}", s.workspaceSeed)
 	authed("POST /v1/workspace-seeds/{name}/{version}/complete", s.workspacePublishSeed)
 	authed("POST /v1/workspaces", s.workspaceCreate)
+	authed("GET /v1/workspaces", s.workspaceList)
 	authed("GET /v1/workspaces/{workspace}", s.workspaceGet)
 	authed("GET /v1/workspaces/{workspace}/operations/{operation}", s.workspaceGetOperation)
 	authed("GET /v1/workspaces/{workspace}/checkpoint", s.workspaceGetManifest)
+	authed("GET /v1/workspaces/{workspace}/usage", s.workspaceGetUsage)
 	for _, kind := range []string{"attach", "checkpoint", "move", "recover"} {
 		authed("POST /v1/workspaces/{workspace}/"+kind, s.workspaceStart(kind))
 	}
@@ -166,6 +169,9 @@ func (s *Server) workspaceCreate(w http.ResponseWriter, r *http.Request, p auth.
 	if !workspace.ValidDirectory(req.Directory) || req.Template == "" || hasControl(req.Template) {
 		return api.Errorf(api.CodeInvalidRequest, "provide a clean absolute workspace directory and a sandbox template")
 	}
+	if err := req.Metadata.Validate(); err != nil {
+		return err
+	}
 	if req.CheckpointIntervalSeconds != 0 && (req.CheckpointIntervalSeconds < 60 || req.CheckpointIntervalSeconds > 86400) {
 		return api.Errorf(api.CodeInvalidRequest, "checkpoint interval must be zero or between 60 and 86400 seconds")
 	}
@@ -195,12 +201,36 @@ func (s *Server) workspaceCreate(w http.ResponseWriter, r *http.Request, p auth.
 	}
 	out := workspace.Record{Tenant: t, Workspace: api.Workspace{
 		ID: id.New("wsp"), ProjectID: t.Project, Template: req.Template, Directory: req.Directory,
-		Classification: class, Seed: req.Seed, CheckpointIntervalSeconds: req.CheckpointIntervalSeconds, Status: "detached",
+		Classification: class, Seed: req.Seed, Metadata: req.Metadata, CheckpointIntervalSeconds: req.CheckpointIntervalSeconds, Status: "detached",
 	}}
 	if err := s.Workspaces.Create(r.Context(), out); err != nil {
 		return workspaceStorageError(err)
 	}
 	writeJSON(w, http.StatusCreated, out.Workspace)
+	return nil
+}
+
+func (s *Server) workspaceList(w http.ResponseWriter, r *http.Request, p auth.Principal) error {
+	t, err := s.workspaceTenant(r, p, auth.ScopeSandboxesRead, "")
+	if err != nil {
+		return err
+	}
+	limit := 50
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		limit, err = strconv.Atoi(raw)
+		if err != nil || limit < 1 || limit > 100 {
+			return api.Errorf(api.CodeInvalidRequest, "limit must be between 1 and 100")
+		}
+	}
+	cursor := r.URL.Query().Get("cursor")
+	if cursor != "" && !workspace.SafeLabel(cursor) {
+		return api.Errorf(api.CodeInvalidRequest, "invalid workspace cursor")
+	}
+	items, next, err := s.Workspaces.List(r.Context(), t, limit, cursor)
+	if err != nil {
+		return workspaceStorageError(err)
+	}
+	writeJSON(w, http.StatusOK, api.List[api.Workspace]{Items: items, NextCursor: next})
 	return nil
 }
 
@@ -255,6 +285,22 @@ func (s *Server) workspaceGetManifest(w http.ResponseWriter, r *http.Request, p 
 		return workspaceStorageError(err)
 	}
 	writeJSON(w, http.StatusOK, manifest)
+	return nil
+}
+
+func (s *Server) workspaceGetUsage(w http.ResponseWriter, r *http.Request, p auth.Principal) error {
+	if err := p.Require(auth.ScopeUsageRead); err != nil {
+		return err
+	}
+	ws, err := s.workspaceRecord(r, p, auth.ScopeSandboxesRead)
+	if err != nil {
+		return err
+	}
+	usage, err := s.Workspaces.Usage(r.Context(), ws)
+	if err != nil {
+		return workspaceStorageError(err)
+	}
+	writeJSON(w, http.StatusOK, usage)
 	return nil
 }
 

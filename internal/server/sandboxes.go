@@ -262,11 +262,14 @@ func (s *Server) buildSandbox(ctx context.Context, p auth.Principal, req api.Cre
 			return store.SandboxRecord{}, api.Errorf(api.CodeInvalidRequest, "label prefix differently.dev/ is reserved")
 		}
 	}
+	if err := req.Metadata.Validate(); err != nil {
+		return store.SandboxRecord{}, err
+	}
 	now := s.now()
 	rec := store.SandboxRecord{
 		Sandbox: api.Sandbox{
 			ID: id.New("sbx"), OrgID: org.ID, ProjectID: proj.ID, Status: api.StatusQueued, Template: template, Profile: profileName,
-			Resources: resources, Capabilities: caps, Classification: class, Placement: req.Placement, Labels: req.Labels,
+			Resources: resources, Capabilities: caps, Classification: class, Placement: req.Placement, Labels: req.Labels, Metadata: req.Metadata,
 			Priority: req.Priority, TTLSeconds: ttl, CreatedBy: p.Actor(), CreatedAt: now, UpdatedAt: now, FromSnapshot: req.FromSnapshot,
 			IdleTimeoutSeconds: idle, LastActivityAt: &now,
 			MaxRunSeconds: maxRun, MaxPausedSeconds: maxPaused, Preemptible: req.Preemptible == nil || *req.Preemptible,

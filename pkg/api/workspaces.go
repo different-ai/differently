@@ -49,6 +49,7 @@ type WorkspaceCreateRequest struct {
 	Template                  string            `json:"template"`
 	Classification            string            `json:"classification,omitempty"`
 	Seed                      *WorkspaceSeedRef `json:"seed,omitempty"`
+	Metadata                  Metadata          `json:"metadata,omitempty"`
 	CheckpointIntervalSeconds int               `json:"checkpointIntervalSeconds,omitempty"`
 }
 
@@ -59,6 +60,7 @@ type Workspace struct {
 	Template                  string               `json:"template"`
 	Classification            string               `json:"classification"`
 	Seed                      *WorkspaceSeedRef    `json:"seed,omitempty"`
+	Metadata                  Metadata             `json:"metadata,omitempty"`
 	CheckpointIntervalSeconds int                  `json:"checkpointIntervalSeconds,omitempty"`
 	SandboxID                 string               `json:"sandboxId,omitempty"`
 	Generation                int64                `json:"generation"`
@@ -68,30 +70,49 @@ type Workspace struct {
 }
 
 type WorkspaceCheckpoint struct {
-	ID          string    `json:"id"`
-	Generation  int64     `json:"generation"`
-	CommittedAt time.Time `json:"committedAt"`
-	Uploaded    int       `json:"uploadedBlobs"`
-	Reused      int       `json:"reusedBlobs"`
+	ID            string    `json:"id"`
+	Generation    int64     `json:"generation"`
+	CommittedAt   time.Time `json:"committedAt"`
+	Uploaded      int       `json:"uploadedBlobs"`
+	Reused        int       `json:"reusedBlobs"`
+	UploadedBytes int64     `json:"uploadedBytes"`
+	ReusedBytes   int64     `json:"reusedBytes"`
 }
 
 type WorkspaceOperationRequest struct {
-	Pool      string     `json:"pool,omitempty"`
-	Resources *Resources `json:"resources,omitempty"`
-	Quiesced  bool       `json:"quiesced,omitempty"`
+	Pool            string     `json:"pool,omitempty"`
+	Resources       *Resources `json:"resources,omitempty"`
+	Quiesced        bool       `json:"quiesced,omitempty"`
+	SandboxMetadata Metadata   `json:"sandboxMetadata,omitempty"`
 }
 
 type WorkspaceOperation struct {
-	ID          string     `json:"id"`
-	WorkspaceID string     `json:"workspaceId"`
-	Kind        string     `json:"kind"`
-	Status      string     `json:"status"`
-	Generation  int64      `json:"generation"`
-	Source      string     `json:"sourceSandboxId,omitempty"`
-	Destination string     `json:"destinationSandboxId,omitempty"`
-	Pool        string     `json:"pool,omitempty"`
-	Checkpoint  string     `json:"checkpointId,omitempty"`
-	Error       string     `json:"error,omitempty"`
-	CreatedAt   time.Time  `json:"createdAt"`
-	FinishedAt  *time.Time `json:"finishedAt,omitempty"`
+	ID            string     `json:"id"`
+	WorkspaceID   string     `json:"workspaceId"`
+	Kind          string     `json:"kind"`
+	Status        string     `json:"status"`
+	Generation    int64      `json:"generation"`
+	Source        string     `json:"sourceSandboxId,omitempty"`
+	Destination   string     `json:"destinationSandboxId,omitempty"`
+	Pool          string     `json:"pool,omitempty"`
+	Checkpoint    string     `json:"checkpointId,omitempty"`
+	RestoredBytes int64      `json:"restoredBytes,omitempty"`
+	Error         string     `json:"error,omitempty"`
+	CreatedAt     time.Time  `json:"createdAt"`
+	FinishedAt    *time.Time `json:"finishedAt,omitempty"`
+}
+
+// WorkspaceUsage counts referenced bytes. Shared objects count once per workspace.
+type WorkspaceUsage struct {
+	WorkspaceID      string     `json:"workspaceId"`
+	ProjectID        string     `json:"projectId"`
+	SandboxID        string     `json:"sandboxId,omitempty"`
+	Metadata         Metadata   `json:"metadata,omitempty"`
+	Files            int        `json:"files"`
+	LogicalBytes     int64      `json:"logicalBytes"`
+	RetainedBytes    int64      `json:"retainedBytes"`
+	UploadedBytes    int64      `json:"uploadedBytes"`
+	ReusedBytes      int64      `json:"reusedBytes"`
+	RestoredBytes    int64      `json:"restoredBytes"`
+	LastCheckpointAt *time.Time `json:"lastCheckpointAt,omitempty"`
 }

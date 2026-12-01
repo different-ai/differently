@@ -171,7 +171,9 @@ func (a *Adapter) Create(ctx context.Context, req adapter.CreateRequest) (adapte
 			"automaticRestart": false,
 		}
 		snapshot := a.opts.Snapshot
-		if req.Template != "" {
+		if req.Template == "freestyle:default" {
+			snapshot = "" // explicitly select the provider's stock Linux image
+		} else if req.Template != "" {
 			snapshot = req.Template
 		}
 		if req.FromSnapshot != "" {

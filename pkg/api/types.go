@@ -93,6 +93,7 @@ type CreateSandboxRequest struct {
 	TTLSeconds     int               `json:"ttlSeconds,omitempty"`
 	Env            map[string]string `json:"env,omitempty"`
 	Labels         map[string]string `json:"labels,omitempty"`
+	Metadata       Metadata          `json:"metadata,omitempty"`
 	Priority       int               `json:"priority,omitempty"`
 	FromSnapshot   string            `json:"fromSnapshot,omitempty"`
 	// IdleTimeoutSeconds stops (or pauses) the sandbox after this long with
@@ -188,6 +189,8 @@ type Sandbox struct {
 	Trust          string            `json:"trust,omitempty"`
 	Region         string            `json:"region,omitempty"`
 	Labels         map[string]string `json:"labels,omitempty"`
+	Metadata       Metadata          `json:"metadata,omitempty"`
+	WorkspaceID    string            `json:"workspaceId,omitempty"`
 	EnvKeys        []string          `json:"envKeys,omitempty"`
 	Priority       int               `json:"priority"`
 	TTLSeconds     int               `json:"ttlSeconds,omitempty"`

@@ -108,21 +108,22 @@ func (r Repository) Capture(ctx context.Context, ws Record, operation string, w 
 	return manifest, nil
 }
 
-func (r Repository) Restore(ctx context.Context, ws Record, w Worker) error {
+func (r Repository) Restore(ctx context.Context, ws Record, w Worker) (int64, error) {
 	manifest, err := r.Latest(ctx, ws)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	manifest, err = Normalize(manifest)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	h, err := w.open(ctx)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer h.close(ctx)
 	grants := map[string]api.WorkspaceBlobURL{}
+	var received int64
 	for _, file := range manifest.Files {
 		if _, ok := grants[file.SHA256]; ok {
 			continue
@@ -132,21 +133,22 @@ func (r Repository) Restore(ctx context.Context, ws Record, w Worker) error {
 		if w.Relay {
 			data, _, err := r.Objects.Get(ctx, object, MaxFileSize)
 			if err != nil || verify(file, data) != nil || h.files.WriteFile(ctx, w.Ref, h.dir+"/"+file.SHA256, data) != nil {
-				return transferError()
+				return 0, transferError()
 			}
 		} else {
 			grant, err = r.Objects.Sign(ctx, http.MethodGet, object, file)
 			if err != nil {
-				return err
+				return 0, err
 			}
 		}
 		grants[file.SHA256] = grant
+		received += file.Size
 	}
 	if !w.Relay && len(grants) > 0 {
 		if _, err := h.action(ctx, "download", grants); err != nil {
-			return err
+			return 0, err
 		}
 	}
 	_, err = h.action(ctx, "restore", map[string]any{"directory": ws.Directory, "manifest": manifest})
-	return err
+	return received, err
 }

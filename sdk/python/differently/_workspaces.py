@@ -5,7 +5,7 @@ from typing import Literal, Optional
 from ._http import HttpClient, path_segment
 from .types import (
     Workspace, WorkspaceCreateRequest, WorkspaceManifest, WorkspaceOperation,
-    WorkspaceOperationRequest, WorkspaceSeed, WorkspaceSeedRef, WorkspaceSeedUpload,
+    Page, WorkspaceOperationRequest, WorkspaceSeed, WorkspaceSeedRef, WorkspaceSeedUpload, WorkspaceUsage,
 )
 
 
@@ -21,6 +21,12 @@ class Workspaces:
         if self._query["projectId"]:
             body.setdefault("projectId", self._query["projectId"])
         return self._http.json("POST", "/v1/workspaces", json=body)
+
+    def list(self, *, cursor: Optional[str] = None) -> Page[Workspace]:
+        return self._http.json("GET", "/v1/workspaces", query={**self._query, "cursor": cursor})
+
+    def usage(self, workspace_id: str) -> WorkspaceUsage:
+        return self._http.json("GET", self._path(workspace_id) + "/usage", query=self._query)
 
     def get(self, workspace_id: str) -> Workspace:
         return self._http.json("GET", self._path(workspace_id), query=self._query)

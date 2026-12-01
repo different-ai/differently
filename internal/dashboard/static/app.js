@@ -8,6 +8,13 @@ const enc = encodeURIComponent;
 const when = (t) => (t ? esc(new Date(t).toLocaleString()) : "—");
 const SCOPES = ["admin", "org:admin", "sandboxes:read", "sandboxes:write", "sandboxes:exec", "projects:write", "keys:write", "usage:read", "audit:read", "policies:write"];
 let me = null;
+let workspaceProject = "";
+let selectedWorkspace = "";
+const formatBytes = (value) => new Intl.NumberFormat(undefined, { style: "unit", unit: "byte" }).format(value);
+function metadataDetails(value) {
+  if (value === undefined || value === null) return "—";
+  return `<details class="metadata-details"><summary>View metadata</summary><pre>${esc(JSON.stringify(value, null, 2))}</pre></details>`;
+}
 // flash is shown once above the next rendered view, then dropped. It can hold
 // a new token, so it is never logged or stored.
 let flash = "";
@@ -65,12 +72,50 @@ const views = {
       ${quota ? `<h2>Quota</h2><pre>${esc(JSON.stringify(quota, null, 2))}</pre>` : ""}`;
   },
   async sandboxes() {
-    const sbx = await call("GET", "/v1/sandboxes?limit=200");
+    const [sbx, usage] = await Promise.all([
+      call("GET", "/v1/sandboxes?limit=200"),
+      can("usage:read") ? call("GET", "/v1/usage?groupBy=sandbox").catch(() => null) : null,
+    ]);
+    const usageByID = new Map((usage?.lines || []).map((line) => [line.key, line]));
     return `<h1>Sandboxes</h1>
       <form id="exec-form"><input id="exec-id" placeholder="sandbox id" required><input id="exec-cmd" placeholder="command, e.g. uname -a" required><button>Run</button></form><pre id="exec-out" hidden></pre>
-      ${table(["ID", "Status", "Pool", "Trust", "Size", "Class", "Created", ""], sbx.items.map((s) => [
-        `<code>${esc(s.id)}</code>`, status(s.status), esc(s.pool), esc(s.trust), `${s.resources.cpu} vCPU / ${s.resources.memoryMiB} MiB`, esc(s.classification),
-        esc(new Date(s.createdAt).toLocaleString()), s.status === "terminated" || s.status === "failed" ? "" : `<button data-del="${esc(s.id)}">Delete</button>`]))}`;
+      ${table(["ID", "Status", "Pool", "Trust", "Workspace", "Size", "Class", "Created", "vCPU hours", "Metadata", ""], sbx.items.map((s) => [
+        `<code>${esc(s.id)}</code>`, status(s.status), esc(s.pool), esc(s.trust), `<code>${esc(s.workspaceId)}</code>`,
+        `${s.resources.cpu} vCPU / ${s.resources.memoryMiB} MiB`, esc(s.classification), when(s.createdAt),
+        usageByID.has(s.id) ? (usageByID.get(s.id).cpuSeconds / 3600).toFixed(3) : "—",
+        metadataDetails(s.metadata), s.status === "terminated" || s.status === "failed" ? "" : `<button data-del="${esc(s.id)}">Delete</button>`]))}`;
+  },
+  async workspaces() {
+    const project = me.projectId || workspaceProject;
+    const selector = me.projectId ? "" : `<form id="workspace-project-form">
+      <label for="workspace-project">Project ID</label>
+      <input id="workspace-project" value="${esc(workspaceProject)}" required><button>Show workspaces</button>
+    </form>`;
+    const heading = `<h1>Workspaces</h1>${selector}`;
+    if (!project) return heading;
+    const query = "?projectId=" + enc(project);
+    let list;
+    try {
+      list = await call("GET", "/v1/workspaces" + query);
+    } catch (err) {
+      return heading + `<p class="bad" role="status">${esc(err.message)}</p>`;
+    }
+    let detail = "";
+    if (selectedWorkspace && can("usage:read")) {
+      try {
+        const u = await call("GET", "/v1/workspaces/" + enc(selectedWorkspace) + "/usage" + query);
+        detail = `<h2>Workspace usage</h2><p><code>${esc(u.workspaceId)}</code></p>${table(
+          ["Files", "Last verified size", "Retained bytes", "Uploaded", "Reused", "Restored", "Last verified save"],
+          [[u.files, formatBytes(u.logicalBytes), formatBytes(u.retainedBytes), formatBytes(u.uploadedBytes),
+            formatBytes(u.reusedBytes), formatBytes(u.restoredBytes), when(u.lastCheckpointAt)]])}`;
+      } catch (err) {
+        detail = `<p class="bad" role="status">${esc(err.message)}</p>`;
+      }
+    }
+    return heading + table(["Workspace", "Sandbox", "Last verified save", "Metadata", "Usage"], list.items.map((w) => [
+      `<code>${esc(w.id)}</code>`, `<code>${esc(w.sandboxId)}</code>`, when(w.checkpoint?.committedAt), metadataDetails(w.metadata),
+      can("usage:read") ? `<button data-workspace-usage="${esc(w.id)}">Show usage</button>` : "—",
+    ])) + detail;
   },
   async usage() {
     const u = await call("GET", "/v1/usage?groupBy=pool");
@@ -215,6 +260,7 @@ document.addEventListener("click", async (e) => {
   const d = e.target.dataset || {};
   try {
     if (d.del && confirm(`Delete ${d.del}?`)) { await call("DELETE", "/v1/sandboxes/" + enc(d.del)); render(); }
+    if (d.workspaceUsage) { selectedWorkspace = d.workspaceUsage; await render(); }
     if (d.drain) { await call("POST", `/v1/admin/pools/${enc(d.drain)}/${d.on === "true" ? "undrain" : "drain"}`); render(); }
     if (d.use) await usePool(d.use);
     if (d.replace) {
@@ -246,6 +292,11 @@ document.addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = e.target;
   try {
+    if (f.id === "workspace-project-form") {
+      workspaceProject = $("#workspace-project").value.trim();
+      selectedWorkspace = "";
+      await render();
+    }
     if (f.id === "exec-form") {
       const out = $("#exec-out"); out.hidden = false; out.textContent = "running…";
       const r = await call("POST", `/v1/sandboxes/${enc($("#exec-id").value)}/exec`, { command: $("#exec-cmd").value });

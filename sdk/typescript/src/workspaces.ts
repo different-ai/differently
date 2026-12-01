@@ -1,7 +1,7 @@
 import { HttpClient } from "./http.js";
 import type {
   Workspace, WorkspaceCreateRequest, WorkspaceManifest, WorkspaceOperation,
-  WorkspaceOperationRequest, WorkspaceSeed, WorkspaceSeedRef, WorkspaceSeedUpload,
+  WorkspaceOperationRequest, WorkspaceUsage, WorkspaceSeed, WorkspaceSeedRef, WorkspaceSeedUpload,
 } from "./types.js";
 
 export class Workspaces {
@@ -10,6 +10,14 @@ export class Workspaces {
   create(input: WorkspaceCreateRequest): Promise<Workspace> {
     return this.http.json({ method: "POST", path: "/v1/workspaces",
       json: { ...input, projectId: input.projectId ?? this.projectId } });
+  }
+
+  usage(id: string): Promise<WorkspaceUsage> {
+    return this.read(this.path(id) + "/usage");
+  }
+
+  list(cursor?: string): Promise<{items: Workspace[]; nextCursor?: string}> {
+    return this.http.json({ method: "GET", path: "/v1/workspaces", query: { projectId: this.projectId, cursor } });
   }
 
   get(id: string): Promise<Workspace> {
