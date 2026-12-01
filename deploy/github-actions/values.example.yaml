@@ -1,0 +1,16 @@
+# Prime the namespace with these Secrets before the first deployment.
+auth:
+  existingSecret: differently-bootstrap
+opensandbox:
+  apiURL: http://opensandbox-server.opensandbox-system.svc/v1
+  existingSecret: differently-opensandbox
+server:
+  replicas: 1
+  dataClaim: differently-data
+config:
+  store:
+    driver: sqlite
+  policy:
+    external: never
+test:
+  enabled: false
