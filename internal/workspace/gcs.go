@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"math/rand/v2"
 	"net/http"
 	"strconv"
 	"strings"
@@ -99,18 +100,39 @@ func (g *GCS) Put(ctx context.Context, key string, data []byte, match string) er
 		}
 		condition = storage.Conditions{GenerationMatch: generation}
 	}
+	object := g.bucket.Object(g.prefix + key).If(condition)
+	for attempt := 0; ; attempt++ {
+		err := putGCSObject(ctx, object, data)
+		var response *googleapi.Error
+		if !errors.As(err, &response) || response.Code != http.StatusTooManyRequests || attempt >= 4 {
+			return gcsError(err)
+		}
+		// Conditional writes can be repeated after an explicit throttle.
+		// Keep the original generation so a competing writer still wins.
+		delay := (time.Second << attempt) + rand.N(250*time.Millisecond)
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return errStorage
+		case <-timer.C:
+		}
+	}
+}
+
+func putGCSObject(ctx context.Context, object *storage.ObjectHandle, data []byte) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	writer := g.bucket.Object(g.prefix + key).If(condition).NewWriter(ctx)
+	writer := object.NewWriter(ctx)
 	writer.ContentType = "application/octet-stream"
 	// Workspace objects are bounded. Use one conditional write per object.
 	writer.ChunkSize = 0
 	if _, err := writer.Write(data); err != nil {
 		cancel()
 		_ = writer.Close()
-		return gcsError(err)
+		return err
 	}
-	return gcsError(writer.Close())
+	return writer.Close()
 }
 
 func (g *GCS) Delete(ctx context.Context, key string) error {

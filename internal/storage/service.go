@@ -2,6 +2,7 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -120,12 +121,19 @@ func (s *Service) change(ctx context.Context, key string, fn func(ledger) error)
 		if err != nil {
 			return err
 		}
+		before, err := json.Marshal(state)
+		if err != nil {
+			return unavailable("storage catalog returned invalid data")
+		}
 		if err := fn(state); err != nil {
 			return err
 		}
 		data, err := json.Marshal(state)
 		if err != nil || len(data) > MaxLedgerBytes {
 			return unavailable("storage catalog capacity exceeded")
+		}
+		if bytes.Equal(before, data) {
+			return nil
 		}
 		err = s.catalog.Put(ctx, key, data, rev)
 		if !errors.Is(err, workspace.ErrChanged) {
