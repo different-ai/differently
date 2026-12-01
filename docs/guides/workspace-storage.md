@@ -3,7 +3,7 @@
 A Differently installation can store workspace seeds, files, checkpoints and
 operation state in one private object store. Choose Azure Blob Storage, Google
 Cloud Storage or an existing S3-compatible bucket. The control plane and
-execution pools can run on either cloud or elsewhere.
+execution pools can run on either cloud or elsewhere. [Portable workspace lifecycle](workspaces.md)
 
 Run `differently setup workspace-storage azure`, `gcs` or `s3` with the
 destination flags. The default command is a preview. Azure and GCS use the
