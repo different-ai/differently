@@ -6,10 +6,8 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
-	"io"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
@@ -17,22 +15,6 @@ import (
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"github.com/different-ai/differently/pkg/api"
 )
-
-var (
-	ErrMissing = errors.New("workspace object missing")
-	ErrChanged = errors.New("workspace object changed concurrently")
-	errStorage = api.Errorf(api.CodeProviderUnavailable, "workspace storage is unavailable")
-)
-
-// Objects is the S3 subset used by workspace metadata and content.
-type Objects interface {
-	Get(context.Context, string, int64) ([]byte, string, error)
-	Has(context.Context, string, int64) (bool, error)
-	Put(context.Context, string, []byte, string) error
-	Delete(context.Context, string) error
-	List(context.Context, string) ([]string, error)
-	Sign(context.Context, string, string, api.WorkspaceFile) (api.WorkspaceBlobURL, error)
-}
 
 type S3 struct {
 	client  *s3.Client
@@ -47,7 +29,7 @@ func NewS3(endpoint, region, bucket, prefix, access, secret string) *S3 {
 		Credentials:                credentials.NewStaticCredentialsProvider(access, secret, ""),
 		RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired,
 		ResponseChecksumValidation: aws.ResponseChecksumValidationWhenRequired,
-		HTTPClient:                 &http.Client{Timeout: 25 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		HTTPClient:                 storageHTTPClient(),
 	})
 	return &S3{client: client, presign: s3.NewPresignClient(client), bucket: bucket, prefix: strings.Trim(prefix, "/") + "/"}
 }
@@ -74,11 +56,10 @@ func (s *S3) Get(ctx context.Context, key string, limit int64) ([]byte, string, 
 		return nil, "", storageError(err)
 	}
 	defer out.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(out.Body, limit+1))
-	if err != nil || int64(len(data)) > limit || out.ETag == nil {
+	if out.ETag == nil {
 		return nil, "", errStorage
 	}
-	return data, *out.ETag, nil
+	return readObject(out.Body, limit, *out.ETag)
 }
 
 func (s *S3) Has(ctx context.Context, key string, size int64) (bool, error) {
@@ -130,7 +111,7 @@ func (s *S3) List(ctx context.Context, prefix string) ([]string, error) {
 
 func (s *S3) Sign(ctx context.Context, method, key string, file api.WorkspaceFile) (api.WorkspaceBlobURL, error) {
 	path := s.prefix + key
-	expiry := func(o *s3.PresignOptions) { o.Expires = 5 * time.Minute }
+	expiry := func(o *s3.PresignOptions) { o.Expires = transferLifetime }
 	var result api.WorkspaceBlobURL
 	switch method {
 	case http.MethodGet:

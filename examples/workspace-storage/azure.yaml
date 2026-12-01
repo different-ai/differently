@@ -1,0 +1,16 @@
+config:
+  workspaces:
+    driver: azure
+    endpoint: https://differentlyworkspaces.blob.core.windows.net
+    bucket: workspaces
+    prefix: differently-workspaces
+    region: eastus
+    azureIdentity: workload
+serviceAccount:
+  name: differently-storage
+  annotations:
+    azure.workload.identity/client-id: "00000000-0000-4000-8000-000000000001"
+    azure.workload.identity/tenant-id: "00000000-0000-4000-8000-000000000002"
+server:
+  podLabels:
+    azure.workload.identity/use: "true"

@@ -267,8 +267,16 @@
         "workspaces": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["endpoint", "bucket", "prefix", "credentialRef"],
+          "required": ["bucket", "prefix"],
+          "allOf": [
+            {"if": {"required": ["driver"], "properties": {"driver": {"const": "azure"}}}, "then": {"required": ["endpoint"]}},
+            {"if": {"required": ["driver"], "properties": {"driver": {"const": "gcs"}}}, "then": {"required": ["signer"]}},
+            {"if": {"properties": {"driver": {"const": "s3"}}}, "then": {"required": ["endpoint", "credentialRef"]}}
+          ],
           "properties": {
+            "driver": {"type": "string", "enum": ["s3", "azure", "gcs"]},
+            "azureIdentity": {"type": "string", "enum": ["default", "workload"]},
+            "signer": {"type": "string", "minLength": 1},
             "endpoint": {"type": "string", "pattern": "^https?://"},
             "bucket": {"type": "string", "minLength": 1},
             "prefix": {"type": "string", "minLength": 1},
@@ -625,6 +633,7 @@
                 "databasePort": {"type": "integer", "minimum": 1, "maximum": 65535},
                 "providerCIDRs": {"type": "array", "items": {"type": "string"}, "minItems": 1},
                 "runtimeProviders": {"type": "boolean"},
+                "gkeWorkloadIdentity": {"type": "boolean"},
                 "opensandbox": {
                   "type": "object",
                   "additionalProperties": false,
