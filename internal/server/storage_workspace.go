@@ -163,7 +163,12 @@ func (s *Server) restoreAllocated(ctx context.Context, ws workspace.Record, op w
 	if a.WorkspaceID != ws.ID || a.Status != "active" {
 		return 0, api.Errorf(api.CodeConflict, "storage allocation is no longer active for this workspace")
 	}
-	v, err := s.latestAllocatedVersion(ctx, t, ws, a)
+	var v api.StorageVersion
+	if a.CurrentVersion != "" {
+		v, err = s.Storage.VersionFrom(ctx, t, ws.StorageID, a.CurrentVersion, op.ReadCopy)
+	} else {
+		v, err = s.latestAllocatedVersion(ctx, t, ws, a)
+	}
 	if err != nil {
 		return 0, err
 	}

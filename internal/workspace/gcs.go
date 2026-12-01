@@ -28,8 +28,9 @@ type GCS struct {
 	iam    *iam.Service
 }
 
-func NewGCS(ctx context.Context, bucket, prefix, signer string) (*GCS, error) {
-	httpClient, _, err := googlehttp.NewClient(ctx, option.WithScopes(iam.CloudPlatformScope))
+func NewGCS(ctx context.Context, bucket, prefix, signer string, authOptions ...option.ClientOption) (*GCS, error) {
+	options := append([]option.ClientOption{option.WithScopes(iam.CloudPlatformScope)}, authOptions...)
+	httpClient, _, err := googlehttp.NewClient(ctx, options...)
 	if err != nil {
 		return nil, errors.New("cannot configure Google workspace application default credentials")
 	}

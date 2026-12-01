@@ -322,55 +322,51 @@ func (s *Service) Versions(ctx context.Context, t Tenant, id string) ([]api.Stor
 }
 
 func (s *Service) Version(ctx context.Context, t Tenant, id, vid string) (api.StorageVersion, error) {
-	a, err := s.get(ctx, t, id)
+	return s.VersionFrom(ctx, t, id, vid, "")
+}
+
+func (s *Service) VersionFrom(ctx context.Context, t Tenant, id, vid, copyID string) (api.StorageVersion, error) {
+	a, v, err := s.committedVersion(ctx, t, id, vid)
 	if err != nil {
 		return api.StorageVersion{}, err
 	}
-	if vid == "current" {
-		vid = a.CurrentVersion
-	}
-	v := a.Records[vid]
-	if v == nil || v.Status != "committed" || a.Status == "purged" || a.Status == "purging" || (a.Retention == api.StoragePurge && a.visible(s.now()).Status == "expired") {
-		return api.StorageVersion{}, missing("committed version not found")
-	}
-	home, err := s.authorizedHome(ctx, t, a)
-	if err != nil {
-		return api.StorageVersion{}, err
-	}
-	m, err := loadManifest(ctx, home, versionPrefix(t.ledgerKey(), id, a.HomeEpoch, vid), v)
 	out := v.StorageVersion
-	out.Manifest = &m
+	_, err = s.withVersionRoute(ctx, t, a, v, copyID, func(pool Pool, prefix string) error {
+		m, err := loadManifest(ctx, pool, prefix, v)
+		if err == nil {
+			out.Manifest = &m
+		}
+		return err
+	})
 	return out, err
 }
 
-func (s *Service) DownloadFrom(ctx context.Context, t Tenant, id, vid string, index int, copyID string) ([]byte, api.WorkspaceFile, string, error) {
-	var file api.WorkspaceFile
+func (s *Service) committedVersion(ctx context.Context, t Tenant, id, vid string) (*allocation, *version, error) {
 	a, err := s.get(ctx, t, id)
 	if err != nil {
-		return nil, file, "", err
+		return nil, nil, err
 	}
 	if vid == "current" {
 		vid = a.CurrentVersion
 	}
 	v := a.Records[vid]
-	if v == nil || v.Status != "committed" || a.Status == "purged" || a.Status == "purging" || (a.Retention == api.StoragePurge && a.visible(s.now()).Status == "expired") {
-		return nil, file, "", missing("committed version not found")
+	if v == nil || v.Status != "committed" || a.Status == "purging" || a.Status == "purged" ||
+		(a.Retention == api.StoragePurge && a.visible(s.now()).Status == "expired") {
+		return nil, nil, missing("committed version not found")
 	}
-	ledgerKey := t.ledgerKey()
-	var pool Pool
-	var payload []byte
-	var prefix string
-	fallback := false
+	return a, v, nil
+}
+
+func (s *Service) withVersionRoute(ctx context.Context, t Tenant, a *allocation, v *version, copyID string, read func(Pool, string) error) (string, error) {
 	if copyID != "" {
 		copy, ok := a.CopyState[copyID]
 		if !ok || copy.Kind != "replica" || copy.Deleting {
-			return nil, file, "", missing("read-only storage copy not found")
+			return "", missing("read-only storage copy not found")
 		}
-		var configured bool
-		pool, configured = s.pools[copy.Pool.Name]
-		fallback = copy.FallbackHome
+		pool, configured := s.pools[copy.Pool.Name]
+		var err error
 		switch {
-		case copy.VersionID != vid:
+		case copy.VersionID != v.ID:
 			err = conflict("read-only copy has not verified the requested version")
 		case !configured || pool.Fingerprint != copy.Fingerprint:
 			err = unavailable("replica destination was removed or changed")
@@ -378,24 +374,45 @@ func (s *Service) DownloadFrom(ctx context.Context, t Tenant, id, vid string, in
 			err = s.CheckDestination(ctx, t, a.visible(s.now()), pool.StoragePool)
 		}
 		if err == nil {
-			prefix = copy.Prefix
-			payload, file, err = versionFile(ctx, pool, prefix, v, index)
+			err = read(pool, copy.Prefix)
 		}
-		if err != nil && !fallback {
-			return nil, file, "", err
+		if err == nil {
+			return pool.Name, nil
 		}
-	}
-	if prefix == "" || (err != nil && fallback) {
-		pool, err = s.authorizedHome(ctx, t, a)
-		if err != nil {
-			return nil, file, "", err
-		}
-		payload, file, err = versionFile(ctx, pool, versionPrefix(ledgerKey, id, a.HomeEpoch, vid), v, index)
-		if err != nil {
-			return nil, file, "", err
+		if !copy.FallbackHome {
+			return "", err
 		}
 	}
-	err = s.change(ctx, ledgerKey, func(l ledger) error {
+	pool, err := s.authorizedHome(ctx, t, a)
+	if err != nil {
+		return "", err
+	}
+	return pool.Name, read(pool, versionPrefix(t.ledgerKey(), a.ID, a.HomeEpoch, v.ID))
+}
+
+func (s *Service) DownloadFrom(ctx context.Context, t Tenant, id, vid string, index int, copyID string) ([]byte, api.WorkspaceFile, string, error) {
+	var file api.WorkspaceFile
+	a, v, err := s.committedVersion(ctx, t, id, vid)
+	if err != nil {
+		return nil, file, "", err
+	}
+	var payload []byte
+	pool, err := s.withVersionRoute(ctx, t, a, v, copyID, func(p Pool, prefix string) error {
+		manifest, err := loadManifest(ctx, p, prefix, v)
+		if err != nil {
+			return err
+		}
+		if index < 0 || index >= len(manifest.Files) {
+			return missing("file index not present in version")
+		}
+		file = manifest.Files[index]
+		payload, err = readFile(ctx, p, prefix, index, file)
+		return err
+	})
+	if err != nil {
+		return nil, file, "", err
+	}
+	err = s.change(ctx, t.ledgerKey(), func(l ledger) error {
 		a, err := l.allocation(id)
 		if err != nil {
 			return err
@@ -406,20 +423,7 @@ func (s *Service) DownloadFrom(ctx context.Context, t Tenant, id, vid string, in
 		a.Usage.DownloadedBytes += file.Size
 		return nil
 	})
-	return payload, file, pool.Name, err
-}
-
-func versionFile(ctx context.Context, pool Pool, prefix string, v *version, index int) ([]byte, api.WorkspaceFile, error) {
-	m, err := loadManifest(ctx, pool, prefix, v)
-	if err != nil {
-		return nil, api.WorkspaceFile{}, err
-	}
-	if index < 0 || index >= len(m.Files) {
-		return nil, api.WorkspaceFile{}, missing("file index not present in version")
-	}
-	file := m.Files[index]
-	payload, err := readFile(ctx, pool, prefix, index, file)
-	return payload, file, err
+	return payload, file, pool, err
 }
 
 func (s *Service) Abort(ctx context.Context, t Tenant, id, vid string) error {

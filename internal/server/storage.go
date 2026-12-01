@@ -274,7 +274,7 @@ func (s *Server) storageVersions(w http.ResponseWriter, r *http.Request, t stora
 }
 
 func (s *Server) storageVersion(w http.ResponseWriter, r *http.Request, t storage.Tenant, id string) error {
-	v, err := s.Storage.Version(r.Context(), t, id, r.PathValue("version"))
+	v, err := s.Storage.VersionFrom(r.Context(), t, id, r.PathValue("version"), r.URL.Query().Get("copy"))
 	return storageReply(w, 200, v, err)
 }
 
