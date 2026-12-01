@@ -1,67 +1,15 @@
-// The launcher's model: which pools can take a batch, what it would cost,
-// and how a batch is sent. Nothing here touches the DOM.
-import type { CostModel, Pool, Resources } from '@differently/sdk';
-import type { Gate } from './routing';
+// The launcher's model: how a batch is planned and sent, and what the
+// server's preview says about it. Nothing here touches the DOM.
+import type { CandidateEvaluation, PlacementDecision, SandboxPreview } from '@differently/sdk';
 
 /** Guards against a slip of the hand; the server's quotas and budgets are the real limits. */
 export const MAX_PER_POOL = 50;
 export const MAX_TOTAL = 100;
 
-/** The server's estimate for one sandbox-hour: the pool's prices times the sandbox's size. */
-export function hourlyCost(cost: CostModel | undefined, r: Resources | undefined): number {
-  if (!cost || !r) return 0;
-  return (cost.sandboxHour ?? 0) + r.cpu * (cost.cpuHour ?? 0) + (r.memoryMiB / 1024) * (cost.memoryGiBHour ?? 0) + (r.diskGiB ?? 0) * (cost.diskGiBHour ?? 0);
-}
-
-export interface LaunchRow {
-  pool: string;
-  /** "external · eu · daytona" */
-  sub: string;
-  external: boolean;
-  /** False when a sandbox pinned here would be refused or never placed; note says why. */
-  open: boolean;
-  note: string;
-  /** Free slots under the pool's cap, when it has one. */
-  free?: number;
-  /** Estimated cost of one sandbox of the chosen size, per hour. 0 when the pool has no prices. */
-  hourly: number;
-}
-
-/** What the launcher shows for one pool, for sandboxes of the given size. */
-export function launchRow(p: Pool, gate: Gate, resources?: Resources): LaunchRow {
-  const external = p.trust !== 'private';
-  const cap = p.maxConcurrency ?? 0;
-  const free = cap > 0 ? Math.max(0, cap - p.active) : undefined;
-  const health = p.health?.status ?? 'unknown';
-  let open = true;
-  let note = '';
-  if (!p.enabled) [open, note] = [false, 'disabled'];
-  else if (p.draining) [open, note] = [false, 'draining: it takes no new sandboxes'];
-  else if (external && gate.mode === 'never') [open, note] = [false, 'external placement is off in the global policy'];
-  else if (external && !gate.approved.includes(p.name)) [open, note] = [false, 'not approved by the global policy'];
-  else if (health !== 'healthy' && health !== 'unknown') note = `${health}: sandboxes wait until it recovers`;
-  else if (p.spend?.budgetReached) note = 'budget reached: new sandboxes wait';
-  else if (free === 0) note = 'full: new sandboxes wait for a slot';
-  else if (free !== undefined) note = `${free} free slot${free === 1 ? '' : 's'}`;
-  return {
-    pool: p.name,
-    sub: [external ? 'external' : 'private', p.region, p.adapter].filter(Boolean).join(' · '),
-    external,
-    open,
-    note,
-    free,
-    hourly: hourlyCost(p.costModel, resources),
-  };
-}
-
 /** A count field's value as a whole number from 0 to max. */
 export function clampCount(v: unknown, max = MAX_PER_POOL): number {
   const n = Math.floor(Number(v));
   return Number.isFinite(n) && n > 0 ? Math.min(n, max) : 0;
-}
-
-export function totalOf(counts: Record<string, number>): number {
-  return Object.values(counts).reduce((n, v) => n + clampCount(v), 0);
 }
 
 /** One entry per sandbox to create. Pools are interleaved so they fill at the same pace. */
@@ -127,4 +75,158 @@ export async function runLimited<T>(tasks: (() => Promise<T>)[], limit: number, 
   };
   await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, tasks.length)) }, worker));
   return results;
+}
+
+// ---- the launch wizard: what the server's preview says about a plan ----
+
+export type Step = 'what' | 'where' | 'review' | 'launch';
+export const STEPS: { id: Step; label: string }[] = [
+  { id: 'what', label: 'What' },
+  { id: 'where', label: 'Where' },
+  { id: 'review', label: 'Review' },
+  { id: 'launch', label: 'Launch' },
+];
+
+/** One pool as a place to pin sandboxes, from the server's evaluation of it. */
+export interface PoolChoice {
+  pool: string;
+  trust: string;
+  /** Placement would accept a sandbox pinned here. It may still wait for room. */
+  open: boolean;
+  /** It could start one now. */
+  ready: boolean;
+  /** Placement's order when nothing is pinned; 0 when unranked. */
+  rank: number;
+  /** Estimated cost of one sandbox of this request, per hour. */
+  hourly: number;
+  note: string;
+}
+
+const OVERFLOW = 'held for overflow';
+
+function noteOf(c: CandidateEvaluation): string {
+  const reasons = c.reasons ?? [];
+  if (!c.eligible) return reasons.join('; ') || 'not eligible';
+  if (!c.hasCapacity) return `waits: ${reasons.join('; ') || 'no room now'}`;
+  if (c.rank === 1) return "placement's first choice";
+  if (reasons.some((r) => r.startsWith(OVERFLOW))) return 'takes pinned work; otherwise kept for overflow';
+  return c.rank ? `ranked ${c.rank}` : 'can take work';
+}
+
+/** One row per pool the decision evaluated, places that can start work first. */
+export function choicesOf(d: PlacementDecision | undefined): PoolChoice[] {
+  const rows = (d?.candidates ?? []).map((c) => ({
+    pool: c.pool,
+    trust: c.trust,
+    open: c.eligible,
+    ready: c.eligible && c.hasCapacity,
+    rank: c.rank ?? 0,
+    hourly: c.estimatedCostPerHour ?? 0,
+    note: noteOf(c),
+  }));
+  const order = (r: PoolChoice) => (r.ready ? 0 : r.open ? 1 : 2);
+  return rows.sort((a, b) => order(a) - order(b) || (a.rank || 1e9) - (b.rank || 1e9) || a.pool.localeCompare(b.pool));
+}
+
+/** Either placement chooses for `count` sandboxes, or each is pinned to a pool. */
+export type Plan = { mode: 'auto'; count: number } | { mode: 'pinned'; counts: Record<string, number> };
+
+/** How many sandboxes a plan asks for. */
+export function sizeOf(plan: Plan): number {
+  if (plan.mode === 'auto') return clampCount(plan.count, MAX_TOTAL);
+  return Object.values(plan.counts).reduce((n, v) => n + clampCount(v), 0);
+}
+
+/** The pools a pinned plan uses, with their counts, in a stable order. */
+export function poolsOf(plan: Plan): [string, number][] {
+  if (plan.mode === 'auto') return [];
+  return Object.entries(plan.counts)
+    .map(([pool, n]) => [pool, clampCount(n)] as [string, number])
+    .filter(([, n]) => n > 0)
+    .sort(([a], [b]) => a.localeCompare(b));
+}
+
+/** What one preview says about one part of the plan. */
+export interface ReviewRow {
+  /** The pinned pool, or '' when placement chooses. */
+  pool: string;
+  /** Where placement would put the first one. */
+  placedOn: string;
+  count: number;
+  accepted: number;
+  startNow: number;
+  hourly: number;
+  waits: string;
+  refusal: string;
+  outcome: string;
+}
+
+export function reviewRow(pool: string, count: number, p: SandboxPreview): ReviewRow {
+  const d = p.decision;
+  const where = pool || d?.pool || '';
+  const cand = d?.candidates?.find((c) => c.pool === where);
+  return {
+    pool,
+    placedOn: d?.outcome === 'placed' ? (d.pool ?? '') : '',
+    count,
+    accepted: p.accepted,
+    startNow: p.startNow,
+    hourly: cand?.estimatedCostPerHour ?? 0,
+    waits: p.waits ?? '',
+    refusal: p.refusal?.message ?? '',
+    outcome: d?.outcome ?? '',
+  };
+}
+
+export interface Totals {
+  count: number;
+  accepted: number;
+  startNow: number;
+  /** Estimated cost per hour of what starts now. */
+  hourlyNow: number;
+  /** Estimated cost per hour once every accepted sandbox runs. */
+  hourlyAll: number;
+}
+
+export function totalsOf(rows: ReviewRow[]): Totals {
+  const t: Totals = { count: 0, accepted: 0, startNow: 0, hourlyNow: 0, hourlyAll: 0 };
+  for (const r of rows) {
+    t.count += r.count;
+    t.accepted += r.accepted;
+    t.startNow += r.startNow;
+    t.hourlyNow += r.startNow * r.hourly;
+    t.hourlyAll += r.accepted * r.hourly;
+  }
+  return t;
+}
+
+/**
+ * The tenant-wide limit a pinned plan meets. Each pool's preview is judged
+ * against today's queue alone, so a queue limit shared by the whole plan
+ * shows only in a preview of the whole batch.
+ */
+export function sharedLimit(whole: SandboxPreview | undefined, count: number): string {
+  if (!whole || whole.accepted >= count || whole.refusal?.code !== 'quota_exceeded') return '';
+  return `Only ${whole.accepted} of ${count} would be accepted: ${whole.refusal.message}`;
+}
+
+/**
+ * Totals for a pinned plan once the preview of the whole batch is counted:
+ * a queue limit shared by every pool caps what all of them accept together.
+ */
+export function capTotals(t: Totals, whole: SandboxPreview | undefined): Totals {
+  if (!whole || whole.accepted >= t.accepted) return t;
+  const accepted = whole.accepted;
+  const share = t.accepted ? accepted / t.accepted : 0;
+  return { ...t, accepted, startNow: Math.min(t.startNow, accepted), hourlyNow: t.hourlyNow * Math.min(1, share), hourlyAll: t.hourlyAll * share };
+}
+
+/** One line that says what launching would do. */
+export function verdictOf(t: Totals): { tone: 'ok' | 'warn' | 'bad'; text: string } {
+  if (t.count === 0) return { tone: 'bad', text: 'Nothing to launch' };
+  if (t.accepted === 0) return { tone: 'bad', text: 'None of these would be accepted' };
+  const n = (k: number) => `${k} sandbox${k === 1 ? '' : 'es'}`;
+  if (t.accepted < t.count) return { tone: 'warn', text: `${t.accepted} of ${t.count} would be accepted; ${t.startNow} could start now` };
+  if (t.startNow < t.accepted) return { tone: 'warn', text: `All ${n(t.count)} would be accepted; ${t.startNow} could start now and the rest queue` };
+  return { tone: 'ok', text: `All ${n(t.count)} would be accepted and could start now` };
 }

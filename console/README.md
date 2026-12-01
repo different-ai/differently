@@ -148,15 +148,27 @@ pool, with your own pools first and external providers behind the gate.
   placed: every pool considered and why it was chosen, held or ruled out.
 - **Waiting now** lists queued sandboxes with the reason each one waits.
 
-**Launch sandboxes** on the same page starts a batch across pools: set a
-count beside each pool (say 5 on one provider and 10 on another), pick the
-profile, template and time to live, and create them. Each sandbox is pinned
-to its pool with `placement.allowedPools`, so policy, quotas and budgets
-still decide: a pool the global policy does not approve cannot be chosen, and
-a pool that is full takes its sandboxes as slots free up. The dialog shows
-each pool's free slots and an estimated cost per hour from its cost model,
-then reports what was accepted and what was refused, with the reason. A batch
-is at most 50 per pool and 100 in all. The Sandboxes page links to it.
+**Launch sandboxes**, on this page and on Sandboxes, opens a four-step
+wizard:
+
+1. **What**: the project (for operator and organization keys), profile,
+   template and time to live.
+2. **Where**: let placement choose, with a count, or pin sandboxes to pools
+   with a count beside each (say 5 on one provider and 10 on another). Each
+   pool shows what the server says about it for this request, from
+   `POST /v1/sandboxes/preview`: placement's first choice, kept for overflow,
+   waiting and why, or refused and why. A pool placement would refuse cannot
+   be chosen. Pinned sandboxes use `placement.allowedPools`, so policy,
+   quotas and budgets still decide.
+3. **Review**: how many the server would accept, how many could start now
+   and why the rest would wait, a queue limit the whole batch would meet, and
+   an estimated cost per hour from the pools' prices. It is a preview, not a
+   reservation; each request is checked again when it is sent.
+4. **Launch**: sends the requests, then reports what was accepted and what
+   was refused, with the reason.
+
+A batch is at most 50 per pool and 100 in all. If the server cannot answer a
+preview, the wizard says so and still lets you launch.
 
 The page uses only the public API, polled every two seconds: pools, policies,
 queued sandboxes, and audit events after the last one seen. It needs a key
@@ -185,7 +197,7 @@ npm ci
 npm run dev           # static mode on :4321, forwarding /v1 to DIFFERENTLY_URL (default http://localhost:8080)
 npm run dev:server    # server mode, reading the variables above from .env
 npm run typecheck
-npm test              # the live routing and launch models, with Node's built-in test runner
+npm test              # the live routing, launch and wizard models, with Node's built-in test runner
 ```
 
 With `differently-server --dev` running, connect with the token in
