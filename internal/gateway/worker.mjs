@@ -47,7 +47,7 @@ function responseHeaders(response, target, prefix, browser) {
       destination.host = browser.host;
       destination.protocol = browser.protocol;
       destination.pathname = localPath;
-      destination.searchParams.delete(access);
+      if (destination.searchParams.has(access)) destination.searchParams.delete(access);
       headers.set("location", destination.href);
     }
   }
@@ -94,7 +94,7 @@ async function forward(request, env) {
   }
 
   const upgrade = request.headers.get("upgrade")?.toLowerCase() === "websocket";
-  browser.searchParams.delete(access);
+  if (link !== null) browser.searchParams.delete(access);
   if (link !== null && !upgrade) {
     return new Response(null, {
       status: 303,

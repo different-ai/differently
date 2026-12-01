@@ -124,3 +124,15 @@ test("fails closed on a redirect from the credential-bearing resolver", async ()
   const request = new Request("https://" + azure + "/", { headers: { cookie } });
   assert.equal((await worker.fetch(request, env)).status, 502);
 });
+
+test("preserves application query escaping on established sessions", async () => {
+  const { env } = environment((_pool, url) => {
+    assert.equal(url, "http://azure.private" + signed + "/app?signature=a%20b");
+    return new Response(null, { status: 302, headers: {
+      location: "/asset?signature=a%20b",
+    } });
+  });
+  const request = new Request("https://" + azure + "/app?signature=a%20b", { headers: { cookie } });
+  const response = await worker.fetch(request, env);
+  assert.equal(response.headers.get("location"), "https://" + azure + "/asset?signature=a%20b");
+});

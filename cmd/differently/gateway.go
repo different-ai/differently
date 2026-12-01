@@ -82,6 +82,7 @@ func gatewayCmd() *cobra.Command {
 	root := &cobra.Command{Use: "gateway", Short: "Manage the hosted sandbox browser gateway"}
 	var opts gatewayDeployOptions
 	var apply, login, dryRun bool
+	var exportDir string
 	cmd := &cobra.Command{
 		Use: "deploy", Args: cobra.NoArgs, Short: "Plan or deploy the Cloudflare Worker with Wrangler",
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -93,6 +94,20 @@ func gatewayCmd() *cobra.Command {
 				return err
 			}
 			fmt.Fprintln(cmd.OutOrStdout(), string(config))
+			if exportDir != "" {
+				if err := os.Mkdir(exportDir, 0o700); err != nil {
+					return fmt.Errorf("create gateway bundle directory: %w", err)
+				}
+				if err := writeGatewayBundle(exportDir, config); err != nil {
+					// Only these paths in the freshly created directory belong to us.
+					_ = os.Remove(filepath.Join(exportDir, "wrangler.json"))
+					_ = os.Remove(filepath.Join(exportDir, "worker.mjs"))
+					_ = os.Remove(exportDir)
+					return err
+				}
+				fmt.Fprintln(cmd.OutOrStdout(), "Wrote Worker and configuration to", exportDir)
+				return nil
+			}
 			if !apply && !dryRun {
 				fmt.Fprintln(cmd.OutOrStdout(), "Plan only. Use --apply to deploy this Worker and its wildcard route.")
 				return nil
@@ -111,9 +126,19 @@ func gatewayCmd() *cobra.Command {
 	f.BoolVar(&apply, "apply", false, "Apply the displayed plan with Wrangler")
 	f.BoolVar(&login, "login", false, "Run interactive Wrangler login before deployment")
 	f.BoolVar(&dryRun, "dry-run", false, "Compile with Wrangler without uploading a Worker")
-	cmd.MarkFlagsMutuallyExclusive("apply", "dry-run")
+	f.StringVar(&exportDir, "export-dir", "", "Write a credential-free Worker project to a new directory")
+	cmd.MarkFlagsMutuallyExclusive("apply", "dry-run", "export-dir")
 	root.AddCommand(cmd)
 	return root
+}
+
+func writeGatewayBundle(dir string, config []byte) error {
+	for name, content := range map[string][]byte{"wrangler.json": config, "worker.mjs": gateway.Worker} {
+		if err := os.WriteFile(filepath.Join(dir, name), content, 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func runWrangler(cmd *cobra.Command, config []byte, apply, login, dryRun bool) error {
@@ -133,10 +158,8 @@ func runWrangler(cmd *cobra.Command, config []byte, apply, login, dryRun bool) e
 		return err
 	}
 	defer os.RemoveAll(dir)
-	for name, content := range map[string][]byte{"wrangler.json": config, "worker.mjs": gateway.Worker} {
-		if err := os.WriteFile(filepath.Join(dir, name), content, 0o600); err != nil {
-			return err
-		}
+	if err := writeGatewayBundle(dir, config); err != nil {
+		return err
 	}
 	run := func(args ...string) error {
 		child := exec.CommandContext(cmd.Context(), wrangler, args...)
