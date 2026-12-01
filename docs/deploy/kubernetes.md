@@ -13,13 +13,9 @@ documented.** Differently's chart has been installed on real clusters against
 a live OpenSandbox server: single-node k3s on Azure
 ([one Linux VM](single-vm.md), 2026-10-28 and 29) and two-node k3s on Azure
 ([azure-vms.md](azure-vms.md), 2026-10-29). Not run: this page's steps in
-this order, managed clusters (EKS, GKE, AKS) and node drains. The last
-recorded install on a cluster was on 2026-10-29, with pre-release code; the
-only published release recorded as installed on one is `v0.1.0-alpha.1`.
-Since then CI has linted and rendered the chart (`helm lint`, and
-`helm template` with each value set in `deploy/helm/differently/ci/`)
-without installing it; the [changelog](../../CHANGELOG.md) says what ran for
-each release.
+this order, managed clusters (EKS, GKE, AKS) and node drains.
+
+On November 30, the published **v0.1.0-rc.1** chart and images ran on local Ubuntu arm64 with k3s, OpenSandbox 1.2.0 and separate PostgreSQL. Both replicas became Ready. Upgrading a populated alpha.9 release and rolling it back preserved its running sandbox and data. [Release readiness](https://github.com/different-ai/differently/blob/pre-release/docs/release/v0.1.0-readiness.md)
 
 The examples use namespace `differently`, release `dly` and the chart from a
 checkout of this repository (`deploy/helm/differently`). The resources are

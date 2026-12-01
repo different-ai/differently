@@ -6,6 +6,7 @@
 # there after the stack is recreated.
 #
 #   test/compose/check.sh                  the published image the file names
+#   test/compose/check.sh --sqlite         exercise the SQLite store on the same volume
 #   test/compose/check.sh --static         only the checks that need no Docker
 #   test/compose/check.sh --default-image  print the image the file names
 #
@@ -129,7 +130,15 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 cd "$work"
-cp "$file" compose.yaml # the one file a user downloads
+driver=file
+backup_record=store/audit.jsonl
+if [ "${1:-}" = "--sqlite" ]; then
+	driver=sqlite
+	backup_record=sqlite/differently.db
+	sed 's/^        driver: file$/        driver: sqlite/' "$file" > compose.yaml
+else
+	cp "$file" compose.yaml # the one file a user downloads
+fi
 cli() { docker compose exec -T server differently "$@"; }
 # first_id PREFIX reads the first "id" with that prefix from indented JSON.
 first_id() { sed -n "s/.*\"id\": *\"\\($1_[^\"]*\\)\".*/\\1/p" | head -n 1; }
@@ -250,7 +259,7 @@ services=$(docker compose config --services | sort | tr '\n' ' ')
 docker compose exec -T server differently-server version >/dev/null
 docker volume inspect "${COMPOSE_PROJECT_NAME}_differently-data" >/dev/null || fail "the differently-data volume is missing"
 # The start line is JSON in the container and text on a terminal.
-docker compose logs server 2>&1 | grep -q -e '"store":"file"' -e 'store=file' || fail "the server did not start on the file store"
+docker compose logs server 2>&1 | grep -q -e "\"store\":\"$driver\"" -e "store=$driver" || fail "the server did not start on the $driver store"
 echo "services: $services"
 
 step "state survives removing and recreating the containers"
@@ -266,7 +275,7 @@ step "the backup in the guide gives a copy of the records"
 docker compose stop server >/dev/null
 docker compose cp server:/var/lib/differently ./differently-backup >/dev/null
 docker compose start server >/dev/null
-[ -s differently-backup/store/audit.jsonl ] || fail "the backup has no audit log: $(ls -R differently-backup 2>&1 | head -20)"
-echo "backed up: $(ls differently-backup/store | tr '\n' ' ')"
+[ -s "differently-backup/$backup_record" ] || fail "the backup is missing $backup_record"
+echo "backed up $backup_record"
 
 step "ok"
