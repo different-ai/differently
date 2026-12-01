@@ -1,0 +1,15 @@
+config:
+  workspaces:
+    driver: s3
+    endpoint: https://objects.example.test
+    bucket: differently-workspaces
+    prefix: portable
+    region: us-east-1
+    credentialRef: env:DIFFERENTLY_WORKSPACE_S3
+server:
+  extraEnv:
+    - name: DIFFERENTLY_WORKSPACE_S3
+      valueFrom:
+        secretKeyRef:
+          name: differently-workspace-s3
+          key: credentials.json

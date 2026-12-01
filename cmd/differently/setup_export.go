@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/different-ai/differently/internal/cloudadmin"
 	"github.com/different-ai/differently/pkg/client"
 	"github.com/spf13/cobra"
 	"sigs.k8s.io/yaml"
@@ -53,8 +54,8 @@ func exportPlacement(ctx context.Context, c *client.Client) ([]byte, error) {
 }
 
 func setupCmd() *cobra.Command {
-	root := &cobra.Command{Use: "setup", Short: "Work with the installation's placement configuration"}
-	root.AddCommand(helmValuesCmd(), providerConnectCmd(), &cobra.Command{Use: "export", Short: "Print pools, templates and global placement policy as setup YAML", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+	root := &cobra.Command{Use: "setup", Short: "Configure installation placement, providers and workspace storage"}
+	root.AddCommand(helmValuesCmd(), providerConnectCmd(), workspaceStorageCmd(cloudadmin.NewWorkspaceStorage()), &cobra.Command{Use: "export", Short: "Print pools, templates and global placement policy as setup YAML", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		b, err := exportPlacement(cmd.Context(), cli())
 		if err != nil {
 			return err

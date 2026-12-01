@@ -1,9 +1,7 @@
 package server
 
 import (
-	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -14,30 +12,6 @@ import (
 	"github.com/different-ai/differently/internal/workspace"
 	"github.com/different-ai/differently/pkg/api"
 )
-
-func (s *Server) configureWorkspaces() error {
-	cfg := s.Config.Workspaces
-	if cfg == nil || s.Workspaces != nil {
-		return nil
-	}
-	if strings.HasPrefix(cfg.CredentialRef, "secret:") && s.Secrets == nil {
-		return fmt.Errorf("workspace storage requires the secrets sealing key")
-	}
-	value, err := CredentialResolver(s.Store, s.Secrets)(cfg.CredentialRef)
-	var cred struct {
-		AccessKey string
-		SecretKey string
-	}
-	if err != nil || json.Unmarshal([]byte(value), &cred) != nil || cred.AccessKey == "" || cred.SecretKey == "" {
-		return fmt.Errorf("cannot load workspace storage credential as JSON with accessKey and secretKey")
-	}
-	region := cfg.Region
-	if region == "" {
-		region = "us-east-1"
-	}
-	s.Workspaces = &workspace.Repository{Objects: workspace.NewS3(cfg.Endpoint, region, cfg.Bucket, cfg.Prefix+"/"+s.Installation, cred.AccessKey, cred.SecretKey)}
-	return nil
-}
 
 func (s *Server) workspaceRoutes(authed func(string, handlerFunc), public func(string, http.HandlerFunc)) {
 	authed("POST /v1/workspace-seeds", s.workspaceBeginSeed)

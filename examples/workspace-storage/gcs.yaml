@@ -1,0 +1,15 @@
+config:
+  workspaces:
+    driver: gcs
+    bucket: differently-workspaces-example
+    prefix: differently-workspaces
+    region: us-central1
+    signer: differently-storage@example-project.iam.gserviceaccount.com
+serviceAccount:
+  name: differently-storage
+  annotations:
+    iam.gke.io/gcp-service-account: differently-storage@example-project.iam.gserviceaccount.com
+networkPolicy:
+  server:
+    egress:
+      gkeWorkloadIdentity: true

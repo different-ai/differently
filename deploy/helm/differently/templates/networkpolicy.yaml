@@ -92,14 +92,27 @@ spec:
         {{- end }}
       {{- end }}
     {{- end }}
-    {{- if or $providers $configExternal $egress.runtimeProviders }}
-    # External providers ({{ range $i, $p := $providers }}{{ if $i }}, {{ end }}{{ $p.kind }}{{ end }}{{ range $i, $n := $configExternal }}{{ if or $i $providers }}, {{ end }}{{ $n }}{{ end }}{{ if $egress.runtimeProviders }}{{ if or $providers $configExternal }}, {{ end }}added at runtime{{ end }})
+    {{- if or $providers $configExternal $egress.runtimeProviders .Values.config.workspaces }}
+    # External providers, workspace storage and cloud signing APIs
     - ports:
         - {port: 443, protocol: TCP}
       to:
         {{- range $egress.providerCIDRs }}
         - ipBlock: {cidr: {{ . | quote }}}
         {{- end }}
+    {{- end }}
+    {{- if $egress.gkeWorkloadIdentity }}
+    # GKE Workload Identity metadata server (Dataplane V2 and Calico)
+    - to:
+        - ipBlock: {cidr: "169.254.169.254/32"}
+      ports:
+        - {port: 80, protocol: TCP}
+        - {port: 8080, protocol: TCP}
+    - to:
+        - ipBlock: {cidr: "169.254.169.252/32"}
+      ports:
+        - {port: 987, protocol: TCP}
+        - {port: 988, protocol: TCP}
     {{- end }}
     {{- with $egress.extra }}
     {{- toYaml . | nindent 4 }}

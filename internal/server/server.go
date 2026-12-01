@@ -82,7 +82,7 @@ func New(cfg config.Config, st store.Store, pm *pools.Manager, sch *scheduler.Sc
 // config-declared pools. In dev mode it also creates a default organization
 // and project and writes a local operator token file.
 func (s *Server) Bootstrap(ctx context.Context) error {
-	if err := s.configureWorkspaces(); err != nil {
+	if err := s.configureWorkspaces(ctx); err != nil {
 		return err
 	}
 	if (s.gatewayDomain != "" || s.gatewayCredential != "") && !s.gatewayEnabled() {
