@@ -68,10 +68,6 @@ state() {
     {uid: .metadata.uid, generation: .metadata.generation, ready: .status.readyReplicas}'
 }
 original=$(state)
-python3 deploy/github-actions/deploy.py deploy "${target[@]}"
-[[ "$(state)" == "$original" ]]
-echo '{"converged":true}'
-
 kubectl --context "$context" -n differently port-forward svc/differently-server :8080 >"$tmp/forward.log" 2>&1 &
 forward=$!
 for _ in $(seq 20); do
@@ -86,4 +82,11 @@ DIFFERENTLY_PROJECT=$("$tmp/differently" -o json admin org create ci | jq -er '.
 export DIFFERENTLY_PROJECT
 DIFFERENTLY_API_KEY=$("$tmp/differently" -o json key create ci --key-project "$DIFFERENTLY_PROJECT" \
   --ttl-hours 1 | jq -er '.token')
-python3 deploy/github-actions/deploy.py verify --cli "$tmp/differently" --pool opensandbox
+verify() {
+  python3 deploy/github-actions/deploy.py verify --cli "$tmp/differently" --pool opensandbox
+}
+verify
+python3 deploy/github-actions/deploy.py deploy "${target[@]}"
+[[ "$(state)" == "$original" ]]
+echo '{"converged":true}'
+verify

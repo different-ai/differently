@@ -1,6 +1,11 @@
 name: Deploy Differently
 
 on:
+  pull_request:
+    paths:
+      - 'infra/differently/**'
+      - '.github/workflows/differently.yml'
+      - 'deploy/github-actions/**'
   workflow_dispatch:
     inputs:
       cloud:
@@ -23,6 +28,8 @@ permissions:
 env:
   CHART_VERSION: 0.1.0-rc.1
   CHART_SHA: 41aeb065067a86a03e42a2c72dc60567bae6ebe9a679d386d118c7787e92b971
+  CHART_PATH: ""
+  CLI_VERSION: 0.1.0-rc.1
   CLI_SHA: 07c08edd4cb2720e9328452dd1ec099a33fe0d59f72166fa4799675e5568482f
   VALUES: infra/differently/values.yaml
   RELEASE: differently
@@ -48,7 +55,7 @@ jobs:
 
   deploy:
     needs: plan
-    if: inputs.rollout
+    if: github.event_name == 'workflow_dispatch' && inputs.rollout
     timeout-minutes: 25
     environment: differently-${{ inputs.cloud }}
     concurrency:

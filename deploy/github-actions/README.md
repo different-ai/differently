@@ -14,8 +14,11 @@ Azure, choose `gcp` and set `DIFFERENTLY_SMOKE_POOLS` to `gcp azure`.
    `VALUES` in the workflow. [values.example.yaml](values.example.yaml) shows
    one SQLite control plane with an existing PVC and a private OpenSandbox
    API. Set the release and namespace in the workflow. It pins the public
-   release chart and the Linux x64 CLI by SHA-256. Change the version and both
-   digests together when selecting a new release.
+   release chart and the Linux x64 CLI by SHA-256. Update each version with
+   its matching digest. For a chart built by your setup flow, set
+   `CHART_PATH` to its reviewed archive in the checkout and pin that
+   archive's version and digest in `CHART_VERSION` and `CHART_SHA`.
+   If you use a different values path, update the pull request path filter.
 2. Arrange the runtime, dedicated namespace, PVC if required, network paths
    and referenced Kubernetes Secrets first. Apply the same prerequisites as
    you would with Helm locally. Keep only Secret names and keys in the
@@ -23,11 +26,12 @@ Azure, choose `gcp` and set `DIFFERENTLY_SMOKE_POOLS` to `gcp azure`.
    Helm stores values in its release history.
 3. Create a GitHub Environment for each target you use, named
    `differently-azure` or `differently-gcp`. Set allowed deployment branches
-   and reviewers there. Keep the manual trigger or choose your own trigger
-   and rollout policy. Restrict access to the private runner group to
+   and reviewers there. Pull requests that change deployment files run the
+   offline plan. Deployments use manual dispatch. Adjust those triggers
+   and rollout settings to match your repository's process. Restrict access to the private runner group to
    repositories that own the corresponding deployment.
 4. Configure the cloud trust and cluster access below. Dispatch the workflow
-   with rollout off to run a credential-free offline validation. After review,
+   with rollout off to run the credential-free offline plan on demand. After review,
    dispatch the reviewed ref with rollout on. The deploy job repeats
    validation, runs a server-side dry run, installs or upgrades the release,
    and waits for readiness. A separate smoke step checks the configured pools.
@@ -121,7 +125,11 @@ access before applying.
 The automated acceptance workflow uses a disposable kind cluster and a
 local OpenSandbox Docker runtime. To demonstrate the live cross-cloud
 environment, the integration owner needs an approved GKE deployment
-Environment, private runner access, reviewed demo values with a reachable
-image and pre-existing prerequisites, and a project smoke credential.
+Environment, a private runner, and a project smoke credential. Use the
+demo's packaged chart and reviewed values, and pre-stage the same server
+image, PVC, Secrets, runtimes and network bridge as the local demo install.
+The demo's chart was packaged as `0.1.0-demo.c872150` from Differently
+commit `c872150`. Its control plane runs in GCP's `us-central1` and its
+Azure runtime is in `eastus`.
 Dispatch with `DIFFERENTLY_SMOKE_POOLS=gcp azure`, then dispatch the same ref
 and inputs again. Pair the run summaries with the two pool results.

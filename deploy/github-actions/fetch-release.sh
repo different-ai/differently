@@ -2,21 +2,30 @@
 set -euo pipefail
 
 : "${CHART_VERSION:?Set CHART_VERSION}" "${RUNNER_TEMP:?Set RUNNER_TEMP}"
-base="https://github.com/different-ai/differently/releases/download/v${CHART_VERSION}"
+base="https://github.com/different-ai/differently/releases/download"
 
 download() {
-  local asset=$1 path=$2 digest=$3
+  local version=$1 asset=$2 path=$3 digest=$4
   [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
-  curl -fsSL --retry 3 --output "$path" "$base/$asset"
+  curl -fsSL --retry 3 --output "$path" "$base/v$version/$asset"
   printf '%s  %s\n' "$digest" "$path" | shasum -a 256 -c -
 }
 
 for artifact in "$@"; do
   case "$artifact" in
-    chart) download "differently-${CHART_VERSION}.tgz" "$RUNNER_TEMP/differently.tgz" "${CHART_SHA:?Set CHART_SHA}" ;;
+    chart)
+      : "${CHART_SHA:?Set CHART_SHA}"
+      if [[ -n "${CHART_PATH:-}" ]]; then
+        cp -- "$CHART_PATH" "$RUNNER_TEMP/differently.tgz"
+      else
+        download "$CHART_VERSION" "differently-${CHART_VERSION}.tgz" "$RUNNER_TEMP/differently.tgz" "$CHART_SHA"
+      fi
+      ;;
     cli)
-      download "differently_v${CHART_VERSION}_linux_amd64.tar.gz" "$RUNNER_TEMP/differently.tar.gz" "${CLI_SHA:?Set CLI_SHA}"
-      tar -xzOf "$RUNNER_TEMP/differently.tar.gz" "differently_v${CHART_VERSION}_linux_amd64/differently" > "$RUNNER_TEMP/differently"
+      : "${CLI_VERSION:?Set CLI_VERSION}"
+      archive="differently_v${CLI_VERSION}_linux_amd64"
+      download "$CLI_VERSION" "$archive.tar.gz" "$RUNNER_TEMP/differently.tar.gz" "${CLI_SHA:?Set CLI_SHA}"
+      tar -xzOf "$RUNNER_TEMP/differently.tar.gz" "$archive/differently" > "$RUNNER_TEMP/differently"
       chmod 0755 "$RUNNER_TEMP/differently"
       ;;
     *) exit 2 ;;
