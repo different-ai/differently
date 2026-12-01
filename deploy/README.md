@@ -16,12 +16,13 @@ Use Helm for the control plane and runtime releases. Keep reviewed values and or
 
 The two clouds host sandbox pools. The only Helm deployment target for this demo is its GCP k3s control plane. Use the `private-kubernetes` workflow option, with `DIFFERENTLY_SMOKE_POOLS=gcp azure`. For managed Kubernetes, the separate AKS and GKE OIDC paths still need live acceptance. [Workflow adoption guide](github-actions/README.md)
 
-1. Recreate the [demo](demo/cross-cloud/README.md#bring-up) in an approved cloud window. Start with both pools healthy and accepting work. The previous live environments were torn down.
-2. In the private deployment repository, pin the chart archive from the demo build and its SHA-256. Use `control.yaml` as the base and the **new session’s** `bridge-values.yaml` as the override. The bridge points to the current GCP node and must match its EndpointSlice. Keep the runtime releases, PVC, Secrets, bridge and preloaded image in place throughout both runs.
-3. Use the `differently-private-kubernetes` Environment and a private Linux runner with a namespace-scoped kubeconfig. Set the smoke URL and project there and use a short-lived project key. Check that the runner can reach both APIs before dispatch.
-4. Dispatch once with rollout enabled. Record the GitHub run URL, chart and values digests, Helm revision and per-pool cleanup. Dispatch again on the same reviewed ref and inputs. Confirm the second run preserves the workload configuration and verifies both pools again.
-5. Remove the temporary runner and smoke credentials, then run the [cloud teardown](demo/cross-cloud/README.md#teardown).
+Follow the [private runner setup, two dispatches, and cleanup](demo/cross-cloud/actions.md) to reproduce the live run.
 
-On December 1, 2026, two private GitHub Actions dispatches used the same reviewed commit, pinned demo chart, base values and bridge override. They advanced Helm from revision 1 to 2 to 3. Each run created, executed in, and confirmed termination of a distinct sandbox in each cloud. The server Deployment UID, generation and pod template stayed stable between the two runs. Cleanup revoked the smoke key and removed the temporary runners and their namespace access. Operators with access to the private deployment repository can open the run receipts. [First dispatch](https://github.com/different-ai/differently-demo-actions/actions/runs/46750828907) · [Repeat dispatch](https://github.com/different-ai/differently-demo-actions/actions/runs/46751399590)
+| Successful live dispatch | Helm revision | Sandbox checks |
+| --- | ---: | --- |
+| [First dispatch](https://github.com/different-ai/differently-demo-actions/actions/runs/46750828907) | 2 | GCP and Azure each executed a command and reached `terminated`. |
+| [Repeat dispatch](https://github.com/different-ai/differently-demo-actions/actions/runs/46751399590) | 3 | Both pools passed again. The server Deployment UID, generation, and spec stayed the same. |
+
+The links require access to the private demo repository. Both runs on December 1, 2026 used the same commit, chart archive, and ordered Helm values.
 
 The optional GitHub App is a design proposal for creating adoption PRs. [App proposal](github-actions/github-app.md)
