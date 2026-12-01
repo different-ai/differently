@@ -125,8 +125,13 @@ func TestFreestyleConnectBrowserSelectionAndRecovery(t *testing.T) {
 					}
 					return []byte(`{"teams":[{"teamId":"one"},{"teamId":"two","name":"Second","accountId":"acct-two"}]}`), nil
 				case "login":
-					session = scenario != "browser canceled"
-					return nil, errors.New("browser closed or CLI could not choose a default team")
+					// A canceled re-login must never fall back to an old
+					// session that became available while the browser was open.
+					session = true
+					if scenario == "browser canceled" {
+						return nil, errors.New("browser closed")
+					}
+					return []byte(`{}`), nil
 				case "whoami":
 					if !slices.Equal(args, []string{"whoami", "--team", "two", "--output", "json"}) {
 						t.Fatal("whoami used wrong team")
@@ -164,6 +169,9 @@ func TestFreestyleConnectBrowserSelectionAndRecovery(t *testing.T) {
 				}
 			} else if err == nil || minted {
 				t.Fatalf("expected no mint, got error %v and calls %v", err, calls)
+			}
+			if scenario == "browser canceled" && len(calls) != 3 {
+				t.Fatalf("canceled login used the old session: %v", calls)
 			}
 			if strings.Contains(out.String()+hint, "privatefixture") || (err != nil && strings.Contains(err.Error(), "privatefixture")) {
 				t.Fatal("provider key leaked")

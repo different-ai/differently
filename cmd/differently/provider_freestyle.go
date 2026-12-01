@@ -100,13 +100,11 @@ func connectFreestyle(ctx context.Context, prompt connectPrompt, run freestyleCo
 		login, cancel := context.WithTimeout(ctx, 11*time.Minute)
 		_, err := run(login, prompt.out, "login", "--output", "json")
 		cancel()
-		// Login can save the refresh credential before team selection exits.
-		// A fresh successful team listing is the session check.
-		if ctx.Err() != nil || freestyleJSON(ctx, run, &list, "team", "list") != nil {
-			return "", "", errors.New("Freestyle browser sign-in did not complete; rerun to try again")
+		if err != nil || ctx.Err() != nil {
+			return "", "", errors.New("Freestyle browser sign-in did not complete; rerun to check for a saved session or try again")
 		}
-		if err != nil {
-			fmt.Fprintln(prompt.out, "Freestyle saved a session. Continue by selecting a team here.")
+		if err := freestyleJSON(ctx, run, &list, "team", "list"); err != nil {
+			return "", "", errors.New("could not load teams for the new Freestyle session; rerun to try again")
 		}
 	}
 	if len(list.Teams) == 0 {
