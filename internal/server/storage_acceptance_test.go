@@ -203,6 +203,20 @@ func TestStorageWorkspaceAcceptance(t *testing.T) {
 	if l := preview.StorageLocality; l == nil || l.CrossRegion == nil || !*l.CrossRegion || len(l.Options) != 3 {
 		t.Fatalf("incorrect workspace locality: %+v", preview.StorageLocality)
 	}
+	scope := "project:" + project
+	if err := h.store.PutPolicy(ctx, api.PlacementPolicy{Scope: scope, Storage: &api.StorageRequirements{Pool: "us-gcs"}}); err != nil {
+		t.Fatal(err)
+	}
+	preview = api.SandboxPreview{}
+	h.must(200, "POST", "/v1/sandboxes/preview", key, api.PreviewSandboxRequest{
+		WorkspaceID: ws.ID, CreateSandboxRequest: api.CreateSandboxRequest{Placement: &api.Placement{AllowedPools: []string{"gcp-exec"}}},
+	}, &preview)
+	if preview.Refusal == nil || preview.StorageLocality.Options[0].Eligible || !preview.StorageLocality.Options[1].Eligible {
+		t.Fatalf("preview must refuse keeping a disallowed home while offering migration: %+v", preview)
+	}
+	if err = h.store.DeletePolicy(ctx, scope); err != nil {
+		t.Fatal(err)
+	}
 	go h.api.RunWorkspaces(ctx)
 	work := func(kind, pool, copy string) api.WorkspaceOperation {
 		t.Helper()

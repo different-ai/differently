@@ -133,6 +133,11 @@ func (s *Server) previewSandbox(w http.ResponseWriter, r *http.Request, p auth.P
 				writeJSON(w, http.StatusOK, out)
 				return nil
 			}
+			if len(locality.Options) > 0 && !locality.Options[0].Eligible {
+				out.Refusal = api.Errorf(api.CodeNoEligiblePool, "the writable storage home is no longer eligible; select an approved migration destination")
+				writeJSON(w, http.StatusOK, out)
+				return nil
+			}
 			break
 		}
 	}

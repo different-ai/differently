@@ -174,6 +174,11 @@ func (s *Server) workspaceDestination(ctx context.Context, p auth.Principal, ws 
 		if a.Status != "active" || a.WorkspaceID != ws.ID {
 			return store.SandboxRecord{}, store.Admission{}, api.Errorf(api.CodeConflict, "storage allocation is not active for this workspace")
 		}
+		home := a.Home
+		home.Enabled = true
+		if err := s.storageDestinationAllowed(ctx, t, a, home); err != nil {
+			return store.SandboxRecord{}, store.Admission{}, err
+		}
 		if a.CoLocation == "require" {
 			target, err := s.Store.GetPool(ctx, op.Pool)
 			if err != nil {

@@ -219,9 +219,18 @@ func (s *Server) workspaceComputeLocality(ctx context.Context, t storage.Tenant,
 		out.CrossCloud = &cross
 	}
 	keep := api.StorageLocalityOption{Mode: "keep", Pool: a.Home, Eligible: true}
+	home := a.Home
+	home.Enabled = true
+	if err := s.storageDestinationAllowed(ctx, t, a, home); err != nil {
+		if !api.IsCode(err, api.CodeNoEligiblePool) {
+			return out, err
+		}
+		keep.Eligible = false
+		keep.Reasons = append(keep.Reasons, api.AsError(err).Details["reasons"])
+	}
 	if a.CoLocation == "require" && (out.CrossRegion == nil || *out.CrossRegion) {
 		keep.Eligible = false
-		keep.Reasons = []string{"compute co-location is required"}
+		keep.Reasons = append(keep.Reasons, "compute co-location is required")
 	}
 	out.Options = append(out.Options, keep)
 	for _, p := range s.Storage.Pools() {
