@@ -345,6 +345,24 @@ form.addEventListener("submit", async (event) => {
 });
 form.addEventListener("input", (event) => {
   if (event.target === providerKey) return;
+  if (
+    event.target.name === "cloud" &&
+    ["azure", "gcp"].includes(event.target.value)
+  ) {
+    form.querySelector("[name=execution][value=opensandbox]").checked = true;
+    setting("privateRuntime").value = "kubernetes";
+    setting("fastSandboxTemplate").value = "";
+    setting("sharedKernel").checked = false;
+    for (const field of [
+      "account",
+      "region",
+      "context",
+      "openSandboxURL",
+      "runtimeSecret",
+    ]) {
+      setting(field).value = "";
+    }
+  }
   plan = undefined;
   clearTimeout(jobTimer);
   review.hidden = true;
