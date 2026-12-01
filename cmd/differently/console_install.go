@@ -271,6 +271,7 @@ func forwardInstalled(ctx, owner context.Context, p installRequest) (settings, e
 	}
 	address := make(chan string, 1)
 	go func() {
+		defer cancel()
 		scanner := bufio.NewScanner(output)
 		sent := false
 		for scanner.Scan() {

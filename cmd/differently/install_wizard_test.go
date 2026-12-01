@@ -6,12 +6,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/different-ai/differently/pkg/api"
 	"sigs.k8s.io/yaml"
 )
 
@@ -244,5 +248,81 @@ func TestInstallRejectsMissingPrivateRuntimeBeforeApplyingResources(t *testing.T
 	}
 	if err := deployInstall(t.Context(), plan, "", settings{}, func(string) {}); err == nil || !strings.Contains(err.Error(), "OpenSandbox runtime service is required") {
 		t.Fatalf("missing runtime did not produce an actionable error: %v", err)
+	}
+}
+
+func TestInstallExistingProviderOnlyRoutesWithExplicitOptIn(t *testing.T) {
+	for _, provider := range []string{"daytona", "freestyle"} {
+		t.Run(provider, func(t *testing.T) {
+			credential := onboardingSecretName(provider, provider)
+			var update api.PlacementPolicy
+			var enabled bool
+			var mu sync.Mutex
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
+				w.Header().Set("Content-Type", "application/json")
+				send := func(value any) { _ = json.NewEncoder(w).Encode(value) }
+				switch r.Method + " " + r.URL.Path {
+				case "GET /v1/admin/pools/" + provider:
+					send(api.Pool{Name: provider, Adapter: provider, Trust: api.TrustExternal, Enabled: enabled,
+						CredentialRef: "secret:" + credential, Capabilities: []string{"exec"}, Health: &api.PoolHealth{Status: "healthy"}})
+				case "GET /v1/admin/secrets":
+					send(api.List[api.Secret]{Items: []api.Secret{{Name: credential}}})
+				case "GET /v1/policies":
+					send(api.List[api.PlacementPolicy]{Items: []api.PlacementPolicy{{Scope: "global",
+						External: api.ExternalNever, DeniedPools: []string{"restricted"}}}})
+				case "PATCH /v1/admin/pools/" + provider:
+					var body struct {
+						Enabled        bool
+						MaxConcurrency int
+					}
+					if err := json.NewDecoder(r.Body).Decode(&body); err != nil || !body.Enabled || body.MaxConcurrency != 3 {
+						t.Errorf("bad provider enable or limits: %+v, %v", body, err)
+					}
+					enabled = body.Enabled
+					send(api.Pool{})
+				case "PUT /v1/policies/global":
+					if err := json.NewDecoder(r.Body).Decode(&update); err != nil {
+						t.Error(err)
+					}
+					send(update)
+				default:
+					t.Errorf("unexpected operation %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(404)
+				}
+			}))
+			defer server.Close()
+			connection := settings{URL: server.URL, APIKey: "local-fixture"}
+			for _, mode := range []string{"connect", "overflow", "only"} {
+				req := wizardExample("existing", provider)
+				req.ExistingMode = mode
+				plan, err := makeInstallPlan(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := deployInstall(t.Context(), plan, "", connection, func(string) {}); err != nil {
+					t.Fatal(err)
+				}
+				mu.Lock()
+				checkedEnabled, checkedPolicy := enabled, update
+				mu.Unlock()
+				switch mode {
+				case "connect":
+					if checkedEnabled || checkedPolicy.Scope != "" {
+						t.Fatal("connection enabled placement")
+					}
+				case "overflow":
+					if !checkedEnabled || checkedPolicy.External != api.ExternalOverflow || len(checkedPolicy.ExternalPools) != 1 {
+						t.Fatalf("overflow not explicitly selected: %+v", checkedPolicy)
+					}
+				case "only":
+					if checkedPolicy.External != api.ExternalAllowed || len(checkedPolicy.AllowedPools) != 1 || checkedPolicy.AllowedPools[0] != provider ||
+						len(checkedPolicy.DeniedPools) != 1 {
+						t.Fatalf("external-only routing lost existing policy or selected wrong pool: %+v", checkedPolicy)
+					}
+				}
+			}
+		})
 	}
 }

@@ -9,12 +9,21 @@ const providerKey = document.getElementById("provider-key");
 let discovery, plan, jobTimer;
 
 async function api(path, data) {
-  const response = await fetch("/local/install/" + path, data === undefined ? {} : {
-    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(data),
-  });
+  const response = await fetch(
+    "/local/install/" + path,
+    data === undefined
+      ? {}
+      : {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(data),
+        },
+  );
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
-    throw new Error(error.message || "Request failed (" + response.status + ")");
+    throw new Error(
+      error.message || "Request failed (" + response.status + ")",
+    );
   }
   return response;
 }
@@ -24,14 +33,20 @@ function fail(error) {
   problem.textContent = error.message;
 }
 
-function resetProblem() { problem.hidden = true; }
-function setting(name) { return form.elements.namedItem(name); }
-function chosen(name) { return new FormData(form).get(name) || ""; }
+function resetProblem() {
+  problem.hidden = true;
+}
+function setting(name) {
+  return form.elements.namedItem(name);
+}
+function chosen(name) {
+  return new FormData(form).get(name) || "";
+}
 
 function refreshOptions() {
   const cloud = chosen("cloud");
   const execution = chosen("execution");
-  const host = discovery?.hosts.find(item => item.platform === cloud);
+  const host = discovery?.hosts.find((item) => item.platform === cloud);
   const existing = cloud === "existing";
   document.getElementById("run-opensandbox").hidden = existing;
   if (existing && execution === "opensandbox") {
@@ -43,7 +58,8 @@ function refreshOptions() {
   document.getElementById("kvm").hidden = !privatePool;
   document.getElementById("overflow-label").hidden = !privatePool || existing;
   if (!privatePool) setting("overflow").value = "";
-  document.getElementById("credentials").hidden = privatePool && !chosen("overflow");
+  document.getElementById("credentials").hidden =
+    privatePool && !chosen("overflow");
   connection.replaceChildren();
   if (host) {
     const description = document.createElement("p");
@@ -52,12 +68,16 @@ function refreshOptions() {
     if (host.installed && !host.signedIn) {
       const signIn = document.createElement("button");
       signIn.type = "button";
-      signIn.textContent = "Sign in to " + (cloud === "gcp" ? "Google Cloud" : "Azure");
+      signIn.textContent =
+        "Sign in to " + (cloud === "gcp" ? "Google Cloud" : "Azure");
       signIn.addEventListener("click", async () => {
         try {
           await api("login/" + cloud, {});
-          description.textContent = "Complete sign-in in the browser, then refresh connections.";
-        } catch (error) { fail(error); }
+          description.textContent =
+            "Complete sign-in in the browser, then refresh connections.";
+        } catch (error) {
+          fail(error);
+        }
       });
       connection.append(signIn);
     }
@@ -67,10 +87,12 @@ function refreshOptions() {
   for (const item of host?.targets || []) {
     const option = new Option(item.name + " · " + item.region, item.context);
     option.dataset.region = item.region;
+    option.dataset.kvm = item.kvm || "";
     option.dataset.installations = (item.installations || []).join(",");
     target.add(option);
   }
-  if ([...target.options].some(o => o.value === previous)) target.value = previous;
+  if ([...target.options].some((o) => o.value === previous))
+    target.value = previous;
   document.getElementById("target-field").hidden = target.options.length === 0;
   if (host?.account) setting("account").value = host.account;
   if (target.selectedOptions.length) {
@@ -81,9 +103,22 @@ function refreshOptions() {
       const found = document.createElement("p");
       found.textContent = "Existing Differently installs: " + names;
       connection.append(found);
-      if (setting("name").value === "differently" && !names.includes(",")) setting("name").value = names;
+      if (setting("name").value === "differently" && !names.includes(","))
+        setting("name").value = names;
     }
   }
+  describeKVM();
+}
+
+function describeKVM() {
+  const mode = target.selectedOptions[0]?.dataset.kvm || "";
+  const element = document.getElementById("kvm");
+  element.textContent =
+    mode === "advertised"
+      ? "This target advertises KVM. Fast Sandbox also requires a prepared VM template."
+      : mode === "unadvertised"
+        ? "KVM is not advertised by this target. Choose shared-kernel containers or a hosted provider."
+        : "Fast Sandbox needs a node with working KVM and a prepared VM template. This setup uses containers or a hosted provider.";
 }
 
 async function discover() {
@@ -92,27 +127,62 @@ async function discover() {
     discovery = await (await api("status")).json();
     for (const host of discovery.hosts) {
       const card = document.getElementById("host-" + host.platform);
-      const signIn = host.installed ? (host.signedIn ? "Signed in" : "Signed out") : "CLI missing";
-      card.querySelector("[data-status]").textContent = signIn + " · " + (host.ready ? "Ready target" : "Deploy unavailable");
+      const signIn = host.installed
+        ? host.signedIn
+          ? "Signed in"
+          : "Signed out"
+        : "CLI missing";
+      card.querySelector("[data-status]").textContent =
+        signIn + " · " + (host.ready ? "Ready target" : "Deploy unavailable");
       card.querySelector("[data-account]").textContent = host.account || "";
     }
     const existing = document.getElementById("host-existing");
-    existing.querySelector("[data-status]").textContent = discovery.existing.authenticated ? "Connected" : "Connection needed";
-    existing.querySelector("[data-account]").textContent = discovery.existing.url || "";
+    existing.querySelector("[data-status]").textContent = discovery.existing
+      .authenticated
+      ? "Connected"
+      : "Connection needed";
+    existing.querySelector("[data-account]").textContent =
+      discovery.existing.url || "";
     if (!chosen("cloud") && discovery.recommended) {
-      form.querySelector("[name=cloud][value=" + discovery.recommended + "]").checked = true;
+      form.querySelector(
+        "[name=cloud][value=" + discovery.recommended + "]",
+      ).checked = true;
     }
     refreshOptions();
-  } catch (error) { fail(error); }
+  } catch (error) {
+    fail(error);
+  }
 }
 
 function asRequest() {
-  const body = {name: chosen("name"), cloud: chosen("cloud"), execution: chosen("execution")};
-  for (const field of ["account","region","context","storageClass","runtimeSecret","providerSecret","openSandboxURL","imageTag","overflow","existingMode","nodeSelectorKey","nodeSelectorValue","serviceAccount","providerCIDRs","ingressHost","ingressClass","ingressTLSSecret"]) {
+  const body = {
+    name: chosen("name"),
+    cloud: chosen("cloud"),
+    execution: chosen("execution"),
+  };
+  for (const field of [
+    "account",
+    "region",
+    "context",
+    "storageClass",
+    "runtimeSecret",
+    "providerSecret",
+    "openSandboxURL",
+    "imageTag",
+    "overflow",
+    "existingMode",
+    "nodeSelectorKey",
+    "nodeSelectorValue",
+    "serviceAccount",
+    "providerCIDRs",
+    "ingressHost",
+    "ingressClass",
+    "ingressTLSSecret",
+  ]) {
     const value = chosen(field).trim();
     if (value) body[field] = value;
   }
-  for (const field of ["maxActive","ttl"]) {
+  for (const field of ["maxActive", "ttl"]) {
     if (chosen(field)) body[field] = Number(chosen(field));
   }
   if (setting("sharedKernel").checked) body.sharedKernel = true;
@@ -131,13 +201,35 @@ function list(id, entries) {
 
 function showPlan() {
   const request = plan.request;
-  const host = discovery?.hosts.find(item => item.platform === request.cloud);
-  const deployAllowed = request.cloud === "existing" ? discovery?.existing.authenticated :
-    host?.ready && host.account === request.account && host.targets.some(item => item.context === request.context);
+  const host = discovery?.hosts.find((item) => item.platform === request.cloud);
+  const deployAllowed =
+    request.cloud === "existing"
+      ? discovery?.existing.authenticated
+      : host?.ready &&
+        host.account === request.account &&
+        host.targets.some((item) => item.context === request.context);
   const rows = [
-    ["Installation",request.name],["Platform",{gcp:"Google Cloud",azure:"Azure",existing:"Existing control plane"}[request.cloud]],
-    ["Project or subscription", request.account],["Region",request.region],["Runtime",plan.runtime],["Isolation",plan.isolation],
-    ["Storage",plan.storage],["Maximum active",request.maxActive],["Default TTL",request.ttl+" seconds"],
+    ["Installation", request.name],
+    [
+      "Platform",
+      {
+        gcp: "Google Cloud",
+        azure: "Azure",
+        existing: "Existing control plane",
+      }[request.cloud],
+    ],
+    ["Project or subscription", request.account],
+    ["Region", request.region],
+    ["Runtime", plan.runtime],
+    ["Isolation", plan.isolation],
+    ["Storage", plan.storage],
+    [
+      "Maximum active",
+      request.cloud === "existing" && request.existingMode === "connect"
+        ? "Existing limits"
+        : request.maxActive,
+    ],
+    ["Default TTL", request.ttl + " seconds"],
   ];
   const facts = document.getElementById("facts");
   facts.replaceChildren();
@@ -152,19 +244,38 @@ function showPlan() {
   list("resources", plan.resources);
   list("prerequisites", plan.prerequisites);
   list("progress", []);
-  document.getElementById("commands").textContent = plan.commands.map(c => c.join(" ")).join("\n");
-  document.getElementById("deploy").textContent = request.cloud === "existing" ? "Connect provider" : "Deploy";
+  document.getElementById("commands").textContent = plan.commands
+    .map((c) => c.join(" "))
+    .join("\n");
+  document.getElementById("deploy").textContent =
+    request.cloud === "existing" ? "Connect provider" : "Deploy";
   document.getElementById("deploy").disabled = !deployAllowed;
-  document.getElementById("export").textContent = request.cloud === "existing" ? "Export connection plan" : "Export Helm configuration";
-  document.getElementById("manage").disabled = !deployAllowed;
-  document.getElementById("test").disabled = !deployAllowed || (request.cloud === "existing" && request.existingMode === "connect");
-  ready.textContent = deployAllowed ? "" : "Complete the account and Kubernetes prerequisites to deploy.";
+  document.getElementById("export").textContent =
+    request.cloud === "existing"
+      ? "Export connection plan"
+      : "Export Helm configuration";
+  const attached =
+    request.cloud === "existing"
+      ? deployAllowed
+      : deployAllowed &&
+        host.targets.some(
+          (item) =>
+            item.context === request.context &&
+            item.installations?.includes(request.name),
+        );
+  document.getElementById("manage").disabled = !attached;
+  document.getElementById("test").disabled =
+    !attached ||
+    (request.cloud === "existing" && request.existingMode === "connect");
+  ready.textContent = deployAllowed
+    ? ""
+    : "Complete the account and Kubernetes prerequisites to deploy.";
   review.hidden = false;
   document.getElementById("review-heading").focus();
 }
 
 function action(includeKey = false) {
-  const input = {planId: plan.id, request: plan.request};
+  const input = { planId: plan.id, request: plan.request };
   if (includeKey && providerKey.value) input.providerKey = providerKey.value;
   return input;
 }
@@ -183,31 +294,41 @@ async function pollJob() {
       ready.textContent = job.error + " Correct the issue and retry this plan.";
     } else {
       providerKey.value = "";
+      document.getElementById("manage").disabled = false;
+      document.getElementById("test").disabled =
+        plan.request.cloud === "existing" &&
+        plan.request.existingMode === "connect";
       ready.textContent = "Ready. Open management or run a test sandbox.";
     }
-  } catch (error) { fail(error); }
+  } catch (error) {
+    fail(error);
+  }
 }
 
-form.addEventListener("submit", async event => {
+form.addEventListener("submit", async (event) => {
   event.preventDefault();
   resetProblem();
   try {
-    plan = await (await api("review", {request: asRequest()})).json();
-    const saved = {...plan.request};
-    localStorage.setItem("dly-install-plan",JSON.stringify(saved));
+    plan = await (await api("review", { request: asRequest() })).json();
+    const saved = { ...plan.request };
+    localStorage.setItem("dly-install-plan", JSON.stringify(saved));
     showPlan();
-  } catch (error) { fail(error); }
+  } catch (error) {
+    fail(error);
+  }
 });
-form.addEventListener("input", event => {
+form.addEventListener("input", (event) => {
   if (event.target === providerKey) return;
   plan = undefined;
   clearTimeout(jobTimer);
   review.hidden = true;
-  if (["cloud","execution","overflow"].includes(event.target.name)) refreshOptions();
+  if (["cloud", "execution", "overflow"].includes(event.target.name))
+    refreshOptions();
 });
 target.addEventListener("change", () => {
   setting("context").value = target.value;
   setting("region").value = target.selectedOptions[0].dataset.region;
+  describeKVM();
   plan = undefined;
   review.hidden = true;
 });
@@ -222,41 +343,57 @@ document.getElementById("export").addEventListener("click", async () => {
     link.download = plan.request.name + "-install.zip";
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-  } catch (error) { fail(error); }
+  } catch (error) {
+    fail(error);
+  }
 });
-document.getElementById("deploy").addEventListener("click", async event => {
+document.getElementById("deploy").addEventListener("click", async (event) => {
   resetProblem();
   const button = event.target;
   button.disabled = true;
   try {
-    await api("deploy",action(true));
+    await api("deploy", action(true));
     ready.textContent = "Deployment started.";
     await pollJob();
-  } catch (error) { fail(error); button.disabled = false; }
+  } catch (error) {
+    fail(error);
+    button.disabled = false;
+  }
 });
 document.getElementById("manage").addEventListener("click", async () => {
-  const tab = window.open("about:blank","_blank");
+  const tab = window.open("about:blank", "_blank");
   try {
     const data = await (await api("manage", action())).json();
-    if (tab) { tab.opener = null; tab.location = data.url; }
-    else window.location.assign(data.url);
-  } catch (error) { if (tab) tab.close(); fail(error); }
+    if (tab) {
+      tab.opener = null;
+      tab.location = data.url;
+    } else window.location.assign(data.url);
+  } catch (error) {
+    if (tab) tab.close();
+    fail(error);
+  }
 });
-document.getElementById("test").addEventListener("click", async event => {
+document.getElementById("test").addEventListener("click", async (event) => {
   const button = event.target;
   button.disabled = true;
   ready.textContent = "Launching a short-lived test sandbox…";
   try {
     const result = await (await api("test", action())).json();
-    ready.textContent = "Test sandbox ran on " + result.pool + " and was deleted."
-  } catch (error) { fail(error); }
-  finally { button.disabled = false; }
+    ready.textContent =
+      "Test sandbox ran on " + result.pool + " and was deleted.";
+  } catch (error) {
+    fail(error);
+  } finally {
+    button.disabled = false;
+  }
 });
 try {
   const saved = JSON.parse(localStorage.getItem("dly-install-plan") || "{}");
-  for (const [name,value] of Object.entries(saved)) {
+  for (const [name, value] of Object.entries(saved)) {
     if (name === "cloud" || name === "execution") {
-      const item = [...form.querySelectorAll("input[type=radio]")].find(input => input.name === name && input.value === value);
+      const item = [...form.querySelectorAll("input[type=radio]")].find(
+        (input) => input.name === name && input.value === value,
+      );
       if (item) item.checked = true;
     } else if (name === "sharedKernel") {
       setting(name).checked = value === true;

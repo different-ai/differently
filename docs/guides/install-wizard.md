@@ -21,3 +21,16 @@ differently setup install deploy install-request.json --plan-id REVIEWED_PLAN_ID
 ```
 
 Use `--provider-key-file` to supply a Daytona or Freestyle API key if the referenced credential does not yet exist. Cloud authentication continues to use the local `gcloud` and `az` sessions. [Kubernetes prerequisites and deployment](../deploy/kubernetes.md) · [Keys and providers](keys-and-providers.md)
+
+## Verification
+
+The Azure and Google Cloud keyboard workflows required three explicit choices with the default private runtime: select the host, confirm shared-kernel containers, and select Deploy or Export. Review was a separate navigation action. Advanced settings stayed collapsed. Both flows were checked at desktop and narrow widths.
+
+| Check | Result |
+| --- | --- |
+| Real Helm render | Six plans rendered for Azure and GCP: private OpenSandbox, hosted-only Daytona and Freestyle, and explicit hosted overflow. |
+| Keyboard and readiness | Chrome selected both cloud paths, opened review, downloaded each Helm archive and ran each CLI rollout through fixture cloud and Kubernetes commands. The review had no horizontal overflow at either width. |
+| Runtime action | Each browser flow ran an exec command through a local Differently server using `devhost`, then verified sandbox deletion. |
+| Provider settings | Tests covered connecting Daytona and Freestyle without enabling placement, explicit overflow and external-only routing on an existing control plane. |
+| Errors and retry | Tests covered missing and signed-out CLIs, a kubeconfig pointed at the wrong cluster, a missing OpenSandbox runtime, and retry after partial deployment with the same credentials. |
+| Real cloud deployment via the wizard | Pending on an eligible AKS or GKE cluster. The separate workspace pilot used real Azure and GCP workers and verified real Daytona and Freestyle execution. Its verification record applies to workspace launch and recovery. |

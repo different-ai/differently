@@ -38,6 +38,7 @@ type installTarget struct {
 	Region        string   `json:"region"`
 	Context       string   `json:"context"`
 	Installations []string `json:"installations,omitempty"`
+	KVM           string   `json:"kvm,omitempty"`
 }
 
 type installHost struct {
@@ -157,6 +158,23 @@ func installCloudHost(ctx context.Context, cloud string) installHost {
 		}
 		target := installTarget{Name: cluster.Name, Region: cluster.Location, Context: kubeContext}
 		if len(host.Targets) < 4 {
+			nodes, _ := toolRun(ctx, "kubectl", "--context", kubeContext, "get", "nodes", "-o", "json")
+			var inventory struct {
+				Items []struct {
+					Status struct {
+						Allocatable map[string]string
+					}
+				}
+			}
+			if json.Unmarshal([]byte(nodes), &inventory) == nil && len(inventory.Items) > 0 {
+				target.KVM = "unadvertised"
+				for _, node := range inventory.Items {
+					if count := node.Status.Allocatable["devices.kubevirt.io/kvm"]; count != "" && count != "0" {
+						target.KVM = "advertised"
+						break
+					}
+				}
+			}
 			listed, _ := toolRun(ctx, "helm", "list", "--kube-context", kubeContext, "--all-namespaces", "-o", "json")
 			var releases []struct{ Name, Namespace, Chart, Status string }
 			if json.Unmarshal([]byte(listed), &releases) == nil {
@@ -383,7 +401,7 @@ func makeInstallPlan(req installRequest) (installPlan, error) {
 		plan.Request = req
 		plan.Storage = "SQLite on a 10 GiB persistent volume"
 		plan.Resources = []string{"One Kubernetes control-plane pod on the selected cluster.", "One 10 GiB persistent volume. No new cluster, load balancer or separate database service."}
-		plan.Prerequisites = []string{"An existing AKS or GKE cluster with Kubernetes credentials and Helm", "A provisionable ReadWriteOnce storage class"}
+		plan.Prerequisites = []string{"An existing AKS or GKE cluster with Kubernetes credentials and Helm", "A provisionable ReadWriteOnce storage class", "The CLI creates or reuses Secrets " + req.Name + "-operator (bootstrap-token) and " + req.Name + "-sealing (secrets-key)"}
 		private := req.Execution == "opensandbox"
 		if private {
 			plan.Prerequisites = append(plan.Prerequisites, "An existing OpenSandbox Kubernetes runtime reachable at "+req.OpenSandboxURL, "Secret "+req.RuntimeSecret+" with key api-key in namespace "+req.Name)
@@ -571,7 +589,7 @@ func deployInstall(ctx context.Context, plan installPlan, providerKey string, se
 		if slices.Contains(policy.DeniedPools, p.Execution) {
 			return fmt.Errorf("the global placement policy denies this provider")
 		}
-		if err := control.Do(ctx, "PATCH", "/v1/admin/pools/"+p.Execution, map[string]bool{"enabled": true}, nil); err != nil {
+		if err := control.Do(ctx, "PATCH", "/v1/admin/pools/"+p.Execution, map[string]any{"enabled": true, "maxConcurrency": p.MaxActive}, nil); err != nil {
 			return err
 		}
 		if p.ExistingMode == "only" {
