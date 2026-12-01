@@ -32,7 +32,11 @@ export class Workspaces {
     return this.read(this.path(id) + "/operations/" + encodeURIComponent(operation));
   }
 
-  start(id: string, kind: "attach" | "checkpoint" | "move" | "recover",
+  open(id: string, idempotencyKey: string, input: WorkspaceOperationRequest = {}): Promise<WorkspaceOperation> {
+    return this.start(id, "open", idempotencyKey, input);
+  }
+
+  start(id: string, kind: "attach" | "checkpoint" | "move" | "recover" | "open",
     idempotencyKey: string, input: WorkspaceOperationRequest = {}): Promise<WorkspaceOperation> {
     return this.http.json({ method: "POST", path: this.path(id) + "/" + kind,
       query: { projectId: this.projectId }, headers: { "Idempotency-Key": idempotencyKey },

@@ -199,16 +199,22 @@ func factoryFor(kind string) Factory {
 
 // Adapter returns the adapter for a pool.
 func (m *Manager) Adapter(name string) (adapter.ExecutionAdapter, error) {
+	a, _, err := m.AdapterView(name)
+	return a, err
+}
+
+// AdapterView reads an adapter and the configuration it was built with together.
+func (m *Manager) AdapterView(name string) (adapter.ExecutionAdapter, policy.PoolView, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	e, ok := m.entries[name]
 	switch {
 	case !ok:
-		return nil, api.Errorf(api.CodeNotFound, "pool %s is not registered", name)
+		return nil, policy.PoolView{}, api.Errorf(api.CodeNotFound, "pool %s is not registered", name)
 	case e.adapter == nil:
-		return nil, api.Errorf(api.CodeProviderUnavailable, "pool %s: %v", name, e.buildErr)
+		return nil, policy.PoolView{}, api.Errorf(api.CodeProviderUnavailable, "pool %s: %v", name, e.buildErr)
 	}
-	return e.adapter, nil
+	return e.adapter, policy.PoolView{Pool: e.pool, Capabilities: e.caps}, nil
 }
 
 // Refresh probes every pool's health, capabilities and capacity.

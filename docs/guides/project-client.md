@@ -4,7 +4,7 @@ An application needs a Differently base URL and a project-scoped key. The operat
 
 ## Version and compatibility
 
-This guide describes the **`/v1` contract at source commit `958cdbeac02439292da88dcaacb9d198e0a4acac`**, built for acceptance as `0.1.0-client.958cdbe`. Use the SDK from the corresponding source revision. The published `v0.1.0-rc.1` predates placement preview and the standalone gateway. Check unauthenticated `GET /version` for the running version, commit and installation ID before using these features. [OpenAPI contract](../../api/openapi.yaml)
+The original cross-cloud acceptance tested the **`/v1` contract at source commit `958cdbeac02439292da88dcaacb9d198e0a4acac`**, built for acceptance as `0.1.0-client.958cdbe`. Use the SDK from the corresponding source revision. The published `v0.1.0-rc.1` predates placement preview and the standalone gateway. Check unauthenticated `GET /version` for the running version, commit and installation ID before using these features. Requirements-based placement and workspace open below use the updated `/v1` contract from the source revision that ships this guide. [OpenAPI contract](../../api/openapi.yaml)
 
 ## Operator setup
 
@@ -25,13 +25,47 @@ differently key create application --key-project PROJECT_ID --ttl-hours 24 \
 | --- | --- |
 | Identity and quotas | `GET /v1/me` returns the key's project and scopes. With `usage:read`, `GET /v1/quotas` reports organization totals and the key's own project totals. Admission enforces both sets of limits. Queue and resource limits can reject a create with `429`. A request can also be queued when all eligible capacity is busy. |
 | Discover templates and presets | `GET /v1/templates` returns configured application-facing names, eligible pools and image mappings. `GET /v1/profiles` lists resource presets. `GET /v1/capabilities` reports capabilities, health, trust, region and draining state by pool. |
-| Describe a workload | Pass `template`, `profile` or explicit `resources` (`cpu`, `memoryMiB`, `diskGiB`), required `capabilities`, and optionally `ttlSeconds` and request-level placement constraints. Use preview's `resolved` representation to see defaults and effective requested resources. Runtime sizing constraints may differ by adapter and prepared template. |
+| Describe a workload | Pass `template`, `profile` or explicit `resources` (`cpu`, `memoryMiB`, `diskGiB`), hard `capabilities` and optional `preferredCapabilities`, `ttlSeconds`, and placement constraints. An empty create body uses the operator defaults. Use preview's `resolved` representation to see defaults and effective requested resources. Runtime sizing constraints may differ by adapter and prepared template. |
 | Preview placement | Send the create body to `POST /v1/sandboxes/preview`. Read `accepted`, `startNow`, `decision.candidates[].reasons`, and `refusal`. HTTP 200 can describe a rejection. Require `isolation.microvm`, `isolation.container`, `network.egress-control`, or `ports.expose` where the workload needs them. Preview reserves no capacity. Egress destinations come from the operator's pool policy. |
 | Create and reconcile | `POST /v1/sandboxes` returns 202 for a fresh admission. Keep a project-local `Idempotency-Key` and reuse it for the same logical request after an ambiguous failure. A replay returns the existing nonterminal sandbox with HTTP 200. Once it terminates or fails, the same key can create a new sandbox. Persist the returned sandbox ID before waiting. |
-| Wait and learn the actual placement | Poll `GET /v1/sandboxes/{id}` or long-poll `GET /v1/sandboxes/{id}/wait?status=running&timeoutSeconds=30`. Read the returned status even on 200. `failed` and `terminated` are terminal. The sandbox record's `pool`, `region`, `adapter` and `trust` describe placement. Its `capabilities` field describes requested capabilities. Match the actual pool to `/v1/capabilities` for adapter-reported isolation and features. `GET /v1/sandboxes/{id}/placement` explains the decision. |
+| Wait and learn the actual placement | Poll `GET /v1/sandboxes/{id}` or long-poll `GET /v1/sandboxes/{id}/wait?status=running&timeoutSeconds=30`. Read the returned status even on 200. `failed` and `terminated` are terminal. The sandbox record's `pool`, `region`, `adapter` and `trust` describe placement. Its `capabilities` field describes requested capabilities. Read `decision.selected` for the runtime class, effective egress, effective capabilities and unmet preferences recorded for this launch. `GET /v1/sandboxes/{id}/placement` also returns the decision. |
 | Exec and files | `POST /v1/sandboxes/{id}/exec` accepts an argument vector or shell command. Check `exitCode` separately from HTTP status. Use SSE when `exec.stream` is supported. Use `GET` and `PUT /v1/sandboxes/{id}/files/content?path=...` for file bytes, and `GET /v1/sandboxes/{id}/files` to list paths. Access is project-scoped. |
 | Expose and renew a browser URL | Start a listener inside the sandbox and call `POST /v1/sandboxes/{id}/ports` with the port and optional mode. Treat the URL as a credential and open it without forwarding your API key. For gateway mode, use `expiresAt` and request another grant after expiry while the sandbox is active. Before expiry the current grant can be reused. Use `DELETE /v1/sandboxes/{id}/ports/{port}` to revoke the grant before requesting a fresh one. The gateway defaults to 900 seconds and accepts `ttlSeconds` of 1–3600, bounded by the sandbox expiry. Native URL expiry and renewal are runtime-specific. Signed OpenSandbox native links use the configured pool lifetime and may omit an explicit expiry field. The demo uses 900 seconds. |
 | Delete | `DELETE /v1/sandboxes/{id}` is idempotent. Wait for `terminated`. A sandbox in `terminating` still needs reconciler progress. Set a bounded TTL when creating sandboxes so an interrupted client has a cleanup backstop. |
+
+### Request requirements and inspect the result
+
+Send this body to preview or create. An operator must map the template to suitable artifacts and enable workspace storage and transfers for the eligible pools.
+
+```json
+{
+  "template": "portable-web",
+  "capabilities": ["ports.expose", "workspace.restore"],
+  "preferredCapabilities": ["lifecycle.pause-resume"],
+  "placement": {"allowedEgress": ["none", "allowlist"]}
+}
+```
+
+An illustrative `decision` fragment from an eligible Kubernetes configuration without memory-preserving pause is:
+
+```json
+{
+  "outcome": "placed",
+  "pool": "gcp",
+  "reason": "selected gcp by private-first strategy (0 of 1 preferences satisfied)",
+  "selected": {
+    "pool": "gcp",
+    "adapter": "opensandbox",
+    "runtimeClass": "kubernetes",
+    "region": "us-central1",
+    "egress": {"mode": "none"},
+    "effectiveCapabilities": ["exec", "files", "isolation.container", "ports.expose", "workspace.restore"],
+    "unmetPreferences": ["lifecycle.pause-resume"]
+  }
+}
+```
+
+`ports.expose` indicates support for a browser route. A running service, a port grant, and reachable gateway DNS or tunnel are still required. Read `lifecycle.stop-start` separately from `lifecycle.pause-resume` when state preservation matters. `workspace.restore` means the storage, named template and pool provide a configured transfer path. The deployment must install the helper prerequisites, and every actual restore is verified before readiness. Some hosted pools report egress as `unknown`; they fail any explicit `allowedEgress` filter. See how preferences, overflow, and tie-breaking interact. [Placement policy](../scheduling/placement-policy.md) · [Workspace open and recovery](workspaces.md#open-or-recover-a-workspace)
 
 ### Retry decisions
 
@@ -65,4 +99,4 @@ python3 examples/project-client/run.py --template project-web --pool gcp --pool 
 
 Use `--open` while both presenter forwards are available, or `--chrome /path/to/chrome` for headless verification. Operators can use `--next-pool azure` to pause the sample, run `differently admin pool use azure` with the separate operator key, and then resume the sample. The script uses placement preview, replays each create key, makes a file round trip, launches the web process, opens its route and verifies termination. [Sample and fixture options](../../examples/project-client/README.md)
 
-The Azure and GCP run checked the two live runtime IDs, Chrome rendering, controlled HTTPS egress, project authorization, placement switching, and backend cleanup. [Live verification record](../../deploy/demo/cross-cloud/PROJECT-CLIENT-VERIFICATION.md)
+The earlier Azure and GCP run checked the two live runtime IDs, Chrome rendering, controlled HTTPS egress, project authorization, placement switching, and backend cleanup. Requirements-based launch and workspace open have their own verification record. [Requirements and recovery verification](../../deploy/demo/workspaces/REQUIREMENTS-VERIFICATION.md) [Live verification record](../../deploy/demo/cross-cloud/PROJECT-CLIENT-VERIFICATION.md)

@@ -170,7 +170,7 @@ func TestStorageWorkspaceAcceptance(t *testing.T) {
 	}
 	pools := map[string]*diskWorkspacePool{}
 	for _, p := range []struct{ name, region, cloud string }{{"azure-exec", "eastus", "azure"}, {"gcp-exec", "us-east1", "gcp"}} {
-		pool := api.Pool{Name: p.name, Region: p.region, Labels: map[string]string{"cloud": p.cloud}, Adapter: "fake", Trust: api.TrustPrivate, Enabled: true}
+		pool := api.Pool{Name: p.name, Region: p.region, Labels: map[string]string{"cloud": p.cloud}, Adapter: "opensandbox", Config: map[string]string{"runtime": "kubernetes", "egress": "none"}, Trust: api.TrustPrivate, Enabled: true}
 		if err := h.store.UpsertPool(ctx, pool); err != nil {
 			t.Fatal(err)
 		}
@@ -223,7 +223,7 @@ func TestStorageWorkspaceAcceptance(t *testing.T) {
 		var op api.WorkspaceOperation
 		base := "/v1/workspaces/" + ws.ID
 		keyHeader := http.Header{"Idempotency-Key": {kind + "-" + pool + "-" + copy}}
-		req := api.WorkspaceOperationRequest{Pool: pool, Quiesced: true, ReadCopy: copy}
+		req := api.WorkspaceOperationRequest{Pool: pool, Quiesced: kind == "move", ReadCopy: copy}
 		if err := c.Do(ctx, "POST", base+"/"+kind, req, &op, keyHeader); err != nil {
 			t.Fatal(err)
 		}
@@ -254,7 +254,14 @@ func TestStorageWorkspaceAcceptance(t *testing.T) {
 		}
 		return p
 	}
-	attached := work("attach", "azure-exec", "")
+	attached := work("open", "", "")
+	if r := attached.Result; r == nil || r.Action != "initialized" || r.Pool != "azure-exec" || r.StatePreserved != "files" {
+		t.Fatalf("open did not verify the previously committed allocation: %+v", attached)
+	}
+	reuse := work("open", "azure-exec", "")
+	if r := reuse.Result; r == nil || r.Action != "reused" || r.SandboxID != attached.Destination {
+		t.Fatalf("open did not reuse the existing allocated writer: %+v", reuse)
+	}
 	if err := os.WriteFile(file(attached.Destination, "before attach"), []byte("after edit"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -321,7 +328,10 @@ func TestStorageWorkspaceAcceptance(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	recovered := work("recover", "azure-exec", copy.ID)
+	recovered := work("open", "azure-exec", copy.ID)
+	if r := recovered.Result; r == nil || r.Action != "restored" || r.CheckpointAt == nil || r.SandboxID == moved.Destination {
+		t.Fatalf("open did not recover the checkpoint from the verified copy: %+v", recovered)
+	}
 	file(recovered.Destination, "from gcp")
 	op("us-azure", "migrate", "storage-west")
 	if raw, err := c.DownloadStorageFile(ctx, "", a.ID, "current", 0, ""); err != nil || string(raw) != "from gcp" {

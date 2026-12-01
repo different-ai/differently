@@ -207,7 +207,7 @@ func (s *Scheduler) PlacementInput(ctx context.Context, rec store.SandboxRecord,
 	class, _ := s.Config.Classification(rec.Classification)
 	in := policy.Input{
 		Sandbox: rec.Sandbox, Policies: policies, Classification: class,
-		Pools: s.Pools.Views(active), ExcludedPools: rec.ExcludedPools, Now: s.Now(),
+		Pools: s.Pools.Views(active), ExcludedPools: rec.ExcludedPools, Now: s.Now(), EgressCeiling: rec.EgressCeiling, StorageHomeRegion: rec.StorageHomeRegion,
 	}
 	s.applySpend(ctx, in.Pools)
 	if rec.FromSnapshot != "" {
@@ -225,6 +225,22 @@ func (s *Scheduler) PlacementInput(ctx context.Context, rec store.SandboxRecord,
 	}
 	if ok {
 		in.Template = &t
+		for i := range in.Pools {
+			p := &in.Pools[i]
+			workspaceEnabled := s.Config.Workspaces != nil || s.Config.Storage != nil || rec.WorkspaceStorage
+			relay := rec.WorkspaceStorage || s.Config.Storage != nil && rec.WorkspaceID == ""
+			if s.Config.Workspaces != nil {
+				relay = relay || slices.Contains(s.Config.Workspaces.RelayPools, p.Pool.Name)
+			}
+			if !workspaceEnabled || (!relay && policy.RuntimeFor(*p, nil).Egress.Mode == api.EgressNone) {
+				continue
+			}
+			if allowed, _ := t.Offers(p.Pool.Name); allowed && p.Pool.Config["workspaceRestore"] != "false" &&
+				p.Capabilities.Has(adapter.FeatureExec) && p.Capabilities.Has(adapter.FeatureFiles) &&
+				!p.Capabilities.Has(adapter.FeatureWorkspaceRestore) {
+				p.Capabilities.Features = append(slices.Clone(p.Capabilities.Features), adapter.FeatureWorkspaceRestore)
+			}
+		}
 	}
 	// A sandbox admitted or placed under a template does not fall back to
 	// the plain name when the template is removed.
@@ -364,8 +380,11 @@ func (s *Scheduler) activate(ctx context.Context, rec store.SandboxRecord, res p
 		}
 		dec := *res.Decision
 		dec.Pool, dec.Outcome = name, "placed"
+		if selected, ok := res.Selections[name]; ok {
+			dec.Selected = &selected
+		}
 		if name != res.Decision.Pool {
-			dec.Reason += "; " + res.Decision.Pool + " filled concurrently, used next ranked pool " + name
+			dec.Reason = res.Decision.Pool + " became unavailable before activation; selected next eligible pool " + name
 		}
 		out, err := s.Store.ActivateSandbox(ctx, rec.ID, store.Activation{
 			Pool: name, Adapter: pool.Adapter, Trust: pool.Trust, Region: pool.Region, MaxConcurrency: pool.MaxConcurrency,
@@ -493,10 +512,24 @@ func (s *Scheduler) startProvisioning(ctx context.Context) {
 }
 
 func (s *Scheduler) provision(ctx context.Context, rec store.SandboxRecord) {
-	a, err := s.Pools.Adapter(rec.Pool)
+	a, view, err := s.Pools.AdapterView(rec.Pool)
 	if err != nil {
 		s.retry(ctx, rec, err)
 		return
+	}
+	if rec.Decision != nil && rec.Decision.Selected != nil {
+		selected := rec.Decision.Selected
+		actual := policy.RuntimeFor(view, nil)
+		selectedFeatures := slices.DeleteFunc(slices.Clone(selected.EffectiveCapabilities), func(f string) bool {
+			return f == adapter.FeatureWorkspaceRestore // derived from storage and the template
+		})
+		if view.Pool.Trust != rec.Trust || actual.Region != selected.Region || actual.Adapter != selected.Adapter ||
+			actual.RuntimeClass != selected.RuntimeClass || actual.Egress.Mode != selected.Egress.Mode ||
+			!slices.Equal(actual.Egress.Allow, selected.Egress.Allow) || !slices.Equal(actual.EffectiveCapabilities, selectedFeatures) ||
+			(view.Pool.Config["workspaceRestore"] == "false" && slices.Contains(selected.EffectiveCapabilities, adapter.FeatureWorkspaceRestore)) {
+			s.placeAgain(ctx, rec, "pool runtime configuration changed before provisioning")
+			return
+		}
 	}
 	// The template is read again here: it may have changed since placement.
 	// Unreadable, the sandbox waits for the next tick rather than boot the
@@ -545,6 +578,9 @@ func (s *Scheduler) provision(ctx context.Context, rec store.SandboxRecord) {
 		r.BackendRef = inst.Ref
 		if inst.Region != "" {
 			r.Region = inst.Region
+			if r.Decision != nil && r.Decision.Selected != nil {
+				r.Decision.Selected.Region = inst.Region
+			}
 		}
 		if r.Status != api.StatusProvisioning {
 			return nil // deleted while provisioning: the terminator now has the ref

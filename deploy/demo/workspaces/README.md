@@ -18,3 +18,24 @@ DIFFERENTLY_TEST_WORKSPACE_S3=http://127.0.0.1:19000 \
 DIFFERENTLY_TEST_WORKSPACE_CREDENTIAL_FILE=/path/to/credential.json \
   go test ./internal/server -run '^TestWorkspaceWithS3$' -count=1 -v
 ```
+
+## Requirements and automatic recovery follow-up
+
+Use `examples/project-client/requirements.py` with the same project credential and a freshly seeded workspace. Verify a defaults-only launch, the preference result, hard capability refusal, and reuse of an existing writer. On a runtime with a working native sleep configuration, pause or stop the original sandbox and open again. Check a process or open app across memory resume. Check a file on disk and a fresh process after disk-only restart.
+
+Use a verified checkpoint and two pools with compatible egress. A replacement pool can keep or tighten the source allowlist. When using deny-all on both, configure both pools in `relayPools`. To prove recovery, discard the original in its runtime, keep that runtime API reachable to confirm absence, and drain or remove eligibility from that pool for newly placed work. Reopen with a new request ID. Check the new sandbox and original workspace IDs, checkpoint time, file hash and loss of live process state. Use a different request ID for every new intentional open.
+
+[Sample client commands](../../../examples/project-client/README.md#requirements-and-workspace-open) · [Verification record for this follow-up](REQUIREMENTS-VERIFICATION.md)
+
+For the Azure disk wake used in this verification, install a private OCI registry on the Azure worker, accessible to its OpenSandbox controller and containerd. The trial used Distribution 2.8.3, pulled as `docker.io/library/registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373`. Its NodePort was reachable through the node's private address. The Azure security group exposed only operator SSH. Configure the private registry as a mirror in the worker's k3s `registries.yaml`, then set this OpenSandbox controller overlay before advertising disk wake on the Differently pool.
+
+```yaml
+controller:
+  snapshot:
+    registry: PRIVATE_NODE_IP:30500/differently/snapshots
+    registryInsecure: true
+    imageCommitterImage: docker.io/opensandbox/image-committer:release-1.2.0
+    containerdSocketPath: /run/k3s/containerd/containerd.sock
+```
+
+The trial used HTTP on that private path. Use your authenticated TLS registry for a shared deployment. Advertise `lifecycle.stop-start` and `persistence.disk` on the pool after testing this path. Kubernetes container wake uses a filesystem image. For a memory-preserving preference, use a pool that actually supplies `lifecycle.pause-resume`.
