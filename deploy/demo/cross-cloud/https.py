@@ -15,6 +15,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 server = http.server.ThreadingHTTPServer(("0.0.0.0", 8443), Handler)
 tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+tls.minimum_version = ssl.TLSVersion.TLSv1_2
 tls.load_cert_chain("/etc/demo-tls/tls.crt", "/etc/demo-tls/tls.key")
 server.socket = tls.wrap_socket(server.socket, server_side=True)
 server.serve_forever()
