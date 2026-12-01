@@ -28,4 +28,13 @@ The MinIO-backed acceptance covers signed transfers, file relay, idempotency and
 
 ## Hosted configurations
 
-Live testing of the new open contract on Daytona and Freestyle remains pending. The earlier pilot verified managed round trips from GCP with Daytona `daytona-small` and stock Freestyle Linux, using relay to private MinIO. Freestyle used deny-all guest egress. Those runs verified edits, deletions and modes through a managed move on the preceding API. [Earlier live verification](VERIFICATION.md)
+After the Azure and GCP milestone, the same `0.1.0-requirements.8cebcdf` source ran a separate local control plane with SQLite and the same MinIO release. A single project `prj_01m8syn4pn7krmn55ymmfx4w3f` opened one seeded workspace per hosted pool. It used backend file relay for both pools. Each workspace held its first writer generation through reuse, checkpoint and native wake. The test checked the original process in the guest after wake.
+
+| Provider and runtime | Workspace and original sandbox | Live result |
+| --- | --- | --- |
+| Daytona `daytona-small`, containers, US, API `v0.238.0` | `wsp_01m8synktb0qymqctqsfkvp8xc` / `sbx_01m8synmp991h0v2g0e96rrcsy` | Preview reported unknown egress and refused an explicit deny-all requirement. Native stop and open returned `restarted/disk`. The edited file survived and the old process was gone. |
+| Freestyle stock Linux microVM, API v5, deny-all guest egress | `wsp_01m8synktb0qymqctqsfkvp8xb` / `sbx_01m8synmp27bwyptc62g6hrgrz` | Preview accepted a deny-all requirement and reported the memory-resume preference as met. Native pause and open returned `resumed/memory`. The edited file and the same process survived. |
+
+The same edited file had SHA-256 `90710bcbf608933972bc56fe1877f5533295f8105d22f273881f326e3e4d4fcf` on both workloads. Both provider inventories returned zero trial sandboxes. The temporary Freestyle key was revoked and removed from the team token list. The Differently project credential was revoked and both sealed provider references were removed. The dedicated bucket returned zero objects after purging nine trial objects. The audit chain verified 45 events.
+
+Automatic replacement after confirmed loss was exercised live from Azure to GCP. The hosted tests used one sandbox per provider and exercised same-sandbox open and checkpoint. The earlier live pilot verified managed moves to Daytona and Freestyle and back, with edits, deletions and modes intact. [Earlier live verification](VERIFICATION.md)
