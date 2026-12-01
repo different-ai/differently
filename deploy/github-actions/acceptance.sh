@@ -16,16 +16,18 @@ cleanup() {
 trap cleanup EXIT
 kind create cluster --name "$cluster" --wait 120s
 context="kind-$cluster"
-gateway=$(docker network inspect kind --format '{{(index .IPAM.Config 0).Gateway}}')
 sandbox_image=debian:bookworm-slim
 docker pull -q "$sandbox_image"
 docker pull -q opensandbox/execd:release-1.2.0
-sed "s/^host_ip = .*/host_ip = \"$gateway\"/" test/opensandbox/config.toml > "$tmp/runtime.toml"
-docker run -d --name "$cluster-runtime" --network kind -p "$gateway::8090" \
+# Share Docker's default network with the sandboxes so the runtime proxy
+# can reach execd directly. Its separate kind network is the lifecycle path.
+sed 's/^resolve_internal = false/resolve_internal = true/' test/opensandbox/config.toml > "$tmp/runtime.toml"
+docker run -d --name "$cluster-runtime" --network bridge \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v "$tmp/runtime.toml:/etc/opensandbox/config.toml:ro" \
   -e SANDBOX_CONFIG_PATH=/etc/opensandbox/config.toml opensandbox/server:release-1.2.0 >/dev/null
-runtime_port=$(docker port "$cluster-runtime" 8090/tcp)
+docker network connect kind "$cluster-runtime"
+runtime_ip=$(docker inspect --format '{{(index .NetworkSettings.Networks "kind").IPAddress}}' "$cluster-runtime")
 for _ in $(seq 30); do
   if docker exec "$cluster-runtime" python -c 'import urllib.request; urllib.request.urlopen("http://localhost:8090/health", timeout=2)' >/dev/null 2>&1; then break; fi
   sleep 2
@@ -47,9 +49,10 @@ cat > "$tmp/values.yaml" <<YAML
 auth:
   existingSecret: smoke-bootstrap
 opensandbox:
-  apiURL: http://$runtime_port/v1
+  apiURL: http://$runtime_ip:8090/v1
   existingSecret: smoke-runtime
   image: $sandbox_image
+  useServerProxy: true
   lineEndings: kept
 networkPolicy:
   server:
@@ -57,8 +60,8 @@ networkPolicy:
       opensandbox:
         namespaceSelector: null
         podSelector: null
-        cidrs: [$gateway/32]
-        port: ${runtime_port##*:}
+        cidrs: [$runtime_ip/32]
+        port: 8090
 config:
   policy:
     external: never
@@ -96,7 +99,10 @@ for _ in $(seq 15); do
   fi
   sleep 2
 done
-"$tmp/differently" summary -o json | jq -e '.pools[] | select(.pool == "opensandbox") | {pool, health} | select(.health == "healthy")'
+"$tmp/differently" summary -o json | jq -e '
+  .pools[] | select(.pool == "opensandbox") | {pool, health}
+' | tee "$tmp/pool.json"
+jq -e '.health == "healthy"' "$tmp/pool.json" >/dev/null
 DIFFERENTLY_API_KEY=$("$tmp/differently" -o json key create ci --key-project "$DIFFERENTLY_PROJECT" \
   --ttl-hours 1 | jq -er '.token')
 verify() {
