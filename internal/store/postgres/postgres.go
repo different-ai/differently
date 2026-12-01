@@ -322,6 +322,14 @@ func (s *Store) DeleteStack(ctx context.Context, name string) error {
 	return err
 }
 
+func (s *Store) CreateSecret(ctx context.Context, rec store.SecretRecord) error {
+	tag, err := s.pool.Exec(ctx, "INSERT INTO secrets (name, doc) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING", rec.Name, rec)
+	if err == nil && tag.RowsAffected() == 0 {
+		return api.Errorf(api.CodeConflict, "secret %s already exists", rec.Name)
+	}
+	return err
+}
+
 func (s *Store) PutSecret(ctx context.Context, rec store.SecretRecord) error {
 	_, err := s.pool.Exec(ctx, "INSERT INTO secrets (name, doc) VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET doc = EXCLUDED.doc", rec.Name, rec)
 	return err

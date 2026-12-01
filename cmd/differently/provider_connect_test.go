@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,8 +16,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/different-ai/differently/pkg/api"
+	"github.com/different-ai/differently/pkg/client"
+	"github.com/spf13/cobra"
 )
 
 func TestProviderConnectStdinResumesAfterRegistrationFailure(t *testing.T) {
@@ -45,7 +49,7 @@ func TestProviderConnectStdinResumesAfterRegistrationFailure(t *testing.T) {
 				items = append(items, api.Secret{Name: name})
 			}
 			write(w, api.List[api.Secret]{Items: items})
-		case "PUT /v1/admin/secrets/" + name:
+		case "POST /v1/admin/secrets/" + name:
 			puts++
 			var body map[string]string
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body["value"] != key {
@@ -103,6 +107,16 @@ func TestProviderConnectStdinResumesAfterRegistrationFailure(t *testing.T) {
 	if _, err := run("", "admin", "pool", "connect", "daytona", "--secret", name); err != nil {
 		t.Fatal(err)
 	}
+	for _, scenario := range []struct{ input, want string }{
+		{"", "provider API key is empty"},
+		{"different-fixture-key", "--secret " + name},
+	} {
+		out, err := run(scenario.input, "setup", "connect", "daytona", "--non-interactive", "--api-key-stdin")
+		if err == nil || !strings.Contains(err.Error(), scenario.want) || strings.Contains(out, "is healthy") || strings.Contains(out+err.Error(), "different-fixture-key") {
+			t.Fatalf("existing pool did not reject stdin safely: %q, %v", out, err)
+		}
+	}
+
 	if puts != 1 || registrations != 2 {
 		t.Fatalf("put count %d; registration count %d", puts, registrations)
 	}
@@ -210,5 +224,78 @@ printf '%s\n' "` + freestyleVersion + `"
 	version, err := run(context.Background(), nil, "--version")
 	if err != nil || strings.TrimSpace(string(version)) != freestyleVersion {
 		t.Fatalf("pinned CLI environment check failed: %v", err)
+	}
+}
+
+func TestProviderConnectFreshLoginRejectsExistingCredential(t *testing.T) {
+	for _, poolExists := range []bool{false, true} {
+		t.Run(fmt.Sprintf("pool-exists=%t", poolExists), func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method + " " + r.URL.Path {
+				case "GET /v1/admin/pools/freestyle":
+					if poolExists {
+						_ = json.NewEncoder(w).Encode(api.Pool{Name: "freestyle", Adapter: "freestyle", Trust: api.TrustExternal, CredentialRef: "secret:freestyle-key", Health: &api.PoolHealth{Status: "healthy"}, Capabilities: []string{"exec"}})
+						return
+					}
+					w.WriteHeader(http.StatusNotFound)
+					_ = json.NewEncoder(w).Encode(api.ErrorEnvelope{Error: api.Errorf(api.CodeNotFound, "pool missing")})
+				case "GET /v1/admin/secrets":
+					_ = json.NewEncoder(w).Encode(api.List[api.Secret]{Items: []api.Secret{{Name: "freestyle-key"}}})
+				default:
+					t.Errorf("fresh login with an existing credential made unexpected request %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusBadRequest)
+				}
+			}))
+			defer srv.Close()
+
+			cmd := &cobra.Command{}
+			cmd.SetIn(strings.NewReader(""))
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(io.Discard)
+			err := runProviderConnect(context.Background(), cmd, client.New(srv.URL, "fixture-operator"), connectOptions{provider: "freestyle", freestyleLogin: true}, true, nil)
+			if err == nil || !strings.Contains(err.Error(), "choose another --name") {
+				t.Fatalf("fresh login with existing credential: %v", err)
+			}
+		})
+	}
+}
+
+type notifyPromptWriter chan struct{}
+
+func (w notifyPromptWriter) Write(b []byte) (int, error) {
+	select {
+	case w <- struct{}{}:
+	default:
+	}
+	return len(b), nil
+}
+
+func TestProviderConnectCancelsWhilePromptIsBlocked(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	in, writer := io.Pipe()
+	defer in.Close()
+	defer writer.Close()
+	prompt := make(notifyPromptWriter, 1)
+	cmd := &cobra.Command{}
+	cmd.SetIn(in)
+	cmd.SetErr(prompt)
+	done := make(chan error, 1)
+	go func() {
+		done <- runProviderConnect(ctx, cmd, client.New("http://127.0.0.1", ""), connectOptions{}, true, nil)
+	}()
+	select {
+	case <-prompt:
+	case <-time.After(3 * time.Second):
+		t.Fatal("provider prompt did not open")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled prompt returned %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("prompt still blocked waiting for a line after cancellation")
 	}
 }

@@ -70,17 +70,35 @@ type connectPrompt struct {
 	out io.Writer
 }
 
-func (p connectPrompt) ask(label string) (string, error) {
+func (p connectPrompt) ask(ctx context.Context, label string) (string, error) {
 	fmt.Fprint(p.out, label)
-	answer, err := p.in.ReadString('\n')
-	if err != nil {
-		return "", errors.New("provider setup canceled")
+	type response struct {
+		line string
+		err  error
 	}
-	return strings.TrimSpace(answer), nil
+	// A canonical terminal read waits for a line even after SIGINT cancels
+	// the command. Returning on cancellation lets the CLI exit without one.
+	done := make(chan response, 1)
+	go func() {
+		line, err := p.in.ReadString('\n')
+		done <- response{line, err}
+	}()
+	select {
+	case <-ctx.Done():
+		return "", fmt.Errorf("provider setup canceled: %w", ctx.Err())
+	case answer := <-done:
+		if ctx.Err() != nil {
+			return "", fmt.Errorf("provider setup canceled: %w", ctx.Err())
+		}
+		if answer.err != nil {
+			return "", errors.New("provider setup canceled")
+		}
+		return strings.TrimSpace(answer.line), nil
+	}
 }
 
-func (p connectPrompt) confirm(label string) error {
-	answer, err := p.ask(label + " [y/N] ")
+func (p connectPrompt) confirm(ctx context.Context, label string) error {
+	answer, err := p.ask(ctx, label+" [y/N] ")
 	if err != nil {
 		return err
 	}
@@ -93,7 +111,7 @@ func (p connectPrompt) confirm(label string) error {
 func runProviderConnect(ctx context.Context, cmd *cobra.Command, c *client.Client, o connectOptions, interactive bool, tty *os.File) error {
 	prompt := connectPrompt{bufio.NewReader(cmd.InOrStdin()), cmd.ErrOrStderr()}
 	if o.provider == "" && interactive {
-		answer, err := prompt.ask("Provider (1 Freestyle, 2 Daytona): ")
+		answer, err := prompt.ask(ctx, "Provider (1 Freestyle, 2 Daytona): ")
 		if err != nil {
 			return err
 		}
@@ -119,8 +137,16 @@ func runProviderConnect(ctx context.Context, cmd *cobra.Command, c *client.Clien
 	if o.freestyleLogin && (!interactive || o.provider != "freestyle" || o.secret != "" || o.credential != "") {
 		return errors.New("--freestyle-login requires interactive Freestyle browser setup")
 	}
-	if o.stdin && tty != nil && term.IsTerminal(int(tty.Fd())) {
-		return errors.New("--api-key-stdin expects a pipe or redirected file")
+	var stdinKey string
+	if o.stdin {
+		if tty != nil && term.IsTerminal(int(tty.Fd())) {
+			return errors.New("--api-key-stdin expects a pipe or redirected file")
+		}
+		var err error
+		stdinKey, err = readProviderKey(cmd.InOrStdin())
+		if err != nil {
+			return err
+		}
 	}
 	destination, err := url.Parse(c.BaseURL)
 	if err != nil || destination.Host == "" || destination.User != nil || destination.RawQuery != "" || destination.Fragment != "" ||
@@ -153,8 +179,14 @@ func runProviderConnect(ctx context.Context, cmd *cobra.Command, c *client.Clien
 	var existing api.Pool
 	err = c.Do(ctx, http.MethodGet, path, nil, &existing)
 	if err == nil {
+		if o.freestyleLogin {
+			return fmt.Errorf("pool %s already exists; choose another --name to sign in and connect a different Freestyle account", o.name)
+		}
 		if existing.Adapter != o.provider || existing.CredentialRef != ref || existing.Trust != api.TrustExternal {
 			return fmt.Errorf("pool %s already exists with different settings; choose another --name", o.name)
+		}
+		if o.stdin {
+			return reuseOnboardingSecret(refName)
 		}
 		return showConnectedPool(ctx, cmd, c, path, existing, nil)
 	}
@@ -172,22 +204,22 @@ func runProviderConnect(ctx context.Context, cmd *cobra.Command, c *client.Clien
 			found = found || secret.Name == refName
 		}
 		switch {
-		case found && o.stdin:
-			// The value on stdin could belong to a different account. Require
-			// explicit reuse instead of overwriting what another pool may use.
-			return fmt.Errorf("secret %s already exists; rerun with --secret %s to reuse it", refName, refName)
+		case found && o.freestyleLogin:
+			return fmt.Errorf("credential %s already exists; choose another --name to sign in and connect a different Freestyle account", refName)
+		case found && o.secret == "":
+			// A deterministic name alone does not identify the account the
+			// operator wants to connect. Make resuming an explicit choice.
+			return reuseOnboardingSecret(refName)
 		case !found && o.secret != "":
 			return fmt.Errorf("Differently secret %s does not exist", refName)
 		case !found:
-			if err := acquireProviderKey(ctx, cmd.InOrStdin(), c, prompt, tty, o, refName); err != nil {
+			if err := acquireProviderKey(ctx, c, prompt, tty, o, refName, stdinKey); err != nil {
 				return err
 			}
-		default:
-			fmt.Fprintf(prompt.out, "Reusing stored credential %s.\n", ref)
 		}
 	}
 	if interactive && (o.secret != "" || o.credential != "") {
-		if err := prompt.confirm("Register the pool with this credential?"); err != nil {
+		if err := prompt.confirm(ctx, "Register the pool with this credential?"); err != nil {
 			return err
 		}
 	}
@@ -219,17 +251,32 @@ func onboardingSecretName(pool, provider string) string {
 	return pool[:63-len(suffix)-len(hash)-1] + "-" + hash + suffix
 }
 
-func acquireProviderKey(ctx context.Context, in io.Reader, c *client.Client, prompt connectPrompt, tty *os.File, o connectOptions, name string) error {
-	var key, recovery string
+func reuseOnboardingSecret(name string) error {
+	return fmt.Errorf("a credential named %s is already stored; rerun with --secret %s to explicitly reuse it or choose another --name", name, name)
+}
+
+func readProviderKey(in io.Reader) (string, error) {
+	raw, err := io.ReadAll(io.LimitReader(in, (16<<10)+1))
+	if err != nil {
+		return "", errors.New("could not read the provider API key from stdin")
+	}
+	if len(raw) > 16<<10 {
+		return "", errors.New("provider key exceeds 16 KiB")
+	}
+	key := strings.TrimSpace(string(raw))
+	if key == "" {
+		return "", errors.New("provider API key is empty")
+	}
+	return key, nil
+}
+
+func acquireProviderKey(ctx context.Context, c *client.Client, prompt connectPrompt, tty *os.File, o connectOptions, name, stdinKey string) error {
+	key := stdinKey
+	var recovery string
 	var err error
 	switch {
 	case o.stdin:
-		var raw []byte
-		raw, err = io.ReadAll(io.LimitReader(in, (16<<10)+1))
-		if err == nil && len(raw) > 16<<10 {
-			err = errors.New("provider key exceeds 16 KiB")
-		}
-		key = strings.TrimSpace(string(raw))
+		// Already read and validated before looking up the pool.
 	case o.provider == "freestyle":
 		key, recovery, err = freestyleConnect(ctx, prompt, c.BaseURL, o.name, name, o.freestyleLogin)
 	case o.provider == "daytona":
@@ -244,7 +291,13 @@ func acquireProviderKey(ctx context.Context, in io.Reader, c *client.Client, pro
 	if recovery != "" {
 		recovery = " " + recovery
 	}
-	if _, err := c.PutSecret(ctx, name, key); err != nil {
+	if _, err := c.CreateSecret(ctx, name, key); err != nil {
+		if api.IsCode(err, api.CodeConflict) {
+			return fmt.Errorf("another request already stored a credential named %s; use a different --name or explicitly resume with --secret %s after confirming the stored credential.%s", name, name, recovery)
+		}
+		if api.IsCode(err, api.CodeNotFound) {
+			return fmt.Errorf("this Differently server does not support create-only credential storage; update the server and rerun.%s", recovery)
+		}
 		if api.IsCode(err, api.CodeInvalidState) {
 			return fmt.Errorf("Differently could not seal secret %s; configure its secrets key and rerun.%s", name, recovery)
 		}

@@ -273,6 +273,16 @@ func (m *Memory) DeleteStack(_ context.Context, name string) error {
 	return nil
 }
 
+func (m *Memory) CreateSecret(_ context.Context, s SecretRecord) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, exists := m.secrets[s.Name]; exists {
+		return api.Errorf(api.CodeConflict, "secret %s already exists", s.Name)
+	}
+	put(m, m.secrets, TableSecret, s.Name, s)
+	return nil
+}
+
 func (m *Memory) PutSecret(_ context.Context, s SecretRecord) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
