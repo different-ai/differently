@@ -57,8 +57,8 @@ class Storage:
     def versions(self, allocation: str) -> Page[StorageVersion]:
         return self._call("GET", self._path(allocation, "versions"))
 
-    def version(self, allocation: str, version: str) -> StorageVersion:
-        return self._call("GET", self._path(allocation, "versions", version))
+    def version(self, allocation: str, version: str, *, copy: Optional[str] = None) -> StorageVersion:
+        return self._call("GET", self._path(allocation, "versions", version), query={"copy": copy})
 
     def begin(self, allocation: str, manifest: WorkspaceManifest, request_id: str,
               *, base_version: str = "") -> StorageVersion:

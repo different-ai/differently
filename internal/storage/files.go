@@ -351,7 +351,7 @@ func (s *Service) committedVersion(ctx context.Context, t Tenant, id, vid string
 	}
 	v := a.Records[vid]
 	if v == nil || v.Status != "committed" || a.Status == "purging" || a.Status == "purged" ||
-		(a.Retention == api.StoragePurge && a.visible(s.now()).Status == "expired") {
+		(a.Retention == api.StoragePurge && (a.Status == "released" || a.visible(s.now()).Status == "expired")) {
 		return nil, nil, missing("committed version not found")
 	}
 	return a, v, nil

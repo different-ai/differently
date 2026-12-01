@@ -76,12 +76,12 @@ func (s *Server) configureStorage(ctx context.Context) error {
 		store := p.Store
 		endpoint, _ := url.Parse(store.Endpoint)
 		identity := p.Public().Provider + "\n" + strings.ToLower(endpoint.Scheme) + "://" + strings.ToLower(endpoint.Host) + "\n" + store.Bucket + "\n" + store.Prefix
-		sum := sha256.Sum256([]byte(identity))
+		sum := sha256.Sum256([]byte(identity + "\n" + strings.ToLower(store.Region)))
 		fingerprint := hex.EncodeToString(sum[:])
-		if found[fingerprint] {
+		if found[identity] {
 			return fmt.Errorf("storage pool %s shares an object namespace with another pool", p.Name)
 		}
-		found[fingerprint] = true
+		found[identity] = true
 		objects, err := s.workspaceObjects(ctx, store)
 		if err != nil {
 			return fmt.Errorf("configure storage pool %s: %w", p.Name, err)

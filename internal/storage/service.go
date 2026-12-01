@@ -355,8 +355,8 @@ func (s *Service) Update(ctx context.Context, t Tenant, id string, r api.Storage
 			return err
 		}
 		now := s.now()
-		if a.visible(now).Status != "active" || (a.Operation != nil && a.Operation.Status != "succeeded" && a.Operation.Status != "cancelled") {
-			return conflict("only an active allocation without an operation can be updated")
+		if a.visible(now).Status != "active" {
+			return conflict("only an active allocation can be updated")
 		}
 		if r.MaxBytes != nil {
 			if !maxLimit(*r.MaxBytes) || *r.MaxBytes < a.used() {

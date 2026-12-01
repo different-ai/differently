@@ -73,3 +73,68 @@ func (c *Client) DownloadStorageFile(ctx context.Context, project, id, version s
 	var out []byte
 	return out, c.Do(ctx, http.MethodGet, path, nil, &out)
 }
+
+func (c *Client) VerifyStoragePool(ctx context.Context, pool string) error {
+	return c.Do(ctx, http.MethodPost, "/v1/storage/pools/"+url.PathEscape(pool)+"/verify", nil, nil)
+}
+
+func (c *Client) ListStorage(ctx context.Context, project, pool, status, cursor string) (api.List[api.StorageAllocation], error) {
+	q := url.Values{"projectId": {project}, "pool": {pool}, "status": {status}, "cursor": {cursor}}
+	var out api.List[api.StorageAllocation]
+	return out, c.Do(ctx, http.MethodGet, storageAllocations+"?"+q.Encode(), nil, &out)
+}
+
+func (c *Client) StorageUsage(ctx context.Context, project string) (api.StorageProjectUsage, error) {
+	var out api.StorageProjectUsage
+	return out, c.Do(ctx, http.MethodGet, storageQuery("/v1/storage/usage", project), nil, &out)
+}
+
+func (c *Client) UpdateStorage(ctx context.Context, project, id string, r api.StorageUpdateRequest) (api.StorageAllocation, error) {
+	var out api.StorageAllocation
+	return out, c.Do(ctx, http.MethodPatch, storageQuery(storagePath(id, ""), project), r, &out)
+}
+
+func (c *Client) ReleaseStorage(ctx context.Context, project, id string) (api.StorageAllocation, error) {
+	var out api.StorageAllocation
+	return out, c.Do(ctx, http.MethodDelete, storageQuery(storagePath(id, ""), project), nil, &out)
+}
+
+func (c *Client) StorageVersions(ctx context.Context, project, id string) (api.List[api.StorageVersion], error) {
+	var out api.List[api.StorageVersion]
+	return out, c.Do(ctx, http.MethodGet, storageQuery(storagePath(id, "")+"/versions", project), nil, &out)
+}
+
+func (c *Client) StorageVersion(ctx context.Context, project, id, version, copy string) (api.StorageVersion, error) {
+	q := url.Values{"projectId": {project}, "copy": {copy}}
+	var out api.StorageVersion
+	return out, c.Do(ctx, http.MethodGet, storagePath(id, version)+"?"+q.Encode(), nil, &out)
+}
+
+func (c *Client) AbortStorageVersion(ctx context.Context, project, id, version string) error {
+	return c.Do(ctx, http.MethodDelete, storageQuery(storagePath(id, version), project), nil, nil)
+}
+
+func (c *Client) MigrateStorage(ctx context.Context, project, id, key string, request api.StorageMigrationRequest) (api.StorageOperation, error) {
+	var out api.StorageOperation
+	return out, c.Do(ctx, http.MethodPost, storageQuery(storagePath(id, "")+"/migrations", project),
+		request, &out, http.Header{"Idempotency-Key": {key}})
+}
+
+func (c *Client) ReplicateStorage(ctx context.Context, project, id, key string, request api.StorageReplicaRequest) (api.StorageOperation, error) {
+	var out api.StorageOperation
+	return out, c.Do(ctx, http.MethodPost, storageQuery(storagePath(id, "")+"/replicas", project),
+		request, &out, http.Header{"Idempotency-Key": {key}})
+}
+
+func (c *Client) StorageOperation(ctx context.Context, project, id, op string) (api.StorageOperation, error) {
+	var out api.StorageOperation
+	return out, c.Do(ctx, http.MethodGet, storageQuery(storagePath(id, "")+"/operations/"+url.PathEscape(op), project), nil, &out)
+}
+
+func (c *Client) CancelStorageOperation(ctx context.Context, project, id, op string) error {
+	return c.Do(ctx, http.MethodDelete, storageQuery(storagePath(id, "")+"/operations/"+url.PathEscape(op), project), nil, nil)
+}
+
+func (c *Client) DeleteStorageCopy(ctx context.Context, project, id, copy string) error {
+	return c.Do(ctx, http.MethodDelete, storageQuery(storagePath(id, "")+"/copies/"+url.PathEscape(copy), project), nil, nil)
+}

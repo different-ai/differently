@@ -51,8 +51,8 @@ export class Storage {
     return this.request({ method: "GET", path: this.path(id, "versions") });
   }
 
-  version(id: string, version: string): Promise<StorageVersion> {
-    return this.request({ method: "GET", path: this.path(id, "versions", version) });
+  version(id: string, version: string, copy?: string): Promise<StorageVersion> {
+    return this.request({ method: "GET", path: this.path(id, "versions", version), query: { copy } });
   }
 
   begin(id: string, input: StorageVersionRequest, key: string): Promise<StorageVersion> {

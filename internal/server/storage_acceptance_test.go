@@ -74,6 +74,7 @@ func TestStorageHTTPWithNoCompute(t *testing.T) {
 		}
 	}
 	org, project, computeKey := h.tenant("storage-only", api.Quota{})
+	h.must(200, "PATCH", "/v1/admin/projects/"+project, operatorToken, map[string]any{"quota": map[string]int64{"maxStorageBytes": 128}}, nil)
 	key := storageProjectKey(t, h, org, project, false)
 	org2, project2, _ := h.tenant("storage-other", api.Quota{})
 	other := storageProjectKey(t, h, org2, project2, false)
@@ -110,6 +111,11 @@ func TestStorageHTTPWithNoCompute(t *testing.T) {
 	}
 	if got, err := c.DownloadStorageFile(t.Context(), "", a.ID, v.ID, 0, ""); err != nil || string(got) != "without compute" {
 		t.Fatalf("download failed: %q %v", got, err)
+	}
+	var usage api.StorageProjectUsage
+	h.must(200, "GET", "/v1/storage/usage", key, nil, &usage)
+	if usage.MaxBytes != 128 || usage.Usage.RetainedBytes != 15 || usage.Usage.DownloadedBytes != 15 {
+		t.Fatalf("wrong project accounting: %+v", usage)
 	}
 	h.must(202, "DELETE", base, key, nil, nil)
 	h.api.Storage.Sweep(t.Context(), nil)
@@ -275,7 +281,6 @@ func TestStorageWorkspaceAcceptance(t *testing.T) {
 	if raw, err := c.DownloadStorageFile(ctx, "", a.ID, "current", 0, copy.ID); err != nil || string(raw) != "from gcp" {
 		t.Fatalf("replica download failed: %v", err)
 	}
-	op("us-azure", "migrate", "storage-west")
 	h.must(202, "DELETE", "/v1/sandboxes/"+moved.Destination, key, nil, nil)
 	for ctx.Err() == nil {
 		h.tick()
@@ -284,8 +289,12 @@ func TestStorageWorkspaceAcceptance(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	recovered := work("recover", "azure-exec", "")
+	recovered := work("recover", "azure-exec", copy.ID)
 	file(recovered.Destination, "from gcp")
+	op("us-azure", "migrate", "storage-west")
+	if raw, err := c.DownloadStorageFile(ctx, "", a.ID, "current", 0, ""); err != nil || string(raw) != "from gcp" {
+		t.Fatalf("reverse migration lost current data: %v", err)
+	}
 	h.must(202, "DELETE", "/v1/sandboxes/"+recovered.Destination, key, nil, nil)
 	for ctx.Err() == nil {
 		h.tick()

@@ -20,17 +20,21 @@ import (
 	"google.golang.org/api/option"
 )
 
-type impersonatedGCSCLI struct {
+type gcsCLIToken struct {
 	ctx    context.Context
 	signer string
 }
 
-func (s impersonatedGCSCLI) Token() (*oauth2.Token, error) {
+func (s gcsCLIToken) Token() (*oauth2.Token, error) {
 	ctx, cancel := context.WithTimeout(s.ctx, 25*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "gcloud", "--quiet", "auth", "print-access-token", "--impersonate-service-account="+s.signer).Output()
+	args := []string{"--quiet", "auth", "print-access-token"}
+	if s.signer != "" {
+		args = append(args, "--impersonate-service-account="+s.signer)
+	}
+	out, err := exec.CommandContext(ctx, "gcloud", args...).Output()
 	if err != nil {
-		return nil, fmt.Errorf("gcloud could not impersonate the acceptance runtime identity: %w", err)
+		return nil, fmt.Errorf("gcloud could not produce a short-lived acceptance token: %w", err)
 	}
 	token := strings.TrimSpace(string(out))
 	if token == "" || strings.ContainsAny(token, " \t\r\n") {
@@ -49,8 +53,12 @@ func TestStorageLiveGCS(t *testing.T) {
 	prefix := fmt.Sprintf("allocation-acceptance-%d", time.Now().UnixNano())
 	t.Log("test prefixes", prefix+"/home", prefix+"/nearby")
 	var credentials []option.ClientOption
-	if os.Getenv("DIFFERENTLY_TEST_ALLOCATIONS_GCS_CLI_IMPERSONATE") == "1" {
-		credentials = append(credentials, option.WithTokenSource(oauth2.ReuseTokenSource(nil, impersonatedGCSCLI{ctx, signer})))
+	operator := os.Getenv("DIFFERENTLY_TEST_ALLOCATIONS_GCS_CLI_USER") == "1"
+	if operator {
+		t.Log("using the operator identity for GCS object operations; deployed identity and signed transfers will be skipped")
+		credentials = append(credentials, option.WithTokenSource(oauth2.ReuseTokenSource(nil, gcsCLIToken{ctx: ctx})))
+	} else if os.Getenv("DIFFERENTLY_TEST_ALLOCATIONS_GCS_CLI_IMPERSONATE") == "1" {
+		credentials = append(credentials, option.WithTokenSource(oauth2.ReuseTokenSource(nil, gcsCLIToken{ctx: ctx, signer: signer})))
 	}
 	home, err := workspace.NewGCS(ctx, bucket, prefix+"/home", signer, credentials...)
 	if err != nil {
@@ -79,58 +87,60 @@ func TestStorageLiveGCS(t *testing.T) {
 		{StoragePool: api.StoragePool{Name: "b", Provider: "gcs", Region: "us-east1", Enabled: true}, Fingerprint: "nearby", Objects: near},
 	}
 	svc := New(home, pools, 1024)
-	if err := svc.Verify(ctx, "a"); err != nil {
-		t.Fatal(err)
-	}
 	data := "managed GCS data"
-	meta := api.WorkspaceFile{Size: int64(len(data)), SHA256: workspace.SHA([]byte(data))}
-	grant, err := home.Sign(ctx, http.MethodPut, "direct/stage", meta)
-	if err != nil {
-		t.Fatal(err)
-	}
-	httpClient := &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	request := func(method, address, body string, headers map[string]string) (int, string) {
-		t.Helper()
-		req, err := http.NewRequestWithContext(ctx, method, address, strings.NewReader(body))
+	if !operator {
+		if err := svc.Verify(ctx, "a"); err != nil {
+			t.Fatal(err)
+		}
+		meta := api.WorkspaceFile{Size: int64(len(data)), SHA256: workspace.SHA([]byte(data))}
+		grant, err := home.Sign(ctx, http.MethodPut, "direct/stage", meta)
 		if err != nil {
-			t.Fatal("invalid signed request")
+			t.Fatal(err)
 		}
-		for k, v := range headers {
-			req.Header.Set(k, v)
+		httpClient := &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		request := func(method, address, body string, headers map[string]string) (int, string) {
+			t.Helper()
+			req, err := http.NewRequestWithContext(ctx, method, address, strings.NewReader(body))
+			if err != nil {
+				t.Fatal("invalid signed request")
+			}
+			for k, v := range headers {
+				req.Header.Set(k, v)
+			}
+			reply, err := httpClient.Do(req)
+			if err != nil {
+				t.Fatal("signed transfer did not reach the endpoint")
+			}
+			defer reply.Body.Close()
+			got, _ := io.ReadAll(io.LimitReader(reply.Body, 4096))
+			return reply.StatusCode, string(got)
 		}
-		reply, err := httpClient.Do(req)
+		changed, err := url.Parse(grant.URL)
 		if err != nil {
-			t.Fatal("signed transfer did not reach the endpoint")
+			t.Fatal("invalid signed PUT URL")
 		}
-		defer reply.Body.Close()
-		got, _ := io.ReadAll(io.LimitReader(reply.Body, 4096))
-		return reply.StatusCode, string(got)
-	}
-	changed, err := url.Parse(grant.URL)
-	if err != nil {
-		t.Fatal("invalid signed PUT URL")
-	}
-	changed.Path += "-elsewhere"
-	if status, _ := request(http.MethodPut, changed.String(), data, grant.Headers); status/100 == 2 {
-		t.Fatal("signed URL could write another object")
-	}
-	if status, _ := request(http.MethodPut, grant.URL, data, grant.Headers); status/100 != 2 {
-		t.Fatalf("signed PUT returned %d", status)
-	}
-	if status, _ := request(http.MethodPut, grant.URL, data, grant.Headers); status != http.StatusPreconditionFailed {
-		t.Fatalf("replayed PUT returned %d", status)
-	}
-	get, err := home.Sign(ctx, http.MethodGet, "direct/stage", meta)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if status, got := request(http.MethodGet, get.URL, "", get.Headers); status != 200 || got != data {
-		t.Fatalf("signed GET returned %d or bad bytes", status)
-	}
-	if err := home.Delete(ctx, "direct/stage"); err != nil {
-		t.Fatal(err)
-	}
+		changed.Path += "-elsewhere"
+		if status, _ := request(http.MethodPut, changed.String(), data, grant.Headers); status/100 == 2 {
+			t.Fatal("signed URL could write another object")
+		}
+		if status, _ := request(http.MethodPut, grant.URL, data, grant.Headers); status/100 != 2 {
+			t.Fatalf("signed PUT returned %d", status)
+		}
+		if status, _ := request(http.MethodPut, grant.URL, data, grant.Headers); status != http.StatusPreconditionFailed {
+			t.Fatalf("replayed PUT returned %d", status)
+		}
+		get, err := home.Sign(ctx, http.MethodGet, "direct/stage", meta)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status, got := request(http.MethodGet, get.URL, "", get.Headers); status != 200 || got != data {
+			t.Fatalf("signed GET returned %d or bad bytes", status)
+		}
+		if err := home.Delete(ctx, "direct/stage"); err != nil {
+			t.Fatal(err)
+		}
 
+	}
 	tenant := Tenant{Org: "acceptance", Project: "gcs", Limit: 1024}
 	req := api.StorageCreateRequest{Retention: api.StoragePurge, MaxBytes: 1024}
 	req.Pool = "a"

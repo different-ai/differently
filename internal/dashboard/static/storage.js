@@ -1,5 +1,5 @@
 export function createStorageView({ call, esc, table, status, when, bytes, metadata, me, can }) {
-  const state = { project: "", pool: "", status: "", workspace: "", compute: "", selected: "", cursor: "" };
+  const state = { project: "", pool: "", status: "", workspace: "", compute: "", selected: "", cursor: "", placement: null };
   const wording = { keep: "Keep writable home", move: "Move writable home", "read-only-copy": "Maintain read-only copy" };
 
   const project = () => me().projectId || state.project;
@@ -32,6 +32,15 @@ export function createStorageView({ call, esc, table, status, when, bytes, metad
       return out + `<p class="bad" role="status">${esc(error.message)}</p>`;
     }
     if (!project()) return out;
+    out += `<h2>Storage placement</h2>
+      <form id="storage-placement">
+        <label for="storage-placement-pool">Requested pool</label><input id="storage-placement-pool" name="pool" value="${esc(state.placement?.pool)}">
+        <label for="storage-placement-regions">Allowed regions</label><input id="storage-placement-regions" name="regions" value="${esc(state.placement?.regions?.join(", "))}">
+        <label for="storage-placement-residency">Residency labels</label><input id="storage-placement-residency" name="residency" value="${esc(state.placement?.residency?.join(", "))}">
+        <label for="storage-placement-user-region">User region preference</label><input id="storage-placement-user-region" name="userRegion" value="${esc(state.placement?.userRegion)}">
+        <button>Preview storage placement</button>
+      </form>`;
+    if (state.placement) out += await renderPlacement();
     const listQuery = new URLSearchParams({ projectId: project(), pool: state.pool, status: state.status, cursor: state.cursor });
     const [list, totals] = await Promise.all([
       call("GET", "/v1/storage/allocations?" + listQuery),
@@ -49,13 +58,25 @@ export function createStorageView({ call, esc, table, status, when, bytes, metad
     if (list.nextCursor) out += `<button data-storage-page="${esc(list.nextCursor)}">Next page</button>`;
     if (state.cursor) out += '<button data-storage-page="">First page</button>';
     if (state.selected) out += await renderAllocation(state.selected);
-    if (can("sandboxes:write")) out += `<h2>Workspace locality</h2>
+    if (can("sandboxes:write") && can("sandboxes:read")) out += `<h2>Workspace locality</h2>
       <form id="storage-locality">
         <label for="locality-workspace">Workspace ID</label><input id="locality-workspace" name="workspace" value="${esc(state.workspace)}" required>
         <label for="locality-compute">Compute pool</label><input id="locality-compute" name="compute" value="${esc(state.compute)}" required>
         <button>Preview locality</button>
       </form>` + (state.workspace && state.compute ? await renderLocality() : "");
     return out;
+  }
+
+  async function renderPlacement() {
+    try {
+      const p = await call("POST", "/v1/storage/preview", { ...state.placement, projectId: project() });
+      return `<p role="status">${p.selected ? `Selected ${esc(p.selected.pool.name)}` : "No eligible storage pool."}</p>`
+        + table(["Pool", "Region", "Decision"], p.candidates.map((c) => [
+          esc(c.pool.name), esc(c.pool.region), c.eligible ? "Eligible" : esc((c.reasons || []).join(", ")),
+        ]));
+    } catch (error) {
+      return `<p class="bad" role="status">${esc(error.message)}</p>`;
+    }
   }
 
   async function renderAllocation(id) {
@@ -107,6 +128,12 @@ export function createStorageView({ call, esc, table, status, when, bytes, metad
     if (form.id === "storage-filter") {
       Object.assign(state, { project: fields.get("project")?.trim() || "", pool: fields.get("pool").trim(),
         status: fields.get("status"), cursor: "", selected: "" });
+      return true;
+    }
+    if (form.id === "storage-placement") {
+      const split = (name) => fields.get(name).split(",").map((v) => v.trim()).filter(Boolean);
+      state.placement = { pool: fields.get("pool").trim(), regions: split("regions"), residency: split("residency"),
+        userRegion: fields.get("userRegion").trim() };
       return true;
     }
     if (form.id === "storage-locality") {
