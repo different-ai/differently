@@ -2,9 +2,10 @@
 
 Use the values file produced by your local setup unchanged. Both providers run
 the same Helm commands and Differently sandbox CLI. The provider choice
-selects the Kubernetes cluster **hosting the control plane**. It does not
-place the sandbox. For a GKE control plane serving two pools in GCP and
-Azure, choose `gcp` and set `DIFFERENTLY_SMOKE_POOLS` to `gcp azure`.
+selects Kubernetes access for the cluster **hosting the control plane**.
+Sandbox placement comes from the reviewed values and smoke pool selectors.
+For the GCP k3s demo serving pools in GCP and Azure, choose
+`private-kubernetes` and set `DIFFERENTLY_SMOKE_POOLS` to `gcp azure`.
 
 ## Configure a repository
 
@@ -25,7 +26,8 @@ Azure, choose `gcp` and set `DIFFERENTLY_SMOKE_POOLS` to `gcp azure`.
    reviewed values, including bootstrap, database and provider credentials.
    Helm stores values in its release history.
 3. Create a GitHub Environment for each target you use, named
-   `differently-azure` or `differently-gcp`. Set allowed deployment branches
+   `differently-azure`, `differently-gcp`, or `differently-private-kubernetes`.
+   Set allowed deployment branches
    and reviewers there. Pull requests that change deployment files run the
    offline plan. Deployments use manual dispatch. Adjust those triggers
    and rollout settings to match your repository's process. Restrict access to the private runner group to
@@ -82,6 +84,14 @@ For AKS install Azure CLI and kubelogin. For GKE install Google Cloud CLI and
 gke-gcloud-auth-plugin for refreshable auth. Change the GKE credential action's
 endpoint setting if your environment uses a DNS endpoint or Connect Gateway.
 
+For k3s or another private cluster, register a
+`differently-deploy-private-kubernetes` runner inside its private network.
+Supply a namespace-scoped, preferably short-lived Kubernetes credential in
+the runner's `KUBECONFIG` before the job and name its context
+`differently-deploy` or change `CONTEXT` in the workflow. The runner must be
+able to reach the configured Differently API URL as well. Keep the kubeconfig
+out of the repository, and use the runner's lifecycle to clean it up.
+
 - [Azure Login OIDC](https://github.com/Azure/login#login-with-openid-connect-oidc-recommended)
 - [AKS kubelogin](https://github.com/MicrosoftDocs/azure-aks-docs/blob/main/articles/aks/kubelogin-authentication.md)
 - [Google Workload Identity Federation](https://github.com/google-github-actions/auth#indirect-wif)
@@ -124,8 +134,9 @@ access before applying.
 
 The automated acceptance workflow uses a disposable kind cluster and a
 local OpenSandbox Docker runtime. To demonstrate the live cross-cloud
-environment, the integration owner needs an approved GKE deployment
-Environment, a private runner, and a project smoke credential. Use the
+environment, the integration owner needs an approved private Kubernetes
+deployment Environment, a runner with namespace-scoped access to the GCP
+k3s control plane, and a project smoke credential. Use the
 demo's packaged chart and reviewed values, and pre-stage the same server
 image, PVC, Secrets, runtimes and network bridge as the local demo install.
 The demo's chart was packaged as `0.1.0-demo.c872150` from Differently

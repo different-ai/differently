@@ -14,7 +14,6 @@ cleanup() {
   rm -rf "$tmp"
 }
 trap cleanup EXIT
-go build -o "$tmp/differently" ./cmd/differently
 kind create cluster --name "$cluster" --wait 120s
 context="kind-$cluster"
 gateway=$(docker network inspect kind --format '{{(index .IPAM.Config 0).Gateway}}')
@@ -35,7 +34,9 @@ docker exec "$cluster-runtime" python -c 'import urllib.request; urllib.request.
 
 export CHART_VERSION=0.1.0-rc.1
 export CHART_SHA=41aeb065067a86a03e42a2c72dc60567bae6ebe9a679d386d118c7787e92b971
-RUNNER_TEMP="$tmp" bash deploy/github-actions/fetch-release.sh chart
+export CLI_VERSION="$CHART_VERSION"
+export CLI_SHA=07c08edd4cb2720e9328452dd1ec099a33fe0d59f72166fa4799675e5568482f
+RUNNER_TEMP="$tmp" bash deploy/github-actions/fetch-release.sh chart cli
 kubectl --context "$context" create namespace differently
 bootstrap="dly_boot$(openssl rand -hex 5)_$(openssl rand -hex 20)"
 kubectl --context "$context" -n differently create secret generic smoke-bootstrap \

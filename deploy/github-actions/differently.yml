@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       cloud:
-        description: Cloud hosting the Differently control plane
+        description: Kubernetes access method for the Differently control plane
         type: choice
-        options: [azure, gcp]
+        options: [azure, gcp, private-kubernetes]
         required: true
       rollout:
         description: Apply these values and verify the pools
@@ -104,6 +104,11 @@ jobs:
           context_name: ${{ env.CONTEXT }}
           use_internal_ip: true
           use_auth_provider: true
+      - name: Check the private Kubernetes runner context
+        if: inputs.cloud == 'private-kubernetes'
+        run: |
+          test -n "${KUBECONFIG:-}"
+          kubectl config get-contexts -o name "$CONTEXT" | grep -Fxq "$CONTEXT"
       - name: Apply the reviewed values
         env:
           ROLLBACK: ${{ inputs.rollback }}

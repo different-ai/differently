@@ -13,7 +13,8 @@ import time
 
 
 def run(*args, timeout=60):
-    result = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+    result = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True,
+                            text=True, timeout=timeout)
     if result.returncode:
         # Helm manifests and server diagnostics can contain credentials.
         raise ValueError(f"{Path(args[0]).name} {args[1]} exited {result.returncode}")
