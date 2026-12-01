@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 
 	"github.com/different-ai/differently/internal/auth"
 	"github.com/different-ai/differently/internal/policy"
@@ -89,6 +90,17 @@ func (s *Server) previewSandbox(w http.ResponseWriter, r *http.Request, p auth.P
 		return s.placementUnavailable(err)
 	}
 	res := policy.Decide(in)
+	if allocated.ID != "" && allocated.CoLocation != "" {
+		if local, ok := workspaceLocalCompute(in, allocated); ok {
+			if allocated.CoLocation == "require" {
+				res = local
+			} else if local.Decision.Outcome == "placed" {
+				res.Decision.Pool = local.Decision.Pool
+				res.Decision.Outcome = local.Decision.Outcome
+				res.Decision.Reason = "preferred compute in the writable storage region"
+			}
+		}
+	}
 	out := api.SandboxPreview{
 		Count:    count,
 		Decision: res.Decision,
@@ -221,4 +233,28 @@ func poolRoom(views []policy.PoolView, cands []api.CandidateEvaluation, r api.Re
 		total += n
 	}
 	return total
+}
+
+// Evaluate a locality-constrained choice through the ordinary sandbox policies.
+func workspaceLocalCompute(in policy.Input, a api.StorageAllocation) (policy.Result, bool) {
+	region := storage.StorageRegion(a.Home)
+	if region == "" {
+		return policy.Result{}, false
+	}
+	var placement api.Placement
+	if in.Sandbox.Placement != nil {
+		placement = *in.Sandbox.Placement
+		if len(placement.Regions) > 0 && !slices.ContainsFunc(placement.Regions, func(r string) bool { return strings.EqualFold(r, region) }) {
+			return policy.Result{}, false
+		}
+	}
+	for _, pool := range in.Pools {
+		if strings.EqualFold(pool.Pool.Region, region) {
+			region = pool.Pool.Region
+		}
+	}
+	placement.Regions = []string{region}
+	in.Sandbox.Placement = &placement
+	result := policy.Decide(in)
+	return result, result.Err == nil
 }

@@ -273,6 +273,11 @@ func TestStoragePlacementReasons(t *testing.T) {
 	if out.Selected.Pool.Name != "gcs" || out.Candidates[0].Eligible {
 		t.Fatal("hard co-location did not reject Azure")
 	}
+	r.Regions = []string{"US-EAST1"}
+	out = Place(f.service.Pools(), r, policy, []ComputeCandidate{{Pool: "exec", Region: "us-east1"}})
+	if out.Selected == nil || out.Selected.Pool.Name != "gcs" {
+		t.Fatal("provider region capitalization altered eligibility")
+	}
 	r.Residency = []string{"eu"}
 	out = Place(f.service.Pools(), r, policy, []ComputeCandidate{{Pool: "exec", Region: "us-east1"}})
 	if out.Selected != nil {

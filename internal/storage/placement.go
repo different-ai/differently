@@ -24,7 +24,7 @@ func Satisfies(p api.StoragePool, r api.StorageRequirements) []string {
 	if len(r.Providers) != 0 && !slices.Contains(r.Providers, p.Provider) {
 		reasons = append(reasons, "provider is not approved")
 	}
-	if len(r.Regions) != 0 && !slices.Contains(r.Regions, p.Region) {
+	if len(r.Regions) != 0 && !containsRegion(r.Regions, p.Region) {
 		reasons = append(reasons, "outside approved storage regions")
 	}
 	for _, residency := range r.Residency {
@@ -64,7 +64,7 @@ func Place(pools []api.StoragePool, req api.StoragePlacement, policies []api.Pla
 		}
 		c.Reasons = append(c.Reasons, Satisfies(p, req.StorageRequirements)...)
 		for _, rule := range policies {
-			if len(rule.AllowedRegions) > 0 && !slices.Contains(rule.AllowedRegions, p.Region) {
+			if len(rule.AllowedRegions) > 0 && !containsRegion(rule.AllowedRegions, p.Region) {
 				c.Reasons = append(c.Reasons, rule.Scope+": outside policy regions")
 			}
 			if rule.Storage != nil {
@@ -118,4 +118,8 @@ func Place(pools []api.StoragePool, req api.StoragePlacement, policies []api.Pla
 		out.Selected = &out.Candidates[best]
 	}
 	return out
+}
+
+func containsRegion(regions []string, want string) bool {
+	return slices.ContainsFunc(regions, func(region string) bool { return strings.EqualFold(region, want) })
 }

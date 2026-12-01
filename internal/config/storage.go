@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"regexp"
+	"strings"
 
 	"github.com/different-ai/differently/pkg/api"
 )
@@ -57,7 +58,7 @@ func (p StoragePoolConfig) Public() api.StoragePool {
 		ownership = "imported"
 	}
 	return api.StoragePool{
-		Name: p.Name, Provider: driver, Region: p.Store.Region, Residency: p.Residency,
+		Name: p.Name, Provider: driver, Region: strings.ToLower(p.Store.Region), Residency: p.Residency,
 		Ownership: ownership, Enabled: !p.Disabled, ComputeRegion: p.ComputeRegion,
 	}
 }
