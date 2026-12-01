@@ -53,8 +53,24 @@ function refreshOptions() {
     form.querySelector("[name=execution][value=daytona]").checked = true;
   }
   const privatePool = chosen("execution") === "opensandbox";
+  const fastSandbox = privatePool && chosen("privateRuntime") === "fastsandbox";
+  const location = { gcp: "Google Cloud", azure: "Azure" }[cloud];
+  document.getElementById("private-execution-title").textContent = location
+    ? "Run in " + location
+    : "Private OpenSandbox";
+  document.getElementById("private-execution-note").textContent = fastSandbox
+    ? "Fast Sandbox microVMs in the selected cloud"
+    : "Default · Kubernetes containers on the selected cloud’s VM-backed workers";
+  document.getElementById("private-runtime-setting").hidden = !privatePool;
+  document.getElementById("vm-template-setting").hidden = !fastSandbox;
+  document.getElementById("extra-pools").textContent = location
+    ? "Sandbox execution defaults to " +
+      location +
+      ". Add more private or hosted pools after setup."
+    : "Connect another execution pool through the existing control plane.";
+
   document.getElementById("existing-mode").hidden = !existing;
-  document.getElementById("shared").hidden = !privatePool;
+  document.getElementById("shared").hidden = !privatePool || fastSandbox;
   document.getElementById("kvm").hidden = !privatePool;
   document.getElementById("overflow-label").hidden = !privatePool || existing;
   if (!privatePool) setting("overflow").value = "";
@@ -178,6 +194,8 @@ function asRequest() {
     "ingressHost",
     "ingressClass",
     "ingressTLSSecret",
+    "privateRuntime",
+    "fastSandboxTemplate",
   ]) {
     const value = chosen(field).trim();
     if (value) body[field] = value;
@@ -207,7 +225,12 @@ function showPlan() {
       ? discovery?.existing.authenticated
       : host?.ready &&
         host.account === request.account &&
-        host.targets.some((item) => item.context === request.context);
+        host.targets.some(
+          (item) =>
+            item.context === request.context &&
+            (request.privateRuntime !== "fastsandbox" ||
+              item.kvm === "advertised"),
+        );
   const rows = [
     ["Installation", request.name],
     [
@@ -220,6 +243,7 @@ function showPlan() {
     ],
     ["Project or subscription", request.account],
     ["Region", request.region],
+    ["Sandbox location", plan.executionLocation],
     ["Runtime", plan.runtime],
     ["Isolation", plan.isolation],
     ["Storage", plan.storage],
@@ -269,7 +293,9 @@ function showPlan() {
     (request.cloud === "existing" && request.existingMode === "connect");
   ready.textContent = deployAllowed
     ? ""
-    : "Complete the account and Kubernetes prerequisites to deploy.";
+    : request.privateRuntime === "fastsandbox"
+      ? "Fast Sandbox needs a selected target that advertises KVM. You can export the plan for a suitable target."
+      : "Complete the account and Kubernetes prerequisites to deploy.";
   review.hidden = false;
   document.getElementById("review-heading").focus();
 }
@@ -322,7 +348,11 @@ form.addEventListener("input", (event) => {
   plan = undefined;
   clearTimeout(jobTimer);
   review.hidden = true;
-  if (["cloud", "execution", "overflow"].includes(event.target.name))
+  if (
+    ["cloud", "execution", "overflow", "privateRuntime"].includes(
+      event.target.name,
+    )
+  )
     refreshOptions();
 });
 target.addEventListener("change", () => {

@@ -43,6 +43,11 @@ func installFixture(t *testing.T) {
 			return "https://gke.example.test", nil
 		case strings.Contains(command, "kubectl config view --context private-aks"):
 			return "https://aks.example.test", nil
+		case command == "kubectl --context private-aks get nodes -o json":
+			return `{"items":[{"status":{"allocatable":{"devices.kubevirt.io/kvm":"1"}}}]}`, nil
+		case strings.Contains(command, "kubectl --context gke_") && strings.Contains(command, "get nodes"):
+			return `{"items":[{"status":{"allocatable":{}}}]}`, nil
+
 		default:
 			return "", errors.New("unrecognized test command")
 		}
@@ -324,5 +329,56 @@ func TestInstallExistingProviderOnlyRoutesWithExplicitOptIn(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestInstallDefaultsToSelectedCloudAndSupportsPreparedVMs(t *testing.T) {
+	helm, err := exec.LookPath("helm")
+	if err != nil {
+		t.Skip("helm is needed to check rendered deployment")
+	}
+	installFixture(t)
+	for _, cloud := range []string{"azure", "gcp"} {
+		t.Run(cloud, func(t *testing.T) {
+			ordinary, err := makeInstallPlan(wizardExample(cloud, "opensandbox"))
+			if err != nil || ordinary.Request.PrivateRuntime != "kubernetes" ||
+				!strings.Contains(ordinary.ExecutionLocation, ordinary.Request.Region) {
+				t.Fatalf("execution did not default to the selected cloud: %+v, %v", ordinary, err)
+			}
+			req := ordinary.Request
+			req.PrivateRuntime, req.FastSandboxTemplate = "fastsandbox", "prepared-workstation"
+			req.SharedKernel = false
+			vm, err := makeInstallPlan(req)
+			if err != nil || vm.Isolation != "MicroVM" || vm.ExecutionLocation != ordinary.ExecutionLocation {
+				t.Fatalf("prepared VM did not stay in selected cloud: %+v, %v", vm, err)
+			}
+			dir := t.TempDir()
+			chart, version, _, err := embeddedInstallChart()
+			if err != nil {
+				t.Fatal(err)
+			}
+			chartPath, values := filepath.Join(dir, "differently-"+version+".tgz"), filepath.Join(dir, "values.yaml")
+			if err := os.WriteFile(chartPath, chart, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(values, []byte(vm.Values), 0600); err != nil {
+				t.Fatal(err)
+			}
+			rendered, err := exec.Command(helm, "template", "pilot", chartPath, "--namespace", "pilot", "-f", values).CombinedOutput()
+			if err != nil || !bytes.Contains(rendered, []byte("runtime: fastsandbox")) ||
+				!bytes.Contains(rendered, []byte("templateId: prepared-workstation")) {
+				t.Fatalf("VM override did not render: %v\n%s", err, rendered)
+			}
+			if cloud == "gcp" {
+				err := deployInstall(t.Context(), vm, "", settings{}, func(string) {})
+				if err == nil || !strings.Contains(err.Error(), "does not advertise KVM") {
+					t.Fatalf("GCP fixture without KVM was not blocked: %v", err)
+				}
+			}
+		})
+	}
+	blocked := wizardExample("cloudflare", "opensandbox")
+	if _, err := makeInstallPlan(blocked); err == nil || !strings.Contains(err.Error(), "separate Azure or Google Cloud VM sandbox environment") {
+		t.Fatalf("Cloudflare VM request was not explained: %v", err)
 	}
 }

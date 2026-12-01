@@ -200,43 +200,46 @@ func installCloudHost(ctx context.Context, cloud string) installHost {
 }
 
 type installRequest struct {
-	Name              string `json:"name"`
-	Cloud             string `json:"cloud"`
-	Account           string `json:"account,omitempty"`
-	Region            string `json:"region,omitempty"`
-	Context           string `json:"context,omitempty"`
-	Execution         string `json:"execution"`
-	SharedKernel      bool   `json:"sharedKernel,omitempty"`
-	Overflow          string `json:"overflow,omitempty"`
-	ExistingMode      string `json:"existingMode,omitempty"`
-	MaxActive         int    `json:"maxActive,omitempty"`
-	TTL               int    `json:"ttl,omitempty"`
-	StorageClass      string `json:"storageClass,omitempty"`
-	OpenSandboxURL    string `json:"openSandboxURL,omitempty"`
-	RuntimeSecret     string `json:"runtimeSecret,omitempty"`
-	ProviderSecret    string `json:"providerSecret,omitempty"`
-	ImageTag          string `json:"imageTag,omitempty"`
-	NodeSelectorKey   string `json:"nodeSelectorKey,omitempty"`
-	NodeSelectorValue string `json:"nodeSelectorValue,omitempty"`
-	ServiceAccount    string `json:"serviceAccount,omitempty"`
-	ProviderCIDRs     string `json:"providerCIDRs,omitempty"`
-	IngressHost       string `json:"ingressHost,omitempty"`
-	IngressClass      string `json:"ingressClass,omitempty"`
-	IngressTLSSecret  string `json:"ingressTLSSecret,omitempty"`
+	Name                string `json:"name"`
+	Cloud               string `json:"cloud"`
+	Account             string `json:"account,omitempty"`
+	Region              string `json:"region,omitempty"`
+	Context             string `json:"context,omitempty"`
+	Execution           string `json:"execution"`
+	PrivateRuntime      string `json:"privateRuntime,omitempty"`
+	FastSandboxTemplate string `json:"fastSandboxTemplate,omitempty"`
+	SharedKernel        bool   `json:"sharedKernel,omitempty"`
+	Overflow            string `json:"overflow,omitempty"`
+	ExistingMode        string `json:"existingMode,omitempty"`
+	MaxActive           int    `json:"maxActive,omitempty"`
+	TTL                 int    `json:"ttl,omitempty"`
+	StorageClass        string `json:"storageClass,omitempty"`
+	OpenSandboxURL      string `json:"openSandboxURL,omitempty"`
+	RuntimeSecret       string `json:"runtimeSecret,omitempty"`
+	ProviderSecret      string `json:"providerSecret,omitempty"`
+	ImageTag            string `json:"imageTag,omitempty"`
+	NodeSelectorKey     string `json:"nodeSelectorKey,omitempty"`
+	NodeSelectorValue   string `json:"nodeSelectorValue,omitempty"`
+	ServiceAccount      string `json:"serviceAccount,omitempty"`
+	ProviderCIDRs       string `json:"providerCIDRs,omitempty"`
+	IngressHost         string `json:"ingressHost,omitempty"`
+	IngressClass        string `json:"ingressClass,omitempty"`
+	IngressTLSSecret    string `json:"ingressTLSSecret,omitempty"`
 }
 
 type installPlan struct {
-	ID            string         `json:"id"`
-	Request       installRequest `json:"request"`
-	Runtime       string         `json:"runtime"`
-	Isolation     string         `json:"isolation"`
-	Storage       string         `json:"storage"`
-	ChartVersion  string         `json:"chartVersion,omitempty"`
-	ChartSHA256   string         `json:"chartSHA256,omitempty"`
-	Values        string         `json:"values,omitempty"`
-	Prerequisites []string       `json:"prerequisites"`
-	Resources     []string       `json:"resources"`
-	Commands      [][]string     `json:"commands"`
+	ID                string         `json:"id"`
+	Request           installRequest `json:"request"`
+	Runtime           string         `json:"runtime"`
+	Isolation         string         `json:"isolation"`
+	ExecutionLocation string         `json:"executionLocation"`
+	Storage           string         `json:"storage"`
+	ChartVersion      string         `json:"chartVersion,omitempty"`
+	ChartSHA256       string         `json:"chartSHA256,omitempty"`
+	Values            string         `json:"values,omitempty"`
+	Prerequisites     []string       `json:"prerequisites"`
+	Resources         []string       `json:"resources"`
+	Commands          [][]string     `json:"commands"`
 }
 
 var installLabel = regexp.MustCompile(`^[a-z][a-z0-9-]{0,35}[a-z0-9]$`)
@@ -288,6 +291,9 @@ func makeInstallPlan(req installRequest) (installPlan, error) {
 	if !installLabel.MatchString(req.Name) {
 		return plan, fmt.Errorf("use a deployment name with 2–37 lowercase letters, digits or hyphens")
 	}
+	if req.Cloud == "cloudflare" {
+		return plan, fmt.Errorf("Cloudflare VM sandboxes are not supported yet; add a separate Azure or Google Cloud VM sandbox environment or connect a hosted VM provider")
+	}
 	if req.Cloud != "azure" && req.Cloud != "gcp" && req.Cloud != "existing" {
 		return plan, fmt.Errorf("choose Azure, Google Cloud or an existing control plane")
 	}
@@ -308,14 +314,34 @@ func makeInstallPlan(req installRequest) (installPlan, error) {
 	}
 	switch req.Execution {
 	case "daytona":
-		plan.Runtime, plan.Isolation = "Daytona container", "External container"
+		plan.Runtime, plan.Isolation, plan.ExecutionLocation = "Daytona container", "External container", "Daytona"
 	case "freestyle":
-		plan.Runtime, plan.Isolation = "Freestyle Linux", "External microVM"
+		plan.Runtime, plan.Isolation, plan.ExecutionLocation = "Freestyle Linux", "External microVM", "Freestyle"
 	case "opensandbox":
-		plan.Runtime, plan.Isolation = "OpenSandbox Kubernetes", "Shared-kernel container"
-		if !req.SharedKernel {
-			return plan, fmt.Errorf("confirm shared-kernel containers or choose a hosted execution pool. Fast Sandbox needs verified KVM and a prepared VM template")
+		plan.ExecutionLocation = map[string]string{"azure": "Azure", "gcp": "Google Cloud"}[req.Cloud] + " · " + req.Region
+		if req.PrivateRuntime == "" {
+			req.PrivateRuntime = "kubernetes"
 		}
+		switch req.PrivateRuntime {
+		case "kubernetes":
+			plan.Runtime, plan.Isolation = "OpenSandbox Kubernetes on VM-backed nodes", "Shared-kernel container"
+			if !req.SharedKernel {
+				return plan, fmt.Errorf("confirm shared-kernel containers or choose a prepared Fast Sandbox microVM or hosted pool")
+			}
+			req.FastSandboxTemplate = ""
+		case "fastsandbox":
+			plan.Runtime, plan.Isolation = "OpenSandbox Fast Sandbox", "MicroVM"
+			if !installNamePart.MatchString(req.FastSandboxTemplate) {
+				return plan, fmt.Errorf("provide the ID of a prepared Fast Sandbox template")
+			}
+			req.SharedKernel = false
+		default:
+			return plan, fmt.Errorf("choose Kubernetes containers or a prepared Fast Sandbox microVM")
+		}
+	}
+	if req.Execution != "opensandbox" {
+		req.PrivateRuntime, req.FastSandboxTemplate = "", ""
+		req.SharedKernel = false
 	}
 	if req.Cloud == "existing" {
 		if req.Execution == "opensandbox" || req.Overflow != "" {
@@ -404,7 +430,12 @@ func makeInstallPlan(req installRequest) (installPlan, error) {
 		plan.Prerequisites = []string{"An existing AKS or GKE cluster with Kubernetes credentials and Helm", "A provisionable ReadWriteOnce storage class", "The CLI creates or reuses Secrets " + req.Name + "-operator (bootstrap-token) and " + req.Name + "-sealing (secrets-key)"}
 		private := req.Execution == "opensandbox"
 		if private {
-			plan.Prerequisites = append(plan.Prerequisites, "An existing OpenSandbox Kubernetes runtime reachable at "+req.OpenSandboxURL, "Secret "+req.RuntimeSecret+" with key api-key in namespace "+req.Name)
+			plan.Prerequisites = append(plan.Prerequisites, "An existing OpenSandbox runtime reachable at "+req.OpenSandboxURL,
+				"Secret "+req.RuntimeSecret+" with key api-key in namespace "+req.Name)
+			if req.PrivateRuntime == "fastsandbox" {
+				plan.Prerequisites = append(plan.Prerequisites, "KVM advertised by the selected cluster and prepared Fast Sandbox template "+req.FastSandboxTemplate)
+			}
+			plan.Resources = append(plan.Resources, "Sandbox execution uses the selected cloud's existing VM-backed Kubernetes workers.")
 		}
 		provider := req.Overflow
 		external := "never"
@@ -427,6 +458,16 @@ func makeInstallPlan(req installRequest) (installPlan, error) {
 		if external == "allowed" {
 			classification = "public"
 		}
+		runtimeConfig := map[string]any{"enabled": private, "runtime": "kubernetes", "isolation": "container",
+			"apiURL": req.OpenSandboxURL, "existingSecret": req.RuntimeSecret, "egress": "none",
+			"features": []string{"exec", "exec.stream", "files"},
+			"pool": map[string]any{"region": req.Region, "maxConcurrency": req.MaxActive,
+				"labels": map[string]string{"cloud": req.Cloud}}}
+		if private && req.PrivateRuntime == "fastsandbox" {
+			runtimeConfig["runtime"], runtimeConfig["isolation"] = "fastsandbox", "microvm"
+			runtimeConfig["templateId"], runtimeConfig["useServerProxy"] = req.FastSandboxTemplate, true
+			delete(runtimeConfig, "egress")
+		}
 		values := map[string]any{
 			"fullnameOverride": req.Name,
 			"auth":             map[string]any{"existingSecret": req.Name + "-operator"},
@@ -434,10 +475,8 @@ func makeInstallPlan(req installRequest) (installPlan, error) {
 			"console":          map[string]any{"enabled": false},
 			"ingress":          map[string]any{"enabled": false},
 			"server":           map[string]any{"replicas": 1, "dataClaim": req.Name + "-data", "image": map[string]any{"tag": req.ImageTag}},
-			"opensandbox": map[string]any{"enabled": private, "runtime": "kubernetes", "isolation": "container",
-				"apiURL": req.OpenSandboxURL, "existingSecret": req.RuntimeSecret, "egress": "none", "features": []string{"exec", "exec.stream", "files"},
-				"pool": map[string]any{"region": req.Region, "maxConcurrency": req.MaxActive}},
-			"providers": providers,
+			"opensandbox":      runtimeConfig,
+			"providers":        providers,
 			"config": map[string]any{"store": map[string]string{"driver": "sqlite"}, "policy": policy, "defaults": map[string]any{
 				"ttlSeconds": req.TTL, "classification": classification, "orgQuota": map[string]int{"maxActiveSandboxes": req.MaxActive},
 				"projectQuota": map[string]int{"maxActiveSandboxes": req.MaxActive},
@@ -604,10 +643,14 @@ func deployInstall(ctx context.Context, plan installPlan, providerKey string, se
 		return control.Do(ctx, "PUT", "/v1/policies/global", policy, nil)
 	}
 	host := installCloudHost(ctx, p.Cloud)
-	if !host.Ready || p.Account != host.Account || !slices.ContainsFunc(host.Targets, func(t installTarget) bool {
+	selected := slices.IndexFunc(host.Targets, func(t installTarget) bool {
 		return t.Context == p.Context && t.Region == p.Region
-	}) {
+	})
+	if !host.Ready || p.Account != host.Account || selected < 0 {
 		return fmt.Errorf("the reviewed cloud account and Kubernetes target are not ready in this session")
+	}
+	if p.PrivateRuntime == "fastsandbox" && host.Targets[selected].KVM != "advertised" {
+		return fmt.Errorf("this Kubernetes target does not advertise KVM for Fast Sandbox. Check KVM on the worker or choose another execution environment")
 	}
 	progress("Checking Kubernetes permissions and runtime prerequisites")
 	kube := func(step string, input []byte, args ...string) ([]byte, error) {

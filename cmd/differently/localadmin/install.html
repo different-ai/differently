@@ -51,9 +51,17 @@
             <div class="card unavailable">
               <strong>On-premises</strong><span>Coming soon</span>
             </div>
-            <div class="card unavailable">
-              <strong>Other platforms</strong><span>Coming soon</span>
-            </div>
+            <details class="card unavailable" id="cloudflare-info">
+              <summary>
+                <img src="/cloudflare.png" alt="" /><strong>Cloudflare</strong
+                ><span>Coming soon</span>
+              </summary>
+              <p>
+                Cloudflare VM sandboxes are not supported yet. Add a separate VM
+                sandbox environment in Azure or Google Cloud, or connect a
+                hosted VM provider to an existing Differently installation.
+              </p>
+            </details>
           </div>
           <div id="connection" aria-live="polite"></div>
         </fieldset>
@@ -67,8 +75,9 @@
           <legend>Where should sandboxes run?</legend>
           <div class="cards execution">
             <label class="card" id="run-opensandbox"
-              ><strong>Private OpenSandbox</strong
-              ><span>Existing Kubernetes runtime</span
+              ><strong id="private-execution-title">Private OpenSandbox</strong
+              ><span id="private-execution-note"
+                >Uses VM-backed workers in the cloud you select</span
               ><input
                 type="radio"
                 name="execution"
@@ -91,6 +100,10 @@
             ><input type="checkbox" name="sharedKernel" /> I choose
             shared-kernel containers for this deployment.</label
           >
+          <p id="extra-pools">
+            The selected cloud is the default execution location. You can add
+            execution pools later.
+          </p>
           <p id="kvm">
             Fast Sandbox needs a node with working KVM and a prepared VM
             template. This setup uses containers or a hosted provider.
@@ -107,6 +120,19 @@
         <details id="advanced">
           <summary>Additional settings</summary>
           <div class="settings">
+            <label id="private-runtime-setting"
+              >Private runtime
+              <select name="privateRuntime">
+                <option value="kubernetes">
+                  Kubernetes containers on VM-backed nodes
+                </option>
+                <option value="fastsandbox">Fast Sandbox microVMs</option>
+              </select>
+            </label>
+            <label id="vm-template-setting" hidden
+              >Prepared Fast Sandbox template ID
+              <input name="fastSandboxTemplate"
+            /></label>
             <label
               >Maximum active sandboxes
               <input type="number" name="maxActive" min="1" max="100" value="3"
@@ -220,7 +246,7 @@
         <p id="ready-status" role="status"></p>
         <ol id="progress"></ol>
         <div class="actions">
-          <button type="button" id="manage">Open management</button>
+          <button type="button" id="manage">Manage and add pools</button>
           <button type="button" id="test">Test sandbox</button>
         </div>
       </section>
