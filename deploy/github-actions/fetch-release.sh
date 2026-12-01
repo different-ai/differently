@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+: "${CHART_VERSION:?Set CHART_VERSION}" "${RUNNER_TEMP:?Set RUNNER_TEMP}"
+base="https://github.com/different-ai/differently/releases/download/v${CHART_VERSION}"
+
+download() {
+  local asset=$1 path=$2 digest=$3
+  [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
+  curl -fsSL --retry 3 --output "$path" "$base/$asset"
+  printf '%s  %s\n' "$digest" "$path" | shasum -a 256 -c -
+}
+
+for artifact in "$@"; do
+  case "$artifact" in
+    chart) download "differently-${CHART_VERSION}.tgz" "$RUNNER_TEMP/differently.tgz" "${CHART_SHA:?Set CHART_SHA}" ;;
+    cli)
+      download "differently_v${CHART_VERSION}_linux_amd64.tar.gz" "$RUNNER_TEMP/differently.tar.gz" "${CLI_SHA:?Set CLI_SHA}"
+      tar -xzOf "$RUNNER_TEMP/differently.tar.gz" "differently_v${CHART_VERSION}_linux_amd64/differently" > "$RUNNER_TEMP/differently"
+      chmod 0755 "$RUNNER_TEMP/differently"
+      ;;
+    *) exit 2 ;;
+  esac
+done

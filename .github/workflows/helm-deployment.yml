@@ -1,0 +1,32 @@
+name: Helm deployment acceptance
+
+on:
+  pull_request:
+    paths:
+      - 'deploy/github-actions/**'
+      - '.github/workflows/helm-deployment.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  helm-deployment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: azure/setup-helm@v5
+        with:
+          version: v3.19.0
+      - name: Install kind
+        run: |
+          GOBIN="$RUNNER_TEMP" go install sigs.k8s.io/kind@v0.31.0
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Validate, deploy twice, and run a real sandbox
+        shell: bash
+        run: bash deploy/github-actions/acceptance.sh | tee -a "$GITHUB_STEP_SUMMARY"

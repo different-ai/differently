@@ -1,0 +1,129 @@
+name: Deploy Differently
+
+on:
+  workflow_dispatch:
+    inputs:
+      cloud:
+        description: Cloud hosting the Differently control plane
+        type: choice
+        options: [azure, gcp]
+        required: true
+      rollout:
+        description: Apply these values and verify the pools
+        type: boolean
+        default: false
+      rollback:
+        description: Roll back if Helm rollout fails
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  CHART_VERSION: 0.1.0-rc.1
+  CHART_SHA: 41aeb065067a86a03e42a2c72dc60567bae6ebe9a679d386d118c7787e92b971
+  CLI_SHA: 07c08edd4cb2720e9328452dd1ec099a33fe0d59f72166fa4799675e5568482f
+  VALUES: infra/differently/values.yaml
+  RELEASE: differently
+  NAMESPACE: differently
+  CONTEXT: differently-deploy
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@v5
+        with:
+          version: v3.19.0
+      - name: Validate install and upgrade rendering
+        run: |
+          bash deploy/github-actions/fetch-release.sh chart
+          python3 deploy/github-actions/deploy.py plan --context "$CONTEXT" --namespace "$NAMESPACE" \
+            --release "$RELEASE" --chart "$RUNNER_TEMP/differently.tgz" --chart-version "$CHART_VERSION" \
+            --chart-sha256 "$CHART_SHA" --values "$VALUES" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    needs: plan
+    if: inputs.rollout
+    timeout-minutes: 25
+    environment: differently-${{ inputs.cloud }}
+    concurrency:
+      group: differently-${{ inputs.cloud }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: [self-hosted, linux, x64, "${{ format('differently-deploy-{0}', inputs.cloud) }}"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@v5
+        with:
+          version: v3.19.0
+      - name: Fetch pinned artifacts
+        run: bash deploy/github-actions/fetch-release.sh chart cli
+      - uses: azure/login@v2
+        if: inputs.cloud == 'azure'
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Get AKS user context
+        if: inputs.cloud == 'azure'
+        env:
+          AKS_GROUP: ${{ vars.AKS_RESOURCE_GROUP }}
+          AKS_CLUSTER: ${{ vars.AKS_CLUSTER }}
+        run: |
+          umask 077
+          config=$(mktemp "$RUNNER_TEMP/aks-kubeconfig.XXXXXX")
+          echo "KUBECONFIG=$config" >> "$GITHUB_ENV"
+          az aks get-credentials --resource-group "$AKS_GROUP" --name "$AKS_CLUSTER" \
+            --file "$config" --context "$CONTEXT"
+          KUBECONFIG="$config" kubelogin convert-kubeconfig -l azurecli
+      - uses: google-github-actions/auth@v3
+        if: inputs.cloud == 'gcp'
+        with:
+          workload_identity_provider: ${{ vars.GCP_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/get-gke-credentials@v3
+        if: inputs.cloud == 'gcp'
+        with:
+          cluster_name: ${{ vars.GKE_CLUSTER_RESOURCE }}
+          context_name: ${{ env.CONTEXT }}
+          use_internal_ip: true
+          use_auth_provider: true
+      - name: Apply the reviewed values
+        env:
+          ROLLBACK: ${{ inputs.rollback }}
+        run: |
+          flags=()
+          if [[ "$ROLLBACK" == true ]]; then flags+=(--rollback); fi
+          python3 deploy/github-actions/deploy.py deploy --context "$CONTEXT" --namespace "$NAMESPACE" \
+            --release "$RELEASE" --chart "$RUNNER_TEMP/differently.tgz" --chart-version "$CHART_VERSION" \
+            --chart-sha256 "$CHART_SHA" --values "$VALUES" "${flags[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Start, execute in, and delete a sandbox per pool
+        env:
+          DIFFERENTLY_URL: ${{ vars.DIFFERENTLY_URL }}
+          DIFFERENTLY_PROJECT: ${{ vars.DIFFERENTLY_PROJECT }}
+          DIFFERENTLY_API_KEY: ${{ secrets.DIFFERENTLY_SMOKE_KEY }}
+          SMOKE_POOLS: ${{ vars.DIFFERENTLY_SMOKE_POOLS }}
+        run: |
+          read -r -a pools <<< "$SMOKE_POOLS"
+          flags=()
+          for pool in "${pools[@]}"; do flags+=(--pool "$pool"); done
+          python3 deploy/github-actions/deploy.py verify --cli "$RUNNER_TEMP/differently" \
+            "${flags[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Remove job kubeconfig
+        if: always()
+        run: |
+          case "${KUBECONFIG:-}" in
+            "$RUNNER_TEMP"/aks-kubeconfig.*|"$GITHUB_WORKSPACE"/gha-kubeconfig-*) rm -f -- "$KUBECONFIG" ;;
+          esac
+defaults:
+  run:
+    shell: bash
