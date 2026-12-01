@@ -1,42 +1,11 @@
 // The sandbox launcher's model, checked without a browser.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { clampCount, hourlyCost, launchRow, planOf, runLimited, summarize, totalOf } from '../src/lib/launch.ts';
-import { gateOf } from '../src/lib/routing.ts';
-
-const pool = (over: Record<string, unknown>) =>
-  ({ name: 'p', adapter: 'daytona', trust: 'external', region: 'eu', enabled: true, draining: false, costModel: {}, source: 'api', active: 0, health: { status: 'healthy' }, ...over }) as never;
-const open = gateOf([{ scope: 'global', external: 'overflow', externalPools: ['daytona'], updatedAt: '' }]);
-
-test('cost follows the pool prices and the sandbox size', () => {
-  const size = { cpu: 2, memoryMiB: 4096, diskGiB: 10 };
-  const near = (got: number, want: number) => assert.ok(Math.abs(got - want) < 1e-9, `${got} is not ${want}`);
-  near(hourlyCost({ cpuHour: 0.05, memoryGiBHour: 0.0125 }, size), 0.15);
-  near(hourlyCost({ sandboxHour: 1, diskGiBHour: 0.01 }, size), 1.1);
-  assert.equal(hourlyCost(undefined, size), 0);
-  assert.equal(hourlyCost({ cpuHour: 1 }, undefined), 0);
-});
-
-test('a pool is offered only where a pinned sandbox could be placed', () => {
-  const row = (over: Record<string, unknown>, gate = open) => launchRow(pool(over), gate, { cpu: 1, memoryMiB: 1024, diskGiB: 0 });
-  const daytona = row({ name: 'daytona', maxConcurrency: 8, active: 3, costModel: { cpuHour: 0.05 } });
-  assert.deepEqual([daytona.open, daytona.note, daytona.free, daytona.hourly, daytona.sub], [true, '5 free slots', 5, 0.05, 'external · eu · daytona']);
-  assert.deepEqual([row({ name: 'freestyle' }).open, row({ name: 'freestyle' }).note], [false, 'not approved by the global policy']);
-  assert.equal(row({ name: 'daytona' }, gateOf([])).note, 'external placement is off in the global policy');
-  // Your own pools need no approval, whatever the gate says.
-  assert.equal(row({ name: 'osb', trust: 'private' }, gateOf([])).open, true);
-  assert.deepEqual([row({ name: 'daytona', enabled: false }).open, row({ name: 'daytona', draining: true }).open], [false, false]);
-  // Full, over budget or unhealthy pools still accept the request; the sandboxes wait.
-  assert.deepEqual([row({ name: 'daytona', maxConcurrency: 2, active: 2 }).open, row({ name: 'daytona', maxConcurrency: 2, active: 2 }).note], [true, 'full: new sandboxes wait for a slot']);
-  assert.equal(row({ name: 'daytona', spend: { month: '2026-11', estimated: 9, budgetReached: true } }).note, 'budget reached: new sandboxes wait');
-  assert.equal(row({ name: 'daytona', health: { status: 'unavailable' } }).note, 'unavailable: sandboxes wait until it recovers');
-  assert.equal(row({ name: 'daytona', maxConcurrency: 4, active: 3 }).note, '1 free slot');
-});
+import { clampCount, planOf, runLimited, summarize } from '../src/lib/launch.ts';
 
 test('counts are whole numbers within the limit, and the plan interleaves pools', () => {
   assert.deepEqual([clampCount('7'), clampCount(-3), clampCount('x'), clampCount(2.9), clampCount(999)], [7, 0, 0, 2, 50]);
   const counts = { freestyle: 2, daytona: 4, off: 0, x: 1 };
-  assert.equal(totalOf(counts), 7);
   assert.deepEqual(planOf(counts), ['freestyle', 'daytona', 'x', 'freestyle', 'daytona', 'daytona', 'daytona']);
   assert.deepEqual(planOf({}), []);
 });

@@ -396,6 +396,38 @@ dialog.modal.plain .modal-head { margin-bottom: 14px; }
   .lrow .lcost { grid-column: 1 / -1; text-align: left; }
 }
 
+/* Launch wizard: what, where, review, launch. */
+.wz-steps { display: flex; gap: 6px; margin: 0; padding: 0; list-style: none; counter-reset: none; }
+.wz-steps li { display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px 5px 6px; border-radius: 999px; color: var(--muted); font-size: 13.5px; }
+.wz-steps .wz-n { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--border-strong); font-size: 12px; font-variant-numeric: tabular-nums; }
+.wz-steps li[aria-current='step'] { background: var(--active); color: var(--text); font-weight: 500; }
+.wz-steps li[aria-current='step'] .wz-n { background: var(--text); border-color: var(--text); color: var(--bg); }
+.wz-steps li.done .wz-n { background: var(--ok-bg); border-color: transparent; color: var(--ok); }
+.wz-step { display: grid; gap: 14px; }
+.wz-step[hidden] { display: none; }
+.wz-step > .segmented, .wz-step .stepper { justify-self: start; }
+.lrow.auto { grid-template-columns: minmax(0, 1fr) 96px; }
+.wz-verdict { padding: 12px 14px; border-radius: 12px; font-weight: 500; font-size: 14.5px; }
+.wz-verdict.ok { background: var(--ok-bg); color: var(--ok); }
+.wz-verdict.warn { background: var(--warn-bg); color: var(--warn); }
+.wz-verdict.bad { background: var(--danger-bg); color: var(--danger); }
+.notice.warn { background: var(--warn-bg); color: var(--warn); }
+.wz-spec, .wz-cost, .wz-ids { margin: 0; font-size: 13.5px; }
+.wz-ids { overflow-wrap: anywhere; color: var(--muted); }
+.wz-small { margin: 0; font-size: 12.5px; }
+#wz-review, #wz-result { display: grid; gap: 12px; }
+.wz-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.wz-table th { text-align: left; font-weight: 500; color: var(--muted); font-size: 12.5px; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+.wz-table td { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; font-variant-numeric: tabular-nums; }
+.wz-table td.muted { color: var(--muted); font-size: 12.5px; }
+.wz-table td.bad { color: var(--danger); font-size: 12.5px; }
+.wz-table .warn { color: var(--warn); font-weight: 600; }
+@media (max-width: 600px) {
+  .wz-steps li { padding-right: 6px; font-size: 0; gap: 0; }
+  .wz-steps li[aria-current='step'] { font-size: 13.5px; gap: 8px; padding-right: 12px; }
+  .lrow.auto { grid-template-columns: minmax(0, 1fr); }
+}
+
 /* Providers: each pool with its prices, budget and attestations, then the catalog. */
 input[type='search'], input[type='date'] { width: 100%; height: 42px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--bg); }
 .stat .hint { margin-top: 4px; color: var(--muted); font-size: 12.5px; }
