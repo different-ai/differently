@@ -66,6 +66,38 @@ Run `differently summary` to open the deployment summary. Expand a resource
 to see what was checked and how much capacity the pool reports. The server
 also serves the summary at <http://localhost:8080/dashboard/> after sign-in.
 
+## Launch a sandbox interactively
+
+Build the CLI **and server** from `pre-release` with `make build` to try this
+flow. It uses the placement preview added after v0.1.0-rc.1. Run
+`./bin/differently sandbox launch` in a terminal, or run
+`./bin/differently console` and select **Launch sandbox**.
+
+1. Pick a project and an execution pool. Each pool shows its adapter, trust,
+   region when reported, and health. Azure and GCP appear here through pools
+   already registered with this server. A cloud account visible under **Cloud
+   resources** still needs an execution pool.
+2. Choose a resource profile, a template offered on that pool and a lifetime.
+   On a pool advertising `ports.expose`, you can also enter an application
+   port and enable a desktop. The template must start the application or
+   desktop service. For **Browser VNC viewer**, enter the web port and the
+   relative path served by the image. For **VNC over WebSocket**, enter the
+   bridge port and path expected by your VNC client.
+3. Review the resolved resources, ports and placement result. Confirm to start
+   one sandbox on the selected pool. If the server expects it to queue, the
+   wizard shows why.
+4. Once it runs, open the application or desktop link, or copy the agent
+   prompt. The prompt contains the sandbox ID and CLI commands. The agent
+   needs a configured CLI connection with permission to inspect and execute
+   in the sandbox. Use `differently sandbox delete ID` to end the trial early.
+
+The repository's `test/e2e/desktop` image serves a noVNC viewer at
+`viewer.html` on port `6080` and a WebSocket bridge at `websockify` on the
+same port. It is a passwordless test desktop for private, controlled ingress.
+For a shared deployment, use a template and gateway that authenticate desktop
+users. Dev mode's local pool supports the terminal and agent handoff steps.
+Run `differently capabilities` to find a pool with ingress.
+
 ## A longer tour
 
 A sandbox you keep, with files, a fork and the placement decision:

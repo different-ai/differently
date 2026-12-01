@@ -38,3 +38,20 @@ button.primary { border-color: var(--accent); color: var(--accent); font-weight:
 .cloud-target + .cloud-target { border-top: 1px solid var(--line); padding-top: 12px; }
 #publish:not(:disabled) { background: var(--accent); color: var(--bg); border-color: var(--accent); }
 #publish-result { margin-top: 18px; }
+
+#launch { max-width: 720px; }
+.launch-steps { display: flex; list-style: none; padding: 0; margin: 20px 0; gap: 6px; }
+.launch-steps li { flex: 1; border-top: 3px solid var(--line); padding: 8px 0; font-size: 13px; color: var(--muted); }
+.launch-steps [aria-current] { border-color: var(--accent); color: var(--accent); font-weight: 650; }
+.launch-panel { padding: clamp(16px, 3vw, 28px); border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+.launch-panel h2 { margin: 0 0 16px; font-size: 19px; }
+.launch-panel form, .launch-field { display: grid; gap: 6px; }
+.launch-panel form { gap: 18px; }
+.launch-panel label { display: block; font-weight: 600; }
+.launch-field small { color: var(--muted); }
+.launch-panel select, .launch-panel input, .launch-panel textarea { width: 100%; min-width: 0; }
+.launch-actions { display: flex; gap: 12px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
+.launch-panel button.primary { background: var(--accent); color: var(--bg); }
+.launch-panel textarea { min-height: 7em; padding: 9px; margin: 6px 0; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.launch-panel .facts dd, .launch-endpoint { overflow-wrap: anywhere; }
+.launch-endpoint { display: block; margin-bottom: 15px; user-select: all; }

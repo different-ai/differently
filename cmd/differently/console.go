@@ -122,6 +122,7 @@ func (a *localAdmin) handler() http.Handler {
 		writeLocalJSON(w, readDeployment(r.Context(), a.orch))
 	})
 	localCloudRoutes(mux)
+	localLaunchRoutes(mux, a.orch)
 	mux.HandleFunc("GET /local/setup/export", a.downloadPlacement)
 	mux.HandleFunc("GET /local/setup", a.getSetup)
 	mux.HandleFunc("POST /local/setup/apply", a.applySetup)
@@ -333,6 +334,7 @@ func consoleCmd() *cobra.Command {
 The first screen shows service health and sandbox pools. Refresh reads the
 latest status. With -o json, the command prints one snapshot and exits.
 
+Open Launch sandbox to choose an execution pool, ingress and desktop access.
 Open Live activity for a running view of sandbox status. This machine lists
 the resources your cloud tools can reach, as "differently discover" does.
 Cloud resources scans Azure and Google Cloud with your local sign-ins.
