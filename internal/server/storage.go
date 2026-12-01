@@ -255,8 +255,16 @@ func (s *Server) storageUpdate(w http.ResponseWriter, r *http.Request, t storage
 }
 
 func (s *Server) storageRelease(w http.ResponseWriter, r *http.Request, t storage.Tenant, id string) error {
-	a, err := s.Storage.Release(r.Context(), t, id)
-	return storageReply(w, 202, a, err)
+	switch r.URL.Query().Get("purge") {
+	case "true":
+		a, err := s.Storage.Purge(r.Context(), t, id)
+		return storageReply(w, 202, a, err)
+	case "", "false":
+		a, err := s.Storage.Release(r.Context(), t, id)
+		return storageReply(w, 202, a, err)
+	default:
+		return api.Errorf(api.CodeInvalidRequest, "purge must be true or false")
+	}
 }
 
 func (s *Server) storageBegin(w http.ResponseWriter, r *http.Request, t storage.Tenant, id string) error {

@@ -140,6 +140,9 @@ func storageCmd() *cobra.Command {
 			return storageRequest(cmd, action.method, storageProjectQuery(storagePath(parts...), nil), nil, "")
 		}})
 	}
+	group.AddCommand(&cobra.Command{Use: "purge ID", Short: "Release and explicitly remove the allocation's retained files and copies", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		return storageRequest(cmd, http.MethodDelete, storageProjectQuery(storagePath(args[0]), url.Values{"purge": {"true"}}), nil, "")
+	}})
 	group.AddCommand(storageVersionCmd(), storageCopyCmd("migrate"), storageCopyCmd("replica"))
 	return group
 }

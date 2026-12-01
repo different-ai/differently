@@ -25,8 +25,8 @@ type StoragePoolConfig struct {
 var storageName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
 
 func (c StorageConfig) Validate() error {
-	if len(c.Pools) == 0 || len(c.Pools) > 32 || c.DefaultBytes < 0 {
-		return fmt.Errorf("storage needs 1 to 32 pools and a nonnegative default byte limit")
+	if len(c.Pools) == 0 || len(c.Pools) > 32 || c.DefaultBytes < 0 || c.DefaultBytes > 1<<50 {
+		return fmt.Errorf("storage needs 1 to 32 pools and a default byte limit between zero and 1 PiB")
 	}
 	names := make(map[string]bool)
 	for _, p := range c.Pools {

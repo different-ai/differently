@@ -52,6 +52,7 @@ func (t Tenant) ledgerKey() string {
 }
 
 type ledger struct {
+	Closed      bool `json:"closed,omitempty"`
 	Allocations map[string]*allocation
 }
 
@@ -115,7 +116,7 @@ func (s *Service) read(ctx context.Context, key string) (ledger, string, error) 
 	return out, rev, nil
 }
 
-func (s *Service) change(ctx context.Context, key string, fn func(ledger) error) error {
+func (s *Service) change(ctx context.Context, key string, fn func(*ledger) error) error {
 	for range 20 {
 		state, rev, err := s.read(ctx, key)
 		if err != nil {
@@ -125,7 +126,7 @@ func (s *Service) change(ctx context.Context, key string, fn func(ledger) error)
 		if err != nil {
 			return unavailable("storage catalog returned invalid data")
 		}
-		if err := fn(state); err != nil {
+		if err := fn(&state); err != nil {
 			return err
 		}
 		data, err := json.Marshal(state)
@@ -161,7 +162,7 @@ func (l ledger) allocation(id string) (*allocation, error) {
 	return nil, missing("storage allocation not found")
 }
 
-func projectBytes(l ledger) int64 {
+func projectBytes(l *ledger) int64 {
 	var bytes int64
 	for _, a := range l.Allocations {
 		bytes += a.used()
@@ -315,7 +316,7 @@ func (s *Service) Create(ctx context.Context, t Tenant, r api.StorageCreateReque
 	ledgerKey := t.ledgerKey()
 	id := "sta_" + workspace.SHA([]byte(ledgerKey + "\n" + key))[:32]
 	existed := false
-	err = s.change(ctx, ledgerKey, func(l ledger) error {
+	err = s.change(ctx, ledgerKey, func(l *ledger) error {
 		now := s.now()
 		existed = false
 		if prior := l.Allocations[id]; prior != nil {
@@ -324,6 +325,9 @@ func (s *Service) Create(ctx context.Context, t Tenant, r api.StorageCreateReque
 			}
 			existed, out = true, prior.visible(now)
 			return nil
+		}
+		if l.Closed {
+			return conflict("project storage is closed for deletion")
 		}
 		if place.Selected == nil {
 			return api.Errorf(api.CodeNoEligiblePool, "no eligible storage pool; run storage placement preview")
@@ -357,7 +361,7 @@ func (s *Service) Update(ctx context.Context, t Tenant, id string, r api.Storage
 			return out, err
 		}
 	}
-	err := s.change(ctx, t.ledgerKey(), func(l ledger) error {
+	err := s.change(ctx, t.ledgerKey(), func(l *ledger) error {
 		a, err := l.allocation(id)
 		if err != nil {
 			return err
@@ -413,4 +417,24 @@ func (s *Service) Usage(ctx context.Context, t Tenant) (api.StorageProjectUsage,
 		out.Usage.MigratedBytes += a.Usage.MigratedBytes
 	}
 	return out, nil
+}
+
+// SealEmptyProject serializes project deletion with allocation admission.
+func (s *Service) SealEmptyProject(ctx context.Context, t Tenant) error {
+	return s.change(ctx, t.ledgerKey(), func(l *ledger) error {
+		for _, a := range l.Allocations {
+			if a.Status != "purged" {
+				return conflict("release and purge project storage before deleting the project")
+			}
+		}
+		l.Closed = true
+		return nil
+	})
+}
+
+func (s *Service) ReopenProject(ctx context.Context, t Tenant) error {
+	return s.change(ctx, t.ledgerKey(), func(l *ledger) error {
+		l.Closed = false
+		return nil
+	})
 }

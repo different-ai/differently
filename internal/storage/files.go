@@ -64,7 +64,7 @@ func (s *Service) BeginVersion(ctx context.Context, t Tenant, id string, r api.S
 	ledgerKey := t.ledgerKey()
 	var home Pool
 	var epoch string
-	err = s.change(ctx, ledgerKey, func(l ledger) error {
+	err = s.change(ctx, ledgerKey, func(l *ledger) error {
 		a, err := l.allocation(id)
 		if err != nil {
 			return err
@@ -176,7 +176,7 @@ func (s *Service) Upload(ctx context.Context, t Tenant, id, vid string, index in
 		return api.Errorf(api.CodeInvalidRequest, "upload size or SHA-256 differs from the manifest")
 	}
 	alreadyWritten := false
-	if err := s.change(ctx, ledgerKey, func(l ledger) error {
+	if err := s.change(ctx, ledgerKey, func(l *ledger) error {
 		current, err := l.allocation(id)
 		if err != nil {
 			return err
@@ -200,7 +200,7 @@ func (s *Service) Upload(ctx context.Context, t Tenant, id, vid string, index in
 	if err := createObject(storeCtx, home.Objects, fileKey(prefix, index), raw, file.Size); err != nil {
 		return err
 	}
-	return s.change(ctx, ledgerKey, func(l ledger) error {
+	return s.change(ctx, ledgerKey, func(l *ledger) error {
 		current, err := l.allocation(id)
 		if err != nil {
 			return err
@@ -265,7 +265,7 @@ func (s *Service) Commit(ctx context.Context, t Tenant, id, vid, writer string) 
 		}
 	}
 	var out api.StorageVersion
-	err = s.change(ctx, ledgerKey, func(l ledger) error {
+	err = s.change(ctx, ledgerKey, func(l *ledger) error {
 		a, err := l.allocation(id)
 		if err != nil {
 			return err
@@ -412,7 +412,7 @@ func (s *Service) DownloadFrom(ctx context.Context, t Tenant, id, vid string, in
 	if err != nil {
 		return nil, file, "", err
 	}
-	err = s.change(ctx, t.ledgerKey(), func(l ledger) error {
+	err = s.change(ctx, t.ledgerKey(), func(l *ledger) error {
 		a, err := l.allocation(id)
 		if err != nil {
 			return err
@@ -427,7 +427,7 @@ func (s *Service) DownloadFrom(ctx context.Context, t Tenant, id, vid string, in
 }
 
 func (s *Service) Abort(ctx context.Context, t Tenant, id, vid string) error {
-	return s.change(ctx, t.ledgerKey(), func(l ledger) error {
+	return s.change(ctx, t.ledgerKey(), func(l *ledger) error {
 		a, err := l.allocation(id)
 		if err != nil {
 			return err

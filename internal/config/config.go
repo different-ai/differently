@@ -494,6 +494,9 @@ func (c Config) Validate() error {
 	}
 	var errs []error
 	bad := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+	if c.Defaults.ProjectQuota.MaxStorageBytes < 0 || c.Defaults.OrgQuota.MaxStorageBytes != 0 {
+		bad("maxStorageBytes must be nonnegative and set only in projectQuota")
+	}
 	if c.Storage != nil {
 		if err := c.Storage.Validate(); err != nil {
 			errs = append(errs, err)

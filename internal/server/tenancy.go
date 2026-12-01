@@ -13,6 +13,7 @@ import (
 	"github.com/different-ai/differently/internal/config"
 	"github.com/different-ai/differently/internal/id"
 	"github.com/different-ai/differently/internal/policy"
+	"github.com/different-ai/differently/internal/storage"
 	"github.com/different-ai/differently/internal/store"
 	"github.com/different-ai/differently/pkg/api"
 )
@@ -109,6 +110,9 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request, p auth.Pr
 		}
 		proj.Quota = *req.Quota
 	}
+	if proj.Quota.MaxStorageBytes < 0 {
+		return api.Errorf(api.CodeInvalidRequest, "project maxStorageBytes must be nonnegative")
+	}
 	if err := s.Store.CreateProject(r.Context(), proj); err != nil {
 		return err
 	}
@@ -134,7 +138,21 @@ func (s *Server) deleteProject(w http.ResponseWriter, r *http.Request, p auth.Pr
 	if err != nil || !p.CanAccess(proj.OrgID, proj.ID) || p.ProjectID != "" {
 		return api.Errorf(api.CodeNotFound, "project %s not found", r.PathValue("id"))
 	}
-	if err := s.Store.DeleteProject(r.Context(), proj.ID); err != nil {
+	ctx := r.Context()
+	t := storage.Tenant{Org: proj.OrgID, Project: proj.ID}
+	if s.Storage != nil {
+		if err := s.Storage.SealEmptyProject(ctx, t); err != nil {
+			return err
+		}
+	}
+	if err := s.Store.DeleteProject(ctx, proj.ID); err != nil {
+		// A definite refusal leaves the project in place. An ambiguous
+		// storage error keeps admissions sealed until deletion is retried.
+		if s.Storage != nil && api.IsCode(err, api.CodeConflict) {
+			if reopenErr := s.Storage.ReopenProject(ctx, t); reopenErr != nil {
+				return reopenErr
+			}
+		}
 		return err
 	}
 	s.audit(r, p, "project.delete", proj.ID, proj.OrgID, proj.ID, nil)

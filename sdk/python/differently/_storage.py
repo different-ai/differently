@@ -51,8 +51,8 @@ class Storage:
     def update(self, allocation: str, request: StorageUpdateRequest) -> StorageAllocation:
         return self._call("PATCH", self._path(allocation), json=request)
 
-    def release(self, allocation: str) -> StorageAllocation:
-        return self._call("DELETE", self._path(allocation))
+    def release(self, allocation: str, *, purge: bool = False) -> StorageAllocation:
+        return self._call("DELETE", self._path(allocation), query={"purge": "true" if purge else None})
 
     def versions(self, allocation: str) -> Page[StorageVersion]:
         return self._call("GET", self._path(allocation, "versions"))

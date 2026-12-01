@@ -12,7 +12,7 @@ import (
 // record is created. Repeating the same request recovers an interrupted bind.
 func (s *Service) BindWorkspace(ctx context.Context, t Tenant, id, request string, requiresEmpty bool) (string, error) {
 	var wid string
-	err := s.change(ctx, t.ledgerKey(), func(l ledger) error {
+	err := s.change(ctx, t.ledgerKey(), func(l *ledger) error {
 		a, err := l.allocation(id)
 		if err != nil {
 			return err
@@ -43,7 +43,7 @@ func (s *Service) BindWorkspace(ctx context.Context, t Tenant, id, request strin
 }
 
 func (s *Service) FinishBind(ctx context.Context, t Tenant, id, wid string) error {
-	return s.change(ctx, t.ledgerKey(), func(l ledger) error {
+	return s.change(ctx, t.ledgerKey(), func(l *ledger) error {
 		a, err := l.allocation(id)
 		if err != nil {
 			return err
@@ -57,7 +57,7 @@ func (s *Service) FinishBind(ctx context.Context, t Tenant, id, wid string) erro
 }
 
 func (s *Service) DetachWorkspace(ctx context.Context, t Tenant, id, wid string) error {
-	return s.change(ctx, t.ledgerKey(), func(l ledger) error {
+	return s.change(ctx, t.ledgerKey(), func(l *ledger) error {
 		a, err := l.allocation(id)
 		if err != nil {
 			return err

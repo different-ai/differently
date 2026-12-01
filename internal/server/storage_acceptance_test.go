@@ -99,6 +99,7 @@ func TestStorageHTTPWithNoCompute(t *testing.T) {
 		t.Fatalf("allocation retry returned %+v: %v", duplicate, err)
 	}
 	base := "/v1/storage/allocations/" + a.ID
+	h.must(409, "DELETE", "/v1/projects/"+project, operatorToken, nil, nil)
 	h.must(404, "GET", base, other, nil, nil)
 	h.must(403, "GET", base, computeKey, nil, nil)
 	h.must(403, "POST", "/v1/sandboxes/preview", key, nil, nil)
@@ -124,13 +125,16 @@ func TestStorageHTTPWithNoCompute(t *testing.T) {
 	if released.Status != "purged" || released.Usage.RetainedBytes != 0 {
 		t.Fatalf("cleanup did not finish: %+v", released)
 	}
+	h.must(204, "DELETE", "/v1/projects/"+project, operatorToken, nil, nil)
 }
 
 func TestStorageWorkspaceAcceptance(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 	var h *harness
+	configured := false
 	if endpoint := os.Getenv("DIFFERENTLY_TEST_ALLOCATIONS_S3_ENDPOINT"); endpoint != "" {
+		configured = true
 		bucket := os.Getenv("DIFFERENTLY_TEST_ALLOCATIONS_S3_BUCKET")
 		prefix := time.Now().UTC().Format("dly-alloc-20060102-150405.000000000")
 		t.Log("S3 acceptance prefix", prefix)
@@ -143,6 +147,7 @@ func TestStorageWorkspaceAcceptance(t *testing.T) {
 			}}
 		}, nil)
 	} else if az, gcs := os.Getenv("DIFFERENTLY_TEST_ALLOCATIONS_AZURE_ENDPOINT"), os.Getenv("DIFFERENTLY_TEST_ALLOCATIONS_GCS_BUCKET"); az != "" && gcs != "" {
+		configured = true
 		prefix := time.Now().UTC().Format("dly-alloc-20060102-150405.000000000")
 		t.Log("managed acceptance prefix", prefix)
 		h = newHarnessWith(t, api.PlacementPolicy{External: api.ExternalNever}, func(c *config.Config) {
@@ -263,6 +268,19 @@ func TestStorageWorkspaceAcceptance(t *testing.T) {
 		}
 		t.Fatal("storage operation did not finish")
 		return out
+	}
+	if configured {
+		scope := "project:" + project
+		if err := h.store.PutPolicy(ctx, api.PlacementPolicy{Scope: scope, Storage: &api.StorageRequirements{Residency: []string{"eu"}}}); err != nil {
+			t.Fatal(err)
+		}
+		_, err := c.ReplicateStorage(ctx, "", a.ID, "forbidden", api.StorageReplicaRequest{Pool: "us-gcs"})
+		if !api.IsCode(err, api.CodeNoEligiblePool) {
+			t.Fatalf("residency denial did not stop copy: %v", err)
+		}
+		if err = h.store.DeletePolicy(ctx, scope); err != nil {
+			t.Fatal(err)
+		}
 	}
 	op("us-gcs", "migrate", "storage-east")
 	if err := os.WriteFile(file(moved.Destination, "after edit"), []byte("from gcp"), 0600); err != nil {

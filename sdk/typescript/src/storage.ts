@@ -43,8 +43,8 @@ export class Storage {
     return this.request({ method: "PATCH", path: this.path(id), json: input });
   }
 
-  release(id: string): Promise<StorageAllocation> {
-    return this.request({ method: "DELETE", path: this.path(id) });
+  release(id: string, options: { purge?: boolean } = {}): Promise<StorageAllocation> {
+    return this.request({ method: "DELETE", path: this.path(id), query: options });
   }
 
   versions(id: string): Promise<Page<StorageVersion>> {

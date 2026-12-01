@@ -57,7 +57,7 @@ func (s *Service) StartCopy(ctx context.Context, t Tenant, id, kind, pool, sourc
 		return out, missing("eligible destination storage pool not found")
 	}
 	opID := "sto_" + workspace.SHA([]byte(id + "\n" + key))[:32]
-	err := s.change(ctx, t.ledgerKey(), func(l ledger) error {
+	err := s.change(ctx, t.ledgerKey(), func(l *ledger) error {
 		a, err := l.allocation(id)
 		if err != nil {
 			return err
@@ -192,7 +192,7 @@ func (s *Service) StepCopy(ctx context.Context, t Tenant, id, opID string) error
 		needed = a.Records[state.VersionID].Bytes
 	}
 	if needed > state.Reserved {
-		if err := s.change(ctx, t.ledgerKey(), func(l ledger) error {
+		if err := s.change(ctx, t.ledgerKey(), func(l *ledger) error {
 			a, err := l.allocation(id)
 			if err != nil {
 				return err
@@ -226,7 +226,7 @@ func (s *Service) StepCopy(ctx context.Context, t Tenant, id, opID string) error
 		}
 		claimed := false
 		lease := s.now().Add(2*time.Minute + 5*time.Second)
-		if err := s.change(ctx, t.ledgerKey(), func(l ledger) error {
+		if err := s.change(ctx, t.ledgerKey(), func(l *ledger) error {
 			a, err := l.allocation(id)
 			claimed = false
 			if err != nil {
@@ -248,7 +248,7 @@ func (s *Service) StepCopy(ctx context.Context, t Tenant, id, opID string) error
 			// and competing workers wait out the bounded write window.
 			return copyErr
 		}
-		return s.change(ctx, t.ledgerKey(), func(l ledger) error {
+		return s.change(ctx, t.ledgerKey(), func(l *ledger) error {
 			a, err := l.allocation(id)
 			if err != nil {
 				return err
@@ -292,7 +292,7 @@ func copyVersion(ctx context.Context, src, dst Pool, from, to string, v *version
 
 func (s *Service) publishCopy(ctx context.Context, t Tenant, id, opID string, src, dst Pool) error {
 	ledgerKey := t.ledgerKey()
-	return s.change(ctx, ledgerKey, func(l ledger) error {
+	return s.change(ctx, ledgerKey, func(l *ledger) error {
 		a, err := l.allocation(id)
 		if err != nil {
 			return err
@@ -358,7 +358,7 @@ func (s *Service) publishCopy(ctx context.Context, t Tenant, id, opID string, sr
 }
 
 func (s *Service) CancelCopy(ctx context.Context, t Tenant, id, opID string) error {
-	return s.change(ctx, t.ledgerKey(), func(l ledger) error {
+	return s.change(ctx, t.ledgerKey(), func(l *ledger) error {
 		a, err := l.allocation(id)
 		if err != nil {
 			return err
@@ -393,7 +393,7 @@ func (s *Service) finishCancel(ctx context.Context, t Tenant, id, opID string) e
 	if err := deletePrefix(ctx, pool.Objects, prefix); err != nil {
 		return err
 	}
-	return s.change(ctx, t.ledgerKey(), func(l ledger) error {
+	return s.change(ctx, t.ledgerKey(), func(l *ledger) error {
 		a, err := l.allocation(id)
 		if err != nil {
 			return err
@@ -422,7 +422,7 @@ func deletePrefix(ctx context.Context, obj workspace.Objects, prefix string) err
 }
 
 func (s *Service) DeleteCopy(ctx context.Context, t Tenant, id, cid string) error {
-	return s.change(ctx, t.ledgerKey(), func(l ledger) error {
+	return s.change(ctx, t.ledgerKey(), func(l *ledger) error {
 		a, err := l.allocation(id)
 		if err != nil {
 			return err
@@ -437,8 +437,16 @@ func (s *Service) DeleteCopy(ctx context.Context, t Tenant, id, cid string) erro
 }
 
 func (s *Service) Release(ctx context.Context, t Tenant, id string) (api.StorageAllocation, error) {
+	return s.release(ctx, t, id, false)
+}
+
+func (s *Service) Purge(ctx context.Context, t Tenant, id string) (api.StorageAllocation, error) {
+	return s.release(ctx, t, id, true)
+}
+
+func (s *Service) release(ctx context.Context, t Tenant, id string, purge bool) (api.StorageAllocation, error) {
 	var out api.StorageAllocation
-	err := s.change(ctx, t.ledgerKey(), func(l ledger) error {
+	err := s.change(ctx, t.ledgerKey(), func(l *ledger) error {
 		a, err := l.allocation(id)
 		if err != nil {
 			return err
@@ -450,6 +458,9 @@ func (s *Service) Release(ctx context.Context, t Tenant, id string) (api.Storage
 			return conflict("finish or cancel the active copy before releasing storage")
 		}
 		now := s.now()
+		if purge {
+			a.Retention = api.StoragePurge
+		}
 		if a.Status == "active" {
 			a.Status, a.ReleasedAt = "released", &now
 		}
@@ -510,7 +521,7 @@ func (s *Service) Sweep(ctx context.Context, quotas func(context.Context, string
 }
 
 func (s *Service) recordOperationError(ctx context.Context, t Tenant, id, op string, cause error) error {
-	return s.change(ctx, t.ledgerKey(), func(l ledger) error {
+	return s.change(ctx, t.ledgerKey(), func(l *ledger) error {
 		a, err := l.allocation(id)
 		if err != nil {
 			return err
@@ -540,7 +551,7 @@ func (s *Service) cleanup(ctx context.Context, t Tenant, id string) error {
 		if err := deletePrefix(ctx, home.Objects, versionPrefix(t.ledgerKey(), id, a.HomeEpoch, vid)); err != nil {
 			return err
 		}
-		if err := s.change(ctx, t.ledgerKey(), func(l ledger) error {
+		if err := s.change(ctx, t.ledgerKey(), func(l *ledger) error {
 			a, err := l.allocation(id)
 			if err != nil {
 				return err
@@ -577,7 +588,7 @@ func (s *Service) removeCopy(ctx context.Context, t Tenant, id, cid string, cp c
 	if err := deletePrefix(ctx, p.Objects, cp.Prefix); err != nil {
 		return err
 	}
-	return s.change(ctx, t.ledgerKey(), func(l ledger) error {
+	return s.change(ctx, t.ledgerKey(), func(l *ledger) error {
 		a, err := l.allocation(id)
 		if err != nil {
 			return err
@@ -596,7 +607,7 @@ func (s *Service) removeCopy(ctx context.Context, t Tenant, id, cid string, cp c
 
 func (s *Service) purge(ctx context.Context, t Tenant, id string) error {
 	ready := false
-	err := s.change(ctx, t.ledgerKey(), func(l ledger) error {
+	err := s.change(ctx, t.ledgerKey(), func(l *ledger) error {
 		a, err := l.allocation(id)
 		if err != nil {
 			return err
@@ -635,7 +646,7 @@ func (s *Service) purge(ctx context.Context, t Tenant, id string) error {
 	if err := deletePrefix(ctx, home.Objects, allocationPrefix(t.ledgerKey(), id)); err != nil {
 		return err
 	}
-	return s.change(ctx, t.ledgerKey(), func(l ledger) error {
+	return s.change(ctx, t.ledgerKey(), func(l *ledger) error {
 		a, err := l.allocation(id)
 		if err != nil {
 			return err

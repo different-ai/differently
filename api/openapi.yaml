@@ -596,7 +596,7 @@ paths:
       tags: ["Storage"]
       summary: "Release according to the allocation retention policy"
       description: "Requires `storage:write`."
-      parameters: [{"name": "allocation", "in": "path", "schema": {"type": "string"}, "required": true}, {"name": "projectId", "in": "query", "schema": {"type": "string"}}]
+      parameters: [{"name": "allocation", "in": "path", "schema": {"type": "string"}, "required": true}, {"name": "projectId", "in": "query", "schema": {"type": "string"}}, {"name": "purge", "in": "query", "description": "Explicitly purge retained files and copies", "schema": {"type": "boolean"}}]
       responses: {"202": {"description": "Accepted", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StorageAllocation"}}}}, "400": {"$ref": "#/components/responses/Error"}, "401": {"$ref": "#/components/responses/Error"}, "403": {"$ref": "#/components/responses/Error"}, "404": {"$ref": "#/components/responses/Error"}, "409": {"$ref": "#/components/responses/Error"}, "422": {"$ref": "#/components/responses/Error"}, "429": {"$ref": "#/components/responses/Error"}, "503": {"$ref": "#/components/responses/Error"}}
 
   /v1/storage/allocations/{allocation}/versions:
@@ -619,7 +619,7 @@ paths:
       tags: ["Storage"]
       summary: "Get the manifest for a committed version or current"
       description: "Requires `storage:read`."
-      parameters: [{"name": "allocation", "in": "path", "schema": {"type": "string"}, "required": true}, {"name": "version", "in": "path", "schema": {"type": "string"}, "required": true}, {"name": "projectId", "in": "query", "schema": {"type": "string"}}]
+      parameters: [{"name": "allocation", "in": "path", "schema": {"type": "string"}, "required": true}, {"name": "version", "in": "path", "schema": {"type": "string"}, "required": true}, {"name": "projectId", "in": "query", "schema": {"type": "string"}}, {"name": "copy", "in": "query", "description": "Read the manifest from a verified replica", "schema": {"type": "string"}}]
       responses: {"200": {"description": "Success", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StorageVersion"}}}}, "400": {"$ref": "#/components/responses/Error"}, "401": {"$ref": "#/components/responses/Error"}, "403": {"$ref": "#/components/responses/Error"}, "404": {"$ref": "#/components/responses/Error"}, "409": {"$ref": "#/components/responses/Error"}, "422": {"$ref": "#/components/responses/Error"}, "429": {"$ref": "#/components/responses/Error"}, "503": {"$ref": "#/components/responses/Error"}}
     delete:
       tags: ["Storage"]

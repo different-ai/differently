@@ -121,8 +121,10 @@ limit must still cover the charged bytes. A TTL of zero means no expiry.
 `storage release ID` applies the retention recorded on creation. With
 `retain`, writes stop and committed history remains readable and charged.
 With `purge`, cleanup removes data under the allocation and its registered
-copies. It preserves the allocation record. Detach a bound workspace before
-release. An expired, attached allocation stops accepting checkpoints and
+copies. It preserves the allocation record. Use `storage purge ID` to explicitly remove
+a previously retained allocation. The control plane requires all allocations
+in a project to be purged before that project is deleted. Detach a bound
+workspace before release. An expired, attached allocation stops accepting checkpoints and
 waits for detach before purge.
 
 ## Attach and choose locality
@@ -196,3 +198,5 @@ For Azure and GCS API acceptance, set
 credential. The test uses isolated storage prefixes and two local execution
 roots. Cloud-pool acceptance uses the same workspace commands against an
 approved installation with an Azure and a GCP execution pool.
+
+[Acceptance record](../../deploy/demo/storage-allocations/VERIFICATION.md)

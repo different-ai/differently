@@ -138,3 +138,9 @@ func (c *Client) CancelStorageOperation(ctx context.Context, project, id, op str
 func (c *Client) DeleteStorageCopy(ctx context.Context, project, id, copy string) error {
 	return c.Do(ctx, http.MethodDelete, storageQuery(storagePath(id, "")+"/copies/"+url.PathEscape(copy), project), nil, nil)
 }
+
+func (c *Client) PurgeStorage(ctx context.Context, project, id string) (api.StorageAllocation, error) {
+	q := url.Values{"projectId": {project}, "purge": {"true"}}
+	var out api.StorageAllocation
+	return out, c.Do(ctx, http.MethodDelete, storagePath(id, "")+"?"+q.Encode(), nil, &out)
+}
