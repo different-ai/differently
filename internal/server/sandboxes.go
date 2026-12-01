@@ -48,6 +48,7 @@ func (s *Server) sandboxRoutes(authed func(string, handlerFunc)) {
 	authed("POST /v1/sandboxes/{id}/snapshots", s.createSnapshot)
 	authed("POST /v1/sandboxes/{id}/fork", s.forkSandbox)
 	authed("POST /v1/sandboxes/{id}/ports", s.exposePort)
+	authed("DELETE /v1/sandboxes/{id}/ports/{port}", s.revokePortRoute)
 	authed("POST /v1/sandboxes/{id}/keepalive", s.keepalive)
 	authed("GET /v1/snapshots", s.listSnapshots)
 	authed("GET /v1/snapshots/{id}", s.getSnapshot)
@@ -1133,29 +1134,51 @@ func (s *Server) forkSandbox(w http.ResponseWriter, r *http.Request, p auth.Prin
 }
 
 func (s *Server) exposePort(w http.ResponseWriter, r *http.Request, p auth.Principal) error {
-	rec, a, err := s.running(r, p, auth.ScopeSandboxesWrite)
-	if err != nil {
-		return err
-	}
-	var req struct {
-		Port int `json:"port"`
-	}
+	var req api.PortRequest
 	if err := decode(r, &req); err != nil {
 		return err
 	}
 	if req.Port < 1 || req.Port > 65535 {
 		return api.Errorf(api.CodeInvalidRequest, "port must be 1-65535")
 	}
+	if req.Mode != "" && req.Mode != "native" && req.Mode != "gateway" || req.TTLSeconds < 0 || req.TTLSeconds > 3600 {
+		return api.Errorf(api.CodeInvalidRequest, "use mode native or gateway; gateway ttlSeconds may be 1-3600")
+	}
+	rec, a, err := s.running(r, p, auth.ScopeSandboxesWrite)
+	if err != nil {
+		return err
+	}
 	pe, ok := a.(adapter.PortExposer)
 	if !ok || !s.Pools.Supports(r.Context(), rec.Pool, adapter.FeaturePorts) {
 		return unsupported(rec, adapter.FeaturePorts)
 	}
-	u, err := pe.ExposePort(r.Context(), rec.BackendRef, req.Port)
+	if req.Mode == "" {
+		req.Mode = "native"
+		if s.gatewayDomain != "" {
+			pool, err := s.Store.GetPool(r.Context(), rec.Pool)
+			if err != nil {
+				return err
+			}
+			if signedPortPool(pool) {
+				req.Mode = "gateway"
+			}
+		}
+	}
+	if req.Mode == "native" && req.TTLSeconds != 0 {
+		return api.Errorf(api.CodeInvalidRequest, "ttlSeconds applies only to gateway mode")
+	}
+	out := api.PortURL{Port: req.Port, Pool: rec.Pool, Mode: req.Mode}
+	if req.Mode == "gateway" {
+		out, err = s.grantPortRoute(r.Context(), rec, pe, req)
+	} else {
+		out.URL, err = pe.ExposePort(r.Context(), rec.BackendRef, req.Port)
+	}
 	if err != nil {
 		return err
 	}
-	s.audit(r, p, "sandbox.port_expose", rec.ID, rec.OrgID, rec.ProjectID, map[string]string{"port": fmt.Sprint(req.Port), "pool": rec.Pool})
-	writeJSON(w, 200, api.PortURL{Port: req.Port, URL: u})
+	s.audit(r, p, "sandbox.port_expose", rec.ID, rec.OrgID, rec.ProjectID, map[string]string{"port": fmt.Sprint(req.Port), "pool": rec.Pool, "mode": req.Mode})
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, out)
 	return nil
 }
 

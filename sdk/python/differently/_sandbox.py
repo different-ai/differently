@@ -277,9 +277,17 @@ class Sandbox:
         child = Sandbox(self._http, self._http.json("POST", f"{self._path}/fork"))
         return child.wait("running", timeout=timeout) if wait and child.status != "running" else child
 
-    def expose_port(self, port: int) -> PortUrl:
+    def expose_port(
+        self, port: int, *, mode: Optional[str] = None, ttl_seconds: Optional[int] = None
+    ) -> PortUrl:
         """Returns a reachable URL for a port the sandbox listens on."""
-        return self._http.json("POST", f"{self._path}/ports", json={"port": port})
+        return self._http.json(
+            "POST", f"{self._path}/ports", json=compact(port=port, mode=mode, ttlSeconds=ttl_seconds)
+        )
+
+    def revoke_port(self, port: int) -> None:
+        """Revokes the expiring browser grant for this port."""
+        self._http.json("DELETE", f"{self._path}/ports/{port}")
 
     def explain_placement(self) -> PlacementExplanation:
         """Explains where the sandbox was (or would be) placed and why."""

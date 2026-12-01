@@ -182,9 +182,15 @@ class Snapshot(_SnapshotRequired, total=False):
     sizeBytes: int
 
 
-class PortUrl(TypedDict):
+class _PortUrlRequired(TypedDict):
     port: int
     url: str
+
+
+class PortUrl(_PortUrlRequired, total=False):
+    mode: Literal["native", "gateway"]
+    pool: str
+    expiresAt: str
 
 
 class Quota(TypedDict, total=False):

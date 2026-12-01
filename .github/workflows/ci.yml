@@ -82,6 +82,9 @@ jobs:
           cache-dependency-path: sdk/typescript/package-lock.json
       - run: npm ci --no-audit --no-fund
       - run: npm test
+      - name: Sandbox gateway Worker
+        working-directory: .
+        run: node --test internal/gateway/worker.test.mjs
 
   console:
     name: console

@@ -55,15 +55,19 @@ type Server struct {
 	// activity.
 	ActivityBeat time.Duration
 
-	limiter *limiter
-	now     func() time.Time
+	gatewayDomain     string
+	gatewayCredential string
+	limiter           *limiter
+	now               func() time.Time
 }
 
 // New wires a server.
 func New(cfg config.Config, st store.Store, pm *pools.Manager, sch *scheduler.Scheduler, rec *auditlog.Recorder, log *slog.Logger, installation string) *Server {
 	return &Server{
 		Config: cfg, Store: st, Pools: pm, Scheduler: sch, Audit: rec, Log: log, Installation: installation,
-		ActivityBeat: 15 * time.Second,
+		ActivityBeat:      15 * time.Second,
+		gatewayDomain:     os.Getenv("DIFFERENTLY_GATEWAY_DOMAIN"),
+		gatewayCredential: os.Getenv("DIFFERENTLY_GATEWAY_CREDENTIAL"),
 		Stacks: stacks.New(stacks.Deps{Store: st, Audit: rec, Log: log, Resolve: func(ref string) (string, error) {
 			return config.ParseCredentialRef(ref).Resolve()
 		}}),
@@ -76,6 +80,9 @@ func New(cfg config.Config, st store.Store, pm *pools.Manager, sch *scheduler.Sc
 // config-declared pools. In dev mode it also creates a default organization
 // and project and writes a local operator token file.
 func (s *Server) Bootstrap(ctx context.Context) error {
+	if (s.gatewayDomain != "" || s.gatewayCredential != "") && !s.gatewayEnabled() {
+		return fmt.Errorf("sandbox gateway requires DIFFERENTLY_GATEWAY_DOMAIN and a dedicated DIFFERENTLY_GATEWAY_CREDENTIAL of at least 32 characters")
+	}
 	token := os.Getenv(s.Config.Auth.BootstrapTokenEnv)
 	if token == "" && s.Config.Dev {
 		var err error
@@ -171,6 +178,7 @@ func (s *Server) Handler() http.Handler {
 
 	public("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
 	public("GET /readyz", s.ready)
+	public("POST /v1/gateway/resolve", s.resolvePortRoute)
 	public("GET /version", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, 200, api.VersionInfo{Version: version.Version, Commit: version.Commit, APIVersion: "v1", Installation: s.Installation})
 	})
