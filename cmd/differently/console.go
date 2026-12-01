@@ -124,6 +124,7 @@ func (a *localAdmin) handler() http.Handler {
 	localCloudRoutes(mux)
 	localLaunchRoutes(mux, a.orch)
 	mux.HandleFunc("GET /local/setup/export", a.downloadPlacement)
+	mux.HandleFunc("POST /local/setup/helm-values", downloadHelmValues)
 	mux.HandleFunc("GET /local/setup", a.getSetup)
 	mux.HandleFunc("POST /local/setup/apply", a.applySetup)
 	proxy := a.proxy()

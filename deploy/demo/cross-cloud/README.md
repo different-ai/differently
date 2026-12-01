@@ -109,7 +109,7 @@ export gcp_private="$(gcloud compute instances describe "$trial" --project="$pro
 
 ### Connect and install
 
-Obtain the VM host keys from the providers before connecting. If GCP serial output has no host key yet, repeat the read after cloud-init finishes.
+Obtain the VM host keys from the providers before connecting. If GCP serial output has no host key yet, repeat the read after cloud-init finishes. Some images print only the SSH host fingerprints. In that case, obtain the ED25519 fingerprint from the authenticated GCP serial command, fetch the public key into a temporary file with `ssh-keyscan -t ed25519 "$gcp_ip"`, and compare `ssh-keygen -lf` against that fingerprint. Use the scanned key as `known-gcp` only after the fingerprints match.
 
 ```bash
 az vm run-command invoke --subscription "$subscription" -g "$trial" -n "$trial-vm" \
@@ -201,6 +201,24 @@ gcloud compute disks add-labels "$trial" --project="$project" --zone=us-central1
 Use the [presenter script](#presenter-script) for the browser demo, or follow
 the [GitHub Actions runbook](actions.md) for two live dispatches. For the
 Actions demo, start with both pools healthy and accepting work.
+
+## Run the project-scoped client
+
+For the versioned public client workflow, use `"$demo/build" "$session" project-client` in **Build and provision**. It selects the tested `0.1.0-client.958cdbe` runtime. Follow the same provisioning and private forwarding steps. Replace the two earlier control-plane `install` commands with the commands below. The chart path and image tag come from the new session's build.
+
+From this checkout, generate the values for the portable template and both pools.
+
+```bash
+go run ./cmd/differently setup helm-values examples/project-client/pools.example.yaml \
+  > "$session/project-client-values.yaml"
+chart=$(cat "$session/chart-path")
+"$demo/install" plan control demo-gcp "$chart" "$session" "$session/bridge-values.yaml" \
+  "$session/image-values.yaml" "$session/project-client-values.yaml"
+"$demo/install" apply control demo-gcp "$chart" "$session" "$session/bridge-values.yaml" \
+  "$session/image-values.yaml" "$session/project-client-values.yaml"
+```
+
+Run `differently summary` with the operator credential to confirm both pools are healthy and accepting new work. Issue a short-lived project credential for the sample, use it in a separate terminal, and revoke it after the sample finishes. [Application guide](../../../docs/guides/project-client.md) · [Sample and fixture commands](../../../examples/project-client/README.md)
 
 ## Teardown
 

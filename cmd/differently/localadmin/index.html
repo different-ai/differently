@@ -29,6 +29,14 @@
   <div class="cloud-actions"><button type="button" id="refresh-setup">Look again</button>
     <button type="button" id="export-setup">Download remote placement settings</button></div>
   <p id="export-status" class="tag" role="status"></p>
+  <details>
+    <summary>Generate Kubernetes Helm values</summary>
+    <p>Use a pool setup YAML file with a PVC name, one template, and OpenSandbox addresses and Kubernetes Secret references. This profile uses containers on a shared worker kernel.</p>
+    <label for="helm-input">Pool setup YAML</label>
+    <input id="helm-input" type="file" accept=".yaml,.yml,application/yaml">
+    <button type="button" id="generate-helm">Download Helm values</button>
+    <p id="helm-status" role="status"></p>
+  </details>
   <section id="setup"><p class="tag">Reading…</p></section>
 
   </section>

@@ -98,6 +98,10 @@ For a shared deployment, use a template and gateway that authenticate desktop
 users. Dev mode's local pool supports the terminal and agent handoff steps.
 Run `differently capabilities` to find a pool with ingress.
 
+To use a deployed sandbox platform from your own app, follow the
+[project client guide](project-client.md) for scoped credentials, placement
+and the two-cloud web sample.
+
 ## A longer tour
 
 A sandbox you keep, with files, a fork and the placement decision:

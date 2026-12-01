@@ -126,6 +126,33 @@ $("#export-setup").addEventListener("click", async () => {
   } catch (error) { $("#export-status").textContent = error.message; }
   finally { button.disabled = false; }
 });
+$("#generate-helm").addEventListener("click", async () => {
+  const button = $("#generate-helm");
+  const status = $("#helm-status");
+  const file = $("#helm-input").files[0];
+  if (!file || file.size > 65536) {
+    status.textContent = "Select a pool setup YAML file up to 64 KiB.";
+    return;
+  }
+  button.disabled = true;
+  try {
+    const res = await fetch("/local/setup/helm-values", {
+      method: "POST", headers: { "Content-Type": "application/yaml" }, body: file
+    });
+    if (!res.ok) throw new Error((await res.text()).trim());
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "differently-values.yaml";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    status.textContent = "Downloaded Helm values. Review runtime connectivity and Secret references before applying.";
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
 $("#refresh-setup").addEventListener("click", setup);
 $("#refresh-machine").addEventListener("click", machine);
 navigation.update([]);
