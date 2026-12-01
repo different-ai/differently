@@ -109,8 +109,8 @@ func (s *Server) prepareWorkspaceOperation(ctx context.Context, p auth.Principal
 		if req.Quiesced {
 			return op, api.Errorf(api.CodeInvalidRequest, "quiesced applies to a managed move")
 		}
-		if ws.Generation > 0 && req.InitializeEmpty {
-			return op, api.Errorf(api.CodeInvalidState, "an initialized workspace cannot be replaced by an empty open")
+		if req.InitializeEmpty && (ws.Generation > 0 || ws.Seed != nil) {
+			return op, api.Errorf(api.CodeInvalidState, "initializeEmpty requires a new workspace without a seed")
 		}
 		op.Source = ws.SandboxID
 		op.Status, op.Progress = "opening", "checking the workspace writer"

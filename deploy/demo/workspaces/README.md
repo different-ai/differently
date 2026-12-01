@@ -18,3 +18,11 @@ DIFFERENTLY_TEST_WORKSPACE_S3=http://127.0.0.1:19000 \
 DIFFERENTLY_TEST_WORKSPACE_CREDENTIAL_FILE=/path/to/credential.json \
   go test ./internal/server -run '^TestWorkspaceWithS3$' -count=1 -v
 ```
+
+## Requirements and automatic recovery follow-up
+
+Use `examples/project-client/requirements.py` with the same project credential and a freshly seeded workspace. Verify a defaults-only launch, the preference result, hard capability refusal, and reuse of an existing writer. On a runtime with a working native sleep configuration, pause or stop the original sandbox and open again. Check a process or open app across memory resume. Check a file on disk and a fresh process after disk-only restart.
+
+Use a verified checkpoint and two pools with compatible egress. A replacement pool can keep or tighten the source allowlist. When using deny-all on both, configure both pools in `relayPools`. To prove recovery, discard the original in its runtime, keep that runtime API reachable to confirm absence, and drain or remove eligibility from that pool for newly placed work. Reopen with a new request ID. Check the new sandbox and original workspace IDs, checkpoint time, file hash and loss of live process state. Use a different request ID for every new intentional open.
+
+[Sample client commands](../../../examples/project-client/README.md#requirements-and-workspace-open) · [Verification record for this follow-up](REQUIREMENTS-VERIFICATION.md)

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -443,16 +444,19 @@ func TestWorkspaceWithS3(t *testing.T) {
 	if err := h.store.UpsertPool(ctx, gcpConfig); err != nil {
 		t.Fatal(err)
 	}
+	h.pools.Set(gcpConfig, pools["gcp"])
 	h.pools.Refresh(ctx)
 	pools["azure"].unknown.Store(false)
 	blocked := wait(uncertain, "failed")
 	if blocked.Destination != "" || !strings.Contains(blocked.Error, api.CodeNoEligiblePool) {
 		t.Fatalf("egress-widening recovery was not refused: %+v", blocked)
 	}
+	gcpConfig.Config = maps.Clone(gcpConfig.Config)
 	gcpConfig.Config["egress"] = "allowlist"
 	if err := h.store.UpsertPool(ctx, gcpConfig); err != nil {
 		t.Fatal(err)
 	}
+	h.pools.Set(gcpConfig, pools["gcp"])
 	h.pools.Refresh(ctx)
 	recovered := run("open", "gcp", "recover", "succeeded")
 	if r := recovered.Result; r == nil || r.Action != "restored" || r.StatePreserved != "files" ||
@@ -462,6 +466,11 @@ func TestWorkspaceWithS3(t *testing.T) {
 	h.must(200, "GET", base, key, nil, &w)
 	if w.ID != recovered.WorkspaceID || w.SandboxID != recovered.Destination || w.Generation != recovered.Generation+1 {
 		t.Fatalf("confirmed loss did not yield exactly one new writer: %+v", w)
+	}
+	var unexpected api.WorkspaceOperation
+	err = cl.Do(ctx, "POST", base+"/open", api.WorkspaceOperationRequest{InitializeEmpty: true}, &unexpected, http.Header{"Idempotency-Key": {"reset-without-new-workspace"}})
+	if !api.IsCode(err, api.CodeInvalidState) {
+		t.Fatalf("expected explicit rejection of an empty reset, got %v", err)
 	}
 	content(recovered.Destination, "callback.txt", string(payload))
 	if _, err := os.Stat(pathAt(recovered.Destination, "unsaved.txt")); !os.IsNotExist(err) {

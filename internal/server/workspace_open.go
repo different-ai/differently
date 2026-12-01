@@ -72,7 +72,7 @@ func (s *Server) openWorkspaceStep(ctx context.Context, ws workspace.Record, op 
 		}
 		action, survived := "reused", "live"
 		switch {
-		case op.WakeAction == "resume" || source.Status == api.StatusPaused && slices.Contains(selection.EffectiveCapabilities, adapter.FeaturePauseResume):
+		case op.WakeAction == "resume" || (op.WakeAction == "" && source.Status == api.StatusPaused && slices.Contains(selection.EffectiveCapabilities, adapter.FeaturePauseResume)):
 			action, survived = "resumed", "memory"
 		case op.WakeAction == "start" || source.Status == api.StatusStopped || source.Status == api.StatusPaused:
 			action, survived = "restarted", "disk"
