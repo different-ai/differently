@@ -11,6 +11,7 @@ import (
 	"github.com/different-ai/differently/internal/auth"
 	"github.com/different-ai/differently/internal/policy"
 	"github.com/different-ai/differently/internal/storage"
+	"github.com/different-ai/differently/internal/workspace"
 	"github.com/different-ai/differently/pkg/api"
 )
 
@@ -309,10 +310,18 @@ func (s *Server) storageUpload(w http.ResponseWriter, r *http.Request, t storage
 	if err != nil {
 		return err
 	}
+	if r.ContentLength > workspace.MaxFileSize {
+		return api.Errorf(api.CodeInvalidRequest, "upload exceeds the maximum file size")
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
-	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(45 * time.Second))
-	return storageReply(w, 200, map[string]bool{"verified": true}, s.Storage.Upload(ctx, t, id, r.PathValue("version"), i, r.Body, ""))
+	controller := http.NewResponseController(w)
+	if controller.SetReadDeadline(time.Now().Add(45*time.Second)) == nil {
+		defer controller.SetReadDeadline(time.Time{})
+	}
+	body := http.MaxBytesReader(w, r.Body, workspace.MaxFileSize+1)
+	defer body.Close()
+	return storageReply(w, 200, map[string]bool{"verified": true}, s.Storage.Upload(ctx, t, id, r.PathValue("version"), i, body, ""))
 }
 
 func (s *Server) storageDownload(w http.ResponseWriter, r *http.Request, t storage.Tenant, id string) error {
