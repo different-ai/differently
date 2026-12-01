@@ -347,7 +347,7 @@ func (s *Scheduler) dispatch(ctx context.Context) {
 				continue
 			}
 			metrics.Placements.WithLabelValues("waiting", "").Inc()
-			s.wait(ctx, rec.ID, "waiting for capacity: "+summarize(res.Decision), res.Decision)
+			s.wait(ctx, rec.ID, WaitReason(res.Decision), res.Decision)
 			continue
 		}
 		s.activate(ctx, rec, res, org, project, active, policy.QueueExpired(in))
@@ -400,6 +400,12 @@ func (s *Scheduler) activate(ctx context.Context, rec store.SandboxRecord, res p
 		return
 	}
 	s.wait(ctx, rec.ID, "waiting for capacity: ranked pools are no longer available", res.Decision)
+}
+
+// WaitReason is the status reason of a sandbox that waits under decision d:
+// each eligible pool and why it cannot take the sandbox now.
+func WaitReason(d *api.PlacementDecision) string {
+	return "waiting for capacity: " + summarize(d)
 }
 
 func summarize(d *api.PlacementDecision) string {

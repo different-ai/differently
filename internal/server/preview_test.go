@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -105,6 +106,15 @@ func TestPreviewReportsTheRefusalCreateWouldReturn(t *testing.T) {
 	huge := h.preview(token, api.PreviewSandboxRequest{CreateSandboxRequest: api.CreateSandboxRequest{Resources: &api.Resources{CPU: 4, MemoryMiB: 1024}}, Count: 2})
 	if huge.Decision.Outcome != "placed" || huge.Accepted != 2 || huge.StartNow != 1 || !strings.Contains(huge.Waits, "room for 1") {
 		t.Fatalf("two sandboxes that each fill the private pool: %+v", huge)
+	}
+	// Once it is full, a preview says which pool waits and why, as the
+	// scheduler would in the sandbox's status reason.
+	h.create(token, api.CreateSandboxRequest{Resources: &api.Resources{CPU: 4, MemoryMiB: 1024}})
+	h.tick()
+	h.pools.Refresh(context.Background()) // read the pool's free capacity again
+	full := h.preview(token, api.PreviewSandboxRequest{CreateSandboxRequest: api.CreateSandboxRequest{Resources: &api.Resources{CPU: 4, MemoryMiB: 1024}}})
+	if full.Decision.Outcome != "waiting" || full.Accepted != 1 || full.StartNow != 0 || full.Waits != "waiting for capacity: fc (insufficient free capacity)" {
+		t.Fatalf("with the private pool full: %+v", full)
 	}
 }
 

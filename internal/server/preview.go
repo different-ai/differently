@@ -7,6 +7,7 @@ import (
 
 	"github.com/different-ai/differently/internal/auth"
 	"github.com/different-ai/differently/internal/policy"
+	"github.com/different-ai/differently/internal/scheduler"
 	"github.com/different-ai/differently/internal/store"
 	"github.com/different-ai/differently/pkg/api"
 )
@@ -93,17 +94,16 @@ func (s *Server) previewSandbox(w http.ResponseWriter, r *http.Request, p auth.P
 		out.Accepted++
 	}
 
-	// Starting: a sandbox leaves the queue when a pool placement would use
-	// has room and the tenant's concurrency quotas allow one more.
+	// Starting: a sandbox leaves the queue when a pool that can take it has
+	// room and the tenant's concurrency quotas allow one more.
 	if res.Decision.Outcome != "placed" {
 		if out.Accepted > 0 {
-			out.Waits = res.Decision.Reason
+			out.Waits = scheduler.WaitReason(res.Decision)
 		}
 		writeJSON(w, http.StatusOK, out)
 		return nil
 	}
 	room := poolRoom(in.Pools, res.Decision.Candidates, rec.Resources)
-	orgUse.Queued, projUse.Queued = 0, 0
 	for out.StartNow < min(out.Accepted, room) {
 		err := store.CheckActivation("organization", orgUse, org.Quota, rec.Resources)
 		if err == nil {
