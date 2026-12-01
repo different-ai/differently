@@ -1,0 +1,34 @@
+server:
+  image: {repository: docker.io/opensandbox/server, tag: release-1.2.0@sha256:25bebdcf1cf7724eb923faecbdbbf82d4038c6ab35c736151574726d14006f30}
+  resources:
+    requests: {cpu: 100m, memory: 512Mi}
+    limits: {memory: 1536Mi}
+  env:
+    - name: OPENSANDBOX_SERVER_API_KEY
+      valueFrom:
+        secretKeyRef: {name: demo-runtime, key: api-key}
+  gateway:
+    enabled: true
+    gatewayRouteMode: uri
+    secureAccess: {existingSecret: demo-gateway}
+configToml: |
+  [server]
+  host = "0.0.0.0"
+  port = 80
+  max_sandbox_timeout_seconds = 14400
+
+  [runtime]
+  type = "kubernetes"
+  execd_image = "docker.io/opensandbox/execd:release-1.2.0@sha256:c75836c46ef4302afccec182d5d7339eb2f905f51e3d73b7aa17bb76c832526c"
+
+  [kubernetes]
+  kubeconfig_path = ""
+  namespace = "opensandbox"
+  informer_resync_seconds = 300
+  informer_watch_timeout_seconds = 60
+  workload_provider = "batchsandbox"
+  batchsandbox_template_file = "/etc/opensandbox/example.batchsandbox-template.yaml"
+
+  [egress]
+  image = "docker.io/opensandbox/egress:release-1.2.0@sha256:a3d30246e557525f3fa44d16226258268cea175532e652822bd1eb4e83e0f54d"
+  mode = "dns+nft"

@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+usage() {
+  echo 'Usage: install (plan|apply) (runtime|control) CONTEXT CHART_PATH VALUES_DIRECTORY [EXTRA_VALUES...]'
+  echo 'For runtime, CHART_PATH is the OpenSandbox manifests/charts directory from the pinned commit.'
+  echo 'Select the Kubernetes container runtime explicitly by choosing this demo profile. It shares the worker kernel.'
+}
+if [[ $# -lt 5 ]]; then usage >&2; exit 2; fi
+action=$1
+profile=$2
+context=$3
+chart=$4
+values=$5
+shift 5
+case "$action" in plan|apply) ;; *) usage >&2; exit 2;; esac
+if [[ -z "$context" ]]; then usage >&2; exit 2; fi
+
+execute() {
+  printf '%q ' "$@"
+  printf '\n'
+  if [[ "$action" == apply ]]; then "$@"; fi
+}
+
+release() {
+  local name=$1 source=$2 namespace=$3
+  shift 3
+  execute helm upgrade --install "$name" "$source" --kube-context "$context" \
+    --namespace "$namespace" --wait --timeout 5m "$@"
+}
+
+case "$profile" in
+  runtime)
+    overrides=()
+    for file in "$@"; do test -f "$file"; overrides+=(-f "$file"); done
+    test -f "$values/gateway-host.yaml"
+    echo "Runtime: OpenSandbox Kubernetes containers, context $context"
+    echo 'Expected Secrets in opensandbox-system: demo-runtime (api-key), demo-gateway (keys, active-key).'
+    release base "$chart/base" default
+    execute kubectl --context "$context" apply -f "$here/sandbox-cpu.yaml"
+    release opensandbox-controller "$chart/controller" opensandbox-system -f "$here/controller.yaml"
+    release opensandbox-server "$chart/server" opensandbox-system -f "$here/runtime.yaml" -f "$values/gateway-host.yaml" ${overrides[@]+"${overrides[@]}"}
+    release opensandbox-ingress-gateway "$chart/ingress-gateway" opensandbox-system -f "$here/gateway.yaml"
+    ;;
+  control)
+    echo "Control plane: one replica with SQLite, context $context"
+    echo 'Expected Secrets in differently: demo-operator (bootstrap-token), demo-sealing (secrets-key), demo-pools (azure, gcp).'
+    execute kubectl --context "$context" apply -f "$here/claim.yaml"
+    overrides=()
+    for file in "$@"; do test -f "$file"; overrides+=(-f "$file"); done
+    release differently "$chart" differently -f "$here/control.yaml" ${overrides[@]+"${overrides[@]}"}
+    ;;
+  *) usage >&2; exit 2;;
+esac

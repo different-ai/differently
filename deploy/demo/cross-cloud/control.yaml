@@ -1,0 +1,67 @@
+opensandbox:
+  enabled: false
+auth:
+  existingSecret: demo-operator
+secrets:
+  existingSecret: demo-sealing
+server:
+  replicas: 1
+  dataClaim: differently-data
+  image:
+    registry: ""
+    repository: differently-demo
+    tag: c872150
+    pullPolicy: Never
+  extraEnv:
+    - name: GCP_OPENSANDBOX_KEY
+      valueFrom:
+        secretKeyRef: {name: demo-pools, key: gcp}
+    - name: AZURE_OPENSANDBOX_KEY
+      valueFrom:
+        secretKeyRef: {name: demo-pools, key: azure}
+config:
+  store:
+    driver: sqlite
+  defaults:
+    ttlSeconds: 900
+  policy:
+    external: never
+  pools:
+    - name: gcp
+      adapter: opensandbox
+      trust: private
+      region: us-central1
+      maxConcurrency: 3
+      credentials: {env: GCP_OPENSANDBOX_KEY}
+      config:
+        apiURL: http://opensandbox-server.opensandbox-system.svc/v1
+        runtime: kubernetes
+        isolation: container
+        image: docker.io/library/python:3.12-alpine@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89
+        ports: signed
+        portScheme: http
+        portURLSeconds: "900"
+        egress: allowlist
+        egressAllow: allowed.demo-egress.svc.cluster.local
+        lineEndings: kept
+        features: exec,exec.stream,files
+    - name: azure
+      adapter: opensandbox
+      trust: private
+      region: eastus
+      maxConcurrency: 3
+      credentials: {env: AZURE_OPENSANDBOX_KEY}
+      config:
+        apiURL: http://azure-runtime-bridge.differently.svc:18091/v1
+        runtime: kubernetes
+        isolation: container
+        image: docker.io/library/python:3.12-alpine@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89
+        ports: signed
+        portScheme: http
+        portURLSeconds: "900"
+        egress: allowlist
+        egressAllow: allowed.demo-egress.svc.cluster.local
+        lineEndings: kept
+        features: exec,exec.stream,files
+test:
+  enabled: false

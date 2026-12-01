@@ -1,0 +1,8 @@
+gateway:
+  image: {repository: docker.io/opensandbox/ingress, tag: release-1.2.0@sha256:c7fc7faa8e48793c6c9e74bb1178b46121abdaba315b51704163a8faa1f7cc83}
+  replicaCount: 1
+  gatewayRouteMode: uri
+  secureAccess: {existingSecret: demo-gateway}
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 512Mi}

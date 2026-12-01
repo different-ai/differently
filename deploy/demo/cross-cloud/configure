@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+if [[ $# -ne 2 || ! -d "$1" ]]; then
+  echo 'Usage: configure PRIVATE_SESSION_DIR GCP_NODE_PRIVATE_IPV4' >&2
+  exit 2
+fi
+session=$(cd "$1" && pwd)
+here=$(cd "$(dirname "$0")" && pwd)
+ip=$(python3 -c 'import ipaddress,sys;a=ipaddress.IPv4Address(sys.argv[1]);assert a.is_private;print(a)' "$2")
+cd "$session"
+for file in operator sealing azure-key gcp-key fixture.crt fixture.key; do
+  if [[ -e "$file" ]]; then echo "Remove or reuse the existing session instead of overwriting $file." >&2; exit 1; fi
+done
+bin/differently-server token | tr -d '\n' > operator
+bin/differently-server secrets-key | tr -d '\n' > sealing
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -config "$here/fixture-tls.conf" -keyout fixture.key -out fixture.crt
+for cloud in azure gcp; do
+  openssl rand -hex 32 | tr -d '\n' > "$cloud-key"
+  printf a= > "$cloud-ring"
+  openssl rand -base64 32 | tr -d '\n' >> "$cloud-ring"
+  printf a > "$cloud-active"
+  mkdir -p "$cloud-values"
+done
+printf 'server:\n  gateway:\n    host: localhost:18182\n' > azure-values/gateway-host.yaml
+printf 'server:\n  gateway:\n    host: localhost:18183\n' > gcp-values/gateway-host.yaml
+cat > bridge.yaml <<MANIFEST
+apiVersion: v1
+kind: Service
+metadata:
+  name: azure-runtime-bridge
+  namespace: differently
+spec:
+  ports: [{name: http, port: 18091, targetPort: 18091}]
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: azure-runtime-bridge
+  namespace: differently
+  labels:
+    kubernetes.io/service-name: azure-runtime-bridge
+    endpointslice.kubernetes.io/managed-by: differently-demo
+addressType: IPv4
+ports: [{name: http, protocol: TCP, port: 18091}]
+endpoints:
+  - addresses: ["$ip"]
+    conditions: {ready: true}
+MANIFEST
+cat > bridge-values.yaml <<VALUES
+networkPolicy:
+  server:
+    egress:
+      extra:
+        - to:
+            - ipBlock: {cidr: $ip/32}
+          ports: [{protocol: TCP, port: 18091}]
+VALUES
+echo 'Generated gateway and bridge values, the two TLS fixtures, and fresh credentials for this session.'
