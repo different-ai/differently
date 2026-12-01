@@ -821,3 +821,55 @@ export interface Page<T> {
   items: T[];
   nextCursor?: string;
 }
+
+export interface WorkspaceManifest {
+  version: 1;
+  files: { path: string; size: number; mode: number; sha256: string }[];
+}
+
+export interface WorkspaceSeedRef { name: string; version: string }
+export interface WorkspaceSeed extends WorkspaceSeedRef { manifest: WorkspaceManifest; publishedAt?: string }
+export interface WorkspaceSeedUpload {
+  seed: WorkspaceSeed;
+  uploads?: Record<string, { url: string; headers?: Record<string, string> }>;
+}
+
+export interface WorkspaceCreateRequest {
+  projectId?: string;
+  directory: string;
+  template: string;
+  classification?: string;
+  seed?: WorkspaceSeedRef;
+  checkpointIntervalSeconds?: number;
+}
+
+export interface Workspace extends WorkspaceCreateRequest {
+  id: string;
+  projectId: string;
+  generation: number;
+  status: "detached" | "ready" | "restoring";
+  sandboxId?: string;
+  operationId?: string;
+  checkpoint?: { id: string; generation: number; committedAt: string; uploadedBlobs: number; reusedBlobs: number };
+}
+
+export interface WorkspaceOperationRequest {
+  pool?: string;
+  resources?: Partial<Resources>;
+  quiesced?: boolean;
+}
+
+export interface WorkspaceOperation {
+  id: string;
+  workspaceId: string;
+  kind: "attach" | "checkpoint" | "move" | "recover";
+  status: "capturing" | "submitting" | "restoring" | "fencing" | "activating" | "discarding" | "succeeded" | "failed";
+  generation: number;
+  sourceSandboxId?: string;
+  destinationSandboxId?: string;
+  pool?: string;
+  checkpointId?: string;
+  error?: string;
+  createdAt: string;
+  finishedAt?: string;
+}

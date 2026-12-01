@@ -590,6 +590,9 @@ func (s *Server) running(r *http.Request, p auth.Principal, scope string) (store
 	if err != nil {
 		return rec, nil, err
 	}
+	if err := s.workspaceAccess(r.Context(), rec); err != nil {
+		return rec, nil, err
+	}
 	if rec.IdledAt != nil && (rec.Status == api.StatusStopped || rec.Status == api.StatusPaused || rec.Status == api.StatusPausing) {
 		// Wake on access: the sandbox was stopped or paused for being idle,
 		// not by a caller, so the next call brings it back.
@@ -881,6 +884,9 @@ func (s *Server) lifecycle(action string) handlerFunc {
 		}
 		rec, err := s.loadSandbox(r, p)
 		if err != nil {
+			return err
+		}
+		if err := s.workspaceAccess(r.Context(), rec); err != nil {
 			return err
 		}
 		if rec.Status == lifecycleSteps[action].to {

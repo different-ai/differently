@@ -259,7 +259,7 @@ func newRoot() *cobra.Command {
 	root.PersistentFlags().StringVarP(&flagOutput, "output", "o", "table", "output format: table or json")
 	root.AddCommand(runCmd(), loginCmd(), sandboxCmd(), projectCmd(), keyCmd(), usageCmd(), adminCmd(), doctorCmd(), discoverCmd(), cloudCmd(), setupCmd(), consoleCmd(), gatewayCmd(), diffCmd(), applyCmd(),
 		&cobra.Command{Use: "whoami", Short: "Show the current key", RunE: func(*cobra.Command, []string) error { return raw("GET", "/v1/me", nil) }},
-		capabilitiesCmd(), templatesCmd(),
+		capabilitiesCmd(), templatesCmd(), workspaceCmd(),
 	)
 	return root
 }

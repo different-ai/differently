@@ -23,6 +23,7 @@ import (
 // SandboxRecord is a sandbox plus fields that never leave the control plane.
 type SandboxRecord struct {
 	api.Sandbox
+	WorkspaceID        string            `json:"workspaceId,omitempty"`
 	PortRoutes         map[int]PortRoute `json:"portRoutes,omitempty"`
 	BackendRef         string            `json:"backendRef,omitempty"`
 	Env                map[string]string `json:"env,omitempty"`
