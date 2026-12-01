@@ -32,6 +32,7 @@ env:
   CLI_VERSION: 0.1.0-rc.1
   CLI_SHA: 07c08edd4cb2720e9328452dd1ec099a33fe0d59f72166fa4799675e5568482f
   VALUES: infra/differently/values.yaml
+  VALUES_OVERRIDES: ""
   RELEASE: differently
   NAMESPACE: differently
   CONTEXT: differently-deploy
@@ -49,9 +50,13 @@ jobs:
       - name: Validate install and upgrade rendering
         run: |
           bash deploy/github-actions/fetch-release.sh chart
+          values=(--values "$VALUES")
+          while IFS= read -r file; do
+            if [[ -n "$file" ]]; then values+=(--values "$file"); fi
+          done <<< "$VALUES_OVERRIDES"
           python3 deploy/github-actions/deploy.py plan --context "$CONTEXT" --namespace "$NAMESPACE" \
             --release "$RELEASE" --chart "$RUNNER_TEMP/differently.tgz" --chart-version "$CHART_VERSION" \
-            --chart-sha256 "$CHART_SHA" --values "$VALUES" | tee -a "$GITHUB_STEP_SUMMARY"
+            --chart-sha256 "$CHART_SHA" "${values[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
 
   deploy:
     needs: plan
@@ -115,9 +120,13 @@ jobs:
         run: |
           flags=()
           if [[ "$ROLLBACK" == true ]]; then flags+=(--rollback); fi
+          values=(--values "$VALUES")
+          while IFS= read -r file; do
+            if [[ -n "$file" ]]; then values+=(--values "$file"); fi
+          done <<< "$VALUES_OVERRIDES"
           python3 deploy/github-actions/deploy.py deploy --context "$CONTEXT" --namespace "$NAMESPACE" \
             --release "$RELEASE" --chart "$RUNNER_TEMP/differently.tgz" --chart-version "$CHART_VERSION" \
-            --chart-sha256 "$CHART_SHA" --values "$VALUES" "${flags[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+            --chart-sha256 "$CHART_SHA" "${values[@]}" "${flags[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Start, execute in, and delete a sandbox per pool
         env:
           DIFFERENTLY_URL: ${{ vars.DIFFERENTLY_URL }}

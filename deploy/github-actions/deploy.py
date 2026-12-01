@@ -55,8 +55,9 @@ def smoke(args, result):
 
 def helm(args, result):
     chart = Path(args.chart).resolve(strict=True)
-    values = Path(args.values).resolve(strict=True)
-    result["valuesSha256"] = hashlib.sha256(values.read_bytes()).hexdigest()
+    values = [Path(path).resolve(strict=True) for path in args.values]
+    result["valuesSha256"] = [hashlib.sha256(path.read_bytes()).hexdigest() for path in values]
+    values_flags = tuple(flag for path in values for flag in ("-f", str(path)))
     if chart.is_file():
         if not args.chart_sha256:
             raise ValueError("A chart archive requires --chart-sha256")
@@ -68,15 +69,15 @@ def helm(args, result):
     if not re.search(r"^version: ['\"]?" + re.escape(args.chart_version) + r"['\"]?$",
                      metadata, re.MULTILINE):
         raise ValueError("Chart version mismatch")
-    run("helm", "lint", str(chart), "--namespace", args.namespace, "-f", str(values), "--strict")
+    run("helm", "lint", str(chart), "--namespace", args.namespace, *values_flags, "--strict")
     target = ("--namespace", args.namespace, "--kube-context", args.context)
     if args.stage == "plan":
-        run("helm", "template", args.release, str(chart), *target, "-f", str(values))
-        run("helm", "template", args.release, str(chart), *target, "-f", str(values), "--is-upgrade")
+        run("helm", "template", args.release, str(chart), *target, *values_flags)
+        run("helm", "template", args.release, str(chart), *target, *values_flags, "--is-upgrade")
         result["validation"] = "offline-render"
         return
     command = ("helm", "upgrade", "--install", args.release, str(chart), *target,
-               "-f", str(values), "--reset-values", "--wait", "--timeout", args.timeout)
+               *values_flags, "--reset-values", "--wait", "--timeout", args.timeout)
     run(*command, "--dry-run=server", "--hide-secret", timeout=120)
     if args.rollback:
         # --atomic is supported by Helm 3 and remains an alias in Helm 4.
@@ -97,8 +98,9 @@ def main():
     modes = parser.add_subparsers(dest="stage", required=True)
     for stage in ("plan", "deploy"):
         command = modes.add_parser(stage)
-        for flag in ("context", "namespace", "release", "chart", "chart-version", "values"):
+        for flag in ("context", "namespace", "release", "chart", "chart-version"):
             command.add_argument("--" + flag, required=True)
+        command.add_argument("--values", action="append", required=True)
         command.add_argument("--chart-sha256")
         if stage == "deploy":
             command.add_argument("--timeout", default="5m")

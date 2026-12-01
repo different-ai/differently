@@ -12,7 +12,9 @@ For the GCP k3s demo serving pools in GCP and Azure, choose
 1. Copy [differently.yml](differently.yml) to `.github/workflows/differently.yml`
    and copy `deploy.py` and `fetch-release.sh` into `deploy/github-actions/`.
    Commit your reviewed values at `infra/differently/values.yaml`, or change
-   `VALUES` in the workflow. [values.example.yaml](values.example.yaml) shows
+   `VALUES` in the workflow. Set `VALUES_OVERRIDES` to one reviewed override
+   file per line, in the same order as your local Helm invocation.
+   [values.example.yaml](values.example.yaml) shows
    one SQLite control plane with an existing PVC and a private OpenSandbox
    API. Set the release and namespace in the workflow. It pins the public
    release chart and the Linux x64 CLI by SHA-256. Update each version with
@@ -107,11 +109,12 @@ python3 deploy/github-actions/deploy.py plan \
   --values infra/differently/values.yaml
 ```
 
+Repeat `--values` for each override, in Helm precedence order.
 Substitute `deploy` for `plan` with an authenticated, explicitly named
 Kubernetes context. Run `python3 deploy/github-actions/deploy.py verify
 --pool opensandbox` with the three Differently environment variables set.
 For a multi-pool deployment pass each expected pool with its own `--pool`.
-The helper writes JSON with target, input digest, release revision, or
+The helper writes JSON with the target, ordered input digests, release revision, or
 sandbox outcomes. A failed stage exits nonzero. It suppresses Helm manifests,
 Helm and API diagnostics, and raw sandbox output. For detailed diagnostics
 run the corresponding Helm or CLI command in a private operator terminal.
@@ -137,7 +140,8 @@ local OpenSandbox Docker runtime. To demonstrate the live cross-cloud
 environment, the integration owner needs an approved private Kubernetes
 deployment Environment, a runner with namespace-scoped access to the GCP
 k3s control plane, and a project smoke credential. Use the
-demo's packaged chart and reviewed values, and pre-stage the same server
+demo's packaged chart, `control.yaml` and the generated
+`bridge-values.yaml` override, and pre-stage the same server
 image, PVC, Secrets, runtimes and network bridge as the local demo install.
 The demo's chart was packaged as `0.1.0-demo.c872150` from Differently
 commit `c872150`. Its control plane runs in GCP's `us-central1` and its
