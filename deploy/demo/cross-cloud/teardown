@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ $# -ne 3 || ! "$3" =~ ^dly-demo-[a-z0-9-]+$ ]]; then
+  echo 'Usage: teardown AZURE_SUBSCRIPTION GCP_PROJECT dly-demo-NAME' >&2
+  exit 2
+fi
+subscription=$1
+project=$2
+name=$3
+zone=us-central1-a
+region=us-central1
+
+vm=$(gcloud compute instances list --project="$project" --filter="name=$name AND zone.basename()=$zone" --format='value(name)' --quiet)
+if [[ -n "$vm" ]]; then
+  test "$vm" = "$name"
+  purpose=$(gcloud compute instances describe "$name" --project="$project" --zone="$zone" --format='value(labels.purpose)' --quiet)
+  test "$purpose" = dual-demo
+fi
+az_group=$(az group exists --subscription "$subscription" --name "$name" --only-show-errors)
+if [[ "$az_group" == true ]]; then
+  purpose=$(az group show --subscription "$subscription" --name "$name" --query 'tags.purpose' -o tsv --only-show-errors)
+  test "$purpose" = dual-demo
+  az group delete --subscription "$subscription" --name "$name" --yes --no-wait --only-show-errors
+fi
+if [[ -n "$vm" ]]; then
+  gcloud compute instances delete "$name" --project="$project" --zone="$zone" --delete-disks=all --quiet
+fi
+if [[ $(gcloud compute disks list --project="$project" --filter="name=$name AND zone.basename()=$zone" --format='value(name)' --quiet) == "$name" ]]; then
+  gcloud compute disks delete "$name" --project="$project" --zone="$zone" --quiet
+fi
+if [[ $(gcloud compute firewall-rules list --project="$project" --filter="name=$name-ssh AND network.basename()=$name" --format='value(name)' --quiet) == "$name-ssh" ]]; then
+  gcloud compute firewall-rules delete "$name-ssh" --project="$project" --quiet
+fi
+if [[ $(gcloud compute networks subnets list --project="$project" --filter="name=$name AND network.basename()=$name AND region.basename()=$region" --format='value(name)' --quiet) == "$name" ]]; then
+  gcloud compute networks subnets delete "$name" --project="$project" --region="$region" --quiet
+fi
+if [[ $(gcloud compute networks list --project="$project" --filter="name=$name" --format='value(name)' --quiet) == "$name" ]]; then
+  gcloud compute networks delete "$name" --project="$project" --quiet
+fi
+if [[ "$az_group" == true ]]; then
+  az group wait --deleted --subscription "$subscription" --name "$name" --interval 10 --timeout 600 --only-show-errors
+fi
+test "$(az group exists --subscription "$subscription" --name "$name" --only-show-errors)" = false
+test -z "$(gcloud compute instances list --project="$project" --filter="name=$name" --format='value(name)' --quiet)"
+test -z "$(gcloud compute disks list --project="$project" --filter="name=$name" --format='value(name)' --quiet)"
+test -z "$(gcloud compute firewall-rules list --project="$project" --filter="name=$name-ssh" --format='value(name)' --quiet)"
+test -z "$(gcloud compute networks subnets list --project="$project" --filter="name=$name" --format='value(name)' --quiet)"
+test -z "$(gcloud compute networks list --project="$project" --filter="name=$name" --format='value(name)' --quiet)"
+test -z "$(gcloud compute addresses list --project="$project" --filter="name=$name" --format='value(name)' --quiet)"
+echo "$name is absent from the checked Azure and Google Cloud resource types."

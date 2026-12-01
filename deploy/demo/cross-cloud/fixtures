@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ $# -ne 4 ]]; then
+  echo 'Usage: fixtures CONTEXT CERT KEY IMAGE' >&2
+  exit 2
+fi
+here=$(cd "$(dirname "$0")" && pwd)
+context=$1
+cert=$2
+key=$3
+image=$4
+k=(kubectl --context "$context")
+ns=(kubectl --context "$context" --namespace demo-egress)
+"${k[@]}" create namespace demo-egress --dry-run=client -o yaml | "${k[@]}" apply -f -
+"${ns[@]}" create secret tls demo-tls --cert="$cert" --key="$key" --dry-run=client -o yaml | "${ns[@]}" apply -f -
+"${ns[@]}" create configmap demo-https --from-file="$here/https.py" --from-file="$here/egress-probe.py" --dry-run=client -o yaml | "${ns[@]}" apply -f -
+for marker in allowed denied; do
+  "${ns[@]}" apply -f - <<MANIFEST
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: $marker
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: demo-https-$marker}
+  template:
+    metadata:
+      labels: {app: demo-https-$marker}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: https
+          image: $image
+          command: [python, /app/https.py]
+          env: [{name: MARKER, value: "$marker"}]
+          ports: [{containerPort: 8443}]
+          readinessProbe: {tcpSocket: {port: 8443}, initialDelaySeconds: 1}
+          resources:
+            requests: {cpu: 15m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          volumeMounts:
+            - {name: scripts, mountPath: /app, readOnly: true}
+            - {name: tls, mountPath: /etc/demo-tls, readOnly: true}
+      volumes:
+        - {name: scripts, configMap: {name: demo-https}}
+        - {name: tls, secret: {secretName: demo-tls}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: $marker
+spec:
+  selector: {app: demo-https-$marker}
+  ports: [{port: 8443, targetPort: 8443}]
+MANIFEST
+  "${ns[@]}" rollout status "deployment/$marker" --timeout=180s
+done
+allowed_ip=$("${ns[@]}" get svc allowed -o jsonpath='{.spec.clusterIP}')
+denied_ip=$("${ns[@]}" get svc denied -o jsonpath='{.spec.clusterIP}')
+[[ -n "$allowed_ip" && -n "$denied_ip" && "$allowed_ip" != "$denied_ip" ]]
+control_ip=$("${ns[@]}" get endpointslices -l kubernetes.io/service-name=denied -o jsonpath='{.items[0].endpoints[0].addresses[0]}')
+[[ -n "$control_ip" && "$control_ip" != "$denied_ip" ]]
+"${ns[@]}" exec deployment/allowed -- python /app/egress-probe.py /etc/demo-tls/tls.crt "$denied_ip" --control
+printf 'Allowed service %s, denied service %s, denied endpoint %s\n' "$allowed_ip" "$denied_ip" "$control_ip"

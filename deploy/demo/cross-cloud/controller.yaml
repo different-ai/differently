@@ -1,0 +1,8 @@
+controller:
+  image: {repository: docker.io/opensandbox/controller, tag: release-1.2.0@sha256:7701db7eacda4c3533a961e0451f6ce067535d8ce46f15765a04dcf0ffa6e2c6}
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 512Mi}
+  snapshot:
+    imageCommitterImage: docker.io/opensandbox/image-committer:release-1.2.0
+    containerdSocketPath: /run/k3s/containerd/containerd.sock
