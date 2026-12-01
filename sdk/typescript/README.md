@@ -101,7 +101,7 @@ POSTs are never retried.
 
 | Namespace | Methods |
 |---|---|
-| `sandboxes` | `create`, `get`, `list`, `iterate`, `update`, `delete`, `wait` |
+| `sandboxes` | `create`, `preview`, `get`, `list`, `iterate`, `update`, `delete`, `wait` |
 | `Sandbox` handle | `exec`, `execStream`, `files.list/read/readText/write`, `stop`, `start`, `pause`, `resume`, `snapshot`, `fork`, `exposePort`, `explainPlacement`, `refresh`, `update`, `wait`, `delete` |
 | `snapshots` | `list`, `get`, `delete` |
 | `projects` | `list`, `create`, `get`, `delete` |

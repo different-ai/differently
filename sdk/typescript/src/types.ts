@@ -87,6 +87,40 @@ export interface CreateSandboxParams {
   preemptible?: boolean;
 }
 
+/** Body of POST /v1/sandboxes/preview: a create request, asked about `count` times. */
+export interface PreviewSandboxParams extends CreateSandboxParams {
+  /** How many identical sandboxes to ask about, 1 to 1000. Default 1. */
+  count?: number;
+}
+
+/**
+ * What creating `count` sandboxes like this would do now. Nothing is created,
+ * and the answer can change before the sandboxes are created.
+ */
+export interface SandboxPreview {
+  count: number;
+  /** How many requests create would accept: 0 on a refusal, fewer than `count` when a queue limit is reached. */
+  accepted: number;
+  /** Estimate of how many accepted sandboxes could start at once. The rest wait in the queue. */
+  startNow: number;
+  /** The error create would return for the first request past `accepted`. */
+  refusal?: { code: string; message: string; details?: Record<string, string> };
+  /** Why accepted sandboxes beyond `startNow` would wait. */
+  waits?: string;
+  /** The request after operator defaults and the profile apply. */
+  resolved: {
+    projectId: string;
+    template?: string;
+    profile?: string;
+    resources: Resources;
+    capabilities?: string[];
+    classification: string;
+    ttlSeconds: number;
+  };
+  /** The placement decision for one sandbox of this request. */
+  decision: PlacementDecision;
+}
+
 export interface UpdateSandboxParams {
   /** Labels to merge in. An empty string value removes that label. */
   labels?: Record<string, string>;

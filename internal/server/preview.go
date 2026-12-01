@@ -1,0 +1,164 @@
+package server
+
+import (
+	"fmt"
+	"math"
+	"net/http"
+
+	"github.com/different-ai/differently/internal/auth"
+	"github.com/different-ai/differently/internal/policy"
+	"github.com/different-ai/differently/internal/scheduler"
+	"github.com/different-ai/differently/internal/store"
+	"github.com/different-ai/differently/pkg/api"
+)
+
+// previewSandbox answers what POST /v1/sandboxes would do with the same body
+// now, for count sandboxes like it. It runs the same validation, placement
+// policy and admission quotas as create, and changes nothing: no record, no
+// queue entry, no audit event and no scheduler wake.
+//
+// A request create would reject as malformed, or for a project the key cannot
+// use, fails the same way here. A refusal by placement or by a quota is an
+// answer, not an error: it comes back in the preview with the error create
+// would return.
+func (s *Server) previewSandbox(w http.ResponseWriter, r *http.Request, p auth.Principal) error {
+	// Only a key that could create the sandbox may ask where it would go.
+	if err := p.Require(auth.ScopeSandboxesWrite); err != nil {
+		return err
+	}
+	var req api.PreviewSandboxRequest
+	if err := decode(r, &req); err != nil {
+		return err
+	}
+	count := req.Count
+	switch {
+	case count == 0:
+		count = 1
+	case count < 0 || count > api.MaxPreviewCount:
+		return api.Errorf(api.CodeInvalidRequest, "count must be between 1 and %d", api.MaxPreviewCount)
+	}
+	ctx := r.Context()
+	rec, err := s.buildSandbox(ctx, p, req.CreateSandboxRequest)
+	if err != nil {
+		return err
+	}
+	org, err := s.Store.GetOrg(ctx, rec.OrgID)
+	if err != nil {
+		return err
+	}
+	proj, err := s.Store.GetProject(ctx, rec.ProjectID)
+	if err != nil {
+		return err
+	}
+	active, _ := s.Store.PoolActive(ctx)
+	in, err := s.Scheduler.PlacementInput(ctx, rec, active)
+	if err != nil {
+		return s.placementUnavailable(err)
+	}
+	res := policy.Decide(in)
+	out := api.SandboxPreview{
+		Count:    count,
+		Decision: res.Decision,
+		Resolved: api.ResolvedSandbox{
+			Template: rec.Template, Profile: rec.Profile, Resources: rec.Resources, Capabilities: rec.Capabilities,
+			Classification: rec.Classification, TTLSeconds: rec.TTLSeconds, ProjectID: rec.ProjectID,
+		},
+	}
+	if res.Err != nil {
+		out.Refusal = res.Err
+		writeJSON(w, http.StatusOK, out)
+		return nil
+	}
+
+	// Admission: the same checks AdmitSandbox makes, once per request, with
+	// each accepted request joining the queue the next one is judged against.
+	orgUse, err := s.Store.Usage(ctx, org.ID, "")
+	if err != nil {
+		return err
+	}
+	projUse, err := s.Store.Usage(ctx, org.ID, proj.ID)
+	if err != nil {
+		return err
+	}
+	for out.Accepted < count {
+		err := store.CheckAdmission("organization", orgUse, org.Quota, rec.Resources, rec.TTLSeconds)
+		if err == nil {
+			err = store.CheckAdmission("project", projUse, proj.Quota, rec.Resources, rec.TTLSeconds)
+		}
+		if err != nil {
+			out.Refusal = api.AsError(err)
+			break
+		}
+		orgUse.Queued++
+		projUse.Queued++
+		out.Accepted++
+	}
+
+	// Starting: a sandbox leaves the queue when a pool that can take it has
+	// room and the tenant's concurrency quotas allow one more.
+	if res.Decision.Outcome != "placed" {
+		if out.Accepted > 0 {
+			out.Waits = scheduler.WaitReason(res.Decision)
+		}
+		writeJSON(w, http.StatusOK, out)
+		return nil
+	}
+	room := poolRoom(in.Pools, res.Decision.Candidates, rec.Resources)
+	for out.StartNow < min(out.Accepted, room) {
+		err := store.CheckActivation("organization", orgUse, org.Quota, rec.Resources)
+		if err == nil {
+			err = store.CheckActivation("project", projUse, proj.Quota, rec.Resources)
+		}
+		if err != nil {
+			out.Waits = api.AsError(err).Message + ": the rest queue until running sandboxes end"
+			break
+		}
+		for _, u := range []*api.QuotaUsage{&orgUse, &projUse} {
+			u.ActiveSandboxes++
+			u.CPU += rec.Resources.CPU
+			u.MemoryMiB += rec.Resources.MemoryMiB
+			u.DiskGiB += rec.Resources.DiskGiB
+		}
+		out.StartNow++
+	}
+	if out.Waits == "" && out.StartNow < out.Accepted {
+		out.Waits = fmt.Sprintf("the pools that can take this have room for %d more now: the rest queue until slots free up", room)
+	}
+	writeJSON(w, http.StatusOK, out)
+	return nil
+}
+
+// poolRoom estimates how many sandboxes of r the pools that can take one now
+// would take before they fill: free concurrency slots, and free CPU and
+// memory on pools that report a bound. A pool with neither counts as
+// unbounded. An external pool held for overflow counts too: it takes work
+// once the private pools are full.
+func poolRoom(views []policy.PoolView, cands []api.CandidateEvaluation, r api.Resources) int {
+	ready := map[string]bool{}
+	for _, c := range cands {
+		ready[c.Pool] = c.Eligible && c.HasCapacity
+	}
+	total := 0
+	for _, pv := range views {
+		if !ready[pv.Pool.Name] {
+			continue
+		}
+		n := math.MaxInt32
+		if pv.Pool.MaxConcurrency > 0 {
+			n = max(0, pv.Pool.MaxConcurrency-pv.Active)
+		}
+		if c := pv.Capacity; c.Bounded {
+			if r.CPU > 0 {
+				n = min(n, c.FreeCPU/r.CPU)
+			}
+			if r.MemoryMiB > 0 {
+				n = min(n, c.FreeMemoryMiB/r.MemoryMiB)
+			}
+		}
+		if n == math.MaxInt32 {
+			return math.MaxInt32
+		}
+		total += n
+	}
+	return total
+}

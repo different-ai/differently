@@ -3,6 +3,8 @@ import type { HttpClient } from "./http.js";
 import { readSse } from "./sse.js";
 import type {
   CreateSandboxParams,
+  PreviewSandboxParams,
+  SandboxPreview,
   ExecEvent,
   ExecOptions,
   ExecResult,
@@ -317,6 +319,22 @@ export class Sandboxes {
       signal: options.signal,
     });
     return settle(new Sandbox(this.#http, info), options);
+  }
+
+  /**
+   * Asks what `create` would do with these params now, `count` times, without
+   * creating anything: the placement decision, how many admission would
+   * accept, and how many could start at once.
+   */
+  async preview(params: PreviewSandboxParams = {}, options: { signal?: AbortSignal } = {}): Promise<SandboxPreview> {
+    const projectId = params.projectId || this.#projectId;
+    return this.#http.json<SandboxPreview>({
+      method: "POST",
+      path: "/v1/sandboxes/preview",
+      json: projectId ? { ...params, projectId } : params,
+      retry: true,
+      signal: options.signal,
+    });
   }
 
   async get(id: string): Promise<Sandbox> {
