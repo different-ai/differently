@@ -92,6 +92,14 @@ func TestPreviewReportsTheRefusalCreateWouldReturn(t *testing.T) {
 		t.Fatalf("create refused with %+v, preview said %+v", env.Error, got.Refusal)
 	}
 
+	// Under overflow, an external pool held while the private one has room
+	// takes the rest once it fills: four CPUs fill the private pool, and the
+	// external one has ten slots.
+	big := api.CreateSandboxRequest{Resources: &api.Resources{CPU: 4, MemoryMiB: 1024}}
+	if got := h.preview(token, api.PreviewSandboxRequest{CreateSandboxRequest: big, Count: 3}); got.StartNow != 3 || got.Decision.Pool != "fc" {
+		t.Fatalf("overflow should count the held external pool: %+v", got)
+	}
+
 	// A pool that is full keeps the sandbox waiting, not refused.
 	h.must(200, "PUT", "/v1/policies/global", operatorToken, api.PlacementPolicy{External: api.ExternalNever}, nil)
 	huge := h.preview(token, api.PreviewSandboxRequest{CreateSandboxRequest: api.CreateSandboxRequest{Resources: &api.Resources{CPU: 4, MemoryMiB: 1024}}, Count: 2})

@@ -525,7 +525,7 @@ components:
       properties:
         count: { type: integer }
         accepted: { type: integer, description: "How many of the requests create would accept: 0 when placement or a per-request quota refuses, fewer than count when a queue limit is reached part way" }
-        startNow: { type: integer, description: "Estimate of how many accepted sandboxes could start at once, from the tenant's concurrency quotas and the free slots and capacity of the pools placement would use. Other tenants' queued work is not counted" }
+        startNow: { type: integer, description: "Estimate of how many accepted sandboxes could start at once, from the tenant's concurrency quotas and the free slots and capacity of every pool that could take one now, including an external pool held for overflow. Other tenants' queued work is not counted" }
         refusal:
           type: object
           description: The error create would return for the first request past `accepted`

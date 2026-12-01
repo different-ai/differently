@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 	"net/http"
-	"slices"
 
 	"github.com/different-ai/differently/internal/auth"
 	"github.com/different-ai/differently/internal/policy"
@@ -103,7 +102,7 @@ func (s *Server) previewSandbox(w http.ResponseWriter, r *http.Request, p auth.P
 		writeJSON(w, http.StatusOK, out)
 		return nil
 	}
-	room := poolRoom(in.Pools, res.Ranked, rec.Resources)
+	room := poolRoom(in.Pools, res.Decision.Candidates, rec.Resources)
 	orgUse.Queued, projUse.Queued = 0, 0
 	for out.StartNow < min(out.Accepted, room) {
 		err := store.CheckActivation("organization", orgUse, org.Quota, rec.Resources)
@@ -123,19 +122,25 @@ func (s *Server) previewSandbox(w http.ResponseWriter, r *http.Request, p auth.P
 		out.StartNow++
 	}
 	if out.Waits == "" && out.StartNow < out.Accepted {
-		out.Waits = fmt.Sprintf("the pools placement would use have room for %d more now: the rest queue until slots free up", room)
+		out.Waits = fmt.Sprintf("the pools that can take this have room for %d more now: the rest queue until slots free up", room)
 	}
 	writeJSON(w, http.StatusOK, out)
 	return nil
 }
 
-// poolRoom estimates how many sandboxes of r the ranked pools can take now:
-// free concurrency slots, and free CPU and memory on pools that report a
-// bound. A pool with neither counts as unbounded.
-func poolRoom(views []policy.PoolView, ranked []string, r api.Resources) int {
+// poolRoom estimates how many sandboxes of r the pools that can take one now
+// would take before they fill: free concurrency slots, and free CPU and
+// memory on pools that report a bound. A pool with neither counts as
+// unbounded. An external pool held for overflow counts too: it takes work
+// once the private pools are full.
+func poolRoom(views []policy.PoolView, cands []api.CandidateEvaluation, r api.Resources) int {
+	ready := map[string]bool{}
+	for _, c := range cands {
+		ready[c.Pool] = c.Eligible && c.HasCapacity
+	}
 	total := 0
 	for _, pv := range views {
-		if !slices.Contains(ranked, pv.Pool.Name) {
+		if !ready[pv.Pool.Name] {
 			continue
 		}
 		n := math.MaxInt32

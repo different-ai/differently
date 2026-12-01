@@ -283,7 +283,7 @@ queue entry, no audit event. It needs `sandboxes:write`, like create.
 | `decision` | The decision above, for one sandbox of the request, with every pool evaluated |
 | `accepted` | How many of the `count` requests admission would accept: 0 on a rejection or a per-request quota, fewer than `count` when `maxQueued` is reached part way |
 | `refusal` | The error create would return for the first request past `accepted` |
-| `startNow` | An estimate of how many accepted sandboxes could start at once: the tenant's `maxActiveSandboxes`, `maxCPU`, `maxMemoryMiB` and `maxDiskGiB` against current usage, and the free slots and reported free CPU and memory of the ranked pools |
+| `startNow` | An estimate of how many accepted sandboxes could start at once: the tenant's `maxActiveSandboxes`, `maxCPU`, `maxMemoryMiB` and `maxDiskGiB` against current usage, and the free slots and reported free CPU and memory of every pool that could take one now, an external pool held for overflow (§6) included |
 | `waits` | Why accepted sandboxes beyond `startNow` would wait |
 | `resolved` | The request after operator defaults and the profile apply |
 

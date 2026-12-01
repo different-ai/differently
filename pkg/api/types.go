@@ -134,8 +134,9 @@ type SandboxPreview struct {
 	Accepted int `json:"accepted"`
 	// StartNow estimates how many accepted sandboxes could start at once:
 	// it counts the tenant's concurrency quotas and the free slots and
-	// capacity of the pools placement would use, but not other tenants'
-	// queued work. The rest wait in the queue.
+	// capacity of every pool that could take one now, an external pool held
+	// for overflow included, but not other tenants' queued work. The rest
+	// wait in the queue.
 	StartNow int `json:"startNow"`
 	// Refusal is the error POST /v1/sandboxes would return for the first
 	// request past Accepted.
