@@ -204,6 +204,7 @@
         "strategy": {"$ref": "#/definitions/strategy"},
         "maxCostPerHour": {"type": "number", "minimum": 0},
         "maxQueueSeconds": {"$ref": "#/definitions/nonNegativeInt"},
+        "allowedEgress": {"type": "array", "items": {"enum": ["none", "allowlist", "public"]}},
         "requiredAttestations": {"$ref": "#/definitions/attestationNames"}
       }
     },

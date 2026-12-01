@@ -226,3 +226,42 @@ func TestReconcilePoolLifecycle(t *testing.T) {
 		t.Fatalf("adopted %+v", adopted)
 	}
 }
+
+func TestActivationRecordsFallbackConfiguration(t *testing.T) {
+	f := fixture(t)
+	ctx := t.Context()
+	org := api.Organization{ID: "org"}
+	project := api.Project{ID: "project", OrgID: org.ID}
+	if err := f.Store.CreateOrg(ctx, org); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Store.CreateProject(ctx, project); err != nil {
+		t.Fatal(err)
+	}
+	first := api.Pool{Name: "azure", Adapter: "opensandbox", Enabled: true, Trust: api.TrustPrivate,
+		Config: map[string]string{"runtime": "fastsandbox", "egress": "public"}}
+	second := api.Pool{Name: "gcp", Adapter: "opensandbox", Enabled: true, Trust: api.TrustPrivate,
+		Config: map[string]string{"runtime": "kubernetes", "egress": "none"}}
+	rec := store.SandboxRecord{Sandbox: api.Sandbox{ID: "new", Status: api.StatusQueued, OrgID: org.ID, ProjectID: project.ID,
+		PreferredCapabilities: []string{adapter.FeaturePauseResume}, CreatedAt: f.now}}
+	f.set(rec)
+	ranked := policy.Decide(policy.Input{Sandbox: rec.Sandbox, Pools: []policy.PoolView{
+		{Pool: first, Healthy: true, Capabilities: adapter.Capabilities{Features: []string{adapter.FeaturePauseResume}}},
+		{Pool: second, Healthy: true},
+	}})
+	if ranked.Decision.Selected.Pool != "azure" {
+		t.Fatal("expected azure to rank first")
+	}
+	first.Draining = true
+	for _, pool := range []api.Pool{first, second} {
+		if err := f.Store.UpsertPool(ctx, pool); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.activate(ctx, rec, ranked, org, project, map[string]int{}, false)
+	got := f.get(rec.ID)
+	if sel := got.Decision.Selected; got.Pool != "gcp" || sel == nil || sel.Pool != got.Pool ||
+		sel.RuntimeClass != "kubernetes" || sel.Egress.Mode != "none" || !slices.Equal(sel.UnmetPreferences, rec.PreferredCapabilities) {
+		t.Fatalf("fallback reported the earlier pool's configuration: %+v", got.Decision)
+	}
+}

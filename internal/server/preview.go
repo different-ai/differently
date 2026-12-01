@@ -5,6 +5,7 @@ import (
 	"math"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/different-ai/differently/internal/auth"
 	"github.com/different-ai/differently/internal/policy"
@@ -13,7 +14,6 @@ import (
 	"github.com/different-ai/differently/internal/store"
 	"github.com/different-ai/differently/internal/workspace"
 	"github.com/different-ai/differently/pkg/api"
-	"strings"
 )
 
 // previewSandbox answers what POST /v1/sandboxes would do with the same body
@@ -76,6 +76,9 @@ func (s *Server) previewSandbox(w http.ResponseWriter, r *http.Request, p auth.P
 	if err != nil {
 		return err
 	}
+	if allocated.ID != "" {
+		rec.WorkspaceID, rec.WorkspaceStorage = req.WorkspaceID, true
+	}
 	org, err := s.Store.GetOrg(ctx, rec.OrgID)
 	if err != nil {
 		return err
@@ -95,7 +98,7 @@ func (s *Server) previewSandbox(w http.ResponseWriter, r *http.Request, p auth.P
 			if allocated.CoLocation == "require" {
 				res = local
 			} else if local.Decision.Outcome == "placed" {
-				res.Decision.Pool = local.Decision.Pool
+				res.Decision.Pool, res.Decision.Selected = local.Decision.Pool, local.Decision.Selected
 				res.Decision.Outcome = local.Decision.Outcome
 				res.Decision.Reason = "preferred compute in the writable storage region"
 			}
@@ -106,7 +109,7 @@ func (s *Server) previewSandbox(w http.ResponseWriter, r *http.Request, p auth.P
 		Decision: res.Decision,
 		Resolved: api.ResolvedSandbox{
 			Template: rec.Template, Profile: rec.Profile, Resources: rec.Resources, Capabilities: rec.Capabilities,
-			Classification: rec.Classification, TTLSeconds: rec.TTLSeconds, ProjectID: rec.ProjectID,
+			PreferredCapabilities: rec.PreferredCapabilities, Classification: rec.Classification, TTLSeconds: rec.TTLSeconds, ProjectID: rec.ProjectID,
 		},
 	}
 	if allocated.ID != "" {

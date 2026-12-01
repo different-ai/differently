@@ -70,9 +70,10 @@ type Resources struct {
 // Placement is a request-level placement preference. A request can only
 // narrow what operator, organization and project policies allow.
 type Placement struct {
-	Strategy     string   `json:"strategy,omitempty"`
-	AllowedPools []string `json:"allowedPools,omitempty"`
-	Regions      []string `json:"regions,omitempty"`
+	Strategy      string   `json:"strategy,omitempty"`
+	AllowedPools  []string `json:"allowedPools,omitempty"`
+	Regions       []string `json:"regions,omitempty"`
+	AllowedEgress []string `json:"allowedEgress,omitempty"`
 	// External can lower the effective external mode (e.g. "never"), never raise it.
 	External string `json:"external,omitempty"`
 	// RequiredAttestations names attestations a pool must hold to take this
@@ -83,19 +84,20 @@ type Placement struct {
 
 // CreateSandboxRequest is the body of POST /v1/sandboxes.
 type CreateSandboxRequest struct {
-	ProjectID      string            `json:"projectId,omitempty"`
-	Template       string            `json:"template,omitempty"`
-	Profile        string            `json:"profile,omitempty"`
-	Resources      *Resources        `json:"resources,omitempty"`
-	Capabilities   []string          `json:"capabilities,omitempty"`
-	Classification string            `json:"classification,omitempty"`
-	Placement      *Placement        `json:"placement,omitempty"`
-	TTLSeconds     int               `json:"ttlSeconds,omitempty"`
-	Env            map[string]string `json:"env,omitempty"`
-	Labels         map[string]string `json:"labels,omitempty"`
-	Metadata       Metadata          `json:"metadata,omitempty"`
-	Priority       int               `json:"priority,omitempty"`
-	FromSnapshot   string            `json:"fromSnapshot,omitempty"`
+	ProjectID             string            `json:"projectId,omitempty"`
+	Template              string            `json:"template,omitempty"`
+	Profile               string            `json:"profile,omitempty"`
+	Resources             *Resources        `json:"resources,omitempty"`
+	Capabilities          []string          `json:"capabilities,omitempty"`
+	PreferredCapabilities []string          `json:"preferredCapabilities,omitempty"`
+	Classification        string            `json:"classification,omitempty"`
+	Placement             *Placement        `json:"placement,omitempty"`
+	TTLSeconds            int               `json:"ttlSeconds,omitempty"`
+	Env                   map[string]string `json:"env,omitempty"`
+	Labels                map[string]string `json:"labels,omitempty"`
+	Metadata              Metadata          `json:"metadata,omitempty"`
+	Priority              int               `json:"priority,omitempty"`
+	FromSnapshot          string            `json:"fromSnapshot,omitempty"`
 	// IdleTimeoutSeconds stops (or pauses) the sandbox after this long with
 	// no exec, file, port or keepalive call; the next such call wakes it.
 	// 0 uses the operator default; -1 turns it off.
@@ -154,13 +156,14 @@ type SandboxPreview struct {
 
 // ResolvedSandbox is what a create request asks for once defaults apply.
 type ResolvedSandbox struct {
-	Template       string    `json:"template,omitempty"`
-	Profile        string    `json:"profile,omitempty"`
-	Resources      Resources `json:"resources"`
-	Capabilities   []string  `json:"capabilities,omitempty"`
-	Classification string    `json:"classification"`
-	TTLSeconds     int       `json:"ttlSeconds"`
-	ProjectID      string    `json:"projectId"`
+	Template              string    `json:"template,omitempty"`
+	Profile               string    `json:"profile,omitempty"`
+	Resources             Resources `json:"resources"`
+	Capabilities          []string  `json:"capabilities,omitempty"`
+	PreferredCapabilities []string  `json:"preferredCapabilities,omitempty"`
+	Classification        string    `json:"classification"`
+	TTLSeconds            int       `json:"ttlSeconds"`
+	ProjectID             string    `json:"projectId"`
 }
 
 // UpdateSandboxRequest is the body of PATCH /v1/sandboxes/{id}.
@@ -175,28 +178,29 @@ type UpdateSandboxRequest struct {
 
 // Sandbox is an isolated compute environment.
 type Sandbox struct {
-	ID             string            `json:"id"`
-	OrgID          string            `json:"orgId"`
-	ProjectID      string            `json:"projectId"`
-	Status         SandboxStatus     `json:"status"`
-	StatusReason   string            `json:"statusReason,omitempty"`
-	Template       string            `json:"template,omitempty"`
-	Profile        string            `json:"profile,omitempty"`
-	Resources      Resources         `json:"resources"`
-	Capabilities   []string          `json:"capabilities,omitempty"`
-	Classification string            `json:"classification"`
-	Placement      *Placement        `json:"placement,omitempty"`
-	Pool           string            `json:"pool,omitempty"`
-	Adapter        string            `json:"adapter,omitempty"`
-	Trust          string            `json:"trust,omitempty"`
-	Region         string            `json:"region,omitempty"`
-	Labels         map[string]string `json:"labels,omitempty"`
-	Metadata       Metadata          `json:"metadata,omitempty"`
-	WorkspaceID    string            `json:"workspaceId,omitempty"`
-	EnvKeys        []string          `json:"envKeys,omitempty"`
-	Priority       int               `json:"priority"`
-	TTLSeconds     int               `json:"ttlSeconds,omitempty"`
-	ExpiresAt      *time.Time        `json:"expiresAt,omitempty"`
+	ID                    string            `json:"id"`
+	OrgID                 string            `json:"orgId"`
+	ProjectID             string            `json:"projectId"`
+	Status                SandboxStatus     `json:"status"`
+	StatusReason          string            `json:"statusReason,omitempty"`
+	Template              string            `json:"template,omitempty"`
+	Profile               string            `json:"profile,omitempty"`
+	Resources             Resources         `json:"resources"`
+	Capabilities          []string          `json:"capabilities,omitempty"`
+	PreferredCapabilities []string          `json:"preferredCapabilities,omitempty"`
+	Classification        string            `json:"classification"`
+	Placement             *Placement        `json:"placement,omitempty"`
+	Pool                  string            `json:"pool,omitempty"`
+	Adapter               string            `json:"adapter,omitempty"`
+	Trust                 string            `json:"trust,omitempty"`
+	Region                string            `json:"region,omitempty"`
+	Labels                map[string]string `json:"labels,omitempty"`
+	Metadata              Metadata          `json:"metadata,omitempty"`
+	WorkspaceID           string            `json:"workspaceId,omitempty"`
+	EnvKeys               []string          `json:"envKeys,omitempty"`
+	Priority              int               `json:"priority"`
+	TTLSeconds            int               `json:"ttlSeconds,omitempty"`
+	ExpiresAt             *time.Time        `json:"expiresAt,omitempty"`
 	// IdleTimeoutSeconds is the idle auto-stop threshold (0: off).
 	IdleTimeoutSeconds int `json:"idleTimeoutSeconds,omitempty"`
 	// LastActivityAt is the last exec, file, port or keepalive call.
@@ -237,6 +241,7 @@ type PlacementDecision struct {
 	Reason      string                `json:"reason"`
 	Policies    []string              `json:"policies"`
 	Candidates  []CandidateEvaluation `json:"candidates"`
+	Selected    *RuntimeSelection     `json:"selected,omitempty"`
 	EvaluatedAt time.Time             `json:"evaluatedAt"`
 	// RequiredAttestations is what the policies, the classification and the
 	// request together required of a pool.
@@ -245,13 +250,14 @@ type PlacementDecision struct {
 
 // CandidateEvaluation is the verdict for one pool during placement.
 type CandidateEvaluation struct {
-	Pool          string   `json:"pool"`
-	Trust         string   `json:"trust"`
-	Eligible      bool     `json:"eligible"`
-	HasCapacity   bool     `json:"hasCapacity"`
-	EstimatedCost float64  `json:"estimatedCostPerHour"`
-	Rank          int      `json:"rank,omitempty"`
-	Reasons       []string `json:"reasons,omitempty"`
+	Pool             string   `json:"pool"`
+	Trust            string   `json:"trust"`
+	Eligible         bool     `json:"eligible"`
+	HasCapacity      bool     `json:"hasCapacity"`
+	EstimatedCost    float64  `json:"estimatedCostPerHour"`
+	Rank             int      `json:"rank,omitempty"`
+	UnmetPreferences []string `json:"unmetPreferences,omitempty"`
+	Reasons          []string `json:"reasons,omitempty"`
 }
 
 // ExecRequest runs a command in a sandbox. Command is run by /bin/sh -c;
@@ -551,6 +557,7 @@ type PlacementPolicy struct {
 	Scope                  string               `json:"scope"`
 	AllowedPools           []string             `json:"allowedPools,omitempty"`
 	DeniedPools            []string             `json:"deniedPools,omitempty"`
+	AllowedEgress          []string             `json:"allowedEgress,omitempty"`
 	AllowedRegions         []string             `json:"allowedRegions,omitempty"`
 	External               string               `json:"external,omitempty"`
 	ExternalPools          []string             `json:"externalPools,omitempty"`

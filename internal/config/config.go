@@ -205,6 +205,17 @@ func ValidateBudget(b *api.Budget, cost api.CostModel) error {
 	return nil
 }
 
+func ValidateEgressModes(modes []string) error {
+	for _, mode := range modes {
+		switch mode {
+		case api.EgressNone, api.EgressAllowlist, api.EgressPublic:
+		default:
+			return fmt.Errorf("unknown egress mode %q (use none, allowlist or public)", mode)
+		}
+	}
+	return nil
+}
+
 // ValidateAttestationNames checks names used to declare or require
 // attestations.
 func ValidateAttestationNames(names ...string) error {
@@ -522,6 +533,9 @@ func (c Config) Validate() error {
 		if err := ValidateBudget(p.Budget, p.CostModel); err != nil {
 			bad("pool %s: %v", p.Name, err)
 		}
+	}
+	if err := ValidateEgressModes(c.Policy.AllowedEgress); err != nil {
+		bad("policy.allowedEgress: %v", err)
 	}
 	if err := ValidateAttestationNames(c.Policy.RequiredAttestations...); err != nil {
 		bad("policy.requiredAttestations: %v", err)

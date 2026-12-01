@@ -523,6 +523,14 @@ paths:
       parameters: [{ $ref: "#/components/parameters/WorkspaceIdempotencyKey" }]
       requestBody: { $ref: "#/components/requestBodies/WorkspaceOperation" }
       responses: { "202": { $ref: "#/components/responses/WorkspaceOperation" }, "409": { $ref: "#/components/responses/Error" }, "422": { $ref: "#/components/responses/Error" } }
+  /v1/workspaces/{workspace}/open:
+    parameters: [{ $ref: "#/components/parameters/WorkspaceID" }, { $ref: "#/components/parameters/WorkspaceProject" }]
+    post:
+      tags: [Workspaces]
+      summary: Reuse the original sandbox, wake it, or recover verified files
+      parameters: [{ $ref: "#/components/parameters/WorkspaceIdempotencyKey" }]
+      requestBody: { $ref: "#/components/requestBodies/WorkspaceOperation" }
+      responses: { "202": { $ref: "#/components/responses/WorkspaceOperation" }, "409": { $ref: "#/components/responses/Error" }, "422": { $ref: "#/components/responses/Error" } }
   /v1/workspace-transfers/{project}/{workspace}/{operation}/complete:
     parameters: [{ name: project, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/WorkspaceID" }, { $ref: "#/components/parameters/WorkspaceOperationID" }]
     post:
@@ -716,7 +724,7 @@ components:
   requestBodies:
     WorkspaceOperation:
       required: true
-      content: { application/json: { schema: { type: object, properties: { readCopy: { type: string }, pool: { type: string }, resources: { $ref: "#/components/schemas/Resources" }, sandboxMetadata: { $ref: "#/components/schemas/Metadata" }, quiesced: { type: boolean, description: Required for a move after stopping all writers } } } } }
+      content: { application/json: { schema: { type: object, properties: { readCopy: { type: string }, initializeEmpty: { type: boolean, description: Permit only the first open of a workspace without a seed }, pool: { type: string }, resources: { $ref: "#/components/schemas/Resources" }, sandboxMetadata: { $ref: "#/components/schemas/Metadata" }, quiesced: { type: boolean, description: Required for a move after stopping all writers } } } } }
   responses:
     Workspace:
       description: Workspace state
@@ -804,6 +812,12 @@ components:
       properties:
         url: { type: string, format: uri }
         headers: { type: object, additionalProperties: { type: string } }
+    WorkspaceRequirements:
+      type: object
+      properties:
+        capabilities: { type: array, items: { $ref: "#/components/schemas/Capability" } }
+        preferredCapabilities: { type: array, items: { $ref: "#/components/schemas/Capability" } }
+        placement: { $ref: "#/components/schemas/Placement" }
     WorkspaceCreateRequest:
       type: object
       required: [template, directory]
@@ -814,6 +828,7 @@ components:
         directory: { type: string, description: Clean absolute directory in the sandbox }
         classification: { type: string }
         seed: { $ref: "#/components/schemas/WorkspaceSeedRef" }
+        requirements: { $ref: "#/components/schemas/WorkspaceRequirements" }
         metadata: { $ref: "#/components/schemas/Metadata" }
         checkpointIntervalSeconds: { type: integer, description: Zero disables periodic saves. Otherwise use at least 60 seconds. }
     Workspace:
@@ -842,19 +857,33 @@ components:
       type: object
       required: [id, workspaceId, kind, status, generation, createdAt]
       properties:
+        readCopy: { type: string, description: Verified storage copy requested for this restore }
         id: { type: string }
         workspaceId: { type: string }
-        kind: { type: string, enum: [attach, checkpoint, move, recover] }
-        status: { type: string, enum: [capturing, submitting, restoring, fencing, activating, discarding, succeeded, failed] }
+        kind: { type: string, enum: [attach, checkpoint, move, recover, open] }
+        status: { type: string, enum: [opening, waking, capturing, submitting, restoring, fencing, activating, discarding, succeeded, failed] }
         generation: { type: integer }
         sourceSandboxId: { type: string }
         destinationSandboxId: { type: string }
         pool: { type: string }
         checkpointId: { type: string }
         restoredBytes: { type: integer }
+        progress: { type: string }
+        result: { $ref: "#/components/schemas/WorkspaceOpenResult" }
         error: { type: string }
         createdAt: { type: string, format: date-time }
         finishedAt: { type: string, format: date-time }
+    WorkspaceOpenResult:
+      type: object
+      required: [sandboxId, pool, action, statePreserved, processesPreserved]
+      properties:
+        sandboxId: { type: string }
+        pool: { type: string }
+        action: { type: string, enum: [initialized, reused, resumed, restarted, restored] }
+        statePreserved: { type: string, enum: [none, live, memory, disk, files] }
+        processesPreserved: { type: boolean }
+        checkpointAt: { type: string, format: date-time, description: Committed checkpoint used for a recovered replacement }
+        selection: { $ref: "#/components/schemas/RuntimeSelection" }
     ErrorEnvelope:
       type: object
       properties:
@@ -880,12 +909,33 @@ components:
     Resources:
       type: object
       properties: { cpu: { type: integer, minimum: 1 }, memoryMiB: { type: integer, minimum: 128 }, diskGiB: { type: integer, minimum: 0 } }
+    AllowedEgress:
+      type: array
+      items: { type: string, enum: [none, allowlist, public] }
+      description: Restricts the effective egress mode a pool may use. A pool with unknown effective egress cannot satisfy this filter.
+    RuntimeSelection:
+      type: object
+      required: [pool, adapter, runtimeClass, egress, effectiveCapabilities, unmetPreferences]
+      properties:
+        pool: { type: string }
+        adapter: { type: string }
+        runtimeClass: { type: string }
+        region: { type: string }
+        egress:
+          type: object
+          required: [mode]
+          properties:
+            mode: { type: string, enum: [none, allowlist, public, unknown] }
+            allow: { type: array, items: { type: string } }
+        effectiveCapabilities: { type: array, items: { type: string } }
+        unmetPreferences: { type: array, items: { type: string } }
     Placement:
       type: object
       description: Request-level preference; can only narrow policy.
       properties:
         strategy: { type: string, enum: [private-first, cost, spread] }
         allowedPools: { type: array, items: { type: string } }
+        allowedEgress: { $ref: "#/components/schemas/AllowedEgress" }
         regions: { type: array, items: { type: string } }
         external: { type: string, enum: [never, overflow, allowed] }
         requiredAttestations: { type: array, items: { $ref: "#/components/schemas/AttestationName" }, description: Attestations a pool must hold to take this sandbox. They add to what policies and the classification require }
@@ -928,7 +978,7 @@ components:
         attestations: { type: array, items: { type: string }, description: Attestations the pool currently holds }
     Capability:
       type: string
-      enum: [exec, exec.stream, files, lifecycle.stop-start, lifecycle.pause-resume, snapshots.disk, snapshots.memory, fork, persistence.disk, ports.expose, ssh, pty, network.egress-control, gpu, arch.amd64, arch.arm64, isolation.microvm, isolation.container]
+      enum: [exec, exec.stream, files, lifecycle.stop-start, lifecycle.pause-resume, lifecycle.pause-checkpoint, workspace.restore, snapshots.disk, snapshots.memory, fork, persistence.disk, ports.expose, ssh, pty, network.egress-control, gpu, arch.amd64, arch.arm64, isolation.microvm, isolation.container]
     CreateSandboxRequest:
       type: object
       properties:
@@ -937,6 +987,7 @@ components:
         profile: { type: string, description: Named resource preset, e.g. small }
         resources: { $ref: "#/components/schemas/Resources" }
         capabilities: { type: array, items: { $ref: "#/components/schemas/Capability" } }
+        preferredCapabilities: { type: array, items: { $ref: "#/components/schemas/Capability" } }
         classification: { type: string, description: "Operator-defined, e.g. private-only, internal, public" }
         placement: { $ref: "#/components/schemas/Placement" }
         ttlSeconds: { type: integer, minimum: 0, description: "Delete the sandbox this long after it starts. 0 uses the operator default; a negative value is rejected" }
@@ -979,6 +1030,7 @@ components:
             profile: { type: string }
             resources: { $ref: "#/components/schemas/Resources" }
             capabilities: { type: array, items: { type: string } }
+            preferredCapabilities: { type: array, items: { type: string } }
             classification: { type: string }
             ttlSeconds: { type: integer }
         decision: { $ref: "#/components/schemas/PlacementDecision" }
@@ -998,6 +1050,7 @@ components:
         profile: { type: string }
         resources: { $ref: "#/components/schemas/Resources" }
         capabilities: { type: array, items: { type: string } }
+        preferredCapabilities: { type: array, items: { type: string } }
         classification: { type: string }
         placement: { $ref: "#/components/schemas/Placement" }
         pool: { type: string }
@@ -1034,6 +1087,7 @@ components:
     PlacementDecision:
       type: object
       properties:
+        selected: { $ref: "#/components/schemas/RuntimeSelection" }
         pool: { type: string }
         strategy: { type: string }
         external: { type: string }
@@ -1053,6 +1107,7 @@ components:
               hasCapacity: { type: boolean }
               estimatedCostPerHour: { type: number }
               rank: { type: integer }
+              unmetPreferences: { type: array, items: { type: string } }
               reasons: { type: array, items: { type: string } }
     PlacementExplanation:
       type: object
@@ -1228,6 +1283,7 @@ components:
       properties:
         scope: { type: string }
         allowedPools: { type: array, items: { type: string } }
+        allowedEgress: { $ref: "#/components/schemas/AllowedEgress" }
         deniedPools: { type: array, items: { type: string } }
         storage: { $ref: "#/components/schemas/StorageRequirements" }
         storagePreferredRegion: { type: string }

@@ -400,3 +400,106 @@ func TestRemovedTemplateMakesNoPoolEligible(t *testing.T) {
 		t.Fatalf("want the removed template named first, got %+v", res.Err)
 	}
 }
+
+func TestPreferencesRankWithoutOverridingPlacement(t *testing.T) {
+	a := pool("azure", api.TrustPrivate, 8, vmFeatures, 0.01)
+	b := pool("gcp", api.TrustPrivate, 8, append(slices.Clone(vmFeatures), adapter.FeaturePauseResume), 0.40)
+	b.Pool.Adapter, b.Pool.Config = "opensandbox", map[string]string{"runtime": "kubernetes", "egress": "none"}
+	c := pool("daytona", api.TrustExternal, 0, append(slices.Clone(extFeatures), adapter.FeaturePauseResume), 0.001)
+	in := input(internal, overflow, a, b, c)
+	in.Sandbox.PreferredCapabilities = []string{adapter.FeaturePauseResume}
+	in.Sandbox.Capabilities = []string{adapter.FeatureMicroVM}
+	in.Sandbox.Placement = &api.Placement{Strategy: api.StrategyCost}
+	res := Decide(in)
+	if got := res.Decision.Selected; got == nil || got.Pool != "gcp" || got.RuntimeClass != "kubernetes" || got.Egress.Mode != "none" || len(got.UnmetPreferences) != 0 {
+		t.Fatalf("preference or selection not reported: %+v", res.Decision)
+	}
+	in.Sandbox.Placement.AllowedPools = []string{"azure", "daytona"}
+	res = Decide(in)
+	if got := res.Decision.Selected; got == nil || got.Pool != "azure" || !slices.Equal(got.UnmetPreferences, in.Sandbox.PreferredCapabilities) {
+		t.Fatalf("hard requirements or unmet preference lost: %+v", res.Decision)
+	}
+	in.Sandbox.Placement.AllowedPools = []string{"daytona"}
+	if res := Decide(in); res.Err == nil || res.Err.Code != api.CodeUnsupportedCapability {
+		t.Fatalf("external pool bypassed its hard requirement: %+v", res.Decision)
+	}
+	in.Sandbox.Capabilities = nil
+	in.Sandbox.Placement = &api.Placement{Strategy: api.StrategyCost}
+	in.Pools[1].Healthy = false
+	if res := Decide(in); res.Decision.Pool != "azure" {
+		t.Fatalf("preference triggered overflow before usable private capacity: %+v", res.Decision)
+	}
+}
+
+func TestRecoveryEgressCeilingAndPolicyIntersection(t *testing.T) {
+	allow := pool("gcp", api.TrustPrivate, 8, vmFeatures, 0.01)
+	allow.Pool.Adapter, allow.Pool.Config = "opensandbox", map[string]string{"egress": "allowlist", "egressAllow": "b.example,a.example"}
+	none := pool("azure", api.TrustPrivate, 8, vmFeatures, 0.40)
+	none.Pool.Adapter, none.Pool.Config = "opensandbox", map[string]string{"egress": "none"}
+	in := input(internal, nil, allow, none)
+	in.Sandbox.Placement = &api.Placement{Strategy: api.StrategyCost}
+	in.EgressCeiling = &api.Egress{Mode: api.EgressAllowlist, Allow: []string{"a.example"}}
+	if res := Decide(in); res.Decision.Pool != "azure" || res.Decision.Candidates[0].Eligible {
+		t.Fatalf("allowlist widened across replacement: %+v", res.Decision)
+	}
+	in.EgressCeiling.Allow = append(in.EgressCeiling.Allow, "b.example")
+	if res := Decide(in); res.Decision.Pool != "gcp" || !slices.Equal(res.Decision.Selected.Egress.Allow, []string{"a.example", "b.example"}) {
+		t.Fatalf("identical allowlist should be legal and sorted: %+v", res.Decision)
+	}
+	in.Sandbox.Placement.AllowedEgress = []string{"allowlist"}
+	in.Policies = []api.PlacementPolicy{{AllowedEgress: []string{"none"}}}
+	if res := Decide(in); res.Err == nil {
+		t.Fatalf("request bypassed operator egress policy: %+v", res.Decision)
+	}
+}
+
+func TestHostedRuntimeSelectionUsesEffectiveEgress(t *testing.T) {
+	in := input(internal, []api.PlacementPolicy{{Scope: "global", External: api.ExternalAllowed, ExternalPools: []string{"daytona", "freestyle"}}})
+	daytona := pool("daytona", api.TrustExternal, 0, extFeatures, 0.01)
+	daytona.Pool.Adapter = "daytona"
+	freestyle := pool("freestyle", api.TrustExternal, 0, extFeatures, 0.05)
+	freestyle.Pool.Adapter = "freestyle"
+	in.Pools = []PoolView{daytona, freestyle}
+	in.Sandbox.Placement = &api.Placement{Strategy: api.StrategyCost}
+	assertSelection := func(pool, runtime, egress string) {
+		t.Helper()
+		got := Decide(in)
+		if s := got.Decision.Selected; s == nil || s.Pool != pool || s.RuntimeClass != runtime || s.Egress.Mode != egress {
+			t.Fatalf("expected %s/%s/%s, got %+v", pool, runtime, egress, got.Decision)
+		}
+	}
+	assertSelection("daytona", "container", api.EgressUnknown)
+	in.Pools[0].Pool.Config = map[string]string{"class": "linux-vm"}
+	assertSelection("daytona", "microvm", api.EgressUnknown)
+
+	in.Sandbox.Placement.AllowedEgress = []string{api.EgressNone}
+	assertSelection("freestyle", "microvm", api.EgressNone)
+	in.Pools[1].Pool.Config = map[string]string{"egress": "public"}
+	if got := Decide(in); got.Err == nil || got.Decision.Selected != nil {
+		t.Fatalf("deny-all policy accepted unknown or public egress: %+v", got.Decision)
+	}
+	in.Sandbox.Placement.AllowedEgress = nil
+	in.EgressCeiling = &api.Egress{Mode: api.EgressUnknown}
+	if got := Decide(in); got.Err == nil {
+		t.Fatalf("recovery with unknown previous egress must require a deny-all destination: %+v", got.Decision)
+	}
+	in.Pools[1].Pool.Config["egress"] = "none"
+	assertSelection("freestyle", "microvm", api.EgressNone)
+}
+
+func TestRequiredStorageRegionFiltersBeforePreferences(t *testing.T) {
+	azure := pool("azure", api.TrustPrivate, 8, vmFeatures, 0.40)
+	azure.Pool.Region = "eastus"
+	gcp := pool("gcp", api.TrustPrivate, 8, append(slices.Clone(vmFeatures), adapter.FeaturePauseResume), 0.01)
+	gcp.Pool.Region = "us-east1"
+	in := input(internal, nil, azure, gcp)
+	in.StorageHomeRegion = "EastUS"
+	in.Sandbox.PreferredCapabilities = []string{adapter.FeaturePauseResume}
+	if got := Decide(in); got.Err != nil || got.Decision.Pool != "azure" {
+		t.Fatalf("preference or cost bypassed required co-location: %+v", got.Decision)
+	}
+	in.Sandbox.Placement = &api.Placement{AllowedPools: []string{"gcp"}}
+	if got := Decide(in); got.Err == nil || got.Err.Code != api.CodeNoEligiblePool {
+		t.Fatalf("explicit pool bypassed required co-location: %+v", got.Decision)
+	}
+}

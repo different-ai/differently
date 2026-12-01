@@ -99,6 +99,44 @@ func (s *Server) workspaceDetachStorage(w http.ResponseWriter, r *http.Request, 
 	return storageReply(w, 200, map[string]string{"status": "storage-detached", "storageId": ws.StorageID}, nil)
 }
 
+func (s *Server) boundWorkspaceHome(ctx context.Context, ws workspace.Record) (storage.Tenant, api.StorageAllocation, error) {
+	if s.Storage == nil {
+		return storage.Tenant{}, api.StorageAllocation{}, api.Errorf(api.CodeProviderUnavailable, "workspace allocation is unavailable")
+	}
+	t, err := s.workspaceStorageTenant(ctx, ws.Tenant)
+	if err != nil {
+		return t, api.StorageAllocation{}, err
+	}
+	a, err := s.Storage.Get(ctx, t, ws.StorageID)
+	if err == nil && (a.Status != "active" || a.WorkspaceID != ws.ID) {
+		err = api.Errorf(api.CodeConflict, "storage allocation is not active for this workspace")
+	}
+	return t, a, err
+}
+
+func (s *Server) workspaceStorageRegion(ctx context.Context, ws workspace.Record) (string, error) {
+	if ws.StorageID == "" {
+		return "", nil
+	}
+	t, a, err := s.boundWorkspaceHome(ctx, ws)
+	if err != nil {
+		return "", err
+	}
+	home := a.Home
+	home.Enabled = true
+	if err := s.storageDestinationAllowed(ctx, t, a, home); err != nil {
+		return "", err
+	}
+	if a.CoLocation == "require" {
+		region := storage.StorageRegion(a.Home)
+		if region == "" {
+			return "", api.Errorf(api.CodeNoEligiblePool, "compute requires a known region for the writable storage home")
+		}
+		return region, nil
+	}
+	return "", nil
+}
+
 func (s *Server) writeWorkspaceVersion(ctx context.Context, t storage.Tenant, ws workspace.Record, key string, m api.WorkspaceManifest, read func(api.WorkspaceFile) ([]byte, error)) (api.StorageVersion, error) {
 	a, err := s.Storage.Get(ctx, t, ws.StorageID)
 	if err != nil {
@@ -152,20 +190,21 @@ func (s *Server) captureAllocated(ctx context.Context, ws workspace.Record, op w
 }
 
 func (s *Server) restoreAllocated(ctx context.Context, ws workspace.Record, op workspace.Operation, worker workspace.Worker) (int64, error) {
-	t, err := s.workspaceStorageTenant(ctx, ws.Tenant)
+	t, a, err := s.boundWorkspaceHome(ctx, ws)
 	if err != nil {
 		return 0, err
-	}
-	a, err := s.Storage.Get(ctx, t, ws.StorageID)
-	if err != nil {
-		return 0, err
-	}
-	if a.WorkspaceID != ws.ID || a.Status != "active" {
-		return 0, api.Errorf(api.CodeConflict, "storage allocation is no longer active for this workspace")
 	}
 	var v api.StorageVersion
-	if a.CurrentVersion != "" {
-		v, err = s.Storage.VersionFrom(ctx, t, ws.StorageID, a.CurrentVersion, op.ReadCopy)
+	versionID := a.CurrentVersion
+	if ws.Checkpoint != nil {
+		v, err = s.Storage.VersionByKey(ctx, t, ws.StorageID, ws.Checkpoint.ID)
+		if err != nil {
+			return 0, err
+		}
+		versionID = v.ID
+	}
+	if versionID != "" {
+		v, err = s.Storage.VersionFrom(ctx, t, ws.StorageID, versionID, op.ReadCopy)
 	} else {
 		v, err = s.latestAllocatedVersion(ctx, t, ws, a)
 	}

@@ -427,12 +427,12 @@ func sandboxCmd() *cobra.Command {
 		profile, template, class, strategy, external, fromSnapshot, metadataFile string
 		cpu, mem, disk, ttl, idle                                                int
 		wait                                                                     bool
-		envs, labels, caps, pools, attests                                       []string
+		envs, labels, caps, prefers, pools, attests, egress                      []string
 	)
 	create := &cobra.Command{
 		Use: "create", Short: "Create a sandbox",
 		RunE: func(*cobra.Command, []string) error {
-			req := api.CreateSandboxRequest{ProjectID: load().Project, Profile: profile, Template: template, FromSnapshot: fromSnapshot, Classification: class, TTLSeconds: ttl, Capabilities: caps, IdleTimeoutSeconds: idle}
+			req := api.CreateSandboxRequest{ProjectID: load().Project, Profile: profile, Template: template, FromSnapshot: fromSnapshot, Classification: class, TTLSeconds: ttl, Capabilities: caps, PreferredCapabilities: prefers, IdleTimeoutSeconds: idle}
 			var err error
 			if req.Metadata, err = readMetadata(metadataFile); err != nil {
 				return err
@@ -440,8 +440,8 @@ func sandboxCmd() *cobra.Command {
 			if cpu > 0 || mem > 0 || disk > 0 {
 				req.Resources = &api.Resources{CPU: cpu, MemoryMiB: mem, DiskGiB: disk}
 			}
-			if strategy != "" || external != "" || len(pools) > 0 || len(attests) > 0 {
-				req.Placement = &api.Placement{Strategy: strategy, External: external, AllowedPools: pools, RequiredAttestations: attests}
+			if strategy != "" || external != "" || len(pools) > 0 || len(attests) > 0 || len(egress) > 0 {
+				req.Placement = &api.Placement{Strategy: strategy, External: external, AllowedPools: pools, RequiredAttestations: attests, AllowedEgress: egress}
 			}
 			req.Env, req.Labels = kv(envs), kv(labels)
 			sb, err := cli().CreateSandbox(ctx(), req, wait)
@@ -473,6 +473,8 @@ func sandboxCmd() *cobra.Command {
 	f.StringSliceVar(&pools, "pool", nil, "restrict to these pools")
 	f.StringSliceVar(&attests, "require-attestation", nil, "only pools that hold these attestations, e.g. soc2-type2,hipaa-baa")
 	f.StringSliceVar(&caps, "capability", nil, "required capabilities, e.g. snapshots.disk")
+	f.StringSliceVar(&prefers, "prefer", nil, "preferred capabilities, e.g. lifecycle.pause-resume")
+	f.StringSliceVar(&egress, "allow-egress", nil, "allowed effective egress modes: none, allowlist, public")
 	f.StringArrayVarP(&envs, "env", "e", nil, "environment KEY=VALUE")
 	f.StringArrayVarP(&labels, "label", "l", nil, "label KEY=VALUE")
 	f.BoolVar(&wait, "wait", false, "wait until running")

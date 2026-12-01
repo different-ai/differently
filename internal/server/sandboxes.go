@@ -25,7 +25,16 @@ var KnownFeatures = []string{
 	adapter.FeatureExec, adapter.FeatureExecStream, adapter.FeatureFiles, adapter.FeatureStopStart, adapter.FeaturePauseResume,
 	adapter.FeatureSnapshotDisk, adapter.FeatureSnapshotMem, adapter.FeatureFork, adapter.FeaturePersistDisk, adapter.FeaturePorts,
 	adapter.FeatureSSH, adapter.FeaturePTY, adapter.FeatureEgressControl, adapter.FeatureGPU, adapter.FeatureArchAMD64,
-	adapter.FeatureArchARM64, adapter.FeatureMicroVM, adapter.FeatureContainer,
+	adapter.FeatureArchARM64, adapter.FeatureMicroVM, adapter.FeatureContainer, adapter.FeatureWorkspaceRestore, adapter.FeaturePauseCheckpoint,
+}
+
+func validateCapabilities(features []string) error {
+	for _, feature := range features {
+		if !slices.Contains(KnownFeatures, feature) {
+			return api.Errorf(api.CodeInvalidRequest, "unknown capability %q", feature)
+		}
+	}
+	return nil
 }
 
 func (s *Server) sandboxRoutes(authed func(string, handlerFunc)) {
@@ -214,11 +223,15 @@ func (s *Server) buildSandbox(ctx context.Context, p auth.Principal, req api.Cre
 	case resources.DiskGiB < 0 || resources.DiskGiB > 16384:
 		return store.SandboxRecord{}, api.Errorf(api.CodeInvalidRequest, "resources.diskGiB must be between 0 and 16384")
 	}
-	for _, c := range caps {
-		if !slices.Contains(KnownFeatures, c) {
-			return store.SandboxRecord{}, api.Errorf(api.CodeInvalidRequest, "unknown capability %q", c)
-		}
+	if err := validateCapabilities(caps); err != nil {
+		return store.SandboxRecord{}, err
 	}
+	if err := validateCapabilities(req.PreferredCapabilities); err != nil {
+		return store.SandboxRecord{}, err
+	}
+	preferred := slices.Clone(req.PreferredCapabilities)
+	slices.Sort(preferred)
+	preferred = slices.Compact(preferred)
 	class := req.Classification
 	if class == "" {
 		class = s.Config.Defaults.Classification
@@ -232,6 +245,9 @@ func (s *Server) buildSandbox(ctx context.Context, p auth.Principal, req api.Cre
 		}
 		if pl.External != "" && !policy.ValidExternal(pl.External) {
 			return store.SandboxRecord{}, api.Errorf(api.CodeInvalidRequest, "placement.external must be never, overflow or allowed")
+		}
+		if err := config.ValidateEgressModes(pl.AllowedEgress); err != nil {
+			return store.SandboxRecord{}, api.Errorf(api.CodeInvalidRequest, "placement.allowedEgress: %v", err)
 		}
 		if err := config.ValidateAttestationNames(pl.RequiredAttestations...); err != nil {
 			return store.SandboxRecord{}, api.Errorf(api.CodeInvalidRequest, "placement.requiredAttestations: %v", err)
@@ -269,7 +285,7 @@ func (s *Server) buildSandbox(ctx context.Context, p auth.Principal, req api.Cre
 	rec := store.SandboxRecord{
 		Sandbox: api.Sandbox{
 			ID: id.New("sbx"), OrgID: org.ID, ProjectID: proj.ID, Status: api.StatusQueued, Template: template, Profile: profileName,
-			Resources: resources, Capabilities: caps, Classification: class, Placement: req.Placement, Labels: req.Labels, Metadata: req.Metadata,
+			Resources: resources, Capabilities: caps, PreferredCapabilities: preferred, Classification: class, Placement: req.Placement, Labels: req.Labels, Metadata: req.Metadata,
 			Priority: req.Priority, TTLSeconds: ttl, CreatedBy: p.Actor(), CreatedAt: now, UpdatedAt: now, FromSnapshot: req.FromSnapshot,
 			IdleTimeoutSeconds: idle, LastActivityAt: &now,
 			MaxRunSeconds: maxRun, MaxPausedSeconds: maxPaused, Preemptible: req.Preemptible == nil || *req.Preemptible,
@@ -933,6 +949,10 @@ func (s *Server) transition(ctx context.Context, rec store.SandboxRecord, action
 	// not leave the backend paused while the record still says running.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), scheduler.LifecycleTimeout)
 	defer cancel()
+	return s.transitionWithin(ctx, rec, action, true)
+}
+
+func (s *Server) transitionWithin(ctx context.Context, rec store.SandboxRecord, action string, queueResume bool) (store.SandboxRecord, error) {
 	st := lifecycleSteps[action]
 	callingOff := action == "resume" && rec.Status == api.StatusPausing
 	if callingOff {
@@ -958,7 +978,7 @@ func (s *Server) transition(ctx context.Context, rec store.SandboxRecord, action
 	if action == "resume" && rec.SlotReleased {
 		// The pause gave the slot back: take one again, or wait for one.
 		reclaimed, err := s.Scheduler.ReclaimSlot(ctx, rec)
-		if api.IsCode(err, scheduler.CodeInsufficientCapacity) {
+		if queueResume && api.IsCode(err, scheduler.CodeInsufficientCapacity) {
 			queued, qerr := s.Scheduler.QueueResume(ctx, rec.ID)
 			if qerr != nil {
 				return rec, qerr

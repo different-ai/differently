@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -29,6 +31,25 @@ type diskWorkspacePool struct {
 	root         string
 	broken       bool
 	blockStorage bool
+	unknown      atomic.Bool
+	startTimeout atomic.Bool
+}
+
+func (d *diskWorkspacePool) Get(ctx context.Context, ref string) (adapter.Instance, error) {
+	if d.unknown.Load() {
+		return adapter.Instance{}, api.Errorf(api.CodeProviderUnavailable, "simulated ambiguous provider timeout")
+	}
+	return d.Adapter.Get(ctx, ref)
+}
+
+func (d *diskWorkspacePool) Start(ctx context.Context, ref string) error {
+	if err := d.Adapter.Start(ctx, ref); err != nil {
+		return err
+	}
+	if d.startTimeout.Swap(false) {
+		return api.Errorf(api.CodeProviderUnavailable, "simulated lost response after starting")
+	}
+	return nil
 }
 
 func (d *diskWorkspacePool) path(ref, path string) string {
@@ -93,7 +114,7 @@ func TestWorkspaceWithS3(t *testing.T) {
 	if raw, err := os.ReadFile(os.Getenv("DIFFERENTLY_TEST_WORKSPACE_CREDENTIAL_FILE")); err != nil || json.Unmarshal(raw, &keys) != nil {
 		t.Fatal("set the workspace test credential file")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 95*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 130*time.Second)
 	defer cancel()
 	bucket := fmt.Sprintf("workspace-test-%d", time.Now().UnixNano())
 	s3client := s3.New(s3.Options{BaseEndpoint: aws.String(endpoint), Region: "us-east-1", UsePathStyle: true,
@@ -118,6 +139,7 @@ func TestWorkspaceWithS3(t *testing.T) {
 	h := newHarness(t, api.PlacementPolicy{External: api.ExternalNever})
 	h.api.Workspaces = &workspace.Repository{Objects: objectStore}
 	h.api.Config.Workspaces = &config.WorkspaceConfig{RelayPools: []string{"azure", "broken", "external"}}
+	h.sched.Config.Workspaces = h.api.Config.Workspaces
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -128,11 +150,11 @@ func TestWorkspaceWithS3(t *testing.T) {
 		if name == "external" {
 			trust = api.TrustExternal
 		}
-		pool := api.Pool{Name: name, Adapter: "fake", Trust: trust, Enabled: true}
+		pool := api.Pool{Name: name, Adapter: "opensandbox", Trust: trust, Enabled: true, Config: map[string]string{"runtime": "kubernetes", "egress": "allowlist", "egressAllow": "localhost"}}
 		if err := h.store.UpsertPool(ctx, pool); err != nil {
 			t.Fatal(err)
 		}
-		p := &diskWorkspacePool{Adapter: fake.New(fake.Options{Trust: trust, Features: []string{adapter.FeatureExec, adapter.FeatureFiles}}), root: filepath.Join(root, name), broken: name == "broken", blockStorage: name != "gcp"}
+		p := &diskWorkspacePool{Adapter: fake.New(fake.Options{Trust: trust, Features: []string{adapter.FeatureExec, adapter.FeatureFiles, adapter.FeatureStopStart, adapter.FeaturePauseResume}}), root: filepath.Join(root, name), broken: name == "broken", blockStorage: name != "gcp"}
 		h.pools.Set(pool, p)
 		pools[name] = p
 	}
@@ -202,7 +224,7 @@ func TestWorkspaceWithS3(t *testing.T) {
 
 	start := func(path, pool, requestKey string) (api.WorkspaceOperation, error) {
 		var op api.WorkspaceOperation
-		req := api.WorkspaceOperationRequest{Pool: pool, Quiesced: true}
+		req := api.WorkspaceOperationRequest{Pool: pool, Quiesced: path == "move"}
 		if path != "checkpoint" {
 			name, _ := json.Marshal(requestKey)
 			req.SandboxMetadata = api.Metadata{"launch": name}
@@ -260,8 +282,39 @@ func TestWorkspaceWithS3(t *testing.T) {
 		}
 	}
 
-	a := run("attach", "azure", "first", "succeeded")
+	a := run("open", "", "first", "succeeded")
+	if a.Result == nil || a.Result.Action != "initialized" || a.Result.StatePreserved != "files" || a.Result.Pool != "azure" {
+		t.Fatalf("unexpected default seeded open: %+v", a.Result)
+	}
 	content(a.Destination, "README.md", "start")
+	assertOriginal := func(op api.WorkspaceOperation, action, state string, processes bool) {
+		t.Helper()
+		if r := op.Result; r == nil || r.SandboxID != a.Destination || r.Pool != "azure" ||
+			r.Action != action || r.StatePreserved != state || r.ProcessesPreserved != processes || r.Selection == nil {
+			t.Fatalf("unexpected original open result: %+v", r)
+		}
+	}
+	assertOriginal(run("open", "", "reuse", "succeeded"), "reused", "live", true)
+	h.must(200, "POST", "/v1/sandboxes/"+a.Destination+"/pause", key, nil, nil)
+	assertOriginal(run("open", "", "resume", "succeeded"), "resumed", "memory", true)
+	h.must(200, "POST", "/v1/sandboxes/"+a.Destination+"/stop", key, nil, nil)
+	pools["azure"].startTimeout.Store(true)
+	waking, err := start("open", "", "wake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	duplicateWake, err := start("open", "", "wake")
+	if err != nil || duplicateWake.ID != waking.ID {
+		t.Fatal("wake retry changed operation identity", err)
+	}
+	assertOriginal(wait(waking, "succeeded"), "restarted", "disk", false)
+	if pools["azure"].startTimeout.Load() {
+		t.Fatal("ambiguous wake response was not exercised")
+	}
+	h.must(200, "GET", base, key, nil, &w)
+	if w.Generation != 1 || w.SandboxID != a.Destination {
+		t.Fatalf("wake changed writer identity: %+v", w)
+	}
 	if _, err := start("move", "external", "deny"); !api.IsCode(err, api.CodeNoEligiblePool) {
 		t.Fatalf("expected policy refusal, got %v", err)
 	}
@@ -366,8 +419,59 @@ func TestWorkspaceWithS3(t *testing.T) {
 	if err := pools["azure"].Delete(ctx, current.BackendRef); err != nil {
 		t.Fatal(err)
 	}
-	h.sched.Reconcile(ctx)
-	recovered := run("recover", "gcp", "recover", "succeeded")
+	pools["azure"].unknown.Store(true)
+	uncertain, err := start("open", "gcp", "uncertain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	uncertainDeadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(uncertainDeadline) {
+		h.must(200, "GET", base+"/operations/"+uncertain.ID, key, nil, &uncertain)
+		if strings.Contains(uncertain.Progress, "uncertain") {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	h.must(200, "GET", base, key, nil, &w)
+	if uncertain.Status != "opening" || uncertain.Destination != "" || !strings.Contains(uncertain.Progress, "uncertain") || w.SandboxID != back.Destination {
+		t.Fatalf("ambiguous backend lookup changed the writer: %+v workspace=%+v", uncertain, w)
+	}
+	gcpConfig, err := h.store.GetPool(ctx, "gcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gcpConfig.Config["egress"] = "public"
+	if err := h.store.UpsertPool(ctx, gcpConfig); err != nil {
+		t.Fatal(err)
+	}
+	h.pools.Set(gcpConfig, pools["gcp"])
+	h.pools.Refresh(ctx)
+	pools["azure"].unknown.Store(false)
+	blocked := wait(uncertain, "failed")
+	if blocked.Destination != "" || !strings.Contains(blocked.Error, api.CodeNoEligiblePool) {
+		t.Fatalf("egress-widening recovery was not refused: %+v", blocked)
+	}
+	gcpConfig.Config = maps.Clone(gcpConfig.Config)
+	gcpConfig.Config["egress"] = "allowlist"
+	if err := h.store.UpsertPool(ctx, gcpConfig); err != nil {
+		t.Fatal(err)
+	}
+	h.pools.Set(gcpConfig, pools["gcp"])
+	h.pools.Refresh(ctx)
+	recovered := run("open", "gcp", "recover", "succeeded")
+	if r := recovered.Result; r == nil || r.Action != "restored" || r.StatePreserved != "files" ||
+		r.ProcessesPreserved || r.CheckpointAt == nil || r.Pool != "gcp" || r.SandboxID == back.Destination {
+		t.Fatalf("unexpected recovery result: %+v", r)
+	}
+	h.must(200, "GET", base, key, nil, &w)
+	if w.ID != recovered.WorkspaceID || w.SandboxID != recovered.Destination || w.Generation != recovered.Generation+1 {
+		t.Fatalf("confirmed loss did not yield exactly one new writer: %+v", w)
+	}
+	var unexpected api.WorkspaceOperation
+	err = cl.Do(ctx, "POST", base+"/open", api.WorkspaceOperationRequest{InitializeEmpty: true}, &unexpected, http.Header{"Idempotency-Key": {"reset-without-new-workspace"}})
+	if !api.IsCode(err, api.CodeInvalidState) {
+		t.Fatalf("expected explicit rejection of an empty reset, got %v", err)
+	}
 	content(recovered.Destination, "callback.txt", string(payload))
 	if _, err := os.Stat(pathAt(recovered.Destination, "unsaved.txt")); !os.IsNotExist(err) {
 		t.Fatal("unsaved file survived loss of the old runtime")
