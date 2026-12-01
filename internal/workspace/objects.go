@@ -10,6 +10,8 @@ import (
 	"github.com/different-ai/differently/pkg/api"
 )
 
+const transferLifetime = 5 * time.Minute
+
 var (
 	ErrMissing = errors.New("workspace object missing")
 	ErrChanged = errors.New("workspace object changed concurrently")

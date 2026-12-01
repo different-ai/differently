@@ -1,3 +1,5 @@
+//go:build !js
+
 package workspace
 
 import (
@@ -17,8 +19,6 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/service"
 	"github.com/different-ai/differently/pkg/api"
 )
-
-const transferLifetime = 5 * time.Minute
 
 type Azure struct {
 	client    *azblob.Client
