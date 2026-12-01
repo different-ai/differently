@@ -6,10 +6,7 @@ runtime) and Differently's Helm chart, all from public release artifacts.
 It works the same on Azure, AWS, Google Cloud or your own hardware; only the
 command that creates the VM differs.
 
-> **Last verified on 2026-10-29, not with the version installed below.**
-> The commands on this page install `v0.1.0-rc.1`, which has not been
-> installed on this setup. The only published release recorded as installed
-> on it is `v0.1.0-alpha.1`.
+> **Verified November 30 with v0.1.0-rc.1.** On a fresh local Ubuntu 24.04.4 arm64 VM, k3s v1.37.2+k3s1 ran OpenSandbox 1.2.0 and the released Differently chart with embedded PostgreSQL. The released CLI created a project and ran `echo hello` in its first sandbox. The chart smoke test also passed after setting `test.projectId`. The OpenSandbox server used smaller resource requests on this 8 GiB VM. [Release readiness](https://github.com/different-ai/differently/blob/pre-release/docs/release/v0.1.0-readiness.md)
 >
 > What ran: on 2026-10-28, on an Azure `Standard_D8s_v6` with k3s v1.36.5,
 > OpenSandbox 1.2.0 and Differently `v0.1.0-alpha.1`, a sandbox ran within

@@ -195,6 +195,9 @@ jobs:
       - name: start it as downloaded, with the published image, and run a sandbox
         if: matrix.image == 'published' && steps.published.outputs.exists == 'true'
         run: make compose-check
+      - name: repeat the published sandbox and persistence checks with SQLite
+        if: matrix.image == 'published' && steps.published.outputs.exists == 'true'
+        run: test/compose/check.sh --sqlite
       - name: images the stack pulled
         if: always()
         run: docker image ls

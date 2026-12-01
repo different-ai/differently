@@ -154,7 +154,9 @@ prerequisites, [day-2 operations](docs/deploy/day-2.md) and the
 
 ## Status
 
-**Verified** (2026-10-28 and 29):
+The published **v0.1.0-rc.1** chart and images ran on a fresh Ubuntu arm64 VM with k3s and OpenSandbox 1.2.0 on November 30. The single-server guide produced a working sandbox. A two-replica installation with separate PostgreSQL retained the sandbox and its file across upgrade and rollback. [Release readiness](docs/release/v0.1.0-readiness.md)
+
+**Earlier verification** (2026-10-28 and 29):
 - the end-to-end suite on OpenSandbox's Docker runtime, 14/14, and on its
   Kubernetes runtime (k3s on Azure, both installed with Helm), 14/14: every
   test it then had. CI now runs the suite on the Docker runtime on every
@@ -182,10 +184,7 @@ prerequisites, [day-2 operations](docs/deploy/day-2.md) and the
   woken by a request (pause takes minutes).
 
 **Not verified yet:**
-- any published release after `v0.1.0-alpha.1` on a cluster: none is
-  recorded as installed on one. The Kubernetes and Fast Sandbox runs above
-  used pre-release code and have not been repeated since 2026-10-29; the
-  [changelog](CHANGELOG.md) says what ran for each release;
+- Fast Sandbox on the release candidate (last exercised on October 29);
 - node drains, and more than one KVM node;
 - managed EKS, GKE and AKS;
 - the other 12 provider adapters against live accounts: each is tested

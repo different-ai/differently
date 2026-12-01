@@ -173,15 +173,7 @@ egress policy. The published `v0.1.0-alpha.1` chart and images installed
 from public artifacts alone. Managed EKS, GKE and AKS clusters, node drains
 and more than one KVM node have not been run.
 
-**No install on a cluster is recorded after 2026-10-29**, which was before
-`v0.1.0-alpha.3`. The only published release recorded as installed on one is
-`v0.1.0-alpha.1`; the runs of 2026-10-29 used pre-release code. For the
-releases since, CI lints the chart and renders it
-(`helm lint`, and `helm template` with every value set in
-`deploy/helm/differently/ci/`) and runs the end-to-end suite on
-OpenSandbox's Docker runtime; the Kubernetes and Fast Sandbox runtimes last
-ran on 2026-10-29. The [changelog](../../CHANGELOG.md) says what ran for
-each release.
+On November 30, the published **v0.1.0-rc.1** chart ran on a fresh Ubuntu arm64 VM with k3s and OpenSandbox 1.2.0. The single-server installation used embedded PostgreSQL. A second installation ran two replicas against separate PostgreSQL and retained a working sandbox through upgrade and rollback. Fast Sandbox was last exercised on October 29. [Release readiness](https://github.com/different-ai/differently/blob/pre-release/docs/release/v0.1.0-readiness.md)
 
 The Docker runtime: the `opensandbox` adapter first ran against a real
 OpenSandbox server (release 1.2.0, `execd` v1.1.0, then `execd`
