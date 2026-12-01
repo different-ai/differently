@@ -46,7 +46,8 @@ func (s *Server) openWorkspaceStep(ctx context.Context, ws workspace.Record, op 
 		}
 		return s.openReplacement(ctx, ws, op, &source)
 	}
-	if err != nil || instance.Ref != "" && instance.Ref != source.BackendRef {
+	if err != nil || (instance.Ref != "" && instance.Ref != source.BackendRef) ||
+		(instance.SandboxID != "" && instance.SandboxID != source.ID) {
 		return s.openProgress(ctx, ws, op, "original sandbox state is uncertain; checking the same backend before any recovery")
 	}
 	if source.Status.Terminal() || source.Status == api.StatusTerminating ||
@@ -59,7 +60,7 @@ func (s *Server) openWorkspaceStep(ctx context.Context, ws workspace.Record, op 
 	if source.Status == api.StatusPausing {
 		return s.openProgress(ctx, ws, op, "waiting for the original sandbox to complete its pause")
 	}
-	selection, err := s.originalWorkspacePlacement(ctx, ws, op, source)
+	selection, err := s.workspacePoolSelection(ctx, ws, op, source)
 	if api.IsCode(err, api.CodeProviderUnavailable) {
 		return s.openProgress(ctx, ws, op, "waiting to verify the original sandbox's placement policy")
 	}
@@ -170,7 +171,7 @@ func preserveWorkspaceCeilings(op *workspace.Operation, source store.SandboxReco
 	op.EgressCeiling = &ceiling
 }
 
-func (s *Server) originalWorkspacePlacement(ctx context.Context, ws workspace.Record, op workspace.Operation, source store.SandboxRecord) (*api.RuntimeSelection, error) {
+func (s *Server) workspacePoolSelection(ctx context.Context, ws workspace.Record, op workspace.Operation, source store.SandboxRecord) (*api.RuntimeSelection, error) {
 	if _, _, err := s.resolveProject(ctx, auth.Principal{OrgID: ws.Org, ProjectID: ws.Project}, ws.Project); err != nil {
 		return nil, err
 	}
@@ -191,6 +192,12 @@ func (s *Server) originalWorkspacePlacement(ctx context.Context, ws workspace.Re
 		if pool.Pool.Name != source.Pool {
 			continue
 		}
+		if source.Region != "" {
+			pool.Pool.Region = source.Region
+		}
+		if source.Trust == api.TrustExternal {
+			pool.Pool.Trust = api.TrustExternal
+		}
 		// Evaluate security constraints against the configuration that actually
 		// booted. Capacity, health scores and overflow are for new placement.
 		reported := policy.RuntimeFor(pool, nil)
@@ -210,7 +217,7 @@ func (s *Server) originalWorkspacePlacement(ctx context.Context, ws workspace.Re
 		in.Pools = []policy.PoolView{pool}
 		res := policy.Decide(in)
 		if res.Err != nil {
-			return nil, api.Errorf(api.CodeNoEligiblePool, "current policy or requirements prevent reopening the original sandbox; inspect its pool and policy")
+			return nil, api.Errorf(api.CodeNoEligiblePool, "current policy or requirements prevent opening the selected sandbox; inspect its pool in placement preview")
 		}
 		return res.Decision.Selected, nil
 	}

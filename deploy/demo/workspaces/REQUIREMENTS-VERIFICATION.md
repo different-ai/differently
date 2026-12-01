@@ -4,7 +4,7 @@ The tested contract is the source revision shipped with this record. Record the 
 
 | Scenario | Evidence |
 | --- | --- |
-| Minimal project client create, preference satisfied or unmet, and hard capability refusal | Real HTTP API and scheduler with simulated pool adapters. The initial preview and the launch record report the selected pool's capabilities, runtime class and egress. |
+| Minimal project client create, preference satisfied or unmet, and hard capability refusal | The generic Python sample completed three scenarios against an ephemeral devhost server built as `0.1.0-requirements.test` from `93a7ecff79a2c4493617f1f407d25231bd52a796` using API `v1`. Two sandboxes launched and were deleted. The preview refused the hard microVM requirement. Tests with simulated adapters also cover a satisfied preference, known egress, and concurrent fallback to another pool. |
 | Private overflow and hard egress constraints | Policy tests verify that an eligible private pool retains its overflow priority, a preference cannot relax a hard requirement, and recovery cannot expand a named allowlist. |
 | Open a seeded workspace and reuse the running writer | Local MinIO `RELEASE.2025-09-07T16-13-09Z` with simulated adapters and the real transfer helper. The same sandbox and generation were returned on reuse. |
 | Same-sandbox memory resume and disk restart | The simulated backend exercised both lifecycle contracts. Results reported `resumed/memory` and `restarted/disk` respectively. The test injected a lost response after the adapter successfully restarted the original sandbox. The retry returned the same durable operation and no new writer. |

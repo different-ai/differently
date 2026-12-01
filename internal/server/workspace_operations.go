@@ -423,6 +423,14 @@ func (s *Server) performWorkspaceStep(ctx context.Context, ws workspace.Record, 
 		if rec.BackendRef == "" || rec.Status != api.StatusProvisioning || (op.Pool != "" && rec.Pool != op.Pool) {
 			return workspaceWait
 		}
+		if op.Kind == "open" {
+			if _, err := s.workspacePoolSelection(ctx, ws, op, rec); err != nil {
+				if api.IsCode(err, api.CodeProviderUnavailable) {
+					return workspaceWait
+				}
+				return err
+			}
+		}
 		worker, err := s.workspaceWorker(rec)
 		if err != nil {
 			return err
