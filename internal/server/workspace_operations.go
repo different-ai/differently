@@ -52,7 +52,7 @@ func (s *Server) workspaceStart(kind string) handlerFunc {
 		opID := "wop_" + workspace.SHA([]byte(ws.ID + "\n" + key))[:40]
 		if past, found := ws.Operations[opID]; found {
 			if past.Kind != kind || past.Pool != req.Pool || !reflect.DeepEqual(past.Resources, req.Resources) ||
-				!reflect.DeepEqual(past.SandboxMetadata, req.SandboxMetadata) {
+				!reflect.DeepEqual(past.SandboxMetadata, req.SandboxMetadata) || past.InitializeEmpty != req.InitializeEmpty {
 				return api.Errorf(api.CodeConflict, "idempotency key already has a different workspace request")
 			}
 			writeJSON(w, http.StatusAccepted, past.WorkspaceOperation)
@@ -66,6 +66,15 @@ func (s *Server) workspaceStart(kind string) handlerFunc {
 			return err
 		}
 		if err := s.reserveWorkspaceOperation(r.Context(), ws, op); err != nil {
+			if errors.Is(err, workspace.ErrChanged) {
+				current, loadErr := s.Workspaces.Load(r.Context(), ws.Tenant, ws.ID)
+				if past, ok := current.Operations[opID]; loadErr == nil && ok && past.Kind == kind && past.Pool == req.Pool &&
+					reflect.DeepEqual(past.Resources, req.Resources) && reflect.DeepEqual(past.SandboxMetadata, req.SandboxMetadata) &&
+					past.InitializeEmpty == req.InitializeEmpty {
+					writeJSON(w, http.StatusAccepted, past.WorkspaceOperation)
+					return nil
+				}
+			}
 			return workspaceStorageError(err)
 		}
 		s.audit(r, p, "workspace."+kind, ws.ID, ws.Org, ws.Project, map[string]string{"operation": op.ID})
@@ -90,9 +99,22 @@ func (s *Server) prepareWorkspaceOperation(ctx context.Context, p auth.Principal
 	op := workspace.Operation{WorkspaceOperation: api.WorkspaceOperation{
 		ID: opID, WorkspaceID: ws.ID, Kind: kind, Generation: ws.Generation, Source: source.ID,
 		CreatedAt: s.now(), Pool: req.Pool, Status: "submitting",
-	}, Resources: req.Resources, SandboxMetadata: req.SandboxMetadata}
+	}, Resources: req.Resources, SandboxMetadata: req.SandboxMetadata, InitializeEmpty: req.InitializeEmpty}
 
+	if kind != "open" && req.InitializeEmpty {
+		return op, api.Errorf(api.CodeInvalidRequest, "initializeEmpty applies only to open")
+	}
 	switch kind {
+	case "open":
+		if req.Quiesced {
+			return op, api.Errorf(api.CodeInvalidRequest, "quiesced applies to a managed move")
+		}
+		if ws.Generation > 0 && req.InitializeEmpty {
+			return op, api.Errorf(api.CodeInvalidState, "an initialized workspace cannot be replaced by an empty open")
+		}
+		op.Source = ws.SandboxID
+		op.Status, op.Progress = "opening", "checking the workspace writer"
+		return op, nil
 	case "checkpoint":
 		if req.Pool != "" || req.Resources != nil || len(req.SandboxMetadata) != 0 {
 			return op, api.Errorf(api.CodeInvalidRequest, "checkpoint uses the currently attached sandbox")
@@ -114,13 +136,35 @@ func (s *Server) prepareWorkspaceOperation(ctx context.Context, p auth.Principal
 		if active {
 			return op, api.Errorf(api.CodeConflict, "workspace already has a sandbox; use move")
 		}
+		if ws.Generation > 0 && ws.Checkpoint == nil {
+			return op, api.Errorf(api.CodeInvalidState, "workspace has no committed checkpoint; create a new workspace to initialize from a seed")
+		}
 	case "recover":
 		if active {
 			return op, api.Errorf(api.CodeConflict, "wait for the previous sandbox to end before recovering")
 		}
-		if ws.Checkpoint == nil && ws.Seed == nil {
-			return op, api.Errorf(api.CodeInvalidState, "workspace has no committed checkpoint or seed")
+		if ws.Checkpoint == nil {
+			return op, api.Errorf(api.CodeInvalidState, "workspace has no committed checkpoint")
 		}
+	}
+	if (kind == "recover" || kind == "attach") && ws.Generation > 0 {
+		if source.BackendRef == "" || source.WorkspaceID != ws.ID {
+			return op, api.Errorf(api.CodeInvalidState, "cannot confirm the previous writer's backend identity; have an operator inspect it before recovery")
+		}
+		worker, err := s.workspaceWorker(source)
+		if err != nil {
+			return op, api.Errorf(api.CodeProviderUnavailable, "cannot reach the original pool; retry after confirming the previous writer is gone")
+		}
+		probe, cancel := context.WithTimeout(ctx, 12*time.Second)
+		_, err = worker.Adapter.Get(probe, worker.Ref)
+		cancel()
+		if err == nil {
+			return op, api.Errorf(api.CodeConflict, "the previous writer still exists; use open or wait for termination")
+		}
+		if !api.IsCode(err, api.CodeNotFound) {
+			return op, api.Errorf(api.CodeProviderUnavailable, "previous writer state is uncertain; retry after confirming it is gone")
+		}
+		preserveWorkspaceCeilings(&op, source)
 	}
 	if req.Pool == "" {
 		return op, api.Errorf(api.CodeInvalidRequest, "name the destination pool")
@@ -141,8 +185,30 @@ func (s *Server) prepareWorkspaceOperation(ctx context.Context, p auth.Principal
 
 func (s *Server) workspaceDestination(ctx context.Context, p auth.Principal, ws workspace.Record, op workspace.Operation) (store.SandboxRecord, store.Admission, error) {
 	no := false
+	place := api.Placement{}
+	caps := []string{adapter.FeatureExec, adapter.FeatureFiles, adapter.FeatureWorkspaceRestore}
+	var preferred []string
+	if q := ws.Requirements; q != nil {
+		caps = append(caps, q.Capabilities...)
+		preferred = q.PreferredCapabilities
+		if q.Placement != nil {
+			place = *q.Placement
+		}
+	}
+	slices.Sort(caps)
+	caps = slices.Compact(caps)
+	if op.Pool != "" {
+		if len(place.AllowedPools) != 0 && !slices.Contains(place.AllowedPools, op.Pool) {
+			return store.SandboxRecord{}, store.Admission{}, api.Errorf(api.CodeNoEligiblePool, "pool is outside the workspace's allowed pools")
+		}
+		place.AllowedPools = []string{op.Pool}
+	}
+	place.External = policy.NarrowerExternal(place.External, op.ExternalCeiling)
+	if ws.Classification == "private-only" {
+		place.External = api.ExternalNever
+	}
 	req := api.CreateSandboxRequest{ProjectID: ws.Project, Template: ws.Template, Classification: ws.Classification,
-		Resources: op.Resources, Capabilities: []string{adapter.FeatureExec, adapter.FeatureFiles}, Placement: &api.Placement{AllowedPools: []string{op.Pool}},
+		Resources: op.Resources, Capabilities: caps, PreferredCapabilities: preferred, Placement: &place,
 		IdleTimeoutSeconds: -1, MaxRunSeconds: -1, Preemptible: &no, Metadata: op.SandboxMetadata,
 	}
 	rec, err := s.buildSandbox(ctx, p, req)
@@ -150,6 +216,7 @@ func (s *Server) workspaceDestination(ctx context.Context, p auth.Principal, ws 
 		return rec, store.Admission{}, err
 	}
 	rec.ID, rec.WorkspaceID, rec.IdempotencyKey = op.Destination, ws.ID, "workspace:"+op.ID
+	rec.EgressCeiling = op.EgressCeiling
 	active, _ := s.Store.PoolActive(ctx)
 	in, err := s.Scheduler.PlacementInput(ctx, rec, active)
 	if err != nil {
@@ -307,11 +374,17 @@ func (s *Server) updateWorkspaceStep(ctx context.Context, ws workspace.Record, c
 
 func (s *Server) performWorkspaceStep(ctx context.Context, ws workspace.Record, op workspace.Operation, token string) error {
 	if s.now().Sub(op.CreatedAt) > 10*time.Minute && op.Status != "discarding" {
+		if op.Status == "opening" || op.Status == "waking" {
+			return api.Errorf(api.CodeInvalidState, "could not confirm the original sandbox state; retry open or have an operator inspect the original sandbox")
+		}
 		return api.Errorf(api.CodeInvalidState, "workspace operation exceeded its deadline")
 	}
 	next := ""
 	var restored int64
+	var completed store.SandboxRecord
 	switch op.Status {
+	case "opening", "waking":
+		return s.openWorkspaceStep(ctx, ws, op)
 	case "capturing":
 		rec, err := s.Store.GetSandbox(ctx, op.Source)
 		if err != nil || rec.Status != api.StatusRunning {
@@ -347,7 +420,7 @@ func (s *Server) performWorkspaceStep(ctx context.Context, ws workspace.Record, 
 		if err != nil || rec.Status.Terminal() || rec.Status == api.StatusTerminating {
 			return api.Errorf(api.CodeInvalidState, "destination sandbox failed before restore")
 		}
-		if rec.BackendRef == "" || rec.Status != api.StatusProvisioning || rec.Pool != op.Pool {
+		if rec.BackendRef == "" || rec.Status != api.StatusProvisioning || (op.Pool != "" && rec.Pool != op.Pool) {
 			return workspaceWait
 		}
 		worker, err := s.workspaceWorker(rec)
@@ -395,7 +468,9 @@ func (s *Server) performWorkspaceStep(ctx context.Context, ws workspace.Record, 
 		}
 		next = "activating"
 	case "activating":
-		if _, err := s.Scheduler.WorkspaceReady(ctx, op.Destination, ws.ID); err != nil {
+		var err error
+		completed, err = s.Scheduler.WorkspaceReady(ctx, op.Destination, ws.ID)
+		if err != nil {
 			return err
 		}
 		next = "succeeded"
@@ -405,7 +480,7 @@ func (s *Server) performWorkspaceStep(ctx context.Context, ws workspace.Record, 
 		return api.Errorf(api.CodeInvalidState, "unknown workspace operation state")
 	}
 	return s.updateWorkspaceStep(ctx, ws, op, func(current *workspace.Record, item *workspace.Operation) {
-		item.Status, item.LeaseUntil = next, time.Time{}
+		item.Status, item.LeaseUntil, item.Progress = next, time.Time{}, ""
 		if next == "fencing" {
 			item.RestoredBytes = restored
 		}
@@ -415,6 +490,15 @@ func (s *Server) performWorkspaceStep(ctx context.Context, ws workspace.Record, 
 		if next == "succeeded" {
 			now := s.now()
 			item.FinishedAt = &now
+			if item.Kind == "open" {
+				action, preserved := "initialized", "none"
+				if item.Source != "" {
+					action, preserved = "restored", "files"
+				} else if current.Seed != nil {
+					preserved = "files"
+				}
+				item.Result = openResult(*current, completed, action, preserved)
+			}
 			current.Status, current.OperationID = "ready", ""
 		}
 	})
@@ -436,7 +520,7 @@ func (s *Server) failWorkspace(ctx context.Context, ws workspace.Record, op work
 		return
 	}
 	_ = s.updateWorkspaceStep(ctx, ws, op, func(_ *workspace.Record, item *workspace.Operation) {
-		item.Status, item.Error, item.LeaseUntil = "discarding", message, time.Time{}
+		item.Status, item.Error, item.LeaseUntil, item.Progress = "discarding", message, time.Time{}, ""
 	})
 }
 
@@ -449,7 +533,7 @@ func (s *Server) discardWorkspace(ctx context.Context, ws workspace.Record, op w
 	}
 	status := "detached"
 	sid := op.Source
-	if source, err := s.Store.GetSandbox(ctx, sid); err == nil && source.Status == api.StatusRunning {
+	if source, err := s.Store.GetSandbox(ctx, sid); err == nil && (source.Status == api.StatusRunning || source.Status == api.StatusStopped || source.Status == api.StatusPaused) {
 		status = "ready"
 	}
 	err := s.updateWorkspaceStep(ctx, ws, op, func(current *workspace.Record, item *workspace.Operation) {

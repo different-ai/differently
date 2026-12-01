@@ -30,6 +30,11 @@ type Record struct {
 type Operation struct {
 	api.WorkspaceOperation
 	SandboxMetadata api.Metadata
+	InitializeEmpty bool
+	WakeAction      string
+	WakeAttemptAt   time.Time
+	EgressCeiling   *api.Egress
+	ExternalCeiling string
 	UploadedBytes   int64
 	ReusedBytes     int64
 	Resources       *api.Resources

@@ -43,30 +43,39 @@ type WorkspaceSeedUpload struct {
 	Uploads map[string]WorkspaceBlobURL `json:"uploads,omitempty"`
 }
 
+// WorkspaceRequirements apply to each sandbox opened for this workspace.
+type WorkspaceRequirements struct {
+	Capabilities          []string   `json:"capabilities,omitempty"`
+	PreferredCapabilities []string   `json:"preferredCapabilities,omitempty"`
+	Placement             *Placement `json:"placement,omitempty"`
+}
+
 type WorkspaceCreateRequest struct {
-	ProjectID                 string            `json:"projectId,omitempty"`
-	Directory                 string            `json:"directory"`
-	Template                  string            `json:"template"`
-	Classification            string            `json:"classification,omitempty"`
-	Seed                      *WorkspaceSeedRef `json:"seed,omitempty"`
-	Metadata                  Metadata          `json:"metadata,omitempty"`
-	CheckpointIntervalSeconds int               `json:"checkpointIntervalSeconds,omitempty"`
+	ProjectID                 string                 `json:"projectId,omitempty"`
+	Directory                 string                 `json:"directory"`
+	Template                  string                 `json:"template"`
+	Classification            string                 `json:"classification,omitempty"`
+	Seed                      *WorkspaceSeedRef      `json:"seed,omitempty"`
+	Requirements              *WorkspaceRequirements `json:"requirements,omitempty"`
+	Metadata                  Metadata               `json:"metadata,omitempty"`
+	CheckpointIntervalSeconds int                    `json:"checkpointIntervalSeconds,omitempty"`
 }
 
 type Workspace struct {
-	ID                        string               `json:"id"`
-	ProjectID                 string               `json:"projectId"`
-	Directory                 string               `json:"directory"`
-	Template                  string               `json:"template"`
-	Classification            string               `json:"classification"`
-	Seed                      *WorkspaceSeedRef    `json:"seed,omitempty"`
-	Metadata                  Metadata             `json:"metadata,omitempty"`
-	CheckpointIntervalSeconds int                  `json:"checkpointIntervalSeconds,omitempty"`
-	SandboxID                 string               `json:"sandboxId,omitempty"`
-	Generation                int64                `json:"generation"`
-	Status                    string               `json:"status"`
-	OperationID               string               `json:"operationId,omitempty"`
-	Checkpoint                *WorkspaceCheckpoint `json:"checkpoint,omitempty"`
+	ID                        string                 `json:"id"`
+	ProjectID                 string                 `json:"projectId"`
+	Directory                 string                 `json:"directory"`
+	Template                  string                 `json:"template"`
+	Classification            string                 `json:"classification"`
+	Seed                      *WorkspaceSeedRef      `json:"seed,omitempty"`
+	Requirements              *WorkspaceRequirements `json:"requirements,omitempty"`
+	Metadata                  Metadata               `json:"metadata,omitempty"`
+	CheckpointIntervalSeconds int                    `json:"checkpointIntervalSeconds,omitempty"`
+	SandboxID                 string                 `json:"sandboxId,omitempty"`
+	Generation                int64                  `json:"generation"`
+	Status                    string                 `json:"status"`
+	OperationID               string                 `json:"operationId,omitempty"`
+	Checkpoint                *WorkspaceCheckpoint   `json:"checkpoint,omitempty"`
 }
 
 type WorkspaceCheckpoint struct {
@@ -80,6 +89,7 @@ type WorkspaceCheckpoint struct {
 }
 
 type WorkspaceOperationRequest struct {
+	InitializeEmpty bool       `json:"initializeEmpty,omitempty"`
 	Pool            string     `json:"pool,omitempty"`
 	Resources       *Resources `json:"resources,omitempty"`
 	Quiesced        bool       `json:"quiesced,omitempty"`
@@ -87,19 +97,32 @@ type WorkspaceOperationRequest struct {
 }
 
 type WorkspaceOperation struct {
-	ID            string     `json:"id"`
-	WorkspaceID   string     `json:"workspaceId"`
-	Kind          string     `json:"kind"`
-	Status        string     `json:"status"`
-	Generation    int64      `json:"generation"`
-	Source        string     `json:"sourceSandboxId,omitempty"`
-	Destination   string     `json:"destinationSandboxId,omitempty"`
-	Pool          string     `json:"pool,omitempty"`
-	Checkpoint    string     `json:"checkpointId,omitempty"`
-	RestoredBytes int64      `json:"restoredBytes,omitempty"`
-	Error         string     `json:"error,omitempty"`
-	CreatedAt     time.Time  `json:"createdAt"`
-	FinishedAt    *time.Time `json:"finishedAt,omitempty"`
+	ID            string               `json:"id"`
+	WorkspaceID   string               `json:"workspaceId"`
+	Kind          string               `json:"kind"`
+	Status        string               `json:"status"`
+	Generation    int64                `json:"generation"`
+	Source        string               `json:"sourceSandboxId,omitempty"`
+	Destination   string               `json:"destinationSandboxId,omitempty"`
+	Pool          string               `json:"pool,omitempty"`
+	Checkpoint    string               `json:"checkpointId,omitempty"`
+	RestoredBytes int64                `json:"restoredBytes,omitempty"`
+	Progress      string               `json:"progress,omitempty"`
+	Result        *WorkspaceOpenResult `json:"result,omitempty"`
+	Error         string               `json:"error,omitempty"`
+	CreatedAt     time.Time            `json:"createdAt"`
+	FinishedAt    *time.Time           `json:"finishedAt,omitempty"`
+}
+
+// WorkspaceOpenResult describes the state that survived an open operation.
+type WorkspaceOpenResult struct {
+	SandboxID          string            `json:"sandboxId"`
+	Pool               string            `json:"pool"`
+	Action             string            `json:"action"`         // initialized | reused | resumed | restarted | restored
+	StatePreserved     string            `json:"statePreserved"` // none | live | memory | disk | files
+	ProcessesPreserved bool              `json:"processesPreserved"`
+	CheckpointAt       *time.Time        `json:"checkpointAt,omitempty"`
+	Selection          *RuntimeSelection `json:"selection,omitempty"`
 }
 
 // WorkspaceUsage counts referenced bytes. Shared objects count once per workspace.

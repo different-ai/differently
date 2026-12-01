@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/different-ai/differently/internal/auth"
+	"github.com/different-ai/differently/internal/config"
 	"github.com/different-ai/differently/internal/id"
+	"github.com/different-ai/differently/internal/policy"
 	"github.com/different-ai/differently/internal/workspace"
 	"github.com/different-ai/differently/pkg/api"
 )
@@ -49,7 +51,7 @@ func (s *Server) workspaceRoutes(authed func(string, handlerFunc), public func(s
 	authed("GET /v1/workspaces/{workspace}/operations/{operation}", s.workspaceGetOperation)
 	authed("GET /v1/workspaces/{workspace}/checkpoint", s.workspaceGetManifest)
 	authed("GET /v1/workspaces/{workspace}/usage", s.workspaceGetUsage)
-	for _, kind := range []string{"attach", "checkpoint", "move", "recover"} {
+	for _, kind := range []string{"attach", "checkpoint", "move", "recover", "open"} {
 		authed("POST /v1/workspaces/{workspace}/"+kind, s.workspaceStart(kind))
 	}
 	public("POST /v1/workspace-transfers/{project}/{workspace}/{operation}/complete", s.workspaceCallback)
@@ -175,6 +177,20 @@ func (s *Server) workspaceCreate(w http.ResponseWriter, r *http.Request, p auth.
 	if req.CheckpointIntervalSeconds != 0 && (req.CheckpointIntervalSeconds < 60 || req.CheckpointIntervalSeconds > 86400) {
 		return api.Errorf(api.CodeInvalidRequest, "checkpoint interval must be zero or between 60 and 86400 seconds")
 	}
+	if q := req.Requirements; q != nil {
+		if err := validateCapabilities(q.Capabilities); err != nil {
+			return err
+		}
+		if err := validateCapabilities(q.PreferredCapabilities); err != nil {
+			return err
+		}
+		if pl := q.Placement; pl != nil {
+			if (pl.Strategy != "" && !policy.ValidStrategy(pl.Strategy)) || (pl.External != "" && !policy.ValidExternal(pl.External)) ||
+				config.ValidateAttestationNames(pl.RequiredAttestations...) != nil || config.ValidateEgressModes(pl.AllowedEgress) != nil {
+				return api.Errorf(api.CodeInvalidRequest, "invalid workspace requirements.placement")
+			}
+		}
+	}
 	class := req.Classification
 	if class == "" {
 		class = s.Config.Defaults.Classification
@@ -201,7 +217,7 @@ func (s *Server) workspaceCreate(w http.ResponseWriter, r *http.Request, p auth.
 	}
 	out := workspace.Record{Tenant: t, Workspace: api.Workspace{
 		ID: id.New("wsp"), ProjectID: t.Project, Template: req.Template, Directory: req.Directory,
-		Classification: class, Seed: req.Seed, Metadata: req.Metadata, CheckpointIntervalSeconds: req.CheckpointIntervalSeconds, Status: "detached",
+		Classification: class, Seed: req.Seed, Requirements: req.Requirements, Metadata: req.Metadata, CheckpointIntervalSeconds: req.CheckpointIntervalSeconds, Status: "detached",
 	}}
 	if err := s.Workspaces.Create(r.Context(), out); err != nil {
 		return workspaceStorageError(err)

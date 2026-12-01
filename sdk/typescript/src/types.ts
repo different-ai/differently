@@ -32,6 +32,8 @@ export type SandboxCapability =
   | "ports.expose"
   | "ssh"
   | "pty"
+  | "lifecycle.pause-checkpoint"
+  | "workspace.restore"
   | "network.egress-control"
   | "gpu"
   | "arch.amd64"
@@ -58,6 +60,19 @@ export interface Placement {
    * They add to what policies and the classification already require.
    */
   requiredAttestations?: string[];
+  allowedEgress?: EgressMode[];
+}
+
+export type EgressMode = "none" | "allowlist" | "public";
+
+export interface RuntimeSelection {
+  pool: string;
+  adapter: string;
+  runtimeClass: string;
+  region?: string;
+  egress: { mode: EgressMode | "unknown"; allow?: string[] };
+  effectiveCapabilities: SandboxCapability[];
+  unmetPreferences: SandboxCapability[];
 }
 
 export interface CreateSandboxParams {
@@ -70,6 +85,7 @@ export interface CreateSandboxParams {
   profile?: string;
   resources?: Partial<Resources>;
   capabilities?: SandboxCapability[];
+  preferredCapabilities?: SandboxCapability[];
   classification?: string;
   placement?: Placement;
   ttlSeconds?: number;
@@ -115,6 +131,7 @@ export interface SandboxPreview {
     profile?: string;
     resources: Resources;
     capabilities?: string[];
+    preferredCapabilities?: SandboxCapability[];
     classification: string;
     ttlSeconds: number;
   };
@@ -156,6 +173,7 @@ export interface SandboxInfo {
   profile?: string;
   resources: Resources;
   capabilities?: string[];
+  preferredCapabilities?: SandboxCapability[];
   classification: string;
   placement?: Placement;
   pool?: string;
@@ -195,6 +213,7 @@ export interface SandboxInfo {
 }
 
 export interface PlacementDecision {
+  selected?: RuntimeSelection;
   pool?: string;
   strategy: string;
   external: string;
@@ -211,6 +230,7 @@ export interface CandidateEvaluation {
   pool: string;
   trust: string;
   eligible: boolean;
+  unmetPreferences?: SandboxCapability[];
   hasCapacity: boolean;
   estimatedCostPerHour: number;
   rank?: number;
@@ -610,6 +630,7 @@ export interface PoolCapabilities {
 
 /** Scope is "global", "org:<id>" or "project:<id>". */
 export interface PlacementPolicy {
+  allowedEgress?: EgressMode[];
   scope: string;
   allowedPools?: string[];
   deniedPools?: string[];
@@ -837,7 +858,14 @@ export interface WorkspaceSeedUpload {
   uploads?: Record<string, { url: string; headers?: Record<string, string> }>;
 }
 
+export interface WorkspaceRequirements {
+  capabilities?: SandboxCapability[];
+  preferredCapabilities?: SandboxCapability[];
+  placement?: Placement;
+}
+
 export interface WorkspaceCreateRequest {
+  requirements?: WorkspaceRequirements;
   projectId?: string;
   directory: string;
   template: string;
@@ -858,6 +886,7 @@ export interface Workspace extends WorkspaceCreateRequest {
 }
 
 export interface WorkspaceOperationRequest {
+  initializeEmpty?: boolean;
   pool?: string;
   resources?: Partial<Resources>;
   quiesced?: boolean;
@@ -867,8 +896,8 @@ export interface WorkspaceOperationRequest {
 export interface WorkspaceOperation {
   id: string;
   workspaceId: string;
-  kind: "attach" | "checkpoint" | "move" | "recover";
-  status: "capturing" | "submitting" | "restoring" | "fencing" | "activating" | "discarding" | "succeeded" | "failed";
+  kind: "attach" | "checkpoint" | "move" | "recover" | "open";
+  status: "opening" | "waking" | "capturing" | "submitting" | "restoring" | "fencing" | "activating" | "discarding" | "succeeded" | "failed";
   generation: number;
   sourceSandboxId?: string;
   destinationSandboxId?: string;
@@ -878,6 +907,18 @@ export interface WorkspaceOperation {
   createdAt: string;
   finishedAt?: string;
   restoredBytes?: number;
+  progress?: string;
+  result?: WorkspaceOpenResult;
+}
+
+export interface WorkspaceOpenResult {
+  sandboxId: string;
+  pool: string;
+  action: "initialized" | "reused" | "resumed" | "restarted" | "restored";
+  statePreserved: "none" | "live" | "memory" | "disk" | "files";
+  processesPreserved: boolean;
+  checkpointAt?: string;
+  selection?: RuntimeSelection;
 }
 
 export interface WorkspaceUsage {

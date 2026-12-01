@@ -168,3 +168,50 @@ func TestPreviewValidatesLikeCreate(t *testing.T) {
 	_, otherProject, _ := h.tenant("other", api.Quota{})
 	h.must(403, "POST", "/v1/sandboxes/preview", token, api.PreviewSandboxRequest{CreateSandboxRequest: api.CreateSandboxRequest{ProjectID: otherProject}}, nil)
 }
+
+func TestPreviewAndLaunchReportRuntimeSelection(t *testing.T) {
+	h := newHarness(t, api.PlacementPolicy{External: api.ExternalNever})
+	_, _, token := h.tenant("requirements", api.Quota{})
+	pool := api.Pool{Name: "gcp", Adapter: "opensandbox", Trust: api.TrustPrivate, Enabled: true, Region: "us-central1",
+		Config: map[string]string{"runtime": "kubernetes", "egress": "none"}}
+	if err := h.store.UpsertPool(t.Context(), pool); err != nil {
+		t.Fatal(err)
+	}
+	h.pools.Set(pool, fake.New(fake.Options{Trust: api.TrustPrivate, Features: []string{adapter.FeatureContainer, adapter.FeatureExec}}))
+	h.pools.Refresh(t.Context())
+
+	defaults := h.create(token, api.CreateSandboxRequest{})
+	h.tick()
+	if running := h.get(token, defaults.ID); running.Status != api.StatusRunning || running.Decision.Selected == nil {
+		t.Fatalf("minimal launch did not use the defaults: %+v", running)
+	}
+	req := api.CreateSandboxRequest{
+		Capabilities:          []string{adapter.FeatureContainer},
+		PreferredCapabilities: []string{adapter.FeaturePorts, adapter.FeatureExec},
+		Placement:             &api.Placement{AllowedEgress: []string{api.EgressNone}},
+	}
+	preview := h.preview(token, api.PreviewSandboxRequest{CreateSandboxRequest: req})
+	assertSelection := func(dec *api.PlacementDecision) {
+		t.Helper()
+		if s := dec.Selected; s == nil || s.Pool != pool.Name || s.Adapter != "opensandbox" || s.RuntimeClass != "kubernetes" ||
+			s.Region != pool.Region || s.Egress.Mode != "none" || len(s.EffectiveCapabilities) != 2 ||
+			len(s.UnmetPreferences) != 1 || s.UnmetPreferences[0] != adapter.FeaturePorts {
+			t.Fatalf("invalid placement selection: %+v", dec)
+		}
+	}
+	assertSelection(preview.Decision)
+	h.must(400, "POST", "/v1/sandboxes/preview", token, map[string]any{"preferredCapabilities": []string{"not-a-capability"}}, nil)
+	live := h.create(token, req)
+	h.tick()
+	got := h.get(token, live.ID)
+	if got.Status != api.StatusRunning {
+		t.Fatalf("expected running sandbox: %+v", got)
+	}
+	assertSelection(got.Decision)
+
+	req.Capabilities = append(req.Capabilities, adapter.FeaturePorts)
+	if got := h.preview(token, api.PreviewSandboxRequest{CreateSandboxRequest: req}); got.Refusal == nil ||
+		got.Refusal.Code != api.CodeUnsupportedCapability || got.Decision.Selected != nil {
+		t.Fatalf("hard requirement should refuse same pool: %+v", got)
+	}
+}

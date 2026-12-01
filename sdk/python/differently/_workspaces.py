@@ -38,8 +38,14 @@ class Workspaces:
         path = self._path(workspace_id) + "/operations/" + path_segment(operation_id)
         return self._http.json("GET", path, query=self._query)
 
+    def open(
+        self, workspace_id: str, idempotency_key: str,
+        request: Optional[WorkspaceOperationRequest] = None,
+    ) -> WorkspaceOperation:
+        return self.start(workspace_id, "open", idempotency_key, request)
+
     def start(
-        self, workspace_id: str, kind: Literal["attach", "checkpoint", "move", "recover"],
+        self, workspace_id: str, kind: Literal["attach", "checkpoint", "move", "recover", "open"],
         idempotency_key: str, request: Optional[WorkspaceOperationRequest] = None,
     ) -> WorkspaceOperation:
         return self._http.json("POST", self._path(workspace_id) + "/" + kind, query=self._query,

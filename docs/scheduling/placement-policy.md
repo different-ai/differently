@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Describes the code as of 2026-10-28; attestation filtering and pool budgets added 2026-11-16 |
+| Status | Describes the current source contract, including capability preferences and egress filtering |
 | Code | `internal/policy/policy.go` (merge, filter, rank), `internal/scheduler/scheduler.go` (dispatch, retries), `internal/store/store.go` (quota checks, fair order) |
 | Tests | `internal/policy/policy_test.go`, `internal/server/server_test.go` |
 
@@ -33,7 +33,7 @@ flowchart LR
 
 | Input | Source |
 |---|---|
-| Sandbox | Resources, template, requested `capabilities`, `classification`, request `placement`, creation time |
+| Sandbox | Resources, template, requested `capabilities` and `preferredCapabilities`, `classification`, request `placement`, creation time |
 | Policies | The global policy (the stored `global` policy if one exists, otherwise `policy` from the config file), then `org:<id>`, then `project:<id>` if they exist (`Scheduler.policies`) |
 | Classification | From the config file by name; defaults are `private-only` (external `never`), `internal` (`overflow`, the default class), `public` (`allowed`) |
 | Pool views | For every pool the replica knows: the pool record, effective capabilities, last capacity report, health, active count (`pools.Manager.Views`) |
@@ -49,6 +49,7 @@ A `PlacementPolicy` (`pkg/api/types.go`) has these fields:
 | `externalPools` | External pools approved by name |
 | `allowedPools`, `deniedPools` | Pool allow and deny lists |
 | `allowedRegions` | Region allow list (matched against `pool.region`) |
+| `allowedEgress` | Accepted configured egress modes: `none`, `allowlist`, or `public` |
 | `strategy` | `private-first`, `cost` or `spread` |
 | `maxCostPerHour` | Cost ceiling per sandbox-hour |
 | `maxQueueSeconds` | How long a sandbox may wait before failing |
@@ -59,7 +60,7 @@ operators any scope; keys with `policies:write` their own `org:<id>` (if not
 project-scoped) and `project:<id>` scopes inside their tenancy. `PUT` replaces
 the whole document; omitted fields are cleared. The request's own
 `placement` (`strategy`, `allowedPools`, `regions`, `external`,
-`requiredAttestations`) is the most specific level.
+`requiredAttestations`, `allowedEgress`) is the most specific level.
 
 ## 3. Merge rules
 
@@ -72,6 +73,7 @@ the whole document; omitted fields are cleared. The request's own
 | `externalPools` | Intersection across policy levels; a level with an empty list does not narrow. No list anywhere means no approved external pool. The request cannot approve pools. | An external pool must be named at least once and not excluded by a narrower list. |
 | `allowedPools` | Intersection across policy levels and the request; empty list = no constraint at that level; an empty intersection allows nothing | Lists only narrow |
 | `allowedRegions` / request `regions` | Intersection, same semantics. A pool with no region fails any region constraint. | Lists only narrow |
+| `allowedEgress` | Intersection of each specified policy and request list, with the same semantics as allowed pools | Unknown effective egress fails the filter |
 | `deniedPools` | Union across policy levels | Denials accumulate |
 | `requiredAttestations` | Union across policy levels, the classification and the request | Requirements accumulate; no level can drop one |
 | `strategy` | The most specific non-empty value wins: global, then organization, then project, then request. Default `private-first`. | Preference, not security |
@@ -81,6 +83,8 @@ the whole document; omitted fields are cleared. The request's own
 The effective policy and the list of scopes that contributed are stored on the
 decision (`external`, `strategy`, `policies`, including
 `classification:<name>`).
+
+Capability preferences only rank healthy eligible pools with capacity after external overflow rules apply. Under `private-first`, a private pool ranks ahead of an eligible external pool regardless of capability preferences. Within each private-first tier, or across all eligible capacity for `cost` and `spread`, more satisfied preferences rank first. Each distinct preference counts once. The strategy then breaks ties using cost, free ratio, and trust as documented below. A final tie uses lexical pool name. Preview reports the selected configuration and each candidate's unmet preferences. The launched record reports the pool that actually took the sandbox, including after a concurrent capacity fallback.
 
 ## 4. Filters
 
@@ -100,6 +104,7 @@ Each pool starts eligible; every failed rule adds a reason
 | External and not in effective `externalPools` | `external pool not approved by policy` |
 | Region not allowed | `region "<r>" not allowed` |
 | Pool lacks a required attestation, or holds an expired one | `missing attestations: a, b (expired 2026-06-30)` |
+| Effective egress excluded | `egress mode <mode> is not allowed` |
 | Missing requested capabilities | `missing capabilities: a, b` |
 | Over adapter limits or template unavailable | `cpu above adapter maximum`, `memory above adapter maximum`, `disk above adapter maximum`, `template <t> not available` |
 | The template maps images per pool and has none for this one, or its `pools` list leaves this one out ([one baseline on every provider](../guides/baselines.md)) | `template <t> has no image for this pool`, `template <t> is not offered on this pool` |
@@ -249,9 +254,9 @@ Ready pools (eligible, with capacity, not held) are sorted stably:
 
 | Strategy | Order |
 |---|---|
-| `private-first` (default) | private before external → lower estimated cost → higher free ratio → pool name |
-| `cost` | lower estimated cost → private before external → pool name |
-| `spread` | higher free ratio → private before external → pool name |
+| `private-first` (default) | private before external → more preferences met → lower estimated cost → higher free ratio → pool name |
+| `cost` | more preferences met → lower estimated cost → private before external → pool name |
+| `spread` | more preferences met → higher free ratio → private before external → pool name |
 
 Free ratio: `freeCPU / totalCPU` for bounded pools that report a total;
 otherwise `1 − active / maxConcurrency` if a cap is set; otherwise 1. Every

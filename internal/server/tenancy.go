@@ -507,6 +507,9 @@ func (s *Server) putPolicy(w http.ResponseWriter, r *http.Request, p auth.Princi
 	if pol.Strategy != "" && !policy.ValidStrategy(pol.Strategy) {
 		return api.Errorf(api.CodeInvalidRequest, "unknown strategy %q", pol.Strategy)
 	}
+	if err := config.ValidateEgressModes(pol.AllowedEgress); err != nil {
+		return api.Errorf(api.CodeInvalidRequest, "allowedEgress: %v", err)
+	}
 	if err := config.ValidateAttestationNames(pol.RequiredAttestations...); err != nil {
 		return api.Errorf(api.CodeInvalidRequest, "requiredAttestations: %v", err)
 	}

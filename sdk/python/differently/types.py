@@ -23,6 +23,7 @@ SandboxStatus = Literal[
     "failed",
 ]
 ExternalMode = Literal["never", "overflow", "allowed"]
+EgressMode = Literal["none", "allowlist", "public"]
 PlacementStrategy = Literal["private-first", "cost", "spread"]
 ExecEventType = Literal["stdout", "stderr", "exit", "error"]
 
@@ -39,9 +40,25 @@ class Placement(TypedDict, total=False):
     strategy: PlacementStrategy
     allowedPools: List[str]
     regions: List[str]
+    allowedEgress: List[EgressMode]
     external: ExternalMode
     requiredAttestations: List[str]
     """Attestations a pool must hold to take this sandbox, for example ``soc2-type2``."""
+
+
+class RuntimeEgress(TypedDict, total=False):
+    mode: Literal["none", "allowlist", "public", "unknown"]
+    allow: List[str]
+
+
+class RuntimeSelection(TypedDict, total=False):
+    pool: str
+    adapter: str
+    runtimeClass: str
+    region: str
+    egress: RuntimeEgress
+    effectiveCapabilities: List[str]
+    unmetPreferences: List[str]
 
 
 class _CandidateRequired(TypedDict):
@@ -54,6 +71,7 @@ class _CandidateRequired(TypedDict):
 
 class CandidateEvaluation(_CandidateRequired, total=False):
     rank: int
+    unmetPreferences: List[str]
     reasons: List[str]
 
 
@@ -68,6 +86,7 @@ class _DecisionRequired(TypedDict):
 
 
 class PlacementDecision(_DecisionRequired, total=False):
+    selected: RuntimeSelection
     pool: str
     requiredAttestations: List[str]
 
@@ -91,6 +110,7 @@ class SandboxInfo(_SandboxRequired, total=False):
     template: str
     profile: str
     capabilities: List[str]
+    preferredCapabilities: List[str]
     placement: Placement
     pool: str
     adapter: str
@@ -135,6 +155,7 @@ class ResolvedSandbox(TypedDict, total=False):
     profile: str
     resources: Resources
     capabilities: List[str]
+    preferredCapabilities: List[str]
     classification: str
     ttlSeconds: int
 
@@ -429,6 +450,7 @@ class PoolCapabilities(_PoolCapabilitiesRequired, total=False):
 
 
 class PlacementPolicy(TypedDict, total=False):
+    allowedEgress: List[EgressMode]
     """Scope is "global", "org:<id>" or "project:<id>"."""
 
     scope: str
@@ -619,6 +641,12 @@ class WorkspaceSeedUpload(TypedDict, total=False):
     uploads: Dict[str, WorkspaceBlobURL]
 
 
+class WorkspaceRequirements(TypedDict, total=False):
+    capabilities: List[str]
+    preferredCapabilities: List[str]
+    placement: Placement
+
+
 class WorkspaceCreateRequest(TypedDict, total=False):
     directory: str
     template: str
@@ -627,6 +655,7 @@ class WorkspaceCreateRequest(TypedDict, total=False):
     metadata: Dict[str, Any]
     seed: WorkspaceSeedRef
     checkpointIntervalSeconds: int
+    requirements: WorkspaceRequirements
 
 
 class WorkspaceCheckpoint(TypedDict):
@@ -649,13 +678,26 @@ class Workspace(WorkspaceCreateRequest, total=False):
 
 
 class WorkspaceOperationRequest(TypedDict, total=False):
+    initializeEmpty: bool
     pool: str
     resources: Resources
     quiesced: bool
     sandboxMetadata: Dict[str, Any]
 
 
+class WorkspaceOpenResult(TypedDict, total=False):
+    sandboxId: str
+    pool: str
+    action: Literal["initialized", "reused", "resumed", "restarted", "restored"]
+    statePreserved: Literal["none", "live", "memory", "disk", "files"]
+    processesPreserved: bool
+    checkpointAt: str
+    selection: RuntimeSelection
+
+
 class WorkspaceOperation(TypedDict, total=False):
+    progress: str
+    result: WorkspaceOpenResult
     id: str
     workspaceId: str
     kind: str

@@ -31,6 +31,8 @@ func workspaceCmd() *cobra.Command {
 	group := &cobra.Command{Use: "workspace", Short: "Seed, save and move a portable directory"}
 	var opts api.WorkspaceCreateRequest
 	var seed, metadataFile string
+	requirements := new(api.WorkspaceRequirements)
+	placement := new(api.Placement)
 	create := &cobra.Command{Use: "create", Args: cobra.NoArgs, Short: "Create a detached workspace with a pinned seed version", RunE: func(cmd *cobra.Command, _ []string) error {
 		opts.ProjectID = load().Project
 		var err error
@@ -44,12 +46,22 @@ func workspaceCmd() *cobra.Command {
 			}
 			opts.Seed = &api.WorkspaceSeedRef{Name: name, Version: version}
 		}
+		if len(placement.AllowedEgress) > 0 || len(placement.AllowedPools) > 0 {
+			requirements.Placement = placement
+		}
+		if len(requirements.Capabilities) > 0 || len(requirements.PreferredCapabilities) > 0 || requirements.Placement != nil {
+			opts.Requirements = requirements
+		}
 		var ws api.Workspace
 		if err := cli().Do(ctx(), http.MethodPost, "/v1/workspaces", opts, &ws); err != nil {
 			return err
 		}
 		return writeJSON(cmd.OutOrStdout(), ws)
 	}}
+	create.Flags().StringSliceVar(&requirements.Capabilities, "capability", nil, "required sandbox capabilities")
+	create.Flags().StringSliceVar(&requirements.PreferredCapabilities, "prefer", nil, "preferred sandbox capabilities")
+	create.Flags().StringSliceVar(&placement.AllowedEgress, "allow-egress", nil, "allowed effective egress modes: none, allowlist, public")
+	create.Flags().StringSliceVar(&placement.AllowedPools, "allow-pool", nil, "restrict all sandboxes for this workspace to these pools")
 	create.Flags().StringVar(&opts.Template, "template", "", "configured sandbox template")
 	create.Flags().StringVar(&opts.Directory, "directory", "", "absolute directory for workspace files")
 	create.Flags().StringVar(&opts.Classification, "classification", "", "placement classification")
@@ -75,9 +87,9 @@ func workspaceCmd() *cobra.Command {
 		}},
 		&cobra.Command{Use: "wait ID OPERATION", Args: cobra.ExactArgs(2), Short: "Wait for a workspace operation to finish", RunE: waitWorkspace},
 	)
-	for _, kind := range []string{"attach", "checkpoint", "move", "recover"} {
+	for _, kind := range []string{"open", "attach", "checkpoint", "move", "recover"} {
 		var pool, requestID, sandboxMetadataFile string
-		var quiesced bool
+		var quiesced, initializeEmpty bool
 		run := &cobra.Command{Use: kind + " ID", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 			key := requestID
 			if key == "" {
@@ -89,7 +101,7 @@ func workspaceCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			req := api.WorkspaceOperationRequest{Pool: pool, Quiesced: quiesced, SandboxMetadata: metadata}
+			req := api.WorkspaceOperationRequest{Pool: pool, InitializeEmpty: initializeEmpty, Quiesced: quiesced, SandboxMetadata: metadata}
 			if err := cli().Do(ctx(), http.MethodPost, path, req, &op, http.Header{"Idempotency-Key": {key}}); err != nil {
 				return err
 			}
@@ -98,6 +110,10 @@ func workspaceCmd() *cobra.Command {
 		if kind != "checkpoint" {
 			run.Flags().StringVar(&pool, "pool", "", "destination pool")
 			run.Flags().StringVar(&sandboxMetadataFile, "sandbox-metadata", "", "JSON object file for the new sandbox record")
+		}
+		if kind == "open" {
+			run.Short = "Reuse, wake or recover a workspace automatically"
+			run.Flags().BoolVar(&initializeEmpty, "initialize-empty", false, "allow first open of a new workspace without a seed")
 		}
 		if kind == "move" {
 			run.Flags().BoolVar(&quiesced, "quiesced", false, "confirm that application writers have stopped")

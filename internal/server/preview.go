@@ -61,7 +61,7 @@ func (s *Server) previewSandbox(w http.ResponseWriter, r *http.Request, p auth.P
 		Decision: res.Decision,
 		Resolved: api.ResolvedSandbox{
 			Template: rec.Template, Profile: rec.Profile, Resources: rec.Resources, Capabilities: rec.Capabilities,
-			Classification: rec.Classification, TTLSeconds: rec.TTLSeconds, ProjectID: rec.ProjectID,
+			PreferredCapabilities: rec.PreferredCapabilities, Classification: rec.Classification, TTLSeconds: rec.TTLSeconds, ProjectID: rec.ProjectID,
 		},
 	}
 	if res.Err != nil {
