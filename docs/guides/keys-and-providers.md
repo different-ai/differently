@@ -28,6 +28,122 @@ Every CLI command is a plain API call too
 ([api/openapi.yaml](../../api/openapi.yaml)). The dashboard
 (`$DIFFERENTLY_URL/dashboard/`) calls the same endpoints.
 
+## Connect Freestyle or Daytona from the CLI
+
+On a machine with the Differently CLI, an operator key and access to a running
+installation, run:
+
+```sh
+differently setup connect --url https://differently.example.com
+```
+
+For a clean local demo, start the dev server with a secrets key in a separate
+terminal, then run `differently setup connect`. The CLI uses the local dev
+operator key.
+
+```sh
+DIFFERENTLY_SECRETS_KEY="$(differently-server secrets-key)" differently-server --dev
+```
+
+For an existing installation, configure its secrets key before starting
+onboarding with a new provider credential.
+Use `differently admin pool connect` for the same flow from the admin commands.
+The command shows the installation, credential reference and pool name before
+registration. It reports health and capabilities from that installation. The
+pool starts with `enabled: false`, and onboarding leaves placement policy
+untouched.
+
+### Freestyle
+
+1. Choose **Freestyle**. Install Node.js with npm and npx if prompted. Differently
+   uses the pinned `freestyle@0.2.24` package from the npm registry. It reuses a
+   working browser session or asks before opening the Freestyle sign-in page.
+2. Select the team and review the signed-in user, team, key name and storage
+   destination. Freestyle 0.2.24 creates a team API key and offers no scope or
+   expiry flags for that command.
+3. Answer **n** once at credential confirmation, then rerun. The session is
+   available for reuse and the canceled confirmation creates no key. To switch
+   accounts, rerun `differently setup connect freestyle --freestyle-login`.
+   You can also press Ctrl+C while the CLI is waiting for browser sign-in.
+4. Confirm key creation. Differently captures the key privately, verifies its
+   ID in the selected team's token list and sends it to the Differently secret
+   store. The default reference is `secret:freestyle-key`.
+
+If setup stops after key creation, rerun against the same Differently URL and
+with the same pool name and team. A stored credential can be reused with
+`--secret freestyle-key` or the reference printed for a custom pool name.
+If the key is visible in the Freestyle dashboard and storage failed, revoke
+the matching key by the displayed name or ID in that team before retrying. The
+key's value is shown only once by Freestyle to Differently, and key metadata is
+used to detect an earlier attempt.
+
+[Freestyle CLI documentation](https://www.freestyle.sh/docs/cli)
+
+### Daytona
+
+1. Choose **Daytona**. In the Daytona API keys dashboard, sign in, select the
+   intended organization and create a dedicated key with an expiry. Select
+   **Write Sandboxes** and **Delete Sandboxes**. Add **Write Snapshots** if
+   the pool will create snapshots.
+2. Enter the organization ID from the dashboard and paste the key at the
+   hidden prompt. Differently checks the key's organization with Daytona and
+   shows the key owner ID, name, permissions and expiry before asking to store
+   it. The default reference is `secret:daytona-key`.
+
+The Daytona adapter uses Daytona's v0 sandbox API. Daytona documents browser
+login, organization selection and JWT-authenticated key creation for that API.
+Differently uses the dashboard path until it can verify a supported way to
+receive the signed-in session and selected organization across CLI versions.
+
+[Daytona dashboard](https://app.daytona.io/dashboard/keys) ·
+[Daytona authentication](https://www.daytona.io/docs/en/authentication/) ·
+[Daytona API keys](https://www.daytona.io/docs/api-keys/)
+
+### Unattended onboarding and export
+
+Pipe a pre-provisioned key from a CI secret or secret manager. The same
+registration path verifies the pool and keeps it disabled.
+
+```sh
+# DAYTONA_API_KEY is a masked CI secret scoped to this job. Keep shell tracing off.
+printf '%s' "$DAYTONA_API_KEY" | differently setup connect daytona --api-key-stdin --non-interactive
+
+# Print a disabled, reference-only pool for differently apply or Helm config.pools.
+differently setup connect daytona --secret daytona-key --non-interactive --output yaml
+
+# For a credential mounted on the server by Helm or another deployment tool.
+differently setup connect freestyle --non-interactive --credential file:/run/secrets/freestyle
+```
+
+For Helm, put the exported `pools` list under `config.pools`. Provision the
+referenced secret separately on the target installation, or use the runtime
+registration against the Helm-installed server. Use one source to manage that
+pool. For server-side references, the server's authenticated read probe
+confirms access using the referenced key. Supply a key already provisioned
+for the intended account or organization.
+
+### Optional sandbox demo on a disposable installation
+
+Pool verification only makes provider read calls. To run a billable sandbox,
+explicitly enable the pool and approve external placement on a disposable
+installation. The following example switches all new work to the named pool
+until it is switched back. Replace `local` with the original private pool
+from `differently admin pool list`.
+
+```sh
+provider=freestyle
+private_pool=local
+printf 'pools: [{name: %s, adapter: %s, enabled: true}]\n' "$provider" "$provider" > enable-provider.yaml
+differently apply -f enable-provider.yaml
+differently admin pool use "$provider" --approve-external
+sbx=$(differently sandbox create --pool "$provider" --ttl 120 --output json | jq -er '.id')
+differently sandbox wait "$sbx"
+differently sandbox exec "$sbx" -- printf 'provider smoke test\n'
+differently sandbox delete "$sbx"
+differently sandbox get "$sbx" --output json
+differently admin pool use "$private_pool"
+```
+
 ## Several server replicas
 
 Every replica re-reads the pool registry and every pool's credential about

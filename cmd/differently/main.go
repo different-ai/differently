@@ -1108,7 +1108,7 @@ replaced, and the saved project is not used with any other server.`,
 		}},
 	)
 	pool := &cobra.Command{Use: "pool", Short: "Execution pools"}
-	pool.AddCommand(poolAddCmd(), poolUseCmd(),
+	pool.AddCommand(poolAddCmd(), poolUseCmd(), providerConnectCmd(),
 		&cobra.Command{Use: "budget NAME AMOUNT", Args: cobra.ExactArgs(2), Short: "Set a pool's monthly budget (0 removes it); new sandboxes stop once estimated spend reaches it", RunE: func(_ *cobra.Command, a []string) error {
 			amount, err := strconv.ParseFloat(a[1], 64)
 			if err != nil || amount < 0 {
