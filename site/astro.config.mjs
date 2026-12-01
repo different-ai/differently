@@ -50,6 +50,7 @@ export default defineConfig({
           { label: 'Keys and providers', link: '/docs/guides/keys-and-providers/' },
           { label: 'Keep the setup in a file', link: '/docs/guides/setup-file/' },
           { label: 'Portable workspace storage', link: '/docs/guides/workspace-storage/' },
+          { label: 'Storage allocations', link: '/docs/guides/storage-allocations/' },
           { label: 'OpenWork on Differently', link: '/docs/guides/openwork/' },
         ] },
         { label: 'Reference', items: [

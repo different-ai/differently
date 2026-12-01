@@ -24,6 +24,7 @@ tags:
   - name: Sandboxes
   - name: Exec and files
   - name: Workspaces
+  - name: Storage
   - name: Lifecycle
   - name: Tenancy
   - name: Policy
@@ -531,6 +532,173 @@ paths:
       requestBody: { required: true, content: { application/json: { schema: { type: object, required: [generation, manifest], properties: { generation: { type: integer }, manifest: { $ref: "#/components/schemas/WorkspaceManifest" } } } } } }
       responses: { "200": { $ref: "#/components/responses/WorkspaceOperation" }, "401": { $ref: "#/components/responses/Error" }, "409": { $ref: "#/components/responses/Error" } }
 
+  /v1/storage/pools:
+    get:
+      tags: ["Storage"]
+      summary: "List registered storage pools"
+      description: "Requires `storage:read`."
+      responses: {"200": {"description": "Success", "content": {"application/json": {"schema": {"type": "object", "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/StoragePool"}}, "nextCursor": {"type": "string"}}}}}}, "400": {"$ref": "#/components/responses/Error"}, "401": {"$ref": "#/components/responses/Error"}, "403": {"$ref": "#/components/responses/Error"}, "404": {"$ref": "#/components/responses/Error"}, "409": {"$ref": "#/components/responses/Error"}, "422": {"$ref": "#/components/responses/Error"}, "429": {"$ref": "#/components/responses/Error"}, "503": {"$ref": "#/components/responses/Error"}}
+
+  /v1/storage/pools/{pool}/verify:
+    post:
+      tags: ["Storage"]
+      summary: "Verify runtime storage identity and object operations"
+      description: "Requires `admin`."
+      parameters: [{"name": "pool", "in": "path", "schema": {"type": "string"}, "required": true}]
+      responses: {"200": {"description": "Success", "content": {"application/json": {"schema": {"type": "object", "properties": {"pool": {"type": "string"}, "verifiedAt": {"type": "string", "format": "date-time"}}}}}}, "400": {"$ref": "#/components/responses/Error"}, "401": {"$ref": "#/components/responses/Error"}, "403": {"$ref": "#/components/responses/Error"}, "404": {"$ref": "#/components/responses/Error"}, "409": {"$ref": "#/components/responses/Error"}, "422": {"$ref": "#/components/responses/Error"}, "429": {"$ref": "#/components/responses/Error"}, "503": {"$ref": "#/components/responses/Error"}}
+
+  /v1/storage/preview:
+    post:
+      tags: ["Storage"]
+      summary: "Preview storage and optional compute placement"
+      description: "Requires `storage:read`."
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StoragePlacementRequest"}}}}
+      responses: {"200": {"description": "Success", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StoragePlacementResult"}}}}, "400": {"$ref": "#/components/responses/Error"}, "401": {"$ref": "#/components/responses/Error"}, "403": {"$ref": "#/components/responses/Error"}, "404": {"$ref": "#/components/responses/Error"}, "409": {"$ref": "#/components/responses/Error"}, "422": {"$ref": "#/components/responses/Error"}, "429": {"$ref": "#/components/responses/Error"}, "503": {"$ref": "#/components/responses/Error"}}
+
+  /v1/storage/usage:
+    get:
+      tags: ["Storage"]
+      summary: "Measure observed project storage usage"
+      description: "Requires `storage:read`."
+      parameters: [{"name": "projectId", "in": "query", "schema": {"type": "string"}}]
+      responses: {"200": {"description": "Success", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StorageProjectUsage"}}}}, "400": {"$ref": "#/components/responses/Error"}, "401": {"$ref": "#/components/responses/Error"}, "403": {"$ref": "#/components/responses/Error"}, "404": {"$ref": "#/components/responses/Error"}, "409": {"$ref": "#/components/responses/Error"}, "422": {"$ref": "#/components/responses/Error"}, "429": {"$ref": "#/components/responses/Error"}, "503": {"$ref": "#/components/responses/Error"}}
+
+  /v1/storage/allocations:
+    get:
+      tags: ["Storage"]
+      summary: "Filter project allocations"
+      description: "Requires `storage:read`."
+      parameters: [{"name": "projectId", "in": "query", "schema": {"type": "string"}}, {"name": "pool", "in": "query", "schema": {"type": "string"}}, {"name": "status", "in": "query", "schema": {"type": "string"}}, {"name": "cursor", "in": "query", "schema": {"type": "string"}}, {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 100}}]
+      responses: {"200": {"description": "Success", "content": {"application/json": {"schema": {"type": "object", "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/StorageAllocation"}}, "nextCursor": {"type": "string"}}}}}}, "400": {"$ref": "#/components/responses/Error"}, "401": {"$ref": "#/components/responses/Error"}, "403": {"$ref": "#/components/responses/Error"}, "404": {"$ref": "#/components/responses/Error"}, "409": {"$ref": "#/components/responses/Error"}, "422": {"$ref": "#/components/responses/Error"}, "429": {"$ref": "#/components/responses/Error"}, "503": {"$ref": "#/components/responses/Error"}}
+    post:
+      tags: ["Storage"]
+      summary: "Allocate an isolated storage namespace"
+      description: "Requires `storage:write`."
+      parameters: [{"$ref": "#/components/parameters/WorkspaceIdempotencyKey"}]
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StorageCreateRequest"}}}}
+      responses: {"201": {"description": "Success", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StorageAllocation"}}}}, "400": {"$ref": "#/components/responses/Error"}, "401": {"$ref": "#/components/responses/Error"}, "403": {"$ref": "#/components/responses/Error"}, "404": {"$ref": "#/components/responses/Error"}, "409": {"$ref": "#/components/responses/Error"}, "422": {"$ref": "#/components/responses/Error"}, "429": {"$ref": "#/components/responses/Error"}, "503": {"$ref": "#/components/responses/Error"}, "200": {"description": "Success", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StorageAllocation"}}}}}
+
+  /v1/storage/allocations/{allocation}:
+    get:
+      tags: ["Storage"]
+      summary: "Inspect storage allocation"
+      description: "Requires `storage:read`."
+      parameters: [{"name": "allocation", "in": "path", "schema": {"type": "string"}, "required": true}, {"name": "projectId", "in": "query", "schema": {"type": "string"}}]
+      responses: {"200": {"description": "Success", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StorageAllocation"}}}}, "400": {"$ref": "#/components/responses/Error"}, "401": {"$ref": "#/components/responses/Error"}, "403": {"$ref": "#/components/responses/Error"}, "404": {"$ref": "#/components/responses/Error"}, "409": {"$ref": "#/components/responses/Error"}, "422": {"$ref": "#/components/responses/Error"}, "429": {"$ref": "#/components/responses/Error"}, "503": {"$ref": "#/components/responses/Error"}}
+    patch:
+      tags: ["Storage"]
+      summary: "Renew an allocation or change supported limits and metadata"
+      description: "Requires `storage:write`."
+      parameters: [{"name": "allocation", "in": "path", "schema": {"type": "string"}, "required": true}, {"name": "projectId", "in": "query", "schema": {"type": "string"}}]
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StorageUpdateRequest"}}}}
+      responses: {"200": {"description": "Success", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StorageAllocation"}}}}, "400": {"$ref": "#/components/responses/Error"}, "401": {"$ref": "#/components/responses/Error"}, "403": {"$ref": "#/components/responses/Error"}, "404": {"$ref": "#/components/responses/Error"}, "409": {"$ref": "#/components/responses/Error"}, "422": {"$ref": "#/components/responses/Error"}, "429": {"$ref": "#/components/responses/Error"}, "503": {"$ref": "#/components/responses/Error"}}
+    delete:
+      tags: ["Storage"]
+      summary: "Release according to the allocation retention policy"
+      description: "Requires `storage:write`."
+      parameters: [{"name": "allocation", "in": "path", "schema": {"type": "string"}, "required": true}, {"name": "projectId", "in": "query", "schema": {"type": "string"}}]
+      responses: {"202": {"description": "Accepted", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StorageAllocation"}}}}, "400": {"$ref": "#/components/responses/Error"}, "401": {"$ref": "#/components/responses/Error"}, "403": {"$ref": "#/components/responses/Error"}, "404": {"$ref": "#/components/responses/Error"}, "409": {"$ref": "#/components/responses/Error"}, "422": {"$ref": "#/components/responses/Error"}, "429": {"$ref": "#/components/responses/Error"}, "503": {"$ref": "#/components/responses/Error"}}
+
+  /v1/storage/allocations/{allocation}/versions:
+    get:
+      tags: ["Storage"]
+      summary: "List allocated version records"
+      description: "Requires `storage:read`."
+      parameters: [{"name": "allocation", "in": "path", "schema": {"type": "string"}, "required": true}, {"name": "projectId", "in": "query", "schema": {"type": "string"}}]
+      responses: {"200": {"description": "Success", "content": {"application/json": {"schema": {"type": "object", "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/StorageVersion"}}, "nextCursor": {"type": "string"}}}}}}, "400": {"$ref": "#/components/responses/Error"}, "401": {"$ref": "#/components/responses/Error"}, "403": {"$ref": "#/components/responses/Error"}, "404": {"$ref": "#/components/responses/Error"}, "409": {"$ref": "#/components/responses/Error"}, "422": {"$ref": "#/components/responses/Error"}, "429": {"$ref": "#/components/responses/Error"}, "503": {"$ref": "#/components/responses/Error"}}
+    post:
+      tags: ["Storage"]
+      summary: "Reserve project and allocation bytes for a version"
+      description: "Requires `storage:write`."
+      parameters: [{"name": "allocation", "in": "path", "schema": {"type": "string"}, "required": true}, {"name": "projectId", "in": "query", "schema": {"type": "string"}}, {"$ref": "#/components/parameters/WorkspaceIdempotencyKey"}]
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StorageVersionRequest"}}}}
+      responses: {"201": {"description": "Success", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StorageVersion"}}}}, "400": {"$ref": "#/components/responses/Error"}, "401": {"$ref": "#/components/responses/Error"}, "403": {"$ref": "#/components/responses/Error"}, "404": {"$ref": "#/components/responses/Error"}, "409": {"$ref": "#/components/responses/Error"}, "422": {"$ref": "#/components/responses/Error"}, "429": {"$ref": "#/components/responses/Error"}, "503": {"$ref": "#/components/responses/Error"}, "200": {"description": "Success", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StorageVersion"}}}}}
+
+  /v1/storage/allocations/{allocation}/versions/{version}:
+    get:
+      tags: ["Storage"]
+      summary: "Get the manifest for a committed version or current"
+      description: "Requires `storage:read`."
+      parameters: [{"name": "allocation", "in": "path", "schema": {"type": "string"}, "required": true}, {"name": "version", "in": "path", "schema": {"type": "string"}, "required": true}, {"name": "projectId", "in": "query", "schema": {"type": "string"}}]
+      responses: {"200": {"description": "Success", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StorageVersion"}}}}, "400": {"$ref": "#/components/responses/Error"}, "401": {"$ref": "#/components/responses/Error"}, "403": {"$ref": "#/components/responses/Error"}, "404": {"$ref": "#/components/responses/Error"}, "409": {"$ref": "#/components/responses/Error"}, "422": {"$ref": "#/components/responses/Error"}, "429": {"$ref": "#/components/responses/Error"}, "503": {"$ref": "#/components/responses/Error"}}
+    delete:
+      tags: ["Storage"]
+      summary: "Abort an unfinished version"
+      description: "Requires `storage:write`."
+      parameters: [{"name": "allocation", "in": "path", "schema": {"type": "string"}, "required": true}, {"name": "version", "in": "path", "schema": {"type": "string"}, "required": true}, {"name": "projectId", "in": "query", "schema": {"type": "string"}}]
+      responses: {"202": {"description": "Accepted", "content": {"application/json": {"schema": {"type": "object", "properties": {"status": {"type": "string"}}}}}}, "400": {"$ref": "#/components/responses/Error"}, "401": {"$ref": "#/components/responses/Error"}, "403": {"$ref": "#/components/responses/Error"}, "404": {"$ref": "#/components/responses/Error"}, "409": {"$ref": "#/components/responses/Error"}, "422": {"$ref": "#/components/responses/Error"}, "429": {"$ref": "#/components/responses/Error"}, "503": {"$ref": "#/components/responses/Error"}}
+
+  /v1/storage/allocations/{allocation}/versions/{version}/commit:
+    post:
+      tags: ["Storage"]
+      summary: "Verify all bytes and commit the immutable version"
+      description: "Requires `storage:write`."
+      parameters: [{"name": "allocation", "in": "path", "schema": {"type": "string"}, "required": true}, {"name": "version", "in": "path", "schema": {"type": "string"}, "required": true}, {"name": "projectId", "in": "query", "schema": {"type": "string"}}]
+      responses: {"200": {"description": "Success", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StorageVersion"}}}}, "400": {"$ref": "#/components/responses/Error"}, "401": {"$ref": "#/components/responses/Error"}, "403": {"$ref": "#/components/responses/Error"}, "404": {"$ref": "#/components/responses/Error"}, "409": {"$ref": "#/components/responses/Error"}, "422": {"$ref": "#/components/responses/Error"}, "429": {"$ref": "#/components/responses/Error"}, "503": {"$ref": "#/components/responses/Error"}}
+
+  /v1/storage/allocations/{allocation}/versions/{version}/files/{index}:
+    get:
+      tags: ["Storage"]
+      summary: "Download a verified file from its home or explicit copy"
+      description: "Requires `storage:read`."
+      parameters: [{"name": "allocation", "in": "path", "schema": {"type": "string"}, "required": true}, {"name": "version", "in": "path", "schema": {"type": "string"}, "required": true}, {"name": "index", "in": "path", "schema": {"type": "integer", "minimum": 0}, "required": true}, {"name": "projectId", "in": "query", "schema": {"type": "string"}}, {"name": "copy", "in": "query", "schema": {"type": "string"}}]
+      responses: {"200": {"description": "Verified file bytes", "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}, "headers": {"X-Differently-SHA256": {"schema": {"type": "string"}}, "X-Differently-Storage-Pool": {"schema": {"type": "string"}}}}, "400": {"$ref": "#/components/responses/Error"}, "401": {"$ref": "#/components/responses/Error"}, "403": {"$ref": "#/components/responses/Error"}, "404": {"$ref": "#/components/responses/Error"}, "409": {"$ref": "#/components/responses/Error"}, "422": {"$ref": "#/components/responses/Error"}, "429": {"$ref": "#/components/responses/Error"}, "503": {"$ref": "#/components/responses/Error"}}
+    put:
+      tags: ["Storage"]
+      summary: "Upload one bounded file with size and SHA-256 verification"
+      description: "Requires `storage:write`."
+      parameters: [{"name": "allocation", "in": "path", "schema": {"type": "string"}, "required": true}, {"name": "version", "in": "path", "schema": {"type": "string"}, "required": true}, {"name": "index", "in": "path", "schema": {"type": "integer", "minimum": 0}, "required": true}, {"name": "projectId", "in": "query", "schema": {"type": "string"}}]
+      requestBody: {"required": true, "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}
+      responses: {"200": {"description": "Success", "content": {"application/json": {"schema": {"type": "object", "properties": {"verified": {"type": "boolean"}}}}}}, "400": {"$ref": "#/components/responses/Error"}, "401": {"$ref": "#/components/responses/Error"}, "403": {"$ref": "#/components/responses/Error"}, "404": {"$ref": "#/components/responses/Error"}, "409": {"$ref": "#/components/responses/Error"}, "422": {"$ref": "#/components/responses/Error"}, "429": {"$ref": "#/components/responses/Error"}, "503": {"$ref": "#/components/responses/Error"}}
+
+  /v1/storage/allocations/{allocation}/migrations:
+    post:
+      tags: ["Storage"]
+      summary: "Copy retained versions and switch the writable location"
+      description: "Requires `storage:write`."
+      parameters: [{"name": "allocation", "in": "path", "schema": {"type": "string"}, "required": true}, {"name": "projectId", "in": "query", "schema": {"type": "string"}}, {"$ref": "#/components/parameters/WorkspaceIdempotencyKey"}]
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {"pool": {"type": "string"}, "sourceRetention": {"type": "string", "enum": ["retain", "purge"]}}}}}}
+      responses: {"202": {"description": "Accepted", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StorageOperation"}}}}, "400": {"$ref": "#/components/responses/Error"}, "401": {"$ref": "#/components/responses/Error"}, "403": {"$ref": "#/components/responses/Error"}, "404": {"$ref": "#/components/responses/Error"}, "409": {"$ref": "#/components/responses/Error"}, "422": {"$ref": "#/components/responses/Error"}, "429": {"$ref": "#/components/responses/Error"}, "503": {"$ref": "#/components/responses/Error"}}
+
+  /v1/storage/allocations/{allocation}/replicas:
+    post:
+      tags: ["Storage"]
+      summary: "Create or refresh a verified read-only copy"
+      description: "Requires `storage:write`."
+      parameters: [{"name": "allocation", "in": "path", "schema": {"type": "string"}, "required": true}, {"name": "projectId", "in": "query", "schema": {"type": "string"}}, {"$ref": "#/components/parameters/WorkspaceIdempotencyKey"}]
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {"pool": {"type": "string"}, "fallbackHome": {"type": "boolean"}}}}}}
+      responses: {"202": {"description": "Accepted", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StorageOperation"}}}}, "400": {"$ref": "#/components/responses/Error"}, "401": {"$ref": "#/components/responses/Error"}, "403": {"$ref": "#/components/responses/Error"}, "404": {"$ref": "#/components/responses/Error"}, "409": {"$ref": "#/components/responses/Error"}, "422": {"$ref": "#/components/responses/Error"}, "429": {"$ref": "#/components/responses/Error"}, "503": {"$ref": "#/components/responses/Error"}}
+
+  /v1/storage/allocations/{allocation}/operations/{operation}:
+    get:
+      tags: ["Storage"]
+      summary: "Inspect durable copy progress"
+      description: "Requires `storage:read`."
+      parameters: [{"name": "allocation", "in": "path", "schema": {"type": "string"}, "required": true}, {"name": "operation", "in": "path", "schema": {"type": "string"}, "required": true}, {"name": "projectId", "in": "query", "schema": {"type": "string"}}]
+      responses: {"200": {"description": "Success", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StorageOperation"}}}}, "400": {"$ref": "#/components/responses/Error"}, "401": {"$ref": "#/components/responses/Error"}, "403": {"$ref": "#/components/responses/Error"}, "404": {"$ref": "#/components/responses/Error"}, "409": {"$ref": "#/components/responses/Error"}, "422": {"$ref": "#/components/responses/Error"}, "429": {"$ref": "#/components/responses/Error"}, "503": {"$ref": "#/components/responses/Error"}}
+    delete:
+      tags: ["Storage"]
+      summary: "Cancel and clean an unfinished copy"
+      description: "Requires `storage:write`."
+      parameters: [{"name": "allocation", "in": "path", "schema": {"type": "string"}, "required": true}, {"name": "operation", "in": "path", "schema": {"type": "string"}, "required": true}, {"name": "projectId", "in": "query", "schema": {"type": "string"}}]
+      responses: {"202": {"description": "Accepted", "content": {"application/json": {"schema": {"type": "object", "properties": {"status": {"type": "string"}}}}}}, "400": {"$ref": "#/components/responses/Error"}, "401": {"$ref": "#/components/responses/Error"}, "403": {"$ref": "#/components/responses/Error"}, "404": {"$ref": "#/components/responses/Error"}, "409": {"$ref": "#/components/responses/Error"}, "422": {"$ref": "#/components/responses/Error"}, "429": {"$ref": "#/components/responses/Error"}, "503": {"$ref": "#/components/responses/Error"}}
+
+  /v1/storage/allocations/{allocation}/copies/{copy}:
+    delete:
+      tags: ["Storage"]
+      summary: "Delete a replica or a retained previous home"
+      description: "Requires `storage:write`."
+      parameters: [{"name": "allocation", "in": "path", "schema": {"type": "string"}, "required": true}, {"name": "copy", "in": "path", "schema": {"type": "string"}, "required": true}, {"name": "projectId", "in": "query", "schema": {"type": "string"}}]
+      responses: {"202": {"description": "Accepted", "content": {"application/json": {"schema": {"type": "object", "properties": {"status": {"type": "string"}}}}}}, "400": {"$ref": "#/components/responses/Error"}, "401": {"$ref": "#/components/responses/Error"}, "403": {"$ref": "#/components/responses/Error"}, "404": {"$ref": "#/components/responses/Error"}, "409": {"$ref": "#/components/responses/Error"}, "422": {"$ref": "#/components/responses/Error"}, "429": {"$ref": "#/components/responses/Error"}, "503": {"$ref": "#/components/responses/Error"}}
+
+  /v1/workspaces/{workspace}/storage:
+    delete:
+      tags: ["Storage"]
+      summary: "Detach allocated storage after the workspace sandbox ends"
+      description: "Requires `storage:write and sandboxes:write`."
+      parameters: [{"name": "workspace", "in": "path", "schema": {"type": "string"}, "required": true}, {"name": "projectId", "in": "query", "schema": {"type": "string"}}]
+      responses: {"200": {"description": "Success", "content": {"application/json": {"schema": {"type": "object", "properties": {"status": {"type": "string"}, "storageId": {"type": "string"}}}}}}, "400": {"$ref": "#/components/responses/Error"}, "401": {"$ref": "#/components/responses/Error"}, "403": {"$ref": "#/components/responses/Error"}, "404": {"$ref": "#/components/responses/Error"}, "409": {"$ref": "#/components/responses/Error"}, "422": {"$ref": "#/components/responses/Error"}, "429": {"$ref": "#/components/responses/Error"}, "503": {"$ref": "#/components/responses/Error"}}
+
 components:
   securitySchemes:
     workspaceTransfer: { type: http, scheme: bearer, description: Dedicated credential bound to one workspace transfer and writer generation }
@@ -548,7 +716,7 @@ components:
   requestBodies:
     WorkspaceOperation:
       required: true
-      content: { application/json: { schema: { type: object, properties: { pool: { type: string }, resources: { $ref: "#/components/schemas/Resources" }, sandboxMetadata: { $ref: "#/components/schemas/Metadata" }, quiesced: { type: boolean, description: Required for a move after stopping all writers } } } } }
+      content: { application/json: { schema: { type: object, properties: { readCopy: { type: string }, pool: { type: string }, resources: { $ref: "#/components/schemas/Resources" }, sandboxMetadata: { $ref: "#/components/schemas/Metadata" }, quiesced: { type: boolean, description: Required for a move after stopping all writers } } } } }
   responses:
     Workspace:
       description: Workspace state
@@ -566,6 +734,21 @@ components:
       description: Sandbox
       content: { application/json: { schema: { $ref: "#/components/schemas/Sandbox" } } }
   schemas:
+    StoragePool: {"type": "object", "properties": {"name": {"type": "string"}, "provider": {"type": "string", "enum": ["azure", "gcs", "s3"]}, "region": {"type": "string"}, "residency": {"type": "array", "items": {"type": "string"}}, "computeRegion": {"type": "string"}, "ownership": {"type": "string", "enum": ["imported", "managed"]}, "enabled": {"type": "boolean"}}}
+    StorageRequirements: {"type": "object", "properties": {"pool": {"type": "string"}, "providers": {"type": "array", "items": {"type": "string"}}, "regions": {"type": "array", "items": {"type": "string"}}, "residency": {"type": "array", "items": {"type": "string"}}}}
+    StoragePlacementRequest: {"type": "object", "properties": {"pool": {"type": "string"}, "providers": {"type": "array", "items": {"type": "string"}}, "regions": {"type": "array", "items": {"type": "string"}}, "residency": {"type": "array", "items": {"type": "string"}}, "projectId": {"type": "string"}, "userRegion": {"type": "string"}, "computePool": {"type": "string"}, "compute": {"$ref": "#/components/schemas/CreateSandboxRequest"}, "coLocation": {"type": "string", "enum": ["prefer", "require"]}}}
+    StoragePlacementCandidate: {"type": "object", "properties": {"pool": {"$ref": "#/components/schemas/StoragePool"}, "eligible": {"type": "boolean"}, "reasons": {"type": "array", "items": {"type": "string"}}, "computePool": {"type": "string"}, "computeRegion": {"type": "string"}, "crossRegion": {"type": "boolean"}}}
+    StoragePlacementResult: {"type": "object", "properties": {"selected": {"$ref": "#/components/schemas/StoragePlacementCandidate"}, "candidates": {"type": "array", "items": {"$ref": "#/components/schemas/StoragePlacementCandidate"}}}}
+    StorageLocality: {"type": "object", "properties": {"computePool": {"type": "string"}, "computeRegion": {"type": "string"}, "storageRegion": {"type": "string"}, "crossRegion": {"type": "boolean"}, "crossCloud": {"type": "boolean"}, "options": {"type": "array", "items": {"type": "object", "properties": {"mode": {"type": "string", "enum": ["keep", "move", "read-only-copy"]}, "pool": {"$ref": "#/components/schemas/StoragePool"}, "eligible": {"type": "boolean"}, "reasons": {"type": "array", "items": {"type": "string"}}}}}}}
+    StorageCreateRequest: {"type": "object", "properties": {"pool": {"type": "string"}, "providers": {"type": "array", "items": {"type": "string"}}, "regions": {"type": "array", "items": {"type": "string"}}, "residency": {"type": "array", "items": {"type": "string"}}, "projectId": {"type": "string"}, "userRegion": {"type": "string"}, "computePool": {"type": "string"}, "compute": {"$ref": "#/components/schemas/CreateSandboxRequest"}, "coLocation": {"type": "string", "enum": ["prefer", "require"]}, "maxBytes": {"type": "integer", "format": "int64", "minimum": 0}, "ttlSeconds": {"type": "integer", "format": "int64", "minimum": 0}, "metadata": {"$ref": "#/components/schemas/Metadata"}, "retention": {"type": "string", "enum": ["retain", "purge"]}}}
+    StorageUpdateRequest: {"type": "object", "properties": {"maxBytes": {"type": "integer", "format": "int64", "minimum": 0}, "ttlSeconds": {"type": "integer", "format": "int64", "minimum": 0}, "metadata": {"$ref": "#/components/schemas/Metadata"}}}
+    StorageUsage: {"type": "object", "properties": {"logicalBytes": {"type": "integer", "format": "int64", "minimum": 0}, "retainedBytes": {"type": "integer", "format": "int64", "minimum": 0}, "reservedBytes": {"type": "integer", "format": "int64", "minimum": 0}, "replicaBytes": {"type": "integer", "format": "int64", "minimum": 0}, "oldCopyBytes": {"type": "integer", "format": "int64", "minimum": 0}, "uploadedBytes": {"type": "integer", "format": "int64", "minimum": 0}, "downloadedBytes": {"type": "integer", "format": "int64", "minimum": 0}, "migratedBytes": {"type": "integer", "format": "int64", "minimum": 0}}}
+    StorageProjectUsage: {"type": "object", "properties": {"projectId": {"type": "string"}, "maxBytes": {"type": "integer", "format": "int64", "minimum": 0}, "usage": {"$ref": "#/components/schemas/StorageUsage"}}}
+    StorageAllocation: {"type": "object", "properties": {"id": {"type": "string"}, "projectId": {"type": "string"}, "home": {"$ref": "#/components/schemas/StoragePool"}, "requirements": {"$ref": "#/components/schemas/StorageRequirements"}, "status": {"type": "string"}, "retention": {"type": "string", "enum": ["retain", "purge"]}, "metadata": {"$ref": "#/components/schemas/Metadata"}, "createdAt": {"type": "string", "format": "date-time"}, "expiresAt": {"type": "string", "format": "date-time"}, "releasedAt": {"type": "string", "format": "date-time"}, "currentVersion": {"type": "string"}, "lastVerifiedAt": {"type": "string", "format": "date-time"}, "workspaceId": {"type": "string"}, "computePool": {"type": "string"}, "computeRegion": {"type": "string"}, "coLocation": {"type": "string", "enum": ["prefer", "require"]}, "crossRegion": {"type": "boolean"}, "usage": {"$ref": "#/components/schemas/StorageUsage"}, "maxBytes": {"type": "integer", "format": "int64", "minimum": 0}, "operation": {"$ref": "#/components/schemas/StorageOperation"}, "copies": {"type": "array", "items": {"$ref": "#/components/schemas/StorageCopy"}}}}
+    StorageVersionRequest: {"type": "object", "properties": {"manifest": {"$ref": "#/components/schemas/WorkspaceManifest"}, "baseVersion": {"type": "string"}}, "required": ["manifest"]}
+    StorageVersion: {"type": "object", "properties": {"id": {"type": "string"}, "status": {"type": "string"}, "baseVersion": {"type": "string"}, "manifest": {"$ref": "#/components/schemas/WorkspaceManifest"}, "bytes": {"type": "integer", "format": "int64", "minimum": 0}, "expiresAt": {"type": "string", "format": "date-time"}, "committedAt": {"type": "string", "format": "date-time"}}}
+    StorageCopy: {"type": "object", "properties": {"id": {"type": "string"}, "pool": {"$ref": "#/components/schemas/StoragePool"}, "kind": {"type": "string", "enum": ["replica", "retired"]}, "versionId": {"type": "string"}, "bytes": {"type": "integer", "format": "int64", "minimum": 0}, "verifiedAt": {"type": "string", "format": "date-time"}, "deleting": {"type": "boolean"}}}
+    StorageOperation: {"type": "object", "properties": {"id": {"type": "string"}, "kind": {"type": "string", "enum": ["migrate", "replica"]}, "status": {"type": "string"}, "source": {"type": "string"}, "destination": {"type": "string"}, "error": {"type": "string"}, "createdAt": {"type": "string", "format": "date-time"}, "finishedAt": {"type": "string", "format": "date-time"}}}
     Metadata:
       type: object
       description: Optional caller correlation and display context with arbitrary nested JSON. Up to 16 KiB and 12 nesting levels. Ownership and usage attribution use Differently IDs.
@@ -574,6 +757,8 @@ components:
       type: object
       required: [workspaceId, projectId, files, logicalBytes, retainedBytes, uploadedBytes, reusedBytes, restoredBytes]
       properties:
+        storageId: { type: string }
+        storage: { $ref: "#/components/schemas/StorageUsage" }
         workspaceId: { type: string }
         projectId: { type: string }
         sandboxId: { type: string }
@@ -623,6 +808,7 @@ components:
       type: object
       required: [template, directory]
       properties:
+        storageId: { type: string }
         projectId: { type: string }
         template: { type: string }
         directory: { type: string, description: Clean absolute directory in the sandbox }
@@ -637,7 +823,7 @@ components:
           required: [id, projectId, generation, status]
           properties:
             id: { type: string }
-            status: { type: string, enum: [detached, ready, restoring] }
+            status: { type: string, enum: [detached, ready, restoring, storage-detached] }
             sandboxId: { type: string }
             generation: { type: integer }
             operationId: { type: string }
@@ -768,11 +954,13 @@ components:
         - { $ref: "#/components/schemas/CreateSandboxRequest" }
         - type: object
           properties:
+            workspaceId: { type: string }
             count: { type: integer, minimum: 0, maximum: 1000, description: "How many identical sandboxes to ask about. 0 or absent means 1" }
     SandboxPreview:
       type: object
       required: [count, accepted, startNow, resolved, decision]
       properties:
+        storageLocality: { $ref: "#/components/schemas/StorageLocality" }
         count: { type: integer }
         accepted: { type: integer, description: "How many of the requests create would accept: 0 when placement or a per-request quota refuses, fewer than count when a queue limit is reached part way" }
         startNow: { type: integer, description: "Estimate of how many accepted sandboxes could start at once, from the tenant's concurrency quotas and the free slots and capacity of every pool that could take one now, including an external pool held for overflow. Other tenants' queued work is not counted" }
@@ -917,6 +1105,7 @@ components:
         maxDiskGiB: { type: integer }
         maxTTLSeconds: { type: integer }
         maxSnapshots: { type: integer }
+        maxStorageBytes: { type: integer, format: int64, description: Project limit on retained bytes and reservations }
     QuotaUsage:
       type: object
       properties: { activeSandboxes: { type: integer }, queued: { type: integer }, cpu: { type: integer }, memoryMiB: { type: integer }, diskGiB: { type: integer }, snapshots: { type: integer } }
@@ -1040,6 +1229,8 @@ components:
         scope: { type: string }
         allowedPools: { type: array, items: { type: string } }
         deniedPools: { type: array, items: { type: string } }
+        storage: { $ref: "#/components/schemas/StorageRequirements" }
+        storagePreferredRegion: { type: string }
         allowedRegions: { type: array, items: { type: string } }
         external: { type: string, enum: [never, overflow, allowed] }
         externalPools: { type: array, items: { type: string }, description: External pools explicitly approved; none are approved by default }

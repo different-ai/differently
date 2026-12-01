@@ -87,8 +87,15 @@ func (s *Service) BeginVersion(ctx context.Context, t Tenant, id string, r api.S
 		}
 		home, err = s.authorizedHome(ctx, t, a)
 		epoch = a.HomeEpoch
-		if err != nil || a.Records[versionID] != nil {
+		if err != nil {
 			return err
+		}
+		if existing := a.Records[versionID]; existing != nil {
+			if !now.Before(existing.ExpiresAt) {
+				return conflict("upload reservation has expired")
+			}
+			existing.WriteUntil = now.Add(writeWindow)
+			return nil
 		}
 		if r.BaseVersion != a.CurrentVersion {
 			return conflict("baseVersion differs from the current version")
@@ -122,7 +129,9 @@ func (s *Service) BeginVersion(ctx context.Context, t Tenant, id string, r api.S
 		return api.StorageVersion{}, err
 	}
 	if out.Status == "pending" {
-		if err := createObject(ctx, home.Objects, versionPrefix(ledgerKey, id, epoch, versionID)+"manifest", raw, maxManifestBytes); err != nil {
+		putCtx, cancel := context.WithTimeout(ctx, writeWindow-5*time.Second)
+		defer cancel()
+		if err := createObject(putCtx, home.Objects, versionPrefix(ledgerKey, id, epoch, versionID)+"manifest", raw, maxManifestBytes); err != nil {
 			return api.StorageVersion{}, err
 		}
 	}
@@ -232,7 +241,7 @@ func (s *Service) Commit(ctx context.Context, t Tenant, id, vid, writer string) 
 		return api.StorageVersion{}, conflict("allocation is assigned to another writer")
 	}
 	if v.Status == "committed" {
-		return v.StorageVersion, nil
+		return s.Version(ctx, t, id, vid)
 	}
 	if err := canUpload(a, v, s.now(), writer); err != nil {
 		return api.StorageVersion{}, err
@@ -349,7 +358,9 @@ func (s *Service) DownloadFrom(ctx context.Context, t Tenant, id, vid string, in
 	}
 	ledgerKey := t.ledgerKey()
 	var pool Pool
+	var payload []byte
 	var prefix string
+	fallback := false
 	if copyID != "" {
 		copy, ok := a.CopyState[copyID]
 		if !ok || copy.Kind != "replica" || copy.Deleting {
@@ -357,39 +368,32 @@ func (s *Service) DownloadFrom(ctx context.Context, t Tenant, id, vid string, in
 		}
 		var configured bool
 		pool, configured = s.pools[copy.Pool.Name]
-		copyErr := error(nil)
+		fallback = copy.FallbackHome
 		switch {
 		case copy.VersionID != vid:
-			copyErr = conflict("read-only copy has not verified the requested version")
+			err = conflict("read-only copy has not verified the requested version")
 		case !configured || pool.Fingerprint != copy.Fingerprint:
-			copyErr = unavailable("replica destination was removed or changed")
+			err = unavailable("replica destination was removed or changed")
 		case s.CheckDestination != nil:
-			copyErr = s.CheckDestination(ctx, t, a.visible(s.now()), pool.StoragePool)
+			err = s.CheckDestination(ctx, t, a.visible(s.now()), pool.StoragePool)
 		}
-		if copyErr == nil {
+		if err == nil {
 			prefix = copy.Prefix
-		} else if !copy.FallbackHome {
-			return nil, file, "", copyErr
+			payload, file, err = versionFile(ctx, pool, prefix, v, index)
+		}
+		if err != nil && !fallback {
+			return nil, file, "", err
 		}
 	}
-	if prefix == "" {
+	if prefix == "" || (err != nil && fallback) {
 		pool, err = s.authorizedHome(ctx, t, a)
 		if err != nil {
 			return nil, file, "", err
 		}
-		prefix = versionPrefix(ledgerKey, id, a.HomeEpoch, vid)
-	}
-	manifest, err := loadManifest(ctx, pool, prefix, v)
-	if err != nil {
-		return nil, file, "", err
-	}
-	if index < 0 || index >= len(manifest.Files) {
-		return nil, file, "", missing("file index not present in version")
-	}
-	file = manifest.Files[index]
-	payload, err := readFile(ctx, pool, prefix, index, file)
-	if err != nil {
-		return nil, file, "", err
+		payload, file, err = versionFile(ctx, pool, versionPrefix(ledgerKey, id, a.HomeEpoch, vid), v, index)
+		if err != nil {
+			return nil, file, "", err
+		}
 	}
 	err = s.change(ctx, ledgerKey, func(l ledger) error {
 		a, err := l.allocation(id)
@@ -403,6 +407,19 @@ func (s *Service) DownloadFrom(ctx context.Context, t Tenant, id, vid string, in
 		return nil
 	})
 	return payload, file, pool.Name, err
+}
+
+func versionFile(ctx context.Context, pool Pool, prefix string, v *version, index int) ([]byte, api.WorkspaceFile, error) {
+	m, err := loadManifest(ctx, pool, prefix, v)
+	if err != nil {
+		return nil, api.WorkspaceFile{}, err
+	}
+	if index < 0 || index >= len(m.Files) {
+		return nil, api.WorkspaceFile{}, missing("file index not present in version")
+	}
+	file := m.Files[index]
+	payload, err := readFile(ctx, pool, prefix, index, file)
+	return payload, file, err
 }
 
 func (s *Service) Abort(ctx context.Context, t Tenant, id, vid string) error {

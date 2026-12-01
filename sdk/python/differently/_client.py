@@ -10,6 +10,7 @@ from ._http import HttpClient
 from ._resources import ApiKeys, AuditEvents, Listing, Policies, Projects, Quotas, Snapshots, Usage
 from ._sandbox import Sandboxes
 from ._workspaces import Workspaces
+from ._storage import Storage
 from .types import Classification, PoolCapabilities, Principal, Profile, Template, VersionInfo
 
 DEFAULT_BASE_URL = "http://localhost:8080"
@@ -67,6 +68,7 @@ class Differently:
         self.sandboxes = Sandboxes(self._http, project_id)
         self.snapshots = Snapshots(self._http)
         self.workspaces = Workspaces(self._http, project_id)
+        self.storage = Storage(self._http, project_id)
         self.projects = Projects(self._http)
         self.api_keys = ApiKeys(self._http)
         self.quotas = Quotas(self._http)

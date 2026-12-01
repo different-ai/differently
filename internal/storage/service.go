@@ -55,6 +55,7 @@ type ledger struct {
 }
 
 type allocation struct {
+	OperationHistory    map[string]operationReceipt
 	WorkspaceGeneration int
 	WorkspaceRequest    string
 	HomeEpoch           string

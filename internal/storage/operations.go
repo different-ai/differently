@@ -25,6 +25,12 @@ type operationState struct {
 	Reserved        int64
 }
 
+type operationReceipt struct {
+	Operation api.StorageOperation
+	Retention string
+	Fallback  bool
+}
+
 type copyState struct {
 	api.StorageCopy
 	Fingerprint  string
@@ -41,7 +47,7 @@ func (s *Service) StartCopy(ctx context.Context, t Tenant, id, kind, pool, sourc
 		return out, api.Errorf(api.CodeInvalidRequest, "unsupported storage operation")
 	}
 	if sourceRetention == "" {
-		sourceRetention = api.StoragePurge
+		sourceRetention = api.StorageRetain
 	}
 	if sourceRetention != api.StoragePurge && sourceRetention != api.StorageRetain {
 		return out, api.Errorf(api.CodeInvalidRequest, "sourceRetention must be retain or purge")
@@ -55,6 +61,13 @@ func (s *Service) StartCopy(ctx context.Context, t Tenant, id, kind, pool, sourc
 		a, err := l.allocation(id)
 		if err != nil {
 			return err
+		}
+		if previous, ok := a.OperationHistory[opID]; ok {
+			if previous.Operation.Kind != kind || previous.Operation.Destination != pool || previous.Retention != sourceRetention || previous.Fallback != fallback {
+				return conflict("idempotency key already has a different storage operation")
+			}
+			out = previous.Operation
+			return nil
 		}
 		if a.Operation != nil && a.Operation.ID == opID {
 			state := a.OperationState
@@ -105,6 +118,16 @@ func (s *Service) StartCopy(ctx context.Context, t Tenant, id, kind, pool, sourc
 		now := s.now()
 		out = api.StorageOperation{ID: opID, Kind: kind, Status: "copying", Source: source.Name,
 			Destination: target.Name, CreatedAt: now}
+		if a.Operation != nil {
+			if len(a.OperationHistory) >= 64 {
+				return api.Errorf(api.CodeQuotaExceeded, "allocation operation record limit reached")
+			}
+			if a.OperationHistory == nil {
+				a.OperationHistory = make(map[string]operationReceipt)
+			}
+			a.OperationHistory[a.Operation.ID] = operationReceipt{Operation: *a.Operation,
+				Retention: a.OperationState.SourceRetention, Fallback: a.OperationState.FallbackHome}
+		}
 		a.Operation = &out
 		a.OperationState = &operationState{Key: key, TargetHash: target.Fingerprint, TargetPool: target.StoragePool,
 			SourceRetention: sourceRetention, FallbackHome: fallback, VersionID: vid, Copied: make(map[string]bool), Reserved: total}
@@ -119,10 +142,13 @@ func (s *Service) Operation(ctx context.Context, t Tenant, id, operationID strin
 	if err != nil {
 		return api.StorageOperation{}, err
 	}
-	if a.Operation == nil || a.Operation.ID != operationID {
-		return api.StorageOperation{}, missing("storage operation not found")
+	if a.Operation != nil && a.Operation.ID == operationID {
+		return *a.Operation, nil
 	}
-	return *a.Operation, nil
+	if past, ok := a.OperationHistory[operationID]; ok {
+		return past.Operation, nil
+	}
+	return api.StorageOperation{}, missing("storage operation not found")
 }
 
 // StepCopy copies one version at a time. An interrupted copy repeats the same
