@@ -9,6 +9,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -177,5 +180,35 @@ func TestFreestyleConnectBrowserSelectionAndRecovery(t *testing.T) {
 				t.Fatal("provider key leaked")
 			}
 		})
+	}
+}
+
+func TestFreestyleConnectIsolatesNPMAndProviderEnvironment(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX shell fixture")
+	}
+	dir := t.TempDir()
+	fakeNPX := `#!/bin/sh
+test "$npm_config_registry" = "https://registry.npmjs.org" || exit 1
+test "$npm_config_userconfig" != "$npm_config_globalconfig" || exit 2
+test "$FREESTYLE_DASHBOARD" = "https://dash.freestyle.sh" || exit 3
+test -z "$FREESTYLE_API_KEY$DIFFERENTLY_API_KEY" || exit 4
+test "$*" = "--yes --ignore-scripts --package=freestyle@` + freestyleVersion + ` -- freestyle --version" || exit 5
+printf '%s\n' "` + freestyleVersion + `"
+`
+	if err := os.WriteFile(filepath.Join(dir, "npx"), []byte(fakeNPX), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("FREESTYLE_API_KEY", "provider-fixture")
+	t.Setenv("DIFFERENTLY_API_KEY", "operator-fixture")
+	run, cleanup, err := newFreestyleCommand()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	version, err := run(context.Background(), nil, "--version")
+	if err != nil || strings.TrimSpace(string(version)) != freestyleVersion {
+		t.Fatalf("pinned CLI environment check failed: %v", err)
 	}
 }

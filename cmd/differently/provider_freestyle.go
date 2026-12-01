@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -41,7 +42,13 @@ func newFreestyleCommand() (freestyleCommand, func(), error) {
 	}
 	// Avoid the calling project's .env and npm config, including any provider
 	// overrides or admin credentials inherited by differently.
-	env := []string{"npm_config_registry=https://registry.npmjs.org", "npm_config_userconfig=" + os.DevNull, "npm_config_globalconfig=" + os.DevNull, "FREESTYLE_DASHBOARD=https://dash.freestyle.sh", "NO_COLOR=1"}
+	env := []string{
+		"npm_config_registry=https://registry.npmjs.org",
+		"npm_config_userconfig=" + filepath.Join(dir, "user.npmrc"),
+		"npm_config_globalconfig=" + filepath.Join(dir, "global.npmrc"),
+		"FREESTYLE_DASHBOARD=https://dash.freestyle.sh",
+		"NO_COLOR=1",
+	}
 	for _, k := range []string{"PATH", "HOME", "USERPROFILE", "SystemRoot", "ComSpec", "APPDATA", "LOCALAPPDATA", "TMPDIR", "TEMP", "TMP", "DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"} {
 		if v, ok := os.LookupEnv(k); ok {
 			env = append(env, k+"="+v)
