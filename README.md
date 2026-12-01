@@ -91,6 +91,11 @@ isolation**: it is for learning the API, CLI and SDKs, not for code you do
 not trust. Open the deployment summary with `differently summary`, or sign in to the
 built-in dashboard at <http://localhost:8080/dashboard/>.
 
+On `pre-release`, run `differently sandbox launch` for a guided launch in the
+terminal, or open **Launch sandbox** in `differently console`. Both show the
+connected pools, preview placement and give you a prompt to copy for an agent.
+[Guided launch and desktop access](docs/guides/quickstart.md#launch-a-sandbox-interactively)
+
 **With a coding agent.** Paste this into Claude Code, Codex, Cursor or any
 agent that can run commands:
 

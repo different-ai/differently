@@ -1,5 +1,6 @@
 import { mountSummary } from "/dashboard/summary.js";
 import { createNavigation } from "/dashboard/navigation.js";
+import { launchWizard } from "./launch.js";
 import { cloudAdmin } from "./cloud.js";
 const navigation = createNavigation(true);
 let page = "summary";
@@ -93,9 +94,10 @@ async function snapshot() {
   return s;
 }
 
+const wizard = launchWizard($("#launch"));
 const cloud = cloudAdmin({ table, esc });
 function navigate() {
-  const pages = { summary: "Summary", "setup-file": "Setup file", machine: "This machine", cloud: "Cloud resources", "cloud-secrets": "Cloud secrets" };
+  const pages = { summary: "Summary", launch: "Launch sandbox", "setup-file": "Setup file", machine: "This machine", cloud: "Cloud resources", "cloud-secrets": "Cloud secrets" };
   const hash = location.hash.slice(1);
   page = Object.hasOwn(pages, hash) ? hash : "summary";
   $("#place").textContent = pages[page];
@@ -106,6 +108,7 @@ function navigate() {
   if (page === "summary") mountSummary($("#summary"), snapshot);
   if (page === "setup-file") setup();
   if (page === "machine") machine();
+  if (page === "launch") wizard.open();
   if (page === "cloud") cloud.open();
   if (page !== "cloud-secrets") cloud.clearValue();
 }
@@ -126,7 +129,7 @@ $("#export-setup").addEventListener("click", async () => {
 $("#refresh-setup").addEventListener("click", setup);
 $("#refresh-machine").addEventListener("click", machine);
 navigation.update([]);
-if (["#setup-file", "#machine", "#cloud", "#cloud-secrets"].includes(location.hash)) {
+if (["#launch", "#setup-file", "#machine", "#cloud", "#cloud-secrets"].includes(location.hash)) {
   get("/v1/me").then(me => { navigation.update(me.scopes || []); navigation.select(page); }).catch(() => {});
 }
 window.addEventListener("hashchange", navigate);

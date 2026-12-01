@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Differently sandbox desktop</title>
+<style>
+  body { margin: 0; background: #171e29; color: white; font: 1rem system-ui; }
+  #screen { height: 100dvh; }
+  #status { position: absolute; top: 0; padding: .5rem; }
+</style>
+<div id="screen"></div>
+<div id="status" role="status">Connecting to desktop…</div>
+<script type="module">
+  import RFB from "./core/rfb.js";
+  // Keep the gateway's route prefix and query when connecting to the bridge.
+  const url = new URL(location.href);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  url.pathname = url.pathname.replace(/viewer\.html$/, "websockify");
+  const status = document.getElementById("status");
+  const desktop = new RFB(document.getElementById("screen"), url.toString());
+  desktop.scaleViewport = true;
+  desktop.addEventListener("connect", () => { status.textContent = ""; });
+  desktop.addEventListener("disconnect", () => { status.textContent = "Desktop disconnected."; });
+</script>
+</html>

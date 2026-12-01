@@ -4,9 +4,10 @@
 # extra tools are what Fast Sandbox guest init expects in a template image.
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    xvfb openbox x11vnc chromium websockify procps ca-certificates fonts-dejavu-core \
+    xvfb openbox x11vnc chromium websockify novnc procps ca-certificates fonts-dejavu-core \
     netcat-openbsd curl tini python3 \
     && rm -rf /var/lib/apt/lists/*
+COPY viewer.html /usr/share/novnc/viewer.html
 COPY start-desktop.sh /usr/local/bin/start-desktop
 RUN chmod 0755 /usr/local/bin/start-desktop
 CMD ["/usr/local/bin/start-desktop", "--wait"]
