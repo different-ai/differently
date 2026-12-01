@@ -259,7 +259,7 @@ func newRoot() *cobra.Command {
 	root.PersistentFlags().StringVarP(&flagOutput, "output", "o", "table", "output format: table or json")
 	root.AddCommand(runCmd(), loginCmd(), sandboxCmd(), projectCmd(), keyCmd(), usageCmd(), adminCmd(), doctorCmd(), discoverCmd(), cloudCmd(), setupCmd(), consoleCmd(), gatewayCmd(), diffCmd(), applyCmd(),
 		&cobra.Command{Use: "whoami", Short: "Show the current key", RunE: func(*cobra.Command, []string) error { return raw("GET", "/v1/me", nil) }},
-		capabilitiesCmd(), templatesCmd(),
+		capabilitiesCmd(), templatesCmd(), workspaceCmd(),
 	)
 	return root
 }
@@ -424,15 +424,19 @@ func loginProject(c context.Context, cl *client.Client, me whoami, named, rememb
 func sandboxCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "sandbox", Aliases: []string{"sb", "sandboxes"}, Short: "Create, use and delete sandboxes"}
 	var (
-		profile, template, class, strategy, external, fromSnapshot string
-		cpu, mem, disk, ttl, idle                                  int
-		wait                                                       bool
-		envs, labels, caps, pools, attests                         []string
+		profile, template, class, strategy, external, fromSnapshot, metadataFile string
+		cpu, mem, disk, ttl, idle                                                int
+		wait                                                                     bool
+		envs, labels, caps, pools, attests                                       []string
 	)
 	create := &cobra.Command{
 		Use: "create", Short: "Create a sandbox",
 		RunE: func(*cobra.Command, []string) error {
 			req := api.CreateSandboxRequest{ProjectID: load().Project, Profile: profile, Template: template, FromSnapshot: fromSnapshot, Classification: class, TTLSeconds: ttl, Capabilities: caps, IdleTimeoutSeconds: idle}
+			var err error
+			if req.Metadata, err = readMetadata(metadataFile); err != nil {
+				return err
+			}
 			if cpu > 0 || mem > 0 || disk > 0 {
 				req.Resources = &api.Resources{CPU: cpu, MemoryMiB: mem, DiskGiB: disk}
 			}
@@ -456,6 +460,7 @@ func sandboxCmd() *cobra.Command {
 	f := create.Flags()
 	f.StringVar(&profile, "profile", "", "resource profile (see GET /v1/profiles)")
 	f.StringVar(&template, "template", "", "template to boot (see: differently templates)")
+	f.StringVar(&metadataFile, "metadata", "", "JSON object file for caller metadata")
 	f.StringVar(&fromSnapshot, "from-snapshot", "", "start from this snapshot (snp_...), on the pool that holds it")
 	f.StringVar(&class, "classification", "", "data classification, e.g. private-only")
 	f.IntVar(&cpu, "cpu", 0, "vCPUs")

@@ -32,6 +32,7 @@ import (
 	"github.com/different-ai/differently/internal/stacks"
 	"github.com/different-ai/differently/internal/store"
 	"github.com/different-ai/differently/internal/version"
+	"github.com/different-ai/differently/internal/workspace"
 	"github.com/different-ai/differently/pkg/adapter"
 	"github.com/different-ai/differently/pkg/api"
 )
@@ -50,7 +51,8 @@ type Server struct {
 	Secrets *secrets.Box
 	// Stacks probes the application stacks this installation watches. Its
 	// loop (Stacks.Run) is started by the caller.
-	Stacks *stacks.Manager
+	Stacks     *stacks.Manager
+	Workspaces *workspace.Repository
 	// ActivityBeat is how often a call still running in a sandbox counts as
 	// activity.
 	ActivityBeat time.Duration
@@ -80,6 +82,9 @@ func New(cfg config.Config, st store.Store, pm *pools.Manager, sch *scheduler.Sc
 // config-declared pools. In dev mode it also creates a default organization
 // and project and writes a local operator token file.
 func (s *Server) Bootstrap(ctx context.Context) error {
+	if err := s.configureWorkspaces(); err != nil {
+		return err
+	}
 	if (s.gatewayDomain != "" || s.gatewayCredential != "") && !s.gatewayEnabled() {
 		return fmt.Errorf("sandbox gateway requires DIFFERENTLY_GATEWAY_DOMAIN and a dedicated DIFFERENTLY_GATEWAY_CREDENTIAL of at least 32 characters")
 	}
@@ -199,6 +204,7 @@ func (s *Server) Handler() http.Handler {
 
 	authed("GET /v1/me", s.me)
 	s.sandboxRoutes(authed)
+	s.workspaceRoutes(authed, public)
 	s.tenancyRoutes(authed)
 	s.adminRoutes(authed)
 	return s.recover(s.cors(mux))

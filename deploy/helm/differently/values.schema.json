@@ -264,6 +264,20 @@
       "additionalProperties": false,
       "properties": {
         "publicURL": {"type": "string", "pattern": "^$|^https?://"},
+        "workspaces": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["endpoint", "bucket", "prefix", "credentialRef"],
+          "properties": {
+            "endpoint": {"type": "string", "pattern": "^https?://"},
+            "bucket": {"type": "string", "minLength": 1},
+            "prefix": {"type": "string", "minLength": 1},
+            "region": {"type": "string", "minLength": 1},
+            "credentialRef": {"type": "string", "pattern": "^(env|file|secret):.+"},
+            "relayPools": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true},
+            "allowInsecureHTTP": {"type": "boolean"}
+          }
+        },
         "store": {
           "type": "object",
           "additionalProperties": false,

@@ -161,6 +161,7 @@ func (s *Server) resolvePortRoute(w http.ResponseWriter, r *http.Request) {
 	route := rec.PortRoutes[port]
 	now := s.now()
 	if err != nil || !activePortSandbox(rec, now) || !now.Before(route.ExpiresAt) ||
+		s.workspaceAccess(ctx, rec) != nil ||
 		!hmac.Equal([]byte(req.Token), []byte(routeToken(label, route))) {
 		w.WriteHeader(http.StatusNotFound)
 		return

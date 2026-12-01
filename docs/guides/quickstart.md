@@ -102,6 +102,9 @@ To use a deployed sandbox platform from your own app, follow the
 [project client guide](project-client.md) for scoped credentials, placement
 and the two-cloud web sample.
 
+For a directory that needs to survive replacement or a move between pools,
+follow the [portable workspace guide](workspaces.md).
+
 ## A longer tour
 
 A sandbox you keep, with files, a fork and the placement decision:

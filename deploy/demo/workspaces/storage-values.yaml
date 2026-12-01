@@ -1,0 +1,21 @@
+# Example overlay for an existing S3-compatible service.
+# Replace the endpoint, bucket, prefix, and Secret before applying.
+config:
+  workspaces:
+    endpoint: https://objects.example.com
+    bucket: differently-workspaces
+    prefix: workspaces
+    region: us-east-1
+    credentialRef: env:DIFFERENTLY_WORKSPACE_S3
+    relayPools:
+      - azure
+      - daytona
+      - freestyle
+server:
+  # Combine this entry with any pool Secret references in your other overlays.
+  extraEnv:
+    - name: DIFFERENTLY_WORKSPACE_S3
+      valueFrom:
+        secretKeyRef:
+          name: differently-workspaces
+          key: s3

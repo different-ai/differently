@@ -319,6 +319,7 @@ class Sandboxes:
         ttl_seconds: Optional[int] = None,
         env: Optional[Mapping[str, str]] = None,
         labels: Optional[Mapping[str, str]] = None,
+        metadata: Optional[Mapping[str, Any]] = None,
         priority: Optional[int] = None,
         from_snapshot: Optional[str] = None,
         idle_timeout_seconds: Optional[int] = None,
@@ -352,6 +353,8 @@ class Sandboxes:
             max_paused_seconds=max_paused_seconds,
             preemptible=preemptible,
         )
+        if metadata is not None:
+            body["metadata"] = dict(metadata)
         info = self._http.json(
             "POST",
             "/v1/sandboxes",

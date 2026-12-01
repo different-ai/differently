@@ -7,7 +7,7 @@ TypedDict so editors can complete them. Timestamps are RFC 3339 strings.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, Generic, List, Literal, Optional, TypedDict, TypeVar
+from typing import Any, Dict, Generic, List, Literal, Optional, TypedDict, TypeVar
 
 T = TypeVar("T")
 
@@ -97,6 +97,8 @@ class SandboxInfo(_SandboxRequired, total=False):
     trust: str
     region: str
     labels: Dict[str, str]
+    metadata: Dict[str, Any]
+    workspaceId: str
     envKeys: List[str]
     ttlSeconds: int
     expiresAt: str
@@ -583,3 +585,101 @@ class Page(Generic[T]):
 
     items: List[T] = field(default_factory=list)
     next_cursor: Optional[str] = None
+
+
+class WorkspaceFile(TypedDict):
+    path: str
+    size: int
+    mode: int
+    sha256: str
+
+
+class WorkspaceManifest(TypedDict):
+    version: Literal[1]
+    files: List[WorkspaceFile]
+
+
+class WorkspaceSeedRef(TypedDict):
+    name: str
+    version: str
+
+
+class WorkspaceSeed(WorkspaceSeedRef, total=False):
+    manifest: WorkspaceManifest
+    publishedAt: str
+
+
+class WorkspaceBlobURL(TypedDict, total=False):
+    url: str
+    headers: Dict[str, str]
+
+
+class WorkspaceSeedUpload(TypedDict, total=False):
+    seed: WorkspaceSeed
+    uploads: Dict[str, WorkspaceBlobURL]
+
+
+class WorkspaceCreateRequest(TypedDict, total=False):
+    directory: str
+    template: str
+    projectId: str
+    classification: str
+    metadata: Dict[str, Any]
+    seed: WorkspaceSeedRef
+    checkpointIntervalSeconds: int
+
+
+class WorkspaceCheckpoint(TypedDict):
+    id: str
+    generation: int
+    committedAt: str
+    uploadedBlobs: int
+    reusedBlobs: int
+    uploadedBytes: int
+    reusedBytes: int
+
+
+class Workspace(WorkspaceCreateRequest, total=False):
+    id: str
+    generation: int
+    status: str
+    sandboxId: str
+    operationId: str
+    checkpoint: WorkspaceCheckpoint
+
+
+class WorkspaceOperationRequest(TypedDict, total=False):
+    pool: str
+    resources: Resources
+    quiesced: bool
+    sandboxMetadata: Dict[str, Any]
+
+
+class WorkspaceOperation(TypedDict, total=False):
+    id: str
+    workspaceId: str
+    kind: str
+    status: str
+    generation: int
+    pool: str
+    sourceSandboxId: str
+    destinationSandboxId: str
+    checkpointId: str
+    error: str
+    createdAt: str
+    finishedAt: str
+    restoredBytes: int
+
+
+class WorkspaceUsage(TypedDict, total=False):
+    workspaceId: str
+    projectId: str
+    sandboxId: str
+    metadata: Dict[str, Any]
+    files: int
+    logicalBytes: int
+    retainedBytes: int
+    uploadedBytes: int
+    reusedBytes: int
+    restoredBytes: int
+    lastCheckpointAt: str

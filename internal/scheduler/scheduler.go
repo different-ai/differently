@@ -477,6 +477,9 @@ func (s *Scheduler) startProvisioning(ctx context.Context) {
 		return
 	}
 	for _, rec := range recs {
+		if rec.WorkspaceID != "" && rec.BackendRef != "" {
+			continue // the workspace worker owns the remaining readiness checks
+		}
 		if !s.claim(rec.ID) {
 			continue
 		}
@@ -546,6 +549,9 @@ func (s *Scheduler) provision(ctx context.Context, rec store.SandboxRecord) {
 		if r.Status != api.StatusProvisioning {
 			return nil // deleted while provisioning: the terminator now has the ref
 		}
+		if r.WorkspaceID != "" {
+			return nil // the workspace worker verifies the directory before publishing readiness
+		}
 		r.Status, r.StatusReason, r.UpdatedAt = api.StatusRunning, "", now
 		if r.StartedAt == nil {
 			r.StartedAt = &now
@@ -561,6 +567,29 @@ func (s *Scheduler) provision(ctx context.Context, rec store.SandboxRecord) {
 		metrics.Transitions.WithLabelValues(string(api.StatusRunning), rec.Pool).Inc()
 		s.Audit.Record(ctx, api.AuditEvent{Actor: "scheduler", OrgID: out.OrgID, ProjectID: out.ProjectID, Action: "sandbox.running", Resource: out.ID, Details: map[string]string{"pool": out.Pool, "backendRef": inst.Ref}})
 	}
+}
+
+// WorkspaceReady releases a restored workspace sandbox to the normal API.
+func (s *Scheduler) WorkspaceReady(ctx context.Context, sandboxID, workspaceID string) (store.SandboxRecord, error) {
+	return s.Store.UpdateSandbox(ctx, sandboxID, func(r *store.SandboxRecord) error {
+		if r.WorkspaceID != workspaceID {
+			return api.Errorf(api.CodeConflict, "sandbox belongs to another workspace")
+		}
+		if r.Status == api.StatusRunning {
+			return nil
+		}
+		if r.Status != api.StatusProvisioning || r.BackendRef == "" {
+			return api.Errorf(api.CodeInvalidState, "restored sandbox is no longer provisioning")
+		}
+		now := s.Now()
+		r.Status, r.StatusReason, r.UpdatedAt = api.StatusRunning, "", now
+		r.StartedAt, r.RunningSince = &now, &now
+		if r.TTLSeconds > 0 {
+			exp := now.Add(time.Duration(r.TTLSeconds) * time.Second)
+			r.ExpiresAt = &exp
+		}
+		return nil
+	})
 }
 
 // retry requeues after a provisioning failure or fails the sandbox once
@@ -901,6 +930,9 @@ func (s *Scheduler) reconcilePool(ctx context.Context, pool string, a adapter.Ex
 					}
 					adopted = true
 					r.BackendRef = in.Ref
+					if r.WorkspaceID != "" {
+						return nil // the workspace worker still has to verify the directory
+					}
 					r.Status, r.RunningSince, r.UpdatedAt = api.StatusRunning, &now, now
 					if r.StartedAt == nil {
 						r.StartedAt = &now

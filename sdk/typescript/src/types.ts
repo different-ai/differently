@@ -85,6 +85,7 @@ export interface CreateSandboxParams {
   maxPausedSeconds?: number;
   /** false keeps the scheduler from pausing this sandbox to make room on a full pool. Default true. */
   preemptible?: boolean;
+  metadata?: Record<string, unknown>;
 }
 
 /** Body of POST /v1/sandboxes/preview: a create request, asked about `count` times. */
@@ -189,6 +190,8 @@ export interface SandboxInfo {
   startedAt?: string;
   endedAt?: string;
   decision?: PlacementDecision;
+  metadata?: Record<string, unknown>;
+  workspaceId?: string;
 }
 
 export interface PlacementDecision {
@@ -820,4 +823,73 @@ export interface VersionInfo {
 export interface Page<T> {
   items: T[];
   nextCursor?: string;
+}
+
+export interface WorkspaceManifest {
+  version: 1;
+  files: { path: string; size: number; mode: number; sha256: string }[];
+}
+
+export interface WorkspaceSeedRef { name: string; version: string }
+export interface WorkspaceSeed extends WorkspaceSeedRef { manifest: WorkspaceManifest; publishedAt?: string }
+export interface WorkspaceSeedUpload {
+  seed: WorkspaceSeed;
+  uploads?: Record<string, { url: string; headers?: Record<string, string> }>;
+}
+
+export interface WorkspaceCreateRequest {
+  projectId?: string;
+  directory: string;
+  template: string;
+  classification?: string;
+  seed?: WorkspaceSeedRef;
+  checkpointIntervalSeconds?: number;
+  metadata?: Record<string, unknown>;
+}
+
+export interface Workspace extends WorkspaceCreateRequest {
+  id: string;
+  projectId: string;
+  generation: number;
+  status: "detached" | "ready" | "restoring";
+  sandboxId?: string;
+  operationId?: string;
+  checkpoint?: { id: string; generation: number; committedAt: string; uploadedBlobs: number; reusedBlobs: number; uploadedBytes: number; reusedBytes: number };
+}
+
+export interface WorkspaceOperationRequest {
+  pool?: string;
+  resources?: Partial<Resources>;
+  quiesced?: boolean;
+  sandboxMetadata?: Record<string, unknown>;
+}
+
+export interface WorkspaceOperation {
+  id: string;
+  workspaceId: string;
+  kind: "attach" | "checkpoint" | "move" | "recover";
+  status: "capturing" | "submitting" | "restoring" | "fencing" | "activating" | "discarding" | "succeeded" | "failed";
+  generation: number;
+  sourceSandboxId?: string;
+  destinationSandboxId?: string;
+  pool?: string;
+  checkpointId?: string;
+  error?: string;
+  createdAt: string;
+  finishedAt?: string;
+  restoredBytes?: number;
+}
+
+export interface WorkspaceUsage {
+  workspaceId: string;
+  projectId: string;
+  sandboxId?: string;
+  metadata?: Record<string, unknown>;
+  files: number;
+  logicalBytes: number;
+  retainedBytes: number;
+  uploadedBytes: number;
+  reusedBytes: number;
+  restoredBytes: number;
+  lastCheckpointAt?: string;
 }

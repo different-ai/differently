@@ -29,6 +29,7 @@ type Config struct {
 	Store           StoreConfig          `json:"store"`
 	Auth            AuthConfig           `json:"auth"`
 	Secrets         SecretsConfig        `json:"secrets"`
+	Workspaces      *WorkspaceConfig     `json:"workspaces,omitempty"`
 	Defaults        Defaults             `json:"defaults"`
 	Classifications []api.Classification `json:"classifications"`
 	Profiles        []api.Profile        `json:"profiles"`
@@ -41,6 +42,18 @@ type Config struct {
 	Metrics         MetricsConfig        `json:"metrics"`
 	Dashboard       DashboardConfig      `json:"dashboard"`
 	CORS            CORSConfig           `json:"cors"`
+}
+
+// WorkspaceConfig enables portable workspace storage. RelayPools use backend
+// file operations for the data path and require no sandbox access to S3.
+type WorkspaceConfig struct {
+	Endpoint          string   `json:"endpoint"`
+	Bucket            string   `json:"bucket"`
+	Prefix            string   `json:"prefix"`
+	Region            string   `json:"region,omitempty"`
+	CredentialRef     string   `json:"credentialRef"`
+	RelayPools        []string `json:"relayPools,omitempty"`
+	AllowInsecureHTTP bool     `json:"allowInsecureHTTP,omitempty"`
 }
 
 // StoreConfig selects persistence.
@@ -492,6 +505,19 @@ func (c Config) Validate() error {
 	}
 	var errs []error
 	bad := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+	if w := c.Workspaces; w != nil {
+		u, err := url.Parse(w.Endpoint)
+		if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
+			(u.Path != "" && u.Path != "/") || (u.Scheme != "https" && !(u.Scheme == "http" && (w.AllowInsecureHTTP || u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost"))) {
+			bad("workspaces.endpoint must be an HTTPS origin, or use explicitly enabled HTTP on a private pilot network")
+		}
+		if w.Bucket == "" || strings.ContainsAny(w.Bucket, "/\\ \t\r\n") || w.Prefix == "" || strings.ContainsAny(w.Prefix, "/\\ \t\r\n") || w.Prefix == "." || w.Prefix == ".." {
+			bad("workspaces needs a bucket and a single nonempty prefix")
+		}
+		if ParseCredentialRef(w.CredentialRef).String() == "" {
+			bad("workspaces.credentialRef must be an env:, file: or secret: reference")
+		}
+	}
 	for name, d := range map[string]int{"maxRunSeconds": c.Defaults.MaxRunSeconds, "maxPausedSeconds": c.Defaults.MaxPausedSeconds} {
 		if d != 0 && d < 60 {
 			bad("defaults.%s must be 0 (off) or at least 60, not %d", name, d)
