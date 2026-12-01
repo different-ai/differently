@@ -7,6 +7,9 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strings"
+
+	"github.com/different-ai/differently/internal/storage"
 	"time"
 
 	"github.com/different-ai/differently/internal/auth"
@@ -41,6 +44,11 @@ func (s *Server) workspaceStart(kind string) handlerFunc {
 		if err != nil {
 			return err
 		}
+		if ws.StorageID != "" {
+			if err := p.Require(auth.ScopeStorageWrite); err != nil {
+				return err
+			}
+		}
 		var req api.WorkspaceOperationRequest
 		if err := decode(r, &req); err != nil {
 			return err
@@ -51,12 +59,15 @@ func (s *Server) workspaceStart(kind string) handlerFunc {
 		}
 		opID := "wop_" + workspace.SHA([]byte(ws.ID + "\n" + key))[:40]
 		if past, found := ws.Operations[opID]; found {
-			if past.Kind != kind || past.Pool != req.Pool || !reflect.DeepEqual(past.Resources, req.Resources) ||
+			if past.Kind != kind || past.Pool != req.Pool || past.ReadCopy != req.ReadCopy || !reflect.DeepEqual(past.Resources, req.Resources) ||
 				!reflect.DeepEqual(past.SandboxMetadata, req.SandboxMetadata) {
 				return api.Errorf(api.CodeConflict, "idempotency key already has a different workspace request")
 			}
 			writeJSON(w, http.StatusAccepted, past.WorkspaceOperation)
 			return nil
+		}
+		if ws.Status == "storage-detached" {
+			return api.Errorf(api.CodeInvalidState, "workspace storage was detached")
 		}
 		if ws.OperationID != "" {
 			return api.Errorf(api.CodeConflict, "a workspace operation is already running")
@@ -89,9 +100,12 @@ func (s *Server) prepareWorkspaceOperation(ctx context.Context, p auth.Principal
 	active := source.ID != "" && !source.Status.Terminal()
 	op := workspace.Operation{WorkspaceOperation: api.WorkspaceOperation{
 		ID: opID, WorkspaceID: ws.ID, Kind: kind, Generation: ws.Generation, Source: source.ID,
-		CreatedAt: s.now(), Pool: req.Pool, Status: "submitting",
+		CreatedAt: s.now(), Pool: req.Pool, Status: "submitting", ReadCopy: req.ReadCopy,
 	}, Resources: req.Resources, SandboxMetadata: req.SandboxMetadata}
 
+	if req.ReadCopy != "" && (ws.StorageID == "" || kind == "checkpoint") {
+		return op, api.Errorf(api.CodeInvalidRequest, "readCopy requires a restore of an allocated workspace")
+	}
 	switch kind {
 	case "checkpoint":
 		if req.Pool != "" || req.Resources != nil || len(req.SandboxMetadata) != 0 {
@@ -118,7 +132,7 @@ func (s *Server) prepareWorkspaceOperation(ctx context.Context, p auth.Principal
 		if active {
 			return op, api.Errorf(api.CodeConflict, "wait for the previous sandbox to end before recovering")
 		}
-		if ws.Checkpoint == nil && ws.Seed == nil {
+		if ws.Checkpoint == nil && ws.Seed == nil && ws.StorageID == "" {
 			return op, api.Errorf(api.CodeInvalidState, "workspace has no committed checkpoint or seed")
 		}
 	}
@@ -145,6 +159,31 @@ func (s *Server) workspaceDestination(ctx context.Context, p auth.Principal, ws 
 		Resources: op.Resources, Capabilities: []string{adapter.FeatureExec, adapter.FeatureFiles}, Placement: &api.Placement{AllowedPools: []string{op.Pool}},
 		IdleTimeoutSeconds: -1, MaxRunSeconds: -1, Preemptible: &no, Metadata: op.SandboxMetadata,
 	}
+	if ws.StorageID != "" {
+		if s.Storage == nil {
+			return store.SandboxRecord{}, store.Admission{}, api.Errorf(api.CodeProviderUnavailable, "workspace allocation is unavailable")
+		}
+		t, err := s.workspaceStorageTenant(ctx, ws.Tenant)
+		if err != nil {
+			return store.SandboxRecord{}, store.Admission{}, err
+		}
+		a, err := s.Storage.Get(ctx, t, ws.StorageID)
+		if err != nil {
+			return store.SandboxRecord{}, store.Admission{}, err
+		}
+		if a.Status != "active" || a.WorkspaceID != ws.ID {
+			return store.SandboxRecord{}, store.Admission{}, api.Errorf(api.CodeConflict, "storage allocation is not active for this workspace")
+		}
+		if a.CoLocation == "require" {
+			target, err := s.Store.GetPool(ctx, op.Pool)
+			if err != nil {
+				return store.SandboxRecord{}, store.Admission{}, err
+			}
+			if !strings.EqualFold(target.Region, storage.StorageRegion(a.Home)) {
+				return store.SandboxRecord{}, store.Admission{}, api.Errorf(api.CodeNoEligiblePool, "compute requires co-location with the writable storage home")
+			}
+		}
+	}
 	rec, err := s.buildSandbox(ctx, p, req)
 	if err != nil {
 		return rec, store.Admission{}, err
@@ -168,7 +207,7 @@ func (s *Server) workspaceDestination(ctx context.Context, p auth.Principal, ws 
 
 func (s *Server) reserveWorkspaceOperation(ctx context.Context, expected workspace.Record, op workspace.Operation) error {
 	_, err := s.Workspaces.Update(ctx, expected.Tenant, expected.ID, func(ws *workspace.Record) error {
-		if ws.OperationID != "" || ws.Generation != expected.Generation || ws.SandboxID != expected.SandboxID {
+		if ws.Status == "storage-detached" || ws.OperationID != "" || ws.Generation != expected.Generation || ws.SandboxID != expected.SandboxID {
 			return workspace.ErrChanged
 		}
 		if ws.Operations == nil {
@@ -321,7 +360,15 @@ func (s *Server) performWorkspaceStep(ctx context.Context, ws workspace.Record, 
 		if err != nil {
 			return err
 		}
-		m, err := s.Workspaces.Capture(ctx, ws, op.ID, worker)
+		var m api.WorkspaceManifest
+		if ws.StorageID != "" {
+			if s.Storage == nil {
+				return api.Errorf(api.CodeProviderUnavailable, "workspace allocation is unavailable")
+			}
+			m, err = s.captureAllocated(ctx, ws, op, worker)
+		} else {
+			m, err = s.Workspaces.Capture(ctx, ws, op.ID, worker)
+		}
 		if err != nil {
 			return err
 		}
@@ -364,7 +411,14 @@ func (s *Server) performWorkspaceStep(ctx context.Context, ws workspace.Record, 
 		if instance.State != adapter.StateRunning {
 			return api.Errorf(api.CodeInvalidState, "destination runtime never became ready")
 		}
-		restored, err = s.Workspaces.Restore(ctx, ws, worker)
+		if ws.StorageID != "" {
+			if s.Storage == nil {
+				return api.Errorf(api.CodeProviderUnavailable, "workspace allocation is unavailable")
+			}
+			restored, err = s.restoreAllocated(ctx, ws, op, worker)
+		} else {
+			restored, err = s.Workspaces.Restore(ctx, ws, worker)
+		}
 		if err != nil {
 			return err
 		}
@@ -494,20 +548,42 @@ func (s *Server) completeWorkspace(ctx context.Context, previous workspace.Recor
 	if current.OperationID != opID || op.Status != "capturing" || !s.now().Before(op.LeaseUntil) {
 		return op, api.Errorf(api.CodeConflict, "workspace transfer no longer accepts callbacks")
 	}
-	counts, err := s.Workspaces.VerifyUploads(ctx, current.Tenant, opID, manifest)
-	if err != nil {
-		return op, err
+	var uploaded, reused int
+	var uploadedBytes, reusedBytes int64
+	if current.StorageID != "" {
+		if s.Storage == nil {
+			return op, api.Errorf(api.CodeProviderUnavailable, "workspace allocation is unavailable")
+		}
+		t, err := s.workspaceStorageTenant(ctx, current.Tenant)
+		if err != nil {
+			return op, err
+		}
+		v, err := s.Storage.VersionByKey(ctx, t, current.StorageID, opID)
+		if err != nil {
+			return op, err
+		}
+		if !reflect.DeepEqual(manifest, *v.Manifest) {
+			return op, api.Errorf(api.CodeConflict, "verified storage version differs from workspace manifest")
+		}
+		uploaded, uploadedBytes = len(manifest.Files), v.Bytes
+	} else {
+		counts, err := s.Workspaces.VerifyUploads(ctx, current.Tenant, opID, manifest)
+		if err != nil {
+			return op, err
+		}
+		uploaded, reused, uploadedBytes, reusedBytes = counts.Uploaded, counts.Reused, counts.UploadedBytes, counts.ReusedBytes
+		if err := s.Workspaces.SaveManifest(ctx, current.Tenant, current.ID, opID, manifest); err != nil {
+			return op, err
+		}
 	}
-	if err := s.Workspaces.SaveManifest(ctx, current.Tenant, current.ID, opID, manifest); err != nil {
-		return op, err
-	}
+
 	err = s.updateWorkspaceStep(ctx, current, op, func(ws *workspace.Record, item *workspace.Operation) {
 		now := s.now()
 		ws.Checkpoint = &api.WorkspaceCheckpoint{
-			ID: opID, Generation: op.Generation, CommittedAt: now, Uploaded: counts.Uploaded, Reused: counts.Reused,
-			UploadedBytes: counts.UploadedBytes, ReusedBytes: counts.ReusedBytes,
+			ID: opID, Generation: op.Generation, CommittedAt: now, Uploaded: uploaded, Reused: reused,
+			UploadedBytes: uploadedBytes, ReusedBytes: reusedBytes,
 		}
-		item.UploadedBytes, item.ReusedBytes = counts.UploadedBytes, counts.ReusedBytes
+		item.UploadedBytes, item.ReusedBytes = uploadedBytes, reusedBytes
 		item.Checkpoint, item.LeaseUntil = opID, time.Time{}
 		item.ManifestHash = hash
 		if item.Kind == "checkpoint" {
@@ -518,7 +594,7 @@ func (s *Server) completeWorkspace(ctx context.Context, previous workspace.Recor
 		}
 		op = *item
 	})
-	if err == nil {
+	if err == nil && current.StorageID == "" {
 		s.Workspaces.CleanUploads(ctx, current.Tenant, opID, manifest)
 	} else if errors.Is(err, workspaceWait) || errors.Is(err, workspace.ErrChanged) {
 		latest, loadErr := s.Workspaces.Load(ctx, current.Tenant, current.ID)

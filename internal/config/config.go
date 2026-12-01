@@ -29,6 +29,7 @@ type Config struct {
 	Store           StoreConfig          `json:"store"`
 	Auth            AuthConfig           `json:"auth"`
 	Secrets         SecretsConfig        `json:"secrets"`
+	Storage         *StorageConfig       `json:"storage,omitempty"`
 	Workspaces      *WorkspaceConfig     `json:"workspaces,omitempty"`
 	Defaults        Defaults             `json:"defaults"`
 	Classifications []api.Classification `json:"classifications"`
@@ -493,6 +494,11 @@ func (c Config) Validate() error {
 	}
 	var errs []error
 	bad := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+	if c.Storage != nil {
+		if err := c.Storage.Validate(); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	if w := c.Workspaces; w != nil {
 		if err := w.Validate(); err != nil {
 			errs = append(errs, err)

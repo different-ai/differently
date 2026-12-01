@@ -30,6 +30,7 @@ import (
 	"github.com/different-ai/differently/internal/scheduler"
 	"github.com/different-ai/differently/internal/secrets"
 	"github.com/different-ai/differently/internal/stacks"
+	"github.com/different-ai/differently/internal/storage"
 	"github.com/different-ai/differently/internal/store"
 	"github.com/different-ai/differently/internal/version"
 	"github.com/different-ai/differently/internal/workspace"
@@ -53,6 +54,7 @@ type Server struct {
 	// loop (Stacks.Run) is started by the caller.
 	Stacks     *stacks.Manager
 	Workspaces *workspace.Repository
+	Storage    *storage.Service
 	// ActivityBeat is how often a call still running in a sandbox counts as
 	// activity.
 	ActivityBeat time.Duration
@@ -83,6 +85,9 @@ func New(cfg config.Config, st store.Store, pm *pools.Manager, sch *scheduler.Sc
 // and project and writes a local operator token file.
 func (s *Server) Bootstrap(ctx context.Context) error {
 	if err := s.configureWorkspaces(ctx); err != nil {
+		return err
+	}
+	if err := s.configureStorage(ctx); err != nil {
 		return err
 	}
 	if (s.gatewayDomain != "" || s.gatewayCredential != "") && !s.gatewayEnabled() {
@@ -205,6 +210,7 @@ func (s *Server) Handler() http.Handler {
 	authed("GET /v1/me", s.me)
 	s.sandboxRoutes(authed)
 	s.workspaceRoutes(authed, public)
+	s.storageRoutes(authed)
 	s.tenancyRoutes(authed)
 	s.adminRoutes(authed)
 	return s.recover(s.cors(mux))

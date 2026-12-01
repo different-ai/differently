@@ -8,8 +8,11 @@ import (
 	"github.com/different-ai/differently/internal/auth"
 	"github.com/different-ai/differently/internal/policy"
 	"github.com/different-ai/differently/internal/scheduler"
+	"github.com/different-ai/differently/internal/storage"
 	"github.com/different-ai/differently/internal/store"
+	"github.com/different-ai/differently/internal/workspace"
 	"github.com/different-ai/differently/pkg/api"
+	"strings"
 )
 
 // previewSandbox answers what POST /v1/sandboxes would do with the same body
@@ -38,6 +41,36 @@ func (s *Server) previewSandbox(w http.ResponseWriter, r *http.Request, p auth.P
 		return api.Errorf(api.CodeInvalidRequest, "count must be between 1 and %d", api.MaxPreviewCount)
 	}
 	ctx := r.Context()
+	var allocated api.StorageAllocation
+	var storageTenant storage.Tenant
+	if req.WorkspaceID != "" {
+		if err := p.Require(auth.ScopeStorageRead); err != nil {
+			return err
+		}
+		if s.Workspaces == nil || s.Storage == nil {
+			return api.Errorf(api.CodeUnsupportedOperation, "workspace allocations are disabled")
+		}
+		org, project, err := s.resolveProject(ctx, p, req.ProjectID)
+		if err != nil {
+			return err
+		}
+		ws, err := s.Workspaces.Load(ctx, workspace.Tenant{Org: org.ID, Project: project.ID}, req.WorkspaceID)
+		if err != nil {
+			return workspaceStorageError(err)
+		}
+		if ws.StorageID == "" {
+			return api.Errorf(api.CodeInvalidRequest, "workspace does not have a storage allocation")
+		}
+		if (req.Template != "" && req.Template != ws.Template) || (req.Classification != "" && req.Classification != ws.Classification) {
+			return api.Errorf(api.CodeInvalidRequest, "workspace requires its configured template and classification")
+		}
+		req.ProjectID, req.Template, req.Classification = project.ID, ws.Template, ws.Classification
+		storageTenant = storage.Tenant{Org: org.ID, Project: project.ID, Limit: project.Quota.MaxStorageBytes}
+		allocated, err = s.Storage.Get(ctx, storageTenant, ws.StorageID)
+		if err != nil {
+			return err
+		}
+	}
 	rec, err := s.buildSandbox(ctx, p, req.CreateSandboxRequest)
 	if err != nil {
 		return err
@@ -63,6 +96,33 @@ func (s *Server) previewSandbox(w http.ResponseWriter, r *http.Request, p auth.P
 			Template: rec.Template, Profile: rec.Profile, Resources: rec.Resources, Capabilities: rec.Capabilities,
 			Classification: rec.Classification, TTLSeconds: rec.TTLSeconds, ProjectID: rec.ProjectID,
 		},
+	}
+	if allocated.ID != "" {
+		computePool := res.Decision.Pool
+		if computePool == "" {
+			for _, candidate := range res.Decision.Candidates {
+				if candidate.Eligible {
+					computePool = candidate.Pool
+					break
+				}
+			}
+		}
+		for _, candidate := range in.Pools {
+			if candidate.Pool.Name != computePool {
+				continue
+			}
+			locality, err := s.workspaceComputeLocality(ctx, storageTenant, allocated, candidate.Pool)
+			if err != nil {
+				return err
+			}
+			out.StorageLocality = &locality
+			if allocated.CoLocation == "require" && !strings.EqualFold(locality.ComputeRegion, storage.StorageRegion(allocated.Home)) {
+				out.Refusal = api.Errorf(api.CodeNoEligiblePool, "selected compute location requires moving the writable home before attach")
+				writeJSON(w, http.StatusOK, out)
+				return nil
+			}
+			break
+		}
 	}
 	if res.Err != nil {
 		out.Refusal = res.Err
