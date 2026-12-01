@@ -286,7 +286,7 @@ For a `placed` decision the scheduler walks the ranked list
 4. `insufficient_capacity` (pool cap reached concurrently): try the next pool.
 5. Any other error: log and leave the sandbox queued for the next tick.
 6. All ranked pools filled: wait
-   (`waiting for capacity: ranked pools filled concurrently`).
+   (`waiting for capacity: ranked pools are no longer available`).
 
 ## 10. Retries and backoff
 
