@@ -9,3 +9,5 @@ export { Admin, AdminOrganizations, AdminPools, AdminProjects, AdminSecrets, Adm
 export { SDK_VERSION } from "./http.js";
 export type * from "./types.js";
 export { Workspaces } from "./workspaces.js";
+
+export { Storage } from "./storage.js";

@@ -62,6 +62,7 @@ func workspaceCmd() *cobra.Command {
 	create.Flags().StringSliceVar(&requirements.PreferredCapabilities, "prefer", nil, "preferred sandbox capabilities")
 	create.Flags().StringSliceVar(&placement.AllowedEgress, "allow-egress", nil, "allowed effective egress modes: none, allowlist, public")
 	create.Flags().StringSliceVar(&placement.AllowedPools, "allow-pool", nil, "restrict all sandboxes for this workspace to these pools")
+	create.Flags().StringVar(&opts.StorageID, "storage", "", "existing storage allocation ID")
 	create.Flags().StringVar(&opts.Template, "template", "", "configured sandbox template")
 	create.Flags().StringVar(&opts.Directory, "directory", "", "absolute directory for workspace files")
 	create.Flags().StringVar(&opts.Classification, "classification", "", "placement classification")
@@ -69,6 +70,9 @@ func workspaceCmd() *cobra.Command {
 	create.Flags().StringVar(&metadataFile, "metadata", "", "JSON object file for stable workspace metadata")
 	create.Flags().IntVar(&opts.CheckpointIntervalSeconds, "checkpoint-interval", 0, "periodic checkpoint interval in seconds")
 	group.AddCommand(create,
+		&cobra.Command{Use: "detach-storage ID", Args: cobra.ExactArgs(1), Short: "Detach storage after the workspace sandbox has ended", RunE: func(_ *cobra.Command, args []string) error {
+			return raw(http.MethodDelete, workspaceProject(workspacePath(args[0])+"/storage"), nil)
+		}},
 		&cobra.Command{Use: "seed NAME VERSION DIRECTORY", Args: cobra.ExactArgs(3), Short: "Publish an immutable starter directory", RunE: publishWorkspaceSeed},
 		&cobra.Command{Use: "get ID", Args: cobra.ExactArgs(1), Short: "Show workspace, writer generation and last committed checkpoint", RunE: func(_ *cobra.Command, args []string) error {
 			return raw(http.MethodGet, workspaceProject(workspacePath(args[0])), nil)
@@ -88,7 +92,7 @@ func workspaceCmd() *cobra.Command {
 		&cobra.Command{Use: "wait ID OPERATION", Args: cobra.ExactArgs(2), Short: "Wait for a workspace operation to finish", RunE: waitWorkspace},
 	)
 	for _, kind := range []string{"open", "attach", "checkpoint", "move", "recover"} {
-		var pool, requestID, sandboxMetadataFile string
+		var pool, requestID, sandboxMetadataFile, readCopy string
 		var quiesced, initializeEmpty bool
 		run := &cobra.Command{Use: kind + " ID", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 			key := requestID
@@ -101,7 +105,7 @@ func workspaceCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			req := api.WorkspaceOperationRequest{Pool: pool, InitializeEmpty: initializeEmpty, Quiesced: quiesced, SandboxMetadata: metadata}
+			req := api.WorkspaceOperationRequest{Pool: pool, ReadCopy: readCopy, InitializeEmpty: initializeEmpty, Quiesced: quiesced, SandboxMetadata: metadata}
 			if err := cli().Do(ctx(), http.MethodPost, path, req, &op, http.Header{"Idempotency-Key": {key}}); err != nil {
 				return err
 			}
@@ -109,6 +113,7 @@ func workspaceCmd() *cobra.Command {
 		}}
 		if kind != "checkpoint" {
 			run.Flags().StringVar(&pool, "pool", "", "destination pool")
+			run.Flags().StringVar(&readCopy, "read-copy", "", "restore from this verified storage copy")
 			run.Flags().StringVar(&sandboxMetadataFile, "sandbox-metadata", "", "JSON object file for the new sandbox record")
 		}
 		if kind == "open" {

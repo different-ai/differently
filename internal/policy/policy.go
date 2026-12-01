@@ -51,9 +51,10 @@ type Input struct {
 	// template that no longer exists. The template limited where it could
 	// run, so it must not now run with the name passed to a backend as
 	// given: no pool is eligible.
-	TemplateRemoved bool
-	EgressCeiling   *api.Egress
-	Now             time.Time
+	TemplateRemoved   bool
+	EgressCeiling     *api.Egress
+	StorageHomeRegion string
+	Now               time.Time
 }
 
 // Effective is the merged policy for one request.
@@ -250,6 +251,9 @@ func Decide(in Input) Result {
 		}
 		usable := ev.Eligible
 		why := PolicyReasons(eff, p, now)
+		if in.StorageHomeRegion != "" && !strings.EqualFold(p.Region, in.StorageHomeRegion) {
+			why = append(why, "compute requires co-location with the writable storage home")
+		}
 		runtime := RuntimeFor(pv, sb.PreferredCapabilities)
 		ev.UnmetPreferences = runtime.UnmetPreferences
 		if eff.AllowedEgress != nil && !slices.Contains(eff.AllowedEgress, runtime.Egress.Mode) {

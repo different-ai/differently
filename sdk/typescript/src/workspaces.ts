@@ -57,6 +57,10 @@ export class Workspaces {
       query: { projectId: this.projectId }, retry: true });
   }
 
+  async detachStorage(id: string): Promise<void> {
+    await this.http.json({ method: "DELETE", path: this.path(id) + "/storage", query: { projectId: this.projectId } });
+  }
+
   private read<T>(path: string): Promise<T> {
     return this.http.json({ method: "GET", path, query: { projectId: this.projectId } });
   }

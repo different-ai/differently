@@ -346,6 +346,8 @@ func planPolicy(want api.PlacementPolicy, s serverState) (planned, bool) {
 		{"allowedPools", have.AllowedPools, want.AllowedPools},
 		{"deniedPools", have.DeniedPools, want.DeniedPools},
 		{"allowedRegions", have.AllowedRegions, want.AllowedRegions},
+		{"storage", have.Storage, want.Storage},
+		{"storagePreferredRegion", have.StoragePreferredRegion, want.StoragePreferredRegion},
 		{"external", have.External, want.External},
 		{"externalPools", have.ExternalPools, want.ExternalPools},
 		{"strategy", have.Strategy, want.Strategy},

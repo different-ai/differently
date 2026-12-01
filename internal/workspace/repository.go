@@ -30,6 +30,7 @@ type Record struct {
 type Operation struct {
 	api.WorkspaceOperation
 	SandboxMetadata api.Metadata
+	InitialFiles    bool
 	InitializeEmpty bool
 	WakeAction      string
 	WakeAttemptAt   time.Time
@@ -339,4 +340,12 @@ func (r Repository) DeleteStaging(ctx context.Context, t Tenant, op string) erro
 
 func CheckToken(want, supplied string) bool {
 	return want != "" && subtle.ConstantTimeCompare([]byte(want), []byte(SHA([]byte(supplied)))) == 1
+}
+
+func (r Repository) ReadCommittedBlob(ctx context.Context, t Tenant, f api.WorkspaceFile) ([]byte, error) {
+	data, _, err := r.Objects.Get(ctx, blobKey(t, f.SHA256), f.Size)
+	if err != nil || verify(f, data) != nil {
+		return nil, errStorage
+	}
+	return data, nil
 }

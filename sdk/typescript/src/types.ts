@@ -106,6 +106,7 @@ export interface CreateSandboxParams {
 
 /** Body of POST /v1/sandboxes/preview: a create request, asked about `count` times. */
 export interface PreviewSandboxParams extends CreateSandboxParams {
+  workspaceId?: string;
   /** How many identical sandboxes to ask about, 1 to 1000. Default 1. */
   count?: number;
 }
@@ -115,6 +116,7 @@ export interface PreviewSandboxParams extends CreateSandboxParams {
  * and the answer can change before the sandboxes are created.
  */
 export interface SandboxPreview {
+  storageLocality?: StorageLocality;
   count: number;
   /** How many requests create would accept: 0 on a refusal, fewer than `count` when a queue limit is reached. */
   accepted: number;
@@ -308,6 +310,7 @@ export interface PortUrl {
 
 /** Quota limits. Zero or absent means unlimited at that level. */
 export interface Quota {
+  maxStorageBytes?: number;
   maxActiveSandboxes?: number;
   maxQueued?: number;
   maxCPU?: number;
@@ -631,6 +634,8 @@ export interface PoolCapabilities {
 /** Scope is "global", "org:<id>" or "project:<id>". */
 export interface PlacementPolicy {
   allowedEgress?: EgressMode[];
+  storage?: StorageRequirements;
+  storagePreferredRegion?: string;
   scope: string;
   allowedPools?: string[];
   deniedPools?: string[];
@@ -866,6 +871,7 @@ export interface WorkspaceRequirements {
 
 export interface WorkspaceCreateRequest {
   requirements?: WorkspaceRequirements;
+  storageId?: string;
   projectId?: string;
   directory: string;
   template: string;
@@ -879,7 +885,7 @@ export interface Workspace extends WorkspaceCreateRequest {
   id: string;
   projectId: string;
   generation: number;
-  status: "detached" | "ready" | "restoring";
+  status: "detached" | "ready" | "restoring" | "storage-detached";
   sandboxId?: string;
   operationId?: string;
   checkpoint?: { id: string; generation: number; committedAt: string; uploadedBlobs: number; reusedBlobs: number; uploadedBytes: number; reusedBytes: number };
@@ -887,6 +893,7 @@ export interface Workspace extends WorkspaceCreateRequest {
 
 export interface WorkspaceOperationRequest {
   initializeEmpty?: boolean;
+  readCopy?: string;
   pool?: string;
   resources?: Partial<Resources>;
   quiesced?: boolean;
@@ -894,6 +901,7 @@ export interface WorkspaceOperationRequest {
 }
 
 export interface WorkspaceOperation {
+  readCopy?: string;
   id: string;
   workspaceId: string;
   kind: "attach" | "checkpoint" | "move" | "recover" | "open";
@@ -922,6 +930,8 @@ export interface WorkspaceOpenResult {
 }
 
 export interface WorkspaceUsage {
+  storageId?: string;
+  storage?: StorageUsage;
   workspaceId: string;
   projectId: string;
   sandboxId?: string;
@@ -933,4 +943,142 @@ export interface WorkspaceUsage {
   reusedBytes: number;
   restoredBytes: number;
   lastCheckpointAt?: string;
+}
+
+export interface StoragePool {
+  name: string;
+  provider: "azure" | "gcs" | "s3";
+  region: string;
+  residency?: string[];
+  computeRegion?: string;
+  ownership: "imported" | "managed";
+  enabled: boolean;
+}
+
+export interface StorageRequirements {
+  pool?: string;
+  providers?: string[];
+  regions?: string[];
+  residency?: string[];
+}
+
+export interface StoragePlacementRequest extends StorageRequirements {
+  projectId?: string;
+  userRegion?: string;
+  computePool?: string;
+  compute?: CreateSandboxParams;
+  coLocation?: "prefer" | "require";
+}
+
+export interface StoragePlacementCandidate {
+  pool: StoragePool;
+  eligible: boolean;
+  reasons?: string[];
+  computePool?: string;
+  computeRegion?: string;
+  crossRegion?: boolean;
+}
+
+export interface StoragePlacementResult {
+  selected?: StoragePlacementCandidate;
+  candidates: StoragePlacementCandidate[];
+}
+
+export interface StorageLocality {
+  computePool: string;
+  computeRegion: string;
+  storageRegion: string;
+  crossRegion?: boolean;
+  crossCloud?: boolean;
+  options: { mode: "keep" | "move" | "read-only-copy"; pool: StoragePool; eligible: boolean; reasons?: string[] }[];
+}
+
+export interface StorageCreateRequest extends StoragePlacementRequest {
+  maxBytes?: number;
+  ttlSeconds?: number;
+  retention?: "retain" | "purge";
+  metadata?: Record<string, unknown>;
+}
+
+export interface StorageUpdateRequest {
+  maxBytes?: number;
+  ttlSeconds?: number;
+  metadata?: Record<string, unknown>;
+}
+
+export interface StorageUsage {
+  logicalBytes: number;
+  retainedBytes: number;
+  reservedBytes: number;
+  replicaBytes: number;
+  oldCopyBytes: number;
+  uploadedBytes: number;
+  downloadedBytes: number;
+  migratedBytes: number;
+}
+
+export interface StorageProjectUsage {
+  projectId: string;
+  maxBytes: number;
+  usage: StorageUsage;
+}
+
+export interface StorageCopy {
+  id: string;
+  pool: StoragePool;
+  kind: "replica" | "retired";
+  versionId?: string;
+  bytes: number;
+  verifiedAt: string;
+  deleting?: boolean;
+}
+
+export interface StorageAllocation {
+  id: string;
+  projectId: string;
+  home: StoragePool;
+  requirements: StorageRequirements;
+  status: string;
+  retention: "retain" | "purge";
+  metadata?: Record<string, unknown>;
+  createdAt: string;
+  expiresAt?: string;
+  releasedAt?: string;
+  currentVersion?: string;
+  lastVerifiedAt?: string;
+  workspaceId?: string;
+  computePool?: string;
+  computeRegion?: string;
+  coLocation?: "prefer" | "require";
+  crossRegion?: boolean;
+  usage: StorageUsage;
+  maxBytes: number;
+  operation?: StorageOperation;
+  copies?: StorageCopy[];
+}
+
+export interface StorageVersionRequest {
+  manifest: WorkspaceManifest;
+  baseVersion?: string;
+}
+
+export interface StorageVersion {
+  id: string;
+  status: string;
+  baseVersion?: string;
+  manifest?: WorkspaceManifest;
+  bytes: number;
+  expiresAt: string;
+  committedAt?: string;
+}
+
+export interface StorageOperation {
+  id: string;
+  kind: "migrate" | "replica";
+  status: string;
+  source?: string;
+  destination?: string;
+  error?: string;
+  createdAt: string;
+  finishedAt?: string;
 }

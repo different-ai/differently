@@ -63,7 +63,8 @@
         "maxMemoryMiB": {"$ref": "#/definitions/nonNegativeInt"},
         "maxDiskGiB": {"$ref": "#/definitions/nonNegativeInt"},
         "maxTTLSeconds": {"$ref": "#/definitions/nonNegativeInt"},
-        "maxSnapshots": {"$ref": "#/definitions/nonNegativeInt"}
+        "maxSnapshots": {"$ref": "#/definitions/nonNegativeInt"},
+        "maxStorageBytes": {"$ref": "#/definitions/nonNegativeInt"}
       }
     },
     "costModel": {
@@ -158,6 +159,28 @@
         }
       ]
     },
+    "workspaceStorage": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["bucket", "prefix"],
+          "allOf": [
+            {"if": {"required": ["driver"], "properties": {"driver": {"const": "azure"}}}, "then": {"required": ["endpoint"]}},
+            {"if": {"required": ["driver"], "properties": {"driver": {"const": "gcs"}}}, "then": {"required": ["signer"]}},
+            {"if": {"properties": {"driver": {"const": "s3"}}}, "then": {"required": ["endpoint", "credentialRef"]}}
+          ],
+          "properties": {
+            "driver": {"type": "string", "enum": ["s3", "azure", "gcs"]},
+            "azureIdentity": {"type": "string", "enum": ["default", "workload"]},
+            "signer": {"type": "string", "minLength": 1},
+            "endpoint": {"type": "string", "pattern": "^https?://"},
+            "bucket": {"type": "string", "minLength": 1},
+            "prefix": {"type": "string", "minLength": 1},
+            "region": {"type": "string", "minLength": 1},
+            "credentialRef": {"type": "string", "pattern": "^(env|file|secret):.+"},
+            "relayPools": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true},
+            "allowInsecureHTTP": {"type": "boolean"}
+          }
+        },
     "policy": {
       "type": "object",
       "additionalProperties": false,
@@ -166,6 +189,16 @@
         "allowedPools": {"type": "array", "items": {"type": "string"}},
         "deniedPools": {"type": "array", "items": {"type": "string"}},
         "allowedRegions": {"type": "array", "items": {"type": "string"}},
+        "storagePreferredRegion": {"type": "string"},
+        "storage": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "pool": {"type": "string"},
+            "providers": {"type": "array", "items": {"type": "string"}},
+            "regions": {"type": "array", "items": {"type": "string"}},
+            "residency": {"type": "array", "items": {"type": "string"}}
+          }
+        },
         "external": {"$ref": "#/definitions/externalMode"},
         "externalPools": {"type": "array", "items": {"type": "string"}},
         "strategy": {"$ref": "#/definitions/strategy"},
@@ -265,18 +298,28 @@
       "additionalProperties": false,
       "properties": {
         "publicURL": {"type": "string", "pattern": "^$|^https?://"},
-        "workspaces": {
+        "workspaces": {"$ref": "#/definitions/workspaceStorage"},
+        "storage": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["endpoint", "bucket", "prefix", "credentialRef"],
+          "required": ["catalog", "pools"],
           "properties": {
-            "endpoint": {"type": "string", "pattern": "^https?://"},
-            "bucket": {"type": "string", "minLength": 1},
-            "prefix": {"type": "string", "minLength": 1},
-            "region": {"type": "string", "minLength": 1},
-            "credentialRef": {"type": "string", "pattern": "^(env|file|secret):.+"},
-            "relayPools": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true},
-            "allowInsecureHTTP": {"type": "boolean"}
+            "catalog": {"type": "string", "minLength": 1},
+            "defaultBytes": {"$ref": "#/definitions/nonNegativeInt"},
+            "pools": {
+              "type": "array", "minItems": 1, "maxItems": 32,
+              "items": {
+                "type": "object", "additionalProperties": false, "required": ["name", "store"],
+                "properties": {
+                  "name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$"},
+                  "residency": {"type": "array", "items": {"type": "string"}},
+                  "computeRegion": {"type": "string"},
+                  "ownership": {"enum": ["managed", "imported"]},
+                  "disabled": {"type": "boolean"},
+                  "store": {"$ref": "#/definitions/workspaceStorage"}
+                }
+              }
+            }
           }
         },
         "store": {
@@ -626,6 +669,7 @@
                 "databasePort": {"type": "integer", "minimum": 1, "maximum": 65535},
                 "providerCIDRs": {"type": "array", "items": {"type": "string"}, "minItems": 1},
                 "runtimeProviders": {"type": "boolean"},
+                "gkeWorkloadIdentity": {"type": "boolean"},
                 "opensandbox": {
                   "type": "object",
                   "additionalProperties": false,

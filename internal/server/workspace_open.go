@@ -20,8 +20,18 @@ func (s *Server) openWorkspaceStep(ctx context.Context, ws workspace.Record, op 
 		if ws.Generation != 0 {
 			return api.Errorf(api.CodeInvalidState, "workspace writer identity is missing; have an operator inspect it before recovery")
 		}
-		if ws.Seed == nil && !op.InitializeEmpty {
-			return api.Errorf(api.CodeInvalidState, "workspace has no seed; open with initializeEmpty=true to initialize it empty")
+		if ws.StorageID != "" {
+			_, storage, err := s.boundWorkspaceHome(ctx, ws)
+			if err != nil {
+				return err
+			}
+			op.InitialFiles = storage.CurrentVersion != ""
+		}
+		if op.InitialFiles && op.InitializeEmpty {
+			return api.Errorf(api.CodeInvalidState, "the storage allocation already contains a committed version; open without initializeEmpty")
+		}
+		if ws.Seed == nil && !op.InitialFiles && !op.InitializeEmpty {
+			return api.Errorf(api.CodeInvalidState, "workspace has no seed or committed files; open with initializeEmpty=true to initialize it empty")
 		}
 		return s.openReplacement(ctx, ws, op, nil)
 	}
@@ -59,6 +69,9 @@ func (s *Server) openWorkspaceStep(ctx context.Context, ws workspace.Record, op 
 	}
 	if source.Status == api.StatusPausing {
 		return s.openProgress(ctx, ws, op, "waiting for the original sandbox to complete its pause")
+	}
+	if op.ReadCopy != "" {
+		return api.Errorf(api.CodeConflict, "a verified read copy can only be used to initialize or recover a workspace without an available writer")
 	}
 	selection, err := s.workspacePoolSelection(ctx, ws, op, source)
 	if api.IsCode(err, api.CodeProviderUnavailable) {
@@ -152,7 +165,7 @@ func (s *Server) openReplacement(ctx context.Context, ws workspace.Record, op wo
 	}
 	return s.updateWorkspaceStep(ctx, ws, op, func(_ *workspace.Record, item *workspace.Operation) {
 		item.Status, item.Destination, item.LeaseUntil = "submitting", op.Destination, time.Time{}
-		item.EgressCeiling, item.ExternalCeiling = op.EgressCeiling, op.ExternalCeiling
+		item.EgressCeiling, item.ExternalCeiling, item.InitialFiles = op.EgressCeiling, op.ExternalCeiling, op.InitialFiles
 		item.Progress = "selecting a compatible sandbox for verified files"
 	})
 }
@@ -184,6 +197,11 @@ func (s *Server) workspacePoolSelection(ctx context.Context, ws workspace.Record
 			requested.DiskGiB > 0 && requested.DiskGiB != source.Resources.DiskGiB) {
 		return nil, api.Errorf(api.CodeConflict, "original sandbox has a different size; use a managed move to change resources")
 	}
+	storageRegion, err := s.workspaceStorageRegion(ctx, ws)
+	if err != nil {
+		return nil, err
+	}
+	source.StorageHomeRegion, source.WorkspaceStorage = storageRegion, ws.StorageID != ""
 	in, err := s.Scheduler.PlacementInput(ctx, source, nil)
 	if err != nil {
 		return nil, s.placementUnavailable(err)

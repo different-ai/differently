@@ -1,3 +1,4 @@
+import { Storage } from "./storage.js";
 import { Workspaces } from "./workspaces.js";
 import { Admin } from "./admin.js";
 import { DEV_PROJECT_ID, isLoopbackUrl, readDevToken } from "./devserver.js";
@@ -41,6 +42,7 @@ export class Differently {
   readonly sandboxes: Sandboxes;
   readonly snapshots: Snapshots;
   readonly workspaces: Workspaces;
+  readonly storage: Storage;
   readonly projects: Projects;
   readonly apiKeys: ApiKeys;
   readonly quotas: Quotas;
@@ -87,6 +89,7 @@ export class Differently {
     this.sandboxes = new Sandboxes(http, projectId);
     this.snapshots = new Snapshots(http);
     this.workspaces = new Workspaces(http, projectId);
+    this.storage = new Storage(http, projectId);
     this.projects = new Projects(http);
     this.apiKeys = new ApiKeys(http);
     this.quotas = new Quotas(http);

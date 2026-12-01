@@ -207,7 +207,7 @@ func (s *Scheduler) PlacementInput(ctx context.Context, rec store.SandboxRecord,
 	class, _ := s.Config.Classification(rec.Classification)
 	in := policy.Input{
 		Sandbox: rec.Sandbox, Policies: policies, Classification: class,
-		Pools: s.Pools.Views(active), ExcludedPools: rec.ExcludedPools, Now: s.Now(), EgressCeiling: rec.EgressCeiling,
+		Pools: s.Pools.Views(active), ExcludedPools: rec.ExcludedPools, Now: s.Now(), EgressCeiling: rec.EgressCeiling, StorageHomeRegion: rec.StorageHomeRegion,
 	}
 	s.applySpend(ctx, in.Pools)
 	if rec.FromSnapshot != "" {
@@ -225,18 +225,20 @@ func (s *Scheduler) PlacementInput(ctx context.Context, rec store.SandboxRecord,
 	}
 	if ok {
 		in.Template = &t
-		if s.Config.Workspaces != nil {
-			for i := range in.Pools {
-				p := &in.Pools[i]
-				relay := slices.Contains(s.Config.Workspaces.RelayPools, p.Pool.Name)
-				if !relay && policy.RuntimeFor(*p, nil).Egress.Mode == api.EgressNone {
-					continue
-				}
-				if allowed, _ := t.Offers(p.Pool.Name); allowed && p.Pool.Config["workspaceRestore"] != "false" &&
-					p.Capabilities.Has(adapter.FeatureExec) && p.Capabilities.Has(adapter.FeatureFiles) &&
-					!p.Capabilities.Has(adapter.FeatureWorkspaceRestore) {
-					p.Capabilities.Features = append(slices.Clone(p.Capabilities.Features), adapter.FeatureWorkspaceRestore)
-				}
+		for i := range in.Pools {
+			p := &in.Pools[i]
+			workspaceEnabled := s.Config.Workspaces != nil || s.Config.Storage != nil || rec.WorkspaceStorage
+			relay := rec.WorkspaceStorage || s.Config.Storage != nil && rec.WorkspaceID == ""
+			if s.Config.Workspaces != nil {
+				relay = relay || slices.Contains(s.Config.Workspaces.RelayPools, p.Pool.Name)
+			}
+			if !workspaceEnabled || (!relay && policy.RuntimeFor(*p, nil).Egress.Mode == api.EgressNone) {
+				continue
+			}
+			if allowed, _ := t.Offers(p.Pool.Name); allowed && p.Pool.Config["workspaceRestore"] != "false" &&
+				p.Capabilities.Has(adapter.FeatureExec) && p.Capabilities.Has(adapter.FeatureFiles) &&
+				!p.Capabilities.Has(adapter.FeatureWorkspaceRestore) {
+				p.Capabilities.Features = append(slices.Clone(p.Capabilities.Features), adapter.FeatureWorkspaceRestore)
 			}
 		}
 	}

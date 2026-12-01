@@ -51,6 +51,7 @@ type WorkspaceRequirements struct {
 }
 
 type WorkspaceCreateRequest struct {
+	StorageID                 string                 `json:"storageId,omitempty"`
 	ProjectID                 string                 `json:"projectId,omitempty"`
 	Directory                 string                 `json:"directory"`
 	Template                  string                 `json:"template"`
@@ -62,6 +63,7 @@ type WorkspaceCreateRequest struct {
 }
 
 type Workspace struct {
+	StorageID                 string                 `json:"storageId,omitempty"`
 	ID                        string                 `json:"id"`
 	ProjectID                 string                 `json:"projectId"`
 	Directory                 string                 `json:"directory"`
@@ -90,6 +92,7 @@ type WorkspaceCheckpoint struct {
 
 type WorkspaceOperationRequest struct {
 	InitializeEmpty bool       `json:"initializeEmpty,omitempty"`
+	ReadCopy        string     `json:"readCopy,omitempty"`
 	Pool            string     `json:"pool,omitempty"`
 	Resources       *Resources `json:"resources,omitempty"`
 	Quiesced        bool       `json:"quiesced,omitempty"`
@@ -97,6 +100,7 @@ type WorkspaceOperationRequest struct {
 }
 
 type WorkspaceOperation struct {
+	ReadCopy      string               `json:"readCopy,omitempty"`
 	ID            string               `json:"id"`
 	WorkspaceID   string               `json:"workspaceId"`
 	Kind          string               `json:"kind"`
@@ -127,15 +131,17 @@ type WorkspaceOpenResult struct {
 
 // WorkspaceUsage counts referenced bytes. Shared objects count once per workspace.
 type WorkspaceUsage struct {
-	WorkspaceID      string     `json:"workspaceId"`
-	ProjectID        string     `json:"projectId"`
-	SandboxID        string     `json:"sandboxId,omitempty"`
-	Metadata         Metadata   `json:"metadata,omitempty"`
-	Files            int        `json:"files"`
-	LogicalBytes     int64      `json:"logicalBytes"`
-	RetainedBytes    int64      `json:"retainedBytes"`
-	UploadedBytes    int64      `json:"uploadedBytes"`
-	ReusedBytes      int64      `json:"reusedBytes"`
-	RestoredBytes    int64      `json:"restoredBytes"`
-	LastCheckpointAt *time.Time `json:"lastCheckpointAt,omitempty"`
+	StorageID        string        `json:"storageId,omitempty"`
+	Storage          *StorageUsage `json:"storage,omitempty"`
+	WorkspaceID      string        `json:"workspaceId"`
+	ProjectID        string        `json:"projectId"`
+	SandboxID        string        `json:"sandboxId,omitempty"`
+	Metadata         Metadata      `json:"metadata,omitempty"`
+	Files            int           `json:"files"`
+	LogicalBytes     int64         `json:"logicalBytes"`
+	RetainedBytes    int64         `json:"retainedBytes"`
+	UploadedBytes    int64         `json:"uploadedBytes"`
+	ReusedBytes      int64         `json:"reusedBytes"`
+	RestoredBytes    int64         `json:"restoredBytes"`
+	LastCheckpointAt *time.Time    `json:"lastCheckpointAt,omitempty"`
 }

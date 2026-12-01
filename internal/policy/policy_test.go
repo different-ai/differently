@@ -486,3 +486,20 @@ func TestHostedRuntimeSelectionUsesEffectiveEgress(t *testing.T) {
 	in.Pools[1].Pool.Config["egress"] = "none"
 	assertSelection("freestyle", "microvm", api.EgressNone)
 }
+
+func TestRequiredStorageRegionFiltersBeforePreferences(t *testing.T) {
+	azure := pool("azure", api.TrustPrivate, 8, vmFeatures, 0.40)
+	azure.Pool.Region = "eastus"
+	gcp := pool("gcp", api.TrustPrivate, 8, append(slices.Clone(vmFeatures), adapter.FeaturePauseResume), 0.01)
+	gcp.Pool.Region = "us-east1"
+	in := input(internal, nil, azure, gcp)
+	in.StorageHomeRegion = "EastUS"
+	in.Sandbox.PreferredCapabilities = []string{adapter.FeaturePauseResume}
+	if got := Decide(in); got.Err != nil || got.Decision.Pool != "azure" {
+		t.Fatalf("preference or cost bypassed required co-location: %+v", got.Decision)
+	}
+	in.Sandbox.Placement = &api.Placement{AllowedPools: []string{"gcp"}}
+	if got := Decide(in); got.Err == nil || got.Err.Code != api.CodeNoEligiblePool {
+		t.Fatalf("explicit pool bypassed required co-location: %+v", got.Decision)
+	}
+}

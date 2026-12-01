@@ -76,15 +76,7 @@ func (r Repository) Capture(ctx context.Context, ws Record, operation string, w 
 		return api.WorkspaceManifest{}, err
 	}
 	defer h.close(ctx)
-	out, err := h.action(ctx, "capture", map[string]string{"directory": ws.Directory})
-	if err != nil {
-		return api.WorkspaceManifest{}, err
-	}
-	var manifest api.WorkspaceManifest
-	if err := json.Unmarshal([]byte(out.Stdout), &manifest); err != nil {
-		return manifest, transferError()
-	}
-	manifest, err = Normalize(manifest)
+	manifest, err := h.manifest(ctx, ws.Directory)
 	if err != nil {
 		return manifest, err
 	}
@@ -151,4 +143,67 @@ func (r Repository) Restore(ctx context.Context, ws Record, w Worker) (int64, er
 	}
 	_, err = h.action(ctx, "restore", map[string]any{"directory": ws.Directory, "manifest": manifest})
 	return received, err
+}
+
+func (h helperSession) manifest(ctx context.Context, directory string) (api.WorkspaceManifest, error) {
+	out, err := h.action(ctx, "capture", map[string]string{"directory": directory})
+	if err != nil {
+		return api.WorkspaceManifest{}, err
+	}
+	var manifest api.WorkspaceManifest
+	if err := json.Unmarshal([]byte(out.Stdout), &manifest); err != nil {
+		return manifest, transferError()
+	}
+	return Normalize(manifest)
+}
+
+// CaptureFiles shares the workspace manifest and transfer helper with a
+// quota-bearing receiver. The receiver reserves the whole tree before upload.
+func (w Worker) CaptureFiles(ctx context.Context, directory string, fn func(api.WorkspaceManifest, func(api.WorkspaceFile) ([]byte, error)) error) error {
+	h, err := w.open(ctx)
+	if err != nil {
+		return err
+	}
+	defer h.close(ctx)
+	m, err := h.manifest(ctx, directory)
+	if err != nil {
+		return err
+	}
+	return fn(m, func(file api.WorkspaceFile) ([]byte, error) {
+		data, err := h.files.ReadFile(ctx, w.Ref, h.dir+"/"+file.SHA256)
+		if err != nil || verify(file, data) != nil {
+			return nil, transferError()
+		}
+		return data, nil
+	})
+}
+
+func (w Worker) RestoreFiles(ctx context.Context, directory string, m api.WorkspaceManifest, read func(int) ([]byte, error)) (int64, error) {
+	m, err := Normalize(m)
+	if err != nil {
+		return 0, err
+	}
+	h, err := w.open(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer h.close(ctx)
+	seen := make(map[string]bool)
+	var transferred int64
+	for i, file := range m.Files {
+		if seen[file.SHA256] {
+			continue
+		}
+		data, err := read(i)
+		if err != nil {
+			return 0, err
+		}
+		if verify(file, data) != nil || h.files.WriteFile(ctx, w.Ref, h.dir+"/"+file.SHA256, data) != nil {
+			return 0, transferError()
+		}
+		seen[file.SHA256] = true
+		transferred += file.Size
+	}
+	_, err = h.action(ctx, "restore", map[string]any{"directory": directory, "manifest": m})
+	return transferred, err
 }
