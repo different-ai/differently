@@ -87,7 +87,10 @@ func (a *localAdmin) installRoutes(mux *http.ServeMux) {
 		state = &installWizardSession{ctx: context.Background(), management: map[string]installManagement{}}
 	}
 	mux.HandleFunc("GET /local/install/status", func(w http.ResponseWriter, r *http.Request) {
-		writeLocalJSON(w, installCloudDiscovery(r.Context(), a.orch))
+		query := r.URL.Query()
+		writeLocalJSON(w, installCloudDiscovery(r.Context(), a.orch, installCloudSelection{
+			Platform: query.Get("cloud"), Account: query.Get("account"), Identity: query.Get("identity"),
+		}))
 	})
 	mux.HandleFunc("POST /local/install/review", func(w http.ResponseWriter, r *http.Request) {
 		action, err := decodeInstallAction(w, r)
@@ -113,7 +116,7 @@ func (a *localAdmin) installRoutes(mux *http.ServeMux) {
 		_ = writeInstallExport(w, plan)
 	})
 	mux.HandleFunc("POST /local/install/login/{cloud}", func(w http.ResponseWriter, r *http.Request) {
-		tool, args := "gcloud", []string{"auth", "login", "--quiet"}
+		tool, args := "gcloud", []string{"auth", "login", "--force", "--quiet"}
 		switch r.PathValue("cloud") {
 		case "azure":
 			tool, args = "az", []string{"login", "--output", "none"}
@@ -242,8 +245,8 @@ func configuredSetupFile() string {
 }
 
 func forwardInstalled(ctx, owner context.Context, p installRequest) (settings, error) {
-	host := installCloudHost(ctx, p.Cloud)
-	if host.Account != p.Account || !host.Ready || !slices.ContainsFunc(host.Targets, func(t installTarget) bool {
+	host := installCloudHost(ctx, p.Cloud, p.cloudSelection())
+	if !host.matches(p) || !slices.ContainsFunc(host.Targets, func(t installTarget) bool {
 		return t.Context == p.Context && t.Region == p.Region
 	}) {
 		return settings{}, fmt.Errorf("the reviewed cloud account is unavailable")

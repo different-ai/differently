@@ -31,12 +31,14 @@
               ><img src="/gcp.png" alt="" /><strong>Google Cloud</strong
               ><span data-status>Checking connection…</span
               ><small data-account></small
+              ><small data-scope></small
               ><input type="radio" name="cloud" value="gcp" required
             /></label>
             <label class="card" id="host-azure"
               ><img src="/azure.png" alt="" /><strong>Azure</strong
               ><span data-status>Checking connection…</span
               ><small data-account></small
+              ><small data-scope></small
               ><input type="radio" name="cloud" value="azure" required
             /></label>
             <label class="card" id="host-existing"
@@ -65,6 +67,25 @@
           </div>
           <div id="connection" aria-live="polite"></div>
         </fieldset>
+        <div id="deployment-account-fields" hidden>
+          <label id="cli-identity-field" hidden
+            >Google Cloud CLI account
+            <select id="cli-identity"></select>
+          </label>
+          <label
+            ><span id="deployment-account-label">Deployment destination</span>
+            <select id="deployment-account"></select>
+          </label>
+          <div id="manual-account-field" hidden>
+            <label
+              ><span id="manual-account-label">Destination ID</span>
+              <input id="manual-account" spellcheck="false" />
+            </label>
+            <button id="check-account" type="button">Check destination</button>
+          </div>
+        </div>
+        <input type="hidden" name="account" />
+        <input type="hidden" name="cloudIdentity" />
         <div id="target-field" hidden>
           <label
             >Kubernetes target
@@ -169,9 +190,6 @@
             <label
               >Default TTL in seconds
               <input type="number" name="ttl" min="60" max="86400" value="900"
-            /></label>
-            <label
-              >Cloud project or subscription <input name="account"
             /></label>
             <label>Cloud region <input name="region" /></label>
             <label>Kubernetes context <input name="context" /></label>
