@@ -172,8 +172,6 @@ footer a { color: var(--muted); }
 
 .warn { margin: 16px 0 0; padding: 14px 18px; border: 1px dashed var(--muted); border-radius: 12px; color: var(--muted); font-size: 0.875rem; }
 .warn strong { color: var(--ink); font-weight: 600; }
-.agent-head { margin: 56px 0 24px; }
-.agent-head h3 { font-size: 1.25rem; font-weight: 600; }
 .next { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin-top: 40px; }
 .next a { display: flex; flex-direction: column; gap: 4px; padding: 20px 24px; border: 1px solid var(--line); border-radius: 14px; text-decoration: none; }
 .next a:hover { border-color: var(--ink); }
@@ -201,3 +199,8 @@ footer a { color: var(--muted); }
 .simtease-fig .packet { fill: var(--ink); }
 .simtease-fig .packet.ext { fill: var(--bg); stroke: var(--ink); stroke-width: 2.5; }
 @media (prefers-reduced-motion: reduce) { .simtease-fig .packets { display: none; } }
+
+.start-prompt { max-width: 640px; margin-top: 16px; }
+.start-prompt pre { margin: 0; padding: 12px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); white-space: pre-wrap; overflow-wrap: anywhere; font: 0.875rem/1.55 var(--mono); }
+#copy-start-prompt { font-family: inherit; cursor: pointer; }
+#copy-start-prompt:focus-visible { outline: 2px solid var(--ink); outline-offset: 4px; }

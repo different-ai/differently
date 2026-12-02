@@ -161,9 +161,9 @@ differently-server --dev
 
 # in a second terminal
 differently run -- echo hello`;
-const agentPrompt = `Read ${site}/agents.txt and follow it:
-install Differently on this machine, start it in dev mode, run one sandbox to
-prove it works, then show me how to create a sandbox from my code.`;
+const brewCmd = 'brew install different-ai/tap/differently';
+const agentPrompt = `Read ${site}/agents.txt. Install Differently,
+run the local hello-world example, and show me what worked.`;
 
 // Concerns people raise first, answered with where Differently stops. The
 // full list is docs/faq.md; keep these in step with it.
@@ -332,18 +332,19 @@ const compare = [
           according to placement policy. Applications use one API; quotas, placement decisions and audit live in the control plane.
         </p>
         <div class="ctas">
-          <a class="btn primary" href={`${base}/docs/guides/quickstart/`}>Get started</a>
-          <a class="btn" href={`${base}/simulator/`}>Try the simulator</a>
+          <button class="btn primary" type="button" id="copy-start-prompt">Copy prompt to get started</button>
+          <a class="btn" href="#start">Run it yourself</a>
           <a class="btn" href={`${base}/docs/deploy/`}>Deploy it</a>
-          <a class="btn" href={repo}>View on GitHub</a>
+        </div>
+        <div class="start-prompt">
+          <pre id="start-prompt">{agentPrompt}</pre>
+          <p class="install-note">Paste into your coding agent. <a href={`${base}/agents.txt`}>Agent instructions</a> · <a href={`${base}/llms.txt`}>Docs for LLMs</a></p>
+          <p id="copy-prompt-status" role="status" class="sr-only"></p>
         </div>
         <div class="install">
-          <span>$</span><code>{installCmd}</code>
+          <span>$</span><code>{brewCmd}</code>
         </div>
-        <p class="install-note">
-          macOS and Linux. Then <a href="#start">two more commands</a> for a first sandbox, with no account, cluster or database.
-          Using a coding agent? Give it <a href={`${base}/agents.txt`}>agents.txt</a>.
-        </p>
+        <p class="install-note">Installs the CLI and server. <a href="#start">Shell installer and local quickstart</a></p>
         <ul class="pillars">
           <li><b>One API.</b> Applications request resources and capabilities, not a backend.</li>
           <li><b>Many backends.</b> Self-hosted runtimes and managed providers behind one adapter contract.</li>
@@ -577,14 +578,6 @@ const compare = [
         </div>
         <p class="warn"><strong>Dev mode has no isolation.</strong> State is kept in memory and the devhost pool runs commands directly on the host as the current user. Use it to try the API, not for untrusted code.</p>
 
-        <div class="section-head agent-head">
-          <h3>Or hand it to a coding agent</h3>
-          <p>Paste this into Claude Code, Codex, Cursor or any agent that can run commands. <a href={`${base}/agents.txt`}>agents.txt</a> holds step-by-step tasks with a check after each one, and <a href={`${base}/llms.txt`}>llms.txt</a> lists the documentation as Markdown.</p>
-        </div>
-        <div class="panel">
-          <Code code={agentPrompt} lang="text" themes={{ light: 'github-light', dark: 'github-dark' }} />
-        </div>
-
         <div class="next">
           <a href={`${base}/docs/explainer/`}>
             <b>Differently explained →</b>
@@ -638,6 +631,24 @@ const compare = [
     </footer>
 
     <script>
+      const copyPrompt = document.querySelector<HTMLButtonElement>('#copy-start-prompt')!;
+      const startPrompt = document.querySelector('#start-prompt')!;
+      const copyStatus = document.querySelector('#copy-prompt-status')!;
+      copyPrompt.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(startPrompt.textContent ?? '');
+          copyPrompt.textContent = 'Prompt copied';
+          copyStatus.textContent = 'Prompt copied to clipboard.';
+        } catch {
+          const selection = window.getSelection();
+          const range = document.createRange();
+          range.selectNodeContents(startPrompt);
+          selection?.removeAllRanges();
+          selection?.addRange(range);
+          copyPrompt.textContent = 'Copy the selected prompt';
+          copyStatus.textContent = 'Automatic copy unavailable. Copy the selected text.';
+        }
+      });
       const tabs = [...document.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
       tabs.forEach((tab) =>
         tab.addEventListener('click', () => {

@@ -12,13 +12,12 @@ Paste this into your agent (Claude Code, Codex, Cursor or any other that can
 run commands):
 
 ```text
-Read https://different-ai.github.io/differently/agents.txt and follow it:
-install Differently on this machine, start it in dev mode, run one sandbox to
-prove it works, then show me how to create a sandbox from my code.
+Read https://different-ai.github.io/differently/agents.txt. Install Differently,
+run the local hello-world example, and show me what worked.
 ```
 
 The agent needs no account, key, cluster or database for this. It installs
-two programs into `~/.local/bin`, starts a local server and runs `echo hello`
+the CLI and server, starts a local server and runs `echo hello`
 through it. Dev mode runs commands directly on your machine with no
 isolation, so it is for learning the API, not for code you do not trust.
 
@@ -27,7 +26,10 @@ project", "deploy Differently on this VM", or "explain what Differently
 would change for us". Concerns such as snapshots across providers are
 answered in [questions people ask](../faq.md).
 
-Prefer to do it yourself? The [quickstart](quickstart.md) is three commands.
+You can ask the agent to handle setup and management entirely in the
+terminal. For a visual walkthrough, ask it to open the local console with
+`differently console`. It opens in your browser and shows the installation
+and its pools. The [quickstart](quickstart.md) covers the local example.
 
 ## If you are an agent
 
@@ -44,13 +46,26 @@ Rules that always apply:
 - Leave placement alone. Do not add external providers or change policies
   unless the person asked for exactly that.
 - Ask the person only for the things listed under "Ask first" in a task.
-- Say what you did not verify.
+- Explain the target and the result in plain language. Name the cloud and
+  account or project, selected runtime and isolation, limits, current pool
+  health, and any steps still pending. Report what the CLI actually verified.
+- Complete the task in the terminal if the person prefers. Offer to open
+  `differently console` on their own machine so they can see the same status
+  and make future changes there. If the browser cannot open automatically,
+  `differently console --no-open` starts the console and prints a local
+  session link. Keep the command running. Show the link only in the
+  operator's local terminal. It grants access to that session and works on
+  the machine running the console. For a remote agent, tell the operator
+  how to connect their own CLI and run the console on their machine.
 
 ### Task A: install it and run a first sandbox
 
 Nothing to ask first. Works on macOS and Linux (on Windows, use WSL).
 
-1. Install the CLI and the server from the newest release:
+1. If `differently --version` and `differently-server version` already work,
+   continue to step 2. If Homebrew is available, run
+   `brew install different-ai/tap/differently` and verify both commands.
+   Otherwise install from the newest release:
 
    ```bash
    curl -fsSL https://different-ai.github.io/differently/install.sh | sh
@@ -187,9 +202,20 @@ serves at `/openapi.yaml`. Every CLI command is in the
 
 ### Task C: deploy it for a team
 
-Ask first: where it should run (one Docker host, one Linux VM, or an
-existing Kubernetes cluster), whether an OpenSandbox server already exists
-there, and which hostname people will use to reach it.
+Help the person choose where Differently receives API requests, where
+sandboxes execute, and how people open exposed sandbox apps. Explain these
+as three separate choices:
+
+| Choice | What to explain |
+|---|---|
+| Differently API | The lightweight control plane receives application requests and routes work according to policy. The API address is what clients and the CLI connect to. It can stay private or use an approved hostname. |
+| Sandbox pools | The runtimes execute the work. An Azure installation can use an Azure pool by default when prerequisites are met. A GCP installation can use a GCP pool. Additional providers are optional. |
+| Browser access | Start with access on the operator's machine where the configured pool supports it. Create a public link or a shared sandbox domain only when the operator asks to publish it. |
+
+Ask which deployment target the person wants (Docker host, Linux VM, or
+existing Kubernetes cluster), whether a runtime already exists there, and
+whether they need a shared browser domain. Use an existing approved
+installation or plan when one is available.
 
 Do not improvise this from the dev-mode steps. A real installation needs a
 sandbox runtime (an OpenSandbox server by default) and somewhere to keep its
@@ -199,8 +225,8 @@ and dev mode is refused by the Helm chart. Follow one guide from start to finish
 - [One Docker host](../deploy/docker.md): OpenSandbox and Differently
   from published images and no database to run, with one downloaded file and
   `docker compose up`. The quickest real stack, for one machine and code
-  the person trusts: sandboxes are containers. CI starts it on every pull
-  request on Linux; it has not been run on Docker Desktop or Colima.
+  the person trusts: sandboxes are containers. The guide lists the tested
+  Docker environments and release versions.
 - [One Linux VM on any cloud](../deploy/single-vm.md): k3s, OpenSandbox and
   Differently on a single machine. Run end to end on Azure; the same steps
   on other clouds have not been run.
@@ -210,11 +236,82 @@ and dev mode is refused by the Helm chart. Follow one guide from start to finish
   [deployment overview](../deploy/README.md), which says what is tested,
   documented or unverified.
 
-After the install, [organization onboarding](organization-onboarding.md)
-creates the first organization, project and key. Report each step you ran
-and each you could not check.
+Run `differently --version` and check the relevant command's help before a deployment.
+The current Homebrew and shell installers ship v0.1.0-rc.1. The install wizard,
+managed workspace storage onboarding, and provider and gateway setup commands
+described here require a newer source build. With v0.1.0-rc.1, follow the
+[deployment guide for that release](https://github.com/different-ai/differently/tree/v0.1.0-rc.1/docs/deploy).
 
-### Task D: change Differently itself
+<!-- Remove this note in the release that ships the install, provider, storage and gateway setup commands. -->
+
+On a build that includes the [install wizard](install-wizard.md), run
+`differently setup install` to review inputs in the local browser. The same
+guide covers review and export from the terminal.
+
+For a terminal walkthrough, use these steps:
+
+1. Run `differently discover --show-commands` to find the local tools and
+   current context. Use `differently cloud inventory -o json` to find tagged
+   Azure and Google Cloud resources if the operator has signed in. Check the
+   cloud CLI installation and sign-in separately. Show the signed-in
+   account and the exact project or subscription, cluster and region that
+   will receive the deployment. Offer sign-in or reauthentication if needed.
+   List other available accounts or targets when the person wants to switch,
+   then reread and confirm the selected target. Verify deployment access and
+   runtime prerequisites, including KVM for Firecracker. A valid sign-in alone
+   does not establish either.
+2. For compatible OpenSandbox container pools, the
+   [project client guide](project-client.md) shows how to generate a Helm
+   values overlay with `differently setup helm-values FILE`. Follow the
+   [Kubernetes guide](../deploy/kubernetes.md) to review and install the
+   pinned chart. For workspace storage, use the
+   [storage setup guide](workspace-storage.md) to preview the destination
+   before applying changes. Confirm new billable resources and public access
+   with the operator.
+3. [Connect the CLI and set up the organization and project](organization-onboarding.md).
+   Run `differently doctor` and `differently summary -o json`. Confirm service
+   readiness and authentication, then inspect `differently capabilities`
+   and `differently templates` before choosing a pool for the first test.
+4. Run a short-lived, trusted test sandbox on an approved pool. Confirm
+   where it ran, execute a command and verify cleanup. Report the actual
+   region, pool and isolation. Test a browser port or restricted egress
+   separately if the person asked for it. If they want a shared sandbox
+   domain, follow the [Cloudflare gateway runbook](../../deploy/gateway/README.md).
+   Use `differently gateway deploy --help` for the local CLI inputs. Review
+   the Cloudflare account, zone, sandbox domain, API origin and pool origins.
+   Preview the Worker deployment before applying, and verify DNS, TLS and
+   that a real app opens through the gateway. Show which callback or origin
+   check failed if the route is still unavailable.
+5. Offer to run `differently console` on the operator's machine at the end.
+   Show the service health, pools and setup file review in the browser, or
+   summarize the same information in chat if the person prefers the terminal.
+   Label addresses by purpose when reporting them: Differently API, local
+   console, and sandbox app. Keep session links and signed grants private.
+
+### Task D: inspect or manage an existing installation
+
+Start with `differently summary -o json`, `differently capabilities`, and
+`differently templates`. Report the installation identity, what is healthy,
+and where the person's workload can run. Use `differently setup export`
+to save the current placement settings and `differently diff -f FILE` to
+review changes before applying them. Follow the [setup file guide](setup-file.md)
+for fields the live API can manage and fields owned by deployment configuration.
+
+For Daytona or Freestyle use `differently setup connect PROVIDER` on builds
+that include the command. For
+unattended setup, use `--non-interactive` with a stored secret reference,
+server-side credential reference, or key supplied on standard input. For a
+browser login the operator completes the provider's sign-in. Connecting a
+pool leaves it disabled for placement. Review and explicitly enable any
+[external overflow](hybrid-overflow.md) the operator requests.
+
+For workspace recovery and storage usage, follow the
+[workspace guide](workspaces.md) and [storage allocations guide](storage-allocations.md).
+Use the installed CLI's help to check command availability. Offer to open the
+local console so the operator can see the installation and results in their
+browser.
+
+### Task E: change Differently itself
 
 Read [`AGENTS.md`](../../AGENTS.md) in the repository: where to branch, what
 to run before pushing, and where each part of the code lives.
@@ -229,14 +326,14 @@ to run before pushing, and where each part of the code lives.
 | Health check | `GET /healthz` (no key needed) |
 | Dev token | `~/.differently/dev/token`, an operator key, valid on this machine's server only |
 | Dev organization and project | `org_default`, `prj_default` |
-| Dashboard | `http://localhost:8080/dashboard/` |
+| Local console | `differently console` opens your browser. `differently summary -o json` reads deployment status in the terminal |
 | Environment variables | `DIFFERENTLY_URL`, `DIFFERENTLY_API_KEY`, `DIFFERENTLY_PROJECT` |
 | Default sandbox size | profile `small`: 1 CPU, 1024 MiB memory, 5 GiB disk |
 | Default placement | private pools only (`external: never`) |
 | What each pool can do | `differently capabilities` (features side by side) |
 | What each pool boots for a template | `differently templates` |
 | Give a baseline one name on a running server (operator key) | `differently admin template set NAME --image POOL=IMAGE` |
-| Portability | none after create: a sandbox and its snapshots stay on their pool |
+| Portability | native sandbox resume and snapshot restore stay on their pool. Portable workspaces can restore a configured directory on an eligible pool |
 | State in dev mode | in memory; gone when the server stops |
 | License and telemetry | Apache-2.0; none |
 | Source | <https://github.com/different-ai/differently> |

@@ -352,8 +352,12 @@ Cloud secrets publishes new versions to the destinations you select.
 Setup file compares differently.yaml (or -f FILE) with the server. Its Apply
 button applies the reviewed changes and preserves resources outside the file.
 
-You can explore local tools before starting a server. The browser UI listens
-on 127.0.0.1, uses a session-specific link and stops when the command ends.`,
+You can explore local tools before starting a server. The browser opens
+automatically. With --no-open, the CLI starts the console and prints its link
+for you to open on the same machine. Keep the command running while using it.
+The link authorizes this local session. Keep it private.
+
+For a terminal-only status check, use "differently summary -o json".`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if flagOutput == "json" {
