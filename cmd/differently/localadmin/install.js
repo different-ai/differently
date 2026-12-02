@@ -411,11 +411,12 @@ document.getElementById("refresh").addEventListener("click", discover);
 document.getElementById("export").addEventListener("click", async () => {
   resetProblem();
   try {
-    const blob = await (await api("export", action())).blob();
+    const reviewed = action();
+    const blob = await (await api("export", reviewed)).blob();
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = plan.request.name + "-install.zip";
+    link.download = reviewed.request.name + "-install.zip";
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   } catch (error) {
