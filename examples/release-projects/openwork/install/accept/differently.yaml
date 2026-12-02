@@ -1,0 +1,18 @@
+# Level 1, accept. The release, where it runs, a size and the two answers
+# only you have. Everything else is the release's default and Differently's
+# recipe: on this target the `small` profile runs the database as Cloud SQL
+# for MySQL. PROPOSAL: see ../../README.md.
+version: 2
+installation: acme
+
+targets:
+  gcp-prod: {cloud: gcp, account: acme-prod, location: us-central1}
+
+stacks:
+  openwork:
+    release: oci://ghcr.io/different-ai/openwork-release:0.18.46
+    target: gcp-prod
+    profile: small
+    inputs:
+      address: openwork.acme.com
+      adminEmail: it@acme.com

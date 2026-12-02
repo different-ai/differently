@@ -1,0 +1,16 @@
+# Sizes for a company: two copies of the API and the web app. Use it with
+# compose.cache.yaml, which a second copy of Den needs. Two copies cannot
+# share one port on a laptop, so the host ports go.
+services:
+  den:
+    ports: !reset []
+    deploy:
+      replicas: 2
+      resources:
+        limits: {cpus: "1", memory: 2G}
+  web:
+    ports: !reset []
+    deploy:
+      replicas: 2
+      resources:
+        limits: {cpus: "0.5", memory: 1G}

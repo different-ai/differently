@@ -1,0 +1,31 @@
+# Adds the OpenWork Gateway, which routes and meters model requests. It shares
+# Den's database.
+services:
+  gateway:
+    image: ghcr.io/different-ai/openwork-inference:0.18.46
+    restart: unless-stopped
+    depends_on:
+      mysql: {condition: service_healthy, required: false}
+      den-migrate: {condition: service_completed_successfully}
+    ports:
+      - "127.0.0.1:${OPENWORK_MODELS_PORT:-8791}:8791"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8791/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    environment:
+      PORT: "8791"
+      NODE_ENV: production
+      DB_MODE: mysql
+      DATABASE_URL: ${OPENWORK_DATABASE_URL:-mysql://root:password@mysql:3306/openwork_den}
+      GATEWAY_ENABLED: "true"
+      GATEWAY_PUBLIC_BASE_URL: ${OPENWORK_MODELS_URL:-http://localhost:8791}
+      GATEWAY_ADMIN_TOKEN: ${OPENWORK_GATEWAY_ADMIN_TOKEN:?Set OPENWORK_GATEWAY_ADMIN_TOKEN to at least 32 random characters}
+
+  den:
+    environment:
+      GATEWAY_ENABLED: "true"
+      GATEWAY_PUBLIC_BASE_URL: ${OPENWORK_MODELS_URL:-http://localhost:8791}
+      GATEWAY_PROXY_BASE_URL: http://gateway:8791

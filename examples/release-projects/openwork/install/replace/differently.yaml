@@ -1,0 +1,26 @@
+# Level 3, replace. A database you already run, Redis kept as a container,
+# and your own Compose override. PROPOSAL: see ../../README.md.
+version: 2
+installation: acme
+
+targets:
+  azure-prod: {cloud: azure, account: 00000000-0000-0000-0000-000000000000, location: eastus}
+
+stacks:
+  openwork:
+    release: oci://ghcr.io/different-ai/openwork-release:0.18.46
+    target: azure-prod
+    profile: production
+    inputs:
+      address: openwork.acme.com
+      adminEmail: it@acme.com
+    needs:
+      # Yours. Nothing is created; Differently only checks that it answers
+      # and is MySQL 8.4. A reference, never the value.
+      database:
+        existing: secret:openwork-database-url
+      # Not the cloud's Redis: the release's own container.
+      cache:
+        provider: container
+    # Ordinary Compose overrides, merged last, as `docker compose -f` does.
+    files: [./openwork.override.yaml]

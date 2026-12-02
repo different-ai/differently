@@ -1,0 +1,137 @@
+# What a `stacks` entry for OpenWork starts from. The vendor ships this file
+# beside the Compose files; the customer's entry in differently.yaml changes
+# only what is theirs.
+#
+# PROPOSAL. No released Differently reads this file. See ../README.md.
+release: openwork
+version: 0.18.46
+
+# Asked of the person installing. Everything else has a default.
+inputs:
+  address: {description: "The address people open, such as openwork.example.com."}
+  adminEmail: {description: "Who may complete the first sign-in at /setup."}
+
+# A profile is a size for the whole application. Here it only chooses which
+# of the vendor's Compose files are used. How each need is run at that size
+# (the product, its size, backups, a standby) is Differently's recipe, not
+# the vendor's.
+profiles:
+  evaluation: {files: [compose.yaml]}
+  small: {files: [compose.yaml]}
+  production: {files: [compose.yaml, compose.cache.yaml, compose.production.yaml]}
+
+# What the application needs and does not have to bring. `service` is the
+# Compose service that fills the need as a container; when a recipe or an
+# existing one fills it instead, that service is not deployed.
+needs:
+  database: {type: mysql, version: "8.4", service: mysql}
+  cache: {type: redis, service: redis, in: compose.cache.yaml}
+
+# Public HTTPS addresses, each the installer's address or a name under it.
+addresses:
+  web: {service: web, port: 3005}
+  api: {service: den, port: 8788, subdomain: api}
+
+# Where each variable in the Compose files comes from. Three kinds:
+#   a setting     a plain value, an input or an address
+#   a secret      generated once in the target's secret store, or a reference
+#   a connection  handed over by a need; always treated as a secret
+# rotate: restart  a new value restarts the services that read it
+# rotate: never    apply refuses to change it; losing it loses data
+values:
+  OPENWORK_OWNER_EMAILS: {input: adminEmail}
+  OPENWORK_WEB_URL: {address: web}
+  OPENWORK_API_URL: {address: api}
+  OPENWORK_AUTH_SECRET: {generate: 32-bytes, rotate: restart}          # signs everyone out
+  OPENWORK_DB_ENCRYPTION_KEY: {generate: 32-bytes, rotate: never}      # encrypts database columns
+  OPENWORK_SETUP_CODE: {generate: 16-bytes, rotate: never}             # one use; dead once the first administrator exists
+  OPENWORK_MAINTENANCE_TOKEN: {generate: 32-bytes, rotate: restart}
+  OPENWORK_DATABASE_URL: {need: database}
+  OPENWORK_REDIS_URL: {need: cache}
+
+# Calls made on a schedule from inside the network.
+schedules:
+  audit-usage:
+    cron: "30 3 * * *"
+    post: http://den:8788/internal/audit/usage/refresh
+    bearer: OPENWORK_MAINTENANCE_TOKEN
+
+update:
+  # Taken before den-migrate runs on a new version. A failed snapshot stops the update.
+  snapshot: [database]
+  # Images can go back to the previous version. The schema cannot.
+  rollback: images
+
+firstRun:
+  open: {address: web, path: /setup}
+  show: [OPENWORK_OWNER_EMAILS, OPENWORK_SETUP_CODE]
+
+# Optional parts. Each adds Compose files and its own entries under the same
+# keys as above.
+parts:
+  gateway:
+    description: Routes and meters model requests.
+    files: [compose.gateway.yaml]
+    addresses:
+      models: {service: gateway, port: 8791, subdomain: models}
+    values:
+      OPENWORK_MODELS_URL: {address: models}
+      OPENWORK_GATEWAY_ADMIN_TOKEN: {generate: 32-bytes, rotate: restart}
+    schedules:
+      gateway-rollup:
+        cron: "5 * * * *"
+        post: http://gateway:8791/internal/rollups/run
+        bearer: OPENWORK_GATEWAY_ADMIN_TOKEN
+        json: {maxBucketsPerRun: 48, maxSourceRowsPerBucket: 5000}
+    update:
+      # Not safe to run unattended. apply stops and names the guide.
+      manual:
+        - service: gateway
+          reason: The first Gateway-capable release changes shared tables and needs every writer stopped.
+          guide: https://github.com/different-ai/openwork/blob/dev/packages/docs/self-host/gateway-upgrade.mdx
+
+  workbot:
+    description: The chat web app and the private runner behind it.
+    requires: [gateway]
+    files: [compose.workbot.yaml]
+    inputs:
+      modelProtocol: {description: "anthropic, openai or openai-responses."}
+      modelAlias: {description: "The gwm_ alias of a model group created in Den once the Gateway runs."}
+    needs:
+      # Workbot's computers run on this installation's own pools. The recipe
+      # is Differently itself: it creates the organization, project, key and
+      # template through the admin API. Nobody sees the key.
+      computers:
+        type: sandboxes
+        organization: openwork
+        project: workbot
+        quota: {maxActiveSandboxes: 20}
+        scopes: [sandboxes:read, sandboxes:write, sandboxes:exec]
+        capabilities: [lifecycle.pause-resume, snapshots.disk]
+        template:
+          name: workbot-computer
+          # Keyed by adapter. Names are illustrative.
+          images:
+            opensandbox: ghcr.io/different-ai/workbot-computer:0.18.46
+            daytona: workbot-computer-0-18-46
+            freestyle: workbot-desktop-freestyle-0-18-46
+    addresses:
+      # Long answers with quiet gaps: no buffering, a long idle timeout.
+      chat: {service: workbot, port: 3020, subdomain: chat, streaming: true}
+    values:
+      OPENWORK_CHAT_URL: {address: chat}
+      OPENWORK_MODEL_PROTOCOL: {input: modelProtocol}
+      OPENWORK_MODEL_ALIAS: {input: modelAlias}
+      OPENWORK_RUNNER_API_TOKEN: {generate: 32-bytes, rotate: restart}        # Den, the runner and Workbot restart together
+      OPENWORK_RUNNER_CALLBACK_TOKEN: {generate: 32-bytes, rotate: restart}
+      OPENWORK_RUNNER_GRANT_KEY: {generate: 32-bytes, rotate: never}          # old conversations cannot resume without it
+      OPENWORK_WORKBOT_SESSION_SECRET: {generate: 32-bytes, rotate: restart}  # signs Workbot users out
+      DIFFERENTLY_URL: {need: computers, field: url}
+      DIFFERENTLY_API_KEY: {need: computers, field: key}
+      DIFFERENTLY_ORGANIZATION: {need: computers, field: organization}
+      DIFFERENTLY_PROJECT: {need: computers, field: project}
+      OPENWORK_COMPUTER_TEMPLATE: {need: computers, field: template}
+    volumes:
+      # Kept when the part is turned off. Copied daily, the SQLite file
+      # consistently with its write-ahead log.
+      runner: {keep: true, backup: daily, sqlite: /var/data/headless.sqlite}
