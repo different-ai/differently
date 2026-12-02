@@ -19,8 +19,13 @@ steps. No Differently server is needed. Applying the same file again changes
 nothing, so the file can live in your repository next to
 [`differently.yaml`](setup-file.md) and the Helm values.
 
-`differently cloud diff` and `apply` are not in a release yet; they need a
-CLI built from `pre-release`. Check with `differently cloud diff --help`.
+To keep the infrastructure as reviewed deployment files instead,
+`differently cloud render` writes the same clusters in each cloud's own
+format, applied with the cloud's own CLI
+([below](#render-deployment-files-for-each-cloud)).
+
+`differently cloud diff`, `apply` and `render` are not in a release yet; they
+need a CLI built from `pre-release`. Check with `differently cloud render --help`.
 
 ## The file
 
@@ -119,11 +124,114 @@ the plan as JSON.
 Creating a cluster is billed by the cloud until you delete it, and takes
 5–15 minutes. `apply` without `--yes` only prints the steps.
 
+## Render deployment files for each cloud
+
+If your team reviews infrastructure as files and applies them with each
+cloud's own tooling, render the infrastructure file. Each target gets a
+directory with a file in its cloud's native format, applied by the CLI you
+already use for that cloud. **Differently needs no OpenTofu or Terraform**:
+`az` applies the Azure file and `gcloud` applies the Google Cloud one.
+
+```bash
+differently cloud render                 # writes infra/<target>/, prints each apply command
+az deployment sub create --subscription SUB --location eastus \
+  --name sandbox-eu-azure --template-file infra/azure/azuredeploy.json
+gcloud infra-manager deployments apply \
+  projects/PROJECT/locations/us-central1/deployments/sandbox-eu-gcp \
+  --service-account=projects/PROJECT/serviceAccounts/SA_EMAIL --local-source=infra/gcp
+differently cloud apply --yes            # connects kubectl, installs OpenSandbox
+```
+
+| Cloud | File | Applied with | Preview first with |
+| --- | --- | --- | --- |
+| Azure | `azuredeploy.json`, an ARM template at subscription scope: the resource group, and the AKS cluster in a nested deployment | `az deployment sub create` | `az deployment sub what-if` (same arguments) |
+| Google Cloud | `main.tf`, a Terraform module | `gcloud infra-manager deployments apply`: [Infrastructure Manager](https://docs.cloud.google.com/infrastructure-manager/docs/overview) runs the module in Google Cloud and keeps its state | `gcloud infra-manager previews create` |
+
+Google Cloud has no other native declarative format now: Deployment Manager
+reached end of support in 2026 and Infrastructure Manager, which runs
+Terraform, replaced it. Infrastructure Manager runs the module as a service
+account you choose; give it `roles/config.agent`, `roles/container.admin`,
+`roles/serviceusage.serviceUsageAdmin` and `roles/iam.serviceAccountUser`
+(the nodes run as the project's default compute service account) in the
+project, and pass it as `--service-account`. These role choices follow
+Google's documentation and have not been exercised by a run. The module needs Terraform 1.5 or later, so it runs on
+Infrastructure Manager's default 1.5.7.
+
+Each file describes the cluster `apply` would create on that target: the
+same name, location, machine type, node count, network dataplane and
+ownership labels. After the file is applied, `differently cloud diff`
+reports the cluster as present with no drift, and `differently cloud apply`
+has only the kubectl context and OpenSandbox left to do. The OpenSandbox
+runtime and the control plane stay with Helm, which the [GitHub Actions
+kit](../../deploy/github-actions/README.md) already runs.
+
+| | Google Cloud | Azure |
+| --- | --- | --- |
+| Resources | Kubernetes Engine API (left on at destroy), a GKE cluster with no default node pool, a node pool named `default-pool` | The resource group, an AKS cluster with a `nodepool1` system pool and fixed node provisioning (no auto-provisioning) |
+| Cluster settings | regular channel, Dataplane V2, Workload Identity, gcloud's default node scopes, Workload Identity metadata on nodes | Azure CNI overlay, Cilium dataplane and network policy, system-assigned identity, no SSH key |
+| Outputs | `cluster_id`, and `connect`: the `gcloud container clusters get-credentials` command | `clusterId`, and `connect`: the `az aks get-credentials` command |
+| Removing it | `deletion_protection = true` in the module: set it to `false` and apply, then delete the deployment (`gcloud infra-manager deployments delete`) | ARM deployments only add and update; delete the dedicated resource group (`az group delete`) |
+
+### OpenTofu or Terraform instead
+
+Teams that already run OpenTofu or Terraform can render a module for every
+target:
+
+```bash
+differently cloud render --format terraform
+cd infra/azure && tofu init && tofu plan && tofu apply
+```
+
+The Google Cloud module is the same file in both formats. The Azure module
+uses `hashicorp/azurerm ~> 5.0` with `subscription_id` from `account` and
+your `az` sign-in; the Google module uses `hashicorp/google ~> 8.0` with
+Application Default Credentials. Delete with `tofu destroy`; the Azure
+provider refuses to delete a group that still holds resources it does not
+manage. Commit `.terraform.lock.hcl` from your first `tofu init` to pin the
+provider builds.
+
+### Determinism and ownership
+
+Rendered copies of the example file are in
+[examples/infrastructure/infra](../../examples/infrastructure/infra/) (native)
+and [infra-terraform](../../examples/infrastructure/infra-terraform/).
+
+**Render is deterministic.** The same file renders the same bytes: HCL in
+`tofu fmt` style and JSON with sorted keys, with fixed resource addresses
+(`google_container_cluster.cluster`) and a fixed nested deployment name
+(`differently-cluster`). Commit the
+files and check them in CI:
+
+```bash
+differently cloud render --check         # fails when infra/ is out of date
+```
+
+**Render owns only the files it generated** (`main.tf` or
+`azuredeploy.json`, each marked as generated). Put a backend, extra outputs
+or parameter files beside them; render never reads, changes or deletes them,
+and it refuses to overwrite a file of that name it did not write. When a
+target leaves the file or you switch `--format`, render reports the old file
+as stale and leaves it, because what it created may still exist: remove that
+first, then delete the file. Use `--dir` for another directory and
+`--target NAME` for one target. A target on a cloud render has no format for
+yet is skipped with a note.
+
+Two things differ from `apply`, which only ever adds:
+
+- **The files own what they create.** Applying them again updates resources
+  to match, as each cloud's tooling always does. Review the what-if, preview
+  or plan.
+- **An existing Azure resource group** gets the file's tags when the
+  template or module is applied (with OpenTofu, import it first:
+  `tofu import azurerm_resource_group.group /subscriptions/SUB/resourceGroups/NAME`).
+  For a shared group, prefer `differently cloud apply`, which never rewrites a
+  group's tags.
+
 ## Where it fits
 
 | File | Owns | Commands |
 | --- | --- | --- |
-| `infrastructure.yaml` | Clusters, nodes, the OpenSandbox runtime, ownership labels | `differently cloud diff` and `apply` |
+| `infrastructure.yaml` | Clusters, nodes, the OpenSandbox runtime, ownership labels | `differently cloud diff` and `apply`, or `differently cloud render` and the cloud's own CLI |
 | Helm values and overrides | The control plane on a cluster, the `opensandbox` and `providers.*` pools | `helm upgrade --install`, the [GitHub Actions kit](../../deploy/github-actions/README.md), or the [install wizard](install-wizard.md)'s export |
 | [`differently.yaml`](setup-file.md) | Other pools, the global policy, templates, organizations, projects, quotas | `differently diff` and `apply` |
 
@@ -140,8 +248,9 @@ labels, and `--compare` reports drift against a saved copy.
 - KVM node pools for Fast Sandbox microVMs.
 - Managed databases, registries and secret stores. The default control plane
   uses SQLite on a persistent volume and needs none of them.
-- Deleting what it created. Delete the cluster with the cloud's tools; for a
-  dedicated Azure resource group, delete the group.
+- Deleting what `apply` created. Delete the cluster with the cloud's tools;
+  for a dedicated Azure resource group, delete the group. Rendered modules
+  are removed with the cloud's own tools, as the table above says.
 
 ## Verification
 
@@ -151,4 +260,8 @@ labels, and `--compare` reports drift against a saved copy.
 | Existing clusters | Tests: a regional GKE cluster matched per-zone counts; a cluster labelled for another installation was left alone and a conflicting `managed-by` label kept; an AKS cluster with another size and count reported as drift, labels merged, kubectl connected and OpenSandbox installed, and no resize, scale, group create or delete command ran. |
 | Unreadable targets | Tests: a permission error reported with nothing applied; an unregistered AKS subscription planned with the registration first. |
 | Real clouds, read only | On 2026-12-02 `differently cloud diff` read a real Azure subscription and reported a missing cluster with its create sequence, and reported an expired Google Cloud sign-in in the wizard's words. |
+| Rendered files | Tests, in both formats: the committed example files match what the example renders; rendering is byte-for-byte repeatable; a cluster read back from each rendered file (zonal and regional GKE, AKS in its own group with its own machine type, from the ARM template and from the module) is present with no drift and no label change, leaving only kubectl and OpenSandbox for apply; `--check` finds missing, hand-edited and stale files, including the old file after a format switch; render keeps the operator's files, never deletes a stale file and refuses to overwrite a `main.tf` or `azuredeploy.json` it did not write. |
+| Terraform modules against the providers | On 2026-12-02 with OpenTofu 1.13.11: `tofu fmt -check` and `tofu validate` passed for the example modules and a regional, large variant against `hashicorp/google` 8.12.0 and `hashicorp/azurerm` 5.15.0. CI runs the same check (`make infra-validate`). Not run on Terraform 1.5.7, Infrastructure Manager's default. |
+| Real Azure, read only | On 2026-12-02 against a real subscription, for a resource group that did not exist: `az deployment sub validate` on a rendered ARM template returned `Succeeded`, and `az deployment sub what-if` listed exactly two creates, the group and an AKS cluster with the file's shape and tags. `tofu plan` on the `--format terraform` module planned the same two resources. |
+| Real Google Cloud | Not run: there were no Google Cloud credentials. Infrastructure Manager has not applied or previewed a rendered module. |
 | Real clouds, apply | Not run: it creates billable clusters. The commands are the install wizard's, whose create step has also not yet run against a real cloud ([verification](install-wizard.md#verification)). |
