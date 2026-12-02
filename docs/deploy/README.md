@@ -19,6 +19,12 @@ project, EKS clusters in the AWS CLI's current account and region, kubectl's
 contexts, a sandbox runtime on the current context and a local Docker daemon;
 it does not list Azure resources yet.
 
+To keep the clusters themselves in your repository, describe them once in
+`infrastructure.yaml` with a target per Google Cloud project or Azure
+subscription, and let `differently cloud diff` and `differently cloud apply`
+create what is missing: the GKE or AKS cluster, the kubectl context and
+OpenSandbox. [Keep the clusters in a file](../guides/infrastructure-file.md)
+
 ### Check your deployment
 
 Run `differently summary` to open the local admin in your browser. It uses

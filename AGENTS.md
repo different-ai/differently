@@ -105,7 +105,11 @@ that covers it, and say in the PR what did not run.
   to go elsewhere. The server runs only a step discovery offers again for the
   same account and builds every command itself; the browser never sends one.
   Creating cloud resources is billable: tests fake the CLIs, and a live run
-  needs the owner's OK. The `install-wizard` skill in `.claude/skills` has
+  needs the owner's OK. `differently cloud diff` and `apply`
+  (`cmd/differently/infra.go`, [guide](docs/guides/infrastructure-file.md))
+  build the same create and OpenSandbox commands (`clusterCreateCommands`)
+  from `infrastructure.yaml`, one shape for every target; apply only adds,
+  never resizes or deletes. The `install-wizard` skill in `.claude/skills` has
   the recipe.
 - The setup file: `cmd/differently/apply.go` and `apply_tenancy.go`
   (`differently diff` and `apply`: pools, policies, templates,
