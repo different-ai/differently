@@ -99,7 +99,8 @@ that covers it, and say in the PR what did not run.
   report them: when a cloud is not ready, discovery explains the cloud's own
   reason and offers a step (`install_cluster.go`: enable the GKE API,
   register AKS, install the GKE auth plugin, connect kubectl, create a
-  cluster), and `differently setup install prepare` runs the same steps from
+  cluster; `install_opensandbox.go`: install OpenSandbox from its charts,
+  vendored at a pinned commit in `deploy/opensandbox`), and `differently setup install prepare` runs the same steps from
   the terminal. A new blocker gets a step there, not a message telling people
   to go elsewhere. The server runs only a step discovery offers again for the
   same account and builds every command itself; the browser never sends one.

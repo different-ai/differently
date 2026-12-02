@@ -27,6 +27,7 @@ type installFix struct {
 	Detail   string     `json:"detail"`
 	Cluster  string     `json:"cluster,omitempty"`
 	Location string     `json:"location,omitempty"`
+	Context  string     `json:"context,omitempty"`
 	Commands [][]string `json:"commands,omitempty"`
 	// Defaults prefill the create form: cluster name, location and, on
 	// Azure, the resource group.
@@ -39,6 +40,7 @@ const (
 	fixAuthPlugin       = "install-auth-plugin"
 	fixConnect          = "connect-cluster"
 	fixCreate           = "create-cluster"
+	fixOpenSandbox      = "install-opensandbox"
 )
 
 // installFixRequest asks the wizard to run one offered fix.
@@ -168,7 +170,8 @@ func resolveInstallFix(ctx context.Context, req installFixRequest) (installFix, 
 		return installFix{}, nil, fmt.Errorf("the selected cloud account is not available in this session. Sign in again and refresh")
 	}
 	index := slices.IndexFunc(host.Fixes, func(f installFix) bool {
-		return f.ID == req.Fix && (req.Fix != fixConnect || (f.Cluster == req.Cluster && f.Location == req.Location))
+		perCluster := req.Fix == fixConnect || req.Fix == fixOpenSandbox
+		return f.ID == req.Fix && (!perCluster || (f.Cluster == req.Cluster && f.Location == req.Location))
 	})
 	if index < 0 {
 		return installFix{}, nil, fmt.Errorf("this step is no longer needed or available. Refresh connections")
@@ -198,6 +201,13 @@ var installFixTools = map[string]string{"gcloud": "gcloud", "az": "az", "helm": 
 
 // runInstallFix runs a resolved fix's commands in order, reporting each.
 func runInstallFix(ctx context.Context, fix installFix, commands [][]string, progress func(string)) error {
+	if fix.ID == fixOpenSandbox {
+		if err := installOpenSandbox(ctx, fix.Context, progress); err != nil {
+			return err
+		}
+		progress(fix.Label + ": done")
+		return nil
+	}
 	for _, command := range commands {
 		if len(command) == 0 {
 			return fmt.Errorf("empty setup command")
@@ -227,7 +237,7 @@ func installFixStep(command []string) string {
 }
 
 func installFixTimeout(fix string) time.Duration {
-	if fix == fixCreate {
+	if fix == fixCreate || fix == fixOpenSandbox {
 		return 30 * time.Minute
 	}
 	return 10 * time.Minute
@@ -297,7 +307,7 @@ func installFixCmd() *cobra.Command {
 	var list, yes bool
 	cmd := &cobra.Command{
 		Use:   "prepare [FIX]",
-		Short: "Show or run the steps that make a cloud ready: enable-api, register-provider, install-auth-plugin, connect-cluster, create-cluster",
+		Short: "Show or run the steps that make a cloud ready: enable-api, register-provider, install-auth-plugin, connect-cluster, create-cluster, install-opensandbox",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			host := installCloudHost(cmd.Context(), req.Cloud, installCloudSelection{Platform: req.Cloud, Account: req.Account, Identity: req.Identity})
@@ -327,8 +337,8 @@ func installFixCmd() *cobra.Command {
 	cmd.Flags().StringVar(&req.Cloud, "cloud", "gcp", "gcp or azure")
 	cmd.Flags().StringVar(&req.Account, "account", "", "Google Cloud project or Azure subscription ID")
 	cmd.Flags().StringVar(&req.Identity, "identity", "", "Google Cloud CLI account (default: the active one)")
-	cmd.Flags().StringVar(&req.Cluster, "cluster", "", "cluster name (connect-cluster, create-cluster)")
-	cmd.Flags().StringVar(&req.Location, "location", "", "zone or region (connect-cluster, create-cluster)")
+	cmd.Flags().StringVar(&req.Cluster, "cluster", "", "cluster name (connect-cluster, create-cluster, install-opensandbox)")
+	cmd.Flags().StringVar(&req.Location, "location", "", "zone or region (connect-cluster, create-cluster, install-opensandbox)")
 	cmd.Flags().StringVar(&req.ResourceGroup, "resource-group", "", "Azure resource group (create-cluster)")
 	cmd.Flags().BoolVar(&list, "list", false, "print discovery with the offered steps as JSON")
 	cmd.Flags().BoolVar(&yes, "yes", false, "run the printed commands")

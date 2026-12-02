@@ -41,7 +41,12 @@ Sandbox runtime.
 ## 2. Install OpenSandbox and choose its runtime
 
 Install OpenSandbox with its own Helm chart or manifests, following its
-documentation. This chart does not do it for you. Decide:
+documentation. This chart does not do it for you, but the
+[install wizard](../guides/install-wizard.md#get-a-cloud-ready-from-the-wizard)
+can: its **Install OpenSandbox** step (or
+`differently setup install prepare install-opensandbox`) installs
+OpenSandbox 1.2.0's Kubernetes runtime with the choices below already made.
+To do it yourself, decide:
 
 - **Runtime.** Docker or Kubernetes for containers (they share the host
   kernel), or Fast Sandbox for Firecracker microVMs on KVM nodes. All three

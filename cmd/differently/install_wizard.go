@@ -254,6 +254,18 @@ func installCloudHost(ctx context.Context, cloud string, selected installCloudSe
 	if len(host.Targets) == 0 {
 		host.Fixes = append(host.Fixes, installCreateFix(host))
 	}
+	_, helmErr := toolLook("helm")
+	_, kubectlErr := toolLook("kubectl")
+	for _, target := range host.Targets {
+		if target.Runtime == "missing" && helmErr == nil && kubectlErr == nil {
+			host.Fixes = append(host.Fixes, installFix{ID: fixOpenSandbox, Label: "Install OpenSandbox on " + target.Name,
+				Detail: "Installs OpenSandbox " + openSandboxRelease.Version + " (the sandbox runtime for the private pool) into " + target.Name +
+					" from charts built into this CLI: its CRDs, controller and API server in " + openSandboxSystem + ", sandboxes in namespace " + openSandboxSandboxes +
+					", images from Docker Hub pinned by digest, and a generated API key kept in a Secret. Sandboxes are containers that share the node's kernel. " +
+					"It uses the cluster's existing nodes and creates no load balancer. Takes a few minutes.",
+				Cluster: target.Name, Location: target.Region, Context: target.Context, Commands: openSandboxReview(target.Context)})
+		}
+	}
 	return host
 }
 
@@ -530,7 +542,7 @@ func makeInstallPlan(req installRequest) (installPlan, error) {
 			return plan, fmt.Errorf("invalid image tag")
 		}
 		if req.OpenSandboxURL == "" {
-			req.OpenSandboxURL = "http://opensandbox-server.opensandbox-system.svc/v1"
+			req.OpenSandboxURL = openSandboxDefaultURL
 		}
 		runtimeURL, err := url.Parse(req.OpenSandboxURL)
 		if err != nil || runtimeURL.Hostname() == "" || runtimeURL.User != nil || runtimeURL.RawQuery != "" || runtimeURL.Fragment != "" ||
@@ -836,7 +848,7 @@ func deployInstall(ctx context.Context, plan installPlan, providerKey string, se
 	kube := func(step string, input []byte, args ...string) ([]byte, error) {
 		return installExec(ctx, step, input, "kubectl", append([]string{"--context", p.Context}, args...)...)
 	}
-	if p.Execution == "opensandbox" && p.OpenSandboxURL == "http://opensandbox-server.opensandbox-system.svc/v1" {
+	if p.Execution == "opensandbox" && p.OpenSandboxURL == openSandboxDefaultURL {
 		if _, err := kube("OpenSandbox runtime service is required", nil, "-n", "opensandbox-system", "get", "service", "opensandbox-server", "-o", "name"); err != nil {
 			return err
 		}
@@ -866,7 +878,16 @@ func deployInstall(ctx context.Context, plan installPlan, providerKey string, se
 		return apply("create secret "+name, manifest, "create", "-f", "-")
 	}
 	if p.Execution == "opensandbox" {
-		if err := secret(p.RuntimeSecret, "api-key", ""); err != nil {
+		key := ""
+		if p.OpenSandboxURL == openSandboxDefaultURL {
+			// A runtime the wizard installed keeps its key in
+			// opensandbox-system; reuse it so nobody copies it by hand.
+			var err error
+			if key, err = openSandboxKey(ctx, p.Context); err != nil {
+				return err
+			}
+		}
+		if err := secret(p.RuntimeSecret, "api-key", key); err != nil {
 			return err
 		}
 	}

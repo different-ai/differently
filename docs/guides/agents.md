@@ -260,12 +260,14 @@ guide covers review and export from the terminal.
 
 If the cloud is not ready (the Kubernetes Engine API is off, AKS is not
 registered, the GKE auth plugin is missing, kubectl has no context for a
-cluster, or there is no cluster at all), do not send the person to the cloud
-console. The wizard offers each of these as a step, and
+cluster, there is no cluster at all, or the cluster has no OpenSandbox
+server), do not send the person to the cloud console or a manual chart
+install. The wizard offers each of these as a step, and
 `differently setup install prepare --cloud gcp|azure --account ID` prints
 the same steps as JSON from the terminal. Show the person the step and its
 commands (run it without `--yes` to print them), and confirm before
-`create-cluster`, which creates billable nodes. Then run it with `--yes`.
+`create-cluster`, which creates billable nodes, and before
+`install-opensandbox`, which installs cluster-wide CRDs. Then run it with `--yes`.
 See [Get a cloud ready from the wizard](install-wizard.md#get-a-cloud-ready-from-the-wizard).
 
 For a terminal walkthrough, use these steps:
