@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+
+cd /src
+while read -r digest url; do
+    curl -fsSL "$url" -o sdk.zip
+    printf '%s  sdk.zip\n' "$digest" | sha1sum -c -
+    unzip -q sdk.zip
+    rm sdk.zip
+done < build-sdk.lock
+platform=$(find "$PWD" -name android.jar -print)
+tools=$(dirname "$(find "$PWD" -name aapt2 -type f -print)")
+mkdir classes
+javac --release 8 -classpath "$platform" -d classes SampleActivity.java
+"$tools/d8" --min-api 23 --lib "$platform" --output . classes/org/differently/gallery/SampleActivity.class
+"$tools/aapt2" link -I "$platform" --manifest AndroidManifest.xml -o unsigned.apk
+jar uf unsigned.apk classes.dex
+keytool -genkeypair -keystore local-demo.p12 -storepass gallery-local -alias demo \
+    -dname "CN=Differently Android Demo" -keyalg RSA -validity 3650
+"$tools/apksigner" sign --ks local-demo.p12 --ks-pass pass:gallery-local --out /gallery.apk unsigned.apk
+"$tools/apksigner" verify /gallery.apk

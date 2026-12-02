@@ -1,0 +1,3 @@
+#!/bin/sh
+set -eu
+exec blender -b -t 2 --python-exit-code 1 --python /opt/gallery/scene.py -- /tmp/gallery-render.png
