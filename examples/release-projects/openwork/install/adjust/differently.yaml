@@ -18,7 +18,8 @@ targets:
 
 stacks:
   openwork:
-    release: oci://ghcr.io/different-ai/openwork-release:0.18.46
+    release: oci://ghcr.io/different-ai/openwork-release
+    version: 0.18.46
     target: aws-prod
     profile: production
     parts: [gateway, workbot]

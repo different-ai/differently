@@ -57,13 +57,14 @@ if they wrote all of it.
 Defaults are chosen already. A customer writes more only to change more, and
 the local console would ask the same three levels of question.
 
-**1. Accept.** The release, where it runs, a size and the two answers only
-they have ([`install/accept`](install/accept/differently.yaml)):
+**1. Accept.** The release and its version, where it runs, a size and the
+two answers only they have ([`install/accept`](install/accept/differently.yaml)):
 
 ```yaml
 stacks:
   openwork:
-    release: oci://ghcr.io/different-ai/openwork-release:0.18.46
+    release: oci://ghcr.io/different-ai/openwork-release
+    version: 0.18.46
     target: gcp-prod
     profile: small
     inputs:
@@ -97,7 +98,8 @@ Compose override ([`install/replace`](install/replace/differently.yaml)):
     files: [./openwork.override.yaml]
 ```
 
-Moving from Google Cloud to AWS changes `target` and nothing else.
+Moving from Google Cloud to AWS changes `target` and nothing else. Updating
+OpenWork changes `version` and nothing else.
 
 ## Needs and recipes
 
@@ -181,12 +183,48 @@ A value never appears in the cache, a rendered file, `diff` output or a log;
 
 The first four and the last are run on this example today (see below).
 
+## What does the work
+
+Differently runs no deployment engine of its own, as it runs no sandboxes of
+its own. It owns the setup file, the recipes' choices, the checks, the order
+of steps and the console. An existing engine does each job, and its own files
+stay readable:
+
+| Job | Engine |
+| --- | --- |
+| Describe the application | Compose |
+| Create cloud resources (the database, the cache, their network) | Each cloud's native format through the signed-in CLI, as `differently cloud apply` does today |
+| Run and update the containers on a cluster | Helm |
+| Hand secrets to the containers | A plain Kubernetes Secret; External Secrets Operator by opt-in |
+| Run on a laptop or one host | `docker compose` |
+
+**From Compose to Helm.** The Compose files of a release version are
+converted to a chart, with images pinned by digest. The stack entry becomes
+the chart's values. `den-migrate` becomes a pre-upgrade hook. The chart names
+the Secret and never holds a value. A need filled by a recipe or an existing
+one leaves its service out of the chart.
+
+**An update**, which the customer starts by changing `version`:
+
+1. Check first: the stack is healthy, and `update.from` allows this jump.
+2. Create or change cloud resources.
+3. Write secrets.
+4. Snapshot the database through its recipe.
+5. Upgrade the Helm release: the migration hook, then the services, rolling
+   or stop-first as `update.migration.rolling` says.
+6. Verify health and report the snapshot's name.
+
+Going back returns images and settings (`helm rollback`). Data never goes
+back automatically: when `update.migration.reversible` is false, going back
+means restoring the snapshot and losing later writes, and `diff` says so
+before the update.
+
 ## What Compose says, and what `stack.yaml` adds
 
 | Said by | What |
 | --- | --- |
 | Compose | Services, images, ports, variables, volumes, health, start order (`depends_on` with `service_completed_successfully` for the migration), copies and limits (`deploy`), stop-first replacement, required answers (`${NAME:?message}`), optional parts and the customer's own changes (more files, merged) |
-| `stack.yaml` | Which files make a profile or a part, what the application needs, public HTTPS addresses, where each variable comes from, scheduled calls, snapshot-before-migrate and updates that need a person, keeping and backing up a volume, what to show after the first install |
+| `stack.yaml` | Which files make a profile or a part, what the application needs, public HTTPS addresses, where each variable comes from, scheduled calls, which versions can update to this one, whether the migration allows a rolling update and can be undone, updates that need a person, keeping and backing up a volume, what to show after the first install |
 
 ## What it uses that Differently already has
 
@@ -202,16 +240,16 @@ The first four and the last are run on this example today (see below).
 ## What would have to be built
 
 - `stacks` with a `release` in the setup file, and its part of `diff` and `apply`.
-- Loading Compose files with Compose's own Go loader, and rendering the
-  services as Kubernetes objects on the target's cluster.
+- A small engine contract (render, compare, apply, report health, remove),
+  and Helm as the first engine behind it.
+- Converting a release's Compose files to a chart.
 - Values: generating secrets into the target's store, writing the Kubernetes
   Secret, rolling the services that read a changed one, and the checks above.
 - The recipes for `mysql` and `redis` on each cloud, with the private network
   between them and the cluster. That network is the largest part.
 - `addresses`: a load balancer, certificates and DNS records, or an existing
   ingress class and TLS secret.
-- The update order: snapshot, `den-migrate`, then services in `depends_on`
-  order, stopping at a `manual` entry.
+- The update flow above, stopping at a `manual` entry.
 
 A first slice needs no recipe: the `accept` install with
 `needs.database.existing` on one cloud.
@@ -240,6 +278,8 @@ container:
   `python3 check.py` runs all of this again.
 - Every service that depends on `mysql` or `redis` does so with
   `required: false`, so the need can be filled elsewhere.
+- `den-migrate` is a one-shot service that another service waits on with
+  `service_completed_successfully`.
 - The `replace` install's override applies: 4G for the API, three web copies.
 
 Not checked, and to settle before relying on any of it:
@@ -253,8 +293,13 @@ Not checked, and to settle before relying on any of it:
 - How a release is published. Compose can publish an application as an OCI
   artifact (`docker compose publish`); carrying `stack.yaml` and several
   optional files in one artifact is this proposal's, not Compose's.
-- Rendering Compose to Kubernetes is assumed. Docker's Compose Bridge and
-  Kompose both do it; neither was tried on these files.
+- Converting Compose to a Helm chart is assumed. Kompose is the candidate;
+  it was not installed here, so how it handles
+  `service_completed_successfully`, health checks and `required: false` on
+  these files is untested.
+- Whether OpenWork's migrations let the previous version keep serving, and
+  whether any can be undone. `update.from`, `rolling` and `reversible` in
+  `stack.yaml` are placeholders set to the cautious answer.
 - Compose has its own hook for "another program supplies this service"
   (provider services). It is not used here, because it would put Differently
   into the vendor's files. It could later offer the same recipes to plain

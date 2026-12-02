@@ -156,6 +156,13 @@ def check_stack(name, base):
     for v in stack["firstRun"]["show"]:
         if v not in active:
             fail(f"{name}: firstRun shows {v}, which nothing supplies")
+    mig = stack["update"]["migration"]["service"]
+    if mig not in services or services[mig].get("restart") != "no":
+        fail(f"{name}: migration service {mig} is not a one-shot service in the files")
+    elif not any((s.get("depends_on") or {}).get(mig, {}).get("condition") == "service_completed_successfully" for s in services.values()):
+        fail(f"{name}: no service waits for {mig} to complete")
+    if c["version"] != stack["version"]:
+        fail(f"{name}: asks for version {c['version']}; this release is {stack['version']}")
     for n in stack["update"]["snapshot"]:
         if n not in needs:
             fail(f"{name}: snapshot names {n}, which is not a need")

@@ -56,10 +56,25 @@ schedules:
     post: http://den:8788/internal/audit/usage/refresh
     bearer: OPENWORK_MAINTENANCE_TOKEN
 
+# What an update needs to know that Compose cannot say. The three answers
+# under `from` and `migration` are placeholders: OpenWork has not stated them.
 update:
-  # Taken before den-migrate runs on a new version. A failed snapshot stops the update.
+  # Versions that may update straight to this one. Others are refused.
+  from: ">=0.18.0"
+  migration:
+    # The one-shot service that changes the schema. It runs to completion
+    # before any service of the new version starts.
+    service: den-migrate
+    # Can the previous version keep serving on the new schema? If not, its
+    # services stop before the migration instead of rolling.
+    rolling: false
+    # Can the schema go back? If not, going back means restoring the snapshot
+    # and losing what was written after it. diff says so before the update.
+    reversible: false
+  # Taken through the need's recipe before the migration. A failed snapshot
+  # stops the update. Skippable only in the evaluation profile.
   snapshot: [database]
-  # Images can go back to the previous version. The schema cannot.
+  # What going back to the previous version returns: images and settings.
   rollback: images
 
 firstRun:
