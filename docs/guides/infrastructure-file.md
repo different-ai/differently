@@ -15,18 +15,18 @@ differently cloud apply --service-account SA_EMAIL --yes  # run them
 ```
 
 Apply renders each target as its cloud's own deployment file, an ARM
-template for Azure and an Infrastructure Manager module for Google Cloud,
-and deploys it with `az` and `gcloud`
+template for Azure, a CloudFormation template for AWS and an Infrastructure
+Manager module for Google Cloud, and deploys it with `az`, `aws` and `gcloud`
 ([below](#deploy-through-each-clouds-deployment-service)). Before any
 deploy it shows the cloud's own preview of the change, and it deploys only
 with `--yes`. Then it connects kubectl and installs OpenSandbox. You edit
 and commit only `differently.yaml`; the rendered files are generated into a
 cache, and Differently needs no OpenTofu. `--service-account` is the Google service
-account Infrastructure Manager deploys as; Azure targets need nothing extra.
+account Infrastructure Manager deploys as; Azure and AWS targets need nothing extra.
 
 Diff lists the same steps apply would take (with `--add-only`, the create
-commands), and changes and writes nothing. Both commands use the `gcloud`
-and `az` sign-ins on your machine, the same
+commands), and changes and writes nothing. Both commands use the `gcloud`,
+`az` and `aws` sign-ins on your machine, the same
 ones the [install wizard](install-wizard.md) uses. No Differently server is
 needed. Applying the same file again changes nothing, so it can run on
 every merge.
@@ -71,6 +71,11 @@ targets:                   # keyed by name
     location: eastus
     resourceGroup: differently     # default: the cluster name
     # machineType: Standard_D4as_v5  # replaces the size class on this target
+  aws:
+    cloud: aws
+    account: "000000000000"        # 12-digit account ID, quoted
+    location: us-east-1            # a region
+    # profile: sandbox-admin       # aws CLI profile; default: the active credentials
 
 # pools, policy, templates, organizations: the rest of the file
 ```
@@ -88,11 +93,11 @@ is not version 2, and say so. `differently config migrate` folds it into
 
 Size classes map to each cloud's machine type:
 
-| Size | Google Cloud | Azure |
-| --- | --- | --- |
-| `small` | `e2-standard-2` | `Standard_D2s_v5` |
-| `standard` | `e2-standard-4` | `Standard_D4s_v5` |
-| `large` | `e2-standard-8` | `Standard_D8s_v5` |
+| Size | Google Cloud | Azure | AWS |
+| --- | --- | --- | --- |
+| `small` | `e2-standard-2` | `Standard_D2s_v5` | `m6i.large` |
+| `standard` | `e2-standard-4` | `Standard_D4s_v5` | `m6i.xlarge` |
+| `large` | `e2-standard-8` | `Standard_D8s_v5` | `m6i.2xlarge` |
 
 `machineType` on a target replaces the class there, for example when a size
 is out of quota in a region. Unknown fields are errors. Every value that
@@ -101,18 +106,19 @@ with `-`.
 
 What each cloud gets:
 
-| | Google Cloud | Azure |
-| --- | --- | --- |
-| Cluster | GKE Standard, regular release channel, Dataplane V2 (NetworkPolicy), Workload Identity | AKS, Azure CNI overlay with Cilium (NetworkPolicy), no SSH key |
-| Before creating | Turns on the Kubernetes Engine API | Registers `Microsoft.ContainerService`; creates the resource group only if it does not exist |
-| Ownership | GKE resource labels | Tags on the cluster, and on the resource group when apply creates it |
-| kubectl context | `gke_PROJECT_LOCATION_NAME` | the cluster name |
-| Node count | per zone: a regional cluster has `count` nodes in each of its zones | total |
+| | Google Cloud | Azure | AWS |
+| --- | --- | --- | --- |
+| Cluster | GKE Standard, regular release channel, Dataplane V2 (NetworkPolicy), Workload Identity | AKS, Azure CNI overlay with Cilium (NetworkPolicy), no SSH key | EKS at its default Kubernetes version in a VPC of its own, VPC CNI with network policy, EKS Pod Identity |
+| Before creating | Turns on the Kubernetes Engine API | Registers `Microsoft.ContainerService`; creates the resource group only if it does not exist | Checks with `aws sts get-caller-identity` that the CLI is signed in to the target's account |
+| Ownership | GKE resource labels | Tags on the cluster, and on the resource group when apply creates it | Tags on the stack and on the cluster, node group and network the template creates |
+| kubectl context | `gke_PROJECT_LOCATION_NAME` | the cluster name | `CLUSTER-TARGET`, such as `differently-aws` |
+| Node count | per zone: a regional cluster has `count` nodes in each of its zones | total | total, in one managed node group |
 
 ## What diff reads and apply does
 
 For each target, diff describes the cluster with `gcloud container clusters
-describe` or `az aks show` and reports one of three states:
+describe`, `az aks show` or `aws eks describe-cluster` and reports one of
+three states:
 
 - **missing:** apply deploys the target's rendered file, which creates the
   cluster with the file's shape and labels, then connects kubectl to it and,
@@ -136,6 +142,16 @@ may be shared, and deploying the template would replace its tags, so apply
 leaves that target alone and says so. Use a dedicated group, or
 `--add-only`.
 
+On AWS the stack, named `INSTALLATION-TARGET`, is what apply owns, and apply
+leaves a target alone when:
+
+- the stack exists without this installation's `differently-installation` tag;
+- the stack failed (`*_FAILED`, `ROLLBACK_COMPLETE`) or is still busy
+  (`*_IN_PROGRESS`): apply names the status and what to do;
+- the cluster exists but no stack of this target created it, so the
+  template could not change it (`--add-only` reports the difference instead);
+- the aws CLI is signed in to another account than the target's `account`.
+
 Apply runs the targets in order. When a step fails, the rest of that target
 stops and the other targets still run. Apply then reads the clouds again and
 prints what is still listed. Run it again to finish: every step can be
@@ -156,12 +172,18 @@ the difference and apply leaves the cluster as it is. It uses an existing
 Azure resource group as it is and never rewrites its tags, so it suits a
 shared group.
 
+`--add-only` cannot create an EKS cluster: an EKS cluster needs a VPC, two
+IAM roles and a node group, which only the rendered template creates
+together. For a missing AWS cluster, diff and apply with `--add-only` say so
+and do nothing; on a present one they add tags, connect kubectl and install
+OpenSandbox as on the other clouds.
+
 ## Deploy through each cloud's deployment service
 
 Apply renders the file and deploys what it rendered. Each target gets a file
 in its cloud's native format, deployed by the CLI you already use for that
 cloud. **Differently needs no OpenTofu or Terraform**: `az` deploys the
-Azure file and `gcloud` the Google Cloud one.
+Azure file, `aws` the AWS one and `gcloud` the Google Cloud one.
 
 ```bash
 differently cloud apply --service-account deployer@PROJECT.iam.gserviceaccount.com
@@ -177,6 +199,7 @@ kubectl and installs OpenSandbox:
 | --- | --- | --- |
 | Azure | `az deployment sub what-if` | az's own list of what is created, modified or deleted |
 | Google Cloud | an Infrastructure Manager preview (`gcloud infra-manager previews create`, then `export`), deleted afterwards | the resource changes in its Terraform plan, such as `create google_container_cluster.cluster` |
+| AWS | a CloudFormation change set (`aws cloudformation create-change-set`, then `describe-change-set`), deleted afterwards, with the empty stack a first preview leaves | each change, such as `Add Cluster (AWS::EKS::Cluster)`, and whether it replaces the resource |
 
 A preview that fails without `--yes` (on Google Cloud, a project where
 `config.googleapis.com` is still off) is reported, and the plan kept. With
@@ -200,18 +223,24 @@ gcloud infra-manager deployments apply \
   projects/PROJECT/locations/us-central1/deployments/sandbox-eu-gcp \
   --service-account=projects/PROJECT/serviceAccounts/SA_EMAIL \
   --local-source=~/.differently/cache/PROJECT/rendered/gcp
+aws cloudformation deploy --stack-name sandbox-eu-aws --region us-east-1 \
+  --capabilities CAPABILITY_IAM --no-fail-on-empty-changeset \
+  --tags differently-installation=sandbox-eu managed-by=differently \
+  --template-file ~/.differently/cache/PROJECT/rendered/aws/cloudformation.json
 differently cloud apply --yes            # connects kubectl, installs OpenSandbox
 ```
 
 Apply keeps diff's refusals (an unreadable target, a cluster labelled for
 another installation) and adds two: a Google target that needs a deploy
 needs `--service-account`, and an Azure resource group that exists without
-this installation's `differently-installation` label is left alone.
+this installation's `differently-installation` label is left alone. AWS
+adds the stack checks [above](#what-diff-reads-and-apply-does).
 
 | Cloud | File | Applied with | Preview first with |
 | --- | --- | --- | --- |
 | Azure | `azuredeploy.json`, an ARM template at subscription scope: the resource group, and the AKS cluster in a nested deployment | `az deployment sub create` | `az deployment sub what-if` (same arguments) |
 | Google Cloud | `main.tf`, a Terraform module | `gcloud infra-manager deployments apply`: [Infrastructure Manager](https://docs.cloud.google.com/infrastructure-manager/docs/overview) runs the module in Google Cloud and keeps its state | `gcloud infra-manager previews create` |
+| AWS | `cloudformation.json`, a CloudFormation template: the network, roles, cluster and node group | `aws cloudformation deploy`: CloudFormation keeps the stack and its state | a change set |
 
 Google Cloud has no other native declarative format now: Deployment Manager
 reached end of support in 2026 and Infrastructure Manager, which runs
@@ -223,6 +252,14 @@ project, and pass it as `--service-account`. These role choices follow
 Google's documentation and have not been exercised by a run. The module needs Terraform 1.5 or later, so it runs on
 Infrastructure Manager's default 1.5.7.
 
+The AWS stack creates IAM roles, so it is deployed with
+`CAPABILITY_IAM`; the identity that runs apply needs to create
+CloudFormation stacks, EKS clusters, VPC resources and IAM roles in the
+account. The template gives that identity cluster administrator access
+(`BootstrapClusterCreatorAdminPermissions`), which is what
+`aws eks update-kubeconfig` then uses. Its VPC has one NAT gateway, which
+AWS bills by the hour like the nodes.
+
 Each file describes the cluster `apply` would create on that target: the
 same name, location, machine type, node count, network dataplane and
 ownership labels. After the file is applied, `differently cloud diff`
@@ -231,12 +268,12 @@ has only the kubectl context and OpenSandbox left to do. The OpenSandbox
 runtime and the control plane stay with Helm, which the [GitHub Actions
 kit](../../deploy/github-actions/README.md) already runs.
 
-| | Google Cloud | Azure |
-| --- | --- | --- |
-| Resources | Kubernetes Engine API (left on at destroy), a GKE cluster with no default node pool, a node pool named `default-pool` | The resource group, an AKS cluster with a `nodepool1` system pool and fixed node provisioning (no auto-provisioning) |
-| Cluster settings | regular channel, Dataplane V2, Workload Identity, gcloud's default node scopes, Workload Identity metadata on nodes | Azure CNI overlay, Cilium dataplane and network policy, system-assigned identity, no SSH key |
-| Outputs | `cluster_id`, and `connect`: the `gcloud container clusters get-credentials` command | `clusterId`, and `connect`: the `az aks get-credentials` command |
-| Removing it | `deletion_protection = true` in the module: set it to `false` and apply, then delete the deployment (`gcloud infra-manager deployments delete`) | ARM deployments only add and update; delete the dedicated resource group (`az group delete`) |
+| | Google Cloud | Azure | AWS |
+| --- | --- | --- | --- |
+| Resources | Kubernetes Engine API (left on at destroy), a GKE cluster with no default node pool, a node pool named `default-pool` | The resource group, an AKS cluster with a `nodepool1` system pool and fixed node provisioning (no auto-provisioning) | A VPC (`10.42.0.0/16`) with two public and two private subnets in two zones, an internet gateway and one NAT gateway; cluster and node IAM roles; the EKS cluster and its OIDC provider; the VPC CNI and Pod Identity add-ons; a managed node group named `differently` in the private subnets |
+| Cluster settings | regular channel, Dataplane V2, Workload Identity, gcloud's default node scopes, Workload Identity metadata on nodes | Azure CNI overlay, Cilium dataplane and network policy, system-assigned identity, no SSH key | public and private API endpoint, API and ConfigMap access entries, VPC CNI network policy, Amazon Linux 2023 nodes at a fixed size |
+| Outputs | `cluster_id`, and `connect`: the `gcloud container clusters get-credentials` command | `clusterId`, and `connect`: the `az aks get-credentials` command | `ClusterArn`, and `Connect`: the `aws eks update-kubeconfig` command |
+| Removing it | `deletion_protection = true` in the module: set it to `false` and apply, then delete the deployment (`gcloud infra-manager deployments delete`) | ARM deployments only add and update; delete the dedicated resource group (`az group delete`) | delete the stack (`aws cloudformation delete-stack`), which removes everything it created |
 
 ### OpenTofu or Terraform instead
 
@@ -252,7 +289,9 @@ Render these into the repository with `--dir`, or give them a backend: the
 cache is disposable, and OpenTofu keeps its state beside the module unless a
 backend says otherwise.
 
-The Google Cloud module is the same file in both formats. The Azure module
+The Google Cloud module is the same file in both formats. AWS has no
+module yet: render skips an AWS target with `--format terraform` and says
+so; use the CloudFormation template. The Azure module
 uses `hashicorp/azurerm ~> 5.0` with `subscription_id` from `account` and
 your `az` sign-in; the Google module uses `hashicorp/google ~> 8.0` with
 Application Default Credentials. Delete with `tofu destroy`; the Azure
@@ -276,8 +315,8 @@ and [infra-terraform](../../examples/infrastructure/infra-terraform/).
 differently cloud render --dir infra --check   # fails when infra/ is out of date
 ```
 
-**Render owns only the files it generated** (`main.tf` or
-`azuredeploy.json`, each marked as generated). Put a backend, extra outputs
+**Render owns only the files it generated** (`main.tf`, `azuredeploy.json`
+or `cloudformation.json`, each marked as generated). Put a backend, extra outputs
 or parameter files beside them; render never reads, changes or deletes them,
 and it refuses to overwrite a file of that name it did not write. When a
 target leaves the file or you switch `--format`, render reports the old file
@@ -316,8 +355,10 @@ labels, and `--compare` reports drift against a saved copy.
 
 ## What it does not cover yet
 
-- AWS, on-premises and VM layouts such as [Azure VMs](../deploy/azure-vms.md)
-  and [Google Cloud VMs](../deploy/gcp-vms.md).
+- On-premises and VM layouts such as [Azure VMs](../deploy/azure-vms.md),
+  [Google Cloud VMs](../deploy/gcp-vms.md) and [AWS VMs](../deploy/aws-vms.md).
+- An existing VPC on AWS: the template always creates its own.
+- An OpenTofu or Terraform module for AWS.
 - KVM node pools for Fast Sandbox microVMs.
 - Managed databases, registries and secret stores. The default control plane
   uses SQLite on a persistent volume and needs none of them.
@@ -340,5 +381,6 @@ labels, and `--compare` reports drift against a saved copy.
 | Rendered files | Tests, in both formats: the committed example files match what the example renders; rendering is byte-for-byte repeatable; a cluster read back from each rendered file (zonal and regional GKE, AKS in its own group with its own machine type, from the ARM template and from the module) is present with no drift and no label change, leaving only kubectl and OpenSandbox for apply; `--check` finds missing, hand-edited and stale files, including the old file after a format switch; render keeps the operator's files, never deletes a stale file and refuses to overwrite a `main.tf` or `azuredeploy.json` it did not write. |
 | Terraform modules against the providers | On 2026-12-02 with OpenTofu 1.13.11: `tofu fmt -check` and `tofu validate` passed for the example modules and a regional, large variant against `hashicorp/google` 8.12.0 and `hashicorp/azurerm` 5.15.0. CI runs the same check (`make infra-validate`). Not run on Terraform 1.5.7, Infrastructure Manager's default. |
 | Real Azure, read only | On 2026-12-02 against a real subscription, for a resource group that did not exist: `az deployment sub validate` on a rendered ARM template returned `Succeeded`, and `az deployment sub what-if` listed exactly two creates, the group and an AKS cluster with the file's shape and tags. `tofu plan` on the `--format terraform` module planned the same two resources. |
+| AWS | Tests against a fake `aws`: the EKS cluster read back from the rendered template (instance type, node count, tags, region) is present with no drift; without `--yes`, apply shows a change set and deletes it with the empty stack it made; with `--yes` it deploys with `aws cloudformation deploy`, connects kubectl as `differently-aws` and installs OpenSandbox, and a second apply previews and deploys nothing; on a present cluster the tags are merged with `aws eks tag-resource`. Refused: another installation's stack, a failed or busy stack, a cluster with drift and no stack, a signed-in account that differs, `--add-only` for a missing cluster; invalid accounts, regions, profiles, Azure or Google fields on an AWS target, and two targets naming one cluster are file errors. On 2026-12-02 `cfn-lint` 1.61.0 passed the example template for `us-east-1`, `eu-west-1` and `us-west-2`, informational rules included. Not run: `aws cloudformation validate-template`, a change set or a deploy against a real account (there were no AWS credentials or `aws` CLI). |
 | Real Google Cloud | Not run: there were no Google Cloud credentials. Infrastructure Manager has not applied or previewed a rendered module. |
 | Real clouds, apply | Not run: it creates billable clusters. The commands are the install wizard's, whose create step has also not yet run against a real cloud ([verification](install-wizard.md#verification)). |

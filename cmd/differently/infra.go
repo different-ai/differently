@@ -60,6 +60,8 @@ type infraTarget struct {
 	// Identity is the gcloud account to use; default: the active one.
 	Identity      string `json:"identity,omitempty"`
 	ResourceGroup string `json:"resourceGroup,omitempty"`
+	// Profile is the aws CLI profile to use; default: the CLI's own choice.
+	Profile string `json:"profile,omitempty"`
 	// MachineType replaces the size class on this target only.
 	MachineType string `json:"machineType,omitempty"`
 }
@@ -69,16 +71,29 @@ const infraFileVersion = 1
 // infraSizes maps a size class to each cloud's machine type. standard is the
 // install wizard's default.
 var infraSizes = map[string]map[string]string{
-	"small":    {"gcp": "e2-standard-2", "azure": "Standard_D2s_v5"},
-	"standard": {"gcp": "e2-standard-4", "azure": "Standard_D4s_v5"},
-	"large":    {"gcp": "e2-standard-8", "azure": "Standard_D8s_v5"},
+	"small":    {"gcp": "e2-standard-2", "azure": "Standard_D2s_v5", "aws": "m6i.large"},
+	"standard": {"gcp": "e2-standard-4", "azure": "Standard_D4s_v5", "aws": "m6i.xlarge"},
+	"large":    {"gcp": "e2-standard-8", "azure": "Standard_D8s_v5", "aws": "m6i.2xlarge"},
 }
+
+// infraKinds names each cloud's managed Kubernetes and the CLI that reads it.
+var infraKinds = map[string]struct{ Kind, Tool string }{
+	"gcp": {"GKE", "gcloud"}, "azure": {"AKS", "az"}, "aws": {"EKS", "aws"},
+}
+
+// infraTools are the only programs apply runs: the wizard's, plus the aws
+// CLI. The program always comes from this table, never from the file.
+var infraTools = map[string]string{"gcloud": "gcloud", "az": "az", "helm": "helm", "kubectl": "kubectl", "aws": "aws"}
 
 var (
 	infraLabelValue  = regexp.MustCompile(`^[a-z][a-z0-9-]{0,61}[a-z0-9]$`)
 	infraMachineType = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{1,63}$`)
 	infraIdentity    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.@+-]{0,253}$`)
 	infraZone        = regexp.MustCompile(`-[a-z]$`)
+	infraAWSAccount  = regexp.MustCompile(`^[0-9]{12}$`)
+	infraAWSRegion   = regexp.MustCompile(`^[a-z]{2}(-gov|-iso[a-z]?)?-[a-z]+-[0-9]$`)
+	infraAWSProfile  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.+=@-]{0,63}$`)
+	infraEKSARN      = regexp.MustCompile(`^arn:aws[a-z-]*:eks:[a-z0-9-]+:[0-9]{12}:cluster/[A-Za-z0-9-]+$`)
 )
 
 func readInfraFile(path string) (infraFile, error) {
@@ -130,7 +145,7 @@ func (f *infraFile) normalize() error {
 	if len(f.Targets) == 0 {
 		return errors.New("add at least one target under targets")
 	}
-	seen := map[string]bool{}
+	seen, clusters := map[string]bool{}, map[string]string{}
 	for i := range f.Targets {
 		t := &f.Targets[i]
 		if !infraLabelValue.MatchString(t.Name) {
@@ -143,6 +158,9 @@ func (f *infraFile) normalize() error {
 			return fmt.Errorf("%s is listed twice", where)
 		}
 		seen[t.Name] = true
+		if t.Profile != "" && t.Cloud != "aws" {
+			return fmt.Errorf("%s: profile is for AWS targets", where)
+		}
 		switch t.Cloud {
 		case "gcp":
 			if t.ResourceGroup != "" {
@@ -158,11 +176,24 @@ func (f *infraFile) normalize() error {
 			if !installGroupName.MatchString(t.ResourceGroup) {
 				return fmt.Errorf("%s: resourceGroup must use letters, digits, hyphens, underscores or periods", where)
 			}
+		case "aws":
+			if t.ResourceGroup != "" || t.Identity != "" {
+				return fmt.Errorf("%s: resourceGroup and identity are for Azure and Google Cloud targets; AWS uses profile", where)
+			}
+			if !infraAWSAccount.MatchString(t.Account) {
+				return fmt.Errorf("%s: account must be the 12-digit AWS account ID, quoted so a leading zero is kept", where)
+			}
+			if !infraAWSRegion.MatchString(t.Location) {
+				return fmt.Errorf("%s: location must be an AWS region such as us-east-1", where)
+			}
+			if t.Profile != "" && !infraAWSProfile.MatchString(t.Profile) {
+				return fmt.Errorf("%s: profile must be an aws CLI profile name", where)
+			}
 		default:
-			return fmt.Errorf("%s: cloud must be gcp or azure", where)
+			return fmt.Errorf("%s: cloud must be gcp, azure or aws", where)
 		}
 		if t.Account == "" || !installNamePart.MatchString(t.Account) {
-			return fmt.Errorf("%s: account must be the Google Cloud project ID or Azure subscription ID", where)
+			return fmt.Errorf("%s: account must be the Google Cloud project ID, Azure subscription ID or AWS account ID", where)
 		}
 		if !installLocation.MatchString(t.Location) {
 			return fmt.Errorf("%s: location must be a zone or region such as us-central1-a or eastus", where)
@@ -170,11 +201,44 @@ func (f *infraFile) normalize() error {
 		if t.Identity != "" && !infraIdentity.MatchString(t.Identity) {
 			return fmt.Errorf("%s: identity must be a gcloud account", where)
 		}
-		if t.MachineType != "" && !infraMachineType.MatchString(t.MachineType) {
-			return fmt.Errorf("%s: machineType must be a machine type such as n2-standard-4 or Standard_D4s_v5", where)
+		if t.MachineType != "" && !infraMachineType.MatchString(strings.ReplaceAll(t.MachineType, ".", "-")) {
+			return fmt.Errorf("%s: machineType must be a machine type such as n2-standard-4, Standard_D4s_v5 or m6i.xlarge", where)
 		}
+		// Two targets naming one cluster would deploy, label and connect it
+		// twice under two names.
+		scope := t.Location
+		if t.Cloud == "azure" {
+			scope = t.ResourceGroup
+		}
+		key := strings.Join([]string{t.Cloud, t.Account, scope}, "/")
+		if other, ok := clusters[key]; ok {
+			return fmt.Errorf("%s: targets.%s and targets.%s name the same cluster", where, other, t.Name)
+		}
+		clusters[key] = t.Name
 	}
 	return nil
+}
+
+// infraContext is the kubectl context a target's cluster gets: GKE's and
+// AKS's usual names, and <cluster>-<target> on EKS, where the default would
+// be the cluster's ARN.
+func (f infraFile) infraContext(t infraTarget) string {
+	switch t.Cloud {
+	case "gcp":
+		return strings.Join([]string{"gke", t.Account, t.Location, f.Cluster.Name}, "_")
+	case "aws":
+		return f.Cluster.Name + "-" + t.Name
+	}
+	return f.Cluster.Name
+}
+
+// awsArgs scopes an aws command to the target's region and profile.
+func awsArgs(t infraTarget, args ...string) []string {
+	args = append(args, "--region", t.Location)
+	if t.Profile != "" {
+		args = append(args, "--profile", t.Profile)
+	}
+	return args
 }
 
 func (f infraFile) machineType(t infraTarget) string {
@@ -207,6 +271,9 @@ type infraTargetPlan struct {
 	Problem string        `json:"problem,omitempty"`
 	Drift   []string      `json:"drift,omitempty"`
 	Actions []infraAction `json:"actions"`
+	// filesOnly marks a missing cluster only a rendered file can create (EKS):
+	// --add-only reports Problem, and apply deploys the file instead.
+	filesOnly bool
 }
 
 type infraPlan struct {
@@ -249,7 +316,7 @@ func planInfra(ctx context.Context, f infraFile, only string) (infraPlan, error)
 func planInfraTarget(ctx context.Context, f infraFile, t infraTarget) infraTargetPlan {
 	p := infraTargetPlan{Target: t.Name, Cloud: t.Cloud, Account: t.Account, Cluster: f.Cluster.Name, Actions: []infraAction{}}
 	host := installHost{Platform: t.Cloud, Account: t.Account, Identity: t.Identity}
-	tool := map[string]string{"gcp": "gcloud", "azure": "az"}[t.Cloud]
+	tool := infraKinds[t.Cloud].Tool
 	if _, err := toolLook(tool); err != nil {
 		p.Status, p.Problem = "unknown", "Install "+tool+" and sign in to read this target."
 		return p
@@ -262,14 +329,24 @@ func planInfraTarget(ctx context.Context, f infraFile, t infraTarget) infraTarge
 			return p
 		}
 	}
-	p.Context = f.Cluster.Name
-	if t.Cloud == "gcp" {
-		p.Context = strings.Join([]string{"gke", t.Account, t.Location, f.Cluster.Name}, "_")
+	if t.Cloud == "aws" {
+		if problem := infraAWSAccountProblem(ctx, t); problem != "" {
+			p.Status, p.Problem = "unknown", problem
+			return p
+		}
 	}
+	p.Context = f.infraContext(t)
 	observed, missing, problem := readInfraCluster(ctx, host, f.Cluster.Name, t)
 	switch {
 	case problem != "":
 		p.Status, p.Problem = "unknown", problem
+		return p
+	case missing && t.Cloud == "aws":
+		// An EKS cluster needs a VPC, roles and a node group first: it is
+		// created only from the rendered CloudFormation template, never by
+		// the create commands --add-only runs.
+		p.Status, p.filesOnly = "missing", true
+		p.Problem = "An EKS cluster is created only from the rendered CloudFormation template, with its VPC, roles and node group; run apply without --add-only."
 		return p
 	case missing:
 		p.Status = "missing"
@@ -296,7 +373,7 @@ func planInfraTarget(ctx context.Context, f infraFile, t infraTarget) infraTarge
 		return p
 	}
 	p.Status = "present"
-	if !strings.EqualFold(observed.State, "RUNNING") && !strings.EqualFold(observed.State, "Succeeded") {
+	if !slices.ContainsFunc([]string{"RUNNING", "Succeeded", "ACTIVE"}, func(s string) bool { return strings.EqualFold(s, observed.State) }) {
 		p.Problem = "Cluster " + f.Cluster.Name + " is " + describeState(observed.State) + ". Wait for it to finish, or fix it in the cloud, then run diff again."
 		return p
 	}
@@ -320,7 +397,7 @@ func planInfraTarget(ctx context.Context, f infraFile, t infraTarget) infraTarge
 	connected := infraContextMatches(ctx, p.Context, observed.Endpoints)
 	if !connected {
 		p.Actions = append(p.Actions, infraAction{Description: "Connect kubectl to " + f.Cluster.Name + " as context " + p.Context,
-			Commands: [][]string{installConnectCommand(host, f.Cluster.Name, t.Location, t.ResourceGroup)}})
+			Commands: [][]string{infraConnectCommand(host, f, t, p.Context)}})
 	}
 	if !f.Runtime.OpenSandbox {
 		return p
@@ -336,6 +413,100 @@ func planInfraTarget(ctx context.Context, f infraFile, t infraTarget) infraTarge
 		p.Actions = append(p.Actions, infraOpenSandboxAction(p.Context))
 	}
 	return p
+}
+
+// infraConnectCommand adds the cluster's credentials under the target's
+// kubectl context.
+func infraConnectCommand(host installHost, f infraFile, t infraTarget, kubeContext string) []string {
+	if t.Cloud == "aws" {
+		return awsArgs(t, "aws", "eks", "update-kubeconfig", "--name", f.Cluster.Name, "--alias", kubeContext)
+	}
+	return installConnectCommand(host, f.Cluster.Name, t.Location, t.ResourceGroup)
+}
+
+// infraAWSAccountProblem checks that the aws CLI is signed in to the
+// target's account: a profile pointed elsewhere would deploy the stack in
+// someone else's account.
+func infraAWSAccountProblem(ctx context.Context, t infraTarget) string {
+	raw, err := toolRun(ctx, "aws", awsArgs(t, "sts", "get-caller-identity", "--output", "json")...)
+	if err != nil {
+		return infraAWSProblem(err)
+	}
+	var who struct{ Account string }
+	if json.Unmarshal([]byte(raw), &who) != nil || who.Account == "" {
+		return "aws sts get-caller-identity returned no account."
+	}
+	if who.Account != t.Account {
+		return "The aws CLI is signed in to account " + who.Account + ", not " + t.Account + ". Set profile on the target, or sign in to that account."
+	}
+	return ""
+}
+
+// infraAWSProblem explains an aws CLI failure in the wizard's terms.
+func infraAWSProblem(err error) string {
+	lower := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(lower, "expiredtoken") || strings.Contains(lower, "token included in the request is expired") ||
+		strings.Contains(lower, "sso session") || strings.Contains(lower, "token has expired"):
+		return "Your aws sign-in expired. Sign in again (aws sso login, or refresh your credentials), then run diff again."
+	case strings.Contains(lower, "unable to locate credentials") || strings.Contains(lower, "could not be found") && strings.Contains(lower, "profile"):
+		return "The aws CLI has no credentials for this target. Sign in (aws configure sso, or aws configure), or set profile on the target."
+	case strings.Contains(lower, "accessdenied") || strings.Contains(lower, "not authorized to perform"):
+		return "Your aws identity cannot read EKS clusters in this account. Ask for eks:DescribeCluster and eks:ListNodegroups, or use another profile. The CLI said: " + toolProblem(err)
+	}
+	return "The aws CLI failed: " + toolProblem(err)
+}
+
+func readEKSCluster(ctx context.Context, name string, t infraTarget) (infraObserved, bool, string) {
+	var o infraObserved
+	raw, err := toolRun(ctx, "aws", awsArgs(t, "eks", "describe-cluster", "--name", name, "--output", "json")...)
+	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "resourcenotfoundexception") {
+			return o, true, ""
+		}
+		return o, false, infraAWSProblem(err)
+	}
+	var described struct {
+		Cluster struct {
+			ARN, Status, Endpoint string
+			Tags                  map[string]string
+		}
+	}
+	if json.Unmarshal([]byte(raw), &described) != nil {
+		return o, false, "aws returned an unreadable description of " + name + "."
+	}
+	c := described.Cluster
+	o = infraObserved{State: c.Status, Location: t.Location, ID: c.ARN, Labels: c.Tags, Zones: 1,
+		Endpoints: []string{strings.TrimPrefix(c.Endpoint, "https://")}}
+	raw, err = toolRun(ctx, "aws", awsArgs(t, "eks", "list-nodegroups", "--cluster-name", name, "--output", "json")...)
+	if err != nil {
+		return o, false, infraAWSProblem(err)
+	}
+	var groups struct{ Nodegroups []string }
+	if json.Unmarshal([]byte(raw), &groups) != nil {
+		return o, false, "aws returned an unreadable node group list for " + name + "."
+	}
+	for _, group := range groups.Nodegroups {
+		if !installNamePart.MatchString(group) {
+			continue
+		}
+		raw, err := toolRun(ctx, "aws", awsArgs(t, "eks", "describe-nodegroup", "--cluster-name", name, "--nodegroup-name", group, "--output", "json")...)
+		if err != nil {
+			return o, false, infraAWSProblem(err)
+		}
+		var described struct {
+			Nodegroup struct {
+				InstanceTypes []string
+				ScalingConfig struct{ DesiredSize int }
+			}
+		}
+		if json.Unmarshal([]byte(raw), &described) != nil {
+			return o, false, "aws returned an unreadable description of node group " + group + "."
+		}
+		o.Nodes += described.Nodegroup.ScalingConfig.DesiredSize
+		o.Machines = append(o.Machines, described.Nodegroup.InstanceTypes...)
+	}
+	return o, false, ""
 }
 
 func describeState(state string) string {
@@ -358,6 +529,9 @@ func infraOpenSandboxAction(kubeContext string) infraAction {
 // the create sequence turns on first); problem is anything else.
 func readInfraCluster(ctx context.Context, host installHost, name string, t infraTarget) (infraObserved, bool, string) {
 	var o infraObserved
+	if t.Cloud == "aws" {
+		return readEKSCluster(ctx, name, t)
+	}
 	if t.Cloud == "azure" {
 		raw, err := toolRun(ctx, "az", "aks", "show", "--resource-group", t.ResourceGroup, "--name", name, "--subscription", t.Account, "--output", "json", "--only-show-errors")
 		if err != nil {
@@ -466,6 +640,13 @@ func infraMissingLabels(want, have map[string]string) (missing, conflicts []stri
 // infraLabelCommand adds labels without removing any: gcloud's
 // --update-labels and az tag's Merge both keep the others.
 func infraLabelCommand(host installHost, name string, t infraTarget, id string, labels []string) []string {
+	if t.Cloud == "aws" {
+		// tag-resource sets the keys it is given and keeps every other tag.
+		if !infraEKSARN.MatchString(id) {
+			return nil
+		}
+		return awsArgs(t, "aws", "eks", "tag-resource", "--resource-arn", id, "--tags", strings.Join(labels, ","))
+	}
 	if t.Cloud == "azure" {
 		if !strings.HasPrefix(id, "/subscriptions/") || strings.ContainsAny(id, " \t\n") {
 			return nil
@@ -538,7 +719,7 @@ func runInfraAction(ctx context.Context, action infraAction, progress func(strin
 		if len(command) == 0 {
 			return errors.New("empty command")
 		}
-		tool, ok := installFixTools[command[0]]
+		tool, ok := infraTools[command[0]]
 		if !ok {
 			return fmt.Errorf("apply cannot run %s", command[0])
 		}
@@ -636,20 +817,23 @@ the cluster, the kubectl context and OpenSandbox.
 Apply renders each target's native file into the project's cache (as
 differently cloud render does) and deploys it with the cloud's own CLI:
 az deployment sub create for Azure, gcloud infra-manager deployments apply
-for Google Cloud (pass --service-account). A target whose cluster is missing
+for Google Cloud (pass --service-account), aws cloudformation deploy for AWS. A target whose cluster is missing
 or differs from the file is deployed; the files own what they create, so a
 cluster that differs is changed to match. A cluster already as the file
 describes is not deployed again. Apply then connects kubectl and installs
-OpenSandbox. A cluster labelled for another installation, and an Azure
-resource group not labelled for this one, are left alone.
+OpenSandbox. A cluster labelled for another installation, an Azure
+resource group not labelled for this one, and an AWS stack of another
+installation, failed, busy or not owning its cluster, are left alone.
 
 Before anything is deployed, apply shows each cloud's own preview of the
-change (az deployment sub what-if, an Infrastructure Manager preview), with
+change (az deployment sub what-if, an Infrastructure Manager preview, a
+CloudFormation change set), with
 and without --yes. A target whose preview fails is not deployed.
 
 With --add-only, apply creates what is missing with the cloud CLIs directly
 instead, and only adds: it never resizes, replaces or deletes, and never
-rewrites a resource group's tags; drift is reported, not changed.`,
+rewrites a resource group's tags; drift is reported, not changed. It cannot
+create an EKS cluster, which needs the template's VPC, roles and node group.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			f, err := load(cmd)

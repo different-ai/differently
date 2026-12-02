@@ -28,8 +28,11 @@ import (
 //   - Google Cloud: a Terraform module (main.tf), applied with
 //     `gcloud infra-manager deployments apply`. Google retired Deployment
 //     Manager; Infrastructure Manager, which runs Terraform, replaced it.
+//   - AWS: a CloudFormation template (cloudformation.json, infra_aws.go),
+//     applied with `aws cloudformation deploy`.
 //
-// `--format terraform` writes a Terraform module for every target instead,
+// `--format terraform` writes a Terraform module for every Azure and Google
+// Cloud target instead,
 // for teams that run OpenTofu or Terraform themselves.
 //
 // Each file describes the cluster `differently cloud apply` would create for
@@ -98,6 +101,8 @@ func renderInfra(f infraFile, source, only, format string) (map[string][]byte, [
 			out[filepath.Join(t.Name, infraARMFile)] = renderARM(source, f, t)
 		case t.Cloud == "azure":
 			out[filepath.Join(t.Name, infraRenderFile)] = []byte(renderPreamble(source, f, t) + renderAKS(f, t))
+		case t.Cloud == "aws" && format == infraFormatNative:
+			out[filepath.Join(t.Name, infraCFNFile)] = renderCFN(source, f, t)
 		case only != "":
 			return nil, nil, fmt.Errorf("target %s: render has no format for %s yet", t.Name, t.Cloud)
 		default:
@@ -126,6 +131,8 @@ func infraApplyCommand(f infraFile, t infraTarget, format, dir string) string {
 	switch {
 	case format == infraFormatTerraform:
 		return "tofu -chdir=" + dir + " init && tofu -chdir=" + dir + " apply   # or terraform"
+	case t.Cloud == "aws":
+		return strings.Join(infraAWSDeployCommand(f, t, filepath.Join(dir, infraCFNFile)), " ")
 	case t.Cloud == "gcp":
 		region := infraZone.ReplaceAllString(t.Location, "")
 		return "gcloud infra-manager deployments apply projects/" + t.Account + "/locations/" + region + "/deployments/" + infraDeploymentName(f, t) +
@@ -549,7 +556,7 @@ func infraStaleModules(dir string, files map[string][]byte) ([]string, error) {
 		if !e.IsDir() {
 			continue
 		}
-		for _, name := range []string{infraARMFile, infraRenderFile} {
+		for _, name := range []string{infraARMFile, infraCFNFile, infraRenderFile} {
 			rel := filepath.Join(e.Name(), name)
 			if files[rel] != nil {
 				continue
@@ -612,9 +619,10 @@ cloud CLI you already have:
 
   Azure         azuredeploy.json, an ARM template: az deployment sub create
   Google Cloud  main.tf, a Terraform module: gcloud infra-manager deployments apply
+  AWS           cloudformation.json, a CloudFormation template: aws cloudformation deploy
 
---format terraform writes a Terraform module for every target instead, for
-OpenTofu or Terraform. Review and commit the files, then apply them; render
+--format terraform writes a Terraform module for every Azure and Google Cloud
+target instead, for OpenTofu or Terraform (AWS targets are skipped). Review and commit the files, then apply them; render
 prints each target's command. Afterwards differently cloud apply finds the
 clusters, connects kubectl and installs OpenSandbox.
 
@@ -656,7 +664,7 @@ in the directory differ from what the file renders, for CI.`,
 				fmt.Fprintln(out, "\nApply each target, then run differently cloud apply to connect kubectl and install OpenSandbox:")
 				for _, t := range f.Targets {
 					rel := filepath.Join(dir, t.Name)
-					if files[filepath.Join(t.Name, infraRenderFile)] != nil || files[filepath.Join(t.Name, infraARMFile)] != nil {
+					if files[filepath.Join(t.Name, infraRenderFile)] != nil || files[filepath.Join(t.Name, infraARMFile)] != nil || files[filepath.Join(t.Name, infraCFNFile)] != nil {
 						fmt.Fprintf(out, "  %s: %s\n", t.Name, infraApplyCommand(f, t, cmp.Or(format, infraFormatNative), rel))
 					}
 				}
@@ -693,6 +701,12 @@ var infraServiceAccount = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z
 func infraNativeAction(f infraFile, t infraTarget, dir, serviceAccount string) infraAction {
 	source := filepath.Join(dir, t.Name)
 	name := infraDeploymentName(f, t)
+	if t.Cloud == "aws" {
+		return infraAction{
+			Description: "Deploy " + filepath.Join(source, infraCFNFile) + " with aws cloudformation (stack " + name + ")",
+			Commands:    [][]string{infraAWSDeployCommand(f, t, filepath.Join(source, infraCFNFile))},
+		}
+	}
 	if t.Cloud == "azure" {
 		return infraAction{
 			Description: "Deploy " + filepath.Join(source, infraARMFile) + " with az (ARM deployment " + name + ")",
@@ -736,6 +750,9 @@ func planInfraFiles(ctx context.Context, f infraFile, base infraPlan, dir, servi
 	for i, p := range base.Targets {
 		t := targets[p.Target]
 		p.Actions = []infraAction{}
+		if p.filesOnly {
+			p.Problem, p.filesOnly = "", false
+		}
 		switch {
 		case p.Problem != "":
 		case !infraNeedsDeploy(p):
@@ -744,6 +761,12 @@ func planInfraFiles(ctx context.Context, f infraFile, base infraPlan, dir, servi
 			p.Problem = "Pass --service-account: the Google service account Infrastructure Manager deploys as (roles/config.agent, roles/container.admin). Or pass --add-only to create the cluster with gcloud directly."
 		case t.Cloud == "gcp" && !infraServiceAccount.MatchString(serviceAccount):
 			p.Problem = "--service-account must be a service account email such as deployer@" + t.Account + ".iam.gserviceaccount.com."
+		case t.Cloud == "aws":
+			if problem := infraStackProblem(ctx, f, t, p.Status == "present"); problem != "" {
+				p.Problem = problem
+				break
+			}
+			p.Actions = append(p.Actions, infraNativeAction(f, t, dir, serviceAccount))
 		case t.Cloud == "azure":
 			if problem := infraGroupBelongsElsewhere(ctx, f, t); problem != "" {
 				p.Problem = problem
@@ -812,7 +835,8 @@ func infraNeedsDeploy(p infraTargetPlan) bool {
 
 // previewInfraFiles shows, for every target apply would deploy, what its
 // cloud says deploying the rendered file would change: az deployment sub
-// what-if for Azure, an Infrastructure Manager preview for Google Cloud.
+// what-if for Azure, an Infrastructure Manager preview for Google Cloud, a
+// change set for AWS.
 // Nothing is deployed. With deploying (apply --yes), the Infrastructure
 // Manager API is turned on first, as the deploy would, and a target whose
 // preview failed is returned as a problem with no actions, so a file nobody
@@ -831,10 +855,7 @@ func previewInfraFiles(ctx context.Context, f infraFile, plan infraPlan, dir, se
 			continue
 		}
 		t := targets[p.Target]
-		service := "az deployment sub what-if"
-		if t.Cloud == "gcp" {
-			service = "an Infrastructure Manager preview"
-		}
+		service := map[string]string{"azure": "az deployment sub what-if", "gcp": "an Infrastructure Manager preview", "aws": "a CloudFormation change set"}[t.Cloud]
 		fmt.Fprintf(out, "Preview of %s, from %s:\n", p.Target, service)
 		end := func() { fmt.Fprintln(out) }
 		text, err := previewInfraTarget(ctx, f, t, dir, serviceAccount, deploying)
@@ -860,6 +881,9 @@ func previewInfraFiles(ctx context.Context, f infraFile, plan infraPlan, dir, se
 func previewInfraTarget(ctx context.Context, f infraFile, t infraTarget, dir, serviceAccount string, enable bool) (string, error) {
 	source := filepath.Join(dir, t.Name)
 	name := infraDeploymentName(f, t)
+	if t.Cloud == "aws" {
+		return previewAWS(ctx, f, t, filepath.Join(source, infraCFNFile))
+	}
 	if t.Cloud == "azure" {
 		b, err := installExec(ctx, "az deployment sub what-if", nil, "az", "deployment", "sub", "what-if", "--subscription", t.Account,
 			"--location", t.Location, "--name", name, "--template-file", filepath.Join(source, infraARMFile), "--only-show-errors")

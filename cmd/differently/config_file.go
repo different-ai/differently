@@ -261,7 +261,7 @@ func infraFromManifest(m *manifest.Manifest) (infraFile, error) {
 	for _, name := range manifest.Names(m.Targets) {
 		t := m.Targets[name]
 		f.Targets = append(f.Targets, infraTarget{Name: name, Cloud: t.Cloud, Account: t.Account, Location: t.Location,
-			Identity: t.Identity, ResourceGroup: t.ResourceGroup, MachineType: t.MachineType})
+			Identity: t.Identity, ResourceGroup: t.ResourceGroup, MachineType: t.MachineType, Profile: t.Profile})
 	}
 	if err := f.normalize(); err != nil {
 		return f, fmt.Errorf("%s: %w", manifest.FileName, err)
@@ -480,7 +480,7 @@ func fromInfraFile(path string) (*manifest.Manifest, error) {
 	}
 	for _, t := range f.Targets {
 		setEntry(&m.Targets, t.Name, manifest.Target{Name: t.Name, Cloud: t.Cloud, Account: t.Account, Location: t.Location,
-			Identity: t.Identity, ResourceGroup: t.ResourceGroup, MachineType: t.MachineType})
+			Identity: t.Identity, ResourceGroup: t.ResourceGroup, MachineType: t.MachineType, Profile: t.Profile})
 	}
 	return m, nil
 }
