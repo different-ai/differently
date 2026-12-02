@@ -2,11 +2,19 @@
 set -eu
 emulator="$ANDROID_HOME/emulator/emulator"
 adb="$ANDROID_HOME/platform-tools/adb"
-if [ "$(uname -m)" != x86_64 ] || [ ! -c /dev/kvm ] || ! { "$emulator" -accel-check | grep -qx 0; }; then
+if [ "$(uname -m)" != x86_64 ] || [ ! -c /dev/kvm ]; then
+    echo "Android requires /dev/kvm in this Linux x86_64 emulator container" >&2
+    exit 1
+fi
+if ! acceleration=$("$emulator" -accel-check 2>&1) || ! printf '%s\n' "$acceleration" | grep -qx 0; then
+    printf '%s\n' "$acceleration" >&2
     echo "Android requires usable /dev/kvm in this Linux x86_64 emulator container" >&2
     exit 1
 fi
-[ "${1:-}" != --check ] || exit 0
+if [ "${1:-}" = --check ]; then
+    printf '%s\n' "$acceleration"
+    exit 0
+fi
 export DISPLAY=:91 ANDROID_AVD_HOME=/tmp/gallery-avd ANDROID_SERIAL=emulator-5554
 mkdir -p "$ANDROID_AVD_HOME/gallery.avd"
 printf 'path=%s/gallery.avd\ntarget=android-35\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/gallery.ini"

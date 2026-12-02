@@ -11,6 +11,20 @@
 - Make **Stop demo** available as soon as the sandbox ID is allocated, including during boot or after an error. Stop calls sandbox **delete** and polls for `terminated` (plain stop leaves an instance that can resume). Verify the backing instance disappears and previously authorized routes return 404. Close the viewer on stop. Gateway revocation gates new handshakes. An existing upgraded connection closes when the guest and listener exit. TTL is the fallback if the launcher disappears.
 - For `kind: integration` show the handoff without creating a sandbox or reading credential values. Keep integration setup and rollout in OpenWork.
 
+The launcher can accept pool verification as an installation-side JSON object keyed by demo ID and pool name. Each record binds the result to the exact template image or snapshot, and lists the requirements observed on that pool. Compare `image` with the current template mapping before offering launch. An empty object represents a deployment without verified mappings.
+
+```json
+{
+  "sample-web": {
+    "example-pool": {
+      "image": "registry.example/gallery-web@sha256:REPLACE_WITH_VERIFIED_DIGEST",
+      "requirements": ["protected-http"],
+      "evidence": "operator-recorded-acceptance-run"
+    }
+  }
+}
+```
+
 The template mappings belong to the installation. [templates.example.yaml](templates.example.yaml) shows where to put the digests from approved registries. Record passing pools with the exact tested image or VM snapshot, gateway and placement evidence. Remove the verification when any of those dependencies change.
 
 ## Reproduce the workloads
