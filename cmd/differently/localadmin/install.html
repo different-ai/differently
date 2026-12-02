@@ -13,8 +13,64 @@
       ><button id="refresh" type="button">Refresh connections</button>
     </header>
     <main>
-      <h1>Set up Differently</h1>
-      <p class="intro">
+      <section id="connection-ready" hidden aria-labelledby="connection-heading">
+        <h1 id="connection-heading" tabindex="-1">Your deployment is ready</h1>
+        <div class="connection-card">
+          <p id="connection-notice" role="status">Checking the deployment connection…</p>
+          <button type="button" id="retry-connection" hidden>Retry connection setup</button>
+          <div id="connection-details" hidden>
+            <label for="application-url">Differently API URL</label>
+            <div class="connection-value">
+              <input id="application-url" readonly />
+              <button type="button" id="copy-api-url">Copy URL</button>
+            </div>
+            <p id="local-api-note" hidden>This address only works on this machine while setup stays open. OpenWork Cloud and other remote clients need a reachable HTTPS API URL.</p>
+            <p id="connection-project"></p>
+            <div id="application-key-field" hidden>
+              <label for="application-key">Project API key</label>
+              <div class="connection-value">
+                <input id="application-key" type="password" readonly autocomplete="off" spellcheck="false" />
+                <button type="button" id="copy-project-key">Copy key</button>
+                <button type="button" id="reveal-project-key" aria-pressed="false">Reveal</button>
+              </div>
+              <p>Save the key privately. The value is available in this setup session.</p>
+            </div>
+            <p id="existing-key-note" hidden>Use your existing project key or create one in deployment management.</p>
+          </div>
+          <p id="connection-copy-status" role="status"></p>
+        </div>
+
+        <h2>Ways to use Differently</h2>
+        <div class="connection-uses">
+          <details>
+            <summary>Use it in OpenWork</summary>
+            <p>In an OpenWork installation with Differently support, connect the API URL and project key, then select an approved computer template. Keep the key in OpenWork’s server-side secret store.</p>
+          </details>
+          <details>
+            <summary>Run a sandbox from the CLI</summary>
+            <p>Sign in with the project key when prompted, then run a command in a short-lived sandbox.</p>
+            <pre id="connection-cli"></pre>
+          </details>
+          <details>
+            <summary>Use it from your app</summary>
+            <p>Set the API URL and load the project key from a secret. This request verifies the connection.</p>
+            <pre id="connection-app"></pre>
+          </details>
+          <details>
+            <summary>Set it up with your agent</summary>
+            <p>Give your agent the API URL and provide the project key through its secure credential input.</p>
+            <pre id="connection-prompt">Read https://different-ai.github.io/differently/agents.txt. Verify my Differently connection and run a short-lived test sandbox. Tell me where it ran and confirm cleanup.</pre>
+            <button type="button" id="copy-connection-prompt">Copy agent prompt</button>
+          </details>
+        </div>
+        <div class="actions">
+          <button type="button" id="ready-manage">View deployment</button>
+          <button type="button" id="ready-test">Run a test sandbox</button>
+        </div>
+        <p id="ready-test-result" role="status"></p>
+      </section>
+      <h1 id="install-heading">Set up Differently</h1>
+      <p class="intro" id="install-intro">
         Differently is a lightweight router for sandbox requests. Choose where
         applications reach its API and where their sandboxes run.
       </p>

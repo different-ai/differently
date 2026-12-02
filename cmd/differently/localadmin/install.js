@@ -496,9 +496,16 @@ async function pollJob() {
       document.getElementById("test").disabled =
         plan.request.cloud === "existing" &&
         plan.request.existingMode === "connect";
-      ready.textContent = plan.apiURL
-        ? "Ready. API URL " + plan.apiURL
-        : "Ready. Open management or run a test sandbox.";
+      ready.textContent = "Deployment is ready.";
+      const readyPanel = document.getElementById("connection-ready");
+      readyPanel.hidden = false;
+      for (const id of ["install-heading", "install-intro", "install-form", "review-card", "refresh"]) {
+        document.getElementById(id).hidden = true;
+      }
+      document.getElementById("ready-test").hidden = document.getElementById("test").disabled;
+      document.getElementById("connection-heading").focus();
+      window.scrollTo(0, 0);
+      await loadConnection();
     }
   } catch (error) {
     fail(error);
@@ -632,6 +639,68 @@ document.getElementById("deploy").addEventListener("click", async (event) => {
     button.disabled = false;
   }
 });
+async function loadConnection() {
+  const notice = document.getElementById("connection-notice");
+  const retry = document.getElementById("retry-connection");
+  retry.hidden = true;
+  notice.textContent = "Checking the deployment connection…";
+  try {
+    const data = await (await api("connection", action())).json();
+    document.getElementById("application-url").value = data.url;
+    document.getElementById("application-key").value = data.key || "";
+    document.getElementById("application-key-field").hidden = !data.key;
+    document.getElementById("existing-key-note").hidden = !!data.key;
+    document.getElementById("local-api-note").hidden = !data.local;
+    document.getElementById("connection-project").textContent = data.projectId
+      ? "Project " + data.projectId
+      : "";
+    document.getElementById("connection-cli").textContent =
+      "differently login --url " + shellArgument(data.url) + "\ndifferently run -- echo hello";
+    document.getElementById("connection-app").textContent =
+      'curl --fail --header "Authorization: Bearer $DIFFERENTLY_API_KEY" ' +
+      shellArgument(data.url.replace(/\/$/, "") + "/v1/me");
+    document.getElementById("connection-prompt").textContent =
+      "Read https://different-ai.github.io/differently/agents.txt. " +
+      "Connect to Differently at " + data.url + ". " +
+      "Use the project key I provide through a secure credential input. " +
+      "Run a short-lived test sandbox, tell me where it ran, and confirm cleanup.";
+    document.getElementById("connection-details").hidden = false;
+    notice.textContent = data.notice || "";
+  } catch (error) {
+    notice.textContent = error.message;
+    retry.hidden = false;
+  }
+}
+function shellArgument(value) {
+  return "'" + value.replaceAll("'", "'\\''") + "'";
+}
+
+function copyConnectionValue(buttonID, value, onFailure) {
+  const button = document.getElementById(buttonID);
+  button.addEventListener("click", async () => {
+    const status = document.getElementById("connection-copy-status");
+    try {
+      await navigator.clipboard.writeText(value());
+      status.textContent = "Copied.";
+    } catch {
+      status.textContent = onFailure;
+    }
+  });
+}
+copyConnectionValue("copy-api-url", () => document.getElementById("application-url").value, "Select the API URL to copy it.");
+copyConnectionValue("copy-project-key", () => document.getElementById("application-key").value, "Reveal and select the key to copy it.");
+copyConnectionValue("copy-connection-prompt", () => document.getElementById("connection-prompt").textContent, "Select the prompt to copy it.");
+document.getElementById("reveal-project-key").addEventListener("click", (event) => {
+  const field = document.getElementById("application-key");
+  const revealing = field.type === "password";
+  field.type = revealing ? "text" : "password";
+  event.currentTarget.textContent = revealing ? "Hide" : "Reveal";
+  event.currentTarget.setAttribute("aria-pressed", String(revealing));
+});
+document.getElementById("retry-connection").addEventListener("click", loadConnection);
+document.getElementById("ready-manage").addEventListener("click", () => document.getElementById("manage").click());
+document.getElementById("ready-test").addEventListener("click", () => document.getElementById("test").click());
+
 async function openInstalled(demos) {
   const tab = window.open("about:blank", "_blank");
   try {
@@ -644,6 +713,7 @@ async function openInstalled(demos) {
     } else window.location.assign(address.href);
   } catch (error) {
     if (tab) tab.close();
+    document.getElementById("ready-test-result").textContent = error.message;
     fail(error);
   }
 }
@@ -651,16 +721,19 @@ document.getElementById("manage").addEventListener("click", () => openInstalled(
 document.getElementById("try-demos").addEventListener("click", () => openInstalled(true));
 document.getElementById("test").addEventListener("click", async (event) => {
   const button = event.target;
-  button.disabled = true;
-  ready.textContent = "Launching a short-lived test sandbox…";
+  const readyButton = document.getElementById("ready-test");
+  const resultText = document.getElementById("ready-test-result");
+  button.disabled = readyButton.disabled = true;
+  ready.textContent = resultText.textContent = "Launching a short-lived test sandbox…";
   try {
     const result = await (await api("test", action())).json();
-    ready.textContent =
+    ready.textContent = resultText.textContent =
       "Test sandbox ran on " + result.pool + " and was deleted.";
   } catch (error) {
+    resultText.textContent = error.message;
     fail(error);
   } finally {
-    button.disabled = false;
+    button.disabled = readyButton.disabled = false;
   }
 });
 try {

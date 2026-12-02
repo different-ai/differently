@@ -40,3 +40,17 @@ The Azure and Google Cloud keyboard workflows required three explicit choices wi
 | Provider settings | Tests covered connecting Daytona and Freestyle without enabling placement, explicit overflow and external-only routing on an existing control plane. |
 | Errors and retry | Tests covered missing and signed-out CLIs, a kubeconfig pointed at the wrong cluster, a missing OpenSandbox runtime, and retry after partial deployment with the same credentials. |
 | Real cloud deployment via the wizard | Pending on an eligible AKS or GKE cluster. The separate workspace pilot used real Azure and GCP workers and verified real Daytona and Freestyle execution. Its verification record applies to workspace launch and recovery. |
+
+
+## Use a newly installed deployment
+
+After a successful browser deploy, copy the API URL and project API key from the
+ready screen. The key is scoped to the application project and is available
+during that wizard session. When the deployment only has a forwarded address,
+keep the wizard open for local access. Remote clients need a reachable API
+endpoint. An existing installation uses its current project key or lets you
+create a key from deployment management.
+
+Expand **Ways to use Differently** for OpenWork connection instructions, a CLI
+example, an HTTP connection check, and an agent prompt. The examples reference
+the API address and accept the project key separately.

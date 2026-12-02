@@ -32,10 +32,12 @@ type installJob struct {
 }
 
 type installWizardSession struct {
-	ctx        context.Context
-	mu         sync.Mutex
-	job        installJob
-	management map[string]installManagement
+	ctx          context.Context
+	mu           sync.Mutex
+	job          installJob
+	management   map[string]installManagement
+	connections  map[string]installConnection
+	connectionMu sync.Mutex
 }
 
 type installManagement struct {
@@ -186,6 +188,41 @@ func (a *localAdmin) installRoutes(mux *http.ServeMux) {
 			return
 		}
 		writeLocalJSON(w, map[string]string{"url": management.URL})
+	})
+	mux.HandleFunc("POST /local/install/connection", func(w http.ResponseWriter, r *http.Request) {
+		_, plan, err := reviewedInstallAction(w, r)
+		if err != nil {
+			installReply(w, 409, err)
+			return
+		}
+		state.mu.Lock()
+		ready := state.job.Status == "ready" && state.job.PlanID == plan.ID
+		state.mu.Unlock()
+		if !ready {
+			installReply(w, 409, fmt.Errorf("deploy the reviewed plan before requesting its connection"))
+			return
+		}
+		state.connectionMu.Lock()
+		defer state.connectionMu.Unlock()
+		if saved, ok := state.connections[plan.ID]; ok {
+			writeLocalJSON(w, saved)
+			return
+		}
+		management, err := state.manage(r.Context(), plan, a.orch)
+		if err != nil {
+			installReply(w, 409, err)
+			return
+		}
+		handoff, err := connectionHandoff(r.Context(), plan, management.Connection)
+		if err != nil {
+			installReply(w, 409, err)
+			return
+		}
+		if state.connections == nil {
+			state.connections = make(map[string]installConnection)
+		}
+		state.connections[plan.ID] = handoff
+		writeLocalJSON(w, handoff)
 	})
 	mux.HandleFunc("POST /local/install/test", func(w http.ResponseWriter, r *http.Request) {
 		_, plan, err := reviewedInstallAction(w, r)
