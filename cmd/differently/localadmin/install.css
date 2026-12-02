@@ -44,7 +44,11 @@ h1 {
   font-size: clamp(1.8rem, 4vw, 2.5rem);
   letter-spacing: -0.035em;
   line-height: 1.15;
+  margin: 0 0 0.45rem;
+}
+.intro {
   margin: 0 0 1.5rem;
+  color: var(--muted);
 }
 h2 {
   margin-top: 0;
@@ -165,10 +169,27 @@ select {
   font-size: 0.92rem;
 }
 #deployment-account-fields,
-#manual-account-field {
+#manual-account-field,
+.front-door-fields,
+#api-domain-field {
   display: grid;
   gap: 0.65rem;
   max-width: 34rem;
+}
+.field-help {
+  width: fit-content;
+  max-width: 36rem;
+  margin-bottom: 0.55rem;
+  padding: 0.22rem 0.5rem;
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+.field-help p,
+.front-door-fields p {
+  margin-bottom: 0;
+}
+#worker-fields .front-door-fields {
+  margin: 0.65rem 0;
 }
 details,
 section {
@@ -314,16 +335,6 @@ pre {
   }
 }
 
-#cloudflare-info summary {
-  display: grid;
-  gap: 0.25rem;
-  cursor: pointer;
-  list-style: none;
-}
-#cloudflare-info summary:focus-visible {
-  border-radius: 3px;
-}
-#cloudflare-info p,
 #extra-pools {
   font-size: 0.92rem;
   color: var(--muted);

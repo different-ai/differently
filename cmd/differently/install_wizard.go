@@ -26,6 +26,7 @@ import (
 
 	firstParty "github.com/different-ai/differently/deploy/helm"
 	"github.com/different-ai/differently/internal/auth"
+	"github.com/different-ai/differently/internal/gateway"
 	"github.com/different-ai/differently/internal/secrets"
 	"github.com/different-ai/differently/pkg/api"
 	"github.com/different-ai/differently/pkg/client"
@@ -68,6 +69,7 @@ type installCloudSelection struct {
 
 type installDiscovery struct {
 	Hosts       []installHost      `json:"hosts"`
+	Worker      installHost        `json:"worker"`
 	Recommended string             `json:"recommended,omitempty"`
 	Existing    orchestratorStatus `json:"existing"`
 }
@@ -87,6 +89,11 @@ func installCloudDiscovery(ctx context.Context, settings settings, selected inst
 			result.Hosts[i] = installCloudHost(ctx, cloud, selection)
 		}()
 	}
+	pending.Add(1)
+	go func() {
+		defer pending.Done()
+		result.Worker = installCloudflareHost(ctx)
+	}()
 	result.Existing = readDeployment(ctx, settings)
 	pending.Wait()
 	for _, host := range result.Hosts {
@@ -285,6 +292,10 @@ type installRequest struct {
 	Cloud               string `json:"cloud"`
 	Account             string `json:"account,omitempty"`
 	CloudIdentity       string `json:"cloudIdentity,omitempty"`
+	Router              string `json:"router,omitempty"`
+	WorkerAccount       string `json:"workerAccount,omitempty"`
+	WorkerDomain        string `json:"workerDomain,omitempty"`
+	WorkerOrigin        string `json:"workerOrigin,omitempty"`
 	Region              string `json:"region,omitempty"`
 	Context             string `json:"context,omitempty"`
 	Execution           string `json:"execution"`
@@ -318,18 +329,21 @@ func (h installHost) matches(r installRequest) bool {
 }
 
 type installPlan struct {
-	ID                string         `json:"id"`
-	Request           installRequest `json:"request"`
-	Runtime           string         `json:"runtime"`
-	Isolation         string         `json:"isolation"`
-	ExecutionLocation string         `json:"executionLocation"`
-	Storage           string         `json:"storage"`
-	ChartVersion      string         `json:"chartVersion,omitempty"`
-	ChartSHA256       string         `json:"chartSHA256,omitempty"`
-	Values            string         `json:"values,omitempty"`
-	Prerequisites     []string       `json:"prerequisites"`
-	Resources         []string       `json:"resources"`
-	Commands          [][]string     `json:"commands"`
+	ID                string          `json:"id"`
+	Request           installRequest  `json:"request"`
+	Runtime           string          `json:"runtime"`
+	Isolation         string          `json:"isolation"`
+	ExecutionLocation string          `json:"executionLocation"`
+	Storage           string          `json:"storage"`
+	ChartVersion      string          `json:"chartVersion,omitempty"`
+	ChartSHA256       string          `json:"chartSHA256,omitempty"`
+	APIURL            string          `json:"apiURL,omitempty"`
+	WorkerConfig      json.RawMessage `json:"workerConfig,omitempty"`
+	WorkerSHA256      string          `json:"workerSHA256,omitempty"`
+	Values            string          `json:"values,omitempty"`
+	Prerequisites     []string        `json:"prerequisites"`
+	Resources         []string        `json:"resources"`
+	Commands          [][]string      `json:"commands"`
 }
 
 var installLabel = regexp.MustCompile(`^[a-z][a-z0-9-]{0,35}[a-z0-9]$`)
@@ -382,13 +396,19 @@ func makeInstallPlan(req installRequest) (installPlan, error) {
 		return plan, fmt.Errorf("use a deployment name with 2–37 lowercase letters, digits or hyphens")
 	}
 	if req.Cloud == "cloudflare" {
-		return plan, fmt.Errorf("Cloudflare VM sandboxes are not supported yet; add a separate Azure or Google Cloud VM sandbox environment or connect a hosted VM provider")
+		return plan, fmt.Errorf("Cloudflare VM sandboxes are not supported. Set router to cloudflare and choose Azure or Google Cloud as the sandbox environment")
 	}
 	if req.Cloud != "azure" && req.Cloud != "gcp" && req.Cloud != "existing" {
 		return plan, fmt.Errorf("choose Azure, Google Cloud or an existing control plane")
 	}
 	if req.Execution != "opensandbox" && req.Execution != "daytona" && req.Execution != "freestyle" {
 		return plan, fmt.Errorf("choose OpenSandbox, Daytona or Freestyle")
+	}
+	if req.Router != "" && (req.Router != "cloudflare" || req.Cloud == "existing" || req.Execution != "opensandbox") {
+		return plan, fmt.Errorf("the Cloudflare API Worker requires an Azure or Google Cloud private sandbox environment")
+	}
+	if req.Router == "" && (req.WorkerAccount != "" || req.WorkerDomain != "" || req.WorkerOrigin != "") {
+		return plan, fmt.Errorf("choose the Cloudflare API Worker router to use Worker settings")
 	}
 	if req.Overflow != "" && (req.Execution != "opensandbox" || (req.Overflow != "daytona" && req.Overflow != "freestyle")) {
 		return plan, fmt.Errorf("overflow requires a private execution pool and an explicit hosted provider")
@@ -592,6 +612,7 @@ func makeInstallPlan(req installRequest) (installPlan, error) {
 				"tls": map[string]any{"enabled": true, "secretName": req.IngressTLSSecret}}
 			plan.Prerequisites = append(plan.Prerequisites, "An ingress controller, DNS, and TLS Secret "+req.IngressTLSSecret)
 			plan.Resources = append(plan.Resources, "One TLS ingress rule. Your selected ingress controller determines load balancer costs.")
+			plan.APIURL = "https://" + req.IngressHost
 		}
 		raw, err := yaml.Marshal(values)
 		if err != nil {
@@ -600,6 +621,21 @@ func makeInstallPlan(req installRequest) (installPlan, error) {
 		plan.Values = string(raw)
 		plan.Commands = [][]string{{"differently", "setup", "install", "deploy", "install-request.json"},
 			{"helm", "upgrade", "--install", req.Name, "differently-" + chartVersion + ".tgz", "--kube-context", req.Context, "--namespace", req.Name, "--values", "values.yaml", "--wait", "--timeout", "8m"}}
+		if req.Router == "cloudflare" {
+			config, err := installWorkerConfig(req)
+			if err != nil {
+				return plan, err
+			}
+			plan.WorkerConfig = config
+			workerDigest := sha256.Sum256(gateway.APIWorker)
+			plan.WorkerSHA256 = hex.EncodeToString(workerDigest[:])
+			plan.APIURL = "https://" + req.WorkerDomain
+			plan.Resources = append(plan.Resources, "One Cloudflare Worker and its API custom domain. Cloudflare accounts for Worker requests.")
+			plan.Prerequisites = append(plan.Prerequisites,
+				"Wrangler on PATH with access to the selected Cloudflare account and API domain's zone",
+				"Separate HTTPS origin that reaches the selected Kubernetes deployment: "+req.WorkerOrigin)
+			plan.Commands = append(plan.Commands, []string{"wrangler", "deploy", "--config", "worker/wrangler.json"})
+		}
 	}
 	raw, err := json.Marshal(plan)
 	if err != nil {
@@ -631,6 +667,15 @@ func writeInstallExport(w io.Writer, plan installPlan) error {
 				name string
 				data []byte
 			}{"differently-" + version + ".tgz", chart})
+	}
+	if len(plan.WorkerConfig) > 0 {
+		files = append(files, struct {
+			name string
+			data []byte
+		}{"worker/wrangler.json", plan.WorkerConfig}, struct {
+			name string
+			data []byte
+		}{"worker/worker.mjs", gateway.APIWorker})
 	}
 	var notes strings.Builder
 	notes.WriteString("Use the same Differently CLI build for deploy. The plan JSON includes the chart SHA-256 and the planned resources.\n\nPrerequisites\n")
@@ -745,6 +790,11 @@ func deployInstall(ctx context.Context, plan installPlan, providerKey string, se
 	if p.PrivateRuntime == "fastsandbox" && host.Targets[selected].KVM != "advertised" {
 		return fmt.Errorf("this Kubernetes target does not advertise KVM for Fast Sandbox. Check KVM on the worker or choose another execution environment")
 	}
+	if p.Router == "cloudflare" {
+		if err := checkWorkerAccount(ctx, p.WorkerAccount); err != nil {
+			return err
+		}
+	}
 	progress("Checking Kubernetes permissions and runtime prerequisites")
 	kube := func(step string, input []byte, args ...string) ([]byte, error) {
 		return installExec(ctx, step, input, "kubectl", append([]string{"--context", p.Context}, args...)...)
@@ -827,6 +877,9 @@ func deployInstall(ctx context.Context, plan installPlan, providerKey string, se
 	}
 	progress("Checking the deployed control plane")
 	_, err = kube("server readiness", nil, "-n", p.Name, "rollout", "status", "deployment/"+p.Name+"-server", "--timeout=120s")
+	if err == nil && p.Router == "cloudflare" {
+		return deployInstallWorker(ctx, plan, progress)
+	}
 	return err
 }
 

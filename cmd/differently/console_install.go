@@ -120,6 +120,8 @@ func (a *localAdmin) installRoutes(mux *http.ServeMux) {
 		switch r.PathValue("cloud") {
 		case "azure":
 			tool, args = "az", []string{"login", "--output", "none"}
+		case "cloudflare":
+			tool, args = "wrangler", []string{"login"}
 		case "gcp":
 		default:
 			installReply(w, 404, fmt.Errorf("choose Azure or Google Cloud"))

@@ -84,7 +84,7 @@ jobs:
       - run: npm test
       - name: Sandbox gateway Worker
         working-directory: .
-        run: node --test internal/gateway/worker.test.mjs
+        run: node --test internal/gateway/*.test.mjs
 
   console:
     name: console
