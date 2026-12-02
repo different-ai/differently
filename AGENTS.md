@@ -105,8 +105,32 @@ that covers it, and say in the PR what did not run.
   to go elsewhere. The server runs only a step discovery offers again for the
   same account and builds every command itself; the browser never sends one.
   Creating cloud resources is billable: tests fake the CLIs, and a live run
-  needs the owner's OK. The `install-wizard` skill in `.claude/skills` has
-  the recipe.
+  needs the owner's OK. `differently cloud diff` and `apply`
+  (`cmd/differently/infra.go`, [guide](docs/guides/infrastructure-file.md))
+  read the clusters from `differently.yaml` version 2 (`loadInfra`, through
+  `manifest.Load` and `infraFromManifest`) or an older `infrastructure.yaml`,
+  one shape for every target. `differently cloud
+  render` (`cmd/differently/infra_render.go`) writes those clusters as each
+  cloud's native files (an ARM template for `az`, a CloudFormation
+  template for `aws cloudformation deploy` (`infra_aws.go`), a Terraform
+  module for `gcloud infra-manager`) or, with `--format terraform`, Terraform for every
+  target, into `~/.differently/cache/<project>/rendered` by default;
+  users need only their cloud CLI. `cloud apply` previews (what-if, a
+  CloudFormation change set, an Infrastructure Manager preview) and deploys the rendered files for a
+  missing or drifted cluster, then connects kubectl and installs
+  OpenSandbox; `apply --add-only` runs the create commands
+  (`clusterCreateCommands`) instead and only adds, never resizes or deletes
+  (it cannot create an EKS cluster, which needs the template's VPC and roles). A change to the shape belongs in
+  all of them, and `TestInfraRenderedClustersMatchWhatDiffExpects` checks
+  that diff sees a rendered cluster as the file's. Refresh the committed
+  examples with `DIFFERENTLY_UPDATE_GOLDEN=1` and run `make infra-validate`
+  (needs OpenTofu, for contributors only). The `install-wizard` skill in `.claude/skills` has the recipe.
+- The configuration model: `internal/manifest` (`differently.yaml` version 2,
+  one file or a folder, loader with file:line errors, fmt, split/join, diff,
+  generation of the server config and Helm values) and
+  `cmd/differently/config_file.go` (`differently fmt`, `differently config`,
+  migrate) ([design](docs/architecture/configuration.md)). A new resource
+  or field gets one owner there.
 - The setup file: `cmd/differently/apply.go` and `apply_tenancy.go`
   (`differently diff` and `apply`: pools, policies, templates,
   organizations, projects and quotas from `differently.yaml`,

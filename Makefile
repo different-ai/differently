@@ -11,7 +11,7 @@ GO_TAGS ?=
 EXPERIMENTAL_TAG := experimental_adapters
 PG_PORT ?= 55432
 
-.PHONY: build build-linux test test-stores test-postgres fmt-check vet experimental sdk-test helm-lint compose-lint verify dev demo images clean
+.PHONY: build build-linux test test-stores test-postgres fmt-check vet experimental sdk-test helm-lint compose-lint infra-validate verify dev demo images clean
 
 build:
 	@mkdir -p bin
@@ -83,6 +83,19 @@ helm-lint:
 	sh test/helm/default-storage.sh
 
 verify: fmt-check vet test test-stores experimental sdk-test helm-lint compose-lint
+
+# The Terraform modules `differently cloud render` writes for the example file
+# (native and --format terraform): tofu fmt style, then init (no backend, no
+# cloud) and validate against the pinned providers. Needs OpenTofu; not part
+# of verify. The Go tests already check that the committed files match what
+# the example renders.
+INFRA_MODULES = $(sort $(dir $(wildcard examples/infrastructure/infra*/*/main.tf)))
+infra-validate:
+	tofu fmt -check -recursive examples/infrastructure
+	for dir in $(INFRA_MODULES); do \
+		tofu -chdir=$$dir init -backend=false -input=false -no-color >/dev/null && \
+		tofu -chdir=$$dir validate -no-color || exit 1; \
+	done
 
 dev: build
 	./bin/differently-server --dev

@@ -289,8 +289,9 @@ https://different-ai.github.io/differently/agents.txt`,
 	root.PersistentFlags().StringVar(&flagURL, "url", "", "API URL (env DIFFERENTLY_URL)")
 	root.PersistentFlags().StringVar(&flagKey, "api-key", "", "API key (env DIFFERENTLY_API_KEY)")
 	root.PersistentFlags().StringVar(&flagProject, "project", "", "project ID for org/operator keys (env DIFFERENTLY_PROJECT; default: the one login or admin org create saved for this server)")
+	root.PersistentFlags().StringVar(&flagProjectFile, "project-file", "", "the project's differently.yaml, or its folder (env "+projectFileEnv+"; default: the nearest differently.yaml above, else the last one used)")
 	root.PersistentFlags().StringVarP(&flagOutput, "output", "o", "table", "output format: table or json")
-	root.AddCommand(runCmd(), loginCmd(), sandboxCmd(), projectCmd(), keyCmd(), usageCmd(), adminCmd(), doctorCmd(), discoverCmd(), cloudCmd(), setupCmd(), consoleCmd(), gatewayCmd(), demosCmd(), diffCmd(), applyCmd(),
+	root.AddCommand(runCmd(), loginCmd(), sandboxCmd(), projectCmd(), keyCmd(), usageCmd(), adminCmd(), doctorCmd(), discoverCmd(), cloudCmd(), setupCmd(), consoleCmd(), gatewayCmd(), demosCmd(), diffCmd(), applyCmd(), fmtCmd(), configCmd(), initCmd(), openCmd(),
 		&cobra.Command{Use: "whoami", Short: "Show the current key", RunE: func(*cobra.Command, []string) error { return raw("GET", "/v1/me", nil) }},
 		capabilitiesCmd(), templatesCmd(), workspaceCmd(), storageCmd(),
 	)
@@ -769,6 +770,7 @@ func projectCmd() *cobra.Command {
 		&cobra.Command{Use: "list", RunE: func(*cobra.Command, []string) error { return raw("GET", "/v1/projects", nil) }},
 		&cobra.Command{Use: "delete ID", Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, a []string) error { return raw("DELETE", "/v1/projects/"+a[0], nil) }},
 	)
+	projectFolderCmds(cmd)
 	return cmd
 }
 

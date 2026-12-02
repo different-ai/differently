@@ -126,11 +126,11 @@ Notes:
 ## Move an installation to another cloud
 
 To move a running installation to new infrastructure, for example from the
-[Azure VMs layout](azure-vms.md) to [Google Cloud VMs](gcp-vms.md), build the
-target first, then move the database and the keys in one short maintenance
-window. Status: **documented, not run**. Like the rest of this page, it has
-not been rehearsed on a live installation, and it has not been run from one
-cloud to another.
+[Azure VMs layout](azure-vms.md) to [Google Cloud VMs](gcp-vms.md) or
+[AWS EC2 VMs](aws-vms.md), build the target first, then move the database
+and the keys in one short maintenance window. Status: **documented, not
+run**. Like the rest of this page, it has not been rehearsed on a live
+installation, and it has not been run from one cloud to another.
 
 ### What moves and what does not
 

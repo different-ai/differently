@@ -9,12 +9,12 @@ transfer credentials and sandbox lifetime are independent.
 ## Register and verify storage pools
 
 Use the [storage onboarding flow](workspace-storage.md) to plan, create or
-connect approved Azure Blob, GCS and S3-compatible destinations. Add
+connect approved Azure Blob, Amazon S3, GCS and S3-compatible destinations. Add
 `--helm-values --storage-pool NAME --residency us` to generate a storage pool
 overlay with the provider's identity or Secret references. A one-pool overlay
 sets `config.storage.catalog` to the named pool. To register more pools, combine
 their entries under `config.storage.pools` and keep the original catalog name.
-The Helm example includes all three drivers. Provide the real names, provider
+The Helm example includes all three drivers, with S3 both on Amazon S3 through the server's IAM role and on another S3-compatible service. Provide the real names, provider
 identities and federation configuration for your installation.
 [Helm example](../../examples/storage/helm-values.yaml)
 

@@ -77,10 +77,10 @@ func TestApplyCreatesAnOrganizationWithItsProjectsAndPolicies(t *testing.T) {
 
 	out := mustCLI(t, "diff", "-f", file)
 	for _, want := range []string{
-		"+ create           organization acme", "quota.maxActiveSandboxes: (unset) → 50", "quota.maxCPU: (unset) → 100",
-		"+ create           policy organization acme", `allowedPools: (unset) → ["private-a"]`,
-		"+ create           project acme/default", "quota.maxActiveSandboxes: (unset) → 10",
-		"+ create           project acme/ml", "+ create           policy project acme/ml", "maxQueueSeconds: (unset) → 600",
+		"+ organization/acme", "quota.maxActiveSandboxes: (unset) → 50", "quota.maxCPU: (unset) → 100",
+		"+ organization/acme/policy", `allowedPools: (unset) → ["private-a"]`,
+		"+ project/acme/default", "quota.maxActiveSandboxes: (unset) → 10",
+		"+ project/acme/ml", "+ project/acme/ml/policy", "maxQueueSeconds: (unset) → 600",
 		"6 to apply",
 	} {
 		if !strings.Contains(out, want) {
@@ -152,10 +152,10 @@ organizations:
 `)
 	out := mustCLI(t, "diff", "-f", changed)
 	for _, want := range []string{
-		"~ change           organization acme", "quota.maxActiveSandboxes: 50 → 80", "quota.maxCPU: 100 → (unset)",
-		"~ change           policy organization acme", `allowedPools: ["private-a"] → (unset)`, `deniedPools: (unset) → ["vendor-b"]`,
-		"~ change           project acme/default", "quota.maxTTLSeconds: (unset) → 3600",
-		"+ create           project acme/batch", "4 to apply",
+		"~ organization/acme.quota.maxActiveSandboxes: 50 → 80", "~ organization/acme.quota.maxCPU: 100 → (unset)",
+		`~ organization/acme/policy.allowedPools: ["private-a"] → (unset)`, `~ organization/acme/policy.deniedPools: (unset) → ["vendor-b"]`,
+		"~ project/acme/default.quota.maxTTLSeconds: (unset) → 3600",
+		"+ project/acme/batch", "4 to apply",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("diff lacks %q:\n%s", want, out)
@@ -203,7 +203,7 @@ organizations:
 `)
 	for _, args := range [][]string{{"apply", "-f", fewer}, {"apply", "-f", fewer, "--prune"}} {
 		out := mustCLI(t, args...)
-		if !strings.Contains(out, "not in the file  project acme/ml") || !strings.Contains(out, "The server matches") || strings.Contains(out, "delete") {
+		if !strings.Contains(out, "project/acme/ml (not in the file)") || !strings.Contains(out, "The server matches") || strings.Contains(out, "delete") {
 			t.Errorf("differently %s:\n%s", strings.Join(args, " "), out)
 		}
 	}
@@ -222,7 +222,7 @@ organizations:
 		t.Errorf("diff with a pool the file does not name:\n%s", out)
 	}
 	out := mustCLI(t, "apply", "-f", noPool, "--prune")
-	if !strings.Contains(out, "- delete           pool private-a") || !strings.Contains(out, "not in the file  organization Default") {
+	if !strings.Contains(out, "- pool/private-a") || !strings.Contains(out, "organization/Default (not in the file)") {
 		t.Errorf("apply --prune:\n%s", out)
 	}
 	if _, ok := orgNamed(t, c, "Default"); !ok {
@@ -235,7 +235,7 @@ organizations:
 	}
 	// An empty list does manage them: everything on the server is listed.
 	empty := mustCLI(t, "diff", "-f", setup(t, "organizations: []\n"))
-	if !strings.Contains(empty, "not in the file  organization acme") {
+	if !strings.Contains(empty, "organization/acme (not in the file)") {
 		t.Errorf("an empty organizations list:\n%s", empty)
 	}
 }

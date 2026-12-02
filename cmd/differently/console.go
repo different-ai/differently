@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -96,6 +97,10 @@ type localAdmin struct {
 	// setupFile is the setup file the page shows and can apply
 	// (console_setup.go): an absolute path, which need not exist.
 	setupFile string
+	// project is the open project folder (console_project.go); Setup file
+	// reads its differently.yaml unless -f named one.
+	projectMu sync.Mutex
+	project   *project
 }
 
 func newLocalAdmin(orch settings, addr net.Addr) (*localAdmin, error) {
@@ -129,6 +134,7 @@ func (a *localAdmin) handler() http.Handler {
 		writeLocalJSON(w, readDeployment(r.Context(), a.connection()))
 	})
 	localCloudRoutes(mux)
+	a.projectRoutes(mux)
 	a.installRoutes(mux)
 	localLaunchRoutes(mux, a.connection)
 	localDemoRoutes(mux, a.connection, a.run)
@@ -354,9 +360,12 @@ latest status. With -o json, the command prints one snapshot and exits.
 Open Launch sandbox to choose an execution pool, ingress and desktop access.
 Open Live activity for a running view of sandbox status. This machine lists
 the resources your cloud tools can reach, as "differently discover" does.
-Cloud resources scans Azure and Google Cloud with your local sign-ins.
+Cloud resources scans Azure, AWS and Google Cloud with your local sign-ins.
 Cloud secrets publishes new versions to the destinations you select.
-Setup file compares differently.yaml (or -f FILE) with the server. Its Apply
+With no project found (see "differently project"), the first screen opens a
+differently.yaml by its path, lists recent ones or starts one as
+"differently init" does. Setup file compares the project's differently.yaml
+(or -f FILE) with the server. Its Apply
 button applies the reviewed changes and preserves resources outside the file.
 
 With no server configured and none running here, the console starts
@@ -392,9 +401,15 @@ For a terminal-only status check, use "differently summary -o json".`,
 				ln.Close()
 				return err
 			}
-			if a.setupFile, err = filepath.Abs(file); err != nil {
-				ln.Close()
-				return err
+			if cmd.Flags().Changed("file") {
+				if a.setupFile, err = filepath.Abs(file); err != nil {
+					ln.Close()
+					return err
+				}
+			} else if p, err := resolveProject(); err != nil {
+				fmt.Fprintf(cmd.ErrOrStderr(), "No project: %v\n", err)
+			} else if _, err := os.Stat(p.File); err == nil {
+				a.project = &p
 			}
 			address := "http://" + ln.Addr().String() + "/?token=" + a.token
 			if demos {
@@ -417,6 +432,6 @@ For a terminal-only status check, use "differently summary -o json".`,
 	cmd.Flags().IntVar(&port, "port", 7878, "port on 127.0.0.1 (0 picks a free one)")
 	cmd.Flags().BoolVar(&noOpen, "no-open", false, "print the address without opening a browser")
 	cmd.Flags().BoolVar(&demos, "demos", false, "open the post-install demo launcher")
-	cmd.Flags().StringVarP(&file, "file", "f", defaultApplyFile, "the setup file the page shows and can apply")
+	cmd.Flags().StringVarP(&file, "file", "f", defaultApplyFile, "the setup file the page shows and can apply (default: the project's)")
 	return cmd
 }

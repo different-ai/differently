@@ -133,10 +133,10 @@ func discover(ctx context.Context) discovery {
 	x := &discoverer{ctx: ctx, d: discovery{Found: []foundResource{}, Possible: []possibility{}}}
 	dockerUp := x.docker()
 	clusters := x.gcloud()
+	clusters = append(clusters, x.aws()...)
 	x.kubectl(clusters)
 	x.helm()
 	x.az()
-	x.aws()
 	if !dockerUp && len(x.d.Possible) == 0 {
 		x.possible("Try Differently on this machine in dev mode",
 			"nothing here can host sandboxes yet; dev mode needs nothing, and gives no isolation",
@@ -169,11 +169,13 @@ func (x *discoverer) docker() (up bool) {
 	return true
 }
 
-type gkeCluster struct {
-	Name, Location, Project string
+// cloudCluster is a managed cluster a cloud CLI lists, with the kubectl
+// context its credentials command creates and that command.
+type cloudCluster struct {
+	Kind, Name, Context, Fetch string
 }
 
-func (x *discoverer) gcloud() []gkeCluster {
+func (x *discoverer) gcloud() []cloudCluster {
 	t, ok := x.tool("gcloud")
 	if !ok {
 		return nil
@@ -222,14 +224,16 @@ func (x *discoverer) gcloud() []gkeCluster {
 		t.Note = "could not read the GKE cluster list"
 		return nil
 	}
-	var clusters []gkeCluster
+	var clusters []cloudCluster
 	for _, c := range list {
 		mode := fmt.Sprintf("%d nodes", c.CurrentNodeCount)
 		if c.Autopilot.Enabled {
 			mode = "Autopilot"
 		}
 		x.found("gcloud", "GKE cluster", c.Name, strings.Join([]string{c.Location, mode, strings.ToLower(c.Status)}, ", "))
-		clusters = append(clusters, gkeCluster{Name: c.Name, Location: c.Location, Project: project})
+		// A GKE context is named gke_<project>_<location>_<cluster>.
+		clusters = append(clusters, cloudCluster{Kind: "GKE", Name: c.Name, Context: "gke_" + project + "_" + c.Location + "_" + c.Name,
+			Fetch: fmt.Sprintf("gcloud container clusters get-credentials %s --location %s --project %s", c.Name, c.Location, project)})
 	}
 	if len(clusters) == 0 {
 		x.possible("Run Differently on two Compute Engine VMs in project "+project,
@@ -239,12 +243,12 @@ func (x *discoverer) gcloud() []gkeCluster {
 	return clusters
 }
 
-func (x *discoverer) kubectl(gke []gkeCluster) {
+func (x *discoverer) kubectl(clusters []cloudCluster) {
 	t, ok := x.tool("kubectl")
 	if !ok {
-		if len(gke) > 0 {
-			x.possible("Install kubectl to look inside your GKE clusters",
-				"gcloud lists clusters, but what is installed on them is read with kubectl", "https://kubernetes.io/docs/tasks/tools/")
+		if len(clusters) > 0 {
+			x.possible("Install kubectl to look inside your "+clusters[0].Kind+" clusters",
+				"your cloud CLI lists clusters, but what is installed on them is read with kubectl", "https://kubernetes.io/docs/tasks/tools/")
 		}
 		return
 	}
@@ -269,15 +273,13 @@ func (x *discoverer) kubectl(gke []gkeCluster) {
 			x.found("kubectl", "Kubernetes context", name, detail)
 		}
 	}
-	// A GKE cluster kubectl has no context for is named
-	// gke_<project>_<location>_<cluster> once its credentials are fetched.
-	for _, c := range gke {
-		if current == "gke_"+c.Project+"_"+c.Location+"_"+c.Name {
+	for _, c := range clusters {
+		if current == c.Context {
 			continue
 		}
-		x.possible("Look inside GKE cluster "+c.Name,
+		x.possible("Look inside "+c.Kind+" cluster "+c.Name,
 			"kubectl is not pointed at it, so what it already runs is unknown",
-			fmt.Sprintf("gcloud container clusters get-credentials %s --location %s --project %s   then: differently discover", c.Name, c.Location, c.Project))
+			c.Fetch+"   then: differently discover")
 	}
 	if current == "" {
 		t.Note = "no current context"
@@ -359,15 +361,62 @@ func (x *discoverer) az() {
 		docsBase+"deploy/azure-vms/")
 }
 
-func (x *discoverer) aws() {
+func (x *discoverer) aws() []cloudCluster {
 	t, ok := x.tool("aws")
 	if !ok {
-		return
+		return nil
 	}
 	if v, err := x.run("aws", "--version"); err == nil {
 		t.Version = strings.TrimPrefix(strings.Fields(firstLine(v) + " ")[0], "aws-cli/")
 	}
-	t.Note = "resources are not listed yet"
+	out, err := x.run("aws", "sts", "get-caller-identity", "--output", "json", "--no-cli-pager")
+	var id struct{ Account, Arn string }
+	if err != nil || json.Unmarshal([]byte(out), &id) != nil || id.Account == "" {
+		t.Note = "not signed in; run: aws configure or aws sso login"
+		if err != nil && strings.Contains(strings.ToLower(err.Error()), "expired") {
+			t.Note = "the sign-in has expired; run: aws sso login"
+		}
+		return nil
+	}
+	t.PointedAt = "account " + id.Account
+	region := ""
+	if v, err := x.run("aws", "configure", "get", "region"); err == nil {
+		region = firstLine(v)
+	}
+	if region == "" {
+		t.Note = "no region set; run: aws configure set region <region>"
+		return nil
+	}
+	t.PointedAt += ", region " + region
+
+	out, err = x.run("aws", "eks", "list-clusters", "--region", region, "--output", "json", "--no-cli-pager")
+	var list struct{ Clusters []string }
+	if err != nil {
+		t.Note = "could not list EKS clusters: " + toolProblem(err)
+		return nil
+	}
+	if json.Unmarshal([]byte(out), &list) != nil {
+		t.Note = "could not read the EKS cluster list"
+		return nil
+	}
+	partition := "aws"
+	if parts := strings.SplitN(id.Arn, ":", 3); len(parts) == 3 && strings.HasPrefix(parts[1], "aws") {
+		partition = parts[1]
+	}
+	var clusters []cloudCluster
+	for _, name := range list.Clusters {
+		x.found("aws", "EKS cluster", name, region)
+		// aws eks update-kubeconfig names the context after the cluster's ARN.
+		clusters = append(clusters, cloudCluster{Kind: "EKS", Name: name,
+			Context: "arn:" + partition + ":eks:" + region + ":" + id.Account + ":cluster/" + name,
+			Fetch:   fmt.Sprintf("aws eks update-kubeconfig --name %s --region %s", name, region)})
+	}
+	if len(clusters) == 0 {
+		x.possible("Run Differently on two EC2 instances in account "+id.Account,
+			"aws is signed in and "+region+" has no EKS cluster; this layout is documented but has not been run",
+			docsBase+"deploy/aws-vms/")
+	}
+	return clusters
 }
 
 func discoverCmd() *cobra.Command {
@@ -381,8 +430,9 @@ setups are possible from here.
 
 It needs no Differently server and changes nothing: every command it runs
 only reads, through each tool's own session, and --show-commands lists them.
-Today it lists GKE clusters in gcloud's current project, kubectl's contexts,
-the sandbox runtimes on the current context and the local Docker daemon.`,
+Today it lists GKE clusters in gcloud's current project, EKS clusters in the
+AWS CLI's current account and region, kubectl's contexts, the sandbox
+runtimes on the current context and the local Docker daemon.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			d := discover(cmd.Context())

@@ -84,6 +84,9 @@ func (m *Manager) scopes(ctx context.Context, provider string) ([]string, error)
 		err := m.read(ctx, &ids, "az", "account", "list", "--query", "[?state=='Enabled'].id", "-o", "json", "--only-show-errors")
 		return ids, err
 	}
+	if provider == "AWS" {
+		return m.awsAccountScope(ctx)
+	}
 	var projects []struct{ ProjectID string }
 	err := m.read(ctx, &projects, "gcloud", "projects", "list", "--filter=lifecycleState:ACTIVE", "--format=json(projectId)", "--quiet")
 	for _, p := range projects {
@@ -99,12 +102,12 @@ func (m *Manager) Scan(ctx context.Context) Inventory {
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, 4)
-	for _, provider := range []string{"Azure", "GCP"} {
+	for _, provider := range []string{"Azure", "AWS", "GCP"} {
 		ids, err := m.scopes(ctx, provider)
 		if err != nil || len(ids) == 0 {
 			problem := "No accessible scopes returned."
 			if err != nil {
-				problem = map[string]string{"Azure": "Could not list subscriptions. Check az login.", "GCP": "Could not list projects. Check gcloud auth login and project access."}[provider]
+				problem = map[string]string{"Azure": "Could not list subscriptions. Check az login.", "AWS": "Could not read the AWS account. Check aws configure or aws sso login.", "GCP": "Could not list projects. Check gcloud auth login and project access."}[provider]
 			}
 			mu.Lock()
 			out.Coverage = append(out.Coverage, Coverage{provider, "", problem})
@@ -119,9 +122,12 @@ func (m *Manager) Scan(ctx context.Context) Inventory {
 				defer func() { <-slots }()
 				var items []Resource
 				var err error
-				if provider == "Azure" {
+				switch provider {
+				case "Azure":
 					items, err = m.azureResources(ctx, id)
-				} else {
+				case "AWS":
+					items, err = m.awsResources(ctx, id)
+				default:
 					items, err = m.googleResources(ctx, id)
 				}
 				c := Coverage{Provider: provider, Scope: id}

@@ -3,12 +3,23 @@
 > **Quickest path:** a single EC2 VM with k3s, following
 > [One Linux VM on any cloud](single-vm.md). Use this page when you run a
 > managed Kubernetes cluster.
+>
+> **Two EC2 instances with Fast Sandbox, no EKS:** [AWS EC2 VMs](aws-vms.md)
+> is the verified Azure VMs layout translated to EC2, with RDS, ECR and
+> Secrets Manager (documented, not run).
 
 Status: **documented**. The Terraform module is **unvalidated**: it has not
 been through `terraform validate`, `plan` or `apply`. Nested virtualization
 on EKS is **unverified**, and so is OpenSandbox's Fast Sandbox runtime on
 AWS: it has run with Differently only on Azure VMs
 ([azure-vms.md](azure-vms.md)).
+
+To keep an EKS cluster in your repository instead, add an AWS target to
+`differently.yaml`: `differently cloud apply` renders it as a CloudFormation
+template (its own VPC, roles, cluster and node group, without a KVM node
+group), previews a change set and deploys it with `aws cloudformation deploy`
+([Keep the clusters in a file](../guides/infrastructure-file.md)). That
+template passed `cfn-lint` but has not been deployed to a real account.
 
 Differently's control plane runs on any EKS node. Sandboxes run on an
 OpenSandbox server you install in the cluster

@@ -205,6 +205,21 @@ jobs:
         if: always()
         run: docker image ls
 
+  # The Terraform modules `differently cloud render` writes for the example
+  # infrastructure file (native and --format terraform) must stay in tofu fmt
+  # style and valid against the providers they pin. Nothing here reaches a
+  # cloud. Users of render need only their cloud CLI, not OpenTofu.
+  infrastructure:
+    name: rendered infrastructure modules
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: opentofu/setup-opentofu@v2
+        with:
+          tofu_version: 1.13.11
+          tofu_wrapper: false
+      - run: make infra-validate
+
   helm:
     name: helm chart
     runs-on: ubuntu-latest

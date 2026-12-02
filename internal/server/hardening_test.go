@@ -110,3 +110,30 @@ func TestOperatorCompletesTerminationWithMissingBackend(t *testing.T) {
 		t.Fatal("operator completion contacted the backend")
 	}
 }
+
+// The config file's global policy is read only while none is stored. A
+// stored one that differs hides it, and the trust report says so, because a
+// later change to the config file (Helm's config.policy) would do nothing.
+func TestTrustReportNamesAConfigPolicyAStoredOneHides(t *testing.T) {
+	h := newHarness(t, api.PlacementPolicy{External: api.ExternalNever, AllowedRegions: []string{"eu-west"}})
+	shadowed := func() bool {
+		var report server.TrustReport
+		h.must(200, "GET", "/v1/admin/trust-report", operatorToken, nil, &report)
+		return strings.Contains(strings.Join(report.Limitations, " "), "not read while a stored one exists")
+	}
+	if shadowed() {
+		t.Fatal("nothing is stored yet, so nothing is hidden")
+	}
+	h.must(200, "PUT", "/v1/policies/global", operatorToken, api.PlacementPolicy{External: api.ExternalNever, AllowedRegions: []string{"eu-west"}}, nil)
+	if shadowed() {
+		t.Fatal("a stored policy equal to the config file's hides nothing")
+	}
+	h.must(200, "PUT", "/v1/policies/global", operatorToken, api.PlacementPolicy{External: api.ExternalNever}, nil)
+	if !shadowed() {
+		t.Fatal("a stored policy that differs from the config file's is not reported")
+	}
+	h.must(204, "DELETE", "/v1/policies/global", operatorToken, nil, nil)
+	if shadowed() {
+		t.Fatal("deleting the stored policy goes back to the config file's")
+	}
+}

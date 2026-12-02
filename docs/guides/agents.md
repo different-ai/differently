@@ -256,6 +256,14 @@ and dev mode is refused by the Helm chart. Follow one guide from start to finish
   [deployment overview](../deploy/README.md), which says what is tested,
   documented or unverified.
 
+Keep the installation in one [project](projects.md) file:
+`differently init DIR --no-discover --target NAME=CLOUD:ACCOUNT:LOCATION`
+writes `differently.yaml` version 2 (installation, cluster, targets, empty
+pools and templates) without prompting or touching a cloud, and refuses to overwrite it
+without `--force`; `differently open PATH` checks an existing one. Commands
+run below it use it; `-f` still names a file. Generated output goes to
+`~/.differently/cache`, never into the repository.
+
 Run `differently --version` and check the relevant command's help before a deployment.
 The install wizard and provider, workspace storage and gateway setup commands are available in v0.1.0-rc.2.
 
@@ -275,11 +283,24 @@ commands (run it without `--yes` to print them), and confirm before
 `install-opensandbox`, which installs cluster-wide CRDs. Then run it with `--yes`.
 See [Get a cloud ready from the wizard](install-wizard.md#get-a-cloud-ready-from-the-wizard).
 
+On a build that has `differently cloud diff` (check its `--help`), when
+the person wants the clusters kept in their repository, or the same
+cluster on more than one cloud, add `installation`, `cluster`, `runtime` and
+`targets` (keyed by name, one per project or subscription) to a version 2
+`differently.yaml` and run `differently cloud diff`. Show the plan, and
+confirm before `differently cloud apply --yes`, which creates billable
+clusters. Without `--yes`, apply also shows each cloud's preview of the
+deploy; show that too. Apply deploys each cloud's own deployment file (an ARM
+template, a CloudFormation template or an Infrastructure Manager module; Google Cloud
+targets need `--service-account`), so a cluster that differs from the file
+is changed to match; `--add-only` only adds and reports drift instead.
+See [Keep the clusters in a file](infrastructure-file.md).
+
 For a terminal walkthrough, use these steps:
 
 1. Run `differently discover --show-commands` to find the local tools and
    current context. Use `differently cloud inventory -o json` to find tagged
-   Azure and Google Cloud resources if the operator has signed in. Check the
+   Azure, AWS and Google Cloud resources if the operator has signed in. Check the
    cloud CLI installation and sign-in separately. Show the signed-in
    account and the exact project or subscription, cluster and region that
    will receive the deployment. Offer sign-in or reauthentication if needed.

@@ -10,6 +10,9 @@ import (
 func TestFreshInventoryAndComparison(t *testing.T) {
 	m := New()
 	m.run = func(_ context.Context, cli string, args ...string) (string, error) {
+		if cli == "aws" {
+			return "", errors.New("not signed in")
+		}
 		if cli == "gcloud" {
 			if args[0] == "projects" {
 				return `[{"projectId":"demo-cloud"},{"projectId":"locked-project"}]`, nil
@@ -32,10 +35,13 @@ func TestFreshInventoryAndComparison(t *testing.T) {
 	}
 	i := m.Scan(t.Context())
 	d := i.Definition()
-	if len(i.Coverage) != 3 || len(i.Resources) != 4 || len(d.Resources) != 3 {
+	if len(i.Coverage) != 4 || len(i.Resources) != 4 || len(d.Resources) != 3 {
 		t.Fatalf("inventory %+v, definition %+v", i, d)
 	}
-	if i.Coverage[2].Problem == "" || strings.Contains(i.Coverage[2].Problem, "private") {
+	if i.Coverage[0].Provider != "AWS" || i.Coverage[0].Problem == "" || strings.Contains(i.Coverage[0].Problem, "not signed in") {
+		t.Fatal(i.Coverage)
+	}
+	if i.Coverage[3].Problem == "" || strings.Contains(i.Coverage[3].Problem, "private") {
 		t.Fatal(i.Coverage)
 	}
 	diff, err := d.Compare(i)

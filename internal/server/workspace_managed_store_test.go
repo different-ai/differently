@@ -27,8 +27,13 @@ func TestWorkspaceManagedStore(t *testing.T) {
 		{Driver: "azure", Endpoint: os.Getenv("DIFFERENTLY_TEST_WORKSPACE_AZURE_ENDPOINT"),
 			Bucket: os.Getenv("DIFFERENTLY_TEST_WORKSPACE_AZURE_CONTAINER"), AzureIdentity: os.Getenv("DIFFERENTLY_TEST_WORKSPACE_AZURE_IDENTITY")},
 		{Driver: "gcs", Bucket: os.Getenv("DIFFERENTLY_TEST_WORKSPACE_GCS_BUCKET"), Signer: os.Getenv("DIFFERENTLY_TEST_WORKSPACE_GCS_SIGNER")},
+		{Driver: "s3", Bucket: os.Getenv("DIFFERENTLY_TEST_WORKSPACE_AWS_BUCKET"), Region: os.Getenv("DIFFERENTLY_TEST_WORKSPACE_AWS_REGION"), AWSIdentity: "default"},
 	} {
-		t.Run(cfg.Driver, func(t *testing.T) {
+		name := cfg.Driver
+		if cfg.AWSIdentity != "" {
+			name = "aws"
+		}
+		t.Run(name, func(t *testing.T) {
 			if cfg.Bucket == "" {
 				t.Skip("set the managed workspace destination environment variables to run this check")
 			}
