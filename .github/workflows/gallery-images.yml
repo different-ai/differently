@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build and smoke test
         run: |
-          docker build --target "$TARGET" \
+          docker build --file examples/gallery/Dockerfile.package --target "$TARGET" \
             --label org.opencontainers.image.source=https://github.com/different-ai/differently \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --label "org.opencontainers.image.version=sha-$GITHUB_SHA" \
