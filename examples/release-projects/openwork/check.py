@@ -86,6 +86,8 @@ def check_stack(name, base):
             filled[n] = "existing"
         else:
             filled[n] = o.get("provider", "container" if profile == "evaluation" else "managed")
+        if d["type"] == "mysql" and filled[n] == "container" and profile != "evaluation":
+            fail(f"{name}: a database in a container has no backups; it is refused outside the evaluation profile")
         extra = set(o) - OVERRIDES - {"provider", "existing"}
         if extra:
             fail(f"{name}: needs.{n} has unknown keys {sorted(extra)}")

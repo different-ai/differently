@@ -119,7 +119,7 @@ profile, so `provider: managed` alone gives a good result:
 
 | Need | `evaluation` | `small` and `production` on AWS | on Google Cloud | on Azure |
 | --- | --- | --- | --- | --- |
-| `database` (`mysql` 8.4) | the release's container | Amazon RDS for MySQL | Cloud SQL for MySQL | Azure Database for MySQL |
+| `database` (`mysql` 8.4) | the release's container | Amazon RDS for MySQL | Cloud SQL for MySQL | Azure Database for MySQL Flexible Server |
 | `cache` (`redis`) | the release's container | ElastiCache for Valkey | Memorystore for Valkey | Azure Managed Redis |
 | `computers` (`sandboxes`) | this installation's pools | the same | the same | the same |
 
@@ -131,6 +131,12 @@ What each recipe sets at each profile (size, storage, backups, a standby,
 the private network, encryption) is written in one place,
 `docs/research/need-recipes.md`, which is being drafted on the branch
 `docs/need-recipes`. This example gives no settings of its own.
+
+Two rules from the recipes page show in the installs here. A database in a
+container has no backups, so it is refused outside `evaluation`; Redis in a
+container is allowed at every profile, which the `replace` install uses. And
+on Azure, `highAvailability` for MySQL can be chosen only when the database
+is created.
 
 A customer changes a recipe by name (`size`, `storageGiB`, `backupDays`,
 `highAvailability`, `deletionProtection`, `maintenanceWindow`), picks another
