@@ -160,7 +160,7 @@ func TestApplyMakesTheServerMatchAndIsIdempotent(t *testing.T) {
 	file := setup(t, firstSetup)
 
 	out := mustCLI(t, "diff", "-f", file)
-	for _, want := range []string{"+ create", "policy global", "pool private-a", "pool vendor-b", "template python", "4 to apply."} {
+	for _, want := range []string{"~ policy", "+ pool/private-a", "+ pool/vendor-b", "+ template/python", "4 to apply."} {
 		if !strings.Contains(out, want) {
 			t.Errorf("first diff lacks %q:\n%s", want, out)
 		}
@@ -229,7 +229,7 @@ templates:
 `)
 	out := mustCLI(t, "diff", "-f", changed)
 	for _, want := range []string{
-		"~ change", "maxConcurrency: 20 → 8", "enabled: true → false",
+		"~ pool/private-a.maxConcurrency: 20 → 8", "~ pool/private-a.enabled: true → false",
 		"budget.monthly: 100 → (unset)", "attestations.hipaa-baa: added", "attestations.soc2-type2: removed",
 		"external: overflow → never", `externalPools: ["vendor-b"] → (unset)`,
 		"images.private-a: python:3.12-slim → python:3.13-slim", "images.vendor-b: py312 → (unset)",
@@ -293,7 +293,7 @@ func TestApplyRefusesWhatCannotBeAppliedAndChangesNothing(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), "cannot be applied; nothing was changed") {
 				t.Fatalf("apply: err %v\n%s", err, out)
 			}
-			if !strings.Contains(out, "! cannot apply") {
+			if !strings.Contains(out, "! pool/") {
 				t.Errorf("output does not say what cannot be applied:\n%s", out)
 			}
 			if got := pool(t, c, "vendor-b").MaxConcurrency; got != 5 {
@@ -330,7 +330,7 @@ policy:
   external: never
 `)
 	out := mustCLI(t, "apply", "-f", less)
-	if !strings.Contains(out, "not in the file  pool vendor-b") || !strings.Contains(out, "not in the file  template python") || !strings.Contains(out, "apart from 2 item(s) the file does not name") {
+	if !strings.Contains(out, "pool/vendor-b (not in the file)") || !strings.Contains(out, "template/python (not in the file)") || !strings.Contains(out, "apart from 2 item(s) the file does not name") {
 		t.Errorf("apply without --prune:\n%s", out)
 	}
 	if strings.Contains(out, "local") {
@@ -341,7 +341,7 @@ policy:
 	}
 
 	out = mustCLI(t, "diff", "-f", less, "--prune")
-	if !strings.Contains(out, "- delete") || !strings.Contains(out, "2 to apply.") {
+	if !strings.Contains(out, "\n- ") || !strings.Contains(out, "2 to apply.") {
 		t.Errorf("diff --prune:\n%s", out)
 	}
 	out = mustCLI(t, "apply", "-f", less, "--prune")

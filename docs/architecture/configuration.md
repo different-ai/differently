@@ -1,7 +1,7 @@
 # Configuration: one resource model
 
-Status: design, being implemented in `internal/manifest` and
-`differently config`. This page is the contract the CLI, the project folders
+Status: implemented in `internal/manifest` and `differently config` / `fmt`;
+`differently cloud` reading the targets from this file is in progress. This page is the contract the CLI, the project folders
 (`differently init`, `open`, the console's project picker) and
 `differently cloud render` share.
 
@@ -90,10 +90,10 @@ templates:                    # differently apply → admin API
 
 organizations:                # differently apply → admin API
   research:
-    quota: {maxSandboxes: 50}
+    quota: {maxActiveSandboxes: 50}
     policy: {external: never}
     projects:
-      notebooks: {quota: {maxSandboxes: 10}}
+      notebooks: {quota: {maxActiveSandboxes: 10}}
 ```
 
 Field names inside each resource are unchanged from today's types
@@ -159,7 +159,7 @@ canonical.
 | Helm values (`config:` block) | `differently config generate helm` | `~/.differently/cache/<installation>/values.yaml` |
 | Each cloud's deployment files | `differently cloud render` | `~/.differently/cache/<installation>/rendered/<target>/` |
 
-`-o` writes elsewhere (for example into the repository when a pipeline wants
+`--out` writes elsewhere (`-` for standard output) (for example into the repository when a pipeline wants
 the files committed). The generated Helm values are passed to
 `helm upgrade -f`; the chart's own values (image, replicas, Secrets) stay in
 the chart.
@@ -179,10 +179,12 @@ field, and no command prints a resolved value.
 ## Commands
 
 - `differently config show` — the effective model with defaults filled in.
-- `differently config split [--dir D]` / `join [-o FILE]` — convert layouts.
+- `differently config split [PATH]` / `join [PATH]` — convert layouts in place
+  (join removes the resource files it moved back).
 - `differently fmt [--check] [PATH]` — canonical form, idempotent.
-- `differently config migrate` — reads today's server config, Helm values
-  (`config:`), setup file and `infrastructure.yaml`, and writes `version: 2`.
+- `differently config generate server|helm [--out FILE]` — the generated files.
+- `differently config migrate [--server-config F] [--helm-values F] [--setup F]
+  [--infra F] [--out FILE]` — reads today's files and writes `version: 2`.
 - `differently diff` reports per resource:
   `+ pool/daytona`, `~ policy.external: never → overflow`, `- template/old`.
   `differently config diff A B` compares two versions of the file (for a
