@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,31 +23,77 @@ import (
 
 func installCloudflareHost(ctx context.Context) installHost {
 	host := installHost{Platform: "cloudflare", Message: "Install Wrangler to deploy a Cloudflare Worker."}
-	if _, err := toolLook("wrangler"); err != nil {
-		return host
+	_, zoneErr := toolLook("cf")
+	host.ZoneDiscovery = zoneErr == nil
+	if _, err := toolLook("wrangler"); err == nil {
+		host.Installed = true
+		host.Message = "Sign in with Wrangler to deploy the Worker."
+		output, err := toolRun(ctx, "wrangler", "whoami", "--json")
+		var who struct {
+			LoggedIn bool
+			Email    string
+			AuthType string
+			Accounts []installAccount
+		}
+		if err == nil && json.Unmarshal([]byte(output), &who) == nil && who.LoggedIn {
+			host.SignedIn, host.Ready, host.Accounts = true, len(who.Accounts) > 0, who.Accounts
+			host.Identity = who.Email
+			if host.Identity == "" {
+				host.Identity = who.AuthType
+			}
+			host.Message = "Choose the Cloudflare account for the Worker and its API domain."
+		}
 	}
-	host.Installed = true
-	host.Message = "Sign in with Wrangler to choose a Cloudflare account."
-	output, err := toolRun(ctx, "wrangler", "whoami", "--json")
-	var who struct {
-		LoggedIn bool
-		Email    string
-		AuthType string
-		Accounts []installAccount
+	if !host.Ready && host.ZoneDiscovery {
+		var who struct {
+			Authenticated bool
+			Email         string
+			Accounts      []installAccount
+		}
+		if output, err := toolRun(ctx, "cf", "auth", "whoami"); err == nil &&
+			json.Unmarshal([]byte(output), &who) == nil && who.Authenticated {
+			host.Accounts, host.Identity = who.Accounts, who.Email
+		}
 	}
-	if err != nil || json.Unmarshal([]byte(output), &who) != nil || !who.LoggedIn {
-		return host
-	}
-	host.SignedIn, host.Ready, host.Accounts = true, len(who.Accounts) > 0, who.Accounts
-	host.Identity = who.Email
-	if host.Identity == "" {
-		host.Identity = who.AuthType
-	}
-	host.Message = "Choose the Cloudflare account for the Worker and its API domain."
 	if len(host.Accounts) == 1 {
 		host.Account = host.Accounts[0].ID
 	}
 	return host
+}
+
+// List only active zones from the selected account. Visibility enables the
+// hostname picker while Wrangler still checks permissions when publishing.
+func installCloudflareZones(ctx context.Context, account string) ([]string, error) {
+	if !cloudflareAccount.MatchString(account) {
+		return nil, fmt.Errorf("select a valid Cloudflare account")
+	}
+	if _, err := toolLook("cf"); err != nil {
+		return nil, fmt.Errorf("install the Cloudflare CLI (cf) to discover zones")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	const pageSize = 50
+	zones := []string{}
+	for page := 1; ; page++ {
+		output, err := toolRun(ctx, "cf", "zones", "list", "--account-id", account, "--status", "active", "--per-page", strconv.Itoa(pageSize), "--page", strconv.Itoa(page))
+		var entries []struct {
+			Name, Status string
+			Account      struct{ ID string }
+		}
+		if err != nil || json.Unmarshal([]byte(output), &entries) != nil {
+			return nil, fmt.Errorf("could not list Cloudflare zones. Check cf sign-in and Zone Read access, or enter a hostname manually")
+		}
+		for _, entry := range entries {
+			if entry.Account.ID == account && entry.Status == "active" && gateway.ValidDomain(entry.Name) {
+				zones = append(zones, entry.Name)
+			}
+		}
+		if len(entries) < pageSize {
+			break
+		}
+	}
+	slices.Sort(zones)
+	return slices.Compact(zones), nil
 }
 
 func installWorkerConfig(req installRequest) (json.RawMessage, error) {

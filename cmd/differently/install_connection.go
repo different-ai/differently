@@ -4,20 +4,24 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/http"
 	"net/url"
+	"slices"
 	"time"
 
 	"github.com/different-ai/differently/internal/auth"
+	"github.com/different-ai/differently/pkg/adapter"
 	"github.com/different-ai/differently/pkg/api"
 	"github.com/different-ai/differently/pkg/client"
 )
 
 type installConnection struct {
-	URL       string `json:"url"`
-	Local     bool   `json:"local"`
-	ProjectID string `json:"projectId,omitempty"`
-	Key       string `json:"key,omitempty"`
-	Notice    string `json:"notice,omitempty"`
+	URL           string `json:"url"`
+	Local         bool   `json:"local"`
+	ProjectID     string `json:"projectId,omitempty"`
+	Key           string `json:"key,omitempty"`
+	Notice        string `json:"notice,omitempty"`
+	BrowserNotice string `json:"browserNotice,omitempty"`
 }
 
 func connectionHandoff(ctx context.Context, plan installPlan, connection settings) (installConnection, error) {
@@ -43,6 +47,7 @@ func connectionHandoff(ctx context.Context, plan installPlan, connection setting
 	}
 	if plan.Request.Cloud == "existing" {
 		handoff.ProjectID = connection.Project
+		handoff.BrowserNotice = installBrowserNotice(ctx, operator, handoff.ProjectID)
 		return handoff, nil
 	}
 	project, err := installApplicationProject(ctx, operator)
@@ -57,7 +62,36 @@ func connectionHandoff(ctx context.Context, plan installPlan, connection setting
 		return handoff, fmt.Errorf("could not create a project API key")
 	}
 	handoff.ProjectID, handoff.Key = project.ID, key.Token
+	handoff.BrowserNotice = installBrowserNotice(ctx, operator, handoff.ProjectID)
 	return handoff, nil
+}
+
+func installBrowserNotice(ctx context.Context, operator *client.Client, project string) string {
+	const template = "agent-browser"
+	if project == "" {
+		return "Select a project in deployment management to check browser availability."
+	}
+	check, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	templates, err := operator.ListTemplates(check)
+	if err != nil {
+		return "Could not check the browser template. Check templates in deployment management."
+	}
+	if !slices.ContainsFunc(templates, func(entry api.Template) bool { return entry.Name == template }) {
+		return "Register the agent-browser template to use this option."
+	}
+	request := api.CreateSandboxRequest{
+		ProjectID: project, Template: template,
+		Capabilities: []string{adapter.FeatureExec, adapter.FeatureFiles},
+	}
+	var preview api.SandboxPreview
+	if err := operator.Do(check, http.MethodPost, "/v1/sandboxes/preview", request, &preview); err != nil {
+		return "Could not check whether the browser template can run for this project."
+	}
+	if preview.Accepted == 0 {
+		return "The browser template cannot run for this project under its current placement policy or limits."
+	}
+	return ""
 }
 
 func installApplicationProject(ctx context.Context, operator *client.Client) (api.Project, error) {

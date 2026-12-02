@@ -14,6 +14,7 @@ import (
 
 func TestInstallConnectionIssuesProjectKeyAndRejectsInvalidPublicAddress(t *testing.T) {
 	var grant api.CreateAPIKeyRequest
+	var preview api.CreateSandboxRequest
 	requests := 0
 	operator := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests++
@@ -35,6 +36,17 @@ func TestInstallConnectionIssuesProjectKeyAndRejectsInvalidPublicAddress(t *test
 				t.Error(err)
 			}
 			fmt.Fprint(w, `{"id":"key_app","token":"application-token"}`)
+		case "/v1/templates":
+			fmt.Fprint(w, `{"items":[{"name":"agent-browser"}]}`)
+		case "/v1/sandboxes/preview":
+			if err := json.NewDecoder(r.Body).Decode(&preview); err != nil {
+				t.Error(err)
+			}
+			if preview.ProjectID == "prj_app" {
+				fmt.Fprint(w, `{"accepted":1}`)
+			} else {
+				fmt.Fprint(w, `{"accepted":0}`)
+			}
 		default:
 			t.Errorf("unexpected call %s", r.URL.Path)
 			http.NotFound(w, r)
@@ -44,8 +56,11 @@ func TestInstallConnectionIssuesProjectKeyAndRejectsInvalidPublicAddress(t *test
 	connection := settings{URL: operator.URL, APIKey: "operator-token", Project: "prj_configured"}
 	plan := installPlan{Request: installRequest{Cloud: "gcp"}, APIURL: "https://127.0.0.1"}
 	got, err := connectionHandoff(t.Context(), plan, connection)
-	if err != nil || got.Key != "application-token" || got.URL != operator.URL || !got.Local || got.Notice == "" || got.ProjectID != "prj_app" {
+	if err != nil || got.Key != "application-token" || got.URL != operator.URL || !got.Local || got.Notice == "" || got.ProjectID != "prj_app" || got.BrowserNotice != "" {
 		t.Fatalf("unexpected install handoff: %+v, %v", got, err)
+	}
+	if preview.ProjectID != "prj_app" || preview.Template != "agent-browser" || !slices.Equal(preview.Capabilities, []string{"exec", "files"}) {
+		t.Fatalf("browser placement preview used unexpected requirements: %+v", preview)
 	}
 	if grant.ProjectID != "prj_app" || grant.OrgID != "org_apps" || !slices.Equal(grant.Scopes, []string{
 		auth.ScopeSandboxesRead, auth.ScopeSandboxesWrite, auth.ScopeSandboxesExec,
@@ -58,7 +73,7 @@ func TestInstallConnectionIssuesProjectKeyAndRejectsInvalidPublicAddress(t *test
 	before := requests
 	got, err = connectionHandoff(t.Context(), plan, connection)
 	if err != nil || got.URL != operator.URL || !got.Local || got.ProjectID != "prj_configured" ||
-		got.Key != "" || requests != before+1 {
+		got.Key != "" || got.BrowserNotice == "" || requests != before+3 {
 		t.Fatalf("unexpected existing handoff: %+v, %v", got, err)
 	}
 }

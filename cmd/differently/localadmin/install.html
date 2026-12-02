@@ -40,10 +40,16 @@
           <p id="connection-copy-status" role="status"></p>
         </div>
 
-        <h2>Ways to use Differently</h2>
-        <div class="connection-uses">
+        <h2 id="connection-uses-heading">Ways to use Differently</h2>
+        <div class="connection-uses" aria-labelledby="connection-uses-heading" role="region">
+          <section class="connection-demo">
+            <h3>Try a sandbox</h3>
+            <p>Open the demo gallery to see which examples can run on your pools.</p>
+            <button type="button" id="ready-try-demos" class="primary">Open demo gallery</button>
+          </section>
           <details>
             <summary>Use it in OpenWork</summary>
+            <p id="openwork-api-note" hidden>OpenWork Cloud needs an API URL it can reach over HTTPS.</p>
             <p>In an OpenWork installation with Differently support, connect the API URL and project key, then select an approved computer template. Keep the key in OpenWork’s server-side secret store.</p>
           </details>
           <details>
@@ -59,8 +65,11 @@
           <details>
             <summary>Give your agent a browser</summary>
             <p>Ask your agent to capture a screenshot in a short-lived sandbox. This uses a configured <code>agent-browser</code> template. The built-in sample page works without internet access.</p>
-            <pre id="browser-agent-prompt">Find the agent-browser template, capture the built-in sample page in a short-lived sandbox, and show me the screenshot.</pre>
-            <button type="button" id="copy-browser-agent-prompt">Copy browser prompt</button>
+            <p id="browser-agent-availability" role="status">Checking browser template availability…</p>
+            <div id="browser-agent-action" hidden>
+              <pre id="browser-agent-prompt"></pre>
+              <button type="button" id="copy-browser-agent-prompt">Copy browser prompt</button>
+            </div>
             <p><a href="https://github.com/different-ai/differently/tree/pre-release/examples/agent-browser">Prepare the browser template</a></p>
           </details>
           <details>
@@ -147,6 +156,16 @@
             <label id="worker-account-field"
               >Cloudflare account ID
               <input name="workerAccount" maxlength="32" spellcheck="false" />
+            </label>
+            <label id="worker-zone-field" hidden
+              >Cloudflare zone
+              <select id="worker-zone"></select>
+            </label>
+            <p id="worker-zone-status" role="status" hidden></p>
+            <label id="worker-subdomain-field" hidden
+              >Subdomain
+              <input id="worker-subdomain" placeholder="api" spellcheck="false"
+                pattern="[A-Za-z0-9](?:[A-Za-z0-9\-]{0,61}[A-Za-z0-9])?" maxlength="63" />
             </label>
             <label
               >Public API hostname

@@ -94,6 +94,14 @@ func (a *localAdmin) installRoutes(mux *http.ServeMux) {
 			Platform: query.Get("cloud"), Account: query.Get("account"), Identity: query.Get("identity"),
 		}))
 	})
+	mux.HandleFunc("GET /local/install/cloudflare-zones", func(w http.ResponseWriter, r *http.Request) {
+		zones, err := installCloudflareZones(r.Context(), r.URL.Query().Get("account"))
+		if err != nil {
+			installReply(w, http.StatusBadRequest, err)
+			return
+		}
+		writeLocalJSON(w, zones)
+	})
 	mux.HandleFunc("POST /local/install/review", func(w http.ResponseWriter, r *http.Request) {
 		action, err := decodeInstallAction(w, r)
 		if err != nil {

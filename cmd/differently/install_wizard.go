@@ -43,16 +43,17 @@ type installTarget struct {
 }
 
 type installHost struct {
-	Platform   string           `json:"platform"`
-	Installed  bool             `json:"installed"`
-	SignedIn   bool             `json:"signedIn"`
-	Ready      bool             `json:"ready"`
-	Account    string           `json:"account,omitempty"`
-	Identity   string           `json:"identity,omitempty"`
-	Identities []string         `json:"identities,omitempty"`
-	Accounts   []installAccount `json:"accounts,omitempty"`
-	Message    string           `json:"message,omitempty"`
-	Targets    []installTarget  `json:"targets"`
+	Platform      string           `json:"platform"`
+	Installed     bool             `json:"installed"`
+	SignedIn      bool             `json:"signedIn"`
+	Ready         bool             `json:"ready"`
+	Account       string           `json:"account,omitempty"`
+	Identity      string           `json:"identity,omitempty"`
+	Identities    []string         `json:"identities,omitempty"`
+	Accounts      []installAccount `json:"accounts,omitempty"`
+	ZoneDiscovery bool             `json:"zoneDiscovery,omitempty"`
+	Message       string           `json:"message,omitempty"`
+	Targets       []installTarget  `json:"targets"`
 }
 
 type installAccount struct {
