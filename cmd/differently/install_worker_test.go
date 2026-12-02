@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 )
@@ -70,6 +71,22 @@ func TestInstallCloudflareWorkerWithEitherEnvironment(t *testing.T) {
 	}
 }
 
+func TestInstallWorkerPublicProbeRejectsPrivateDestinations(t *testing.T) {
+	for _, address := range []string{"127.0.0.1", "10.0.0.1", "100.64.0.1", "169.254.169.254", "::1", "::ffff:192.168.1.1", "fc00::1", "64:ff9b::7f00:1"} {
+		if isPublicProbeAddress(netip.MustParseAddr(address)) {
+			t.Errorf("allowed local or special address %s", address)
+		}
+	}
+	for _, address := range []string{"1.1.1.1", "2606:4700:4700::1111"} {
+		if !isPublicProbeAddress(netip.MustParseAddr(address)) {
+			t.Errorf("refused public address %s", address)
+		}
+	}
+	if _, err := publicInstallVersion(t.Context(), "https://127.0.0.1"); err == nil || !strings.Contains(err.Error(), "public Internet address") {
+		t.Fatalf("loopback probe was not blocked: %v", err)
+	}
+}
+
 func TestInstallWorkerChecksItsOwnAccountAndRejectsRedirectedOrigin(t *testing.T) {
 	installFixture(t)
 	t.Setenv("CLOUDFLARE_ACCOUNT_ID", "")
@@ -98,7 +115,7 @@ func TestInstallWorkerChecksItsOwnAccountAndRejectsRedirectedOrigin(t *testing.T
 		}
 	}))
 	defer srv.Close()
-	if _, err := installVersion(t.Context(), srv.URL); err == nil || !strings.Contains(err.Error(), "307") {
+	if _, err := loopbackInstallVersion(t.Context(), srv.URL); err == nil || !strings.Contains(err.Error(), "307") {
 		t.Fatalf("origin redirect was not refused: %v", err)
 	}
 }
