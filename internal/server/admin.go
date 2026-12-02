@@ -34,6 +34,17 @@ func (s *Server) adminRoutes(authed func(string, handlerFunc)) {
 	admin("POST /v1/admin/organizations/{id}/resume", s.suspendOrg(false))
 	admin("PATCH /v1/admin/projects/{id}", s.updateProjectQuota)
 	admin("GET /v1/admin/pools", s.listPools)
+	admin("GET /v1/admin/demos", func(w http.ResponseWriter, _ *http.Request, _ auth.Principal) error {
+		catalog := api.DemoCatalog{DemoConfig: api.DemoConfig{Version: 1, Demos: []api.Demo{}}, BrowserGateway: s.gatewayEnabled()}
+		if s.Config.DemoGallery != nil {
+			catalog.DemoConfig = *s.Config.DemoGallery
+		}
+		if catalog.Demos == nil {
+			catalog.Demos = []api.Demo{}
+		}
+		writeJSON(w, http.StatusOK, catalog)
+		return nil
+	})
 	admin("POST /v1/admin/pools", s.createPool)
 	admin("GET /v1/admin/pools/{name}", s.getPool)
 	admin("PATCH /v1/admin/pools/{name}", s.updatePool)

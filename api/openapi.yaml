@@ -344,6 +344,72 @@ paths:
     post: { tags: [Admin], summary: Lift a suspension, parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { "200": { description: Resumed } } }
   /v1/admin/projects/{id}:
     patch: { tags: [Admin], summary: Set a project quota, parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { "200": { description: Project } } }
+  /v1/admin/demos:
+    get:
+      tags: [Admin]
+      summary: Read the operator-configured demo catalog
+      description: Read-only launcher metadata and browser gateway status. The launcher checks current template and placement compatibility before creating a sandbox through the normal API.
+      responses:
+        "200":
+          description: Demo configuration
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version, demos, browserGateway]
+                properties:
+                  version: { type: integer, enum: [1] }
+                  browserGateway: { type: boolean }
+                  verification:
+                    type: object
+                    description: A demo ID mapped to pool names and the observed image, requirements and evidence.
+                    additionalProperties:
+                      type: object
+                      additionalProperties:
+                        type: object
+                        properties:
+                          image: { type: string }
+                          requirements: { type: array, items: { type: string } }
+                          evidence: { type: string }
+                  demos:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, title, kind]
+                      properties:
+                        id: { type: string }
+                        title: { type: string }
+                        kind: { type: string, enum: [sandbox, integration] }
+                        description: { type: string }
+                        enabled: { type: boolean }
+                        hidden: { type: boolean }
+                        recommended: { type: boolean }
+                        template: { type: string }
+                        profile: { type: string }
+                        resources: { $ref: "#/components/schemas/Resources" }
+                        capabilities: { type: array, items: { type: string } }
+                        requirements: { type: array, items: { type: string } }
+                        ttlSeconds: { type: integer, minimum: 60, maximum: 1800 }
+                        command: { type: array, items: { type: string } }
+                        actionLabel: { type: string }
+                        unavailableReason: { type: string }
+                        port:
+                          type: object
+                          properties:
+                            number: { type: integer }
+                            path: { type: string }
+                        output:
+                          type: object
+                          properties:
+                            path: { type: string }
+                            mediaType: { type: string }
+                        handoff:
+                          type: object
+                          properties:
+                            url: { type: string }
+                            instructions: { type: string }
+                            sample: { type: string }
+                            required: { type: array, items: { type: string } }
   /v1/admin/pools:
     get: { tags: [Admin], summary: List pools with health and capacity, responses: { "200": { description: Pools } } }
     post:
