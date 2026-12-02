@@ -519,7 +519,9 @@ func TestProjectCacheDir(t *testing.T) {
 	}
 	again, _ := projectCacheDir(a)
 	dirB, _ := projectCacheDir(b)
-	if !strings.HasPrefix(dirA, filepath.Join(home, "cache", "sandbox-demo-")) || dirA != again || dirA == dirB {
+	// The project ID's exact form belongs to project resolution; render needs
+	// only a stable folder per project file under <home>/cache.
+	if filepath.Dir(dirA) != filepath.Join(home, "cache") || dirA != again || dirA == dirB {
 		t.Fatalf("one stable cache per project file, two checkouts never share: %s %s %s", dirA, again, dirB)
 	}
 }
