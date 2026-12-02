@@ -276,6 +276,14 @@ commands (run it without `--yes` to print them), and confirm before
 `install-opensandbox`, which installs cluster-wide CRDs. Then run it with `--yes`.
 See [Get a cloud ready from the wizard](install-wizard.md#get-a-cloud-ready-from-the-wizard).
 
+On a build that has `differently cloud diff` (check its `--help`), when
+the person wants the clusters kept in their repository, or the same
+cluster on more than one cloud, write `infrastructure.yaml` with a target per
+project or subscription and run `differently cloud diff`. Show the plan, and
+confirm before `differently cloud apply --yes`, which creates billable
+clusters. Apply never resizes or deletes; it reports drift.
+See [Keep the clusters in a file](infrastructure-file.md).
+
 For a terminal walkthrough, use these steps:
 
 1. Run `differently discover --show-commands` to find the local tools and

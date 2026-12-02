@@ -248,6 +248,7 @@ ${link('guides/baselines/', 'one template name for each provider\'s own image or
 ${link('guides/organization-onboarding/', 'organizations, projects, quotas, scoped keys and policies')}
 ${link('guides/keys-and-providers/', 'storing provider keys, switching providers, rotating keys')}
 ${link('guides/setup-file/', 'pools, policies, templates, organizations and quotas in a file, with differently diff and apply')}
+${link('guides/infrastructure-file/', 'one cluster shape for Google Cloud and Azure in infrastructure.yaml, with differently cloud diff and apply')}
 
 ## Deploy and operate
 
