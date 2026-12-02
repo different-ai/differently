@@ -10,6 +10,8 @@ const identityPicker = document.getElementById("cli-identity");
 const accountPicker = document.getElementById("deployment-account");
 const manualAccount = document.getElementById("manual-account");
 const selections = new Map();
+const signInOpened = new Set();
+const signInMessage = "Complete sign-in in the browser, then refresh connections.";
 let discoveryRun = 0;
 let discovery, plan, jobTimer;
 
@@ -88,9 +90,11 @@ function refreshOptions() {
   connection.replaceChildren();
   if (host) {
     const description = document.createElement("p");
-    description.textContent = host.identity
-      ? "CLI account " + host.identity + ". " + host.message
-      : host.message;
+    description.textContent = signInOpened.has(cloud)
+      ? signInMessage
+      : host.identity
+        ? "CLI account " + host.identity + ". " + host.message
+        : host.message;
     connection.append(description);
     if (host.installed) {
       const signIn = document.createElement("button");
@@ -102,9 +106,11 @@ function refreshOptions() {
         try {
           await api("login/" + cloud, {});
           selections.delete(cloud);
-          invalidateReview();
-          description.textContent =
-            "Complete sign-in in the browser, then refresh connections.";
+          signInOpened.add(cloud);
+          if (chosen("cloud") === cloud) {
+            invalidateReview();
+            connection.querySelector("p").textContent = signInMessage;
+          }
         } catch (error) {
           fail(error);
         }
@@ -507,7 +513,10 @@ target.addEventListener("change", () => {
   plan = undefined;
   review.hidden = true;
 });
-document.getElementById("refresh").addEventListener("click", discover);
+document.getElementById("refresh").addEventListener("click", () => {
+  signInOpened.delete(chosen("cloud"));
+  discover();
+});
 document.getElementById("export").addEventListener("click", async () => {
   resetProblem();
   try {
