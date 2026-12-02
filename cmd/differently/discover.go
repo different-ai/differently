@@ -140,7 +140,7 @@ func discover(ctx context.Context) discovery {
 	if !dockerUp && len(x.d.Possible) == 0 {
 		x.possible("Try Differently on this machine in dev mode",
 			"nothing here can host sandboxes yet; dev mode needs nothing, and gives no isolation",
-			"differently-server --dev   ("+docsBase+"guides/quickstart/)")
+			"differently console   (starts one; "+docsBase+"guides/quickstart/)")
 	}
 	return x.d
 }

@@ -327,7 +327,8 @@ func startHint(err error, url string) string {
 	if !errors.Is(err, syscall.ECONNREFUSED) || !isLoopbackURL(url) {
 		return ""
 	}
-	return "nothing is listening at " + url + ". Start a local server with: differently-server --dev"
+	return "nothing is listening at " + url + ". Keep a local server running with: differently console\n" +
+		"(it starts one and stops it when you close it), or run: differently-server --dev"
 }
 
 // reportError prints a failed command's error. API errors show their code and
@@ -684,8 +685,20 @@ With --keep the sandbox stays, and its ID is printed for later commands.`,
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, a []string) error {
+			run := ctx()
+			// A sandbox kept with --keep would outlive a server started for
+			// this command, so --keep needs a server of its own.
+			var local *localServer
+			if !keep {
+				var err error
+				if local, err = ensureLocalServer(run, cmd.ErrOrStderr()); err != nil {
+					return err
+				}
+			}
 			req := api.CreateSandboxRequest{ProjectID: load().Project, Profile: profile, Template: template, FromSnapshot: fromSnapshot}
-			code, err := runOnce(ctx(), cli(), req, execRequest(a, cwd, envs), keep, cmd.OutOrStdout(), cmd.ErrOrStderr())
+			code, err := runOnce(run, cli(), req, execRequest(a, cwd, envs), keep, cmd.OutOrStdout(), cmd.ErrOrStderr())
+			// Stopped here, not deferred: os.Exit below skips deferred calls.
+			local.Stop()
 			if err != nil {
 				return err
 			}

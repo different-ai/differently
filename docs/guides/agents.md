@@ -98,6 +98,12 @@ Use these steps if the person asks to try a sandbox locally, or needs a
 local server for Task B. Dev mode executes trusted commands directly on the
 machine with no isolation.
 
+When no server is configured, `differently run` and `differently console`
+start a local dev server themselves for as long as they run, if
+`differently console --help` mentions `DIFFERENTLY_NO_LOCAL_SERVER`. With
+such a CLI, skip step 1 unless something else (the SDKs in Task B, a
+`--keep` sandbox) needs the server to stay up.
+
 1. Start a local server in the background and wait until it answers:
 
    ```bash
@@ -344,7 +350,7 @@ to run before pushing, and where each part of the code lives.
 |---|---|
 | Install | `curl -fsSL https://different-ai.github.io/differently/install.sh \| sh` (macOS, Linux; amd64, arm64) |
 | Programs | `differently` (CLI) and `differently-server` |
-| Local server | `differently-server --dev`, API at `http://localhost:8080` |
+| Local server | Started by `differently run` and `differently console` when no server is configured (newer CLIs), or `differently-server --dev`; API at `http://localhost:8080` |
 | Health check | `GET /healthz` (no key needed) |
 | Dev token | `~/.differently/dev/token`, an operator key, valid on this machine's server only |
 | Dev organization and project | `org_default`, `prj_default` |
