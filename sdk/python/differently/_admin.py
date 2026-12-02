@@ -11,6 +11,7 @@ from .types import (
     CostModel,
     CreateOrganizationResult,
     CredentialRef,
+    DemoCatalog,
     Organization,
     Pool,
     Project,
@@ -276,6 +277,10 @@ class Admin:
     def trust_report(self) -> TrustReport:
         """Where workloads can go, where they went, and what Differently cannot prove."""
         return self._http.json("GET", "/v1/admin/trust-report")
+
+    def demo_catalog(self) -> DemoCatalog:
+        """Returns configured launcher entries and protected gateway status."""
+        return self._http.json("GET", "/v1/admin/demos")
 
     def verify_audit(self) -> AuditVerifyResult:
         """Verifies the hash chain of the whole audit log."""

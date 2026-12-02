@@ -30,6 +30,7 @@ export type SandboxCapability =
   | "fork"
   | "persistence.disk"
   | "ports.expose"
+  | "ports.local"
   | "ssh"
   | "pty"
   | "lifecycle.pause-checkpoint"
@@ -41,6 +42,34 @@ export type SandboxCapability =
   | "isolation.microvm"
   | "isolation.container"
   | (string & {});
+
+/** Operator-configured installation demo gallery. */
+export interface DemoCatalog {
+  version: 1;
+  browserGateway: boolean;
+  verification?: Record<string, Record<string, { image: string; requirements: string[]; evidence?: string }>>;
+  demos: {
+    id: string;
+    title: string;
+    kind: "sandbox" | "integration";
+    description?: string;
+    enabled?: boolean;
+    hidden?: boolean;
+    recommended?: boolean;
+    template?: string;
+    profile?: string;
+    resources?: Resources;
+    capabilities?: string[];
+    requirements?: string[];
+    ttlSeconds?: number;
+    command?: string[];
+    actionLabel?: string;
+    unavailableReason?: string;
+    port?: { number: number; path?: string };
+    output?: { path: string; mediaType?: string };
+    handoff?: { url?: string; instructions?: string; sample?: string; required?: string[] };
+  }[];
+}
 
 export interface Resources {
   cpu: number;

@@ -4,6 +4,7 @@ import type {
   CreateOrganizationParams,
   CreateOrganizationResult,
   CreatePoolParams,
+  DemoCatalog,
   Organization,
   Page,
   Pool,
@@ -232,6 +233,11 @@ export class Admin {
   /** Where workloads can go, where they went, and what Differently cannot prove. */
   trustReport(): Promise<TrustReport> {
     return this.#http.json<TrustReport>({ method: "GET", path: "/v1/admin/trust-report" });
+  }
+
+  /** Returns the configured launcher entries and protected gateway status. */
+  demoCatalog(): Promise<DemoCatalog> {
+    return this.#http.json<DemoCatalog>({ method: "GET", path: "/v1/admin/demos" });
   }
 
   /** Verifies the hash chain of the whole audit log. */

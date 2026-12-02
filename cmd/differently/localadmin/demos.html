@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Try a sandbox | Differently</title>
+    <link rel="stylesheet" href="/install.css" />
+    <link rel="stylesheet" href="/demos.css" />
+    <script type="module" src="/demos.js"></script>
+  </head>
+  <body>
+    <header><a href="/">Differently</a><a href="/">Management</a></header>
+    <main>
+      <h1>Try a sandbox</h1>
+      <p class="intro">Launch a short-lived example on an eligible pool or connect an application.</p>
+      <label id="demo-project-field" hidden>Project <select id="demo-project"></select></label>
+      <p id="gallery-state" role="status">Checking available demos…</p>
+      <section id="recommended" aria-label="Recommended demo" hidden></section>
+      <section id="demo-result" aria-labelledby="demo-title" hidden>
+        <h2 id="demo-title" tabindex="-1">Demo</h2>
+        <p id="demo-progress" role="status"></p>
+        <dl id="observed"></dl>
+        <div id="demo-actions"></div>
+      </section>
+      <details id="gallery" hidden>
+        <summary>Browse more demos</summary>
+        <div id="demo-list"></div>
+      </details>
+    </main>
+  </body>
+</html>

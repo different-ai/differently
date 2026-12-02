@@ -215,11 +215,17 @@ function llmsTxt(pages) {
   };
   return `# Differently
 
-> Differently is an open-source, self-hosted control plane for sandboxes. Applications and agents call one API (REST, CLI, and SDKs for TypeScript, Python and Go) to create sandboxes, run commands and move files. Differently checks keys and quotas, decides which backend each sandbox runs on, and keeps an audit trail. By default work goes to an OpenSandbox server on your own infrastructure; managed providers such as Daytona or Freestyle get work only where policy allows it. Apache-2.0, no telemetry, pre-release (alpha).
+> Differently is an open-source, self-hosted control plane for sandboxes. Applications and agents call one API (REST, CLI, and SDKs for TypeScript, Python and Go) to create sandboxes, run commands and move files. Differently checks keys and quotas, decides which backend each sandbox runs on, and keeps an audit trail. By default work goes to an OpenSandbox server on your own infrastructure; managed providers such as Daytona or Freestyle get work only where policy allows it. Apache-2.0, no telemetry, pre-release.
 
-To try it: \`curl -fsSL ${ORIGIN}${BASE}/install.sh | sh\`, then \`differently-server --dev\`, then \`differently run -- echo hello\` in a second terminal. Dev mode runs commands on the local machine with no isolation.
+Install with \`brew install different-ai/tap/differently\` or \`curl -fsSL ${ORIGIN}${BASE}/install.sh | sh\`, then \`differently-server --dev\`, then \`differently run -- echo hello\` in a second terminal. Dev mode runs commands on the local machine with no isolation.
 
-An agent asked to install, call or deploy Differently should read ${ORIGIN}${BASE}/agents.txt first. Every page below is Markdown; any docs page is available as Markdown by adding \`index.md\` to its address.
+Copy into a coding agent:
+
+> Read ${ORIGIN}${BASE}/agents.txt. Install Differently, open the local management console, and guide me through setup.
+
+The agent can complete setup and management in the terminal. Ask it to open \`differently console\` if you want to see the deployment in your own browser.
+
+Every page below is Markdown. Add \`index.md\` to a docs page address to read its Markdown version.
 
 ## Start here
 

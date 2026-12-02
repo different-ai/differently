@@ -252,12 +252,25 @@ func raw(method, path string, body any) error {
 
 // newRoot builds the command tree. Building it also resets the global flags.
 func newRoot() *cobra.Command {
-	root := &cobra.Command{Use: "differently", Short: "Differently: your infrastructure, your rules, one API", SilenceUsage: true, SilenceErrors: true, Version: version.Version}
+	root := &cobra.Command{
+		Use:   "differently",
+		Short: "Differently: your infrastructure, your rules, one API",
+		Long: `Use Differently from the terminal or open the local console in your browser.
+
+  differently doctor            Check the server and your credentials
+  differently summary -o json   Read service health and pools in the terminal
+  differently setup --help      Find Helm, provider and storage setup commands
+  differently console           Open the local console to review and manage it
+
+End-to-end instructions for you or your agent:
+https://different-ai.github.io/differently/agents.txt`,
+		SilenceUsage: true, SilenceErrors: true, Version: version.Version,
+	}
 	root.PersistentFlags().StringVar(&flagURL, "url", "", "API URL (env DIFFERENTLY_URL)")
 	root.PersistentFlags().StringVar(&flagKey, "api-key", "", "API key (env DIFFERENTLY_API_KEY)")
 	root.PersistentFlags().StringVar(&flagProject, "project", "", "project ID for org/operator keys (env DIFFERENTLY_PROJECT; default: the one login or admin org create saved for this server)")
 	root.PersistentFlags().StringVarP(&flagOutput, "output", "o", "table", "output format: table or json")
-	root.AddCommand(runCmd(), loginCmd(), sandboxCmd(), projectCmd(), keyCmd(), usageCmd(), adminCmd(), doctorCmd(), discoverCmd(), cloudCmd(), setupCmd(), consoleCmd(), gatewayCmd(), diffCmd(), applyCmd(),
+	root.AddCommand(runCmd(), loginCmd(), sandboxCmd(), projectCmd(), keyCmd(), usageCmd(), adminCmd(), doctorCmd(), discoverCmd(), cloudCmd(), setupCmd(), consoleCmd(), gatewayCmd(), demosCmd(), diffCmd(), applyCmd(),
 		&cobra.Command{Use: "whoami", Short: "Show the current key", RunE: func(*cobra.Command, []string) error { return raw("GET", "/v1/me", nil) }},
 		capabilitiesCmd(), templatesCmd(), workspaceCmd(), storageCmd(),
 	)
@@ -574,7 +587,7 @@ func sandboxCmd() *cobra.Command {
 			return os.WriteFile(a[2], b, 0o644)
 		}},
 	)
-	cmd.AddCommand(create, sandboxLaunchCmd(), list, get, del, waitCmd, exec, files, runCmd())
+	cmd.AddCommand(create, sandboxLaunchCmd(), sandboxOpenCmd(), list, get, del, waitCmd, exec, files, runCmd())
 	for _, action := range []string{"stop", "start", "pause", "resume"} {
 		cmd.AddCommand(&cobra.Command{Use: action + " ID", Args: cobra.ExactArgs(1), Short: strings.ToUpper(action[:1]) + action[1:] + " a sandbox", RunE: func(_ *cobra.Command, a []string) error {
 			sb, err := cli().Action(ctx(), a[0], action)

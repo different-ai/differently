@@ -6,6 +6,23 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+## [0.1.0-rc.2] — release candidate
+
+### Added
+
+- The local install wizard reviews Azure and Google Cloud deployments and exports the same pinned Helm plan the CLI applies. Cloudflare can host the API Worker on a selected zone and subdomain, with execution in the chosen cloud.
+- API v1 preview explains placement and considers capability preferences within operator policy. Project clients use one API and credential across pools.
+- Portable workspaces support immutable seeds, verified checkpoints, moves across compatible pools and recovery by stable workspace ID. The operator can configure S3-compatible, Azure Blob Storage or Google Cloud Storage.
+- Sandbox demos use authenticated loopback forwarding on supported pools. An explicit gateway action creates a revocable link with expiry.
+- Optional OpenWork Den setup uses loopback for the first-administrator session. Public ingress is an explicit choice.
+
+### Changed
+
+- A new Helm installation defaults to one SQLite-backed control-plane pod and one retained persistent volume. Shared PostgreSQL is an explicit choice for multiple replicas.
+- Acknowledged pool drains are honored across replicas. The hosted console uses an unprivileged Node runtime image.
+
+The [readiness record](docs/release/v0.1.0-readiness.md) lists the tested configurations and checks required for stable promotion.
+
 ## [0.1.0-rc.1] — release candidate
 
 This candidate targets self-hosted installations. The [readiness report](docs/release/v0.1.0-readiness.md) records the environments exercised and the outstanding deployment and upgrade checks.
@@ -1583,7 +1600,8 @@ OpenSandbox server on its Docker runtime.
     beyond unit and in-process API tests: no live provider account, real
     cluster or multi-replica run yet.
 
-[Unreleased]: https://github.com/different-ai/differently/compare/v0.1.0-rc.1...pre-release
+[Unreleased]: https://github.com/different-ai/differently/compare/v0.1.0-rc.2...pre-release
+[0.1.0-rc.2]: https://github.com/different-ai/differently/releases/tag/v0.1.0-rc.2
 [0.1.0-rc.1]: https://github.com/different-ai/differently/releases/tag/v0.1.0-rc.1
 [0.1.0-alpha.9]: https://github.com/different-ai/differently/releases/tag/v0.1.0-alpha.9
 [0.1.0-alpha.8]: https://github.com/different-ai/differently/releases/tag/v0.1.0-alpha.8

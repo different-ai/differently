@@ -15,6 +15,31 @@ viewer streamed it, and OpenWork's `proof:live` passed through the gateway,
 pause and resume included. The runner fell back to its own provider when the
 gateway could not start a computer.
 
+## Self-host OpenWork Den from the setup wizard
+
+After Differently deploys to a Google Cloud or Azure Kubernetes cluster, open
+**Ways to use Differently → Use it in OpenWork → Deploy OpenWork**. The wizard
+installs the official OpenWork Helm release in a separate namespace on that
+cluster. The chosen chart pins the image versions. Use the optional image
+override for a matching OpenWork build. Choose a release that supports
+[first-administrator setup](https://github.com/different-ai/openwork/blob/dev/packages/docs/self-host/deploy-to-your-cloud/first-administrator.mdx).
+
+Use the [OpenWork self-hosting guide](https://github.com/different-ai/openwork/blob/dev/packages/docs/start-here/self-host.mdx)
+to prepare MySQL and the credentials Secret. **Deploy OpenWork** is opt-in.
+By default the chart creates internal services and the CLI forwards Den Web
+and Den API to `127.0.0.1`. Keep the wizard open and follow the local
+**Open administrator setup** link. Use the nominated email and the one-time
+code from the credentials Secret to create the administrator, then use
+OpenWork's normal sign-in.
+
+**Publish OpenWork with public ingress** is a separate choice in the deploy
+form. Supply distinct Web and API hostnames, a public ingress class and a
+Kubernetes TLS Secret covering both hostnames. The public deployment checks
+HTTPS before providing the setup and team install links.
+
+This installs Den Web and Den API. To route Workbot computers through Differently,
+connect a compatible OpenWork runner separately using the steps below.
+
 ## What OpenWork needs, and where Differently provides it
 
 | OpenWork contract | Differently | Notes |
@@ -224,8 +249,8 @@ is written to the audit log as `stack.health`, and
 `differently_stack_component_up{stack,component}` is 1 on `/metrics` while a
 component is healthy, for alerts.
 
-Differently only reads these routes. It does not deploy, restart or configure
-OpenWork, and a stack's health never changes where sandboxes are placed. The
+Stack monitoring reads these routes without changing the OpenWork installation.
+A stack's health never changes where sandboxes are placed. The
 routes above were read from OpenWork's source on 17 November 2026; the probes
 are covered by tests against stand-in servers and have not yet been run
 against a live OpenWork installation.

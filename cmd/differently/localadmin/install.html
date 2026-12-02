@@ -13,7 +13,129 @@
       ><button id="refresh" type="button">Refresh connections</button>
     </header>
     <main>
-      <h1>Set up Differently</h1>
+      <section id="connection-ready" hidden aria-labelledby="connection-heading">
+        <h1 id="connection-heading" tabindex="-1">Your deployment is ready</h1>
+        <div class="connection-card">
+          <p id="connection-notice" role="status">Checking the deployment connection…</p>
+          <button type="button" id="retry-connection" hidden>Retry connection setup</button>
+          <div id="connection-details" hidden>
+            <label for="application-url">Differently API URL</label>
+            <div class="connection-value">
+              <input id="application-url" readonly />
+              <button type="button" id="copy-api-url">Copy URL</button>
+            </div>
+            <p id="local-api-note" hidden>This address only works on this machine while setup stays open. OpenWork Cloud and other remote clients need a reachable HTTPS API URL.</p>
+            <p id="connection-project"></p>
+            <div id="application-key-field" hidden>
+              <label for="application-key">Project API key</label>
+              <div class="connection-value">
+                <input id="application-key" type="password" readonly autocomplete="off" spellcheck="false" />
+                <button type="button" id="copy-project-key">Copy key</button>
+                <button type="button" id="reveal-project-key" aria-pressed="false">Reveal</button>
+              </div>
+              <p>Save the key privately. The value is available in this setup session.</p>
+            </div>
+            <p id="existing-key-note" hidden>Use your existing project key or create one in deployment management.</p>
+          </div>
+          <p id="connection-copy-status" role="status"></p>
+        </div>
+
+        <h2 id="connection-uses-heading">Ways to use Differently</h2>
+        <div class="connection-uses" aria-labelledby="connection-uses-heading" role="region">
+          <section class="connection-demo">
+            <h3>Try a sandbox</h3>
+            <p>Open the demo gallery to see which examples can run on your pools.</p>
+            <button type="button" id="ready-try-demos" class="primary">Open demo gallery</button>
+          </section>
+          <details>
+            <summary>Use it in OpenWork</summary>
+            <p id="openwork-api-note" hidden>OpenWork Cloud needs an API URL it can reach over HTTPS.</p>
+            <p>In an OpenWork installation with Differently support, connect the API URL and project key, then select an approved computer template. Keep the key in OpenWork’s server-side secret store.</p>
+            <button type="button" id="openwork-start" hidden>Deploy OpenWork</button>
+            <p id="openwork-unsupported" hidden>Deploy OpenWork from a Google Cloud or Azure Kubernetes installation.</p>
+            <form id="openwork-form" hidden>
+              <p>Install OpenWork Den beside Differently on <strong id="openwork-target"></strong>. Use a separate namespace and a reachable MySQL database.</p>
+              <label>First administrator email <input name="adminEmail" type="email" required /></label>
+              <label>OpenWork chart version <input name="version" placeholder="0.17.1" required /></label>
+              <details>
+                <summary>Kubernetes prerequisites and settings</summary>
+                <label>Image version override <input name="imageVersion" placeholder="Use version pinned by chart" /></label>
+                <label>Namespace <input name="namespace" value="openwork-ee" required /></label>
+                <label>Credentials Secret <input name="secrets" value="openwork-credentials" required /></label>
+                <div id="openwork-local-fields">
+                  <label>Local web port <input name="localWebPort" type="number" min="1024" max="65535" value="18480" required /></label>
+                  <label>Local API port <input name="localAPIPort" type="number" min="1024" max="65535" value="18481" required /></label>
+                </div>
+                <label class="inline"><input type="checkbox" name="publish" /> Publish OpenWork with public ingress</label>
+                <div id="openwork-public-fields" hidden>
+                  <label>OpenWork web hostname <input name="webHost" placeholder="openwork.example.com" autocapitalize="off" spellcheck="false" /></label>
+                  <label>OpenWork API hostname <input name="apiHost" placeholder="api.openwork.example.com" autocapitalize="off" spellcheck="false" /></label>
+                  <label>Ingress class <input name="ingressClass" placeholder="Your cluster's ingress class" /></label>
+                  <label>TLS Secret <input name="tlsSecret" value="openwork-tls" /></label>
+                  <p>Point both hostnames at ingress. The TLS certificate must cover both hostnames.</p>
+                </div>
+                <p>The credentials Secret needs <code>DATABASE_URL</code>, <code>BETTER_AUTH_SECRET</code>, <code>DEN_DB_ENCRYPTION_KEY</code>, and <code>DEN_INITIAL_ADMIN_BOOTSTRAP_CODE</code>.</p>
+                <p><a href="https://github.com/different-ai/openwork/blob/dev/packages/docs/start-here/self-host.mdx" target="_blank" rel="noopener">OpenWork self-hosting guide</a></p>
+              </details>
+              <button type="submit">Review OpenWork deployment</button>
+            </form>
+            <div class="connection-card" id="openwork-review" hidden>
+              <p id="openwork-summary"></p>
+              <div class="actions">
+                <button type="button" id="openwork-deploy">Install OpenWork</button>
+                <button type="button" id="openwork-edit">Edit</button>
+              </div>
+            </div>
+            <p id="openwork-status" role="status"></p>
+            <button type="button" id="openwork-verify" hidden>Check setup URL again</button>
+            <div id="openwork-links" hidden>
+              <div id="openwork-admin" class="connection-card" hidden>
+                <a id="openwork-setup-url" target="_blank" rel="noopener">Complete OpenWork setup</a>
+                <button type="button" id="openwork-copy">Copy setup URL</button>
+                <p>Use the administrator email and the one-time code from your credentials Secret to create the first account.</p>
+              </div>
+              <p id="openwork-local-note" hidden>Keep this CLI session running while using the local setup or sign-in page.</p>
+              <p><a id="openwork-install-url" target="_blank" rel="noopener">Open the OpenWork install page</a></p>
+            </div>
+          </details>
+          <details>
+            <summary>Run a sandbox from the CLI</summary>
+            <p>Sign in with the project key when prompted, then run a command in a short-lived sandbox.</p>
+            <pre id="connection-cli"></pre>
+          </details>
+          <details>
+            <summary>Use it from your app</summary>
+            <p>Set the API URL and load the project key from a secret. This request verifies the connection.</p>
+            <pre id="connection-app"></pre>
+          </details>
+          <details>
+            <summary>Give your agent a browser</summary>
+            <p>Ask your agent to capture a screenshot in a short-lived sandbox. This uses a configured <code>agent-browser</code> template. The built-in sample page works without internet access.</p>
+            <p id="browser-agent-availability" role="status">Checking browser template availability…</p>
+            <div id="browser-agent-action" hidden>
+              <pre id="browser-agent-prompt"></pre>
+              <button type="button" id="copy-browser-agent-prompt">Copy browser prompt</button>
+            </div>
+            <p><a href="https://github.com/different-ai/differently/tree/pre-release/examples/agent-browser">Prepare the browser template</a></p>
+          </details>
+          <details>
+            <summary>Set it up with your agent</summary>
+            <p>Give your agent the API URL and provide the project key through its secure credential input.</p>
+            <pre id="connection-prompt">Read https://different-ai.github.io/differently/agents.txt. Verify my Differently connection and run a short-lived test sandbox. Tell me where it ran and confirm cleanup.</pre>
+            <button type="button" id="copy-connection-prompt">Copy agent prompt</button>
+          </details>
+        </div>
+        <div class="actions">
+          <button type="button" id="ready-manage">View deployment</button>
+          <button type="button" id="ready-test">Run a test sandbox</button>
+        </div>
+        <p id="ready-test-result" role="status"></p>
+      </section>
+      <h1 id="install-heading">Set up Differently</h1>
+      <p class="intro" id="install-intro">
+        Differently is a lightweight router for sandbox requests. Choose where
+        applications reach its API and where their sandboxes run.
+      </p>
       <form id="install-form">
         <label class="name"
           >Deployment name
@@ -25,7 +147,14 @@
             pattern="[a-z][a-z0-9-]{0,35}[a-z0-9]"
         /></label>
         <fieldset>
-          <legend>Where should Differently run?</legend>
+          <legend>Where should applications reach Differently?</legend>
+          <details class="field-help">
+            <summary>About the API router</summary>
+            <p>
+              Applications send requests to one API URL. Differently applies
+              placement policy and sends work to the eligible execution pools.
+            </p>
+          </details>
           <div class="cards" id="hosts">
             <label class="card" id="host-gcp"
               ><img src="/gcp.png" alt="" /><strong>Google Cloud</strong
@@ -41,6 +170,12 @@
               ><small data-scope></small
               ><input type="radio" name="cloud" value="azure" required
             /></label>
+            <label class="card" id="host-cloudflare"
+              ><img src="/cloudflare.png" alt="" /><strong>Cloudflare</strong
+              ><span>API Worker</span><small data-status>Checking Wrangler…</small
+              ><small data-account></small
+              ><input type="radio" name="cloud" value="cloudflare" required
+            /></label>
             <label class="card" id="host-existing"
               ><strong>Existing control plane</strong
               ><span data-status>Checking connection…</span
@@ -53,19 +188,59 @@
             <div class="card unavailable">
               <strong>On-premises</strong><span>Coming soon</span>
             </div>
-            <details class="card unavailable" id="cloudflare-info">
-              <summary>
-                <img src="/cloudflare.png" alt="" /><strong>Cloudflare</strong
-                ><span>Coming soon</span>
-              </summary>
-              <p>
-                Cloudflare VM sandboxes are not supported yet. Add a separate VM
-                sandbox environment in Azure or Google Cloud, or connect a
-                hosted VM provider to an existing Differently installation.
-              </p>
-            </details>
           </div>
           <div id="connection" aria-live="polite"></div>
+        </fieldset>
+        <fieldset id="worker-fields" hidden>
+          <legend>Cloudflare API Worker</legend>
+          <div id="worker-connection" aria-live="polite"></div>
+          <div class="front-door-fields">
+            <label id="worker-account-picker-field" hidden
+              >Cloudflare account
+              <select id="worker-account-picker"></select>
+            </label>
+            <label id="worker-account-field"
+              >Cloudflare account ID
+              <input name="workerAccount" maxlength="32" spellcheck="false" />
+            </label>
+            <label id="worker-zone-field" hidden
+              >Cloudflare zone
+              <select id="worker-zone"></select>
+            </label>
+            <p id="worker-zone-status" role="status" hidden></p>
+            <label id="worker-subdomain-field" hidden
+              >Subdomain
+              <input id="worker-subdomain" placeholder="api" spellcheck="false"
+                pattern="[A-Za-z0-9](?:[A-Za-z0-9\-]{0,61}[A-Za-z0-9])?" maxlength="63" />
+            </label>
+            <label
+              >Public API hostname
+              <input name="workerDomain" placeholder="api.example.com" spellcheck="false" />
+            </label>
+            <label
+              >HTTPS origin of the Differently server
+              <input name="workerOrigin" type="url" placeholder="https://origin.example.com" spellcheck="false" />
+            </label>
+          </div>
+          <details class="field-help">
+            <summary>Which hostname should I use?</summary>
+            <p>
+              Applications use the public API hostname in your Cloudflare
+              zone. The origin is a separate HTTPS hostname that reaches the
+              Differently server in Azure or Google Cloud.
+            </p>
+          </details>
+          <div class="front-door-fields">
+            <label
+              >Sandbox environment
+              <select name="workerCloud">
+                <option value="">Add Azure or Google Cloud</option>
+                <option value="azure">Azure</option>
+                <option value="gcp">Google Cloud</option>
+              </select>
+            </label>
+            <p>The Worker routes API requests to Differently. The control plane keeps its state on a persistent volume in your Azure or Google Cloud cluster, where your sandbox environment also runs.</p>
+          </div>
         </fieldset>
         <div id="deployment-account-fields" hidden>
           <label id="cli-identity-field" hidden
@@ -91,9 +266,33 @@
             >Kubernetes target
             <select id="target"></select
           ></label>
+          <p id="runtime-note" role="status" hidden></p>
         </div>
-        <fieldset>
+        <div id="api-domain-field" hidden>
+          <label
+            ><span id="api-domain-label">API hostname (optional)</span>
+            <input name="ingressHost" placeholder="api.example.com" spellcheck="false" />
+          </label>
+          <details class="field-help">
+            <summary>About API domains</summary>
+            <p>
+              A hostname gives applications a stable HTTPS API URL. For
+              Kubernetes ingress, use your existing DNS and provide the TLS
+              Secret under Additional settings. Leave it blank to use private access.
+            </p>
+          </details>
+        </div>
+        <fieldset id="execution-fields">
           <legend>Where should sandboxes run?</legend>
+          <details class="field-help">
+            <summary>About execution pools</summary>
+            <p>
+              A pool supplies sandbox compute and isolation. The selected
+              Azure or Google Cloud environment is the default primary. Add an
+              overflow pool if you want Differently to place work there when
+              eligible private capacity is unavailable.
+            </p>
+          </details>
           <h3 id="execution-heading">Primary pool</h3>
           <div
             class="cards execution"
@@ -111,12 +310,12 @@
                 required
                 checked
             /></label>
-            <label class="card"
+            <label class="card" data-hosted-primary
               ><img src="/daytona.png" alt="" /><strong>Daytona</strong
               ><span>Hosted containers</span
               ><input type="radio" name="execution" value="daytona" required
             /></label>
-            <label class="card"
+            <label class="card" data-hosted-primary
               ><img src="/freestyle.png" alt="" /><strong>Freestyle</strong
               ><span>Hosted microVMs</span
               ><input type="radio" name="execution" value="freestyle" required
@@ -232,12 +431,6 @@
                 name="providerCIDRs"
                 placeholder="Comma-separated network ranges"
             /></label>
-            <label
-              >API ingress hostname
-              <input
-                name="ingressHost"
-                placeholder="Private ClusterIP by default"
-            /></label>
             <label>Ingress class <input name="ingressClass" /></label>
             <label>Ingress TLS Secret <input name="ingressTLSSecret" /></label>
             <label
@@ -286,6 +479,7 @@
         <ol id="progress"></ol>
         <div class="actions">
           <button type="button" id="manage">Manage and add pools</button>
+          <button type="button" id="try-demos">Try a sandbox</button>
           <button type="button" id="test">Test sandbox</button>
         </div>
       </section>

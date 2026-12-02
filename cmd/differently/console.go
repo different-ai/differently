@@ -80,6 +80,7 @@ type orchestratorPool struct {
 // localAdmin serves the local admin for one run of `differently console`.
 type localAdmin struct {
 	install *installWizardSession
+	run     context.Context
 	applyMu sync.Mutex // serialize review and execution across local browser tabs
 	// token is this run's secret. The address the command prints carries it
 	// once; after that a cookie does.
@@ -125,6 +126,7 @@ func (a *localAdmin) handler() http.Handler {
 	localCloudRoutes(mux)
 	a.installRoutes(mux)
 	localLaunchRoutes(mux, a.orch)
+	localDemoRoutes(mux, a.orch, a.run)
 	mux.HandleFunc("GET /local/setup/export", a.downloadPlacement)
 	mux.HandleFunc("POST /local/setup/helm-values", downloadHelmValues)
 	mux.HandleFunc("GET /local/setup", a.getSetup)
@@ -184,6 +186,8 @@ func (a *localAdmin) guard(next http.Handler) http.Handler {
 			next := "/"
 			if r.URL.Query().Get("wizard") == "install" {
 				next = "/install.html"
+			} else if r.URL.Query().Get("wizard") == "demos" {
+				next = "/demos.html"
 			}
 			http.Redirect(w, r, next, http.StatusSeeOther)
 			return
@@ -303,6 +307,7 @@ func readDeployment(ctx context.Context, orch settings) orchestratorStatus {
 
 // serveLocalAdmin serves until ctx ends.
 func serveLocalAdmin(ctx context.Context, ln net.Listener, a *localAdmin) error {
+	a.run = ctx
 	srv := &http.Server{Handler: a.handler(), ReadHeaderTimeout: 10 * time.Second}
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ln) }()
@@ -331,7 +336,7 @@ var openBrowser = func(address string) error {
 
 func consoleCmd() *cobra.Command {
 	var port int
-	var noOpen bool
+	var noOpen, demos bool
 	var file string
 	cmd := &cobra.Command{
 		Use:     "console",
@@ -349,8 +354,12 @@ Cloud secrets publishes new versions to the destinations you select.
 Setup file compares differently.yaml (or -f FILE) with the server. Its Apply
 button applies the reviewed changes and preserves resources outside the file.
 
-You can explore local tools before starting a server. The browser UI listens
-on 127.0.0.1, uses a session-specific link and stops when the command ends.`,
+You can explore local tools before starting a server. The browser opens
+automatically. With --no-open, the CLI starts the console and prints its link
+for you to open on the same machine. Keep the command running while using it.
+The link authorizes this local session. Keep it private.
+
+For a terminal-only status check, use "differently summary -o json".`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if flagOutput == "json" {
@@ -370,6 +379,9 @@ on 127.0.0.1, uses a session-specific link and stops when the command ends.`,
 				return err
 			}
 			address := "http://" + ln.Addr().String() + "/?token=" + a.token
+			if demos {
+				address += "&wizard=demos"
+			}
 			out := cmd.OutOrStdout()
 			fmt.Fprintf(out, "Local admin: %s\n", address)
 			fmt.Fprintf(out, "It runs on this machine only and holds nothing. Orchestrator: %s. Ctrl-C stops it.\n", a.orch.URL)
@@ -390,6 +402,7 @@ on 127.0.0.1, uses a session-specific link and stops when the command ends.`,
 	}
 	cmd.Flags().IntVar(&port, "port", 7878, "port on 127.0.0.1 (0 picks a free one)")
 	cmd.Flags().BoolVar(&noOpen, "no-open", false, "print the address without opening a browser")
+	cmd.Flags().BoolVar(&demos, "demos", false, "open the post-install demo launcher")
 	cmd.Flags().StringVarP(&file, "file", "f", defaultApplyFile, "the setup file the page shows and can apply")
 	return cmd
 }

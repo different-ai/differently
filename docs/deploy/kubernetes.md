@@ -25,7 +25,7 @@ Chart versions: in a checkout, `Chart.yaml` says `version: 0.3.0`, and its
 `appVersion` names the release whose images it installs. Each
 [release](https://github.com/different-ai/differently/releases) publishes
 the same chart packaged under the release's own version,
-`differently-<version>.tgz` (for example `differently-0.1.0-rc.1.tgz`).
+`differently-<version>.tgz` (for example `differently-0.1.0-rc.2.tgz`).
 To install exactly what was released, check out the release tag, or download
 that file and pass it to `helm install` in place of `deploy/helm/differently`
 ([single-vm.md](single-vm.md#3-install-differently) does this).
@@ -33,14 +33,20 @@ that file and pass it to `helm install` in place of `deploy/helm/differently`
 ## 1. Check prerequisites
 
 Work through [prerequisites.md](prerequisites.md). You need a cluster for
-the control plane, PostgreSQL for anything beyond evaluation, and a place to
-run OpenSandbox. KVM nodes are needed only if you choose OpenSandbox's Fast
+the control plane, a default StorageClass or an existing persistent volume
+claim, and a place to run OpenSandbox. For multiple control-plane replicas,
+configure shared PostgreSQL. KVM nodes are needed only if you choose OpenSandbox's Fast
 Sandbox runtime.
 
 ## 2. Install OpenSandbox and choose its runtime
 
 Install OpenSandbox with its own Helm chart or manifests, following its
-documentation. This chart does not do it for you. Decide:
+documentation. This chart does not do it for you, but the
+[install wizard](../guides/install-wizard.md#get-a-cloud-ready-from-the-wizard)
+can: its **Install OpenSandbox** step (or
+`differently setup install prepare install-opensandbox`) installs
+OpenSandbox 1.2.0's Kubernetes runtime with the choices below already made.
+To do it yourself, decide:
 
 - **Runtime.** Docker or Kubernetes for containers (they share the host
   kernel), or Fast Sandbox for Firecracker microVMs on KVM nodes. All three
@@ -99,7 +105,7 @@ kubectl -n differently create secret generic opensandbox-api-key \
 # kubectl -n differently create secret generic dly-differently-opensandbox --from-literal=api-key='<...>'
 ```
 
-**Database (production).** Use managed PostgreSQL or a
+**Shared database (multiple replicas).** Use managed PostgreSQL or a
 [CloudNativePG](https://cloudnative-pg.io/) cluster. Create a database and user
 for Differently, then store the DSN:
 
@@ -176,22 +182,26 @@ default pool, first in the pool list (`config.pools` defaults to empty):
 | `opensandbox.apiKey` | empty | Inline API key, stored by the chart in a Secret. Prefer `existingSecret` |
 | `opensandbox.env` | `DIFFERENTLY_OPENSANDBOX_API_KEY` | Environment variable the server reads the key from; the pool refers to it by name |
 
-For a durable single-replica installation, create a ReadWriteOnce PVC on a filesystem
-supporting POSIX locks and fsync in the release namespace. Set
-`config.store.driver=file` or `sqlite`, `server.dataClaim=<PVC name>` and
-`server.replicas=1`. The server and preflight mount the claim at
-`/var/lib/differently`. A Recreate rollout stops the old writer first.
-The claim is managed outside the release and survives pod replacement and uninstall.
-
-Quick evaluation, with the in-memory store and one replica. State is lost
-when the server restarts:
+The default install runs one server replica with SQLite on a 10 GiB
+ReadWriteOnce persistent volume. Helm requests a claim from the cluster's
+default StorageClass, or from `server.persistence.storageClass` when set. You
+can also supply `server.dataClaim` to mount an existing claim with POSIX file
+locking and fsync. The server and preflight both mount it at
+`/var/lib/differently`. A Recreate rollout stops the old writer first. Helm
+keeps a chart-created claim on uninstall, and an existing claim stays under
+its current management.
 
 ```sh
 helm install dly deploy/helm/differently -n differently \
   --set opensandbox.existingSecret=opensandbox-api-key
 ```
 
-Production-shaped install (`values-prod.yaml`):
+For an ephemeral evaluation, explicitly set `config.store.driver=memory`.
+State then resets on pod replacement. Upgrading from a chart whose default
+was memory starts a fresh SQLite database when you adopt the new defaults.
+Keep the old store selection explicitly if you need the previous mode.
+
+Multiple replicas with shared PostgreSQL (`values-prod.yaml`):
 
 ```yaml
 config:
@@ -437,7 +447,9 @@ and the comments explain each one. Useful ones:
 | Value | Default | Purpose |
 |---|---|---|
 | `config.*` | server defaults | Rendered into `/etc/differently/config.yaml`: profiles, classifications, pools, policy, quotas, scheduler, audit |
-| `config.store.driver` | `memory` | `file` or `sqlite` with a PVC for one replica, `postgres` for shared storage |
+| `config.store.driver` | `sqlite` | `file` also uses a PVC for one replica. Explicit `memory` is ephemeral. Choose `postgres` for shared storage. |
+| `server.dataClaim` | chart-managed | Existing ReadWriteOnce claim for SQLite or file storage |
+| `server.persistence.size` / `storageClass` | `10Gi` / cluster default | New chart-managed claim settings |
 | `console.enabled`, `console.url`, `console.allowedEmails` | off | The admin console with sign-in, on its own host ([above](#the-console-with-sign-in)) |
 | `server.replicas` | `1` | Use one replica with `memory`, `file` or `sqlite` |
 | `auth.existingSecret` | chart-managed | Bootstrap token Secret (key `bootstrap-token`) |

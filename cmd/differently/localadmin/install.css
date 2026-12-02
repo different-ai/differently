@@ -44,7 +44,11 @@ h1 {
   font-size: clamp(1.8rem, 4vw, 2.5rem);
   letter-spacing: -0.035em;
   line-height: 1.15;
+  margin: 0 0 0.45rem;
+}
+.intro {
   margin: 0 0 1.5rem;
+  color: var(--muted);
 }
 h2 {
   margin-top: 0;
@@ -165,10 +169,27 @@ select {
   font-size: 0.92rem;
 }
 #deployment-account-fields,
-#manual-account-field {
+#manual-account-field,
+.front-door-fields,
+#api-domain-field {
   display: grid;
   gap: 0.65rem;
   max-width: 34rem;
+}
+.field-help {
+  width: fit-content;
+  max-width: 36rem;
+  margin-bottom: 0.55rem;
+  padding: 0.22rem 0.5rem;
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+.field-help p,
+.front-door-fields p {
+  margin-bottom: 0;
+}
+#worker-fields .front-door-fields {
+  margin: 0.65rem 0;
 }
 details,
 section {
@@ -314,17 +335,97 @@ pre {
   }
 }
 
-#cloudflare-info summary {
-  display: grid;
-  gap: 0.25rem;
-  cursor: pointer;
-  list-style: none;
-}
-#cloudflare-info summary:focus-visible {
-  border-radius: 3px;
-}
-#cloudflare-info p,
 #extra-pools {
   font-size: 0.92rem;
   color: var(--muted);
+}
+
+.connection-card {
+  margin: 1rem 0 1.5rem;
+  padding: 1rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.connection-value, .connection-uses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.connection-value input:not([type="radio"]) {
+  width: auto;
+  flex: 1 1 15rem;
+}
+.connection-uses {
+  margin-bottom: 1rem;
+}
+.connection-uses details, .connection-demo {
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+.connection-demo {
+  padding: .85rem 1rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.connection-demo h3 {
+  margin-top: 0;
+}
+.connection-uses pre {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+#connection-notice:empty, #connection-project:empty, #connection-copy-status:empty {
+  display: none;
+}
+
+#openwork-form label {
+  display: block;
+  margin-bottom: 0.75rem;
+}
+#openwork-form details {
+  margin-bottom: 0.75rem;
+}
+#openwork-form input {
+  margin-top: 0.25rem;
+}
+#openwork-status:empty {
+  display: none;
+}
+
+.fixes {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0.75rem 0;
+}
+.fix {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 0.85rem 1rem;
+}
+.fix p {
+  margin: 0.25rem 0 0.6rem;
+  color: var(--muted);
+}
+.fix pre {
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-size: 0.8rem;
+}
+.fix-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: 0.5rem;
+  margin-bottom: 0.6rem;
+}
+.fix-status ol {
+  margin: 0;
+  padding-left: 1.25rem;
+  color: var(--muted);
+}
+.fix-error,
+#runtime-note {
+  color: #9a2c12;
 }

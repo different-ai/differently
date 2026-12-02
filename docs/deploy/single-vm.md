@@ -158,17 +158,13 @@ Use the chart and images from the
 [latest release](https://github.com/different-ai/differently/releases):
 
 ```bash
-VERSION=0.1.0-rc.1
+VERSION=0.1.0-rc.2
 curl -fsSLO https://github.com/different-ai/differently/releases/download/v$VERSION/differently-$VERSION.tgz
 
 kubectl create namespace differently
 kubectl -n differently create secret generic opensandbox-api-key --from-literal=api-key="$OSB_KEY"
 
 cat > differently.yaml <<'EOF'
-config:
-  store: {driver: postgres}
-postgresql:
-  embedded: {enabled: true}          # evaluation only; use postgresql.external for production
 opensandbox:
   apiURL: http://opensandbox-server.opensandbox-system.svc/v1
   existingSecret: opensandbox-api-key
@@ -208,7 +204,7 @@ Linux; the script is described in the
 [quickstart](../guides/quickstart.md#1-install)):
 
 ```bash
-curl -fsSL https://different-ai.github.io/differently/install.sh | DIFFERENTLY_VERSION=v0.1.0-rc.1 sh
+curl -fsSL https://different-ai.github.io/differently/install.sh | DIFFERENTLY_VERSION=v0.1.0-rc.2 sh
 ```
 
 ```bash

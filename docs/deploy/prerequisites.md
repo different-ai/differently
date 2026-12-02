@@ -6,7 +6,8 @@
 |---|---|
 | Kubernetes 1.29 or newer | The chart's `kubeVersion` floor. Any conformant distribution |
 | Helm 3.8+ or Helm 4 | |
-| PostgreSQL for production | Managed PostgreSQL or a CloudNativePG cluster. The minimum supported major version is **unverified**; the evaluation-only embedded database uses 17 |
+| Volume for default SQLite | One ReadWriteOnce volume provisioned by a StorageClass, or an existing claim with POSIX file locking and fsync |
+| PostgreSQL for multiple replicas | Managed PostgreSQL or CloudNativePG. The evaluation-only embedded database uses PostgreSQL 17. |
 | A CNI that enforces NetworkPolicy | Optional but recommended: Calico, Cilium, GKE Dataplane V2, or k3s's built-in controller |
 | `kubectl`, `curl`, `jq` | Used throughout these guides |
 

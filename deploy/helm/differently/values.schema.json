@@ -298,6 +298,16 @@
       "additionalProperties": false,
       "properties": {
         "publicURL": {"type": "string", "pattern": "^$|^https?://"},
+        "demoGallery": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["version", "demos"],
+          "properties": {
+            "version": {"const": 1},
+            "demos": {"type": "array", "maxItems": 24, "items": {"type": "object"}},
+            "verification": {"type": "object"}
+          }
+        },
         "workspaces": {"$ref": "#/definitions/workspaceStorage"},
         "storage": {
           "type": "object",
@@ -526,6 +536,10 @@
       "properties": {
         "image": {"$ref": "#/definitions/image"},
         "dataClaim": {"type": "string", "description": "Existing PVC for a file or SQLite store."},
+        "persistence": {"type": "object", "additionalProperties": false, "properties": {
+          "size": {"type": "string", "minLength": 1},
+          "storageClass": {"type": "string"}
+        }},
         "experimentalAdapters": {"type": "boolean", "description": "Set when server.image was built with -tags experimental_adapters; allows pools of the experimental adapter kinds."},
         "replicas": {"type": "integer", "minimum": 0},
         "containerPort": {"type": "integer", "minimum": 1, "maximum": 65535},

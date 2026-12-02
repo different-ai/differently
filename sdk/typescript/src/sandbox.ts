@@ -271,6 +271,11 @@ export class Sandbox {
     return settle(new Sandbox(this.#http, info), options);
   }
 
+  /** Checks private forwarding without creating a browser link. */
+  checkLocalPort(port: number): Promise<void> {
+    return this.#http.json<void>({ method: "GET", path: `${this.#path}/local-port/${port}` });
+  }
+
   /** Returns a reachable URL for a port the sandbox listens on. */
   exposePort(port: number, options: PortOptions = {}): Promise<PortUrl> {
     return this.#http.json<PortUrl>({ method: "POST", path: `${this.#path}/ports`, json: { ...options, port } });

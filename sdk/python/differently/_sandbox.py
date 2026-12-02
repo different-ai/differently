@@ -277,6 +277,10 @@ class Sandbox:
         child = Sandbox(self._http, self._http.json("POST", f"{self._path}/fork"))
         return child.wait("running", timeout=timeout) if wait and child.status != "running" else child
 
+    def check_local_port(self, port: int) -> None:
+        """Checks private forwarding without creating a browser link."""
+        self._http.json("GET", f"{self._path}/local-port/{port}")
+
     def expose_port(
         self, port: int, *, mode: Optional[str] = None, ttl_seconds: Optional[int] = None
     ) -> PortUrl:

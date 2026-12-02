@@ -203,6 +203,18 @@ paths:
       tags: [Lifecycle]
       summary: Revoke the gateway grant for a port
       responses: { "204": { description: Revoked } }
+  /v1/sandboxes/{id}/local-port/{port}:
+    parameters: [{ $ref: "#/components/parameters/SandboxID" }, { name: port, in: path, required: true, schema: { type: integer, minimum: 1, maximum: 65535 } }]
+    get:
+      tags: [Lifecycle]
+      summary: Check private forwarding for a running sandbox port
+      description: >
+        Requires sandboxes:exec in the sandbox project and a pool with ports.local.
+        Creates no public URL or gateway grant. Append a slash and the guest path
+        to forward HTTP requests and WebSocket upgrades over the authenticated API.
+        The CLI exposes that stream on a loopback-only listener and keeps the
+        Differently credential out of the guest.
+      responses: { "204": { description: Private route is available }, "403": { $ref: "#/components/responses/Error" }, "409": { $ref: "#/components/responses/Error" }, "501": { $ref: "#/components/responses/Error" } }
   /v1/gateway/resolve:
     post:
       tags: [System]
@@ -344,6 +356,72 @@ paths:
     post: { tags: [Admin], summary: Lift a suspension, parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { "200": { description: Resumed } } }
   /v1/admin/projects/{id}:
     patch: { tags: [Admin], summary: Set a project quota, parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { "200": { description: Project } } }
+  /v1/admin/demos:
+    get:
+      tags: [Admin]
+      summary: Read the operator-configured demo catalog
+      description: Read-only launcher metadata and browser gateway status. The launcher checks current template and placement compatibility before creating a sandbox through the normal API.
+      responses:
+        "200":
+          description: Demo configuration
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version, demos, browserGateway]
+                properties:
+                  version: { type: integer, enum: [1] }
+                  browserGateway: { type: boolean }
+                  verification:
+                    type: object
+                    description: A demo ID mapped to pool names and the observed image, requirements and evidence.
+                    additionalProperties:
+                      type: object
+                      additionalProperties:
+                        type: object
+                        properties:
+                          image: { type: string }
+                          requirements: { type: array, items: { type: string } }
+                          evidence: { type: string }
+                  demos:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, title, kind]
+                      properties:
+                        id: { type: string }
+                        title: { type: string }
+                        kind: { type: string, enum: [sandbox, integration] }
+                        description: { type: string }
+                        enabled: { type: boolean }
+                        hidden: { type: boolean }
+                        recommended: { type: boolean }
+                        template: { type: string }
+                        profile: { type: string }
+                        resources: { $ref: "#/components/schemas/Resources" }
+                        capabilities: { type: array, items: { type: string } }
+                        requirements: { type: array, items: { type: string } }
+                        ttlSeconds: { type: integer, minimum: 60, maximum: 1800 }
+                        command: { type: array, items: { type: string } }
+                        actionLabel: { type: string }
+                        unavailableReason: { type: string }
+                        port:
+                          type: object
+                          properties:
+                            number: { type: integer }
+                            path: { type: string }
+                        output:
+                          type: object
+                          properties:
+                            path: { type: string }
+                            mediaType: { type: string }
+                        handoff:
+                          type: object
+                          properties:
+                            url: { type: string }
+                            instructions: { type: string }
+                            sample: { type: string }
+                            required: { type: array, items: { type: string } }
   /v1/admin/pools:
     get: { tags: [Admin], summary: List pools with health and capacity, responses: { "200": { description: Pools } } }
     post:
@@ -978,7 +1056,7 @@ components:
         attestations: { type: array, items: { type: string }, description: Attestations the pool currently holds }
     Capability:
       type: string
-      enum: [exec, exec.stream, files, lifecycle.stop-start, lifecycle.pause-resume, lifecycle.pause-checkpoint, workspace.restore, snapshots.disk, snapshots.memory, fork, persistence.disk, ports.expose, ssh, pty, network.egress-control, gpu, arch.amd64, arch.arm64, isolation.microvm, isolation.container]
+      enum: [exec, exec.stream, files, lifecycle.stop-start, lifecycle.pause-resume, lifecycle.pause-checkpoint, workspace.restore, snapshots.disk, snapshots.memory, fork, persistence.disk, ports.expose, ports.local, ssh, pty, network.egress-control, gpu, arch.amd64, arch.arm64, isolation.microvm, isolation.container]
     CreateSandboxRequest:
       type: object
       properties:
