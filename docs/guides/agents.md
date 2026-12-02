@@ -98,11 +98,10 @@ Use these steps if the person asks to try a sandbox locally, or needs a
 local server for Task B. Dev mode executes trusted commands directly on the
 machine with no isolation.
 
-When no server is configured, `differently run` and `differently console`
-start a local dev server themselves for as long as they run, if
-`differently console --help` mentions `DIFFERENTLY_NO_LOCAL_SERVER`. With
-such a CLI, skip step 1 unless something else (the SDKs in Task B, a
-`--keep` sandbox) needs the server to stay up.
+From v0.1.0-rc.3, when no server is configured, `differently run` and
+`differently console` start a local dev server themselves for as long as
+they run. Skip step 1 unless something else (the SDKs in Task B, a `--keep`
+sandbox) needs the server to stay up.
 
 1. Start a local server in the background and wait until it answers:
 
@@ -147,7 +146,7 @@ TypeScript (Node.js 20 or newer). The package is not on npm yet, so install
 it from a checkout:
 
 ```bash
-git clone --depth 1 --branch v0.1.0-rc.2 https://github.com/different-ai/differently.git
+git clone --depth 1 --branch v0.1.0-rc.3 https://github.com/different-ai/differently.git
 (cd differently/sdk/typescript && npm ci && npm run build)
 npm install --install-links ./differently/sdk/typescript
 ```
@@ -164,7 +163,7 @@ await sandbox.delete();
 Python (3.9 or newer). Use a fresh virtual environment and the same tag as the server. The distribution is `differently-sdk` and the import is `differently`. The PyPI project named `differently` belongs to another publisher.
 
 ```bash
-python -m pip install "git+https://github.com/different-ai/differently.git@v0.1.0-rc.2#subdirectory=sdk/python"
+python -m pip install "git+https://github.com/different-ai/differently.git@v0.1.0-rc.3#subdirectory=sdk/python"
 ```
 
 ```python
@@ -350,7 +349,7 @@ to run before pushing, and where each part of the code lives.
 |---|---|
 | Install | `curl -fsSL https://different-ai.github.io/differently/install.sh \| sh` (macOS, Linux; amd64, arm64) |
 | Programs | `differently` (CLI) and `differently-server` |
-| Local server | Started by `differently run` and `differently console` when no server is configured (newer CLIs), or `differently-server --dev`; API at `http://localhost:8080` |
+| Local server | Started by `differently run` and `differently console` when no server is configured (v0.1.0-rc.3 and later), or `differently-server --dev`; API at `http://localhost:8080` |
 | Health check | `GET /healthz` (no key needed) |
 | Dev token | `~/.differently/dev/token`, an operator key, valid on this machine's server only |
 | Dev organization and project | `org_default`, `prj_default` |

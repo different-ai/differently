@@ -1,7 +1,7 @@
 # Quickstart
 
-Install Differently, start it on your machine and run a first sandbox. Three
-commands, no account, no cluster, no database. New to the project?
+Install Differently, run a first sandbox and open the console. Three
+commands, no account, no cluster, no database, and nothing to start by hand. New to the project?
 [Differently explained](../explainer.md) is the five-minute version of what
 it is.
 
@@ -37,41 +37,47 @@ Other ways to get them:
 - **A specific version or directory:** set `DIFFERENTLY_VERSION` or
   `DIFFERENTLY_INSTALL_DIR` before running the script.
 
-## 2. Start a local server
-
-```bash
-differently-server --dev
-```
-
-Leave it running. It prints its address, where its token is and the next
-command to try.
-
-On `pre-release`, and in the next release, the CLI starts this server
-itself: with no server configured, `differently run` and `differently console`
-start `differently-server --dev` on `127.0.0.1:8080` for as long as they run,
-so you can skip this step. If `differently console --help` mentions
-`DIFFERENTLY_NO_LOCAL_SERVER`, your CLI does this. Dev mode needs no configuration: it keeps everything in
-memory and creates one organization (`org_default`) with one project
-(`prj_default`).
-
-> **Dev mode has no isolation.** Sandboxes are directories on your machine
-> and commands run as you. Use it to learn the API, never to run code you do
-> not trust.
-
-## 3. Run something
-
-In a second terminal:
+## 2. Run something
 
 ```bash
 differently run -- echo hello
 ```
 
-That created a sandbox, ran the command in it, printed its output and deleted
-the sandbox. The CLI found the local server and its token by itself.
+That started a local server, created a sandbox, ran the command in it,
+printed its output, deleted the sandbox and stopped the server. When no
+server is configured and none is running on this machine, the CLI starts
+`differently-server --dev` on `127.0.0.1:8080` for as long as the command
+runs, and finds its token by itself. A URL or key from a flag, the
+environment or `differently login` means you have a server of your own, and
+nothing is started.
 
-Run `differently summary` to open the deployment summary. Expand a resource
-to see what was checked and how much capacity the pool reports. The server
-also serves the summary at <http://localhost:8080/dashboard/> after sign-in.
+> **The local server is dev mode, with no isolation.** Sandboxes are
+> directories on your machine and commands run as you. Use it to learn the
+> API, never to run code you do not trust.
+
+## 3. Open the console
+
+```bash
+differently console
+```
+
+The local admin opens in your browser, with a local server running until you
+stop the command with Ctrl-C. From there you can launch sandboxes, try the
+demos and set up real providers. Dev mode creates one organization
+(`org_default`) with one project (`prj_default`) and keeps everything in
+memory, so stopping the console clears it.
+
+To keep a server running on its own, for other terminals, the SDKs or
+`differently run --keep`, start it yourself and leave it running:
+
+```bash
+differently-server --dev
+```
+
+The CLI and the console then use that server instead of starting one. Set
+`DIFFERENTLY_NO_LOCAL_SERVER=1` to stop the CLI from starting servers at all.
+The server also serves the deployment summary at
+<http://localhost:8080/dashboard/> after sign-in.
 
 ## Launch a sandbox interactively
 

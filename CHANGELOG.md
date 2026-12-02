@@ -6,6 +6,20 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+## [0.1.0-rc.3] — release candidate
+
+### Added
+
+- Installing the CLI is enough to try Differently. With no server configured and none running on the machine, `differently run` and `differently console` start `differently-server --dev` on loopback for as long as they run and stop it afterwards. A URL or key from a flag, the environment or `differently login`, or `DIFFERENTLY_NO_LOCAL_SERVER`, turns this off. `install.sh` now shows `differently run` and `differently console` as the next steps.
+- The install wizard explains why it cannot list clusters (an API turned off, AKS not registered, a missing auth plugin, billing, permissions or an expired sign-in) and offers a step it runs for you: turn on the API, register AKS, install the plugin, connect kubectl, or create a GKE Standard or AKS cluster. `differently setup install prepare` gives the same steps in the terminal.
+- The wizard installs OpenSandbox 1.2.0 into a cluster that has none, from charts vendored in `deploy/opensandbox` with Docker Hub images pinned by digest, and stores the generated API key where the plan's runtime Secret expects it.
+- `examples/gallery` holds opt-in workload recipes for the demo gallery: a catalog that validates against `demoGallery`, with every demo disabled until an operator enables it.
+
+### Changed
+
+- The install wizard and demo gallery share the local admin's frame, colours and light and dark modes. The ready screen leads with a test sandbox and the connection, and the gallery shows launch progress, the sandbox's facts and its expiry.
+- The console's first run explains a missing server or a refused key instead of showing a raw error, picks up a dev server started after it, says "Sign-in expired" for an expired cloud CLI sign-in, and offers Launch a sandbox in a local trial.
+
 ## [0.1.0-rc.2] — release candidate
 
 ### Added
