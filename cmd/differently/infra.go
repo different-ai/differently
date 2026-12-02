@@ -62,7 +62,10 @@ type infraTarget struct {
 	MachineType string `json:"machineType,omitempty"`
 }
 
-const infraFileVersion = 1
+const (
+	infraFileVersion = 1
+	infraLegacyFile  = "infrastructure.yaml"
+)
 
 // infraSizes maps a size class to each cloud's machine type. standard is the
 // install wizard's default.
@@ -79,22 +82,58 @@ var (
 	infraZone        = regexp.MustCompile(`-[a-z]$`)
 )
 
+// readInfraFile reads the infrastructure section of differently.yaml, the
+// project's one file, or a standalone infrastructure.yaml, the older form
+// with the same fields at the top level.
 func readInfraFile(path string) (infraFile, error) {
 	var f infraFile
 	b, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return f, fmt.Errorf("%s does not exist; name the file with -f, or create it (installation, cluster, runtime, targets)", path)
+			return f, fmt.Errorf("%s does not exist; name the file with -f, or add an infrastructure section to %s (installation, cluster, runtime, targets)", path, defaultApplyFile)
 		}
 		return f, err
 	}
-	if err := yaml.UnmarshalStrict(b, &f); err != nil {
+	var top map[string]json.RawMessage
+	if err := yaml.Unmarshal(b, &top); err != nil {
 		return f, fmt.Errorf("%s: %w", path, err)
+	}
+	section, inSetupFile := top["infrastructure"]
+	switch {
+	case inSetupFile:
+		// A section of differently.yaml: the setup file's version is not
+		// this section's, so version may be left out here.
+		if err := yaml.UnmarshalStrict(section, &f); err != nil {
+			return f, fmt.Errorf("%s: infrastructure: %w", path, err)
+		}
+		if f.Version == 0 {
+			f.Version = infraFileVersion
+		}
+	case top["targets"] != nil || top["installation"] != nil:
+		if err := yaml.UnmarshalStrict(b, &f); err != nil {
+			return f, fmt.Errorf("%s: %w", path, err)
+		}
+	default:
+		return f, fmt.Errorf("%s has no infrastructure section; add one (installation, cluster, runtime, targets) or name another file with -f", path)
 	}
 	if err := f.normalize(); err != nil {
 		return f, fmt.Errorf("%s: %w", path, err)
 	}
 	return f, nil
+}
+
+// infraDefaultFile is the file the cloud commands read when -f is not given:
+// differently.yaml, or an infrastructure.yaml left from before the section
+// moved into it.
+func infraDefaultFile(warn io.Writer) string {
+	if _, err := os.Stat(defaultApplyFile); err == nil {
+		return defaultApplyFile
+	}
+	if _, err := os.Stat(infraLegacyFile); err == nil {
+		fmt.Fprintf(warn, "Reading %s. Move its fields under infrastructure: in %s, the project's one file.\n", infraLegacyFile, defaultApplyFile)
+		return infraLegacyFile
+	}
+	return defaultApplyFile
 }
 
 // normalize fills the defaults and rejects anything the commands could not
@@ -568,20 +607,26 @@ func writeInfraPlan(w io.Writer, plan infraPlan) {
 }
 
 func infraCmds() []*cobra.Command {
-	var file, target string
-	var yes bool
+	var file, target, dir, serviceAccount string
+	var yes, files bool
 	addFlags := func(cmd *cobra.Command) {
-		cmd.Flags().StringVarP(&file, "file", "f", "infrastructure.yaml", "the infrastructure file")
+		cmd.Flags().StringVarP(&file, "file", "f", "", "the project file with an infrastructure section (default differently.yaml, or an older infrastructure.yaml)")
 		cmd.Flags().StringVar(&target, "target", "", "only this target")
 	}
+	load := func(cmd *cobra.Command) (infraFile, error) {
+		if file == "" {
+			file = infraDefaultFile(cmd.ErrOrStderr())
+		}
+		return readInfraFile(file)
+	}
 	read := func(cmd *cobra.Command) (infraPlan, error) {
-		f, err := readInfraFile(file)
+		f, err := load(cmd)
 		if err != nil {
 			return infraPlan{}, err
 		}
 		return planInfra(cmd.Context(), f, target)
 	}
-	diff := &cobra.Command{Use: "diff", Short: "Compare infrastructure.yaml with the clusters the signed-in cloud CLIs can see", Args: cobra.NoArgs,
+	diff := &cobra.Command{Use: "diff", Short: "Compare the infrastructure section with the clusters the signed-in cloud CLIs can see", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			plan, err := read(cmd)
 			if err != nil {
@@ -593,13 +638,48 @@ func infraCmds() []*cobra.Command {
 			writeInfraPlan(cmd.OutOrStdout(), plan)
 			return nil
 		}}
-	apply := &cobra.Command{Use: "apply", Short: "Create what infrastructure.yaml lists and the clouds lack; never resizes or deletes", Args: cobra.NoArgs,
+	apply := &cobra.Command{Use: "apply", Short: "Create what the infrastructure section lists and the clouds lack; never resizes or deletes",
+		Long: `Create what the infrastructure section of differently.yaml lists and the
+clouds lack: the cluster, the kubectl context and OpenSandbox. Apply only
+adds: it never resizes, replaces or deletes, and never rewrites a resource
+group's tags.
+
+With --files, apply renders each target's native file into the project's
+cache (as differently cloud render does) and deploys it with the cloud's own
+CLI: az deployment sub create for Azure, gcloud infra-manager deployments
+apply for Google Cloud (pass --service-account). The files own what they
+create, so a cluster that differs from the file is changed to match. It then
+connects kubectl and installs OpenSandbox as apply does.`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			plan, err := read(cmd)
+			f, err := load(cmd)
+			if err != nil {
+				return err
+			}
+			plan, err := planInfra(cmd.Context(), f, target)
 			if err != nil {
 				return err
 			}
 			out, errOut := cmd.OutOrStdout(), cmd.ErrOrStderr()
+			if files {
+				if dir == "" {
+					if dir, err = projectCacheDir(file); err != nil {
+						return err
+					}
+				}
+				rendered, notes, err := renderInfra(f, file, target, infraFormatNative)
+				if err != nil {
+					return err
+				}
+				for _, n := range notes {
+					fmt.Fprintln(errOut, n)
+				}
+				if err := writeInfraRender(out, dir, rendered, target); err != nil {
+					return err
+				}
+				fmt.Fprintln(out)
+				plan = planInfraFiles(cmd.Context(), f, plan, dir, serviceAccount)
+			}
 			writeInfraPlan(out, plan)
 			if !slices.ContainsFunc(plan.Targets, func(t infraTargetPlan) bool { return len(t.Actions) > 0 }) {
 				if plan.pending() {
@@ -607,13 +687,22 @@ func infraCmds() []*cobra.Command {
 				}
 				return nil
 			}
+			if files {
+				fmt.Fprintln(out, "\nAfter each deploy, apply connects kubectl and installs OpenSandbox. Drift listed above is changed to match the file.")
+			}
 			if !yes {
 				fmt.Fprintln(errOut, "Review the steps above, then run again with --yes. Creating clusters is billed by the cloud.")
 				return nil
 			}
 			run, cancel := context.WithTimeout(cmd.Context(), time.Duration(len(plan.Targets))*45*time.Minute)
 			defer cancel()
-			applyErr := applyInfra(run, plan, func(step string) { fmt.Fprintln(errOut, step) })
+			progress := func(step string) { fmt.Fprintln(errOut, step) }
+			var applyErr error
+			if files {
+				applyErr = applyInfraFiles(run, f, plan, target, progress)
+			} else {
+				applyErr = applyInfra(run, plan, progress)
+			}
 			after, err := read(cmd)
 			if err != nil {
 				return errors.Join(applyErr, err)
@@ -628,5 +717,8 @@ func infraCmds() []*cobra.Command {
 	addFlags(diff)
 	addFlags(apply)
 	apply.Flags().BoolVar(&yes, "yes", false, "run the listed steps")
+	apply.Flags().BoolVar(&files, "files", false, "deploy the rendered native files with each cloud's own CLI instead of creating what is missing")
+	apply.Flags().StringVar(&dir, "dir", "", "with --files: render into this directory (default: the project's cache)")
+	apply.Flags().StringVar(&serviceAccount, "service-account", "", "with --files: the Google service account email Infrastructure Manager deploys as")
 	return []*cobra.Command{diff, apply, infraRenderCmd()}
 }

@@ -46,6 +46,10 @@ type applyFile struct {
 	// Organizations is nil when the file has no such key: tenancy is then
 	// not this file's business, and nothing about it is compared or listed.
 	Organizations []fileOrg `json:"organizations,omitempty"`
+	// Infrastructure is the clusters the installation runs on, read by the
+	// cloud commands (`differently cloud diff`, `apply`, `render`); diff and
+	// apply here leave it alone.
+	Infrastructure json.RawMessage `json:"infrastructure,omitempty"`
 }
 
 type fileTemplate struct {

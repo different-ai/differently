@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"maps"
 	"os"
@@ -19,7 +20,7 @@ import (
 // change with
 //
 //	DIFFERENTLY_UPDATE_GOLDEN=1 go test ./cmd/differently -run TestInfraRenderExample
-const infraExampleFile = "../../examples/infrastructure/infrastructure.yaml"
+const infraExampleFile = "../../examples/infrastructure/differently.yaml"
 
 func TestInfraRenderExampleMatchesTheCommittedFiles(t *testing.T) {
 	f, err := readInfraFile(infraExampleFile)
@@ -416,5 +417,281 @@ func TestHCLStringNeverInterpolates(t *testing.T) {
 		if got := hclString(in); got != want {
 			t.Errorf("hclString(%q) = %s, want %s", in, got, want)
 		}
+	}
+}
+
+// setupFileWithInfra is a differently.yaml with pools and the infrastructure
+// section, the project's one file.
+const setupFileWithInfra = `
+pools:
+  - name: opensandbox
+    adapter: opensandbox
+    trust: private
+    config: {apiURL: "http://opensandbox:8090/v1"}
+infrastructure:
+  installation: sandbox-eu
+  cluster:
+    nodes: {size: standard, count: 2}
+  runtime:
+    opensandbox: true
+  targets:
+    - name: gcp
+      cloud: gcp
+      account: demo-project
+      location: us-central1-a
+    - name: azure
+      cloud: azure
+      account: demo-subscription
+      location: eastus
+`
+
+func writeSetupFile(t *testing.T, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "differently.yaml")
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestInfraSectionOfTheSetupFile(t *testing.T) {
+	path := writeSetupFile(t, setupFileWithInfra)
+	f, err := readInfraFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := readInfraFile(writeInfra(t, twoClouds))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Installation != legacy.Installation || len(f.Targets) != 2 || f.Targets[1].ResourceGroup != "differently" || f.Version != infraFileVersion {
+		t.Fatalf("the section reads as the standalone file does: %+v", f)
+	}
+	// The setup file's own commands accept the section and leave it alone.
+	d, err := readApplyFile(path)
+	if err != nil || len(d.Pools) != 1 || d.Pools[0].Name != "opensandbox" {
+		t.Fatalf("differently diff/apply must read a file with an infrastructure section: %+v %v", d.Pools, err)
+	}
+	for body, want := range map[string]string{
+		"pools: []\n": "has no infrastructure section",
+		strings.Replace(setupFileWithInfra, "  installation: sandbox-eu", "  installation: sandbox-eu\n  clusters: {}", 1): "infrastructure: error unmarshaling",
+		strings.Replace(setupFileWithInfra, "cloud: azure", "cloud: oracle", 1):                                            "cloud must be",
+	} {
+		if _, err := readInfraFile(writeSetupFile(t, body)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("want %q, got %v", want, err)
+		}
+	}
+}
+
+func TestInfraDefaultFileFallsBackToTheOlderFile(t *testing.T) {
+	t.Chdir(t.TempDir())
+	var warn bytes.Buffer
+	if got := infraDefaultFile(&warn); got != defaultApplyFile || warn.Len() != 0 {
+		t.Fatalf("with neither file: %s %q", got, warn.String())
+	}
+	if err := os.WriteFile(infraLegacyFile, []byte(twoClouds), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := infraDefaultFile(&warn); got != infraLegacyFile || !strings.Contains(warn.String(), "Move its fields under infrastructure:") {
+		t.Fatalf("an older infrastructure.yaml is read, with a nudge: %s %q", got, warn.String())
+	}
+	warn.Reset()
+	if err := os.WriteFile(defaultApplyFile, []byte(setupFileWithInfra), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := infraDefaultFile(&warn); got != defaultApplyFile || warn.Len() != 0 {
+		t.Fatalf("differently.yaml wins: %s %q", got, warn.String())
+	}
+}
+
+func TestProjectCacheDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("DIFFERENTLY_HOME", home)
+	a, b := filepath.Join(t.TempDir(), "Sandbox Demo!", "differently.yaml"), filepath.Join(t.TempDir(), "Sandbox Demo!", "differently.yaml")
+	for _, p := range []string{a, b} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dirA, err := projectCacheDir(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, _ := projectCacheDir(a)
+	dirB, _ := projectCacheDir(b)
+	if !strings.HasPrefix(dirA, filepath.Join(home, "cache", "sandbox-demo-")) || dirA != again || dirA == dirB {
+		t.Fatalf("one stable cache per project file, two checkouts never share: %s %s %s", dirA, again, dirB)
+	}
+}
+
+func TestInfraRenderWritesToTheProjectCacheByDefault(t *testing.T) {
+	t.Setenv("DIFFERENTLY_HOME", t.TempDir())
+	path := writeSetupFile(t, setupFileWithInfra)
+	cmd := infraRenderCmd()
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetArgs([]string{"-f", path})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err, out.String())
+	}
+	cache, _ := projectCacheDir(path)
+	for _, rel := range []string{"gcp/main.tf", "azure/azuredeploy.json"} {
+		b, err := os.ReadFile(filepath.Join(cache, rel))
+		if err != nil || !infraGenerated(b) {
+			t.Fatalf("%s in the cache: %v", rel, err)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(cache, "gcp", "main.tf")); !bytes.Contains(b, []byte("from differently.yaml, target gcp")) {
+		t.Fatal("the header names the project file")
+	}
+	if entries, _ := os.ReadDir(filepath.Dir(path)); len(entries) != 1 {
+		t.Fatal("render must write nothing next to differently.yaml by default")
+	}
+	if !strings.Contains(out.String(), "az deployment sub create") || !strings.Contains(out.String(), "gcloud infra-manager deployments apply") {
+		t.Fatalf("render prints each apply command:\n%s", out.String())
+	}
+}
+
+const testServiceAccount = "deployer@demo-project.iam.gserviceaccount.com"
+
+// nativeClouds makes the fake clouds deploy rendered files the way az and
+// Infrastructure Manager would: the cluster the file describes appears.
+func nativeClouds(t *testing.T, clouds *fakeClouds) *[]string {
+	t.Helper()
+	var native []string
+	inner := runInstallCommand
+	runInstallCommand = func(ctx context.Context, stdin []byte, name string, args ...string) ([]byte, error) {
+		command := name + " " + strings.Join(args, " ")
+		switch {
+		case strings.HasPrefix(command, "az deployment sub create "):
+			native = append(native, command)
+			b, err := os.ReadFile(flag(args, "--template-file"))
+			if err != nil {
+				return nil, err
+			}
+			cluster, group, c := renderedCluster(t, "azure", string(b))
+			clouds.mu.Lock()
+			clouds.groups[flag(args, "--subscription")+"/"+group] = true
+			clouds.clusters["azure/"+flag(args, "--subscription")+"/"+cluster] = c
+			clouds.mu.Unlock()
+			return nil, nil
+		case strings.HasPrefix(command, "gcloud services enable config.googleapis.com"):
+			native = append(native, command)
+			return nil, nil
+		case strings.HasPrefix(command, "gcloud infra-manager deployments apply "):
+			native = append(native, command)
+			b, err := os.ReadFile(filepath.Join(flag(args, "--local-source"), infraRenderFile))
+			if err != nil {
+				return nil, err
+			}
+			project := strings.Split(args[3], "/")[1]
+			cluster, _, c := renderedCluster(t, "gcp", string(b))
+			clouds.mu.Lock()
+			clouds.clusters["gcp/"+project+"/"+cluster] = c
+			clouds.mu.Unlock()
+			return nil, nil
+		}
+		return inner(ctx, stdin, name, args...)
+	}
+	return &native
+}
+
+func TestInfraApplyFilesDeploysTheRenderedFilesWithEachCloudsCLI(t *testing.T) {
+	clouds := newFakeClouds(t)
+	native := nativeClouds(t, clouds)
+	dir := t.TempDir()
+	f, err := readInfraFile(writeSetupFile(t, setupFileWithInfra))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered, _, err := renderInfra(f, "differently.yaml", "", infraFormatNative)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeInfraRender(&bytes.Buffer{}, dir, rendered, ""); err != nil {
+		t.Fatal(err)
+	}
+	base, err := planInfra(t.Context(), f, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := planInfraFiles(t.Context(), f, base, dir, testServiceAccount)
+	for _, target := range plan.Targets {
+		if target.Problem != "" || len(target.Actions) != 1 || !strings.HasPrefix(target.Actions[0].Description, "Deploy ") {
+			t.Fatalf("%s: %+v", target.Target, target)
+		}
+	}
+	var progress []string
+	if err := applyInfraFiles(t.Context(), f, plan, "", func(s string) { progress = append(progress, s) }); err != nil {
+		t.Fatal(err, progress)
+	}
+	if len(*native) != 3 {
+		t.Fatalf("one az deployment, one API enable and one Infrastructure Manager apply: %v", *native)
+	}
+	for _, want := range []string{
+		"az deployment sub create --subscription demo-subscription --location eastus --name sandbox-eu-azure --template-file " + filepath.Join(dir, "azure", infraARMFile),
+		"gcloud infra-manager deployments apply projects/demo-project/locations/us-central1/deployments/sandbox-eu-gcp --service-account=projects/demo-project/serviceAccounts/" + testServiceAccount + " --local-source=" + filepath.Join(dir, "gcp"),
+	} {
+		if !slices.ContainsFunc(*native, func(c string) bool { return strings.HasPrefix(c, want) }) {
+			t.Errorf("did not run %q: %v", want, *native)
+		}
+	}
+	for _, command := range clouds.ran {
+		if strings.Contains(command, "clusters create") || strings.Contains(command, "aks create") || strings.Contains(command, "group create") {
+			t.Fatalf("--files must deploy the files, never run diff's create commands: %s", command)
+		}
+	}
+	// What is left after the deploys is apply's finishing work, then nothing.
+	if !slices.ContainsFunc(clouds.ran, func(c string) bool { return strings.HasPrefix(c, "az aks get-credentials") }) ||
+		!slices.ContainsFunc(clouds.ran, func(c string) bool { return strings.HasPrefix(c, "helm upgrade --install opensandbox-server") }) {
+		t.Fatalf("kubectl and OpenSandbox after the deploys: %v", clouds.ran)
+	}
+	after, err := planInfra(t.Context(), f, "")
+	if err != nil || after.pending() {
+		t.Fatalf("after apply --files a diff is empty: %+v %v", after, err)
+	}
+}
+
+func TestInfraApplyFilesRefusals(t *testing.T) {
+	clouds := newFakeClouds(t)
+	f, err := readInfraFile(writeSetupFile(t, setupFileWithInfra))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, err := planInfra(t.Context(), f, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := planInfraFiles(t.Context(), f, base, t.TempDir(), "")
+	if gcp := plan.Targets[0]; len(gcp.Actions) != 0 || !strings.Contains(gcp.Problem, "--service-account") {
+		t.Fatalf("Infrastructure Manager needs a service account: %+v", gcp)
+	}
+	if plan := planInfraFiles(t.Context(), f, base, t.TempDir(), "--impersonate=x"); !strings.Contains(plan.Targets[0].Problem, "service account email") {
+		t.Fatalf("a malformed service account is refused: %+v", plan.Targets[0])
+	}
+
+	// A shared resource group keeps its tags: the template is not deployed.
+	clouds.groups["demo-subscription/differently"] = true
+	clouds.groupTags = map[string]map[string]string{"demo-subscription/differently": {"team": "platform"}}
+	base, _ = planInfra(t.Context(), f, "")
+	plan = planInfraFiles(t.Context(), f, base, t.TempDir(), testServiceAccount)
+	if azure := plan.Targets[1]; len(azure.Actions) != 0 || !strings.Contains(azure.Problem, "would replace its tags") {
+		t.Fatalf("a group labelled for nobody: %+v", azure)
+	}
+	clouds.groupTags["demo-subscription/differently"]["differently-installation"] = "sandbox-eu"
+	plan = planInfraFiles(t.Context(), f, base, t.TempDir(), testServiceAccount)
+	if azure := plan.Targets[1]; len(azure.Actions) != 1 || azure.Problem != "" {
+		t.Fatalf("a group labelled for this installation: %+v", azure)
+	}
+
+	// Another installation's cluster stays untouched.
+	clouds.clusters["gcp/demo-project/differently"] = map[string]any{"status": "RUNNING", "location": "us-central1-a", "endpoint": "x.gke.test",
+		"currentNodeCount": 2, "resourceLabels": map[string]string{"managed-by": "differently", "differently-installation": "someone-else"},
+		"nodePools": []any{map[string]any{"config": map[string]any{"machineType": "e2-standard-4"}}}}
+	base, _ = planInfra(t.Context(), f, "")
+	plan = planInfraFiles(t.Context(), f, base, t.TempDir(), testServiceAccount)
+	if gcp := plan.Targets[0]; len(gcp.Actions) != 0 || !strings.Contains(gcp.Problem, "belongs to installation someone-else") {
+		t.Fatalf("another installation's cluster: %+v", gcp)
 	}
 }

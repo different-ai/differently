@@ -19,9 +19,11 @@ type fakeClouds struct {
 	mu       sync.Mutex
 	clusters map[string]map[string]any // key: cloud/account/name
 	groups   map[string]bool           // key: subscription/group
-	contexts map[string]string         // context -> server host
-	runtimes map[string]bool           // context -> OpenSandbox installed
-	ran      []string
+	// groupTags are an existing group's tags, for az group show.
+	groupTags map[string]map[string]string
+	contexts  map[string]string // context -> server host
+	runtimes  map[string]bool   // context -> OpenSandbox installed
+	ran       []string
 	// readErr makes reads for an account fail with this text.
 	readErr map[string]string
 }
@@ -75,6 +77,13 @@ func (f *fakeClouds) read(name string, args []string) (string, error) {
 			return string(raw), nil
 		}
 		return "", errors.New("(ResourceNotFound) The Resource 'Microsoft.ContainerService/managedClusters/x' was not found.")
+	case strings.HasPrefix(command, "az group show "):
+		key := account + "/" + flag(args, "--name")
+		if !f.groups[key] {
+			return "", errors.New("(ResourceGroupNotFound) Resource group '" + flag(args, "--name") + "' could not be found.")
+		}
+		raw, _ := json.Marshal(map[string]any{"tags": f.groupTags[key]})
+		return string(raw), nil
 	case strings.HasPrefix(command, "az group exists "):
 		if f.groups[account+"/"+flag(args, "--name")] {
 			return "true\n", nil

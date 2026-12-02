@@ -20,13 +20,13 @@ contexts, a sandbox runtime on the current context and a local Docker daemon;
 it does not list Azure resources yet.
 
 To keep the clusters themselves in your repository, describe them once in
-`infrastructure.yaml` with a target per Google Cloud project or Azure
-subscription, and let `differently cloud diff` and `differently cloud apply`
+the `infrastructure:` section of `differently.yaml` with a target per Google
+Cloud project or Azure subscription, and let `differently cloud diff` and `differently cloud apply`
 create what is missing: the GKE or AKS cluster, the kubectl context and
-OpenSandbox. Or let `differently cloud render` write the same clusters as
-files in each cloud's own format (an ARM template for `az`, an
-Infrastructure Manager module for `gcloud`) to review and apply; no OpenTofu
-is needed.
+OpenSandbox. Or let `differently cloud apply --files` deploy the same
+clusters as each cloud's own files (an ARM template with `az`, an
+Infrastructure Manager module with `gcloud`), rendered into
+`~/.differently/cache`; no OpenTofu is needed.
 [Keep the clusters in a file](../guides/infrastructure-file.md)
 
 ### Check your deployment

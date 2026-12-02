@@ -108,7 +108,8 @@ that covers it, and say in the PR what did not run.
   needs the owner's OK. `differently cloud diff` and `apply`
   (`cmd/differently/infra.go`, [guide](docs/guides/infrastructure-file.md))
   build the same create and OpenSandbox commands (`clusterCreateCommands`)
-  from `infrastructure.yaml`, one shape for every target; apply only adds,
+  from the `infrastructure:` section of `differently.yaml` (or an older
+  standalone `infrastructure.yaml`), one shape for every target; apply only adds,
   never resizes or deletes. `differently cloud render`
   (`cmd/differently/infra_render.go`) writes the same clusters as each
   cloud's native files (an ARM template for `az`, a Terraform module for
