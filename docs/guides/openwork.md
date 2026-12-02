@@ -20,7 +20,8 @@ gateway could not start a computer.
 After Differently deploys to a Google Cloud or Azure Kubernetes cluster, open
 **Ways to use Differently → Use it in OpenWork → Deploy OpenWork**. The wizard
 installs the official OpenWork Helm release in a separate namespace on that
-cluster. Choose an OpenWork chart and image release that supports
+cluster. The chosen chart pins the image versions. Use the optional image
+override for a matching OpenWork build. Choose a release that supports
 [first-administrator setup](https://github.com/different-ai/openwork/blob/dev/packages/docs/self-host/deploy-to-your-cloud/first-administrator.mdx).
 
 Use the [OpenWork self-hosting guide](https://github.com/different-ai/openwork/blob/dev/packages/docs/start-here/self-host.mdx)
