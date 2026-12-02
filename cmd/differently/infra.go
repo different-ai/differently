@@ -600,10 +600,27 @@ func infraCmds() []*cobra.Command {
 		return planInfra(cmd.Context(), f, target)
 	}
 	diff := &cobra.Command{Use: "diff", Short: "Compare the clusters in differently.yaml with what the signed-in cloud CLIs can see", Args: cobra.NoArgs,
+		Long: `Read each target through the signed-in cloud CLI and list what apply would
+do: deploy the rendered file of a missing or drifted cluster (or, with
+--add-only, create what is missing), connect kubectl and install OpenSandbox.
+Diff changes nothing and writes no files; apply previews each deploy first.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			plan, err := read(cmd)
+			f, err := load(cmd)
 			if err != nil {
 				return err
+			}
+			plan, err := planInfra(cmd.Context(), f, target)
+			if err != nil {
+				return err
+			}
+			if !addOnly {
+				// What apply would deploy, from where it would render it.
+				if dir == "" {
+					if dir, err = infraRenderDir(file); err != nil {
+						return err
+					}
+				}
+				plan = planInfraFiles(cmd.Context(), f, plan, dir, serviceAccount)
 			}
 			if flagOutput == "json" {
 				return cloudJSON(cmd.OutOrStdout(), plan)
@@ -702,8 +719,10 @@ rewrites a resource group's tags; drift is reported, not changed.`,
 	addFlags(diff)
 	addFlags(apply)
 	apply.Flags().BoolVar(&yes, "yes", false, "run the listed steps")
-	apply.Flags().BoolVar(&addOnly, "add-only", false, "create what is missing with the cloud CLIs directly instead of deploying the rendered files; never resizes, deletes or rewrites a shared group's tags")
-	apply.Flags().StringVar(&dir, "dir", "", "render into this directory (default: ~/.differently/cache/<project>/rendered)")
-	apply.Flags().StringVar(&serviceAccount, "service-account", "", "the Google service account email Infrastructure Manager deploys as")
+	for _, c := range []*cobra.Command{diff, apply} {
+		c.Flags().BoolVar(&addOnly, "add-only", false, "create what is missing with the cloud CLIs directly instead of deploying the rendered files; never resizes, deletes or rewrites a shared group's tags")
+		c.Flags().StringVar(&dir, "dir", "", "render into this directory (default: ~/.differently/cache/<project>/rendered)")
+		c.Flags().StringVar(&serviceAccount, "service-account", "", "the Google service account email Infrastructure Manager deploys as")
+	}
 	return []*cobra.Command{diff, apply, infraRenderCmd()}
 }

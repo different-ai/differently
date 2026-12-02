@@ -474,3 +474,28 @@ func TestInfraApplyNeedsYes(t *testing.T) {
 		t.Fatalf("with --yes the API is turned on before the preview: %v", clouds.ran)
 	}
 }
+
+func TestInfraDiffListsWhatApplyWouldDo(t *testing.T) {
+	clouds := newFakeClouds(t)
+	t.Setenv("DIFFERENTLY_HOME", t.TempDir())
+	path := writeInfra(t, twoClouds)
+	for args, want := range map[string]string{
+		"--service-account=" + testServiceAccount: "gcloud infra-manager deployments apply",
+		"--add-only": "gcloud container clusters create",
+	} {
+		root := newRoot()
+		var out bytes.Buffer
+		root.SetOut(&out)
+		root.SetErr(&out)
+		root.SetArgs([]string{"cloud", "diff", "-f", path, "--target", "gcp", args})
+		if err := root.Execute(); err != nil || !strings.Contains(out.String(), want) {
+			t.Fatalf("diff %s: %v\n%s", args, err, out.String())
+		}
+	}
+	if len(clouds.ran) != 0 || len(clouds.previews) != 0 {
+		t.Fatalf("diff changes and previews nothing: %v %v", clouds.ran, clouds.previews)
+	}
+	if entries, _ := os.ReadDir(os.Getenv("DIFFERENTLY_HOME")); len(entries) != 0 {
+		t.Fatal("diff writes no files")
+	}
+}
