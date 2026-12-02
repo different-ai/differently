@@ -177,8 +177,8 @@ template can run only on) stops the apply in the same way.
 
 ## In the local admin
 
-`differently console`, started in the directory that holds the file (or
-with `-f`), shows the same comparison on its page: each difference, what
+`differently console` shows the same comparison on its page for the
+[project](projects.md)'s `differently.yaml` (or the file `-f` names): each difference, what
 cannot be applied, and what the file does not name. Its Apply button does
 what `differently apply` does and never deletes; `--prune` is the command
 line's alone. The button applies the plan the page shows: if the file or

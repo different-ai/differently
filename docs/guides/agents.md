@@ -257,6 +257,14 @@ and dev mode is refused by the Helm chart. Follow one guide from start to finish
   [deployment overview](../deploy/README.md), which says what is tested,
   documented or unverified.
 
+Keep the installation in one [project](projects.md) file:
+`differently init DIR --no-discover --target NAME=CLOUD:ACCOUNT:LOCATION`
+writes `differently.yaml` version 2 (installation, cluster, targets, empty
+pools and templates) without prompting or touching a cloud, and refuses to overwrite it
+without `--force`; `differently open PATH` checks an existing one. Commands
+run below it use it; `-f` still names a file. Generated output goes to
+`~/.differently/cache`, never into the repository.
+
 Run `differently --version` and check the relevant command's help before a deployment.
 The install wizard and provider, workspace storage and gateway setup commands are available in v0.1.0-rc.2.
 
