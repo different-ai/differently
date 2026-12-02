@@ -14,6 +14,8 @@ The cloud path uses an existing AKS or GKE cluster, and the private-pool path re
 
 Choose a Cloudflare account and a public hostname in a zone you control, such as `api.example.com`. Provide a separate public HTTPS origin, such as `https://origin.example.com`, that reaches the Differently server in the selected Azure or Google Cloud cluster. Use Kubernetes ingress with a DNS record and TLS Secret, or configure an existing HTTPS tunnel to that service. Wrangler must be on PATH and authorized for the selected account and zone. The wizard installs the Helm control plane, compares the HTTPS origin's installation ID with the Kubernetes service, deploys the Worker and checks the public domain. Cloudflare VM sandbox execution remains unavailable.
 
+With the Cloudflare CLI (`cf`) available and signed in with Zone Read access, the wizard lists active zones for the selected account. Select a zone and enter a subdomain to compose the public hostname. The full hostname appears in the reviewed plan and the Worker export. **Enter a hostname manually** also works when discovery is unavailable. Wrangler checks publishing permissions during deploy.
+
 Give applications the public API URL and their own project-scoped keys. The Worker forwards the keys to the configured HTTPS origin and streams the API responses. The Kubernetes control plane owns placement, credentials and durable state. The Worker serves the API, version and schema. The [separate sandbox browser gateway](../../deploy/gateway/README.md) serves browser links for applications inside a sandbox.
 
 ## Use a reviewed plan from a terminal
@@ -40,3 +42,24 @@ The Azure and Google Cloud keyboard workflows required three explicit choices wi
 | Provider settings | Tests covered connecting Daytona and Freestyle without enabling placement, explicit overflow and external-only routing on an existing control plane. |
 | Errors and retry | Tests covered missing and signed-out CLIs, a kubeconfig pointed at the wrong cluster, a missing OpenSandbox runtime, and retry after partial deployment with the same credentials. |
 | Real cloud deployment via the wizard | Pending on an eligible AKS or GKE cluster. The separate workspace pilot used real Azure and GCP workers and verified real Daytona and Freestyle execution. Its verification record applies to workspace launch and recovery. |
+
+
+## Use a newly installed deployment
+
+After a successful browser deploy, copy the API URL and project API key from the
+ready screen. The key is scoped to the application project and is available
+during that wizard session. When the deployment only has a forwarded address,
+keep the wizard open for local access. Remote clients need a reachable API
+endpoint. An existing installation uses its current project key or lets you
+create a key from deployment management.
+
+Use **Ways to use Differently** to open the sandbox demo gallery or expand the
+OpenWork, CLI, application, and agent instructions. The gallery shows which
+examples can run on the deployment. The connection examples use the API
+address and accept the project key separately.
+
+**Give your agent a browser** checks the project's configured template and
+placement requirements before offering a screenshot prompt. The
+[agent browser example](../../examples/agent-browser/README.md) shows how to
+build and register the required template. Its first capture uses a local
+fixture, so it works with outbound network access disabled.

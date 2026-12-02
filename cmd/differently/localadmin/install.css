@@ -339,3 +339,43 @@ pre {
   font-size: 0.92rem;
   color: var(--muted);
 }
+
+.connection-card {
+  margin: 1rem 0 1.5rem;
+  padding: 1rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.connection-value, .connection-uses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.connection-value input:not([type="radio"]) {
+  width: auto;
+  flex: 1 1 15rem;
+}
+.connection-uses {
+  margin-bottom: 1rem;
+}
+.connection-uses details, .connection-demo {
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+.connection-demo {
+  padding: .85rem 1rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.connection-demo h3 {
+  margin-top: 0;
+}
+.connection-uses pre {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+#connection-notice:empty, #connection-project:empty, #connection-copy-status:empty {
+  display: none;
+}

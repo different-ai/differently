@@ -9,6 +9,11 @@ const providerKey = document.getElementById("provider-key");
 const identityPicker = document.getElementById("cli-identity");
 const accountPicker = document.getElementById("deployment-account");
 const manualAccount = document.getElementById("manual-account");
+const workerZone = document.getElementById("worker-zone");
+const workerSubdomain = document.getElementById("worker-subdomain");
+const workerZoneStatus = document.getElementById("worker-zone-status");
+let zoneAccount = "";
+let zoneRun = 0;
 const selections = new Map();
 const signInOpened = new Set();
 const signInMessage = "Complete sign-in in the browser, then refresh connections.";
@@ -78,7 +83,10 @@ function renderConnection(element, host) {
       selections.delete(platform);
       signInOpened.add(platform);
       if ([selectedCloud(), chosen("cloud")].includes(platform)) {
-        if (platform === "cloudflare") setting("workerAccount").value = "";
+        if (platform === "cloudflare") {
+          setting("workerAccount").value = "";
+          loadWorkerZones(discovery?.worker);
+        }
         invalidateReview();
         element.querySelector("p").textContent = signInMessage;
       }
@@ -99,6 +107,8 @@ function refreshRouter(host) {
     setting(field).required = enabled;
     setting(field).disabled = !enabled;
   }
+  workerZone.disabled = !enabled;
+  workerSubdomain.disabled = !enabled;
   if (!enabled) return;
   renderConnection(document.getElementById("worker-connection"), host);
   const accounts = host?.accounts ?? [];
@@ -115,6 +125,53 @@ function refreshRouter(host) {
     setting("workerAccount").value = host.account;
   }
   picker.value = setting("workerAccount").value;
+  loadWorkerZones(host);
+}
+
+function updateWorkerHostname() {
+  const compose = Boolean(workerZone.value);
+  document.getElementById("worker-subdomain-field").hidden = !compose;
+  workerSubdomain.required = compose;
+  const hostname = setting("workerDomain");
+  hostname.readOnly = compose;
+  if (compose) {
+    const subdomain = workerSubdomain.value.trim().toLowerCase();
+    hostname.value = subdomain ? subdomain + "." + workerZone.value : "";
+  }
+}
+
+async function loadWorkerZones(host, refresh = false) {
+  const account = setting("workerAccount").value;
+  const key = host?.zoneDiscovery && /^[0-9a-f]{32}$/.test(account) ? account : "";
+  if (key === zoneAccount && !refresh) return;
+  const sameAccount = key === zoneAccount;
+  const previous = sameAccount ? workerZone.value : "";
+  if (!sameAccount && workerZone.value) setting("workerDomain").value = "";
+  const run = ++zoneRun;
+  zoneAccount = key;
+  workerZone.replaceChildren();
+  updateWorkerHostname();
+  document.getElementById("worker-zone-field").hidden = true;
+  workerZoneStatus.hidden = !key;
+  if (!key) return;
+  workerZoneStatus.textContent = "Finding active zones with the Cloudflare CLI…";
+  try {
+    const zones = await (await api("cloudflare-zones?" + new URLSearchParams({ account }))).json();
+    if (run !== zoneRun) return;
+    if (!zones.length) {
+      workerZoneStatus.textContent = "No active zones found for this account. You can enter a hostname manually.";
+      return;
+    }
+    workerZone.replaceChildren(new Option("Enter a hostname manually", ""), ...zones.map((zone) => new Option(zone, zone)));
+    if (zones.includes(previous)) {
+      workerZone.value = previous;
+      updateWorkerHostname();
+    }
+    document.getElementById("worker-zone-field").hidden = false;
+    workerZoneStatus.textContent = "Choose a zone to set its subdomain. Wrangler checks publishing permissions during deploy.";
+  } catch (error) {
+    if (run === zoneRun) workerZoneStatus.textContent = error.message;
+  }
 }
 
 function refreshOptions() {
@@ -357,7 +414,7 @@ function showPlan() {
   const request = plan.request;
   const host = discovery?.hosts.find((item) => item.platform === request.cloud);
   const workerReady = request.router !== "cloudflare" ||
-    discovery?.worker.accounts?.some(({ id }) => id === request.workerAccount);
+    (discovery?.worker.ready && discovery.worker.accounts?.some(({ id }) => id === request.workerAccount));
   const deployAllowed =
     request.cloud === "existing"
       ? discovery?.existing.authenticated
@@ -496,9 +553,16 @@ async function pollJob() {
       document.getElementById("test").disabled =
         plan.request.cloud === "existing" &&
         plan.request.existingMode === "connect";
-      ready.textContent = plan.apiURL
-        ? "Ready. API URL " + plan.apiURL
-        : "Ready. Open management or run a test sandbox.";
+      ready.textContent = "Deployment is ready.";
+      const readyPanel = document.getElementById("connection-ready");
+      readyPanel.hidden = false;
+      for (const id of ["install-heading", "install-intro", "install-form", "review-card", "refresh"]) {
+        document.getElementById(id).hidden = true;
+      }
+      document.getElementById("ready-test").hidden = document.getElementById("test").disabled;
+      document.getElementById("connection-heading").focus();
+      window.scrollTo(0, 0);
+      await loadConnection();
     }
   } catch (error) {
     fail(error);
@@ -590,8 +654,15 @@ setting("workerCloud").addEventListener("change", () => {
 });
 document.getElementById("worker-account-picker").addEventListener("change", (event) => {
   setting("workerAccount").value = event.target.value;
+  loadWorkerZones(discovery?.worker);
   invalidateReview();
 });
+setting("workerAccount").addEventListener("change", () => loadWorkerZones(discovery?.worker));
+workerZone.addEventListener("change", () => {
+  updateWorkerHostname();
+  invalidateReview();
+});
+workerSubdomain.addEventListener("input", updateWorkerHostname);
 target.addEventListener("change", () => {
   setting("context").value = target.value;
   setting("region").value = target.selectedOptions[0].dataset.region;
@@ -599,10 +670,11 @@ target.addEventListener("change", () => {
   plan = undefined;
   review.hidden = true;
 });
-document.getElementById("refresh").addEventListener("click", () => {
+document.getElementById("refresh").addEventListener("click", async () => {
   signInOpened.delete(chosen("cloud"));
   signInOpened.delete(selectedCloud());
-  discover();
+  await discover();
+  if (chosen("cloud") === "cloudflare") loadWorkerZones(discovery?.worker, true);
 });
 document.getElementById("export").addEventListener("click", async () => {
   resetProblem();
@@ -632,6 +704,84 @@ document.getElementById("deploy").addEventListener("click", async (event) => {
     button.disabled = false;
   }
 });
+async function loadConnection() {
+  const notice = document.getElementById("connection-notice");
+  const retry = document.getElementById("retry-connection");
+  retry.hidden = true;
+  notice.textContent = "Checking the deployment connection…";
+  const browserAvailability = document.getElementById("browser-agent-availability");
+  const browserAction = document.getElementById("browser-agent-action");
+  browserAvailability.textContent = "Checking browser template availability…";
+  browserAction.hidden = true;
+  try {
+    const data = await (await api("connection", action())).json();
+    document.getElementById("application-url").value = data.url;
+    document.getElementById("application-key").value = data.key || "";
+    document.getElementById("application-key-field").hidden = !data.key;
+    document.getElementById("existing-key-note").hidden = !!data.key;
+    document.getElementById("local-api-note").hidden = !data.local;
+    document.getElementById("openwork-api-note").hidden = !data.local && data.url.startsWith("https://");
+    document.getElementById("connection-project").textContent = data.projectId
+      ? "Project " + data.projectId
+      : "";
+    document.getElementById("connection-cli").textContent =
+      "differently login --url " + shellArgument(data.url) + "\ndifferently run -- echo hello";
+    document.getElementById("connection-app").textContent =
+      'curl --fail --header "Authorization: Bearer $DIFFERENTLY_API_KEY" ' +
+      shellArgument(data.url.replace(/\/$/, "") + "/v1/me");
+    document.getElementById("connection-prompt").textContent =
+      "Read https://different-ai.github.io/differently/agents.txt. " +
+      "Connect to Differently at " + data.url + ". " +
+      "Use the project key I provide through a secure credential input. " +
+      "Run a short-lived test sandbox, tell me where it ran, and confirm cleanup.";
+    document.getElementById("browser-agent-prompt").textContent =
+      "Read https://different-ai.github.io/differently/agents.txt. " +
+      "Connect to Differently at " + data.url + " with the project key I provide securely. " +
+      "Check differently templates for agent-browser. If it is missing, show me how to register it. " +
+      "Create a short-lived sandbox with that template and exec and files capabilities. " +
+      "Run differently-browser to capture the built-in page. Download /tmp/agent-browser.png, " +
+      "show me the screenshot, tell me which pool ran it, and verify sandbox deletion even if the capture fails.";
+    browserAvailability.textContent = data.browserNotice || "The browser template meets the project's placement requirements.";
+    browserAction.hidden = Boolean(data.browserNotice);
+    document.getElementById("connection-details").hidden = false;
+    notice.textContent = data.notice || "";
+  } catch (error) {
+    notice.textContent = error.message;
+    browserAvailability.textContent = "Browser template availability is unchecked. Retry the connection setup.";
+    retry.hidden = false;
+  }
+}
+function shellArgument(value) {
+  return "'" + value.replaceAll("'", "'\\''") + "'";
+}
+
+function copyConnectionValue(buttonID, value, onFailure) {
+  const button = document.getElementById(buttonID);
+  button.addEventListener("click", async () => {
+    const status = document.getElementById("connection-copy-status");
+    try {
+      await navigator.clipboard.writeText(value());
+      status.textContent = "Copied.";
+    } catch {
+      status.textContent = onFailure;
+    }
+  });
+}
+copyConnectionValue("copy-api-url", () => document.getElementById("application-url").value, "Select the API URL to copy it.");
+copyConnectionValue("copy-project-key", () => document.getElementById("application-key").value, "Reveal and select the key to copy it.");
+copyConnectionValue("copy-connection-prompt", () => document.getElementById("connection-prompt").textContent, "Select the prompt to copy it.");
+copyConnectionValue("copy-browser-agent-prompt", () => document.getElementById("browser-agent-prompt").textContent, "Select the browser prompt to copy it.");
+document.getElementById("reveal-project-key").addEventListener("click", (event) => {
+  const field = document.getElementById("application-key");
+  const revealing = field.type === "password";
+  field.type = revealing ? "text" : "password";
+  event.currentTarget.textContent = revealing ? "Hide" : "Reveal";
+  event.currentTarget.setAttribute("aria-pressed", String(revealing));
+});
+document.getElementById("retry-connection").addEventListener("click", loadConnection);
+document.getElementById("ready-manage").addEventListener("click", () => document.getElementById("manage").click());
+document.getElementById("ready-test").addEventListener("click", () => document.getElementById("test").click());
+
 async function openInstalled(demos) {
   const tab = window.open("about:blank", "_blank");
   try {
@@ -644,23 +794,28 @@ async function openInstalled(demos) {
     } else window.location.assign(address.href);
   } catch (error) {
     if (tab) tab.close();
+    document.getElementById("ready-test-result").textContent = error.message;
     fail(error);
   }
 }
 document.getElementById("manage").addEventListener("click", () => openInstalled(false));
 document.getElementById("try-demos").addEventListener("click", () => openInstalled(true));
+document.getElementById("ready-try-demos").addEventListener("click", () => openInstalled(true));
 document.getElementById("test").addEventListener("click", async (event) => {
   const button = event.target;
-  button.disabled = true;
-  ready.textContent = "Launching a short-lived test sandbox…";
+  const readyButton = document.getElementById("ready-test");
+  const resultText = document.getElementById("ready-test-result");
+  button.disabled = readyButton.disabled = true;
+  ready.textContent = resultText.textContent = "Launching a short-lived test sandbox…";
   try {
     const result = await (await api("test", action())).json();
-    ready.textContent =
+    ready.textContent = resultText.textContent =
       "Test sandbox ran on " + result.pool + " and was deleted.";
   } catch (error) {
+    resultText.textContent = error.message;
     fail(error);
   } finally {
-    button.disabled = false;
+    button.disabled = readyButton.disabled = false;
   }
 });
 try {
