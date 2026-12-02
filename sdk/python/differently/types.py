@@ -11,6 +11,59 @@ from typing import Any, Dict, Generic, List, Literal, Optional, TypedDict, TypeV
 
 T = TypeVar("T")
 
+
+class DemoPort(TypedDict, total=False):
+    number: int
+    path: str
+
+
+class DemoOutput(TypedDict, total=False):
+    path: str
+    mediaType: str
+
+
+class DemoHandoff(TypedDict, total=False):
+    url: str
+    instructions: str
+    sample: str
+    required: List[str]
+
+
+class DemoVerification(TypedDict, total=False):
+    image: str
+    requirements: List[str]
+    evidence: str
+
+
+class Demo(TypedDict, total=False):
+    id: str
+    title: str
+    kind: Literal["sandbox", "integration"]
+    description: str
+    enabled: bool
+    hidden: bool
+    recommended: bool
+    template: str
+    profile: str
+    resources: Resources
+    capabilities: List[str]
+    requirements: List[str]
+    ttlSeconds: int
+    command: List[str]
+    actionLabel: str
+    unavailableReason: str
+    port: DemoPort
+    output: DemoOutput
+    handoff: DemoHandoff
+
+
+class DemoCatalog(TypedDict, total=False):
+    version: Literal[1]
+    demos: List[Demo]
+    browserGateway: bool
+    verification: Dict[str, Dict[str, DemoVerification]]
+
+
 SandboxStatus = Literal[
     "queued",
     "provisioning",

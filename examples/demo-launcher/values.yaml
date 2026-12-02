@@ -1,0 +1,26 @@
+config:
+  demoGallery:
+    version: 1
+    demos:
+      - id: sample-web
+        title: Open a sample web app
+        kind: sandbox
+        enabled: false
+        recommended: true
+        template: gallery-web
+        resources: {cpu: 1, memoryMiB: 512, diskGiB: 2}
+        ttlSeconds: 600
+        capabilities: [exec, ports.expose]
+        requirements: [protected-http]
+        command: ["/opt/gallery/start", "{pool}", "{region}", "{sandboxId}"]
+        port: {number: 8080, path: "/"}
+        actionLabel: Open sample app
+      - id: openwork
+        title: Connect to OpenWork
+        kind: integration
+        enabled: false
+        handoff:
+          url: https://openwork.example.com/
+          required: [apiURL, template, projectId, credentialRef]
+          instructions: Enter the API URL and project settings in your OpenWork deployment.
+    verification: {}

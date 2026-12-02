@@ -456,6 +456,7 @@ function showPlan() {
             item.installations?.includes(request.name),
         );
   document.getElementById("manage").disabled = !attached;
+  document.getElementById("try-demos").disabled = !attached;
   document.getElementById("test").disabled =
     !attached ||
     (request.cloud === "existing" && request.existingMode === "connect");
@@ -491,6 +492,7 @@ async function pollJob() {
     } else {
       providerKey.value = "";
       document.getElementById("manage").disabled = false;
+      document.getElementById("try-demos").disabled = false;
       document.getElementById("test").disabled =
         plan.request.cloud === "existing" &&
         plan.request.existingMode === "connect";
@@ -630,19 +632,23 @@ document.getElementById("deploy").addEventListener("click", async (event) => {
     button.disabled = false;
   }
 });
-document.getElementById("manage").addEventListener("click", async () => {
+async function openInstalled(demos) {
   const tab = window.open("about:blank", "_blank");
   try {
     const data = await (await api("manage", action())).json();
+    const address = new URL(data.url);
+    if (demos) address.searchParams.set("wizard", "demos");
     if (tab) {
       tab.opener = null;
-      tab.location = data.url;
-    } else window.location.assign(data.url);
+      tab.location = address.href;
+    } else window.location.assign(address.href);
   } catch (error) {
     if (tab) tab.close();
     fail(error);
   }
-});
+}
+document.getElementById("manage").addEventListener("click", () => openInstalled(false));
+document.getElementById("try-demos").addEventListener("click", () => openInstalled(true));
 document.getElementById("test").addEventListener("click", async (event) => {
   const button = event.target;
   button.disabled = true;

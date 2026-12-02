@@ -298,6 +298,16 @@
       "additionalProperties": false,
       "properties": {
         "publicURL": {"type": "string", "pattern": "^$|^https?://"},
+        "demoGallery": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["version", "demos"],
+          "properties": {
+            "version": {"const": 1},
+            "demos": {"type": "array", "maxItems": 24, "items": {"type": "object"}},
+            "verification": {"type": "object"}
+          }
+        },
         "workspaces": {"$ref": "#/definitions/workspaceStorage"},
         "storage": {
           "type": "object",

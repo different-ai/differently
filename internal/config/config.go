@@ -35,6 +35,7 @@ type Config struct {
 	Classifications []api.Classification `json:"classifications"`
 	Profiles        []api.Profile        `json:"profiles"`
 	Templates       []api.Template       `json:"templates,omitempty"`
+	DemoGallery     *api.DemoConfig      `json:"demoGallery,omitempty"`
 	Pools           []PoolConfig         `json:"pools"`
 	Policy          api.PlacementPolicy  `json:"policy"`
 	Scheduler       SchedulerConfig      `json:"scheduler"`
@@ -505,6 +506,11 @@ func (c Config) Validate() error {
 	}
 	var errs []error
 	bad := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+	if gallery := c.DemoGallery; gallery != nil {
+		if err := ValidateDemos(*gallery); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	if c.Defaults.ProjectQuota.MaxStorageBytes < 0 || c.Defaults.OrgQuota.MaxStorageBytes != 0 {
 		bad("maxStorageBytes must be nonnegative and set only in projectQuota")
 	}
