@@ -20,7 +20,7 @@ import (
 // change with
 //
 //	DIFFERENTLY_UPDATE_GOLDEN=1 go test ./cmd/differently -run TestInfraRenderExample
-const infraExampleFile = "../../examples/infrastructure/differently.yaml"
+const infraExampleFile = "../../examples/infrastructure/infrastructure.yaml"
 
 func TestInfraRenderExampleMatchesTheCommittedFiles(t *testing.T) {
 	f, err := readInfraFile(infraExampleFile)
@@ -420,115 +420,19 @@ func TestHCLStringNeverInterpolates(t *testing.T) {
 	}
 }
 
-// setupFileWithInfra is a differently.yaml with pools and the infrastructure
-// section, the project's one file.
-const setupFileWithInfra = `
-pools:
-  - name: opensandbox
-    adapter: opensandbox
-    trust: private
-    config: {apiURL: "http://opensandbox:8090/v1"}
-infrastructure:
-  installation: sandbox-eu
-  cluster:
-    nodes: {size: standard, count: 2}
-  runtime:
-    opensandbox: true
-  targets:
-    - name: gcp
-      cloud: gcp
-      account: demo-project
-      location: us-central1-a
-    - name: azure
-      cloud: azure
-      account: demo-subscription
-      location: eastus
-`
-
-func writeSetupFile(t *testing.T, body string) string {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "differently.yaml")
-	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return path
-}
-
-func TestInfraSectionOfTheSetupFile(t *testing.T) {
-	path := writeSetupFile(t, setupFileWithInfra)
-	f, err := readInfraFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	legacy, err := readInfraFile(writeInfra(t, twoClouds))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if f.Installation != legacy.Installation || len(f.Targets) != 2 || f.Targets[1].ResourceGroup != "differently" || f.Version != infraFileVersion {
-		t.Fatalf("the section reads as the standalone file does: %+v", f)
-	}
-	// The setup file's own commands accept the section and leave it alone.
-	d, err := readApplyFile(path)
-	if err != nil || len(d.Pools) != 1 || d.Pools[0].Name != "opensandbox" {
-		t.Fatalf("differently diff/apply must read a file with an infrastructure section: %+v %v", d.Pools, err)
-	}
-	for body, want := range map[string]string{
-		"pools: []\n": "has no infrastructure section",
-		strings.Replace(setupFileWithInfra, "  installation: sandbox-eu", "  installation: sandbox-eu\n  clusters: {}", 1): "infrastructure: error unmarshaling",
-		strings.Replace(setupFileWithInfra, "cloud: azure", "cloud: oracle", 1):                                            "cloud must be",
-	} {
-		if _, err := readInfraFile(writeSetupFile(t, body)); err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("want %q, got %v", want, err)
-		}
-	}
-}
-
-func TestInfraDefaultFileFallsBackToTheOlderFile(t *testing.T) {
-	t.Chdir(t.TempDir())
-	var warn bytes.Buffer
-	if got := infraDefaultFile(&warn); got != defaultApplyFile || warn.Len() != 0 {
-		t.Fatalf("with neither file: %s %q", got, warn.String())
-	}
-	if err := os.WriteFile(infraLegacyFile, []byte(twoClouds), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if got := infraDefaultFile(&warn); got != infraLegacyFile || !strings.Contains(warn.String(), "Move its fields under infrastructure:") {
-		t.Fatalf("an older infrastructure.yaml is read, with a nudge: %s %q", got, warn.String())
-	}
-	warn.Reset()
-	if err := os.WriteFile(defaultApplyFile, []byte(setupFileWithInfra), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if got := infraDefaultFile(&warn); got != defaultApplyFile || warn.Len() != 0 {
-		t.Fatalf("differently.yaml wins: %s %q", got, warn.String())
-	}
-}
-
-func TestProjectCacheDir(t *testing.T) {
+func TestInfraRenderDir(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("DIFFERENTLY_HOME", home)
-	a, b := filepath.Join(t.TempDir(), "Sandbox Demo!", "differently.yaml"), filepath.Join(t.TempDir(), "Sandbox Demo!", "differently.yaml")
-	for _, p := range []string{a, b} {
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	dirA, err := projectCacheDir(a)
-	if err != nil {
-		t.Fatal(err)
-	}
-	again, _ := projectCacheDir(a)
-	dirB, _ := projectCacheDir(b)
-	// The project ID's exact form belongs to project resolution; render needs
-	// only a stable folder per project file under <home>/cache.
-	if filepath.Dir(dirA) != filepath.Join(home, "cache") || dirA != again || dirA == dirB {
-		t.Fatalf("one stable cache per project file, two checkouts never share: %s %s %s", dirA, again, dirB)
+	dir, err := infraRenderDir(infraFile{Installation: "sandbox-eu"})
+	if err != nil || dir != filepath.Join(home, "cache", "sandbox-eu", "rendered") {
+		t.Fatalf("the installation's cache: %s %v", dir, err)
 	}
 }
 
-func TestInfraRenderWritesToTheProjectCacheByDefault(t *testing.T) {
-	t.Setenv("DIFFERENTLY_HOME", t.TempDir())
-	path := writeSetupFile(t, setupFileWithInfra)
+func TestInfraRenderWritesToTheInstallationCacheByDefault(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("DIFFERENTLY_HOME", home)
+	path := writeInfra(t, twoClouds)
 	cmd := infraRenderCmd()
 	var out bytes.Buffer
 	cmd.SetOut(&out)
@@ -537,21 +441,32 @@ func TestInfraRenderWritesToTheProjectCacheByDefault(t *testing.T) {
 	if err := cmd.Execute(); err != nil {
 		t.Fatal(err, out.String())
 	}
-	cache, _ := projectCacheDir(path)
+	cache := filepath.Join(home, "cache", "sandbox-eu", "rendered")
 	for _, rel := range []string{"gcp/main.tf", "azure/azuredeploy.json"} {
 		b, err := os.ReadFile(filepath.Join(cache, rel))
 		if err != nil || !infraGenerated(b) {
 			t.Fatalf("%s in the cache: %v", rel, err)
 		}
 	}
-	if b, _ := os.ReadFile(filepath.Join(cache, "gcp", "main.tf")); !bytes.Contains(b, []byte("from differently.yaml, target gcp")) {
-		t.Fatal("the header names the project file")
+	if b, _ := os.ReadFile(filepath.Join(cache, "gcp", "main.tf")); !bytes.Contains(b, []byte("from infrastructure.yaml, target gcp")) {
+		t.Fatal("the header names the source file")
 	}
 	if entries, _ := os.ReadDir(filepath.Dir(path)); len(entries) != 1 {
-		t.Fatal("render must write nothing next to differently.yaml by default")
+		t.Fatal("render must write nothing next to the source file by default")
 	}
 	if !strings.Contains(out.String(), "az deployment sub create") || !strings.Contains(out.String(), "gcloud infra-manager deployments apply") {
 		t.Fatalf("render prints each apply command:\n%s", out.String())
+	}
+	if strings.Contains(out.String(), "disposable") {
+		t.Fatal("native files need no state warning")
+	}
+	out.Reset()
+	cmd = infraRenderCmd()
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetArgs([]string{"-f", path, "--format", "terraform"})
+	if err := cmd.Execute(); err != nil || !strings.Contains(out.String(), "render with --dir into your repository or add a backend") {
+		t.Fatalf("Terraform modules in the cache come with a state warning: %v\n%s", err, out.String())
 	}
 }
 
@@ -603,11 +518,11 @@ func TestInfraApplyFilesDeploysTheRenderedFilesWithEachCloudsCLI(t *testing.T) {
 	clouds := newFakeClouds(t)
 	native := nativeClouds(t, clouds)
 	dir := t.TempDir()
-	f, err := readInfraFile(writeSetupFile(t, setupFileWithInfra))
+	f, err := readInfraFile(writeInfra(t, twoClouds))
 	if err != nil {
 		t.Fatal(err)
 	}
-	rendered, _, err := renderInfra(f, "differently.yaml", "", infraFormatNative)
+	rendered, _, err := renderInfra(f, "infrastructure.yaml", "", infraFormatNative)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -653,11 +568,28 @@ func TestInfraApplyFilesDeploysTheRenderedFilesWithEachCloudsCLI(t *testing.T) {
 	if err != nil || after.pending() {
 		t.Fatalf("after apply --files a diff is empty: %+v %v", after, err)
 	}
+	// Applying again deploys nothing: the clusters match their files.
+	if again := planInfraFiles(t.Context(), f, after, dir, testServiceAccount); again.pending() {
+		t.Fatalf("a second apply has nothing to do: %+v", again)
+	}
+	// Drift is deployed again, so the file wins; a present cluster without
+	// drift keeps only diff's additive steps and needs no service account.
+	drifted := after
+	drifted.Targets = slices.Clone(after.Targets)
+	drifted.Targets[0].Drift = []string{"nodes: 3, file says 2"}
+	drifted.Targets[1].Actions = []infraAction{{Description: "Install OpenSandbox"}}
+	plan = planInfraFiles(t.Context(), f, drifted, dir, testServiceAccount)
+	if !strings.HasPrefix(plan.Targets[0].Actions[0].Description, "Deploy ") || plan.Targets[1].Actions[0].Description != "Install OpenSandbox" {
+		t.Fatalf("drift is deployed, the rest finished as diff planned: %+v", plan)
+	}
+	if plan := planInfraFiles(t.Context(), f, after, dir, ""); plan.pending() {
+		t.Fatalf("matching clusters need no --service-account: %+v", plan)
+	}
 }
 
 func TestInfraApplyFilesRefusals(t *testing.T) {
 	clouds := newFakeClouds(t)
-	f, err := readInfraFile(writeSetupFile(t, setupFileWithInfra))
+	f, err := readInfraFile(writeInfra(t, twoClouds))
 	if err != nil {
 		t.Fatal(err)
 	}

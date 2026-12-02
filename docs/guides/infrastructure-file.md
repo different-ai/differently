@@ -1,78 +1,79 @@
 # Keep the clusters in a file
 
-The `infrastructure:` section of [`differently.yaml`](setup-file.md), the
-project's one version-controlled file, describes the Kubernetes clusters an
-installation runs on. The cluster, its nodes and its sandbox runtime are
-written once. Each target then says which cloud account and location
-receives that shape. Only the targets mention a cloud, so moving to another
-cloud, or adding one, is a new target, not a new file.
+`infrastructure.yaml` describes the Kubernetes clusters an installation runs
+on. The cluster, its nodes and its sandbox runtime are written once. Each
+target then says which cloud account and location receives that shape. Only
+the targets mention a cloud, so moving to another cloud, or adding one, is
+a new target, not a new file.
 
 ```bash
-differently cloud diff                # what the section lists and the clouds lack
-differently cloud apply               # print the steps
-differently cloud apply --yes         # run them
+differently cloud diff                # what the file lists and the clouds lack
+differently cloud apply --service-account SA_EMAIL        # print the steps
+differently cloud apply --service-account SA_EMAIL --yes  # run them
 ```
 
-Both commands use the `gcloud` and `az` sign-ins on your machine, the same
-ones the [install wizard](install-wizard.md) uses, and build the same
-commands as its **Create a Kubernetes cluster** and **Install OpenSandbox**
-steps. No Differently server is needed. Applying the same file again changes
-nothing, so it can run on every merge. `differently diff` and `apply`, which
-compare the rest of the file with a server, leave the section alone.
+Apply renders each target as its cloud's own deployment file, an ARM
+template for Azure and an Infrastructure Manager module for Google Cloud,
+and deploys it with `az` and `gcloud`
+([below](#deploy-through-each-clouds-deployment-service)). Then it connects
+kubectl and installs OpenSandbox. You edit and commit only
+`infrastructure.yaml`; the rendered files are generated into a cache, and
+Differently needs no OpenTofu. `--service-account` is the Google service
+account Infrastructure Manager deploys as; Azure targets need nothing extra.
 
-To deploy through each cloud's own deployment service instead,
-`differently cloud apply --files` renders the section as an ARM template and
-an Infrastructure Manager module and deploys them with `az` and `gcloud`
-([below](#render-deployment-files-for-each-cloud)). You still edit and
-commit only `differently.yaml`; Differently needs no OpenTofu.
+Both commands use the `gcloud` and `az` sign-ins on your machine, the same
+ones the [install wizard](install-wizard.md) uses. No Differently server is
+needed. Applying the same file again changes nothing, so the file can live
+in your repository next to [`differently.yaml`](setup-file.md) and the Helm
+values.
+
+`--files=false` creates what is missing with the cloud CLIs directly instead,
+the same commands as the wizard's **Create a Kubernetes cluster** and
+**Install OpenSandbox** steps, and never changes what exists
+([below](#create-directly-with---filesfalse)).
+
+These fields are moving into a `version: 2` `differently.yaml`, the
+project's one file, at its top level with `targets` keyed by name. Until
+that lands, the cloud commands read `infrastructure.yaml`.
 
 `differently cloud diff`, `apply` and `render` are not in a release yet; they
 need a CLI built from `pre-release`. Check with `differently cloud render --help`.
 
-## The section
+## The file
 
 ```yaml
-# differently.yaml
-pools: [...]                 # the rest of the setup file, unchanged
-infrastructure:
-  # Labels every resource apply creates: managed-by=differently and
-  # differently-installation=sandbox-eu. `differently cloud inventory` finds
-  # them by these labels.
-  installation: sandbox-eu
+version: 1
+# Labels every resource apply creates: managed-by=differently and
+# differently-installation=sandbox-eu. `differently cloud inventory` finds
+# them by these labels.
+installation: sandbox-eu
 
-  # The same shape on every target.
-  cluster:
-    name: differently        # default: differently
-    nodes:
-      size: standard         # small, standard or large; default: standard
-      count: 2               # default: 2
+# The same shape on every target.
+cluster:
+  name: differently        # default: differently
+  nodes:
+    size: standard         # small, standard or large; default: standard
+    count: 2               # default: 2
 
-  runtime:
-    opensandbox: true        # install the private sandbox runtime
+runtime:
+  opensandbox: true        # install the private sandbox runtime
 
-  targets:
-    - name: gcp
-      cloud: gcp
-      account: my-project            # Google Cloud project ID
-      location: us-central1-a        # a zone, or a region for a regional cluster
-      # identity: me@example.com     # gcloud account; default: the active one
-    - name: azure
-      cloud: azure
-      account: 00000000-0000-0000-0000-000000000000   # subscription ID
-      location: eastus
-      resourceGroup: differently     # default: the cluster name
-      # machineType: Standard_D4as_v5  # replaces the size class on this target
+targets:
+  - name: gcp
+    cloud: gcp
+    account: my-project            # Google Cloud project ID
+    location: us-central1-a        # a zone, or a region for a regional cluster
+    # identity: me@example.com     # gcloud account; default: the active one
+  - name: azure
+    cloud: azure
+    account: 00000000-0000-0000-0000-000000000000   # subscription ID
+    location: eastus
+    resourceGroup: differently     # default: the cluster name
+    # machineType: Standard_D4as_v5  # replaces the size class on this target
 ```
 
 A copy to start from is in
-[examples/infrastructure](../../examples/infrastructure/differently.yaml).
-The cloud commands read `./differently.yaml`, or the file named with `-f`.
-
-**Moving from `infrastructure.yaml`.** Earlier builds read the same fields
-from a separate `infrastructure.yaml` with `version: 1` at the top. That file
-still works: name it with `-f`, or leave it where `differently.yaml` is
-missing and the commands read it and say so. To move, indent its fields
-under `infrastructure:` in `differently.yaml` and drop `version`.
+[examples/infrastructure](../../examples/infrastructure/infrastructure.yaml).
 
 Size classes map to each cloud's machine type:
 
@@ -102,15 +103,15 @@ What each cloud gets:
 For each target, diff describes the cluster with `gcloud container clusters
 describe` or `az aks show` and reports one of three states:
 
-- **missing:** apply creates the cluster with the file's shape and labels,
-  connects kubectl to it and, with `runtime.opensandbox`, installs
-  OpenSandbox. A turned-off Kubernetes Engine API or an unregistered AKS
-  provider counts as missing, because the create sequence turns them on
-  first.
-- **present:** apply adds any ownership labels the cluster lacks (merging,
-  never replacing its other labels or tags), connects kubectl when there is
-  no context pointing at the cluster's endpoint, and installs OpenSandbox
-  when its server is not there. A label the cluster already has with another
+- **missing:** apply deploys the target's rendered file, which creates the
+  cluster with the file's shape and labels, then connects kubectl to it and,
+  with `runtime.opensandbox`, installs OpenSandbox.
+- **present:** a cluster that differs from the file (its location, machine
+  type or node count, listed with `~`) is deployed again, so it changes to
+  match. A cluster as the file describes is not deployed again: apply adds
+  any ownership labels the cluster lacks (merging, never replacing its other
+  labels or tags), connects kubectl when there is no context pointing at the
+  cluster's endpoint, and installs OpenSandbox when its server is not there. A label the cluster already has with another
   value, such as `managed-by=terraform`, is reported and kept. A cluster
   labelled for another `differently-installation` is left alone entirely:
   diff reports it and apply does nothing there.
@@ -119,12 +120,10 @@ describe` or `az aks show` and reports one of three states:
   still provisioning or in an error state. Diff says which, and apply does
   nothing for that target.
 
-**Apply never resizes, replaces or deletes anything.** When a present cluster's
-location, machine type or node count differs from the file, diff lists the
-difference with `~` and apply leaves the cluster as it is. Change the cluster
-with the cloud's own tools, or change the file to match. An existing Azure
-resource group may be shared, so apply uses it as it is and never rewrites its
-tags.
+An existing Azure resource group that is not labelled for this installation
+may be shared, and deploying the template would replace its tags, so apply
+leaves that target alone and says so. Use a dedicated group, or
+`--files=false`.
 
 Apply runs the targets in order. When a step fails, the rest of that target
 stops and the other targets still run. Apply then reads the clouds again and
@@ -135,43 +134,54 @@ the plan as JSON.
 Creating a cluster is billed by the cloud until you delete it, and takes
 5–15 minutes. `apply` without `--yes` only prints the steps.
 
-## Render deployment files for each cloud
+### Create directly with `--files=false`
 
-To deploy through each cloud's own deployment service, let apply render the
-section and deploy what it rendered. Each target gets a file in its cloud's
-native format, deployed by the CLI you already use for that cloud.
-**Differently needs no OpenTofu or Terraform**: `az` deploys the Azure file
-and `gcloud` the Google Cloud one.
+`differently cloud apply --files=false` runs the cloud CLIs' create commands
+instead of deploying files, and needs no service account. For a missing
+cluster it runs the create sequence (turning on a disabled Kubernetes Engine
+API or registering the AKS provider first). **It never resizes, replaces or
+deletes anything:** when a present cluster differs from the file, diff lists
+the difference and apply leaves the cluster as it is. It uses an existing
+Azure resource group as it is and never rewrites its tags, so it suits a
+shared group.
+
+## Deploy through each cloud's deployment service
+
+Apply renders the file and deploys what it rendered. Each target gets a file
+in its cloud's native format, deployed by the CLI you already use for that
+cloud. **Differently needs no OpenTofu or Terraform**: `az` deploys the
+Azure file and `gcloud` the Google Cloud one.
 
 ```bash
-differently cloud apply --files --service-account deployer@PROJECT.iam.gserviceaccount.com
-differently cloud apply --files --service-account deployer@PROJECT.iam.gserviceaccount.com --yes
+differently cloud apply --service-account deployer@PROJECT.iam.gserviceaccount.com
+differently cloud apply --service-account deployer@PROJECT.iam.gserviceaccount.com --yes
 ```
 
 The first command renders the files and lists each target's deploy; the
-second also runs them, then connects kubectl and installs OpenSandbox as
-apply does. The files are generated output, not something to edit or
-commit: they go to the project's cache,
-`~/.differently/cache/<project>/<target>/` (`DIFFERENTLY_HOME` moves the
-folder), and `<project>` is the folder of `differently.yaml` plus a hash of
-its path, so two checkouts never share one. `differently cloud render`
-writes the same files without deploying them and prints the command for
-each, if you prefer to run them yourself:
+second also runs them, then connects kubectl and installs OpenSandbox. The
+files are generated output, not something to edit or
+commit: they go to the installation's cache,
+`~/.differently/cache/<installation>/rendered/<target>/`
+(`DIFFERENTLY_HOME` moves the folder). `differently cloud render` writes the
+same files without deploying them and prints the command for each, if you
+prefer to run them yourself:
 
 ```bash
+differently cloud render
 az deployment sub create --subscription SUB --location eastus \
-  --name sandbox-eu-azure --template-file ~/.differently/cache/<project>/azure/azuredeploy.json
+  --name sandbox-eu-azure \
+  --template-file ~/.differently/cache/sandbox-eu/rendered/azure/azuredeploy.json
 gcloud infra-manager deployments apply \
   projects/PROJECT/locations/us-central1/deployments/sandbox-eu-gcp \
-  --service-account=projects/PROJECT/serviceAccounts/SA_EMAIL --local-source=~/.differently/cache/<project>/gcp
+  --service-account=projects/PROJECT/serviceAccounts/SA_EMAIL \
+  --local-source=~/.differently/cache/sandbox-eu/rendered/gcp
+differently cloud apply --yes            # connects kubectl, installs OpenSandbox
 ```
 
-`apply --files` keeps diff's refusals and adds two: a cluster labelled for
-another installation is skipped, a Google target needs `--service-account`,
-and an Azure resource group that exists without this installation's
-`differently-installation` label is left alone, because deploying the
-template would replace its tags. It never runs the create commands plain
-`apply` uses.
+Apply keeps diff's refusals (an unreadable target, a cluster labelled for
+another installation) and adds two: a Google target that needs a deploy
+needs `--service-account`, and an Azure resource group that exists without
+this installation's `differently-installation` label is left alone.
 
 | Cloud | File | Applied with | Preview first with |
 | --- | --- | --- | --- |
@@ -209,9 +219,13 @@ Teams that already run OpenTofu or Terraform can render a module for every
 target:
 
 ```bash
-differently cloud render --format terraform
+differently cloud render --format terraform --dir infra
 cd infra/azure && tofu init && tofu plan && tofu apply
 ```
+
+Render these into the repository with `--dir`, or give them a backend: the
+cache is disposable, and OpenTofu keeps its state beside the module unless a
+backend says otherwise.
 
 The Google Cloud module is the same file in both formats. The Azure module
 uses `hashicorp/azurerm ~> 5.0` with `subscription_id` from `account` and
@@ -224,7 +238,7 @@ provider builds.
 ### Determinism and ownership
 
 Teams that want the generated files reviewed too can render into the
-repository with `--dir`; rendered copies of the example are in
+repository with `--dir`; rendered copies of the example file are in
 [examples/infrastructure/infra](../../examples/infrastructure/infra/) (native)
 and [infra-terraform](../../examples/infrastructure/infra-terraform/).
 
@@ -247,27 +261,27 @@ first, then delete the file. Use `--dir` for another directory and
 `--target NAME` for one target. A target on a cloud render has no format for
 yet is skipped with a note.
 
-Two things differ from plain `apply`, which only ever adds:
+Two things differ from `apply --files=false`, which only ever adds:
 
 - **The files own what they create.** Applying them again updates resources
   to match, as each cloud's tooling always does. Review the what-if, preview
   or plan.
 - **An existing Azure resource group** gets the file's tags when the
-  template or module is applied. `apply --files` refuses a group not
-  labelled for this installation; when you run the files yourself, check
-  first (with OpenTofu, import the group:
+  template or module is applied. Apply refuses a group not labelled for
+  this installation; when you run the files yourself, check first (with
+  OpenTofu, import the group:
   `tofu import azurerm_resource_group.group /subscriptions/SUB/resourceGroups/NAME`).
-  For a shared group, prefer plain `differently cloud apply`, which never
-  rewrites a group's tags.
+  For a shared group, prefer `differently cloud apply --files=false`, which
+  never rewrites a group's tags.
 
 ## Where it fits
 
 | File | Owns | Commands |
 | --- | --- | --- |
-| `differently.yaml`, `infrastructure:` | Clusters, nodes, the OpenSandbox runtime, ownership labels | `differently cloud diff` and `apply` (`--files` through each cloud's deployment service), `differently cloud render` |
+| `infrastructure.yaml` | Clusters, nodes, the OpenSandbox runtime, ownership labels | `differently cloud diff` and `apply` (through each cloud's deployment service, or `--files=false` with the cloud CLIs directly), or `differently cloud render` and the cloud's own CLI |
 | Helm values and overrides | The control plane on a cluster, the `opensandbox` and `providers.*` pools | `helm upgrade --install`, the [GitHub Actions kit](../../deploy/github-actions/README.md), or the [install wizard](install-wizard.md)'s export |
-| [`differently.yaml`](setup-file.md), the rest | Other pools, the global policy, templates, organizations, projects, quotas | `differently diff` and `apply` |
-| `~/.differently/cache/<project>/` | Nothing of its own: rendered files, written again on every render | `differently cloud render`, `apply --files` |
+| [`differently.yaml`](setup-file.md) | Other pools, the global policy, templates, organizations, projects, quotas | `differently diff` and `apply` |
+| `~/.differently/cache/<installation>/rendered/` | Nothing of its own: rendered files, written again on every render | `differently cloud render`, `differently cloud apply` |
 
 [Which file owns what](setup-file.md#which-file-owns-what) has the details,
 including the global policy, which a stored one takes over from Helm.
@@ -290,11 +304,11 @@ labels, and `--compare` reports drift against a saved copy.
 
 | Check | Result |
 | --- | --- |
-| Plans and idempotence | Tests against a stateful fake of `gcloud`, `az`, `kubectl` and `helm`: two missing clusters planned and created with the same shape and labels, then a second diff empty and a second apply running nothing. |
+| Plans and idempotence (`--files=false`) | Tests against a stateful fake of `gcloud`, `az`, `kubectl` and `helm`: two missing clusters planned and created with the same shape and labels, then a second diff empty and a second apply running nothing. |
 | Existing clusters | Tests: a regional GKE cluster matched per-zone counts; a cluster labelled for another installation was left alone and a conflicting `managed-by` label kept; an AKS cluster with another size and count reported as drift, labels merged, kubectl connected and OpenSandbox installed, and no resize, scale, group create or delete command ran. |
 | Unreadable targets | Tests: a permission error reported with nothing applied; an unregistered AKS subscription planned with the registration first. |
-| One project file | Tests: the section reads as the standalone file does, `differently diff`/`apply` read a file with the section, an unknown field in it is an error naming the section, and an older `infrastructure.yaml` is read when `differently.yaml` is missing; render writes to the project cache by default and nothing next to `differently.yaml`; two checkouts get different caches. |
-| `apply --files` | Tests against the same fakes, with deploys that create what the rendered files describe: the ARM template deployed with `az deployment sub create`, the module with `gcloud infra-manager deployments apply` after enabling its API, then kubectl and OpenSandbox, and a second diff empty; no plain create command ran. Refused: a Google target without or with a malformed `--service-account`, an existing group not labelled for the installation (deployed once it is), another installation's cluster. |
+| The cache | Tests: render writes to `~/.differently/cache/<installation>/rendered` by default (`DIFFERENTLY_HOME` moves it) and nothing next to the source file. |
+| Apply through the deployment services (the default) | Tests against the same fakes, with deploys that create what the rendered files describe: the ARM template deployed with `az deployment sub create`, the module with `gcloud infra-manager deployments apply` after enabling its API, then kubectl and OpenSandbox, and a second diff empty and a second apply deploying nothing; no plain create command ran. A cluster with drift is deployed again; a matching one keeps only the additive steps and needs no service account. Refused: a Google target without or with a malformed `--service-account`, an existing group not labelled for the installation (deployed once it is), another installation's cluster. |
 | Real clouds, read only | On 2026-12-02 `differently cloud diff` read a real Azure subscription and reported a missing cluster with its create sequence, and reported an expired Google Cloud sign-in in the wizard's words. |
 | Rendered files | Tests, in both formats: the committed example files match what the example renders; rendering is byte-for-byte repeatable; a cluster read back from each rendered file (zonal and regional GKE, AKS in its own group with its own machine type, from the ARM template and from the module) is present with no drift and no label change, leaving only kubectl and OpenSandbox for apply; `--check` finds missing, hand-edited and stale files, including the old file after a format switch; render keeps the operator's files, never deletes a stale file and refuses to overwrite a `main.tf` or `azuredeploy.json` it did not write. |
 | Terraform modules against the providers | On 2026-12-02 with OpenTofu 1.13.11: `tofu fmt -check` and `tofu validate` passed for the example modules and a regional, large variant against `hashicorp/google` 8.12.0 and `hashicorp/azurerm` 5.15.0. CI runs the same check (`make infra-validate`). Not run on Terraform 1.5.7, Infrastructure Manager's default. |

@@ -378,17 +378,27 @@ func TestInfraReportsWhatItCannotRead(t *testing.T) {
 
 func TestInfraApplyNeedsYes(t *testing.T) {
 	clouds := newFakeClouds(t)
+	t.Setenv("DIFFERENTLY_HOME", t.TempDir())
 	path := writeInfra(t, twoClouds)
-	root := newRoot()
-	var out, errOut bytes.Buffer
-	root.SetOut(&out)
-	root.SetErr(&errOut)
-	root.SetArgs([]string{"cloud", "apply", "-f", path, "--target", "gcp"})
-	if err := root.Execute(); err != nil {
-		t.Fatal(err)
-	}
-	if len(clouds.ran) != 0 || !strings.Contains(errOut.String(), "--yes") || !strings.Contains(out.String(), "gcp (gcp demo-project): cluster differently missing") ||
-		strings.Contains(out.String(), "azure (") {
-		t.Fatalf("apply without --yes ran %v\n%s\n%s", clouds.ran, out.String(), errOut.String())
+	for _, args := range [][]string{
+		{"--service-account", testServiceAccount}, // the default: deploy the rendered file
+		{"--files=false"},                         // create with the cloud CLIs directly
+	} {
+		root := newRoot()
+		var out, errOut bytes.Buffer
+		root.SetOut(&out)
+		root.SetErr(&errOut)
+		root.SetArgs(append([]string{"cloud", "apply", "-f", path, "--target", "gcp"}, args...))
+		if err := root.Execute(); err != nil {
+			t.Fatal(err)
+		}
+		if len(clouds.ran) != 0 || !strings.Contains(errOut.String(), "--yes") || !strings.Contains(out.String(), "gcp (gcp demo-project): cluster differently missing") ||
+			strings.Contains(out.String(), "azure (") {
+			t.Fatalf("apply %v without --yes ran %v\n%s\n%s", args, clouds.ran, out.String(), errOut.String())
+		}
+		deploys := strings.Contains(out.String(), "gcloud infra-manager deployments apply")
+		if deploys != (args[0] != "--files=false") || deploys == strings.Contains(out.String(), "gcloud container clusters create") {
+			t.Fatalf("apply %v planned the wrong steps:\n%s", args, out.String())
+		}
 	}
 }

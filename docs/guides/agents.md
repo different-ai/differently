@@ -278,10 +278,12 @@ See [Get a cloud ready from the wizard](install-wizard.md#get-a-cloud-ready-from
 
 On a build that has `differently cloud diff` (check its `--help`), when
 the person wants the clusters kept in their repository, or the same
-cluster on more than one cloud, add an `infrastructure:` section with a target
-per project or subscription to `differently.yaml` and run `differently cloud diff`. Show the plan, and
+cluster on more than one cloud, write `infrastructure.yaml` with a target per
+project or subscription and run `differently cloud diff`. Show the plan, and
 confirm before `differently cloud apply --yes`, which creates billable
-clusters. Apply never resizes or deletes; it reports drift.
+clusters. Apply deploys each cloud's own deployment file (Google Cloud
+targets need `--service-account`), so a cluster that differs from the file
+is changed to match; `--files=false` only adds and reports drift instead.
 See [Keep the clusters in a file](infrastructure-file.md).
 
 For a terminal walkthrough, use these steps:
