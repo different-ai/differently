@@ -101,7 +101,7 @@ agent that can run commands:
 
 ```text
 Read https://different-ai.github.io/differently/agents.txt. Install Differently,
-run the local hello-world example, and show me what worked.
+open the local management console in my browser, and guide me through setup.
 ```
 
 **From your code** ([TypeScript](sdk/typescript), [Python](sdk/python),

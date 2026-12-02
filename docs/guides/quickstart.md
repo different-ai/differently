@@ -5,11 +5,11 @@ commands, no account, no cluster, no database. New to the project?
 [Differently explained](../explainer.md) is the five-minute version of what
 it is.
 
-Using a coding agent? Paste this into it and skip the rest of the page:
+To open the setup interface with a coding agent, paste this prompt.
 
 ```text
 Read https://different-ai.github.io/differently/agents.txt. Install Differently,
-run the local hello-world example, and show me what worked.
+open the local management console in my browser, and guide me through setup.
 ```
 
 ## 1. Install
