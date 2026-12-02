@@ -44,8 +44,9 @@ func TestDemoLaunchSharesPolicyPlacementStartupAndCleanup(t *testing.T) {
 	var creates, stops, prepared atomic.Int32
 	sandbox := api.Sandbox{
 		ID: "sbx-fixture", Pool: "azure", Region: "eastus", Status: api.StatusRunning,
-		Labels:   map[string]string{demoLabel: "sample-web"},
-		Decision: &api.PlacementDecision{Selected: &api.RuntimeSelection{RuntimeClass: "container"}},
+		Labels: map[string]string{demoLabel: "sample-web"},
+		Decision: &api.PlacementDecision{Selected: &api.RuntimeSelection{RuntimeClass: "kubernetes",
+			EffectiveCapabilities: []string{"isolation.container"}}},
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/admin/demos", func(w http.ResponseWriter, _ *http.Request) { writeLocalJSON(w, catalog) })
@@ -127,7 +128,7 @@ func TestDemoLaunchSharesPolicyPlacementStartupAndCleanup(t *testing.T) {
 		t.Fatalf("start result: %+v %v", start, err)
 	}
 	result, err := demoOutput(ctx, c, sandbox.ID)
-	if err != nil || result.Isolation != "container" || result.Link == nil ||
+	if err != nil || result.Isolation != "container" || result.Runtime != "kubernetes" || result.Link == nil ||
 		result.Link.URL != "https://run.example.test/viewer.html?__dly_access=fixture" || prepared.Load() != 1 {
 		t.Fatalf("result: %+v %v", result, err)
 	}

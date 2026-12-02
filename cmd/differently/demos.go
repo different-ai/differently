@@ -39,6 +39,7 @@ type demoResult struct {
 	Title     string       `json:"title"`
 	Sandbox   *api.Sandbox `json:"sandbox,omitempty"`
 	Isolation string       `json:"isolation,omitempty"`
+	Runtime   string       `json:"runtimeClass,omitempty"`
 	Phase     string       `json:"phase,omitempty"`
 	Action    demoAction   `json:"action"`
 	Link      *api.PortURL `json:"link,omitempty"`
@@ -307,7 +308,20 @@ func demoOutput(ctx context.Context, c *client.Client, id string) (demoResult, e
 	}
 	out := demoResult{ID: d.ID, Title: d.Title, Action: demoReadyAction(d), Sandbox: &sb}
 	if sb.Decision != nil && sb.Decision.Selected != nil {
-		out.Isolation = sb.Decision.Selected.RuntimeClass
+		selected := sb.Decision.Selected
+		out.Runtime = selected.RuntimeClass
+		var isolation []string
+		for _, reported := range []struct{ capability, label string }{
+			{adapter.FeatureContainer, "container"}, {adapter.FeatureMicroVM, "microVM"}, {adapter.FeatureNoIsolation, "unisolated"},
+		} {
+			if slices.Contains(selected.EffectiveCapabilities, reported.capability) {
+				isolation = append(isolation, reported.label)
+			}
+		}
+		out.Isolation = "unreported"
+		if len(isolation) == 1 {
+			out.Isolation = isolation[0]
+		}
 	}
 	if sb.Status != api.StatusRunning {
 		return out, nil

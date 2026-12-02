@@ -78,7 +78,8 @@ function render(data) {
     ["Sandbox ID", sandbox.id],
     ["Pool", sandbox.pool],
     ["Region", sandbox.region],
-    ["Runtime or isolation", data.isolation],
+    ["Runtime", data.runtimeClass],
+    ["Isolation", data.isolation],
     ["Expires", sandbox.expiresAt && new Date(sandbox.expiresAt).toLocaleString()],
   ]) {
     if (value) facts.append(element("dt", label), element("dd", value));
