@@ -8,9 +8,8 @@ it is.
 Using a coding agent? Paste this into it and skip the rest of the page:
 
 ```text
-Read https://different-ai.github.io/differently/agents.txt and follow it:
-install Differently on this machine, start it in dev mode, run one sandbox to
-prove it works, then show me how to create a sandbox from my code.
+Read https://different-ai.github.io/differently/agents.txt. Install Differently,
+run the local hello-world example, and show me what worked.
 ```
 
 ## 1. Install
@@ -26,6 +25,8 @@ If the script says `~/.local/bin` is not on your `PATH`, run the `export`
 line it prints.
 
 Other ways to get them:
+
+- **Homebrew:** `brew install different-ai/tap/differently` installs both programs.
 
 - **By hand.** Download the archive for your machine from the
   [releases page](https://github.com/different-ai/differently/releases) and

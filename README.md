@@ -100,9 +100,8 @@ connected pools, preview placement and give you a prompt to copy for an agent.
 agent that can run commands:
 
 ```text
-Read https://different-ai.github.io/differently/agents.txt and follow it:
-install Differently on this machine, start it in dev mode, run one sandbox to
-prove it works, then show me how to create a sandbox from my code.
+Read https://different-ai.github.io/differently/agents.txt. Install Differently,
+run the local hello-world example, and show me what worked.
 ```
 
 **From your code** ([TypeScript](sdk/typescript), [Python](sdk/python),

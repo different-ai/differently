@@ -252,7 +252,20 @@ func raw(method, path string, body any) error {
 
 // newRoot builds the command tree. Building it also resets the global flags.
 func newRoot() *cobra.Command {
-	root := &cobra.Command{Use: "differently", Short: "Differently: your infrastructure, your rules, one API", SilenceUsage: true, SilenceErrors: true, Version: version.Version}
+	root := &cobra.Command{
+		Use:   "differently",
+		Short: "Differently: your infrastructure, your rules, one API",
+		Long: `Use Differently from the terminal or open the local console in your browser.
+
+  differently doctor            Check the server and your credentials
+  differently summary -o json   Read service health and pools in the terminal
+  differently setup --help      Find Helm, provider and storage setup commands
+  differently console           Open the local console to review and manage it
+
+End-to-end instructions for you or your agent:
+https://different-ai.github.io/differently/agents.txt`,
+		SilenceUsage: true, SilenceErrors: true, Version: version.Version,
+	}
 	root.PersistentFlags().StringVar(&flagURL, "url", "", "API URL (env DIFFERENTLY_URL)")
 	root.PersistentFlags().StringVar(&flagKey, "api-key", "", "API key (env DIFFERENTLY_API_KEY)")
 	root.PersistentFlags().StringVar(&flagProject, "project", "", "project ID for org/operator keys (env DIFFERENTLY_PROJECT; default: the one login or admin org create saved for this server)")
