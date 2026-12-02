@@ -92,6 +92,20 @@ that covers it, and say in the PR what did not run.
 - Interfaces: `internal/dashboard` (the built-in dashboard), `console/` (the
   separate admin app, static or on Node with sign-in), `site/` (the website;
   its docs sync from `docs/**`).
+- The install wizard: `differently setup install` (`cmd/differently/install_wizard.go`
+  for discovery, plan and deploy, `console_install.go` for its routes,
+  `localadmin/install.{html,js,css}` for the page,
+  [guide](docs/guides/install-wizard.md)). Its job is to remove blockers, not
+  report them: when a cloud is not ready, discovery explains the cloud's own
+  reason and offers a step (`install_cluster.go`: enable the GKE API,
+  register AKS, install the GKE auth plugin, connect kubectl, create a
+  cluster), and `differently setup install prepare` runs the same steps from
+  the terminal. A new blocker gets a step there, not a message telling people
+  to go elsewhere. The server runs only a step discovery offers again for the
+  same account and builds every command itself; the browser never sends one.
+  Creating cloud resources is billable: tests fake the CLIs, and a live run
+  needs the owner's OK. The `install-wizard` skill in `.claude/skills` has
+  the recipe.
 - The setup file: `cmd/differently/apply.go` and `apply_tenancy.go`
   (`differently diff` and `apply`: pools, policies, templates,
   organizations, projects and quotas from `differently.yaml`,

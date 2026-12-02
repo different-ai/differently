@@ -40,6 +40,10 @@ type installTarget struct {
 	Context       string   `json:"context"`
 	Installations []string `json:"installations,omitempty"`
 	KVM           string   `json:"kvm,omitempty"`
+	// Runtime is "ready" when the cluster has the OpenSandbox server the
+	// default plan reaches, "missing" when kubectl says it has none, and
+	// empty when it was not checked.
+	Runtime string `json:"runtime,omitempty"`
 }
 
 type installHost struct {
@@ -54,6 +58,7 @@ type installHost struct {
 	ZoneDiscovery bool             `json:"zoneDiscovery,omitempty"`
 	Message       string           `json:"message,omitempty"`
 	Targets       []installTarget  `json:"targets"`
+	Fixes         []installFix     `json:"fixes,omitempty"`
 }
 
 type installAccount struct {
@@ -131,6 +136,7 @@ func installCloudHost(ctx context.Context, cloud string, selected installCloudSe
 		FQDN              string `json:"fqdn"`
 		PrivateFQDN       string `json:"privateFqdn"`
 		Endpoint          string `json:"endpoint"`
+		ResourceGroup     string `json:"resourceGroup"`
 	}
 	switch cloud {
 	case "azure":
@@ -155,9 +161,22 @@ func installCloudHost(ctx context.Context, cloud string, selected installCloudSe
 		host.Message = "Select a deployment project or subscription."
 		return host
 	}
-	if err != nil || json.Unmarshal([]byte(list), &clusters) != nil {
-		host.Message = "Could not list Kubernetes clusters. Check your access to the selected destination or sign in again."
+	if err == nil && json.Unmarshal([]byte(list), &clusters) != nil {
+		err = fmt.Errorf("the cloud CLI returned an unreadable cluster list")
+	}
+	if err != nil {
+		installListProblem(&host, err)
+		// Creating a cluster first enables the API or registers the
+		// provider, so it is offered whenever that was the only problem.
+		if len(host.Fixes) > 0 {
+			host.Fixes = append(host.Fixes, installCreateFix(host))
+		}
 		return host
+	}
+	if _, err := toolLook("gke-gcloud-auth-plugin"); err != nil && cloud == "gcp" {
+		host.Fixes = append(host.Fixes, installFix{ID: fixAuthPlugin, Label: "Install the GKE auth plugin",
+			Detail:   "kubectl needs gke-gcloud-auth-plugin to reach GKE clusters. Runs gcloud components install; if your gcloud came from a package manager, install the plugin with it instead.",
+			Commands: [][]string{{"gcloud", "components", "install", "gke-gcloud-auth-plugin", "--quiet"}}})
 	}
 	kubeContexts, _ := toolRun(ctx, "kubectl", "config", "get-contexts", "-o", "name")
 	contexts := strings.Fields(kubeContexts)
@@ -170,6 +189,13 @@ func installCloudHost(ctx context.Context, cloud string, selected installCloudSe
 			kubeContext = strings.Join([]string{"gke", host.Account, cluster.Location, cluster.Name}, "_")
 		}
 		if !slices.Contains(contexts, kubeContext) {
+			if installNamePart.MatchString(cluster.Name) && installNamePart.MatchString(cluster.Location) &&
+				(cloud == "gcp" || installGroupName.MatchString(cluster.ResourceGroup)) {
+				host.Fixes = append(host.Fixes, installFix{ID: fixConnect, Label: "Connect kubectl to " + cluster.Name,
+					Detail:  "Adds credentials for " + cluster.Name + " (" + cluster.Location + ") to your kubeconfig so the wizard can deploy to it.",
+					Cluster: cluster.Name, Location: cluster.Location,
+					Commands: [][]string{installConnectCommand(host, cluster.Name, cluster.Location, cluster.ResourceGroup)}})
+			}
 			continue
 		}
 		rawEndpoint, err := toolRun(ctx, "kubectl", "config", "view", "--context", kubeContext, "--minify", "-o", "jsonpath={.clusters[0].cluster.server}")
@@ -197,6 +223,11 @@ func installCloudHost(ctx context.Context, cloud string, selected installCloudSe
 					}
 				}
 			}
+			if _, err := toolRun(ctx, "kubectl", "--context", kubeContext, "-n", "opensandbox-system", "get", "service", "opensandbox-server", "-o", "name"); err == nil {
+				target.Runtime = "ready"
+			} else if strings.Contains(strings.ToLower(err.Error()), "notfound") || strings.Contains(strings.ToLower(err.Error()), "not found") {
+				target.Runtime = "missing"
+			}
 			listed, _ := toolRun(ctx, "helm", "list", "--kube-context", kubeContext, "--all-namespaces", "-o", "json")
 			var releases []struct{ Name, Namespace, Chart, Status string }
 			if json.Unmarshal([]byte(listed), &releases) == nil {
@@ -213,10 +244,15 @@ func installCloudHost(ctx context.Context, cloud string, selected installCloudSe
 		host.Message = "Install Helm to deploy."
 	} else if _, err := toolLook("kubectl"); err != nil {
 		host.Message = "Install kubectl and configure a Kubernetes context."
+	} else if len(host.Targets) == 0 && slices.ContainsFunc(host.Fixes, func(f installFix) bool { return f.ID == fixConnect }) {
+		host.Message = "Found clusters that kubectl is not connected to yet. Connect one to deploy there."
 	} else if len(host.Targets) == 0 {
-		host.Message = "Use a running cluster with credentials in kubectl, or export a plan for another machine."
+		host.Message = "No running Kubernetes cluster in " + installAccountLabel(host) + ". Create one here, or export a plan for another machine."
 	} else {
 		host.Ready, host.Message = true, "Kubernetes target available"
+	}
+	if len(host.Targets) == 0 {
+		host.Fixes = append(host.Fixes, installCreateFix(host))
 	}
 	return host
 }
@@ -939,5 +975,6 @@ func installWizardCmd() *cobra.Command {
 		}
 		root.AddCommand(action)
 	}
+	root.AddCommand(installFixCmd())
 	return root
 }
