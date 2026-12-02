@@ -24,6 +24,9 @@ type WorkspaceStorageRequest struct {
 	ClientID           string
 	ServiceAccount     string
 	Namespace          string
+	RoleARN            string
+	Cluster            string
+	ClusterRegion      string
 	Create             bool
 	GrantRuntimeAccess bool
 }
@@ -57,8 +60,8 @@ func NewWorkspaceStorage() *WorkspaceStorage {
 		if err != nil {
 			var exit *exec.ExitError
 			if errors.As(err, &exit) {
-				if code := cloudFailureCode.FindSubmatch(exit.Stderr); len(code) == 2 {
-					return "", fmt.Errorf("%s %s (%s): %w", program, strings.Join(args[:2], " "), code[1], err)
+				if code := cloudFailureCode.FindSubmatch(exit.Stderr); len(code) == 3 {
+					return "", fmt.Errorf("%s %s (%s%s): %w", program, strings.Join(args[:2], " "), code[1], code[2], err)
 				}
 			}
 			return "", fmt.Errorf("%s %s: %w", program, strings.Join(args[:2], " "), err)
@@ -68,7 +71,7 @@ func NewWorkspaceStorage() *WorkspaceStorage {
 }
 
 var (
-	cloudFailureCode   = regexp.MustCompile(`(?m)^ERROR: \(([A-Za-z][A-Za-z0-9]+)\)`)
+	cloudFailureCode   = regexp.MustCompile(`(?m)^(?:ERROR: \(([A-Za-z][A-Za-z0-9]+)\)|\s*An error occurred \(([A-Za-z][A-Za-z0-9.]+)\))`)
 	storageAccountName = regexp.MustCompile(`^[a-z0-9]{3,24}$`)
 	storageGroupName   = regexp.MustCompile(`^[a-zA-Z0-9_.()-]{1,90}$`)
 	storageLocation    = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9-]*$`)
@@ -97,6 +100,10 @@ func (m *WorkspaceStorage) Plan(ctx context.Context, r WorkspaceStorageRequest) 
 	case "gcs":
 		err = m.gcsWorkspace(ctx, r, &p)
 	case "s3":
+		if r.Storage.AWSIdentity != "" {
+			err = m.awsWorkspace(ctx, r, &p)
+			break
+		}
 		p.Scope, p.Target = "Operator-managed S3-compatible service", r.Storage.Endpoint+"/"+r.Storage.Bucket
 		if p.Location == "" {
 			p.Location = "us-east-1"
@@ -105,7 +112,7 @@ func (m *WorkspaceStorage) Plan(ctx context.Context, r WorkspaceStorageRequest) 
 		p.Identity = []string{"Server credential reference " + r.Storage.CredentialRef + " with list, read, write and delete access limited to the workspace prefix."}
 		p.Retention = append(p.Retention, "Review the endpoint's existing lifecycle, versioning and retention policy with its owner.")
 	default:
-		err = errors.New("choose azure, gcs or s3")
+		err = errors.New("choose azure, gcs, s3 or aws")
 	}
 	if err != nil {
 		return p, err
@@ -125,9 +132,12 @@ func (m *WorkspaceStorage) Apply(ctx context.Context, p WorkspaceStoragePlan) er
 }
 
 func (m *WorkspaceStorage) read(ctx context.Context, out any, program string, args ...string) error {
-	if program == "az" {
+	switch program {
+	case "az":
 		args = append(args, "--only-show-errors", "--output", "json")
-	} else {
+	case "aws":
+		args = append(args, "--output", "json", "--no-cli-pager")
+	default:
 		args = append(args, "--quiet", "--format=json")
 	}
 	raw, err := m.run(ctx, program, args...)
@@ -141,9 +151,12 @@ func (m *WorkspaceStorage) read(ctx context.Context, out any, program string, ar
 }
 
 func (p *WorkspaceStoragePlan) action(description, program string, args ...string) {
-	if program == "az" {
+	switch program {
+	case "az":
 		args = append(args, "--only-show-errors", "--output", "none")
-	} else {
+	case "aws":
+		args = append(args, "--output", "json", "--no-cli-pager")
+	default:
 		args = append(args, "--quiet")
 	}
 	p.Actions = append(p.Actions, WorkspaceStorageAction{description, program, args})

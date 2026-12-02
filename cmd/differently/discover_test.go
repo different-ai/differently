@@ -226,6 +226,7 @@ func TestDiscoverRunsOnlyReadOnlyCommands(t *testing.T) {
 		"gcloud version ", "gcloud config list ", "gcloud container clusters list ",
 		"kubectl version --client ", "kubectl config current-context", "kubectl config get-contexts ", "kubectl --request-timeout=5s get crd ",
 		"helm version ", "az version ", "az account show ", "aws --version",
+		"aws sts get-caller-identity ", "aws configure get region", "aws eks list-clusters ",
 	}
 	run, look := toolRun, toolLook
 	t.Cleanup(func() { toolRun, toolLook = run, look })
@@ -251,6 +252,64 @@ func TestDiscoverRunsOnlyReadOnlyCommands(t *testing.T) {
 		}
 		if !ok {
 			t.Errorf("discover ran a command that is not on the read-only list: %s", line)
+		}
+	}
+}
+
+func TestDiscoverFindsEKSClusters(t *testing.T) {
+	fakeTools(t, []string{"aws", "kubectl"}, map[string]string{
+		"aws --version": "aws-cli/2.31.4 Python/3.13.7 Darwin/25.5.0 exe/arm64\n",
+		"aws sts get-caller-identity --output json --no-cli-pager":              `{"Account": "123456789012", "Arn": "arn:aws:iam::123456789012:user/dev"}`,
+		"aws configure get region":                                              "eu-west-1\n",
+		"aws eks list-clusters --region eu-west-1 --output json --no-cli-pager": `{"clusters": ["sandboxes", "batch"]}`,
+		"kubectl version --client -o json":                                      `{"clientVersion": {"gitVersion": "v1.37.0"}}`,
+		"kubectl config current-context":                                        "arn:aws:eks:eu-west-1:123456789012:cluster/sandboxes\n",
+		"kubectl config get-contexts -o name":                                   "arn:aws:eks:eu-west-1:123456789012:cluster/sandboxes\n",
+		"kubectl --request-timeout=5s get crd -o name":                          "customresourcedefinition.apiextensions.k8s.io/batchsandboxes.sandbox.opensandbox.io\n",
+	})
+	d := discover(context.Background())
+	tools := map[string]toolFinding{}
+	for _, tool := range d.Tools {
+		tools[tool.Name] = tool
+	}
+	if got := tools["aws"]; got.Version != "2.31.4" || got.PointedAt != "account 123456789012, region eu-west-1" || got.Note != "" {
+		t.Errorf("aws = %+v", got)
+	}
+	var found []string
+	for _, f := range d.Found {
+		found = append(found, f.Kind+"="+f.Name+" ("+f.Detail+")")
+	}
+	if all := strings.Join(found, "\n"); !strings.Contains(all, "EKS cluster=sandboxes (eu-west-1)") || !strings.Contains(all, "EKS cluster=batch (eu-west-1)") {
+		t.Errorf("found:\n%s", all)
+	}
+	if want := "Look inside EKS cluster batch | Register the OpenSandbox on arn:aws:eks:eu-west-1:123456789012:cluster/sandboxes as a private pool"; whats(d) != want {
+		t.Errorf("possible = %q", whats(d))
+	}
+	if next := d.Possible[0].Next; !strings.HasPrefix(next, "aws eks update-kubeconfig --name batch --region eu-west-1") {
+		t.Errorf("next = %q", next)
+	}
+}
+
+func TestDiscoverAWSWithoutClustersOrSignIn(t *testing.T) {
+	fakeTools(t, []string{"aws"}, map[string]string{
+		"aws --version": "aws-cli/2.31.4 Python/3.13.7\n",
+		"aws sts get-caller-identity --output json --no-cli-pager":              `{"Account": "123456789012", "Arn": "arn:aws:iam::123456789012:user/dev"}`,
+		"aws configure get region":                                              "us-east-2\n",
+		"aws eks list-clusters --region us-east-2 --output json --no-cli-pager": `{"clusters": []}`,
+	})
+	d := discover(context.Background())
+	if got := whats(d); got != "Run Differently on two EC2 instances in account 123456789012" || !strings.HasSuffix(d.Possible[0].Next, "deploy/aws-vms/") {
+		t.Errorf("possible = %q", got)
+	}
+
+	fakeTools(t, []string{"aws"}, map[string]string{
+		"aws --version": "aws-cli/2.31.4 Python/3.13.7\n",
+		"aws sts get-caller-identity --output json --no-cli-pager": "ERR:Error when retrieving token from sso: Token has expired and refresh failed",
+	})
+	d = discover(context.Background())
+	for _, tool := range d.Tools {
+		if tool.Name == "aws" && tool.Note != "the sign-in has expired; run: aws sso login" {
+			t.Errorf("aws note = %q", tool.Note)
 		}
 	}
 }

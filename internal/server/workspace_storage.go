@@ -38,11 +38,18 @@ func (s *Server) workspaceObjects(ctx context.Context, cfg config.WorkspaceConfi
 	case "gcs":
 		return workspace.NewGCS(ctx, cfg.Bucket, prefix, cfg.Signer)
 	default:
-		return s.workspaceS3(cfg, prefix)
+		return s.workspaceS3(ctx, cfg, prefix)
 	}
 }
 
-func (s *Server) workspaceS3(cfg config.WorkspaceConfig, prefix string) (workspace.Objects, error) {
+func (s *Server) workspaceS3(ctx context.Context, cfg config.WorkspaceConfig, prefix string) (workspace.Objects, error) {
+	region := cfg.Region
+	if region == "" {
+		region = "us-east-1"
+	}
+	if cfg.AWSIdentity == "default" {
+		return workspace.NewAWSS3(ctx, cfg.Endpoint, region, cfg.Bucket, prefix)
+	}
 	if strings.HasPrefix(cfg.CredentialRef, "secret:") && s.Secrets == nil {
 		return nil, fmt.Errorf("workspace storage requires the secrets sealing key")
 	}
@@ -53,10 +60,6 @@ func (s *Server) workspaceS3(cfg config.WorkspaceConfig, prefix string) (workspa
 	}
 	if err != nil || json.Unmarshal([]byte(value), &cred) != nil || cred.AccessKey == "" || cred.SecretKey == "" {
 		return nil, fmt.Errorf("cannot load workspace storage credential as JSON with accessKey and secretKey")
-	}
-	region := cfg.Region
-	if region == "" {
-		region = "us-east-1"
 	}
 	return workspace.NewS3(cfg.Endpoint, region, cfg.Bucket, prefix, cred.AccessKey, cred.SecretKey), nil
 }

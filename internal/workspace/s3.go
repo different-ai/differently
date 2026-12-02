@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
@@ -25,14 +26,36 @@ type S3 struct {
 	prefix  string
 }
 
+// NewS3 uses static keys. An empty endpoint selects Amazon S3 in the region.
 func NewS3(endpoint, region, bucket, prefix, access, secret string) *S3 {
-	client := s3.New(s3.Options{
-		BaseEndpoint: aws.String(endpoint), Region: region, UsePathStyle: true,
-		Credentials:                credentials.NewStaticCredentialsProvider(access, secret, ""),
+	return newS3(endpoint, region, bucket, prefix, credentials.NewStaticCredentialsProvider(access, secret, ""))
+}
+
+// NewAWSS3 uses the AWS SDK's default credential chain: environment, shared
+// configuration, EKS Pod Identity or IRSA web identity, and the instance role.
+// Temporary credentials are renewed well before they expire, so a presigned
+// URL always outlives its transfer window.
+func NewAWSS3(ctx context.Context, endpoint, region, bucket, prefix string) (*S3, error) {
+	cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion(region),
+		awsconfig.WithCredentialsCacheOptions(func(o *aws.CredentialsCacheOptions) { o.ExpiryWindow = 2 * transferLifetime }))
+	if err != nil || cfg.Credentials == nil {
+		return nil, errors.New("cannot load AWS credentials for workspace storage")
+	}
+	return newS3(endpoint, region, bucket, prefix, cfg.Credentials), nil
+}
+
+func newS3(endpoint, region, bucket, prefix string, creds aws.CredentialsProvider) *S3 {
+	options := s3.Options{
+		Region: region, Credentials: creds,
 		RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired,
 		ResponseChecksumValidation: aws.ResponseChecksumValidationWhenRequired,
 		HTTPClient:                 storageHTTPClient(),
-	})
+	}
+	// S3-compatible services are addressed by path; Amazon S3 by virtual host.
+	if endpoint != "" {
+		options.BaseEndpoint, options.UsePathStyle = aws.String(endpoint), true
+	}
+	client := s3.New(options)
 	return &S3{client: client, presign: s3.NewPresignClient(client), bucket: bucket, prefix: strings.Trim(prefix, "/") + "/"}
 }
 

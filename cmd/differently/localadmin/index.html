@@ -41,7 +41,7 @@
 
   </section>
   <section id="cloud" class="cloud-page" hidden>
-    <div class="ds-header"><div><h1>Cloud resources</h1><p>Infrastructure visible through your Azure and Google Cloud sign-ins.</p></div>
+    <div class="ds-header"><div><h1>Cloud resources</h1><p>Infrastructure visible through your Azure, AWS and Google Cloud sign-ins.</p></div>
       <button type="button" class="ds-refresh" id="cloud-scan">Refresh inventory</button></div>
     <p class="cloud-time" id="cloud-status" role="status"></p>
     <div id="inventory"></div>
@@ -67,6 +67,11 @@
           <div class="cloud-fields" id="azure-fields" hidden>
             <label>Subscription ID<input id="secret-sub" placeholder="Subscription UUID" required disabled></label>
             <label>Vault name<input id="secret-vault" placeholder="team-sandbox-vault" required disabled></label></div></div>
+        <div class="cloud-target"><label class="check"><input type="checkbox" id="use-aws"> AWS Secrets Manager</label>
+          <div class="cloud-fields" id="aws-fields" hidden>
+            <label>Account ID<input id="secret-aws-account" placeholder="123456789012" inputmode="numeric" required disabled></label>
+            <label>Region<input id="secret-aws-region" placeholder="us-east-1" required disabled></label>
+            <p class="tag">The AWS CLI must be signed in to this account. New secrets are tagged for discovery; existing secrets keep their settings.</p></div></div>
         <div class="cloud-target"><label class="check"><input type="checkbox" id="use-gcp"> Google Secret Manager</label>
           <div class="cloud-fields" id="gcp-fields" hidden><label>Project ID or number<input id="secret-project" placeholder="team-sandbox" required disabled></label>
             <p class="tag">New secrets use automatic replication.</p></div></div>

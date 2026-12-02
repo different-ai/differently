@@ -20,6 +20,8 @@ import (
 type Manager struct {
 	run    func(context.Context, string, ...string) (string, error)
 	client *http.Client
+	// awsBaseURL replaces the Secrets Manager endpoint in tests.
+	awsBaseURL string
 }
 
 func New() *Manager {
@@ -40,6 +42,8 @@ type PublishRequest struct {
 	Subscription string `json:"subscription,omitempty"`
 	Vault        string `json:"vault,omitempty"`
 	Project      string `json:"project,omitempty"`
+	AWSAccount   string `json:"awsAccount,omitempty"`
+	AWSRegion    string `json:"awsRegion,omitempty"`
 }
 
 type Receipt struct {
@@ -61,7 +65,7 @@ var (
 const MaxSecretBytes = 64 << 10
 
 func (r PublishRequest) validate() error {
-	if r.Subscription == "" && r.Vault == "" && r.Project == "" {
+	if r.Subscription == "" && r.Vault == "" && r.Project == "" && r.AWSAccount == "" && r.AWSRegion == "" {
 		return errors.New("select a cloud destination")
 	}
 	if len(r.Value) == 0 || len(r.Value) > MaxSecretBytes || !utf8.ValidString(r.Value) {
@@ -78,6 +82,14 @@ func (r PublishRequest) validate() error {
 	if r.Project != "" && (!projectID.MatchString(r.Project) || !googleName.MatchString(r.Name)) {
 		return errors.New("enter a Google Cloud project ID or number and a valid Secret Manager name")
 	}
+	if r.AWSAccount != "" || r.AWSRegion != "" {
+		if !awsAccount.MatchString(r.AWSAccount) || !awsRegion.MatchString(r.AWSRegion) {
+			return errors.New("enter a 12-digit AWS account ID and a region such as us-east-1")
+		}
+		if !awsSecretName.MatchString(r.Name) {
+			return errors.New("AWS Secrets Manager accepts a name of 1 to 512 letters, digits or /_+=.@- characters")
+		}
+	}
 	return nil
 }
 
@@ -90,6 +102,9 @@ func (m *Manager) Publish(ctx context.Context, r PublishRequest) ([]Receipt, err
 	var result []Receipt
 	if r.Vault != "" {
 		result = append(result, m.azureSecret(ctx, r))
+	}
+	if r.AWSAccount != "" {
+		result = append(result, m.awsSecret(ctx, r))
 	}
 	if r.Project != "" {
 		result = append(result, m.googleSecret(ctx, r))

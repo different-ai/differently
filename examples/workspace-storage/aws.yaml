@@ -1,0 +1,13 @@
+config:
+  workspaces:
+    driver: s3
+    bucket: differently-workspaces-example
+    prefix: differently-workspaces
+    region: us-east-2
+    awsIdentity: default
+serviceAccount:
+  name: differently
+networkPolicy:
+  server:
+    egress:
+      eksPodIdentity: true

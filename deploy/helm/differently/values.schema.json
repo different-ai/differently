@@ -166,11 +166,15 @@
           "allOf": [
             {"if": {"required": ["driver"], "properties": {"driver": {"const": "azure"}}}, "then": {"required": ["endpoint"]}},
             {"if": {"required": ["driver"], "properties": {"driver": {"const": "gcs"}}}, "then": {"required": ["signer"]}},
-            {"if": {"properties": {"driver": {"const": "s3"}}}, "then": {"required": ["endpoint", "credentialRef"]}}
+            {"if": {"properties": {"driver": {"const": "s3"}}}, "then": {"allOf": [
+              {"anyOf": [{"required": ["credentialRef"]}, {"required": ["awsIdentity"]}]},
+              {"anyOf": [{"required": ["endpoint"]}, {"required": ["region"]}]}
+            ]}}
           ],
           "properties": {
             "driver": {"type": "string", "enum": ["s3", "azure", "gcs"]},
             "azureIdentity": {"type": "string", "enum": ["default", "workload"]},
+            "awsIdentity": {"type": "string", "enum": ["default"]},
             "signer": {"type": "string", "minLength": 1},
             "endpoint": {"type": "string", "pattern": "^https?://"},
             "bucket": {"type": "string", "minLength": 1},
@@ -684,6 +688,8 @@
                 "providerCIDRs": {"type": "array", "items": {"type": "string"}, "minItems": 1},
                 "runtimeProviders": {"type": "boolean"},
                 "gkeWorkloadIdentity": {"type": "boolean"},
+                "eksPodIdentity": {"type": "boolean"},
+                "awsInstanceMetadata": {"type": "boolean"},
                 "opensandbox": {
                   "type": "object",
                   "additionalProperties": false,

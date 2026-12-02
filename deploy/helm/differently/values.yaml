@@ -642,6 +642,12 @@ networkPolicy:
       runtimeProviders: false
       # Let the server authenticate to Google Cloud through GKE's metadata server.
       gkeWorkloadIdentity: false
+      # Let the server get AWS credentials from the EKS Pod Identity Agent.
+      eksPodIdentity: false
+      # Let the server get the EC2 instance role from the instance metadata
+      # service. Only for awsIdentity default on nodes whose role the server
+      # should use; it also exposes the rest of the metadata service.
+      awsInstanceMetadata: false
       # The OpenSandbox server, allowed when any pool uses the opensandbox
       # adapter. Exec and file traffic goes through its proxy (with
       # opensandbox.useServerProxy=true), so only this port is needed.

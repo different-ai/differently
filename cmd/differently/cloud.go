@@ -26,7 +26,7 @@ func cloudCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "cloud", Short: "Create clusters from infrastructure.yaml, inspect cloud resources and publish secret versions using local cloud sign-ins"}
 	var export bool
 	var compare string
-	inventory := &cobra.Command{Use: "inventory", Short: "Find Differently infrastructure in accessible Azure subscriptions and Google Cloud projects", Args: cobra.NoArgs,
+	inventory := &cobra.Command{Use: "inventory", Short: "Find Differently infrastructure in accessible Azure subscriptions, the AWS account and Google Cloud projects", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var desired cloudadmin.Definition
 			if compare != "" {
@@ -129,6 +129,8 @@ func cloudCmd() *cobra.Command {
 	publish.Flags().StringVar(&req.Subscription, "azure-subscription", "", "Azure subscription UUID containing the vault")
 	publish.Flags().StringVar(&req.Vault, "azure-vault", "", "public Azure Key Vault name")
 	publish.Flags().StringVar(&req.Project, "gcp-project", "", "Google Cloud project ID or number")
+	publish.Flags().StringVar(&req.AWSAccount, "aws-account", "", "12-digit AWS account ID the AWS CLI is signed in to")
+	publish.Flags().StringVar(&req.AWSRegion, "aws-region", "", "AWS region of the Secrets Manager secret")
 	publish.Flags().StringVar(&fromFile, "from-file", "", "read the exact UTF-8 bytes from this file")
 	secrets.AddCommand(publish)
 	cmd.AddCommand(inventory, secrets)

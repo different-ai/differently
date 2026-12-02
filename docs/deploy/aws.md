@@ -3,6 +3,10 @@
 > **Quickest path:** a single EC2 VM with k3s, following
 > [One Linux VM on any cloud](single-vm.md). Use this page when you run a
 > managed Kubernetes cluster.
+>
+> **Two EC2 instances with Fast Sandbox, no EKS:** [AWS EC2 VMs](aws-vms.md)
+> is the verified Azure VMs layout translated to EC2, with RDS, ECR and
+> Secrets Manager (documented, not run).
 
 Status: **documented**. The Terraform module is **unvalidated**: it has not
 been through `terraform validate`, `plan` or `apply`. Nested virtualization

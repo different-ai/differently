@@ -22,6 +22,15 @@ config:
           prefix: differently-storage
           region: us-east1
           signer: differently-storage@example-project.iam.gserviceaccount.com
+      - name: aws-east
+        residency: [us]
+        ownership: managed
+        store:
+          driver: s3
+          bucket: differently-storage-example
+          prefix: differently-storage
+          region: us-east-1
+          awsIdentity: default
       - name: s3-east
         residency: [us]
         ownership: imported
@@ -47,6 +56,7 @@ serviceAccount:
     azure.workload.identity/client-id: "00000000-0000-4000-8000-000000000001"
     azure.workload.identity/tenant-id: "00000000-0000-4000-8000-000000000002"
     iam.gke.io/gcp-service-account: differently-storage@example-project.iam.gserviceaccount.com
+    eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/differently-server
 server:
   podLabels:
     azure.workload.identity/use: "true"

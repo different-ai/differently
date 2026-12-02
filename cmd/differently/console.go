@@ -354,7 +354,7 @@ latest status. With -o json, the command prints one snapshot and exits.
 Open Launch sandbox to choose an execution pool, ingress and desktop access.
 Open Live activity for a running view of sandbox status. This machine lists
 the resources your cloud tools can reach, as "differently discover" does.
-Cloud resources scans Azure and Google Cloud with your local sign-ins.
+Cloud resources scans Azure, AWS and Google Cloud with your local sign-ins.
 Cloud secrets publishes new versions to the destinations you select.
 Setup file compares differently.yaml (or -f FILE) with the server. Its Apply
 button applies the reviewed changes and preserves resources outside the file.
