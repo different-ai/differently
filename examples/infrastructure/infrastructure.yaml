@@ -1,6 +1,8 @@
 # One cluster shape on Google Cloud and Azure. Replace the accounts, then:
 #   differently cloud diff -f infrastructure.yaml
 #   differently cloud apply -f infrastructure.yaml --yes
+# Or render files each cloud's own CLI applies (az, gcloud; copies in infra/):
+#   differently cloud render -f infrastructure.yaml --dir infra
 # Guide: docs/guides/infrastructure-file.md
 version: 1
 installation: sandbox-demo

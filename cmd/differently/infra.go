@@ -628,5 +628,5 @@ func infraCmds() []*cobra.Command {
 	addFlags(diff)
 	addFlags(apply)
 	apply.Flags().BoolVar(&yes, "yes", false, "run the listed steps")
-	return []*cobra.Command{diff, apply}
+	return []*cobra.Command{diff, apply, infraRenderCmd()}
 }
