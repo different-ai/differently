@@ -20,7 +20,7 @@ contexts, a sandbox runtime on the current context and a local Docker daemon;
 it does not list Azure resources yet.
 
 To keep the clusters themselves in your repository, describe them once in
-`infrastructure.yaml` with a target per Google Cloud project or Azure
+`differently.yaml` with a target per Google Cloud project or Azure
 subscription, and let `differently cloud diff` and `differently cloud apply`
 make the clouds match: apply deploys each cloud's own file (an ARM template
 with `az`, an Infrastructure Manager module with `gcloud`), rendered into

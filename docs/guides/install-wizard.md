@@ -53,7 +53,7 @@ differently setup install prepare install-opensandbox --cloud gcp --account PROJ
 ```
 
 To keep the clusters in your repository instead of creating them one at a
-time, describe them in `infrastructure.yaml` and run `differently cloud
+time, describe them in `differently.yaml` and run `differently cloud
 apply`. It deploys each target through its cloud's deployment service, then
 installs OpenSandbox; `--add-only` runs the same create and Install
 OpenSandbox commands as the wizard instead. [Keep the clusters in a file](infrastructure-file.md)

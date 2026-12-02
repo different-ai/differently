@@ -599,13 +599,14 @@ func infraRenderCmd() *cobra.Command {
 	var check bool
 	cmd := &cobra.Command{
 		Use:   "render",
-		Short: "Write infrastructure.yaml as files each cloud's own CLI applies",
-		Long: `Write infrastructure.yaml as one directory of files per target. By
-default they go to the project's cache,
+		Short: "Write the clusters in differently.yaml as files each cloud's own CLI applies",
+		Long: `Write the clusters in differently.yaml (version 2: installation, cluster,
+runtime and targets), or an older infrastructure.yaml, as one directory of
+files per target. By default they go to the project's cache,
 ~/.differently/cache/<project>/rendered/<target>, where <project> is the
-folder's name and a hash of its path (DIFFERENTLY_HOME moves it), because the infrastructure file is what you edit and commit; --dir
-writes them where you say instead, for teams that review the generated files
-too. Each describes the cluster that differently cloud apply would create.
+folder's name and a hash of its path (DIFFERENTLY_HOME moves it), because
+differently.yaml is what you edit and commit; --dir writes them where you
+say instead, for teams that review the generated files too. Each describes the cluster that differently cloud apply would create.
 By default every target gets its cloud's native format, applied with the
 cloud CLI you already have:
 
@@ -621,10 +622,13 @@ differently cloud apply renders the same files and deploys them with those
 commands, so you never run them by hand.
 
 Rendering is deterministic. --check writes nothing and fails when the files
-in the directory differ from what the infrastructure file renders, for CI.`,
+in the directory differ from what the file renders, for CI.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			f, err := readInfraFile(file)
+			if file == "" {
+				file = infraDefaultSource()
+			}
+			f, source, err := loadInfra(file, cmd.ErrOrStderr())
 			if err != nil {
 				return err
 			}
@@ -637,7 +641,7 @@ in the directory differ from what the infrastructure file renders, for CI.`,
 					fmt.Fprintln(cmd.ErrOrStderr(), "Rendering into the cache, which is disposable. To apply these modules with OpenTofu or Terraform, render with --dir into your repository or add a backend, so the state is not kept in the cache.")
 				}
 			}
-			files, notes, err := renderInfra(f, file, target, format)
+			files, notes, err := renderInfra(f, source, target, format)
 			if err != nil {
 				return err
 			}
@@ -672,7 +676,7 @@ in the directory differ from what the infrastructure file renders, for CI.`,
 			return nil
 		},
 	}
-	cmd.Flags().StringVarP(&file, "file", "f", "infrastructure.yaml", "the infrastructure file")
+	cmd.Flags().StringVarP(&file, "file", "f", "", "differently.yaml version 2 (a file or a project folder), or an older infrastructure.yaml (default: whichever is here)")
 	cmd.Flags().StringVar(&target, "target", "", "only this target")
 	cmd.Flags().StringVar(&dir, "dir", "", "write here, for example to commit the files (default: ~/.differently/cache/<project>/rendered)")
 	cmd.Flags().StringVar(&format, "format", infraFormatNative, "native (each cloud's own format and CLI) or terraform (OpenTofu/Terraform for every target)")

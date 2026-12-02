@@ -153,7 +153,7 @@ command. Keep each setting in one of them.
 
 | Setting | Owned by | Applied by |
 | --- | --- | --- |
-| Clusters, nodes, the OpenSandbox runtime | [`infrastructure.yaml`](infrastructure-file.md) | `differently cloud apply` |
+| Clusters, nodes, the OpenSandbox runtime | `differently.yaml` version 2's `cluster`, `runtime` and `targets` ([guide](infrastructure-file.md)), or an older `infrastructure.yaml` | `differently cloud apply` |
 | The control plane, its store and Secrets; the `opensandbox` pool and the `providers.*` pools, whose credentials the chart wires | Helm values | `helm upgrade --install`, the [GitHub Actions kit](../../deploy/github-actions/README.md) |
 | Other pools, templates, organizations, projects, quotas and their policies | `differently.yaml` | `differently apply` |
 | The global policy | `differently.yaml` once you use it; until then, Helm's `config.policy` as the starting policy | `differently apply` |

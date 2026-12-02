@@ -575,10 +575,23 @@ func infraCmds() []*cobra.Command {
 	var file, target, dir, serviceAccount string
 	var yes, addOnly bool
 	addFlags := func(cmd *cobra.Command) {
-		cmd.Flags().StringVarP(&file, "file", "f", "infrastructure.yaml", "the infrastructure file")
+		cmd.Flags().StringVarP(&file, "file", "f", "", "differently.yaml version 2 (a file or a project folder), or an older infrastructure.yaml (default: whichever is here)")
 		cmd.Flags().StringVar(&target, "target", "", "only this target")
 	}
-	load := func(*cobra.Command) (infraFile, error) { return readInfraFile(file) }
+	var source string
+	loaded := false
+	load := func(cmd *cobra.Command) (infraFile, error) {
+		if file == "" {
+			file = infraDefaultSource()
+		}
+		warn := cmd.ErrOrStderr()
+		if loaded {
+			warn = io.Discard // apply reads the file again afterwards; one note is enough
+		}
+		f, label, err := loadInfra(file, warn)
+		source, loaded = label, true
+		return f, err
+	}
 	read := func(cmd *cobra.Command) (infraPlan, error) {
 		f, err := load(cmd)
 		if err != nil {
@@ -586,7 +599,7 @@ func infraCmds() []*cobra.Command {
 		}
 		return planInfra(cmd.Context(), f, target)
 	}
-	diff := &cobra.Command{Use: "diff", Short: "Compare infrastructure.yaml with the clusters the signed-in cloud CLIs can see", Args: cobra.NoArgs,
+	diff := &cobra.Command{Use: "diff", Short: "Compare the clusters in differently.yaml with what the signed-in cloud CLIs can see", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			plan, err := read(cmd)
 			if err != nil {
@@ -598,9 +611,10 @@ func infraCmds() []*cobra.Command {
 			writeInfraPlan(cmd.OutOrStdout(), plan)
 			return nil
 		}}
-	apply := &cobra.Command{Use: "apply", Short: "Deploy infrastructure.yaml with each cloud's own deployment service, then connect kubectl and install OpenSandbox",
-		Long: `Make the clouds match infrastructure.yaml: the cluster, the kubectl context
-and OpenSandbox.
+	apply := &cobra.Command{Use: "apply", Short: "Deploy the clusters in differently.yaml with each cloud's own deployment service, then connect kubectl and install OpenSandbox",
+		Long: `Make the clouds match the clusters in differently.yaml (version 2:
+installation, cluster, runtime and targets) or an older infrastructure.yaml:
+the cluster, the kubectl context and OpenSandbox.
 
 Apply renders each target's native file into the project's cache (as
 differently cloud render does) and deploys it with the cloud's own CLI:
@@ -637,7 +651,7 @@ rewrites a resource group's tags; drift is reported, not changed.`,
 						return err
 					}
 				}
-				rendered, notes, err := renderInfra(f, file, target, infraFormatNative)
+				rendered, notes, err := renderInfra(f, source, target, infraFormatNative)
 				if err != nil {
 					return err
 				}

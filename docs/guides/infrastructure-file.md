@@ -1,10 +1,12 @@
 # Keep the clusters in a file
 
-`infrastructure.yaml` describes the Kubernetes clusters an installation runs
-on. The cluster, its nodes and its sandbox runtime are written once. Each
-target then says which cloud account and location receives that shape. Only
-the targets mention a cloud, so moving to another cloud, or adding one, is
-a new target, not a new file.
+[`differently.yaml`](../architecture/configuration.md), the project's one
+version-controlled file, describes the Kubernetes clusters an installation
+runs on, at its top level beside the pools, templates and the rest. The
+cluster, its nodes and its sandbox runtime are written once. Each target
+then says which cloud account and location receives that shape. Only the
+targets mention a cloud, so moving to another cloud, or adding one, is a new
+target, not a new file.
 
 ```bash
 differently cloud diff                # what the file lists and the clouds lack
@@ -17,25 +19,20 @@ template for Azure and an Infrastructure Manager module for Google Cloud,
 and deploys it with `az` and `gcloud`
 ([below](#deploy-through-each-clouds-deployment-service)). Before any
 deploy it shows the cloud's own preview of the change, and it deploys only
-with `--yes`. Then it connects kubectl and installs OpenSandbox. You edit and commit only
-`infrastructure.yaml`; the rendered files are generated into a cache, and
-Differently needs no OpenTofu. `--service-account` is the Google service
+with `--yes`. Then it connects kubectl and installs OpenSandbox. You edit
+and commit only `differently.yaml`; the rendered files are generated into a
+cache, and Differently needs no OpenTofu. `--service-account` is the Google service
 account Infrastructure Manager deploys as; Azure targets need nothing extra.
 
 Both commands use the `gcloud` and `az` sign-ins on your machine, the same
 ones the [install wizard](install-wizard.md) uses. No Differently server is
-needed. Applying the same file again changes nothing, so the file can live
-in your repository next to [`differently.yaml`](setup-file.md) and the Helm
-values.
+needed. Applying the same file again changes nothing, so it can run on
+every merge.
 
 `--add-only` creates what is missing with the cloud CLIs directly instead,
 the same commands as the wizard's **Create a Kubernetes cluster** and
 **Install OpenSandbox** steps, and never changes what exists
 ([below](#create-directly-with---add-only)).
-
-These fields are moving into a `version: 2` `differently.yaml`, the
-project's one file, at its top level with `targets` keyed by name. Until
-that lands, the cloud commands read `infrastructure.yaml`.
 
 `differently cloud diff`, `apply` and `render` are not in a release yet; they
 need a CLI built from `pre-release`. Check with `differently cloud render --help`.
@@ -43,7 +40,8 @@ need a CLI built from `pre-release`. Check with `differently cloud render --help
 ## The file
 
 ```yaml
-version: 1
+# differently.yaml
+version: 2
 # Labels every resource apply creates: managed-by=differently and
 # differently-installation=sandbox-eu. `differently cloud inventory` finds
 # them by these labels.
@@ -59,22 +57,32 @@ cluster:
 runtime:
   opensandbox: true        # install the private sandbox runtime
 
-targets:
-  - name: gcp
+targets:                   # keyed by name
+  gcp:
     cloud: gcp
     account: my-project            # Google Cloud project ID
     location: us-central1-a        # a zone, or a region for a regional cluster
     # identity: me@example.com     # gcloud account; default: the active one
-  - name: azure
+  azure:
     cloud: azure
     account: 00000000-0000-0000-0000-000000000000   # subscription ID
     location: eastus
     resourceGroup: differently     # default: the cluster name
     # machineType: Standard_D4as_v5  # replaces the size class on this target
+
+# pools, policy, templates, organizations: the rest of the file
 ```
 
 A copy to start from is in
-[examples/infrastructure](../../examples/infrastructure/infrastructure.yaml).
+[examples/infrastructure](../../examples/infrastructure/differently.yaml).
+In the folder layout, each target is its own `targets/<name>.yaml`; both
+layouts render the same files. The cloud commands read `./differently.yaml`,
+or the file or project folder named with `-f`.
+
+**An older `infrastructure.yaml`** (the same fields with `version: 1` and
+`targets` as a list) still works: the commands read it when `differently.yaml`
+is not version 2, and say so. `differently config migrate` folds it into
+`differently.yaml`.
 
 Size classes map to each cloud's machine type:
 
@@ -293,9 +301,9 @@ Two things differ from `apply --add-only`, which only ever adds:
 
 | File | Owns | Commands |
 | --- | --- | --- |
-| `infrastructure.yaml` | Clusters, nodes, the OpenSandbox runtime, ownership labels | `differently cloud diff` and `apply` (through each cloud's deployment service, or `--add-only` with the cloud CLIs directly), or `differently cloud render` and the cloud's own CLI |
+| `differently.yaml`: `installation`, `cluster`, `runtime`, `targets` | Clusters, nodes, the OpenSandbox runtime, ownership labels | `differently cloud diff` and `apply` (through each cloud's deployment service, or `--add-only` with the cloud CLIs directly), or `differently cloud render` and the cloud's own CLI |
 | Helm values and overrides | The control plane on a cluster, the `opensandbox` and `providers.*` pools | `helm upgrade --install`, the [GitHub Actions kit](../../deploy/github-actions/README.md), or the [install wizard](install-wizard.md)'s export |
-| [`differently.yaml`](setup-file.md) | Other pools, the global policy, templates, organizations, projects, quotas | `differently diff` and `apply` |
+| [`differently.yaml`](setup-file.md): the rest | Other pools, the global policy, templates, organizations, projects, quotas | `differently diff` and `apply` |
 | `~/.differently/cache/<project>/rendered/` | Nothing of its own: rendered files, written again on every render | `differently cloud render`, `differently cloud apply` |
 
 [Which file owns what](setup-file.md#which-file-owns-what) has the details,
@@ -322,6 +330,7 @@ labels, and `--compare` reports drift against a saved copy.
 | Plans and idempotence (`--add-only`) | Tests against a stateful fake of `gcloud`, `az`, `kubectl` and `helm`: two missing clusters planned and created with the same shape and labels, then a second diff empty and a second apply running nothing. |
 | Existing clusters | Tests: a regional GKE cluster matched per-zone counts; a cluster labelled for another installation was left alone and a conflicting `managed-by` label kept; an AKS cluster with another size and count reported as drift, labels merged, kubectl connected and OpenSandbox installed, and no resize, scale, group create or delete command ran. |
 | Unreadable targets | Tests: a permission error reported with nothing applied; an unregistered AKS subscription planned with the registration first. |
+| `differently.yaml` version 2 | Tests: the clusters read from version 2 match the older file's, targets sorted by name; one file and the folder layout (`targets/<name>.yaml`) render byte-for-byte the same files, headed `from differently.yaml`; an older `infrastructure.yaml` loads with a note naming `differently config migrate`, and an older setup file is refused as holding no clusters; an error names `targets.<name>`; the commands pick a version 2 `differently.yaml` over `infrastructure.yaml`. |
 | The cache | Tests: render writes to `~/.differently/cache/<project>/rendered` by default (`DIFFERENTLY_HOME` moves it), one folder per project folder named as `manifest.CacheDir` names it, so two checkouts never share one; nothing is written next to the source file. |
 | Apply through the deployment services (the default) | Tests against the same fakes, with previews and deploys that create what the rendered files describe: the ARM template deployed with `az deployment sub create`, the module with `gcloud infra-manager deployments apply` after enabling its API, then kubectl and OpenSandbox, and a second diff empty and a second apply deploying nothing; no plain create command ran. A cluster with drift is deployed again; a matching one keeps only the additive steps and needs no service account. Every deploy is previewed first (what-if for Azure; an Infrastructure Manager preview, created without `--deployment` for a new deployment, whose exported plan is summarised): a failed preview is a note without `--yes` and stops that target's deploy with it, after the API is turned on. The real `previews export` file names are not documented; apply reads any JSON plan it writes. Refused: a Google target without or with a malformed `--service-account`, an existing group not labelled for the installation (deployed once it is), another installation's cluster. |
 | Real clouds, read only | On 2026-12-02 `differently cloud diff` read a real Azure subscription and reported a missing cluster with its create sequence, and reported an expired Google Cloud sign-in in the wizard's words. The same day `differently cloud apply` without `--yes` rendered the ARM template into the cache and showed `az deployment sub what-if` for it against the real subscription (the resource group and AKS cluster, 2 to create); nothing was deployed. No Infrastructure Manager preview has run. |

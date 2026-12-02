@@ -107,7 +107,9 @@ that covers it, and say in the PR what did not run.
   Creating cloud resources is billable: tests fake the CLIs, and a live run
   needs the owner's OK. `differently cloud diff` and `apply`
   (`cmd/differently/infra.go`, [guide](docs/guides/infrastructure-file.md))
-  read `infrastructure.yaml`, one shape for every target. `differently cloud
+  read the clusters from `differently.yaml` version 2 (`loadInfra`, through
+  `manifest.Load` and `infraFromManifest`) or an older `infrastructure.yaml`,
+  one shape for every target. `differently cloud
   render` (`cmd/differently/infra_render.go`) writes those clusters as each
   cloud's native files (an ARM template for `az`, a Terraform module for
   `gcloud infra-manager`) or, with `--format terraform`, Terraform for every

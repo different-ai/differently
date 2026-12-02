@@ -3,9 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -14,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/different-ai/differently/internal/manifest"
 )
 
 // The example's rendered files are committed next to it in both formats, as
@@ -22,10 +23,10 @@ import (
 // change with
 //
 //	DIFFERENTLY_UPDATE_GOLDEN=1 go test ./cmd/differently -run TestInfraRenderExample
-const infraExampleFile = "../../examples/infrastructure/infrastructure.yaml"
+const infraExampleFile = "../../examples/infrastructure/differently.yaml"
 
 func TestInfraRenderExampleMatchesTheCommittedFiles(t *testing.T) {
-	f, err := readInfraFile(infraExampleFile)
+	f, source, err := loadInfra(infraExampleFile, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +38,7 @@ func TestInfraRenderExampleMatchesTheCommittedFiles(t *testing.T) {
 		if format == infraFormatTerraform {
 			dir += "-terraform"
 		}
-		files, notes, err := renderInfra(f, infraExampleFile, "", format)
+		files, notes, err := renderInfra(f, source, "", format)
 		if err != nil || len(notes) != 0 {
 			t.Fatal(err, notes)
 		}
@@ -423,20 +424,122 @@ func TestHCLStringNeverInterpolates(t *testing.T) {
 }
 
 func TestInfraRenderDir(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("DIFFERENTLY_HOME", home)
-	a := filepath.Join(t.TempDir(), "Sandbox Demo!", "infrastructure.yaml")
-	b := filepath.Join(t.TempDir(), "Sandbox Demo!", "infrastructure.yaml")
+	t.Setenv("DIFFERENTLY_HOME", t.TempDir())
+	a := filepath.Join(t.TempDir(), "Sandbox Demo!", "differently.yaml")
+	b := filepath.Join(t.TempDir(), "Sandbox Demo!", "differently.yaml")
 	dirA, err := infraRenderDir(a)
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, _ := infraRenderDir(filepath.Join(filepath.Dir(a), "differently.yaml"))
+	cache, _ := manifest.CacheDir(a)
+	legacy, _ := infraRenderDir(filepath.Join(filepath.Dir(a), "infrastructure.yaml"))
 	dirB, _ := infraRenderDir(b)
-	sum := sha256.Sum256([]byte(filepath.Dir(a)))
-	want := filepath.Join(home, "cache", "sandbox-demo-"+hex.EncodeToString(sum[:])[:12], "rendered")
-	if dirA != want || again != dirA || dirB == dirA {
-		t.Fatalf("one cache per project folder, as manifest.CacheDir names it; two checkouts never share: %s %s %s (want %s)", dirA, again, dirB, want)
+	if dirA != filepath.Join(cache, "rendered") || legacy != dirA || dirB == dirA {
+		t.Fatalf("one cache per project folder, the manifest's; two checkouts never share: %s %s %s", dirA, legacy, dirB)
+	}
+}
+
+// v2Clouds is twoClouds in differently.yaml version 2.
+const v2Clouds = `version: 2
+installation: sandbox-eu
+cluster:
+  nodes: {size: standard, count: 2}
+runtime: {opensandbox: true}
+targets:
+  gcp: {cloud: gcp, account: demo-project, location: us-central1-a}
+  azure: {cloud: azure, account: demo-subscription, location: eastus}
+`
+
+func TestInfraFromDifferentlyYAMLVersion2(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "differently.yaml")
+	if err := os.WriteFile(root, []byte(v2Clouds), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var warn bytes.Buffer
+	f, source, err := loadInfra(root, &warn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := readInfraFile(writeInfra(t, twoClouds))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The same clusters as the older file, targets sorted by name.
+	if source != "differently.yaml" || warn.Len() != 0 || len(f.Targets) != 2 || f.Targets[0].Name != "azure" || f.Targets[1].Name != "gcp" ||
+		f.Targets[0].ResourceGroup != legacy.Targets[1].ResourceGroup || f.Installation != legacy.Installation || f.Cluster != legacy.Cluster {
+		t.Fatalf("version 2 reads as the older file does: %+v %q %q", f, source, warn.String())
+	}
+	single, _, err := renderInfra(f, source, "", infraFormatNative)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The folder layout renders the same bytes: headers name differently.yaml.
+	split := t.TempDir()
+	parts := map[string]string{
+		"differently.yaml":   "version: 2\ninstallation: sandbox-eu\ncluster:\n  nodes: {size: standard, count: 2}\nruntime: {opensandbox: true}\n",
+		"targets/gcp.yaml":   "{cloud: gcp, account: demo-project, location: us-central1-a}\n",
+		"targets/azure.yaml": "{cloud: azure, account: demo-subscription, location: eastus}\n",
+	}
+	for name, body := range parts {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(split, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(split, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fs, sourceSplit, err := loadInfra(split, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder, _, _ := renderInfra(fs, sourceSplit, "", infraFormatNative)
+	if !maps.EqualFunc(single, folder, bytes.Equal) {
+		t.Fatal("one file and a folder render the same files")
+	}
+
+	// The older file still loads, with a note; an older setup file holds no clusters.
+	warn.Reset()
+	if _, source, err := loadInfra(writeInfra(t, twoClouds), &warn); err != nil || !strings.Contains(warn.String(), "differently config migrate") || filepath.Base(source) != "infrastructure.yaml" {
+		t.Fatalf("infrastructure.yaml: %v %q", err, warn.String())
+	}
+	old := filepath.Join(t.TempDir(), "differently.yaml")
+	if err := os.WriteFile(old, []byte("pools: []\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := loadInfra(old, io.Discard); err == nil || !strings.Contains(err.Error(), "is not version 2") {
+		t.Fatalf("an older setup file: %v", err)
+	}
+	// Version 2 errors name the target by key.
+	bad := strings.Replace(v2Clouds, "cloud: azure", "cloud: oracle", 1)
+	if err := os.WriteFile(root, []byte(bad), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := loadInfra(root, io.Discard); err == nil || !strings.Contains(err.Error(), "targets.azure") {
+		t.Fatalf("an error names targets.<name>: %v", err)
+	}
+}
+
+func TestInfraDefaultSource(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if got := infraDefaultSource(); got != "differently.yaml" {
+		t.Fatalf("with neither file: %s", got)
+	}
+	if err := os.WriteFile("infrastructure.yaml", []byte(twoClouds), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("differently.yaml", []byte("pools: []\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := infraDefaultSource(); got != "infrastructure.yaml" {
+		t.Fatalf("an older setup file beside infrastructure.yaml: %s", got)
+	}
+	if err := os.WriteFile("differently.yaml", []byte(v2Clouds), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := infraDefaultSource(); got != "differently.yaml" {
+		t.Fatalf("version 2 wins: %s", got)
 	}
 }
 
