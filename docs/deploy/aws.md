@@ -14,6 +14,13 @@ on EKS is **unverified**, and so is OpenSandbox's Fast Sandbox runtime on
 AWS: it has run with Differently only on Azure VMs
 ([azure-vms.md](azure-vms.md)).
 
+To keep an EKS cluster in your repository instead, add an AWS target to
+`differently.yaml`: `differently cloud apply` renders it as a CloudFormation
+template (its own VPC, roles, cluster and node group, without a KVM node
+group), previews a change set and deploys it with `aws cloudformation deploy`
+([Keep the clusters in a file](../guides/infrastructure-file.md)). That
+template passed `cfn-lint` but has not been deployed to a real account.
+
 Differently's control plane runs on any EKS node. Sandboxes run on an
 OpenSandbox server you install in the cluster
 ([kubernetes.md, step 2](kubernetes.md#2-install-opensandbox-and-choose-its-runtime)).

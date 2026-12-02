@@ -1,9 +1,9 @@
-# One cluster shape on Google Cloud and Azure, in differently.yaml version 2
+# One cluster shape on Google Cloud, Azure and AWS, in differently.yaml version 2
 # (the rest of the file, such as pools and templates, can sit beside it).
 # Replace the accounts, then:
 #   differently cloud diff
 #   differently cloud apply --service-account deployer@PROJECT.iam.gserviceaccount.com --yes
-# Or render the files each cloud's own CLI applies (az, gcloud; copies in infra/):
+# Or render the files each cloud's own CLI applies (az, gcloud, aws; copies in infra/):
 #   differently cloud render --dir infra
 # Guide: docs/guides/infrastructure-file.md
 version: 2
@@ -15,6 +15,10 @@ cluster:
 runtime: {opensandbox: true}
 
 targets:
+  aws:
+    cloud: aws
+    account: "000000000000"            # quoted: the 12-digit account ID
+    location: us-east-1
   azure:
     cloud: azure
     account: REPLACE_WITH_SUBSCRIPTION_ID

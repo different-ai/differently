@@ -30,6 +30,15 @@ type fakeClouds struct {
 	// run, which change nothing; previewErr makes them fail with this text.
 	previews   []string
 	previewErr string
+	// awsAccount is the account aws sts reports; stacks are CloudFormation
+	// stacks by region/name.
+	awsAccount string
+	stacks     map[string]fakeStack
+}
+
+type fakeStack struct {
+	Status string
+	Tags   map[string]string
 }
 
 // preview answers the commands that show a deploy without making it, and
@@ -37,6 +46,28 @@ type fakeClouds struct {
 func (f *fakeClouds) preview(name string, args []string) ([]byte, bool, error) {
 	command := name + " " + strings.Join(args, " ")
 	switch {
+	case strings.HasPrefix(command, "aws cloudformation delete-change-set "), strings.HasPrefix(command, "aws cloudformation wait change-set-create-complete "):
+		return nil, true, nil
+	case strings.HasPrefix(command, "aws cloudformation delete-stack "):
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if s, ok := f.stacks[flag(args, "--region")+"/"+flag(args, "--stack-name")]; ok && s.Status != "REVIEW_IN_PROGRESS" {
+			return nil, true, errors.New("preview must never delete a real stack")
+		}
+		delete(f.stacks, flag(args, "--region")+"/"+flag(args, "--stack-name"))
+		return nil, true, nil
+	case strings.HasPrefix(command, "aws cloudformation describe-change-set "):
+		return []byte(`{"Status":"CREATE_COMPLETE","Changes":[{"ResourceChange":{"Action":"Add","LogicalResourceId":"Cluster","ResourceType":"AWS::EKS::Cluster"}},` +
+			`{"ResourceChange":{"Action":"Add","LogicalResourceId":"NodeGroup","ResourceType":"AWS::EKS::Nodegroup"}}]}`), true, nil
+	case strings.HasPrefix(command, "aws cloudformation create-change-set "):
+		if flag(args, "--change-set-type") == "CREATE" {
+			f.mu.Lock()
+			key := flag(args, "--region") + "/" + flag(args, "--stack-name")
+			if _, ok := f.stacks[key]; !ok {
+				f.stacks[key] = fakeStack{Status: "REVIEW_IN_PROGRESS"}
+			}
+			f.mu.Unlock()
+		}
 	case strings.HasPrefix(command, "az deployment sub what-if "), strings.HasPrefix(command, "gcloud infra-manager previews create "):
 	case strings.HasPrefix(command, "gcloud infra-manager previews delete "):
 		return nil, true, nil
@@ -58,13 +89,16 @@ func (f *fakeClouds) preview(name string, args []string) ([]byte, bool, error) {
 	if name == "az" {
 		return []byte("Resource changes: 2 to create.\n"), true, nil
 	}
+	if name == "aws" {
+		return []byte(`{"Id":"arn:aws:cloudformation:changeSet/differently-preview"}`), true, nil
+	}
 	return nil, true, nil
 }
 
 func newFakeClouds(t *testing.T) *fakeClouds {
 	t.Helper()
 	f := &fakeClouds{clusters: map[string]map[string]any{}, groups: map[string]bool{}, contexts: map[string]string{},
-		runtimes: map[string]bool{}, readErr: map[string]string{}}
+		runtimes: map[string]bool{}, readErr: map[string]string{}, awsAccount: "123456789012", stacks: map[string]fakeStack{}}
 	oldLook, oldRun, oldExec := toolLook, toolRun, runInstallCommand
 	t.Cleanup(func() { toolLook, toolRun, runInstallCommand = oldLook, oldRun, oldExec })
 	toolLook = func(name string) (string, error) { return "/tool/" + name, nil }
@@ -99,6 +133,33 @@ func (f *fakeClouds) read(name string, args []string) (string, error) {
 		return "", errors.New(problem)
 	}
 	switch {
+	case strings.HasPrefix(command, "aws sts get-caller-identity"):
+		return `{"Account":"` + f.awsAccount + `","Arn":"arn:aws:iam::` + f.awsAccount + `:user/operator"}`, nil
+	case strings.HasPrefix(command, "aws cloudformation describe-stacks "):
+		s, ok := f.stacks[flag(args, "--region")+"/"+flag(args, "--stack-name")]
+		if !ok {
+			return "", errors.New("An error occurred (ValidationError) when calling the DescribeStacks operation: Stack with id " + flag(args, "--stack-name") + " does not exist")
+		}
+		var tags []map[string]string
+		for k, v := range s.Tags {
+			tags = append(tags, map[string]string{"Key": k, "Value": v})
+		}
+		raw, _ := json.Marshal(map[string]any{"Stacks": []any{map[string]any{"StackStatus": s.Status, "Tags": tags}}})
+		return string(raw), nil
+	case strings.HasPrefix(command, "aws eks describe-cluster "):
+		if c, ok := f.clusters["aws/"+flag(args, "--region")+"/"+flag(args, "--name")]; ok {
+			raw, _ := json.Marshal(map[string]any{"cluster": c["cluster"]})
+			return string(raw), nil
+		}
+		return "", errors.New("An error occurred (ResourceNotFoundException) when calling the DescribeCluster operation: No cluster found for name: differently.")
+	case strings.HasPrefix(command, "aws eks list-nodegroups "):
+		if f.clusters["aws/"+flag(args, "--region")+"/"+flag(args, "--cluster-name")] == nil {
+			return `{"nodegroups":[]}`, nil
+		}
+		return `{"nodegroups":["differently"]}`, nil
+	case strings.HasPrefix(command, "aws eks describe-nodegroup "):
+		raw, _ := json.Marshal(map[string]any{"nodegroup": f.clusters["aws/"+flag(args, "--region")+"/"+flag(args, "--cluster-name")]["nodegroup"]})
+		return string(raw), nil
 	case command == "gcloud config get-value account":
 		return "operator@example.test\n", nil
 	case strings.HasPrefix(command, "gcloud container clusters describe "):
@@ -148,6 +209,25 @@ func (f *fakeClouds) change(name string, args []string) error {
 	command := name + " " + strings.Join(args, " ")
 	f.ran = append(f.ran, command)
 	switch {
+	case strings.HasPrefix(command, "aws eks update-kubeconfig "):
+		f.contexts[flag(args, "--alias")] = flag(args, "--name") + ".eks.test"
+	case strings.HasPrefix(command, "aws eks tag-resource "):
+		for key, c := range f.clusters {
+			cluster, _ := c["cluster"].(map[string]any)
+			if cluster == nil || cluster["arn"] != flag(args, "--resource-arn") {
+				continue
+			}
+			tags, _ := cluster["tags"].(map[string]string)
+			if tags == nil {
+				tags = map[string]string{}
+			}
+			for _, pair := range strings.Split(flag(args, "--tags"), ",") {
+				k, v, _ := strings.Cut(pair, "=")
+				tags[k] = v
+			}
+			cluster["tags"] = tags
+			f.clusters[key] = c
+		}
 	case strings.HasPrefix(command, "gcloud container clusters create "):
 		project, location := flag(args, "--project"), flag(args, "--location")
 		labels := map[string]string{}
@@ -240,7 +320,13 @@ func TestInfraFileDefaultsAndRefusals(t *testing.T) {
 		"version: 2\ninstallation: x1\ntargets: []":                                                                                                               "version",
 		"version: 1\ninstallation: Bad_Name\n":                                                                                                                    "installation",
 		"version: 1\ninstallation: ok\nextra: true":                                                                                                               "unknown field",
-		"version: 1\ninstallation: ok\ntargets: [{name: a1, cloud: aws, account: x, location: us-east-1}]":                                                        "gcp or azure",
+		"version: 1\ninstallation: ok\ntargets: [{name: a1, cloud: oracle, account: x, location: us-east-1}]":                                                     "gcp, azure or aws",
+		"version: 1\ninstallation: ok\ntargets: [{name: a1, cloud: aws, account: x, location: us-east-1}]":                                                        "12-digit AWS account",
+		"version: 1\ninstallation: ok\ntargets: [{name: a1, cloud: aws, account: \"123456789012\", location: us-east1}]":                                          "AWS region",
+		"version: 1\ninstallation: ok\ntargets: [{name: a1, cloud: aws, account: \"123456789012\", location: us-east-1, profile: \"--x\"}]":                       "profile must be",
+		"version: 1\ninstallation: ok\ntargets: [{name: a1, cloud: aws, account: \"123456789012\", location: us-east-1, resourceGroup: g}]":                       "AWS uses profile",
+		"version: 1\ninstallation: ok\ntargets: [{name: a1, cloud: gcp, account: p, location: us-east1, profile: dev}]":                                           "profile is for AWS",
+		"version: 1\ninstallation: ok\ntargets: [{name: a1, cloud: gcp, account: p, location: us-east1}, {name: a2, cloud: gcp, account: p, location: us-east1}]": "name the same cluster",
 		"version: 1\ninstallation: ok\ntargets: [{name: a1, cloud: gcp, account: x, location: --project=evil}]":                                                   "location",
 		"version: 1\ninstallation: ok\ntargets: [{name: a1, cloud: gcp, account: -x, location: us-east1}]":                                                        "account",
 		"version: 1\ninstallation: ok\ntargets: [{name: a1, cloud: gcp, account: x, location: us-east1, resourceGroup: g}]":                                       "Azure targets",
