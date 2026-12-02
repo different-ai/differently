@@ -3,7 +3,10 @@ name: Gallery images
 on:
   push:
     branches: [pre-release, feat/gallery-image-packages]
-    paths: [examples/gallery/**, .github/workflows/gallery-images.yml]
+    paths:
+      - examples/gallery/**
+      - '!examples/gallery/images.lock.json'
+      - .github/workflows/gallery-images.yml
 
 permissions:
   contents: read

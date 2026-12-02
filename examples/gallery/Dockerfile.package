@@ -14,6 +14,8 @@ FROM debian AS blender
 RUN apt-get update && apt-get install -y --no-install-recommends blender && rm -rf /var/lib/apt/lists/*
 RUN dpkg-query -W -f='${source:Package}=${source:Version}\n' | sort -u > /opt/gallery/debian-source-versions.txt
 COPY scene.py /opt/gallery/scene.py
+# Debian's Cycles build lacks OpenImageDenoise on some architectures.
+RUN sed -i '/^scene.cycles.use_denoising = /s/True/False/' /opt/gallery/scene.py
 COPY --chmod=755 start-blender /opt/gallery/start
 
 FROM debian AS desktop
@@ -36,6 +38,8 @@ COPY android/ /src/
 RUN sh /src/build-app
 
 FROM desktop AS android
+ARG ACCEPT_ANDROID_SDK_LICENSE
+RUN test "$ACCEPT_ANDROID_SDK_LICENSE" = yes || (echo 'Read the Android SDK terms before building this operator image' >&2; exit 1)
 RUN test "$(dpkg --print-architecture)" = amd64 && apt-get update && \
     apt-get install -y --no-install-recommends ca-certificates curl unzip libgl1 libpulse0 libnss3 libxcomposite1 libxdamage1 libxrandr2 libxkbcommon0 libxtst6 libxcb-cursor0 libxcb-xinerama0 libxcb-xkb1 libxkbcommon-x11-0 libxi6 && rm -rf /var/lib/apt/lists/*
 COPY android-sdk.lock /opt/gallery/
