@@ -18,7 +18,7 @@ const selections = new Map();
 const signInOpened = new Set();
 const signInMessage = "Complete sign-in in the browser, then refresh connections.";
 let discoveryRun = 0;
-let discovery, plan, jobTimer;
+let discovery, plan, jobTimer, fixTimer;
 
 async function api(path, data) {
   const response = await fetch(
@@ -95,6 +95,131 @@ function renderConnection(element, host) {
     }
   });
   element.append(signIn);
+  renderFixes(element, host);
+}
+
+// renderFixes offers the setup steps discovery found: turn on an API,
+// register AKS, install the GKE auth plugin, connect kubectl to a cluster
+// or create one. The server rebuilds and rechecks every command.
+function renderFixes(element, host) {
+  if (!host.fixes?.length || !host.signedIn) return;
+  const box = document.createElement("div");
+  box.className = "fixes";
+  for (const fix of host.fixes) {
+    const item = document.createElement("section");
+    item.className = "fix";
+    const title = document.createElement("strong");
+    title.textContent = fix.label;
+    const detail = document.createElement("p");
+    detail.textContent = fix.detail;
+    item.append(title, detail);
+    const inputs = {};
+    if (fix.id === "create-cluster") {
+      const fields = document.createElement("div");
+      fields.className = "fix-fields";
+      const names = {
+        cluster: "Cluster name",
+        location: host.platform === "azure" ? "Region" : "Zone or region",
+        resourceGroup: "Resource group",
+      };
+      for (const [key, value] of Object.entries(fix.defaults || {})) {
+        const label = document.createElement("label");
+        label.textContent = names[key] || key;
+        const input = document.createElement("input");
+        input.value = value;
+        input.spellcheck = false;
+        input.autocapitalize = "off";
+        label.append(input);
+        fields.append(label);
+        inputs[key] = input;
+      }
+      item.append(fields);
+    }
+    if (fix.commands?.length) {
+      const more = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent = fix.id === "create-cluster" ? "Commands it runs (with the defaults)" : "Command it runs";
+      const pre = document.createElement("pre");
+      pre.textContent = fix.commands.map((command) => command.join(" ")).join("\n");
+      more.append(summary, pre);
+      item.append(more);
+    }
+    const run = document.createElement("button");
+    run.type = "button";
+    run.className = "primary";
+    run.textContent = fix.id === "create-cluster" ? "Create cluster" : fix.label;
+    run.addEventListener("click", () => {
+      const request = {
+        cloud: host.platform,
+        account: host.account,
+        identity: host.identity || "",
+        fix: fix.id,
+      };
+      if (fix.id === "connect-cluster") {
+        request.cluster = fix.cluster;
+        request.location = fix.location;
+      }
+      for (const [key, input] of Object.entries(inputs)) request[key] = input.value.trim();
+      startFix(request, element);
+    });
+    item.append(run);
+    box.append(item);
+  }
+  const status = document.createElement("div");
+  status.className = "fix-status";
+  status.setAttribute("role", "status");
+  box.append(status);
+  element.append(box);
+  if (fixTimer) pollFix(element);
+}
+
+async function startFix(request, element) {
+  resetProblem();
+  for (const button of element.querySelectorAll(".fix button")) button.disabled = true;
+  try {
+    await api("fix", request);
+    pollFix(element);
+  } catch (error) {
+    for (const button of element.querySelectorAll(".fix button")) button.disabled = false;
+    fail(error);
+  }
+}
+
+async function pollFix(element) {
+  clearTimeout(fixTimer);
+  fixTimer = undefined;
+  let job;
+  try {
+    job = await (await api("fix")).json();
+  } catch (error) {
+    fail(error);
+    return;
+  }
+  const status = element.querySelector(".fix-status");
+  if (status) {
+    status.replaceChildren();
+    const steps = document.createElement("ol");
+    for (const step of job.steps || []) {
+      const row = document.createElement("li");
+      row.textContent = step;
+      steps.append(row);
+    }
+    status.append(steps);
+    if (job.error) {
+      const error = document.createElement("p");
+      error.className = "fix-error";
+      error.textContent = job.error;
+      status.append(error);
+    }
+  }
+  const running = job.status === "running";
+  for (const button of element.querySelectorAll(".fix button")) button.disabled = running;
+  if (running) {
+    fixTimer = setTimeout(() => pollFix(element), 2000);
+  } else if (job.status === "ready") {
+    // Show the result of the step: a new target, or the next step.
+    discover();
+  }
 }
 
 function refreshRouter(host) {
@@ -231,6 +356,7 @@ function refreshOptions() {
     const option = new Option(item.name + " · " + item.region, item.context);
     option.dataset.region = item.region;
     option.dataset.kvm = item.kvm || "";
+    option.dataset.runtime = item.runtime || "";
     option.dataset.installations = (item.installations || []).join(",");
     target.add(option);
   }
@@ -286,7 +412,17 @@ function refreshAccountFields(host, cloud) {
   document.getElementById("manual-account-field").hidden = !manual;
 }
 
+function describeRuntime() {
+  const note = document.getElementById("runtime-note");
+  const missing = target.selectedOptions[0]?.dataset.runtime === "missing";
+  note.hidden = !(missing && chosen("execution") === "opensandbox");
+  note.textContent =
+    "This cluster has no OpenSandbox server yet (service opensandbox-server in namespace opensandbox-system). " +
+    "Install OpenSandbox there first (see the Kubernetes guide), or choose Daytona or Freestyle as the primary pool.";
+}
+
 function describeKVM() {
+  describeRuntime();
   const mode = target.selectedOptions[0]?.dataset.kvm || "";
   const element = document.getElementById("kvm");
   element.textContent =

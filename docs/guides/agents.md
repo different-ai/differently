@@ -258,6 +258,16 @@ On a build that includes the [install wizard](install-wizard.md), run
 `differently setup install` to review inputs in the local browser. The same
 guide covers review and export from the terminal.
 
+If the cloud is not ready (the Kubernetes Engine API is off, AKS is not
+registered, the GKE auth plugin is missing, kubectl has no context for a
+cluster, or there is no cluster at all), do not send the person to the cloud
+console. The wizard offers each of these as a step, and
+`differently setup install prepare --cloud gcp|azure --account ID` prints
+the same steps as JSON from the terminal. Show the person the step and its
+commands (run it without `--yes` to print them), and confirm before
+`create-cluster`, which creates billable nodes. Then run it with `--yes`.
+See [Get a cloud ready from the wizard](install-wizard.md#get-a-cloud-ready-from-the-wizard).
+
 For a terminal walkthrough, use these steps:
 
 1. Run `differently discover --show-commands` to find the local tools and

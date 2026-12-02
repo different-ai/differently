@@ -35,6 +35,7 @@ type installWizardSession struct {
 	ctx          context.Context
 	mu           sync.Mutex
 	job          installJob
+	fix          installJob
 	openWork     openWorkJob
 	management   map[string]installManagement
 	connections  map[string]installConnection
@@ -90,6 +91,7 @@ func (a *localAdmin) installRoutes(mux *http.ServeMux) {
 		state = &installWizardSession{ctx: context.Background(), management: map[string]installManagement{}}
 	}
 	state.openWorkRoutes(mux)
+	state.fixRoutes(mux)
 	mux.HandleFunc("GET /local/install/status", func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
 		writeLocalJSON(w, installCloudDiscovery(r.Context(), a.orch, installCloudSelection{

@@ -393,3 +393,39 @@ pre {
 #openwork-status:empty {
   display: none;
 }
+
+.fixes {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0.75rem 0;
+}
+.fix {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 0.85rem 1rem;
+}
+.fix p {
+  margin: 0.25rem 0 0.6rem;
+  color: var(--muted);
+}
+.fix pre {
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-size: 0.8rem;
+}
+.fix-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: 0.5rem;
+  margin-bottom: 0.6rem;
+}
+.fix-status ol {
+  margin: 0;
+  padding-left: 1.25rem;
+  color: var(--muted);
+}
+.fix-error,
+#runtime-note {
+  color: #9a2c12;
+}
