@@ -13,13 +13,13 @@ run commands):
 
 ```text
 Read https://different-ai.github.io/differently/agents.txt. Install Differently,
-run the local hello-world example, and show me what worked.
+open the local management console in my browser, and guide me through setup.
 ```
 
-The agent needs no account, key, cluster or database for this. It installs
-the CLI and server, starts a local server and runs `echo hello`
-through it. Dev mode runs commands directly on your machine with no
-isolation, so it is for learning the API, not for code you do not trust.
+The agent installs the CLI and server, then opens the management console on
+your machine. You can explore the console before connecting an installation.
+On builds with the install wizard, the agent can open it for a new deployment.
+You choose where to deploy and review any changes before applying them.
 
 Other things you can ask for the same way: "add Differently to this
 project", "deploy Differently on this VM", or "explain what Differently
@@ -58,7 +58,7 @@ Rules that always apply:
   the machine running the console. For a remote agent, tell the operator
   how to connect their own CLI and run the console on their machine.
 
-### Task A: install it and run a first sandbox
+### Task A: install Differently and open the management console
 
 Nothing to ask first. Works on macOS and Linux (on Windows, use WSL).
 
@@ -83,7 +83,22 @@ Nothing to ask first. Works on macOS and Linux (on Windows, use WSL).
    https://github.com/different-ai/differently && cd differently && make
    build`, then use `./bin/differently` and `./bin/differently-server`.
 
-2. Start a local server in the background and wait until it answers:
+2. Open the interface on the person's machine and keep the command running.
+   If they are setting up a new deployment and `differently setup --help`
+   lists an `install` subcommand, run `differently setup install` to open the
+   [install wizard](install-wizard.md). Otherwise run `differently console`
+   to open the local management console. Check that the command starts a
+   loopback session and that the browser shows the setup or management screen.
+   Explain the first choice shown. Continue to Task C if the person asks to
+   deploy.
+
+#### Optional: run a first sandbox locally
+
+Use these steps if the person asks to try a sandbox locally, or needs a
+local server for Task B. Dev mode executes trusted commands directly on the
+machine with no isolation.
+
+1. Start a local server in the background and wait until it answers:
 
    ```bash
    differently-server --dev > differently-dev.log 2>&1 &
@@ -97,7 +112,7 @@ Nothing to ask first. Works on macOS and Linux (on Windows, use WSL).
    If port 8080 is taken, add `--listen 127.0.0.1:18080` and set
    `DIFFERENTLY_URL=http://127.0.0.1:18080` for every later command.
 
-3. Run a command in a sandbox:
+2. Run a command in a sandbox:
 
    ```bash
    differently run -- echo hello
@@ -106,7 +121,7 @@ Nothing to ask first. Works on macOS and Linux (on Windows, use WSL).
    Check: it prints `hello` and exits 0. One sandbox was created, used and
    deleted.
 
-4. Tell the person what is running and how to stop it: the server is the
+3. Tell the person what is running and how to stop it: the server is the
    background process you started (`kill %1`, or `pkill differently-server`),
    its log is `differently-dev.log`, the dashboard is
    <http://localhost:8080/dashboard/>, and nothing is kept after it stops.
@@ -114,7 +129,7 @@ Nothing to ask first. Works on macOS and Linux (on Windows, use WSL).
 ### Task B: call it from code
 
 Ask first: which language, and whether a Differently server already exists
-(its URL and a key) or the local dev server from Task A is enough.
+(its URL and a key) or the optional local dev server from Task A is enough.
 
 Against a local dev server the CLI and the SDKs need no configuration: on
 this machine they read the dev token from `~/.differently/dev/token` and use
