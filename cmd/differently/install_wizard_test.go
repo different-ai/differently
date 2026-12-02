@@ -418,7 +418,7 @@ func TestInstallDefaultsToSelectedCloudAndSupportsPreparedVMs(t *testing.T) {
 		})
 	}
 	blocked := wizardExample("cloudflare", "opensandbox")
-	if _, err := makeInstallPlan(blocked); err == nil || !strings.Contains(err.Error(), "separate Azure or Google Cloud VM sandbox environment") {
+	if _, err := makeInstallPlan(blocked); err == nil || !strings.Contains(err.Error(), "choose Azure or Google Cloud") {
 		t.Fatalf("Cloudflare VM request was not explained: %v", err)
 	}
 }

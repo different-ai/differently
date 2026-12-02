@@ -50,11 +50,91 @@ function chosen(name) {
   return new FormData(form).get(name) || "";
 }
 
+function selectedCloud() {
+  const frontDoor = chosen("cloud");
+  return frontDoor === "cloudflare" ? setting("workerCloud").value : frontDoor;
+}
+
+function renderConnection(element, host) {
+  element.replaceChildren();
+  if (!host) return;
+  const platform = host.platform;
+  const description = document.createElement("p");
+  description.textContent = signInOpened.has(platform)
+    ? signInMessage
+    : host.identity
+      ? "CLI account " + host.identity + ". " + host.message
+      : host.message;
+  element.append(description);
+  if (!host.installed) return;
+  const signIn = document.createElement("button");
+  signIn.type = "button";
+  const names = { azure: "Azure", gcp: "Google Cloud", cloudflare: "Cloudflare" };
+  signIn.textContent =
+    (host.signedIn ? "Sign in again to " : "Sign in to ") + names[platform];
+  signIn.addEventListener("click", async () => {
+    try {
+      await api("login/" + platform, {});
+      selections.delete(platform);
+      signInOpened.add(platform);
+      if ([selectedCloud(), chosen("cloud")].includes(platform)) {
+        if (platform === "cloudflare") setting("workerAccount").value = "";
+        invalidateReview();
+        element.querySelector("p").textContent = signInMessage;
+      }
+    } catch (error) {
+      fail(error);
+    }
+  });
+  element.append(signIn);
+}
+
+function refreshRouter(host) {
+  const enabled = chosen("cloud") === "cloudflare";
+  document.getElementById("worker-fields").hidden = !enabled;
+  const picker = document.getElementById("worker-account-picker");
+  picker.disabled = !enabled;
+  setting("workerAccount").disabled = !enabled;
+  for (const field of ["workerDomain", "workerOrigin", "workerCloud"]) {
+    setting(field).required = enabled;
+    setting(field).disabled = !enabled;
+  }
+  if (!enabled) return;
+  renderConnection(document.getElementById("worker-connection"), host);
+  const accounts = host?.accounts ?? [];
+  const manual = accounts.length === 0;
+  document.getElementById("worker-account-field").hidden = !manual;
+  document.getElementById("worker-account-picker-field").hidden = manual;
+  setting("workerAccount").required = manual;
+  picker.required = !manual;
+  picker.replaceChildren(new Option("Choose a Cloudflare account", ""));
+  for (const account of accounts) {
+    picker.add(new Option(account.name + " (" + account.id + ")", account.id));
+  }
+  if (!setting("workerAccount").value && host?.account) {
+    setting("workerAccount").value = host.account;
+  }
+  picker.value = setting("workerAccount").value;
+}
+
 function refreshOptions() {
-  const cloud = chosen("cloud");
+  const cloud = selectedCloud();
+  const worker = chosen("cloud") === "cloudflare";
   const execution = chosen("execution");
   const host = discovery?.hosts.find((item) => item.platform === cloud);
   const existing = cloud === "existing";
+  refreshRouter(discovery?.worker);
+  document.getElementById("execution-fields").hidden = worker && !cloud;
+  document.getElementById("api-domain-field").hidden = !cloud || existing;
+  document.getElementById("api-domain-label").textContent = worker
+    ? "Kubernetes ingress hostname (optional)"
+    : "API hostname (optional)";
+  for (const card of document.querySelectorAll("[data-hosted-primary]")) {
+    card.hidden = worker;
+  }
+  if (worker) {
+    form.querySelector("[name=execution][value=opensandbox]").checked = true;
+  }
   document.getElementById("run-opensandbox").hidden = existing;
   if (existing && execution === "opensandbox") {
     form.querySelector("[name=execution][value=daytona]").checked = true;
@@ -87,37 +167,7 @@ function refreshOptions() {
     : "";
   document.getElementById("credentials").hidden =
     privatePool && !overflow;
-  connection.replaceChildren();
-  if (host) {
-    const description = document.createElement("p");
-    description.textContent = signInOpened.has(cloud)
-      ? signInMessage
-      : host.identity
-        ? "CLI account " + host.identity + ". " + host.message
-        : host.message;
-    connection.append(description);
-    if (host.installed) {
-      const signIn = document.createElement("button");
-      signIn.type = "button";
-      signIn.textContent =
-        (host.signedIn ? "Sign in again to " : "Sign in to ") +
-        (cloud === "gcp" ? "Google Cloud" : "Azure");
-      signIn.addEventListener("click", async () => {
-        try {
-          await api("login/" + cloud, {});
-          selections.delete(cloud);
-          signInOpened.add(cloud);
-          if (chosen("cloud") === cloud) {
-            invalidateReview();
-            connection.querySelector("p").textContent = signInMessage;
-          }
-        } catch (error) {
-          fail(error);
-        }
-      });
-      connection.append(signIn);
-    }
-  }
+  renderConnection(connection, host);
   const previous = target.value;
   target.replaceChildren();
   for (const item of host?.targets || []) {
@@ -192,7 +242,7 @@ function describeKVM() {
 
 async function discover() {
   const run = ++discoveryRun;
-  const cloud = chosen("cloud");
+  const cloud = selectedCloud();
   const selected = selections.get(cloud);
   const query = new URLSearchParams({ cloud });
   if (selected?.account) query.set("account", selected.account);
@@ -217,6 +267,14 @@ async function discover() {
       const destination = host.accounts?.find((account) => account.id === host.account);
       card.querySelector("[data-scope]").textContent = destination?.name || host.account || "";
     }
+    const workerCard = document.getElementById("host-cloudflare");
+    const worker = discovery.worker;
+    workerCard.querySelector("[data-status]").textContent = worker.signedIn
+      ? "Signed in · add an environment"
+      : worker.installed
+        ? "Sign in with Wrangler"
+        : "Wrangler missing";
+    workerCard.querySelector("[data-account]").textContent = worker.identity || "";
     const existing = document.getElementById("host-existing");
     existing.querySelector("[data-status]").textContent = discovery.existing
       .authenticated
@@ -240,13 +298,19 @@ async function discover() {
 function asRequest() {
   const body = {
     name: chosen("name"),
-    cloud: chosen("cloud"),
+    cloud: selectedCloud(),
     execution: chosen("execution"),
   };
   if (body.cloud !== "existing") {
     body.account = accountPicker.value === "__manual__"
       ? manualAccount.value.trim()
       : chosen("account");
+  }
+  if (chosen("cloud") === "cloudflare") {
+    body.router = "cloudflare";
+    for (const field of ["workerAccount", "workerDomain", "workerOrigin"]) {
+      body[field] = chosen(field).trim();
+    }
   }
   for (const field of [
     "cloudIdentity",
@@ -270,7 +334,7 @@ function asRequest() {
     "fastSandboxTemplate",
   ]) {
     const value = chosen(field).trim();
-    if (value) body[field] = value;
+    if (value && (body.cloud !== "existing" || field !== "ingressHost")) body[field] = value;
   }
   for (const field of ["maxActive", "ttl"]) {
     if (chosen(field)) body[field] = Number(chosen(field));
@@ -292,10 +356,12 @@ function list(id, entries) {
 function showPlan() {
   const request = plan.request;
   const host = discovery?.hosts.find((item) => item.platform === request.cloud);
+  const workerReady = request.router !== "cloudflare" ||
+    discovery?.worker.accounts?.some(({ id }) => id === request.workerAccount);
   const deployAllowed =
     request.cloud === "existing"
       ? discovery?.existing.authenticated
-      : host?.ready &&
+      : workerReady && host?.ready &&
         host.account === request.account &&
         host.identity === request.cloudIdentity &&
         host.targets.some(
@@ -314,6 +380,10 @@ function showPlan() {
         existing: "Existing control plane",
       }[request.cloud],
     ],
+    ["API router", request.router === "cloudflare" ? "Cloudflare Worker" : ""],
+    ["API URL", plan.apiURL || (request.cloud === "existing" ? "" : "Private Kubernetes access")],
+    ["Cloudflare account", request.workerAccount],
+    ["HTTPS origin", request.workerOrigin],
     ["CLI account", request.cloudIdentity],
     [
       request.cloud === "azure" ? "Azure subscription" : "Google Cloud project",
@@ -391,7 +461,9 @@ function showPlan() {
     (request.cloud === "existing" && request.existingMode === "connect");
   ready.textContent = deployAllowed
     ? ""
-    : request.privateRuntime === "fastsandbox"
+    : !workerReady
+      ? "Sign in to Wrangler with access to the reviewed Cloudflare account to deploy."
+      : request.privateRuntime === "fastsandbox"
       ? "Fast Sandbox needs a selected target that advertises KVM. You can export the plan for a suitable target."
       : "Complete the account and Kubernetes prerequisites to deploy.";
   review.hidden = false;
@@ -422,7 +494,9 @@ async function pollJob() {
       document.getElementById("test").disabled =
         plan.request.cloud === "existing" &&
         plan.request.existingMode === "connect";
-      ready.textContent = "Ready. Open management or run a test sandbox.";
+      ready.textContent = plan.apiURL
+        ? "Ready. API URL " + plan.apiURL
+        : "Ready. Open management or run a test sandbox.";
     }
   } catch (error) {
     fail(error);
@@ -443,12 +517,12 @@ form.addEventListener("submit", async (event) => {
 });
 form.addEventListener("input", (event) => {
   if (event.target === providerKey) return;
-  if (["cloud", "execution", "overflow"].includes(event.target.name)) {
+  if (["cloud", "workerCloud", "execution", "overflow"].includes(event.target.name)) {
     providerKey.value = "";
   }
   if (
-    event.target.name === "cloud" &&
-    ["azure", "gcp"].includes(event.target.value)
+    ["cloud", "workerCloud"].includes(event.target.name) &&
+    ["azure", "gcp", "cloudflare"].includes(event.target.value)
   ) {
     form.querySelector("[name=execution][value=opensandbox]").checked = true;
     setting("privateRuntime").value = "kubernetes";
@@ -460,6 +534,8 @@ form.addEventListener("input", (event) => {
       "context",
       "openSandboxURL",
       "runtimeSecret",
+      "ingressHost",
+      "ingressTLSSecret",
     ]) {
       setting(field).value = "";
     }
@@ -478,7 +554,7 @@ function invalidateReview() {
   review.hidden = true;
 }
 function selectDestination(selection) {
-  selections.set(chosen("cloud"), selection);
+  selections.set(selectedCloud(), selection);
   for (const name of ["context", "region"]) setting(name).value = "";
   target.replaceChildren();
   discover();
@@ -506,6 +582,14 @@ for (const radio of form.querySelectorAll("[name=cloud]")) {
     discover();
   });
 }
+setting("workerCloud").addEventListener("change", () => {
+  refreshOptions();
+  discover();
+});
+document.getElementById("worker-account-picker").addEventListener("change", (event) => {
+  setting("workerAccount").value = event.target.value;
+  invalidateReview();
+});
 target.addEventListener("change", () => {
   setting("context").value = target.value;
   setting("region").value = target.selectedOptions[0].dataset.region;
@@ -515,6 +599,7 @@ target.addEventListener("change", () => {
 });
 document.getElementById("refresh").addEventListener("click", () => {
   signInOpened.delete(chosen("cloud"));
+  signInOpened.delete(selectedCloud());
   discover();
 });
 document.getElementById("export").addEventListener("click", async () => {
@@ -583,6 +668,10 @@ try {
     } else if (name === "sharedKernel") {
       setting(name).checked = value === true;
     } else if (setting(name)) setting(name).value = value;
+  }
+  if (saved.router === "cloudflare") {
+    setting("workerCloud").value = saved.cloud;
+    form.querySelector("[name=cloud][value=cloudflare]").checked = true;
   }
   if (saved.cloud && (saved.account || saved.cloudIdentity)) {
     selections.set(saved.cloud, { account: saved.account, identity: saved.cloudIdentity });

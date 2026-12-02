@@ -14,6 +14,10 @@
     </header>
     <main>
       <h1>Set up Differently</h1>
+      <p class="intro">
+        Differently is a lightweight router for sandbox requests. Choose where
+        applications reach its API and where their sandboxes run.
+      </p>
       <form id="install-form">
         <label class="name"
           >Deployment name
@@ -25,7 +29,14 @@
             pattern="[a-z][a-z0-9-]{0,35}[a-z0-9]"
         /></label>
         <fieldset>
-          <legend>Where should Differently run?</legend>
+          <legend>Where should applications reach Differently?</legend>
+          <details class="field-help">
+            <summary>About the API router</summary>
+            <p>
+              Applications send requests to one API URL. Differently applies
+              placement policy and sends work to the eligible execution pools.
+            </p>
+          </details>
           <div class="cards" id="hosts">
             <label class="card" id="host-gcp"
               ><img src="/gcp.png" alt="" /><strong>Google Cloud</strong
@@ -41,6 +52,12 @@
               ><small data-scope></small
               ><input type="radio" name="cloud" value="azure" required
             /></label>
+            <label class="card" id="host-cloudflare"
+              ><img src="/cloudflare.png" alt="" /><strong>Cloudflare</strong
+              ><span>API Worker</span><small data-status>Checking Wrangler…</small
+              ><small data-account></small
+              ><input type="radio" name="cloud" value="cloudflare" required
+            /></label>
             <label class="card" id="host-existing"
               ><strong>Existing control plane</strong
               ><span data-status>Checking connection…</span
@@ -53,19 +70,49 @@
             <div class="card unavailable">
               <strong>On-premises</strong><span>Coming soon</span>
             </div>
-            <details class="card unavailable" id="cloudflare-info">
-              <summary>
-                <img src="/cloudflare.png" alt="" /><strong>Cloudflare</strong
-                ><span>Coming soon</span>
-              </summary>
-              <p>
-                Cloudflare VM sandboxes are not supported yet. Add a separate VM
-                sandbox environment in Azure or Google Cloud, or connect a
-                hosted VM provider to an existing Differently installation.
-              </p>
-            </details>
           </div>
           <div id="connection" aria-live="polite"></div>
+        </fieldset>
+        <fieldset id="worker-fields" hidden>
+          <legend>Cloudflare API Worker</legend>
+          <div id="worker-connection" aria-live="polite"></div>
+          <div class="front-door-fields">
+            <label id="worker-account-picker-field" hidden
+              >Cloudflare account
+              <select id="worker-account-picker"></select>
+            </label>
+            <label id="worker-account-field"
+              >Cloudflare account ID
+              <input name="workerAccount" maxlength="32" spellcheck="false" />
+            </label>
+            <label
+              >Public API hostname
+              <input name="workerDomain" placeholder="api.example.com" spellcheck="false" />
+            </label>
+            <label
+              >HTTPS origin of the Differently server
+              <input name="workerOrigin" type="url" placeholder="https://origin.example.com" spellcheck="false" />
+            </label>
+          </div>
+          <details class="field-help">
+            <summary>Which hostname should I use?</summary>
+            <p>
+              Applications use the public API hostname in your Cloudflare
+              zone. The origin is a separate HTTPS hostname that reaches the
+              Differently server in Azure or Google Cloud.
+            </p>
+          </details>
+          <div class="front-door-fields">
+            <label
+              >Sandbox environment
+              <select name="workerCloud">
+                <option value="">Add Azure or Google Cloud</option>
+                <option value="azure">Azure</option>
+                <option value="gcp">Google Cloud</option>
+              </select>
+            </label>
+            <p>The Worker receives API requests. Sandbox VM capacity comes from the Azure or Google Cloud environment you add.</p>
+          </div>
         </fieldset>
         <div id="deployment-account-fields" hidden>
           <label id="cli-identity-field" hidden
@@ -92,8 +139,31 @@
             <select id="target"></select
           ></label>
         </div>
-        <fieldset>
+        <div id="api-domain-field" hidden>
+          <label
+            ><span id="api-domain-label">API hostname (optional)</span>
+            <input name="ingressHost" placeholder="api.example.com" spellcheck="false" />
+          </label>
+          <details class="field-help">
+            <summary>About API domains</summary>
+            <p>
+              A hostname gives applications a stable HTTPS API URL. For
+              Kubernetes ingress, use your existing DNS and provide the TLS
+              Secret under Additional settings. Leave it blank to use private access.
+            </p>
+          </details>
+        </div>
+        <fieldset id="execution-fields">
           <legend>Where should sandboxes run?</legend>
+          <details class="field-help">
+            <summary>About execution pools</summary>
+            <p>
+              A pool supplies sandbox compute and isolation. The selected
+              Azure or Google Cloud environment is the default primary. Add an
+              overflow pool if you want Differently to place work there when
+              eligible private capacity is unavailable.
+            </p>
+          </details>
           <h3 id="execution-heading">Primary pool</h3>
           <div
             class="cards execution"
@@ -111,12 +181,12 @@
                 required
                 checked
             /></label>
-            <label class="card"
+            <label class="card" data-hosted-primary
               ><img src="/daytona.png" alt="" /><strong>Daytona</strong
               ><span>Hosted containers</span
               ><input type="radio" name="execution" value="daytona" required
             /></label>
-            <label class="card"
+            <label class="card" data-hosted-primary
               ><img src="/freestyle.png" alt="" /><strong>Freestyle</strong
               ><span>Hosted microVMs</span
               ><input type="radio" name="execution" value="freestyle" required
@@ -231,12 +301,6 @@
               <input
                 name="providerCIDRs"
                 placeholder="Comma-separated network ranges"
-            /></label>
-            <label
-              >API ingress hostname
-              <input
-                name="ingressHost"
-                placeholder="Private ClusterIP by default"
             /></label>
             <label>Ingress class <input name="ingressClass" /></label>
             <label>Ingress TLS Secret <input name="ingressTLSSecret" /></label>

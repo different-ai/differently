@@ -10,6 +10,9 @@ import (
 //go:embed worker.mjs
 var Worker []byte
 
+//go:embed api-worker.mjs
+var APIWorker []byte
+
 var label = regexp.MustCompile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 
 // ValidDomain accepts canonical DNS names that have room for a route label.
