@@ -73,7 +73,12 @@
         </div>
         <fieldset>
           <legend>Where should sandboxes run?</legend>
-          <div class="cards execution">
+          <h3 id="execution-heading">Primary pool</h3>
+          <div
+            class="cards execution"
+            role="group"
+            aria-labelledby="execution-heading"
+          >
             <label class="card" id="run-opensandbox"
               ><strong id="private-execution-title">Private OpenSandbox</strong
               ><span id="private-execution-note"
@@ -100,10 +105,34 @@
             ><input type="checkbox" name="sharedKernel" /> I choose
             shared-kernel containers for this deployment.</label
           >
-          <p id="extra-pools">
-            The selected cloud is the default execution location. You can add
-            execution pools later.
-          </p>
+          <details id="extra-pools">
+            <summary>
+              Add execution pool
+              <span id="overflow-status" hidden></span>
+            </summary>
+            <div class="pool-options">
+              <div id="overflow-label">
+                <label
+                  >Optional overflow pool
+                  <select name="overflow" aria-describedby="overflow-help">
+                    <option value="">None</option>
+                    <option value="daytona">Daytona</option>
+                    <option value="freestyle">Freestyle</option>
+                  </select>
+                </label>
+                <p id="overflow-help">
+                  Differently tries eligible private pools first. The hosted
+                  pool takes work when no eligible private pool is ready and
+                  policy allows it.
+                </p>
+              </div>
+              <p>
+                After deployment, use <strong>Manage and add pools</strong> to
+                connect more execution pools, including private pools in Azure
+                or Google Cloud.
+              </p>
+            </div>
+          </details>
           <p id="kvm">
             Fast Sandbox needs a node with working KVM and a prepared VM
             template. This setup uses containers or a hosted provider.
@@ -199,14 +228,6 @@
                 name="imageTag"
                 placeholder="Use the bundled chart version"
             /></label>
-            <label id="overflow-label"
-              >Hosted overflow
-              <select name="overflow">
-                <option value="">Off</option>
-                <option value="daytona">Daytona</option>
-                <option value="freestyle">Freestyle</option>
-              </select></label
-            >
           </div>
         </details>
         <fieldset id="credentials" hidden>

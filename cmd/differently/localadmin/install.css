@@ -175,6 +175,29 @@ details summary {
   font-weight: 680;
   cursor: pointer;
 }
+#execution-heading {
+  margin-top: 0;
+}
+#extra-pools {
+  margin-top: 0.85rem;
+}
+#overflow-status {
+  margin-left: 0.45rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+.pool-options {
+  margin-top: 0.75rem;
+}
+.pool-options label {
+  max-width: 20rem;
+}
+.pool-options p {
+  margin-bottom: 0;
+  color: var(--muted);
+  font-size: 0.92rem;
+}
 .settings {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

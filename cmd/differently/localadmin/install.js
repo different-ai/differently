@@ -63,19 +63,23 @@ function refreshOptions() {
     : "Default · Kubernetes containers on the selected cloud’s VM-backed workers";
   document.getElementById("private-runtime-setting").hidden = !privatePool;
   document.getElementById("vm-template-setting").hidden = !fastSandbox;
-  document.getElementById("extra-pools").textContent = location
-    ? "Sandbox execution defaults to " +
-      location +
-      ". Add more private or hosted pools after setup."
-    : "Connect another execution pool through the existing control plane.";
-
+  document.getElementById("execution-heading").textContent = existing
+    ? "Pool to add"
+    : "Primary pool";
+  document.getElementById("extra-pools").hidden = existing;
   document.getElementById("existing-mode").hidden = !existing;
   document.getElementById("shared").hidden = !privatePool || fastSandbox;
   document.getElementById("kvm").hidden = !privatePool;
   document.getElementById("overflow-label").hidden = !privatePool || existing;
   if (!privatePool) setting("overflow").value = "";
+  const overflow = chosen("overflow");
+  const overflowStatus = document.getElementById("overflow-status");
+  overflowStatus.hidden = !overflow;
+  overflowStatus.textContent = overflow
+    ? "Overflow · " + setting("overflow").selectedOptions[0].text
+    : "";
   document.getElementById("credentials").hidden =
-    privatePool && !chosen("overflow");
+    privatePool && !overflow;
   connection.replaceChildren();
   if (host) {
     const description = document.createElement("p");
@@ -243,7 +247,27 @@ function showPlan() {
     ],
     ["Project or subscription", request.account],
     ["Region", request.region],
-    ["Sandbox location", plan.executionLocation],
+    [
+      request.cloud === "existing" ? "Pool to add" : "Primary pool",
+      plan.executionLocation,
+    ],
+    [
+      "Overflow pool",
+      request.cloud === "existing"
+        ? ""
+        : { daytona: "Daytona", freestyle: "Freestyle" }[request.overflow] ||
+          "Off",
+    ],
+    [
+      "Placement",
+      request.cloud === "existing"
+        ? {
+            connect: "Connect only",
+            overflow: "Allow overflow",
+            only: "Use this provider for new work",
+          }[request.existingMode]
+        : "",
+    ],
     ["Runtime", plan.runtime],
     ["Isolation", plan.isolation],
     ["Storage", plan.storage],
@@ -345,6 +369,9 @@ form.addEventListener("submit", async (event) => {
 });
 form.addEventListener("input", (event) => {
   if (event.target === providerKey) return;
+  if (["cloud", "execution", "overflow"].includes(event.target.name)) {
+    providerKey.value = "";
+  }
   if (
     event.target.name === "cloud" &&
     ["azure", "gcp"].includes(event.target.value)
