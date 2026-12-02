@@ -47,11 +47,11 @@ Apache-2.0, fully self-hosted, no telemetry. Built by the
   <br><sub>▶ <a href="https://different-ai.github.io/differently/media/differently-intro.mp4">Watch the 36-second intro</a></sub>
 </p>
 
-> **Pre-release ([`v0.1.0-rc.1`](https://github.com/different-ai/differently/releases)).**
-> The whole platform is implemented and tested end to end against real
-> OpenSandbox servers (Docker, Kubernetes and Fast Sandbox microVM
-> runtimes). It isn't ready for production workloads yet: see
-> [what is verified](#status).
+> **Pre-release ([`v0.1.0-rc.2`](https://github.com/different-ai/differently/releases)).**
+> The second release candidate covers provider-neutral placement, portable
+> workspaces, the Helm install wizard and local-first sandbox access.
+> See the [release readiness record](docs/release/v0.1.0-readiness.md) for
+> verified configurations and remaining stable release checks.
 
 ## Why
 

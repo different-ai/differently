@@ -158,30 +158,13 @@ Use the chart and images from the
 [latest release](https://github.com/different-ai/differently/releases):
 
 ```bash
-VERSION=0.1.0-rc.1
+VERSION=0.1.0-rc.2
 curl -fsSLO https://github.com/different-ai/differently/releases/download/v$VERSION/differently-$VERSION.tgz
 
 kubectl create namespace differently
 kubectl -n differently create secret generic opensandbox-api-key --from-literal=api-key="$OSB_KEY"
 
-# Create the SQLite claim explicitly for compatibility with the rc.1 chart.
-kubectl -n differently apply -f - <<'EOF'
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: differently-data
-spec:
-  accessModes: [ReadWriteOnce]
-  resources:
-    requests:
-      storage: 10Gi
-EOF
-
 cat > differently.yaml <<'EOF'
-config:
-  store: {driver: sqlite}
-server:
-  dataClaim: differently-data
 opensandbox:
   apiURL: http://opensandbox-server.opensandbox-system.svc/v1
   existingSecret: opensandbox-api-key
@@ -221,7 +204,7 @@ Linux; the script is described in the
 [quickstart](../guides/quickstart.md#1-install)):
 
 ```bash
-curl -fsSL https://different-ai.github.io/differently/install.sh | DIFFERENTLY_VERSION=v0.1.0-rc.1 sh
+curl -fsSL https://different-ai.github.io/differently/install.sh | DIFFERENTLY_VERSION=v0.1.0-rc.2 sh
 ```
 
 ```bash
