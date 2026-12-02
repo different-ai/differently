@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
 )
 
 func awsFixture(t *testing.T, value, account string) *Manager {
@@ -101,6 +103,10 @@ func TestAWSDestinationValidation(t *testing.T) {
 		if _, err := m.Publish(t.Context(), r); err == nil {
 			t.Errorf("accepted %+v", r)
 		}
+	}
+	m.client.Transport = transport(func(*http.Request) (*http.Response, error) { t.Fatal("request to an unchecked host"); return nil, nil })
+	if code, _, _ := m.awsCall(t.Context(), aws.Credentials{AccessKeyID: "a", SecretAccessKey: "b"}, "attacker.example#", "PutSecretValue", map[string]any{}); code != 0 {
+		t.Fatal("unchecked region reached the network")
 	}
 	if awsEndpoint("cn-north-1") != "https://secretsmanager.cn-north-1.amazonaws.com.cn" || awsEndpoint("us-gov-west-1") != "https://secretsmanager.us-gov-west-1.amazonaws.com" {
 		t.Fatal("partition endpoints")

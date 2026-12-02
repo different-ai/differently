@@ -79,6 +79,11 @@ func (m *Manager) awsCall(ctx context.Context, creds aws.Credentials, region, op
 	if err != nil {
 		return 0, "", ""
 	}
+	// The region becomes part of the host name, so only an AWS region
+	// spelling may reach it, whoever called.
+	if !awsRegion.MatchString(region) {
+		return 0, "", ""
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.awsEndpoint(region), bytes.NewReader(body))
 	if err != nil {
 		return 0, "", ""
