@@ -11,7 +11,12 @@ Differently {{ .Chart.AppVersion }} is installed as release "{{ .Release.Name }}
 
 WARNING: config.store.driver=memory. All state (organizations, keys created
 through the API, sandboxes) is lost when the server pod restarts. Evaluation
-only; see docs/deploy/kubernetes.md for PostgreSQL.
+only; see docs/deploy/kubernetes.md for the durable SQLite setup.
+{{- end }}
+{{- if has $driver (list "file" "sqlite") }}
+
+The {{ $driver }} store uses persistent volume claim {{ include "differently.dataClaimName" . }}.
+{{- if not .Values.server.dataClaim }} The chart keeps this claim on uninstall.{{- end }}
 {{- end }}
 {{- if .Values.postgresql.embedded.enabled }}
 

@@ -1,0 +1,20 @@
+{{- if and (has (include "differently.storeDriver" .) (list "file" "sqlite")) (not .Values.server.dataClaim) }}
+{{- $storage := .Values.server.persistence | default dict }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "differently.dataClaimName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "differently.componentLabels" (dict "ctx" . "component" "server") | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with $storage.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ default "10Gi" $storage.size | quote }}
+{{- end }}

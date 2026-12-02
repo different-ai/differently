@@ -69,10 +69,8 @@ also serves the summary at <http://localhost:8080/dashboard/> after sign-in.
 
 ## Launch a sandbox interactively
 
-Build the CLI **and server** from `pre-release` with `make build` to try this
-flow. It uses the placement preview added after v0.1.0-rc.1. Run
-`./bin/differently sandbox launch` in a terminal, or run
-`./bin/differently console` and select **Launch sandbox**.
+With the v0.1.0-rc.2 CLI and server, run `differently sandbox launch` in a
+terminal, or run `differently console` and select **Launch sandbox**.
 
 1. Pick a project and an execution pool. Each pool shows its adapter, trust,
    region when reported, and health. Azure and GCP appear here through pools

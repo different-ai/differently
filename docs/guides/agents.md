@@ -141,7 +141,7 @@ TypeScript (Node.js 20 or newer). The package is not on npm yet, so install
 it from a checkout:
 
 ```bash
-git clone --depth 1 --branch v0.1.0-rc.1 https://github.com/different-ai/differently.git
+git clone --depth 1 --branch v0.1.0-rc.2 https://github.com/different-ai/differently.git
 (cd differently/sdk/typescript && npm ci && npm run build)
 npm install --install-links ./differently/sdk/typescript
 ```
@@ -158,7 +158,7 @@ await sandbox.delete();
 Python (3.9 or newer). Use a fresh virtual environment and the same tag as the server. The distribution is `differently-sdk` and the import is `differently`. The PyPI project named `differently` belongs to another publisher.
 
 ```bash
-python -m pip install "git+https://github.com/different-ai/differently.git@v0.1.0-rc.1#subdirectory=sdk/python"
+python -m pip install "git+https://github.com/different-ai/differently.git@v0.1.0-rc.2#subdirectory=sdk/python"
 ```
 
 ```python
@@ -252,12 +252,7 @@ and dev mode is refused by the Helm chart. Follow one guide from start to finish
   documented or unverified.
 
 Run `differently --version` and check the relevant command's help before a deployment.
-The current Homebrew and shell installers ship v0.1.0-rc.1. The install wizard,
-managed workspace storage onboarding, and provider and gateway setup commands
-described here require a newer source build. With v0.1.0-rc.1, follow the
-[deployment guide for that release](https://github.com/different-ai/differently/tree/v0.1.0-rc.1/docs/deploy).
-
-<!-- Remove this note in the release that ships the install, provider, storage and gateway setup commands. -->
+The install wizard and provider, workspace storage and gateway setup commands are available in v0.1.0-rc.2.
 
 On a build that includes the [install wizard](install-wizard.md), run
 `differently setup install` to review inputs in the local browser. The same

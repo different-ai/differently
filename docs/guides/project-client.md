@@ -4,7 +4,7 @@ An application needs a Differently base URL and a project-scoped key. The operat
 
 ## Version and compatibility
 
-The original cross-cloud acceptance tested the **`/v1` contract at source commit `958cdbeac02439292da88dcaacb9d198e0a4acac`**, built for acceptance as `0.1.0-client.958cdbe`. Use the SDK from the corresponding source revision. The published `v0.1.0-rc.1` predates placement preview and the standalone gateway. Check unauthenticated `GET /version` for the running version, commit and installation ID before using these features. Requirements-based placement and workspace open below use the updated `/v1` contract from the source revision that ships this guide. [OpenAPI contract](../../api/openapi.yaml)
+The original cross-cloud acceptance tested the **`/v1` contract at source commit `958cdbeac02439292da88dcaacb9d198e0a4acac`**, built for acceptance as `0.1.0-client.958cdbe`. Use the SDK from the corresponding source revision. The placement preview and standalone gateway are included in `v0.1.0-rc.2`. Check unauthenticated `GET /version` for the running version, commit and installation ID before using these features. Requirements-based placement and workspace open below use the updated `/v1` contract in the same release candidate. [OpenAPI contract](../../api/openapi.yaml)
 
 ## Operator setup
 

@@ -539,7 +539,7 @@ func makeInstallPlan(req installRequest) (installPlan, error) {
 			return plan, fmt.Errorf("invalid node selector label")
 		}
 		plan.Request = req
-		plan.Storage = "SQLite on a 10 GiB persistent volume"
+		plan.Storage = "SQLite on one 10 GiB persistent volume in the selected Kubernetes cluster"
 		plan.Resources = []string{"One Kubernetes control-plane pod on the selected cluster.", "One 10 GiB persistent volume. No new cluster, load balancer or separate database service."}
 		plan.Prerequisites = []string{"An existing AKS or GKE cluster with Kubernetes credentials and Helm", "A provisionable ReadWriteOnce storage class", "The CLI creates or reuses Secrets " + req.Name + "-operator (bootstrap-token) and " + req.Name + "-sealing (secrets-key)"}
 		private := req.Execution == "opensandbox"
