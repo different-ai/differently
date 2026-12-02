@@ -47,9 +47,10 @@ Apache-2.0, fully self-hosted, no telemetry. Built by the
   <br><sub>▶ <a href="https://different-ai.github.io/differently/media/differently-intro.mp4">Watch the 36-second intro</a></sub>
 </p>
 
-> **Pre-release ([`v0.1.0-rc.2`](https://github.com/different-ai/differently/releases)).**
-> The second release candidate covers provider-neutral placement, portable
-> workspaces, the Helm install wizard and local-first sandbox access.
+> **Pre-release ([`v0.1.0-rc.3`](https://github.com/different-ai/differently/releases)).**
+> The third release candidate covers provider-neutral placement, portable
+> workspaces, the Helm install wizard (now able to create a cluster) and
+> local-first sandbox access, with nothing to start by hand on a laptop.
 > See the [release readiness record](docs/release/v0.1.0-readiness.md) for
 > verified configurations and remaining stable release checks.
 
@@ -93,7 +94,7 @@ Dev mode keeps state in memory and runs commands **on your machine with no
 isolation**: it is for learning the API, CLI and SDKs, not for code you do
 not trust. To keep a server up on its own, run `differently-server --dev`.
 
-On `pre-release`, run `differently sandbox launch` for a guided launch in the
+Run `differently sandbox launch` for a guided launch in the
 terminal, or open **Launch sandbox** in `differently console`. Both show the
 connected pools, preview placement and give you a prompt to copy for an agent.
 [Guided launch and desktop access](docs/guides/quickstart.md#launch-a-sandbox-interactively)

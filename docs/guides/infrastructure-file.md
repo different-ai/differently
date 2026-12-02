@@ -36,8 +36,8 @@ the same commands as the wizard's **Create a Kubernetes cluster** and
 **Install OpenSandbox** steps, and never changes what exists
 ([below](#create-directly-with---add-only)).
 
-`differently cloud diff`, `apply` and `render` are not in a release yet; they
-need a CLI built from `pre-release`. Check with `differently cloud render --help`.
+`differently cloud diff`, `apply` and `render` need v0.1.0-rc.3 or later.
+Check with `differently cloud render --help`.
 
 ## The file
 

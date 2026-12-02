@@ -6,6 +6,25 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+## [0.1.0-rc.3] — release candidate
+
+### Added
+
+- Installing the CLI is enough to try Differently. With no server configured and none running on the machine, `differently run` and `differently console` start `differently-server --dev` on loopback for as long as they run and stop it afterwards. A URL or key from a flag, the environment or `differently login`, or `DIFFERENTLY_NO_LOCAL_SERVER`, turns this off. `install.sh` now shows `differently run` and `differently console` as the next steps.
+- The install wizard explains why it cannot list clusters (an API turned off, AKS not registered, a missing auth plugin, billing, permissions or an expired sign-in) and offers a step it runs for you: turn on the API, register AKS, install the plugin, connect kubectl, or create a GKE Standard or AKS cluster. `differently setup install prepare` gives the same steps in the terminal.
+- The wizard installs OpenSandbox 1.2.0 into a cluster that has none, from charts vendored in `deploy/opensandbox` with Docker Hub images pinned by digest, and stores the generated API key where the plan's runtime Secret expects it.
+- `differently.yaml` is the project: one version-controlled file, or the same resources split across a folder (`differently config split` / `join`), loaded into one resource model with one owner per pool and for the global policy. `differently fmt`, `config show`, `config generate` and `config migrate` (from the server config, Helm values, setup file and `infrastructure.yaml`) come with it, and `differently config diff` compares two versions resource by resource.
+- `differently init`, `open` and `project` find, create and validate a project's `differently.yaml`; projects without a chosen folder live under `~/.differently/projects/`. The console opens with a project picker.
+- The `infrastructure:` section describes the clusters once, with one target per Google Cloud project, Azure subscription or AWS account. `differently cloud diff` compares it with the clouds; `differently cloud render` writes each cloud's own deployment files (an ARM template for Azure, Terraform for Google Cloud Infrastructure Manager, CloudFormation for AWS, or Terraform for Azure and Google Cloud with `--format terraform`) into `~/.differently/cache/`, and `differently cloud apply` previews and deploys them with `az`, `gcloud` or `aws`, then connects kubectl and installs OpenSandbox. OpenTofu is never required. `--add-only` keeps the older behaviour that only creates what is missing.
+- AWS joins cloud inventory, cloud secrets and workspace storage alongside Azure and Google Cloud.
+- `differently setup workspace-storage` sets soft delete on new Azure accounts and GCS buckets (`--soft-delete-days`, default 7 on both).
+- `examples/gallery` holds opt-in workload recipes for the demo gallery: a catalog that validates against `demoGallery`, with every demo disabled until an operator enables it.
+
+### Changed
+
+- The install wizard and demo gallery share the local admin's frame, colours and light and dark modes. The ready screen leads with a test sandbox and the connection, and the gallery shows launch progress, the sandbox's facts and its expiry.
+- The console's first run explains a missing server or a refused key instead of showing a raw error, picks up a dev server started after it, says "Sign-in expired" for an expired cloud CLI sign-in, and offers Launch a sandbox in a local trial.
+
 ## [0.1.0-rc.2] — release candidate
 
 ### Added

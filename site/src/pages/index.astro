@@ -14,7 +14,7 @@ const simProviders = [
 const repo = 'https://github.com/different-ai/differently';
 const releases = `${repo}/releases`;
 const yc = 'https://www.ycombinator.com/companies/openwork';
-const version = 'v0.1.0-rc.2';
+const version = 'v0.1.0-rc.3';
 
 const samples = [
   {
@@ -81,8 +81,8 @@ differently admin trust-report`,
 const ways = [
   {
     title: 'Laptop',
-    what: 'Dev mode: an in-memory server with a devhost pool that runs commands directly on the host, with no isolation. For trying the API.',
-    cmd: 'differently-server --dev',
+    what: 'Dev mode: the CLI starts an in-memory server with a devhost pool that runs commands directly on the host, with no isolation. For trying the API.',
+    cmd: 'differently console',
     status: 'Verified',
     kind: 'verified',
     href: `${base}/docs/guides/quickstart/`,
@@ -154,10 +154,8 @@ const inProgress: string[] = [];
 const site = 'https://different-ai.github.io/differently';
 const installCmd = `curl -fsSL ${site}/install.sh | sh`;
 const tryIt = `${installCmd}
-differently-server --dev
-
-# in a second terminal
-differently run -- echo hello`;
+differently run -- echo hello
+differently console`;
 const brewCmd = 'brew install different-ai/tap/differently';
 const agentPrompt = `Read ${site}/agents.txt. Install Differently,
 open the local management console, and guide me through setup.`;
