@@ -23,9 +23,15 @@ FROM desktop AS doom
 RUN apt-get update && apt-get install -y --no-install-recommends freedoom chocolate-doom && rm -rf /var/lib/apt/lists/*
 COPY --chmod=755 start-doom /opt/gallery/start
 
+FROM debian AS android-app
+RUN test "$(dpkg --print-architecture)" = amd64 && apt-get update && \
+    apt-get install -y --no-install-recommends ca-certificates curl unzip openjdk-17-jdk-headless && rm -rf /var/lib/apt/lists/*
+COPY android/ /src/
+RUN sh /src/build-app
+
 FROM desktop AS android
 RUN test "$(dpkg --print-architecture)" = amd64 && apt-get update && \
-    apt-get install -y --no-install-recommends ca-certificates curl unzip python3 libgl1 libpulse0 libnss3 libxcomposite1 libxdamage1 libxrandr2 libxkbcommon0 libxtst6 libxcb-cursor0 libxcb-xinerama0 libxcb-xkb1 libxkbcommon-x11-0 libxi6 && rm -rf /var/lib/apt/lists/*
+    apt-get install -y --no-install-recommends ca-certificates curl unzip libgl1 libpulse0 libnss3 libxcomposite1 libxdamage1 libxrandr2 libxkbcommon0 libxtst6 libxcb-cursor0 libxcb-xinerama0 libxcb-xkb1 libxkbcommon-x11-0 libxi6 && rm -rf /var/lib/apt/lists/*
 COPY android-sdk.lock /opt/gallery/
 RUN set -eu; mkdir -p /opt/android/system-images/android-35/default; \
     while read -r digest url directory; do \
@@ -34,5 +40,5 @@ RUN set -eu; mkdir -p /opt/android/system-images/android-35/default; \
       unzip -q /tmp/android.zip -d "$directory"; rm /tmp/android.zip; \
     done </opt/gallery/android-sdk.lock
 ENV ANDROID_HOME=/opt/android
-COPY web.py /opt/gallery/web.py
+COPY --from=android-app /gallery.apk /opt/gallery/gallery.apk
 COPY --chmod=755 start-android /opt/gallery/start

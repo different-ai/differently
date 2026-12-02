@@ -22,13 +22,12 @@ hw.lcd.density=160
 disk.dataPartition.size=2G
 AVD
 /opt/gallery/desktop 800x1000x24
-python3 /opt/gallery/web.py Android Emulator API-35 127.0.0.1 </dev/null >/tmp/gallery-app.log 2>&1 &
 "$adb" start-server
 "$emulator" -avd gallery -accel on -port 5554 -no-snapshot -no-audio -gpu swiftshader_indirect </dev/null >/tmp/gallery-android.log 2>&1 &
 for attempt in $(seq 1 120); do
     if [ "$(timeout 3 "$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then
-        "$adb" reverse tcp:8080 tcp:8080
-        "$adb" shell am start -W -a android.intent.action.VIEW -d http://127.0.0.1:8080/ | grep -q 'Status: ok'
+        "$adb" install /opt/gallery/gallery.apk
+        "$adb" shell am start -W -n org.differently.gallery/.SampleActivity | grep -q 'Status: ok'
         exit 0
     fi
     sleep 1

@@ -5,3 +5,5 @@
 !viewer.html
 !android-sdk.lock
 !start-*
+!android/
+!android/**

@@ -1,4 +1,4 @@
-"""Original HTTP fixture shared by the web and Android gallery demos."""
+"""Original HTTP fixture for the sample web app."""
 
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
