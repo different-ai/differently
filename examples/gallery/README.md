@@ -1,67 +1,89 @@
-# Try a sandbox workload contract
+# Sandbox gallery workloads
 
-[gallery.json](gallery.json) describes five optional sandbox launches and one OpenWork handoff. The installer and launcher can load it without knowing how providers name images or snapshots.
+This folder holds the workloads behind **Try a sandbox**: the catalog, the
+images and the checks that decide whether a demo may run on a pool.
 
-## Launcher behavior
+| File | Use |
+| --- | --- |
+| [gallery.json](gallery.json) | The full catalog: five sandbox demos and one OpenWork handoff, all disabled. Copy it into `demoGallery` in `config.yaml`, or `config.demoGallery` in Helm values. |
+| [IMAGES.md](IMAGES.md), [Dockerfile.package](Dockerfile.package), [images.lock.json](images.lock.json) | The published images, how to build and verify them, and their digests. |
+| [templates.example.yaml](templates.example.yaml) | Where the image digests go in a setup file. |
+| [smoke-web.py](smoke-web.py) | A check of the web demo through the browser gateway on one pool. |
+| [VERIFICATION.md](VERIFICATION.md) | What has been verified and what is pending before any pool mapping is enabled. |
 
-- Start only after an explicit user action and placement review. Find the exact logical template and intersect its **explicit image mappings** with the deployment's verified pool list for all the demo's `requirements`. An empty intersection displays `unavailableReason` plus any concrete local reason, such as a failed KVM probe, missing mapping or absent gateway. These requirement names are gallery acceptance checks. The names in `capabilities` are Differently API capabilities.
-- Use the chosen pool in `placement.allowedPools`, the current project, the listed resources and TTL, and label the run `differently.gallery=<id>`. Require preview to accept the request. A missing template or pool mapping disables launch. An image name, another placement, or a native URL is never an automatic fallback.
-- Read `id`, `pool` and `region` from the running sandbox. Display that placement. Substitute `{pool}`, `{region}` and `{sandboxId}` as whole arguments, using `Not reported` for a missing region. Execute `command` once per sandbox as an argument vector. A prepared snapshot with no command starts its workload at guest boot. A remote command that returns before its service is ready needs a bounded readiness check: for HTTP use `/ready`, for desktops wait for a viewer connection and its first frame. Use a finite exec timeout for Android boot or Blender rendering.
-- For a port, ask explicitly for `mode: gateway`. Combine the returned HTTPS origin with `port.path` while retaining the access query for the initial browser request. The gateway redeems the grant before the viewer loads same-origin assets and opens its WebSocket. Treat grant URLs and cookies as credentials. A failed route is a launch error. For an `output`, transfer the named file only after the command succeeds.
-- Make **Stop demo** available as soon as the sandbox ID is allocated, including during boot or after an error. Stop calls sandbox **delete** and polls for `terminated` (plain stop leaves an instance that can resume). Verify the backing instance disappears and previously authorized routes return 404. Close the viewer on stop. Gateway revocation gates new handshakes. An existing upgraded connection closes when the guest and listener exit. TTL is the fallback if the launcher disappears.
-- For `kind: integration` show the handoff without creating a sandbox or reading credential values. Keep integration setup and rollout in OpenWork.
+The launcher itself is part of Differently: `differently console --demos`, or
+`differently demos` from a terminal. [Try a sandbox](../../docs/guides/demo-launcher.md)
+describes how it places a demo, opens it and stops it.
 
-The launcher can accept pool verification as an installation-side JSON object keyed by demo ID and pool name. Each record binds the result to the exact template image or snapshot, and lists the requirements observed on that pool. Compare `image` with the current template mapping before offering launch. An empty object represents a deployment without verified mappings.
+## Enable a demo
+
+1. Map the demo's logical template (for example `gallery-web`) to an image or
+   snapshot on each pool you approve, by digest. See
+   [templates.example.yaml](templates.example.yaml) and
+   [baselines](../../docs/guides/baselines.md).
+2. Run the demo's acceptance check below on each of those pools.
+3. Record a passing pool under `verification`, bound to the exact image you
+   tested, then set `enabled: true` on the demo.
 
 ```json
 {
-  "sample-web": {
-    "example-pool": {
-      "image": "registry.example/gallery-web@sha256:REPLACE_WITH_VERIFIED_DIGEST",
-      "requirements": ["protected-http"],
-      "evidence": "operator-recorded-acceptance-run"
+  "verification": {
+    "sample-web": {
+      "example-pool": {
+        "image": "registry.example/gallery-web@sha256:REPLACE_WITH_VERIFIED_DIGEST",
+        "requirements": ["protected-http"],
+        "evidence": "operator-recorded-acceptance-run"
+      }
     }
   }
 }
 ```
 
-The template mappings belong to the installation. [templates.example.yaml](templates.example.yaml) shows where to put the digests from approved registries. Record passing pools with the exact tested image or VM snapshot, gateway and placement evidence. Remove the verification when any of those dependencies change.
+The launcher offers a pool only when its record names the template's current
+image and every one of the demo's `requirements`. Requirement names are your
+acceptance checks; `capabilities` are Differently API capabilities. Remove a
+record when the image, the runtime or the route changes. A demo with no
+matching record shows its `unavailableReason`.
 
-## Reproduce the workloads
+A browser demo opens with **Open locally**, a forward on `127.0.0.1` through
+your authenticated connection. **Publish link** uses the
+[browser gateway](../../deploy/gateway/README.md) and needs a pool that
+advertises `ports.expose`. Keep ADB, emulator consoles and raw RFB on loopback
+in the guest: expose only the demo's port.
 
-Build an OCI target from this directory. Use the same committed workload source, base digests and Debian archive timestamp in [Dockerfile](Dockerfile). After an authorized build and registry upload, capture the **resulting** image digest and use it in the template mapping. The gallery disables entries with no verified mapping.
+## Build the images
 
-```sh
-docker build --target web -t differently-gallery-web:local .
-docker build --target blender -t differently-gallery-blender:local .
-docker build --target doom -t differently-gallery-doom:local .
-docker build --platform linux/amd64 --target android -t differently-gallery-android:local .
-```
+[IMAGES.md](IMAGES.md) lists the published images and builds them from
+[Dockerfile.package](Dockerfile.package). After your own build and upload, map
+the **resulting** digest, never a tag.
+
+## Acceptance checks
 
 ### Sample web app
 
-Map one logical template, `gallery-web`, to the pinned workload on each eligible pool. With the CLI pointed at an approved gateway deployment, run `python3 smoke-web.py azure --browser` and `python3 smoke-web.py gcp --browser` separately using the actual pool names. The optional macOS browser pause copies a short-lived bearer grant to the clipboard so it can be opened privately. Compare the rendered identity against the running record and authenticated provider inventory. Click **Count taps**, capture the clean page, then resume the check to confirm deletion and route closure. Keep grants out of screenshots and logs. Confirm absence in the provider inventory independently.
+Map one logical template, `gallery-web`, to the pinned workload on each eligible pool. Run `differently demos launch sample-web --pool POOL`, then `differently demos open SANDBOX_ID`, and check that the page shows the same pool, region and sandbox ID as `differently demos status`. For a pool that will offer **Publish link**, also point the CLI at a deployment with the browser gateway and run `python3 smoke-web.py azure --browser` and `python3 smoke-web.py gcp --browser` separately using the actual pool names. The optional macOS browser pause copies a short-lived bearer grant to the clipboard so it can be opened privately. Compare the rendered identity against the running record and authenticated provider inventory. Click **Count taps**, capture the clean page, then resume the check to confirm deletion and route closure. Keep grants out of screenshots and logs. Confirm absence in the provider inventory independently.
 
 ### Android
 
 Use a dedicated suitable Linux x86-64 worker. For the direct host-container route, pass only `/dev/kvm` and grant the container user access to the device. Start by testing the **same emulator image** that would be mapped in Differently:
 
 ```sh
-docker run --rm --platform linux/amd64 --device /dev/kvm \
-  --entrypoint /opt/gallery/start differently-gallery-android:local --check
+docker run --rm --platform linux/amd64 --device /dev/kvm gallery:android-local /opt/gallery/start --check
 ```
+
+Build `gallery:android-local` as [IMAGES.md](IMAGES.md#android-operator-image) describes.
 
 Inside a microVM, first establish nested virtualization for the guest, then repeat the in-container check there. Host KVM, an outer VM backed by KVM, and KVM usable inside the intended container are three distinct configurations.
 
-The [SDK lock](android-sdk.lock) pins emulator 37.3.10, the API 35 default x86-64 system image revision 2 and platform-tools 37.0.3 with Google's archive checksums. Review the platform terms before mirroring an SDK-derived image. The container builds an original offline Android activity from [source](android/SampleActivity.java) using the [pinned build SDK](android/build-sdk.lock). The APK is signed with a disposable demo key. The startup script installs it over private ADB and opens the activity. Confirm it renders on this exact guest image. Click **Count taps** through the gateway viewer and capture the incremented counter. Keep ADB, emulator console and raw RFB private. Expose only port 6080. Check actual browser network traffic for HTTPS viewer/assets and a same-origin WSS 101 on `/websockify`, followed by RFB frames and input. This recipe uses RFB pixels and input over WebSocket, with no separate WebRTC signaling or media route. Confirm viewer disconnect, backend removal and 404 after Stop.
+The [SDK lock](android-sdk.lock) pins emulator 37.3.10, the API 35 default x86-64 system image revision 2 and platform-tools 37.0.3 with Google's archive checksums. Review the platform terms before mirroring an SDK-derived image. The container builds an original offline Android activity from [source](android/SampleActivity.java) using the [pinned build SDK](android/build-sdk.lock). The APK is signed with a disposable demo key. The startup script installs it over private ADB and opens the activity. Confirm it renders on this exact guest image. Open the viewer with **Open locally**, click **Count taps** and capture the incremented counter. Keep ADB, emulator console and raw RFB private. Expose only port 6080. Check the browser's traffic for a same-origin WebSocket upgrade on `/websockify`, followed by RFB frames and input. Repeat over **Publish link** if the pool will offer it. This recipe uses RFB pixels and input over WebSocket, with no separate WebRTC signaling or media route. After **Stop demo**, confirm the viewer disconnects, the backend instance is gone and a published link returns 404.
 
 ### Omarchy
 
-Prepare a UEFI Arch guest using the [Omarchy 4.5.0 x86-64 ISO](https://iso.omarchy.org/omarchy-4.5.0-x86.iso), SHA-256 `5d6288bc57f96f6231719830457582c846a2291985201c36a9a7d1216978b00f`. Verify the checksum and [upstream signature](https://iso.omarchy.org/omarchy-4.5.0-x86.iso.sig) before installing. Capture the prepared guest as a provider-specific immutable image or snapshot. Record the source ISO, guest packages and version, snapshot identifier, graphics device and pool. Configure a dedicated guest session with Hyprland and a compatible RFB server, such as a verified WayVNC build bound to loopback. Serve the gallery viewer and its noVNC assets on the single protected gateway port. Verify Hyprland's actual compositor and outputs in the guest, then open a terminal through the viewer and type a harmless command. Capture real output and test Stop. The installation must boot the prepared guest with working graphics and input before mapping `gallery-omarchy`.
+Prepare a UEFI Arch guest using the [Omarchy 4.5.0 x86-64 ISO](https://iso.omarchy.org/omarchy-4.5.0-x86.iso), SHA-256 `5d6288bc57f96f6231719830457582c846a2291985201c36a9a7d1216978b00f`. Verify the checksum and [upstream signature](https://iso.omarchy.org/omarchy-4.5.0-x86.iso.sig) before installing. Capture the prepared guest as a provider-specific immutable image or snapshot. Record the source ISO, guest packages and version, snapshot identifier, graphics device and pool. Configure a dedicated guest session with Hyprland and a compatible RFB server, such as a verified WayVNC build bound to loopback. Serve the gallery viewer and its noVNC assets on port 6080, the only port the demo exposes. Verify Hyprland's actual compositor and outputs in the guest, then open a terminal through the viewer and type a harmless command. Capture real output and test Stop. The installation must boot the prepared guest with working graphics and input before mapping `gallery-omarchy`.
 
 ### DOOM
 
-Use [Freedoom](https://freedoom.github.io/) data from Debian main and the GPL [Chocolate Doom](https://github.com/chocolate-doom/chocolate-doom) engine. Preserve the packaged copyright and license files. The image includes neither the original commercial IWAD nor its assets. If publishing the image, meet the engine's source distribution requirements for the shipped Debian binaries. The recipe launches Freedoom Phase 1 in an isolated X display. Open the protected port 6080 viewer. Send movement keys and verify changed frames, collect a clean screenshot, then verify viewer disconnect and shutdown. Raw RFB binds to loopback.
+Use [Freedoom](https://freedoom.github.io/) data from Debian main and the GPL [Chocolate Doom](https://github.com/chocolate-doom/chocolate-doom) engine. Preserve the packaged copyright and license files. The image includes neither the original commercial IWAD nor its assets. If publishing the image, meet the engine's source distribution requirements for the shipped Debian binaries. The recipe launches Freedoom Phase 1 in an isolated X display. Open the port 6080 viewer with **Open locally**. Send movement keys and verify changed frames, collect a clean screenshot, then verify viewer disconnect and shutdown. Raw RFB binds to loopback.
 
 ### Blender
 

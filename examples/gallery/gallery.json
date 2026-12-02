@@ -4,11 +4,13 @@
     {
       "id": "sample-web",
       "title": "Open a sample web app",
+      "description": "A small web page that shows which pool, region and sandbox served it.",
       "kind": "sandbox",
+      "recommended": true,
       "template": "gallery-web",
       "resources": {"cpu": 1, "memoryMiB": 512, "diskGiB": 2},
       "ttlSeconds": 600,
-      "capabilities": ["exec", "ports.expose"],
+      "capabilities": ["exec"],
       "requirements": ["protected-http"],
       "command": ["/opt/gallery/start", "{pool}", "{region}", "{sandboxId}"],
       "port": {"number": 8080, "path": "/"},
@@ -17,11 +19,12 @@
     {
       "id": "android",
       "title": "Launch Android",
+      "description": "An Android emulator with an original sample app, in your browser.",
       "kind": "sandbox",
       "template": "gallery-android",
       "resources": {"cpu": 4, "memoryMiB": 8192, "diskGiB": 20},
       "ttlSeconds": 1200,
-      "capabilities": ["exec", "ports.expose"],
+      "capabilities": ["exec"],
       "requirements": ["linux-amd64-kvm", "protected-rfb-websocket"],
       "command": ["/opt/gallery/start"],
       "port": {"number": 6080, "path": "/viewer.html"},
@@ -30,11 +33,11 @@
     {
       "id": "omarchy",
       "title": "Try Omarchy",
+      "description": "An Arch Linux desktop with Hyprland, streamed to your browser.",
       "kind": "sandbox",
       "template": "gallery-omarchy",
       "resources": {"cpu": 4, "memoryMiB": 8192, "diskGiB": 32},
       "ttlSeconds": 1200,
-      "capabilities": ["ports.expose"],
       "requirements": ["omarchy-vm-graphics-input", "protected-rfb-websocket"],
       "port": {"number": 6080, "path": "/viewer.html"},
       "unavailableReason": "No prepared Arch/Hyprland guest with verified graphics, input and protected browser streaming is mapped."
@@ -42,11 +45,12 @@
     {
       "id": "doom",
       "title": "Play DOOM",
+      "description": "Freedoom on the Chocolate Doom engine, played in your browser.",
       "kind": "sandbox",
       "template": "gallery-doom",
       "resources": {"cpu": 2, "memoryMiB": 2048, "diskGiB": 4},
       "ttlSeconds": 900,
-      "capabilities": ["exec", "ports.expose"],
+      "capabilities": ["exec"],
       "requirements": ["protected-rfb-websocket"],
       "command": ["/opt/gallery/start"],
       "port": {"number": 6080, "path": "/viewer.html"},
@@ -55,6 +59,7 @@
     {
       "id": "blender",
       "title": "Render in Blender",
+      "description": "Render a scene on CPU and download the image.",
       "kind": "sandbox",
       "template": "gallery-blender",
       "resources": {"cpu": 2, "memoryMiB": 4096, "diskGiB": 6},
@@ -68,6 +73,7 @@
     {
       "id": "openwork",
       "title": "Connect to OpenWork",
+      "description": "Use sandboxes from this installation as OpenWork computers.",
       "kind": "integration",
       "handoff": {"required": ["apiURL", "template", "projectId", "credentialRef"], "sample": "openwork-request.json"}
     }
