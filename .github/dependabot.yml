@@ -10,6 +10,11 @@ updates:
     directory: /sdk/typescript
     schedule: { interval: weekly }
     target-branch: pre-release
+    ignore:
+      # The types follow the oldest Node the SDK supports (engines.node), so
+      # an API newer than that runtime fails to compile. Raise both together.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
@@ -18,3 +23,9 @@ updates:
     directory: /build
     schedule: { interval: weekly }
     target-branch: pre-release
+    ignore:
+      # The image builder stays on go.mod's Go line, which CI and the release
+      # binaries use. A new Go minor moves go.mod, the images and the docs
+      # together in one PR; patches still come through here.
+      - dependency-name: golang
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
