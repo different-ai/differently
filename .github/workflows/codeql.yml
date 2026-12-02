@@ -31,7 +31,7 @@ jobs:
           - language: actions
             build-mode: none
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - if: matrix.language == 'go'
         uses: actions/setup-go@v7
         with:
