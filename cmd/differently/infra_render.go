@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -597,11 +599,16 @@ func infraRenderCmd() *cobra.Command {
 	var check bool
 	cmd := &cobra.Command{
 		Use:   "render",
-		Short: "Write infrastructure.yaml as files each cloud's own CLI applies",
-		Long: `Write infrastructure.yaml as one directory of files per target, in
-<dir>/<target>. Each describes the cluster that differently cloud apply would
-create. By default every target gets its cloud's native format, applied with
-the cloud CLI you already have:
+		Short: "Write the clusters in differently.yaml as files each cloud's own CLI applies",
+		Long: `Write the clusters in differently.yaml (version 2: installation, cluster,
+runtime and targets), or an older infrastructure.yaml, as one directory of
+files per target. By default they go to the project's cache,
+~/.differently/cache/<project>/rendered/<target>, where <project> is the
+folder's name and a hash of its path (DIFFERENTLY_HOME moves it), because
+differently.yaml is what you edit and commit; --dir writes them where you
+say instead, for teams that review the generated files too. Each describes the cluster that differently cloud apply would create.
+By default every target gets its cloud's native format, applied with the
+cloud CLI you already have:
 
   Azure         azuredeploy.json, an ARM template: az deployment sub create
   Google Cloud  main.tf, a Terraform module: gcloud infra-manager deployments apply
@@ -611,15 +618,30 @@ OpenTofu or Terraform. Review and commit the files, then apply them; render
 prints each target's command. Afterwards differently cloud apply finds the
 clusters, connects kubectl and installs OpenSandbox.
 
+differently cloud apply renders the same files and deploys them with those
+commands, so you never run them by hand.
+
 Rendering is deterministic. --check writes nothing and fails when the files
-in <dir> differ from what the infrastructure file renders, for CI.`,
+in the directory differ from what the file renders, for CI.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			f, err := readInfraFile(file)
+			if file == "" {
+				file = infraDefaultSource()
+			}
+			f, source, err := loadInfra(file, cmd.ErrOrStderr())
 			if err != nil {
 				return err
 			}
-			files, notes, err := renderInfra(f, file, target, format)
+			if dir == "" {
+				if dir, err = infraRenderDir(file); err != nil {
+					return err
+				}
+				if format == infraFormatTerraform && !check {
+					// OpenTofu keeps state beside the module without a backend.
+					fmt.Fprintln(cmd.ErrOrStderr(), "Rendering into the cache, which is disposable. To apply these modules with OpenTofu or Terraform, render with --dir into your repository or add a backend, so the state is not kept in the cache.")
+				}
+			}
+			files, notes, err := renderInfra(f, source, target, format)
 			if err != nil {
 				return err
 			}
@@ -654,10 +676,271 @@ in <dir> differ from what the infrastructure file renders, for CI.`,
 			return nil
 		},
 	}
-	cmd.Flags().StringVarP(&file, "file", "f", "infrastructure.yaml", "the infrastructure file")
+	cmd.Flags().StringVarP(&file, "file", "f", "", "differently.yaml version 2 (a file or a project folder), or an older infrastructure.yaml (default: whichever is here)")
 	cmd.Flags().StringVar(&target, "target", "", "only this target")
-	cmd.Flags().StringVar(&dir, "dir", "infra", "the directory that holds one directory per target")
+	cmd.Flags().StringVar(&dir, "dir", "", "write here, for example to commit the files (default: ~/.differently/cache/<project>/rendered)")
 	cmd.Flags().StringVar(&format, "format", infraFormatNative, "native (each cloud's own format and CLI) or terraform (OpenTofu/Terraform for every target)")
 	cmd.Flags().BoolVar(&check, "check", false, "write nothing; fail when the rendered files are out of date")
 	return cmd
+}
+
+// infraServiceAccount is a Google service account email: the identity
+// Infrastructure Manager runs a deployment as.
+var infraServiceAccount = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z][a-z0-9-]{4,28}[a-z0-9]\.iam\.gserviceaccount\.com$`)
+
+// infraNativeAction applies one target's rendered native file with its
+// cloud's own CLI. dir holds the target's directories.
+func infraNativeAction(f infraFile, t infraTarget, dir, serviceAccount string) infraAction {
+	source := filepath.Join(dir, t.Name)
+	name := infraDeploymentName(f, t)
+	if t.Cloud == "azure" {
+		return infraAction{
+			Description: "Deploy " + filepath.Join(source, infraARMFile) + " with az (ARM deployment " + name + ")",
+			Commands: [][]string{{"az", "deployment", "sub", "create", "--subscription", t.Account, "--location", t.Location, "--name", name,
+				"--template-file", filepath.Join(source, infraARMFile), "--output", "none", "--only-show-errors"}},
+		}
+	}
+	account := func(args []string) []string {
+		if t.Identity != "" {
+			args = append(args, "--account="+t.Identity)
+		}
+		return append(args, "--quiet")
+	}
+	region := infraZone.ReplaceAllString(t.Location, "")
+	// The preview before it turns on config.googleapis.com.
+	return infraAction{
+		Description: "Deploy " + source + " with Infrastructure Manager (deployment " + name + " in " + region + "; the preview turns on config.googleapis.com)",
+		Commands: [][]string{
+			account([]string{"gcloud", "infra-manager", "deployments", "apply", "projects/" + t.Account + "/locations/" + region + "/deployments/" + name,
+				"--service-account=projects/" + t.Account + "/serviceAccounts/" + serviceAccount, "--local-source=" + source}),
+		},
+	}
+}
+
+// planInfraFiles turns the plan diff made into one that applies the rendered
+// native files: a target whose cluster is missing or differs from the file
+// gets its cloud's deploy command instead of the create commands. A cluster
+// that is present as the file describes is not deployed again; it keeps
+// diff's own steps (labels, kubectl, OpenSandbox), which only add, so a
+// second apply runs nothing. It keeps diff's refusals (another
+// installation's cluster, an unreadable target), and adds two of its own: a
+// Google target needs the service account Infrastructure Manager runs as, and
+// an Azure resource group that exists without this installation's label is
+// left alone, because deploying the template would replace its tags.
+func planInfraFiles(ctx context.Context, f infraFile, base infraPlan, dir, serviceAccount string) infraPlan {
+	targets := map[string]infraTarget{}
+	for _, t := range f.Targets {
+		targets[t.Name] = t
+	}
+	out := infraPlan{Installation: base.Installation, Targets: []infraTargetPlan{}}
+	for i, p := range base.Targets {
+		t := targets[p.Target]
+		p.Actions = []infraAction{}
+		switch {
+		case p.Problem != "":
+		case !infraNeedsDeploy(p):
+			p.Actions = base.Targets[i].Actions
+		case t.Cloud == "gcp" && serviceAccount == "":
+			p.Problem = "Pass --service-account: the Google service account Infrastructure Manager deploys as (roles/config.agent, roles/container.admin). Or pass --add-only to create the cluster with gcloud directly."
+		case t.Cloud == "gcp" && !infraServiceAccount.MatchString(serviceAccount):
+			p.Problem = "--service-account must be a service account email such as deployer@" + t.Account + ".iam.gserviceaccount.com."
+		case t.Cloud == "azure":
+			if problem := infraGroupBelongsElsewhere(ctx, f, t); problem != "" {
+				p.Problem = problem
+				break
+			}
+			p.Actions = append(p.Actions, infraNativeAction(f, t, dir, serviceAccount))
+		default:
+			p.Actions = append(p.Actions, infraNativeAction(f, t, dir, serviceAccount))
+		}
+		out.Targets = append(out.Targets, p)
+	}
+	return out
+}
+
+// infraGroupBelongsElsewhere explains why an existing Azure resource group
+// must not receive the template, or returns "" when the group is missing or
+// already labelled for this installation.
+func infraGroupBelongsElsewhere(ctx context.Context, f infraFile, t infraTarget) string {
+	raw, err := toolRun(ctx, "az", "group", "show", "--name", t.ResourceGroup, "--subscription", t.Account, "--output", "json", "--only-show-errors")
+	if err != nil {
+		if infraNotFound(err) {
+			return ""
+		}
+		return "Could not read resource group " + t.ResourceGroup + ": " + toolProblem(err)
+	}
+	var group struct{ Tags map[string]string }
+	if json.Unmarshal([]byte(raw), &group) != nil {
+		return "az returned an unreadable description of resource group " + t.ResourceGroup + "."
+	}
+	if group.Tags["differently-installation"] == f.Installation {
+		return ""
+	}
+	return "Resource group " + t.ResourceGroup + " exists and is not labelled differently-installation=" + f.Installation +
+		", so deploying the template would replace its tags. Run differently cloud apply --add-only, which never rewrites a group's tags, or use a dedicated group."
+}
+
+// applyInfraFiles deploys the rendered files, then finishes each target the
+// way apply does for a present cluster: ownership labels it lacks, the
+// kubectl context and OpenSandbox. It never runs diff's create commands, even
+// for a cluster the cloud does not list yet.
+func applyInfraFiles(ctx context.Context, f infraFile, plan infraPlan, only string, progress func(string)) error {
+	deployErr := applyInfra(ctx, plan, progress)
+	after, err := planInfra(ctx, f, only)
+	if err != nil {
+		return errors.Join(deployErr, err)
+	}
+	deployed := map[string]bool{}
+	for _, t := range plan.Targets {
+		deployed[t.Target] = len(t.Actions) > 0 && infraNeedsDeploy(t)
+	}
+	finish := infraPlan{Installation: after.Installation}
+	for _, t := range after.Targets {
+		if deployed[t.Target] && t.Status == "present" && t.Problem == "" {
+			finish.Targets = append(finish.Targets, t)
+		}
+	}
+	return errors.Join(deployErr, applyInfra(ctx, finish, progress))
+}
+
+// infraNeedsDeploy says whether a readable target's rendered file must be
+// deployed: its cluster is missing or differs from the file. A cluster as the
+// file describes is left to diff's own additive steps.
+func infraNeedsDeploy(p infraTargetPlan) bool {
+	return p.Problem == "" && (p.Status != "present" || len(p.Drift) > 0)
+}
+
+// previewInfraFiles shows, for every target apply would deploy, what its
+// cloud says deploying the rendered file would change: az deployment sub
+// what-if for Azure, an Infrastructure Manager preview for Google Cloud.
+// Nothing is deployed. With deploying (apply --yes), the Infrastructure
+// Manager API is turned on first, as the deploy would, and a target whose
+// preview failed is returned as a problem with no actions, so a file nobody
+// could preview is never deployed. Without it, a failed preview (for one, a
+// project whose API is still off) is reported and the plan kept, because
+// --yes previews again before it deploys.
+func previewInfraFiles(ctx context.Context, f infraFile, plan infraPlan, dir, serviceAccount string, deploying bool, out io.Writer) infraPlan {
+	targets := map[string]infraTarget{}
+	for _, t := range f.Targets {
+		targets[t.Name] = t
+	}
+	plan.Targets = slices.Clone(plan.Targets)
+	for i := range plan.Targets {
+		p := &plan.Targets[i]
+		if len(p.Actions) == 0 || !infraNeedsDeploy(*p) {
+			continue
+		}
+		t := targets[p.Target]
+		service := "az deployment sub what-if"
+		if t.Cloud == "gcp" {
+			service = "an Infrastructure Manager preview"
+		}
+		fmt.Fprintf(out, "Preview of %s, from %s:\n", p.Target, service)
+		end := func() { fmt.Fprintln(out) }
+		text, err := previewInfraTarget(ctx, f, t, dir, serviceAccount, deploying)
+		if err != nil {
+			fmt.Fprintf(out, "  The preview failed: %s\n", err)
+			if deploying {
+				p.Problem = "The preview failed, so the file was not deployed: " + err.Error()
+				p.Actions = []infraAction{}
+			} else {
+				fmt.Fprintln(out, "  With --yes, apply turns on what the deploy needs, previews again and deploys only if that preview succeeds.")
+			}
+			end()
+			continue
+		}
+		for _, line := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
+			fmt.Fprintln(out, strings.TrimRight("  "+line, " "))
+		}
+		end()
+	}
+	return plan
+}
+
+func previewInfraTarget(ctx context.Context, f infraFile, t infraTarget, dir, serviceAccount string, enable bool) (string, error) {
+	source := filepath.Join(dir, t.Name)
+	name := infraDeploymentName(f, t)
+	if t.Cloud == "azure" {
+		b, err := installExec(ctx, "az deployment sub what-if", nil, "az", "deployment", "sub", "what-if", "--subscription", t.Account,
+			"--location", t.Location, "--name", name, "--template-file", filepath.Join(source, infraARMFile), "--only-show-errors")
+		return string(b), err
+	}
+	gcloud := func(args ...string) []string {
+		if t.Identity != "" {
+			args = append(args, "--account="+t.Identity)
+		}
+		return append(args, "--quiet")
+	}
+	region := infraZone.ReplaceAllString(t.Location, "")
+	deployment := "projects/" + t.Account + "/locations/" + region + "/deployments/" + name
+	preview := "projects/" + t.Account + "/locations/" + region + "/previews/" + name
+	if enable {
+		if _, err := installExec(ctx, "enable Infrastructure Manager", nil, "gcloud", gcloud("services", "enable", "config.googleapis.com", "--project="+t.Account)...); err != nil {
+			return "", err
+		}
+	}
+	// A preview left by an interrupted run would make create fail.
+	_, _ = runInstallCommand(ctx, nil, "gcloud", gcloud("infra-manager", "previews", "delete", preview)...)
+	defer func() {
+		_, _ = runInstallCommand(context.WithoutCancel(ctx), nil, "gcloud", gcloud("infra-manager", "previews", "delete", preview)...)
+	}()
+	create := []string{"infra-manager", "previews", "create", preview,
+		"--service-account=projects/" + t.Account + "/serviceAccounts/" + serviceAccount, "--local-source=" + source}
+	if _, err := runInstallCommand(ctx, nil, "gcloud", gcloud("infra-manager", "deployments", "describe", deployment, "--format=value(name)")...); err == nil {
+		create = append(create, "--deployment="+deployment) // an update to the existing deployment
+	}
+	if _, err := installExec(ctx, "gcloud infra-manager previews create", nil, "gcloud", gcloud(create...)...); err != nil {
+		return "", err
+	}
+	tmp, err := os.MkdirTemp("", "differently-preview-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(tmp)
+	if _, err := installExec(ctx, "gcloud infra-manager previews export", nil, "gcloud", gcloud("infra-manager", "previews", "export", preview, "--file="+filepath.Join(tmp, "preview"))...); err != nil {
+		return "", err
+	}
+	return infraPlanSummary(tmp), nil
+}
+
+// infraPlanSummary lists the resource changes in the Terraform JSON plan an
+// Infrastructure Manager preview exported into dir. The export's file names
+// are not documented, so any JSON file holding resource_changes is read.
+func infraPlanSummary(dir string) string {
+	var lines []string
+	found := false
+	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || found {
+			return nil
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return nil
+		}
+		var plan struct {
+			ResourceChanges *[]struct {
+				Address string `json:"address"`
+				Change  struct {
+					Actions []string `json:"actions"`
+				} `json:"change"`
+			} `json:"resource_changes"`
+		}
+		if json.Unmarshal(b, &plan) != nil || plan.ResourceChanges == nil {
+			return nil
+		}
+		found = true
+		for _, c := range *plan.ResourceChanges {
+			if action := strings.Join(c.Change.Actions, "/"); action != "no-op" && action != "read" {
+				lines = append(lines, action+" "+c.Address)
+			}
+		}
+		return nil
+	})
+	switch {
+	case !found:
+		return "The preview succeeded, but its exported plan held no JSON plan Differently could read."
+	case len(lines) == 0:
+		return "No changes."
+	}
+	return strings.Join(lines, "\n")
 }

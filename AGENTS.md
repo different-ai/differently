@@ -107,13 +107,18 @@ that covers it, and say in the PR what did not run.
   Creating cloud resources is billable: tests fake the CLIs, and a live run
   needs the owner's OK. `differently cloud diff` and `apply`
   (`cmd/differently/infra.go`, [guide](docs/guides/infrastructure-file.md))
-  build the same create and OpenSandbox commands (`clusterCreateCommands`)
-  from `infrastructure.yaml`, one shape for every target; apply only adds,
-  never resizes or deletes. `differently cloud render`
-  (`cmd/differently/infra_render.go`) writes the same clusters as each
+  read the clusters from `differently.yaml` version 2 (`loadInfra`, through
+  `manifest.Load` and `infraFromManifest`) or an older `infrastructure.yaml`,
+  one shape for every target. `differently cloud
+  render` (`cmd/differently/infra_render.go`) writes those clusters as each
   cloud's native files (an ARM template for `az`, a Terraform module for
   `gcloud infra-manager`) or, with `--format terraform`, Terraform for every
-  target; users need only their cloud CLI. A change to the shape belongs in
+  target, into `~/.differently/cache/<project>/rendered` by default;
+  users need only their cloud CLI. `cloud apply` previews (what-if, an
+  Infrastructure Manager preview) and deploys the rendered files for a
+  missing or drifted cluster, then connects kubectl and installs
+  OpenSandbox; `apply --add-only` runs the create commands
+  (`clusterCreateCommands`) instead and only adds, never resizes or deletes. A change to the shape belongs in
   all of them, and `TestInfraRenderedClustersMatchWhatDiffExpects` checks
   that diff sees a rendered cluster as the file's. Refresh the committed
   examples with `DIFFERENTLY_UPDATE_GOLDEN=1` and run `make infra-validate`

@@ -19,11 +19,46 @@ type fakeClouds struct {
 	mu       sync.Mutex
 	clusters map[string]map[string]any // key: cloud/account/name
 	groups   map[string]bool           // key: subscription/group
-	contexts map[string]string         // context -> server host
-	runtimes map[string]bool           // context -> OpenSandbox installed
-	ran      []string
+	// groupTags are an existing group's tags, for az group show.
+	groupTags map[string]map[string]string
+	contexts  map[string]string // context -> server host
+	runtimes  map[string]bool   // context -> OpenSandbox installed
+	ran       []string
 	// readErr makes reads for an account fail with this text.
 	readErr map[string]string
+	// previews are the what-if and Infrastructure Manager preview commands
+	// run, which change nothing; previewErr makes them fail with this text.
+	previews   []string
+	previewErr string
+}
+
+// preview answers the commands that show a deploy without making it, and
+// reports whether command was one.
+func (f *fakeClouds) preview(name string, args []string) ([]byte, bool, error) {
+	command := name + " " + strings.Join(args, " ")
+	switch {
+	case strings.HasPrefix(command, "az deployment sub what-if "), strings.HasPrefix(command, "gcloud infra-manager previews create "):
+	case strings.HasPrefix(command, "gcloud infra-manager previews delete "):
+		return nil, true, nil
+	case strings.HasPrefix(command, "gcloud infra-manager deployments describe "):
+		return []byte("ERROR: (gcloud.infra-manager.deployments.describe) NOT_FOUND"), true, errors.New("exit status 1")
+	case strings.HasPrefix(command, "gcloud infra-manager previews export "):
+		plan := `{"resource_changes":[{"address":"google_container_cluster.cluster","change":{"actions":["create"]}},` +
+			`{"address":"google_project_service.container","change":{"actions":["no-op"]}}]}`
+		return nil, true, os.WriteFile(flag(args, "--file")+".json", []byte(plan), 0o600)
+	default:
+		return nil, false, nil
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.previews = append(f.previews, command)
+	if f.previewErr != "" {
+		return []byte(f.previewErr), true, errors.New("exit status 1")
+	}
+	if name == "az" {
+		return []byte("Resource changes: 2 to create.\n"), true, nil
+	}
+	return nil, true, nil
 }
 
 func newFakeClouds(t *testing.T) *fakeClouds {
@@ -35,6 +70,9 @@ func newFakeClouds(t *testing.T) *fakeClouds {
 	toolLook = func(name string) (string, error) { return "/tool/" + name, nil }
 	toolRun = func(_ context.Context, name string, args ...string) (string, error) { return f.read(name, args) }
 	runInstallCommand = func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
+		if out, ok, err := f.preview(name, args); ok {
+			return out, err
+		}
 		return nil, f.change(name, args)
 	}
 	return f
@@ -75,6 +113,13 @@ func (f *fakeClouds) read(name string, args []string) (string, error) {
 			return string(raw), nil
 		}
 		return "", errors.New("(ResourceNotFound) The Resource 'Microsoft.ContainerService/managedClusters/x' was not found.")
+	case strings.HasPrefix(command, "az group show "):
+		key := account + "/" + flag(args, "--name")
+		if !f.groups[key] {
+			return "", errors.New("(ResourceGroupNotFound) Resource group '" + flag(args, "--name") + "' could not be found.")
+		}
+		raw, _ := json.Marshal(map[string]any{"tags": f.groupTags[key]})
+		return string(raw), nil
 	case strings.HasPrefix(command, "az group exists "):
 		if f.groups[account+"/"+flag(args, "--name")] {
 			return "true\n", nil
@@ -369,17 +414,88 @@ func TestInfraReportsWhatItCannotRead(t *testing.T) {
 
 func TestInfraApplyNeedsYes(t *testing.T) {
 	clouds := newFakeClouds(t)
+	t.Setenv("DIFFERENTLY_HOME", t.TempDir())
 	path := writeInfra(t, twoClouds)
-	root := newRoot()
-	var out, errOut bytes.Buffer
-	root.SetOut(&out)
-	root.SetErr(&errOut)
-	root.SetArgs([]string{"cloud", "apply", "-f", path, "--target", "gcp"})
-	if err := root.Execute(); err != nil {
-		t.Fatal(err)
+	apply := func(args ...string) (string, string, error) {
+		root := newRoot()
+		var out, errOut bytes.Buffer
+		root.SetOut(&out)
+		root.SetErr(&errOut)
+		root.SetArgs(append([]string{"cloud", "apply", "-f", path}, args...))
+		err := root.Execute()
+		return out.String(), errOut.String(), err
 	}
-	if len(clouds.ran) != 0 || !strings.Contains(errOut.String(), "--yes") || !strings.Contains(out.String(), "gcp (gcp demo-project): cluster differently missing") ||
-		strings.Contains(out.String(), "azure (") {
-		t.Fatalf("apply without --yes ran %v\n%s\n%s", clouds.ran, out.String(), errOut.String())
+	for _, args := range [][]string{
+		{"--target", "gcp", "--service-account", testServiceAccount}, // the default: deploy the rendered file
+		{"--target", "gcp", "--add-only"},                            // create with the cloud CLIs directly
+	} {
+		clouds.previews = nil
+		out, errOut, err := apply(args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(clouds.ran) != 0 || !strings.Contains(errOut, "--yes") || !strings.Contains(out, "gcp (gcp demo-project): cluster differently missing") ||
+			strings.Contains(out, "azure (") {
+			t.Fatalf("apply %v without --yes ran %v\n%s\n%s", args, clouds.ran, out, errOut)
+		}
+		deploys := args[2] != "--add-only"
+		if deploys != strings.Contains(out, "gcloud infra-manager deployments apply") || deploys == strings.Contains(out, "gcloud container clusters create") {
+			t.Fatalf("apply %v planned the wrong steps:\n%s", args, out)
+		}
+		// Every deploy is previewed first, and the plan's changes shown.
+		previewed := strings.Contains(out, "Preview of gcp, from an Infrastructure Manager preview:\n  create google_container_cluster.cluster\n")
+		if deploys != previewed || deploys != (len(clouds.previews) == 1) || strings.Contains(out, "no-op") {
+			t.Fatalf("apply %v previews %v:\n%s", args, clouds.previews, out)
+		}
+		if deploys && strings.Contains(clouds.previews[0], "--deployment=") {
+			t.Fatalf("a new deployment is previewed without --deployment: %s", clouds.previews[0])
+		}
+	}
+
+	// Azure's preview is az deployment sub what-if, printed as az prints it.
+	out, _, err := apply("--target", "azure")
+	if err != nil || !strings.Contains(out, "Preview of azure, from az deployment sub what-if:\n  Resource changes: 2 to create.") {
+		t.Fatalf("Azure what-if: %v\n%s", err, out)
+	}
+
+	// A preview that fails: a note without --yes, and no deploy with it.
+	clouds.previewErr = "ERROR: Infrastructure Manager API has not been used in project demo-project"
+	out, _, err = apply("--target", "gcp", "--service-account", testServiceAccount)
+	if err != nil || !strings.Contains(out, "The preview failed") || !strings.Contains(out, "previews again and deploys only if that preview succeeds") ||
+		!strings.Contains(out, "gcloud infra-manager deployments apply") {
+		t.Fatalf("a failed preview without --yes keeps the plan: %v\n%s", err, out)
+	}
+	out, _, err = apply("--target", "gcp", "--service-account", testServiceAccount, "--yes")
+	if err == nil || !strings.Contains(out, "The preview failed, so the file was not deployed") ||
+		slices.ContainsFunc(clouds.ran, func(c string) bool { return strings.Contains(c, "deployments apply") }) {
+		t.Fatalf("a failed preview with --yes deploys nothing: %v %v\n%s", err, clouds.ran, out)
+	}
+	if !slices.ContainsFunc(clouds.ran, func(c string) bool { return strings.HasPrefix(c, "gcloud services enable config.googleapis.com") }) {
+		t.Fatalf("with --yes the API is turned on before the preview: %v", clouds.ran)
+	}
+}
+
+func TestInfraDiffListsWhatApplyWouldDo(t *testing.T) {
+	clouds := newFakeClouds(t)
+	t.Setenv("DIFFERENTLY_HOME", t.TempDir())
+	path := writeInfra(t, twoClouds)
+	for args, want := range map[string]string{
+		"--service-account=" + testServiceAccount: "gcloud infra-manager deployments apply",
+		"--add-only": "gcloud container clusters create",
+	} {
+		root := newRoot()
+		var out bytes.Buffer
+		root.SetOut(&out)
+		root.SetErr(&out)
+		root.SetArgs([]string{"cloud", "diff", "-f", path, "--target", "gcp", args})
+		if err := root.Execute(); err != nil || !strings.Contains(out.String(), want) {
+			t.Fatalf("diff %s: %v\n%s", args, err, out.String())
+		}
+	}
+	if len(clouds.ran) != 0 || len(clouds.previews) != 0 {
+		t.Fatalf("diff changes and previews nothing: %v %v", clouds.ran, clouds.previews)
+	}
+	if entries, _ := os.ReadDir(os.Getenv("DIFFERENTLY_HOME")); len(entries) != 0 {
+		t.Fatal("diff writes no files")
 	}
 }
