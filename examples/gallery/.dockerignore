@@ -1,0 +1,7 @@
+*
+!Dockerfile
+!web.py
+!scene.py
+!viewer.html
+!android-sdk.lock
+!start-*

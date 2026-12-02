@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>Sandbox desktop</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+body { margin: 0; background: #192321; color: white; font: 16px system-ui, sans-serif }
+header { padding: 10px 16px } #screen { width: 100%; height: calc(100vh - 50px) }
+</style>
+<header id="status" aria-live="polite">Connecting to the sandbox desktop…</header>
+<main id="screen" aria-label="Sandbox desktop"></main>
+<script type="module">
+import RFB from "./core/rfb.js";
+const status = document.querySelector("#status");
+const socket = new URL("./websockify", location.href);
+socket.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+const rfb = new RFB(document.querySelector("#screen"), socket.href);
+rfb.scaleViewport = true;
+rfb.addEventListener("connect", () => { status.textContent = "Connected · click the desktop to use its keyboard"; });
+rfb.addEventListener("disconnect", () => { status.textContent = "Disconnected · reload to reconnect"; });
+</script>
+</html>
