@@ -79,6 +79,7 @@ type orchestratorPool struct {
 
 // localAdmin serves the local admin for one run of `differently console`.
 type localAdmin struct {
+	install *installWizardSession
 	applyMu sync.Mutex // serialize review and execution across local browser tabs
 	// token is this run's secret. The address the command prints carries it
 	// once; after that a cookie does.
@@ -122,6 +123,7 @@ func (a *localAdmin) handler() http.Handler {
 		writeLocalJSON(w, readDeployment(r.Context(), a.orch))
 	})
 	localCloudRoutes(mux)
+	a.installRoutes(mux)
 	localLaunchRoutes(mux, a.orch)
 	mux.HandleFunc("GET /local/setup/export", a.downloadPlacement)
 	mux.HandleFunc("POST /local/setup/helm-values", downloadHelmValues)
@@ -179,7 +181,11 @@ func (a *localAdmin) guard(next http.Handler) http.Handler {
 			http.SetCookie(w, &http.Cookie{Name: localMarkerCookie, Value: a.port, Path: "/", SameSite: http.SameSiteStrictMode})
 			// Redirect so the token leaves the address bar and the history.
 			w.Header().Set("Cache-Control", "no-store")
-			http.Redirect(w, r, "/", http.StatusSeeOther)
+			next := "/"
+			if r.URL.Query().Get("wizard") == "install" {
+				next = "/install.html"
+			}
+			http.Redirect(w, r, next, http.StatusSeeOther)
 			return
 		}
 		c, err := r.Cookie(a.sessionCookie())

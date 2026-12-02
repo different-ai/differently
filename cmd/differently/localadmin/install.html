@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Install Differently</title>
+    <link rel="stylesheet" href="/install.css" />
+    <script src="/install.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <a href="/">Differently</a
+      ><button id="refresh" type="button">Refresh connections</button>
+    </header>
+    <main>
+      <h1>Set up Differently</h1>
+      <form id="install-form">
+        <label class="name"
+          >Deployment name
+          <input
+            name="name"
+            required
+            maxlength="37"
+            value="differently"
+            pattern="[a-z][a-z0-9-]{0,35}[a-z0-9]"
+        /></label>
+        <fieldset>
+          <legend>Where should Differently run?</legend>
+          <div class="cards" id="hosts">
+            <label class="card" id="host-gcp"
+              ><img src="/gcp.png" alt="" /><strong>Google Cloud</strong
+              ><span data-status>Checking connection…</span
+              ><small data-account></small
+              ><input type="radio" name="cloud" value="gcp" required
+            /></label>
+            <label class="card" id="host-azure"
+              ><img src="/azure.png" alt="" /><strong>Azure</strong
+              ><span data-status>Checking connection…</span
+              ><small data-account></small
+              ><input type="radio" name="cloud" value="azure" required
+            /></label>
+            <label class="card" id="host-existing"
+              ><strong>Existing control plane</strong
+              ><span data-status>Checking connection…</span
+              ><small data-account></small
+              ><input type="radio" name="cloud" value="existing" required
+            /></label>
+            <div class="card unavailable">
+              <strong>AWS</strong><span>Coming soon</span>
+            </div>
+            <div class="card unavailable">
+              <strong>On-premises</strong><span>Coming soon</span>
+            </div>
+            <details class="card unavailable" id="cloudflare-info">
+              <summary>
+                <img src="/cloudflare.png" alt="" /><strong>Cloudflare</strong
+                ><span>Coming soon</span>
+              </summary>
+              <p>
+                Cloudflare VM sandboxes are not supported yet. Add a separate VM
+                sandbox environment in Azure or Google Cloud, or connect a
+                hosted VM provider to an existing Differently installation.
+              </p>
+            </details>
+          </div>
+          <div id="connection" aria-live="polite"></div>
+        </fieldset>
+        <div id="target-field" hidden>
+          <label
+            >Kubernetes target
+            <select id="target"></select
+          ></label>
+        </div>
+        <fieldset>
+          <legend>Where should sandboxes run?</legend>
+          <h3 id="execution-heading">Primary pool</h3>
+          <div
+            class="cards execution"
+            role="group"
+            aria-labelledby="execution-heading"
+          >
+            <label class="card" id="run-opensandbox"
+              ><strong id="private-execution-title">Private OpenSandbox</strong
+              ><span id="private-execution-note"
+                >Uses VM-backed workers in the cloud you select</span
+              ><input
+                type="radio"
+                name="execution"
+                value="opensandbox"
+                required
+                checked
+            /></label>
+            <label class="card"
+              ><img src="/daytona.png" alt="" /><strong>Daytona</strong
+              ><span>Hosted containers</span
+              ><input type="radio" name="execution" value="daytona" required
+            /></label>
+            <label class="card"
+              ><img src="/freestyle.png" alt="" /><strong>Freestyle</strong
+              ><span>Hosted microVMs</span
+              ><input type="radio" name="execution" value="freestyle" required
+            /></label>
+          </div>
+          <label class="check" id="shared"
+            ><input type="checkbox" name="sharedKernel" /> I choose
+            shared-kernel containers for this deployment.</label
+          >
+          <details id="extra-pools">
+            <summary>
+              Add execution pool
+              <span id="overflow-status" hidden></span>
+            </summary>
+            <div class="pool-options">
+              <div id="overflow-label">
+                <label
+                  >Optional overflow pool
+                  <select name="overflow" aria-describedby="overflow-help">
+                    <option value="">None</option>
+                    <option value="daytona">Daytona</option>
+                    <option value="freestyle">Freestyle</option>
+                  </select>
+                </label>
+                <p id="overflow-help">
+                  Differently tries eligible private pools first. The hosted
+                  pool takes work when no eligible private pool is ready and
+                  policy allows it.
+                </p>
+              </div>
+              <p>
+                After deployment, use <strong>Manage and add pools</strong> to
+                connect more execution pools, including private pools in Azure
+                or Google Cloud.
+              </p>
+            </div>
+          </details>
+          <p id="kvm">
+            Fast Sandbox needs a node with working KVM and a prepared VM
+            template. This setup uses containers or a hosted provider.
+          </p>
+          <label id="existing-mode" hidden
+            >Placement on the existing control plane
+            <select name="existingMode">
+              <option value="connect">Connect only</option>
+              <option value="overflow">Allow overflow</option>
+              <option value="only">Use this provider for new work</option>
+            </select>
+          </label>
+        </fieldset>
+        <details id="advanced">
+          <summary>Additional settings</summary>
+          <div class="settings">
+            <label id="private-runtime-setting"
+              >Private runtime
+              <select name="privateRuntime">
+                <option value="kubernetes">
+                  Kubernetes containers on VM-backed nodes
+                </option>
+                <option value="fastsandbox">Fast Sandbox microVMs</option>
+              </select>
+            </label>
+            <label id="vm-template-setting" hidden
+              >Prepared Fast Sandbox template ID
+              <input name="fastSandboxTemplate"
+            /></label>
+            <label
+              >Maximum active sandboxes
+              <input type="number" name="maxActive" min="1" max="100" value="3"
+            /></label>
+            <label
+              >Default TTL in seconds
+              <input type="number" name="ttl" min="60" max="86400" value="900"
+            /></label>
+            <label
+              >Cloud project or subscription <input name="account"
+            /></label>
+            <label>Cloud region <input name="region" /></label>
+            <label>Kubernetes context <input name="context" /></label>
+            <label
+              >Storage class
+              <input name="storageClass" placeholder="Use the cluster default"
+            /></label>
+            <label
+              >OpenSandbox endpoint
+              <input
+                name="openSandboxURL"
+                placeholder="Use the in-cluster service"
+            /></label>
+            <label
+              >Runtime Secret
+              <input name="runtimeSecret" placeholder="Use the deployment name"
+            /></label>
+            <label
+              >Hosted provider Secret
+              <input
+                name="providerSecret"
+                placeholder="Use the deployment name"
+            /></label>
+            <label
+              >Node label
+              <input
+                name="nodeSelectorKey"
+                placeholder="e.g. kubernetes.io/arch"
+            /></label>
+            <label
+              >Node label value
+              <input name="nodeSelectorValue" placeholder="e.g. amd64"
+            /></label>
+            <label
+              >Existing Kubernetes service account <input name="serviceAccount"
+            /></label>
+            <label
+              >Provider HTTPS CIDRs
+              <input
+                name="providerCIDRs"
+                placeholder="Comma-separated network ranges"
+            /></label>
+            <label
+              >API ingress hostname
+              <input
+                name="ingressHost"
+                placeholder="Private ClusterIP by default"
+            /></label>
+            <label>Ingress class <input name="ingressClass" /></label>
+            <label>Ingress TLS Secret <input name="ingressTLSSecret" /></label>
+            <label
+              >Server image tag
+              <input
+                name="imageTag"
+                placeholder="Use the bundled chart version"
+            /></label>
+          </div>
+        </details>
+        <fieldset id="credentials" hidden>
+          <legend>Hosted provider connection</legend>
+          <label
+            >Provider API key
+            <input
+              id="provider-key"
+              type="password"
+              autocomplete="off"
+              spellcheck="false"
+          /></label>
+          <p>
+            For a Kubernetes deployment you can use a Secret that already
+            exists. The plan and export contain only Secret references.
+          </p>
+        </fieldset>
+        <button type="submit" class="primary" id="review">
+          Review installation
+        </button>
+      </form>
+      <p id="problem" role="alert" hidden></p>
+      <section id="review-card" hidden aria-labelledby="review-heading">
+        <h2 id="review-heading" tabindex="-1">Review installation</h2>
+        <dl id="facts"></dl>
+        <h3>Planned resources</h3>
+        <ul id="resources"></ul>
+        <details>
+          <summary>Prerequisites and commands</summary>
+          <ul id="prerequisites"></ul>
+          <pre id="commands"></pre>
+        </details>
+        <div class="actions">
+          <button type="button" id="deploy" class="primary">Deploy</button>
+          <button type="button" id="export">Export Helm configuration</button>
+        </div>
+        <p id="ready-status" role="status"></p>
+        <ol id="progress"></ol>
+        <div class="actions">
+          <button type="button" id="manage">Manage and add pools</button>
+          <button type="button" id="test">Test sandbox</button>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>
