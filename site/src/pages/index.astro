@@ -14,14 +14,6 @@ const repo = 'https://github.com/different-ai/differently';
 const releases = `${repo}/releases`;
 const version = 'v0.1.0-rc.1';
 
-// Launch video slot. Set videoSrc to a video URL (and optionally a poster image and a
-// WebVTT captions file) to show it under the hero. While videoSrc is '' nothing renders.
-// The video is silent; its figcaption summarises what it shows.
-const videoSrc: string = `${base}/media/differently-intro.mp4`;
-const videoPoster: string = `${base}/media/differently-intro-poster.jpg`;
-const videoCaptions: string = '';
-const videoTitle = 'A 36-second overview: private work stays on OpenSandbox, and overflows to an external provider only when policy allows it.';
-
 const samples = [
   {
     id: 'ts',
@@ -350,17 +342,6 @@ const compare = [
           <li><b>Many backends.</b> Self-hosted runtimes and managed providers behind one adapter contract.</li>
           <li><b>Policy and audit.</b> Quotas, placement rules and a tamper-evident audit log.</li>
         </ul>
-
-        {/* Launch video slot. Renders only when videoSrc (top of this file) is non-empty. */}
-        {videoSrc && (
-          <figure class="video" id="video">
-            <video controls preload="metadata" playsinline poster={videoPoster || undefined} aria-label={videoTitle}>
-              <source src={videoSrc} />
-              {videoCaptions && <track kind="captions" src={videoCaptions} srclang="en" label="English" default />}
-            </video>
-            <figcaption>{videoTitle}</figcaption>
-          </figure>
-        )}
       </section>
 
       <section class="simtease wrap" id="simulator">

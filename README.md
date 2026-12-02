@@ -43,8 +43,8 @@ Apache-2.0, fully self-hosted, no telemetry. Built by the
 [OpenWork](https://github.com/different-ai) team.
 
 <p align="center">
-  <a href="https://different-ai.github.io/differently/#video"><img alt="Watch: Differently in 36 seconds" src="docs/assets/differently-intro-poster.jpg" width="640"></a>
-  <br><sub>▶ <a href="https://different-ai.github.io/differently/#video">Watch the 36-second intro</a></sub>
+  <a href="https://different-ai.github.io/differently/media/differently-intro.mp4"><img alt="Watch: Differently in 36 seconds" src="docs/assets/differently-intro-poster.jpg" width="640"></a>
+  <br><sub>▶ <a href="https://different-ai.github.io/differently/media/differently-intro.mp4">Watch the 36-second intro</a></sub>
 </p>
 
 > **Pre-release ([`v0.1.0-rc.1`](https://github.com/different-ai/differently/releases)).**

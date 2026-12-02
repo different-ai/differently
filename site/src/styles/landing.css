@@ -147,10 +147,6 @@ footer a { color: var(--muted); }
 .pill { display: inline-flex; align-items: center; margin-bottom: 20px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px; font: 500 0.75rem var(--mono); color: var(--muted); text-decoration: none; }
 .pill:hover { border-color: var(--ink); color: var(--ink); }
 
-.video { margin: 56px 0 0; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; background: var(--surface); }
-.video video { display: block; width: 100%; height: auto; background: var(--surface); }
-.video figcaption { padding: 10px 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.8125rem; }
-
 .chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border: 1px solid var(--line); border-radius: 999px; font: 500 0.75rem var(--mono); color: var(--muted); white-space: nowrap; }
 .chip::before { content: ''; width: 6px; height: 6px; border-radius: 50%; border: 1px solid currentColor; }
 .chip.verified { color: var(--ink); border-color: var(--ink); }
