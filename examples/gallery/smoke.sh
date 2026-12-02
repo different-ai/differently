@@ -14,7 +14,7 @@ case "$target" in
     container=$(docker run -d -p 127.0.0.1::8080 "$image" sleep 300)
     docker exec "$container" /opt/gallery/start 'smoke<pool>' 'smoke-region' 'smoke-sandbox'
     url="http://$(docker port "$container" 8080/tcp)"
-    curl -fsS --retry 15 --retry-connrefused "$url/ready" | grep -Fx ready
+    curl -fsS --max-time 5 --retry 15 --retry-delay 1 --retry-all-errors "$url/ready" | grep -Fx ready
     curl -fsS "$url/" | grep -F '<dd>smoke&lt;pool&gt;</dd><dt>Region</dt><dd>smoke-region</dd><dt>Sandbox ID</dt><dd>smoke-sandbox</dd>'
     ;;
   blender)
@@ -28,7 +28,7 @@ case "$target" in
     container=$(docker run -d -p 127.0.0.1::6080 "$image" sleep 300)
     docker exec "$container" /opt/gallery/start
     endpoint=$(docker port "$container" 6080/tcp)
-    curl -fsS --retry 15 --retry-connrefused "http://$endpoint/viewer.html" | grep -F 'new RFB'
+    curl -fsS --max-time 5 --retry 15 --retry-delay 1 --retry-all-errors "http://$endpoint/viewer.html" | grep -F 'new RFB'
     curl -fsS "http://$endpoint/core/rfb.js" -o /dev/null
     docker exec "$container" sh -ec '
       for attempt in $(seq 1 20); do

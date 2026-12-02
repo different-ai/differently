@@ -45,6 +45,7 @@ jobs:
 
   publish:
     needs: build
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -61,16 +62,31 @@ jobs:
       - id: manifest
         name: Publish versioned index
         run: |
+          sources=()
+          platforms=()
+          for arch in amd64 arm64; do
+            tag="$IMAGE:sha-$GITHUB_SHA-$arch"
+            if digest=$(docker buildx imagetools inspect "$tag" --format '{{json .Manifest}}' | jq -er .digest); then
+              sources+=("$IMAGE@$digest")
+              platforms+=("linux/$arch")
+            fi
+          done
+          test "${#sources[@]}" -gt 0
           docker buildx imagetools create --tag "$IMAGE:sha-$GITHUB_SHA" \
-            "$IMAGE:sha-$GITHUB_SHA-amd64" "$IMAGE:sha-$GITHUB_SHA-arm64"
+            --annotation "index:org.opencontainers.image.source=https://github.com/different-ai/differently" \
+            --annotation "index:org.opencontainers.image.revision=$GITHUB_SHA" \
+            "${sources[@]}"
           digest=$(docker buildx imagetools inspect "$IMAGE:sha-$GITHUB_SHA" --format '{{json .Manifest}}' | jq -er .digest)
-          docker buildx imagetools inspect --raw "$IMAGE@$digest" | jq -e \
-            '[.manifests[].platform | "\(.os)/\(.architecture)"] | sort == ["linux/amd64","linux/arm64"]'
+          expected=$(printf '%s\n' "${platforms[@]}" | jq -Rsc 'split("\n") | map(select(length > 0))')
+          docker buildx imagetools inspect --raw "$IMAGE@$digest" | jq -e --argjson expected "$expected" '
+            [.manifests[] | select(.annotations["vnd.docker.reference.type"] != "attestation-manifest") |
+              .platform | "\(.os)/\(.architecture)"] | sort == $expected'
           echo "reference=$IMAGE@$digest" >> "$GITHUB_OUTPUT"
-          echo "\`$IMAGE@$digest\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "platforms=${platforms[*]}" >> "$GITHUB_OUTPUT"
+          printf '%s@%s (%s)\n' "$IMAGE" "$digest" "${platforms[*]}" >> "$GITHUB_STEP_SUMMARY"
       - name: Pull by digest on a fresh runner
         run: |
-          docker pull --platform linux/amd64 "$REFERENCE"
-          docker pull --platform linux/arm64 "$REFERENCE"
+          for platform in $PLATFORMS; do docker pull --platform "$platform" "$REFERENCE"; done
         env:
           REFERENCE: ${{ steps.manifest.outputs.reference }}
+          PLATFORMS: ${{ steps.manifest.outputs.platforms }}
