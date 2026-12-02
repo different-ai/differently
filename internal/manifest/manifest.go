@@ -94,6 +94,8 @@ type Target struct {
 	Identity      string `json:"identity,omitempty"`
 	ResourceGroup string `json:"resourceGroup,omitempty"`
 	MachineType   string `json:"machineType,omitempty"`
+	// Profile is the AWS CLI profile (aws targets).
+	Profile string `json:"profile,omitempty"`
 }
 
 // Template names each pool's own image. A field left out is not managed.
