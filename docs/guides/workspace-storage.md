@@ -35,8 +35,9 @@ differently setup workspace-storage azure \
   --service-account differently-storage --namespace differently --create --grant-runtime-access
 ```
 
-The new StorageV2 account uses Standard_LRS, HTTPS, minimum TLS 1.2 and disabled
-anonymous and shared-key access. An existing account must disable anonymous
+The new StorageV2 account uses Standard_LRS, HTTPS, minimum TLS 1.2, disabled
+anonymous and shared-key access, and seven days of blob soft delete, the same
+recovery window a new GCS bucket gets. An existing account must disable anonymous
 blob access, and the chosen container must be private and writable. Omit
 `--create` to require the existing account and container. A connect preview
 shows soft-delete, versioning and lifecycle settings and preserves those settings.

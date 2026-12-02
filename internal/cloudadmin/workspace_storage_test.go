@@ -22,7 +22,7 @@ const (
 func TestAzureWorkspacePlanAndRepeat(t *testing.T) {
 	id := "/subscriptions/" + workspaceSubscription + "/resourceGroups/storage/providers/Microsoft.Storage/storageAccounts/workspaceacct"
 	containerID := id + "/blobServices/default/containers/workspaces"
-	var account, container bool
+	var account, container, softDelete bool
 	grants := make(map[string]string)
 	m := &WorkspaceStorage{run: func(_ context.Context, tool string, args ...string) (string, error) {
 		if tool != "az" {
@@ -54,8 +54,16 @@ func TestAzureWorkspacePlanAndRepeat(t *testing.T) {
 				t.Fatal("new container is created before a private account")
 			}
 			container = true
+		case strings.HasPrefix(command, "storage account blob-service-properties update "):
+			if !account || !strings.Contains(command, "--enable-delete-retention true --delete-retention-days 7") {
+				t.Fatal("soft delete is not set to seven days on the new account")
+			}
+			softDelete = true
 		case strings.HasPrefix(command, "storage account blob-service-properties show "):
-			return `{"deleteRetentionPolicy":{"enabled":true,"days":7},"isVersioningEnabled":true}`, nil
+			if !softDelete {
+				return `{"deleteRetentionPolicy":{"enabled":false}}`, nil
+			}
+			return `{"deleteRetentionPolicy":{"enabled":true,"days":7}}`, nil
 		case strings.HasPrefix(command, "storage account management-policy show "):
 			return "", &exec.ExitError{Stderr: []byte("ERROR: (ManagementPolicyNotFound) No policy")}
 		case strings.HasPrefix(command, "role assignment list "):
@@ -84,10 +92,10 @@ func TestAzureWorkspacePlanAndRepeat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if account || container || len(grants) > 0 {
+	if account || container || softDelete || len(grants) > 0 {
 		t.Fatal("building an Azure plan changed resources")
 	}
-	if len(plan.Actions) != 4 || !strings.Contains(plan.Scope, workspaceSubscription) ||
+	if len(plan.Actions) != 5 || !strings.Contains(plan.Scope, workspaceSubscription) ||
 		plan.Target != "https://workspaceacct.blob.core.windows.net/workspaces" || plan.Location != "eastus" ||
 		plan.KubernetesIdentity["azure.workload.identity/client-id"] != clientID {
 		t.Fatalf("unexpected Azure plan: %+v", plan)

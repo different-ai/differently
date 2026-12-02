@@ -91,7 +91,13 @@ func (m *WorkspaceStorage) azureWorkspace(ctx context.Context, r WorkspaceStorag
 			"--kind", "StorageV2", "--min-tls-version", "TLS1_2", "--https-only", "true",
 			"--allow-blob-public-access", "false", "--allow-shared-key-access", "false",
 		}, resource...)...)
-		p.Retention = append(p.Retention, "Setup sets no lifecycle expiry, immutability or soft-delete policy on the new Azure account. A subsequent plan displays the account policies.")
+		// Matches the seven days of soft delete a new GCS bucket gets, so a
+		// deleted or overwritten workspace object is recoverable on both clouds.
+		p.action("Enable seven days of blob soft delete", "az", append([]string{
+			"storage", "account", "blob-service-properties", "update", "--account-name", r.Account,
+			"--enable-delete-retention", "true", "--delete-retention-days", "7",
+		}, resource...)...)
+		p.Retention = append(p.Retention, "New Azure account has seven days of blob soft delete, with no immutability or lifecycle expiry. A subsequent plan displays the account policies.")
 	}
 	p.Storage.AzureIdentity = r.Identity
 	p.Storage.Region = p.Location
