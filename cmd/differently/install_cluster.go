@@ -192,11 +192,22 @@ func resolveInstallFix(ctx context.Context, req installFixRequest) (installFix, 
 	return fix, installCreateCommands(host, req.Cluster, req.Location, req.ResourceGroup), nil
 }
 
+// installFixTools are the only programs a setup step may run. The program
+// comes from this table, never from a request.
+var installFixTools = map[string]string{"gcloud": "gcloud", "az": "az", "helm": "helm", "kubectl": "kubectl"}
+
 // runInstallFix runs a resolved fix's commands in order, reporting each.
 func runInstallFix(ctx context.Context, fix installFix, commands [][]string, progress func(string)) error {
 	for _, command := range commands {
+		if len(command) == 0 {
+			return fmt.Errorf("empty setup command")
+		}
+		tool, ok := installFixTools[command[0]]
+		if !ok {
+			return fmt.Errorf("setup steps cannot run %s", command[0])
+		}
 		progress(installFixStep(command))
-		if _, err := installExec(ctx, installFixStep(command), nil, command[0], command[1:]...); err != nil {
+		if _, err := installExec(ctx, installFixStep(command), nil, tool, command[1:]...); err != nil {
 			return err
 		}
 	}
