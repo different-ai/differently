@@ -15,6 +15,11 @@ export function cloudAdmin({esc, table}) {
   let inventoryResources = [];
   function targetFor(r) {
     if (r.provider === "GCP") return {project: r.scope, name: r.kind === "secretmanager.googleapis.com/Secret" ? r.name : ""};
+    if (r.provider === "AWS" && r.region && r.region !== "global") {
+      // A secret's ARN ends in its name and six characters AWS added.
+      const name = r.kind === "secretmanager:secret" ? (r.id.split(":secret:")[1] || "").replace(/-[A-Za-z0-9]{6}$/, "") : "";
+      return {awsAccount: r.scope, awsRegion: r.region, name};
+    }
     if (r.kind?.toLowerCase() === "microsoft.keyvault/vaults") return {subscription: r.scope, vault: r.name};
     if (r.kind?.toLowerCase() === "microsoft.keyvault/vaults/secrets") {
       const vault = r.id.match(/\/vaults\/([^/]+)\/secrets\//i)?.[1];
@@ -29,6 +34,9 @@ export function cloudAdmin({esc, table}) {
     $("secret-name").value = target.name || "";
     $("use-gcp").checked = Boolean(target.project);
     $("use-azure").checked = Boolean(target.vault);
+    $("use-aws").checked = Boolean(target.awsAccount);
+    $("secret-aws-account").value = target.awsAccount || "";
+    $("secret-aws-region").value = target.awsRegion || "";
     $("secret-sub").value = target.subscription || "";
     $("secret-vault").value = target.vault || "";
     $("secret-project").value = target.project || "";
@@ -55,7 +63,7 @@ export function cloudAdmin({esc, table}) {
       (managed.length ? renderResources(managed) : '<p class="ds-message">No resources with Differently ownership metadata were found in the visible inventory.</p>') +
       (matches.length ? '<details class="cloud-disclosure"><summary>Possible matches (' + matches.length + ')</summary><p class="ds-caption">These names follow a Differently convention. Check ownership before managing them.</p>' + renderResources(matches) + '</details>' : "") +
       '<details class="cloud-disclosure"' + (complete.length !== report.coverage.length ? ' open' : '') + '><summary>Scan coverage · ' + complete.length + ' of ' + report.coverage.length +
-        ' entries complete</summary>' + list(["Cloud", "Subscription or project", "Result"], coverageRows) + '</details>';
+        ' entries complete</summary>' + list(["Cloud", "Subscription, account or project", "Result"], coverageRows) + '</details>';
     $("cloud-status").textContent = "Checked " + new Date(report.checkedAt).toLocaleString();
   }
 
@@ -101,17 +109,17 @@ export function cloudAdmin({esc, table}) {
   });
 
   function destinations() {
-    for (const provider of ["azure", "gcp"]) {
+    for (const provider of ["azure", "aws", "gcp"]) {
       const active = $("use-" + provider).checked;
       const fields = $(provider + "-fields");
       fields.hidden = !active;
       for (const field of fields.querySelectorAll("input")) field.disabled = !active || publishing;
     }
-    const count = Number($("use-azure").checked) + Number($("use-gcp").checked);
+    const count = ["use-azure", "use-aws", "use-gcp"].filter(id => $(id).checked).length;
     $("publish").disabled = publishing || !count;
-    $("publish").textContent = publishing ? "Publishing…" : count === 2 ? "Publish to both destinations" : "Publish version";
+    $("publish").textContent = publishing ? "Publishing…" : count > 1 ? "Publish to " + count + " destinations" : "Publish version";
   }
-  for (const id of ["use-azure", "use-gcp"]) $(id).addEventListener("change", destinations);
+  for (const id of ["use-azure", "use-aws", "use-gcp"]) $(id).addEventListener("change", destinations);
   function clearValue() { $("secret-value").value = $("secret-multiline").value = ""; }
   $("use-multiline").addEventListener("change", () => {
     clearValue();
@@ -128,6 +136,7 @@ export function cloudAdmin({esc, table}) {
     if (publishing) return;
     const payload = {name: $("secret-name").value, value: ($("use-multiline").checked ? $("secret-multiline") : $("secret-value")).value};
     if ($("use-azure").checked) { payload.subscription = $("secret-sub").value.trim(); payload.vault = $("secret-vault").value.trim(); }
+    if ($("use-aws").checked) { payload.awsAccount = $("secret-aws-account").value.trim(); payload.awsRegion = $("secret-aws-region").value.trim(); }
     if ($("use-gcp").checked) payload.project = $("secret-project").value.trim();
     publishing = true;
     destinations();
@@ -141,7 +150,8 @@ export function cloudAdmin({esc, table}) {
       heading.textContent = "Publication results · " + payload.name;
       $("publish-result").replaceChildren(heading);
       $("publish-result").insertAdjacentHTML("beforeend", list(["Destination", "Status", "Version", "Details"], receipts.map(r => [r.target, r.status, r.version || "—", r.message || ""])));
-      for (const r of receipts) if (r.status !== "Failed") $(r.target === payload.project ? "use-gcp" : "use-azure").checked = false;
+      const aws = payload.awsAccount && payload.awsAccount + "/" + payload.awsRegion;
+      for (const r of receipts) if (r.status !== "Failed") $(r.target === payload.project ? "use-gcp" : r.target === aws ? "use-aws" : "use-azure").checked = false;
     } catch (error) {
       $("publish-result").textContent = error instanceof TypeError ? "The connection was interrupted. Check the selected destinations before retrying." : error.message;
     } finally {

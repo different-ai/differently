@@ -280,7 +280,7 @@ For a terminal walkthrough, use these steps:
 
 1. Run `differently discover --show-commands` to find the local tools and
    current context. Use `differently cloud inventory -o json` to find tagged
-   Azure and Google Cloud resources if the operator has signed in. Check the
+   Azure, AWS and Google Cloud resources if the operator has signed in. Check the
    cloud CLI installation and sign-in separately. Show the signed-in
    account and the exact project or subscription, cluster and region that
    will receive the deployment. Offer sign-in or reauthentication if needed.

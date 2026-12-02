@@ -1,14 +1,14 @@
 # Set up portable workspace storage
 
 A Differently installation can store workspace seeds, files, checkpoints and
-operation state in one private object store. Choose Azure Blob Storage, Google
-Cloud Storage or an existing S3-compatible bucket. The control plane and
-execution pools can run on either cloud or elsewhere. [Portable workspace lifecycle](workspaces.md)
+operation state in one private object store. Choose Azure Blob Storage, Amazon
+S3, Google Cloud Storage or an existing S3-compatible bucket. The control plane
+and execution pools can run on any of these clouds or elsewhere. [Portable workspace lifecycle](workspaces.md)
 
-Run `differently setup workspace-storage azure`, `gcs` or `s3` with the
-destination flags. The default command is a preview. Azure and GCS use the
-current cloud CLI session for discovery and setup. Use `--subscription` or
-`--project` to pin the destination in scripts. The preview shows the resolved
+Run `differently setup workspace-storage azure`, `aws`, `gcs` or `s3` with the
+destination flags. The default command is a preview. Azure, AWS and GCS use the
+current cloud CLI session for discovery and setup. Use `--subscription`,
+`--account` or `--project` to pin the destination in scripts. The preview shows the resolved
 account or project, region, storage and prefix, identity requirements,
 retention, and the cloud commands proposed. `--create` includes creation of
 missing resources. Add `--apply` to print and apply the plan without a prompt.
@@ -57,6 +57,53 @@ The server requests a user delegation key using Entra. Direct transfers use
 five-minute HTTPS SAS for one blob. Upload grants can create only the staging
 blob. Download grants read the requested content blob.
 
+## Amazon S3
+
+Start with an existing IAM role for the server. On EKS, the server gets that
+role through EKS Pod Identity (`--identity pod-identity`, the default) or IAM
+roles for service accounts (`--identity irsa`). On an EC2 instance, use the
+instance role with `--identity default`. Preview the following command, then
+add `--apply --helm-values > workspace-storage.yaml` when ready.
+
+```sh
+differently setup workspace-storage aws \
+  --account "$AWS_ACCOUNT_ID" --bucket "$S3_WORKSPACE_BUCKET" --region us-east-2 \
+  --role-arn "arn:aws:iam::$AWS_ACCOUNT_ID:role/differently-server" \
+  --cluster "$EKS_CLUSTER" --service-account differently --namespace differently \
+  --create --grant-runtime-access
+```
+
+A new bucket has ACLs disabled (Object Ownership is bucket owner enforced),
+all four Block Public Access settings, S3's default encryption and a
+`managed-by=differently` tag that `differently cloud inventory` finds.
+Versioning is on, with a lifecycle rule that expires replaced and deleted
+versions after seven days, the counterpart of GCS soft delete. An existing
+bucket must block public access and disable ACLs, and must not use S3 Object
+Lock, which would block workspace state updates. Omit `--create` to require
+an existing bucket. The plan shows the bucket's versioning and lifecycle rules,
+and a KMS key the role must also be allowed to use.
+
+With `--grant-runtime-access`, setup puts an inline policy named
+`differently-workspace-<bucket>` on the role: `s3:ListBucket` on the bucket and
+`s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` under the workspace
+prefix. With `--identity pod-identity` and `--cluster`, it also associates the
+role with the Kubernetes service account (`--cluster-region` when the cluster
+is in another region). The role's trust policy is yours to set: Pod Identity
+needs `pods.eks.amazonaws.com` allowed to call `sts:AssumeRole` and
+`sts:TagSession`, and IRSA needs the cluster's OIDC provider and the service
+account's subject. The Helm values annotate the service account for IRSA, and
+allow egress to the EKS Pod Identity Agent or, for the instance role, to the
+instance metadata service. An instance role is reachable from pods only when
+the instance's metadata hop limit is 2 or more, which also lets every pod on
+the node use it, so prefer Pod Identity or IRSA on shared nodes.
+[EKS Pod Identity](https://docs.aws.amazon.com/eks/latest/userguide/pod-identities.html)
+and [IRSA](https://docs.aws.amazon.com/eks/latest/userguide/iam-roles-for-service-accounts.html).
+
+The configuration names no key: `awsIdentity: default` makes the server use the
+AWS SDK's default credential chain. Temporary credentials are renewed well
+before they expire. Direct transfers use five-minute presigned URLs for one
+object; uploads bind the size, the SHA-256 checksum and a new staging object.
+
 ## Google Cloud Storage
 
 Use a project with the Cloud Storage API and an existing signing service
@@ -96,7 +143,8 @@ and require a new staging object.
 
 ## Existing S3-compatible storage
 
-Use a private bucket and an HTTPS endpoint. Create an installation credential
+Use a private bucket and an HTTPS endpoint. For Amazon S3 itself, prefer the
+`aws` command above, which needs no stored key. Create an installation credential
 with list, read, write and delete access scoped to the workspace prefix. Store
 the credential as JSON with `accessKey` and `secretKey` in a server-side
 reference. This example expects a Kubernetes Secret named
@@ -142,7 +190,10 @@ roots, use `go test -v ./internal/server -run TestWorkspaceManagedStore/azure`
 with `DIFFERENTLY_TEST_WORKSPACE_AZURE_ENDPOINT` and
 `DIFFERENTLY_TEST_WORKSPACE_AZURE_CONTAINER` set. For GCS use
 `TestWorkspaceManagedStore/gcs` with `DIFFERENTLY_TEST_WORKSPACE_GCS_BUCKET` and
-`DIFFERENTLY_TEST_WORKSPACE_GCS_SIGNER` set. Each run leaves its own
+`DIFFERENTLY_TEST_WORKSPACE_GCS_SIGNER` set. For Amazon S3 use
+`TestWorkspaceManagedStore/aws` with `DIFFERENTLY_TEST_WORKSPACE_AWS_BUCKET` and
+`DIFFERENTLY_TEST_WORKSPACE_AWS_REGION` set and AWS credentials in the
+environment; that check has not been run against a real bucket yet. Each run leaves its own
 `workspace-acceptance-*` prefix for inspection.
 
 The server checks the size and SHA-256 before it publishes a seed or checkpoint.

@@ -1,0 +1,31 @@
+# Workspaces and a storage pool on Amazon S3 through the server's IAM role.
+# Pod Identity reaches the EKS Pod Identity Agent; the pool shows the
+# instance-role alternative's egress switch as well.
+config:
+  workspaces:
+    driver: s3
+    bucket: differently-workspaces-example
+    prefix: differently-workspaces
+    region: us-east-2
+    awsIdentity: default
+  storage:
+    catalog: aws-east
+    pools:
+      - name: aws-east
+        residency: [us]
+        ownership: managed
+        store:
+          driver: s3
+          bucket: differently-storage-example
+          prefix: differently-storage
+          region: us-east-2
+          awsIdentity: default
+serviceAccount:
+  name: differently
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/differently-server
+networkPolicy:
+  server:
+    egress:
+      eksPodIdentity: true
+      awsInstanceMetadata: true

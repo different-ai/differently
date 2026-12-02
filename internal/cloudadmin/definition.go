@@ -49,7 +49,7 @@ func (d Definition) Compare(i Inventory) ([]Difference, error) {
 	out := []Difference{}
 	for _, want := range d.Resources {
 		key := resourceKey(want)
-		if (want.Provider != "Azure" && want.Provider != "GCP") || want.ID == "" || want.Scope == "" || seen[key] {
+		if (want.Provider != "Azure" && want.Provider != "AWS" && want.Provider != "GCP") || want.ID == "" || want.Scope == "" || seen[key] {
 			return nil, errors.New("each resource needs a unique provider, scope and ID")
 		}
 		seen[key] = true

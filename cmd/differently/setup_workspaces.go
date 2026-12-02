@@ -21,14 +21,18 @@ type workspaceStorageOptions struct {
 
 func workspaceStorageCmd(manager *cloudadmin.WorkspaceStorage) *cobra.Command {
 	root := &cobra.Command{
-		Use: "workspace-storage", Short: "Plan or configure portable workspace storage on Azure Blob, GCS or S3",
+		Use: "workspace-storage", Short: "Plan or configure portable workspace storage on Azure Blob, Amazon S3, GCS or an S3-compatible service",
 	}
 	for _, driver := range []struct{ name, description string }{
 		{"azure", "Use a private Azure Blob container with Entra identity"},
 		{"gcs", "Use a private Google Cloud Storage bucket with a signing service account"},
+		{"aws", "Use a private Amazon S3 bucket with the server's IAM role"},
 		{"s3", "Connect an existing S3-compatible bucket"},
 	} {
 		req := cloudadmin.WorkspaceStorageRequest{Storage: config.WorkspaceConfig{Driver: driver.name}}
+		if driver.name == "aws" {
+			req.Storage.Driver, req.Storage.AWSIdentity = "s3", "default"
+		}
 		var options workspaceStorageOptions
 		cmd := &cobra.Command{
 			Use: driver.name, Short: driver.description, Args: cobra.NoArgs,
@@ -89,6 +93,13 @@ func workspaceStorageCmd(manager *cloudadmin.WorkspaceStorage) *cobra.Command {
 			flags.StringVar(&req.Scope, "project", "", "Google Cloud project ID (default: active gcloud project)")
 			flags.StringVar(&req.Storage.Signer, "signing-service-account", "", "Existing Google service account email for signed URLs")
 			flags.StringVar(&req.Identity, "identity", "adc", "Kubernetes identity configuration (adc or gke)")
+		}
+		if driver.name == "aws" {
+			flags.StringVar(&req.Scope, "account", "", "AWS account ID to check the aws CLI is signed in to (default: its current account)")
+			flags.StringVar(&req.RoleARN, "role-arn", "", "Existing IAM role the server runs as")
+			flags.StringVar(&req.Identity, "identity", "pod-identity", "How the server gets the role (pod-identity, irsa or default)")
+			flags.StringVar(&req.Cluster, "cluster", "", "EKS cluster for the Pod Identity association (with --grant-runtime-access)")
+			flags.StringVar(&req.ClusterRegion, "cluster-region", "", "EKS cluster region (default: the bucket's region)")
 		}
 		if driver.name == "s3" {
 			flags.StringVar(&req.Storage.Endpoint, "endpoint", "", "S3-compatible HTTPS origin")
@@ -170,6 +181,14 @@ func workspaceHelmValues(p cloudadmin.WorkspaceStoragePlan, req cloudadmin.Works
 	}
 	if p.Storage.Driver == "gcs" && req.Identity == "gke" {
 		values["networkPolicy"] = map[string]any{"server": map[string]any{"egress": map[string]any{"gkeWorkloadIdentity": true}}}
+	}
+	if p.Storage.AWSIdentity != "" {
+		switch req.Identity {
+		case "pod-identity":
+			values["networkPolicy"] = map[string]any{"server": map[string]any{"egress": map[string]any{"eksPodIdentity": true}}}
+		case "default":
+			values["networkPolicy"] = map[string]any{"server": map[string]any{"egress": map[string]any{"awsInstanceMetadata": true}}}
+		}
 	}
 	if options.secretName != "" {
 		server["extraEnv"] = []map[string]any{{

@@ -15,8 +15,9 @@ already signed in on your machine (`gcloud`, `kubectl`, `helm`, `docker`,
 `az`, `aws`), lists what they can reach and says which of these paths are
 open to you. It only reads, needs no server and lists the commands it ran
 with `--show-commands`. Today it finds GKE clusters in gcloud's current
-project, kubectl's contexts, a sandbox runtime on the current context and a
-local Docker daemon; it does not list Azure or AWS resources yet.
+project, EKS clusters in the AWS CLI's current account and region, kubectl's
+contexts, a sandbox runtime on the current context and a local Docker daemon;
+it does not list Azure resources yet.
 
 ### Check your deployment
 
@@ -31,7 +32,7 @@ status. **This machine** runs discovery on demand. **Setup file** compares
 your configuration with the server. The local admin listens on loopback
 until you stop the command. `differently console` opens the same page.
 
-**Cloud resources** finds tagged Azure and Google Cloud infrastructure using your cloud sign-ins. **Cloud secrets** publishes a value to selected vaults and projects. A fresh machine can also export the server's placement settings. [Cloud environments guide](../guides/cloud-environments.md)
+**Cloud resources** finds tagged Azure, AWS and Google Cloud infrastructure using your cloud sign-ins. **Cloud secrets** publishes a value to Key Vault, AWS Secrets Manager or Secret Manager, in the vaults, accounts and projects you select. A fresh machine can also export the server's placement settings. [Cloud environments guide](../guides/cloud-environments.md)
 
 For a script, run `differently summary -o json`. The command prints one
 snapshot and exits. Check `reachable`, `authenticated`, `store` and any
@@ -137,6 +138,7 @@ are OpenSandbox prerequisites for that runtime.
 | [azure.md](azure.md) | AKS, with nested-virtualization-capable sizes for Fast Sandbox (experimental) |
 | [azure-vms.md](azure-vms.md) | Two Azure VMs with k3s: Fast Sandbox microVMs, managed Postgres, ACR and Key Vault (verified for OpenWork) |
 | [gcp-vms.md](gcp-vms.md) | The Azure VMs layout on two Compute Engine VMs: Fast Sandbox on nested KVM, Cloud SQL, Artifact Registry and Secret Manager (documented, not run) |
+| [aws-vms.md](aws-vms.md) | The Azure VMs layout on two EC2 instances: Fast Sandbox on nested virtualization, RDS, ECR and Secrets Manager (documented, not run) |
 | [bare-metal.md](bare-metal.md) | k3s, RKE2, Talos, and an OpenSandbox server on a plain Linux host |
 | [air-gapped.md](air-gapped.md) | Mirroring images and the chart; running with no external egress |
 | [day-2.md](day-2.md) | Upgrade, rollback, migrations, backup and restore, certificates, replacing a backend, moving to another cloud, uninstall |
@@ -204,6 +206,7 @@ test it then had.
 | AWS EKS, nested-virtualization node group (Fast Sandbox) | `NestedVirtualization` CPU option (M7i/M8i/C7i/C8i/R7i/R8i…) | unverified | EKS managed node group support was reported fixed in 2026. Firecracker calls nested a development setup |
 | AWS with Karpenter (Fast Sandbox) | `EC2NodeClass` nested virtualization (v1.13.0+) | unverified | Not covered by the Terraform module |
 | Two Compute Engine VMs with k3s (Fast Sandbox) | `n4-standard-16` with `--enable-nested-virtualization`; Cloud SQL, Artifact Registry, Secret Manager | documented | [gcp-vms.md](gcp-vms.md): the [Azure VMs layout](azure-vms.md) translated step by step; `gcloud` flags checked against the SDK's help, nothing run on Google Cloud |
+| Two EC2 instances with k3s (Fast Sandbox) | `m8i.4xlarge` with `--cpu-options NestedVirtualization=enabled` (or a `.metal` type); RDS, ECR, Secrets Manager | documented | [aws-vms.md](aws-vms.md): the [Azure VMs layout](azure-vms.md) translated step by step; `aws` commands written from AWS documentation and the CLI reference, not executed, nothing run on AWS |
 | GCP GKE Standard (Fast Sandbox) | Nested virtualization node pool (Intel; not E2, Arm or most AMD) | unverified | Set at pool creation, can't be changed later. CPU-bound work runs 10%+ slower |
 | GCP GKE Autopilot (Fast Sandbox) | ComputeClasses (GKE 1.37.0-gke.4713000+) | unverified, not recommended | Privileged pods only for allowlisted workloads |
 | GCP bare metal (Fast Sandbox) | `-metal` machine types | unverified | GKE does not support C4/Z3 `-metal`. C3 `-metal` on GKE is unknown |
