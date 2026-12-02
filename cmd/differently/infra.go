@@ -24,7 +24,7 @@ import (
 // targets name a cloud. `differently cloud diff` reads each target through the
 // signed-in cloud CLI and lists what is missing. `differently cloud apply`
 // deploys each target's rendered native file (infra_render.go); with
-// --files=false it creates only what is missing and never resizes, replaces
+// --add-only it creates only what is missing and never resizes, replaces
 // or deletes anything: a cluster that differs from the file is reported, and
 // left as it is.
 type infraFile struct {
@@ -573,7 +573,7 @@ func writeInfraPlan(w io.Writer, plan infraPlan) {
 
 func infraCmds() []*cobra.Command {
 	var file, target, dir, serviceAccount string
-	var yes, files bool
+	var yes, addOnly bool
 	addFlags := func(cmd *cobra.Command) {
 		cmd.Flags().StringVarP(&file, "file", "f", "infrastructure.yaml", "the infrastructure file")
 		cmd.Flags().StringVar(&target, "target", "", "only this target")
@@ -612,9 +612,13 @@ describes is not deployed again. Apply then connects kubectl and installs
 OpenSandbox. A cluster labelled for another installation, and an Azure
 resource group not labelled for this one, are left alone.
 
-With --files=false, apply creates what is missing with the cloud CLIs
-directly instead, and only adds: it never resizes, replaces or deletes, and
-never rewrites a resource group's tags; drift is reported, not changed.`,
+Before anything is deployed, apply shows each cloud's own preview of the
+change (az deployment sub what-if, an Infrastructure Manager preview), with
+and without --yes. A target whose preview fails is not deployed.
+
+With --add-only, apply creates what is missing with the cloud CLIs directly
+instead, and only adds: it never resizes, replaces or deletes, and never
+rewrites a resource group's tags; drift is reported, not changed.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			f, err := load(cmd)
@@ -626,6 +630,7 @@ never rewrites a resource group's tags; drift is reported, not changed.`,
 				return err
 			}
 			out, errOut := cmd.OutOrStdout(), cmd.ErrOrStderr()
+			files := !addOnly
 			if files {
 				if dir == "" {
 					if dir, err = infraRenderDir(file); err != nil {
@@ -644,6 +649,7 @@ never rewrites a resource group's tags; drift is reported, not changed.`,
 				}
 				fmt.Fprintln(out)
 				plan = planInfraFiles(cmd.Context(), f, plan, dir, serviceAccount)
+				plan = previewInfraFiles(cmd.Context(), f, plan, dir, serviceAccount, yes, out)
 			}
 			writeInfraPlan(out, plan)
 			if !slices.ContainsFunc(plan.Targets, func(t infraTargetPlan) bool { return len(t.Actions) > 0 }) {
@@ -682,7 +688,7 @@ never rewrites a resource group's tags; drift is reported, not changed.`,
 	addFlags(diff)
 	addFlags(apply)
 	apply.Flags().BoolVar(&yes, "yes", false, "run the listed steps")
-	apply.Flags().BoolVar(&files, "files", true, "deploy the rendered native files with each cloud's own CLI; --files=false creates what is missing with the cloud CLIs directly and never changes what exists")
+	apply.Flags().BoolVar(&addOnly, "add-only", false, "create what is missing with the cloud CLIs directly instead of deploying the rendered files; never resizes, deletes or rewrites a shared group's tags")
 	apply.Flags().StringVar(&dir, "dir", "", "render into this directory (default: ~/.differently/cache/<project>/rendered)")
 	apply.Flags().StringVar(&serviceAccount, "service-account", "", "the Google service account email Infrastructure Manager deploys as")
 	return []*cobra.Command{diff, apply, infraRenderCmd()}

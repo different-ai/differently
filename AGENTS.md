@@ -112,9 +112,10 @@ that covers it, and say in the PR what did not run.
   cloud's native files (an ARM template for `az`, a Terraform module for
   `gcloud infra-manager`) or, with `--format terraform`, Terraform for every
   target, into `~/.differently/cache/<project>/rendered` by default;
-  users need only their cloud CLI. `cloud apply` deploys the rendered files
-  for a missing or drifted cluster, then connects kubectl and installs
-  OpenSandbox; `apply --files=false` runs the create commands
+  users need only their cloud CLI. `cloud apply` previews (what-if, an
+  Infrastructure Manager preview) and deploys the rendered files for a
+  missing or drifted cluster, then connects kubectl and installs
+  OpenSandbox; `apply --add-only` runs the create commands
   (`clusterCreateCommands`) instead and only adds, never resizes or deletes. A change to the shape belongs in
   all of them, and `TestInfraRenderedClustersMatchWhatDiffExpects` checks
   that diff sees a rendered cluster as the file's. Refresh the committed

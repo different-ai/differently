@@ -557,8 +557,8 @@ func TestInfraApplyFilesDeploysTheRenderedFilesWithEachCloudsCLI(t *testing.T) {
 	if err := applyInfraFiles(t.Context(), f, plan, "", func(s string) { progress = append(progress, s) }); err != nil {
 		t.Fatal(err, progress)
 	}
-	if len(*native) != 3 {
-		t.Fatalf("one az deployment, one API enable and one Infrastructure Manager apply: %v", *native)
+	if len(*native) != 2 {
+		t.Fatalf("one az deployment and one Infrastructure Manager apply: %v", *native)
 	}
 	for _, want := range []string{
 		"az deployment sub create --subscription demo-subscription --location eastus --name sandbox-eu-azure --template-file " + filepath.Join(dir, "azure", infraARMFile),
@@ -570,7 +570,7 @@ func TestInfraApplyFilesDeploysTheRenderedFilesWithEachCloudsCLI(t *testing.T) {
 	}
 	for _, command := range clouds.ran {
 		if strings.Contains(command, "clusters create") || strings.Contains(command, "aks create") || strings.Contains(command, "group create") {
-			t.Fatalf("--files must deploy the files, never run diff's create commands: %s", command)
+			t.Fatalf("apply must deploy the files, never run diff's create commands: %s", command)
 		}
 	}
 	// What is left after the deploys is apply's finishing work, then nothing.
@@ -580,7 +580,7 @@ func TestInfraApplyFilesDeploysTheRenderedFilesWithEachCloudsCLI(t *testing.T) {
 	}
 	after, err := planInfra(t.Context(), f, "")
 	if err != nil || after.pending() {
-		t.Fatalf("after apply --files a diff is empty: %+v %v", after, err)
+		t.Fatalf("after apply a diff is empty: %+v %v", after, err)
 	}
 	// Applying again deploys nothing: the clusters match their files.
 	if again := planInfraFiles(t.Context(), f, after, dir, testServiceAccount); again.pending() {
@@ -641,5 +641,34 @@ func TestInfraApplyFilesRefusals(t *testing.T) {
 	plan = planInfraFiles(t.Context(), f, base, t.TempDir(), testServiceAccount)
 	if gcp := plan.Targets[0]; len(gcp.Actions) != 0 || !strings.Contains(gcp.Problem, "belongs to installation someone-else") {
 		t.Fatalf("another installation's cluster: %+v", gcp)
+	}
+}
+
+func TestInfraApplyCommandPreviewsThenDeploys(t *testing.T) {
+	clouds := newFakeClouds(t)
+	native := nativeClouds(t, clouds)
+	t.Setenv("DIFFERENTLY_HOME", t.TempDir())
+	root := newRoot()
+	var out, errOut bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&errOut)
+	root.SetArgs([]string{"cloud", "apply", "-f", writeInfra(t, twoClouds), "--service-account", testServiceAccount, "--yes"})
+	if err := root.Execute(); err != nil {
+		t.Fatal(err, out.String(), errOut.String())
+	}
+	if len(clouds.previews) != 2 || len(*native) != 3 {
+		t.Fatalf("one preview and one deploy per target: %v %v", clouds.previews, *native)
+	}
+	if i, j := strings.Index(out.String(), "Preview of azure"), strings.Index(out.String(), "After apply:"); i < 0 || j < i {
+		t.Fatalf("previews are shown before apply runs:\n%s", out.String())
+	}
+	// A second apply previews and deploys nothing.
+	clouds.previews, *native = nil, nil
+	root = newRoot()
+	root.SetOut(&out)
+	root.SetErr(&errOut)
+	root.SetArgs([]string{"cloud", "apply", "-f", writeInfra(t, twoClouds), "--yes"})
+	if err := root.Execute(); err != nil || len(clouds.previews) != 0 || len(*native) != 0 {
+		t.Fatalf("a second apply: %v %v %v", err, clouds.previews, *native)
 	}
 }
