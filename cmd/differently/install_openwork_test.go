@@ -7,6 +7,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -15,7 +17,7 @@ func openWorkExample() openWorkRequest {
 	return openWorkRequest{
 		Version: "0.17.1", WebHost: "openwork.example.test", APIHost: "api.openwork.example.test",
 		AdminEmail: "admin@example.test", Namespace: "openwork-ee", Secrets: "openwork-credentials",
-		IngressClass: "public-ingress", TLSSecret: "openwork-tls",
+		IngressClass: "public-ingress", TLSSecret: "openwork-tls", Publish: true,
 	}
 }
 
@@ -141,5 +143,60 @@ func TestCheckOpenWorkSetupOnlySharesVerifiedLinks(t *testing.T) {
 				t.Fatalf("URL handoff: setup %q install %q error %v", job.SetupURL, job.InstallURL, err)
 			}
 		})
+	}
+}
+
+func TestOpenWorkDefaultPlanUsesOnlyLoopbackAndVerifiedCORS(t *testing.T) {
+	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/setup" {
+			t.Errorf("unexpected web path %s", r.URL.Path)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer web.Close()
+	denAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/auth/bootstrap/status" || r.Header.Get("Origin") != web.URL {
+			t.Errorf("unexpected Den API bootstrap request")
+		}
+		w.Header().Set("Access-Control-Allow-Origin", web.URL)
+		w.Header().Set("Access-Control-Allow-Credentials", "true")
+		_, _ = w.Write([]byte(`{"status":"available"}`))
+	}))
+	defer denAPI.Close()
+	request := openWorkExample()
+	request.Publish = false
+	request.WebHost, request.APIHost, request.IngressClass, request.TLSSecret = "", "", "", ""
+	for i, target := range []string{web.URL, denAPI.URL} {
+		parsed, _ := url.Parse(target)
+		port, _ := strconv.Atoi(parsed.Port())
+		if i == 0 {
+			request.LocalWebPort = port
+		} else {
+			request.LocalAPIPort = port
+		}
+	}
+	if err := request.validate(wizardExample("gcp", "opensandbox")); err != nil {
+		t.Fatal(err)
+	}
+	values, err := request.values()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, expected := range []string{
+		`"ingress":{"enabled":false}`,
+		`"webOrigin":"` + web.URL + `"`,
+		`"apiOrigin":"` + denAPI.URL + `"`,
+		`"corsOrigins":"` + web.URL + `,` + denAPI.URL + `"`,
+		`"betterAuthTrustedOrigins":"` + web.URL + `"`,
+		`"bootstrapAdminEmails":"admin@example.test"`,
+	} {
+		if !bytes.Contains(values, []byte(expected)) {
+			t.Errorf("missing local value %s", expected)
+		}
+	}
+	job := openWorkJob{Request: request, Local: true}
+	if err := checkOpenWorkSetup(t.Context(), &job, loopbackOpenWorkProbe(request)); err != nil ||
+		job.SetupURL != web.URL+"/setup" || job.InstallURL != web.URL+"/install" {
+		t.Fatalf("local setup handoff: %+v %v", job, err)
 	}
 }

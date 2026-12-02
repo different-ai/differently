@@ -203,6 +203,18 @@ paths:
       tags: [Lifecycle]
       summary: Revoke the gateway grant for a port
       responses: { "204": { description: Revoked } }
+  /v1/sandboxes/{id}/local-port/{port}:
+    parameters: [{ $ref: "#/components/parameters/SandboxID" }, { name: port, in: path, required: true, schema: { type: integer, minimum: 1, maximum: 65535 } }]
+    get:
+      tags: [Lifecycle]
+      summary: Check private forwarding for a running sandbox port
+      description: >
+        Requires sandboxes:exec in the sandbox project and a pool with ports.local.
+        Creates no public URL or gateway grant. Append a slash and the guest path
+        to forward HTTP requests and WebSocket upgrades over the authenticated API.
+        The CLI exposes that stream on a loopback-only listener and keeps the
+        Differently credential out of the guest.
+      responses: { "204": { description: Private route is available }, "403": { $ref: "#/components/responses/Error" }, "409": { $ref: "#/components/responses/Error" }, "501": { $ref: "#/components/responses/Error" } }
   /v1/gateway/resolve:
     post:
       tags: [System]
@@ -1044,7 +1056,7 @@ components:
         attestations: { type: array, items: { type: string }, description: Attestations the pool currently holds }
     Capability:
       type: string
-      enum: [exec, exec.stream, files, lifecycle.stop-start, lifecycle.pause-resume, lifecycle.pause-checkpoint, workspace.restore, snapshots.disk, snapshots.memory, fork, persistence.disk, ports.expose, ssh, pty, network.egress-control, gpu, arch.amd64, arch.arm64, isolation.microvm, isolation.container]
+      enum: [exec, exec.stream, files, lifecycle.stop-start, lifecycle.pause-resume, lifecycle.pause-checkpoint, workspace.restore, snapshots.disk, snapshots.memory, fork, persistence.disk, ports.expose, ports.local, ssh, pty, network.egress-control, gpu, arch.amd64, arch.arm64, isolation.microvm, isolation.container]
     CreateSandboxRequest:
       type: object
       properties:

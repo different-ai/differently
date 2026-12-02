@@ -12,7 +12,7 @@ Choose one result for a sandbox demo.
 
 | Result | Configuration |
 | --- | --- |
-| Protected browser link | Set `port.number` and optionally an absolute viewer path in `port.path`. Install the [sandbox browser gateway](../../deploy/gateway/README.md). The browser grant stays scoped to the emitted link and expires. |
+| Browser app | Set `port.number` and optionally an absolute viewer path in `port.path`. The launcher prefers pools that advertise `ports.local`. Install the [sandbox browser gateway](../../deploy/gateway/README.md) only to offer explicit sharing. |
 | Artifact | Set an absolute guest `output.path` and optional `output.mediaType`. The launcher downloads the file from that sandbox. |
 | OpenWork handoff | Use `kind: integration` and a credential-free HTTPS `handoff.url`. Add `handoff.instructions` and the `handoff.required` settings to display. Use a project-scoped credential reference through OpenWork's secret store. |
 
@@ -26,7 +26,12 @@ Set the normal Differently API URL and operator credential. Use the configured p
 differently demos list
 differently demos launch sample-web
 differently demos status SANDBOX_ID
+differently demos open SANDBOX_ID
 differently demos stop SANDBOX_ID
 ```
 
 Use `--pool POOL` to select a currently eligible pool. `--no-wait` returns the ID as soon as a launch is accepted. Use `differently demos artifact SANDBOX_ID > render.png` for an artifact demo. `differently demos launch openwork` returns handoff instructions. `GET /v1/admin/demos` reads the installation's configuration and browser gateway status with an operator key. The CLI and browser use the same placement and sandbox operations.
+
+**Open locally** uses your authenticated Differently connection and a listener on `127.0.0.1`. Launch, status and local access create no browser grant, provider preview URL or ingress. Use `differently sandbox open SANDBOX_ID PORT` for an arbitrary sandbox app. Add `--no-open` to print the local address for another browser or client. Keep the command or console open while using it. The forward carries HTTP and WebSocket traffic. This demo path strips cookies and accepts same-origin requests. OpenSandbox pools using the authenticated lifecycle server proxy can advertise `ports.local`. When an execution pool lacks it, the launcher explains that local access is unavailable.
+
+**Publish link** is an explicit choice for a pool served by the Differently browser gateway. Anyone holding the link can open it until expiry or revocation. Use `differently demos publish SANDBOX_ID` to create the link and see its expiry. Use `differently demos revoke SANDBOX_ID` to invalidate it before expiry. Publishing uses the gateway and never generates a provider-native preview link.

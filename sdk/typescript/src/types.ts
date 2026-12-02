@@ -30,6 +30,7 @@ export type SandboxCapability =
   | "fork"
   | "persistence.disk"
   | "ports.expose"
+  | "ports.local"
   | "ssh"
   | "pty"
   | "lifecycle.pause-checkpoint"

@@ -56,7 +56,11 @@ create a key from deployment management.
 Use **Ways to use Differently** to open the sandbox demo gallery or expand the
 OpenWork, CLI, application, and agent instructions. The gallery shows which
 examples can run on the deployment. The connection examples use the API
-address and accept the project key separately.
+address and accept the project key separately. For sandbox apps, **Open locally**
+uses the CLI connection on this machine. **Publish link** is separate and
+creates an expiring link. **Deploy OpenWork** is optional and opens a local
+first-administrator session by default. See [Try a sandbox](demo-launcher.md)
+and [OpenWork on Differently](openwork.md).
 
 **Give your agent a browser** checks the project's configured template and
 placement requirements before offering a screenshot prompt. The

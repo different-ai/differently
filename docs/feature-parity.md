@@ -167,6 +167,7 @@ advertise it; an operation a backend lacks returns `unsupported_operation`
 | `lifecycle.pause-resume` | ✅ e2e (Docker and Fast Sandbox runtimes; memory kept); not on Kubernetes, which keeps no memory | 🧪 VM class only | ✅ live | As advertised | — |
 | `snapshots.disk` / `fork` | ✅ e2e (Docker; Kubernetes with a snapshot registry; Fast Sandbox) | ✅ live (fork from a disk snapshot) | ✅ live | As advertised | ✅ |
 | `snapshots.memory` | 🧪 opt-in per pool (Fast Sandbox) | 🧪 VM class only | ✅ live; always memory+disk | As advertised | — |
+| `ports.local` | HTTP/WebSocket via the authenticated lifecycle server proxy | — | — | — | — |
 | `ports.expose` | ✅ e2e with `ports: signed` (ingress gateway, signed time-limited URLs, no header); off otherwise | ✅ live; signed preview URL | ✅ live; public TLS host | As advertised | — |
 | `network.egress-control` | ✅ live with `egress: none` or `allowlist` (Kubernetes runtime) | — | ✅ live; firewall (deny by default; `egress: public` to allow) | As advertised | — |
 | Max size | Server and runtime limits | 4 vCPU / 8 GiB / 10 GiB (provider default); the snapshot sets the size | 32 vCPU / 64 GiB / 256 GiB (plan-dependent); the default snapshot boots at 4 vCPU / 8 GiB / 32 GiB | Plugin limits | Host |

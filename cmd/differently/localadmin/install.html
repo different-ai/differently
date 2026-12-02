@@ -55,17 +55,25 @@
             <p id="openwork-unsupported" hidden>Deploy OpenWork from a Google Cloud or Azure Kubernetes installation.</p>
             <form id="openwork-form" hidden>
               <p>Install OpenWork Den beside Differently on <strong id="openwork-target"></strong>. Use a separate namespace and a reachable MySQL database.</p>
-              <label>OpenWork web hostname <input name="webHost" placeholder="openwork.example.com" required autocapitalize="off" spellcheck="false" /></label>
               <label>First administrator email <input name="adminEmail" type="email" required /></label>
-              <label>OpenWork release version <input name="version" placeholder="0.17.1" required /></label>
+              <label>OpenWork chart version <input name="version" placeholder="0.17.1" required /></label>
               <details>
                 <summary>Kubernetes prerequisites and settings</summary>
-                <label>OpenWork API hostname <input name="apiHost" placeholder="api.openwork.example.com" autocapitalize="off" spellcheck="false" /></label>
+                <label>Image version override <input name="imageVersion" placeholder="Use version pinned by chart" /></label>
                 <label>Namespace <input name="namespace" value="openwork-ee" required /></label>
-                <label>Ingress class <input name="ingressClass" placeholder="Your cluster's ingress class" required /></label>
                 <label>Credentials Secret <input name="secrets" value="openwork-credentials" required /></label>
-                <label>TLS Secret <input name="tlsSecret" value="openwork-tls" required /></label>
-                <p>Point both hostnames at the ingress and prepare the Secrets in the OpenWork namespace. The TLS certificate must cover both hostnames.</p>
+                <div id="openwork-local-fields">
+                  <label>Local web port <input name="localWebPort" type="number" min="1024" max="65535" value="18480" required /></label>
+                  <label>Local API port <input name="localAPIPort" type="number" min="1024" max="65535" value="18481" required /></label>
+                </div>
+                <label class="inline"><input type="checkbox" name="publish" /> Publish OpenWork with public ingress</label>
+                <div id="openwork-public-fields" hidden>
+                  <label>OpenWork web hostname <input name="webHost" placeholder="openwork.example.com" autocapitalize="off" spellcheck="false" /></label>
+                  <label>OpenWork API hostname <input name="apiHost" placeholder="api.openwork.example.com" autocapitalize="off" spellcheck="false" /></label>
+                  <label>Ingress class <input name="ingressClass" placeholder="Your cluster's ingress class" /></label>
+                  <label>TLS Secret <input name="tlsSecret" value="openwork-tls" /></label>
+                  <p>Point both hostnames at ingress. The TLS certificate must cover both hostnames.</p>
+                </div>
                 <p>The credentials Secret needs <code>DATABASE_URL</code>, <code>BETTER_AUTH_SECRET</code>, <code>DEN_DB_ENCRYPTION_KEY</code>, and <code>DEN_INITIAL_ADMIN_BOOTSTRAP_CODE</code>.</p>
                 <p><a href="https://github.com/different-ai/openwork/blob/dev/packages/docs/start-here/self-host.mdx" target="_blank" rel="noopener">OpenWork self-hosting guide</a></p>
               </details>
@@ -86,7 +94,8 @@
                 <button type="button" id="openwork-copy">Copy setup URL</button>
                 <p>Use the administrator email and the one-time code from your credentials Secret to create the first account.</p>
               </div>
-              <p>After setup, <a id="openwork-install-url" target="_blank" rel="noopener">share the OpenWork install page with your team</a>.</p>
+              <p id="openwork-local-note" hidden>Keep this CLI session running while using the local setup or sign-in page.</p>
+              <p><a id="openwork-install-url" target="_blank" rel="noopener">Open the OpenWork install page</a></p>
             </div>
           </details>
           <details>

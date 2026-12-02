@@ -42,7 +42,8 @@ type demoResult struct {
 	Runtime   string       `json:"runtimeClass,omitempty"`
 	Phase     string       `json:"phase,omitempty"`
 	Action    demoAction   `json:"action"`
-	Link      *api.PortURL `json:"link,omitempty"`
+	Local     bool         `json:"local"`
+	Publish   bool         `json:"publish"`
 }
 
 func configuredDemos(ctx context.Context, c *client.Client) (api.DemoCatalog, error) {
@@ -100,8 +101,8 @@ func demoRequest(d api.Demo, project string, pools []string) api.CreateSandboxRe
 		Labels:    map[string]string{demoLabel: d.ID},
 		Placement: &api.Placement{AllowedPools: pools},
 	}
-	if d.Port != nil && !slices.Contains(req.Capabilities, adapter.FeaturePorts) {
-		req.Capabilities = append(req.Capabilities, adapter.FeaturePorts)
+	if d.Port != nil {
+		req.PreferredCapabilities = []string{adapter.FeatureLocalPorts}
 	}
 	if d.Output != nil && !slices.Contains(req.Capabilities, adapter.FeatureFiles) {
 		req.Capabilities = append(req.Capabilities, adapter.FeatureFiles)
@@ -145,10 +146,6 @@ func inspectDemo(ctx context.Context, c *client.Client, catalog api.DemoCatalog,
 	out.State = "unavailable"
 	if !slices.ContainsFunc(templates, func(t api.Template) bool { return t.Name == d.Template }) {
 		out.Reason = "The template " + d.Template + " is unavailable for this installation."
-		return out
-	}
-	if d.Port != nil && !catalog.BrowserGateway {
-		out.Reason = "Configure the protected sandbox browser gateway."
 		return out
 	}
 	if project == "" {
@@ -285,24 +282,24 @@ func demoSandbox(ctx context.Context, c *client.Client, id string) (api.Sandbox,
 	return sb, err
 }
 
-func configuredDemoRun(ctx context.Context, c *client.Client, id string) (api.Sandbox, api.Demo, error) {
+func configuredDemoRun(ctx context.Context, c *client.Client, id string) (api.Sandbox, api.Demo, bool, error) {
 	sb, err := demoSandbox(ctx, c, id)
 	if err != nil {
-		return sb, api.Demo{}, err
+		return sb, api.Demo{}, false, err
 	}
 	catalog, err := configuredDemos(ctx, c)
 	if err != nil {
-		return sb, api.Demo{}, err
+		return sb, api.Demo{}, false, err
 	}
 	at := slices.IndexFunc(catalog.Demos, func(d api.Demo) bool { return d.ID == sb.Labels[demoLabel] && d.Enabled && !d.Hidden })
 	if at < 0 {
-		return sb, api.Demo{}, fmt.Errorf("this demo no longer has a configured result. You can stop the sandbox")
+		return sb, api.Demo{}, false, fmt.Errorf("this demo no longer has a configured result. You can stop the sandbox")
 	}
-	return sb, catalog.Demos[at], nil
+	return sb, catalog.Demos[at], catalog.BrowserGateway, nil
 }
 
 func demoOutput(ctx context.Context, c *client.Client, id string) (demoResult, error) {
-	sb, d, err := configuredDemoRun(ctx, c, id)
+	sb, d, gatewayConfigured, err := configuredDemoRun(ctx, c, id)
 	if err != nil {
 		return demoResult{}, err
 	}
@@ -323,6 +320,11 @@ func demoOutput(ctx context.Context, c *client.Client, id string) (demoResult, e
 			out.Isolation = isolation[0]
 		}
 	}
+	if d.Port != nil && sb.Decision != nil && sb.Decision.Selected != nil {
+		features := sb.Decision.Selected.EffectiveCapabilities
+		out.Local = slices.Contains(features, adapter.FeatureLocalPorts)
+		out.Publish = gatewayConfigured && slices.Contains(features, adapter.FeaturePorts)
+	}
 	if sb.Status != api.StatusRunning {
 		return out, nil
 	}
@@ -335,22 +337,44 @@ func demoOutput(ctx context.Context, c *client.Client, id string) (demoResult, e
 		return out, nil
 	}
 	out.Phase = "ready"
-	if d.Port != nil {
-		address, err := c.ExposePortWithOptions(ctx, sb.ID, api.PortRequest{Port: d.Port.Number, Mode: "gateway", TTLSeconds: min(d.TTLSeconds, 900)})
-		if err != nil {
-			return out, err
-		}
-		link, err := url.Parse(address.URL)
-		if err != nil || link.Scheme != "https" || link.Hostname() == "" || link.User != nil {
-			return out, fmt.Errorf("the protected browser gateway did not return an HTTPS link")
-		}
-		if d.Port.Path != "" {
-			link.Path, link.RawPath = d.Port.Path, ""
-		}
-		address.URL = link.String()
-		out.Link = &address
-	}
 	return out, nil
+}
+
+func publishDemo(ctx context.Context, c *client.Client, id string) (api.PortURL, error) {
+	sb, d, gatewayConfigured, err := configuredDemoRun(ctx, c, id)
+	if err != nil {
+		return api.PortURL{}, err
+	}
+	if sb.Status != api.StatusRunning || d.Port == nil {
+		return api.PortURL{}, fmt.Errorf("this demo has no running browser workload")
+	}
+	if !gatewayConfigured {
+		return api.PortURL{}, fmt.Errorf("this installation has no sandbox browser gateway")
+	}
+	address, err := c.ExposePortWithOptions(ctx, id, api.PortRequest{Port: d.Port.Number, Mode: "gateway", TTLSeconds: min(d.TTLSeconds, 900)})
+	if err != nil {
+		return address, err
+	}
+	link, err := url.Parse(address.URL)
+	if err != nil || link.Scheme != "https" || link.Hostname() == "" || link.User != nil || address.Mode != "gateway" || address.ExpiresAt == nil {
+		return api.PortURL{}, fmt.Errorf("the protected gateway did not return an expiring HTTPS grant")
+	}
+	if d.Port.Path != "" {
+		link.Path, link.RawPath = d.Port.Path, ""
+	}
+	address.URL = link.String()
+	return address, nil
+}
+
+func revokeDemo(ctx context.Context, c *client.Client, id string) error {
+	_, d, _, err := configuredDemoRun(ctx, c, id)
+	if err != nil {
+		return err
+	}
+	if d.Port == nil {
+		return fmt.Errorf("this demo has no browser port")
+	}
+	return c.RevokePort(ctx, id, d.Port.Number)
 }
 
 func stopDemo(ctx context.Context, c *client.Client, id string) error {
@@ -365,7 +389,7 @@ func stopDemo(ctx context.Context, c *client.Client, id string) error {
 }
 
 func demoArtifact(ctx context.Context, c *client.Client, id string) ([]byte, string, error) {
-	sb, demo, err := configuredDemoRun(ctx, c, id)
+	sb, demo, _, err := configuredDemoRun(ctx, c, id)
 	if err != nil {
 		return nil, "", err
 	}
@@ -416,7 +440,15 @@ func demosCmd() *cobra.Command {
 	}}
 	launch.Flags().StringVar(&pool, "pool", "", "Use an eligible execution pool")
 	launch.Flags().BoolVar(&noWait, "no-wait", false, "Return the sandbox as soon as the service accepts the launch")
-	cmd.AddCommand(launch, &cobra.Command{Use: "status SANDBOX_ID", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	cmd.AddCommand(launch, demoOpenCmd(), &cobra.Command{Use: "publish SANDBOX_ID", Args: cobra.ExactArgs(1), Short: "Create an expiring link anyone holding it can open", RunE: func(cmd *cobra.Command, args []string) error {
+		out, err := publishDemo(cmd.Context(), cli(), args[0])
+		if err != nil {
+			return err
+		}
+		return writeJSON(cmd.OutOrStdout(), out)
+	}}, &cobra.Command{Use: "revoke SANDBOX_ID", Args: cobra.ExactArgs(1), Short: "Revoke the published demo link", RunE: func(cmd *cobra.Command, args []string) error {
+		return revokeDemo(cmd.Context(), cli(), args[0])
+	}}, &cobra.Command{Use: "status SANDBOX_ID", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		out, err := demoOutput(cmd.Context(), cli(), args[0])
 		if err != nil {
 			return err
@@ -433,4 +465,23 @@ func demosCmd() *cobra.Command {
 		return err
 	}})
 	return cmd
+}
+
+func demoOpenCmd() *cobra.Command {
+	var noOpen bool
+	command := &cobra.Command{Use: "open SANDBOX_ID", Args: cobra.ExactArgs(1), Short: "Open the demo locally",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c := cli()
+			sb, demo, _, err := configuredDemoRun(cmd.Context(), c, args[0])
+			if err != nil {
+				return err
+			}
+			if demo.Port == nil || sb.Status != api.StatusRunning {
+				return fmt.Errorf("this demo has no running browser workload")
+			}
+			return serveSandboxPort(cmd, c, sb, demo.Port.Number, demo.Port.Path, noOpen)
+		},
+	}
+	command.Flags().BoolVar(&noOpen, "no-open", false, "Print the local URL without opening a browser")
+	return command
 }

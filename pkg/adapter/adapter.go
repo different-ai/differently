@@ -16,6 +16,7 @@ package adapter
 
 import (
 	"context"
+	"net/http"
 	"slices"
 	"time"
 
@@ -43,6 +44,7 @@ const (
 	FeatureFork             = "fork"
 	FeaturePersistDisk      = "persistence.disk"
 	FeaturePorts            = "ports.expose"
+	FeatureLocalPorts       = "ports.local"
 	FeatureSSH              = "ssh"
 	FeaturePTY              = "pty"
 	FeatureEgressControl    = "network.egress-control"
@@ -271,6 +273,12 @@ type PortExposer interface {
 	ExposePort(ctx context.Context, ref string, port int) (string, error)
 }
 
+// LocalPortProxy serves a sandbox port through the backend's authenticated
+// private connection. Implementations must never create a public URL.
+type LocalPortProxy interface {
+	LocalPort(ctx context.Context, ref string, port int) (http.Handler, error)
+}
+
 // EffectiveFeatures returns declared features that the adapter actually
 // implements. Declaring "files" without implementing FileSystem drops it.
 func EffectiveFeatures(a ExecutionAdapter, declared []string) []string {
@@ -290,6 +298,9 @@ func EffectiveFeatures(a ExecutionAdapter, declared []string) []string {
 			return ok
 		case FeatureSnapshotDisk, FeatureSnapshotMem, FeatureFork:
 			_, ok := a.(Snapshotter)
+			return ok
+		case FeatureLocalPorts:
+			_, ok := a.(LocalPortProxy)
 			return ok
 		case FeaturePorts:
 			_, ok := a.(PortExposer)

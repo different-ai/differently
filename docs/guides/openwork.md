@@ -24,11 +24,17 @@ cluster. Choose an OpenWork chart and image release that supports
 [first-administrator setup](https://github.com/different-ai/openwork/blob/dev/packages/docs/self-host/deploy-to-your-cloud/first-administrator.mdx).
 
 Use the [OpenWork self-hosting guide](https://github.com/different-ai/openwork/blob/dev/packages/docs/start-here/self-host.mdx)
-to prepare MySQL, DNS, a public ingress class that uses a Kubernetes TLS Secret,
-and the two Secrets named in the wizard. After Helm completes, the wizard checks
-HTTPS and displays the first-administrator setup link. Use the one-time code
-from the credentials Secret to create the administrator. Share the separate
-OpenWork install link with your team after setup.
+to prepare MySQL and the credentials Secret. **Deploy OpenWork** is opt-in.
+By default the chart creates internal services and the CLI forwards Den Web
+and Den API to `127.0.0.1`. Keep the wizard open and follow the local
+**Open administrator setup** link. Use the nominated email and the one-time
+code from the credentials Secret to create the administrator, then use
+OpenWork's normal sign-in.
+
+**Publish OpenWork with public ingress** is a separate choice in the deploy
+form. Supply distinct Web and API hostnames, a public ingress class and a
+Kubernetes TLS Secret covering both hostnames. The public deployment checks
+HTTPS before providing the setup and team install links.
 
 This installs Den Web and Den API. To route Workbot computers through Differently,
 connect a compatible OpenWork runner separately using the steps below.
@@ -242,8 +248,8 @@ is written to the audit log as `stack.health`, and
 `differently_stack_component_up{stack,component}` is 1 on `/metrics` while a
 component is healthy, for alerts.
 
-Differently only reads these routes. It does not deploy, restart or configure
-OpenWork, and a stack's health never changes where sandboxes are placed. The
+Stack monitoring reads these routes without changing the OpenWork installation.
+A stack's health never changes where sandboxes are placed. The
 routes above were read from OpenWork's source on 17 November 2026; the probes
 are covered by tests against stand-in servers and have not yet been run
 against a live OpenWork installation.

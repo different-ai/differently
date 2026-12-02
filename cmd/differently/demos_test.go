@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/different-ai/differently/internal/config"
 	"github.com/different-ai/differently/pkg/api"
@@ -41,12 +42,12 @@ func fixtureGallery() api.DemoCatalog {
 
 func TestDemoLaunchSharesPolicyPlacementStartupAndCleanup(t *testing.T) {
 	catalog := fixtureGallery()
-	var creates, stops, prepared atomic.Int32
+	var creates, stops, prepared, publishes, revokes atomic.Int32
 	sandbox := api.Sandbox{
 		ID: "sbx-fixture", Pool: "azure", Region: "eastus", Status: api.StatusRunning,
 		Labels: map[string]string{demoLabel: "sample-web"},
 		Decision: &api.PlacementDecision{Selected: &api.RuntimeSelection{RuntimeClass: "kubernetes",
-			EffectiveCapabilities: []string{"isolation.container"}}},
+			EffectiveCapabilities: []string{"isolation.container", "ports.local", "ports.expose"}}},
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/admin/demos", func(w http.ResponseWriter, _ *http.Request) { writeLocalJSON(w, catalog) })
@@ -60,7 +61,7 @@ func TestDemoLaunchSharesPolicyPlacementStartupAndCleanup(t *testing.T) {
 		var req api.CreateSandboxRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Placement == nil ||
 			!slices.Equal(req.Placement.AllowedPools, []string{"azure"}) || req.ProjectID != "project-demo" ||
-			!slices.Contains(req.Capabilities, "ports.expose") || !slices.Contains(req.Capabilities, "exec") {
+			!slices.Contains(req.PreferredCapabilities, "ports.local") || !slices.Contains(req.Capabilities, "exec") {
 			t.Errorf("preview did not use verified placement and hard requirements: %+v %v", req, err)
 		}
 		writeLocalJSON(w, api.SandboxPreview{Accepted: 1, StartNow: 1, Decision: &api.PlacementDecision{
@@ -91,7 +92,13 @@ func TestDemoLaunchSharesPolicyPlacementStartupAndCleanup(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Mode != "gateway" || req.Port != 8080 || req.TTLSeconds != 300 {
 			t.Errorf("protected route required: %+v %v", req, err)
 		}
-		writeLocalJSON(w, api.PortURL{URL: "https://run.example.test/?__dly_access=fixture"})
+		publishes.Add(1)
+		expires := time.Now().Add(300 * time.Second)
+		writeLocalJSON(w, api.PortURL{URL: "https://run.example.test/?__dly_access=fixture", Mode: "gateway", ExpiresAt: &expires})
+	})
+	mux.HandleFunc("DELETE /v1/sandboxes/sbx-fixture/ports/8080", func(w http.ResponseWriter, _ *http.Request) {
+		revokes.Add(1)
+		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("DELETE /v1/sandboxes/sbx-fixture", func(w http.ResponseWriter, _ *http.Request) {
 		stops.Add(1)
@@ -128,9 +135,16 @@ func TestDemoLaunchSharesPolicyPlacementStartupAndCleanup(t *testing.T) {
 		t.Fatalf("start result: %+v %v", start, err)
 	}
 	result, err := demoOutput(ctx, c, sandbox.ID)
-	if err != nil || result.Isolation != "container" || result.Runtime != "kubernetes" || result.Link == nil ||
-		result.Link.URL != "https://run.example.test/viewer.html?__dly_access=fixture" || prepared.Load() != 1 {
+	if err != nil || result.Isolation != "container" || result.Runtime != "kubernetes" || !result.Local || !result.Publish ||
+		publishes.Load() != 0 || prepared.Load() != 1 {
 		t.Fatalf("result: %+v %v", result, err)
+	}
+	link, err := publishDemo(ctx, c, sandbox.ID)
+	if err != nil || link.URL != "https://run.example.test/viewer.html?__dly_access=fixture" || publishes.Load() != 1 {
+		t.Fatalf("explicit publish: %+v %v", link, err)
+	}
+	if err := revokeDemo(ctx, c, sandbox.ID); err != nil || revokes.Load() != 1 {
+		t.Fatalf("explicit revoke: %v", err)
 	}
 	if err := stopDemo(ctx, c, sandbox.ID); err != nil || stops.Load() != 1 {
 		t.Fatalf("cleanup: %v", err)

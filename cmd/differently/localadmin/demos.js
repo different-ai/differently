@@ -89,8 +89,8 @@ function render(data) {
     enableLaunch(true);
     return;
   }
-  if (data.link) {
-    actions.append(actionLink(action.label || "Open demo", data.link.url));
+  if (data.phase === "ready" && action.kind === "browser") {
+    renderBrowserAccess(data);
   }
   if (data.phase === "ready" && action.kind === "artifact") {
     const download = element("button", action.label || "Download artifact");
@@ -123,6 +123,62 @@ function render(data) {
   });
   actions.append(stop);
 }
+
+function renderBrowserAccess(data) {
+  const path = "/" + encodeURIComponent(data.sandbox.id);
+  if (data.local) {
+    const local = element("button", "Open locally");
+    local.className = "primary";
+    local.addEventListener("click", async () => {
+      const tab = window.open("about:blank", "_blank");
+      try {
+        const { url } = await (await call(path + "/local", {})).json();
+        const address = new URL(url);
+        if (address.hostname !== "127.0.0.1" || address.protocol !== "http:") {
+          throw new Error("Local forwarding requires a loopback address.");
+        }
+        if (tab) { tab.opener = null; tab.location = address.href; }
+        else window.location.assign(address.href);
+      } catch (error) {
+        if (tab) tab.close();
+        progress.textContent = error.message;
+      }
+    });
+    actions.append(local);
+  } else {
+    actions.append(element("p", "This pool does not support local forwarding."));
+  }
+  if (!data.publish) return;
+  const share = element("details");
+  share.append(element("summary", "Publish link"));
+  const description = element("p", "Anyone holding the link can open this demo until it expires or you revoke it.");
+  const publish = element("button", "Create expiring link");
+  const revoke = element("button", "Revoke link");
+  const linkArea = element("div");
+  revoke.hidden = true;
+  publish.addEventListener("click", async () => {
+    publish.disabled = true;
+    try {
+      const link = await (await call(path + "/publish", {})).json();
+      const expires = new Date(link.expiresAt).toLocaleString();
+      linkArea.replaceChildren(actionLink("Open published demo", link.url), element("p", "Expires " + expires));
+      revoke.hidden = false;
+    } catch (error) { progress.textContent = error.message; }
+    finally { publish.disabled = false; }
+  });
+  revoke.addEventListener("click", async () => {
+    revoke.disabled = true;
+    try {
+      await call(path + "/revoke", {});
+      linkArea.replaceChildren(element("p", "Link revoked."));
+      revoke.hidden = true;
+    } catch (error) { progress.textContent = error.message; }
+    finally { revoke.disabled = false; }
+  });
+  share.append(description, publish, linkArea, revoke);
+  actions.append(share);
+}
+
 
 async function follow(id) {
   try {

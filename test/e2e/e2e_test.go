@@ -507,6 +507,42 @@ func TestPortURL(t *testing.T) {
 	}
 }
 
+// Private forwarding carries application traffic through the authenticated
+// API without depending on a public gateway or provider preview address.
+func TestLocalPort(t *testing.T) {
+	if !advertises(t, "ports.local") {
+		t.Skip("the pool does not advertise private port forwarding")
+	}
+	c := tenant(t, "local-port", api.Quota{})
+	other := tenant(t, "local-port-other", api.Quota{})
+	sb := create(t, c, api.CreateSandboxRequest{Template: pythonTemplate})
+	sh(t, c, sb.ID, "mkdir -p /srv && echo private-port-from-sandbox > /srv/index.html && cd /srv && (nohup python3 -m http.server 8080 >/dev/null 2>&1 &) && sleep 1")
+	if err := c.CheckLocalPort(ctx(t), sb.ID, 8080); err != nil {
+		t.Fatal(err)
+	}
+	if err := other.CheckLocalPort(ctx(t), sb.ID, 8080); !api.IsCode(err, api.CodeNotFound) {
+		t.Fatalf("foreign project access: %v", err)
+	}
+	var body []byte
+	eventually(t, 30*time.Second, "the authenticated route to serve the sandbox's page", func() bool {
+		req, err := http.NewRequestWithContext(ctx(t), http.MethodGet, c.BaseURL+"/v1/sandboxes/"+sb.ID+"/local-port/8080/", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+c.APIKey)
+		resp, err := c.HTTP.Do(req)
+		if err != nil {
+			return false
+		}
+		defer resp.Body.Close()
+		body, _ = io.ReadAll(resp.Body)
+		return resp.StatusCode == http.StatusOK
+	})
+	if strings.TrimSpace(string(body)) != "private-port-from-sandbox" {
+		t.Fatalf("private route served %q", body)
+	}
+}
+
 // Idle auto-stop: after its idle timeout with no calls, the sandbox is
 // stopped (Kubernetes runtime, disk kept) or paused (Docker runtime, memory
 // kept), and the next exec wakes it with its files intact.

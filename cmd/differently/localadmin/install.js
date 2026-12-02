@@ -741,27 +741,45 @@ async function restoreOpenWorkJob() {
 document.getElementById("openwork-start").addEventListener("click", (event) => {
   event.currentTarget.hidden = true;
   openWorkForm.hidden = false;
-  if (!openWorkForm.elements.ingressClass.value) {
-    openWorkForm.querySelector("details").open = true;
-  }
-  openWorkForm.elements.webHost.focus();
+  openWorkForm.elements.adminEmail.focus();
 });
 openWorkForm.addEventListener("invalid", (event) => {
   const settings = event.target.closest("details");
   if (settings) settings.open = true;
 }, true);
+function updateOpenWorkAccess() {
+  const publish = openWorkForm.elements.publish.checked;
+  document.getElementById("openwork-public-fields").hidden = !publish;
+  document.getElementById("openwork-local-fields").hidden = publish;
+  for (const name of ["webHost", "apiHost", "ingressClass", "tlsSecret"]) {
+    openWorkForm.elements[name].disabled = !publish;
+    openWorkForm.elements[name].required = publish && name !== "apiHost";
+  }
+  for (const name of ["localWebPort", "localAPIPort"]) {
+    openWorkForm.elements[name].disabled = publish;
+  }
+}
+openWorkForm.elements.publish.addEventListener("change", updateOpenWorkAccess);
+updateOpenWorkAccess();
 openWorkForm.addEventListener("submit", (event) => {
   event.preventDefault();
   const fields = Object.fromEntries(new FormData(openWorkForm));
   for (const key in fields) fields[key] = fields[key].trim();
-  fields.apiHost ||= "api." + fields.webHost;
+  fields.publish = openWorkForm.elements.publish.checked;
+  if (fields.publish) {
+    fields.apiHost ||= "api." + fields.webHost;
+  } else {
+    fields.localWebPort = Number(fields.localWebPort);
+    fields.localAPIPort = Number(fields.localAPIPort);
+  }
   openWorkReviewed = { install: plan.request, openwork: { ...fields, planId: plan.id } };
+  const access = fields.publish
+    ? "Public web " + fields.webHost + " and API " + fields.apiHost + " using ingress class " + fields.ingressClass + "."
+    : "Local setup at 127.0.0.1:" + fields.localWebPort + " with API at 127.0.0.1:" + fields.localAPIPort + ".";
   document.getElementById("openwork-summary").textContent =
-    "Install OpenWork " + fields.version + " on " + plan.request.context +
-    " in namespace " + fields.namespace + ". Web " + fields.webHost +
-    ", API " + fields.apiHost + ", first administrator " + fields.adminEmail +
-    ". Uses ingress class " + fields.ingressClass + " and Secrets " +
-    fields.secrets + " and " + fields.tlsSecret + ".";
+    "Install OpenWork chart " + fields.version + (fields.imageVersion ? " with images " + fields.imageVersion : "") + " on " + plan.request.context +
+    " in namespace " + fields.namespace + ". " + access +
+    " First administrator " + fields.adminEmail + ". Credentials Secret " + fields.secrets + ".";
   openWorkStatus.textContent = "";
   openWorkForm.hidden = true;
   openWorkReview.hidden = false;
@@ -770,7 +788,7 @@ openWorkForm.addEventListener("submit", (event) => {
 document.getElementById("openwork-edit").addEventListener("click", () => {
   openWorkReview.hidden = true;
   openWorkForm.hidden = false;
-  openWorkForm.elements.webHost.focus();
+  openWorkForm.elements.adminEmail.focus();
 });
 
 async function pollOpenWork(verify = false) {
@@ -798,7 +816,10 @@ async function pollOpenWork(verify = false) {
     }
     document.getElementById("openwork-admin").hidden = !job.setupURL;
     if (job.setupURL) document.getElementById("openwork-setup-url").href = job.setupURL;
-    document.getElementById("openwork-install-url").href = job.installURL;
+    const install = document.getElementById("openwork-install-url");
+    install.href = job.installURL;
+    install.textContent = job.local ? "Open the local OpenWork install page" : "Open the public OpenWork install page";
+    document.getElementById("openwork-local-note").hidden = !job.local;
     document.getElementById("openwork-links").hidden = false;
     openWorkStatus.textContent = job.setupURL
       ? "OpenWork is ready for administrator setup."

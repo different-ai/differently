@@ -388,7 +388,11 @@ func (a *Adapter) Capabilities(context.Context) (adapter.Capabilities, error) {
 	if a.opts.TemplateID != "" {
 		templates = []string{a.opts.TemplateID}
 	}
-	return adapter.Capabilities{Features: a.opts.Features, Templates: templates}, nil
+	features := a.opts.Features
+	if a.opts.UseServerProxy && a.opts.APIKey != "" && !slices.Contains(features, adapter.FeatureLocalPorts) {
+		features = append(slices.Clone(features), adapter.FeatureLocalPorts)
+	}
+	return adapter.Capabilities{Features: features, Templates: templates}, nil
 }
 
 func (a *Adapter) Capacity(context.Context) (adapter.Capacity, error) { return adapter.Capacity{}, nil }
