@@ -38,9 +38,20 @@ func TestInstallCloudflareWorkerWithEitherEnvironment(t *testing.T) {
 			err = json.Unmarshal(plan.WorkerConfig, &config)
 			if err != nil || config.Account != req.WorkerAccount || len(config.Routes) != 1 ||
 				!config.Routes[0].Custom || config.Routes[0].Pattern != req.WorkerDomain || config.Vars["API_ORIGIN"] != req.WorkerOrigin ||
+				!strings.Contains(plan.Storage, "selected Kubernetes cluster") || !strings.Contains(plan.Values, "driver: sqlite") ||
 				plan.APIURL != "https://"+req.WorkerDomain || len(plan.WorkerSHA256) != 64 || plan.Request.Cloud != cloud {
 				t.Fatalf("wrong worker plan: %s %v", plan.WorkerConfig, err)
 			}
+			var bindings map[string]json.RawMessage
+			if err := json.Unmarshal(plan.WorkerConfig, &bindings); err != nil {
+				t.Fatal(err)
+			}
+			for _, key := range []string{"d1_databases", "durable_objects"} {
+				if _, exists := bindings[key]; exists {
+					t.Fatalf("the API router unexpectedly needs a %s storage binding", key)
+				}
+			}
+
 			var bundle bytes.Buffer
 			if err := writeInstallExport(&bundle, plan); err != nil {
 				t.Fatal(err)

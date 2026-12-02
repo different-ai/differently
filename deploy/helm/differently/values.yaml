@@ -13,10 +13,9 @@
 #   - with a CNI that enforces NetworkPolicy, the server may reach only DNS,
 #     its database, OpenSandbox and enabled providers.
 #
-# The defaults are also evaluation-sized: one server replica with the
-# in-memory store. For production, set config.store.driver=postgres, point
-# postgresql.external at a managed PostgreSQL or a CloudNativePG cluster, and
-# raise server.replicas. See docs/deploy/kubernetes.md.
+# The control plane defaults to one server replica with SQLite on one
+# persistent volume. For multiple replicas, opt in to shared PostgreSQL.
+# See docs/deploy/kubernetes.md.
 
 global:
   # Replaces the registry of every image, for a private mirror
@@ -42,7 +41,7 @@ commonLabels: {}
 #
 # Keys the chart writes itself:
 #   - listen (from server.containerPort), dataDir (/var/lib/differently) and metrics (from metrics.port);
-#   - store.driver (memory unless you set it below) and publicURL (the first
+#   - store.driver (sqlite unless you set it below) and publicURL (the first
 #     ingress host when empty);
 #   - pools: the opensandbox block first, then config.pools, then providers.*.
 #
@@ -62,12 +61,12 @@ config:
   publicURL: ""
 
   store:
-    # file/sqlite - durable on server.dataClaim; requires one replica.
+    # file/sqlite - durable on the chart claim or server.dataClaim; requires one replica.
     # memory   - state is lost on restart; requires server.replicas=1.
     #            Evaluation only.
     # postgres - requires postgresql.embedded.enabled (evaluation only) or
     #            postgresql.external (production).
-    driver: memory
+    driver: sqlite
 
   defaults:
     # Quotas applied to new organizations and projects. 0 means unlimited.
@@ -423,10 +422,15 @@ server:
   # server.image at that image and set this to true, or the chart refuses
   # pools of those kinds.
   experimentalAdapters: false
-  # Must be 1 with config.store.driver=memory.
+  # A second replica requires shared PostgreSQL.
   replicas: 1
-  # Existing persistent volume claim for the file or sqlite store.
+  # Optional existing claim for SQLite or file storage. Otherwise the chart
+  # creates a ReadWriteOnce claim and keeps it on uninstall.
   dataClaim: ""
+  persistence:
+    size: 10Gi
+    # Empty uses the cluster default StorageClass.
+    storageClass: ""
   containerPort: 8080
   # Run `differently-server preflight` as an init container so configuration
   # and environment errors appear in `kubectl logs -c preflight`.

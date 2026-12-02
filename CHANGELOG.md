@@ -6,6 +6,8 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+- The Helm chart defaults to one SQLite-backed control-plane pod and one retained persistent volume. Shared PostgreSQL is an explicit choice for multiple replicas.
+
 - The install wizard can list Cloudflare zones for the selected account and compose a Worker hostname from a subdomain.
 - Sandbox demos open through authenticated loopback forwarding on supported pools. An explicit gateway action creates a revocable link with expiry.
 - The optional OpenWork Den install opens first-administrator setup on loopback by default. Public ingress is an explicit deployment choice.

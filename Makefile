@@ -80,6 +80,7 @@ helm-lint:
 		echo "helm template with $$f"; \
 		helm template differently deploy/helm/differently -f $$f >/dev/null || exit 1; \
 	done
+	sh test/helm/default-storage.sh
 
 verify: fmt-check vet test test-stores experimental sdk-test helm-lint compose-lint
 

@@ -164,11 +164,24 @@ curl -fsSLO https://github.com/different-ai/differently/releases/download/v$VERS
 kubectl create namespace differently
 kubectl -n differently create secret generic opensandbox-api-key --from-literal=api-key="$OSB_KEY"
 
+# Create the SQLite claim explicitly for compatibility with the rc.1 chart.
+kubectl -n differently apply -f - <<'EOF'
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: differently-data
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 10Gi
+EOF
+
 cat > differently.yaml <<'EOF'
 config:
-  store: {driver: postgres}
-postgresql:
-  embedded: {enabled: true}          # evaluation only; use postgresql.external for production
+  store: {driver: sqlite}
+server:
+  dataClaim: differently-data
 opensandbox:
   apiURL: http://opensandbox-server.opensandbox-system.svc/v1
   existingSecret: opensandbox-api-key

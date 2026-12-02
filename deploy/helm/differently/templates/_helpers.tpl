@@ -125,7 +125,15 @@ a digest, when set, pins the image.
 {{/* Store driver. */}}
 {{- define "differently.storeDriver" -}}
 {{- $store := .Values.config.store | default dict -}}
-{{- default "memory" $store.driver -}}
+{{- default "sqlite" $store.driver -}}
+{{- end -}}
+
+{{- define "differently.dataClaimName" -}}
+{{- if .Values.server.dataClaim -}}
+{{- .Values.server.dataClaim -}}
+{{- else -}}
+{{- printf "%s-data" (include "differently.fullname" . | trunc 58 | trimSuffix "-") -}}
+{{- end -}}
 {{- end -}}
 
 {{- define "differently.usesPostgres" -}}
@@ -352,9 +360,6 @@ Validation. Fails the render with an actionable message. The server's
 {{- if has $driver (list "file" "sqlite") -}}
 {{- if ne (int .Values.server.replicas) 1 -}}
 {{- fail "file and sqlite stores require server.replicas=1." -}}
-{{- end -}}
-{{- if not .Values.server.dataClaim -}}
-{{- fail "file and sqlite stores require server.dataClaim naming an existing persistent volume claim." -}}
 {{- end -}}
 {{- end -}}
 {{- if and (eq $driver "memory") (gt (int .Values.server.replicas) 1) -}}
