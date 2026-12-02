@@ -16,6 +16,10 @@ func (m *WorkspaceStorage) gcsWorkspace(ctx context.Context, r WorkspaceStorageR
 	if r.Identity != "adc" && r.Identity != "gke" {
 		return errors.New("Google Cloud identity must be adc or gke")
 	}
+	softDelete := r.softDeleteDays()
+	if softDelete != 0 && (softDelete < 7 || softDelete > 90) {
+		return errors.New("GCS soft delete must be 0 (off) or 7 to 90 days")
+	}
 	var project struct{ ProjectID, ProjectNumber string }
 	args := []string{"projects", "describe"}
 	if r.Scope == "" {
@@ -77,8 +81,8 @@ func (m *WorkspaceStorage) gcsWorkspace(ctx context.Context, r WorkspaceStorageR
 		}
 		p.action("Create private GCS bucket (Standard)", "gcloud", "storage", "buckets", "create", p.Target,
 			bucketProject, "--location="+p.Location, "--default-storage-class=STANDARD",
-			"--uniform-bucket-level-access", "--public-access-prevention", "--soft-delete-duration=7d")
-		p.Retention = append(p.Retention, "New bucket has seven days of soft delete, with no minimum retention or lifecycle expiry.")
+			"--uniform-bucket-level-access", "--public-access-prevention", fmt.Sprintf("--soft-delete-duration=%dd", softDelete))
+		p.Retention = append(p.Retention, "New bucket has "+softDeleteNote(softDelete)+", with no minimum retention or lifecycle expiry.")
 	}
 	p.Storage.Region = p.Location
 	p.Identity = []string{

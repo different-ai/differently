@@ -29,6 +29,29 @@ type WorkspaceStorageRequest struct {
 	ClusterRegion      string
 	Create             bool
 	GrantRuntimeAccess bool
+	// SoftDeleteDays is how long a bucket or account that setup creates keeps
+	// deleted and overwritten objects recoverable. Nil means seven days and
+	// zero turns soft delete off. Existing resources keep their own setting.
+	SoftDeleteDays *int
+}
+
+const defaultSoftDeleteDays = 7
+
+func (r WorkspaceStorageRequest) softDeleteDays() int {
+	if r.SoftDeleteDays == nil {
+		return defaultSoftDeleteDays
+	}
+	return *r.SoftDeleteDays
+}
+
+func softDeleteNote(days int) string {
+	if days == 0 {
+		return "no soft delete"
+	}
+	if days == 1 {
+		return "one day of soft delete"
+	}
+	return fmt.Sprintf("%d days of soft delete", days)
 }
 
 type WorkspaceStorageAction struct {

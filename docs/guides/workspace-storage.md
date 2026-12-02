@@ -35,11 +35,15 @@ differently setup workspace-storage azure \
   --service-account differently-storage --namespace differently --create --grant-runtime-access
 ```
 
-The new StorageV2 account uses Standard_LRS, HTTPS, minimum TLS 1.2 and disabled
-anonymous and shared-key access. An existing account must disable anonymous
+The new StorageV2 account uses Standard_LRS, HTTPS, minimum TLS 1.2, disabled
+anonymous and shared-key access, and blob soft delete: a deleted or overwritten
+blob stays recoverable for `--soft-delete-days` (default 7, the same as a new
+GCS bucket; 1 to 365, or 0 to turn it off). Soft-deleted data is billed as
+storage until it expires. An existing account must disable anonymous
 blob access, and the chosen container must be private and writable. Omit
 `--create` to require the existing account and container. A connect preview
-shows soft-delete, versioning and lifecycle settings and preserves those settings.
+shows soft-delete, versioning and lifecycle settings and preserves those settings;
+`--soft-delete-days` applies only to an account setup creates.
 
 The optional role changes grant **Storage Blob Data Contributor** on the
 container and **Storage Blob Delegator** on the storage account. The operator
@@ -119,7 +123,8 @@ differently setup workspace-storage gcs \
 ```
 
 A new bucket has uniform bucket-level access, enforced public access
-prevention and seven days of soft delete. An existing bucket must have the
+prevention and soft delete for `--soft-delete-days` (default 7; 7 to 90, or 0
+to turn it off). An existing bucket must have the
 same access protections. A minimum retention policy or default object hold
 can block workspace state updates, so setup requires a bucket without either.
 Omit `--create` to require an existing bucket. The plan shows the bucket's
