@@ -2,7 +2,7 @@
 # The published image is built with no Go build tags. To include the
 # experimental adapter kinds (docs/providers/README.md):
 #   docker build -f build/server.Dockerfile --build-arg GO_TAGS=experimental_adapters .
-FROM --platform=$BUILDPLATFORM golang:1.26.11-bookworm AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.4-bookworm AS build
 ARG TARGETOS TARGETARCH VERSION=0.1.0-dev COMMIT=unknown GO_TAGS=""
 WORKDIR /src
 COPY go.mod go.sum ./
