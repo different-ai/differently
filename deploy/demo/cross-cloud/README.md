@@ -14,7 +14,7 @@ Run these after [bringing up the demo](#bring-up).
    kubectl config get-contexts
    helm list --all-namespaces --kube-context demo-gcp
    helm list --all-namespaces --kube-context demo-azure
-   differently summary -o json | jq '{version,installation,store,pools}'
+   differently console -o json | jq '{version,installation,store,pools}'
    differently capabilities
    differently cloud inventory -o json | jq '{coverage,resources}'
    ```
@@ -189,8 +189,8 @@ Use a second terminal with the matching environment for the presenter steps. Fro
 export PATH="$session/bin:$PATH"
 export DIFFERENTLY_URL=http://127.0.0.1:18080
 export DIFFERENTLY_API_KEY="$(cat "$session/operator")"
-differently summary -o json
-id=$(differently summary -o json | jq -er 'select(.authenticated) | .installation')
+differently console -o json
+id=$(differently console -o json | jq -er 'select(.authenticated) | .installation')
 group_id=$(az group show --subscription "$subscription" --name "$trial" --query id -o tsv)
 az tag update --resource-id "$group_id" --operation Merge --tags "differently-installation=$id"
 gcloud compute instances add-labels "$trial" --project="$project" --zone=us-central1-a --labels="differently-installation=$id" --quiet
@@ -218,7 +218,7 @@ chart=$(cat "$session/chart-path")
   "$session/image-values.yaml" "$session/project-client-values.yaml"
 ```
 
-Run `differently summary` with the operator credential to confirm both pools are healthy and accepting new work. Issue a short-lived project credential for the sample, use it in a separate terminal, and revoke it after the sample finishes. [Application guide](../../../docs/guides/project-client.md) · [Sample and fixture commands](../../../examples/project-client/README.md)
+Run `differently console` with the operator credential to confirm both pools are healthy and accepting new work. Issue a short-lived project credential for the sample, use it in a separate terminal, and revoke it after the sample finishes. [Application guide](../../../docs/guides/project-client.md) · [Sample and fixture commands](../../../examples/project-client/README.md)
 
 ## Teardown
 

@@ -756,7 +756,7 @@ func infraCmds() []*cobra.Command {
 	var file, target, dir, serviceAccount string
 	var yes, addOnly bool
 	addFlags := func(cmd *cobra.Command) {
-		cmd.Flags().StringVarP(&file, "file", "f", "", "differently.yaml version 2 (a file or a project folder), or an older infrastructure.yaml (default: whichever is here)")
+		cmd.Flags().StringVarP(&file, "file", "f", "", "differently.yaml version 2 (a file or a setup folder), or an older infrastructure.yaml (default: whichever is here)")
 		cmd.Flags().StringVar(&target, "target", "", "only this target")
 	}
 	var source string
@@ -814,7 +814,7 @@ Diff changes nothing and writes no files; apply previews each deploy first.`,
 installation, cluster, runtime and targets) or an older infrastructure.yaml:
 the cluster, the kubectl context and OpenSandbox.
 
-Apply renders each target's native file into the project's cache (as
+Apply renders each target's native file into the setup folder's cache (as
 differently cloud render does) and deploys it with the cloud's own CLI:
 az deployment sub create for Azure, gcloud infra-manager deployments apply
 for Google Cloud (pass --service-account), aws cloudformation deploy for AWS. A target whose cluster is missing
@@ -905,7 +905,7 @@ create an EKS cluster, which needs the template's VPC, roles and node group.`,
 	apply.Flags().BoolVar(&yes, "yes", false, "run the listed steps")
 	for _, c := range []*cobra.Command{diff, apply} {
 		c.Flags().BoolVar(&addOnly, "add-only", false, "create what is missing with the cloud CLIs directly instead of deploying the rendered files; never resizes, deletes or rewrites a shared group's tags")
-		c.Flags().StringVar(&dir, "dir", "", "render into this directory (default: ~/.differently/cache/<project>/rendered)")
+		c.Flags().StringVar(&dir, "dir", "", "render into this directory (default: ~/.differently/cache/<folder>/rendered)")
 		c.Flags().StringVar(&serviceAccount, "service-account", "", "the Google service account email Infrastructure Manager deploys as")
 	}
 	return []*cobra.Command{diff, apply, infraRenderCmd()}

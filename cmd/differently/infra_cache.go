@@ -26,7 +26,7 @@ func infraDefaultSource() string {
 }
 
 // loadInfra reads the clusters from path: a version 2 differently.yaml (a
-// file or a project folder) through internal/manifest, or an older
+// file or a setup folder) through internal/manifest, or an older
 // infrastructure.yaml, with a note on warn. It also returns the name render
 // writes into each file's header: differently.yaml for version 2, whichever
 // layout it is in, so splitting or joining the file never changes rendered
@@ -51,8 +51,8 @@ func loadInfra(path string, warn io.Writer) (infraFile, string, error) {
 }
 
 // infraRenderDir is where differently cloud render writes when no other
-// folder is named: the project's cache (manifest.CacheDir, keyed by the
-// project folder's path, so two checkouts never share one), then rendered/,
+// folder is named: the setup folder's cache (manifest.CacheDir, keyed by the
+// setup folder's path, so two checkouts never share one), then rendered/,
 // one folder per target. Nothing there is a source of truth: deleting it
 // loses nothing render cannot write again.
 func infraRenderDir(source string) (string, error) {

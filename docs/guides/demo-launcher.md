@@ -1,6 +1,6 @@
 # Try a sandbox
 
-Open **Try a sandbox** from installation readiness or local management. You can also run `differently console --demos`. The launcher recommends one eligible demo and keeps the other cards in **Browse more demos**. A demo uses normal sandbox placement and project limits. Stop deletes the sandbox and confirms termination. The configured TTL covers sessions that close before cleanup.
+Open **Try a sandbox** from installation readiness or the local console. You can also run `differently console --demos`. The launcher recommends one eligible demo and keeps the other cards in **Browse more demos**. A demo uses normal sandbox placement and project limits. Stop deletes the sandbox and confirms termination. The configured TTL covers sessions that close before cleanup.
 
 ## Configure the gallery
 

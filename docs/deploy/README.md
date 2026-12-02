@@ -25,26 +25,26 @@ subscription or AWS account and region, and let `differently cloud diff` and
 `differently cloud apply` make the clouds match: apply deploys each cloud's
 own file (an ARM template with `az`, a CloudFormation template with `aws`,
 an Infrastructure Manager module with `gcloud`), rendered into
-`~/.differently/cache/<project>/rendered`, then connects kubectl and
+`~/.differently/cache/<folder>/rendered`, then connects kubectl and
 installs OpenSandbox. No OpenTofu is needed.
 [Keep the clusters in a file](../guides/infrastructure-file.md)
 
 ### Check your deployment
 
-Run `differently summary` to open the local admin in your browser. It uses
+Run `differently console` to open the local console in your browser. It uses
 the server and key from `differently login`, the CLI flags or your environment.
 The summary checks whether the API answers, whether the server can read its
-state store, and which sandbox pools your key can see. Expand a pool for its
+state store, and which pools your key can see. Expand a pool for its
 placement state and, with an operator key, its slot use and reported capacity.
 
 Use **Refresh** for another snapshot or **Live activity** to follow sandbox
 status. **This machine** runs discovery on demand. **Setup file** compares
-your configuration with the server. The local admin listens on loopback
+your configuration with the server. The local console listens on loopback
 until you stop the command. `differently console` opens the same page.
 
 **Cloud resources** finds tagged Azure, AWS and Google Cloud infrastructure using your cloud sign-ins. **Cloud secrets** publishes a value to Key Vault, AWS Secrets Manager or Secret Manager, in the vaults, accounts and projects you select. A fresh machine can also export the server's placement settings. [Cloud environments guide](../guides/cloud-environments.md)
 
-For a script, run `differently summary -o json`. The command prints one
+For a script, run `differently console -o json`. The command prints one
 snapshot and exits. Check `reachable`, `authenticated`, `store` and any
 `problem` or `poolProblem` when interpreting an empty pool list.
 

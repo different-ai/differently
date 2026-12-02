@@ -44,8 +44,8 @@ func TestHelmValues(t *testing.T) {
 	}
 }
 
-func TestLocalAdminDownloadsHelmValues(t *testing.T) {
-	a, base := startLocalAdmin(t, settings{})
+func TestLocalConsoleDownloadsHelmValues(t *testing.T) {
+	a, base := startLocalConsole(t, settings{})
 	endpoint := base + "/local/setup/helm-values"
 	if status, _ := body(t)(http.Post(endpoint, "application/yaml", strings.NewReader(helmValuesExample))); status != http.StatusForbidden {
 		t.Fatalf("unsigned download returned %d", status)

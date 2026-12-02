@@ -441,7 +441,7 @@ func TestInfraRenderDir(t *testing.T) {
 	legacy, _ := infraRenderDir(filepath.Join(filepath.Dir(a), "infrastructure.yaml"))
 	dirB, _ := infraRenderDir(b)
 	if dirA != filepath.Join(cache, "rendered") || legacy != dirA || dirB == dirA {
-		t.Fatalf("one cache per project folder, the manifest's; two checkouts never share: %s %s %s", dirA, legacy, dirB)
+		t.Fatalf("one cache per setup folder, the manifest's; two checkouts never share: %s %s %s", dirA, legacy, dirB)
 	}
 }
 

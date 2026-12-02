@@ -175,10 +175,10 @@ is partly in the old setup and partly in the new one.
 A deletion the server refuses (a pool that still hosts sandboxes, or that a
 template can run only on) stops the apply in the same way.
 
-## In the local admin
+## In the local console
 
 `differently console` shows the same comparison on its page for the
-[project](projects.md)'s `differently.yaml` (or the file `-f` names): each difference, what
+[installation](installation.md)'s `differently.yaml` (or the file `-f` names): each difference, what
 cannot be applied, and what the file does not name. Its Apply button does
 what `differently apply` does and never deletes; `--prune` is the command
 line's alone. The button applies the plan the page shows: if the file or
@@ -210,7 +210,7 @@ already.
 Tested against the real control plane in one process (first apply, repeat,
 changes, exact sets, what cannot be applied, `--prune`, a refusal part-way,
 a new organization with its projects and policies, quotas and scoped
-policies changed whole, two organizations with one name, the local admin's
+policies changed whole, two organizations with one name, the local console's
 page and its Apply) and by hand against a dev-mode server with `fake` and
 `devhost` pools, the page in a browser against a demo-mode server.
 

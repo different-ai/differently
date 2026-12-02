@@ -8,7 +8,7 @@ import (
 
 func TestLocalCloudRoutesWithoutProject(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	a, base := startLocalAdmin(t, settings{})
+	a, base := startLocalConsole(t, settings{})
 	c := signedIn(t, a, base)
 	if code, _ := body(t)(http.Get(base + "/local/cloud/inventory")); code != 403 {
 		t.Fatal(code)

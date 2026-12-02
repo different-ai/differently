@@ -21,56 +21,59 @@ import (
 	"github.com/different-ai/differently/internal/manifest"
 )
 
-// A project is differently.yaml in its version 2 form (internal/manifest):
-// one file, or a folder whose root holds differently.yaml next to
-// pools/, templates/ and the other resource folders. It is what a person
-// writes and commits. Everything generated from it (each cloud's rendered
-// deployment files, Helm values) goes to manifest.CacheDir, never into the
-// project, and can always be made again.
+// An installation is described by its setup file: differently.yaml in its
+// version 2 form (internal/manifest), one file or a setup folder whose root
+// holds differently.yaml next to pools/, templates/ and the other resource
+// folders. The setup file is the source: what a person writes, reviews and
+// commits. Everything generated from it (each cloud's rendered deployment
+// files, Helm values) goes to manifest.CacheDir, never into the setup
+// folder, and can always be made again.
 //
-// Every command that reads the file finds it the same way (resolveProject):
-// --project-file or DIFFERENTLY_PROJECT_FILE (a file, or the folder holding
-// it), then the nearest differently.yaml above the current directory, then
-// the last project used, then ./differently.yaml as before. -f still names
-// a file and wins over all of it.
+// Every command that reads the setup file finds it the same way
+// (resolveInstallation): --setup-file or DIFFERENTLY_SETUP_FILE (a file, or
+// the folder holding it), then the nearest differently.yaml above the
+// current directory, as git finds a repository, then the last one used,
+// then ./differently.yaml. -f names a file for one command and wins over
+// all of it.
 //
-// --project and DIFFERENTLY_PROJECT already mean the server's project ID,
-// so the file has its own flag; `differently project` with no subcommand
-// shows the file, and create/list/delete still manage server projects.
+// `differently installation` shows which setup file is in use; a project is
+// only ever an organization's project on the server (--project,
+// `differently project`).
 
 const (
-	projectFileEnv    = "DIFFERENTLY_PROJECT_FILE"
-	homeEnv           = "DIFFERENTLY_HOME"
-	recentProjectsMax = 8
-	managedNote       = "# Differently keeps this copy because no folder was chosen; it is not under\n# version control. \"differently project move DIR\" puts it in a folder of your own.\n"
+	setupFileEnv           = "DIFFERENTLY_SETUP_FILE"
+	homeEnv                = "DIFFERENTLY_HOME"
+	recentInstallationsMax = 8
+	managedNote            = "# Differently keeps this copy because no folder was chosen; it is not under\n# version control. \"differently installation move DIR\" puts it in a folder of your own.\n"
 )
 
-var projectName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,61}[a-z0-9]$`)
+var installationName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,61}[a-z0-9]$`)
 
-// project is a resolved project file.
-type project struct {
+// installation is one installation as the CLI sees it: its setup file and
+// how that file was found.
+type installation struct {
 	File string `json:"file"`
 	// How says which rule found it: flag, env, walk, last, cwd, init, open.
 	How     string `json:"how"`
 	Managed bool   `json:"managed"`
-	// Cache is where generated output for this project goes, once its
-	// installation is known.
+	// Cache is where generated output for this installation goes, once its
+	// name is known.
 	Cache string `json:"cache,omitempty"`
 }
 
-func (p project) dir() string { return filepath.Dir(p.File) }
+func (p installation) dir() string { return filepath.Dir(p.File) }
 
-var projectHows = map[string]string{
-	"flag": "named with --project-file",
-	"env":  "named by " + projectFileEnv,
+var installationHows = map[string]string{
+	"flag": "named with --setup-file",
+	"env":  "named by " + setupFileEnv,
 	"walk": "the nearest " + defaultApplyFile + " above the current directory",
-	"last": "the last project used",
+	"last": "the last installation used",
 	"cwd":  "the current directory",
 	"init": "just created",
 	"open": "just opened",
 }
 
-var flagProjectFile string
+var flagSetupFile string
 
 // differentlyHome is DIFFERENTLY_HOME, else ~/.differently: the folder the
 // local dev server already uses for its token.
@@ -85,12 +88,12 @@ func differentlyHome() string {
 	return filepath.Join(home, ".differently")
 }
 
-// managedProjectsDir holds projects nobody chose a folder for. Nothing
+// managedInstallationsDir holds installations nobody chose a folder for. Nothing
 // there is under version control.
-func managedProjectsDir() string { return filepath.Join(differentlyHome(), "projects") }
+func managedInstallationsDir() string { return filepath.Join(differentlyHome(), "installations") }
 
 func isManaged(file string) bool {
-	rel, err := filepath.Rel(managedProjectsDir(), filepath.Dir(file))
+	rel, err := filepath.Rel(managedInstallationsDir(), filepath.Dir(file))
 	return err == nil && rel != "." && !strings.HasPrefix(rel, "..") && !strings.ContainsRune(rel, filepath.Separator)
 }
 
@@ -98,56 +101,56 @@ func slug(s string) string {
 	return strings.Trim(regexp.MustCompile(`[^a-z0-9-]+`).ReplaceAllString(strings.ToLower(s), "-"), "-")
 }
 
-func newProject(file, how string) (project, error) {
+func newInstallation(file, how string) (installation, error) {
 	abs, err := filepath.Abs(file)
 	if err != nil {
-		return project{}, err
+		return installation{}, err
 	}
-	p := project{File: abs, How: how, Managed: isManaged(abs)}
-	// One cache per project folder, whichever way it was named.
+	p := installation{File: abs, How: how, Managed: isManaged(abs)}
+	// One cache per setup folder, whichever way it was named.
 	p.Cache, _ = manifest.CacheDir(abs)
 	return p, nil
 }
 
-// namedProject reads a typed path: the file, or the folder holding
+// namedInstallation reads a typed path: the file, or the folder holding
 // differently.yaml.
-func namedProject(path, how string) (project, error) {
+func namedInstallation(path, how string) (installation, error) {
 	fi, err := os.Stat(path)
 	if err != nil {
-		return project{}, fmt.Errorf("project %s: %w", path, err)
+		return installation{}, fmt.Errorf("setup file %s: %w", path, err)
 	}
 	if fi.IsDir() {
 		path = manifest.RootFile(path)
 		if fi, err = os.Stat(path); err != nil {
-			return project{}, fmt.Errorf("%s has no %s; run differently init %s to start one", filepath.Dir(path), defaultApplyFile, filepath.Dir(path))
+			return installation{}, fmt.Errorf("%s has no %s; run differently init %s to start one", filepath.Dir(path), defaultApplyFile, filepath.Dir(path))
 		}
 	}
 	if !fi.Mode().IsRegular() {
-		return project{}, fmt.Errorf("project %s is not a file", path)
+		return installation{}, fmt.Errorf("%s is not a file", path)
 	}
 	// A symlink that leads out of its folder would let the console read and
 	// write somewhere the person did not choose.
 	if real, err := filepath.EvalSymlinks(path); err != nil {
-		return project{}, err
+		return installation{}, err
 	} else if dir, err := filepath.EvalSymlinks(filepath.Dir(path)); err != nil || filepath.Dir(real) != dir {
-		return project{}, fmt.Errorf("%s is a link to a file in another folder; open that file instead", path)
+		return installation{}, fmt.Errorf("%s is a link to a file in another folder; open that file instead", path)
 	}
-	return newProject(path, how)
+	return newInstallation(path, how)
 }
 
-// resolveProject finds the project file for this command (see the top of
+// resolveInstallation finds the setup file for this command (see the top of
 // this file). A file that was named and cannot be read is an error; when
 // nothing is found the answer is ./differently.yaml, which need not exist.
-func resolveProject() (project, error) {
-	if flagProjectFile != "" {
-		return namedProject(flagProjectFile, "flag")
+func resolveInstallation() (installation, error) {
+	if flagSetupFile != "" {
+		return namedInstallation(flagSetupFile, "flag")
 	}
-	if f := os.Getenv(projectFileEnv); f != "" {
-		return namedProject(f, "env")
+	if f := os.Getenv(setupFileEnv); f != "" {
+		return namedInstallation(f, "env")
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
-		return project{}, err
+		return installation{}, err
 	}
 	for dir := cwd; ; {
 		f := filepath.Join(dir, defaultApplyFile)
@@ -156,7 +159,7 @@ func resolveProject() (project, error) {
 			if dir == cwd {
 				how = "cwd"
 			}
-			return newProject(f, how)
+			return newInstallation(f, how)
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
@@ -164,29 +167,29 @@ func resolveProject() (project, error) {
 		}
 		dir = parent
 	}
-	if m, err := readProjectMemory(); err == nil && m.Last != "" {
+	if m, err := readInstallationMemory(); err == nil && m.Last != "" {
 		if fi, err := os.Stat(m.Last); err == nil && fi.Mode().IsRegular() {
-			return newProject(m.Last, "last")
+			return newInstallation(m.Last, "last")
 		}
 	}
-	return newProject(filepath.Join(cwd, defaultApplyFile), "cwd")
+	return newInstallation(filepath.Join(cwd, defaultApplyFile), "cwd")
 }
 
-// resolveProjectFile is resolveProject for callers that need only the path
+// resolveSetupFile is resolveInstallation for callers that need only the path
 // and how it was found.
-func resolveProjectFile() (string, string, error) {
-	p, err := resolveProject()
+func resolveSetupFile() (string, string, error) {
+	p, err := resolveInstallation()
 	return p.File, p.How, err
 }
 
-// projectFile is the file a command reads: -f when it was given, else the
-// project's. In the current directory it is "differently.yaml", named as
-// before projects existed.
-func projectFile(cmd *cobra.Command, flag string) (string, error) {
+// setupFilePath is the file a command reads: -f when it was given, else the
+// installation's. In the current directory it is "differently.yaml", the
+// relative name.
+func setupFilePath(cmd *cobra.Command, flag string) (string, error) {
 	if f := cmd.Flags().Lookup(flag); f != nil && f.Changed {
 		return f.Value.String(), nil
 	}
-	p, err := resolveProject()
+	p, err := resolveInstallation()
 	if err != nil {
 		return "", err
 	}
@@ -196,20 +199,22 @@ func projectFile(cmd *cobra.Command, flag string) (string, error) {
 	return p.File, nil
 }
 
-// --- the remembered projects ---
+// --- the remembered installations ---
 
-// projectMemory is projects.json in the CLI's config folder: the last
-// project file used and the ones before it. It holds no secret.
-type projectMemory struct {
+// installationMemory is installations.json in the CLI's config folder: the last
+// setup file used and the ones before it. It holds no secret.
+type installationMemory struct {
 	Last   string   `json:"last,omitempty"`
 	Recent []string `json:"recent,omitempty"`
 }
 
-func projectMemoryPath() string { return filepath.Join(filepath.Dir(configPath()), "projects.json") }
+func installationMemoryPath() string {
+	return filepath.Join(filepath.Dir(configPath()), "installations.json")
+}
 
-func readProjectMemory() (projectMemory, error) {
-	var m projectMemory
-	b, err := os.ReadFile(projectMemoryPath())
+func readInstallationMemory() (installationMemory, error) {
+	var m installationMemory
+	b, err := os.ReadFile(installationMemoryPath())
 	if errors.Is(err, fs.ErrNotExist) {
 		return m, nil
 	}
@@ -217,42 +222,42 @@ func readProjectMemory() (projectMemory, error) {
 		return m, err
 	}
 	if err := json.Unmarshal(b, &m); err != nil {
-		return m, fmt.Errorf("%s is not valid JSON: %w", projectMemoryPath(), err)
+		return m, fmt.Errorf("%s is not valid JSON: %w", installationMemoryPath(), err)
 	}
 	return m, nil
 }
 
-func saveProjectMemory(m projectMemory) error {
-	if err := os.MkdirAll(filepath.Dir(projectMemoryPath()), 0o700); err != nil {
+func saveInstallationMemory(m installationMemory) error {
+	if err := os.MkdirAll(filepath.Dir(installationMemoryPath()), 0o700); err != nil {
 		return err
 	}
 	b, _ := json.MarshalIndent(m, "", "  ")
-	return os.WriteFile(projectMemoryPath(), b, 0o600)
+	return os.WriteFile(installationMemoryPath(), b, 0o600)
 }
 
-// rememberProjectFile makes file the last project used, first in the
+// rememberSetupFile makes file the last installation used, first in the
 // recent list; old, when given, is dropped (a move).
-func rememberProjectFile(file, old string) error {
-	m, err := readProjectMemory()
+func rememberSetupFile(file, old string) error {
+	m, err := readInstallationMemory()
 	if err != nil {
 		return err
 	}
 	m.Last = file
 	m.Recent = slices.DeleteFunc(m.Recent, func(f string) bool { return f == file || (old != "" && f == old) })
 	m.Recent = append([]string{file}, m.Recent...)
-	if len(m.Recent) > recentProjectsMax {
-		m.Recent = m.Recent[:recentProjectsMax]
+	if len(m.Recent) > recentInstallationsMax {
+		m.Recent = m.Recent[:recentInstallationsMax]
 	}
-	return saveProjectMemory(m)
+	return saveInstallationMemory(m)
 }
 
-// recentProjects lists the remembered files that still exist.
-func recentProjects() []project {
-	m, _ := readProjectMemory()
-	out := []project{}
+// recentInstallations lists the remembered files that still exist.
+func recentInstallations() []installation {
+	m, _ := readInstallationMemory()
+	out := []installation{}
 	for _, f := range m.Recent {
 		if fi, err := os.Stat(f); err == nil && fi.Mode().IsRegular() {
-			if p, err := newProject(f, "last"); err == nil {
+			if p, err := newInstallation(f, "last"); err == nil {
 				out = append(out, p)
 			}
 		}
@@ -260,9 +265,9 @@ func recentProjects() []project {
 	return out
 }
 
-// asProjectFile turns a typed path into the file: a folder, or a path that
+// asSetupFile turns a typed path into the file: a folder, or a path that
 // does not exist and does not end in .yaml, means differently.yaml in it.
-func asProjectFile(path string) string {
+func asSetupFile(path string) string {
 	fi, err := os.Stat(path)
 	if (err == nil && fi.IsDir()) || (errors.Is(err, fs.ErrNotExist) && !strings.HasSuffix(path, ".yaml") && !strings.HasSuffix(path, ".yml")) {
 		return filepath.Join(path, defaultApplyFile)
@@ -284,11 +289,12 @@ type initOptions struct {
 }
 
 type initResult struct {
-	Project project  `json:"project"`
-	Notes   []string `json:"notes,omitempty"`
+	Installation installation `json:"installation"`
+	Notes        []string     `json:"notes,omitempty"`
 }
 
-// discoverTargets turns a discovery into targets: the gcloud project in use.
+// discoverTargets turns a discovery into targets: the Google Cloud project
+// gcloud points at.
 // Azure's discovery reads a subscription's name, not its ID, so Azure and
 // AWS are only notes.
 func discoverTargets(d discovery) ([]infraTarget, []string) {
@@ -322,24 +328,24 @@ func parseTarget(s string) (infraTarget, error) {
 	return infraTarget{Name: name, Cloud: parts[0], Account: parts[1], Location: parts[2]}, nil
 }
 
-func initProject(ctx context.Context, o initOptions) (initResult, error) {
+func initInstallation(ctx context.Context, o initOptions) (initResult, error) {
 	var res initResult
 	file := o.Path
 	switch {
 	case o.Managed != "" && o.Path != "":
-		return res, errors.New("give a path or a managed project's name, not both")
+		return res, errors.New("give a path or a managed installation's name, not both")
 	case o.Managed != "":
-		if !projectName.MatchString(o.Managed) {
-			return res, errors.New("a managed project's name must be 2–63 lowercase letters, digits or hyphens, starting with a letter")
+		if !installationName.MatchString(o.Managed) {
+			return res, errors.New("a managed installation's name must be 2–63 lowercase letters, digits or hyphens, starting with a letter")
 		}
-		file = filepath.Join(managedProjectsDir(), o.Managed, defaultApplyFile)
+		file = filepath.Join(managedInstallationsDir(), o.Managed, defaultApplyFile)
 		if o.Name == "" {
 			o.Name = o.Managed
 		}
 	case file == "":
 		file = defaultApplyFile
 	default:
-		file = asProjectFile(file)
+		file = asSetupFile(file)
 	}
 	abs, err := filepath.Abs(file)
 	if err != nil {
@@ -348,7 +354,7 @@ func initProject(ctx context.Context, o initOptions) (initResult, error) {
 	if o.Name == "" {
 		o.Name = slug(filepath.Base(filepath.Dir(abs)))
 	}
-	if !projectName.MatchString(o.Name) {
+	if !installationName.MatchString(o.Name) {
 		o.Name = "differently"
 	}
 	targets := slices.Clone(o.Targets)
@@ -399,13 +405,13 @@ func initProject(ctx context.Context, o initOptions) (initResult, error) {
 	if err := os.WriteFile(abs, body, 0o644); err != nil {
 		return res, err
 	}
-	if res.Project, err = newProject(abs, "init"); err != nil {
+	if res.Installation, err = newInstallation(abs, "init"); err != nil {
 		return res, err
 	}
-	return res, rememberProjectFile(abs, "")
+	return res, rememberSetupFile(abs, "")
 }
 
-// --- validation (open, project) ---
+// --- validation (open, installation) ---
 
 type renderStatus struct {
 	Target string    `json:"target"`
@@ -413,9 +419,9 @@ type renderStatus struct {
 	At     time.Time `json:"at"`
 }
 
-type projectReport struct {
-	Project project `json:"project"`
-	Exists  bool    `json:"exists"`
+type installationReport struct {
+	Installation installation `json:"installation"`
+	Exists       bool         `json:"exists"`
 	// Problems are what a command could not read; Warnings, what it could
 	// but should not hold.
 	Problems []string       `json:"problems,omitempty"`
@@ -468,8 +474,8 @@ func literalCredentials(b []byte) []string {
 	return out
 }
 
-func checkProject(p project) projectReport {
-	r := projectReport{Project: p}
+func checkInstallation(p installation) installationReport {
+	r := installationReport{Installation: p}
 	b, err := os.ReadFile(p.File)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -517,17 +523,17 @@ func checkProject(p project) projectReport {
 	})
 	for _, fb := range files {
 		for _, k := range literalCredentials(fb) {
-			r.Warnings = append(r.Warnings, k+" looks like a credential value; use env:, file: or secret: so the project stays safe to commit")
+			r.Warnings = append(r.Warnings, k+" looks like a credential value; use env:, file: or secret: so the setup file stays safe to commit")
 		}
 	}
 	r.Render, r.RenderNote = renderState(p)
 	return r
 }
 
-// renderState compares each target folder in the project's cache with the
+// renderState compares each target folder in the installation's cache with the
 // file: output older than the file is stale. It reads only file times, so
 // it works whichever renderer wrote them.
-func renderState(p project) ([]renderStatus, string) {
+func renderState(p installation) ([]renderStatus, string) {
 	rendered := filepath.Join(p.Cache, "rendered")
 	entries, err := os.ReadDir(rendered)
 	if err != nil {
@@ -535,7 +541,7 @@ func renderState(p project) ([]renderStatus, string) {
 	}
 	src, err := os.Stat(p.File)
 	if err != nil {
-		return nil, "no project file to compare the rendered output with"
+		return nil, "no setup file to compare the rendered output with"
 	}
 	var out []renderStatus
 	for _, e := range entries {
@@ -561,17 +567,17 @@ func renderState(p project) ([]renderStatus, string) {
 	return out, ""
 }
 
-// openProject validates a file (or its folder) and makes it the last
-// project used, even with problems: fixing them is the next step.
-func openProject(path string) (projectReport, error) {
-	p, err := namedProject(path, "open")
+// openInstallation validates a file (or its folder) and makes it the last
+// installation used, even with problems: fixing them is the next step.
+func openInstallation(path string) (installationReport, error) {
+	p, err := namedInstallation(path, "open")
 	if err != nil {
-		return projectReport{}, err
+		return installationReport{}, err
 	}
-	return checkProject(p), rememberProjectFile(p.File, "")
+	return checkInstallation(p), rememberSetupFile(p.File, "")
 }
 
-func moveProject(p project, dest string) (project, error) {
+func moveInstallation(p installation, dest string) (installation, error) {
 	if !p.Managed {
 		return p, fmt.Errorf("%s is already in a folder of your own; move it with your file manager or git", p.File)
 	}
@@ -589,7 +595,7 @@ func moveProject(p project, dest string) (project, error) {
 	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
 		return p, err
 	}
-	// The whole folder moves: a project split by resource keeps its files.
+	// The whole folder moves: an installation split by resource keeps its files.
 	if err := os.Rename(p.dir(), abs); err != nil {
 		if err := os.CopyFS(abs, os.DirFS(p.dir())); err != nil {
 			return p, fmt.Errorf("could not move %s to %s: %w", p.dir(), abs, err)
@@ -604,43 +610,43 @@ func moveProject(p project, dest string) (project, error) {
 		// The note that this copy is managed does not move with it.
 		_ = os.WriteFile(file, []byte(strings.Replace(string(b), managedNote, "", 1)), 0o644)
 	}
-	if err := rememberProjectFile(file, p.File); err != nil {
+	if err := rememberSetupFile(file, p.File); err != nil {
 		return p, err
 	}
-	return newProject(file, "open")
+	return newInstallation(file, "open")
 }
 
 // --- commands ---
 
-func writeProjectReport(w io.Writer, r projectReport) {
-	p := r.Project
-	fmt.Fprintf(w, "Project: %s\n", p.File)
-	fmt.Fprintf(w, "Found:   %s\n", projectHows[p.How])
+func writeInstallationReport(w io.Writer, r installationReport) {
+	p := r.Installation
+	fmt.Fprintf(w, "Setup file: %s\n", p.File)
+	fmt.Fprintf(w, "Found:      %s\n", installationHows[p.How])
 	if p.Managed {
-		fmt.Fprintln(w, "Kind:    managed by Differently, not under version control (differently project move DIR)")
+		fmt.Fprintln(w, "Kind:       managed by Differently, not under version control (differently installation move DIR)")
 	}
 	if p.Cache != "" {
-		fmt.Fprintf(w, "Output:  %s (generated, never in the project)\n", p.Cache)
+		fmt.Fprintf(w, "Output:     %s (generated, never in the setup folder)\n", p.Cache)
 	}
 	for _, t := range r.Targets {
-		fmt.Fprintf(w, "Target:  %s\n", t)
+		fmt.Fprintf(w, "Target:     %s\n", t)
 	}
 	if len(r.Render) > 0 {
 		for _, s := range r.Render {
 			state := "current"
 			if s.Stale {
-				state = "stale: older than the project file; render again"
+				state = "stale: older than the setup file; render again"
 			}
-			fmt.Fprintf(w, "Render:  %s %s (%s)\n", s.Target, state, s.At.Local().Format(time.DateTime))
+			fmt.Fprintf(w, "Render:     %s %s (%s)\n", s.Target, state, s.At.Local().Format(time.DateTime))
 		}
 	} else if r.RenderNote != "" {
-		fmt.Fprintf(w, "Render:  %s\n", r.RenderNote)
+		fmt.Fprintf(w, "Render:     %s\n", r.RenderNote)
 	}
 	for _, s := range r.Problems {
-		fmt.Fprintf(w, "Problem: %s\n", s)
+		fmt.Fprintf(w, "Problem:    %s\n", s)
 	}
 	for _, s := range r.Warnings {
-		fmt.Fprintf(w, "Note:    %s\n", s)
+		fmt.Fprintf(w, "Note:       %s\n", s)
 	}
 }
 
@@ -650,14 +656,14 @@ func initCmd() *cobra.Command {
 	var noDiscover bool
 	cmd := &cobra.Command{
 		Use:   "init [PATH]",
-		Short: "Start a project: one differently.yaml to keep in version control",
+		Short: "Start an installation: one differently.yaml to keep in version control",
 		Long: `Writes differently.yaml version 2: the installation, its cluster, runtime and
 targets, and empty pools and templates. It is what you write and commit
 (split into a folder later with differently config split); generated output
 lives in ~/.differently/cache. PATH is the file or its folder (default: here).
 
-With --managed NAME the file is kept in ~/.differently/projects/NAME instead;
-that copy is not under version control, and "differently project move DIR"
+With --managed NAME the file is kept in ~/.differently/installations/NAME instead;
+that copy is not under version control, and "differently installation move DIR"
 puts it in a folder of your own.
 
 init reads which clouds your CLIs are signed in to, as "differently discover"
@@ -677,7 +683,7 @@ and never replaces a file without --force.`,
 				o.Targets = append(o.Targets, t)
 			}
 			o.Discover = !noDiscover
-			res, err := initProject(cmd.Context(), o)
+			res, err := initInstallation(cmd.Context(), o)
 			if err != nil {
 				return err
 			}
@@ -685,18 +691,18 @@ and never replaces a file without --force.`,
 				return printJSON(res)
 			}
 			out := cmd.OutOrStdout()
-			fmt.Fprintf(out, "Wrote %s\n", res.Project.File)
+			fmt.Fprintf(out, "Wrote %s\n", res.Installation.File)
 			for _, n := range res.Notes {
 				fmt.Fprintf(out, "Note: %s\n", n)
 			}
-			if res.Project.Managed {
-				fmt.Fprintln(out, "This managed copy is not under version control; differently project move DIR puts it in a folder of your own.")
+			if res.Installation.Managed {
+				fmt.Fprintln(out, "This managed copy is not under version control; differently installation move DIR puts it in a folder of your own.")
 			}
 			fmt.Fprintln(out, "Next: add targets, then differently cloud diff.")
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&o.Managed, "managed", "", "keep the project in ~/.differently/projects/NAME instead of a folder")
+	cmd.Flags().StringVar(&o.Managed, "managed", "", "keep the installation in ~/.differently/installations/NAME instead of a folder")
 	cmd.Flags().StringVar(&o.Name, "name", "", "installation name (default: the folder's name)")
 	cmd.Flags().StringArrayVar(&targets, "target", nil, "a target as NAME=CLOUD:ACCOUNT:LOCATION (repeatable)")
 	cmd.Flags().BoolVar(&noDiscover, "no-discover", false, "do not read the signed-in cloud CLIs for targets")
@@ -707,64 +713,73 @@ and never replaces a file without --force.`,
 func openCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "open PATH",
-		Short: "Check a differently.yaml (or the folder holding it) and make it the current project",
-		Long: `Parses the project file, reports any problem, shows whether rendered output
-is older than the file, and makes it the project commands use when they are
-not run below another differently.yaml. It changes no file and touches no
+		Short: "Check a differently.yaml (or the folder holding it) and make it the current installation",
+		Long: `Parses the setup file, reports any problem, shows whether rendered output
+is older than the file, and makes it the installation commands act on when
+they are not run below another differently.yaml. It changes no file and touches no
 cloud.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			r, err := openProject(args[0])
+			r, err := openInstallation(args[0])
 			if err != nil {
 				return err
 			}
 			if flagOutput == "json" {
 				return printJSON(r)
 			}
-			writeProjectReport(cmd.OutOrStdout(), r)
+			writeInstallationReport(cmd.OutOrStdout(), r)
 			if n := len(r.Problems); n > 0 {
-				return fmt.Errorf("opened %s; it has %d problem(s)", r.Project.File, n)
+				return fmt.Errorf("opened %s; it has %d problem(s)", r.Installation.File, n)
 			}
 			return nil
 		},
 	}
 }
 
-// projectFolderCmds adds the project file to `differently project`, whose
-// subcommands manage the server's projects.
-func projectFolderCmds(cmd *cobra.Command) {
-	cmd.Short = "Show the project file, or manage the server's projects"
-	cmd.Long = `With no subcommand, shows the active project file (differently.yaml), how it
-was found and where its generated output lives. create, list and delete
-manage the server's projects.`
-	cmd.Args = cobra.NoArgs
-	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
-		p, err := resolveProject()
-		if err != nil {
-			return err
-		}
-		r := checkProject(p)
-		if flagOutput == "json" {
-			return printJSON(r)
-		}
-		writeProjectReport(cmd.OutOrStdout(), r)
-		return nil
+// installationCmd is `differently installation`: which setup file commands
+// act on. The server's projects are `differently project`.
+func installationCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "installation",
+		Short: "Show the current installation: its setup file, how it was found and what was generated from it",
+		Long: `Shows the setup file (differently.yaml) commands act on, how it was found,
+its targets, any problem in it, and whether the output generated from it is
+older than the file. The setup file is the source: edit it, review the change
+with differently diff and differently cloud diff, and commit it. Generated
+output lives in ~/.differently/cache and can always be made again.
+
+The setup file is --setup-file or DIFFERENTLY_SETUP_FILE, else the nearest
+differently.yaml above the current directory, else the last one used.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			p, err := resolveInstallation()
+			if err != nil {
+				return err
+			}
+			r := checkInstallation(p)
+			if flagOutput == "json" {
+				return printJSON(r)
+			}
+			writeInstallationReport(cmd.OutOrStdout(), r)
+			return nil
+		},
 	}
 	cmd.AddCommand(&cobra.Command{
 		Use:   "move DIR",
-		Short: "Move a managed project into a folder of your own",
+		Short: "Move a managed installation's setup file into a folder of your own",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			p, err := resolveProject()
+			p, err := resolveInstallation()
 			if err != nil {
 				return err
 			}
-			moved, err := moveProject(p, args[0])
+			moved, err := moveInstallation(p, args[0])
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Moved the project to %s. Commit it to keep it under version control.\n", moved.File)
+			fmt.Fprintf(cmd.OutOrStdout(), "Moved the setup file to %s. Commit it to keep it under version control.\n", moved.File)
 			return nil
 		},
 	})
+	return cmd
 }

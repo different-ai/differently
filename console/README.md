@@ -45,7 +45,7 @@ cors:
 
 Origins must be exact (`scheme://host[:port]`, no wildcard and no path). CORS
 covers `/v1/*`, `/version` and `/openapi.yaml`. The summary shows state-store
-readiness on same-origin and server-mode connections. Use `differently summary`
+readiness on same-origin and server-mode connections. Use `differently console`
 to read it from a static console deployment on a separate origin.
 
 Any script on the page can read the key, so give the console its own origin,

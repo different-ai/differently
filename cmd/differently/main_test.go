@@ -261,7 +261,7 @@ func isolate(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
-	for _, k := range []string{"DIFFERENTLY_URL", "DIFFERENTLY_API_KEY", "DIFFERENTLY_PROJECT", projectFileEnv, homeEnv} {
+	for _, k := range []string{"DIFFERENTLY_URL", "DIFFERENTLY_API_KEY", "DIFFERENTLY_PROJECT", setupFileEnv, homeEnv} {
 		t.Setenv(k, "")
 	}
 	// Tests never start a real local server.
@@ -286,7 +286,7 @@ func devToken(t *testing.T) {
 // ends: a "-o json" left behind would change what other tests print.
 func runCLI(t *testing.T, stdin string, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
-	t.Cleanup(func() { flagURL, flagKey, flagProject, flagOutput, flagProjectFile = "", "", "", "", "" })
+	t.Cleanup(func() { flagURL, flagKey, flagProject, flagOutput, flagSetupFile = "", "", "", "", "" })
 	root := newRoot()
 	var out, errOut strings.Builder
 	root.SetOut(&out)

@@ -42,7 +42,7 @@ func ValidatePlacement(req api.StoragePlacement) error {
 		return api.Errorf(api.CodeInvalidRequest, "coLocation must be prefer or require")
 	}
 	if (req.Compute != nil && req.ComputePool != "") || (req.CoLocation != "" && req.Compute == nil && req.ComputePool == "") {
-		return api.Errorf(api.CodeInvalidRequest, "co-location needs exactly one compute request or compute pool")
+		return api.Errorf(api.CodeInvalidRequest, "co-location needs exactly one compute request or execution pool")
 	}
 	return nil
 }
@@ -97,7 +97,7 @@ func Place(pools []api.StoragePool, req api.StoragePlacement, policies []api.Pla
 			}
 		}
 		if (req.Compute != nil || req.ComputePool != "") && len(compute) == 0 {
-			c.Reasons = append(c.Reasons, "no eligible compute pool")
+			c.Reasons = append(c.Reasons, "no eligible execution pool")
 		}
 		if req.CoLocation == "require" && (c.CrossRegion == nil || *c.CrossRegion) {
 			c.Reasons = append(c.Reasons, "compute co-location is required")

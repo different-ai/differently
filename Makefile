@@ -11,7 +11,7 @@ GO_TAGS ?=
 EXPERIMENTAL_TAG := experimental_adapters
 PG_PORT ?= 55432
 
-.PHONY: build build-linux test test-stores test-postgres fmt-check vet experimental sdk-test helm-lint compose-lint infra-validate verify dev demo images clean
+.PHONY: build build-linux test test-stores test-postgres fmt-check vet vocabulary experimental sdk-test helm-lint compose-lint infra-validate verify dev demo images clean
 
 build:
 	@mkdir -p bin
@@ -82,7 +82,7 @@ helm-lint:
 	done
 	sh test/helm/default-storage.sh
 
-verify: fmt-check vet test test-stores experimental sdk-test helm-lint compose-lint
+verify: fmt-check vet vocabulary test test-stores experimental sdk-test helm-lint compose-lint
 
 # The Terraform modules `differently cloud render` writes for the example file
 # (native and --format terraform): tofu fmt style, then init (no backend, no
@@ -142,6 +142,10 @@ e2e-down:
 #   make compose-check         with the published image the file names
 #   make compose-check-built   with the server image built from this checkout
 .PHONY: compose-check compose-check-built
+
+# The docs and the screens use the words in docs/vocabulary.md.
+vocabulary:
+	test/vocabulary/check.sh
 
 compose-lint:
 	test/compose/check.sh --static

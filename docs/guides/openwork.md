@@ -15,7 +15,7 @@ viewer streamed it, and OpenWork's `proof:live` passed through the gateway,
 pause and resume included. The runner fell back to its own provider when the
 gateway could not start a computer.
 
-## Self-host OpenWork Den from the setup wizard
+## Self-host OpenWork Den from the install wizard
 
 After Differently deploys to a Google Cloud or Azure Kubernetes cluster, open
 **Ways to use Differently → Use it in OpenWork → Deploy OpenWork**. The wizard

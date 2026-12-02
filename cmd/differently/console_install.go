@@ -85,7 +85,7 @@ func reviewedInstallAction(w http.ResponseWriter, r *http.Request) (installActio
 	return action, plan, err
 }
 
-func (a *localAdmin) installRoutes(mux *http.ServeMux) {
+func (a *localConsole) installRoutes(mux *http.ServeMux) {
 	state := a.install
 	if state == nil {
 		state = &installWizardSession{ctx: context.Background(), management: map[string]installManagement{}}
@@ -279,13 +279,13 @@ func (s *installWizardSession) manage(ctx context.Context, plan installPlan, con
 	if err != nil {
 		return installManagement{}, err
 	}
-	child, err := newLocalAdmin(connection, listener.Addr())
+	child, err := newLocalConsole(connection, listener.Addr())
 	if err != nil {
 		_ = listener.Close()
 		return installManagement{}, err
 	}
 	child.setupFile = configuredSetupFile()
-	go func() { _ = serveLocalAdmin(s.ctx, listener, child) }()
+	go func() { _ = serveLocalConsole(s.ctx, listener, child) }()
 	result := installManagement{URL: "http://" + listener.Addr().String() + "/?token=" + child.token, Connection: connection}
 	s.management[plan.ID] = result
 	return result, nil
@@ -429,7 +429,7 @@ func serveInstallWizard(cmd *cobra.Command, noOpen bool) error {
 	if err != nil {
 		return err
 	}
-	admin, err := newLocalAdmin(load(), listener.Addr())
+	admin, err := newLocalConsole(load(), listener.Addr())
 	if err != nil {
 		_ = listener.Close()
 		return err
@@ -441,5 +441,5 @@ func serveInstallWizard(cmd *cobra.Command, noOpen bool) error {
 	if !noOpen {
 		_ = openBrowser(address)
 	}
-	return serveLocalAdmin(ctx, listener, admin)
+	return serveLocalConsole(ctx, listener, admin)
 }

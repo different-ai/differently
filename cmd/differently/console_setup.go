@@ -14,7 +14,7 @@ import (
 	"github.com/different-ai/differently/pkg/client"
 )
 
-// The setup file in the local admin: the page shows what "differently diff"
+// The setup file in the local console: the page shows what "differently diff"
 // would print for the file beside the command, and its Apply button does
 // what "differently apply" does, without --prune. Both run in this process,
 // with the key the CLI already uses.
@@ -24,7 +24,7 @@ type setupStatus struct {
 	File   string `json:"file"`
 	Exists bool   `json:"exists"`
 	// Problem says why there is no plan: the file cannot be read, or the
-	// orchestrator does not answer or refuses the key.
+	// server does not answer or refuses the key.
 	Problem string    `json:"problem,omitempty"`
 	Changes []planned `json:"changes"`
 	ToApply int       `json:"toApply"`
@@ -55,16 +55,16 @@ func planID(items []planned) string {
 	return hex.EncodeToString(hash.Sum(nil))
 }
 
-func (a *localAdmin) client() *client.Client {
-	orch := a.connection()
-	c := client.New(orch.URL, orch.APIKey)
+func (a *localConsole) client() *client.Client {
+	upstream := a.connection()
+	c := client.New(upstream.URL, upstream.APIKey)
 	c.Retries = 0
 	return c
 }
 
-// setup reads the file and the orchestrator and compares them. It returns
+// setup reads the file and the server and compares them. It returns
 // the plan too, for apply.
-func (a *localAdmin) setup(ctx context.Context) (setupStatus, []planned) {
+func (a *localConsole) setup(ctx context.Context) (setupStatus, []planned) {
 	file, err := a.currentSetupFile()
 	st := setupStatus{File: file, Changes: []planned{}}
 	if err != nil {
@@ -98,16 +98,16 @@ func (a *localAdmin) setup(ctx context.Context) (setupStatus, []planned) {
 	return st, items
 }
 
-func (a *localAdmin) getSetup(w http.ResponseWriter, r *http.Request) {
+func (a *localConsole) getSetup(w http.ResponseWriter, r *http.Request) {
 	st, _ := a.setup(r.Context())
 	writeLocalJSON(w, st)
 }
 
 // applySetup applies the plan the page showed. It is the one thing the
-// local admin's own endpoints change, so it takes more than the session:
+// local console's own endpoints change, so it takes more than the session:
 // a JSON body, which a form on another site cannot send, and the plan's
 // name, so a click cannot apply what the page did not show.
-func (a *localAdmin) applySetup(w http.ResponseWriter, r *http.Request) {
+func (a *localConsole) applySetup(w http.ResponseWriter, r *http.Request) {
 	refuse := func(code int, problem string) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")

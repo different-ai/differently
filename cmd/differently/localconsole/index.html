@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Differently: local admin</title>
+<title>Differently: local console</title>
 <link rel="stylesheet" href="/dashboard/style.css">
 <link rel="stylesheet" href="/dashboard/summary.css">
 <link rel="stylesheet" href="local.css">
@@ -16,21 +16,21 @@
   </nav>
 </aside>
 <main>
-  <p class="crumb">Local admin <span aria-hidden="true">/</span> <strong id="place">Summary</strong></p>
+  <p class="crumb">Local console <span aria-hidden="true">/</span> <strong id="place">Summary</strong></p>
   <section id="summary"></section>
   <section id="launch" hidden>
     <h1>Launch sandbox</h1>
     <ol class="launch-steps" aria-label="Launch progress"><li>Environment</li><li>Configuration</li><li>Review</li><li>Connect</li></ol>
     <div class="launch-panel"></div>
   </section>
-  <section id="project" hidden>
-    <h1>Project</h1>
-    <p class="tag">One <code>differently.yaml</code> holds everything this installation should be: its clusters and the orchestrator setup. It holds credential references only, so it is safe to commit. Generated output stays out of it.</p>
-    <div id="project-body"><p class="tag">Reading…</p></div>
+  <section id="installation" hidden>
+    <h1>Installation</h1>
+    <p class="tag">One <code>differently.yaml</code> holds everything this installation should be: its clusters and the server setup. It holds credential references only, so it is safe to commit. Generated output stays out of it.</p>
+    <div id="installation-body"><p class="tag">Reading…</p></div>
   </section>
   <section id="setup-file" hidden>
   <h1>Setup file</h1>
-  <p class="tag">The pools, policies, templates and organizations this installation should have. Compare a local file with the orchestrator and choose which plan to apply.</p>
+  <p class="tag">The pools, policies, templates and organizations this installation should have. Compare a local file with the server and choose which plan to apply.</p>
   <div class="cloud-actions"><button type="button" id="refresh-setup">Look again</button>
     <button type="button" id="export-setup">Download remote placement settings</button></div>
   <p id="export-status" class="tag" role="status"></p>

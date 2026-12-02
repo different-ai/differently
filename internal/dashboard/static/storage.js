@@ -61,7 +61,7 @@ export function createStorageView({ call, esc, table, status, when, bytes, metad
     if (can("sandboxes:write") && can("sandboxes:read")) out += `<h2>Workspace locality</h2>
       <form id="storage-locality">
         <label for="locality-workspace">Workspace ID</label><input id="locality-workspace" name="workspace" value="${esc(state.workspace)}" required>
-        <label for="locality-compute">Compute pool</label><input id="locality-compute" name="compute" value="${esc(state.compute)}" required>
+        <label for="locality-compute">Execution pool</label><input id="locality-compute" name="compute" value="${esc(state.compute)}" required>
         <button>Preview locality</button>
       </form>` + (state.workspace && state.compute ? await renderLocality() : "");
     return out;

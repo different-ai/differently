@@ -1,11 +1,11 @@
 // Both embedded pages use the same destinations when served by the CLI.
 const groups = [
   ["", [["summary", "Summary", "home"]]],
-  // Pages of their own in the local admin; the built-in dashboard has neither.
+  // Pages of their own in the local console; the built-in dashboard has neither.
   ["Get started", [["install", "Set up providers", "plus", "", "/install.html"], ["demos", "Try a sandbox", "play", "", "/demos.html"]]],
   ["Infrastructure", [["launch", "Launch sandbox", "box"], ["sandboxes", "Sandboxes", "box", "sandboxes:read"], ["workspaces", "Workspaces", "box", "sandboxes:read"], ["storage", "Storage", "server", "storage:read"], ["pools", "Pools", "server", "admin"], ["cloud", "Cloud resources", "cloud"], ["machine", "This machine", "monitor"]]],
   ["Monitoring", [["activity", "Live activity", "pulse", "sandboxes:read"], ["usage", "Usage", "chart", "usage:read"], ["audit", "Audit log", "list", "audit:read"]]],
-  ["Administration", [["project", "Project", "list"], ["setup-file", "Setup file", "settings"], ["cloud-secrets", "Cloud secrets", "lock"], ["keys", "API keys", "key", "keys:write"], ["tenants", "Tenants", "users", "admin"], ["trust", "Trust report", "shield", "admin"]]],
+  ["Administration", [["installation", "Installation", "list"], ["setup-file", "Setup file", "settings"], ["cloud-secrets", "Cloud secrets", "lock"], ["keys", "API keys", "key", "keys:write"], ["organizations", "Organizations", "users", "admin"], ["trust", "Trust report", "shield", "admin"]]],
 ];
 
 export function hasScope(scopes, scope) {

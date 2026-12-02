@@ -13,7 +13,7 @@ run commands):
 
 ```text
 Read https://different-ai.github.io/differently/agents.txt. Install Differently,
-open the local management console, and guide me through setup.
+open the local console, and guide me through setup.
 ```
 
 The agent installs the CLI and server, then opens the management console on
@@ -87,7 +87,7 @@ Nothing to ask first. Works on macOS and Linux (on Windows, use WSL).
    If they are setting up a new deployment and `differently setup --help`
    lists an `install` subcommand, run `differently setup install` to open the
    [install wizard](install-wizard.md). Otherwise run `differently console`
-   to open the local management console. Check that the command starts a
+   to open the local console. Check that the command starts a
    loopback session and that the browser shows the setup or management screen.
    Explain the first choice shown. Continue to Task C if the person asks to
    deploy.
@@ -229,7 +229,7 @@ as three separate choices:
 | Choice | What to explain |
 |---|---|
 | Differently API | The lightweight control plane receives application requests and routes work according to policy. The API address is what clients and the CLI connect to. It can stay private or use an approved hostname. |
-| Sandbox pools | The runtimes execute the work. An Azure installation can use an Azure pool by default when prerequisites are met. A GCP installation can use a GCP pool. Additional providers are optional. |
+| Pools | The runtimes execute the work. An Azure installation can use an Azure pool by default when prerequisites are met. A GCP installation can use a GCP pool. Additional providers are optional. |
 | Browser access | Start with access on the operator's machine where the configured pool supports it. Create a public link or a shared sandbox domain only when the operator asks to publish it. |
 
 Ask which deployment target the person wants (Docker host, Linux VM, or
@@ -256,12 +256,12 @@ and dev mode is refused by the Helm chart. Follow one guide from start to finish
   [deployment overview](../deploy/README.md), which says what is tested,
   documented or unverified.
 
-Keep the installation in one [project](projects.md) file:
+Keep the [installation in version control](installation.md) as one setup file:
 `differently init DIR --no-discover --target NAME=CLOUD:ACCOUNT:LOCATION`
 writes `differently.yaml` version 2 (installation, cluster, targets, empty
 pools and templates) without prompting or touching a cloud, and refuses to overwrite it
 without `--force`; `differently open PATH` checks an existing one. Commands
-run below it use it; `-f` still names a file. Generated output goes to
+run below it use it; `-f` names a file for one command. Generated output goes to
 `~/.differently/cache`, never into the repository.
 
 Run `differently --version` and check the relevant command's help before a deployment.
@@ -317,7 +317,7 @@ For a terminal walkthrough, use these steps:
    before applying changes. Confirm new billable resources and public access
    with the operator.
 3. [Connect the CLI and set up the organization and project](organization-onboarding.md).
-   Run `differently doctor` and `differently summary -o json`. Confirm service
+   Run `differently doctor` and `differently console -o json`. Confirm service
    readiness and authentication, then inspect `differently capabilities`
    and `differently templates` before choosing a pool for the first test.
 4. Run a short-lived, trusted test sandbox on an approved pool. Confirm
@@ -338,7 +338,7 @@ For a terminal walkthrough, use these steps:
 
 ### Task D: inspect or manage an existing installation
 
-Start with `differently summary -o json`, `differently capabilities`, and
+Start with `differently console -o json`, `differently capabilities`, and
 `differently templates`. Report the installation identity, what is healthy,
 and where the person's workload can run. Use `differently setup export`
 to save the current placement settings and `differently diff -f FILE` to
@@ -374,7 +374,7 @@ to run before pushing, and where each part of the code lives.
 | Health check | `GET /healthz` (no key needed) |
 | Dev token | `~/.differently/dev/token`, an operator key, valid on this machine's server only |
 | Dev organization and project | `org_default`, `prj_default` |
-| Local console | `differently console` opens your browser. `differently summary -o json` reads deployment status in the terminal |
+| Local console | `differently console` opens your browser. `differently console -o json` prints the installation summary in the terminal |
 | Environment variables | `DIFFERENTLY_URL`, `DIFFERENTLY_API_KEY`, `DIFFERENTLY_PROJECT` |
 | Default sandbox size | profile `small`: 1 CPU, 1024 MiB memory, 5 GiB disk |
 | Default placement | private pools only (`external: never`) |

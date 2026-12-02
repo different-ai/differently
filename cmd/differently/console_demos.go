@@ -14,7 +14,7 @@ import (
 	"github.com/different-ai/differently/pkg/client"
 )
 
-// connection gives the orchestrator and key for each request.
+// connection gives the server and key for each request.
 func localDemoRoutes(mux *http.ServeMux, connection func() settings, owner context.Context) {
 	if owner == nil {
 		owner = context.Background()
@@ -26,8 +26,8 @@ func localDemoRoutes(mux *http.ServeMux, connection func() settings, owner conte
 	}
 	forwards := make(map[string]forward)
 	newClient := func() *client.Client {
-		orch := connection()
-		return client.New(orch.URL, orch.APIKey)
+		upstream := connection()
+		return client.New(upstream.URL, upstream.APIKey)
 	}
 	mux.HandleFunc("GET /local/demos", func(w http.ResponseWriter, r *http.Request) {
 		c := newClient()

@@ -70,7 +70,7 @@ export function launchWizard(root) {
     } catch (e) {
       page(0, "Connect an execution pool");
       panel.append(element("p", e.message, "error"), element("p", "Check the CLI connection with differently doctor. For a local trial, start differently-server --dev."),
-        anchor("Deployment summary", "#summary"), document.createTextNode(" · "), anchor("Setup file", "#setup-file"));
+        anchor("Installation summary", "#summary"), document.createTextNode(" · "), anchor("Setup file", "#setup-file"));
       panel.append(button("Check again", start));
     }
   }

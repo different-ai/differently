@@ -94,7 +94,7 @@ that covers it, and say in the PR what did not run.
   its docs sync from `docs/**`).
 - The install wizard: `differently setup install` (`cmd/differently/install_wizard.go`
   for discovery, plan and deploy, `console_install.go` for its routes,
-  `localadmin/install.{html,js,css}` for the page,
+  `localconsole/install.{html,js,css}` for the page,
   [guide](docs/guides/install-wizard.md)). Its job is to remove blockers, not
   report them: when a cloud is not ready, discovery explains the cloud's own
   reason and offers a step (`install_cluster.go`: enable the GKE API,
@@ -162,6 +162,11 @@ that covers it, and say in the PR what did not run.
   removed first (`SandboxRecord.TemplateDefined`).
 - How to change, prove, re-record, optimise and release:
   [docs/maintaining.md](docs/maintaining.md).
+- Words: [docs/vocabulary.md](docs/vocabulary.md) gives one word for each
+  thing and the words not to use. Use its words in docs, help text, API
+  descriptions, screens and code names, and define a new term there before
+  using it.
+  `make vocabulary` checks the docs and screens.
 - Docs that must stay truthful: `docs/feature-parity.md`, `docs/roadmap.md`,
   `docs/acceptance-scenarios.md`.
 
@@ -173,5 +178,9 @@ that covers it, and say in the PR what did not run.
   stored value through the API.
 - Do not claim verification you did not do; mark gaps in docs.
 - Prefer the standard library and existing patterns over new dependencies.
+- Prefer a standard to an invention, in words and in integrations: a cloud's
+  own API, CLI, identity and deployment format before one of ours, and a
+  format people already write before a new one. Say in the PR which standard
+  a new integration follows, or why none fits.
 - Classify backend failures by what the backend said: one sandbox's failure
   must never mark a shared pool unhealthy.

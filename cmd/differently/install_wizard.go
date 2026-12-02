@@ -77,10 +77,10 @@ type installCloudSelection struct {
 }
 
 type installDiscovery struct {
-	Hosts       []installHost      `json:"hosts"`
-	Worker      installHost        `json:"worker"`
-	Recommended string             `json:"recommended,omitempty"`
-	Existing    orchestratorStatus `json:"existing"`
+	Hosts       []installHost `json:"hosts"`
+	Worker      installHost   `json:"worker"`
+	Recommended string        `json:"recommended,omitempty"`
+	Existing    serverStatus  `json:"existing"`
 }
 
 func installCloudDiscovery(ctx context.Context, settings settings, selected installCloudSelection) installDiscovery {
@@ -947,7 +947,7 @@ func deployInstall(ctx context.Context, plan installPlan, providerKey string, se
 func installWizardCmd() *cobra.Command {
 	var headless struct{ exportFile, providerKeyFile, expected string }
 	var noOpen bool
-	root := &cobra.Command{Use: "install", Short: "Open the local Differently installation wizard", Args: cobra.NoArgs,
+	root := &cobra.Command{Use: "install", Short: "Open the install wizard", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return serveInstallWizard(cmd, noOpen) }}
 	root.Flags().BoolVar(&noOpen, "no-open", false, "print the local wizard address without opening a browser")
 	for _, verb := range []string{"plan", "export", "deploy"} {

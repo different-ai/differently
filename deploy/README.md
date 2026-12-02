@@ -2,7 +2,7 @@
 
 ## Install and operate
 
-Use Helm for the control plane and runtime releases. Keep reviewed values and ordered overrides in version control. Store credentials in Kubernetes Secrets or the Differently secret store and put only references in the deployment files. Keep pools, templates and tenants in `differently.yaml`; [which file owns what](../docs/guides/setup-file.md#which-file-owns-what). Use `differently summary` to inspect the installation and `differently cloud inventory` to discover tagged cloud resources. [Kubernetes installation](../docs/deploy/kubernetes.md) · [Azure and GCP demo](demo/cross-cloud/README.md)
+Use Helm for the control plane and runtime releases. Keep reviewed values and ordered overrides in version control. Store credentials in Kubernetes Secrets or the Differently secret store and put only references in the deployment files. Keep pools, templates and tenants in `differently.yaml`; [which file owns what](../docs/guides/setup-file.md#which-file-owns-what). Use `differently console` to inspect the installation and `differently cloud inventory` to discover tagged cloud resources. [Kubernetes installation](../docs/deploy/kubernetes.md) · [Azure and GCP demo](demo/cross-cloud/README.md)
 
 | Capability | Adoption path | Evidence |
 | --- | --- | --- |

@@ -1,4 +1,4 @@
-// The terminal and the CLI's local admin render the same fields and review
+// The terminal and the CLI's local console render the same fields and review
 // the same pinned create request against the connected installation.
 package main
 

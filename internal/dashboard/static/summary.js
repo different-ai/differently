@@ -82,7 +82,7 @@ function resources(s) {
     `<div><dt>${m.label}</dt><dd>${escape(m.value)}</dd><dd class="ds-stat-detail">${escape(m.detail)}</dd></div>`
   ).join("")}</dl>` : "";
   return `${overview}<section class="ds-section"><h2>Services</h2><div class="ds-services">${services.join("")}</div></section>
-    <section class="ds-section"><h2>Sandbox pools</h2><p class="ds-caption">The places where your sandboxes run.</p>${pools}</section>`;
+    <section class="ds-section"><h2>Pools</h2><p class="ds-caption">The places where your sandboxes run.</p>${pools}</section>`;
 }
 
 // Readiness is public on the API host. A separately hosted static console
@@ -101,7 +101,7 @@ export async function readReadiness(baseURL) {
 
 // The signed-in dashboards read the public API under their existing session.
 // The CLI supplies the same fields from its loopback server, including errors
-// before a key or an orchestrator exists.
+// before a key or a server exists.
 export async function connectedSummary({version, identity, adminPools, visiblePools, readiness}) {
   const [v, me, store] = await Promise.allSettled([version(), identity(), readiness?.()]);
   const s = {reachable: v.status === "fulfilled", version: v.value?.version, installation: v.value?.installation,
@@ -120,7 +120,7 @@ export async function connectedSummary({version, identity, adminPools, visiblePo
 
 export function mountSummary(root, load) {
   root.classList.add("deployment-summary");
-  root.innerHTML = `<div class="ds-header"><div><h1>Deployment summary</h1><p>Service health and sandbox capacity for this installation.</p></div>
+  root.innerHTML = `<div class="ds-header"><div><h1>Installation summary</h1><p>Service health and sandbox capacity for this installation.</p></div>
     <div class="ds-actions"><button type="button" class="ds-refresh">${icon("refresh")}Refresh</button><span class="ds-read" role="status"></span></div></div>
     <div class="ds-results"></div>`;
   const button = root.querySelector("button");
