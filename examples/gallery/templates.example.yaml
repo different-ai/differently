@@ -1,0 +1,8 @@
+# Substitute exact approved pool names and registry digests. This file is a
+# fragment for a setup file (or config.templates in Differently Helm values).
+# Map only pools that passed the workload's acceptance checks.
+templates:
+  - name: gallery-web
+    images:
+      azure: registry.example/gallery-web@sha256:REPLACE_WITH_VERIFIED_DIGEST
+      gcp: registry.example/gallery-web@sha256:REPLACE_WITH_VERIFIED_DIGEST
