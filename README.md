@@ -77,19 +77,21 @@ that layer.
 
 ## Get started
 
-Three commands, on macOS or Linux. No account, no cluster, no database.
+Three commands, on macOS or Linux. No account, no cluster, no database,
+nothing to start by hand.
 
 ```bash
 curl -fsSL https://different-ai.github.io/differently/install.sh | sh   # the CLI and the server, into ~/.local/bin
-differently-server --dev                                                # a local server; leave it running
-differently run -- echo hello                                           # in a second terminal
+differently run -- echo hello                                           # a sandbox, on a local server started for the command
+differently console                                                     # the local admin in your browser
 ```
 
-`run` creates a sandbox, runs the command in it and deletes it. Dev mode
-keeps state in memory and runs commands **on your machine with no
+With no server configured, `run` and `console` start a local dev server for
+as long as they run. `run` creates a sandbox, runs the command in it and
+deletes it; `console` keeps the server up until you stop it with Ctrl-C.
+Dev mode keeps state in memory and runs commands **on your machine with no
 isolation**: it is for learning the API, CLI and SDKs, not for code you do
-not trust. Open the deployment summary with `differently summary`, or sign in to the
-built-in dashboard at <http://localhost:8080/dashboard/>.
+not trust. To keep a server up on its own, run `differently-server --dev`.
 
 On `pre-release`, run `differently sandbox launch` for a guided launch in the
 terminal, or open **Launch sandbox** in `differently console`. Both show the
@@ -145,7 +147,7 @@ and so do its snapshots. See
 
 | Where | How | Status |
 |---|---|---|
-| Laptop | `differently-server --dev` | Verified (no isolation; for trying it) |
+| Laptop | `differently console` | Verified (no isolation; for trying it) |
 | Any Docker host | [One Compose file](docs/deploy/docker.md), published images | Verified in CI on every pull request: the file alone in an empty directory, started, one sandbox run. CI also runs the [end-to-end suite](test/e2e/README.md) on the same services |
 | One Linux VM: Azure, AWS, Google Cloud, bare metal | [k3s + Helm](docs/deploy/single-vm.md) | Verified on Azure; same steps elsewhere, not yet run |
 | Existing Kubernetes: EKS, GKE, AKS, k3s, RKE2 | [Helm chart](docs/deploy/kubernetes.md) | Helm install verified on k3s; managed clusters documented |

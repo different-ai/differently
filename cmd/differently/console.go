@@ -359,7 +359,9 @@ Cloud secrets publishes new versions to the destinations you select.
 Setup file compares differently.yaml (or -f FILE) with the server. Its Apply
 button applies the reviewed changes and preserves resources outside the file.
 
-You can explore local tools before starting a server. The browser opens
+With no server configured and none running here, the console starts
+differently-server --dev on 127.0.0.1:8080 for as long as it runs (set
+DIFFERENTLY_NO_LOCAL_SERVER=1 to skip that). The browser opens
 automatically. With --no-open, the CLI starts the console and prints its link
 for you to open on the same machine. Keep the command running while using it.
 The link authorizes this local session. Keep it private.
@@ -374,6 +376,17 @@ For a terminal-only status check, use "differently summary -o json".`,
 			if err != nil {
 				return fmt.Errorf("cannot listen on 127.0.0.1:%d (%w); choose another with --port", port, err)
 			}
+			run := cmd.Context()
+			if run == nil || run == context.Background() {
+				run = ctx()
+			}
+			// The console is useful without a server (setup, discovery), so a
+			// local server that cannot start is reported, not fatal.
+			local, err := ensureLocalServer(run, cmd.ErrOrStderr())
+			if err != nil {
+				fmt.Fprintf(cmd.ErrOrStderr(), "No local server: %v\n", err)
+			}
+			defer local.Stop()
 			a, err := newLocalAdmin(load(), ln.Addr())
 			if err != nil {
 				ln.Close()
@@ -394,10 +407,6 @@ For a terminal-only status check, use "differently summary -o json".`,
 				if err := openBrowser(address); err != nil {
 					fmt.Fprintf(cmd.ErrOrStderr(), "could not open a browser (%v); open the address above\n", err)
 				}
-			}
-			run := cmd.Context()
-			if run == nil || run == context.Background() {
-				run = ctx()
 			}
 			if err := serveLocalAdmin(run, ln, a); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				return err

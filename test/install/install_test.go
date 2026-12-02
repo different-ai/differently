@@ -22,10 +22,16 @@ import (
 
 const version = "v9.9.9-test.1"
 
-// release builds the archive for this machine with two stand-in binaries.
-// The stand-in CLI knows the "run" command only when hasRun is set, as a
-// release older than the command does not.
-func release(t *testing.T, hasRun bool) (name string, archive []byte) {
+// What a stand-in CLI can do, oldest first.
+const (
+	noRun       = iota // a release older than "run"
+	hasRun             // "run", with the server started by hand
+	startsLocal        // "run" and "console" start a local server themselves
+)
+
+// release builds the archive for this machine with two stand-in binaries
+// whose CLI behaves like a release at the given level.
+func release(t *testing.T, level int) (name string, archive []byte) {
 	t.Helper()
 	name = fmt.Sprintf("differently_%s_%s_%s", version, runtime.GOOS, runtime.GOARCH)
 	var buf bytes.Buffer
@@ -33,8 +39,11 @@ func release(t *testing.T, hasRun bool) (name string, archive []byte) {
 	tw := tar.NewWriter(gz)
 	for _, bin := range []string{"differently", "differently-server"} {
 		body := []byte("#!/bin/sh\necho " + bin + " " + version + "\n")
-		if !hasRun {
+		switch level {
+		case noRun:
 			body = append(body, "[ \"$1\" = run ] && exit 1\nexit 0\n"...)
+		case startsLocal:
+			body = append(body, "[ \"$1\" = console ] && echo 'set DIFFERENTLY_NO_LOCAL_SERVER=1 to skip that'\nexit 0\n"...)
 		}
 		if err := tw.WriteHeader(&tar.Header{Name: name + "/" + bin, Mode: 0o755, Size: int64(len(body))}); err != nil {
 			t.Fatal(err)
@@ -88,7 +97,7 @@ func sum(b []byte) string {
 }
 
 func TestInstallsBothBinariesFromACheckedArchive(t *testing.T) {
-	name, archive := release(t, true)
+	name, archive := release(t, hasRun)
 	dir := filepath.Join(t.TempDir(), "bin")
 	out, err := run(t, serve(t, name, archive, sum(archive)), dir, "DIFFERENTLY_VERSION="+version)
 	if err != nil {
@@ -109,9 +118,27 @@ func TestInstallsBothBinariesFromACheckedArchive(t *testing.T) {
 	}
 }
 
+// A release whose CLI starts its own local server needs no second terminal,
+// so the script does not send people to start one.
+func TestNextStepNeedsNoServerWhenTheCLIStartsOne(t *testing.T) {
+	name, archive := release(t, startsLocal)
+	out, err := run(t, serve(t, name, archive, sum(archive)), t.TempDir(), "DIFFERENTLY_VERSION="+version)
+	if err != nil {
+		t.Fatalf("install failed: %v\n%s", err, out)
+	}
+	if strings.Contains(out, "differently-server --dev") || strings.Contains(out, "another terminal") {
+		t.Errorf("the next steps still start a server by hand:\n%s", out)
+	}
+	for _, want := range []string{"differently run -- echo hello", "differently console", "no isolation"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+}
+
 // An older release has no "run": the next step shown must be one it has.
 func TestNextStepMatchesTheInstalledRelease(t *testing.T) {
-	name, archive := release(t, false)
+	name, archive := release(t, noRun)
 	out, err := run(t, serve(t, name, archive, sum(archive)), t.TempDir(), "DIFFERENTLY_VERSION="+version)
 	if err != nil {
 		t.Fatalf("install failed: %v\n%s", err, out)
@@ -123,7 +150,7 @@ func TestNextStepMatchesTheInstalledRelease(t *testing.T) {
 
 // A version given without the leading v is the same release.
 func TestAcceptsAVersionWithoutThePrefix(t *testing.T) {
-	name, archive := release(t, true)
+	name, archive := release(t, hasRun)
 	dir := t.TempDir()
 	if out, err := run(t, serve(t, name, archive, sum(archive)), dir, "DIFFERENTLY_VERSION="+strings.TrimPrefix(version, "v")); err != nil {
 		t.Fatalf("install failed: %v\n%s", err, out)
@@ -135,7 +162,7 @@ func TestAcceptsAVersionWithoutThePrefix(t *testing.T) {
 
 // An archive that does not match checksums.txt is never installed.
 func TestRefusesAnArchiveThatFailsItsChecksum(t *testing.T) {
-	name, archive := release(t, true)
+	name, archive := release(t, hasRun)
 	dir := t.TempDir()
 	out, err := run(t, serve(t, name, archive, strings.Repeat("a", 64)), dir, "DIFFERENTLY_VERSION="+version)
 	if err == nil || !strings.Contains(out, "checksum mismatch") {
@@ -157,7 +184,7 @@ func TestRejectsAVersionThatIsNotARelease(t *testing.T) {
 
 // A missing archive is reported with its address, and nothing is installed.
 func TestReportsAReleaseThatDoesNotExist(t *testing.T) {
-	name, archive := release(t, true)
+	name, archive := release(t, hasRun)
 	dir := t.TempDir()
 	out, err := run(t, serve(t, name, archive, sum(archive)), dir, "DIFFERENTLY_VERSION=v0.0.0")
 	if err == nil || !strings.Contains(out, "could not download") {

@@ -264,6 +264,8 @@ func isolate(t *testing.T) {
 	for _, k := range []string{"DIFFERENTLY_URL", "DIFFERENTLY_API_KEY", "DIFFERENTLY_PROJECT"} {
 		t.Setenv(k, "")
 	}
+	// Tests never start a real local server.
+	t.Setenv(noLocalServerEnv, "1")
 }
 
 // devToken writes the token a local dev server leaves in the home directory.

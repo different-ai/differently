@@ -44,7 +44,13 @@ differently-server --dev
 ```
 
 Leave it running. It prints its address, where its token is and the next
-command to try. Dev mode needs no configuration: it keeps everything in
+command to try.
+
+On `pre-release`, and in the next release, the CLI starts this server
+itself: with no server configured, `differently run` and `differently console`
+start `differently-server --dev` on `127.0.0.1:8080` for as long as they run,
+so you can skip this step. If `differently console --help` mentions
+`DIFFERENTLY_NO_LOCAL_SERVER`, your CLI does this. Dev mode needs no configuration: it keeps everything in
 memory and creates one organization (`org_default`) with one project
 (`prj_default`).
 
