@@ -10,11 +10,11 @@ config:
         template: gallery-web
         resources: {cpu: 1, memoryMiB: 512, diskGiB: 2}
         ttlSeconds: 600
-        capabilities: [exec, ports.expose]
+        capabilities: [exec]
         requirements: [protected-http]
         command: ["/opt/gallery/start", "{pool}", "{region}", "{sandboxId}"]
         port: {number: 8080, path: "/"}
-        actionLabel: Open sample app
+        actionLabel: Open locally
       - id: openwork
         title: Connect to OpenWork
         kind: integration

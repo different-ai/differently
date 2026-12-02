@@ -587,7 +587,7 @@ func sandboxCmd() *cobra.Command {
 			return os.WriteFile(a[2], b, 0o644)
 		}},
 	)
-	cmd.AddCommand(create, sandboxLaunchCmd(), list, get, del, waitCmd, exec, files, runCmd())
+	cmd.AddCommand(create, sandboxLaunchCmd(), sandboxOpenCmd(), list, get, del, waitCmd, exec, files, runCmd())
 	for _, action := range []string{"stop", "start", "pause", "resume"} {
 		cmd.AddCommand(&cobra.Command{Use: action + " ID", Args: cobra.ExactArgs(1), Short: strings.ToUpper(action[:1]) + action[1:] + " a sandbox", RunE: func(_ *cobra.Command, a []string) error {
 			sb, err := cli().Action(ctx(), a[0], action)

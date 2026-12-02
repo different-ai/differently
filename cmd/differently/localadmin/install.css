@@ -379,3 +379,17 @@ pre {
 #connection-notice:empty, #connection-project:empty, #connection-copy-status:empty {
   display: none;
 }
+
+#openwork-form label {
+  display: block;
+  margin-bottom: 0.75rem;
+}
+#openwork-form details {
+  margin-bottom: 0.75rem;
+}
+#openwork-form input {
+  margin-top: 0.25rem;
+}
+#openwork-status:empty {
+  display: none;
+}

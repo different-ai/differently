@@ -267,6 +267,11 @@ func (c *Client) Fork(ctx context.Context, id string) (api.Sandbox, error) {
 	return sb, c.Do(ctx, http.MethodPost, "/v1/sandboxes/"+url.PathEscape(id)+"/fork", nil, &sb)
 }
 
+// CheckLocalPort checks private forwarding without creating or returning a browser URL.
+func (c *Client) CheckLocalPort(ctx context.Context, id string, port int) error {
+	return c.Do(ctx, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(id)+"/local-port/"+strconv.Itoa(port), nil, nil)
+}
+
 // ExposePort returns a URL for a sandbox port where the backend supports it.
 func (c *Client) ExposePort(ctx context.Context, id string, port int) (api.PortURL, error) {
 	return c.ExposePortWithOptions(ctx, id, api.PortRequest{Port: port})

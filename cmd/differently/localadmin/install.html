@@ -51,6 +51,52 @@
             <summary>Use it in OpenWork</summary>
             <p id="openwork-api-note" hidden>OpenWork Cloud needs an API URL it can reach over HTTPS.</p>
             <p>In an OpenWork installation with Differently support, connect the API URL and project key, then select an approved computer template. Keep the key in OpenWork’s server-side secret store.</p>
+            <button type="button" id="openwork-start" hidden>Deploy OpenWork</button>
+            <p id="openwork-unsupported" hidden>Deploy OpenWork from a Google Cloud or Azure Kubernetes installation.</p>
+            <form id="openwork-form" hidden>
+              <p>Install OpenWork Den beside Differently on <strong id="openwork-target"></strong>. Use a separate namespace and a reachable MySQL database.</p>
+              <label>First administrator email <input name="adminEmail" type="email" required /></label>
+              <label>OpenWork chart version <input name="version" placeholder="0.17.1" required /></label>
+              <details>
+                <summary>Kubernetes prerequisites and settings</summary>
+                <label>Image version override <input name="imageVersion" placeholder="Use version pinned by chart" /></label>
+                <label>Namespace <input name="namespace" value="openwork-ee" required /></label>
+                <label>Credentials Secret <input name="secrets" value="openwork-credentials" required /></label>
+                <div id="openwork-local-fields">
+                  <label>Local web port <input name="localWebPort" type="number" min="1024" max="65535" value="18480" required /></label>
+                  <label>Local API port <input name="localAPIPort" type="number" min="1024" max="65535" value="18481" required /></label>
+                </div>
+                <label class="inline"><input type="checkbox" name="publish" /> Publish OpenWork with public ingress</label>
+                <div id="openwork-public-fields" hidden>
+                  <label>OpenWork web hostname <input name="webHost" placeholder="openwork.example.com" autocapitalize="off" spellcheck="false" /></label>
+                  <label>OpenWork API hostname <input name="apiHost" placeholder="api.openwork.example.com" autocapitalize="off" spellcheck="false" /></label>
+                  <label>Ingress class <input name="ingressClass" placeholder="Your cluster's ingress class" /></label>
+                  <label>TLS Secret <input name="tlsSecret" value="openwork-tls" /></label>
+                  <p>Point both hostnames at ingress. The TLS certificate must cover both hostnames.</p>
+                </div>
+                <p>The credentials Secret needs <code>DATABASE_URL</code>, <code>BETTER_AUTH_SECRET</code>, <code>DEN_DB_ENCRYPTION_KEY</code>, and <code>DEN_INITIAL_ADMIN_BOOTSTRAP_CODE</code>.</p>
+                <p><a href="https://github.com/different-ai/openwork/blob/dev/packages/docs/start-here/self-host.mdx" target="_blank" rel="noopener">OpenWork self-hosting guide</a></p>
+              </details>
+              <button type="submit">Review OpenWork deployment</button>
+            </form>
+            <div class="connection-card" id="openwork-review" hidden>
+              <p id="openwork-summary"></p>
+              <div class="actions">
+                <button type="button" id="openwork-deploy">Install OpenWork</button>
+                <button type="button" id="openwork-edit">Edit</button>
+              </div>
+            </div>
+            <p id="openwork-status" role="status"></p>
+            <button type="button" id="openwork-verify" hidden>Check setup URL again</button>
+            <div id="openwork-links" hidden>
+              <div id="openwork-admin" class="connection-card" hidden>
+                <a id="openwork-setup-url" target="_blank" rel="noopener">Complete OpenWork setup</a>
+                <button type="button" id="openwork-copy">Copy setup URL</button>
+                <p>Use the administrator email and the one-time code from your credentials Secret to create the first account.</p>
+              </div>
+              <p id="openwork-local-note" hidden>Keep this CLI session running while using the local setup or sign-in page.</p>
+              <p><a id="openwork-install-url" target="_blank" rel="noopener">Open the OpenWork install page</a></p>
+            </div>
           </details>
           <details>
             <summary>Run a sandbox from the CLI</summary>

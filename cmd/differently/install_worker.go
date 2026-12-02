@@ -176,13 +176,22 @@ func publicInstallVersion(ctx context.Context, raw string) (api.VersionInfo, err
 		return api.VersionInfo{}, err
 	}
 	host := origin.Hostname()
-	transport := &http.Transport{DialTLSContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://differently-probe.invalid/version", nil)
+	if err != nil {
+		return api.VersionInfo{}, err
+	}
+	req.Host = host
+	return readInstallVersion(req, publicInstallTransport(host))
+}
+
+func publicInstallTransport(host string) *http.Transport {
+	return &http.Transport{DialTLSContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 		addresses, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 		if err != nil {
 			return nil, err
 		}
 		if len(addresses) == 0 || !slices.ContainsFunc(addresses, isPublicProbeAddress) {
-			return nil, fmt.Errorf("the version probe requires a public Internet address")
+			return nil, fmt.Errorf("the HTTPS probe requires a public Internet address")
 		}
 		dialer := &net.Dialer{Timeout: 3 * time.Second}
 		for _, addr := range addresses {
@@ -201,12 +210,6 @@ func publicInstallVersion(ctx context.Context, raw string) (api.VersionInfo, err
 		}
 		return nil, fmt.Errorf("could not establish TLS to the public host")
 	}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://differently-probe.invalid/version", nil)
-	if err != nil {
-		return api.VersionInfo{}, err
-	}
-	req.Host = host
-	return readInstallVersion(req, transport)
 }
 
 func readInstallVersion(req *http.Request, transport *http.Transport) (api.VersionInfo, error) {

@@ -23,7 +23,7 @@ import (
 // KnownFeatures are the capability names a request may ask for.
 var KnownFeatures = []string{
 	adapter.FeatureExec, adapter.FeatureExecStream, adapter.FeatureFiles, adapter.FeatureStopStart, adapter.FeaturePauseResume,
-	adapter.FeatureSnapshotDisk, adapter.FeatureSnapshotMem, adapter.FeatureFork, adapter.FeaturePersistDisk, adapter.FeaturePorts,
+	adapter.FeatureSnapshotDisk, adapter.FeatureSnapshotMem, adapter.FeatureFork, adapter.FeaturePersistDisk, adapter.FeaturePorts, adapter.FeatureLocalPorts,
 	adapter.FeatureSSH, adapter.FeaturePTY, adapter.FeatureEgressControl, adapter.FeatureGPU, adapter.FeatureArchAMD64,
 	adapter.FeatureArchARM64, adapter.FeatureMicroVM, adapter.FeatureContainer, adapter.FeatureWorkspaceRestore, adapter.FeaturePauseCheckpoint,
 }
@@ -57,6 +57,8 @@ func (s *Server) sandboxRoutes(authed func(string, handlerFunc)) {
 	authed("POST /v1/sandboxes/{id}/snapshots", s.createSnapshot)
 	authed("POST /v1/sandboxes/{id}/fork", s.forkSandbox)
 	authed("POST /v1/sandboxes/{id}/ports", s.exposePort)
+	authed("GET /v1/sandboxes/{id}/local-port/{port}", s.localPort)
+	authed("/v1/sandboxes/{id}/local-port/{port}/{rest...}", s.localPort)
 	authed("DELETE /v1/sandboxes/{id}/ports/{port}", s.revokePortRoute)
 	authed("POST /v1/sandboxes/{id}/keepalive", s.keepalive)
 	authed("GET /v1/snapshots", s.listSnapshots)

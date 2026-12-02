@@ -6,6 +6,10 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+- The install wizard can list Cloudflare zones for the selected account and compose a Worker hostname from a subdomain.
+- Sandbox demos open through authenticated loopback forwarding on supported pools. An explicit gateway action creates a revocable link with expiry.
+- The optional OpenWork Den install opens first-administrator setup on loopback by default. Public ingress is an explicit deployment choice.
+
 ## [0.1.0-rc.1] — release candidate
 
 This candidate targets self-hosted installations. The [readiness report](docs/release/v0.1.0-readiness.md) records the environments exercised and the outstanding deployment and upgrade checks.

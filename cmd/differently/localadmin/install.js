@@ -556,6 +556,7 @@ async function pollJob() {
       ready.textContent = "Deployment is ready.";
       const readyPanel = document.getElementById("connection-ready");
       readyPanel.hidden = false;
+      showOpenWorkOption();
       for (const id of ["install-heading", "install-intro", "install-form", "review-card", "refresh"]) {
         document.getElementById(id).hidden = true;
       }
@@ -704,6 +705,158 @@ document.getElementById("deploy").addEventListener("click", async (event) => {
     button.disabled = false;
   }
 });
+const openWorkForm = document.getElementById("openwork-form");
+const openWorkStatus = document.getElementById("openwork-status");
+const openWorkReview = document.getElementById("openwork-review");
+const openWorkVerify = document.getElementById("openwork-verify");
+let openWorkReviewed;
+
+function showOpenWorkOption() {
+  const supported = ["azure", "gcp"].includes(plan.request.cloud) && !!plan.request.context;
+  document.getElementById("openwork-start").hidden = !supported;
+  document.getElementById("openwork-unsupported").hidden = supported;
+  if (!supported) return;
+  document.getElementById("openwork-target").textContent = plan.request.context;
+  if (plan.request.ingressClass && !openWorkForm.elements.ingressClass.value) {
+    openWorkForm.elements.ingressClass.value = plan.request.ingressClass;
+  }
+  restoreOpenWorkJob();
+}
+
+async function restoreOpenWorkJob() {
+  try {
+    const query = new URLSearchParams({ planId: plan.id });
+    const job = await (await api("openwork/job?" + query)).json();
+    if (job.status !== "running" && job.status !== "installed") return;
+    const start = document.getElementById("openwork-start");
+    start.hidden = true;
+    start.closest("details").open = true;
+    openWorkStatus.textContent = job.status === "running"
+      ? "Installing Den Web and Den API and waiting for database migrations…"
+      : "OpenWork is installed. Checking its setup URL…";
+    await pollOpenWork(job.status === "installed");
+  } catch {}
+}
+
+document.getElementById("openwork-start").addEventListener("click", (event) => {
+  event.currentTarget.hidden = true;
+  openWorkForm.hidden = false;
+  openWorkForm.elements.adminEmail.focus();
+});
+openWorkForm.addEventListener("invalid", (event) => {
+  const settings = event.target.closest("details");
+  if (settings) settings.open = true;
+}, true);
+function updateOpenWorkAccess() {
+  const publish = openWorkForm.elements.publish.checked;
+  document.getElementById("openwork-public-fields").hidden = !publish;
+  document.getElementById("openwork-local-fields").hidden = publish;
+  for (const name of ["webHost", "apiHost", "ingressClass", "tlsSecret"]) {
+    openWorkForm.elements[name].disabled = !publish;
+    openWorkForm.elements[name].required = publish && name !== "apiHost";
+  }
+  for (const name of ["localWebPort", "localAPIPort"]) {
+    openWorkForm.elements[name].disabled = publish;
+  }
+}
+openWorkForm.elements.publish.addEventListener("change", updateOpenWorkAccess);
+updateOpenWorkAccess();
+openWorkForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const fields = Object.fromEntries(new FormData(openWorkForm));
+  for (const key in fields) fields[key] = fields[key].trim();
+  fields.publish = openWorkForm.elements.publish.checked;
+  if (fields.publish) {
+    fields.apiHost ||= "api." + fields.webHost;
+  } else {
+    fields.localWebPort = Number(fields.localWebPort);
+    fields.localAPIPort = Number(fields.localAPIPort);
+  }
+  openWorkReviewed = { install: plan.request, openwork: { ...fields, planId: plan.id } };
+  const access = fields.publish
+    ? "Public web " + fields.webHost + " and API " + fields.apiHost + " using ingress class " + fields.ingressClass + "."
+    : "Local setup at 127.0.0.1:" + fields.localWebPort + " with API at 127.0.0.1:" + fields.localAPIPort + ".";
+  document.getElementById("openwork-summary").textContent =
+    "Install OpenWork chart " + fields.version + (fields.imageVersion ? " with images " + fields.imageVersion : "") + " on " + plan.request.context +
+    " in namespace " + fields.namespace + ". " + access +
+    " First administrator " + fields.adminEmail + ". Credentials Secret " + fields.secrets + ".";
+  openWorkStatus.textContent = "";
+  openWorkForm.hidden = true;
+  openWorkReview.hidden = false;
+  document.getElementById("openwork-deploy").focus();
+});
+document.getElementById("openwork-edit").addEventListener("click", () => {
+  openWorkReview.hidden = true;
+  openWorkForm.hidden = false;
+  openWorkForm.elements.adminEmail.focus();
+});
+
+async function pollOpenWork(verify = false) {
+  const query = new URLSearchParams({ planId: plan.id, verify: String(verify) });
+  try {
+    const job = await (await api("openwork/job?" + query)).json();
+    if (job.status === "running") {
+      setTimeout(pollOpenWork, 1200);
+      return;
+    }
+    if (job.status === "failed") {
+      openWorkStatus.textContent = job.error;
+      openWorkForm.hidden = false;
+      return;
+    }
+    if (!verify) {
+      openWorkStatus.textContent = "OpenWork is installed. Checking its setup URL…";
+      await pollOpenWork(true);
+      return;
+    }
+    openWorkVerify.hidden = !job.error;
+    if (job.error) {
+      openWorkStatus.textContent = "OpenWork is installed. " + job.error;
+      return;
+    }
+    document.getElementById("openwork-admin").hidden = !job.setupURL;
+    if (job.setupURL) document.getElementById("openwork-setup-url").href = job.setupURL;
+    const install = document.getElementById("openwork-install-url");
+    install.href = job.installURL;
+    install.textContent = job.local ? "Open the local OpenWork install page" : "Open the public OpenWork install page";
+    document.getElementById("openwork-local-note").hidden = !job.local;
+    document.getElementById("openwork-links").hidden = false;
+    openWorkStatus.textContent = job.setupURL
+      ? "OpenWork is ready for administrator setup."
+      : "OpenWork is installed and administrator setup is already complete.";
+  } catch (error) {
+    openWorkStatus.textContent = error.message;
+    openWorkVerify.hidden = false;
+  }
+}
+document.getElementById("openwork-deploy").addEventListener("click", async () => {
+  const buttons = openWorkReview.querySelectorAll("button");
+  for (const button of buttons) button.disabled = true;
+  try {
+    await api("openwork/deploy", openWorkReviewed);
+    openWorkReview.hidden = true;
+    openWorkVerify.hidden = true;
+    openWorkStatus.textContent = "Installing Den Web and Den API and waiting for database migrations…";
+    await pollOpenWork();
+  } catch (error) {
+    openWorkStatus.textContent = error.message;
+  } finally {
+    for (const button of buttons) button.disabled = false;
+  }
+});
+openWorkVerify.addEventListener("click", async () => {
+  openWorkVerify.hidden = true;
+  await pollOpenWork(true);
+});
+document.getElementById("openwork-copy").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(document.getElementById("openwork-setup-url").href);
+    openWorkStatus.textContent = "OpenWork setup URL copied.";
+  } catch {
+    openWorkStatus.textContent = "Use the link’s context menu to copy the setup URL.";
+  }
+});
+
 async function loadConnection() {
   const notice = document.getElementById("connection-notice");
   const retry = document.getElementById("retry-connection");
@@ -818,6 +971,7 @@ document.getElementById("test").addEventListener("click", async (event) => {
     button.disabled = readyButton.disabled = false;
   }
 });
+let savedInstall;
 try {
   const saved = JSON.parse(localStorage.getItem("dly-install-plan") || "{}");
   for (const [name, value] of Object.entries(saved)) {
@@ -834,8 +988,19 @@ try {
     setting("workerCloud").value = saved.cloud;
     form.querySelector("[name=cloud][value=cloudflare]").checked = true;
   }
+  if (saved.cloud) savedInstall = saved;
   if (saved.cloud && (saved.account || saved.cloudIdentity)) {
     selections.set(saved.cloud, { account: saved.account, identity: saved.cloudIdentity });
   }
 } catch {}
-discover();
+discover().then(async () => {
+  if (!savedInstall || plan) return;
+  try {
+    const active = await (await api("job")).json();
+    if (!active.planId || active.status !== "ready" || plan) return;
+    const restored = await (await api("review", { request: savedInstall })).json();
+    if (restored.id !== active.planId || plan) return;
+    plan = restored;
+    await pollJob();
+  } catch {}
+});

@@ -80,6 +80,7 @@ type orchestratorPool struct {
 // localAdmin serves the local admin for one run of `differently console`.
 type localAdmin struct {
 	install *installWizardSession
+	run     context.Context
 	applyMu sync.Mutex // serialize review and execution across local browser tabs
 	// token is this run's secret. The address the command prints carries it
 	// once; after that a cookie does.
@@ -125,7 +126,7 @@ func (a *localAdmin) handler() http.Handler {
 	localCloudRoutes(mux)
 	a.installRoutes(mux)
 	localLaunchRoutes(mux, a.orch)
-	localDemoRoutes(mux, a.orch)
+	localDemoRoutes(mux, a.orch, a.run)
 	mux.HandleFunc("GET /local/setup/export", a.downloadPlacement)
 	mux.HandleFunc("POST /local/setup/helm-values", downloadHelmValues)
 	mux.HandleFunc("GET /local/setup", a.getSetup)
@@ -306,6 +307,7 @@ func readDeployment(ctx context.Context, orch settings) orchestratorStatus {
 
 // serveLocalAdmin serves until ctx ends.
 func serveLocalAdmin(ctx context.Context, ln net.Listener, a *localAdmin) error {
+	a.run = ctx
 	srv := &http.Server{Handler: a.handler(), ReadHeaderTimeout: 10 * time.Second}
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ln) }()
