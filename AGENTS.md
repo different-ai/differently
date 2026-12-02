@@ -118,6 +118,12 @@ that covers it, and say in the PR what did not run.
   that diff sees a rendered cluster as the file's. Refresh the committed
   examples with `DIFFERENTLY_UPDATE_GOLDEN=1` and run `make infra-validate`
   (needs OpenTofu, for contributors only). The `install-wizard` skill in `.claude/skills` has the recipe.
+- The configuration model: `internal/manifest` (`differently.yaml` version 2,
+  one file or a folder, loader with file:line errors, fmt, split/join, diff,
+  generation of the server config and Helm values) and
+  `cmd/differently/config_file.go` (`differently fmt`, `differently config`,
+  migrate) ([design](docs/architecture/configuration.md)). A new resource
+  or field gets one owner there.
 - The setup file: `cmd/differently/apply.go` and `apply_tenancy.go`
   (`differently diff` and `apply`: pools, policies, templates,
   organizations, projects and quotas from `differently.yaml`,

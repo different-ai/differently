@@ -16,6 +16,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/different-ai/differently/internal/config"
+	"github.com/different-ai/differently/internal/manifest"
 	"github.com/different-ai/differently/pkg/api"
 	"github.com/different-ai/differently/pkg/client"
 )
@@ -63,7 +64,24 @@ type desired struct {
 	managesOrgs bool
 }
 
+// readApplyFile reads the setup file: differently.yaml in its version 2
+// form (one file or a folder), or the older form, with a notice.
 func readApplyFile(path string) (desired, error) {
+	if manifest.IsManifest(path) {
+		return desiredFromManifest(path)
+	}
+	return readApplyFileV1(path)
+}
+
+// noteOldForm tells someone running diff or apply that their file is in
+// the older form, which keeps working.
+func noteOldForm(w io.Writer, path string) {
+	if fileExists(path) && !manifest.IsManifest(path) {
+		fmt.Fprintf(w, "note: %s is the older setup file form; differently config migrate writes it as version %d (maps keyed by name, one file or a folder).\n", path, manifest.Version)
+	}
+}
+
+func readApplyFileV1(path string) (desired, error) {
 	var d desired
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -608,15 +626,39 @@ func pending(items []planned) (todo, blocked, extra int) {
 	return
 }
 
+// printPlan writes one line per resource: "+ pool/daytona", "- template/old",
+// and for a change one line per field when the details are field changes:
+// "~ policy.external: never → overflow".
 func printPlan(out io.Writer, items []planned) {
 	for _, it := range items {
-		label := map[string]string{actCreate: "+ create", actChange: "~ change", actDelete: "- delete", actBlocked: "! cannot apply", actExtra: "  not in the file"}[it.Action]
-		fmt.Fprintf(out, "%-18s %s %s\n", label, it.Kind, it.Name)
-		for _, d := range it.Details {
-			if it.Action == actExtra {
+		id := it.Kind + "/" + it.Name
+		switch {
+		case it.Name == "" || it.Name == "global":
+			id = it.Kind
+		case it.Kind == "policy":
+			// An organization's or a project's policy: organization/acme/policy.
+			id = strings.Replace(it.Name, " ", "/", 1) + "/policy"
+		}
+		switch it.Action {
+		case actExtra:
+			fmt.Fprintf(out, "  %s (not in the file)\n", id)
+			continue
+		case actChange:
+			fields := len(it.Details) > 0
+			for _, d := range it.Details {
+				fields = fields && strings.Contains(d, ": ") && strings.Contains(d, " → ")
+			}
+			if fields {
+				for _, d := range it.Details {
+					fmt.Fprintf(out, "~ %s.%s\n", id, d)
+				}
 				continue
 			}
-			fmt.Fprintf(out, "%-18s   %s\n", "", d)
+		}
+		mark := map[string]string{actCreate: "+", actChange: "~", actDelete: "-", actBlocked: "!"}[it.Action]
+		fmt.Fprintf(out, "%s %s\n", mark, id)
+		for _, d := range it.Details {
+			fmt.Fprintf(out, "    %s\n", d)
 		}
 	}
 }
@@ -710,6 +752,7 @@ With --offline it only reads and checks the file, with no server: for a
 pull request check before a rollout.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			noteOldForm(cmd.ErrOrStderr(), file)
 			if offline {
 				return checkApplyFile(cmd.OutOrStdout(), file)
 			}
@@ -820,6 +863,7 @@ environment variable, a file or a stored secret
 (differently admin secret).`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			noteOldForm(cmd.ErrOrStderr(), file)
 			c := cli()
 			items, err := loadPlan(ctx(), c, file, prune)
 			if err != nil {

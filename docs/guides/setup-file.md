@@ -143,6 +143,11 @@ different one in the config file. Keep the policy in one of the two.
 
 ## Which file owns what
 
+> **Version 2.** `differently.yaml` can now hold the whole installation as
+> resources keyed by name, in one file or a folder (`pools/<name>.yaml`, ...),
+> and the list form below keeps working with a notice. `differently config
+> migrate` converts it. See [the resource model](../architecture/configuration.md).
+
 An installation is described by three files, each applied by its own
 command. Keep each setting in one of them.
 
