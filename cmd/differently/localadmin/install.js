@@ -696,7 +696,11 @@ async function pollJob() {
       for (const id of ["install-heading", "install-intro", "install-form", "review-card", "refresh"]) {
         document.getElementById(id).hidden = true;
       }
-      document.getElementById("ready-test").hidden = document.getElementById("test").disabled;
+      const readyTest = document.getElementById("ready-test");
+      readyTest.hidden = document.getElementById("test").disabled;
+      // Without a test sandbox, the demo gallery is the next thing to try.
+      document.getElementById("ready-try-demos").classList.toggle("primary", readyTest.hidden);
+      renderReadySummary();
       document.getElementById("connection-heading").focus();
       window.scrollTo(0, 0);
       await loadConnection();
@@ -993,11 +997,47 @@ document.getElementById("openwork-copy").addEventListener("click", async () => {
   }
 });
 
+// What was deployed, from the reviewed plan, at the top of the ready panel.
+function renderReadySummary() {
+  const request = plan.request;
+  const existing = request.cloud === "existing";
+  const platform = { gcp: "Google Cloud", azure: "Azure", existing: "your existing control plane" }[request.cloud];
+  document.getElementById("ready-summary").textContent = existing
+    ? "The provider is connected to " + platform + "."
+    : (request.name ? request.name + " runs on " : "Differently runs on ") + platform + ".";
+  const rows = [
+    [existing ? "Pool added" : "Primary pool", plan.executionLocation],
+    ["Region", request.region],
+    ["Overflow", existing ? "" : { daytona: "Daytona", freestyle: "Freestyle" }[request.overflow] || "Off"],
+    ["API router", request.router === "cloudflare" ? "Cloudflare Worker" : ""],
+    ["Isolation", plan.isolation],
+  ];
+  const facts = document.getElementById("ready-facts");
+  facts.replaceChildren();
+  for (const [label, value] of rows) {
+    if (!value) continue;
+    const item = document.createElement("div");
+    const title = document.createElement("dt");
+    title.textContent = label;
+    const description = document.createElement("dd");
+    description.textContent = value;
+    item.append(title, description);
+    facts.append(item);
+  }
+}
+
+function setHealth(label, tone) {
+  const pill = document.getElementById("ready-health");
+  pill.textContent = label;
+  pill.className = "ds-pill" + (tone ? " " + tone : "");
+}
+
 async function loadConnection() {
   const notice = document.getElementById("connection-notice");
   const retry = document.getElementById("retry-connection");
   retry.hidden = true;
   notice.textContent = "Checking the deployment connection…";
+  setHealth("Checking", "");
   const browserAvailability = document.getElementById("browser-agent-availability");
   const browserAction = document.getElementById("browser-agent-action");
   browserAvailability.textContent = "Checking browser template availability…";
@@ -1034,7 +1074,10 @@ async function loadConnection() {
     browserAction.hidden = Boolean(data.browserNotice);
     document.getElementById("connection-details").hidden = false;
     notice.textContent = data.notice || "";
+    // The connection check reached the installed API's /version.
+    setHealth("Answering", "good");
   } catch (error) {
+    setHealth("Unreachable", "bad");
     notice.textContent = error.message;
     browserAvailability.textContent = "Browser template availability is unchecked. Retry the connection setup.";
     retry.hidden = false;
@@ -1084,6 +1127,7 @@ async function openInstalled(demos) {
   } catch (error) {
     if (tab) tab.close();
     document.getElementById("ready-test-result").textContent = error.message;
+    document.getElementById("ready-test-result").dataset.tone = "bad";
     fail(error);
   }
 }
@@ -1095,13 +1139,16 @@ document.getElementById("test").addEventListener("click", async (event) => {
   const readyButton = document.getElementById("ready-test");
   const resultText = document.getElementById("ready-test-result");
   button.disabled = readyButton.disabled = true;
+  resultText.dataset.tone = "";
   ready.textContent = resultText.textContent = "Launching a short-lived test sandbox…";
   try {
     const result = await (await api("test", action())).json();
     ready.textContent = resultText.textContent =
       "Test sandbox ran on " + result.pool + " and was deleted.";
+    resultText.dataset.tone = "good";
   } catch (error) {
     resultText.textContent = error.message;
+    resultText.dataset.tone = "bad";
     fail(error);
   } finally {
     button.disabled = readyButton.disabled = false;

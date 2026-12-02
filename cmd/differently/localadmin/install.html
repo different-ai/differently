@@ -4,51 +4,100 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Install Differently</title>
+    <link rel="stylesheet" href="/dashboard/style.css" />
+    <link rel="stylesheet" href="/dashboard/summary.css" />
     <link rel="stylesheet" href="/install.css" />
     <script src="/install.js" defer></script>
+    <script type="module" src="/shell.js"></script>
   </head>
-  <body>
-    <header>
-      <a href="/">Differently</a
-      ><button id="refresh" type="button">Refresh connections</button>
-    </header>
+  <body class="wizard" data-page="install">
+    <aside class="rail">
+      <a class="brand" href="/#summary"><span class="brand-mark" aria-hidden="true"></span>Differently</a>
+      <button type="button" id="menu-toggle" aria-controls="nav" aria-expanded="false" hidden>Menu</button>
+      <nav id="nav" aria-label="Administration" hidden><div id="menu-links"></div></nav>
+    </aside>
     <main>
+      <p class="crumb">Local admin <span aria-hidden="true">/</span> <strong>Set up providers</strong></p>
       <section id="connection-ready" hidden aria-labelledby="connection-heading">
-        <h1 id="connection-heading" tabindex="-1">Your deployment is ready</h1>
-        <div class="connection-card">
-          <p id="connection-notice" role="status">Checking the deployment connection…</p>
-          <button type="button" id="retry-connection" hidden>Retry connection setup</button>
-          <div id="connection-details" hidden>
-            <label for="application-url">Differently API URL</label>
-            <div class="connection-value">
-              <input id="application-url" readonly />
-              <button type="button" id="copy-api-url">Copy URL</button>
-            </div>
-            <p id="local-api-note" hidden>This address only works on this machine while setup stays open. OpenWork Cloud and other remote clients need a reachable HTTPS API URL.</p>
-            <p id="connection-project"></p>
-            <div id="application-key-field" hidden>
-              <label for="application-key">Project API key</label>
-              <div class="connection-value">
-                <input id="application-key" type="password" readonly autocomplete="off" spellcheck="false" />
-                <button type="button" id="copy-project-key">Copy key</button>
-                <button type="button" id="reveal-project-key" aria-pressed="false">Reveal</button>
+        <div class="ready-banner">
+          <div class="ready-head">
+            <span class="ready-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 12.5 4 4 8-9"/></svg></span>
+            <div>
+              <div class="ready-title">
+                <h1 id="connection-heading" tabindex="-1">Your deployment is ready</h1>
+                <span id="ready-health" class="ds-pill">Checking</span>
               </div>
-              <p>Save the key privately. The value is available in this setup session.</p>
+              <p id="ready-summary"></p>
             </div>
-            <p id="existing-key-note" hidden>Use your existing project key or create one in deployment management.</p>
           </div>
-          <p id="connection-copy-status" role="status"></p>
+          <dl id="ready-facts"></dl>
+          <div class="actions">
+            <button type="button" id="ready-test" class="primary">Run a test sandbox</button>
+            <button type="button" id="ready-try-demos">Open demo gallery</button>
+            <button type="button" id="ready-manage">View deployment</button>
+          </div>
+          <p id="ready-test-result" role="status"></p>
         </div>
 
-        <h2 id="connection-uses-heading">Ways to use Differently</h2>
-        <div class="connection-uses" aria-labelledby="connection-uses-heading" role="region">
-          <section class="connection-demo">
-            <h3>Try a sandbox</h3>
-            <p>Open the demo gallery to see which examples can run on your pools.</p>
-            <button type="button" id="ready-try-demos" class="primary">Open demo gallery</button>
-          </section>
-          <details>
-            <summary>Use it in OpenWork</summary>
+        <section class="ready-section" aria-labelledby="connection-card-heading">
+          <h2 id="connection-card-heading">Connection</h2>
+          <div class="connection-card">
+            <p id="connection-notice" role="status">Checking the deployment connection…</p>
+            <button type="button" id="retry-connection" hidden>Retry connection setup</button>
+            <div id="connection-details" hidden>
+              <label for="application-url">Differently API URL</label>
+              <div class="connection-value">
+                <input id="application-url" readonly />
+                <button type="button" id="copy-api-url">Copy URL</button>
+              </div>
+              <p id="local-api-note" hidden>This address only works on this machine while setup stays open. OpenWork Cloud and other remote clients need a reachable HTTPS API URL.</p>
+              <div id="application-key-field" hidden>
+                <label for="application-key">Project API key</label>
+                <div class="connection-value">
+                  <input id="application-key" type="password" readonly autocomplete="off" spellcheck="false" />
+                  <button type="button" id="copy-project-key">Copy key</button>
+                  <button type="button" id="reveal-project-key" aria-pressed="false">Reveal</button>
+                </div>
+                <p>Save the key privately. The value is available in this setup session.</p>
+              </div>
+              <p id="existing-key-note" hidden>Use your existing project key or create one in deployment management.</p>
+              <p id="connection-project"></p>
+            </div>
+            <p id="connection-copy-status" role="status"></p>
+          </div>
+        </section>
+
+        <section class="ready-section" aria-labelledby="connection-uses-heading">
+          <h2 id="connection-uses-heading">Ways to use Differently</h2>
+          <div class="connection-uses">
+          <details class="use">
+            <summary><svg class="use-icon" aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M12 15h5"/></svg><span class="use-text"><strong>Run a sandbox from the CLI</strong><span>Sign in once, then run a command in a short-lived sandbox.</span></span></summary>
+            <p>Sign in with the project key when prompted, then run a command in a short-lived sandbox.</p>
+            <pre id="connection-cli"></pre>
+          </details>
+          <details class="use">
+            <summary><svg class="use-icon" aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14"/></svg><span class="use-text"><strong>Use it from your app</strong><span>Call the API with the project key from your own code.</span></span></summary>
+            <p>Set the API URL and load the project key from a secret. This request verifies the connection.</p>
+            <pre id="connection-app"></pre>
+          </details>
+          <details class="use">
+            <summary><svg class="use-icon" aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3M8 10h.01M16 10h.01"/><rect x="4" y="6" width="16" height="12" rx="3"/><path d="M9 14h6M2 11v3M22 11v3"/></svg><span class="use-text"><strong>Set it up with your agent</strong><span>A prompt that has your coding agent connect and test.</span></span></summary>
+            <p>Give your agent the API URL and provide the project key through its secure credential input.</p>
+            <pre id="connection-prompt">Read https://different-ai.github.io/differently/agents.txt. Verify my Differently connection and run a short-lived test sandbox. Tell me where it ran and confirm cleanup.</pre>
+            <button type="button" id="copy-connection-prompt">Copy agent prompt</button>
+          </details>
+          <details class="use">
+            <summary><svg class="use-icon" aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.01M10 6.5h.01"/></svg><span class="use-text"><strong>Give your agent a browser</strong><span>Screenshots and browsing from an <code>agent-browser</code> sandbox.</span></span></summary>
+            <p>Ask your agent to capture a screenshot in a short-lived sandbox. This uses a configured <code>agent-browser</code> template. The built-in sample page works without internet access.</p>
+            <p id="browser-agent-availability" role="status">Checking browser template availability…</p>
+            <div id="browser-agent-action" hidden>
+              <pre id="browser-agent-prompt"></pre>
+              <button type="button" id="copy-browser-agent-prompt">Copy browser prompt</button>
+            </div>
+            <p><a href="https://github.com/different-ai/differently/tree/pre-release/examples/agent-browser">Prepare the browser template</a></p>
+          </details>
+          <details class="use" id="openwork-use">
+            <summary><svg class="use-icon" aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3h-6l-4 4v-4a3 3 0 0 1-3-3z"/><path d="M9 10h6"/></svg><span class="use-text"><strong>Use it in OpenWork</strong><span>Connect OpenWork, or deploy it next to this installation.</span></span></summary>
             <p id="openwork-api-note" hidden>OpenWork Cloud needs an API URL it can reach over HTTPS.</p>
             <p>In an OpenWork installation with Differently support, connect the API URL and project key, then select an approved computer template. Keep the key in OpenWork’s server-side secret store.</p>
             <button type="button" id="openwork-start" hidden>Deploy OpenWork</button>
@@ -98,44 +147,19 @@
               <p><a id="openwork-install-url" target="_blank" rel="noopener">Open the OpenWork install page</a></p>
             </div>
           </details>
-          <details>
-            <summary>Run a sandbox from the CLI</summary>
-            <p>Sign in with the project key when prompted, then run a command in a short-lived sandbox.</p>
-            <pre id="connection-cli"></pre>
-          </details>
-          <details>
-            <summary>Use it from your app</summary>
-            <p>Set the API URL and load the project key from a secret. This request verifies the connection.</p>
-            <pre id="connection-app"></pre>
-          </details>
-          <details>
-            <summary>Give your agent a browser</summary>
-            <p>Ask your agent to capture a screenshot in a short-lived sandbox. This uses a configured <code>agent-browser</code> template. The built-in sample page works without internet access.</p>
-            <p id="browser-agent-availability" role="status">Checking browser template availability…</p>
-            <div id="browser-agent-action" hidden>
-              <pre id="browser-agent-prompt"></pre>
-              <button type="button" id="copy-browser-agent-prompt">Copy browser prompt</button>
-            </div>
-            <p><a href="https://github.com/different-ai/differently/tree/pre-release/examples/agent-browser">Prepare the browser template</a></p>
-          </details>
-          <details>
-            <summary>Set it up with your agent</summary>
-            <p>Give your agent the API URL and provide the project key through its secure credential input.</p>
-            <pre id="connection-prompt">Read https://different-ai.github.io/differently/agents.txt. Verify my Differently connection and run a short-lived test sandbox. Tell me where it ran and confirm cleanup.</pre>
-            <button type="button" id="copy-connection-prompt">Copy agent prompt</button>
-          </details>
-        </div>
-        <div class="actions">
-          <button type="button" id="ready-manage">View deployment</button>
-          <button type="button" id="ready-test">Run a test sandbox</button>
-        </div>
-        <p id="ready-test-result" role="status"></p>
+          </div>
+        </section>
       </section>
-      <h1 id="install-heading">Set up Differently</h1>
-      <p class="intro" id="install-intro">
-        Differently is a lightweight router for sandbox requests. Choose where
-        applications reach its API and where their sandboxes run.
-      </p>
+      <div class="ds-header">
+        <div>
+          <h1 id="install-heading">Set up Differently</h1>
+          <p id="install-intro">
+            Differently is a lightweight router for sandbox requests. Choose where
+            applications reach its API and where their sandboxes run.
+          </p>
+        </div>
+        <button id="refresh" class="ds-refresh" type="button">Refresh connections</button>
+      </div>
       <form id="install-form">
         <label class="name"
           >Deployment name

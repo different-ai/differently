@@ -1,221 +1,342 @@
+/* The setup wizard and the demo gallery, inside the local admin's frame.
+   Colours, type and controls come from the dashboard's tokens
+   (/dashboard/style.css and summary.css), so light and dark follow the
+   system and match the rest of the local admin. */
 :root {
-  color-scheme: light;
-  --text: #142238;
-  --muted: #44556d;
-  --line: #cbd5e1;
-  --accent: #1745ac;
-  --surface: #fff;
+  /* Native radios, checkboxes, selects and scrollbars follow the theme. */
+  color-scheme: light dark;
 }
-* {
-  box-sizing: border-box;
+.wizard main > * {
+  max-width: 900px;
 }
-body {
+.wizard .ds-header {
+  margin-bottom: 28px;
+}
+.wizard h1 {
   margin: 0;
-  background: #f4f7fb;
-  color: var(--text);
-  font:
-    16px/1.5 system-ui,
-    -apple-system,
-    BlinkMacSystemFont,
-    sans-serif;
-}
-header {
-  height: 66px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  border-bottom: 1px solid var(--line);
-  background: white;
-  padding: 0.75rem max(1rem, calc((100% - 880px) / 2));
-}
-header a {
-  color: var(--text);
-  font-size: 1.2rem;
-  font-weight: 750;
-  text-decoration: none;
-}
-main {
-  max-width: 920px;
-  margin: 0 auto;
-  padding: 2.5rem 1.25rem 4rem;
-}
-h1 {
-  font-size: clamp(1.8rem, 4vw, 2.5rem);
+  font-size: clamp(28px, 3vw, 36px);
+  font-weight: 650;
+  line-height: 1.2;
   letter-spacing: -0.035em;
-  line-height: 1.15;
-  margin: 0 0 0.45rem;
 }
-.intro {
-  margin: 0 0 1.5rem;
+.wizard .ds-header p {
+  max-width: 65ch;
+  margin: 7px 0 0;
   color: var(--muted);
 }
-h2 {
-  margin-top: 0;
+.wizard h2 {
+  margin: 0 0 12px;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
 }
-h3 {
-  font-size: 1rem;
-  margin: 0.75rem 0 0.4rem;
+.wizard h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 600;
 }
-p,
-ul,
-ol {
-  margin: 0.55rem 0 1rem;
+.wizard p,
+.wizard ul,
+.wizard ol {
+  margin: 8px 0 12px;
 }
-form {
+.wizard main a {
+  color: var(--accent);
+}
+.wizard code {
+  background: color-mix(in srgb, var(--muted) 12%, transparent);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+
+/* Form layout. The dashboard's base rule lays forms out in a row. */
+.wizard form {
   display: grid;
-  gap: 1.35rem;
+  gap: 28px;
 }
-fieldset {
+.wizard fieldset {
   border: 0;
   padding: 0;
   margin: 0;
   min-width: 0;
 }
-legend {
-  font-weight: 700;
-  margin-bottom: 0.55rem;
+.wizard legend {
+  padding: 0;
+  margin-bottom: 10px;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
-.name {
-  max-width: 24rem;
-}
-label {
+.wizard label {
   display: flex;
   flex-direction: column;
-  gap: 0.35rem;
-  font-weight: 600;
+  gap: 6px;
+  font-weight: 550;
 }
-input,
-select,
-button {
-  font: inherit;
+.wizard .name {
+  max-width: 24rem;
 }
-input:not([type="radio"]):not([type="checkbox"]),
-select {
+.wizard input:not([type="radio"]):not([type="checkbox"]),
+.wizard select,
+.wizard textarea {
   width: 100%;
   min-width: 0;
-  background: white;
-  border: 1px solid #9eafc3;
-  border-radius: 6px;
-  padding: 0.5rem 0.65rem;
-  color: var(--text);
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--card);
+  color: var(--fg);
+  font: inherit;
+  font-weight: 400;
 }
-.cards {
+.wizard input:not([type="radio"]):not([type="checkbox"]):hover,
+.wizard select:hover {
+  border-color: color-mix(in srgb, var(--muted) 45%, var(--line));
+}
+.wizard input[readonly] {
+  background: var(--bg);
+}
+.wizard input[type="radio"],
+.wizard input[type="checkbox"] {
+  accent-color: var(--accent);
+  padding: 0;
+}
+.wizard ::placeholder {
+  color: var(--muted);
+  opacity: 0.75;
+}
+
+/* Choice cards: where the API lives, where sandboxes run. */
+.wizard .cards {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.75rem;
+  gap: 12px;
 }
-.card {
+.wizard .card {
   position: relative;
   display: grid;
   grid-template-rows: auto auto 1fr;
   align-content: start;
-  gap: 0.25rem;
-  min-height: 120px;
-  background: var(--surface);
+  gap: 2px;
+  min-height: 112px;
+  padding: 16px 40px 16px 16px;
+  background: var(--card);
   border: 1px solid var(--line);
   border-radius: 10px;
-  padding: 1rem 2rem 1rem 1rem;
+  font-weight: 400;
   cursor: pointer;
+  transition: border-color 0.12s, background-color 0.12s;
 }
-.card img {
-  width: 30px;
-  height: 30px;
+.wizard label.card:hover {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
+}
+.wizard .card strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+.wizard .card img {
+  width: 28px;
+  height: 28px;
   object-fit: contain;
-  margin-bottom: 0.2rem;
+  margin-bottom: 8px;
 }
-.card span,
-.card small {
-  font-size: 0.875rem;
-  font-weight: 450;
+@media (prefers-color-scheme: dark) {
+  /* Some provider marks are black: give every mark the same light tile. */
+  .wizard .card img {
+    box-sizing: content-box;
+    width: 24px;
+    height: 24px;
+    padding: 3px;
+    border-radius: 7px;
+    background: #f0f3f8;
+  }
+}
+.wizard .card span,
+.wizard .card small {
+  font-size: 13px;
   color: var(--muted);
 }
-.card small {
+.wizard .card small {
   overflow-wrap: anywhere;
 }
-.card input {
-  position: absolute;
-  right: 0.75rem;
-  top: 0.75rem;
-  margin: 0;
-  width: 1.05rem;
-  height: 1.05rem;
+.wizard .card small:empty {
+  display: none;
 }
-.card:has(input:checked) {
+.wizard .card input {
+  position: absolute;
+  right: 14px;
+  top: 14px;
+  margin: 0;
+  width: 16px;
+  height: 16px;
+}
+.wizard .card:has(input:checked) {
   border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, var(--card));
   box-shadow: 0 0 0 1px var(--accent);
 }
-.unavailable {
-  min-height: 80px;
-  cursor: default;
-  background: #eaf0f7;
+.wizard .card:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
 }
-.check {
-  display: flex;
+.wizard .card:has(input:disabled) {
+  cursor: default;
+  opacity: 0.6;
+}
+.wizard .card.unavailable {
+  min-height: 0;
+  cursor: default;
+  background: transparent;
+  border-style: dashed;
+}
+.wizard .card.unavailable strong {
+  color: var(--muted);
+}
+
+.wizard .check {
   flex-direction: row;
   align-items: center;
-  font-weight: 500;
-  margin: 0.75rem 0;
+  gap: 9px;
+  margin: 14px 0 0;
+  font-weight: 450;
 }
-.check input {
-  height: 1.1rem;
-  width: 1.1rem;
+.wizard .check input,
+.wizard label.inline input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+.wizard label.inline {
+  flex-direction: row;
+  align-items: center;
+  gap: 9px;
+  font-weight: 450;
 }
 #connection,
 #kvm,
 #credentials p,
-#ready-status {
+#ready-status,
+#extra-pools,
+#worker-zone-status,
+.front-door-fields p {
   color: var(--muted);
-  font-size: 0.92rem;
+  font-size: 13px;
+}
+#connection:empty {
+  display: none;
+}
+#connection {
+  margin-top: 10px;
 }
 #deployment-account-fields,
 #manual-account-field,
 .front-door-fields,
 #api-domain-field {
   display: grid;
-  gap: 0.65rem;
+  gap: 14px;
   max-width: 34rem;
 }
-.field-help {
-  width: fit-content;
-  max-width: 36rem;
-  margin-bottom: 0.55rem;
-  padding: 0.22rem 0.5rem;
-  font-size: 0.88rem;
-  color: var(--muted);
-}
-.field-help p,
-.front-door-fields p {
-  margin-bottom: 0;
-}
 #worker-fields .front-door-fields {
-  margin: 0.65rem 0;
+  margin: 12px 0;
 }
-details,
-section {
-  background: white;
+
+/* Boxes: the review, disclosures and the ready panel's cards. */
+.wizard details {
+  margin: 0;
+  background: var(--card);
   border: 1px solid var(--line);
   border-radius: 10px;
-  padding: 0.85rem 1rem;
+  padding: 0;
 }
-details summary {
-  font-weight: 680;
+.wizard details > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  padding: 10px 16px;
+  font-weight: 600;
   cursor: pointer;
+  list-style: none;
+}
+.wizard details > summary::-webkit-details-marker {
+  display: none;
+}
+.wizard details > summary::before {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin: 0 3px;
+  border: solid var(--muted);
+  border-width: 1.5px 1.5px 0 0;
+  transform: rotate(45deg);
+  transition: transform 0.12s;
+}
+.wizard details[open] > summary::before {
+  transform: rotate(135deg);
+}
+.wizard details[open] > summary {
+  border-bottom: 1px solid var(--line);
+}
+.wizard details > :not(summary) {
+  margin-left: 16px;
+  margin-right: 16px;
+}
+.wizard details > :last-child:not(summary) {
+  margin-bottom: 16px;
+}
+.wizard details details > :not(summary) {
+  margin-left: 14px;
+  margin-right: 14px;
+}
+
+/* A short explanation under a question: a quiet link, not a box. */
+.wizard details.field-help {
+  width: fit-content;
+  max-width: 40rem;
+  margin: -4px 0 12px;
+  background: none;
+  border: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.wizard details.field-help > summary {
+  min-height: 0;
+  padding: 2px 0;
+  font-weight: 500;
+  border: 0;
+}
+.wizard details.field-help > summary:hover {
+  color: var(--fg);
+}
+.wizard details.field-help > summary::before {
+  width: 5px;
+  height: 5px;
+  margin: 0 2px;
+}
+.wizard details.field-help > :not(summary) {
+  margin: 4px 0 0 16px;
 }
 #execution-heading {
-  margin-top: 0;
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--muted);
 }
 #extra-pools {
-  margin-top: 0.85rem;
+  margin-top: 14px;
+}
+#extra-pools > summary {
+  color: var(--fg);
 }
 #overflow-status {
-  margin-left: 0.45rem;
+  margin-left: auto;
   color: var(--muted);
-  font-size: 0.85rem;
+  font-size: 13px;
   font-weight: 500;
 }
 .pool-options {
-  margin-top: 0.75rem;
+  margin-top: 14px;
 }
 .pool-options label {
   max-width: 20rem;
@@ -223,175 +344,342 @@ details summary {
 .pool-options p {
   margin-bottom: 0;
   color: var(--muted);
-  font-size: 0.92rem;
+  font-size: 13px;
 }
 .settings {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1rem;
-  padding: 1rem 0 0.4rem;
+  gap: 16px;
+  padding-top: 16px;
 }
-button {
+
+/* Buttons, as on the summary page. */
+.wizard button {
   align-self: start;
   justify-self: start;
+  padding: 7px 13px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--card);
+  color: var(--fg);
+  font: inherit;
+  font-weight: 550;
   cursor: pointer;
-  border: 1px solid #a1b0c1;
-  background: white;
-  border-radius: 6px;
-  color: var(--text);
-  padding: 0.45rem 0.75rem;
-  font-weight: 650;
 }
-button.primary {
+.wizard button:hover:not(:disabled) {
+  background: var(--selected);
+}
+.wizard button.primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: white;
+  color: var(--bg);
+  font-weight: 600;
 }
-button:disabled {
-  background: #e7edf4;
-  color: #43536a;
+.wizard button.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 88%, var(--fg));
+}
+.wizard button:disabled {
+  opacity: 0.55;
   cursor: default;
 }
-:focus-visible {
-  outline: 3px solid #2a67de;
-  outline-offset: 3px;
+.wizard .actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 16px;
+}
+
+/* Review and progress. */
+#review-card,
+.connection-card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 20px;
 }
 #review-card {
-  margin-top: 1.5rem;
+  margin-top: 28px;
 }
-dl {
+#review-card > details {
+  margin-top: 16px;
+}
+.wizard dl {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
-  gap: 0.3rem 1rem;
+  gap: 7px 22px;
+  margin: 0 0 16px;
+  font-size: 13px;
 }
-dt {
-  font-weight: 700;
+.wizard dt {
+  color: var(--muted);
+  font-weight: 500;
 }
-dd {
+.wizard dd {
   margin: 0;
   overflow-wrap: anywhere;
 }
-.actions {
-  display: flex;
-  gap: 0.75rem;
-  flex-wrap: wrap;
-  margin-top: 1rem;
+#resources,
+#progress,
+#prerequisites {
+  padding-left: 20px;
 }
-pre {
+#resources li,
+#progress li,
+#prerequisites li {
+  margin-bottom: 4px;
+}
+.wizard pre {
   overflow: auto;
-  background: #f0f4fa;
-  border-radius: 5px;
-  padding: 0.65rem;
-  font-size: 0.85rem;
+  margin: 10px 0;
+  padding: 10px 12px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 #problem {
-  color: #97191e;
-  border: 1px solid #edb0b5;
-  border-radius: 6px;
-  padding: 0.7rem;
-  background: #fff5f6;
-}
-[hidden] {
-  display: none !important;
-}
-@media (max-width: 610px) {
-  main {
-    padding-top: 1.4rem;
-  }
-  .cards {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .card {
-    padding-left: 0.7rem;
-  }
-  .execution {
-    grid-template-columns: 1fr;
-  }
-  .execution .card {
-    min-height: 58px;
-    grid-template-columns: auto 1fr;
-    grid-template-rows: auto auto;
-  }
-  .execution .card:not(:has(img)) {
-    grid-template-columns: 1fr;
-  }
-  .execution .card img {
-    grid-row: 1 / span 2;
-    margin-right: 0.4rem;
-  }
-  .settings {
-    grid-template-columns: 1fr;
-  }
-}
-@media (max-width: 360px) {
-  .cards {
-    grid-template-columns: 1fr;
-  }
-  header {
-    padding: 0.5rem 0.75rem;
-  }
-  button {
-    padding: 0.45rem 0.5rem;
-  }
+  margin: 20px 0 0;
+  padding: 10px 14px;
+  color: var(--bad);
+  background: color-mix(in srgb, var(--bad) 8%, var(--card));
+  border: 1px solid color-mix(in srgb, var(--bad) 35%, var(--line));
+  border-left-width: 3px;
+  border-radius: 7px;
 }
 
-#extra-pools {
-  font-size: 0.92rem;
-  color: var(--muted);
-}
-
-.connection-card {
-  margin: 1rem 0 1.5rem;
-  padding: 1rem;
-  background: var(--surface);
+/* The ready panel: what was deployed and how to check it, then the
+   connection, then the ways to use it as one list like the summary's
+   services. */
+.ready-banner {
+  padding: 22px;
+  background: var(--card);
   border: 1px solid var(--line);
   border-radius: 10px;
 }
-.connection-value, .connection-uses {
+.ready-head {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+.ready-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 13%, var(--card));
+}
+.ready-title {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
+  align-items: center;
+  gap: 6px 12px;
+}
+#connection-ready h1 {
+  margin: 0;
+  font-size: clamp(24px, 2.6vw, 30px);
+}
+#ready-summary {
+  margin: 4px 0 0;
+  color: var(--muted);
+}
+#ready-summary:empty {
+  display: none;
+}
+.wizard #ready-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0;
+  margin: 18px 0 0;
+  padding: 14px 0 0;
+  border-top: 1px solid var(--line);
+}
+#ready-facts:empty {
+  display: none;
+}
+#ready-facts > div {
+  min-width: 0;
+  padding: 0 22px;
+}
+#ready-facts > div:first-child {
+  padding-left: 0;
+}
+#ready-facts > div + div {
+  border-left: 1px solid var(--line);
+}
+#ready-facts dt {
+  font-size: 12px;
+}
+#ready-facts dd {
+  margin-top: 2px;
+  font-weight: 550;
+}
+.ready-banner .actions {
+  margin-top: 18px;
+}
+#ready-test-result {
+  margin: 14px 0 0;
+  padding: 9px 12px;
+  border-radius: 7px;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--muted) 8%, var(--card));
+}
+#ready-test-result[data-tone="good"] {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--card));
+}
+#ready-test-result[data-tone="bad"] {
+  color: var(--bad);
+  background: color-mix(in srgb, var(--bad) 8%, var(--card));
+}
+.ready-section {
+  margin-top: 30px;
+}
+.connection-card > label,
+#connection-details label {
+  margin-top: 4px;
+}
+.connection-value {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 6px 0 4px;
 }
 .connection-value input:not([type="radio"]) {
   width: auto;
   flex: 1 1 15rem;
 }
+#application-key-field {
+  margin-top: 16px;
+}
+.connection-card p {
+  color: var(--muted);
+  font-size: 13px;
+}
+.connection-card > p:first-child,
+#connection-details > p:last-child {
+  margin-bottom: 0;
+}
+
 .connection-uses {
-  margin-bottom: 1rem;
-}
-.connection-uses details, .connection-demo {
-  flex: 1 1 18rem;
-  min-width: 0;
-}
-.connection-demo {
-  padding: .85rem 1rem;
-  background: var(--surface);
+  background: var(--card);
   border: 1px solid var(--line);
   border-radius: 10px;
 }
-.connection-demo h3 {
+.wizard .connection-uses > details {
+  background: none;
+  border: 0;
+  border-radius: 0;
+}
+.wizard .connection-uses > details + details {
+  border-top: 1px solid var(--line);
+}
+.wizard .connection-uses > details > summary {
+  gap: 12px;
+  min-height: 60px;
+  padding: 10px 18px;
+}
+.wizard .connection-uses > details[open] > summary {
+  border-bottom: 0;
+}
+.wizard .connection-uses > details > :not(summary) {
+  margin-left: 73px;
+  margin-right: 18px;
+}
+.use-icon {
+  flex: none;
+  color: var(--muted);
+}
+.use-text {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.use-text > span {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+.connection-uses details p {
+  color: var(--muted);
+  font-size: 13px;
+}
+.connection-uses details > p:first-of-type {
   margin-top: 0;
 }
-.connection-uses pre {
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-#connection-notice:empty, #connection-project:empty, #connection-copy-status:empty {
+#connection-notice:empty,
+#connection-project:empty,
+#connection-copy-status:empty,
+#openwork-status:empty,
+#ready-test-result:empty,
+#ready-status:empty {
   display: none;
 }
-
-#openwork-form label {
-  display: block;
-  margin-bottom: 0.75rem;
+#openwork-form {
+  gap: 14px;
 }
 #openwork-form details {
-  margin-bottom: 0.75rem;
+  margin-bottom: 4px;
 }
-#openwork-form input {
-  margin-top: 0.25rem;
+#openwork-form details label {
+  margin-bottom: 12px;
 }
-#openwork-status:empty {
-  display: none;
+
+@media (max-width: 720px) {
+  .wizard .ds-header {
+    display: grid;
+    gap: 14px;
+  }
+  .wizard #ready-facts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  #ready-facts > div,
+  #ready-facts > div:first-child {
+    padding: 0;
+  }
+  #ready-facts > div + div {
+    border-left: 0;
+  }
+  .wizard .connection-uses > details > :not(summary) {
+    margin-left: 18px;
+  }
+}
+@media (max-width: 610px) {
+  .wizard .cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .wizard .execution {
+    grid-template-columns: 1fr;
+  }
+  .wizard .execution .card {
+    min-height: 58px;
+    grid-template-columns: auto 1fr;
+    grid-template-rows: auto auto;
+  }
+  .wizard .execution .card:not(:has(img)) {
+    grid-template-columns: 1fr;
+  }
+  .wizard .execution .card img {
+    grid-row: 1 / span 2;
+    margin: 0 10px 0 0;
+  }
+  .settings {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 400px) {
+  .wizard .cards {
+    grid-template-columns: 1fr;
+  }
+}
+.use-text strong {
+  font-weight: 600;
 }
 
 .fixes {
@@ -402,7 +690,7 @@ pre {
 .fix {
   border: 1px solid var(--line);
   border-radius: 10px;
-  background: var(--surface);
+  background: var(--card);
   padding: 0.85rem 1rem;
 }
 .fix p {
@@ -427,5 +715,5 @@ pre {
 }
 .fix-error,
 #runtime-note {
-  color: #9a2c12;
+  color: var(--bad);
 }

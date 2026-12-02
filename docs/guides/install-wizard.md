@@ -82,16 +82,18 @@ The Azure and Google Cloud keyboard workflows required three explicit choices wi
 
 ## Use a newly installed deployment
 
-After a successful browser deploy, copy the API URL and project API key from the
-ready screen. The key is scoped to the application project and is available
+After a successful browser deploy, the ready screen shows what was deployed and
+whether the installed API answers. **Run a test sandbox** starts a short-lived
+sandbox, reports the pool it ran on and deletes it. Copy the API URL and project
+API key from **Connection**. The key is scoped to the application project and is available
 during that wizard session. When the deployment only has a forwarded address,
 keep the wizard open for local access. Remote clients need a reachable API
 endpoint. An existing installation uses its current project key or lets you
 create a key from deployment management.
 
-Use **Ways to use Differently** to open the sandbox demo gallery or expand the
-OpenWork, CLI, application, and agent instructions. The gallery shows which
-examples can run on the deployment. The connection examples use the API
+**Open demo gallery** shows which examples can run on the deployment. Expand an
+entry in **Ways to use Differently** for the CLI, application, agent and
+OpenWork instructions. The connection examples use the API
 address and accept the project key separately. For sandbox apps, **Open locally**
 uses the CLI connection on this machine. **Publish link** is separate and
 creates an expiring link. **Deploy OpenWork** is optional and opens a local

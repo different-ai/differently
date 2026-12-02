@@ -1,6 +1,8 @@
 // Both embedded pages use the same destinations when served by the CLI.
 const groups = [
   ["", [["summary", "Summary", "home"]]],
+  // Pages of their own in the local admin; the built-in dashboard has neither.
+  ["Get started", [["install", "Set up providers", "plus", "", "/install.html"], ["demos", "Try a sandbox", "play", "", "/demos.html"]]],
   ["Infrastructure", [["launch", "Launch sandbox", "box"], ["sandboxes", "Sandboxes", "box", "sandboxes:read"], ["workspaces", "Workspaces", "box", "sandboxes:read"], ["storage", "Storage", "server", "storage:read"], ["pools", "Pools", "server", "admin"], ["cloud", "Cloud resources", "cloud"], ["machine", "This machine", "monitor"]]],
   ["Monitoring", [["activity", "Live activity", "pulse", "sandboxes:read"], ["usage", "Usage", "chart", "usage:read"], ["audit", "Audit log", "list", "audit:read"]]],
   ["Administration", [["setup-file", "Setup file", "settings"], ["cloud-secrets", "Cloud secrets", "lock"], ["keys", "API keys", "key", "keys:write"], ["tenants", "Tenants", "users", "admin"], ["trust", "Trust report", "shield", "admin"]]],
@@ -13,12 +15,12 @@ export function hasScope(scopes, scope) {
 export function navigationGroups(local, scopes) {
   return groups.map(([label, entries]) => {
     const items = [];
-    for (const [id, title, glyph, scope] of entries) {
+    for (const [id, title, glyph, scope, page] of entries) {
       const localPage = !scope && id !== "summary";
       if (id === "launch" && scopes.length && !(hasScope(scopes, "sandboxes:read") && hasScope(scopes, "sandboxes:write"))) continue;
       if ((localPage && !local) || (scope && !hasScope(scopes, scope))) continue;
       let href = "#" + (id === "summary" ? "overview" : id);
-      if (local) href = (localPage || id === "summary") ? "/#" + id : "/dashboard/#" + id;
+      if (local) href = page || ((localPage || id === "summary") ? "/#" + id : "/dashboard/#" + id);
       items.push({id, title, glyph, href});
     }
     return { label, items };
