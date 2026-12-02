@@ -22,7 +22,6 @@ COPY viewer.html /usr/share/novnc/viewer.html
 COPY --chmod=755 start-desktop /opt/gallery/desktop
 
 FROM desktop AS doom
-ENV PATH=/usr/games:$PATH
 # Only Debian main: Freedoom data and the free Chocolate Doom engine.
 RUN apt-get update && apt-get install -y --no-install-recommends freedoom chocolate-doom && rm -rf /var/lib/apt/lists/*
 RUN dpkg-query -W -f='${source:Package}=${source:Version}\n' | sort -u > /opt/gallery/debian-source-versions.txt
