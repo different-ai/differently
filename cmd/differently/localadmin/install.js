@@ -664,6 +664,13 @@ async function loadConnection() {
       "Connect to Differently at " + data.url + ". " +
       "Use the project key I provide through a secure credential input. " +
       "Run a short-lived test sandbox, tell me where it ran, and confirm cleanup.";
+    document.getElementById("browser-agent-prompt").textContent =
+      "Read https://different-ai.github.io/differently/agents.txt. " +
+      "Connect to Differently at " + data.url + " with the project key I provide securely. " +
+      "Check differently templates for agent-browser. If it is missing, show me how to register it. " +
+      "Create a short-lived sandbox with that template and exec and files capabilities. " +
+      "Run differently-browser to capture the built-in page. Download /tmp/agent-browser.png, " +
+      "show me the screenshot, tell me which pool ran it, and verify sandbox deletion even if the capture fails.";
     document.getElementById("connection-details").hidden = false;
     notice.textContent = data.notice || "";
   } catch (error) {
@@ -690,6 +697,7 @@ function copyConnectionValue(buttonID, value, onFailure) {
 copyConnectionValue("copy-api-url", () => document.getElementById("application-url").value, "Select the API URL to copy it.");
 copyConnectionValue("copy-project-key", () => document.getElementById("application-key").value, "Reveal and select the key to copy it.");
 copyConnectionValue("copy-connection-prompt", () => document.getElementById("connection-prompt").textContent, "Select the prompt to copy it.");
+copyConnectionValue("copy-browser-agent-prompt", () => document.getElementById("browser-agent-prompt").textContent, "Select the browser prompt to copy it.");
 document.getElementById("reveal-project-key").addEventListener("click", (event) => {
   const field = document.getElementById("application-key");
   const revealing = field.type === "password";

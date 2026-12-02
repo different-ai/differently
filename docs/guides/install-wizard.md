@@ -54,3 +54,8 @@ create a key from deployment management.
 Expand **Ways to use Differently** for OpenWork connection instructions, a CLI
 example, an HTTP connection check, and an agent prompt. The examples reference
 the API address and accept the project key separately.
+
+Choose **Give your agent a browser** to copy a prompt that captures a screenshot
+in a short-lived sandbox. The [agent browser example](../../examples/agent-browser/README.md)
+shows how to build and register the required template. Its first capture uses
+a local fixture, so it works with outbound network access disabled.

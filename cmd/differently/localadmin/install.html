@@ -57,6 +57,13 @@
             <pre id="connection-app"></pre>
           </details>
           <details>
+            <summary>Give your agent a browser</summary>
+            <p>Ask your agent to capture a screenshot in a short-lived sandbox. This uses a configured <code>agent-browser</code> template. The built-in sample page works without internet access.</p>
+            <pre id="browser-agent-prompt">Find the agent-browser template, capture the built-in sample page in a short-lived sandbox, and show me the screenshot.</pre>
+            <button type="button" id="copy-browser-agent-prompt">Copy browser prompt</button>
+            <p><a href="https://github.com/different-ai/differently/tree/pre-release/examples/agent-browser">Prepare the browser template</a></p>
+          </details>
+          <details>
             <summary>Set it up with your agent</summary>
             <p>Give your agent the API URL and provide the project key through its secure credential input.</p>
             <pre id="connection-prompt">Read https://different-ai.github.io/differently/agents.txt. Verify my Differently connection and run a short-lived test sandbox. Tell me where it ran and confirm cleanup.</pre>
