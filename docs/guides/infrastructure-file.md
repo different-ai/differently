@@ -160,9 +160,10 @@ differently cloud apply --service-account deployer@PROJECT.iam.gserviceaccount.c
 The first command renders the files and lists each target's deploy; the
 second also runs them, then connects kubectl and installs OpenSandbox. The
 files are generated output, not something to edit or
-commit: they go to the installation's cache,
-`~/.differently/cache/<installation>/rendered/<target>/`
-(`DIFFERENTLY_HOME` moves the folder). `differently cloud render` writes the
+commit: they go to the project's cache,
+`~/.differently/cache/<project>/rendered/<target>/`, where `<project>` is
+the folder's name and a hash of its path, so two checkouts never share one
+(`DIFFERENTLY_HOME` moves the folder). Render prints the exact path. `differently cloud render` writes the
 same files without deploying them and prints the command for each, if you
 prefer to run them yourself:
 
@@ -170,11 +171,11 @@ prefer to run them yourself:
 differently cloud render
 az deployment sub create --subscription SUB --location eastus \
   --name sandbox-eu-azure \
-  --template-file ~/.differently/cache/sandbox-eu/rendered/azure/azuredeploy.json
+  --template-file ~/.differently/cache/PROJECT/rendered/azure/azuredeploy.json
 gcloud infra-manager deployments apply \
   projects/PROJECT/locations/us-central1/deployments/sandbox-eu-gcp \
   --service-account=projects/PROJECT/serviceAccounts/SA_EMAIL \
-  --local-source=~/.differently/cache/sandbox-eu/rendered/gcp
+  --local-source=~/.differently/cache/PROJECT/rendered/gcp
 differently cloud apply --yes            # connects kubectl, installs OpenSandbox
 ```
 
@@ -281,7 +282,7 @@ Two things differ from `apply --files=false`, which only ever adds:
 | `infrastructure.yaml` | Clusters, nodes, the OpenSandbox runtime, ownership labels | `differently cloud diff` and `apply` (through each cloud's deployment service, or `--files=false` with the cloud CLIs directly), or `differently cloud render` and the cloud's own CLI |
 | Helm values and overrides | The control plane on a cluster, the `opensandbox` and `providers.*` pools | `helm upgrade --install`, the [GitHub Actions kit](../../deploy/github-actions/README.md), or the [install wizard](install-wizard.md)'s export |
 | [`differently.yaml`](setup-file.md) | Other pools, the global policy, templates, organizations, projects, quotas | `differently diff` and `apply` |
-| `~/.differently/cache/<installation>/rendered/` | Nothing of its own: rendered files, written again on every render | `differently cloud render`, `differently cloud apply` |
+| `~/.differently/cache/<project>/rendered/` | Nothing of its own: rendered files, written again on every render | `differently cloud render`, `differently cloud apply` |
 
 [Which file owns what](setup-file.md#which-file-owns-what) has the details,
 including the global policy, which a stored one takes over from Helm.
@@ -307,7 +308,7 @@ labels, and `--compare` reports drift against a saved copy.
 | Plans and idempotence (`--files=false`) | Tests against a stateful fake of `gcloud`, `az`, `kubectl` and `helm`: two missing clusters planned and created with the same shape and labels, then a second diff empty and a second apply running nothing. |
 | Existing clusters | Tests: a regional GKE cluster matched per-zone counts; a cluster labelled for another installation was left alone and a conflicting `managed-by` label kept; an AKS cluster with another size and count reported as drift, labels merged, kubectl connected and OpenSandbox installed, and no resize, scale, group create or delete command ran. |
 | Unreadable targets | Tests: a permission error reported with nothing applied; an unregistered AKS subscription planned with the registration first. |
-| The cache | Tests: render writes to `~/.differently/cache/<installation>/rendered` by default (`DIFFERENTLY_HOME` moves it) and nothing next to the source file. |
+| The cache | Tests: render writes to `~/.differently/cache/<project>/rendered` by default (`DIFFERENTLY_HOME` moves it), one folder per project folder named as `manifest.CacheDir` names it, so two checkouts never share one; nothing is written next to the source file. |
 | Apply through the deployment services (the default) | Tests against the same fakes, with deploys that create what the rendered files describe: the ARM template deployed with `az deployment sub create`, the module with `gcloud infra-manager deployments apply` after enabling its API, then kubectl and OpenSandbox, and a second diff empty and a second apply deploying nothing; no plain create command ran. A cluster with drift is deployed again; a matching one keeps only the additive steps and needs no service account. Refused: a Google target without or with a malformed `--service-account`, an existing group not labelled for the installation (deployed once it is), another installation's cluster. |
 | Real clouds, read only | On 2026-12-02 `differently cloud diff` read a real Azure subscription and reported a missing cluster with its create sequence, and reported an expired Google Cloud sign-in in the wizard's words. |
 | Rendered files | Tests, in both formats: the committed example files match what the example renders; rendering is byte-for-byte repeatable; a cluster read back from each rendered file (zonal and regional GKE, AKS in its own group with its own machine type, from the ARM template and from the module) is present with no drift and no label change, leaving only kubectl and OpenSandbox for apply; `--check` finds missing, hand-edited and stale files, including the old file after a format switch; render keeps the operator's files, never deletes a stale file and refuses to overwrite a `main.tf` or `azuredeploy.json` it did not write. |

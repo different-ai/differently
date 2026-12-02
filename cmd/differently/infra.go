@@ -133,12 +133,14 @@ func (f *infraFile) normalize() error {
 	seen := map[string]bool{}
 	for i := range f.Targets {
 		t := &f.Targets[i]
-		where := fmt.Sprintf("targets[%d]", i)
 		if !infraLabelValue.MatchString(t.Name) {
-			return fmt.Errorf("%s: name must be 2–63 lowercase letters, digits or hyphens, starting with a letter", where)
+			return fmt.Errorf("targets[%d]: name %q must be 2–63 lowercase letters, digits or hyphens, starting with a letter", i, t.Name)
 		}
+		// Targets are named by key (targets.<name>) in differently.yaml
+		// version 2, so a message names the target, not its position.
+		where := "targets." + t.Name
 		if seen[t.Name] {
-			return fmt.Errorf("%s: target %s is listed twice", where, t.Name)
+			return fmt.Errorf("%s is listed twice", where)
 		}
 		seen[t.Name] = true
 		switch t.Cloud {
@@ -600,7 +602,7 @@ func infraCmds() []*cobra.Command {
 		Long: `Make the clouds match infrastructure.yaml: the cluster, the kubectl context
 and OpenSandbox.
 
-Apply renders each target's native file into the installation's cache (as
+Apply renders each target's native file into the project's cache (as
 differently cloud render does) and deploys it with the cloud's own CLI:
 az deployment sub create for Azure, gcloud infra-manager deployments apply
 for Google Cloud (pass --service-account). A target whose cluster is missing
@@ -626,7 +628,7 @@ never rewrites a resource group's tags; drift is reported, not changed.`,
 			out, errOut := cmd.OutOrStdout(), cmd.ErrOrStderr()
 			if files {
 				if dir == "" {
-					if dir, err = infraRenderDir(f); err != nil {
+					if dir, err = infraRenderDir(file); err != nil {
 						return err
 					}
 				}
@@ -681,7 +683,7 @@ never rewrites a resource group's tags; drift is reported, not changed.`,
 	addFlags(apply)
 	apply.Flags().BoolVar(&yes, "yes", false, "run the listed steps")
 	apply.Flags().BoolVar(&files, "files", true, "deploy the rendered native files with each cloud's own CLI; --files=false creates what is missing with the cloud CLIs directly and never changes what exists")
-	apply.Flags().StringVar(&dir, "dir", "", "render into this directory (default: ~/.differently/cache/<installation>/rendered)")
+	apply.Flags().StringVar(&dir, "dir", "", "render into this directory (default: ~/.differently/cache/<project>/rendered)")
 	apply.Flags().StringVar(&serviceAccount, "service-account", "", "the Google service account email Infrastructure Manager deploys as")
 	return []*cobra.Command{diff, apply, infraRenderCmd()}
 }

@@ -111,7 +111,7 @@ that covers it, and say in the PR what did not run.
   render` (`cmd/differently/infra_render.go`) writes those clusters as each
   cloud's native files (an ARM template for `az`, a Terraform module for
   `gcloud infra-manager`) or, with `--format terraform`, Terraform for every
-  target, into `~/.differently/cache/<installation>/rendered` by default;
+  target, into `~/.differently/cache/<project>/rendered` by default;
   users need only their cloud CLI. `cloud apply` deploys the rendered files
   for a missing or drifted cluster, then connects kubectl and installs
   OpenSandbox; `apply --files=false` runs the create commands

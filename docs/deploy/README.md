@@ -24,7 +24,7 @@ To keep the clusters themselves in your repository, describe them once in
 subscription, and let `differently cloud diff` and `differently cloud apply`
 make the clouds match: apply deploys each cloud's own file (an ARM template
 with `az`, an Infrastructure Manager module with `gcloud`), rendered into
-`~/.differently/cache/<installation>/rendered`, then connects kubectl and
+`~/.differently/cache/<project>/rendered`, then connects kubectl and
 installs OpenSandbox. No OpenTofu is needed.
 [Keep the clusters in a file](../guides/infrastructure-file.md)
 

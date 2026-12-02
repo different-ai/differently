@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"maps"
 	"os"
@@ -423,13 +425,22 @@ func TestHCLStringNeverInterpolates(t *testing.T) {
 func TestInfraRenderDir(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("DIFFERENTLY_HOME", home)
-	dir, err := infraRenderDir(infraFile{Installation: "sandbox-eu"})
-	if err != nil || dir != filepath.Join(home, "cache", "sandbox-eu", "rendered") {
-		t.Fatalf("the installation's cache: %s %v", dir, err)
+	a := filepath.Join(t.TempDir(), "Sandbox Demo!", "infrastructure.yaml")
+	b := filepath.Join(t.TempDir(), "Sandbox Demo!", "infrastructure.yaml")
+	dirA, err := infraRenderDir(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, _ := infraRenderDir(filepath.Join(filepath.Dir(a), "differently.yaml"))
+	dirB, _ := infraRenderDir(b)
+	sum := sha256.Sum256([]byte(filepath.Dir(a)))
+	want := filepath.Join(home, "cache", "sandbox-demo-"+hex.EncodeToString(sum[:])[:12], "rendered")
+	if dirA != want || again != dirA || dirB == dirA {
+		t.Fatalf("one cache per project folder, as manifest.CacheDir names it; two checkouts never share: %s %s %s (want %s)", dirA, again, dirB, want)
 	}
 }
 
-func TestInfraRenderWritesToTheInstallationCacheByDefault(t *testing.T) {
+func TestInfraRenderWritesToTheProjectCacheByDefault(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("DIFFERENTLY_HOME", home)
 	path := writeInfra(t, twoClouds)
@@ -441,7 +452,10 @@ func TestInfraRenderWritesToTheInstallationCacheByDefault(t *testing.T) {
 	if err := cmd.Execute(); err != nil {
 		t.Fatal(err, out.String())
 	}
-	cache := filepath.Join(home, "cache", "sandbox-eu", "rendered")
+	cache, _ := infraRenderDir(path)
+	if !strings.HasPrefix(cache, filepath.Join(home, "cache")+string(filepath.Separator)) {
+		t.Fatalf("the cache is under DIFFERENTLY_HOME: %s", cache)
+	}
 	for _, rel := range []string{"gcp/main.tf", "azure/azuredeploy.json"} {
 		b, err := os.ReadFile(filepath.Join(cache, rel))
 		if err != nil || !infraGenerated(b) {

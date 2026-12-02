@@ -601,9 +601,9 @@ func infraRenderCmd() *cobra.Command {
 		Use:   "render",
 		Short: "Write infrastructure.yaml as files each cloud's own CLI applies",
 		Long: `Write infrastructure.yaml as one directory of files per target. By
-default they go to the installation's cache,
-~/.differently/cache/<installation>/rendered/<target> (DIFFERENTLY_HOME moves
-it), because the infrastructure file is what you edit and commit; --dir
+default they go to the project's cache,
+~/.differently/cache/<project>/rendered/<target>, where <project> is the
+folder's name and a hash of its path (DIFFERENTLY_HOME moves it), because the infrastructure file is what you edit and commit; --dir
 writes them where you say instead, for teams that review the generated files
 too. Each describes the cluster that differently cloud apply would create.
 By default every target gets its cloud's native format, applied with the
@@ -629,7 +629,7 @@ in the directory differ from what the infrastructure file renders, for CI.`,
 				return err
 			}
 			if dir == "" {
-				if dir, err = infraRenderDir(f); err != nil {
+				if dir, err = infraRenderDir(file); err != nil {
 					return err
 				}
 				if format == infraFormatTerraform && !check {
@@ -674,7 +674,7 @@ in the directory differ from what the infrastructure file renders, for CI.`,
 	}
 	cmd.Flags().StringVarP(&file, "file", "f", "infrastructure.yaml", "the infrastructure file")
 	cmd.Flags().StringVar(&target, "target", "", "only this target")
-	cmd.Flags().StringVar(&dir, "dir", "", "write here, for example to commit the files (default: ~/.differently/cache/<installation>/rendered)")
+	cmd.Flags().StringVar(&dir, "dir", "", "write here, for example to commit the files (default: ~/.differently/cache/<project>/rendered)")
 	cmd.Flags().StringVar(&format, "format", infraFormatNative, "native (each cloud's own format and CLI) or terraform (OpenTofu/Terraform for every target)")
 	cmd.Flags().BoolVar(&check, "check", false, "write nothing; fail when the rendered files are out of date")
 	return cmd
