@@ -134,6 +134,28 @@ cannot do, and says which:
   again at every start and wins. A pool or template named in both must be
   the same in both; change it there, or take it out of one of the two.
 
+The global **policy** is the exception, the other way round: the server's
+config file only gives the starting policy. Once a policy is stored, by
+`apply` or the policy commands, the server uses it and no longer reads the
+config file's. `diff` says so before the first one is stored, and the trust
+report (`GET /v1/admin/trust-report`) lists a stored policy that hides a
+different one in the config file. Keep the policy in one of the two.
+
+## Which file owns what
+
+An installation is described by three files, each applied by its own
+command. Keep each setting in one of them.
+
+| Setting | Owned by | Applied by |
+| --- | --- | --- |
+| Clusters, nodes, the OpenSandbox runtime | [`infrastructure.yaml`](infrastructure-file.md) | `differently cloud apply` |
+| The control plane, its store and Secrets; the `opensandbox` pool and the `providers.*` pools, whose credentials the chart wires | Helm values | `helm upgrade --install`, the [GitHub Actions kit](../../deploy/github-actions/README.md) |
+| Other pools, templates, organizations, projects, quotas and their policies | `differently.yaml` | `differently apply` |
+| The global policy | `differently.yaml` once you use it; until then, Helm's `config.policy` as the starting policy | `differently apply` |
+
+A pool or template in both the Helm values and `differently.yaml` must be
+the same in both, or `apply` refuses it.
+
 ## How it applies
 
 In this order: the policy, pools, templates (which name pools),
@@ -166,7 +188,12 @@ differently diff -o json       # the same, for a script
 ```
 
 Run `diff --exit-code` on pull requests to see what a change would do, and
-`apply` on merge.
+`apply` on merge. `differently diff --offline` reads and checks the file
+with no server, for a pull request job that cannot reach one (not in a
+release yet: check `differently diff --help`). The
+[GitHub Actions kit](../../deploy/github-actions/README.md) does both: it
+reads `infra/differently/differently.yaml` offline on pull requests and
+applies it after the Helm rollout.
 
 ## What it does not cover yet
 

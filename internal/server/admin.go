@@ -1,6 +1,8 @@
 package server
 
 import (
+	"bytes"
+	"encoding/json"
 	"net/http"
 	"slices"
 	"strconv"
@@ -682,6 +684,28 @@ type TrustPlacement struct {
 
 // limitations are the residual risks Differently does not control, adjusted
 // for how this installation is configured.
+// shadowedPolicy says when a stored global policy hides a different one in
+// the config file: the config file's is read only while none is stored, so
+// a change to it (Helm's config.policy) would otherwise do nothing silently.
+func shadowedPolicy(configured, stored api.PlacementPolicy) string {
+	configured.Scope, configured.UpdatedAt, configured.UpdatedBy = "", time.Time{}, ""
+	stored.Scope, stored.UpdatedAt, stored.UpdatedBy = "", time.Time{}, ""
+	for _, p := range []*api.PlacementPolicy{&configured, &stored} {
+		if p.Strategy == "" {
+			p.Strategy = api.StrategyPrivateFirst
+		}
+		if p.External == "" {
+			p.External = api.ExternalNever
+		}
+	}
+	a, errA := json.Marshal(configured)
+	b, errB := json.Marshal(stored)
+	if errA != nil || errB != nil || bytes.Equal(a, b) {
+		return ""
+	}
+	return "The global placement policy stored through the API (differently apply or the policy commands) is in force; the server's config file sets a different one (policy, or config.policy in the Helm values), which is not read while a stored one exists. Keep the policy in one place: change the stored one, or delete it (DELETE /v1/policies/global) to go back to the config file's."
+}
+
 func limitations(cfg config.Config) []string {
 	out := []string{
 		"Differently does not isolate sandboxes itself: isolation and network egress come from each pool's backend runtime (for example OpenSandbox's Docker, Kubernetes or Fast Sandbox runtime). Each pool's declared isolation is listed in this report and should be checked against the runtime you actually deployed.",
@@ -716,6 +740,9 @@ func (s *Server) trustReport(w http.ResponseWriter, r *http.Request, _ auth.Prin
 	for _, pol := range policies {
 		if pol.Scope == "global" {
 			rep.GlobalPolicy = pol
+			if note := shadowedPolicy(s.Config.Policy, pol); note != "" {
+				rep.Limitations = append(rep.Limitations, note)
+			}
 		} else {
 			rep.ScopedPolicies = append(rep.ScopedPolicies, pol)
 		}

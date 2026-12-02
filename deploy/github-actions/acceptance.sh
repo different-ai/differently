@@ -103,6 +103,23 @@ done
   .pools[] | select(.pool == "opensandbox") | {pool, health}
 ' | tee "$tmp/pool.json"
 jq -e '.health == "healthy"' "$tmp/pool.json" >/dev/null
+# The chart owns the opensandbox pool and the starting policy; the setup file
+# owns templates and tenants. Apply it twice: the second finds nothing to do.
+cat > "$tmp/differently.yaml" <<YAML
+templates:
+  - name: debian
+    images:
+      opensandbox: $sandbox_image
+organizations:
+  - name: ci-setup
+    projects:
+      - name: web
+YAML
+for _ in 1 2; do
+  python3 deploy/github-actions/deploy.py setup --cli "$tmp/differently" --file "$tmp/differently.yaml" |
+    tee "$tmp/setup.json"
+  jq -e '.ok and .toApply == 0 and .blocked == 0' "$tmp/setup.json" >/dev/null
+done
 DIFFERENTLY_API_KEY=$("$tmp/differently" -o json key create ci --key-project "$DIFFERENTLY_PROJECT" \
   --ttl-hours 1 | jq -er '.token')
 verify() {

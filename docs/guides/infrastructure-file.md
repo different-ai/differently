@@ -124,8 +124,11 @@ Creating a cluster is billed by the cloud until you delete it, and takes
 | File | Owns | Commands |
 | --- | --- | --- |
 | `infrastructure.yaml` | Clusters, nodes, the OpenSandbox runtime, ownership labels | `differently cloud diff` and `apply` |
-| Helm values and overrides | The control plane on a cluster | `helm upgrade --install`, the [GitHub Actions kit](../../deploy/github-actions/README.md), or the [install wizard](install-wizard.md)'s export |
-| [`differently.yaml`](setup-file.md) | Pools, policy, templates, organizations, projects, quotas | `differently diff` and `apply` |
+| Helm values and overrides | The control plane on a cluster, the `opensandbox` and `providers.*` pools | `helm upgrade --install`, the [GitHub Actions kit](../../deploy/github-actions/README.md), or the [install wizard](install-wizard.md)'s export |
+| [`differently.yaml`](setup-file.md) | Other pools, the global policy, templates, organizations, projects, quotas | `differently diff` and `apply` |
+
+[Which file owns what](setup-file.md#which-file-owns-what) has the details,
+including the global policy, which a stored one takes over from Helm.
 
 `differently cloud inventory --export` writes what exists, found by the same
 labels, and `--compare` reports drift against a saved copy.

@@ -459,6 +459,41 @@ func TestPolicyDefaultsAreNotDifferences(t *testing.T) {
 	}
 }
 
+// While the server only has its config file's policy, applying one replaces
+// it for good: diff says so then, and not once a policy is stored.
+func TestApplyingAPolicyNamesTheConfigFileItReplaces(t *testing.T) {
+	realServer(t)
+	note := "stops reading the config file's"
+	out := mustCLI(t, "diff", "-f", setup(t, "policy:\n  allowedRegions: [eu-west]\n"))
+	if !strings.Contains(out, note) {
+		t.Fatalf("the first stored policy replaces the config file's:\n%s", out)
+	}
+	mustCLI(t, "apply", "-f", setup(t, "policy:\n  allowedRegions: [eu-west]\n"))
+	if out := mustCLI(t, "diff", "-f", setup(t, "policy:\n  allowedRegions: [us-east]\n")); strings.Contains(out, note) || !strings.Contains(out, "us-east") {
+		t.Fatalf("a stored policy replaces a stored policy:\n%s", out)
+	}
+}
+
+// diff --offline reads the file as diff and apply do, with no server.
+func TestOfflineDiffChecksTheFileWithoutAServer(t *testing.T) {
+	t.Setenv("DIFFERENTLY_URL", "http://127.0.0.1:1")
+	t.Setenv("DIFFERENTLY_API_KEY", "")
+	good := setup(t, "pools:\n  - name: daytona\n    adapter: daytona\n    trust: external\npolicy:\n  external: never\norganizations:\n  - name: acme\n    projects: [{name: web}, {name: api}]\n")
+	if out := mustCLI(t, "diff", "--offline", "-f", good); !strings.Contains(out, "1 pools, 0 templates, the global policy, 1 organizations with 2 projects") {
+		t.Fatalf("offline check:\n%s", out)
+	}
+	for body, want := range map[string]string{
+		"pools:\n  - name: a\n":          "has no adapter",
+		"polciy: {}\n":                   "unknown field",
+		"policy:\n  scope: org:org_1\n":  "global placement policy",
+		"templates:\n  - name: python\n": "says nothing",
+	} {
+		if _, _, err := runCLI(t, "", "diff", "--offline", "-f", setup(t, body)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: got %v, want an error about %s", body, err, want)
+		}
+	}
+}
+
 // The example in the guide is a file the commands read.
 func TestTheGuidesExampleIsAValidSetupFile(t *testing.T) {
 	guide, err := os.ReadFile(filepath.Join("..", "..", "docs", "guides", "setup-file.md"))
