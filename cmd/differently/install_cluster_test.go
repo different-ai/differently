@@ -28,6 +28,8 @@ func clusterFixture(t *testing.T) {
 			return `[{"projectId":"fixture-project","name":"Fixture Project"},{"projectId":"off-project","name":"Off"},{"projectId":"empty-project"},{"projectId":"loose-project"}]`, nil
 		case strings.HasPrefix(command, "gcloud container clusters list --project=off-project"):
 			return "", errors.New("ERROR: (gcloud.container.clusters.list) ResponseError: code=403, message=Kubernetes Engine API has not been used in project off-project before or it is disabled.")
+		case strings.HasPrefix(command, "gcloud container clusters list --project=stale-project"):
+			return "", errors.New("ERROR: (gcloud.container.clusters.list) There was a problem refreshing your current auth tokens: Reauthentication failed.")
 		case strings.HasPrefix(command, "gcloud container clusters list --project=empty-project"):
 			return `[]`, nil
 		case strings.HasPrefix(command, "gcloud container clusters list --project=loose-project"):
@@ -63,6 +65,13 @@ func TestInstallDiscoveryExplainsListFailuresAndOffersFixes(t *testing.T) {
 	}
 	if got := strings.Join(off.Fixes[0].Commands[0], " "); got != "gcloud services enable container.googleapis.com --project=off-project --account=operator@example.test --quiet" {
 		t.Fatalf("enable command: %s", got)
+	}
+	stale := gcp("stale-project")
+	if !stale.SignInExpired || !strings.Contains(stale.Message, "sign-in expired") {
+		t.Fatalf("expired sign-in: %+v", stale)
+	}
+	if off.SignInExpired {
+		t.Fatalf("a disabled API is not an expired sign-in: %+v", off)
 	}
 	empty := gcp("empty-project")
 	if empty.Ready || !strings.Contains(empty.Message, "No running Kubernetes cluster") || !slices.Equal(fixIDs(empty), []string{fixCreate}) {

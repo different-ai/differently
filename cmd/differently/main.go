@@ -34,6 +34,9 @@ type settings struct {
 	// to tie it to. It is not the URL: saving a project must not change which
 	// server the CLI talks to.
 	ProjectURL string `json:"projectUrl,omitempty"`
+	// devKey says APIKey was read from a local dev server's token file,
+	// which a restarted dev server replaces. It is never saved.
+	devKey bool
 }
 
 // defaultURL is where the CLI looks when nothing names a server.
@@ -154,17 +157,34 @@ func load() settings {
 		s.Project = f.Project
 	}
 	override(&s.Project, "DIFFERENTLY_PROJECT", flagProject)
-	// Local dev servers write an operator token; use it for this machine only.
-	if s.APIKey == "" && isLoopbackURL(s.URL) {
-		home, _ := os.UserHomeDir()
-		if b, err := os.ReadFile(filepath.Join(home, ".differently", "dev", "token")); err == nil {
-			s.APIKey = strings.TrimSpace(string(b))
-			if s.Project == "" {
-				s.Project = "prj_default"
-			}
+	return s.withDevToken()
+}
+
+// withDevToken fills in a local dev server's operator token when nothing
+// else gave a key. The token is used for this machine only.
+func (s settings) withDevToken() settings {
+	if s.APIKey != "" || !isLoopbackURL(s.URL) {
+		return s
+	}
+	home, _ := os.UserHomeDir()
+	if b, err := os.ReadFile(filepath.Join(home, ".differently", "dev", "token")); err == nil {
+		s.APIKey, s.devKey = strings.TrimSpace(string(b)), true
+		if s.Project == "" {
+			s.Project = "prj_default"
 		}
 	}
 	return s
+}
+
+// current is s as it stands now, for a long-running command such as the
+// console. A dev server started or restarted after the command began has
+// written a new token; a key from anywhere else is kept as it is.
+func (s settings) current() settings {
+	if s.APIKey != "" && !s.devKey {
+		return s
+	}
+	s.APIKey, s.devKey = "", false
+	return s.withDevToken()
 }
 
 // isLoopbackURL reports whether raw points at this machine: localhost, a

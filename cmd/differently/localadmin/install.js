@@ -449,11 +449,13 @@ async function discover() {
     discovery = status;
     for (const host of discovery.hosts) {
       const card = document.getElementById("host-" + host.platform);
-      const signIn = host.installed
-        ? host.signedIn
-          ? "Signed in"
-          : "Signed out"
-        : "CLI missing";
+      const signIn = !host.installed
+        ? "CLI missing"
+        : host.signInExpired
+          ? "Sign-in expired"
+          : host.signedIn
+            ? "Signed in"
+            : "Signed out";
       card.querySelector("[data-status]").textContent =
         signIn + " · " + (host.ready ? "Ready target" : "Deploy unavailable");
       card.querySelector("[data-account]").textContent = host.identity || "";

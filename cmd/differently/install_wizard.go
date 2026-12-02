@@ -47,9 +47,12 @@ type installTarget struct {
 }
 
 type installHost struct {
-	Platform      string           `json:"platform"`
-	Installed     bool             `json:"installed"`
-	SignedIn      bool             `json:"signedIn"`
+	Platform  string `json:"platform"`
+	Installed bool   `json:"installed"`
+	SignedIn  bool   `json:"signedIn"`
+	// SignInExpired says the CLI still names an account whose sign-in the
+	// cloud no longer accepts.
+	SignInExpired bool             `json:"signInExpired,omitempty"`
 	Ready         bool             `json:"ready"`
 	Account       string           `json:"account,omitempty"`
 	Identity      string           `json:"identity,omitempty"`

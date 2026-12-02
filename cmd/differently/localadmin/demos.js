@@ -408,7 +408,7 @@ async function refreshGallery(preferred = "") {
       recommended.append(card(first, true));
     } else {
       message.textContent = entries.length
-        ? "No demo is ready yet. Demos run on your own pools once they are configured and verified for them."
+        ? "No demo is ready yet. Demos run on your own pools once they are configured and verified for them. You can still launch a sandbox on any pool you have."
         : "This installation offers no demos.";
     }
     const rest = entries.filter((entry) => entry !== first)
@@ -421,7 +421,9 @@ async function refreshGallery(preferred = "") {
   } catch (error) {
     state.hidden = false;
     byID("gallery-empty").hidden = true;
-    message.textContent = error.message;
+    // The launcher's messages are Go errors: a sentence once capitalized.
+    message.textContent = error.message.charAt(0).toUpperCase() + error.message.slice(1) +
+      (/[.!?]$/.test(error.message) ? "" : ".");
   }
 }
 projectChoice.addEventListener("change", () => refreshGallery(projectChoice.value));

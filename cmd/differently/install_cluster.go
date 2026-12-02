@@ -88,6 +88,7 @@ func installListProblem(host *installHost, err error) {
 		host.Message = "Your CLI account cannot list Kubernetes clusters in " + installAccountLabel(*host) + ". Ask for cluster viewer access or choose another destination. The CLI said: " + toolProblem(err)
 	case strings.Contains(lower, "reauthentication") || strings.Contains(lower, "refresh token") || strings.Contains(lower, "az login") || strings.Contains(lower, "expired"):
 		host.Message = "Your CLI sign-in expired. Sign in again, then refresh."
+		host.SignInExpired = true
 	default:
 		host.Message = "Could not list Kubernetes clusters in " + installAccountLabel(*host) + ". The CLI said: " + toolProblem(err)
 	}

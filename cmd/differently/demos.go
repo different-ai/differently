@@ -18,13 +18,15 @@ import (
 
 const demoLabel = "differently.gallery"
 
+// defaultDemos are the cards shown until an installation configures them.
+// The descriptions match examples/gallery/gallery.json.
 var defaultDemos = []api.Demo{
-	{ID: "sample-web", Title: "Open a sample web app"},
-	{ID: "android", Title: "Launch Android"},
-	{ID: "omarchy", Title: "Try Omarchy"},
-	{ID: "doom", Title: "Play DOOM"},
-	{ID: "blender", Title: "Render in Blender"},
-	{ID: "openwork", Title: "Connect to OpenWork"},
+	{ID: "sample-web", Title: "Open a sample web app", Description: "A small web page that shows which pool, region and sandbox served it."},
+	{ID: "android", Title: "Launch Android", Description: "An Android emulator with an original sample app, in your browser."},
+	{ID: "omarchy", Title: "Try Omarchy", Description: "An Arch Linux desktop with Hyprland, streamed to your browser."},
+	{ID: "doom", Title: "Play DOOM", Description: "Freedoom on the Chocolate Doom engine, played in your browser."},
+	{ID: "blender", Title: "Render in Blender", Description: "Render a scene on CPU and download the image."},
+	{ID: "openwork", Title: "Connect to OpenWork", Description: "Use sandboxes from this installation as OpenWork computers."},
 }
 
 type demoStatus struct {
