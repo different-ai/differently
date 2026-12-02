@@ -4,22 +4,47 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Try a sandbox | Differently</title>
+    <link rel="stylesheet" href="/dashboard/style.css" />
+    <link rel="stylesheet" href="/dashboard/summary.css" />
     <link rel="stylesheet" href="/install.css" />
     <link rel="stylesheet" href="/demos.css" />
     <script type="module" src="/demos.js"></script>
+    <script type="module" src="/shell.js"></script>
   </head>
-  <body>
-    <header><a href="/">Differently</a><a href="/">Management</a></header>
+  <body class="wizard" data-page="demos">
+    <aside class="rail">
+      <a class="brand" href="/#summary"><span class="brand-mark" aria-hidden="true"></span>Differently</a>
+      <button type="button" id="menu-toggle" aria-controls="nav" aria-expanded="false" hidden>Menu</button>
+      <nav id="nav" aria-label="Administration" hidden><div id="menu-links"></div></nav>
+    </aside>
     <main>
-      <h1>Try a sandbox</h1>
-      <p class="intro">Launch a short-lived example on an eligible pool or connect an application.</p>
+      <p class="crumb">Local admin <span aria-hidden="true">/</span> <strong>Try a sandbox</strong></p>
+      <div class="ds-header">
+        <div>
+          <h1>Try a sandbox</h1>
+          <p>Launch a short-lived example on an eligible pool or connect an application.</p>
+        </div>
+      </div>
       <label id="demo-project-field" hidden>Project <select id="demo-project"></select></label>
-      <p id="gallery-state" role="status">Checking available demos…</p>
+      <div id="gallery-state" role="status">
+        <p id="gallery-message">Checking available demos…</p>
+        <div id="gallery-empty" class="actions" hidden>
+          <a class="button" href="/install.html">Set up providers</a>
+          <a href="https://different-ai.github.io/differently/docs/guides/demo-launcher/" target="_blank" rel="noopener">How to enable demos</a>
+        </div>
+      </div>
       <section id="recommended" aria-label="Recommended demo" hidden></section>
       <section id="demo-result" aria-labelledby="demo-title" hidden>
-        <h2 id="demo-title" tabindex="-1">Demo</h2>
+        <div class="demo-head">
+          <span id="demo-icon" class="demo-tile" aria-hidden="true"></span>
+          <div>
+            <h2 id="demo-title" tabindex="-1">Demo</h2>
+            <p id="demo-description"></p>
+          </div>
+        </div>
+        <ol id="demo-steps" aria-label="Launch progress" hidden></ol>
         <p id="demo-progress" role="status"></p>
-        <dl id="observed"></dl>
+        <div id="observed"></div>
         <div id="demo-actions"></div>
       </section>
       <details id="gallery" hidden>
