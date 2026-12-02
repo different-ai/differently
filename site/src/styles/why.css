@@ -41,7 +41,8 @@
 .eu-strip li b { color: var(--ink); font-weight: 500; }
 .hero-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 20px; }
 .hero-badges .pill { margin-bottom: 0; }
-.yc-line { margin-top: -10px; }
-.yc-line .yc { margin: 0; }
+.yc-under { margin: 20px 0 0; }
+.yc-under .yc { margin: 0; }
+.yc-under + .lede { margin-top: 20px; }
 .case .btn { margin-top: 0; }
 .hero.why h1 { font-size: clamp(2.25rem, 5.5vw, 3.75rem); }
