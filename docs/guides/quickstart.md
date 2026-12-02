@@ -110,6 +110,14 @@ and the two-cloud web sample.
 For a directory that needs to survive replacement or a move between pools,
 follow the [portable workspace guide](workspaces.md).
 
+## Keep your setup in a file
+
+When you move past a trial, `differently init ~/code/my-infra` writes one
+[project](projects.md) file, `differently.yaml`: the clusters and the
+orchestrator setup, in one file or split into a folder, with credential references only, so it is safe to
+commit. `differently open PATH` picks up an existing one, and `differently
+console` offers both on its first screen.
+
 ## A longer tour
 
 A sandbox you keep, with files, a fork and the placement decision:

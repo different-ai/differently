@@ -65,8 +65,16 @@ func (a *localAdmin) client() *client.Client {
 // setup reads the file and the orchestrator and compares them. It returns
 // the plan too, for apply.
 func (a *localAdmin) setup(ctx context.Context) (setupStatus, []planned) {
-	st := setupStatus{File: a.setupFile, Changes: []planned{}}
-	if _, err := os.Stat(a.setupFile); err != nil {
+	file, err := a.currentSetupFile()
+	st := setupStatus{File: file, Changes: []planned{}}
+	if err != nil {
+		st.Problem = err.Error()
+		return st, nil
+	}
+	if file == "" {
+		return st, nil
+	}
+	if _, err := os.Stat(file); err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			st.Problem = err.Error()
 		}
@@ -75,7 +83,7 @@ func (a *localAdmin) setup(ctx context.Context) (setupStatus, []planned) {
 	st.Exists = true
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	items, err := loadPlan(ctx, a.client(), a.setupFile, false)
+	items, err := loadPlan(ctx, a.client(), file, false)
 	if err != nil {
 		st.Problem = err.Error()
 		return st, nil
@@ -85,7 +93,7 @@ func (a *localAdmin) setup(ctx context.Context) (setupStatus, []planned) {
 	}
 	st.ToApply, st.Blocked, st.Extra = pending(items)
 	// The page shows the path once, above; the sentence names the file alone.
-	st.Summary = summary(items, filepath.Base(a.setupFile), false)
+	st.Summary = summary(items, filepath.Base(file), false)
 	st.Plan = planID(items)
 	return st, items
 }

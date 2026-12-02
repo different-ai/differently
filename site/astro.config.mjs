@@ -48,6 +48,7 @@ export default defineConfig({
           { label: 'Organization onboarding', link: '/docs/guides/organization-onboarding/' },
           { label: 'Hybrid overflow', link: '/docs/guides/hybrid-overflow/' },
           { label: 'Keys and providers', link: '/docs/guides/keys-and-providers/' },
+          { label: 'Keep it in one file', link: '/docs/guides/projects/' },
           { label: 'Keep the setup in a file', link: '/docs/guides/setup-file/' },
           { label: 'Keep the clusters in a file', link: '/docs/guides/infrastructure-file/' },
           { label: 'Portable workspace storage', link: '/docs/guides/workspace-storage/' },

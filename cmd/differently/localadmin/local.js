@@ -2,6 +2,7 @@ import { mountSummary } from "/dashboard/summary.js";
 import { createNavigation } from "/dashboard/navigation.js";
 import { launchWizard } from "./launch.js";
 import { cloudAdmin } from "./cloud.js";
+import { projectPage } from "./project.js";
 const navigation = createNavigation(true);
 let page = "summary";
 const $ = (s) => document.querySelector(s);
@@ -48,6 +49,10 @@ function planTable(changes) {
 function showSetup(s, note) {
   const box = $("#setup");
   const file = `<code>${esc(s.file)}</code>`;
+  if (!s.file && !s.problem) {
+    box.innerHTML = `<div class="notice"><strong>No project is open.</strong> <a href="#project">Open a folder or start a project</a> to compare its <code>differently.yaml</code> with the server.</div>`;
+    return;
+  }
   if (!s.exists && !s.problem) {
     box.innerHTML = `<div class="notice"><strong>No setup file here.</strong> ${file} does not exist.</div>
       <p class="tag">You can inspect <a href="#cloud">Cloud resources</a> without a file. To define orchestrator configuration, create a setup file and select “Look again”. Start <code>differently console</code> in the directory that holds it, or name it with <code>-f</code>.
@@ -96,8 +101,9 @@ async function snapshot() {
 
 const wizard = launchWizard($("#launch"));
 const cloud = cloudAdmin({ table, esc });
+const projects = projectPage({ table, esc });
 function navigate() {
-  const pages = { summary: "Summary", launch: "Launch sandbox", "setup-file": "Setup file", machine: "This machine", cloud: "Cloud resources", "cloud-secrets": "Cloud secrets" };
+  const pages = { summary: "Summary", launch: "Launch sandbox", project: "Project", "setup-file": "Setup file", machine: "This machine", cloud: "Cloud resources", "cloud-secrets": "Cloud secrets" };
   const hash = location.hash.slice(1);
   page = Object.hasOwn(pages, hash) ? hash : "summary";
   $("#place").textContent = pages[page];
@@ -107,6 +113,7 @@ function navigate() {
   navigation.select(page);
   if (page === "summary") mountSummary($("#summary"), snapshot);
   if (page === "setup-file") setup();
+  if (page === "project") projects.open();
   if (page === "machine") machine();
   if (page === "launch") wizard.open();
   if (page === "cloud") cloud.open();
@@ -156,8 +163,13 @@ $("#generate-helm").addEventListener("click", async () => {
 $("#refresh-setup").addEventListener("click", setup);
 $("#refresh-machine").addEventListener("click", machine);
 navigation.update([]);
-if (["#launch", "#setup-file", "#machine", "#cloud", "#cloud-secrets"].includes(location.hash)) {
+if (["#launch", "#project", "#setup-file", "#machine", "#cloud", "#cloud-secrets"].includes(location.hash)) {
   get("/v1/me").then(me => { navigation.update(me.scopes || []); navigation.select(page); }).catch(() => {});
 }
 window.addEventListener("hashchange", navigate);
-navigate();
+// With no project open, the first screen is the project picker.
+if (!location.hash) {
+  projects.hasProject().then((open) => { if (!open) location.hash = "#project"; else navigate(); });
+} else {
+  navigate();
+}

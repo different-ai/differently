@@ -752,6 +752,10 @@ With --offline it only reads and checks the file, with no server: for a
 pull request check before a rollout.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			file, err := projectFile(cmd, "file")
+			if err != nil {
+				return err
+			}
 			noteOldForm(cmd.ErrOrStderr(), file)
 			if offline {
 				return checkApplyFile(cmd.OutOrStdout(), file)
@@ -781,7 +785,7 @@ pull request check before a rollout.`,
 			return nil
 		},
 	}
-	cmd.Flags().StringVarP(&file, "file", "f", defaultApplyFile, "the setup file")
+	cmd.Flags().StringVarP(&file, "file", "f", defaultApplyFile, "the setup file (default: the project's differently.yaml)")
 	cmd.Flags().BoolVar(&prune, "prune", false, "show pools and templates the file does not name as deletions")
 	cmd.Flags().BoolVar(&exitCode, "exit-code", false, "fail when the server does not match the file, for a check in CI")
 	cmd.Flags().BoolVar(&offline, "offline", false, "only check the file, without a server")
@@ -863,8 +867,12 @@ environment variable, a file or a stored secret
 (differently admin secret).`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			noteOldForm(cmd.ErrOrStderr(), file)
 			c := cli()
+			file, err := projectFile(cmd, "file")
+			if err != nil {
+				return err
+			}
+			noteOldForm(cmd.ErrOrStderr(), file)
 			items, err := loadPlan(ctx(), c, file, prune)
 			if err != nil {
 				return err
@@ -899,7 +907,7 @@ environment variable, a file or a stored secret
 			return nil
 		},
 	}
-	cmd.Flags().StringVarP(&file, "file", "f", defaultApplyFile, "the setup file")
+	cmd.Flags().StringVarP(&file, "file", "f", defaultApplyFile, "the setup file (default: the project's differently.yaml)")
 	cmd.Flags().BoolVar(&prune, "prune", false, "also delete pools and templates set through the API that the file does not name")
 	return cmd
 }

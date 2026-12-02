@@ -350,6 +350,10 @@ Two things differ from `apply --add-only`, which only ever adds:
 [Which file owns what](setup-file.md#which-file-owns-what) has the details,
 including the global policy, which a stored one takes over from Helm.
 
+`differently.yaml` version 2 holds this file's cluster, runtime and targets
+next to pools and templates, so one version-controlled [project](projects.md)
+describes the whole installation; `differently init` writes it.
+
 `differently cloud inventory --export` writes what exists, found by the same
 labels, and `--compare` reports drift against a saved copy.
 
