@@ -214,3 +214,71 @@ func TestWorkspaceStorageApplyStopsOnFailure(t *testing.T) {
 		t.Fatalf("expected apply to stop at the first failure: %v", err)
 	}
 }
+
+func TestWorkspaceSoftDeleteDays(t *testing.T) {
+	missing := func(_ context.Context, _ string, args ...string) (string, error) {
+		command := strings.Join(args, " ")
+		switch {
+		case strings.HasPrefix(command, "account show "):
+			return fmt.Sprintf(`{"id":%q,"tenantId":%q,"name":"Test subscription"}`, workspaceSubscription, tenant), nil
+		case strings.HasPrefix(command, "cloud show "):
+			return `{"suffixes":{"storageEndpoint":"core.windows.net"}}`, nil
+		case strings.HasPrefix(command, "projects describe "):
+			return `{"projectId":"storage-project","projectNumber":"123456"}`, nil
+		}
+		return "[]", nil
+	}
+	azure := WorkspaceStorageRequest{
+		Storage: config.WorkspaceConfig{Driver: "azure", Bucket: "workspaces", Prefix: "portable", Region: "eastus"},
+		Scope:   workspaceSubscription, Group: "storage", Account: "workspaceacct", Identity: "default", Principal: principal, Create: true,
+	}
+	gcs := WorkspaceStorageRequest{
+		Storage: config.WorkspaceConfig{Driver: "gcs", Bucket: "private-bucket", Prefix: "portable", Region: "us-central1", Signer: signer},
+		Scope:   "storage-project", Identity: "adc", Create: true,
+	}
+	days := func(n int) *int { return &n }
+	for _, c := range []struct {
+		name string
+		req  WorkspaceStorageRequest
+		days *int
+		want string // a planned argument; empty means no soft-delete action
+		note string
+		fail bool
+	}{
+		{name: "azure default", req: azure, want: "--delete-retention-days 7", note: "7 days of soft delete"},
+		{name: "azure custom", req: azure, days: days(30), want: "--delete-retention-days 30", note: "30 days of soft delete"},
+		{name: "azure off", req: azure, days: days(0), note: "no soft delete"},
+		{name: "azure too long", req: azure, days: days(366), fail: true},
+		{name: "gcs default", req: gcs, want: "--soft-delete-duration=7d", note: "7 days of soft delete"},
+		{name: "gcs custom", req: gcs, days: days(30), want: "--soft-delete-duration=30d", note: "30 days of soft delete"},
+		{name: "gcs off", req: gcs, days: days(0), want: "--soft-delete-duration=0d", note: "no soft delete"},
+		{name: "gcs too short", req: gcs, days: days(3), fail: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			c.req.SoftDeleteDays = c.days
+			plan, err := (&WorkspaceStorage{run: missing}).Plan(t.Context(), c.req)
+			if c.fail {
+				if err == nil {
+					t.Fatal("an out-of-range soft delete was accepted")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var softDelete []string
+			for _, a := range plan.Actions {
+				command := strings.Join(a.Args, " ")
+				if strings.Contains(command, "delete-retention") || strings.Contains(command, "soft-delete") {
+					softDelete = append(softDelete, command)
+				}
+			}
+			if c.want == "" && len(softDelete) != 0 || c.want != "" && (len(softDelete) != 1 || !strings.Contains(softDelete[0], c.want)) {
+				t.Fatalf("soft-delete commands %q, want %q", softDelete, c.want)
+			}
+			if !strings.Contains(strings.Join(plan.Retention, " "), c.note) {
+				t.Fatalf("retention %q does not say %q", plan.Retention, c.note)
+			}
+		})
+	}
+}

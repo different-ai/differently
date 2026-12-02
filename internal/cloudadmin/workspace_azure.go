@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"strconv"
 	"strings"
 )
 
@@ -35,6 +36,10 @@ func (m *WorkspaceStorage) azureWorkspace(ctx context.Context, r WorkspaceStorag
 	}
 	if r.Identity != "workload" && r.Identity != "default" {
 		return errors.New("Azure identity must be workload or default")
+	}
+	softDelete := r.softDeleteDays()
+	if softDelete < 0 || softDelete > 365 {
+		return errors.New("Azure blob soft delete must be 0 (off) or 1 to 365 days")
 	}
 	var account struct{ ID, Name, TenantID string }
 	args := []string{"account", "show"}
@@ -91,13 +96,15 @@ func (m *WorkspaceStorage) azureWorkspace(ctx context.Context, r WorkspaceStorag
 			"--kind", "StorageV2", "--min-tls-version", "TLS1_2", "--https-only", "true",
 			"--allow-blob-public-access", "false", "--allow-shared-key-access", "false",
 		}, resource...)...)
-		// Matches the seven days of soft delete a new GCS bucket gets, so a
-		// deleted or overwritten workspace object is recoverable on both clouds.
-		p.action("Enable seven days of blob soft delete", "az", append([]string{
-			"storage", "account", "blob-service-properties", "update", "--account-name", r.Account,
-			"--enable-delete-retention", "true", "--delete-retention-days", "7",
-		}, resource...)...)
-		p.Retention = append(p.Retention, "New Azure account has seven days of blob soft delete, with no immutability or lifecycle expiry. A subsequent plan displays the account policies.")
+		// The same default as a new GCS bucket, so a deleted or overwritten
+		// workspace object is recoverable for the same time on both clouds.
+		if softDelete > 0 {
+			p.action(fmt.Sprintf("Enable blob soft delete for %d days", softDelete), "az", append([]string{
+				"storage", "account", "blob-service-properties", "update", "--account-name", r.Account,
+				"--enable-delete-retention", "true", "--delete-retention-days", strconv.Itoa(softDelete),
+			}, resource...)...)
+		}
+		p.Retention = append(p.Retention, "New Azure account has "+softDeleteNote(softDelete)+", with no immutability or lifecycle expiry. A subsequent plan displays the account policies.")
 	}
 	p.Storage.AzureIdentity = r.Identity
 	p.Storage.Region = p.Location
