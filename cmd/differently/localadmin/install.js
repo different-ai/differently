@@ -155,7 +155,7 @@ function renderFixes(element, host) {
         identity: host.identity || "",
         fix: fix.id,
       };
-      if (fix.id === "connect-cluster") {
+      if (fix.id === "connect-cluster" || fix.id === "install-opensandbox") {
         request.cluster = fix.cluster;
         request.location = fix.location;
       }
@@ -417,8 +417,8 @@ function describeRuntime() {
   const missing = target.selectedOptions[0]?.dataset.runtime === "missing";
   note.hidden = !(missing && chosen("execution") === "opensandbox");
   note.textContent =
-    "This cluster has no OpenSandbox server yet (service opensandbox-server in namespace opensandbox-system). " +
-    "Install OpenSandbox there first (see the Kubernetes guide), or choose Daytona or Freestyle as the primary pool.";
+    "This cluster has no OpenSandbox server yet. Use Install OpenSandbox above, " +
+    "or choose Daytona or Freestyle as the primary pool.";
 }
 
 function describeKVM() {

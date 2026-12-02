@@ -1,6 +1,6 @@
 ---
 name: install-wizard
-description: Change or debug Differently's install wizard (`differently setup install`) and its cloud-readiness steps — enabling the GKE API, registering AKS, installing the GKE auth plugin, connecting kubectl, creating clusters — or turn a new setup blocker people hit into a step the wizard takes for them. Use when someone reports a wizard error such as "Could not list Kubernetes clusters", "Deploy unavailable" or a missing prerequisite, or asks the wizard to set something up.
+description: Change or debug Differently's install wizard (`differently setup install`) and its cloud-readiness steps — enabling the GKE API, registering AKS, installing the GKE auth plugin, connecting kubectl, creating clusters, installing OpenSandbox — or turn a new setup blocker people hit into a step the wizard takes for them. Use when someone reports a wizard error such as "Could not list Kubernetes clusters", "Deploy unavailable" or a missing prerequisite, or asks the wizard to set something up.
 ---
 
 # Install wizard: remove the blocker, don't report it
@@ -16,9 +16,10 @@ do: billing, permissions someone else grants, an expired sign-in.
 | --- | --- |
 | Discovery per cloud (`installCloudHost`), plan, deploy | `cmd/differently/install_wizard.go` |
 | Readiness steps (`installFix`), failure classification, `prepare` CLI, `/local/install/fix` routes | `cmd/differently/install_cluster.go` |
+| Install OpenSandbox (`openSandboxSteps`, pinned images, values) | `cmd/differently/install_opensandbox.go`, charts vendored in `deploy/opensandbox` |
 | Other routes (status, review, deploy, login, job) | `cmd/differently/console_install.go` |
 | Page | `cmd/differently/localadmin/install.{html,js,css}` (`renderFixes`, `pollFix`) |
-| Tests | `install_cluster_test.go` (`clusterFixture`), `install_wizard_test.go` (`installFixture`) |
+| Tests | `install_cluster_test.go` (`clusterFixture`), `install_opensandbox_test.go` (real `helm template` render; opt-in live install), `install_wizard_test.go` (`installFixture`) |
 | User guide | `docs/guides/install-wizard.md` (table under "Get a cloud ready from the wizard") |
 | Agent guide | `docs/guides/agents.md` (Task C), served as `/agents.txt` |
 
@@ -37,8 +38,11 @@ test.
    same cluster and location). Inputs the user types (cluster name, location,
    resource group) are checked against the regexes at the top of
    `install_cluster.go`, and nothing they type may begin with `-`.
-3. The server builds every command. The request type has no command field and
-   the decoder rejects unknown fields; keep it that way.
+3. The server builds every command, and `runInstallFix` takes the program
+   from the `installFixTools` allowlist (CodeQL flags anything else). The
+   request type has no command field and the decoder rejects unknown fields;
+   keep it that way. Secrets go through standard input (`installStep.Input`)
+   with a `Show` line for review, never through arguments.
 4. Steps run in the background as `installWizardSession.fix`; the page polls
    `GET /local/install/fix` and rediscovers when a step finishes, so the next
    step (or the new target) shows up by itself.
@@ -75,10 +79,19 @@ and say in the PR and in `install-wizard.md`'s Verification table what ran
 for real and what only ran against fakes. Then follow AGENTS.md: `make verify`,
 a PR against `pre-release`.
 
+## Upgrading OpenSandbox
+
+Follow `deploy/opensandbox/README.md`: copy the three charts from the new
+commit, take the image digests from that release's BOM, update
+`openSandboxRelease`, and run `go test ./cmd/differently -run OpenSandbox`
+(the render test needs Helm). A live check is
+`DIFFERENTLY_LIVE_OPENSANDBOX_CONTEXT=CONTEXT go test ./cmd/differently -run TestLiveInstallOpenSandbox -v`
+against a cluster the owner approved.
+
 ## Not done yet
 
-The wizard does not install OpenSandbox in a cluster. It only reports
-`target.runtime == "missing"`. Installing it needs OpenSandbox's charts at a
-pinned commit (see `deploy/demo/cross-cloud/install` and
-`docs/deploy/kubernetes.md` step 2) and creating the runtime Secret. That is
-the next blocker worth turning into a step.
+- The plan does not set `opensandbox.lineEndings: kept`, which the docs say
+  execd `release-1.2.0` needs. The adapter then strips trailing line endings
+  from exec output.
+- Fast Sandbox (microVM) installs, a snapshot registry for pause, and egress
+  restrictions for sandboxes are not set up by the wizard.
