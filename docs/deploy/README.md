@@ -20,9 +20,10 @@ contexts, a sandbox runtime on the current context and a local Docker daemon;
 it does not list Azure resources yet.
 
 To keep the clusters themselves in your repository, describe them once in
-`infrastructure.yaml` with a target per Google Cloud project or Azure
-subscription, and let `differently cloud diff` and `differently cloud apply`
-create what is missing: the GKE or AKS cluster, the kubectl context and
+`infrastructure.yaml` with a target per Google Cloud project, Azure
+subscription or AWS account, and let `differently cloud diff` and
+`differently cloud apply` create what is missing: the GKE, AKS or EKS
+cluster, the kubectl context and
 OpenSandbox. [Keep the clusters in a file](../guides/infrastructure-file.md)
 
 ### Check your deployment

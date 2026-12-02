@@ -140,6 +140,8 @@ type clusterShape struct {
 	Labels map[string]string
 	// CreateGroup creates (or updates) the Azure resource group first.
 	CreateGroup bool
+	// Context names the Azure kubectl context; default: the cluster name.
+	Context string
 }
 
 // clusterCreateCommands builds the create sequence for either cloud from one
@@ -167,11 +169,15 @@ func clusterCreateCommands(host installHost, shape clusterShape) [][]string {
 			commands = append(commands, withTags([]string{"az", "group", "create", "--name", shape.Group, "--location", shape.Location,
 				"--subscription", host.Account, "--output", "none", "--only-show-errors"}))
 		}
+		connect := installConnectCommand(host, shape.Name, shape.Location, shape.Group)
+		if shape.Context != "" {
+			connect = append(connect, "--context", shape.Context)
+		}
 		return append(commands,
 			withTags([]string{"az", "aks", "create", "--resource-group", shape.Group, "--name", shape.Name, "--location", shape.Location, "--subscription", host.Account,
 				"--node-count", strconv.Itoa(nodes), "--node-vm-size", machine, "--network-plugin", "azure", "--network-plugin-mode", "overlay",
 				"--network-dataplane", "cilium", "--no-ssh-key", "--output", "none", "--only-show-errors"}),
-			installConnectCommand(host, shape.Name, shape.Location, shape.Group),
+			connect,
 		)
 	}
 	create := []string{"gcloud", "container", "clusters", "create", shape.Name, "--location=" + shape.Location, "--project=" + host.Account, "--account=" + host.Identity,

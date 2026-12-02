@@ -108,7 +108,8 @@ that covers it, and say in the PR what did not run.
   needs the owner's OK. `differently cloud diff` and `apply`
   (`cmd/differently/infra.go`, [guide](docs/guides/infrastructure-file.md))
   build the same create and OpenSandbox commands (`clusterCreateCommands`)
-  from `infrastructure.yaml`, one shape for every target; apply only adds,
+  from `infrastructure.yaml`, one shape for every target (EKS through an
+  `eksctl` ClusterConfig on stdin); apply only adds,
   never resizes or deletes. The `install-wizard` skill in `.claude/skills` has
   the recipe.
 - The setup file: `cmd/differently/apply.go` and `apply_tenancy.go`

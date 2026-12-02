@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"sigs.k8s.io/yaml"
 )
 
 // fakeClouds is a small stateful stand-in for gcloud, az, kubectl and helm:
@@ -24,18 +27,21 @@ type fakeClouds struct {
 	ran      []string
 	// readErr makes reads for an account fail with this text.
 	readErr map[string]string
+	// awsAccount is the account aws sts reports.
+	awsAccount string
+	stdin      map[string]string // command prefix -> what it read
 }
 
 func newFakeClouds(t *testing.T) *fakeClouds {
 	t.Helper()
 	f := &fakeClouds{clusters: map[string]map[string]any{}, groups: map[string]bool{}, contexts: map[string]string{},
-		runtimes: map[string]bool{}, readErr: map[string]string{}}
+		runtimes: map[string]bool{}, readErr: map[string]string{}, awsAccount: "123456789012", stdin: map[string]string{}}
 	oldLook, oldRun, oldExec := toolLook, toolRun, runInstallCommand
 	t.Cleanup(func() { toolLook, toolRun, runInstallCommand = oldLook, oldRun, oldExec })
 	toolLook = func(name string) (string, error) { return "/tool/" + name, nil }
 	toolRun = func(_ context.Context, name string, args ...string) (string, error) { return f.read(name, args) }
-	runInstallCommand = func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
-		return nil, f.change(name, args)
+	runInstallCommand = func(_ context.Context, input []byte, name string, args ...string) ([]byte, error) {
+		return nil, f.change(name, args, input)
 	}
 	return f
 }
@@ -61,6 +67,25 @@ func (f *fakeClouds) read(name string, args []string) (string, error) {
 		return "", errors.New(problem)
 	}
 	switch {
+	case strings.HasPrefix(command, "aws sts get-caller-identity"):
+		return `{"Account":"` + f.awsAccount + `","Arn":"arn:aws:iam::` + f.awsAccount + `:user/operator"}`, nil
+	case strings.HasPrefix(command, "aws eks describe-cluster "):
+		if c, ok := f.clusters["aws/"+flag(args, "--region")+"/"+flag(args, "--name")]; ok {
+			raw, _ := json.Marshal(map[string]any{"cluster": c["cluster"]})
+			return string(raw), nil
+		}
+		return "", errors.New("An error occurred (ResourceNotFoundException) when calling the DescribeCluster operation: No cluster found for name: differently.")
+	case strings.HasPrefix(command, "aws eks list-nodegroups "):
+		c := f.clusters["aws/"+flag(args, "--region")+"/"+flag(args, "--cluster-name")]
+		raw, _ := json.Marshal(map[string]any{"nodegroups": []string{"differently"}})
+		if c == nil {
+			raw = []byte(`{"nodegroups":[]}`)
+		}
+		return string(raw), nil
+	case strings.HasPrefix(command, "aws eks describe-nodegroup "):
+		c := f.clusters["aws/"+flag(args, "--region")+"/"+flag(args, "--cluster-name")]
+		raw, _ := json.Marshal(map[string]any{"nodegroup": c["nodegroup"]})
+		return string(raw), nil
 	case command == "gcloud config get-value account":
 		return "operator@example.test\n", nil
 	case strings.HasPrefix(command, "gcloud container clusters describe "):
@@ -97,12 +122,54 @@ func (f *fakeClouds) read(name string, args []string) (string, error) {
 	return "", errors.New("unexpected read: " + command)
 }
 
-func (f *fakeClouds) change(name string, args []string) error {
+func (f *fakeClouds) change(name string, args []string, input []byte) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	command := name + " " + strings.Join(args, " ")
 	f.ran = append(f.ran, command)
 	switch {
+	case strings.HasPrefix(command, "eksctl create cluster -f - "):
+		f.stdin["eksctl create cluster"] = string(input)
+		var cfg struct {
+			Metadata struct {
+				Name, Region string
+				Tags         map[string]string
+			}
+			ManagedNodeGroups []struct {
+				InstanceType    string `json:"instanceType"`
+				DesiredCapacity int    `json:"desiredCapacity"`
+			} `json:"managedNodeGroups"`
+		}
+		if err := yaml.Unmarshal(input, &cfg); err != nil || len(cfg.ManagedNodeGroups) != 1 {
+			return errors.New("eksctl: unreadable ClusterConfig")
+		}
+		name := cfg.Metadata.Name
+		f.clusters["aws/"+cfg.Metadata.Region+"/"+name] = map[string]any{
+			"cluster": map[string]any{"arn": "arn:aws:eks:" + cfg.Metadata.Region + ":" + f.awsAccount + ":cluster/" + name, "status": "ACTIVE",
+				"endpoint": "https://" + name + ".eks.test", "tags": cfg.Metadata.Tags},
+			"nodegroup": map[string]any{"instanceTypes": []string{cfg.ManagedNodeGroups[0].InstanceType},
+				"scalingConfig": map[string]any{"desiredSize": cfg.ManagedNodeGroups[0].DesiredCapacity}},
+		}
+	case strings.HasPrefix(command, "aws eks update-kubeconfig "):
+		f.contexts[flag(args, "--alias")] = flag(args, "--name") + ".eks.test"
+	case strings.HasPrefix(command, "aws eks tag-resource "):
+		arn := flag(args, "--resource-arn")
+		for key, c := range f.clusters {
+			cluster, _ := c["cluster"].(map[string]any)
+			if cluster == nil || cluster["arn"] != arn {
+				continue
+			}
+			tags, _ := cluster["tags"].(map[string]string)
+			if tags == nil {
+				tags = map[string]string{}
+			}
+			for _, pair := range strings.Split(flag(args, "--tags"), ",") {
+				k, v, _ := strings.Cut(pair, "=")
+				tags[k] = v
+			}
+			cluster["tags"] = tags
+			f.clusters[key] = c
+		}
 	case strings.HasPrefix(command, "gcloud container clusters create "):
 		project, location := flag(args, "--project"), flag(args, "--location")
 		labels := map[string]string{}
@@ -148,7 +215,7 @@ func (f *fakeClouds) change(name string, args []string) error {
 			"location": flag(args, "--location"), "provisioningState": "Succeeded", "fqdn": cluster + ".aks.test", "tags": tags,
 			"agentPoolProfiles": []any{map[string]any{"vmSize": flag(args, "--node-vm-size"), "count": 2}}}
 	case strings.HasPrefix(command, "az aks get-credentials "):
-		f.contexts[flag(args, "--name")] = flag(args, "--name") + ".aks.test"
+		f.contexts[cmp.Or(flag(args, "--context"), flag(args, "--name"))] = flag(args, "--name") + ".aks.test"
 	case strings.HasPrefix(command, "helm upgrade --install opensandbox-server "):
 		f.runtimes[flag(args, "--kube-context")] = true
 	}
@@ -182,6 +249,12 @@ targets:
     location: eastus
 `
 
+const threeClouds = twoClouds + `  - name: aws
+    cloud: aws
+    account: "123456789012"
+    location: us-east-1
+`
+
 func TestInfraFileDefaultsAndRefusals(t *testing.T) {
 	f, err := readInfraFile(writeInfra(t, twoClouds))
 	if err != nil {
@@ -195,7 +268,11 @@ func TestInfraFileDefaultsAndRefusals(t *testing.T) {
 		"version: 2\ninstallation: x1\ntargets: []":                                                                                                               "version",
 		"version: 1\ninstallation: Bad_Name\n":                                                                                                                    "installation",
 		"version: 1\ninstallation: ok\nextra: true":                                                                                                               "unknown field",
-		"version: 1\ninstallation: ok\ntargets: [{name: a1, cloud: aws, account: x, location: us-east-1}]":                                                        "gcp or azure",
+		"version: 1\ninstallation: ok\ntargets: [{name: a1, cloud: oracle, account: x, location: us-east-1}]":                                                     "gcp, azure or aws",
+		"version: 1\ninstallation: ok\ntargets: [{name: a1, cloud: aws, account: x, location: us-east-1}]":                                                        "12-digit",
+		"version: 1\ninstallation: ok\ntargets: [{name: a1, cloud: aws, account: \"123456789012\", location: eastus}]":                                            "AWS region",
+		"version: 1\ninstallation: ok\ntargets: [{name: a1, cloud: gcp, account: x, location: us-east1, profile: p}]":                                             "AWS targets",
+		"version: 1\ninstallation: ok\ntargets: [{name: a1, cloud: gcp, account: x, location: us-east1}, {name: b1, cloud: gcp, account: x, location: us-east1}]": "same cluster",
 		"version: 1\ninstallation: ok\ntargets: [{name: a1, cloud: gcp, account: x, location: --project=evil}]":                                                   "location",
 		"version: 1\ninstallation: ok\ntargets: [{name: a1, cloud: gcp, account: -x, location: us-east1}]":                                                        "account",
 		"version: 1\ninstallation: ok\ntargets: [{name: a1, cloud: gcp, account: x, location: us-east1, resourceGroup: g}]":                                       "Azure targets",
@@ -294,7 +371,7 @@ func TestInfraAdoptsAnExistingClusterWithoutChangingItsShape(t *testing.T) {
 		descriptions = append(descriptions, a.Description)
 	}
 	if len(azure.Actions) != 3 || !strings.HasPrefix(descriptions[0], "Add the ownership labels") || !strings.HasPrefix(descriptions[1], "Connect kubectl") ||
-		azure.Actions[2].OpenSandbox != "differently" {
+		azure.Actions[2].OpenSandbox != "differently-azure" {
 		t.Fatalf("actions: %v", descriptions)
 	}
 	tag := strings.Join(azure.Actions[0].Commands[0], " ")
@@ -310,6 +387,100 @@ func TestInfraAdoptsAnExistingClusterWithoutChangingItsShape(t *testing.T) {
 				t.Fatalf("apply changed an existing cluster's shape or group: %s", command)
 			}
 		}
+	}
+}
+
+// The same shape on EKS: eksctl reads a ClusterConfig with the file's size,
+// count and labels, and kubectl gets a context named for the target, so two
+// targets never share one.
+func TestInfraCreatesTheSameShapeOnEKS(t *testing.T) {
+	clouds := newFakeClouds(t)
+	f, err := readInfraFile(writeInfra(t, threeClouds))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := planInfra(t.Context(), f, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	contexts := map[string]bool{}
+	for _, target := range plan.Targets {
+		contexts[target.Context] = true
+	}
+	if len(contexts) != 3 {
+		t.Fatalf("each target gets its own kubectl context: %v", contexts)
+	}
+	aws := plan.Targets[2]
+	if aws.Status != "missing" || aws.Context != "differently-aws" || len(aws.Actions) != 2 {
+		t.Fatalf("EKS plan: %+v", aws)
+	}
+	create := aws.Actions[0]
+	if got := strings.Join(create.Commands[0], " "); got != "eksctl create cluster -f - --region us-east-1" {
+		t.Fatalf("eksctl command: %s", got)
+	}
+	config := create.Stdin[0]
+	for _, want := range []string{"instanceType: m6i.xlarge", "desiredCapacity: 2", "enableNetworkPolicy", "differently-installation: sandbox-eu", "withOIDC: true", "region: us-east-1"} {
+		if !strings.Contains(config, want) {
+			t.Fatalf("ClusterConfig lacks %q:\n%s", want, config)
+		}
+	}
+	var out bytes.Buffer
+	writeInfraPlan(&out, plan)
+	if !strings.Contains(out.String(), "        | ") || !strings.Contains(out.String(), "instanceType: m6i.xlarge") {
+		t.Fatalf("the review shows what eksctl reads:\n%s", out.String())
+	}
+	if err := applyInfra(t.Context(), plan, func(string) {}); err != nil {
+		t.Fatal(err)
+	}
+	if clouds.stdin["eksctl create cluster"] != config {
+		t.Fatal("eksctl did not read the reviewed ClusterConfig")
+	}
+	again, err := planInfra(t.Context(), f, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.pending() {
+		t.Fatalf("a second diff after apply should be empty: %+v", again)
+	}
+
+	// An EKS cluster made elsewhere gets the missing tag added, never replaced.
+	clouds.clusters["aws/us-east-1/differently"]["cluster"].(map[string]any)["tags"] = map[string]string{"team": "platform", "managed-by": "differently"}
+	plan, err = planInfra(t.Context(), f, "aws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Targets[0].Actions) == 0 {
+		t.Fatalf("missing tag not planned: %+v", plan.Targets[0])
+	}
+	if tag := strings.Join(plan.Targets[0].Actions[0].Commands[0], " "); tag != "aws eks tag-resource --resource-arn arn:aws:eks:us-east-1:123456789012:cluster/differently --tags differently-installation=sandbox-eu --region us-east-1" {
+		t.Fatalf("tag command: %s", tag)
+	}
+}
+
+// A profile signed in to another account would create the cluster there.
+func TestInfraRefusesTheWrongAWSAccount(t *testing.T) {
+	clouds := newFakeClouds(t)
+	clouds.awsAccount = "999999999999"
+	f, err := readInfraFile(writeInfra(t, threeClouds))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := planInfra(t.Context(), f, "aws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if aws := plan.Targets[0]; aws.Status != "unknown" || len(aws.Actions) != 0 || !strings.Contains(aws.Problem, "signed in to account 999999999999, not 123456789012") {
+		t.Fatalf("wrong account: %+v", aws)
+	}
+	clouds.awsAccount = "123456789012"
+	toolLook = func(name string) (string, error) {
+		if name == "eksctl" {
+			return "", errors.New("missing")
+		}
+		return "/tool/" + name, nil
+	}
+	if plan, _ := planInfra(t.Context(), f, "aws"); len(plan.Targets[0].Actions) != 0 || !strings.Contains(plan.Targets[0].Problem, "eksctl") {
+		t.Fatalf("without eksctl: %+v", plan.Targets[0])
 	}
 }
 

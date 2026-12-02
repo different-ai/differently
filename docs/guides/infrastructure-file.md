@@ -12,10 +12,12 @@ differently cloud apply               # print the steps
 differently cloud apply --yes         # run them
 ```
 
-Both commands use the `gcloud` and `az` sign-ins on your machine, the same
-ones the [install wizard](install-wizard.md) uses, and build the same
-commands as its **Create a Kubernetes cluster** and **Install OpenSandbox**
-steps. No Differently server is needed. Applying the same file again changes
+Both commands use the `gcloud`, `az` and `aws` sign-ins on your machine. For
+Google Cloud and Azure they build the same commands as the
+[install wizard](install-wizard.md)'s **Create a Kubernetes cluster** and
+**Install OpenSandbox** steps. Creating an EKS cluster also needs
+[`eksctl`](https://eksctl.io), which makes the VPC, IAM roles and node group
+an EKS cluster needs. No Differently server is needed. Applying the same file again changes
 nothing, so the file can live in your repository next to
 [`differently.yaml`](setup-file.md) and the Helm values.
 
@@ -53,6 +55,11 @@ targets:
     location: eastus
     resourceGroup: differently     # default: the cluster name
     # machineType: Standard_D4as_v5  # replaces the size class on this target
+  - name: aws
+    cloud: aws
+    account: "123456789012"        # AWS account ID, quoted
+    location: us-east-1            # a region
+    # profile: prod                # aws CLI profile; default: the CLI's own choice
 ```
 
 A copy to start from is in
@@ -60,31 +67,37 @@ A copy to start from is in
 
 Size classes map to each cloud's machine type:
 
-| Size | Google Cloud | Azure |
-| --- | --- | --- |
-| `small` | `e2-standard-2` | `Standard_D2s_v5` |
-| `standard` | `e2-standard-4` | `Standard_D4s_v5` |
-| `large` | `e2-standard-8` | `Standard_D8s_v5` |
+| Size | Google Cloud | Azure | AWS |
+| --- | --- | --- | --- |
+| `small` | `e2-standard-2` | `Standard_D2s_v5` | `m6i.large` |
+| `standard` | `e2-standard-4` | `Standard_D4s_v5` | `m6i.xlarge` |
+| `large` | `e2-standard-8` | `Standard_D8s_v5` | `m6i.2xlarge` |
 
 `machineType` on a target replaces the class there, for example when a size
 is out of quota in a region. Unknown fields are errors. Every value that
 reaches a command line is checked against a fixed pattern, and none may begin
-with `-`.
+with `-`. Two targets may not name the same cluster, and `profile` belongs
+only on AWS targets.
 
 What each cloud gets:
 
-| | Google Cloud | Azure |
-| --- | --- | --- |
-| Cluster | GKE Standard, regular release channel, Dataplane V2 (NetworkPolicy), Workload Identity | AKS, Azure CNI overlay with Cilium (NetworkPolicy), no SSH key |
-| Before creating | Turns on the Kubernetes Engine API | Registers `Microsoft.ContainerService`; creates the resource group only if it does not exist |
-| Ownership | GKE resource labels | Tags on the cluster, and on the resource group when apply creates it |
-| kubectl context | `gke_PROJECT_LOCATION_NAME` | the cluster name |
-| Node count | per zone: a regional cluster has `count` nodes in each of its zones | total |
+| | Google Cloud | Azure | AWS |
+| --- | --- | --- | --- |
+| Cluster | GKE Standard, regular release channel, Dataplane V2 (NetworkPolicy), Workload Identity | AKS, Azure CNI overlay with Cilium (NetworkPolicy), no SSH key | EKS through `eksctl create cluster -f -`: a managed node group named `differently`, an IAM OIDC provider (for IRSA), the VPC CNI add-on with network policy on |
+| Before creating | Turns on the Kubernetes Engine API | Registers `Microsoft.ContainerService`; creates the resource group only if it does not exist | Checks that `aws sts get-caller-identity` reports the target's account |
+| Ownership | GKE resource labels | Tags on the cluster, and on the resource group when apply creates it | Tags on the cluster and the node group |
+| kubectl context | `gke_PROJECT_LOCATION_NAME` | `CLUSTER-TARGET`, for example `differently-azure` | `CLUSTER-TARGET`, for example `differently-aws` |
+| Node count | per zone: a regional cluster has `count` nodes in each of its zones | total | total (minimum, desired and maximum) |
+
+Apply prints the ClusterConfig eksctl reads under its command, so the plan
+you review is what eksctl gets. eksctl creates a new VPC for the cluster;
+using an existing VPC is not supported yet.
 
 ## What diff reads and apply does
 
 For each target, diff describes the cluster with `gcloud container clusters
-describe` or `az aks show` and reports one of three states:
+describe`, `az aks show` or `aws eks describe-cluster` (and its node groups)
+and reports one of three states:
 
 - **missing:** apply creates the cluster with the file's shape and labels,
   connects kubectl to it and, with `runtime.opensandbox`, installs
@@ -99,8 +112,9 @@ describe` or `az aks show` and reports one of three states:
   labelled for another `differently-installation` is left alone entirely:
   diff reports it and apply does nothing there.
 - **unknown:** the cloud did not answer in a way diff can act on: an
-  expired sign-in, missing permission, billing that is off, or a cluster
-  still provisioning or in an error state. Diff says which, and apply does
+  expired sign-in, missing permission, billing that is off, an `aws` CLI
+  signed in to another account than the target's, or a cluster still
+  provisioning or in an error state. Diff says which, and apply does
   nothing for that target.
 
 **Apply never resizes, replaces or deletes anything.** When a present cluster's
@@ -135,8 +149,9 @@ labels, and `--compare` reports drift against a saved copy.
 
 ## What it does not cover yet
 
-- AWS, on-premises and VM layouts such as [Azure VMs](../deploy/azure-vms.md)
-  and [Google Cloud VMs](../deploy/gcp-vms.md).
+- On-premises and VM layouts such as [Azure VMs](../deploy/azure-vms.md),
+  [Google Cloud VMs](../deploy/gcp-vms.md) and [AWS EC2](../deploy/aws-vms.md).
+- An existing VPC, private endpoints or Fargate for EKS.
 - KVM node pools for Fast Sandbox microVMs.
 - Managed databases, registries and secret stores. The default control plane
   uses SQLite on a persistent volume and needs none of them.
@@ -150,5 +165,6 @@ labels, and `--compare` reports drift against a saved copy.
 | Plans and idempotence | Tests against a stateful fake of `gcloud`, `az`, `kubectl` and `helm`: two missing clusters planned and created with the same shape and labels, then a second diff empty and a second apply running nothing. |
 | Existing clusters | Tests: a regional GKE cluster matched per-zone counts; a cluster labelled for another installation was left alone and a conflicting `managed-by` label kept; an AKS cluster with another size and count reported as drift, labels merged, kubectl connected and OpenSandbox installed, and no resize, scale, group create or delete command ran. |
 | Unreadable targets | Tests: a permission error reported with nothing applied; an unregistered AKS subscription planned with the registration first. |
+| EKS | Tests against a fake of `aws` and `eksctl`: a missing cluster planned with the ClusterConfig shown for review, created from exactly that ClusterConfig, then a second diff empty; a missing tag added with `aws eks tag-resource` and other tags kept; an `aws` CLI signed in to another account, and a missing `eksctl`, reported with nothing applied; three targets got three kubectl contexts. Neither `aws` nor `eksctl` was installed here, so the command lines were checked against their documentation, not run. |
 | Real clouds, read only | On 2026-12-02 `differently cloud diff` read a real Azure subscription and reported a missing cluster with its create sequence, and reported an expired Google Cloud sign-in in the wizard's words. |
-| Real clouds, apply | Not run: it creates billable clusters. The commands are the install wizard's, whose create step has also not yet run against a real cloud ([verification](install-wizard.md#verification)). |
+| Real clouds, apply | Not run on any cloud: it creates billable clusters. The commands are the install wizard's, whose create step has also not yet run against a real cloud ([verification](install-wizard.md#verification)). |

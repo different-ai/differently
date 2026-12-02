@@ -1,4 +1,5 @@
-# One cluster shape on Google Cloud and Azure. Replace the accounts, then:
+# One cluster shape on Google Cloud, Azure and AWS. Replace the accounts
+# (or delete the targets you do not use), then:
 #   differently cloud diff -f infrastructure.yaml
 #   differently cloud apply -f infrastructure.yaml --yes
 # Guide: docs/guides/infrastructure-file.md
@@ -24,3 +25,7 @@ targets:
     account: REPLACE_WITH_SUBSCRIPTION_ID
     location: eastus
     resourceGroup: differently
+  - name: aws
+    cloud: aws
+    account: "REPLACE_WITH_12_DIGIT_ACCOUNT_ID"
+    location: us-east-1
