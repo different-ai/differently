@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+/opt/gallery/desktop 800x600x24
+export DISPLAY=:91
+chocolate-doom -iwad /usr/share/games/doom/freedoom1.wad -warp 1 1 -window -width 800 -height 600 -nosound </dev/null >/tmp/gallery-doom.log 2>&1 &
