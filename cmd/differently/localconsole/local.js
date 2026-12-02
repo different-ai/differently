@@ -2,7 +2,7 @@ import { mountSummary } from "/dashboard/summary.js";
 import { createNavigation } from "/dashboard/navigation.js";
 import { launchWizard } from "./launch.js";
 import { cloudAdmin } from "./cloud.js";
-import { projectPage } from "./project.js";
+import { installationPage } from "./installation.js";
 const navigation = createNavigation(true);
 let page = "summary";
 const $ = (s) => document.querySelector(s);
@@ -50,12 +50,12 @@ function showSetup(s, note) {
   const box = $("#setup");
   const file = `<code>${esc(s.file)}</code>`;
   if (!s.file && !s.problem) {
-    box.innerHTML = `<div class="notice"><strong>No project is open.</strong> <a href="#project">Open a folder or start a project</a> to compare its <code>differently.yaml</code> with the server.</div>`;
+    box.innerHTML = `<div class="notice"><strong>No installation is open.</strong> <a href="#installation">Open a setup file or start an installation</a> to compare its <code>differently.yaml</code> with the server.</div>`;
     return;
   }
   if (!s.exists && !s.problem) {
     box.innerHTML = `<div class="notice"><strong>No setup file here.</strong> ${file} does not exist.</div>
-      <p class="tag">You can inspect <a href="#cloud">Cloud resources</a> without a file. To define orchestrator configuration, create a setup file and select “Look again”. Start <code>differently console</code> in the directory that holds it, or name it with <code>-f</code>.
+      <p class="tag">You can inspect <a href="#cloud">Cloud resources</a> without a file. To define what the server should have, create a setup file and select “Look again”. Start <code>differently console</code> in the directory that holds it, or name it with <code>-f</code>.
       <a href="https://different-ai.github.io/differently/docs/guides/setup-file/" target="_blank" rel="noreferrer">What goes in it</a></p>`;
     return;
   }
@@ -91,19 +91,19 @@ async function applySetup(plan) {
 }
 
 async function snapshot() {
-  const s = await get("/local/orchestrator");
+  const s = await get("/local/server");
   navigation.update(s.authenticated ? s.scopes || [] : []);
   navigation.select(page);
   if (!s.reachable) s.problem = `No server answered at ${s.url}. For a local trial, start differently-server --dev and refresh.`;
-  else if (!s.authenticated && (!s.hasKey || s.problem?.includes("refused"))) s.problem = "Sign in with differently login, then restart differently summary to use the saved key.";
+  else if (!s.authenticated && (!s.hasKey || s.problem?.includes("refused"))) s.problem = "Sign in with differently login, then restart differently console to use the saved key.";
   return s;
 }
 
 const wizard = launchWizard($("#launch"));
 const cloud = cloudAdmin({ table, esc });
-const projects = projectPage({ table, esc });
+const installations = installationPage({ table, esc });
 function navigate() {
-  const pages = { summary: "Summary", launch: "Launch sandbox", project: "Project", "setup-file": "Setup file", machine: "This machine", cloud: "Cloud resources", "cloud-secrets": "Cloud secrets" };
+  const pages = { summary: "Summary", launch: "Launch sandbox", installation: "Installation", "setup-file": "Setup file", machine: "This machine", cloud: "Cloud resources", "cloud-secrets": "Cloud secrets" };
   const hash = location.hash.slice(1);
   page = Object.hasOwn(pages, hash) ? hash : "summary";
   $("#place").textContent = pages[page];
@@ -113,7 +113,7 @@ function navigate() {
   navigation.select(page);
   if (page === "summary") mountSummary($("#summary"), snapshot);
   if (page === "setup-file") setup();
-  if (page === "project") projects.open();
+  if (page === "installation") installations.open();
   if (page === "machine") machine();
   if (page === "launch") wizard.open();
   if (page === "cloud") cloud.open();
@@ -163,13 +163,13 @@ $("#generate-helm").addEventListener("click", async () => {
 $("#refresh-setup").addEventListener("click", setup);
 $("#refresh-machine").addEventListener("click", machine);
 navigation.update([]);
-if (["#launch", "#project", "#setup-file", "#machine", "#cloud", "#cloud-secrets"].includes(location.hash)) {
+if (["#launch", "#installation", "#setup-file", "#machine", "#cloud", "#cloud-secrets"].includes(location.hash)) {
   get("/v1/me").then(me => { navigation.update(me.scopes || []); navigation.select(page); }).catch(() => {});
 }
 window.addEventListener("hashchange", navigate);
-// With no project open, the first screen is the project picker.
+// With no installation open, the first screen is where one is opened or started.
 if (!location.hash) {
-  projects.hasProject().then((open) => { if (!open) location.hash = "#project"; else navigate(); });
+  installations.hasInstallation().then((open) => { if (!open) location.hash = "#installation"; else navigate(); });
 } else {
   navigate();
 }

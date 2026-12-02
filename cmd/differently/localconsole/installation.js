@@ -1,9 +1,9 @@
-// The Project page: open a differently.yaml (or its folder) by its path,
+// The Installation page: open a differently.yaml (or its folder) by its path,
 // pick a recent one, start one as `differently init` does, and, for a
-// managed project, move it to a folder. The server reads and writes only the
-// project file.
-export function projectPage({ esc, table }) {
-  const box = document.querySelector("#project-body");
+// managed installation, move it to a folder. The server reads and writes only the
+// setup file.
+export function installationPage({ esc, table }) {
+  const box = document.querySelector("#installation-body");
   let state = null;
 
   async function call(path, body) {
@@ -16,12 +16,12 @@ export function projectPage({ esc, table }) {
   function renderRows(r) {
     if (!r.render?.length) return `<p class="tag">Rendered output: ${esc(r.renderNote || "none")}</p>`;
     return table(["Rendered target", "State", "Written"], r.render.map((s) => [`<code>${esc(s.target)}</code>`,
-      s.stale ? `<span class="warn">stale: older than the project file</span>` : "current", esc(new Date(s.at).toLocaleString())]));
+      s.stale ? `<span class="warn">stale: older than the setup file</span>` : "current", esc(new Date(s.at).toLocaleString())]));
   }
 
   function showOpen(r) {
-    const p = r.project;
-    const move = p.managed ? `<form id="project-move" class="cloud-actions">
+    const p = r.installation;
+    const move = p.managed ? `<form id="installation-move" class="cloud-actions">
         <label>Move to a folder<input id="move-dir" required placeholder="~/code/my-infra" spellcheck="false" autocapitalize="off"></label>
         <button type="submit">Move</button></form>` : "";
     const targets = r.targets?.length
@@ -32,54 +32,54 @@ export function projectPage({ esc, table }) {
       ${state.pinned ? `<p class="tag">Setup file shows <code>${esc(state.pinned)}</code>, named with <code>-f</code>.</p>` : ""}
       ${(r.problems || []).map((w) => `<div class="notice"><strong>Problem.</strong> ${esc(w)}</div>`).join("")}
       ${targets}${renderRows(r)}
-      <p class="tag">Generated output goes to <code>${esc(p.cache)}</code>, never into the project.</p>
+      <p class="tag">Generated output goes to <code>${esc(p.cache)}</code>, never into the setup folder.</p>
       ${(r.warnings || []).map((w) => `<p class="tag warn">${esc(w)}</p>`).join("")}
-      <p class="cloud-actions"><a href="#setup-file">Setup file</a> <button type="button" id="project-close">Open another project</button></p>
-      ${move}<p id="project-status" role="status"></p>`;
-    box.querySelector("#project-close").addEventListener("click", async () => { state = await call("/local/project/close", {}); show(); });
-    const form = box.querySelector("#project-move");
-    if (form) form.addEventListener("submit", (e) => { e.preventDefault(); act("/local/project/move", { dir: box.querySelector("#move-dir").value }); });
+      <p class="cloud-actions"><a href="#setup-file">Setup file</a> <button type="button" id="installation-close">Open another installation</button></p>
+      ${move}<p id="installation-status" role="status"></p>`;
+    box.querySelector("#installation-close").addEventListener("click", async () => { state = await call("/local/installation/close", {}); show(); });
+    const form = box.querySelector("#installation-move");
+    if (form) form.addEventListener("submit", (e) => { e.preventDefault(); act("/local/installation/move", { dir: box.querySelector("#move-dir").value }); });
   }
 
   function showPicker() {
     const recent = state.recent.length
       ? `<h2>Recent</h2><ul class="possible">${state.recent.map((p) => `<li><button type="button" class="link" data-dir="${esc(p.file)}"><code>${esc(p.file)}</code></button>${p.managed ? " <span class='tag'>managed</span>" : ""}</li>`).join("")}</ul>`
       : "";
-    box.innerHTML = `<h2>Open a project</h2>
-      <form id="project-open" class="cloud-actions"><label>differently.yaml or its folder<input id="open-dir" required placeholder="~/code/my-infra" spellcheck="false" autocapitalize="off"></label>
+    box.innerHTML = `<h2>Open an installation</h2>
+      <form id="installation-open" class="cloud-actions"><label>differently.yaml or its folder<input id="open-dir" required placeholder="~/code/my-infra" spellcheck="false" autocapitalize="off"></label>
         <button class="primary" type="submit">Open</button></form>
       <p class="tag">Type the full path; the browser cannot hand a path to this page. The console checks the file and reports problems.</p>
       ${recent}
-      <h2>Start a new project</h2>
-      <form id="project-init" autocomplete="off">
+      <h2>Start a new installation</h2>
+      <form id="installation-init" autocomplete="off">
         <label class="check"><input type="radio" name="where" value="folder" checked> In a folder</label>
         <label class="check"><input type="radio" name="where" value="managed"> Let Differently keep it in <code>${esc(state.managed)}</code> (not under version control)</label>
         <label id="init-dir-label">Folder<input id="init-dir" placeholder="~/code/my-infra" spellcheck="false" autocapitalize="off"></label>
         <label id="init-name-label" hidden>Name<input id="init-name" placeholder="my-infra" spellcheck="false" autocapitalize="off"></label>
         <label>Targets, one per line (optional)<textarea id="init-targets" rows="2" spellcheck="false" placeholder="gcp=gcp:my-project:us-central1"></textarea></label>
         <label class="check"><input type="checkbox" id="init-discover" checked> Suggest targets from the clouds my CLIs are signed in to</label>
-        <div class="cloud-actions"><button class="primary" type="submit">Start project</button></div>
+        <div class="cloud-actions"><button class="primary" type="submit">Start installation</button></div>
         <p class="tag">The same as <code>differently init</code>: it writes one <code>differently.yaml</code>, never replaces an existing one and touches no cloud.</p>
-      </form><p id="project-status" role="status"></p>`;
-    box.querySelector("#project-open").addEventListener("submit", (e) => { e.preventDefault(); act("/local/project/open", { dir: box.querySelector("#open-dir").value }); });
-    for (const b of box.querySelectorAll("[data-dir]")) b.addEventListener("click", () => act("/local/project/open", { dir: b.dataset.dir }));
+      </form><p id="installation-status" role="status"></p>`;
+    box.querySelector("#installation-open").addEventListener("submit", (e) => { e.preventDefault(); act("/local/installation/open", { dir: box.querySelector("#open-dir").value }); });
+    for (const b of box.querySelectorAll("[data-dir]")) b.addEventListener("click", () => act("/local/installation/open", { dir: b.dataset.dir }));
     const managed = () => box.querySelector("input[name=where]:checked").value === "managed";
     for (const r of box.querySelectorAll("input[name=where]")) r.addEventListener("change", () => {
       box.querySelector("#init-dir-label").hidden = managed();
       box.querySelector("#init-name-label").hidden = !managed();
     });
-    box.querySelector("#project-init").addEventListener("submit", (e) => {
+    box.querySelector("#installation-init").addEventListener("submit", (e) => {
       e.preventDefault();
       const targets = box.querySelector("#init-targets").value.split("\n").map((s) => s.trim()).filter(Boolean);
       const body = { targets, discover: box.querySelector("#init-discover").checked };
       if (managed()) body.managed = box.querySelector("#init-name").value.trim();
       else body.dir = box.querySelector("#init-dir").value;
-      act("/local/project/init", body);
+      act("/local/installation/init", body);
     });
   }
 
   async function act(path, body) {
-    const status = box.querySelector("#project-status");
+    const status = box.querySelector("#installation-status");
     for (const b of box.querySelectorAll("button")) b.disabled = true;
     if (status) status.textContent = "Working…";
     try {
@@ -87,22 +87,22 @@ export function projectPage({ esc, table }) {
       state = out.state || out;
       show();
       const notes = (out.written ? [`Wrote ${out.written}.`] : []).concat(out.notes || []);
-      if (notes.length) box.querySelector("#project-status").textContent = notes.join(" ");
+      if (notes.length) box.querySelector("#installation-status").textContent = notes.join(" ");
     } catch (e) {
       for (const b of box.querySelectorAll("button")) b.disabled = false;
       if (status) status.textContent = e.message;
     }
   }
 
-  function show() { if (state.project) showOpen(state.project); else showPicker(); }
+  function show() { if (state.installation) showOpen(state.installation); else showPicker(); }
 
   return {
     async open() {
-      try { state = await call("/local/project"); show(); } catch (e) { box.innerHTML = `<p class="error">${esc(e.message)}</p>`; }
+      try { state = await call("/local/installation"); show(); } catch (e) { box.innerHTML = `<p class="error">${esc(e.message)}</p>`; }
     },
-    // hasProject says whether a project is open, for the first screen.
-    async hasProject() {
-      try { state = await call("/local/project"); return Boolean(state.project || state.pinned); } catch { return true; }
+    // hasInstallation says whether an installation is open, for the first screen.
+    async hasInstallation() {
+      try { state = await call("/local/installation"); return Boolean(state.installation || state.pinned); } catch { return true; }
     },
   };
 }

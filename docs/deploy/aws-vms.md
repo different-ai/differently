@@ -377,7 +377,7 @@ shred -u secrets/*
 aws secretsmanager list-secret-version-ids --secret-id differently/secrets-key
 ```
 
-The local admin's **Cloud secrets** can publish the same values to Secrets
+The local console's **Cloud secrets** can publish the same values to Secrets
 Manager instead ([cloud environments](../guides/cloud-environments.md)).
 When moving an installation, `differently/secrets-key` and
 `differently/bootstrap-token` must hold the old installation's exact values:

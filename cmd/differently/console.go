@@ -28,15 +28,15 @@ import (
 	"github.com/different-ai/differently/pkg/client"
 )
 
-// The local admin is a web page served by the CLI on this machine. It is the
-// management channel, and it is not the orchestrator: it holds no state,
+// The local console is a web page served by the CLI on this machine. It is the
+// management channel, and it is not the server: it holds no state,
 // enforces nothing and stops with the command. What it shows comes from
 // `differently discover` (the operator's own tools and sign-ins) and, when
-// one is configured and answers, from an orchestrator, reached with the key
+// one is configured and answers, from a server, reached with the key
 // the CLI already uses. The browser never holds that key.
 
-//go:embed localadmin
-var localAdminFiles embed.FS
+//go:embed localconsole
+var localConsoleFiles embed.FS
 
 const (
 	// localSessionCookie, with the port added, holds the session token;
@@ -47,24 +47,24 @@ const (
 	localMarkerCookie = "dly_local"
 )
 
-// orchestratorStatus is what the local admin knows about the orchestrator
+// serverStatus is what the local console knows about the server
 // the CLI points at.
-type orchestratorStatus struct {
-	URL           string             `json:"url"`
-	Reachable     bool               `json:"reachable"`
-	Version       string             `json:"version,omitempty"`
-	Installation  string             `json:"installation,omitempty"`
-	HasKey        bool               `json:"hasKey"`
-	Authenticated bool               `json:"authenticated"`
-	KeyID         string             `json:"keyId,omitempty"`
-	Scopes        []string           `json:"scopes,omitempty"`
-	Problem       string             `json:"problem,omitempty"`
-	Store         string             `json:"store"`
-	PoolProblem   string             `json:"poolProblem,omitempty"`
-	Pools         []orchestratorPool `json:"pools"`
+type serverStatus struct {
+	URL           string       `json:"url"`
+	Reachable     bool         `json:"reachable"`
+	Version       string       `json:"version,omitempty"`
+	Installation  string       `json:"installation,omitempty"`
+	HasKey        bool         `json:"hasKey"`
+	Authenticated bool         `json:"authenticated"`
+	KeyID         string       `json:"keyId,omitempty"`
+	Scopes        []string     `json:"scopes,omitempty"`
+	Problem       string       `json:"problem,omitempty"`
+	Store         string       `json:"store"`
+	PoolProblem   string       `json:"poolProblem,omitempty"`
+	Pools         []serverPool `json:"pools"`
 }
 
-type orchestratorPool struct {
+type serverPool struct {
 	Pool           string            `json:"pool"`
 	Trust          string            `json:"trust"`
 	Health         string            `json:"health"`
@@ -78,8 +78,8 @@ type orchestratorPool struct {
 	CheckedAt      time.Time         `json:"checkedAt,omitzero"`
 }
 
-// localAdmin serves the local admin for one run of `differently console`.
-type localAdmin struct {
+// localConsole serves the local console for one run of `differently console`.
+type localConsole struct {
 	install *installWizardSession
 	run     context.Context
 	applyMu sync.Mutex // serialize review and execution across local browser tabs
@@ -88,53 +88,53 @@ type localAdmin struct {
 	token string
 	// port is the listener's. Cookies are shared by every port of a host, so
 	// both cookies carry it: two runs do not clash, and a dashboard served by
-	// a real orchestrator on another port does not take itself for this one.
+	// a real server on another port does not take itself for this one.
 	port string
 	// hosts are the Host headers the listener answers to. Anything else is
 	// another site's name resolved to this machine.
-	hosts map[string]bool
-	orch  settings
+	hosts    map[string]bool
+	upstream settings
 	// setupFile is the setup file the page shows and can apply
 	// (console_setup.go): an absolute path, which need not exist.
 	setupFile string
-	// project is the open project folder (console_project.go); Setup file
+	// installation is the open installation (console_installation.go); Setup file
 	// reads its differently.yaml unless -f named one.
-	projectMu sync.Mutex
-	project   *project
+	installationMu sync.Mutex
+	installation   *installation
 }
 
-func newLocalAdmin(orch settings, addr net.Addr) (*localAdmin, error) {
+func newLocalConsole(upstream settings, addr net.Addr) (*localConsole, error) {
 	b := make([]byte, 24)
 	if _, err := rand.Read(b); err != nil {
 		return nil, err
 	}
 	_, port, _ := net.SplitHostPort(addr.String())
-	return &localAdmin{
-		token: hex.EncodeToString(b),
-		port:  port,
-		hosts: map[string]bool{"127.0.0.1:" + port: true, "localhost:" + port: true},
-		orch:  orch,
+	return &localConsole{
+		token:    hex.EncodeToString(b),
+		port:     port,
+		hosts:    map[string]bool{"127.0.0.1:" + port: true, "localhost:" + port: true},
+		upstream: upstream,
 	}, nil
 }
 
-// connection is the orchestrator and key to use for this request. A key
+// connection is the server and key to use for this request. A key
 // from a local dev server's token file is read again each time, so the
 // console keeps working when that server starts or restarts after it.
-func (a *localAdmin) connection() settings { return a.orch.current() }
+func (a *localConsole) connection() settings { return a.upstream.current() }
 
-func (a *localAdmin) handler() http.Handler {
+func (a *localConsole) handler() http.Handler {
 	mux := http.NewServeMux()
-	pages, _ := fs.Sub(localAdminFiles, "localadmin")
+	pages, _ := fs.Sub(localConsoleFiles, "localconsole")
 	mux.Handle("/", getOnly(secureHeaders(http.FileServerFS(pages))))
 	mux.Handle("/dashboard/", getOnly(http.StripPrefix("/dashboard/", dashboard.Handler())))
 	mux.HandleFunc("GET /local/discover", func(w http.ResponseWriter, r *http.Request) {
 		writeLocalJSON(w, discover(r.Context()))
 	})
-	mux.HandleFunc("GET /local/orchestrator", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /local/server", func(w http.ResponseWriter, r *http.Request) {
 		writeLocalJSON(w, readDeployment(r.Context(), a.connection()))
 	})
 	localCloudRoutes(mux)
-	a.projectRoutes(mux)
+	a.installationRoutes(mux)
 	a.installRoutes(mux)
 	localLaunchRoutes(mux, a.connection)
 	localDemoRoutes(mux, a.connection, a.run)
@@ -175,14 +175,14 @@ func writeLocalJSON(w http.ResponseWriter, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// guard lets in only this run's browser session. The local admin acts with
+// guard lets in only this run's browser session. The local console acts with
 // the CLI's key and the operator's cloud sign-ins, so a page on another site,
 // another name pointed at this machine, or another user of this machine must
 // get nothing.
-func (a *localAdmin) guard(next http.Handler) http.Handler {
+func (a *localConsole) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !a.hosts[r.Host] {
-			http.Error(w, "this address is not the local admin's", http.StatusForbidden)
+			http.Error(w, "this address is not the local console's", http.StatusForbidden)
 			return
 		}
 		if t := r.URL.Query().Get("token"); t != "" && r.Method == http.MethodGet && r.URL.Path == "/" {
@@ -212,20 +212,20 @@ func (a *localAdmin) guard(next http.Handler) http.Handler {
 	})
 }
 
-func (a *localAdmin) sessionCookie() string { return localSessionCookie + "_" + a.port }
+func (a *localConsole) sessionCookie() string { return localSessionCookie + "_" + a.port }
 
-func (a *localAdmin) isToken(s string) bool {
+func (a *localConsole) isToken(s string) bool {
 	return subtle.ConstantTimeCompare([]byte(s), []byte(a.token)) == 1
 }
 
-// proxy forwards API calls to the orchestrator with the CLI's key. Nothing
+// proxy forwards API calls to the server with the CLI's key. Nothing
 // the browser sent to identify itself goes on: not its cookies, which hold
 // this session's token, and not its Authorization header.
-func (a *localAdmin) proxy() http.Handler {
-	target, err := url.Parse(a.orch.URL)
+func (a *localConsole) proxy() http.Handler {
+	target, err := url.Parse(a.upstream.URL)
 	if err != nil || target.Host == "" {
 		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			http.Error(w, "no orchestrator is configured", http.StatusBadGateway)
+			http.Error(w, "no server is configured", http.StatusBadGateway)
 		})
 	}
 	return &httputil.ReverseProxy{
@@ -244,22 +244,22 @@ func (a *localAdmin) proxy() http.Handler {
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusBadGateway)
-			_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": "unavailable", "message": "the orchestrator at " + a.orch.URL + " does not answer"}})
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": "unavailable", "message": "the server at " + a.upstream.URL + " does not answer"}})
 		},
 	}
 }
 
-// readDeployment asks the configured orchestrator who it is and what it has.
+// readDeployment asks the configured server who it is and what it has.
 // One that does not answer is a normal state here, not an error.
-func readDeployment(ctx context.Context, orch settings) orchestratorStatus {
-	st := orchestratorStatus{URL: orch.URL, HasKey: orch.APIKey != "", Store: "unknown", Pools: []orchestratorPool{}}
+func readDeployment(ctx context.Context, upstream settings) serverStatus {
+	st := serverStatus{URL: upstream.URL, HasKey: upstream.APIKey != "", Store: "unknown", Pools: []serverPool{}}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	c := client.New(orch.URL, orch.APIKey)
+	c := client.New(upstream.URL, upstream.APIKey)
 	c.Retries = 0
 	var v api.VersionInfo
 	if err := c.Do(ctx, "GET", "/version", nil, &v); err != nil {
-		st.Problem = "nothing answers at " + orch.URL
+		st.Problem = "nothing answers at " + upstream.URL
 		return st
 	}
 	st.Reachable, st.Version, st.Installation = true, v.Version, v.Installation
@@ -294,7 +294,7 @@ func readDeployment(ctx context.Context, orch settings) orchestratorStatus {
 			return st
 		}
 		for _, p := range list.Items {
-			row := orchestratorPool{
+			row := serverPool{
 				Pool: p.Name, Adapter: p.Adapter, Region: p.Region, Trust: p.Trust,
 				Enabled: p.Enabled && !p.Draining, Draining: p.Enabled && p.Draining,
 				Active: &p.Active, MaxConcurrency: p.MaxConcurrency,
@@ -306,7 +306,7 @@ func readDeployment(ctx context.Context, orch settings) orchestratorStatus {
 			st.Pools = append(st.Pools, row)
 		}
 	} else {
-		var caps api.List[orchestratorPool]
+		var caps api.List[serverPool]
 		if err := c.Do(ctx, "GET", "/v1/capabilities", nil, &caps); err != nil || caps.Items == nil {
 			st.PoolProblem = "Could not read the pools visible to this key."
 		} else {
@@ -316,8 +316,8 @@ func readDeployment(ctx context.Context, orch settings) orchestratorStatus {
 	return st
 }
 
-// serveLocalAdmin serves until ctx ends.
-func serveLocalAdmin(ctx context.Context, ln net.Listener, a *localAdmin) error {
+// serveLocalConsole serves until ctx ends.
+func serveLocalConsole(ctx context.Context, ln net.Listener, a *localConsole) error {
 	a.run = ctx
 	srv := &http.Server{Handler: a.handler(), ReadHeaderTimeout: 10 * time.Second}
 	done := make(chan error, 1)
@@ -350,21 +350,20 @@ func consoleCmd() *cobra.Command {
 	var noOpen, demos bool
 	var file string
 	cmd := &cobra.Command{
-		Use:     "console",
-		Aliases: []string{"summary"},
-		Short:   "Open the deployment summary in your browser",
-		Long: `Opens a deployment summary on this machine using the CLI's connection and key.
-The first screen shows service health and sandbox pools. Refresh reads the
-latest status. With -o json, the command prints one snapshot and exits.
+		Use:   "console",
+		Short: "Open the local console in your browser",
+		Long: `Opens the local console on this machine, using the CLI's connection and key.
+The first screen, the installation summary, shows service health and sandbox
+pools. Refresh reads the latest status. With -o json, the command prints one snapshot and exits.
 
 Open Launch sandbox to choose an execution pool, ingress and desktop access.
 Open Live activity for a running view of sandbox status. This machine lists
 the resources your cloud tools can reach, as "differently discover" does.
 Cloud resources scans Azure, AWS and Google Cloud with your local sign-ins.
 Cloud secrets publishes new versions to the destinations you select.
-With no project found (see "differently project"), the first screen opens a
+With no setup file found (see "differently installation"), the first screen opens a
 differently.yaml by its path, lists recent ones or starts one as
-"differently init" does. Setup file compares the project's differently.yaml
+"differently init" does. Setup file compares the installation's differently.yaml
 (or -f FILE) with the server. Its Apply
 button applies the reviewed changes and preserves resources outside the file.
 
@@ -375,7 +374,7 @@ automatically. With --no-open, the CLI starts the console and prints its link
 for you to open on the same machine. Keep the command running while using it.
 The link authorizes this local session. Keep it private.
 
-For a terminal-only status check, use "differently summary -o json".`,
+For a terminal-only status check, use "differently console -o json".`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if flagOutput == "json" {
@@ -396,7 +395,7 @@ For a terminal-only status check, use "differently summary -o json".`,
 				fmt.Fprintf(cmd.ErrOrStderr(), "No local server: %v\n", err)
 			}
 			defer local.Stop()
-			a, err := newLocalAdmin(load(), ln.Addr())
+			a, err := newLocalConsole(load(), ln.Addr())
 			if err != nil {
 				ln.Close()
 				return err
@@ -406,24 +405,24 @@ For a terminal-only status check, use "differently summary -o json".`,
 					ln.Close()
 					return err
 				}
-			} else if p, err := resolveProject(); err != nil {
-				fmt.Fprintf(cmd.ErrOrStderr(), "No project: %v\n", err)
+			} else if p, err := resolveInstallation(); err != nil {
+				fmt.Fprintf(cmd.ErrOrStderr(), "No setup file: %v\n", err)
 			} else if _, err := os.Stat(p.File); err == nil {
-				a.project = &p
+				a.installation = &p
 			}
 			address := "http://" + ln.Addr().String() + "/?token=" + a.token
 			if demos {
 				address += "&wizard=demos"
 			}
 			out := cmd.OutOrStdout()
-			fmt.Fprintf(out, "Local admin: %s\n", address)
-			fmt.Fprintf(out, "It runs on this machine only and holds nothing. Orchestrator: %s. Ctrl-C stops it.\n", a.orch.URL)
+			fmt.Fprintf(out, "Local console: %s\n", address)
+			fmt.Fprintf(out, "It runs on this machine only and holds nothing. Server: %s. Ctrl-C stops it.\n", a.upstream.URL)
 			if !noOpen {
 				if err := openBrowser(address); err != nil {
 					fmt.Fprintf(cmd.ErrOrStderr(), "could not open a browser (%v); open the address above\n", err)
 				}
 			}
-			if err := serveLocalAdmin(run, ln, a); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			if err := serveLocalConsole(run, ln, a); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				return err
 			}
 			return nil
@@ -432,6 +431,6 @@ For a terminal-only status check, use "differently summary -o json".`,
 	cmd.Flags().IntVar(&port, "port", 7878, "port on 127.0.0.1 (0 picks a free one)")
 	cmd.Flags().BoolVar(&noOpen, "no-open", false, "print the address without opening a browser")
 	cmd.Flags().BoolVar(&demos, "demos", false, "open the post-install demo launcher")
-	cmd.Flags().StringVarP(&file, "file", "f", defaultApplyFile, "the setup file the page shows and can apply (default: the project's)")
+	cmd.Flags().StringVarP(&file, "file", "f", defaultApplyFile, "the setup file the page shows and can apply (default: the installation's differently.yaml)")
 	return cmd
 }

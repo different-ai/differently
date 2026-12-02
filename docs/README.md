@@ -10,6 +10,7 @@ at [Use Differently with a coding agent](guides/agents.md).
 | Guide | For |
 |---|---|
 | [Differently explained](explainer.md) | What it is, the five words to know, what you need to start and what can wait |
+| [Vocabulary](vocabulary.md) | One word for each thing: what every term means, the familiar word it matches, and the words Differently does not use |
 | [Quickstart](guides/quickstart.md) | Install, a local server, the first sandbox, SDK snippets, the step up to a real backend |
 | [One baseline on every provider](guides/baselines.md) | One template name for each provider's own image or snapshot; what stays on its pool (sandboxes, snapshots) and how to see what each provider has and can do |
 | [Questions people ask](faq.md) | Short answers on snapshots, switching providers, outages, trust and readiness |
@@ -18,6 +19,7 @@ at [Use Differently with a coding agent](guides/agents.md).
 | [Hybrid overflow](guides/hybrid-overflow.md) | Authorizing Daytona or Freestyle as policy-gated external capacity |
 | [OpenWork on Differently](guides/openwork.md) | OpenWork's sandbox contract mapped onto Differently; Workbot computers routed across OpenSandbox, Daytona and Freestyle |
 | [Keys and providers](guides/keys-and-providers.md) | Storing provider keys in Differently, switching providers for new sandboxes, rotating provider and API keys, the bootstrap token, backing up the secrets key |
+| [Keep an installation in version control](guides/installation.md) | One `differently.yaml` as the source of an installation: `differently init`, `open` and `installation`, how commands find the file, and where generated output goes |
 | [Keep the setup in a file](guides/setup-file.md) | `differently diff` and `differently apply`: pools, policies, templates, organizations, projects and quotas in a file in your repository |
 | [Keep the clusters in a file](guides/infrastructure-file.md) | `differently cloud diff` and `differently cloud apply`: one cluster shape for Google Cloud, Azure and AWS targets in `differently.yaml`, deployed as each cloud's native files through the signed-in cloud CLIs |
 | [OpenSandbox pools](guides/opensandbox-pools.md) | The default private runtime: registering an OpenSandbox server you (or someone else) run |

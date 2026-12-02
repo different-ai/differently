@@ -155,7 +155,7 @@ func configGenerateCmd() *cobra.Command {
 		Long: `server writes the server's config file; helm writes a values file whose
 config: block is that config, without the keys the chart sets itself.
 Pools, templates and the policy are in neither: differently apply pushes
-them. Output goes to ~/.differently/cache/<project>/ unless --out
+them. Output goes to ~/.differently/cache/<folder>/ unless --out
 names a file, or - for standard output.`,
 		Args:      cobra.ExactArgs(1),
 		ValidArgs: []string{"server", "helm"},
@@ -201,7 +201,7 @@ names a file, or - for standard output.`,
 		},
 	}
 	cmd.Flags().StringVarP(&file, "file", "f", manifest.FileName, "differently.yaml, or the folder holding it")
-	cmd.Flags().StringVar(&out, "out", "", "where to write (default ~/.differently/cache/<project>/; - for standard output)")
+	cmd.Flags().StringVar(&out, "out", "", "where to write (default ~/.differently/cache/<folder>/; - for standard output)")
 	return cmd
 }
 

@@ -221,7 +221,7 @@ Install with \`brew install different-ai/tap/differently\` or \`curl -fsSL ${ORI
 
 Copy into a coding agent:
 
-> Read ${ORIGIN}${BASE}/agents.txt. Install Differently, open the local management console, and guide me through setup.
+> Read ${ORIGIN}${BASE}/agents.txt. Install Differently, open the local console, and guide me through setup.
 
 The agent can complete setup and management in the terminal. Ask it to open \`differently console\` if you want to see the deployment in your own browser.
 
@@ -230,6 +230,7 @@ Every page below is Markdown. Add \`index.md\` to a docs page address to read it
 ## Start here
 
 ${link('explainer/', 'what it is in plain words, the five terms to know, what you need to start and what can wait')}
+${link('vocabulary/', 'one word for each thing: what every term means, the familiar word it matches and the words that are retired')}
 ${link('guides/quickstart/', 'install, start a local server, run a first sandbox, call it from code, step up to a real backend')}
 - [Instructions for agents](${ORIGIN}${BASE}/agents.txt): step-by-step tasks with checks for installing it, calling it from code and deploying it
 - [Install script](${ORIGIN}${BASE}/install.sh): installs the CLI and the server from the newest GitHub release, with a checksum check
@@ -247,7 +248,7 @@ ${link('sdks/go/', 'the Go client the CLI is built on')}
 ${link('guides/baselines/', 'one template name for each provider\'s own image or snapshot, and what stays on its pool')}
 ${link('guides/organization-onboarding/', 'organizations, projects, quotas, scoped keys and policies')}
 ${link('guides/keys-and-providers/', 'storing provider keys, switching providers, rotating keys')}
-${link('guides/projects/', 'one version-controlled differently.yaml for clusters and setup, with differently init, open and project')}
+${link('guides/installation/', 'one version-controlled differently.yaml as the source for clusters and setup, with differently init, open and installation')}
 ${link('guides/setup-file/', 'pools, policies, templates, organizations and quotas in a file, with differently diff and apply')}
 ${link('guides/infrastructure-file/', 'one cluster shape for Google Cloud and Azure in infrastructure.yaml, with differently cloud diff and apply')}
 

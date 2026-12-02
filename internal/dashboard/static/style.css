@@ -27,7 +27,7 @@ form { display: flex; gap: 8px; flex-wrap: wrap; } #key { min-width: 280px; flex
 .contents { display: contents; } td form { flex-wrap: nowrap; } input:disabled, select:disabled { color: var(--muted); }
 .checks { display: flex; flex-wrap: wrap; gap: 4px 12px; flex-basis: 100%; } .checks label { display: inline-flex; gap: 4px; align-items: center; } .checks input { padding: 0; }
 
-/* The local admin and the built-in dashboard share a navigation rail. */
+/* The local console and the built-in dashboard share a navigation rail. */
 :root { --bg: #fff; --fg: #121c2c; --muted: #546174; --line: #e3e8ef; --rail: #f8fafc; --selected: #e9eef4; --accent: #007557; }
 @media (prefers-color-scheme: dark) { :root { --bg: #121721; --fg: #f0f3f8; --muted: #b1bdcd; --line: #303b4b; --rail: #171e29; --selected: #293546; --card: #171e29; --accent: #6ddfba; } }
 body { display: grid; grid-template-columns: 216px minmax(0, 1fr); min-height: 100vh; }

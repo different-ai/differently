@@ -37,6 +37,7 @@ export default defineConfig({
         { label: 'Start here', items: [
           { label: 'Overview', link: '/docs/' },
           { label: 'Differently explained', link: '/docs/explainer/' },
+          { label: 'Vocabulary', link: '/docs/vocabulary/' },
           { label: 'Quickstart', link: '/docs/guides/quickstart/' },
           { label: 'With a coding agent', link: '/docs/guides/agents/' },
           { label: 'Questions people ask', link: '/docs/faq/' },
@@ -48,7 +49,7 @@ export default defineConfig({
           { label: 'Organization onboarding', link: '/docs/guides/organization-onboarding/' },
           { label: 'Hybrid overflow', link: '/docs/guides/hybrid-overflow/' },
           { label: 'Keys and providers', link: '/docs/guides/keys-and-providers/' },
-          { label: 'Keep it in one file', link: '/docs/guides/projects/' },
+          { label: 'Keep it in version control', link: '/docs/guides/installation/' },
           { label: 'Keep the setup in a file', link: '/docs/guides/setup-file/' },
           { label: 'Keep the clusters in a file', link: '/docs/guides/infrastructure-file/' },
           { label: 'Portable workspace storage', link: '/docs/guides/workspace-storage/' },

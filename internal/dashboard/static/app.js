@@ -165,9 +165,9 @@ const views = {
       ${table(["Secret", "Fingerprint", "Used by", "Updated", ""], secrets.items.map((s) => [esc(s.name), `<code>${esc(s.fingerprint)}</code>`, esc((s.usedBy || []).join(", ")) || "—", `${when(s.updatedAt)} <span class="tag">${esc(s.updatedBy)}</span>`,
         `<button data-replace="${esc(s.name)}">Replace value</button> <button data-unset="${esc(s.name)}">Delete</button>`]))}`;
   },
-  async tenants() {
+  async organizations() {
     const orgs = await call("GET", "/v1/admin/organizations");
-    return `<h1>Tenants</h1><form id="org-form"><input id="org-name" placeholder="organization name" required><button>Create organization</button></form>
+    return `<h1>Organizations</h1><form id="org-form"><input id="org-name" placeholder="organization name" required><button>Create organization</button></form>
       ${table(["ID", "Name", "Suspended", "Quota"], orgs.items.map((o) => [`<code>${esc(o.id)}</code>`, esc(o.name), o.suspended ? "<span class='bad'>yes</span>" : "no", `<code>${esc(JSON.stringify(o.quota))}</code>`]))}`;
   },
   async trust() {

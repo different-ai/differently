@@ -1,0 +1,130 @@
+# Vocabulary
+
+One word for each thing, the same in the docs, the CLI, the API and every
+screen. Where a word people already know fits, Differently uses it. Where
+nothing fits, this page says what the word means and why it is kept.
+
+## Rules
+
+1. **One thing, one word.** Each table's last column lists the other words
+   people reach for. Differently does not use them.
+2. **One word, one thing.** A word that is used for two things is always
+   written with its qualifier: *storage pool*, *Google Cloud project*,
+   *browser gateway*.
+3. **Borrow before inventing.** Prefer the word Kubernetes, the cloud
+   providers or Compose already taught people. Invent a word only for
+   something no one else has, and define it here first.
+4. **Say the long form in prose.** `org`, `--org` and `org:<id>` are for
+   commands and identifiers. Sentences say *organization*.
+5. **A screen and a command share their name.** What `differently console`
+   opens is the *local console*; the page that shows the installation is
+   **Installation**, and the command is `differently installation`.
+
+The same words name the code: a package, a route or a type is called what
+this page calls the thing. `make vocabulary` fails when a word from a "Not"
+column appears in the docs, on a screen or in the CLI's help
+([test/vocabulary/check.sh](../test/vocabulary/check.sh)).
+
+## The words
+
+### What runs, and where
+
+| Word | Means | The same idea elsewhere | Not |
+|---|---|---|---|
+| **Sandbox** | An isolated place to run commands and hold files, with a lifecycle: create, run, pause, snapshot, delete. | E2B and Daytona say sandbox too. OpenWork says *computer*, used only when quoting OpenWork. | workload, instance, environment |
+| **Pool** | One configured place sandboxes can run: an adapter, an endpoint or account, a credential and limits. Written *execution pool* when a storage pool is nearby. | A Kubernetes node pool: named capacity you place work on. | compute pool, sandbox pool |
+| **Provider** | The company or project whose product runs the sandboxes: OpenSandbox, Daytona, Freestyle. | Cloud provider. | vendor |
+| **Adapter** | Differently's code that speaks one provider's API. One adapter serves many pools. | A driver or plugin. | connector, integration |
+| **Backend** | The running system a pool points at, when no particular provider is meant. | | |
+| **Runtime** | What isolates a sandbox inside a backend: Docker, Kubernetes, a microVM. | Container runtime. | |
+| **Template** | One name for the image a sandbox starts from, mapped to each pool's own image or snapshot. | An image name or tag. | baseline (plain English for "what a sandbox starts from", never a name) |
+| **Profile** | A named size: CPU, memory and disk. | Instance size, flavor. | |
+| **Capability** | A feature a pool offers, such as `snapshots.disk`. | | feature flag |
+| **Snapshot** | A sandbox's saved disk, kept on the pool that took it. | Disk snapshot. | checkpoint |
+
+### Who it belongs to
+
+| Word | Means | The same idea elsewhere | Not |
+|---|---|---|---|
+| **Organization** | The top owner of work. Projects, quotas, keys and policies attach to it. | Google Cloud and OpenAI organizations. | tenant (see below), org in prose |
+| **Project** | A subdivision of an organization that owns sandboxes and storage. A cloud's project is always written *Google Cloud project*. | Google Cloud project. | the setup file, or the folder it is in (that is the *setup folder*) |
+| **Tenant** | An organization with its projects, when the subject is isolation ("tenants cannot see each other"). Never a label, a command or a field. | Multi-tenancy. | |
+| **Quota** | A limit on what an organization or project may hold at once. | Kubernetes ResourceQuota. | limit |
+| **API key** | What a caller sends to prove who it is. Starts `dly_`. The string itself is the *token*. | API key. | secret, credential |
+| **Scope** | What a key may do, such as `sandboxes:write`. | OAuth scopes. | permission, role |
+| **Operator** | The person or team that runs the installation, and their key. | Cluster operator, administrator. | admin (that is a scope's name) |
+
+### Where work may go
+
+| Word | Means | Not |
+|---|---|---|
+| **Policy** | The rules for where a sandbox may run: allowed and denied pools, regions, cost and queue limits. Global, then organization, then project; a narrower one can only tighten. | rule set |
+| **Private, external** | A pool's `trust`. *Private* is infrastructure you run. *External* is someone else's. | internal, public, hosted |
+| **`never`, `overflow`, `allowed`** | Whether work may use external pools: not at all, only when private pools are full, or freely. | |
+| **Classification** | A label on a request that sets its own external rule, such as `private-only`. | sensitivity, tier |
+| **Placement** | The decision of which pool gets a sandbox, and its explanation. | scheduling, routing |
+| **Drain** | Stop sending new sandboxes to a pool and keep the ones it has. | Kubernetes drain. |
+
+### Files that outlive a sandbox
+
+| Word | Means | The same idea elsewhere | Not |
+|---|---|---|---|
+| **Storage pool** | One registered object store: a bucket or container with its identity. Always two words. | A bucket you registered. | pool, destination |
+| **Allocation** | A project's own space in storage, with a stable ID. | A bucket prefix with an ID. | volume, bucket |
+| **Home** | The storage pool an allocation writes to. | Primary. | |
+| **Copy** | A verified duplicate of an allocation in another storage pool. | Replica. | |
+| **Workspace** | A directory with a stable ID that can be opened in a sandbox, saved and moved to another pool. | | volume |
+| **Seed** | The versioned starter files a workspace begins from. | | template |
+| **Checkpoint** | A saved, verified version of a workspace's directory. | | snapshot |
+| **Operation** | One long-running workspace action you can wait on: open, move, recover. | A cloud's long-running operation. | job, task |
+
+### The installation and its files
+
+| Word | Means | The same idea elsewhere | Not |
+|---|---|---|---|
+| **Installation** | One Differently, with its clusters, pools and organizations: the thing a setup file describes and names (`installation: NAME`). The *current installation* is the one whose setup file commands act on. | A Helm release; a Compose project. | deployment (that is the act, or a Kubernetes object), project |
+| **Server** | The program that answers the API, `differently-server`. | | orchestrator |
+| **Control plane** | What the server is: the layer in front of the pools. Used to explain, not to instruct. | Kubernetes control plane. | |
+| **Setup file** | `differently.yaml`: the source of an installation, kept in version control. You change the installation by editing it, reviewing with `differently diff` and `differently cloud diff`, and applying. Commands find it as git finds a repository: the nearest one above the current directory. A *setup folder* is the folder that holds it, with the same content split into files. | A Compose file; Terraform's `plan` and `apply`. | config file, manifest, project file, project folder |
+| **Generated output** | What Differently writes from the setup file: each cloud's deployment files, Helm values, the server config. Kept in the cache, never beside the setup file, and always safe to delete. | Terraform's `.terraform`, a build directory. | |
+| **Managed installation** | An installation whose setup file Differently keeps in its own folder because none was chosen. Not under version control until `differently installation move DIR`. | | |
+| **Server config** | What the server reads when it starts. Generated from the setup file. | A daemon's config file. | setup file |
+| **Target** | One cloud account and location that receives a cluster. | A deployment target. | environment |
+| **Stack** | A group of services Differently watches for health, such as an OpenWork installation. | A Compose or CloudFormation stack. | app, deployment |
+| **Stored secret** | A provider credential sealed inside Differently and named `secret:NAME`. | | key |
+| **Credential reference** | `env:NAME`, `file:/path` or `secret:NAME`: where a credential is, never its value. | | |
+| **Browser gateway** | The optional service that gives a sandbox's port a shareable link. Always two words. | | gateway |
+
+### Screens
+
+| Word | What it is | Opened with | Not |
+|---|---|---|---|
+| **Dashboard** | The pages built into the server. | `/dashboard/` on the server | UI |
+| **Local console** | The dashboard run by the CLI on your machine, with extra pages that use your own cloud sign-ins and your setup file. Its first page is the *installation summary*, which `differently console -o json` prints. | `differently console` | local admin, local management console, deployment summary, `differently summary` |
+| **Admin console** | The separate app with sign-in that a team opens at its own address. | `console.url` in the chart | console (alone) |
+| **Install wizard** | The guided pages that put Differently on a cloud. | `differently setup install` | setup wizard, installation wizard |
+
+## Short forms in commands and addresses
+
+A command or an address may shorten a word when its place already says the
+rest. Prose uses the full word.
+
+| Short form | Where | In prose |
+|---|---|---|
+| `org`, `--org`, `org:<id>`, `org:admin` | Commands, policy scopes, a key scope | organization |
+| `pool` | Under `/v1/storage/` and `differently storage` | storage pool |
+| `gateway` | `differently gateway`, `/v1/gateway/` | browser gateway |
+| `admin` | `differently admin`, `/v1/admin/`, the `admin` scope | what an operator's key may do |
+| `config` | `differently config` (show, split, join, generate, migrate) | the setup file |
+| `-f`, `--setup-file`, `DIFFERENTLY_SETUP_FILE` | Every command that reads the setup file | the setup file |
+
+## Still to simplify
+
+These change what the API accepts, so each is its own change. They are
+proposals, not decisions.
+
+- **One setting for "may this leave my infrastructure?"** Today three answer
+  it together: a pool's `trust`, a policy's `external` and a request's
+  `classification`. A user should set one and see the others derived.
+- **Storage fields could use the words everyone knows.** An allocation's
+  `home` is its primary, and its `copies` are replicas.

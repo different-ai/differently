@@ -9,7 +9,7 @@ To open the setup interface with a coding agent, paste this prompt.
 
 ```text
 Read https://different-ai.github.io/differently/agents.txt. Install Differently,
-open the local management console, and guide me through setup.
+open the local console, and guide me through setup.
 ```
 
 ## 1. Install
@@ -61,7 +61,7 @@ nothing is started.
 differently console
 ```
 
-The local admin opens in your browser, with a local server running until you
+The local console opens in your browser, with a local server running until you
 stop the command with Ctrl-C. From there you can launch sandboxes, try the
 demos and set up real providers. Dev mode creates one organization
 (`org_default`) with one project (`prj_default`) and keeps everything in
@@ -76,7 +76,7 @@ differently-server --dev
 
 The CLI and the console then use that server instead of starting one. Set
 `DIFFERENTLY_NO_LOCAL_SERVER=1` to stop the CLI from starting servers at all.
-The server also serves the deployment summary at
+The server also serves the installation summary at
 <http://localhost:8080/dashboard/> after sign-in.
 
 ## Launch a sandbox interactively
@@ -119,8 +119,8 @@ follow the [portable workspace guide](workspaces.md).
 ## Keep your setup in a file
 
 When you move past a trial, `differently init ~/code/my-infra` writes one
-[project](projects.md) file, `differently.yaml`: the clusters and the
-orchestrator setup, in one file or split into a folder, with credential references only, so it is safe to
+[setup file](installation.md), `differently.yaml`: the clusters and the
+server setup, in one file or split into a folder, with credential references only, so it is safe to
 commit. `differently open PATH` picks up an existing one, and `differently
 console` offers both on its first screen.
 

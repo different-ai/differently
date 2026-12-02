@@ -84,7 +84,7 @@ nothing to start by hand.
 ```bash
 curl -fsSL https://different-ai.github.io/differently/install.sh | sh   # the CLI and the server, into ~/.local/bin
 differently run -- echo hello                                           # a sandbox, on a local server started for the command
-differently console                                                     # the local admin in your browser
+differently console                                                     # the local console in your browser
 ```
 
 With no server configured, `run` and `console` start a local dev server for
@@ -104,7 +104,7 @@ agent that can run commands:
 
 ```text
 Read https://different-ai.github.io/differently/agents.txt. Install Differently,
-open the local management console, and guide me through setup.
+open the local console, and guide me through setup.
 ```
 
 **From your code** ([TypeScript](sdk/typescript), [Python](sdk/python),

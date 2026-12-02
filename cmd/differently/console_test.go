@@ -16,17 +16,17 @@ import (
 	"time"
 )
 
-// fakeOrchestrator answers the checks the local admin makes and records
+// fakeUpstream answers the checks the local console makes and records
 // what reached it.
-type fakeOrchestrator struct {
+type fakeUpstream struct {
 	*httptest.Server
 	mu   sync.Mutex
 	seen []*http.Request
 }
 
-func newFakeOrchestrator(t *testing.T, key string) *fakeOrchestrator {
+func newFakeUpstream(t *testing.T, key string) *fakeUpstream {
 	t.Helper()
-	f := &fakeOrchestrator{}
+	f := &fakeUpstream{}
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.seen = append(f.seen, r.Clone(context.Background()))
@@ -58,40 +58,40 @@ func newFakeOrchestrator(t *testing.T, key string) *fakeOrchestrator {
 	return f
 }
 
-func (f *fakeOrchestrator) last() *http.Request {
+func (f *fakeUpstream) last() *http.Request {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.seen[len(f.seen)-1]
 }
 
-// startLocalAdmin serves a local admin on a free port and returns it with
+// startLocalConsole serves a local console on a free port and returns it with
 // its address.
-func startLocalAdmin(t *testing.T, orch settings) (*localAdmin, string) {
+func startLocalConsole(t *testing.T, upstream settings) (*localConsole, string) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := newLocalAdmin(orch, ln.Addr())
+	a, err := newLocalConsole(upstream, ln.Addr())
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- serveLocalAdmin(ctx, ln, a) }()
+	go func() { done <- serveLocalConsole(ctx, ln, a) }()
 	t.Cleanup(func() {
 		cancel()
 		select {
 		case <-done:
 		case <-time.After(5 * time.Second):
-			t.Error("the local admin did not stop")
+			t.Error("the local console did not stop")
 		}
 	})
 	return a, "http://" + ln.Addr().String()
 }
 
 // signedIn is a browser that opened the printed address.
-func signedIn(t *testing.T, a *localAdmin, base string) *http.Client {
+func signedIn(t *testing.T, a *localConsole, base string) *http.Client {
 	t.Helper()
 	jar, _ := cookiejar.New(nil)
 	c := &http.Client{Jar: jar}
@@ -119,16 +119,16 @@ func body(t *testing.T) func(*http.Response, error) (int, string) {
 	}
 }
 
-// Only the browser that opened the printed address gets in. The local admin
+// Only the browser that opened the printed address gets in. The local console
 // acts with the CLI's key, so every other caller must get nothing: no page,
 // no discovery, no proxy.
-func TestLocalAdminLetsInOnlyItsOwnSession(t *testing.T) {
+func TestLocalConsoleLetsInOnlyItsOwnSession(t *testing.T) {
 	fakeTools(t, nil, nil)
-	orch := newFakeOrchestrator(t, "secret-key")
-	a, base := startLocalAdmin(t, settings{URL: orch.URL, APIKey: "secret-key"})
-	before := len(orch.seen)
+	upstream := newFakeUpstream(t, "secret-key")
+	a, base := startLocalConsole(t, settings{URL: upstream.URL, APIKey: "secret-key"})
+	before := len(upstream.seen)
 
-	for _, path := range []string{"/", "/local.js", "/local/discover", "/local/orchestrator", "/dashboard/", "/v1/me", "/version", "/v1/admin/pools"} {
+	for _, path := range []string{"/", "/local.js", "/local/discover", "/local/server", "/dashboard/", "/v1/me", "/version", "/v1/admin/pools"} {
 		if code, _ := body(t)(http.Get(base + path)); code != http.StatusForbidden {
 			t.Errorf("GET %s with no session: status %d, want 403", path, code)
 		}
@@ -146,7 +146,7 @@ func TestLocalAdminLetsInOnlyItsOwnSession(t *testing.T) {
 
 	// Another name that resolves to this machine, even with the session.
 	c := signedIn(t, a, base)
-	req, _ := http.NewRequest("GET", base+"/local/orchestrator", nil)
+	req, _ := http.NewRequest("GET", base+"/local/server", nil)
 	req.Host = "evil.example:80"
 	for _, ck := range c.Jar.Cookies(req.URL) {
 		req.AddCookie(ck)
@@ -154,8 +154,8 @@ func TestLocalAdminLetsInOnlyItsOwnSession(t *testing.T) {
 	if code, _ := body(t)(http.DefaultClient.Do(req)); code != http.StatusForbidden {
 		t.Errorf("another Host with the session cookie: status %d, want 403", code)
 	}
-	if got := len(orch.seen) - before; got != 0 {
-		t.Errorf("%d refused requests reached the orchestrator", got)
+	if got := len(upstream.seen) - before; got != 0 {
+		t.Errorf("%d refused requests reached the server", got)
 	}
 
 	// The session cookie is not readable by scripts; the marker is, and names
@@ -178,17 +178,17 @@ func TestLocalAdminLetsInOnlyItsOwnSession(t *testing.T) {
 	}
 }
 
-func TestLocalAdminServesItsPageDiscoveryAndTheDashboard(t *testing.T) {
+func TestLocalConsoleServesItsPageDiscoveryAndTheDashboard(t *testing.T) {
 	fakeTools(t, []string{"docker"}, map[string]string{
 		"docker --version":                        "Docker version 27.3.1, build ce12230\n",
 		"docker info --format {{.ServerVersion}}": "29.5.2\n",
 	})
-	orch := newFakeOrchestrator(t, "secret-key")
-	a, base := startLocalAdmin(t, settings{URL: orch.URL, APIKey: "secret-key"})
+	upstream := newFakeUpstream(t, "secret-key")
+	a, base := startLocalConsole(t, settings{URL: upstream.URL, APIKey: "secret-key"})
 	c := signedIn(t, a, base)
 
 	code, page := body(t)(c.Get(base + "/"))
-	if code != 200 || !strings.Contains(page, "local admin") || !strings.Contains(page, `src="local.js"`) {
+	if code != 200 || !strings.Contains(page, "local console") || !strings.Contains(page, `src="local.js"`) {
 		t.Errorf("page: status %d\n%s", code, page)
 	}
 	for _, path := range []string{"/local.js", "/local.css", "/dashboard/", "/dashboard/app.js", "/dashboard/style.css", "/dashboard/summary.js", "/dashboard/summary.css"} {
@@ -206,13 +206,13 @@ func TestLocalAdminServesItsPageDiscoveryAndTheDashboard(t *testing.T) {
 		t.Errorf("discover = %+v", d)
 	}
 
-	code, out = body(t)(c.Get(base + "/local/orchestrator"))
-	var st orchestratorStatus
+	code, out = body(t)(c.Get(base + "/local/server"))
+	var st serverStatus
 	if err := json.Unmarshal([]byte(out), &st); code != 200 || err != nil {
-		t.Fatalf("orchestrator: status %d, %v\n%s", code, err, out)
+		t.Fatalf("server: status %d, %v\n%s", code, err, out)
 	}
 	if !st.Reachable || !st.Authenticated || st.Version != "9.9.9" || st.KeyID != "key_1" || len(st.Pools) != 1 || st.Pools[0].Pool != "private" {
-		t.Errorf("orchestrator = %+v", st)
+		t.Errorf("server = %+v", st)
 	}
 	// The key is for the server side only.
 	if strings.Contains(out, "secret-key") || strings.Contains(page, "secret-key") {
@@ -222,10 +222,10 @@ func TestLocalAdminServesItsPageDiscoveryAndTheDashboard(t *testing.T) {
 
 // The proxy adds the CLI's key and passes nothing the browser used to
 // identify itself: not its session cookie, not an Authorization header.
-func TestLocalAdminProxyAddsTheKeyAndDropsTheBrowsersIdentity(t *testing.T) {
+func TestLocalConsoleProxyAddsTheKeyAndDropsTheBrowsersIdentity(t *testing.T) {
 	fakeTools(t, nil, nil)
-	orch := newFakeOrchestrator(t, "secret-key")
-	a, base := startLocalAdmin(t, settings{URL: orch.URL, APIKey: "secret-key"})
+	upstream := newFakeUpstream(t, "secret-key")
+	a, base := startLocalConsole(t, settings{URL: upstream.URL, APIKey: "secret-key"})
 	c := signedIn(t, a, base)
 
 	req, _ := http.NewRequest("POST", base+"/v1/sandboxes?x=1", strings.NewReader(`{"image":"debian"}`))
@@ -236,12 +236,12 @@ func TestLocalAdminProxyAddsTheKeyAndDropsTheBrowsersIdentity(t *testing.T) {
 	if code != 200 || !strings.Contains(out, `"path":"/v1/sandboxes"`) || !strings.Contains(out, `"method":"POST"`) {
 		t.Fatalf("proxied call: status %d, %s", code, out)
 	}
-	got := orch.last()
+	got := upstream.last()
 	if got.Header.Get("Authorization") != "Bearer secret-key" {
-		t.Errorf("Authorization at the orchestrator = %q", got.Header.Get("Authorization"))
+		t.Errorf("Authorization at the server = %q", got.Header.Get("Authorization"))
 	}
 	if got.Header.Get("Cookie") != "" || got.Header.Get("Origin") != "" {
-		t.Errorf("the browser's cookie or origin reached the orchestrator: cookie %q, origin %q", got.Header.Get("Cookie"), got.Header.Get("Origin"))
+		t.Errorf("the browser's cookie or origin reached the server: cookie %q, origin %q", got.Header.Get("Cookie"), got.Header.Get("Origin"))
 	}
 	if got.URL.RawQuery != "x=1" {
 		t.Errorf("query = %q", got.URL.RawQuery)
@@ -252,19 +252,19 @@ func TestLocalAdminProxyAddsTheKeyAndDropsTheBrowsersIdentity(t *testing.T) {
 	}
 }
 
-// No orchestrator is a normal state: the page and discovery still work, and
+// No server is a normal state: the page and discovery still work, and
 // the status says what is missing.
-func TestLocalAdminWithoutAnOrchestrator(t *testing.T) {
+func TestLocalConsoleWithoutAServer(t *testing.T) {
 	isolate(t) // no dev server token: "no key is saved" must stay true
 	fakeTools(t, nil, nil)
 	dead := httptest.NewServer(http.NotFoundHandler())
 	gone := dead.URL
 	dead.Close()
-	a, base := startLocalAdmin(t, settings{URL: gone})
+	a, base := startLocalConsole(t, settings{URL: gone})
 	c := signedIn(t, a, base)
 
-	var st orchestratorStatus
-	_, out := body(t)(c.Get(base + "/local/orchestrator"))
+	var st serverStatus
+	_, out := body(t)(c.Get(base + "/local/server"))
 	if err := json.Unmarshal([]byte(out), &st); err != nil {
 		t.Fatal(err)
 	}
@@ -272,18 +272,18 @@ func TestLocalAdminWithoutAnOrchestrator(t *testing.T) {
 		t.Errorf("status = %+v", st)
 	}
 	if code, _ := body(t)(c.Get(base + "/local/discover")); code != 200 {
-		t.Errorf("discover without an orchestrator: status %d", code)
+		t.Errorf("discover without a server: status %d", code)
 	}
 	if code, out := body(t)(c.Get(base + "/v1/me")); code != http.StatusBadGateway || !strings.Contains(out, "does not answer") {
-		t.Errorf("proxy without an orchestrator: status %d, %s", code, out)
+		t.Errorf("proxy without a server: status %d, %s", code, out)
 	}
 
 	// One that answers but has no key saved, and one that refuses the key.
-	orch := newFakeOrchestrator(t, "secret-key")
+	upstream := newFakeUpstream(t, "secret-key")
 	for key, want := range map[string]string{"": "no key is saved", "wrong": "refused the saved key"} {
-		a, base := startLocalAdmin(t, settings{URL: orch.URL, APIKey: key})
-		_, out := body(t)(signedIn(t, a, base).Get(base + "/local/orchestrator"))
-		var st orchestratorStatus
+		a, base := startLocalConsole(t, settings{URL: upstream.URL, APIKey: key})
+		_, out := body(t)(signedIn(t, a, base).Get(base + "/local/server"))
+		var st serverStatus
 		_ = json.Unmarshal([]byte(out), &st)
 		if !st.Reachable || st.Authenticated || !strings.Contains(st.Problem, want) {
 			t.Errorf("key %q: status = %+v", key, st)
@@ -318,7 +318,7 @@ func TestConsoleCommandPrintsItsAddressAndStops(t *testing.T) {
 		t.Errorf("address = %q", address)
 	}
 	jar, _ := cookiejar.New(nil)
-	if code, page := body(t)((&http.Client{Jar: jar}).Get(address)); code != 200 || !strings.Contains(page, "local admin") {
+	if code, page := body(t)((&http.Client{Jar: jar}).Get(address)); code != 200 || !strings.Contains(page, "local console") {
 		t.Errorf("the opened address: status %d", code)
 	}
 	cancel()
@@ -330,17 +330,17 @@ func TestConsoleCommandPrintsItsAddressAndStops(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("console did not stop when its context ended")
 	}
-	if !strings.Contains(out.String(), "Local admin: "+address) {
+	if !strings.Contains(out.String(), "Local console: "+address) {
 		t.Errorf("output = %q", out.String())
 	}
 }
 
-// localAdminOnRealServer is a local admin whose orchestrator is the real
+// localConsoleOnRealServer is a local console whose server is the real
 // control plane in this process, with a setup file beside it.
-func localAdminOnRealServer(t *testing.T, file string) (*localAdmin, *http.Client, string) {
+func localConsoleOnRealServer(t *testing.T, file string) (*localConsole, *http.Client, string) {
 	t.Helper()
 	realServer(t)
-	a, base := startLocalAdmin(t, settings{URL: os.Getenv("DIFFERENTLY_URL"), APIKey: os.Getenv("DIFFERENTLY_API_KEY")})
+	a, base := startLocalConsole(t, settings{URL: os.Getenv("DIFFERENTLY_URL"), APIKey: os.Getenv("DIFFERENTLY_API_KEY")})
 	a.setupFile = file
 	return a, signedIn(t, a, base), base
 }
@@ -368,9 +368,9 @@ func postApply(t *testing.T, c *http.Client, base, plan string) (int, map[string
 // The page's plan is the CLI's plan, and its Apply applies exactly the plan
 // it showed: after it the server matches, and a plan that is no longer the
 // current one is refused before anything changes.
-func TestLocalAdminShowsAndAppliesTheSetupFile(t *testing.T) {
+func TestLocalConsoleShowsAndAppliesTheSetupFile(t *testing.T) {
 	file := setup(t, firstSetup)
-	_, c, base := localAdminOnRealServer(t, file)
+	_, c, base := localConsoleOnRealServer(t, file)
 
 	st := getSetupStatus(t, c, base)
 	if !st.Exists || st.Problem != "" || st.ToApply != 4 || st.Blocked != 0 || len(st.Changes) != 4 || st.Plan == "" {
@@ -420,9 +420,9 @@ func TestLocalAdminShowsAndAppliesTheSetupFile(t *testing.T) {
 
 // The button never deletes, and never applies around something that cannot
 // be applied.
-func TestLocalAdminApplyNeverDeletesAndStopsOnWhatCannotBeApplied(t *testing.T) {
+func TestLocalConsoleApplyNeverDeletesAndStopsOnWhatCannotBeApplied(t *testing.T) {
 	file := setup(t, firstSetup)
-	_, c, base := localAdminOnRealServer(t, file)
+	_, c, base := localConsoleOnRealServer(t, file)
 	st := getSetupStatus(t, c, base)
 	postApply(t, c, base, st.Plan)
 
@@ -453,12 +453,12 @@ func TestLocalAdminApplyNeverDeletesAndStopsOnWhatCannotBeApplied(t *testing.T) 
 	}
 }
 
-// No file, a file with a mistake, and an orchestrator that does not answer
+// No file, a file with a mistake, and a server that does not answer
 // are states the page shows, not failures. And the apply endpoint is behind
 // the same session as the rest, with a JSON body on top.
-func TestLocalAdminSetupStatesAndGuard(t *testing.T) {
+func TestLocalConsoleSetupStatesAndGuard(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "differently.yaml")
-	a, c, base := localAdminOnRealServer(t, missing)
+	a, c, base := localConsoleOnRealServer(t, missing)
 	if st := getSetupStatus(t, c, base); st.Exists || st.Problem != "" || st.File != missing {
 		t.Errorf("no file = %+v", st)
 	}
@@ -485,16 +485,16 @@ func TestLocalAdminSetupStatesAndGuard(t *testing.T) {
 		t.Error("GET on the apply endpoint answered 200")
 	}
 
-	// An orchestrator that does not answer.
+	// A server that does not answer.
 	os.WriteFile(missing, []byte(firstSetup), 0o600)
-	a.orch.URL = "http://127.0.0.1:1"
+	a.upstream.URL = "http://127.0.0.1:1"
 	if st := getSetupStatus(t, c, base); !st.Exists || !strings.Contains(st.Problem, "read the pools") {
-		t.Errorf("no orchestrator = %+v", st)
+		t.Errorf("no server = %+v", st)
 	}
 }
 
 func TestSummaryCLIReportsResourcesWithoutOpeningABrowser(t *testing.T) {
-	orch := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/version":
 			io.WriteString(w, `{"version":"1.2.3"}`)
@@ -509,13 +509,13 @@ func TestSummaryCLIReportsResourcesWithoutOpeningABrowser(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	}))
-	defer orch.Close()
-	t.Setenv("DIFFERENTLY_URL", orch.URL)
+	defer upstream.Close()
+	t.Setenv("DIFFERENTLY_URL", upstream.URL)
 	t.Setenv("DIFFERENTLY_API_KEY", "server-key")
 	var out strings.Builder
 	cmd := newRoot()
 	cmd.SetOut(&out)
-	cmd.SetArgs([]string{"summary", "-o", "json"})
+	cmd.SetArgs([]string{"console", "-o", "json"})
 	if err := cmd.Execute(); err != nil {
 		t.Fatal(err)
 	}
@@ -539,7 +539,7 @@ func TestSummaryCLIReportsResourcesWithoutOpeningABrowser(t *testing.T) {
 func TestSummaryShowsScopedPoolsAndDistinguishesInventoryFailure(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		t.Run(map[bool]string{false: "visible draining pool", true: "inventory unavailable"}[fail], func(t *testing.T) {
-			orch := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/version":
 					io.WriteString(w, `{"version":"1.0"}`)
@@ -559,8 +559,8 @@ func TestSummaryShowsScopedPoolsAndDistinguishesInventoryFailure(t *testing.T) {
 					http.NotFound(w, r)
 				}
 			}))
-			defer orch.Close()
-			s := readDeployment(t.Context(), settings{URL: orch.URL, APIKey: "test"})
+			defer upstream.Close()
+			s := readDeployment(t.Context(), settings{URL: upstream.URL, APIKey: "test"})
 			if !s.Reachable || !s.Authenticated || s.Store != "unavailable" || (s.PoolProblem != "") != fail {
 				t.Fatalf("summary: %+v", s)
 			}
@@ -582,7 +582,7 @@ func TestPlanIdentityIncludesMutation(t *testing.T) {
 }
 func TestConcurrentReviewedApplies(t *testing.T) {
 	file := setup(t, firstSetup)
-	_, c, base := localAdminOnRealServer(t, file)
+	_, c, base := localConsoleOnRealServer(t, file)
 	id := getSetupStatus(t, c, base).Plan
 	results := make(chan int, 2)
 	for range 2 {

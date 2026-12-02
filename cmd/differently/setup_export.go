@@ -60,14 +60,14 @@ func setupCmd() *cobra.Command {
 		Long: `Use the setup commands from a terminal or agent.
 
   differently discover                   Inspect available local tools
-  differently setup install              Open the installation wizard
+  differently setup install              Open the install wizard
   differently setup helm-values FILE     Generate a Helm values overlay
   differently setup connect --help       Connect Daytona or Freestyle
   differently setup workspace-storage    Find storage setup commands
   differently setup export               Export live placement settings
 
 Use "differently diff -f FILE" to review placement changes before applying.
-Open "differently console" to review the deployment in your local browser.`,
+Open "differently console" to review the installation in your local browser.`,
 	}
 	root.AddCommand(installWizardCmd(), helmValuesCmd(), providerConnectCmd(), workspaceStorageCmd(cloudadmin.NewWorkspaceStorage()), &cobra.Command{Use: "export", Short: "Print pools, templates and global placement policy as setup YAML", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		b, err := exportPlacement(cmd.Context(), cli())
@@ -80,12 +80,12 @@ Open "differently console" to review the deployment in your local browser.`,
 	return root
 }
 
-func (a *localAdmin) downloadPlacement(w http.ResponseWriter, r *http.Request) {
+func (a *localConsole) downloadPlacement(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	b, err := exportPlacement(ctx, a.client())
 	if err != nil {
-		http.Error(w, "Could not export placement settings. Check the orchestrator connection and operator key.", http.StatusBadGateway)
+		http.Error(w, "Could not export placement settings. Check the server connection and operator key.", http.StatusBadGateway)
 		return
 	}
 	w.Header().Set("Content-Type", "application/yaml")

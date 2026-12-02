@@ -689,7 +689,7 @@ func summary(items []planned, file string, prune bool) string {
 }
 
 // loadPlan reads the file and the server and compares them. The commands
-// and the local admin (console.go) both start here.
+// and the local console (console.go) both start here.
 func loadPlan(ctx context.Context, c *client.Client, file string, prune bool) ([]planned, error) {
 	d, err := readApplyFile(file)
 	if err != nil {
@@ -752,7 +752,7 @@ With --offline it only reads and checks the file, with no server: for a
 pull request check before a rollout.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			file, err := projectFile(cmd, "file")
+			file, err := setupFilePath(cmd, "file")
 			if err != nil {
 				return err
 			}
@@ -785,7 +785,7 @@ pull request check before a rollout.`,
 			return nil
 		},
 	}
-	cmd.Flags().StringVarP(&file, "file", "f", defaultApplyFile, "the setup file (default: the project's differently.yaml)")
+	cmd.Flags().StringVarP(&file, "file", "f", defaultApplyFile, "the setup file (default: the installation's differently.yaml)")
 	cmd.Flags().BoolVar(&prune, "prune", false, "show pools and templates the file does not name as deletions")
 	cmd.Flags().BoolVar(&exitCode, "exit-code", false, "fail when the server does not match the file, for a check in CI")
 	cmd.Flags().BoolVar(&offline, "offline", false, "only check the file, without a server")
@@ -868,7 +868,7 @@ environment variable, a file or a stored secret
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli()
-			file, err := projectFile(cmd, "file")
+			file, err := setupFilePath(cmd, "file")
 			if err != nil {
 				return err
 			}
@@ -907,7 +907,7 @@ environment variable, a file or a stored secret
 			return nil
 		},
 	}
-	cmd.Flags().StringVarP(&file, "file", "f", defaultApplyFile, "the setup file (default: the project's differently.yaml)")
+	cmd.Flags().StringVarP(&file, "file", "f", defaultApplyFile, "the setup file (default: the installation's differently.yaml)")
 	cmd.Flags().BoolVar(&prune, "prune", false, "also delete pools and templates set through the API that the file does not name")
 	return cmd
 }

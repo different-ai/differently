@@ -23,6 +23,8 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      - name: vocabulary (the docs and the screens use the words in docs/vocabulary.md)
+        run: make vocabulary
       - name: gofmt
         run: make fmt-check
       - name: vet (including the e2e and live test files, which are not run here)

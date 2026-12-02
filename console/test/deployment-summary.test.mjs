@@ -24,7 +24,7 @@ test('pool totals distinguish missing slot readings, mixed limits and unknown re
 
 test('the local menu keeps setup available offline and shows the destinations the key can read', () => {
   const offline = links(true, []);
-  assert.deepEqual(offline.sort(), ['/#cloud', '/#cloud-secrets', '/#launch', '/#machine', '/#project', '/#setup-file', '/#summary', '/demos.html', '/install.html']);
+  assert.deepEqual(offline.sort(), ['/#cloud', '/#cloud-secrets', '/#installation', '/#launch', '/#machine', '/#setup-file', '/#summary', '/demos.html', '/install.html']);
   assert.ok(links(true, ['admin']).includes('/#launch'));
   assert.ok(!links(false, ['admin']).includes('#launch'));
   assert.ok(!links(true, ['sandboxes:read']).includes('/#launch'));
@@ -32,7 +32,7 @@ test('the local menu keeps setup available offline and shows the destinations th
   assert.ok(reader.includes('/dashboard/#usage') && reader.includes('/dashboard/#audit'));
   assert.ok(!reader.includes('/dashboard/#pools') && !reader.includes('/dashboard/#keys'));
   assert.ok(links(true, ['org:admin']).includes('/dashboard/#keys'));
-  assert.ok(!links(true, ['org:admin']).includes('/dashboard/#tenants'));
+  assert.ok(!links(true, ['org:admin']).includes('/dashboard/#organizations'));
   assert.ok(links(true, ['admin']).includes('/dashboard/#trust'));
   assert.ok(links(false, ['admin']).includes('#pools'));
   assert.ok(!links(false, ['admin']).includes('/#machine'));

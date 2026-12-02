@@ -1,8 +1,8 @@
 # Configuration: one resource model
 
 Status: implemented in `internal/manifest` and `differently config` / `fmt`;
-`differently cloud` reading the targets from this file is in progress. This page is the contract the CLI, the project folders
-(`differently init`, `open`, the console's project picker) and
+`differently cloud` reading the targets from this file is in progress. This page is the contract the CLI, the setup folders
+(`differently init`, `open`, the local console's folder picker) and
 `differently cloud render` share.
 
 ## The problem
@@ -32,7 +32,7 @@ name can be defined only once.
 
 ```yaml
 version: 2
-installation: acme            # the differently-installation label; the project id
+installation: acme            # the differently-installation label; names the installation
 
 server:                       # read by the server at start (generated config.yaml / Helm config:)
   listen: ":8080"
@@ -155,11 +155,11 @@ canonical.
 
 | Output | Command | Default location |
 | --- | --- | --- |
-| The server config file | `differently config generate server` | `~/.differently/cache/<project>/server.yaml` |
-| Helm values (`config:` block) | `differently config generate helm` | `~/.differently/cache/<project>/values.yaml` |
-| Each cloud's deployment files | `differently cloud render` | `~/.differently/cache/<project>/rendered/<target>/` |
+| The server config file | `differently config generate server` | `~/.differently/cache/<folder>/server.yaml` |
+| Helm values (`config:` block) | `differently config generate helm` | `~/.differently/cache/<folder>/values.yaml` |
+| Each cloud's deployment files | `differently cloud render` | `~/.differently/cache/<folder>/rendered/<target>/` |
 
-`<project>` is the folder's name plus 12 hex digits of the sha256 of its
+`<folder>` is the setup folder's name plus 12 hex digits of the sha256 of its
 absolute path (`manifest.CacheDir`), so two checkouts never share a cache;
 `$DIFFERENTLY_HOME` replaces `~/.differently`. `--out` writes elsewhere (`-` for standard output) (for example into the repository when a pipeline wants
 the files committed). The generated Helm values are passed to

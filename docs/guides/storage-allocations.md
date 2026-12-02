@@ -2,7 +2,7 @@
 
 A storage allocation gives a project a stable ID, an isolated object namespace
 and one writable home. Applications can publish, list and download versioned
-files with all sandbox pools disabled. They can bind the same allocation to a
+files with all execution pools disabled. They can bind the same allocation to a
 portable workspace when they need a sandbox. Storage allocation expiry, cloud
 transfer credentials and sandbox lifetime are independent.
 
@@ -11,8 +11,8 @@ transfer credentials and sandbox lifetime are independent.
 Use the [storage onboarding flow](workspace-storage.md) to plan, create or
 connect approved Azure Blob, Amazon S3, GCS and S3-compatible destinations. Add
 `--helm-values --storage-pool NAME --residency us` to generate a storage pool
-overlay with the provider's identity or Secret references. A one-pool overlay
-sets `config.storage.catalog` to the named pool. To register more pools, combine
+overlay with the provider's identity or Secret references. An overlay for one storage pool
+sets `config.storage.catalog` to the named storage pool. To register more storage pools, combine
 their entries under `config.storage.pools` and keep the original catalog name.
 The Helm example includes all three drivers, with S3 both on Amazon S3 through the server's IAM role and on another S3-compatible service. Provide the real names, provider
 identities and federation configuration for your installation.
@@ -20,18 +20,18 @@ identities and federation configuration for your installation.
 
 The catalog holds allocation IDs, project accounting and routing state. Keep its
 backing destination and prefix fixed. Data goes in an installation, project and
-allocation namespace in each selected pool. Backing resources belong to their
+allocation namespace in each selected storage pool. Backing resources belong to their
 registered owners. `ownership: imported` is the default. `ownership: managed`
 records ownership when setup provisions the resource. Release, copy cleanup,
 Helm upgrades and sandbox teardown operate on their own records or
 namespaces. Backing bucket, storage account, and container deletion is a
-separate operator action. A configured pool can be disabled for new
+separate operator action. A configured storage pool can be disabled for new
 placement while serving existing homes.
 
 After deploying the configuration, run `differently storage verify POOL` with
 an operator key. It creates a temporary probe under the server's approved prefix,
 checks read, list, conditional create and update, signs a scoped grant, and
-deletes the probe. Check each pool from the running server before giving client
+deletes the probe. Check each storage pool from the running server before giving client
 keys access. Allow the server to reach the backing endpoints and signing services.
 
 ## Preview and allocate
@@ -44,7 +44,7 @@ checkpointing and detaching require `storage:write` and `sandboxes:write`.
 Workspace manifests for an allocation require both read scopes.
 
 Use the active project or set `projectId` in the request. A request can name
-one initial pool, approved providers or regions, and mandatory residency
+one initial storage pool, approved providers or regions, and mandatory residency
 labels. Global, organization and project `policy.storage` limits all apply.
 The existing `allowedRegions` also limits storage placement. Each requested
 residency label must be present on the operator's registration. The most
@@ -78,7 +78,7 @@ Preview can evaluate a named `computePool` or a sandbox create request in
 `compute`, along with `coLocation: prefer` or `require`. The control plane
 evaluates eligible compute and storage pairs before ranking. A storage
 registration can declare `computeRegion` when the provider's region spelling
-differs from the compute region. Use the returned compute pool for a later
+differs from the compute region. Use the returned execution pool for a later
 workspace attachment. Joint preview and allocation do not start a sandbox.
 
 ## Publish and download without a sandbox
@@ -97,7 +97,7 @@ differently storage files STORAGE_ID current
 differently storage version download STORAGE_ID current 0 > readme.txt
 ```
 
-Download responses include the verified SHA-256 and the pool that served the
+Download responses include the verified SHA-256 and the storage pool that served the
 file. The data API uses the existing project key and the control plane's
 bounded upload route. The server reserves every declared file's bytes before
 accepting data, reads at most its promised length plus one byte, and verifies
@@ -140,7 +140,7 @@ move and recovery commands. Terminate the sandbox and use
 
 Use `differently storage locality WORKSPACE_ID COMPUTE_POOL` or the Storage view
 in the dashboard. The preview shows storage region, compute region and
-cross-region access. Set the compute pool's `cloud` label to `azure` or `gcp`
+cross-region access. Set the execution pool's `cloud` label to `azure` or `gcp`
 to compare it with a managed storage provider. An S3-compatible endpoint's cloud
 may be unknown.
 

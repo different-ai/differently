@@ -37,7 +37,7 @@ func RootFile(path string) string {
 	return path
 }
 
-// IsManifest reports whether path (a file or a project folder) is in the
+// IsManifest reports whether path (a file or a setup folder) is in the
 // version 2 form: its root file says version: 2.
 func IsManifest(path string) bool {
 	b, err := os.ReadFile(RootFile(path))

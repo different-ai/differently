@@ -1,13 +1,13 @@
 # Inspect a deployment from a fresh machine
 
-Run `differently summary` from any directory. The summary reads the connected Differently server. **Cloud resources** reads the local Azure, AWS and Google Cloud CLI sign-ins. Each works independently. You can start with an empty directory and add a configuration file when you want a baseline.
+Run `differently console` from any directory. The summary reads the connected Differently server. **Cloud resources** reads the local Azure, AWS and Google Cloud CLI sign-ins. Each works independently. You can start with an empty directory and add a configuration file when you want a baseline.
 
 | Question | Where to look |
 |---|---|
 | Is my installation ready? | **Summary** shows service checks, pool health and capacity visible to the Differently key. |
 | What are my sandboxes doing? | **Sandboxes**, **Live activity**, **Usage** and **Audit log** read the connected installation with the key's permissions. |
 | What infrastructure belongs to my installation? | **Cloud resources** shows ownership evidence, resource type, location and the state reported by the cloud. **Scan coverage** lists each attempted subscription and project. |
-| What differs from my configuration? | **Setup file** compares orchestrator settings. **Cloud resources → Compare a file** compares a cloud inventory definition with a new scan. |
+| What differs from my configuration? | **Setup file** compares server settings. **Cloud resources → Compare a file** compares a cloud inventory definition with a new scan. |
 
 ## Find resources without a repository
 

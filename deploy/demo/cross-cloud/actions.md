@@ -44,7 +44,7 @@ gh api -X PUT "repos/$repo/environments/$environment" --silent
 ## Create the project-scoped smoke key
 
 Use the operator URL and credentials from [bring-up](README.md#connect-and-install)
-in this terminal. Verify the operator endpoint first with `differently summary -o json`.
+in this terminal. Verify the operator endpoint first with `differently console -o json`.
 
 ```bash
 (

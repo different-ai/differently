@@ -1,7 +1,7 @@
-/* The setup wizard and the demo gallery, inside the local admin's frame.
+/* The install wizard and the demo gallery, inside the local console's frame.
    Colours, type and controls come from the dashboard's tokens
    (/dashboard/style.css and summary.css), so light and dark follow the
-   system and match the rest of the local admin. */
+   system and match the rest of the local console. */
 :root {
   /* Native radios, checkboxes, selects and scrollbars follow the theme. */
   color-scheme: light dark;

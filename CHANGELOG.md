@@ -6,6 +6,10 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+### Changed
+
+- One vocabulary across the docs, the CLI, the screens and the code ([vocabulary](docs/vocabulary.md)). `differently console` opens the local console and prints `Local console:` before its address; `differently summary` is gone, and `differently console -o json` prints the installation summary. The dashboard's Organizations page replaces Tenants. A storage pool is always written in full, and a pool for sandboxes is an execution pool where the two meet. The setup file is the source of an installation, and "project" means only an organization's project: `--setup-file` and `DIFFERENTLY_SETUP_FILE` name the file, `differently installation` shows the current one and `differently installation move DIR` moves a managed one, the local console's page is Installation, and managed setup files live in `~/.differently/installations/` ([guide](docs/guides/installation.md)). `make vocabulary` checks the docs, the screens and the CLI's help.
+
 ## [0.1.0-rc.3] — release candidate
 
 ### Added

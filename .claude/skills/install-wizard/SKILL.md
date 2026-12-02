@@ -18,7 +18,7 @@ do: billing, permissions someone else grants, an expired sign-in.
 | Readiness steps (`installFix`), failure classification, `prepare` CLI, `/local/install/fix` routes | `cmd/differently/install_cluster.go` |
 | Install OpenSandbox (`openSandboxSteps`, pinned images, values) | `cmd/differently/install_opensandbox.go`, charts vendored in `deploy/opensandbox` |
 | Other routes (status, review, deploy, login, job) | `cmd/differently/console_install.go` |
-| Page | `cmd/differently/localadmin/install.{html,js,css}` (`renderFixes`, `pollFix`) |
+| Page | `cmd/differently/localconsole/install.{html,js,css}` (`renderFixes`, `pollFix`) |
 | Tests | `install_cluster_test.go` (`clusterFixture`), `install_opensandbox_test.go` (real `helm template` render; opt-in live install), `install_wizard_test.go` (`installFixture`) |
 | User guide | `docs/guides/install-wizard.md` (table under "Get a cloud ready from the wizard") |
 | Agent guide | `docs/guides/agents.md` (Task C), served as `/agents.txt` |
@@ -67,7 +67,7 @@ test.
 
 ```bash
 go test -race ./cmd/differently/
-node --check cmd/differently/localadmin/install.js
+node --check cmd/differently/localconsole/install.js
 go build -o /tmp/dly ./cmd/differently && /tmp/dly setup install prepare --cloud gcp --account PROJECT --list
 /tmp/dly setup install --no-open   # open the printed URL to see the page
 ```

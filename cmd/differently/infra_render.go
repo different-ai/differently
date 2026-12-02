@@ -609,8 +609,8 @@ func infraRenderCmd() *cobra.Command {
 		Short: "Write the clusters in differently.yaml as files each cloud's own CLI applies",
 		Long: `Write the clusters in differently.yaml (version 2: installation, cluster,
 runtime and targets), or an older infrastructure.yaml, as one directory of
-files per target. By default they go to the project's cache,
-~/.differently/cache/<project>/rendered/<target>, where <project> is the
+files per target. By default they go to the setup folder's cache,
+~/.differently/cache/<folder>/rendered/<target>, where <folder> is the
 folder's name and a hash of its path (DIFFERENTLY_HOME moves it), because
 differently.yaml is what you edit and commit; --dir writes them where you
 say instead, for teams that review the generated files too. Each describes the cluster that differently cloud apply would create.
@@ -684,9 +684,9 @@ in the directory differ from what the file renders, for CI.`,
 			return nil
 		},
 	}
-	cmd.Flags().StringVarP(&file, "file", "f", "", "differently.yaml version 2 (a file or a project folder), or an older infrastructure.yaml (default: whichever is here)")
+	cmd.Flags().StringVarP(&file, "file", "f", "", "differently.yaml version 2 (a file or a setup folder), or an older infrastructure.yaml (default: whichever is here)")
 	cmd.Flags().StringVar(&target, "target", "", "only this target")
-	cmd.Flags().StringVar(&dir, "dir", "", "write here, for example to commit the files (default: ~/.differently/cache/<project>/rendered)")
+	cmd.Flags().StringVar(&dir, "dir", "", "write here, for example to commit the files (default: ~/.differently/cache/<folder>/rendered)")
 	cmd.Flags().StringVar(&format, "format", infraFormatNative, "native (each cloud's own format and CLI) or terraform (OpenTofu/Terraform for every target)")
 	cmd.Flags().BoolVar(&check, "check", false, "write nothing; fail when the rendered files are out of date")
 	return cmd

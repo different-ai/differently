@@ -36,9 +36,9 @@ func realDir(t *testing.T, dir string) string {
 	return r
 }
 
-func resolvedProject(t *testing.T) project {
+func resolvedInstallation(t *testing.T) installation {
 	t.Helper()
-	p, err := resolveProject()
+	p, err := resolveInstallation()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,9 +48,9 @@ func resolvedProject(t *testing.T) project {
 	return p
 }
 
-func TestProjectResolutionOrder(t *testing.T) {
+func TestSetupFileResolutionOrder(t *testing.T) {
 	isolate(t)
-	t.Cleanup(func() { flagProjectFile = "" })
+	t.Cleanup(func() { flagSetupFile = "" })
 	root := realDir(t, t.TempDir())
 	named := writeFile(t, filepath.Join(root, "named", "differently.yaml"), "pools: []\n")
 	fromEnv := writeFile(t, filepath.Join(root, "env", "differently.yaml"), "pools: []\n")
@@ -59,46 +59,46 @@ func TestProjectResolutionOrder(t *testing.T) {
 	plain := realDir(t, filepath.Join(root, "plain"))
 	deep := realDir(t, filepath.Join(root, "repo", "deep", "er"))
 
-	// 4. Nothing anywhere: ./differently.yaml, as before projects.
+	// 4. Nothing anywhere: ./differently.yaml.
 	t.Chdir(plain)
-	if p := resolvedProject(t); p.How != "cwd" || p.File != filepath.Join(plain, "differently.yaml") {
+	if p := resolvedInstallation(t); p.How != "cwd" || p.File != filepath.Join(plain, "differently.yaml") {
 		t.Fatalf("with nothing found got %s (%s)", p.File, p.How)
 	}
-	// 3. The last project used.
-	if err := rememberProjectFile(last, ""); err != nil {
+	// 3. The last installation used.
+	if err := rememberSetupFile(last, ""); err != nil {
 		t.Fatal(err)
 	}
-	if p := resolvedProject(t); p.How != "last" || p.File != last {
-		t.Fatalf("got %s (%s), want the last project", p.File, p.How)
+	if p := resolvedInstallation(t); p.How != "last" || p.File != last {
+		t.Fatalf("got %s (%s), want the last installation", p.File, p.How)
 	}
 	// 2. The nearest differently.yaml above beats the last one.
 	t.Chdir(deep)
-	if p := resolvedProject(t); p.How != "walk" || p.File != repo {
+	if p := resolvedInstallation(t); p.How != "walk" || p.File != repo {
 		t.Fatalf("got %s (%s), want the repository's file", p.File, p.How)
 	}
 	// 1. The environment, then the flag (a folder works too), beat it.
-	t.Setenv(projectFileEnv, fromEnv)
-	if p := resolvedProject(t); p.How != "env" || p.File != fromEnv {
-		t.Fatalf("got %s (%s), want %s", p.File, p.How, projectFileEnv)
+	t.Setenv(setupFileEnv, fromEnv)
+	if p := resolvedInstallation(t); p.How != "env" || p.File != fromEnv {
+		t.Fatalf("got %s (%s), want %s", p.File, p.How, setupFileEnv)
 	}
-	flagProjectFile = filepath.Dir(named)
-	if p := resolvedProject(t); p.How != "flag" || p.File != named {
-		t.Fatalf("got %s (%s), want --project-file", p.File, p.How)
+	flagSetupFile = filepath.Dir(named)
+	if p := resolvedInstallation(t); p.How != "flag" || p.File != named {
+		t.Fatalf("got %s (%s), want --setup-file", p.File, p.How)
 	}
-	// A named project that does not exist is an error, not a fallback.
-	flagProjectFile = filepath.Join(root, "missing")
-	if _, err := resolveProject(); err == nil {
-		t.Fatal("a missing --project-file was accepted")
+	// A named setup file that does not exist is an error, not a fallback.
+	flagSetupFile = filepath.Join(root, "missing")
+	if _, err := resolveInstallation(); err == nil {
+		t.Fatal("a missing --setup-file was accepted")
 	}
 }
 
-func TestExplicitFileWinsOverTheProject(t *testing.T) {
+func TestExplicitFileWinsOverTheInstallation(t *testing.T) {
 	isolate(t)
 	repo := realDir(t, t.TempDir())
 	bad := writeFile(t, filepath.Join(repo, "differently.yaml"), "pools: [{name: a}]\n") // no adapter
 	t.Chdir(realDir(t, filepath.Join(repo, "sub")))
 	if _, _, err := runCLI(t, "", "diff", "--offline"); err == nil || !strings.Contains(err.Error(), bad) {
-		t.Fatalf("diff below a project: %v, want the project's file", err)
+		t.Fatalf("diff below an installation: %v, want the installation's file", err)
 	}
 	other := writeFile(t, filepath.Join(t.TempDir(), "other.yaml"), "pools: []\n")
 	if _, _, err := runCLI(t, "", "diff", "--offline", "-f", other); err != nil {
@@ -113,7 +113,7 @@ func TestSymlinkOutOfItsFolderIsRefused(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(dir, "differently.yaml")); err != nil {
 		t.Skip(err)
 	}
-	if _, err := namedProject(dir, "open"); err == nil {
+	if _, err := namedInstallation(dir, "open"); err == nil {
 		t.Fatal("a symlink to another folder was opened")
 	}
 }
@@ -140,11 +140,11 @@ func TestInitWritesOneFileAndNeverOverwrites(t *testing.T) {
 	if changed, err := manifest.Format(file, true); err != nil || len(changed) > 0 {
 		t.Errorf("init's file is not canonical: %v %v", changed, err)
 	}
-	if out, _, err := runCLI(t, "", "open", dir); err != nil || !strings.Contains(out, "Target:  gcp (gcp acme-prod, us-central1)") {
+	if out, _, err := runCLI(t, "", "open", dir); err != nil || !strings.Contains(out, "Target:     gcp (gcp acme-prod, us-central1)") {
 		t.Errorf("open of what init wrote: %v\n%s", err, out)
 	}
-	if m, _ := readProjectMemory(); m.Last == "" {
-		t.Error("init did not remember the project")
+	if m, _ := readInstallationMemory(); m.Last == "" {
+		t.Error("init did not remember the installation")
 	}
 
 	writeFile(t, file, "pools: []\n# mine\n")
@@ -188,28 +188,28 @@ func TestDiscoveredTargets(t *testing.T) {
 	}
 }
 
-func TestManagedProjectAndMove(t *testing.T) {
+func TestManagedInstallationAndMove(t *testing.T) {
 	isolate(t)
 	out, _, err := runCLI(t, "", "init", "--managed", "trial", "--no-discover")
 	if err != nil {
 		t.Fatal(err)
 	}
-	managed := filepath.Join(managedProjectsDir(), "trial", "differently.yaml")
+	managed := filepath.Join(managedInstallationsDir(), "trial", "differently.yaml")
 	if _, err := os.Stat(managed); err != nil || !strings.Contains(out, "not under version control") {
 		t.Fatalf("managed init: %v\n%s", err, out)
 	}
 	t.Chdir(t.TempDir())
-	p := resolvedProject(t)
+	p := resolvedInstallation(t)
 	if want, _ := manifest.CacheDir(managed); !p.Managed || p.How != "last" || p.Cache != want {
-		t.Fatalf("after a managed init the project is %+v", p)
+		t.Fatalf("after a managed init the installation is %+v", p)
 	}
-	out, _, err = runCLI(t, "", "project")
+	out, _, err = runCLI(t, "", "installation")
 	if err != nil || !strings.Contains(out, "managed by Differently") || !strings.Contains(out, p.Cache) {
-		t.Fatalf("differently project: %v\n%s", err, out)
+		t.Fatalf("differently installation: %v\n%s", err, out)
 	}
 
 	dest := filepath.Join(t.TempDir(), "infra")
-	if _, _, err := runCLI(t, "", "project", "move", dest); err != nil {
+	if _, _, err := runCLI(t, "", "installation", "move", dest); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Dir(managed)); !os.IsNotExist(err) {
@@ -219,19 +219,19 @@ func TestManagedProjectAndMove(t *testing.T) {
 	if err != nil || strings.Contains(string(b), "Differently keeps this copy") {
 		t.Fatalf("moved file: %v\n%s", err, b)
 	}
-	// A managed project split by resource moves whole.
-	if p := resolvedProject(t); p.Managed || p.How != "last" {
-		t.Fatalf("after the move the project is %+v", p)
+	// A managed installation split by resource moves whole.
+	if p := resolvedInstallation(t); p.Managed || p.How != "last" {
+		t.Fatalf("after the move the installation is %+v", p)
 	}
-	if _, _, err := runCLI(t, "", "project", "move", t.TempDir()); err == nil {
-		t.Error("moved a project that is not managed")
+	if _, _, err := runCLI(t, "", "installation", "move", t.TempDir()); err == nil {
+		t.Error("moved an installation that is not managed")
 	}
-	if _, err := initProject(context.Background(), initOptions{Managed: "two"}); err != nil {
+	if _, err := initInstallation(context.Background(), initOptions{Managed: "two"}); err != nil {
 		t.Fatal(err)
 	}
 	taken := t.TempDir()
 	writeFile(t, filepath.Join(taken, "x"), "")
-	if _, _, err := runCLI(t, "", "project", "move", taken); err == nil {
+	if _, _, err := runCLI(t, "", "installation", "move", taken); err == nil {
 		t.Error("moved into a folder that is not empty")
 	}
 }
@@ -261,7 +261,7 @@ func TestOpenValidates(t *testing.T) {
 	if strings.Contains(out, "config.token") {
 		t.Errorf("a reference was taken for a value:\n%s", out)
 	}
-	if p := resolvedProject(t); p.How != "last" {
+	if p := resolvedInstallation(t); p.How != "last" {
 		t.Errorf("open did not make the file current: %+v", p)
 	}
 }
@@ -269,7 +269,7 @@ func TestOpenValidates(t *testing.T) {
 func TestRenderStaleness(t *testing.T) {
 	isolate(t)
 	file := writeFile(t, filepath.Join(t.TempDir(), "differently.yaml"), "version: 2\ninstallation: web\n")
-	p, _ := newProject(file, "flag")
+	p, _ := newInstallation(file, "flag")
 	if want, _ := manifest.CacheDir(filepath.Dir(file)); p.Cache != want {
 		t.Fatalf("cache %q, want %q", p.Cache, want)
 	}
@@ -300,62 +300,62 @@ func postJSON(t *testing.T, c *http.Client, url, payload string) (int, map[strin
 	return code, m
 }
 
-func TestConsoleProjectEndpoints(t *testing.T) {
+func TestConsoleInstallationEndpoints(t *testing.T) {
 	isolate(t)
-	a, base := startLocalAdmin(t, settings{URL: "http://127.0.0.1:1"})
+	a, base := startLocalConsole(t, settings{URL: "http://127.0.0.1:1"})
 	c := signedIn(t, a, base)
 
-	code, out := body(t)(c.Get(base + "/local/project"))
-	if code != 200 || !strings.Contains(out, `"project":null`) {
-		t.Fatalf("no project yet: %d %s", code, out)
+	code, out := body(t)(c.Get(base + "/local/installation"))
+	if code != 200 || !strings.Contains(out, `"installation":null`) {
+		t.Fatalf("no installation yet: %d %s", code, out)
 	}
-	if code, m := postJSON(t, c, base+"/local/project/open", `{"dir":"infra"}`); code != 400 || !strings.Contains(m["problem"].(string), "full path") {
+	if code, m := postJSON(t, c, base+"/local/installation/open", `{"dir":"infra"}`); code != 400 || !strings.Contains(m["problem"].(string), "full path") {
 		t.Fatalf("relative open: %d %v", code, m)
 	}
-	if code, _ := body(t)(c.Post(base+"/local/project/open", "application/x-www-form-urlencoded", strings.NewReader("dir=/"))); code != http.StatusUnsupportedMediaType {
+	if code, _ := body(t)(c.Post(base+"/local/installation/open", "application/x-www-form-urlencoded", strings.NewReader("dir=/"))); code != http.StatusUnsupportedMediaType {
 		t.Fatalf("form post: %d", code)
 	}
-	if code, _ := postJSON(t, c, base+"/local/project/open", `{"dir":"/tmp","file":"/etc/passwd"}`); code != 400 {
+	if code, _ := postJSON(t, c, base+"/local/installation/open", `{"dir":"/tmp","file":"/etc/passwd"}`); code != 400 {
 		t.Fatalf("extra field: %d", code)
 	}
 
-	code, m := postJSON(t, c, base+"/local/project/init", `{"managed":"web","targets":["gcp=gcp:acme:us-central1"]}`)
+	code, m := postJSON(t, c, base+"/local/installation/init", `{"managed":"web","targets":["gcp=gcp:acme:us-central1"]}`)
 	if code != 200 {
 		t.Fatalf("init: %d %v", code, m)
 	}
-	p := a.currentProject()
+	p := a.currentInstallation()
 	if p == nil || !p.Managed {
-		t.Fatalf("after init the project is %+v", p)
+		t.Fatalf("after init the installation is %+v", p)
 	}
-	if code, _ := postJSON(t, c, base+"/local/project/init", `{"managed":"web"}`); code != http.StatusConflict {
+	if code, _ := postJSON(t, c, base+"/local/installation/init", `{"managed":"web"}`); code != http.StatusConflict {
 		t.Fatalf("second init: %d", code)
 	}
 	if st := getSetupStatus(t, c, base); st.File != p.File || !st.Exists {
 		t.Fatalf("setup file %+v", st)
 	}
-	code, out = body(t)(c.Get(base + "/local/project/infrastructure"))
+	code, out = body(t)(c.Get(base + "/local/installation/infrastructure"))
 	if code != 200 || !strings.Contains(out, `"account":"acme"`) {
 		t.Fatalf("infrastructure: %d %s", code, out)
 	}
 
 	dest := filepath.Join(t.TempDir(), "web-infra")
-	if code, m := postJSON(t, c, base+"/local/project/move", `{"dir":"`+dest+`"}`); code != 200 {
+	if code, m := postJSON(t, c, base+"/local/installation/move", `{"dir":"`+dest+`"}`); code != 200 {
 		t.Fatalf("move: %d %v", code, m)
 	}
-	if p := a.currentProject(); p == nil || p.Managed || p.File != filepath.Join(dest, "differently.yaml") {
+	if p := a.currentInstallation(); p == nil || p.Managed || p.File != filepath.Join(dest, "differently.yaml") {
 		t.Fatalf("after the move: %+v", p)
 	}
 
-	// A link to a file in another folder is refused, and the project stays.
+	// A link to a file in another folder is refused, and the installation stays.
 	evil := t.TempDir()
 	os.Symlink("/etc/hosts", filepath.Join(evil, "differently.yaml"))
-	if code, m := postJSON(t, c, base+"/local/project/open", `{"dir":"`+evil+`"}`); code != 400 {
+	if code, m := postJSON(t, c, base+"/local/installation/open", `{"dir":"`+evil+`"}`); code != 400 {
 		t.Fatalf("link out: %d %v", code, m)
 	}
-	if p := a.currentProject(); p == nil || p.File != filepath.Join(dest, "differently.yaml") {
-		t.Fatalf("a refused open changed the project to %+v", p)
+	if p := a.currentInstallation(); p == nil || p.File != filepath.Join(dest, "differently.yaml") {
+		t.Fatalf("a refused open changed the installation to %+v", p)
 	}
-	if _, out = body(t)(c.Get(base + "/local/project")); !strings.Contains(out, "web-infra") {
-		t.Fatalf("recent projects: %s", out)
+	if _, out = body(t)(c.Get(base + "/local/installation")); !strings.Contains(out, "web-infra") {
+		t.Fatalf("recent installations: %s", out)
 	}
 }
