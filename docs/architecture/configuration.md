@@ -155,11 +155,13 @@ canonical.
 
 | Output | Command | Default location |
 | --- | --- | --- |
-| The server config file | `differently config generate server` | `~/.differently/cache/<installation>/server.yaml` |
-| Helm values (`config:` block) | `differently config generate helm` | `~/.differently/cache/<installation>/values.yaml` |
-| Each cloud's deployment files | `differently cloud render` | `~/.differently/cache/<installation>/rendered/<target>/` |
+| The server config file | `differently config generate server` | `~/.differently/cache/<project>/server.yaml` |
+| Helm values (`config:` block) | `differently config generate helm` | `~/.differently/cache/<project>/values.yaml` |
+| Each cloud's deployment files | `differently cloud render` | `~/.differently/cache/<project>/rendered/<target>/` |
 
-`--out` writes elsewhere (`-` for standard output) (for example into the repository when a pipeline wants
+`<project>` is the folder's name plus 12 hex digits of the sha256 of its
+absolute path (`manifest.CacheDir`), so two checkouts never share a cache;
+`$DIFFERENTLY_HOME` replaces `~/.differently`. `--out` writes elsewhere (`-` for standard output) (for example into the repository when a pipeline wants
 the files committed). The generated Helm values are passed to
 `helm upgrade -f`; the chart's own values (image, replicas, Secrets) stay in
 the chart.

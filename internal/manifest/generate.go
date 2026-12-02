@@ -1,11 +1,15 @@
 package manifest
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strings"
 
 	"github.com/different-ai/differently/internal/config"
 	"github.com/different-ai/differently/pkg/api"
@@ -203,18 +207,33 @@ func (m *Manifest) clone() *Manifest {
 	return &c
 }
 
-// CacheDir is where generated files go by default:
-// ~/.differently/cache/<installation>.
-func CacheDir(installation string) (string, error) {
-	if installation == "" {
-		installation = "default"
-	}
-	home, err := os.UserHomeDir()
+// CacheDir is where generated files for the project at path (its root
+// file or folder) go by default:
+// $DIFFERENTLY_HOME (~/.differently)/cache/<folder-slug>-<12 hex of sha256
+// of the folder's absolute path>. Keyed by path, not installation, so two
+// checkouts of one repository never share it.
+func CacheDir(path string) (string, error) {
+	dir, err := filepath.Abs(filepath.Dir(RootFile(path)))
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, ".differently", "cache", installation), nil
+	home := os.Getenv("DIFFERENTLY_HOME")
+	if home == "" {
+		h, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		home = filepath.Join(h, ".differently")
+	}
+	sum := sha256.Sum256([]byte(dir))
+	slug := strings.Trim(nonSlug.ReplaceAllString(strings.ToLower(filepath.Base(dir)), "-"), "-")
+	if slug == "" {
+		slug = "project"
+	}
+	return filepath.Join(home, "cache", slug+"-"+hex.EncodeToString(sum[:])[:12]), nil
 }
+
+var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)
 
 // Names returns a collection's names, sorted.
 func Names[V any](m map[string]V) []string {
