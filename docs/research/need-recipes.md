@@ -256,7 +256,7 @@ outputs:                          # the connection values handed to the applicat
   database:      {from: need.name}
   username:      {from: need.user}
   password:      {secret: true}
-  url:           {secret: true, format: "mysql://{username}:{password}@{host}:{port}/{database}"}   # delivered as the variable `options.url` names
+  url:           {secret: true, format: "mysql://{username}:{password}@{host}:{port}/{database}"}
   caCertificate: {file: true}
   tls:           {value: verify-full}
 ```
@@ -281,9 +281,14 @@ Rules the loader enforces, so a recipe cannot be half-written:
 - An override named in a profile must be declared, and the reverse.
 - Every `{placeholder}` in `summary` and `creates` resolves.
 - All recipes for one need declare the same `outputs` names. That set is the
-  need's contract: `mysql` hands out `host`, `port`, `database`, `username`,
-  `password`, `url`, `caCertificate`, `tls`; `redis` hands out `host`,
-  `port`, `password`, `url`, `caCertificate`, `tls`.
+  need's contract: `mysql` hands out `url`, `host`, `port`, `database`,
+  `username`, `password`, `caCertificate`, `tls`; `redis` hands out the
+  same without `database`. A release reads one by environment name:
+  `{need: database}` is the `url`, `{need: database, field: host}` another.
+- A need type whose recipe creates nothing in a cloud fits the same shape.
+  `type: sandboxes` is supplied by Differently itself (an organization, a
+  project, a key and a template through the admin API) and hands out `url`,
+  `key`, `organization`, `project`, `template`.
 - A recipe has an owner and a review date in its header, and the build fails
   when a review is older than a set age. Opinions go stale: within one year
   MySQL 8.0 became a paid extra on all three clouds, and Azure announced the
@@ -301,22 +306,36 @@ the right major version and offer TLS) and no `creates`.
 The same three levels in the setup file and in the local console. The file
 after each level is exactly what the console writes.
 
-The application is a release written as Compose files, and a need is a
-Compose [provider service](https://docs.docker.com/compose/how-tos/provider-services/)
-in it: `provider: {type: differently, options: {type: mysql, version: "8",
-url: DATABASE_URL}}`. That is Compose's own way to say another program
-supplies a service, and its protocol delivers the connection string to the
-services that depend on it under the name `options.url` gives
-([provider protocol](https://github.com/docker/compose/blob/main/docs/extension.md)).
-The release says what it needs and never how large or how protected. Those
-are the recipe's, chosen by the stack's `profile` and adjusted under
-`needs`, keyed by the Compose service's name. An override is a provider
-option, so one set of names serves every release and no vendor invents a
-variable for a database's size.
+The application is a release: the vendor's Compose files, plain Compose
+with nothing of Differently's in them, and one file beside them,
+`stack.yaml`, whose keys are the defaults of the customer's `stacks` entry.
+`stack.yaml` declares each need by its role, and which Compose service fills
+it as a container:
+
+```yaml
+# release/stack.yaml, written by the vendor
+needs:
+  database: {type: mysql, version: "8.4", service: mysql}
+  cache:    {type: redis, service: redis, in: compose.cache.yaml}
+values:                                    # by environment name
+  OPENWORK_DATABASE_URL: {need: database}             # the recipe's `url`
+  OPENWORK_DATABASE_CA:  {need: database, field: caCertificate}
+  OPENWORK_REDIS_URL:    {need: cache}
+profiles:                                  # only which of its own files a profile uses
+  production: {files: [compose.yaml, compose.cache.yaml, compose.production.yaml]}
+```
+
+The vendor says what the application needs and never how large or how
+protected. Those are the recipe's, chosen by the stack's `profile` and
+adjusted under `needs`, keyed by the need's role (`database`, `cache`). When
+a recipe or `existing:` fills a need, the Compose service named by `service`
+is not deployed. One set of override names serves every release, and no
+vendor invents a variable for a database's size.
 
 **Accept.** The stack names the release, the target and the profile, and
 gives the answers only the customer has. Nothing is written about a need,
-and no list of files: the release says which of its files each profile uses.
+and no list of files: the release's `stack.yaml` says which of its files
+each profile uses.
 
 ```yaml
 stacks:
@@ -324,17 +343,16 @@ stacks:
     release: oci://ghcr.io/different-ai/openwork-release:0.18.46
     target: aws-prod
     profile: production
-    address: openwork.acme.com
-    env: {OPENWORK_OWNER_EMAILS: it@acme.com}
+    inputs: {address: openwork.acme.com, adminEmail: it@acme.com}
 ```
 
 `differently diff` and the console show what that means, need by need, from
 the recipes: the product, the resolved values, what is created and what
 cannot be undone. Upgrading Differently can change a recipe; the diff then
-shows the change as any other (`~ stack/openwork/needs/mysql.backupDays: 7 →
+shows the change as any other (`~ stack/openwork/needs/database.backupDays: 7 →
 14`) and nothing is applied until it is reviewed.
 
-**Adjust.** A named override, under `needs`, keyed by the need's name.
+**Adjust.** A named override, under `needs`, keyed by the need's role.
 Only the overrides that differ from the profile are written.
 
 ```yaml
@@ -343,17 +361,16 @@ stacks:
     release: oci://ghcr.io/different-ai/openwork-release:0.18.46
     target: aws-prod
     profile: production
-    address: openwork.acme.com
-    env: {OPENWORK_OWNER_EMAILS: it@acme.com}
+    inputs: {address: openwork.acme.com, adminEmail: it@acme.com}
     needs:
-      mysql:
+      database:
         size: large
         backupDays: 30
 ```
 
 A key that is not one of the recipe's overrides is an error with
 `file:line`, the list of overrides and, when the key is a fixed setting, its
-reason: `needs.mysql.publiclyAccessible: not an override of mysql on aws
+reason: `needs.database.publiclyAccessible: not an override of mysql on aws
 (overrides: size, storageGiB, backupDays, highAvailability,
 deletionProtection, maintenanceWindow). The network is fixed: private
 subnets only.`
@@ -367,26 +384,25 @@ stacks:
     release: oci://ghcr.io/different-ai/openwork-release:0.18.46
     target: aws-prod
     profile: production
-    address: openwork.acme.com
-    env: {OPENWORK_OWNER_EMAILS: it@acme.com}
+    inputs: {address: openwork.acme.com, adminEmail: it@acme.com}
     needs:
-      mysql:
-        existing: secret:openwork-mysql-url    # env:, file: or secret:, never the value
-      redis:
+      database:
+        existing: secret:openwork-database-url    # env:, file: or secret:, never the value
+      cache:
         provider: container                    # the release's own Redis container, not the cloud's product
 ```
 
 `existing` and `provider` cannot be set together. With `existing`,
 Differently creates nothing for that need and no override applies; it only
 checks the instance. `provider` is `managed` (the recipe for the target's
-cloud, and what `small` and `production` preselect), `container` (the
-service as the release's Compose file defines it) or the name of another
-Compose provider type; that provider's recipe and overrides then apply.
+cloud, preselected by `small` and `production`), `container` (the Compose
+service the release names, preselected by `evaluation`) or a named provider
+such as `planetscale`; that provider's recipe and overrides then apply.
 
-A stack can also list the release's files itself (`files:`, the list
-`docker compose -f` takes), choosing a managed database by naming the file
-that declares it. Both forms load to the same merged Compose; `profile` and
-`needs` are the form the console writes.
+The rest of a stack entry is not about needs: `parts` turns on optional
+parts the vendor declares, `values` sets a variable to a string or to
+`{from: secret:NAME}`, and `files` adds the customer's own Compose
+overrides, merged last. None of them can change a recipe's fixed settings.
 
 There is deliberately no fourth level. A setting that is neither an override
 nor reachable by replacing the need is not available. Someone who needs it
@@ -403,7 +419,7 @@ OpenWork 0.18.46                                   Target  aws-prod (AWS 1234…
                                                    Profile ( ) evaluation  ( ) small  (•) production
 
 Address      openwork.acme.com                                                 [Change]
-Owner email  it@acme.com                                                       [Change]
+First admin  it@acme.com                                                       [Change]
 
 Needs
   MySQL   Amazon RDS for MySQL 8.4, db.m7g.large, 50 GiB, standby in a          [Change]
@@ -466,15 +482,14 @@ it opens again.
 | Which cloud, account and region | The stack's `target`. With one target, it is preselected; with none, the console offers the install wizard first. |
 | Which product fills a need | The recipe for the target's cloud. |
 | Network, subnets and the cluster's security group | The outputs of the target's own deployment (the stack `differently cloud apply` created), read with the person's cloud sign-in. |
-| Which needs the application has, and their versions | The release's Compose files: every provider service of type `differently`. |
+| Which needs the application has, and their versions | `needs` in the release's `stack.yaml`. |
 | Whether a need already exists | `differently cloud inventory` and its ownership labels: a database labelled for this installation and stack is shown as present, not as something to create. |
 | Sizes that are unavailable | The cloud's own answer for the region (an instance class not offered there is greyed out with the reason). |
 | DNS zone for the address | The zones the sign-in can see that are a suffix of the address. One match is preselected. |
 | Profile | `production` when the target's cluster has more than one node and a public address is given; otherwise `small`. The laptop target is always `evaluation`. Shown, and one click to change. |
 
-What is still asked, because only the person knows it: the address, and
-every variable the release requires with `${NAME:?message}`, with that
-message as the field's help.
+What is still asked, because only the person knows it: the `inputs` the
+release declares, such as the address and the first administrator's email.
 
 ### A refusal states the fix
 
@@ -488,7 +503,7 @@ one thing to do. The console puts the fix on a button when it can run it.
 | `production` with a container database | "The container recipe has no backups, so it is not offered for production. Choose the managed database, or one you already run. [Use Amazon RDS]" |
 | A size not offered in the region | "db.m7g.large is not available in eu-south-2. `medium` there is db.m6g.large. [Use it]" |
 | Shrinking storage | "Storage only grows: 50 GiB cannot become 20 GiB. To shrink, create a new database and move the data." |
-| An `existing:` that does not answer | "openwork-mysql-url did not answer from the cluster: connection timed out to 10.4.0.12:3306. Check that its network allows the cluster's nodes." The value is never shown. |
+| An `existing:` that does not answer | "openwork-database-url did not answer from the cluster: connection timed out to 10.4.0.12:3306. Check that its network allows the cluster's nodes." The value is never shown. |
 | An `existing:` on the wrong version | "The application needs MySQL 8; this server is 5.7.44." |
 | A change that replaces the database | "Changing the region creates a new, empty database. Differently does not move data. Restore from a backup into the new one, then point the stack at it with `existing:`." No button. |
 
@@ -500,9 +515,9 @@ None of these exist yet; `differently diff` and `differently apply` do.
 ```bash
 differently stack add openwork --release oci://ghcr.io/different-ai/openwork-release:0.18.46 \
   --target aws-prod --profile production \
-  --address openwork.acme.com --env OPENWORK_OWNER_EMAILS=it@acme.com   # accept
-differently stack set openwork needs.mysql.size=large needs.mysql.backupDays=30   # adjust
-differently stack set openwork needs.mysql.existing=secret:openwork-mysql-url     # replace
+  --input address=openwork.acme.com --input adminEmail=it@acme.com   # accept
+differently stack set openwork needs.database.size=large needs.database.backupDays=30   # adjust
+differently stack set openwork needs.database.existing=secret:openwork-database-url # replace
 differently recipes show mysql --target aws-prod --profile production   # the recipe, resolved
 differently diff                                                        # what the console shows
 differently apply --yes
@@ -516,20 +531,23 @@ same JSON a person sees rendered.
 
 ## Open questions
 
-1. **Who chooses managed, container or existing: the file list or the
-   profile.** The OpenWork example in progress chooses by listing the
-   release's files (`compose.managed-database.yaml`), and passes sizes as
-   variables the vendor names. This page chooses by `profile` and `needs`,
-   with the release mapping each profile to its files (suggested as
-   `x-differently.profiles`) and overrides as provider options. Both can
-   load to the same merged Compose, but two ways to say one thing need a
-   rule for when they disagree, and the mapping is not yet in the example.
-   Other recipe outputs than the URL (the CA file, the host alone) also need
-   a provider option each, or a convention.
+1. **Compose has its own attribute for a service another program
+   supplies.** Since Compose 2.36 a service can carry `provider:` with a
+   `type` and `options`; Compose runs a plugin of that name and passes what
+   it reports to dependent services
+   ([services reference](https://docs.docker.com/reference/compose-file/services/),
+   [provider protocol](https://github.com/docker/compose/blob/main/docs/extension.md)).
+   This design does not use it: the vendor's Compose files stay free of
+   anything of Differently's, and needs are declared in `stack.yaml`.
+   `AGENTS.md` asks for a standard before an invention, so the choice should
+   be made knowingly. The attribute would let `docker compose up` create the
+   managed database too, at the price of a Differently plugin on every
+   laptop and option names inside the vendor's files.
 2. **Two words are taken.** In the [vocabulary](../vocabulary.md), *profile*
    is a sandbox's size and *provider* is the company whose product runs
    sandboxes. Here a profile is `evaluation`, `small` or `production`, and a
-   provider is who supplies a need (as in Compose's `provider`). Rule 2 asks for a qualifier (*stack
+   provider is who supplies a need. The example writes *stack profile* where
+   a sandbox profile is nearby; the vocabulary page should say so. Rule 2 asks for a qualifier (*stack
    profile*) or another word (Compose's own `profiles` means something else
    again).
 3. **Who creates the application user.** The job described under MySQL is
