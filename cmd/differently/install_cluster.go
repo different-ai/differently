@@ -1,14 +1,17 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -124,22 +127,67 @@ func installConnectCommand(host installHost, cluster, location, group string) []
 // It enables the API (or registers the provider) first, because both are
 // idempotent and a fresh project or subscription usually needs them.
 func installCreateCommands(host installHost, cluster, location, group string) [][]string {
+	return clusterCreateCommands(host, clusterShape{Name: cluster, Location: location, Group: group, CreateGroup: true})
+}
+
+// clusterShape is what a new cluster looks like. Empty fields take the
+// wizard's defaults: two nodes of the standard size.
+type clusterShape struct {
+	Name, Location, Group string
+	MachineType           string
+	Nodes                 int
+	// Labels become GKE resource labels or Azure tags on what is created.
+	Labels map[string]string
+	// CreateGroup creates (or updates) the Azure resource group first.
+	CreateGroup bool
+}
+
+// clusterCreateCommands builds the create sequence for either cloud from one
+// shape, so the wizard and the infrastructure file make the same cluster.
+func clusterCreateCommands(host installHost, shape clusterShape) [][]string {
+	nodes := shape.Nodes
+	if nodes == 0 {
+		nodes = 2
+	}
+	keys := slices.Sorted(maps.Keys(shape.Labels))
 	if host.Platform == "azure" {
-		return [][]string{
-			azureRegisterProvider(host.Account),
-			{"az", "group", "create", "--name", group, "--location", location, "--subscription", host.Account, "--output", "none", "--only-show-errors"},
-			{"az", "aks", "create", "--resource-group", group, "--name", cluster, "--location", location, "--subscription", host.Account,
-				"--node-count", "2", "--node-vm-size", "Standard_D4s_v5", "--network-plugin", "azure", "--network-plugin-mode", "overlay",
-				"--network-dataplane", "cilium", "--no-ssh-key", "--output", "none", "--only-show-errors"},
-			installConnectCommand(host, cluster, location, group),
+		machine := cmp.Or(shape.MachineType, "Standard_D4s_v5")
+		var tags []string
+		for _, key := range keys {
+			tags = append(tags, key+"="+shape.Labels[key])
 		}
+		withTags := func(args []string) []string {
+			if len(tags) == 0 {
+				return args
+			}
+			return append(append(args, "--tags"), tags...)
+		}
+		commands := [][]string{azureRegisterProvider(host.Account)}
+		if shape.CreateGroup {
+			commands = append(commands, withTags([]string{"az", "group", "create", "--name", shape.Group, "--location", shape.Location,
+				"--subscription", host.Account, "--output", "none", "--only-show-errors"}))
+		}
+		return append(commands,
+			withTags([]string{"az", "aks", "create", "--resource-group", shape.Group, "--name", shape.Name, "--location", shape.Location, "--subscription", host.Account,
+				"--node-count", strconv.Itoa(nodes), "--node-vm-size", machine, "--network-plugin", "azure", "--network-plugin-mode", "overlay",
+				"--network-dataplane", "cilium", "--no-ssh-key", "--output", "none", "--only-show-errors"}),
+			installConnectCommand(host, shape.Name, shape.Location, shape.Group),
+		)
+	}
+	create := []string{"gcloud", "container", "clusters", "create", shape.Name, "--location=" + shape.Location, "--project=" + host.Account, "--account=" + host.Identity,
+		"--num-nodes=" + strconv.Itoa(nodes), "--machine-type=" + cmp.Or(shape.MachineType, "e2-standard-4"), "--release-channel=regular", "--enable-dataplane-v2",
+		"--workload-pool=" + host.Account + ".svc.id.goog"}
+	if len(keys) > 0 {
+		var labels []string
+		for _, key := range keys {
+			labels = append(labels, key+"="+shape.Labels[key])
+		}
+		create = append(create, "--labels="+strings.Join(labels, ","))
 	}
 	return [][]string{
 		gcpEnableAPI(host.Account, host.Identity),
-		{"gcloud", "container", "clusters", "create", cluster, "--location=" + location, "--project=" + host.Account, "--account=" + host.Identity,
-			"--num-nodes=2", "--machine-type=e2-standard-4", "--release-channel=regular", "--enable-dataplane-v2",
-			"--workload-pool=" + host.Account + ".svc.id.goog", "--quiet"},
-		installConnectCommand(host, cluster, location, group),
+		append(create, "--quiet"),
+		installConnectCommand(host, shape.Name, shape.Location, shape.Group),
 	}
 }
 

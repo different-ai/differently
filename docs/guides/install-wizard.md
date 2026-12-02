@@ -52,6 +52,11 @@ differently setup install prepare create-cluster --cloud azure --account SUBSCRI
 differently setup install prepare install-opensandbox --cloud gcp --account PROJECT_ID --cluster differently --location us-central1-a --yes
 ```
 
+To keep the clusters in your repository instead of creating them one at a
+time, describe them in `infrastructure.yaml` and run `differently cloud
+apply`. It builds the same create and Install OpenSandbox commands for every
+target in the file. [Keep the clusters in a file](infrastructure-file.md)
+
 ## Use a reviewed plan from a terminal
 
 Export includes the chart archive, version and SHA-256, the Helm values, the reviewed request, prerequisites and the command arguments. Put API keys in Kubernetes Secrets or pass an existing key from a protected local file. The archive contains Secret references.
