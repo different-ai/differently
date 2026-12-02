@@ -273,6 +273,15 @@
 .wizard a.button:hover {
   background: color-mix(in srgb, var(--accent) 88%, var(--fg));
 }
+.wizard a.button.secondary {
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--fg);
+  font-weight: 550;
+}
+.wizard a.button.secondary:hover {
+  background: var(--selected);
+}
 
 /* "Publish link" sits in the row of buttons until it is opened. */
 #demo-actions details > summary {

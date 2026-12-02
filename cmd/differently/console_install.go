@@ -94,7 +94,7 @@ func (a *localAdmin) installRoutes(mux *http.ServeMux) {
 	state.fixRoutes(mux)
 	mux.HandleFunc("GET /local/install/status", func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
-		writeLocalJSON(w, installCloudDiscovery(r.Context(), a.orch, installCloudSelection{
+		writeLocalJSON(w, installCloudDiscovery(r.Context(), a.connection(), installCloudSelection{
 			Platform: query.Get("cloud"), Account: query.Get("account"), Identity: query.Get("identity"),
 		}))
 	})
@@ -174,7 +174,7 @@ func (a *localAdmin) installRoutes(mux *http.ServeMux) {
 		go func() {
 			ctx, cancel := context.WithTimeout(state.ctx, 12*time.Minute)
 			defer cancel()
-			err := deployInstall(ctx, plan, action.ProviderKey, a.orch, func(step string) {
+			err := deployInstall(ctx, plan, action.ProviderKey, a.connection(), func(step string) {
 				state.mu.Lock()
 				defer state.mu.Unlock()
 				state.job.Steps = append(state.job.Steps, step)
@@ -194,7 +194,7 @@ func (a *localAdmin) installRoutes(mux *http.ServeMux) {
 			installReply(w, 409, err)
 			return
 		}
-		management, err := state.manage(r.Context(), plan, a.orch)
+		management, err := state.manage(r.Context(), plan, a.connection())
 		if err != nil {
 			installReply(w, 409, err)
 			return
@@ -220,7 +220,7 @@ func (a *localAdmin) installRoutes(mux *http.ServeMux) {
 			writeLocalJSON(w, saved)
 			return
 		}
-		management, err := state.manage(r.Context(), plan, a.orch)
+		management, err := state.manage(r.Context(), plan, a.connection())
 		if err != nil {
 			installReply(w, 409, err)
 			return
@@ -242,7 +242,7 @@ func (a *localAdmin) installRoutes(mux *http.ServeMux) {
 			installReply(w, 409, err)
 			return
 		}
-		management, err := state.manage(r.Context(), plan, a.orch)
+		management, err := state.manage(r.Context(), plan, a.connection())
 		if err != nil {
 			installReply(w, 409, err)
 			return

@@ -112,6 +112,11 @@ func newLocalAdmin(orch settings, addr net.Addr) (*localAdmin, error) {
 	}, nil
 }
 
+// connection is the orchestrator and key to use for this request. A key
+// from a local dev server's token file is read again each time, so the
+// console keeps working when that server starts or restarts after it.
+func (a *localAdmin) connection() settings { return a.orch.current() }
+
 func (a *localAdmin) handler() http.Handler {
 	mux := http.NewServeMux()
 	pages, _ := fs.Sub(localAdminFiles, "localadmin")
@@ -121,12 +126,12 @@ func (a *localAdmin) handler() http.Handler {
 		writeLocalJSON(w, discover(r.Context()))
 	})
 	mux.HandleFunc("GET /local/orchestrator", func(w http.ResponseWriter, r *http.Request) {
-		writeLocalJSON(w, readDeployment(r.Context(), a.orch))
+		writeLocalJSON(w, readDeployment(r.Context(), a.connection()))
 	})
 	localCloudRoutes(mux)
 	a.installRoutes(mux)
-	localLaunchRoutes(mux, a.orch)
-	localDemoRoutes(mux, a.orch, a.run)
+	localLaunchRoutes(mux, a.connection)
+	localDemoRoutes(mux, a.connection, a.run)
 	mux.HandleFunc("GET /local/setup/export", a.downloadPlacement)
 	mux.HandleFunc("POST /local/setup/helm-values", downloadHelmValues)
 	mux.HandleFunc("GET /local/setup", a.getSetup)
@@ -224,8 +229,8 @@ func (a *localAdmin) proxy() http.Handler {
 			pr.Out.Header.Del("Origin")
 			pr.Out.Header.Del("Referer")
 			pr.Out.Header.Del("Authorization")
-			if a.orch.APIKey != "" {
-				pr.Out.Header.Set("Authorization", "Bearer "+a.orch.APIKey)
+			if key := a.connection().APIKey; key != "" {
+				pr.Out.Header.Set("Authorization", "Bearer "+key)
 			}
 		},
 		// Streams (exec output, events) must not wait for a full buffer.

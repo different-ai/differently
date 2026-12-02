@@ -255,6 +255,7 @@ func TestLocalAdminProxyAddsTheKeyAndDropsTheBrowsersIdentity(t *testing.T) {
 // No orchestrator is a normal state: the page and discovery still work, and
 // the status says what is missing.
 func TestLocalAdminWithoutAnOrchestrator(t *testing.T) {
+	isolate(t) // no dev server token: "no key is saved" must stay true
 	fakeTools(t, nil, nil)
 	dead := httptest.NewServer(http.NotFoundHandler())
 	gone := dead.URL

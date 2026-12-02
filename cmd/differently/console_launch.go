@@ -9,8 +9,12 @@ import (
 	"github.com/different-ai/differently/pkg/client"
 )
 
-func localLaunchRoutes(mux *http.ServeMux, orch settings) {
-	c := client.New(orch.URL, orch.APIKey)
+// connection gives the orchestrator and key for each request.
+func localLaunchRoutes(mux *http.ServeMux, connection func() settings) {
+	orchestrator := func() (*client.Client, settings) {
+		orch := connection()
+		return client.New(orch.URL, orch.APIKey), orch
+	}
 	session := rand.Text() // Public identifier for restoring a tab only within this run.
 	reply := func(w http.ResponseWriter, v any, err error) {
 		if err != nil {
@@ -30,6 +34,7 @@ func localLaunchRoutes(mux *http.ServeMux, orch settings) {
 		return true
 	}
 	mux.HandleFunc("GET /local/launch/catalog", func(w http.ResponseWriter, r *http.Request) {
+		c, orch := orchestrator()
 		cat, err := launchInventory(r.Context(), c, orch.Project)
 		cat.Session = session
 		reply(w, cat, err)
@@ -39,6 +44,7 @@ func localLaunchRoutes(mux *http.ServeMux, orch settings) {
 		if !read(w, r, &d) {
 			return
 		}
+		c, _ := orchestrator()
 		review, err := reviewLaunch(r.Context(), c, d)
 		reply(w, review, err)
 	})
@@ -47,6 +53,7 @@ func localLaunchRoutes(mux *http.ServeMux, orch settings) {
 		if !read(w, r, &ports) {
 			return
 		}
+		c, _ := orchestrator()
 		sb, err := c.GetSandbox(r.Context(), r.PathValue("id"))
 		if err != nil {
 			reply(w, nil, err)

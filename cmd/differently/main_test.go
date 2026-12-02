@@ -509,7 +509,7 @@ func TestSavedProjectDoesNotHideTheDevServers(t *testing.T) {
 	// the dev server's token and project.
 	t.Setenv("DIFFERENTLY_URL", "")
 	t.Setenv("DIFFERENTLY_API_KEY", "")
-	if got, want := load(), (settings{URL: defaultURL, APIKey: "dly_dev_token", Project: "prj_default"}); got != want {
+	if got, want := load(), (settings{URL: defaultURL, APIKey: "dly_dev_token", Project: "prj_default", devKey: true}); got != want {
 		t.Errorf("with no server named the settings are %+v, want %+v", got, want)
 	}
 

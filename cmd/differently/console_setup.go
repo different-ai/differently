@@ -56,7 +56,8 @@ func planID(items []planned) string {
 }
 
 func (a *localAdmin) client() *client.Client {
-	c := client.New(a.orch.URL, a.orch.APIKey)
+	orch := a.connection()
+	c := client.New(orch.URL, orch.APIKey)
 	c.Retries = 0
 	return c
 }
