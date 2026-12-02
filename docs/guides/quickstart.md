@@ -9,7 +9,7 @@ To open the setup interface with a coding agent, paste this prompt.
 
 ```text
 Read https://different-ai.github.io/differently/agents.txt. Install Differently,
-open the local management console in my browser, and guide me through setup.
+open the local management console, and guide me through setup.
 ```
 
 ## 1. Install
