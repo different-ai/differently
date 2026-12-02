@@ -11,6 +11,8 @@ RUN rm /etc/apt/sources.list.d/debian.sources && \
 FROM debian AS blender
 RUN apt-get update && apt-get install -y --no-install-recommends blender && rm -rf /var/lib/apt/lists/*
 COPY scene.py /opt/gallery/scene.py
+# Debian’s Cycles builds can omit the optional OpenImageDenoise backend.
+RUN sed -i '/^scene.cycles.use_denoising = /s/True/False/' /opt/gallery/scene.py
 COPY --chmod=755 start-blender /opt/gallery/start
 
 FROM debian AS desktop
