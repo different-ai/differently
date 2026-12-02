@@ -164,6 +164,12 @@ select {
   color: var(--muted);
   font-size: 0.92rem;
 }
+#deployment-account-fields,
+#manual-account-field {
+  display: grid;
+  gap: 0.65rem;
+  max-width: 34rem;
+}
 details,
 section {
   background: white;

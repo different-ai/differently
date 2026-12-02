@@ -28,19 +28,31 @@ func installFixture(t *testing.T) {
 		command := name + " " + strings.Join(args, " ")
 		switch {
 		case strings.HasPrefix(command, "gcloud auth list"):
-			return "operator@example.test\n", nil
+			return `[{"account":"operator@example.test","status":"ACTIVE"},{"account":"other@example.test"}]`, nil
 		case command == "gcloud config get-value project":
 			return "fixture-project\n", nil
+		case strings.HasPrefix(command, "gcloud projects list --account=other@example.test"):
+			return `[{"projectId":"other-project","name":"Other Project"}]`, nil
+		case strings.HasPrefix(command, "gcloud projects list --account=operator@example.test"):
+			return `[{"projectId":"fixture-project","name":"Fixture Project"}]`, nil
+		case strings.HasPrefix(command, "gcloud container clusters list --project=other-project --account=other@example.test"):
+			return `[{"name":"other-gke","location":"us-west1","status":"RUNNING","endpoint":"other-gke.example.test"}]`, nil
 		case strings.HasPrefix(command, "gcloud container clusters list"):
 			return `[{"name":"private-gke","location":"us-central1","status":"RUNNING","endpoint":"gke.example.test"}]`, nil
-		case strings.HasPrefix(command, "az account show"):
-			return "fixture-subscription\n", nil
+		case strings.HasPrefix(command, "az account list"):
+			return `[{"id":"fixture-subscription","name":"Fixture Subscription","isDefault":true,"user":{"name":"azure@example.test"}},{"id":"other-subscription","name":"Other Subscription","user":{"name":"other-azure@example.test"}}]`, nil
+		case strings.HasPrefix(command, "az aks list --subscription other-subscription"):
+			return `[{"name":"other-aks","location":"westus","provisioningState":"Succeeded","fqdn":"other-aks.example.test"}]`, nil
 		case strings.HasPrefix(command, "az aks list"):
 			return `[{"name":"private-aks","location":"eastus","provisioningState":"Succeeded","fqdn":"aks.example.test"}]`, nil
 		case command == "kubectl config get-contexts -o name":
-			return "gke_fixture-project_us-central1_private-gke\nprivate-aks\n", nil
+			return "gke_fixture-project_us-central1_private-gke\nprivate-aks\ngke_other-project_us-west1_other-gke\nother-aks\n", nil
+		case strings.Contains(command, "kubectl config view --context gke_other"):
+			return "https://other-gke.example.test", nil
 		case strings.Contains(command, "kubectl config view --context gke_"):
 			return "https://gke.example.test", nil
+		case strings.Contains(command, "kubectl config view --context other-aks"):
+			return "https://other-aks.example.test", nil
 		case strings.Contains(command, "kubectl config view --context private-aks"):
 			return "https://aks.example.test", nil
 		case command == "kubectl --context private-aks get nodes -o json":
@@ -68,7 +80,7 @@ func wizardExample(cloud, execution string) installRequest {
 func TestInstallCloudReadinessSeparatesSignInAndTarget(t *testing.T) {
 	installFixture(t)
 	for _, cloud := range []string{"azure", "gcp"} {
-		if host := installCloudHost(t.Context(), cloud); !host.Installed || !host.SignedIn || !host.Ready || len(host.Targets) != 1 {
+		if host := installCloudHost(t.Context(), cloud, installCloudSelection{}); !host.Installed || !host.SignedIn || !host.Ready || len(host.Targets) != 1 {
 			t.Fatalf("ready %s: %+v", cloud, host)
 		}
 	}
@@ -82,15 +94,43 @@ func TestInstallCloudReadinessSeparatesSignInAndTarget(t *testing.T) {
 		}
 		return good(ctx, name, args...)
 	}
-	if host := installCloudHost(t.Context(), "azure"); !host.Installed || host.SignedIn || host.Ready {
+	if host := installCloudHost(t.Context(), "azure", installCloudSelection{}); !host.Installed || host.SignedIn || host.Ready {
 		t.Fatalf("signed-out Azure: %+v", host)
 	}
-	if host := installCloudHost(t.Context(), "gcp"); !host.SignedIn || host.Ready {
+	if host := installCloudHost(t.Context(), "gcp", installCloudSelection{}); !host.SignedIn || host.Ready {
 		t.Fatalf("mismatched GCP context: %+v", host)
 	}
 	toolLook = func(name string) (string, error) { return "", errors.New("missing") }
-	if host := installCloudHost(t.Context(), "gcp"); host.Installed || host.Ready {
+	if host := installCloudHost(t.Context(), "gcp", installCloudSelection{}); host.Installed || host.Ready {
 		t.Fatalf("missing gcloud: %+v", host)
+	}
+}
+
+func TestInstallSelectsAndRevalidatesTheReviewedCloudDestination(t *testing.T) {
+	installFixture(t)
+	for _, spec := range []struct{ cloud, account, identity, kubeContext, region string }{
+		{"azure", "other-subscription", "other-azure@example.test", "other-aks", "westus"},
+		{"gcp", "other-project", "other@example.test", "gke_other-project_us-west1_other-gke", "us-west1"},
+	} {
+		t.Run(spec.cloud, func(t *testing.T) {
+			host := installCloudHost(t.Context(), spec.cloud, installCloudSelection{Account: spec.account, Identity: spec.identity})
+			if !host.Ready || host.Account != spec.account || host.Identity != spec.identity || len(host.Targets) != 1 || host.Targets[0].Context != spec.kubeContext {
+				t.Fatalf("selected destination: %+v", host)
+			}
+			req := wizardExample(spec.cloud, "opensandbox")
+			req.Account, req.Context, req.Region = spec.account, spec.kubeContext, spec.region
+			req.CloudIdentity = "unexpected@example.test"
+			plan, err := makeInstallPlan(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = deployInstall(t.Context(), plan, "", settings{}, func(step string) {
+				t.Errorf("began deployment with a changed CLI identity: %s", step)
+			})
+			if err == nil || !strings.Contains(err.Error(), "reviewed CLI identity") {
+				t.Fatalf("changed identity: %v", err)
+			}
+		})
 	}
 }
 

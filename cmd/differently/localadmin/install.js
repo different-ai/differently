@@ -6,6 +6,11 @@ const review = document.getElementById("review-card");
 const ready = document.getElementById("ready-status");
 const problem = document.getElementById("problem");
 const providerKey = document.getElementById("provider-key");
+const identityPicker = document.getElementById("cli-identity");
+const accountPicker = document.getElementById("deployment-account");
+const manualAccount = document.getElementById("manual-account");
+const selections = new Map();
+let discoveryRun = 0;
 let discovery, plan, jobTimer;
 
 async function api(path, data) {
@@ -83,16 +88,21 @@ function refreshOptions() {
   connection.replaceChildren();
   if (host) {
     const description = document.createElement("p");
-    description.textContent = host.message;
+    description.textContent = host.identity
+      ? "CLI account " + host.identity + ". " + host.message
+      : host.message;
     connection.append(description);
-    if (host.installed && !host.signedIn) {
+    if (host.installed) {
       const signIn = document.createElement("button");
       signIn.type = "button";
       signIn.textContent =
-        "Sign in to " + (cloud === "gcp" ? "Google Cloud" : "Azure");
+        (host.signedIn ? "Sign in again to " : "Sign in to ") +
+        (cloud === "gcp" ? "Google Cloud" : "Azure");
       signIn.addEventListener("click", async () => {
         try {
           await api("login/" + cloud, {});
+          selections.delete(cloud);
+          invalidateReview();
           description.textContent =
             "Complete sign-in in the browser, then refresh connections.";
         } catch (error) {
@@ -114,7 +124,7 @@ function refreshOptions() {
   if ([...target.options].some((o) => o.value === previous))
     target.value = previous;
   document.getElementById("target-field").hidden = target.options.length === 0;
-  if (host?.account) setting("account").value = host.account;
+  refreshAccountFields(host, cloud);
   if (target.selectedOptions.length) {
     setting("context").value = target.value;
     setting("region").value = target.selectedOptions[0].dataset.region;
@@ -130,6 +140,39 @@ function refreshOptions() {
   describeKVM();
 }
 
+function refreshAccountFields(host, cloud) {
+  const isCloud = cloud === "azure" || cloud === "gcp";
+  const selected = selections.get(cloud) || {};
+  const account = host?.account || selected.account || "";
+  setting("account").value = account;
+  setting("cloudIdentity").value = host?.identity || selected.identity || "";
+  document.getElementById("deployment-account-fields").hidden = !isCloud;
+  if (!isCloud) return;
+  const azure = cloud === "azure";
+  const noun = azure ? "Azure subscription" : "Google Cloud project";
+  document.getElementById("deployment-account-label").textContent =
+    "Deploy to " + noun;
+  document.getElementById("manual-account-label").textContent = noun + " ID";
+  const identities = host?.identities || [];
+  document.getElementById("cli-identity-field").hidden = identities.length < 2;
+  identityPicker.replaceChildren(new Option("Choose an account", ""));
+  for (const identity of identities) identityPicker.add(new Option(identity, identity));
+  identityPicker.value = host?.identity || "";
+  const accounts = host?.accounts || [];
+  const listed = accounts.some(({ id }) => id === account);
+  accountPicker.replaceChildren(new Option("Choose " + noun, ""));
+  for (const { id, name, identity } of accounts) {
+    const label = (name && name !== id ? name + " (" + id + ")" : id) +
+      (identity ? " · " + identity : "");
+    accountPicker.add(new Option(label, id));
+  }
+  accountPicker.add(new Option("Enter " + noun + " ID", "__manual__"));
+  const manual = (!listed && account !== "") || accounts.length === 0;
+  accountPicker.value = manual ? "__manual__" : account;
+  manualAccount.value = account;
+  document.getElementById("manual-account-field").hidden = !manual;
+}
+
 function describeKVM() {
   const mode = target.selectedOptions[0]?.dataset.kvm || "";
   const element = document.getElementById("kvm");
@@ -142,9 +185,19 @@ function describeKVM() {
 }
 
 async function discover() {
+  const run = ++discoveryRun;
+  const cloud = chosen("cloud");
+  const selected = selections.get(cloud);
+  const query = new URLSearchParams({ cloud });
+  if (selected?.account) query.set("account", selected.account);
+  if (selected?.identity) query.set("identity", selected.identity);
+  const reviewButton = document.getElementById("review");
+  reviewButton.disabled = true;
   resetProblem();
   try {
-    discovery = await (await api("status")).json();
+    const status = await (await api("status?" + query)).json();
+    if (run !== discoveryRun) return;
+    discovery = status;
     for (const host of discovery.hosts) {
       const card = document.getElementById("host-" + host.platform);
       const signIn = host.installed
@@ -154,7 +207,9 @@ async function discover() {
         : "CLI missing";
       card.querySelector("[data-status]").textContent =
         signIn + " · " + (host.ready ? "Ready target" : "Deploy unavailable");
-      card.querySelector("[data-account]").textContent = host.account || "";
+      card.querySelector("[data-account]").textContent = host.identity || "";
+      const destination = host.accounts?.find((account) => account.id === host.account);
+      card.querySelector("[data-scope]").textContent = destination?.name || host.account || "";
     }
     const existing = document.getElementById("host-existing");
     existing.querySelector("[data-status]").textContent = discovery.existing
@@ -170,7 +225,9 @@ async function discover() {
     }
     refreshOptions();
   } catch (error) {
-    fail(error);
+    if (run === discoveryRun) fail(error);
+  } finally {
+    if (run === discoveryRun) reviewButton.disabled = false;
   }
 }
 
@@ -180,8 +237,13 @@ function asRequest() {
     cloud: chosen("cloud"),
     execution: chosen("execution"),
   };
+  if (body.cloud !== "existing") {
+    body.account = accountPicker.value === "__manual__"
+      ? manualAccount.value.trim()
+      : chosen("account");
+  }
   for (const field of [
-    "account",
+    "cloudIdentity",
     "region",
     "context",
     "storageClass",
@@ -229,6 +291,7 @@ function showPlan() {
       ? discovery?.existing.authenticated
       : host?.ready &&
         host.account === request.account &&
+        host.identity === request.cloudIdentity &&
         host.targets.some(
           (item) =>
             item.context === request.context &&
@@ -245,7 +308,12 @@ function showPlan() {
         existing: "Existing control plane",
       }[request.cloud],
     ],
-    ["Project or subscription", request.account],
+    ["CLI account", request.cloudIdentity],
+    [
+      request.cloud === "azure" ? "Azure subscription" : "Google Cloud project",
+      request.account,
+    ],
+    ["Kubernetes target", request.context],
     ["Region", request.region],
     [
       request.cloud === "existing" ? "Pool to add" : "Primary pool",
@@ -390,16 +458,48 @@ form.addEventListener("input", (event) => {
       setting(field).value = "";
     }
   }
-  plan = undefined;
-  clearTimeout(jobTimer);
-  review.hidden = true;
+  invalidateReview();
   if (
-    ["cloud", "execution", "overflow", "privateRuntime"].includes(
+    ["execution", "overflow", "privateRuntime"].includes(
       event.target.name,
     )
   )
     refreshOptions();
 });
+function invalidateReview() {
+  plan = undefined;
+  clearTimeout(jobTimer);
+  review.hidden = true;
+}
+function selectDestination(selection) {
+  selections.set(chosen("cloud"), selection);
+  for (const name of ["context", "region"]) setting(name).value = "";
+  target.replaceChildren();
+  discover();
+}
+identityPicker.addEventListener("change", () => {
+  selectDestination({ identity: identityPicker.value });
+});
+accountPicker.addEventListener("change", () => {
+  if (accountPicker.value === "__manual__") {
+    for (const name of ["context", "region"]) setting(name).value = "";
+    target.replaceChildren();
+    document.getElementById("target-field").hidden = true;
+    document.getElementById("manual-account-field").hidden = false;
+    manualAccount.focus();
+    return;
+  }
+  selectDestination({ account: accountPicker.value, identity: identityPicker.value });
+});
+document.getElementById("check-account").addEventListener("click", () => {
+  selectDestination({ account: manualAccount.value.trim(), identity: identityPicker.value });
+});
+for (const radio of form.querySelectorAll("[name=cloud]")) {
+  radio.addEventListener("change", () => {
+    refreshOptions();
+    discover();
+  });
+}
 target.addEventListener("change", () => {
   setting("context").value = target.value;
   setting("region").value = target.selectedOptions[0].dataset.region;
@@ -474,6 +574,9 @@ try {
     } else if (name === "sharedKernel") {
       setting(name).checked = value === true;
     } else if (setting(name)) setting(name).value = value;
+  }
+  if (saved.cloud && (saved.account || saved.cloudIdentity)) {
+    selections.set(saved.cloud, { account: saved.account, identity: saved.cloudIdentity });
   }
 } catch {}
 discover();

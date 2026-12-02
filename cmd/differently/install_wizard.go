@@ -42,13 +42,28 @@ type installTarget struct {
 }
 
 type installHost struct {
-	Platform  string          `json:"platform"`
-	Installed bool            `json:"installed"`
-	SignedIn  bool            `json:"signedIn"`
-	Ready     bool            `json:"ready"`
-	Account   string          `json:"account,omitempty"`
-	Message   string          `json:"message,omitempty"`
-	Targets   []installTarget `json:"targets"`
+	Platform   string           `json:"platform"`
+	Installed  bool             `json:"installed"`
+	SignedIn   bool             `json:"signedIn"`
+	Ready      bool             `json:"ready"`
+	Account    string           `json:"account,omitempty"`
+	Identity   string           `json:"identity,omitempty"`
+	Identities []string         `json:"identities,omitempty"`
+	Accounts   []installAccount `json:"accounts,omitempty"`
+	Message    string           `json:"message,omitempty"`
+	Targets    []installTarget  `json:"targets"`
+}
+
+type installAccount struct {
+	ID       string `json:"id"`
+	Name     string `json:"name,omitempty"`
+	Identity string `json:"identity,omitempty"`
+}
+
+type installCloudSelection struct {
+	Platform string
+	Account  string
+	Identity string
 }
 
 type installDiscovery struct {
@@ -57,7 +72,7 @@ type installDiscovery struct {
 	Existing    orchestratorStatus `json:"existing"`
 }
 
-func installCloudDiscovery(ctx context.Context, settings settings) installDiscovery {
+func installCloudDiscovery(ctx context.Context, settings settings, selected installCloudSelection) installDiscovery {
 	var result installDiscovery
 	result.Hosts = make([]installHost, 2)
 	var pending sync.WaitGroup
@@ -65,7 +80,11 @@ func installCloudDiscovery(ctx context.Context, settings settings) installDiscov
 		pending.Add(1)
 		go func() {
 			defer pending.Done()
-			result.Hosts[i] = installCloudHost(ctx, cloud)
+			selection := installCloudSelection{}
+			if selected.Platform == cloud {
+				selection = selected
+			}
+			result.Hosts[i] = installCloudHost(ctx, cloud, selection)
 		}()
 	}
 	result.Existing = readDeployment(ctx, settings)
@@ -83,7 +102,7 @@ func installCloudDiscovery(ctx context.Context, settings settings) installDiscov
 	return result
 }
 
-func installCloudHost(ctx context.Context, cloud string) installHost {
+func installCloudHost(ctx context.Context, cloud string, selected installCloudSelection) installHost {
 	host := installHost{Platform: cloud, Targets: []installTarget{}}
 	tool := "gcloud"
 	if cloud == "azure" {
@@ -107,34 +126,29 @@ func installCloudHost(ctx context.Context, cloud string) installHost {
 	}
 	switch cloud {
 	case "azure":
-		account, e := toolRun(ctx, tool, "account", "show", "--query", "id", "--output", "tsv", "--only-show-errors")
-		host.Account = strings.TrimSpace(account)
-		host.SignedIn = e == nil && host.Account != ""
-		if host.SignedIn {
+		installAzureAccounts(ctx, &host, selected.Account)
+		if host.Account != "" {
 			list, err = toolRun(ctx, tool, "aks", "list", "--subscription", host.Account, "--output", "json", "--only-show-errors")
 		}
 	case "gcp":
-		active, e := toolRun(ctx, tool, "auth", "list", "--filter=status:ACTIVE", "--format=value(account)")
-		host.SignedIn = e == nil && strings.TrimSpace(active) != ""
-		project, _ := toolRun(ctx, tool, "config", "get-value", "project")
-		host.Account = strings.TrimSpace(project)
-		if host.Account == "(unset)" {
-			host.Account = ""
+		installGoogleAccounts(ctx, &host, selected)
+		if host.Identity != "" && host.Account != "" {
+			list, err = toolRun(ctx, tool, "container", "clusters", "list", "--project="+host.Account, "--account="+host.Identity, "--format=json")
 		}
-		if host.SignedIn && host.Account != "" {
-			list, err = toolRun(ctx, tool, "container", "clusters", "list", "--project", host.Account, "--format=json")
-		}
+	}
+	if host.Message != "" {
+		return host
 	}
 	if !host.SignedIn {
 		host.Message = "Sign in with " + tool + " to discover your clusters."
 		return host
 	}
 	if host.Account == "" {
-		host.Message = "Select a project in gcloud."
+		host.Message = "Select a deployment project or subscription."
 		return host
 	}
 	if err != nil || json.Unmarshal([]byte(list), &clusters) != nil {
-		host.Message = "Could not list Kubernetes clusters for the selected account."
+		host.Message = "Could not list Kubernetes clusters. Check your access to the selected destination or sign in again."
 		return host
 	}
 	kubeContexts, _ := toolRun(ctx, "kubectl", "config", "get-contexts", "-o", "name")
@@ -199,10 +213,78 @@ func installCloudHost(ctx context.Context, cloud string) installHost {
 	return host
 }
 
+func installAzureAccounts(ctx context.Context, host *installHost, selected string) {
+	var subscriptions []struct {
+		ID, Name  string
+		IsDefault bool
+		User      struct{ Name string }
+	}
+	data, err := toolRun(ctx, "az", "account", "list", "--output", "json", "--only-show-errors")
+	if err != nil || json.Unmarshal([]byte(data), &subscriptions) != nil {
+		return
+	}
+	for _, sub := range subscriptions {
+		if sub.ID == "" {
+			continue
+		}
+		host.Accounts = append(host.Accounts, installAccount{ID: sub.ID, Name: sub.Name, Identity: sub.User.Name})
+		if sub.ID == selected || (selected == "" && (sub.IsDefault || len(subscriptions) == 1)) {
+			host.Account, host.Identity = sub.ID, sub.User.Name
+		}
+	}
+	host.SignedIn = len(host.Accounts) > 0
+	if selected != "" && host.Account == "" {
+		host.Message = "The selected Azure subscription is unavailable in az. Choose another or sign in again."
+	}
+}
+
+func installGoogleAccounts(ctx context.Context, host *installHost, selected installCloudSelection) {
+	var accounts []struct{ Account, Status string }
+	data, err := toolRun(ctx, "gcloud", "auth", "list", "--format=json")
+	if err != nil || json.Unmarshal([]byte(data), &accounts) != nil {
+		return
+	}
+	for _, account := range accounts {
+		if account.Account == "" {
+			continue
+		}
+		host.Identities = append(host.Identities, account.Account)
+		if account.Account == selected.Identity || (selected.Identity == "" && strings.EqualFold(account.Status, "ACTIVE")) {
+			host.Identity = account.Account
+		}
+	}
+	host.SignedIn = len(host.Identities) > 0
+	if host.Identity == "" {
+		if host.SignedIn {
+			host.Message = "Choose a Google Cloud CLI account or sign in again."
+		}
+		return
+	}
+	host.Account = selected.Account
+	if host.Account == "" && selected.Identity == "" {
+		project, _ := toolRun(ctx, "gcloud", "config", "get-value", "project")
+		host.Account = strings.TrimSpace(project)
+		if host.Account == "(unset)" {
+			host.Account = ""
+		}
+	}
+	var projects []struct{ ProjectID, Name string }
+	list, err := toolRun(ctx, "gcloud", "projects", "list", "--account="+host.Identity, "--limit=100", "--format=json(projectId,name)")
+	if err != nil || json.Unmarshal([]byte(list), &projects) != nil {
+		return
+	}
+	for _, project := range projects {
+		if project.ProjectID != "" {
+			host.Accounts = append(host.Accounts, installAccount{ID: project.ProjectID, Name: project.Name})
+		}
+	}
+}
+
 type installRequest struct {
 	Name                string `json:"name"`
 	Cloud               string `json:"cloud"`
 	Account             string `json:"account,omitempty"`
+	CloudIdentity       string `json:"cloudIdentity,omitempty"`
 	Region              string `json:"region,omitempty"`
 	Context             string `json:"context,omitempty"`
 	Execution           string `json:"execution"`
@@ -225,6 +307,14 @@ type installRequest struct {
 	IngressHost         string `json:"ingressHost,omitempty"`
 	IngressClass        string `json:"ingressClass,omitempty"`
 	IngressTLSSecret    string `json:"ingressTLSSecret,omitempty"`
+}
+
+func (r installRequest) cloudSelection() installCloudSelection {
+	return installCloudSelection{Platform: r.Cloud, Account: r.Account, Identity: r.CloudIdentity}
+}
+
+func (h installHost) matches(r installRequest) bool {
+	return h.Ready && h.Account == r.Account && (r.CloudIdentity == "" || h.Identity == r.CloudIdentity)
 }
 
 type installPlan struct {
@@ -364,8 +454,11 @@ func makeInstallPlan(req installRequest) (installPlan, error) {
 		}
 		for _, part := range []string{req.Context, req.Account, req.Region} {
 			if !installNamePart.MatchString(part) {
-				return plan, fmt.Errorf("cloud identity, region or context contains unsupported characters")
+				return plan, fmt.Errorf("project or subscription ID, region or Kubernetes context contains unsupported characters")
 			}
+		}
+		if len(req.CloudIdentity) > 320 || strings.ContainsAny(req.CloudIdentity, "\r\n\t") {
+			return plan, fmt.Errorf("CLI account contains unsupported characters")
 		}
 		chart, chartVersion, appVersion, err := embeddedInstallChart()
 		if err != nil {
@@ -642,12 +735,12 @@ func deployInstall(ctx context.Context, plan installPlan, providerKey string, se
 		progress("Applying the reviewed external placement mode")
 		return control.Do(ctx, "PUT", "/v1/policies/global", policy, nil)
 	}
-	host := installCloudHost(ctx, p.Cloud)
+	host := installCloudHost(ctx, p.Cloud, p.cloudSelection())
 	selected := slices.IndexFunc(host.Targets, func(t installTarget) bool {
 		return t.Context == p.Context && t.Region == p.Region
 	})
-	if !host.Ready || p.Account != host.Account || selected < 0 {
-		return fmt.Errorf("the reviewed cloud account and Kubernetes target are not ready in this session")
+	if !host.matches(p) || selected < 0 {
+		return fmt.Errorf("the reviewed CLI identity, deployment destination or Kubernetes target is unavailable in this session")
 	}
 	if p.PrivateRuntime == "fastsandbox" && host.Targets[selected].KVM != "advertised" {
 		return fmt.Errorf("this Kubernetes target does not advertise KVM for Fast Sandbox. Check KVM on the worker or choose another execution environment")
