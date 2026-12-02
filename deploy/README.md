@@ -2,7 +2,7 @@
 
 ## Install and operate
 
-Use Helm for the control plane and runtime releases. Keep reviewed values and ordered overrides in version control. Store credentials in Kubernetes Secrets or the Differently secret store and put only references in the deployment files. Use `differently summary` to inspect the installation and `differently cloud inventory` to discover tagged cloud resources. [Kubernetes installation](../docs/deploy/kubernetes.md) · [Azure and GCP demo](demo/cross-cloud/README.md)
+Use Helm for the control plane and runtime releases. Keep reviewed values and ordered overrides in version control. Store credentials in Kubernetes Secrets or the Differently secret store and put only references in the deployment files. Keep pools, templates and tenants in `differently.yaml`; [which file owns what](../docs/guides/setup-file.md#which-file-owns-what). Use `differently summary` to inspect the installation and `differently cloud inventory` to discover tagged cloud resources. [Kubernetes installation](../docs/deploy/kubernetes.md) · [Azure and GCP demo](demo/cross-cloud/README.md)
 
 | Capability | Adoption path | Evidence |
 | --- | --- | --- |
@@ -11,7 +11,7 @@ Use Helm for the control plane and runtime releases. Keep reviewed values and or
 | Hosted sandbox gateway | Deploy the standalone Cloudflare Worker for access through a shared wildcard domain. | A separate live Azure and GCP trial verified browser access, route authorization, streaming and WebSockets. [Gateway runbook](gateway/README.md) |
 | External pools | Run `differently setup connect freestyle` or `differently setup connect daytona` from a compatible build. Use the unattended credential options for automation. | Guided onboarding and recovery fixes landed. The full live Freestyle credential-to-sandbox flow and Daytona valid-key end-to-end onboarding remain open. [Provider onboarding guide](../docs/guides/keys-and-providers.md) |
 | CLI distribution | Install the tagged release through the Differently Homebrew tap. | Both binaries and the formula test passed on Apple Silicon for `v0.1.0-rc.1`. [Tap](https://github.com/different-ai/homebrew-tap) |
-| GitHub Actions | Validate reviewed inputs on pull requests. Dispatch a rollout from a protected Environment with a runner that can reach Kubernetes and Differently. | GitHub-hosted acceptance applied and reapplied Helm on disposable Kubernetes, then created, executed in, and terminated a real OpenSandbox sandbox after each rollout. [Acceptance run](https://github.com/different-ai/differently/actions/runs/46741792384) |
+| GitHub Actions | Validate reviewed inputs on pull requests. Dispatch a rollout from a protected Environment with a runner that can reach Kubernetes and Differently. The rollout applies the setup file (`differently.yaml`) after Helm. | GitHub-hosted acceptance applied and reapplied Helm on disposable Kubernetes, then created, executed in, and terminated a real OpenSandbox sandbox after each rollout. [Acceptance run](https://github.com/different-ai/differently/actions/runs/46741792384) |
 
 ## Run GitHub Actions against the cross-cloud demo
 

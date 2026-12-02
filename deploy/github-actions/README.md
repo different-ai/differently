@@ -99,6 +99,33 @@ out of the repository, and use the runner's lifecycle to clean it up.
 - [Google Workload Identity Federation](https://github.com/google-github-actions/auth#indirect-wif)
 - [GKE credentials and endpoint options](https://github.com/google-github-actions/get-gke-credentials#inputs)
 
+## Apply the setup file
+
+Commit pools, templates, organizations, projects and quotas as
+`infra/differently/differently.yaml` ([setup file](../../docs/guides/setup-file.md)),
+or change `SETUP_FILE` in the workflow. When the file exists:
+
+- Pull requests read it with `differently diff --offline`, without a
+  server. A CLI release without that flag skips this check and says so.
+- A rollout applies it after Helm reports the release ready and before the
+  smoke test, then runs `differently diff` again and fails unless the server
+  matches. The step shows apply's plan and the server's reason for a
+  refusal; the file holds credential references, never values.
+
+`differently apply` needs an operator key. Create one for the Environment
+with a lifetime, for example
+`differently key create ci-setup --scope admin --ttl-hours 720`, and save it
+as the `DIFFERENTLY_OPERATOR_KEY` Environment secret. Rotate it before it
+expires.
+
+Keep each setting in one file. The Helm values own the control plane and
+the `opensandbox` and `providers.*` pools; the setup file owns the other
+pools, templates and tenants. A pool or template in both must be the same
+in both, or apply refuses it. The global policy in Helm's `config.policy`
+is only the starting policy: once the setup file sets one, the server uses
+that and no longer reads Helm's.
+[Which file owns what](../../docs/guides/setup-file.md#which-file-owns-what)
+
 ## Run the same steps locally
 
 ```bash
@@ -114,6 +141,10 @@ Substitute `deploy` for `plan` with an authenticated, explicitly named
 Kubernetes context. Run `python3 deploy/github-actions/deploy.py verify
 --pool opensandbox` with the three Differently environment variables set.
 For a multi-pool deployment pass each expected pool with its own `--pool`.
+Run `python3 deploy/github-actions/deploy.py setup --file
+infra/differently/differently.yaml` with `DIFFERENTLY_URL` and an operator
+key in `DIFFERENTLY_API_KEY` to apply the setup file, or add `--offline` to
+only read it.
 The helper writes JSON with the target, ordered input digests, release revision, or
 sandbox outcomes. A failed stage exits nonzero. It suppresses Helm manifests,
 Helm and API diagnostics, and raw sandbox output. For detailed diagnostics
@@ -130,7 +161,8 @@ cleanup failure is diagnostic output and the convenience command does not
 take a pool selector. The verifier uses existing `sandbox create --pool`,
 `wait`, `exec`, `delete` and `get` to make placement and termination
 explicit. `differently diff/apply` manage Differently API resources via its
-setup file and do not apply Helm values. The helper invokes Helm directly for
+setup file and do not apply Helm values; the workflow runs them after
+Helm. The helper invokes Helm directly for
 the same install and upgrade path an operator uses locally. The offline plan
 renders install and upgrade templates. The server dry run checks live Helm
 access before applying.

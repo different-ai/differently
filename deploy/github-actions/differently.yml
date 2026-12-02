@@ -33,6 +33,9 @@ env:
   CLI_SHA: 07c08edd4cb2720e9328452dd1ec099a33fe0d59f72166fa4799675e5568482f
   VALUES: infra/differently/values.yaml
   VALUES_OVERRIDES: ""
+  # Pools, policy, templates, organizations and quotas (differently apply).
+  # Skipped when the file does not exist.
+  SETUP_FILE: infra/differently/differently.yaml
   RELEASE: differently
   NAMESPACE: differently
   CONTEXT: differently-deploy
@@ -57,6 +60,16 @@ jobs:
           python3 deploy/github-actions/deploy.py plan --context "$CONTEXT" --namespace "$NAMESPACE" \
             --release "$RELEASE" --chart "$RUNNER_TEMP/differently.tgz" --chart-version "$CHART_VERSION" \
             --chart-sha256 "$CHART_SHA" "${values[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Read the setup file
+        if: hashFiles(env.SETUP_FILE) != ''
+        run: |
+          bash deploy/github-actions/fetch-release.sh cli
+          if "$RUNNER_TEMP/differently" diff --help | grep -q -- '--offline'; then
+            python3 deploy/github-actions/deploy.py setup --offline --cli "$RUNNER_TEMP/differently" \
+              --file "$SETUP_FILE" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "CLI $CLI_VERSION cannot read $SETUP_FILE without a server; the rollout checks it." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
 
   deploy:
     needs: plan
@@ -127,6 +140,14 @@ jobs:
           python3 deploy/github-actions/deploy.py deploy --context "$CONTEXT" --namespace "$NAMESPACE" \
             --release "$RELEASE" --chart "$RUNNER_TEMP/differently.tgz" --chart-version "$CHART_VERSION" \
             --chart-sha256 "$CHART_SHA" "${values[@]}" "${flags[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Apply the setup file
+        if: hashFiles(env.SETUP_FILE) != ''
+        env:
+          DIFFERENTLY_URL: ${{ vars.DIFFERENTLY_URL }}
+          DIFFERENTLY_API_KEY: ${{ secrets.DIFFERENTLY_OPERATOR_KEY }}
+        run: |
+          python3 deploy/github-actions/deploy.py setup --cli "$RUNNER_TEMP/differently" \
+            --file "$SETUP_FILE" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Start, execute in, and delete a sandbox per pool
         env:
           DIFFERENTLY_URL: ${{ vars.DIFFERENTLY_URL }}

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Validate, deploy, or smoke-test reviewed Differently Helm values."""
+"""Validate, deploy, or smoke-test reviewed Differently Helm values, and apply
+the reviewed setup file (differently.yaml) to the deployed control plane."""
 import argparse
 import hashlib
 import json
@@ -52,6 +53,31 @@ def smoke(args, result):
                 time.sleep(2)
             if not record["terminated"]:
                 raise ValueError("Sandbox termination was not confirmed")
+
+
+def setup(args, result):
+    path = Path(args.file).resolve(strict=True)
+    result["fileSha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    if args.offline:
+        out = run(args.cli, "diff", "--offline", "-f", str(path))
+        result["validation"] = "offline-read"
+        result["summary"] = out.strip()
+        return
+    if not all(os.environ.get(key) for key in ("DIFFERENTLY_URL", "DIFFERENTLY_API_KEY")):
+        raise ValueError("Set DIFFERENTLY_URL and an operator key in DIFFERENTLY_API_KEY")
+    # The setup file holds credential references, never values, so apply's
+    # plan and the server's refusals are safe to show.
+    applied = subprocess.run((args.cli, "apply", "-f", str(path)), stdin=subprocess.DEVNULL,
+                             capture_output=True, text=True, timeout=300)
+    result["plan"] = applied.stdout.strip().splitlines()[-20:]
+    if applied.returncode:
+        lines = [line.strip() for line in applied.stderr.splitlines() if line.strip()]
+        reason = " / ".join(lines[-4:]) or "no reason given"
+        raise ValueError(f"differently apply exited {applied.returncode}: {reason}")
+    left = json.loads(run(args.cli, "--output", "json", "diff", "-f", str(path)))
+    result["toApply"], result["blocked"] = left["toApply"], left["blocked"]
+    if left["toApply"] or left["blocked"]:
+        raise ValueError("The server still differs from the setup file after apply")
 
 
 def helm(args, result):
@@ -109,14 +135,18 @@ def main():
     command = modes.add_parser("verify")
     command.add_argument("--cli", default="differently")
     command.add_argument("--pool", action="append")
+    command = modes.add_parser("setup")
+    command.add_argument("--cli", default="differently")
+    command.add_argument("--file", required=True)
+    command.add_argument("--offline", action="store_true")
     args = parser.parse_args()
     result = {"stage": args.stage, "ok": False}
-    if args.stage != "verify":
+    if args.stage in ("plan", "deploy"):
         result.update(context=args.context, namespace=args.namespace,
                       release=args.release, chartVersion=args.chart_version)
     signal.signal(signal.SIGTERM, stop)
     try:
-        (smoke if args.stage == "verify" else helm)(args, result)
+        {"verify": smoke, "setup": setup}.get(args.stage, helm)(args, result)
         result["ok"] = True
     except (subprocess.TimeoutExpired, OSError, KeyboardInterrupt, KeyError, TypeError, json.JSONDecodeError) as exc:
         result["error"] = type(exc).__name__
