@@ -13,7 +13,7 @@ run commands):
 
 ```text
 Read https://different-ai.github.io/differently/agents.txt. Install Differently,
-open the local management console in my browser, and guide me through setup.
+open the local management console, and guide me through setup.
 ```
 
 The agent installs the CLI and server, then opens the management console on

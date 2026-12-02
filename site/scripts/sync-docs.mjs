@@ -221,7 +221,7 @@ Install with \`brew install different-ai/tap/differently\` or \`curl -fsSL ${ORI
 
 Copy into a coding agent:
 
-> Read ${ORIGIN}${BASE}/agents.txt. Install Differently, open the local management console in my browser, and guide me through setup.
+> Read ${ORIGIN}${BASE}/agents.txt. Install Differently, open the local management console, and guide me through setup.
 
 The agent can complete setup and management in the terminal. Ask it to open \`differently console\` if you want to see the deployment in your own browser.
 
