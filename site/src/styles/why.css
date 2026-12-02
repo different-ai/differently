@@ -1,7 +1,7 @@
 /* The case page (why-open.astro) and the Y Combinator badge, which the landing page uses too. */
-.yc { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 20px; padding: 4px 12px 4px 4px; border: 1px solid var(--line); border-radius: 999px; font: 500 0.8125rem var(--sans); color: var(--ink); text-decoration: none; }
-.yc:hover { border-color: var(--ink); }
-.yc-mark { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 5px; background: #f26522; color: #ffffff; font: 600 0.75rem/1 var(--sans); }
+.yc { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 20px; font: 400 0.75rem var(--sans); color: var(--muted); text-decoration: none; }
+.yc:hover { color: var(--ink); }
+.yc-mark { display: inline-grid; place-items: center; width: 14px; height: 14px; border: 1px solid currentColor; border-radius: 3px; font: 600 0.5625rem/1 var(--sans); }
 
 .why-two { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 48px; align-items: start; }
 .why-two .section-head { margin-bottom: 0; }
@@ -40,6 +40,8 @@
 .eu-strip li { padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; font: 0.8125rem var(--mono); color: var(--muted); }
 .eu-strip li b { color: var(--ink); font-weight: 500; }
 .hero-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 20px; }
-.hero-badges .yc, .hero-badges .pill { margin-bottom: 0; }
+.hero-badges .pill { margin-bottom: 0; }
+.yc-line { margin-top: -10px; }
+.yc-line .yc { margin: 0; }
 .case .btn { margin-top: 0; }
 .hero.why h1 { font-size: clamp(2.25rem, 5.5vw, 3.75rem); }
