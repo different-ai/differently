@@ -234,10 +234,9 @@ jobs:
         if: always()
         run: docker image ls
 
-  # The Terraform modules `differently cloud render` writes for the example
-  # infrastructure file (native and --format terraform) must stay in tofu fmt
-  # style and valid against the providers they pin. Nothing here reaches a
-  # cloud. Users of render need only their cloud CLI, not OpenTofu.
+  # The Terraform files `differently cloud render` writes for the example
+  # infrastructure file must stay in tofu fmt style and valid against the
+  # providers they pin. Nothing here reaches a cloud.
   infrastructure:
     name: rendered infrastructure modules
     runs-on: ubuntu-latest
@@ -248,6 +247,23 @@ jobs:
           tofu_version: 1.13.11
           tofu_wrapper: false
       - run: make infra-validate
+
+  # The ingress Differently installs on a cluster (Traefik, cert-manager and
+  # the issuer), on a kind cluster the job creates: `differently cloud
+  # ingress`, then a chart reached over HTTP and HTTPS (test/ingress). It
+  # pulls charts and images from the projects' registries, so the approve job
+  # does not wait for it until it has passed here for a while.
+  ingress:
+    name: ingress on a kind cluster
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: install the ingress on kind and reach a chart through it
+        run: make ingress-check
 
   helm:
     name: helm chart
