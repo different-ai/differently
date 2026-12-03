@@ -362,7 +362,7 @@ What follows from it:
   the language, and nobody upstream promises it for a given module release.
   Differently has to hold that promise itself: pin each module version and
   run `validate` on both tools in CI. `make infra-validate` already runs
-  OpenTofu 1.13.11 (`.github/workflows/ci.yml:217`); it has no Terraform run.
+  OpenTofu 1.13.11 (`.github/workflows/ci.yml:219`); it has no Terraform run.
 - **Module floors differ by cloud.** A recipe built on `terraform-aws-rds`
   cannot run on Terraform older than 1.11.1. That matters on Google Cloud
   only if Infrastructure Manager runs it (below).
