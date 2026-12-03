@@ -16,17 +16,18 @@ run against Azure.** No resource was created and no account was used.
 
 Legend, on every finding:
 
-- **Run**: confirmed by `tofu init` and `tofu validate` on OpenTofu 1.13.11
-  with a minimal configuration, or by reading the provider's schema from
-  that run. These need no credentials. `validate` checks names and types; it
-  does not check a SKU name, a version string or anything Azure decides.
+- **Run**: confirmed by `init` and `validate` with both OpenTofu 1.13.11 and
+  Terraform 1.17.3 on a minimal configuration, each tool in its own folder,
+  or by reading the provider's schema from that run. These need no
+  credentials. `validate` checks names and types; it does not check a SKU
+  name, a version string or anything Azure decides.
 - **Docs**: read on the provider's, the module's or Microsoft's current page,
   linked.
 - **Unconfirmed**: neither. Treat it as a question the first run answers.
 
-`terraform` is not installed on the machine used, so nothing was validated
-with Terraform; no linter (`tflint`, `trivy`, `checkov`) was installed
-either. Versions at the time: `hashicorp/azurerm` 5.15.0 (the last 4.x is
+No linter (`tflint`, `trivy`, `checkov`) was installed. The two tools agree
+on every configuration and differ in four places around state, listed under
+[where the two tools differ](#where-the-two-tools-differ). Versions at the time: `hashicorp/azurerm` 5.15.0 (the last 4.x is
 4.81.0), `Azure/azapi` 2.14.0, `hashicorp/random` 3.9.1,
 `Azure/avm-res-dbformysql-flexibleserver` 0.1.9,
 `Azure/avm-res-cache-redisenterprise` 0.3.0.
@@ -68,7 +69,7 @@ Each links to its section. "Fails" means the first run stops with an error;
 |---|---|---|---|---|
 | 1 | The Redis module (`avm-res-cache-redisenterprise` 0.3.0) has no input for access keys; Azure's default is Entra ID only. [Redis](#redis) | Wrong: the cache refuses the application's password | Run (module source), Docs (default) | Needs engine |
 | 2 | The cluster has no network of its own; AKS's network in the node resource group must not be modified. [Clusters](#clusters) | No supported place for a private endpoint; existing clusters must be created again | Docs | Cluster definition |
-| 3 | `StateBucket()` is not a valid storage account name. [State](#the-state-account) | Fails at `init` | Run | Needs engine |
+| 3 | `StateBucket()` is not a valid storage account name. [State](#the-state-account) | Fails at `init` on OpenTofu, and later at Azure on Terraform, which does not check the name | Run | Needs engine |
 | 4 | State with shared keys off needs `Storage Blob Data Contributor`, and the assignment takes minutes. [State](#the-state-account) | Fails at the first `init` with `AuthorizationPermissionMismatch` | Docs | Needs engine |
 | 5 | The MySQL module defaults to geo-redundant backups, zone-redundant availability and a maintenance window. [MySQL](#inputs-the-recipe-must-set-against-the-modules-defaults) | Fails on a Burstable size; costs double backup storage otherwise | Run (defaults), Docs (effect) | Needs engine |
 | 6 | The design's MySQL sizes lack the tier prefix (`Standard_B2s` for `B_Standard_B2s`). [MySQL](#inputs-the-recipe-must-set-against-the-modules-defaults) | Fails at apply; `validate` passes | Run (`validate` passes), Docs (format) | Needs engine |
@@ -98,7 +99,8 @@ Each links to its section. "Fails" means the first run stops with an error;
 | 20 | The lock that protects MySQL also blocks `destroy` and replacing the private endpoint. | Docs |
 | 21 | No ingress controller on the cluster, and NGINX on AKS is at the end of its support. [Helm and Kubernetes](#helm-and-kubernetes-on-aks) | Docs |
 | 22 | `az redisenterprise` is an extension marked preview. [Redis](#reading-the-keys-backups) | Docs |
-| 23 | With no `az` session the backend's error names every sign-in method but `az login`. | Run |
+| 23 | With no `az` session OpenTofu's backend names every sign-in method but `az login`. | Run |
+| 25 | A lock file written by one tool pins nothing for the other. [Where the two tools differ](#where-the-two-tools-differ) | Run |
 | 24 | `azure/login@v2` in the GitHub Actions kit; v3 is current. | Docs |
 
 ## Clusters
@@ -524,12 +526,36 @@ use_azuread_auth     = true
 tenant_id            = "TENANT"
 ```
 
-OpenTofu 1.13.11 accepts these arguments, with `use_cli` and
-`subscription_id` as well, and reaches the sign-in step (**Run**).
+Both OpenTofu 1.13.11 and Terraform 1.17.3 accept these arguments, with
+`use_cli` and `subscription_id` as well, and reach the sign-in step
+(**Run**).
 `resource_group_name` and `subscription_id` are not needed with
 `use_azuread_auth`. Leave `use_cli` and `use_oidc` to the environment so one
 file serves a person and a pipeline. Locking is a lease on the blob; there
 is no `use_lockfile` here, and the backend refuses the argument (**Run**).
+
+### Where the two tools differ
+
+Every configuration on this page gave the same answer on both tools: the
+rendered cluster, the cluster with its own network, MySQL on the module,
+Redis on the module and on `azapi` all pass, and the cluster's provider
+together with the MySQL module fails at `init` on both. Both accept a bare
+SKU name at `validate`. They differ here (**Run** for each):
+
+| | OpenTofu 1.13.11 | Terraform 1.17.3 |
+|---|---|---|
+| `lookup_blob_endpoint` in the backend | Refused: "not expected for the selected backend type" | Accepted |
+| `timeout_seconds` in the backend | Accepted | Refused, with the same message |
+| A storage account name with hyphens | Refused at `init`, before any call | **Not checked.** `init` goes on to sign in, and the name fails later at Azure |
+| No `az` session | An error for every sign-in method, none naming `az login` | "Please run 'az login' to setup account" |
+| The lock file | Records `registry.opentofu.org/...` | Records `registry.terraform.io/...`. Given OpenTofu's lock file, Terraform ignored its entries, chose versions afresh and rewrote the file |
+
+Three consequences. Differently must check the state account's name itself,
+because only one tool does. The generated backend file must hold only the
+arguments above. And the design's "the generated folder carries a
+`.terraform.lock.hcl`" needs one lock file per tool, or the versions pinned
+exactly in `required_providers`: a lock file written by one tool pins
+nothing for the other.
 
 ### Signing in
 
@@ -547,9 +573,9 @@ is no `use_lockfile` here, and the backend refuses the argument (**Run**).
   ([mandatory MFA](https://learn.microsoft.com/en-us/entra/identity/authentication/concept-mandatory-multifactor-authentication),
   **Docs**). The fix is `az logout`, then `az login --tenant TENANT`.
   Service principals and managed identities are not affected.
-- **With no session**, the backend prints an error for every sign-in method
-  it knows (client certificate, client secret, Azure DevOps, OIDC) and never
-  mentions `az login` (**Run**). Differently should run `az account show`
+- **With no session**, OpenTofu's backend prints an error for every sign-in
+  method it knows (client certificate, client secret, Azure DevOps, OIDC)
+  and never mentions `az login`; Terraform's says to run it (**Run**). Differently should run `az account show`
   first and refuse with the one fix, as it does for AWS.
 - **A pipeline.** The providers and both backends exchange GitHub's token
   themselves: `permissions: id-token: write`, and `ARM_USE_OIDC=true`,
@@ -817,11 +843,11 @@ then the cluster, then the state account.
   delegated subnet; the 20 GiB minimum; that a pod resolves and reaches both
   private endpoints; the user name that goes with a Redis access key; how
   long the data role takes to work on the state container.
-- **Terraform.** Only OpenTofu 1.13.11 was installed. The backend arguments
-  common to both tools were read from source, not run on Terraform. The
-  Azure Verified Modules are not tested on OpenTofu by their maintainers;
-  here they passed `validate`, which proves the syntax and nothing about an
-  apply.
+- **Older versions of the tools.** OpenTofu 1.13.11 and Terraform 1.17.3
+  were run. What 1.11 and 1.12 of either accept in the backend was read from
+  source. The Azure Verified Modules are not tested on OpenTofu by their
+  maintainers; here they passed `validate` on both tools, which proves the
+  syntax and nothing about an apply.
 - **`tofu plan`** needs a sign-in, so no plan was made. `validate` did not
   catch a wrong SKU name, a wrong version string or a wrong clustering
   policy, and neither will the recipes' tests unless they compare against a
