@@ -1,0 +1,233 @@
+// Package needs supplies what an application needs and does not bring, such
+// as a MySQL database, from a reviewed recipe per need and cloud.
+//
+// A recipe is a small Terraform configuration over a maintained module, with
+// its inputs chosen per profile (evaluation, small, production) and a few
+// named overrides. The package renders that configuration as generated
+// output, runs the OpenTofu or Terraform the person has installed, and
+// returns what a caller needs to show and to connect: a plan as structured
+// changes, and connection values with secrets as references, never values.
+//
+// It runs no tool of its own and creates nothing outside what a caller asks
+// to plan and apply. The design is docs/research/need-recipes.md.
+package needs
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"regexp"
+	"sort"
+)
+
+// Profiles a stack may choose. A recipe gives every override a value in each
+// profile it supports.
+const (
+	ProfileEvaluation = "evaluation"
+	ProfileSmall      = "small"
+	ProfileProduction = "production"
+)
+
+// Who supplies a need.
+const (
+	ProviderManaged   = "managed"   // the recipe for the target's cloud
+	ProviderContainer = "container" // the one the application's chart bundles
+	ProviderExisting  = "existing"  // one the customer already runs; reported, never set
+)
+
+// Target is the cloud account and location that receives the resources: a
+// `targets` entry of the setup file.
+type Target struct {
+	Name     string
+	Cloud    string // aws, gcp or azure
+	Account  string
+	Location string
+	// CLIProfile is the cloud CLI's profile on this machine (aws --profile).
+	// It is never written into generated files.
+	CLIProfile string
+}
+
+// Network is the cluster's private network, which a recipe joins so that the
+// need is reachable from the cluster and from nowhere else.
+type Network struct {
+	ID string // the VPC or virtual network
+	// PrivateSubnets are subnets in at least two zones on AWS. The database
+	// has no public address in any subnet; choose the cluster's private ones
+	// (tagged kubernetes.io/role/internal-elb=1) so it has no route out either.
+	PrivateSubnets []string
+	// ClientSecurityGroups are the groups the cluster's nodes carry (AWS):
+	// the cluster security group, and the node group's own where it has one.
+	// Each is let in on the need's port.
+	ClientSecurityGroups []string
+}
+
+// Need is one `needs` entry of a stack, merged with what the release declares.
+type Need struct {
+	Type     string // mysql, redis
+	Version  string // the major the release asks for, such as "8.4"
+	Provider string // managed, container, or "" for the profile's default
+	Existing string // a credential reference; excludes Provider and Overrides
+	Database string // the database to create (mysql); default: the stack's name
+	// Overrides are the recipe's named overrides, as read from YAML.
+	Overrides map[string]any
+}
+
+// Request is everything the engine needs to know about one stack's needs.
+type Request struct {
+	Installation string
+	Stack        string
+	StackVersion string // the release version, used in snapshot names
+	Profile      string
+	Target       Target
+	Network      Network
+	Needs        map[string]Need // keyed by role: database, cache
+}
+
+// Engine renders, plans and applies the needs of a stack. The zero value
+// uses the real tools; tests set Run.
+type Engine struct {
+	// CacheDir is the setup folder's cache (manifest.CacheDir). Generated
+	// files go under it and are always safe to delete.
+	CacheDir string
+	// Run executes the installed tool and the cloud CLI. Default: os/exec.
+	Run Runner
+	// Tool is "tofu" or "terraform" when the person chose one; "" picks the
+	// one that is installed.
+	Tool string
+	// Progress receives the tool's own output while it works. It never
+	// carries a secret: no recipe output is one.
+	Progress io.Writer
+}
+
+// Refusal is an error a person can act on: what was refused and the one
+// thing to do about it.
+type Refusal struct {
+	Message string
+	Fix     string
+}
+
+func (r *Refusal) Error() string {
+	if r.Fix == "" {
+		return r.Message
+	}
+	return r.Message + " " + r.Fix
+}
+
+func refuse(fix, format string, args ...any) *Refusal {
+	return &Refusal{Message: fmt.Sprintf(format, args...), Fix: fix}
+}
+
+// Resolution is what a stack's needs come to before any tool runs: the
+// console's one line and reason per need, and `differently diff` offline.
+type Resolution struct {
+	Needs []ResolvedNeed // sorted by role
+}
+
+// Managed reports whether any need has Terraform to plan.
+func (r Resolution) Managed() bool {
+	for _, n := range r.Needs {
+		if n.Provider == ProviderManaged {
+			return true
+		}
+	}
+	return false
+}
+
+// ResolvedNeed is one need with its recipe applied.
+type ResolvedNeed struct {
+	Role     string
+	Type     string
+	Version  string
+	Provider string // managed, container or existing
+	Existing string // the reference, when Provider is existing
+
+	// The rest is set for managed needs.
+	Product      string
+	Summary      string         // "Amazon RDS for MySQL 8.4, db.m7g.large, 50 GiB, …"
+	Reason       string         // why this product
+	Values       map[string]any // every override, resolved
+	Overridden   []string       // overrides the customer set, sorted
+	Overrides    []Override     // the form: type, limits, help, effect
+	Fixed        []Fixed        // settings that are not offered, with why
+	Creates      []Resource     // what will exist, with Terraform's type names
+	Irreversible []string       // what cannot be undone
+}
+
+// Resolve applies profile, recipe and overrides to each need. It runs no
+// tool and reads no cloud.
+func (e *Engine) Resolve(req Request) (Resolution, error) {
+	if err := req.validate(); err != nil {
+		return Resolution{}, err
+	}
+	var out Resolution
+	for _, role := range req.roles() {
+		n, err := resolveNeed(req, role)
+		if err != nil {
+			return Resolution{}, err
+		}
+		out.Needs = append(out.Needs, n)
+	}
+	return out, nil
+}
+
+func (r Request) roles() []string {
+	roles := make([]string, 0, len(r.Needs))
+	for role := range r.Needs {
+		roles = append(roles, role)
+	}
+	sort.Strings(roles)
+	return roles
+}
+
+func (r Request) validate() error {
+	switch r.Profile {
+	case ProfileEvaluation, ProfileSmall, ProfileProduction:
+	case "":
+		return refuse("Set `profile` to evaluation, small or production.", "Stack %s has no profile.", r.Stack)
+	default:
+		return refuse("Use evaluation, small or production.", "Stack %s: %q is not a profile.", r.Stack, r.Profile)
+	}
+	for _, v := range []struct{ name, value string }{
+		{"installation", r.Installation}, {"stack", r.Stack}, {"target", r.Target.Name},
+	} {
+		if !nameRE.MatchString(v.value) {
+			return refuse("", "The %s name %q must be lower-case letters, digits and hyphens, starting with a letter.", v.name, v.value)
+		}
+	}
+	// What reaches the generated files and the command lines is checked
+	// here, so nothing in them is free text.
+	for _, v := range []struct{ name, value string }{
+		{"account", r.Target.Account}, {"location", r.Target.Location}, {"CLI profile", r.Target.CLIProfile},
+		{"network", r.Network.ID},
+	} {
+		if v.value != "" && !idRE.MatchString(v.value) {
+			return refuse("", "The %s %q of target %s is not an identifier.", v.name, v.value, r.Target.Name)
+		}
+	}
+	for _, id := range append(append([]string{}, r.Network.PrivateSubnets...), r.Network.ClientSecurityGroups...) {
+		if !idRE.MatchString(id) {
+			return refuse("", "The subnet or security group %q of target %s is not an identifier.", id, r.Target.Name)
+		}
+	}
+	return nil
+}
+
+// idRE is a cloud's own identifier: an account, a region, a resource ID.
+var idRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@+=-]{0,254}$`)
+
+// Runner runs a program. Dir is the working directory; env is added to the
+// process environment.
+type Runner interface {
+	Run(ctx context.Context, cmd Command) (stdout, stderr []byte, err error)
+	LookPath(name string) (string, error)
+}
+
+// Command is one program run.
+type Command struct {
+	Dir  string
+	Env  []string
+	Name string
+	Args []string
+	// Progress, when set, also receives the program's output as it is written.
+	Progress io.Writer
+}
