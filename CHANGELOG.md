@@ -6,6 +6,10 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+### Added
+
+- The needs engine (`internal/needs`, in no release yet) has recipes for PostgreSQL 17, 18 and 16 on AWS (Amazon RDS), Google Cloud (Cloud SQL, Enterprise edition) and Azure (Flexible Server), with the profiles, overrides and outputs of the MySQL recipes ([design](docs/research/need-recipes.md#postgresql)). Their resource names carry the target. OpenTofu and Terraform both validate the rendered files; none has been applied on a real account.
+
 ### Changed
 
 - One vocabulary across the docs, the CLI, the screens and the code ([vocabulary](docs/vocabulary.md)). `differently console` opens the local console and prints `Local console:` before its address; `differently summary` is gone, and `differently console -o json` prints the installation summary. The dashboard's Organizations page replaces Tenants. A storage pool is always written in full, and a pool for sandboxes is an execution pool where the two meet. The setup file is the source of an installation, and "project" means only an organization's project: `--setup-file` and `DIFFERENTLY_SETUP_FILE` name the file, `differently installation` shows the current one and `differently installation move DIR` moves a managed one, the local console's page is Installation, and managed setup files live in `~/.differently/installations/` ([guide](docs/guides/installation.md)). `make vocabulary` checks the docs, the screens and the CLI's help.

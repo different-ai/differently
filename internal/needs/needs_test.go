@@ -699,6 +699,9 @@ func TestRenderedFilesValidate(t *testing.T) {
 
 func validateWith(t *testing.T, tool ToolInfo) {
 	cases := map[string]Request{"gcp": gcpRequest(), "azure": azureRequest()}
+	for name, add := range moreValidateCases() {
+		cases[name] = add
+	}
 	for _, profile := range []string{ProfileSmall, ProfileProduction} {
 		req := request()
 		req.Profile = profile

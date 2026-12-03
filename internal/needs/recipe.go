@@ -1,6 +1,8 @@
 package needs
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"regexp"
 	"sort"
@@ -77,6 +79,9 @@ type recipe struct {
 	check   func(v values, at string) error
 	summary func(v values, version string) string
 	creates func(name string) []Resource
+	// name is the name the role's resources share, for a recipe that does
+	// not use resourceName: one that includes the target.
+	name func(req Request, role string) string
 	// render writes the role's part of main.tf.
 	render func(w *hcl, c renderContext)
 	// providers are the required_providers entries the recipe needs.
@@ -148,7 +153,7 @@ func resolveNeed(req Request, role string) (ResolvedNeed, error) {
 		if len(n.Overrides) > 0 {
 			return out, refuse("Remove them, or set `provider: managed`.", "%s: the bundled %s takes no overrides (%s).", at, n.Type, strings.Join(sortedKeys(n.Overrides), ", "))
 		}
-		if n.Type == "mysql" && req.Profile != ProfileEvaluation {
+		if isDatabase(n.Type) && req.Profile != ProfileEvaluation {
 			return out, refuse("Choose `provider: managed`, or `existing:` for one you already run.", "%s: the bundled database has no backups, so it is not offered for the %s profile.", at, req.Profile)
 		}
 		return out, nil
@@ -208,13 +213,13 @@ func resolveNeed(req Request, role string) (ResolvedNeed, error) {
 	out.Fixed = r.fixed
 	out.Irreversible = r.irreversible
 	out.Summary = r.summary(vals, version)
-	out.Creates = r.creates(resourceName(req, role))
+	out.Creates = r.creates(r.nameOf(req, role))
 	return out, nil
 }
 
 // checkCombination refuses values that are each valid and cannot go together.
 func (r *recipe) checkCombination(v values, at string) error {
-	if _, has := v["backupDays"]; has && r.need == "mysql" && v.num("backupDays") == 0 {
+	if _, has := v["backupDays"]; has && isDatabase(r.need) && v.num("backupDays") == 0 {
 		return refuse("Use 1 or more.", "%s.backupDays: a managed database always keeps backups.", at)
 	}
 	return nil
@@ -294,6 +299,41 @@ var credentialRefRE = regexp.MustCompile(`^(env:[A-Za-z_][A-Za-z0-9_]*|file:/.+|
 // role, which also keeps two stacks on one target apart.
 func resourceName(req Request, role string) string {
 	return shorten(req.Installation+"-"+req.Stack+"-"+role, 60)
+}
+
+// nameOf is the name a role's resources share under this recipe.
+func (r *recipe) nameOf(req Request, role string) string {
+	if r.name != nil {
+		return r.name(req, role)
+	}
+	return resourceName(req, role)
+}
+
+// scopedName is the name the resources of a role share in the recipes that
+// carry the target: installation, target, stack and role. Two targets in one
+// project or subscription stay apart, and so do two stacks on one target.
+// Clouds refuse a doubled hyphen, so one is folded, and a name that was
+// folded or cut ends with a few digits of the hash of what it was, which
+// keeps `open--work` and `open-work` apart.
+func scopedName(req Request, role string, limit int) string {
+	raw := req.Installation + "-" + req.Target.Name + "-" + req.Stack + "-" + role
+	name := raw
+	for strings.Contains(name, "--") {
+		name = strings.ReplaceAll(name, "--", "-")
+	}
+	if name == raw && len(name) <= limit {
+		return name
+	}
+	sum := sha256.Sum256([]byte(raw))
+	if len(name) > limit-7 {
+		name = name[:limit-7]
+	}
+	return strings.TrimRight(name, "-") + "-" + hex.EncodeToString(sum[:])[:6]
+}
+
+// isDatabase reports whether a need type holds data that must be backed up.
+func isDatabase(needType string) bool {
+	return needType == "mysql" || needType == "postgres"
 }
 
 func contains(list []string, s string) bool {

@@ -25,6 +25,17 @@ choice of Terraform for these resources was argued; this page is the design
 that follows from it. The engine it describes is `internal/needs`, in the
 repository and in no release yet.
 
+What the engine holds today. "Validated" means the installed OpenTofu and
+Terraform both accept the rendered files (`fmt`, `init`, `validate`), and
+the engine's tests plan and read outputs against a stand-in for the tool.
+**No recipe has been applied on a real account.**
+
+| Need | AWS | Google Cloud | Azure |
+| --- | --- | --- | --- |
+| `mysql` 8.4 | Validated | Validated | Validated |
+| `postgres` 17, 18, 16 | Validated | Validated | Validated |
+| `redis` 7.2 | Validated | None yet | None yet |
+
 Legend: **Verified** = read in the provider's current documentation on
 2026-12-02, with the link beside it; **Unverified** = not found, or the page
 could not be read, and said so where it appears. Nothing here was created in
@@ -129,6 +140,40 @@ master password away from the application, and makes `outputs` the same on
 every cloud, and the application's password is generated in the cluster,
 where Terraform never sees it. It is the largest piece of the recipe that is
 Differently's own code and not a module's.
+
+### PostgreSQL
+
+Added after the design, in the shape of the MySQL recipes: the same
+profiles, the same overrides and the same outputs, on the same module
+family per cloud. The engine supplies PostgreSQL **17** when a release names
+no version, and **18** or **16** when it asks. 17 is the newest major for
+which every size below is documented on all three clouds; 14 leaves
+standard support on each cloud in early 2027 and is not offered. Read on
+2026-12-02; nothing here was created in any cloud.
+
+| | AWS | Google Cloud | Azure |
+| --- | --- | --- | --- |
+| **Product** | Amazon RDS for PostgreSQL, a Multi-AZ DB instance in `production` | Cloud SQL for PostgreSQL, Enterprise edition | Azure Database for PostgreSQL Flexible Server |
+| **Versions** | 18, 17, 16 and 15 are in standard support. [Verified](https://docs.aws.amazon.com/AmazonRDS/latest/PostgreSQLReleaseNotes/postgresql-release-calendar.html). The recipe passes the major alone, so RDS chooses the minor. That the three sizes are sold for 18 is **unverified**: the instance class page stops at 17. | 18 is the default; 13 and older are in paid extended support. [Verified](https://docs.cloud.google.com/sql/docs/postgres/db-versions) | 18, 17, 16, 15 and 14 are generally available; 14 retires on 31 January 2027. [Verified](https://learn.microsoft.com/en-us/azure/postgresql/configure-maintain/concepts-supported-versions) |
+| **Body** | `terraform-aws-modules/rds` 7.2.2, as for MySQL: `engine = "postgres"` and `family = "postgres17"`. The module makes no option group for PostgreSQL. | `sql-db//modules/postgresql` 28.4.0, which needs the provider at 7.26 or later. The user is the recipe's own resource, because the module's keeps its password in state. | `avm-res-dbforpostgresql-flexibleserver` 0.3.0, which takes the write-only password. It shares a configuration with the MySQL module (azurerm 4.x). |
+| **Edition or tier** | `db.t4g.medium`, `db.m7g.large`, `db.m7g.xlarge` | From PostgreSQL 16 on, Cloud SQL chooses Enterprise Plus unless told otherwise ([Verified](https://docs.cloud.google.com/sql/docs/postgres/editions-intro)); the recipe always sets Enterprise, which allows `db-custom-1-3840`. | `B_Standard_B2s`, `GP_Standard_D2ds_v5`, `GP_Standard_D4ds_v5`. No standby on the burstable size. [Verified](https://learn.microsoft.com/en-us/azure/postgresql/compute-storage/concepts-compute) |
+| **TLS** | `rds.force_ssl = 1`, the default since 15 and set anyway. [Verified](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/PostgreSQL.Concepts.General.SSL.html). `verify-full` with the RDS bundle. | `ssl_mode = "ENCRYPTED_ONLY"`. `required`: the host is the endpoint's address, so the name is not checked. | `require_secure_transport` is on by default. `verify-full`; Microsoft says name checking may fail through a private endpoint depending on DNS ([Verified](https://learn.microsoft.com/en-us/azure/postgresql/security/security-tls)), so this is **unverified** until a first run. |
+| **Storage** | gp3 from 20 GiB, growing by itself to twice `storageGiB` | SSD from 20 GiB, growing by itself | Fixed sizes that double: 32, 64, 128 GiB and up; any other `storageGiB` is refused. **Auto-grow is off**: it doubles the disk, the provider replaces a server whose configured disk is smaller than its real one, and whether it ignores a size auto-grow raised is **unverified**. [Verified](https://learn.microsoft.com/en-us/azure/postgresql/compute-storage/concepts-storage-premium-ssd) |
+| **Backups** | 1 to 35 days | Daily backups, with write-ahead logs for restoring to a moment, up to seven days on Enterprise | 7 to 35 days; fewer than 7 is refused. [Verified](https://learn.microsoft.com/en-us/azure/postgresql/backup-restore/concepts-backup-restore) |
+| **Snapshot before an update** | `aws rds create-db-snapshot` | `gcloud sql backups create` | `az postgres flexible-server backup create`, which Azure refuses on a burstable server ([Verified](https://learn.microsoft.com/en-us/azure/postgresql/configure-maintain/concepts-limits)). On the small size the engine says there is no snapshot and takes none. |
+| **Password** | Generated and kept by RDS in Secrets Manager | Ephemeral, written to the user and to Secret Manager through write-only arguments | Ephemeral, written to the server and to a Key Vault through write-only arguments |
+
+**Unverified** on Google Cloud: that the recipe's user, a member of
+`cloudsqlsuperuser`, may create tables in the `public` schema of the
+database the API creates. The documentation says so only for databases made
+in the console.
+
+Names in these recipes carry the target (`<installation>-<target>-<stack>-<need>`),
+so two targets in one Google Cloud project or Azure subscription stay
+apart, and a doubled hyphen in a stack's name is folded with a short hash
+appended. The Key Vault's name, which is global, is derived from the
+subscription and resource group as well. The MySQL recipes and Redis on AWS
+still use the older name without the target.
 
 ### Redis
 
@@ -944,7 +989,7 @@ it.
   cautious reading: whether Cloud SQL storage can shrink, and whether a
   deleted Azure MySQL server's backups survive.
 - Prices, quotas and which regions offer each size.
-- Email, object storage and other needs; PostgreSQL; providers that are not
+- Email, object storage and other needs; providers that are not
   a cloud's own (PlanetScale and the like); a Docker host as a target.
 - Moving data: from a container to a managed database when a stack leaves
   `evaluation`, or between clouds. The design refuses and says so.
