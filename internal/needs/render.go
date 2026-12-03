@@ -47,12 +47,21 @@ func (e *Engine) Render(req Request) (dir string, files map[string][]byte, err e
 	if err != nil {
 		return "", nil, err
 	}
-	dir = e.dir(req)
 	if !res.Managed() {
-		return dir, nil, nil
+		return e.dir(req), nil, nil
 	}
-	if err := checkNetwork(req); err != nil {
-		return "", nil, err
+	return e.render(req, res)
+}
+
+// render writes the files for a resolution, also for one with no managed
+// need left: that configuration is empty, and planning it removes what the
+// state still holds.
+func (e *Engine) render(req Request, res Resolution) (dir string, files map[string][]byte, err error) {
+	dir = e.dir(req)
+	if res.Managed() {
+		if err := checkNetwork(req); err != nil {
+			return "", nil, err
+		}
 	}
 	files, err = renderFiles(req, res)
 	if err != nil {
@@ -113,6 +122,18 @@ func renderFiles(req Request, res Resolution) (map[string][]byte, error) {
 		contexts = append(contexts, renderContext{req: req, role: n.Role, need: n, name: resourceName(req, n.Role), recipe: r, version: n.Version})
 	}
 
+	if len(contexts) == 0 {
+		// No managed need is left. What an earlier apply created is still in
+		// the state, and the tool needs its providers to plan removing it.
+		for _, r := range recipes {
+			if r.cloud == req.Target.Cloud {
+				for name, pin := range r.providers {
+					providers[name] = pin
+				}
+			}
+		}
+	}
+
 	w := &hcl{}
 	w.raw(generatedHeader)
 	w.raw(fmt.Sprintf("# Stack %s of installation %s on target %s.\n\n", req.Stack, req.Installation, req.Target.Name))
@@ -154,7 +175,7 @@ func renderFiles(req Request, res Resolution) (map[string][]byte, error) {
 			}
 			w.open(fmt.Sprintf("provider %q", name))
 			w.attr("project", req.Target.Account)
-			w.attr("region", req.Target.Location)
+			w.attr("region", gcpRegion(req.Target.Location))
 			// With a person's sign-in, some APIs refuse a call that names no
 			// project to bill.
 			w.attr("user_project_override", true)

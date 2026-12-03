@@ -60,6 +60,9 @@ type Target struct {
 	CLIProfile string
 	// Identity is the gcloud account to act as; "" is the active one.
 	Identity string
+	// ResourceGroup is the Azure resource group that holds the target's
+	// resources and its state.
+	ResourceGroup string
 }
 
 // Config is one generated configuration and where its state lives.
@@ -497,7 +500,8 @@ func (e *Engine) runner() Runner {
 var googleCredentials = []string{"GOOGLE_OAUTH_ACCESS_TOKEN", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CREDENTIALS"}
 
 // env is what the tool runs with: no prompts, no colour, and the target's
-// sign-in. On AWS that is the CLI profile. On Google Cloud the provider and
+// sign-in. On AWS that is the CLI profile; on Azure the az session, which
+// the provider reads itself. On Google Cloud the provider and
 // the state backend cannot read the gcloud sign-in, so they get an access
 // token from it, which lasts an hour and is never written or printed; a
 // pipeline that set Google credentials in the environment keeps them.
@@ -520,6 +524,11 @@ func (e *Engine) env(ctx context.Context, cfg Config) ([]string, error) {
 			return nil, cliProblem(cfg, string(stderr), errors.Join(err, errors.New("gcloud printed no access token")))
 		}
 		env = append(env, "GOOGLE_OAUTH_ACCESS_TOKEN="+token)
+	case "azure":
+		// The provider and the backend read the az sign-in themselves; a
+		// pipeline's ARM_* credentials are used as they are. The subscription
+		// is the target's, whatever az's default is.
+		env = append(env, "ARM_SUBSCRIPTION_ID="+cfg.Target.Account)
 	}
 	return env, nil
 }
@@ -588,6 +597,11 @@ func toolProblem(cfg Config, tool ToolInfo, dir, step string, stderr []byte, err
 		return cliProblem(cfg, "ExpiredToken", err)
 	case strings.Contains(text, "could not find default credentials") || strings.Contains(text, "invalid_grant") || strings.Contains(text, "oauth2: token expired"):
 		return cliProblem(cfg, "Reauthentication required", err)
+	case cfg.Target.Cloud == "azure" && (strings.Contains(text, "az login") || strings.Contains(text, "AADSTS") || strings.Contains(text, "unable to build authorizer")):
+		return cliProblem(cfg, "az login", err)
+	case strings.Contains(text, "AuthorizationPermissionMismatch") || strings.Contains(text, "AuthorizationFailure"):
+		return refuse("Wait a minute and run it again. If it persists, the sign-in needs the role Storage Blob Data Contributor on the state's storage account.",
+			"This sign-in may not read the state of %s yet: a new role assignment takes a minute or two to apply.", cfg.What)
 	case strings.Contains(text, "AWS account ID not allowed"):
 		return refuse("Sign in to that account, or set the target's `profile`.", "The AWS sign-in is for another account than target %s names (%s).", cfg.Target.Name, cfg.Target.Account)
 	}

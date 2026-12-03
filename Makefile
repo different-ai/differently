@@ -86,8 +86,8 @@ helm-lint:
 
 verify: fmt-check vet vocabulary test test-stores experimental sdk-test helm-lint compose-lint
 
-# The Terraform modules `differently cloud render` writes for the example file
-# (native and --format terraform): tofu fmt style, then init (no backend, no
+# The Terraform files `differently cloud render` writes for the example file:
+# tofu fmt style, then init (no backend, no
 # cloud) and validate against the pinned providers. Needs OpenTofu; not part
 # of verify. The Go tests already check that the committed files match what
 # the example renders.
@@ -145,7 +145,7 @@ e2e-down:
 #   make compose-lint          the part that needs no Docker (in `make verify`)
 #   make compose-check         with the published image the file names
 #   make compose-check-built   with the server image built from this checkout
-.PHONY: compose-check compose-check-built
+.PHONY: compose-check compose-check-built ingress-check
 
 # The docs and the screens use the words in docs/vocabulary.md.
 vocabulary:
@@ -156,6 +156,11 @@ compose-lint:
 
 compose-check:
 	test/compose/check.sh
+
+# The ingress Differently installs, on a local kind cluster it creates and
+# deletes: needs docker, kind, helm and kubectl.
+ingress-check:
+	test/ingress/check.sh
 
 compose-check-built:
 	docker build -q -f build/server.Dockerfile -t differently-server:compose-check . >/dev/null
