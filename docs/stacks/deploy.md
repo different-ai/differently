@@ -347,6 +347,10 @@ both old pods still ready, an update the chart refuses, and a second stack
 on a database that already exists, whose password appears in no output and
 no Helm value. CI runs it on every pull request.
 
+[Verifying stacks on real accounts](verification.md) is the order to prove
+the rest: a private registry, a cloud's disk, the certificate, a managed
+database, a rotated password. None of that has been run.
+
 To run it on a cluster you have:
 
 ```bash
