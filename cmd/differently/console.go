@@ -374,7 +374,7 @@ differently.yaml by its path, lists recent ones or starts one as
 (or -f FILE) with the server. Its Apply
 button applies the reviewed changes and preserves resources outside the file.
 Stacks shows the stacks in that file and writes each choice made on the page
-to it. This build does not deploy stacks yet: its review says so.
+to it. Review a stack to see what would change, then apply that review to its cluster.
 
 With no server configured and none running here, the console starts
 differently-server --dev on 127.0.0.1:8080 for as long as it runs (set

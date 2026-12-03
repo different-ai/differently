@@ -9,11 +9,13 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"go.yaml.in/yaml/v3"
 
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/manifest"
+	"github.com/different-ai/differently/internal/store/lockfile"
 )
 
 // The stacks in the setup file, as the local console reads and changes them.
@@ -86,7 +88,10 @@ func (f *consoleStackFile) stack(name string) (consoleStackEntry, bool) {
 	return consoleStackEntry{}, false
 }
 
-var errStackFileChanged = errors.New("the setup file changed since this page read it; nothing was written. Look again, then make the change")
+// A process-local guard also serializes edits on platforms without flock.
+var stackDocCommitMu sync.Mutex
+
+var errStackFileChanged = errors.New("the setup file changed or another save is in progress in its folder. Read it again, then retry")
 
 func fileDigest(b []byte) string {
 	sum := sha256.Sum256(b)
@@ -396,7 +401,18 @@ func writeStackDoc(d *stackDoc, digest string) (string, error) {
 	if err := os.Chmod(tmp.Name(), mode); err != nil {
 		return "", err
 	}
-	// Checked again as late as possible: the rename replaces whatever is there.
+	// The file changes inodes when replaced. Lock its directory so two
+	// consoles cannot both accept edits against the same version.
+	stackDocCommitMu.Lock()
+	defer stackDocCommitMu.Unlock()
+	lock, err := lockfile.AcquireDir(filepath.Dir(d.file))
+	if errors.Is(err, lockfile.ErrLocked) {
+		return "", errStackFileChanged
+	}
+	if err != nil {
+		return "", err
+	}
+	defer lock.Close()
 	if now, err := os.ReadFile(d.file); err != nil || fileDigest(now) != digest {
 		return "", errStackFileChanged
 	}

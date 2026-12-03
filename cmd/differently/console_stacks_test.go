@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/manifest"
+	"github.com/different-ai/differently/internal/store/lockfile"
 )
 
 const stackSetup = `version: 2
@@ -794,5 +796,77 @@ func TestConsoleSavesAnExistingBucketByReference(t *testing.T) {
 	code, text, _ = setStack(t, c, base, "notes", state, path, bucket)
 	if code != 400 || strings.Contains(text, "inline-secret-for-test") || read(t, file) != before {
 		t.Fatalf("invalid credential was saved or echoed: %d", code)
+	}
+}
+
+func TestConsoleConcurrentEditsCannotOverwriteAnAcceptedChange(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "differently.yaml")
+	base := "version: 2\ninstallation: team\n# " + strings.Repeat("notes ", 32768) + "\nstacks: {web: {release: ./app}}\n"
+	if err := os.WriteFile(file, []byte(base), 0600); err != nil {
+		t.Fatal(err)
+	}
+	digest := fileDigest([]byte(base))
+	const writers = 12
+	start := make(chan struct{})
+	result := make(chan error, writers)
+	for i := range writers {
+		doc, err := readStackDoc(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := yamlSet(doc.top(), []string{"stacks", "web", "profile"}, fmt.Sprintf("edited-%d", i)); err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			<-start
+			_, err := writeStackDoc(doc, digest)
+			result <- err
+		}()
+	}
+	close(start)
+	winners := 0
+	for range writers {
+		err := <-result
+		if err == nil {
+			winners++
+			continue
+		}
+		if !errors.Is(err, errStackFileChanged) {
+			t.Fatal(err)
+		}
+	}
+	if winners != 1 {
+		t.Fatalf("%d edits accepted against one file version, want one", winners)
+	}
+}
+
+func TestStackEditConflictsWhileAnotherConsoleHoldsTheDirectory(t *testing.T) {
+	dir := t.TempDir()
+	lock, err := lockfile.AcquireDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	probe, err := lockfile.AcquireDir(dir)
+	if err == nil {
+		probe.Close()
+		t.Skip("directory locks are unavailable on this platform")
+	}
+	if !errors.Is(err, lockfile.ErrLocked) {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "differently.yaml")
+	raw := []byte("version: 2\ninstallation: team\nstacks: {}\n")
+	if err := os.WriteFile(file, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = addConsoleStack(file, "web", fileDigest(raw), map[string]any{"release": "./app"})
+	if !errors.Is(err, errStackFileChanged) {
+		t.Fatalf("adding a stack while its setup directory is locked: %v", err)
+	}
+	after, err := os.ReadFile(file)
+	if err != nil || string(after) != string(raw) {
+		t.Fatal("a refused edit changed the setup file")
 	}
 }
