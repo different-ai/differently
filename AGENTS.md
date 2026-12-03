@@ -116,18 +116,15 @@ that covers it, and say in the PR what did not run.
   read the clusters from `differently.yaml` version 2 (`loadInfra`, through
   `manifest.Load` and `infraFromManifest`) or an older `infrastructure.yaml`,
   one shape for every target. `differently cloud
-  render` (`cmd/differently/infra_render.go`) writes those clusters as each
-  cloud's files (an ARM template for `az`; Terraform for Google Cloud and
-  AWS) or, with `--format terraform`, Terraform for every
-  target, into `~/.differently/cache/<project>/rendered` by default. Google
-  Cloud (`renderGKE`) and AWS (`infra_aws.go`) targets are Terraform in both, planned and applied by
-  `infra_terraform.go` through `internal/tfrun`, the one place that finds
-  and runs the installed `tofu` or `terraform` and keeps state in the
-  target's bucket; Azure is moving there, and its native
-  renderer goes once it has. `cloud apply` previews (what-if, the tool's
-  plan) and deploys the rendered files for a
-  missing or drifted cluster, then connects kubectl and installs
-  OpenSandbox; `apply --add-only` runs the create commands
+  render` (`cmd/differently/infra_render.go`) writes those clusters as
+  Terraform for every target (`renderGKE`, `renderAKS`, and `renderEKS` in
+  `infra_aws.go`), into `~/.differently/cache/<project>/rendered` by
+  default. `infra_terraform.go` plans and applies them through
+  `internal/tfrun`, the one place that finds and runs the installed `tofu`
+  or `terraform` and keeps state in the target's bucket (S3, Cloud Storage,
+  or an Azure storage account in the target's resource group). `cloud
+  apply` shows the tool's plan and applies it when it changes anything,
+  then connects kubectl and installs OpenSandbox; `apply --add-only` runs the create commands
   (`clusterCreateCommands`) instead and only adds, never resizes or deletes
   (it cannot create an EKS cluster, which needs the rendered VPC and roles). A change to the shape belongs in
   all of them, and `TestInfraRenderedClustersMatchWhatDiffExpects` checks

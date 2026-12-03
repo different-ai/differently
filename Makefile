@@ -84,8 +84,8 @@ helm-lint:
 
 verify: fmt-check vet vocabulary test test-stores experimental sdk-test helm-lint compose-lint
 
-# The Terraform modules `differently cloud render` writes for the example file
-# (native and --format terraform): tofu fmt style, then init (no backend, no
+# The Terraform files `differently cloud render` writes for the example file:
+# tofu fmt style, then init (no backend, no
 # cloud) and validate against the pinned providers. Needs OpenTofu; not part
 # of verify. The Go tests already check that the committed files match what
 # the example renders.

@@ -31,30 +31,8 @@ type fakeClouds struct {
 	ran     []string
 	// readErr makes reads for an account fail with this text.
 	readErr map[string]string
-	// previews are the what-if commands
-	// run, which change nothing; previewErr makes them fail with this text.
-	previews   []string
-	previewErr string
 	// awsAccount is the account aws sts reports.
 	awsAccount string
-}
-
-// preview answers the commands that show a deploy without making it, and
-// reports whether command was one.
-func (f *fakeClouds) preview(name string, args []string) ([]byte, bool, error) {
-	command := name + " " + strings.Join(args, " ")
-	switch {
-	case strings.HasPrefix(command, "az deployment sub what-if "):
-	default:
-		return nil, false, nil
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.previews = append(f.previews, command)
-	if f.previewErr != "" {
-		return []byte(f.previewErr), true, errors.New("exit status 1")
-	}
-	return []byte("Resource changes: 2 to create.\n"), true, nil
 }
 
 func newFakeClouds(t *testing.T) *fakeClouds {
@@ -66,9 +44,6 @@ func newFakeClouds(t *testing.T) *fakeClouds {
 	toolLook = func(name string) (string, error) { return "/tool/" + name, nil }
 	toolRun = func(_ context.Context, name string, args ...string) (string, error) { return f.read(name, args) }
 	runInstallCommand = func(_ context.Context, input []byte, name string, args ...string) ([]byte, error) {
-		if out, ok, err := f.preview(name, args); ok {
-			return out, err
-		}
 		if bytes.Contains(input, []byte(`"kind":"ClusterIssuer"`)) {
 			f.issue(args[1], input)
 		}
@@ -542,23 +517,15 @@ func TestInfraApplyNeedsYes(t *testing.T) {
 		}
 	}
 
-	// Azure's preview is az deployment sub what-if, printed as az prints it.
+	// Azure is planned the same way, and the plan says what comes first.
 	out, _, err := apply("--target", "azure")
-	if err != nil || !strings.Contains(out, "Preview of azure, from az deployment sub what-if:\n  Resource changes: 2 to create.") {
-		t.Fatalf("Azure what-if: %v\n%s", err, out)
-	}
-
-	// A preview that fails: a note without --yes, and no deploy with it.
-	clouds.previewErr = "ERROR: the subscription is not registered"
-	out, _, err = apply("--target", "azure")
-	if err != nil || !strings.Contains(out, "The preview failed") || !strings.Contains(out, "previews again and deploys only if that preview succeeds") ||
-		!strings.Contains(out, "az deployment sub create") {
-		t.Fatalf("a failed preview without --yes keeps the plan: %v\n%s", err, out)
-	}
-	out, _, err = apply("--target", "azure", "--yes")
-	if err == nil || !strings.Contains(out, "The preview failed, so the file was not deployed") ||
-		slices.ContainsFunc(clouds.ran, func(c string) bool { return strings.Contains(c, "deployment sub create") }) {
-		t.Fatalf("a failed preview with --yes deploys nothing: %v %v\n%s", err, clouds.ran, out)
+	if err != nil || len(clouds.ran) != 0 || tf.applied() != 0 || len(tf.buckets) != 0 ||
+		!strings.Contains(out, "  > create AKS cluster differently\n  > create network differently\n") ||
+		!strings.Contains(out, "+ Register the resource providers the cluster needs") ||
+		!strings.Contains(out, "+ Create the state's storage account dfy") || !strings.Contains(out, "in resource group differently") ||
+		!strings.Contains(out, "az group create --name differently --location eastus") ||
+		!strings.Contains(out, ".blob.core.windows.net/tfstate/cluster/cluster.tfstate)") {
+		t.Fatalf("Azure without --yes: %v %v\n%s", err, clouds.ran, out)
 	}
 }
 
@@ -579,14 +546,14 @@ func TestInfraDiffListsWhatApplyWouldDo(t *testing.T) {
 		}
 	}
 	diff("gcloud container clusters create", "--target", "gcp", "--add-only")
-	diff("az deployment sub create", "--target", "azure")
 	if entries, _ := os.ReadDir(os.Getenv("DIFFERENTLY_HOME")); len(entries) != 0 {
-		t.Fatal("diff with --add-only, or of an Azure target, writes no files")
+		t.Fatal("diff with --add-only writes no files")
 	}
-	// A Terraform target's diff is the tool's plan, made from generated files
-	// in the cache; nothing in the cloud changes, the state bucket included.
+	// A diff is the tool's plan, made from generated files in the cache;
+	// nothing in the cloud changes, the state bucket included.
 	diff("> create GKE cluster differently", "--target", "gcp")
-	if len(clouds.ran) != 0 || len(clouds.previews) != 0 || tf.applied() != 0 || len(tf.buckets) != 0 {
-		t.Fatalf("diff changes and previews nothing: %v %v %v", clouds.ran, clouds.previews, tf.ran)
+	diff("> create AKS cluster differently", "--target", "azure")
+	if len(clouds.ran) != 0 || tf.applied() != 0 || len(tf.buckets) != 0 || len(clouds.groups) != 0 {
+		t.Fatalf("diff changes nothing: %v %v", clouds.ran, tf.ran)
 	}
 }
