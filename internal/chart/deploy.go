@@ -43,6 +43,35 @@ type Stack struct {
 	// Context is a kubectl context to deploy to instead of the target's
 	// cluster: a cluster Differently did not create.
 	Context string `json:"context,omitempty"`
+	// Registry signs in to a private registry, to pull the chart and for
+	// the cluster to pull its images.
+	Registry *Registry `json:"registry,omitempty"`
+}
+
+// Registry is the sign-in to a private registry. Username and Password are
+// credential references (env:NAME or file:/path), never the values.
+type Registry struct {
+	// Host is the registry, such as ghcr.io. It defaults to the host of an
+	// oci:// release.
+	Host     string `json:"host,omitempty"`
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+// RegistryHost is the registry a stack signs in to: the one it names, or
+// the host of its oci:// release.
+func (s Stack) RegistryHost() string {
+	if s.Registry == nil {
+		return ""
+	}
+	if s.Registry.Host != "" {
+		return s.Registry.Host
+	}
+	if rest, ok := strings.CutPrefix(s.Release, "oci://"); ok {
+		host, _, _ := strings.Cut(rest, "/")
+		return host
+	}
+	return ""
 }
 
 // StackNeed changes how one need is met.
@@ -83,9 +112,12 @@ type Deployment struct {
 	Version   string `json:"version,omitempty"`
 	Namespace string `json:"namespace"`
 	// Secret is the name of the Kubernetes Secret written before Helm runs.
-	Secret  string   `json:"secret"`
-	Profile string   `json:"profile,omitempty"`
-	Parts   []string `json:"parts,omitempty"`
+	Secret string `json:"secret"`
+	// PullSecret is the name of the image pull Secret written for a stack
+	// with a registry sign-in, "" when it has none.
+	PullSecret string   `json:"pullSecret,omitempty"`
+	Profile    string   `json:"profile,omitempty"`
+	Parts      []string `json:"parts,omitempty"`
 
 	Needs     []NeedUse         `json:"needs,omitempty"`
 	Values    []ValueUse        `json:"values,omitempty"`
@@ -326,6 +358,23 @@ func (d *Description) Plan(name string, s Stack) *Deployment {
 	if d.Secret.Value != "" {
 		own[d.Secret.Value] = "the Secret's name"
 	}
+	if r := s.Registry; r != nil {
+		switch {
+		case d.PullSecrets.Value == "":
+			bad("registry: the chart's description names no chart value for image pull Secrets (pullSecrets.value), so the cluster could not be told to use this sign-in")
+		default:
+			p.PullSecret = name + "-pull"
+			own[d.PullSecrets.Value] = "the image pull Secret"
+		}
+		if s.RegistryHost() == "" {
+			bad("registry.host: name the registry, such as ghcr.io; only an oci:// release says it by itself")
+		}
+		for field, ref := range map[string]string{"username": r.Username, "password": r.Password} {
+			if !IsReference(ref) || strings.HasPrefix(ref, "secret:") {
+				bad("registry.%s: give a credential reference (env:NAME or file:/path), never the value", field)
+			}
+		}
+	}
 	for _, n := range sortedKeys(eff.Needs) {
 		if b := eff.Needs[n].Bundled; b != nil {
 			own[b.Value] = "whether the chart runs its own " + eff.Needs[n].Type
@@ -333,7 +382,10 @@ func (d *Description) Plan(name string, s Stack) *Deployment {
 	}
 	for _, path := range sortedKeys(s.Values) {
 		if what, ok := own[path]; ok {
-			bad("values.%s: Differently sets this (%s); change needs.%s instead", path, what, needFor(eff, path))
+			if strings.HasPrefix(what, "whether") {
+				what += "; change needs." + needFor(eff, path) + " instead"
+			}
+			bad("values.%s: Differently sets this (%s)", path, what)
 			continue
 		}
 		if !pathForm.MatchString(path) {
@@ -351,6 +403,9 @@ func (d *Description) Plan(name string, s Stack) *Deployment {
 	}
 	if d.Secret.Value != "" {
 		values[d.Secret.Value] = ValueUse{Path: d.Secret.Value, Value: p.Secret, From: "Differently"}
+	}
+	if p.PullSecret != "" {
+		values[d.PullSecrets.Value] = ValueUse{Path: d.PullSecrets.Value, Value: []any{map[string]any{"name": p.PullSecret}}, From: "Differently"}
 	}
 	for _, path := range sortedKeys(values) {
 		p.Values = append(p.Values, values[path])

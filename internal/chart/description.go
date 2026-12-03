@@ -41,9 +41,19 @@ type Description struct {
 	Profiles map[string]Profile `json:"profiles,omitempty"`
 	// Parts are the optional pieces a person can turn on.
 	Parts map[string]Part `json:"parts,omitempty"`
+	// PullSecrets names the chart value that takes the image pull Secrets,
+	// for a chart whose images are in a private registry.
+	PullSecrets PullSecrets `json:"pullSecrets,omitempty"`
 	// Update says which versions may move to this one and what the
 	// migration does to them.
 	Update Update `json:"update"`
+}
+
+// PullSecrets names the chart value that takes a list of image pull
+// Secrets, as Kubernetes writes it: [{name: NAME}]. Every pod of the chart
+// must carry it.
+type PullSecrets struct {
+	Value string `json:"value,omitempty"`
 }
 
 // Secret names the chart value that takes an existing Secret's name, and the
@@ -283,6 +293,9 @@ func (d *Description) Validate(chartVersion string) []string {
 		add("secret.value: name the chart value that takes an existing Secret's name")
 	case !pathForm.MatchString(d.Secret.Value):
 		add("secret.value: %q is not a chart value path such as secret.existingSecret", d.Secret.Value)
+	}
+	if v := d.PullSecrets.Value; v != "" && !pathForm.MatchString(v) {
+		add("pullSecrets.value: %q is not a chart value path such as imagePullSecrets", v)
 	}
 	for _, name := range sortedKeys(d.Profiles) {
 		if !profileNames[name] {

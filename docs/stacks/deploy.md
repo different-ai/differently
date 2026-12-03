@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Built: `differently diff` and `differently apply` deploy a stack from a chart that meets [the chart contract](chart-contract.md), with its database in a container in the cluster, one you already run, or one the cloud's own service runs (MySQL on AWS, Google Cloud and Azure, Redis on AWS), with a snapshot before each update. Not built: sandboxes for the application and removing a stack. [The list](#what-is-not-built). |
-| Checked on | A real Kubernetes cluster (kind 1.37, Helm 4.2.3) on 2026-12-02 and in CI, with `make stacks-check`: install, repeat, value change, update, a failed migration, a refused update and an existing database. The chart was a test chart of public images. **A database on a cloud was tested only against fakes** of the Terraform tool and the AWS CLI: nothing was created in a real account from `differently apply`, and reading the network of a Google Cloud or Azure cluster has no test at all. OpenWork's own chart has not been deployed this way: its images are private. |
+| Checked on | A real Kubernetes cluster (kind 1.37, Helm 4.2.3) on 2026-12-02 and in CI, with `make stacks-check`: install, repeat, value change, update, a failed migration, a refused update and an existing database. The chart was a test chart of public images. **A database on a cloud was tested only against fakes** of the Terraform tool and the AWS CLI: nothing was created in a real account from `differently apply`, and reading the network of a Google Cloud or Azure cluster has no test at all. A private registry was tested against a fake of Helm's sign-in and pull only. OpenWork's own chart has not been deployed this way. |
 
 A **stack** is an application that runs beside the sandboxes: its services,
 its database and its secrets. It arrives as a Helm chart. You add a few
@@ -96,6 +96,7 @@ Secret, and names the key, never the value:
 | `secrets.<KEY>` | A Secret key the description leaves to you, as a credential reference: `env:NAME` or `file:/path`. |
 | `files` | Helm values files, merged last. |
 | `description` | A description file for a chart that carries none. |
+| `registry` | The sign-in to a private registry. See [a private registry](#a-private-registry). |
 
 A stack's name is also the Helm release's name and the Secret's.
 
@@ -179,6 +180,66 @@ cannot be applied and says which setting causes it.
 `differently tools` says which of `tofu` and `terraform` is installed and
 which one runs. A state written by one is never run with the other.
 
+## A private registry
+
+When the chart or its images are in a registry that asks for a sign-in,
+give one:
+
+```yaml
+stacks:
+  notes:
+    release: oci://ghcr.io/acme/charts/notes
+    version: 1.4.2
+    registry:
+      username: env:REGISTRY_USERNAME
+      password: env:REGISTRY_TOKEN
+```
+
+Both are credential references, `env:NAME` or `file:/path`; neither value is
+ever in the file. The registry is the host of the `oci://` release. For a
+chart in a folder, or images in another registry than the chart, name it:
+`host: ghcr.io`.
+
+`differently diff` and `apply` then:
+
+1. **Sign Helm in for the one pull**, with `helm registry login
+   --password-stdin` and a registry file of its own in a temporary folder.
+   The password is never a command argument, and your own Helm sign-ins are
+   neither read nor changed. A chart already in the cache is not pulled
+   again.
+2. **Write an image pull Secret** named `<stack>-pull` in the stack's
+   namespace (`kubernetes.io/dockerconfigjson`), which the cluster's nodes
+   present to the registry.
+3. **Tell the chart its name**, through the chart value the description
+   names in `pullSecrets.value`.
+
+`diff` shows the Secret as made or changed, never what is in it:
+
+```text
++ stack/notes
+    …
+    values.imagePullSecrets = [{"name":"notes-pull"}]
+    image pull Secret notes-pull: made for ghcr.io from registry.username and registry.password
+```
+
+A new token is noticed on the next `diff` and written by `apply`. Nothing
+restarts: a node presents the Secret when it next pulls an image.
+
+A `registry` for a chart whose description names no `pullSecrets.value` is
+refused: the cluster could not be told to use it. One sign-in covers one
+registry; a chart whose images are spread over several private registries
+is not supported.
+
+For GitHub's registry, the username is a GitHub login and the password a
+token that may read packages. With the GitHub CLI signed in:
+
+```bash
+export REGISTRY_USERNAME=$(gh api user --jq .login) REGISTRY_TOKEN=$(gh auth token)
+```
+
+`gh auth status` lists the token's scopes; `gh auth refresh -s read:packages`
+adds the one it needs.
+
 ## Updates
 
 Change `version` (or the folder's chart) and apply.
@@ -223,6 +284,8 @@ applying clears the failed update.
 | Removing a stack | Taking a stack out of the file removes nothing. `helm uninstall` it yourself; the namespace, the Secret, an in-cluster database's disk and whatever was created on the cloud stay until you delete them. |
 | A credential stored in Differently (`secret:NAME`) for `existing:` and `secrets:` | Refused: the CLI cannot read a stored value back. Use `env:` or `file:`. |
 | A chart that reads more than one Secret | The description names one. |
+| Images in more than one private registry | One `registry` sign-in, for one host. |
+| A registry sign-in stored in Differently (`secret:NAME`), or one the cloud gives the nodes (ECR, Artifact Registry, ACR) | `env:` or `file:` only. A cloud's own registry needs no `registry` entry when the nodes may already pull from it. |
 | External Secrets Operator instead of a Secret written by `apply` | Not offered. |
 | `differently diff --offline` | Checks the entry's shape only. |
 | Stacks in the local console | Not shown. |

@@ -12,6 +12,11 @@ secret:
     # Encrypts stored notes. Replacing it makes them unreadable.
     ENCRYPTION_KEY: {generate: 32-bytes, rotate: never}
 
+# The chart value that takes the image pull Secrets. Every pod carries it,
+# so a stack that gives a registry sign-in can pull every image.
+pullSecrets:
+  value: imagePullSecrets
+
 # What the application needs from outside its own containers. The chart can
 # run its own MySQL; mysql.enabled is what switches that off.
 needs:

@@ -202,6 +202,7 @@ update:
 | `values` | Chart values by dotted path, set as written or from one of the forms below. |
 | `profiles.<name>` | What `evaluation`, `small` or `production` changes: more chart `values`, and the optional `needs` that size cannot do without. |
 | `parts.<name>` | An optional piece: its own `values`, `keys`, `needs`, `inputs` and `addresses`, and the parts it `requires`. |
+| `pullSecrets.value` | The chart value that takes the image pull Secrets, as Kubernetes writes the list: `[{name: NAME}]`. Left out by a chart whose images are public. |
 | `update.from` | The oldest installed version that may update to this chart, as `">=1.0.0"`. |
 | `update.migration.rolling` | `true` when the previous version's code works on the migrated schema, so old and new pods may serve side by side. |
 | `update.migration.reversible` | `true` when the migration can be undone without restoring a snapshot. |
@@ -225,6 +226,11 @@ key that takes its connection, an application with a database must say
 chart. Then each input and address is set to a made-up value, and the check
 fails for a chart value that changes nothing in the render: a misspelt path
 is silent in Helm.
+
+When the file names `pullSecrets.value`, the chart is rendered with a
+made-up image pull Secret and **every pod must carry it**, the migration
+Job and any other hook or test included. A pod without it cannot pull from
+a private registry, and the install stops at that pod.
 
 Both `rolling` and `reversible` must be stated because the careful answer
 differs by application and a wrong guess loses data. When you do not know,

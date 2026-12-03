@@ -21,6 +21,11 @@ secret:
     DEN_MAINTENANCE_TOKEN: {generate: 32-bytes, rotate: restart}
     SMTP_PASS: {optional: true, description: The password of the mail server that sends sign-in and invitation email.}
 
+# The chart's images are private. Every pod takes its image pull Secrets
+# from this chart value.
+pullSecrets:
+  value: imagePullSecrets
+
 needs:
   database: {type: mysql, version: "8.4"}
   # Needed before running more than one API pod; the chart runs without it.
