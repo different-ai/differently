@@ -1,6 +1,8 @@
 package chart
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
 )
@@ -23,7 +25,7 @@ type InCluster struct {
 	Workload string
 	Objects  []map[string]any
 	// Secret is the object that holds the password, kept apart so it is
-	// applied without being shown. Nil when there is no password.
+	// applied without being shown.
 	Secret     map[string]any
 	Connection Connection
 }
@@ -31,8 +33,8 @@ type InCluster struct {
 // CanRunInCluster reports whether Differently has a container for the type.
 func CanRunInCluster(needType string) bool { return needType == "mysql" || needType == "redis" }
 
-// RunInCluster builds the container for one need. password is used for a
-// database and ignored for a cache; the caller makes it once and keeps it.
+// RunInCluster builds the container for one need. The caller makes the
+// password once and keeps it.
 func RunInCluster(stack, need, needType, namespace, password string) (InCluster, error) {
 	name := stack + "-" + need
 	labels := map[string]any{
@@ -59,21 +61,36 @@ func RunInCluster(stack, need, needType, namespace, password string) (InCluster,
 		return map[string]any{"metadata": map[string]any{"labels": labels}, "spec": spec}
 	}
 	selector := map[string]any{"matchLabels": map[string]any{"app.kubernetes.io/instance": name}}
+	// Only the stack's own namespace reaches it: not a sandbox, and not
+	// another application in the cluster. A cluster whose network does not
+	// enforce NetworkPolicy ignores this, and the password still stands.
+	onlyTheNamespace := func(port int) map[string]any {
+		return map[string]any{"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": meta(), "spec": map[string]any{
+			"podSelector": selector,
+			"policyTypes": []any{"Ingress"},
+			"ingress": []any{map[string]any{
+				"from":  []any{map[string]any{"podSelector": map[string]any{}}},
+				"ports": []any{map[string]any{"protocol": "TCP", "port": port}},
+			}},
+		}}
+	}
+	secret := map[string]any{"apiVersion": "v1", "kind": "Secret", "metadata": meta(), "type": "Opaque",
+		"stringData": map[string]any{"password": password}}
+	fromSecret := map[string]any{"secretKeyRef": map[string]any{"name": name, "key": "password"}}
 
 	switch needType {
 	case "mysql":
-		// MySQL names take letters, digits and underscores.
+		// MySQL names take letters, digits and underscores, and a user's
+		// name at most 32 characters.
 		db := strings.ReplaceAll(stack, "-", "_")
-		out := InCluster{Name: name, Workload: "statefulset/" + name}
-		out.Secret = map[string]any{"apiVersion": "v1", "kind": "Secret", "metadata": meta(), "type": "Opaque",
-			"stringData": map[string]any{"password": password}}
-		fromSecret := map[string]any{"secretKeyRef": map[string]any{"name": name, "key": "password"}}
+		user := mysqlUser(db)
+		out := InCluster{Name: name, Workload: "statefulset/" + name, Secret: secret}
 		container := map[string]any{
 			"name": "mysql", "image": mysqlImage,
 			"ports": []any{map[string]any{"name": "mysql", "containerPort": 3306}},
 			"env": []any{
 				map[string]any{"name": "MYSQL_DATABASE", "value": db},
-				map[string]any{"name": "MYSQL_USER", "value": db},
+				map[string]any{"name": "MYSQL_USER", "value": user},
 				map[string]any{"name": "MYSQL_PASSWORD", "valueFrom": fromSecret},
 				map[string]any{"name": "MYSQL_ROOT_PASSWORD", "valueFrom": fromSecret},
 			},
@@ -86,6 +103,7 @@ func RunInCluster(stack, need, needType, namespace, password string) (InCluster,
 			"volumeMounts": []any{map[string]any{"name": "data", "mountPath": "/var/lib/mysql", "subPath": "mysql"}},
 		}
 		out.Objects = []map[string]any{
+			onlyTheNamespace(3306),
 			service(3306),
 			{"apiVersion": "apps/v1", "kind": "StatefulSet", "metadata": meta(), "spec": map[string]any{
 				"serviceName": name, "replicas": 1, "selector": selector, "template": pod(container),
@@ -97,28 +115,46 @@ func RunInCluster(stack, need, needType, namespace, password string) (InCluster,
 			}},
 		}
 		out.Connection = Connection{
-			URL:  fmt.Sprintf("mysql://%s:%s@%s:3306/%s", db, password, host, db),
-			Host: host, Port: 3306, Database: db, Username: db, Password: password,
+			URL:  fmt.Sprintf("mysql://%s:%s@%s:3306/%s", user, password, host, db),
+			Host: host, Port: 3306, Database: db, Username: user, Password: password,
 		}
 		return out, nil
 	case "redis":
+		// REDISCLI_AUTH is what redis-cli reads, so the probe signs in.
 		container := map[string]any{
 			"name": "redis", "image": redisImage,
-			"ports":          []any{map[string]any{"name": "redis", "containerPort": 6379}},
+			"args":  []any{"redis-server", "--requirepass", "$(REDIS_PASSWORD)"},
+			"ports": []any{map[string]any{"name": "redis", "containerPort": 6379}},
+			"env": []any{
+				map[string]any{"name": "REDIS_PASSWORD", "valueFrom": fromSecret},
+				map[string]any{"name": "REDISCLI_AUTH", "valueFrom": fromSecret},
+			},
 			"readinessProbe": map[string]any{"exec": map[string]any{"command": []any{"redis-cli", "ping"}}, "periodSeconds": 5},
 		}
 		return InCluster{
-			Name: name, Workload: "deployment/" + name,
+			Name: name, Workload: "deployment/" + name, Secret: secret,
 			Objects: []map[string]any{
+				onlyTheNamespace(6379),
 				service(6379),
 				{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": meta(), "spec": map[string]any{
 					"replicas": 1, "selector": selector, "template": pod(container),
 				}},
 			},
-			Connection: Connection{URL: fmt.Sprintf("redis://%s:6379", host), Host: host, Port: 6379},
+			Connection: Connection{URL: fmt.Sprintf("redis://:%s@%s:6379", password, host), Host: host, Port: 6379, Password: password},
 		}, nil
 	}
 	return InCluster{}, fmt.Errorf("Differently has no container for %s; give existing, or use a chart that runs its own", needType)
+}
+
+// mysqlUser is the database's user: the database's name, shortened to the
+// 32 characters MySQL allows with a few of its hash so two long names that
+// start alike stay apart.
+func mysqlUser(db string) string {
+	if len(db) <= 32 {
+		return db
+	}
+	sum := sha256.Sum256([]byte(db))
+	return db[:23] + "_" + hex.EncodeToString(sum[:4])
 }
 
 // NewPassword makes a password safe inside a connection URL.

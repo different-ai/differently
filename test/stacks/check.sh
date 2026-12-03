@@ -2,7 +2,8 @@
 # Proves `differently diff` and `differently apply` on a stack against a real
 # Kubernetes cluster: a first install, the same file applied twice, a chart
 # value changed, an update through the migration hook, a migration that
-# fails, a chart too new to update to, and a database that already exists.
+# fails, a chart too new to update to, a database that already exists, and a
+# cache in a container that asks for its password.
 #
 # The chart is test/stacks/hello: public images only (nginx, and a migration
 # that really connects to the MySQL it is given), so it runs anywhere.
@@ -11,8 +12,8 @@
 #   KUBE_CONTEXT=name test/stacks/check.sh   on a cluster you already have
 #
 # Needs go, helm, kubectl and, without KUBE_CONTEXT, kind and Docker. With
-# KUBE_CONTEXT it uses your kubeconfig, creates the namespaces
-# stackcheck and stackcheck2 on that cluster and deletes them at the end.
+# KUBE_CONTEXT it uses your kubeconfig, creates the namespace stackcheck on
+# that cluster and deletes it at the end.
 # PORT chooses where the local control plane listens (default 18931).
 set -eu
 
@@ -39,7 +40,7 @@ cleanup() {
 	if [ -n "$made_cluster" ]; then
 		kind delete cluster --name "$cluster" --kubeconfig "$work/kubeconfig" >/dev/null 2>&1 || true
 	elif [ -n "${KUBE_CONTEXT:-}" ]; then
-		kubectl --context "$KUBE_CONTEXT" delete namespace stackcheck stackcheck2 --ignore-not-found --wait=false >/dev/null 2>&1 || true
+		kubectl --context "$KUBE_CONTEXT" delete namespace stackcheck --ignore-not-found --wait=false >/dev/null 2>&1 || true
 	fi
 	if [ $status -ne 0 ] && [ -f "$work/server.log" ]; then
 		printf '\n-- control plane log --\n' >&2
@@ -189,12 +190,15 @@ setup "$work/hello-1.1.0" "values: {replicas: 2}"
 "$cli" apply -f "$file" >/dev/null
 has "$("$cli" diff -f "$file")" "matches"
 
+# The database is the first stack's container, which lets in its own
+# namespace only, so the second stack runs there too.
 step "a second stack uses a database that already exists"
 STACKCHECK_DATABASE="mysql://stackcheck:$password@stackcheck-database.stackcheck.svc.cluster.local:3306/stackcheck"
 export STACKCHECK_DATABASE
 second="  stackcheck2:
     context: $context
     release: $work/hello-1.1.0
+    namespace: stackcheck
     profile: production
     inputs: {address: hello2.example.com}
     needs:
@@ -204,11 +208,28 @@ out=$("$cli" diff -f "$file")
 has "$out" "+ stack/stackcheck2"
 has "$out" "its connection read from env:STACKCHECK_DATABASE; nothing is created"
 hasnot "$out" "$password"
-out=$("$cli" apply -f "$file" 2>&1)
+out=$("$cli" apply -f "$file" 2>&1) || fail "the second stack was not applied:
+$out"
 hasnot "$out" "$password"
-[ "$(ready stackcheck2)" = 2 ] || fail "the second stack is not ready"
-[ -z "$(k -n stackcheck2 get statefulset --ignore-not-found -o name)" ] || fail "a database was started for a stack that has its own"
-hasnot "$(helm --kube-context "$context" -n stackcheck2 get values stackcheck2 -a -o json)" "$password"
+[ "$(k -n stackcheck get deployment stackcheck2-web -o jsonpath='{.status.readyReplicas}')" = 2 ] || fail "the second stack is not ready"
+[ -z "$(k -n stackcheck get statefulset stackcheck2-database --ignore-not-found -o name)" ] || fail "a database was started for a stack that has its own"
+hasnot "$(helm --kube-context "$context" -n stackcheck get values stackcheck2 -a -o json)" "$password"
+has "$("$cli" diff -f "$file")" "matches"
+
+step "a cache in a container asks for its password"
+setup "$work/hello-1.1.0" "values: {replicas: 2}" "needs: {cache: {provider: container}}"
+out=$("$cli" diff -f "$file")
+printf '%s\n' "$out"
+has "$out" "cache: redis"
+"$cli" apply -f "$file" >/dev/null
+cache_password=$(k -n stackcheck get secret stackcheck-cache -o jsonpath='{.data.password}' | base64 -d)
+[ -n "$cache_password" ] || fail "the cache has no password"
+[ "$(k -n stackcheck get secret stackcheck -o jsonpath='{.data.CACHE_URL}' | base64 -d)" = "redis://:$cache_password@stackcheck-cache.stackcheck.svc.cluster.local:6379" ] ||
+	fail "the application's Secret does not hold the cache's connection"
+has "$(k -n stackcheck exec deployment/stackcheck-cache -- redis-cli ping)" "PONG"
+has "$(k -n stackcheck exec deployment/stackcheck-cache -- sh -c 'unset REDISCLI_AUTH; redis-cli ping' 2>&1 || true)" "NOAUTH"
+k -n stackcheck get networkpolicy stackcheck-cache stackcheck-database >/dev/null || fail "the containers have no NetworkPolicy"
+[ "$(ready stackcheck)" = 2 ] || fail "the service is not ready after its Secret changed"
 has "$("$cli" diff -f "$file")" "matches"
 
 printf '\nPASS: a stack was installed, changed, updated and refused on %s\n' "$context"

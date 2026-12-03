@@ -302,6 +302,17 @@ func (n *stackNeeds) connections(ctx context.Context, wantsCertificate map[strin
 // asks: nothing left for the tool to change.
 func (n *stackNeeds) exists() bool { return n != nil && n.plan.Empty() }
 
+// changesDatabase reports whether the plan changes a database that already
+// exists: its size, its storage, its settings. A snapshot comes first.
+func (n *stackNeeds) changesDatabase() bool {
+	for _, c := range n.plan.Changes {
+		if c.Primary && c.Action == needs.ActionChange {
+			return true
+		}
+	}
+	return false
+}
+
 // creates reports whether the plan creates the need's own resource: the
 // database is not there yet.
 func (n *stackNeeds) creates(role string) bool {
@@ -325,7 +336,7 @@ func (n *stackNeeds) snapshot(ctx context.Context, say func(string, ...any)) (ma
 		if n.creates(r.Role) {
 			continue // not there yet: nothing to keep
 		}
-		say("Taking a snapshot of the %s before the migration", r.Role)
+		say("Taking a snapshot of the %s before anything changes", r.Role)
 		name, err := n.engine.Snapshot(ctx, n.req, r.Role, stamp)
 		if err != nil {
 			return taken, fmt.Errorf("needs.%s: the snapshot before the update failed, so the update did not start: %w", r.Role, err)

@@ -285,6 +285,12 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string) (*s
 		if oldest := strings.TrimSpace(strings.TrimPrefix(d.Update.From, ">=")); olderThan(w.installed, oldest) {
 			return nil, nil, fmt.Errorf("version %s is installed and this chart takes updates from %s on: update to %s first", w.installed, oldest, oldest)
 		}
+		// Going back: Helm would run the older chart on a schema the newer
+		// one migrated. Only a chart that says its migration can be undone
+		// may do that.
+		if m := d.Update.Migration; olderThan(w.chartVersion, w.installed) && m != nil && (m.Reversible == nil || !*m.Reversible) {
+			return nil, nil, fmt.Errorf("version %s is installed and the file asks for the older %s. The chart says its migration cannot be undone, so the older version would run on a database the newer one changed. Going back means restoring a backup taken before the update, which a person decides; differently apply does not do it", w.installed, w.chartVersion)
+		}
 		details = append(details, fmt.Sprintf("version: %s → %s", w.installed, w.chartVersion))
 	}
 	now, err := releaseValues(ctx, w.kube, w.dep.Namespace, name)
@@ -819,7 +825,7 @@ func deployStack(ctx context.Context, w *stackWork) error {
 	// touches it: the cloud's changes below, then the migration. A trial
 	// has no data worth one.
 	snapshots := ""
-	if w.needs != nil && w.installed != "" && w.installed != w.chartVersion && p.Profile != "evaluation" {
+	if w.needs != nil && w.installed != "" && p.Profile != "evaluation" && (w.installed != w.chartVersion || w.needs.changesDatabase()) {
 		taken, err := w.needs.snapshot(ctx, say)
 		if err != nil {
 			return err
@@ -1059,7 +1065,7 @@ func (w *stackWork) knownConnections(ctx context.Context) (map[string]chart.Conn
 				return nil, err
 			}
 			password := string(have["password"])
-			if n.Type == "mysql" && password == "" {
+			if password == "" {
 				continue
 			}
 			c, err := chart.RunInCluster(w.name, n.Name, n.Type, w.dep.Namespace, password)
@@ -1160,7 +1166,7 @@ func runContainerNeed(ctx context.Context, w *stackWork, n chart.NeedUse, say fu
 	}
 	// Written whenever the password was made in this run, so the one in
 	// the application's Secret is always the one the database has.
-	if c.Secret != nil && made {
+	if made {
 		if err := kubectlApply(ctx, "write the Secret "+name, w.kube, c.Secret); err != nil {
 			return chart.Connection{}, err
 		}

@@ -23,6 +23,7 @@ type fakeCloud struct {
 	bucket    bool
 	applied   bool
 	replace   bool // the next plan replaces the database
+	resize    bool // the next plan changes the database's size
 	ran       []string
 	snapshots []string
 	planned   string // the rendered main file the last plan saw
@@ -95,6 +96,9 @@ func (c *fakeCloud) Run(_ context.Context, cmd needs.Command) ([]byte, []byte, e
 		case c.replace:
 			return []byte(`{"resource_changes":[{"address":"module.database.aws_db_instance.this[0]","mode":"managed","type":"aws_db_instance","name":"this",
 				"change":{"actions":["delete","create"],"before":{"identifier":"acme-notes-database","engine_version":"8.4"},"after":{"identifier":"acme-notes-database","engine_version":"9.0"}}}]}`), nil, nil
+		case c.resize:
+			return []byte(`{"resource_changes":[{"address":"module.database.aws_db_instance.this[0]","mode":"managed","type":"aws_db_instance","name":"this",
+				"change":{"actions":["update"],"before":{"identifier":"acme-notes-database","instance_class":"db.t4g.medium"},"after":{"identifier":"acme-notes-database","instance_class":"db.m7g.large"}}}]}`), nil, nil
 		case c.applied:
 			return []byte(`{"resource_changes":[]}`), nil, nil
 		case c.drift && c.bucket:
@@ -110,7 +114,7 @@ func (c *fakeCloud) Run(_ context.Context, cmd needs.Command) ([]byte, []byte, e
 		if !c.bucket {
 			return nil, []byte("no state bucket"), errors.New("exit status 1")
 		}
-		c.applied = true
+		c.applied, c.resize = true, false
 		return nil, nil, nil
 	case has("tofu output -json"):
 		if !c.applied {
@@ -340,6 +344,41 @@ func TestAnUpdateSnapshotsTheManagedDatabaseFirst(t *testing.T) {
 	}
 	if err == nil || !strings.Contains(err.Error(), "The database as it was before this update is in the snapshot "+cloud.snapshots[0]) {
 		t.Errorf("the failure does not name the snapshot: %v", err)
+	}
+}
+
+// A change to the database itself, with the version as it was, gets a
+// snapshot first too: a new size restarts it, and a resize can go wrong.
+func TestAChangeToTheManagedDatabaseSnapshotsItFirst(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "differently-prod")
+	cloud := newFakeCloud(t, f)
+	file := setup(t, managedFile(notesChart(t), ""))
+	mustCLI(t, "apply", "-f", file)
+	mustCLI(t, "apply", "-f", file)
+	if len(cloud.snapshots) != 0 {
+		t.Fatalf("applying with nothing to change took a snapshot: %v", cloud.snapshots)
+	}
+
+	cloud.resize = true
+	applies := cloud.did("tofu apply")
+	mustCLI(t, "apply", "-f", file)
+	if len(cloud.snapshots) != 1 || cloud.did("tofu apply") != applies+1 {
+		t.Fatalf("snapshots = %v, applies %d → %d", cloud.snapshots, applies, cloud.did("tofu apply"))
+	}
+	// The snapshot came before the tool changed anything.
+	snapshot, apply := -1, -1
+	for i, line := range cloud.ran {
+		if strings.Contains(line, "rds create-db-snapshot") {
+			snapshot = i
+		}
+		if strings.Contains(line, "tofu apply") {
+			apply = i
+		}
+	}
+	if snapshot > apply {
+		t.Errorf("the snapshot (command %d) came after the change (command %d)", snapshot, apply)
 	}
 }
 

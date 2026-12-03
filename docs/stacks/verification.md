@@ -29,13 +29,13 @@ go build -o /tmp/differently ./cmd/differently
 
 | Step | Proves | Cost | Run so far |
 |---|---|---|---|
-| 1 | Install, repeat, value change, update, failed migration, refused update, existing database, on a real cluster | none | Yes: kind 1.37 and Helm 4.2.3 locally, and in CI on every pull request |
+| 1 | Install, repeat, value change, update, failed migration, refused update, existing database, a cache in a container that refuses a client without its password, on a real cluster | none | Yes: kind 1.37 and Helm 4.2.3 locally, and in CI on every pull request |
 | 2 | A private registry: chart pull and image pull Secret | none | No |
 | 3 | OpenWork's own chart on a local cluster | none | No (`diff` only, before pull secrets existed) |
 | 4 | A cluster on each cloud, with its ingress controller and issuer | about $0.25 to $0.55 an hour | No |
 | 5 | The in-cluster database on a cloud disk; the address and the certificate | the cluster's | No |
 | 6 | A managed database, created by `apply` and reached by the application | about $0.05 to $0.10 an hour more | No |
-| 7 | A rotated password, an update with its snapshot, a failed migration | a snapshot's storage | No |
+| 7 | A rotated password, an update with its snapshot, a failed migration, a snapshot before a size change, a refused step back | a snapshot's storage | No |
 | 8 | A refused replacement, and removal | none | No |
 
 ## 1. A stack on a local cluster
@@ -202,6 +202,12 @@ Success:
 - After the DNS record exists, `kubectl -n NAMESPACE get certificate` shows
   `<stack>-tls` ready within a few minutes, and `curl -sI https://NAME`
   answers with a certificate for that name.
+- From a pod in another namespace, the database's port does not answer
+  (`kubectl -n default run probe --rm -it --image=busybox --restart=Never --
+  nc -zv -w 3 <stack>-database.NAMESPACE.svc.cluster.local 3306` times
+  out). This holds only where the cluster enforces NetworkPolicy: Amazon
+  EKS, Google Cloud's GKE and Azure's AKS each need it switched on, and
+  whether the clusters Differently creates have it on is not checked.
 - A second `diff` shows nothing.
 
 Untested: all of it on a cloud. On a cluster with no default StorageClass,
@@ -278,7 +284,7 @@ the cloud rotates a password by itself. Until someone does, pods that
 restart keep the old one.
 
 **An update.** Publish the chart at a new version, change `version`, apply.
-Success: `Taking a snapshot of the database before the migration`, then
+Success: `Taking a snapshot of the database before anything changes`, then
 `Snapshot NAME is complete`, both before `Updating … with Helm`; the
 snapshot exists in the cloud's console; the migration Job completes; the
 new version serves.
@@ -286,6 +292,16 @@ new version serves.
 **A failed migration.** Use a chart version whose migration exits non-zero.
 Success: `apply` fails and names the snapshot; the old pods are still ready
 and serving; `diff` shows `last update: to X, failed; Y is still running`.
+
+**A size change.** With the version as it is, change the database's size
+(the `production` profile, or a larger `needs.database` size) and apply.
+Success: the same snapshot lines come before the tool's own apply, and the
+database restarts at the new size.
+
+**A step back.** Put the older version back in the file after an update
+that succeeded. Success with a chart that says `reversible: false`: `diff`
+marks the stack as one that cannot be applied and says the older version
+would run on a database the newer one changed; `apply` does not run Helm.
 
 Cost: a snapshot's storage, a few cents a month until deleted.
 

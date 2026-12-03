@@ -317,7 +317,7 @@ func TestApplyDeploysAStackAndApplyingAgainChangesNothing(t *testing.T) {
 	}
 
 	mustCLI(t, "apply", "-f", file)
-	want := []string{"Namespace /notes", "Secret notes/notes-database", "Service notes/notes-database", "StatefulSet notes/notes-database", "Secret notes/notes"}
+	want := []string{"Namespace /notes", "Secret notes/notes-database", "NetworkPolicy notes/notes-database", "Service notes/notes-database", "StatefulSet notes/notes-database", "Secret notes/notes"}
 	if strings.Join(f.applied, "; ") != strings.Join(want, "; ") {
 		t.Errorf("applied %v, want %v", f.applied, want)
 	}
@@ -391,6 +391,34 @@ func TestAChangedValueAndANewVersionShowInDiff(t *testing.T) {
 	mustCLI(t, "apply", "-f", file)
 	if f.version != "1.5.0" {
 		t.Errorf("version = %s", f.version)
+	}
+
+	// Going back: the chart says its migration cannot be undone, so the
+	// older version is refused by diff and by apply, and Helm is not run.
+	if err := os.WriteFile(chartYAML, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	upgrades := f.upgrades
+	out = mustCLI(t, "diff", "-f", file)
+	if !strings.Contains(out, "! stack/notes") || !strings.Contains(out, "version 1.5.0 is installed and the file asks for the older 1.4.2") {
+		t.Errorf("diff:\n%s", out)
+	}
+	if _, _, err := runCLI(t, "", "apply", "-f", file); err == nil || f.upgrades != upgrades || f.version != "1.5.0" {
+		t.Errorf("apply went back: err %v, upgrades %d → %d, version %s", err, upgrades, f.upgrades, f.version)
+	}
+
+	// A chart whose migration can be undone may go back.
+	stackYAML := filepath.Join(dir, "stack.yaml")
+	d, _ := os.ReadFile(stackYAML)
+	if !strings.Contains(string(d), "reversible: false") {
+		t.Fatal("the test chart no longer says reversible: false")
+	}
+	if err := os.WriteFile(stackYAML, []byte(strings.Replace(string(d), "reversible: false", "reversible: true", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustCLI(t, "apply", "-f", file)
+	if f.version != "1.4.2" {
+		t.Errorf("version = %s, want the older one back", f.version)
 	}
 }
 

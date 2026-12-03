@@ -521,9 +521,15 @@ func (d *Description) Plan(name string, s Stack) *Deployment {
 		case "input":
 			k.From, k.Value = FromInput, s.Inputs[src.Input]
 		case "address":
-			k.From, k.Value = FromInput, "https://"+p.Addresses[src.Address]
+			host := p.Addresses[src.Address]
+			if host == "" {
+				// No address given: an empty key, not "https://".
+				k.From = Empty
+				break
+			}
+			k.From, k.Value = FromInput, "https://"+host
 			if src.Field == "host" {
-				k.Value = p.Addresses[src.Address]
+				k.Value = host
 			}
 		default:
 			switch ref := s.Secrets[key]; {

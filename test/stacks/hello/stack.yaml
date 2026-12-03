@@ -3,9 +3,12 @@ secret:
   value: secret.existingSecret
   keys:
     DATABASE_URL: {need: database}
+    CACHE_URL: {need: cache}
     APP_SECRET: {generate: 32-bytes, rotate: restart}
 needs:
   database: {type: mysql, version: "8.4"}
+  # The chart runs without it; a stack asks for one to try it.
+  cache: {type: redis, optional: true}
 inputs:
   address:
     description: The address people will open it at.

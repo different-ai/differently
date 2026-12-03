@@ -337,12 +337,42 @@ func TestRunInCluster(t *testing.T) {
 		t.Error("the database should read its password from its Secret")
 	}
 
-	cache, err := RunInCluster("openwork", "cache", "redis", "openwork", "")
+	// The cache asks for a password too, kept the same way.
+	cache, err := RunInCluster("openwork", "cache", "redis", "openwork", "pw456")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cache.Secret != nil || cache.Connection.URL != "redis://openwork-cache.openwork.svc.cluster.local:6379" {
+	if cache.Secret == nil || cache.Connection.URL != "redis://:pw456@openwork-cache.openwork.svc.cluster.local:6379" || cache.Connection.Password != "pw456" {
 		t.Errorf("cache = %+v", cache.Connection)
+	}
+	b, _ = yaml.Marshal(cache.Objects)
+	if strings.Contains(string(b), "pw456") || !strings.Contains(string(b), "--requirepass") || !strings.Contains(string(b), "REDISCLI_AUTH") {
+		t.Errorf("the cache should take its password from its Secret, and its probe sign in:\n%s", b)
+	}
+
+	// Only the stack's namespace reaches either.
+	for _, c := range []InCluster{db, cache} {
+		var policy map[string]any
+		for _, o := range c.Objects {
+			if o["kind"] == "NetworkPolicy" {
+				policy = o
+			}
+		}
+		b, _ := yaml.Marshal(policy)
+		if policy == nil || !strings.Contains(string(b), "podSelector: {}") || !strings.Contains(string(b), "app.kubernetes.io/instance: "+c.Name) || strings.Contains(string(b), "namespaceSelector") {
+			t.Errorf("%s: want a NetworkPolicy that lets in the namespace's own pods only:\n%s", c.Name, b)
+		}
+	}
+
+	// MySQL takes a user's name up to 32 characters; two long stacks that
+	// start alike keep users of their own.
+	long, err := RunInCluster("a-stack-with-a-name-longer-than-mysql-takes-one", "database", "mysql", "x", "pw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _ := RunInCluster("a-stack-with-a-name-longer-than-mysql-takes-two", "database", "mysql", "x", "pw")
+	if u := long.Connection.Username; len(u) != 32 || u == other.Connection.Username || long.Connection.Database != "a_stack_with_a_name_longer_than_mysql_takes_one" {
+		t.Errorf("user %q (%d), other %q, database %q", u, len(u), other.Connection.Username, long.Connection.Database)
 	}
 	if _, err := RunInCluster("a", "b", "postgres", "a", "x"); err == nil {
 		t.Error("postgres has no container yet and should say so")
@@ -412,5 +442,29 @@ func TestAnObjectStorageNeedIsDescribed(t *testing.T) {
 		if got := strings.Join(d.Validate("1.0.0"), "\n"); !strings.Contains(got, tc.says) {
 			t.Errorf("%s: %s", tc.name, got)
 		}
+	}
+}
+
+// An address nobody gave makes an empty key and a problem, never the
+// scheme alone.
+func TestAKeyFromAnAddressNobodyGaveIsEmpty(t *testing.T) {
+	b, err := os.ReadFile("../../examples/stacks/notes/stack.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := Parse([]byte(strings.Replace(string(b), "    DATABASE_URL: {need: database}\n", "    DATABASE_URL: {need: database}\n    PUBLIC_URL: {address: web}\n", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := d.Plan("notes", stackFrom(t, "release: ./notes\ncontext: lab\nprofile: evaluation\n"))
+	if k := key(p, "PUBLIC_URL"); k.From != Empty || k.Value != "" {
+		t.Errorf("PUBLIC_URL = %+v, want it empty", k)
+	}
+	if len(p.Problems) == 0 {
+		t.Error("the missing address is not a problem")
+	}
+	p = d.Plan("notes", stackFrom(t, "release: ./notes\ncontext: lab\nprofile: evaluation\ninputs: {address: notes.acme.com}\n"))
+	if k := key(p, "PUBLIC_URL"); k.From != FromInput || k.Value != "https://notes.acme.com" {
+		t.Errorf("PUBLIC_URL = %+v", k)
 	}
 }

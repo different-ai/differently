@@ -50,12 +50,14 @@ For each stack, in this order:
    that does not meet it is not deployed, and `diff` lists what is missing.
 2. **Checks the update is allowed.** A chart says the oldest version it
    takes updates from (`update.from`). An older installation is refused,
-   with the version to go through first.
+   with the version to go through first. Going back to an older version is
+   refused when the chart says its migration cannot be undone.
 3. **Creates the namespace**, named after the stack unless you say
    otherwise.
 4. **Takes a snapshot** of a database the cloud runs, when this is an update
-   to another version and the profile is not `evaluation`. It comes before
-   anything else of the update touches the database.
+   to another version or the plan changes the database itself (its size,
+   its storage), and the profile is not `evaluation`. It comes before
+   anything else touches the database.
 5. **Gives each need a connection.** See [needs](#needs). What the cloud
    has to create is applied here, with the plan `diff` showed.
 6. **Writes one Kubernetes Secret**, named after the stack: values it
@@ -108,7 +110,7 @@ The chart's description lists them; the entry says how each is met.
 
 | How | In the entry | What happens |
 |---|---|---|
-| A container in the cluster | `provider: container`, or nothing with the `evaluation` profile | Differently runs MySQL 8.4 or Redis 7 in the stack's namespace: one pod, a 10 GiB disk for MySQL, no backups. The disk comes from the cluster's default StorageClass, and `apply` refuses a cluster that has none. The password is generated once and kept in the Secret `<stack>-<need>`. Refused for a database outside `evaluation`. |
+| A container in the cluster | `provider: container`, or nothing with the `evaluation` profile | Differently runs MySQL 8.4 or Redis 7 in the stack's namespace: one pod, a 10 GiB disk for MySQL, no backups. The disk comes from the cluster's default StorageClass, and `apply` refuses a cluster that has none. Each asks for a password, generated once and kept in the Secret `<stack>-<need>`, and a NetworkPolicy lets in pods of the stack's namespace only (a cluster whose network does not enforce NetworkPolicy ignores it; the password still stands). Refused for a database outside `evaluation`. |
 | One you already run | `existing: env:NAME` | The variable holds the connection as a URL, such as `mysql://user:password@host:3306/name`. Nothing is created. `file:/path` works the same. |
 | The cloud's own service | `provider: managed`, or nothing with `small` and `production` | Differently writes Terraform for it and runs `tofu` or `terraform`. See [a database on your cloud](#a-database-on-your-cloud). |
 
@@ -318,6 +320,16 @@ Restoring one is never automatic: a person decides it. **A database you run
 yourself (`existing:`) or one in a container gets no snapshot**: back it up
 yourself before an update whose migration cannot be undone.
 
+The same snapshot is taken when the version stays and the plan changes the
+database itself, such as a larger size from another profile.
+
+**Going back.** Putting an older version in the file is refused when the
+chart's description says `reversible: false`: the older code would run on a
+database the newer version changed. `diff` says so and `apply` does not run
+Helm. Going back then means restoring a backup and installing the older
+version on it, which is yours to do. A chart that says `reversible: true`
+goes back like any update.
+
 When the migration fails, Helm stops before it changes any service, and the
 old version keeps serving. `apply` exits with an error and rolls nothing
 back. `diff` then shows it:
@@ -329,7 +341,8 @@ back. `diff` then shows it:
 ```
 
 Applying again tries again. Putting the old version back in the file and
-applying clears the failed update.
+applying clears the failed update: the old version is the one still
+installed, so this is not going back.
 
 ## What is not built
 
@@ -337,9 +350,11 @@ applying clears the failed update.
 |---|---|
 | PostgreSQL anywhere, Redis on Google Cloud and Azure | `diff` says there is no recipe. Use `existing:`. |
 | The Entra tenant of an Azure target | The Azure CLI's current tenant is used. |
+| A second stack with a managed MySQL in one Azure resource group | Each stack creates the private DNS zone of Azure's MySQL itself, and a resource group holds one. The second `apply` fails at the zone. The zone belongs with the cluster, which does not create it yet. |
 | Sandboxes for the application (a need of type `sandboxes`): its organization, project and key | `apply` refuses the stack, unless the need is optional and the entry does not ask for it. |
 | A bucket for the application (a need of type `objectStorage`) | A description may declare it and `differently chart check` checks it. `apply` refuses the stack: no bucket is created and none can be given yet. Azure Blob Storage does not speak the S3 protocol, which the managed path has to settle. |
 | A snapshot of a database you run or a container | None is taken. |
+| Replacing a generated value (`rotate: restart` in a description) | The description's word is recorded and nothing acts on it: a generated value is made once and no command replaces it. |
 | Removing a stack | Taking a stack out of the file removes nothing. `helm uninstall` it yourself; the namespace, the Secret, an in-cluster database's disk and whatever was created on the cloud stay until you delete them. |
 | A credential stored in Differently (`secret:NAME`) for `existing:` and `secrets:` | Refused: the CLI cannot read a stored value back. Use `env:` or `file:`. |
 | A chart that reads more than one Secret | The description names one. |
@@ -371,5 +386,4 @@ To run it on a cluster you have:
 KUBE_CONTEXT=my-context make stacks-check
 ```
 
-It creates the namespaces `stackcheck` and `stackcheck2` and deletes them at
-the end.
+It creates the namespace `stackcheck` and deletes it at the end.
