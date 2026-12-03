@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Status | Built: `differently diff` and `differently apply` deploy a stack from a chart that meets [the chart contract](chart-contract.md), with its database in a container in the cluster or one you already run. Not built: a database created on your cloud, sandboxes for the application, a snapshot before an update, and removing a stack. [The list](#what-is-not-built). |
-| Checked on | A real Kubernetes cluster (kind 1.37, Helm 4.2.3) on 2026-12-02 and in CI, with `make stacks-check`: install, repeat, value change, update, a failed migration, a refused update and an existing database. The chart was a test chart of public images. OpenWork's own chart has not been deployed this way: its images are private. No cloud was used. |
+| Status | Built: `differently diff` and `differently apply` deploy a stack from a chart that meets [the chart contract](chart-contract.md), with its database in a container in the cluster, one you already run, or one the cloud's own service runs (MySQL on AWS and Google Cloud, Redis on AWS), with a snapshot before each update. Not built: sandboxes for the application and removing a stack. [The list](#what-is-not-built). |
+| Checked on | A real Kubernetes cluster (kind 1.37, Helm 4.2.3) on 2026-12-02 and in CI, with `make stacks-check`: install, repeat, value change, update, a failed migration, a refused update and an existing database. The chart was a test chart of public images. **A database on a cloud was tested only against fakes** of the Terraform tool and the AWS CLI: nothing was created in a real account from `differently apply`. OpenWork's own chart has not been deployed this way: its images are private. |
 
 A **stack** is an application that runs beside the sandboxes: its services,
 its database and its secrets. It arrives as a Helm chart. You add a few
@@ -38,7 +38,8 @@ $ differently diff
 nothing and prints no secret value.
 
 You need `helm` and `kubectl` installed, and kubectl connected to the
-cluster. `differently tools` says whether Helm is there and
+cluster. A database on a cloud also needs `tofu` or `terraform`, and that
+cloud's CLI signed in. `differently tools` says whether Helm is there and
 `differently tools install helm` shows how to install it.
 
 ## What apply does
@@ -52,12 +53,15 @@ For each stack, in this order:
    with the version to go through first.
 3. **Creates the namespace**, named after the stack unless you say
    otherwise.
-4. **Gives each need a connection.** See [needs](#needs).
+4. **Gives each need a connection.** See [needs](#needs). What the cloud
+   has to create is applied here, with the plan `diff` showed.
 5. **Writes one Kubernetes Secret**, named after the stack: values it
    generates, each need's connection, and what you supplied.
-6. **Runs `helm upgrade --install --wait`.** The chart's migration runs
+6. **Takes a snapshot** of a database the cloud runs, when this is an update
+   to another version and the profile is not `evaluation`.
+7. **Runs `helm upgrade --install --wait`.** The chart's migration runs
    first, as its `pre-upgrade` hook, and the services roll after it.
-7. **Restarts the services** if the Secret changed under a running release,
+8. **Restarts the services** if the Secret changed under a running release,
    because pods read a Secret only when they start.
 
 Applying the same file again changes nothing: a generated value is made once
@@ -92,7 +96,7 @@ The chart's description lists them; the entry says how each is met.
 |---|---|---|
 | A container in the cluster | `provider: container`, or nothing with the `evaluation` profile | Differently runs MySQL 8.4 or Redis 7 in the stack's namespace: one pod, a 10 GiB disk for MySQL, no backups. The password is generated once and kept in the Secret `<stack>-<need>`. Refused for a database outside `evaluation`. |
 | One you already run | `existing: env:NAME` | The variable holds the connection as a URL, such as `mysql://user:password@host:3306/name`. Nothing is created. `file:/path` works the same. |
-| The cloud's own service | `provider: managed`, or nothing with `small` and `production` | **Not built.** `diff` says so and `apply` refuses. |
+| The cloud's own service | `provider: managed`, or nothing with `small` and `production` | Differently writes Terraform for it and runs `tofu` or `terraform`. See [a database on your cloud](#a-database-on-your-cloud). |
 
 The chart's own bundled database is always switched off. If Differently let
 the chart run it, the chart would hold the password and Differently could
@@ -100,6 +104,50 @@ not write the connection into the Secret.
 
 An optional need, such as a cache, is left out unless the entry names it or
 the profile requires it. Its Secret keys are then written empty.
+
+## A database on your cloud
+
+With the `small` or `production` profile, a need is met by the cloud's own
+service on the stack's `target`: Amazon RDS for MySQL or Cloud SQL for
+MySQL, and ElastiCache for Redis on AWS. There is no recipe yet for Azure,
+for PostgreSQL, or for Redis on Google Cloud; `diff` says so.
+
+```text
++ stack/notes
+    chart ./charts/notes 1.4.2 on target prod (kubectl context differently-prod), namespace notes
+    profile small
+    database: Amazon RDS for MySQL 8.4, db.t4g.medium, 20 GiB, one zone, backups kept 7 days
+    Secret notes: 3 keys (2 generated once and kept, 1 from a need's connection)
+    …
+    needs.database: + aws_db_instance acme-notes-database
+    needs.database: + aws_security_group acme-notes-database
+    before you apply: Storage only grows: it can be raised later, never lowered.
+    before you apply: Encryption at rest is set when the database is created.
+    state: apply first creates the bucket differently-acme-prod-123456789012-state, where OpenTofu keeps what it created; this plan is a preview until then
+```
+
+`diff` asks the installed tool for a plan and creates nothing, not even the
+bucket for the tool's state. `apply` plans again, applies that plan, reads
+the database's address from the tool's outputs and its password from where
+the cloud keeps it (Secrets Manager, Secret Manager), and writes the
+connection into the stack's Secret. The password is never in the setup
+file, the generated files, a chart value or the output.
+
+The database joins the cluster's own network: `apply` reads the cluster's
+private subnets and security group from the cloud, so the target's cluster
+must exist first (`differently cloud apply`).
+
+Change it with the entry's `needs.<name>`: `size`, `storageGiB`,
+`backupDays`, `highAvailability`, `deletionProtection`,
+`maintenanceWindow`. `diff` shows what each change does to the running
+database.
+
+**A change that would delete the database, or put a new, empty one in its
+place, is shown and never applied.** `diff` marks the stack as one that
+cannot be applied and says which setting causes it.
+
+`differently tools` says which of `tofu` and `terraform` is installed and
+which one runs. A state written by one is never run with the other.
 
 ## Updates
 
@@ -112,8 +160,14 @@ Change `version` (or the folder's chart) and apply.
 ```
 
 The second line is the chart author's word about its migration, from the
-description. **No snapshot is taken yet**, so back the database up yourself
-before an update whose migration cannot be undone.
+description.
+
+Before Helm runs, `apply` takes a snapshot of a database the cloud's
+service runs and waits for it to complete. If the snapshot fails, the update
+does not start. If the update then fails, the error names the snapshot.
+Restoring one is never automatic: a person decides it. **A database you run
+yourself (`existing:`) or one in a container gets no snapshot**: back it up
+yourself before an update whose migration cannot be undone.
 
 When the migration fails, Helm stops before it changes any service, and the
 old version keeps serving. `apply` exits with an error and rolls nothing
@@ -132,10 +186,10 @@ applying clears the failed update.
 
 | Not built | What happens today |
 |---|---|
-| A database or cache created on your cloud (`provider: managed`) | `apply` refuses the stack. Use `existing:` with one you created. |
+| A managed need on Azure, PostgreSQL anywhere, Redis on Google Cloud | `diff` says there is no recipe. Use `existing:`. |
 | Sandboxes for the application (a need of type `sandboxes`): its organization, project and key | `apply` refuses the stack. |
-| A snapshot before an update | None is taken. |
-| Removing a stack | Taking a stack out of the file removes nothing. `helm uninstall` it yourself; the namespace, the Secret and an in-cluster database's disk stay until you delete them. |
+| A snapshot of a database you run or a container | None is taken. |
+| Removing a stack | Taking a stack out of the file removes nothing. `helm uninstall` it yourself; the namespace, the Secret, an in-cluster database's disk and whatever was created on the cloud stay until you delete them. |
 | A credential stored in Differently (`secret:NAME`) for `existing:` and `secrets:` | Refused: the CLI cannot read a stored value back. Use `env:` or `file:`. |
 | A chart that reads more than one Secret | The description names one. |
 | External Secrets Operator instead of a Secret written by `apply` | Not offered. |

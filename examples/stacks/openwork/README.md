@@ -23,21 +23,21 @@ OpenWork uses Differently both ways, and the file says both:
 | `pools`, `policy` | Where Workbot's computers may run: a private OpenSandbox runtime, with Daytona and Freestyle taking work only when it is full. | Works ([guide](../../docs/guides/openwork.md)). |
 | `templates` | `workbot-computer`: one name, with each pool's copy of the image. | Works. |
 | `organizations` | OpenWork as an organization and Workbot as its project, with the pools it may use. | Works. |
-| `stacks.openwork` | OpenWork from its chart: Helm, the Secret, the migration before each update, on a MySQL you already run. | Built and checked with a test chart; not run with OpenWork. |
-| | A MySQL created on your cloud. | Not built: `apply` refuses. |
+| `stacks.openwork` | OpenWork from its chart: Helm, the Secret, the migration before each update, and Cloud SQL for MySQL created with Terraform, with a snapshot before each update. | Built. The cluster part is checked on a real cluster with a test chart; the cloud part against fakes. Not run with OpenWork or on a real account. |
 | | The runner's Differently key handed to the chart. | Not built: create it with `differently key create` and give it to the chart yourself. |
 
-To try it on a cluster, with access to OpenWork's registry:
+To try it, with access to OpenWork's registry, `gcloud` signed in, and
+`tofu` or `terraform` installed:
 
 ```bash
-export OPENWORK_DATABASE_URL='mysql://user:password@host:3306/openwork'
 differently diff  -f examples/stacks/openwork/differently.yaml
 differently apply -f examples/stacks/openwork/differently.yaml
 ```
 
-For a trial with no database of your own, change `profile` to `evaluation`
-and remove `needs`: Differently then runs MySQL in a container in the
-cluster, with no backups.
+`diff` creates nothing and shows the Cloud SQL instance `apply` would
+create, which costs money while it exists. For a trial with no cloud
+database, change `profile` to `evaluation`: Differently then runs MySQL in a
+container in the cluster, with no backups.
 
 ## Who writes what
 
@@ -51,9 +51,9 @@ cluster, with no backups.
 
 The `stacks` entry alone, said with as much or as little as a company
 wants. The local console would show the same three levels with the first
-one filled in. Accept and adjust ask for a database created on the cloud,
-which is not built, so `apply` refuses them today; replace uses a stored
-credential (`secret:`), which `apply` cannot read yet either.
+one filled in. Accept is built. Adjust and replace also name stored
+credentials (`secret:`), which `apply` cannot read yet: it takes `env:` and
+`file:` today.
 
 | Level | File | What the company says |
 |---|---|---|
@@ -78,8 +78,8 @@ credential (`secret:`), which `apply` cannot read yet either.
 The description says *MySQL 8.4*. A **recipe** turns that into something
 real on the target, and the profile picks the recipe: `evaluation` runs a
 container in the cluster, `small` and `production` use the cloud's own
-service. The container is built. The cloud recipes are designed in a
-separate page and are not built.
+service. Built: the container, MySQL on AWS and Google Cloud, and Redis on
+AWS. The rest of the table is not.
 
 | Need | Google Cloud | AWS | Azure | In the cluster |
 |---|---|---|---|---|
@@ -98,10 +98,10 @@ and does not model the application again.
 | Job | Done by |
 |---|---|
 | Run and update the containers | Helm, with OpenWork's chart |
-| Create the database and the cache on a cloud | Terraform, from files Differently generates for the recipe (not built) |
+| Create the database and the cache on a cloud | Terraform, from files Differently generates for the recipe |
 | Put secrets in the cluster | `differently apply` writes one Kubernetes Secret; External Secrets Operator instead, when a target asks for it (not built) |
 | Decide what goes where, show the changes | Differently |
-| Snapshot before an update | Differently (not built) |
+| Snapshot before an update | Differently, with the cloud's CLI |
 
 ## What the check found in OpenWork's chart
 
@@ -211,11 +211,12 @@ first.
    the database given as `existing` or as a container, the Secret written
    by `apply`, and updates through the migration hook
    ([guide](../../docs/stacks/deploy.md)).
-2. The Terraform engine for needs: one managed MySQL recipe on one cloud,
-   its plan shown in `differently diff`, its outputs written into the
-   Secret.
+2. **Built, not yet run on a real account.** Managed needs through
+   Terraform: MySQL on AWS and Google Cloud and Redis on AWS, the plan shown
+   in `differently diff`, the outputs written into the Secret, a snapshot
+   before each update.
 3. The application's own organization, project and key on the installation,
    handed to the chart, so Workbot gets its computers with no manual step.
-4. A snapshot before an update, the other recipes and clouds, External
-   Secrets Operator as a target's choice, and the local console's screens.
+4. The other recipes and clouds, External Secrets Operator as a target's
+   choice, removing a stack, and the local console's screens.
 5. OpenWork ships `stack.yaml` in its chart and answers the questions above.

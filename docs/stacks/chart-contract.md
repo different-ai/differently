@@ -244,16 +244,15 @@ On `differently apply`, for each stack in the setup file
 
 1. Check the chart against this contract, and that the installed version
    may update to this one (`update.from`).
-2. Give each need a connection: a container in the cluster, or a database
-   you already run. Creating one on the target's cloud, with Terraform, is
-   not built.
+2. Give each need a connection: a container in the cluster, a database you
+   already run, or one created on the target's cloud with Terraform.
 3. Write the Secret: generated values made once and kept, each need's
    connection, and what the person installing supplied.
-4. Run `helm upgrade --install`. The migration hook runs first; the services
+4. Take a snapshot of a database the cloud's service runs, before an
+   update.
+5. Run `helm upgrade --install`. The migration hook runs first; the services
    roll after it.
-5. Wait for the health checks.
-
-A snapshot of the database before the update is planned and not built.
+6. Wait for the health checks.
 
 A data rollback is never automatic. When `reversible` is false, going back
 means restoring a backup, and a person decides it.
