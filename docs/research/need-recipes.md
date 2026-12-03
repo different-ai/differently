@@ -650,8 +650,7 @@ that they never have to.
 
 **The tool.** OpenTofu or Terraform is a prerequisite, installed by the
 person like `helm` and the cloud CLIs. Differently generates standard files
-that work with both, uses whichever is installed, and neither downloads nor
-ships either one. The licences, as background:
+that work with both, uses whichever is installed, and ships neither. The licences, as background:
 
 | | Licence | |
 | --- | --- | --- |
@@ -670,6 +669,16 @@ with write-only arguments on both ([OpenTofu](https://github.com/opentofu/opento
   1.13.11 (supported: 1.11 or later)", or the refusal with its fix,
   "Neither `tofu` nor `terraform` is installed. Stacks with a managed
   database need one, 1.11 or later: https://opentofu.org/docs/intro/install/".
+- **Offered when missing.** `differently doctor`, `diff` and `apply`, the
+  local console and the install wizard offer the install as a step, the way
+  the wizard offers to create a cluster: the person picks `tofu` or
+  `terraform`, sees the exact command, and it runs on their say-so. The
+  command is the platform's package manager (for example
+  `brew install opentofu`) or the publisher's official installer, never a
+  copy Differently carries. Without a terminal to ask in, nothing is
+  installed unless a flag asks for it (proposed: `--install-tools`); a
+  pipeline installs the tool in its own step. The install commands per
+  platform were not checked.
 - **Needed only for what uses it.** A stack whose needs are all bundled or
   `existing:` plans nothing in a cloud and does not ask for the tool.
 - **Providers are pinned.** The generated folder carries a
