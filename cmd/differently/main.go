@@ -34,6 +34,9 @@ type settings struct {
 	// to tie it to. It is not the URL: saving a project must not change which
 	// server the CLI talks to.
 	ProjectURL string `json:"projectUrl,omitempty"`
+	// Terraform is the Terraform tool to run when the person chose one:
+	// "tofu" or "terraform". Empty takes whichever is installed, tofu first.
+	Terraform string `json:"terraform,omitempty"`
 	// devKey says APIKey was read from a local dev server's token file,
 	// which a restarted dev server replaces. It is never saved.
 	devKey bool
@@ -277,7 +280,7 @@ func newRoot() *cobra.Command {
 		Short: "Differently: your infrastructure, your rules, one API",
 		Long: `Use Differently from the terminal or open the local console in your browser.
 
-  differently doctor            Check the server and your credentials
+  differently doctor            Check the server, your credentials and the tools it needs
   differently console -o json   Read service health and pools in the terminal
   differently setup --help      Find Helm, provider and storage setup commands
   differently console           Open the local console to review and manage it
@@ -290,10 +293,12 @@ https://different-ai.github.io/differently/agents.txt`,
 	root.PersistentFlags().StringVar(&flagKey, "api-key", "", "API key (env DIFFERENTLY_API_KEY)")
 	root.PersistentFlags().StringVar(&flagProject, "project", "", "project ID for org/operator keys (env DIFFERENTLY_PROJECT; default: the one login or admin org create saved for this server)")
 	root.PersistentFlags().StringVar(&flagSetupFile, "setup-file", "", "the installation's differently.yaml, or its folder (env "+setupFileEnv+"; default: the nearest differently.yaml above, else the last one used)")
+	flagInstallTools = false
+	root.PersistentFlags().BoolVar(&flagInstallTools, "install-tools", false, "install a missing tofu, terraform or helm with the official command without asking (without a terminal, nothing is installed unless this is set)")
 	root.PersistentFlags().StringVarP(&flagOutput, "output", "o", "table", "output format: table or json")
 	root.AddCommand(runCmd(), loginCmd(), sandboxCmd(), projectCmd(), keyCmd(), usageCmd(), adminCmd(), doctorCmd(), discoverCmd(), cloudCmd(), setupCmd(), consoleCmd(), gatewayCmd(), demosCmd(), diffCmd(), applyCmd(), fmtCmd(), configCmd(), initCmd(), openCmd(), installationCmd(), chartCmd(),
 		&cobra.Command{Use: "whoami", Short: "Show the current key", RunE: func(*cobra.Command, []string) error { return raw("GET", "/v1/me", nil) }},
-		capabilitiesCmd(), templatesCmd(), workspaceCmd(), storageCmd(),
+		capabilitiesCmd(), templatesCmd(), workspaceCmd(), storageCmd(), toolsCmd(),
 	)
 	return root
 }
@@ -1236,7 +1241,9 @@ func orgCreate(c context.Context, cl *client.Client, name, firstProject string, 
 }
 
 func doctorCmd() *cobra.Command {
-	return &cobra.Command{Use: "doctor", Short: "Check connectivity and credentials", RunE: func(*cobra.Command, []string) error {
+	return &cobra.Command{Use: "doctor", Short: "Check connectivity, credentials and the tools installed beside the CLI", RunE: func(cmd *cobra.Command, _ []string) error {
+		// The tools first: they are on this machine, whatever the server says.
+		printToolChecks(os.Stdout, toolsReport(cmd.Context()))
 		s := load()
 		c := client.New(s.URL, s.APIKey)
 		var v api.VersionInfo

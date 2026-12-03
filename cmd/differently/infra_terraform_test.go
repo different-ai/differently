@@ -1,0 +1,555 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/different-ai/differently/internal/tfrun"
+)
+
+// fakeTerraform stands in for tofu or terraform and for the aws CLI calls
+// that manage the state bucket. It reads the rendered main.tf the way the
+// tool would, keeps one state per bucket and key, and on apply makes the
+// cluster the files describe appear in the fake clouds.
+type fakeTerraform struct {
+	t      *testing.T
+	clouds *fakeClouds
+	// tools are the installed tools and their versions.
+	tools   map[string]string
+	buckets map[string]bool
+	// states holds what each state's last apply created, by bucket/key, and
+	// the tool that wrote it.
+	states map[string]fakeState
+	// planned is what each directory's saved plan would create.
+	planned map[string]fakeState
+	ran     []string
+	// forbidden makes head-bucket answer 403; locked makes plan fail on the
+	// state lock.
+	forbidden, locked bool
+}
+
+type fakeState struct {
+	Tool, Name, Region, Account, Installation, Machine, Key string
+	Nodes                                                   int
+	Cloud                                                   string
+	// described is the cluster as gcloud describes it once applied.
+	described map[string]any
+}
+
+func newFakeTerraform(t *testing.T, clouds *fakeClouds) *fakeTerraform {
+	t.Helper()
+	f := &fakeTerraform{t: t, clouds: clouds, tools: map[string]string{"tofu": "1.13.11"}, buckets: map[string]bool{},
+		states: map[string]fakeState{}, planned: map[string]fakeState{}}
+	old := infraTerraformRunner
+	t.Cleanup(func() { infraTerraformRunner = old })
+	infraTerraformRunner = f
+	t.Setenv("DIFFERENTLY_TERRAFORM", "")
+	return f
+}
+
+func (f *fakeTerraform) LookPath(name string) (string, error) {
+	if _, ok := f.tools[name]; ok {
+		return "/tool/" + name, nil
+	}
+	return "", errors.New("not found")
+}
+
+var fakeHCL = map[string]*regexp.Regexp{
+	"name":         regexp.MustCompile(`(?m)^  name = "([^"]+)"`),
+	"region":       regexp.MustCompile(`(?m)^  region\s+= "([^"]+)"`),
+	"account":      regexp.MustCompile(`allowed_account_ids = \["([^"]+)"\]`),
+	"installation": regexp.MustCompile(`differently-installation = "([^"]+)"`),
+	"machine":      regexp.MustCompile(`instance_types = \["([^"]+)"\]`),
+	"min":          regexp.MustCompile(`min_size\s+= (\d+)`),
+	"desired":      regexp.MustCompile(`desired_size\s+= (\d+)`),
+	"max":          regexp.MustCompile(`max_size\s+= (\d+)`),
+	"bucket":       regexp.MustCompile(`(?m)^bucket\s+= "([^"]+)"`),
+	"key":          regexp.MustCompile(`(?m)^key\s+= "([^"]+)"`),
+	"prefix":       regexp.MustCompile(`(?m)^prefix\s+= "([^"]+)"`),
+	"project":      regexp.MustCompile(`(?m)^  project\s+= "([^"]+)"`),
+}
+
+// desired reads the cluster a directory's main.tf describes, and where its
+// state is ("" for a preview copy with a local backend).
+func (f *fakeTerraform) desired(dir string) fakeState {
+	f.t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, tfrun.MainFile))
+	if err != nil {
+		f.t.Fatalf("the tool ran in a folder with no main.tf: %v", err)
+	}
+	get := func(key string, from []byte) string {
+		m := fakeHCL[key].FindSubmatch(from)
+		if m == nil {
+			f.t.Fatalf("main.tf or backend.hcl has no %s:\n%s", key, from)
+		}
+		return string(m[1])
+	}
+	var s fakeState
+	remote := `backend "s3" {}`
+	if bytes.Contains(b, []byte(`provider "google"`)) {
+		// The cluster is read back the way the render tests read it.
+		name, _, cluster := renderedCluster(f.t, "gcp", string(b))
+		pools := cluster["nodePools"].([]any)[0].(map[string]any)["config"].(map[string]any)
+		s = fakeState{Cloud: "gcp", Name: name, Account: get("project", b), Region: cluster["location"].(string), Machine: pools["machineType"].(string),
+			Nodes: cluster["currentNodeCount"].(int), described: cluster}
+		remote = `backend "gcs" {}`
+	} else {
+		s = fakeState{Cloud: "aws", Name: get("name", b), Region: get("region", b), Account: get("account", b), Installation: get("installation", b), Machine: get("machine", b)}
+		s.Nodes, _ = strconv.Atoi(get("min", b))
+		if get("desired", b) != get("min", b) || get("max", b) != get("min", b) {
+			f.t.Fatalf("a fixed node count:\n%s", b)
+		}
+	}
+	if bytes.Contains(b, []byte(remote)) {
+		backend, err := os.ReadFile(filepath.Join(dir, tfrun.BackendFile))
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		s.Key = get("bucket", backend) + "/"
+		if s.Cloud == "gcp" {
+			s.Key += get("prefix", backend)
+		} else {
+			s.Key += get("key", backend)
+		}
+	} else if !bytes.Contains(b, []byte(`backend "local" {}`)) {
+		f.t.Fatalf("main.tf names no backend:\n%s", b)
+	}
+	return s
+}
+
+func (f *fakeTerraform) Run(_ context.Context, c tfrun.Command) ([]byte, []byte, error) {
+	command := c.Name + " " + strings.Join(c.Args, " ")
+	fail := func(text string) ([]byte, []byte, error) { return nil, []byte(text), errors.New("exit status 1") }
+	if c.Name == "gcloud" {
+		switch {
+		case strings.HasPrefix(command, "gcloud auth print-access-token"):
+			return []byte("ya29.fake\n"), nil, nil
+		case strings.HasPrefix(command, "gcloud storage buckets describe gs://"):
+			if !f.buckets[strings.TrimPrefix(c.Args[3], "gs://")] {
+				return fail("ERROR: (gcloud.storage.buckets.describe) " + c.Args[3] + " not found: 404.")
+			}
+			return nil, nil, nil
+		case strings.HasPrefix(command, "gcloud storage buckets create gs://"):
+			f.buckets[strings.TrimPrefix(c.Args[3], "gs://")] = true
+		case strings.HasPrefix(command, "gcloud storage buckets update gs://"):
+		default:
+			f.t.Fatalf("a gcloud command the state bucket does not need: %s", command)
+		}
+		f.ran = append(f.ran, command)
+		return nil, nil, nil
+	}
+	if c.Name == "aws" {
+		bucket := flag(c.Args, "--bucket")
+		switch {
+		case strings.HasPrefix(command, "aws s3api head-bucket "):
+			switch {
+			case f.forbidden:
+				return fail("An error occurred (403) when calling the HeadBucket operation: Forbidden")
+			case !f.buckets[bucket]:
+				return fail("An error occurred (404) when calling the HeadBucket operation: Not Found")
+			}
+			return nil, nil, nil
+		case strings.HasPrefix(command, "aws s3api create-bucket "):
+			f.buckets[bucket] = true
+		case strings.HasPrefix(command, "aws s3api put-"):
+		default:
+			f.t.Fatalf("an aws command the state bucket does not need: %s", command)
+		}
+		f.ran = append(f.ran, command)
+		return nil, nil, nil
+	}
+	version, ok := f.tools[c.Name]
+	if !ok {
+		f.t.Fatalf("ran %s, which is not installed", c.Name)
+	}
+	if c.Args[0] == "version" {
+		return []byte(`{"terraform_version":"` + version + `"}`), nil, nil
+	}
+	if !slices.Contains(c.Env, "TF_IN_AUTOMATION=1") {
+		f.t.Fatalf("the tool runs without prompts: %v", c.Env)
+	}
+	if strings.Contains(command, "ya29") {
+		f.t.Fatalf("the access token is never an argument: %s", command)
+	}
+	f.ran = append(f.ran, command)
+	want := f.desired(c.Dir)
+	have, applied := f.states[want.Key]
+	switch c.Args[0] {
+	case "init":
+		if want.Key != "" && !f.buckets[strings.SplitN(want.Key, "/", 2)[0]] {
+			return fail("Error: Failed to get existing workspaces: S3 bucket does not exist.")
+		}
+	case "output":
+		if !applied {
+			return []byte(`{}`), nil, nil
+		}
+		return []byte(`{"differently_tool":{"value":"` + have.Tool + `"}}`), nil, nil
+	case "plan":
+		if f.locked {
+			return fail("Error: Error acquiring the state lock\n\nLock Info:\n  ID:        6a1b\n  Who:       ci@runner\n  Created:   2026-12-02 10:00:00 UTC\n  Operation: OperationTypeApply\n")
+		}
+		want.Tool = flag(c.Args, "differently_tool")
+		if want.Tool != c.Name {
+			f.t.Fatalf("the plan records the tool that runs it: %s", command)
+		}
+		f.planned[c.Dir] = want
+		return nil, nil, os.WriteFile(filepath.Join(c.Dir, "differently.tfplan"), []byte("plan"), 0o600)
+	case "show":
+		want = f.planned[c.Dir]
+		var changes []map[string]any
+		change := func(kind, name string, actions []string, before, after map[string]any) {
+			changes = append(changes, map[string]any{"address": "module.x." + kind + "." + name, "mode": "managed", "type": kind, "name": name,
+				"change": map[string]any{"actions": actions, "before": before, "after": after}})
+		}
+		scaling := func(n, running int) map[string]any {
+			return map[string]any{"node_group_name": "differently-2026", "instance_types": []any{want.Machine},
+				"scaling_config": []any{map[string]any{"min_size": n, "max_size": n, "desired_size": running}}}
+		}
+		switch {
+		case want.Cloud == "gcp" && !applied:
+			if !slices.Contains(c.Env, "GOOGLE_OAUTH_ACCESS_TOKEN=ya29.fake") {
+				f.t.Fatalf("the tool gets gcloud's token: %v", c.Env)
+			}
+			create := []string{"create"}
+			change("google_container_cluster", "cluster", create, nil, map[string]any{"name": want.Name})
+			change("google_container_node_pool", "nodes", create, nil, map[string]any{"name": "differently"})
+			change("google_compute_network", "network", create, nil, map[string]any{"name": want.Name})
+			change("google_compute_subnetwork", "nodes", create, nil, map[string]any{"name": want.Name})
+			change("google_service_account", "nodes", create, nil, map[string]any{})
+			change("google_project_iam_member", "nodes", create, nil, map[string]any{})
+		case want.Cloud == "gcp" && (have.Nodes != want.Nodes || have.Machine != want.Machine):
+			change("google_container_node_pool", "nodes", []string{"update"}, map[string]any{"name": "differently", "node_count": have.Nodes}, map[string]any{"name": "differently", "node_count": want.Nodes})
+		case want.Cloud == "gcp":
+		case !applied:
+			create := []string{"create"}
+			change("aws_eks_cluster", "this", create, nil, map[string]any{"name": want.Name})
+			change("aws_eks_node_group", "this", create, nil, scaling(want.Nodes, want.Nodes))
+			change("aws_vpc", "this", create, nil, map[string]any{"cidr_block": "10.42.0.0/16"})
+			for i := range 4 {
+				change("aws_subnet", fmt.Sprint("s", i), create, nil, map[string]any{})
+			}
+			change("aws_iam_role", "cluster", create, nil, map[string]any{})
+			change("aws_iam_role", "node", create, nil, map[string]any{})
+			change("aws_route", "private", create, nil, map[string]any{})
+		case have.Nodes != want.Nodes || have.Machine != want.Machine:
+			before := scaling(have.Nodes, have.Nodes)
+			before["instance_types"] = []any{have.Machine}
+			// The module ignores the running size.
+			change("aws_eks_node_group", "this", []string{"update"}, before, scaling(want.Nodes, have.Nodes))
+		}
+		// A data source read is never a change.
+		changes = append(changes, map[string]any{"address": "data.aws_availability_zones.available", "mode": "data", "type": "aws_availability_zones",
+			"change": map[string]any{"actions": []string{"read"}}})
+		raw, _ := json.Marshal(map[string]any{"resource_changes": changes})
+		return raw, nil, nil
+	case "apply":
+		if c.Args[len(c.Args)-1] != "differently.tfplan" {
+			f.t.Fatalf("apply runs the saved plan, never a new one: %s", command)
+		}
+		want = f.planned[c.Dir]
+		if want.Key == "" {
+			f.t.Fatal("a preview against no state must never be applied")
+		}
+		f.states[want.Key] = want
+		f.clouds.mu.Lock()
+		if want.Cloud == "gcp" {
+			f.clouds.clusters["gcp/"+want.Account+"/"+want.Name] = want.described
+			f.clouds.mu.Unlock()
+			return nil, nil, nil
+		}
+		f.clouds.clusters["aws/"+want.Region+"/"+want.Name] = map[string]any{
+			"cluster": map[string]any{"arn": "arn:aws:eks:" + want.Region + ":" + want.Account + ":cluster/" + want.Name, "status": "ACTIVE",
+				"endpoint": "https://" + want.Name + ".eks.test",
+				"tags":     map[string]string{"managed-by": "differently", "differently-installation": want.Installation}},
+			"nodegroup": map[string]any{"instanceTypes": []string{want.Machine}, "scalingConfig": map[string]any{"desiredSize": want.Nodes}},
+		}
+		f.clouds.mu.Unlock()
+	default:
+		f.t.Fatalf("a tool command Differently should not run: %s", command)
+	}
+	return nil, nil, nil
+}
+
+// applied counts the tool's apply runs.
+func (f *fakeTerraform) applied() int {
+	n := 0
+	for _, command := range f.ran {
+		if strings.Contains(command, " apply ") {
+			n++
+		}
+	}
+	return n
+}
+
+func TestInfraAWSRenderedClusterMatchesWhatDiffExpects(t *testing.T) {
+	for name, body := range map[string]string{
+		"standard":              awsClouds,
+		"large, own type, prof": strings.Replace(awsClouds, "size: standard, count: 2", "size: large, count: 3", 1) + "    machineType: m7i.4xlarge\n    profile: sandbox-admin\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			clouds := newFakeClouds(t)
+			tf := newFakeTerraform(t, clouds)
+			f, err := readInfraFile(writeInfra(t, body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			opts := infraFilesOptions{Dir: t.TempDir(), Source: "infrastructure.yaml", CreateState: true}
+			base, err := planInfra(t.Context(), f, "aws")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := applyInfra(t.Context(), planInfraFiles(t.Context(), f, base, opts), func(string) {}); err != nil || tf.applied() != 1 {
+				t.Fatal(err, tf.ran)
+			}
+			plan, err := planInfra(t.Context(), f, "aws")
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := plan.Targets[0]
+			if p.Status != "present" || len(p.Drift) != 0 || p.Problem != "" || len(p.Actions) != 2 || !strings.HasPrefix(p.Actions[0].Description, "Connect kubectl") ||
+				!slices.Contains(p.Actions[0].Commands[0], "--alias") || p.Context != "differently-aws" {
+				t.Fatalf("after applying the files: %+v", p)
+			}
+			if f.Targets[2].Profile != "" && !slices.Contains(p.Actions[0].Commands[0], "--profile") {
+				t.Fatalf("every aws command takes the profile: %v", p.Actions[0].Commands[0])
+			}
+			// The plan is empty now, so the files are not applied again and
+			// diff's own steps are kept.
+			again := planInfraFiles(t.Context(), f, plan, opts).Targets[0]
+			if len(again.Changes) != 0 || again.deploy || len(again.Actions) != 2 || tf.applied() != 1 {
+				t.Fatalf("a second plan: %+v", again)
+			}
+		})
+	}
+}
+
+func TestInfraAWSApplyShowsThePlanThenAppliesIt(t *testing.T) {
+	clouds := newFakeClouds(t)
+	tf := newFakeTerraform(t, clouds)
+	t.Setenv("DIFFERENTLY_HOME", t.TempDir())
+	path := writeInfra(t, awsClouds)
+	run := func(args ...string) (string, error) {
+		root := newRoot()
+		var out bytes.Buffer
+		root.SetOut(&out)
+		root.SetErr(&out)
+		root.SetArgs(append([]string{"cloud"}, append(args, "-f", path, "--target", "aws")...))
+		err := root.Execute()
+		return out.String(), err
+	}
+	// --add-only cannot create an EKS cluster.
+	if out, err := run("apply", "--add-only"); err == nil || !strings.Contains(out, "created only from the rendered Terraform files") {
+		t.Fatalf("--add-only on a missing EKS cluster: %v\n%s", err, out)
+	}
+	// diff and apply without --yes show the plan and create nothing, not
+	// even the state bucket.
+	for _, command := range []string{"diff", "apply"} {
+		out, err := run(command)
+		for _, want := range []string{
+			"aws (aws 123456789012): cluster differently missing",
+			"  > create EKS cluster differently\n  > create node group differently-2026\n  > create network (VPC) 10.42.0.0/16\n  > create 4 subnets\n  > create 3 supporting resources (2 iam role, 1 route)\n",
+			"  + Create the state bucket differently-sandbox-eu-aws-123456789012-state (private, versioned, encrypted)",
+			"aws s3api create-bucket --bucket differently-sandbox-eu-aws-123456789012-state --region us-east-1",
+			"with OpenTofu 1.13.11 (state: s3://differently-sandbox-eu-aws-123456789012-state/cluster/cluster.tfstate)",
+		} {
+			if !strings.Contains(out, want) {
+				t.Fatalf("%s: missing %q:\n%s", command, want, out)
+			}
+		}
+		if err != nil || len(clouds.ran) != 0 || len(tf.buckets) != 0 || tf.applied() != 0 {
+			t.Fatalf("%s changes nothing: %v %v %v\n%s", command, err, clouds.ran, tf.ran, out)
+		}
+	}
+	out, err := run("apply", "--yes")
+	if err != nil {
+		t.Fatal(err, out)
+	}
+	if !tf.buckets["differently-sandbox-eu-aws-123456789012-state"] || tf.applied() != 1 || !strings.Contains(out, "> create EKS cluster differently") {
+		t.Fatalf("the bucket, then one apply of the plan shown: %v\n%s", tf.ran, out)
+	}
+	if clouds.contexts["differently-aws"] != "differently.eks.test" || !clouds.runtimes["differently-aws"] {
+		t.Fatalf("kubectl connected as differently-aws and OpenSandbox installed: %v %v", clouds.contexts, clouds.runtimes)
+	}
+	// A second apply plans, finds nothing and applies nothing.
+	if out, err = run("apply", "--yes"); err != nil || tf.applied() != 1 || !strings.Contains(out, "Nothing to do.") {
+		t.Fatalf("a second apply: %v %v\n%s", err, tf.ran, out)
+	}
+	// A new count: the node group is resized with the aws CLI first, because
+	// the module leaves the running size alone, then the plan is applied.
+	if err := os.WriteFile(path, []byte(strings.Replace(awsClouds, "count: 2", "count: 4", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	clouds.ran = nil
+	out, err = run("apply", "--yes")
+	resize := "aws eks update-nodegroup-config --cluster-name differently --nodegroup-name differently-2026 --scaling-config minSize=4,maxSize=4,desiredSize=4 --region us-east-1"
+	if err != nil || tf.applied() != 2 || !strings.Contains(out, "> change node group differently-2026 (scaling_config)") ||
+		len(clouds.ran) < 2 || clouds.ran[0] != resize || !strings.HasPrefix(clouds.ran[1], "aws eks wait nodegroup-active ") {
+		t.Fatalf("a resize, then the apply: %v %v\n%s", err, clouds.ran, out)
+	}
+	if out, err = run("diff"); err != nil || !strings.Contains(out, "Nothing to do.") {
+		t.Fatalf("diff after the resize: %v\n%s", err, out)
+	}
+}
+
+func TestInfraAWSRefusals(t *testing.T) {
+	clouds := newFakeClouds(t)
+	tf := newFakeTerraform(t, clouds)
+	f, err := readInfraFile(writeInfra(t, awsClouds))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	files := func(create bool) infraTargetPlan {
+		t.Helper()
+		base, err := planInfra(t.Context(), f, "aws")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return planInfraFiles(t.Context(), f, base, infraFilesOptions{Dir: dir, Source: "infrastructure.yaml", CreateState: create}).Targets[0]
+	}
+	refused := func(what string, p infraTargetPlan, want string) {
+		t.Helper()
+		if !strings.Contains(p.Problem, want) || len(p.Actions) != 0 || tf.applied() != 0 {
+			t.Fatalf("%s: %+v", what, p)
+		}
+	}
+	// The aws CLI signed in to another account reads nothing, and the tool
+	// is never run.
+	clouds.awsAccount = "999999999999"
+	refused("another account", files(true), "signed in to account 999999999999, not 123456789012")
+	if len(tf.ran) != 0 {
+		t.Fatalf("nothing runs against another account: %v", tf.ran)
+	}
+	clouds.awsAccount = "123456789012"
+
+	// No tool, an old tool, and a tool that is not one.
+	tf.tools = map[string]string{}
+	refused("no tool", files(false), "Neither `tofu` nor `terraform` is installed")
+	tf.tools = map[string]string{"terraform": "1.9.8"}
+	refused("an old tool", files(false), "Differently needs 1.11.1 or later")
+	t.Setenv("DIFFERENTLY_TERRAFORM", "pulumi")
+	refused("another tool", files(false), "is not a Terraform tool")
+	// Both installed: tofu unless the person chose terraform.
+	tf.tools = map[string]string{"tofu": "1.13.11", "terraform": "1.17.3"}
+	t.Setenv("DIFFERENTLY_TERRAFORM", "terraform")
+	if p := files(false); p.Problem != "" || !strings.Contains(p.Actions[len(p.Actions)-1].Description, "with Terraform 1.17.3") {
+		t.Fatalf("the chosen tool: %+v", p)
+	}
+	t.Setenv("DIFFERENTLY_TERRAFORM", "")
+
+	// A bucket of that name this sign-in may not use, and a locked state.
+	tf.forbidden = true
+	refused("a bucket of someone else", files(true), "exists and this sign-in may not use it")
+	tf.forbidden, tf.locked = false, true
+	refused("a locked state", files(true), "is locked by ci@runner since 2026-12-02 10:00:00 UTC")
+	if p := files(true); !strings.Contains(p.Problem, "force-unlock 6a1b") {
+		t.Fatalf("how to release the lock: %s", p.Problem)
+	}
+	tf.locked = false
+
+	// A state the other tool wrote is refused: one tool per state.
+	key := "differently-sandbox-eu-aws-123456789012-state/cluster/cluster.tfstate"
+	tf.states[key] = fakeState{Tool: "terraform", Name: "differently", Nodes: 2, Machine: "m6i.xlarge"}
+	refused("the other tool's state", files(true), "was written by `terraform`, and this would run `tofu`")
+	delete(tf.states, key)
+
+	// A cluster made elsewhere is not in this state: the plan would create
+	// it, so it is left alone.
+	clouds.clusters["aws/us-east-1/differently"] = map[string]any{
+		"cluster": map[string]any{"arn": "arn:aws:eks:us-east-1:123456789012:cluster/differently", "status": "ACTIVE", "endpoint": "https://differently.eks.test",
+			"tags": map[string]string{"managed-by": "differently", "differently-installation": "sandbox-eu"}},
+		"nodegroup": map[string]any{"instanceTypes": []string{"m6i.xlarge"}, "scalingConfig": map[string]any{"desiredSize": 5}},
+	}
+	if p := files(true); len(p.Drift) == 0 {
+		t.Fatalf("its drift is still reported: %+v", p)
+	}
+	refused("a cluster made elsewhere", files(true), "is not in this target's Terraform state")
+	// A cluster that is not running, and another installation's, are never planned.
+	cluster := clouds.clusters["aws/us-east-1/differently"]["cluster"].(map[string]any)
+	tf.ran = nil
+	cluster["status"] = "CREATING"
+	refused("a busy cluster", files(true), "is creating")
+	cluster["status"] = "FAILED"
+	refused("a failed cluster", files(true), "is failed")
+	cluster["status"], cluster["tags"] = "ACTIVE", map[string]string{"differently-installation": "someone-else"}
+	refused("another installation's cluster", files(true), "belongs to installation someone-else")
+	if len(tf.ran) != 0 {
+		t.Fatalf("the tool is never run for a cluster that is left alone: %v", tf.ran)
+	}
+	// Its missing ownership tags are added with tag-resource, which keeps the others.
+	cluster["tags"] = map[string]string{"team": "platform"}
+	base, _ := planInfra(t.Context(), f, "aws")
+	if a := base.Targets[0].Actions; len(a) == 0 || !strings.HasPrefix(strings.Join(a[0].Commands[0], " "), "aws eks tag-resource --resource-arn arn:aws:eks:us-east-1:123456789012:cluster/differently --tags ") {
+		t.Fatalf("tags are merged on a present cluster: %+v", base.Targets[0])
+	}
+}
+
+func TestInfraPlanWords(t *testing.T) {
+	change := func(kind, action string, before, after map[string]any) tfrun.ResourceChange {
+		return tfrun.ResourceChange{Type: kind, Action: action, Before: before, After: after}
+	}
+	got := infraPlanWords([]tfrun.ResourceChange{
+		change("aws_eks_addon", tfrun.ActionCreate, nil, map[string]any{"addon_name": "coredns"}),
+		change("aws_iam_role", tfrun.ActionChange, map[string]any{}, map[string]any{}),
+		change("aws_eks_node_group", tfrun.ActionReplace, map[string]any{"node_group_name": "differently-1"}, map[string]any{}),
+		change("aws_eks_cluster", tfrun.ActionReplace, map[string]any{"name": "differently"}, map[string]any{"name": "differently"}),
+		change("aws_nat_gateway", tfrun.ActionDestroy, map[string]any{}, nil),
+	})
+	want := []string{
+		"delete NAT gateway",
+		"replace EKS cluster differently: the cluster and everything on it is deleted",
+		"replace node group differently-1: deleted, then created again",
+		"change 1 supporting resources (1 iam role)",
+		"create cluster add-on coredns",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("the plan in plain words:\n%s", strings.Join(got, "\n"))
+	}
+}
+
+// The rendered files name the account and the tool, keep no credential, and
+// put the state where the needs of a stack will find the cluster's outputs.
+func TestInfraAWSRenderedFiles(t *testing.T) {
+	f, err := readInfraFile(writeInfra(t, awsClouds+"    profile: sandbox-admin\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, _, err := renderInfra(f, "infrastructure.yaml", "aws", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	main, backend := string(files["aws/main.tf"]), string(files["aws/backend.hcl"])
+	for _, want := range []string{
+		`required_version = ">= 1.11.1"`, `backend "s3" {}`, `allowed_account_ids = ["123456789012"]`, `region              = "us-east-1"`,
+		`differently-installation = "sandbox-eu"`, `variable "differently_tool"`, `output "differently_tool"`,
+		`instance_types = ["m6i.xlarge"]`, `enableNetworkPolicy = "true"`, `eks-pod-identity-agent`, `aws-ebs-csi-driver`,
+		`output "network"`, `private_subnets      = module.vpc.private_subnets`, `output "cluster"`, `oidc_provider_arn = module.eks.oidc_provider_arn`,
+		`aws eks update-kubeconfig --name differently --alias differently-aws --region us-east-1 --profile sandbox-admin`,
+	} {
+		if !strings.Contains(main, want) {
+			t.Fatalf("main.tf lacks %q:\n%s", want, main)
+		}
+	}
+	if !strings.Contains(backend, `bucket       = "differently-sandbox-eu-aws-123456789012-state"`) || !strings.Contains(backend, `key          = "cluster/cluster.tfstate"`) ||
+		!strings.Contains(backend, "use_lockfile = true") || !strings.Contains(backend, "encrypt      = true") {
+		t.Fatalf("backend.hcl:\n%s", backend)
+	}
+	// The CLI profile belongs to this machine: it is in the connect command a
+	// person runs, and never in the provider or the backend.
+	if strings.Contains(backend, "sandbox-admin") || strings.Contains(main, "profile =") {
+		t.Fatal("the CLI profile must not be written into the provider or the backend")
+	}
+	if !infraGenerated(files["aws/main.tf"]) || !infraGenerated(files["aws/backend.hcl"]) {
+		t.Fatal("both files are marked as generated")
+	}
+}
