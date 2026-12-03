@@ -59,6 +59,7 @@ export default defineConfig({
         { label: 'Applications', items: [
           { label: 'The end state and the case for it', link: '/docs/stacks/overview/' },
           { label: 'Deploy an application', link: '/docs/stacks/deploy/' },
+          { label: 'Verify on real accounts', link: '/docs/stacks/verification/' },
           { label: 'Chart contract', link: '/docs/stacks/chart-contract/' },
         ] },
         { label: 'Reference', items: [

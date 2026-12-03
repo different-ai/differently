@@ -37,6 +37,14 @@ type fakeCluster struct {
 	helmFail string
 	failed   string // the chart version of an update that failed, as Helm keeps it
 	pending  bool   // Helm holds the release in pending-upgrade
+	// private makes the chart registry want a sign-in; logins are the
+	// passwords helm registry login was given.
+	private bool
+	logins  []string
+	// nodePorts says the ingress controller listens on node ports.
+	nodePorts bool
+	// ingressClasses are the IngressClasses the cluster has.
+	ingressClasses []string
 	// manifest is what helm get manifest prints.
 	manifest       string
 	noStorageClass bool
@@ -46,7 +54,7 @@ type fakeCluster struct {
 
 func newFakeCluster(t *testing.T, contexts ...string) *fakeCluster {
 	t.Helper()
-	f := &fakeCluster{contexts: contexts, secrets: map[string]map[string]string{},
+	f := &fakeCluster{contexts: contexts, secrets: map[string]map[string]string{}, ingressClasses: []string{"differently"},
 		// The chart labels nothing the way a selector would hope for.
 		manifest: "---\napiVersion: v1\nkind: Service\nmetadata:\n  name: notes\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: notes-web\n"}
 	oldLook, oldRun, oldExec, oldProgress := toolLook, toolRun, runInstallCommand, stackProgress
@@ -94,6 +102,21 @@ func (f *fakeCluster) read(name string, args []string) (string, error) {
 		return "[" + strings.Join(revisions, ",") + "]", nil
 	case name == "helm" && args[0] == "get" && args[1] == "manifest":
 		return f.manifest, nil
+	case name == "kubectl" && strings.Contains(command, " get ingressclass "):
+		if slices.Contains(f.ingressClasses, args[4]) {
+			return "ingressclass.networking.k8s.io/" + args[4], nil
+		}
+		return "", nil
+	case name == "kubectl" && strings.Contains(command, " get service traefik "):
+		if f.nodePorts {
+			return "NodePort", nil
+		}
+		return "LoadBalancer", nil
+	case name == "kubectl" && strings.Contains(command, " get ingress "):
+		if f.nodePorts {
+			return "", errors.New("apply waited for an address a node-port cluster never gives")
+		}
+		return `{"items":[{"status":{"loadBalancer":{"ingress":[{"ip":"203.0.113.7"}]}}}]}`, nil
 	case name == "kubectl" && strings.Contains(command, " get storageclass "):
 		if f.noStorageClass {
 			return `{"items":[{"metadata":{"name":"slow"}}]}`, nil
@@ -162,7 +185,17 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 	case name == "kubectl" && strings.Contains(command, " rollout restart "):
 		f.restarts++
 		return nil
+	case name == "helm" && args[0] == "registry":
+		// A private registry: the password comes on standard input.
+		f.logins = append(f.logins, string(input))
+		if string(input) == "wrong" {
+			return errors.New("Error: unauthorized: " + string(input))
+		}
+		return os.WriteFile(flag(args, "--registry-config"), []byte(`{"auths":{}}`), 0o600)
 	case name == "helm" && args[0] == "pull":
+		if f.private && flag(args, "--registry-config") == "" {
+			return errors.New("Error: unauthorized")
+		}
 		// The chart registry holds the example chart.
 		return copyDir("../../examples/stacks/notes", filepath.Join(flag(args, "--untardir"), "notes"))
 	case name == "helm" && args[0] == "upgrade":
@@ -417,6 +450,144 @@ func TestAnExistingDatabaseIsReadFromItsReference(t *testing.T) {
 
 // A cluster with no default StorageClass never creates the database's
 // disk; apply says so before it starts anything.
+// A private registry: Helm signs in for the pull with a registry file of
+// its own, the cluster gets an image pull Secret, and the chart is told
+// its name. The password is in the Secret and nowhere else.
+func TestAPrivateRegistryGetsASignInAndAPullSecret(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "lab")
+	f.private = true
+	t.Setenv("REGISTRY_USER", "acme-bot")
+	t.Setenv("REGISTRY_TOKEN", "ghp_notARealToken")
+	body := "version: 2\ninstallation: acme\nstacks:\n  notes:\n    context: lab\n    release: oci://ghcr.io/acme/charts/notes\n    version: 1.4.2\n" + evaluation +
+		"    registry: {username: env:REGISTRY_USER, password: env:REGISTRY_TOKEN}\n"
+	file := setup(t, body)
+
+	out := mustCLI(t, "diff", "-f", file)
+	for _, want := range []string{"image pull Secret notes-pull: made for ghcr.io from registry.username and registry.password", `values.imagePullSecrets = [{"name":"notes-pull"}]`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("diff lacks %q:\n%s", want, out)
+		}
+	}
+	if len(f.logins) != 1 || f.logins[0] != "ghp_notARealToken" {
+		t.Fatalf("helm registry login was given %d passwords", len(f.logins))
+	}
+	applied, errOut, err := runCLI(t, "", "apply", "-f", file)
+	if err != nil {
+		t.Fatalf("apply: %v\n%s", err, errOut)
+	}
+	var config struct {
+		Auths map[string]struct{ Username, Password, Auth string }
+	}
+	if err := json.Unmarshal([]byte(f.secrets["notes/notes-pull"][".dockerconfigjson"]), &config); err != nil {
+		t.Fatal(err)
+	}
+	if got := config.Auths["ghcr.io"]; got.Username != "acme-bot" || got.Password != "ghp_notARealToken" || got.Auth != base64.StdEncoding.EncodeToString([]byte("acme-bot:ghp_notARealToken")) {
+		t.Errorf("the pull Secret does not hold the sign-in for ghcr.io")
+	}
+	if got, _ := json.Marshal(f.release["imagePullSecrets"]); string(got) != `[{"name":"notes-pull"}]` {
+		t.Errorf("imagePullSecrets = %s", got)
+	}
+	everything, _ := json.Marshal(f.release)
+	for _, text := range append([]string{out, applied, errOut, string(everything)}, f.ran...) {
+		if strings.Contains(text, "ghp_notARealToken") {
+			t.Fatalf("the registry password leaked: %s", text)
+		}
+	}
+	for _, line := range f.ran {
+		if strings.HasPrefix(line, "helm registry login") && (!strings.Contains(line, "--password-stdin") || !strings.Contains(line, "--registry-config")) {
+			t.Errorf("signed in with %q", line)
+		}
+	}
+	if out := mustCLI(t, "diff", "-f", file); strings.Contains(out, "stack/notes") {
+		t.Errorf("diff after apply:\n%s", out)
+	}
+
+	// A new token: the Secret is written again and diff says only that.
+	t.Setenv("REGISTRY_TOKEN", "ghp_theNextToken")
+	out = mustCLI(t, "diff", "-f", file)
+	if !strings.Contains(out, "image pull Secret notes-pull: the sign-in to ghcr.io changed") || strings.Contains(out, "ghp_") {
+		t.Errorf("diff after a new token:\n%s", out)
+	}
+	mustCLI(t, "apply", "-f", file)
+	if !strings.Contains(f.secrets["notes/notes-pull"][".dockerconfigjson"], "ghp_theNextToken") {
+		t.Error("the new token did not reach the pull Secret")
+	}
+
+	// A sign-in the registry refuses: Helm's own words, which may repeat
+	// what it was given, are not shown.
+	t.Setenv("REGISTRY_TOKEN", "wrong")
+	out, _, _ = runCLI(t, "", "diff", "-f", setup(t, body))
+	if !strings.Contains(out, "helm could not sign in to ghcr.io with registry.username and registry.password") || strings.Contains(out, "unauthorized: wrong") {
+		t.Errorf("diff with a refused sign-in:\n%s", out)
+	}
+}
+
+// The application is reached the same way on every cluster: the cluster's
+// ingress class, a certificate from its issuer. A cluster without the
+// class is refused before anything is installed, and a stack on a cluster
+// with its own names them.
+func TestTheIngressIsTheClustersOwn(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "lab")
+	chartDir := notesChart(t)
+	file := setup(t, stackFile(chartDir, evaluation))
+	out := mustCLI(t, "diff", "-f", file)
+	for _, want := range []string{
+		"values.ingress.className = differently",
+		"values.ingress.annotations.cert-manager.io/cluster-issuer = differently",
+		`values.ingress.tls = [{"hosts":["notes.acme.com"],"secretName":"notes-tls"}]`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("diff lacks %q:\n%s", want, out)
+		}
+	}
+	var said strings.Builder
+	stackProgress = &said
+	mustCLI(t, "apply", "-f", file)
+	if !strings.Contains(said.String(), "Reached at 203.0.113.7: point the DNS of notes.acme.com there") {
+		t.Errorf("apply does not say where DNS points:\n%s", said.String())
+	}
+	if out := mustCLI(t, "diff", "-f", file); strings.Contains(out, "stack/notes") {
+		t.Errorf("diff after apply:\n%s", out)
+	}
+
+	// A local cluster, whose controller listens on node ports: there is no
+	// address to wait for, and apply does not wait.
+	f.nodePorts = true
+	said.Reset()
+	if err := os.WriteFile(file, append(mustRead(t, file), []byte("    values: {replicas: 2}\n")...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mustCLI(t, "apply", "-f", file)
+	if !strings.Contains(said.String(), "listens on its nodes' ports 30080 and 30443") || strings.Contains(said.String(), "Reached at") {
+		t.Errorf("apply on a node-port cluster:\n%s", said.String())
+	}
+	f.nodePorts = false
+
+	// A cluster with its own controller and no cert-manager.
+	f.ingressClasses = []string{"nginx"}
+	out, _, _ = runCLI(t, "", "diff", "-f", file)
+	if !strings.Contains(out, "the cluster has no IngressClass differently") || !strings.Contains(out, "ingress: {class: NAME, issuer: NAME}") {
+		t.Errorf("diff on a cluster without the class:\n%s", out)
+	}
+	own := setup(t, stackFile(chartDir, evaluation+"    ingress: {class: nginx, issuer: \"\"}\n"))
+	out = mustCLI(t, "diff", "-f", own)
+	if !strings.Contains(out, "values.ingress.className: differently → nginx") || !strings.Contains(out, "values.ingress.tls: ") || !strings.Contains(out, "→ (unset)") {
+		t.Errorf("diff with the cluster's own class and no issuer:\n%s", out)
+	}
+	if strings.Contains(out, "(unset) → ") {
+		t.Errorf("no issuer still sets an annotation or tls:\n%s", out)
+	}
+	// The chart's own ingress values are Differently's to set.
+	out, _, _ = runCLI(t, "", "diff", "-f", setup(t, stackFile(chartDir, evaluation+"    values: {ingress.className: traefik}\n")))
+	if !strings.Contains(out, "values.ingress.className: Differently sets this (the cluster's ingress class; change ingress.class in the stack instead)") {
+		t.Errorf("diff with the class as a chart value:\n%s", out)
+	}
+}
+
 func TestAContainerDatabaseWantsADefaultStorageClass(t *testing.T) {
 	needHelm(t)
 	realServer(t)
@@ -476,6 +647,10 @@ func TestAStackThatCannotBeDeployedBlocksApply(t *testing.T) {
 			[]string{"! stack/notes", "needs.database: a managed mysql is created in a target's cloud account, and this stack names only a kubectl context"}},
 		{"an input left out", "    profile: evaluation\n", []string{"lab"}, nil,
 			[]string{"inputs.address: The address people will open the notes at"}},
+		{"a registry sign-in written out", evaluation + "    registry: {host: ghcr.io, username: acme-bot, password: env:TOKEN}\n", []string{"lab"}, nil,
+			[]string{"registry.username: give a credential reference (env:NAME or file:/path), never the value"}},
+		{"a registry with no host", evaluation + "    registry: {username: env:HOME, password: env:HOME}\n", []string{"lab"}, nil,
+			[]string{"registry.host: name the registry, such as ghcr.io"}},
 		{"a stored secret", "    profile: small\n    inputs: {address: notes.acme.com}\n    needs:\n      database: {existing: secret:notes-db}\n", []string{"lab"}, nil,
 			[]string{"needs.database.existing: a stored secret can be written to the server and never read back"}},
 		{"no cluster", evaluation, []string{"elsewhere"}, nil,

@@ -7,6 +7,10 @@ image:
   # Each chart version names the one build it was tested with, by digest.
   digest: sha256:4f2a8c1d9e3b7a6055c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2
 
+# The image pull Secrets every pod carries, for a private registry:
+# [{name: my-registry-sign-in}].
+imagePullSecrets: []
+
 replicas: 1
 
 # The address people open, with its scheme: https://notes.example.com
@@ -32,4 +36,8 @@ mysql:
 ingress:
   enabled: false
   className: ""
+  # Annotations on the Ingress, such as cert-manager's issuer.
+  annotations: {}
+  # [{secretName: notes-tls, hosts: [notes.example.com]}]
+  tls: []
   host: notes.example.com

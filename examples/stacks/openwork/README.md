@@ -8,8 +8,9 @@ file the chart would carry, the three ways to ask for OpenWork, and what
 `differently chart check` found in the chart as it is today.
 
 `differently apply` [deploys a chart](../../docs/stacks/deploy.md) like this
-one. **OpenWork itself has not been deployed this way**: its chart and
-images are private, and nobody has run it. OpenWork's chart is not copied
+one. **OpenWork itself has not been deployed this way**: nobody has run it.
+Its chart and images are private, so the stack gives a `registry` sign-in
+([a private registry](../../docs/stacks/deploy.md#a-private-registry)). OpenWork's chart is not copied
 into this repository and was not changed.
 
 ## The whole installation in one file
@@ -78,8 +79,8 @@ credentials (`secret:`), which `apply` cannot read yet: it takes `env:` and
 The description says *MySQL 8.4*. A **recipe** turns that into something
 real on the target, and the profile picks the recipe: `evaluation` runs a
 container in the cluster, `small` and `production` use the cloud's own
-service. Built: the container, MySQL on AWS and Google Cloud, and Redis on
-AWS. The rest of the table is not.
+service. Built: the container, MySQL on AWS, Google Cloud and Azure, and
+Redis on AWS. The rest of the table is not.
 
 | Need | Google Cloud | AWS | Azure | In the cluster |
 |---|---|---|---|---|
@@ -160,8 +161,8 @@ description, the `evaluation` profile and a real (empty) cluster. Run on
 1 to apply.
 ```
 
-`differently apply` was not run on it: the chart's images are private, so
-the pods could not start on that cluster.
+`differently apply` was not run on it: that was before a stack could carry
+a `registry` sign-in, and the chart's images are private.
 
 ### The gaps
 

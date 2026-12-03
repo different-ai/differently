@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"sigs.k8s.io/yaml"
 
@@ -136,8 +138,10 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string) (*s
 	problems := append([]string{}, w.dep.Problems...)
 	for _, n := range w.dep.Needs {
 		switch {
-		case n.Type == "sandboxes":
+		case n.Type == "sandboxes" && n.How != chart.Unused:
 			problems = append(problems, fmt.Sprintf("needs.%s: handing an application its own project and key on this installation is not built yet", n.Name))
+		case n.Type == "objectStorage" && n.How != chart.Unused:
+			problems = append(problems, fmt.Sprintf("needs.%s: giving an application a bucket is not built yet: none is created and none can be given. The chart can be checked, not deployed, unless the need is optional and left out", n.Name))
 		case n.How == chart.Container && !chart.CanRunInCluster(n.Type):
 			problems = append(problems, fmt.Sprintf("needs.%s: Differently has no container for %s; give existing:", n.Name, n.Type))
 		case n.How == chart.Existing && strings.HasPrefix(n.Existing, "secret:"):
@@ -168,6 +172,19 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string) (*s
 		if err != nil {
 			return nil, nil, err
 		}
+		// Two targets of one file can share a kubectl context (two Azure
+		// targets do: the context is the cluster's name alone). The name
+		// would then not say which cluster a stack goes to.
+		for _, t := range f.Targets {
+			if t.Name != s.Target {
+				continue
+			}
+			for _, other := range f.Targets {
+				if other.Name != t.Name && f.infraContext(other) == f.infraContext(t) {
+					return nil, nil, fmt.Errorf("targets %s and %s share the kubectl context %s, so it does not say which cluster this stack would go to. Give the stack a context of its own (context: NAME, after kubectl config rename-context) and leave target out", t.Name, other.Name, f.infraContext(t))
+				}
+			}
+		}
 		for _, t := range f.Targets {
 			if t.Name == s.Target {
 				w.kube = f.infraContext(t)
@@ -193,6 +210,20 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string) (*s
 		return nil, nil, fmt.Errorf("kubectl is not connected to the cluster of target %s (no context %s): differently cloud apply creates the cluster and connects kubectl", s.Target, w.kube)
 	}
 
+	// The way in: the application's Ingress names an IngressClass, and a
+	// cluster without it would leave the application installed and
+	// unreachable.
+	if class := w.dep.IngressClass; class != "" {
+		out, err := toolRun(ctx, "kubectl", "--context", w.kube, "get", "ingressclass", class, "--ignore-not-found", "-o", "name")
+		if err != nil {
+			return nil, nil, fmt.Errorf("kubectl could not read the cluster's ingress classes: %w", err)
+		}
+		if strings.TrimSpace(out) == "" {
+			return nil, nil, fmt.Errorf("the cluster has no IngressClass %s, so nothing would route %s to the application. differently cloud apply installs the ingress controller and the certificate issuer on a target's cluster; for a cluster with its own, name them in the stack: ingress: {class: NAME, issuer: NAME}",
+				class, strings.Join(w.dep.Hosts, ", "))
+		}
+	}
+
 	// What the cloud's own services would have to create or change.
 	if w.needs, err = readNeeds(ctx, m, file, name, w.chartVersion, w.dep, s); err != nil {
 		return nil, nil, fmt.Errorf("needs: %w", err)
@@ -200,6 +231,24 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string) (*s
 	needLines, refused := w.needs.details()
 	if refused != nil {
 		return nil, nil, refused
+	}
+
+	// The image pull Secret: shown as made or changed, never its content.
+	if name := w.dep.PullSecret; name != "" {
+		_, config, err := pullSecret(w.dep.Namespace, w.name, s)
+		if err != nil {
+			return nil, nil, err
+		}
+		there, err := readSecret(ctx, w.kube, w.dep.Namespace, name)
+		if err != nil {
+			return nil, nil, err
+		}
+		switch {
+		case there == nil:
+			needLines = append([]string{fmt.Sprintf("image pull Secret %s: made for %s from registry.username and registry.password", name, s.RegistryHost())}, needLines...)
+		case !bytes.Equal(there[".dockerconfigjson"], config):
+			needLines = append([]string{fmt.Sprintf("image pull Secret %s: the sign-in to %s changed", name, s.RegistryHost())}, needLines...)
+		}
 	}
 
 	// What is there now.
@@ -513,14 +562,78 @@ func stackChart(ctx context.Context, file, root, name string, s chart.Stack) (st
 	if err := os.MkdirAll(into, 0o755); err != nil {
 		return "", err
 	}
+	pull := []string{"pull", s.Release, "--version", s.Version, "--untar", "--untardir", into}
+	if s.Registry != nil {
+		// Helm signs in with a registry file of its own for this one pull:
+		// the person's own Helm sign-ins are neither read nor changed, and
+		// the password reaches Helm on its standard input.
+		host, user, password, err := registrySignIn(s)
+		if err != nil {
+			return "", err
+		}
+		dir, err := os.MkdirTemp("", "differently-registry-*")
+		if err != nil {
+			return "", err
+		}
+		defer os.RemoveAll(dir)
+		config := filepath.Join(dir, "config.json")
+		if _, err := runInstallCommand(ctx, []byte(password), "helm", "registry", "login", host, "--username", user, "--password-stdin", "--registry-config", config); err != nil {
+			// Helm's own words are left out: they are about a credential.
+			return "", fmt.Errorf("helm could not sign in to %s with registry.username and registry.password: check both, and that the password may read packages there", host)
+		}
+		pull = append(pull, "--registry-config", config)
+	}
 	fmt.Fprintf(stackProgress, "Pulling %s %s\n", s.Release, s.Version)
-	if _, err := installExec(ctx, "pull the chart "+s.Release, nil, "helm", "pull", s.Release, "--version", s.Version, "--untar", "--untardir", into); err != nil {
+	if _, err := installExec(ctx, "pull the chart "+s.Release, nil, "helm", pull...); err != nil {
 		return "", err
 	}
 	if dir := pulledChart(into); dir != "" {
 		return dir, nil
 	}
 	return "", fmt.Errorf("helm pulled %s %s and left no chart in %s", s.Release, s.Version, into)
+}
+
+// registrySignIn reads a stack's registry sign-in from its references.
+func registrySignIn(s chart.Stack) (host, user, password string, err error) {
+	r := s.Registry
+	if host = s.RegistryHost(); host == "" {
+		return "", "", "", errors.New("registry.host: name the registry, such as ghcr.io; only an oci:// release says it by itself")
+	}
+	for _, f := range []struct {
+		field, ref string
+		into       *string
+	}{{"username", r.Username, &user}, {"password", r.Password, &password}} {
+		if !chart.IsReference(f.ref) || strings.HasPrefix(f.ref, "secret:") {
+			return "", "", "", fmt.Errorf("registry.%s: give a credential reference (env:NAME or file:/path), never the value", f.field)
+		}
+		v, err := readCredential(f.ref)
+		if err != nil {
+			return "", "", "", fmt.Errorf("registry.%s: %w", f.field, err)
+		}
+		if *f.into = strings.TrimSpace(v); *f.into == "" {
+			return "", "", "", fmt.Errorf("registry.%s: %s is empty", f.field, f.ref)
+		}
+	}
+	return host, user, password, nil
+}
+
+// pullSecret is the image pull Secret of a stack with a registry sign-in:
+// what the cluster's nodes present to the registry.
+func pullSecret(namespace, name string, s chart.Stack) (map[string]any, []byte, error) {
+	host, user, password, err := registrySignIn(s)
+	if err != nil {
+		return nil, nil, err
+	}
+	config, err := json.Marshal(map[string]any{"auths": map[string]any{host: map[string]any{
+		"username": user, "password": password,
+		"auth": base64.StdEncoding.EncodeToString([]byte(user + ":" + password)),
+	}}})
+	if err != nil {
+		return nil, nil, err
+	}
+	object := secretObject(namespace, name+"-pull", name, map[string][]byte{".dockerconfigjson": config})
+	object["type"] = "kubernetes.io/dockerconfigjson"
+	return object, config, nil
 }
 
 // pulledChart finds the chart helm untarred into dir: one folder, named
@@ -685,6 +798,23 @@ func deployStack(ctx context.Context, w *stackWork) error {
 		return err
 	}
 
+	if p.PullSecret != "" {
+		object, config, err := pullSecret(p.Namespace, w.name, w.stack)
+		if err != nil {
+			return err
+		}
+		there, err := readSecret(ctx, w.kube, p.Namespace, p.PullSecret)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(there[".dockerconfigjson"], config) {
+			say("Writing image pull Secret %s", p.PullSecret)
+			if err := kubectlApply(ctx, "write the image pull Secret "+p.PullSecret, w.kube, object); err != nil {
+				return err
+			}
+		}
+	}
+
 	// A snapshot of each managed database, before anything of this update
 	// touches it: the cloud's changes below, then the migration. A trial
 	// has no data worth one.
@@ -779,6 +909,20 @@ func deployStack(ctx context.Context, w *stackWork) error {
 		return fmt.Errorf("%w. Nothing is rolled back: helm status %s --kube-context %s -n %s says where it stopped, and a failed migration Job keeps its log%s", err, w.name, w.kube, p.Namespace, snapshots)
 	}
 
+	switch {
+	case p.IngressClass == "":
+	case p.IngressClass == chart.DefaultIngressClass && ingressOnNodePorts(ctx, w.kube):
+		// A local cluster: the controller listens on the nodes' ports and
+		// gives no Ingress an address, so there is none to wait for.
+		say("The cluster's ingress controller listens on its nodes' ports %d and %d: %s is reached there, with no address of its own", ingressHTTPPort, ingressHTTPSPort, strings.Join(p.Hosts, ", "))
+	default:
+		if address := ingressAddress(ctx, w.kube, p.Namespace); address != "" {
+			say("Reached at %s: point the DNS of %s there", address, strings.Join(p.Hosts, ", "))
+		} else {
+			say("The ingress controller has given %s no address yet: kubectl --context %s -n %s get ingress shows it once it has", strings.Join(p.Hosts, ", "), w.kube, p.Namespace)
+		}
+	}
+
 	// A Secret that changed under a running release restarts nothing by
 	// itself, and the pods read it only when they start.
 	if w.installed != "" && len(changed) > 0 {
@@ -797,6 +941,66 @@ func deployStack(ctx context.Context, w *stackWork) error {
 		}
 	}
 	return nil
+}
+
+// Where `differently cloud ingress` installs the controller, and the node
+// ports it listens on when a cluster has no load balancer to give it.
+const (
+	ingressNamespace = "differently-ingress"
+	ingressService   = "traefik"
+	ingressHTTPPort  = 30080
+	ingressHTTPSPort = 30443
+)
+
+// ingressOnNodePorts reports whether Differently's ingress controller
+// listens on node ports: a local cluster (kind, minikube), where an
+// Ingress never gets an address.
+func ingressOnNodePorts(ctx context.Context, kube string) bool {
+	out, err := toolRun(ctx, "kubectl", "--context", kube, "--namespace", ingressNamespace, "get", "service", ingressService, "--ignore-not-found", "-o", "jsonpath={.spec.type}")
+	return err == nil && strings.TrimSpace(out) == "NodePort"
+}
+
+// How long apply waits for the ingress controller to give the
+// application's Ingress an address, and how often it looks.
+var ingressWait, ingressPoll = 2 * time.Minute, 5 * time.Second
+
+// ingressAddress waits for the address the namespace's Ingresses are
+// reached at: where the application's DNS names must point. It returns ""
+// when none appears in time; the application is installed all the same.
+func ingressAddress(ctx context.Context, kube, namespace string) string {
+	deadline := time.Now().Add(ingressWait)
+	for {
+		out, err := toolRun(ctx, "kubectl", "--context", kube, "--namespace", namespace, "get", "ingress", "-o", "json")
+		var list struct {
+			Items []struct {
+				Status struct {
+					LoadBalancer struct {
+						Ingress []struct{ IP, Hostname string }
+					}
+				}
+			}
+		}
+		if err == nil && json.Unmarshal([]byte(out), &list) == nil {
+			for _, it := range list.Items {
+				for _, in := range it.Status.LoadBalancer.Ingress {
+					if in.IP != "" {
+						return in.IP
+					}
+					if in.Hostname != "" {
+						return in.Hostname
+					}
+				}
+			}
+		}
+		if !time.Now().Before(deadline) {
+			return ""
+		}
+		select {
+		case <-ctx.Done():
+			return ""
+		case <-time.After(ingressPoll):
+		}
+	}
 }
 
 // readCredential reads the value behind an env: or file: reference.

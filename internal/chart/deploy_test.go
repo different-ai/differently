@@ -348,3 +348,69 @@ func TestRunInCluster(t *testing.T) {
 		t.Error("postgres has no container yet and should say so")
 	}
 }
+
+// An optional need is left out unless the stack asks for it, sandboxes
+// included: a chart that can use sandboxes of its own still deploys
+// without them.
+func TestAnOptionalSandboxesNeedIsLeftOut(t *testing.T) {
+	d, err := Parse([]byte(`
+release: notes
+secret:
+  value: secret.existingSecret
+  keys:
+    SANDBOX_KEY: {need: computers, field: key}
+needs:
+  computers: {type: sandboxes, optional: true}
+update:
+  from: ">=1.0.0"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := d.Plan("notes", Stack{Release: "./notes", Context: "lab"})
+	if len(p.Problems) != 0 {
+		t.Fatalf("problems: %v", p.Problems)
+	}
+	if len(p.Needs) != 1 || p.Needs[0].How != Unused {
+		t.Errorf("needs: %+v", p.Needs)
+	}
+	if len(p.Keys) != 1 || p.Keys[0].From != Empty {
+		t.Errorf("the key of a need left out: %+v", p.Keys)
+	}
+}
+
+// A description may say the application needs a bucket that speaks the S3
+// protocol. Its address parts may be chart values; its keys are secrets.
+func TestAnObjectStorageNeedIsDescribed(t *testing.T) {
+	const head = "release: notes\nsecret:\n  value: secret.existingSecret\n  keys:\n"
+	const tail = "needs:\n  files: {type: objectStorage}\nupdate:\n  from: \">=1.0.0\"\n"
+	good := head + "    S3_ACCESS_KEY: {need: files, field: accessKey}\n    S3_SECRET_KEY: {need: files, field: secretKey}\n" +
+		"values:\n  storage.endpoint: {need: files, field: endpoint}\n  storage.bucket: {need: files, field: bucket}\n  storage.region: {need: files, field: region}\n" + tail
+	d, err := Parse([]byte(good))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bad := d.Validate("1.0.0"); len(bad) != 0 {
+		t.Fatalf("a described bucket: %v", bad)
+	}
+	p := d.Plan("notes", Stack{Release: "./notes", Context: "lab"})
+	if len(p.Needs) != 1 || p.Needs[0].Type != "objectStorage" || p.Needs[0].How == Unused {
+		t.Errorf("needs: %+v", p.Needs)
+	}
+	for _, tc := range []struct{ name, description, says string }{
+		{"a key as a chart value", head + "    S3_SECRET_KEY: {need: files, field: secretKey}\nvalues:\n  storage.accessKey: {need: files, field: accessKey}\n" + tail,
+			"values.storage.accessKey: a need's accessKey carries a password"},
+		{"the whole connection", head + "    S3_URL: {need: files}\n" + tail,
+			"secret.keys.S3_URL: an objectStorage need gives endpoint, bucket, region, accessKey or secretKey"},
+		{"a bucket of a database", head + "    DATABASE_URL: {need: files, field: secretKey}\n    X: {need: db, field: bucket}\nneeds:\n  files: {type: objectStorage}\n  db: {type: mysql, version: \"8.4\"}\nupdate:\n  from: \">=1.0.0\"\n  migration: {rolling: true, reversible: false}\n",
+			"secret.keys.X: only an objectStorage need gives bucket"},
+	} {
+		d, err := Parse([]byte(tc.description))
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if got := strings.Join(d.Validate("1.0.0"), "\n"); !strings.Contains(got, tc.says) {
+			t.Errorf("%s: %s", tc.name, got)
+		}
+	}
+}

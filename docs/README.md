@@ -59,6 +59,7 @@ at [Use Differently with a coding agent](guides/agents.md).
 | [Adapter specification](adapters/specification.md) | The backend contract and the HTTP plugin protocol |
 | [Applications from their own chart](stacks/overview.md) | The desired end state for deploying applications and the case for it: what the author ships, what the customer writes, what `apply` does in order, needs, comparisons with Helm, Terraform, Pulumi, Alchemy, Score, KubeVela, Radius and Crossplane, and a dated table of what is built |
 | [The chart contract](stacks/chart-contract.md) | The six things a Helm chart must do before Differently can deploy the application in it, and `differently chart check`, which reports what a chart is missing |
+| [Verifying stacks on real accounts](stacks/verification.md) | The runbook for the first real run: each step's commands, what success looks like, its cost, how to remove it, and what has never been run |
 | [Deploy an application from its chart](stacks/deploy.md) | `stacks` in the setup file: what `differently apply` does with a chart in order, how a database is given to it, updates and a failed migration, and what is not built |
 | [Store drivers](adapters/stores.md) | Where Differently keeps its own records, the drivers in a build and the contract for adding one |
 | [Maintaining and improving Differently](maintaining.md) | For agents and maintainers: where to change what, the verification ladder, recorded runtimes, performance, traps |

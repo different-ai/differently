@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -43,6 +44,56 @@ type Stack struct {
 	// Context is a kubectl context to deploy to instead of the target's
 	// cluster: a cluster Differently did not create.
 	Context string `json:"context,omitempty"`
+	// Registry signs in to a private registry, to pull the chart and for
+	// the cluster to pull its images.
+	Registry *Registry `json:"registry,omitempty"`
+	// Ingress changes how the application is reached, for a cluster with
+	// an ingress controller or a certificate issuer of its own.
+	Ingress *StackIngress `json:"ingress,omitempty"`
+}
+
+// What `differently cloud apply` installs on every cluster: one ingress
+// controller under this IngressClass and one cert-manager ClusterIssuer.
+const (
+	DefaultIngressClass = "differently"
+	DefaultIssuer       = "differently"
+	// IssuerAnnotation is how an Ingress asks cert-manager for a certificate.
+	IssuerAnnotation = "cert-manager.io/cluster-issuer"
+)
+
+// StackIngress replaces the cluster's own ingress class or issuer.
+type StackIngress struct {
+	// Class is the IngressClass; default: differently.
+	Class string `json:"class,omitempty"`
+	// Issuer is the cert-manager ClusterIssuer; default: differently. Set
+	// to "" for no certificate: no annotation and no tls on the Ingress.
+	Issuer *string `json:"issuer,omitempty"`
+}
+
+// Registry is the sign-in to a private registry. Username and Password are
+// credential references (env:NAME or file:/path), never the values.
+type Registry struct {
+	// Host is the registry, such as ghcr.io. It defaults to the host of an
+	// oci:// release.
+	Host     string `json:"host,omitempty"`
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+// RegistryHost is the registry a stack signs in to: the one it names, or
+// the host of its oci:// release.
+func (s Stack) RegistryHost() string {
+	if s.Registry == nil {
+		return ""
+	}
+	if s.Registry.Host != "" {
+		return s.Registry.Host
+	}
+	if rest, ok := strings.CutPrefix(s.Release, "oci://"); ok {
+		host, _, _ := strings.Cut(rest, "/")
+		return host
+	}
+	return ""
 }
 
 // StackNeed changes how one need is met.
@@ -83,7 +134,16 @@ type Deployment struct {
 	Version   string `json:"version,omitempty"`
 	Namespace string `json:"namespace"`
 	// Secret is the name of the Kubernetes Secret written before Helm runs.
-	Secret  string   `json:"secret"`
+	Secret string `json:"secret"`
+	// PullSecret is the name of the image pull Secret written for a stack
+	// with a registry sign-in, "" when it has none.
+	PullSecret string `json:"pullSecret,omitempty"`
+	// IngressClass is the IngressClass the application's Ingress names,
+	// "" when the chart describes no ingress or the stack has no address.
+	// The cluster must have it.
+	IngressClass string `json:"ingressClass,omitempty"`
+	// Hosts are the names the application answers on, sorted.
+	Hosts   []string `json:"hosts,omitempty"`
 	Profile string   `json:"profile,omitempty"`
 	Parts   []string `json:"parts,omitempty"`
 
@@ -162,6 +222,9 @@ func (d *Description) Plan(name string, s Stack) *Deployment {
 	if s.Target == "" && s.Context == "" {
 		bad("target: say which of the setup file's targets runs it")
 	}
+	if s.Target != "" && s.Context != "" {
+		bad("context: give target or context, not both: the chart would go to the context's cluster while a managed need joined the target's network")
+	}
 
 	switch {
 	case len(d.Profiles) > 0 && s.Profile == "":
@@ -238,13 +301,15 @@ func (d *Description) Plan(name string, s Stack) *Deployment {
 		ask, asked := s.Needs[n]
 		use := NeedUse{Name: n, Type: def.Type, Version: def.Version, Settings: ask}
 		switch {
+		case def.Optional && !asked && !required[n]:
+			// Left out, whatever its type: an application that runs
+			// without sandboxes of its own is deployed without them.
+			use.How = Unused
 		case def.Type == "sandboxes":
 			use.How = Managed
 			if ask.Provider != "" || ask.Existing != "" || ask.hasSettings() {
 				bad("needs.%s: sandboxes come from this installation; there is nothing to choose", n)
 			}
-		case def.Optional && !asked && !required[n]:
-			use.How = Unused
 		case ask.Existing != "":
 			use.How, use.Existing = Existing, ask.Existing
 			if ask.Provider != "" {
@@ -326,6 +391,64 @@ func (d *Description) Plan(name string, s Stack) *Deployment {
 	if d.Secret.Value != "" {
 		own[d.Secret.Value] = "the Secret's name"
 	}
+	// How the application is reached: the same on every cluster.
+	ingress := map[string]any{}
+	for _, a := range sortedKeys(p.Addresses) {
+		if h := p.Addresses[a]; h != "" && !slices.Contains(p.Hosts, h) {
+			p.Hosts = append(p.Hosts, h)
+		}
+	}
+	sort.Strings(p.Hosts)
+	switch in := d.Ingress; {
+	case in == nil && s.Ingress != nil:
+		bad("ingress: the chart's description names no chart values for its Ingress (ingress.class), so there is nothing to set")
+	case in != nil && len(p.Hosts) > 0:
+		class, issuer := DefaultIngressClass, DefaultIssuer
+		if s.Ingress != nil {
+			if s.Ingress.Class != "" {
+				class = s.Ingress.Class
+			}
+			if s.Ingress.Issuer != nil {
+				issuer = *s.Ingress.Issuer
+			}
+		}
+		p.IngressClass = class
+		ingress[in.Class] = class
+		own[in.Class] = "the cluster's ingress class; change ingress.class in the stack instead"
+		if in.Annotations != "" {
+			own[in.Annotations] = "the certificate issuer; change ingress.issuer in the stack instead"
+			if issuer != "" {
+				ingress[in.Annotations] = map[string]any{IssuerAnnotation: issuer}
+			}
+		}
+		if in.TLS != "" {
+			own[in.TLS] = "the certificate's names; change ingress.issuer in the stack instead"
+			if issuer != "" {
+				hosts := make([]any, len(p.Hosts))
+				for i, h := range p.Hosts {
+					hosts[i] = h
+				}
+				ingress[in.TLS] = []any{map[string]any{"secretName": name + "-tls", "hosts": hosts}}
+			}
+		}
+	}
+	if r := s.Registry; r != nil {
+		switch {
+		case d.PullSecrets.Value == "":
+			bad("registry: the chart's description names no chart value for image pull Secrets (pullSecrets.value), so the cluster could not be told to use this sign-in")
+		default:
+			p.PullSecret = name + "-pull"
+			own[d.PullSecrets.Value] = "the image pull Secret"
+		}
+		if s.RegistryHost() == "" {
+			bad("registry.host: name the registry, such as ghcr.io; only an oci:// release says it by itself")
+		}
+		for field, ref := range map[string]string{"username": r.Username, "password": r.Password} {
+			if !IsReference(ref) || strings.HasPrefix(ref, "secret:") {
+				bad("registry.%s: give a credential reference (env:NAME or file:/path), never the value", field)
+			}
+		}
+	}
 	for _, n := range sortedKeys(eff.Needs) {
 		if b := eff.Needs[n].Bundled; b != nil {
 			own[b.Value] = "whether the chart runs its own " + eff.Needs[n].Type
@@ -333,7 +456,10 @@ func (d *Description) Plan(name string, s Stack) *Deployment {
 	}
 	for _, path := range sortedKeys(s.Values) {
 		if what, ok := own[path]; ok {
-			bad("values.%s: Differently sets this (%s); change needs.%s instead", path, what, needFor(eff, path))
+			if strings.HasPrefix(what, "whether") {
+				what += "; change needs." + needFor(eff, path) + " instead"
+			}
+			bad("values.%s: Differently sets this (%s)", path, what)
 			continue
 		}
 		if !pathForm.MatchString(path) {
@@ -351,6 +477,12 @@ func (d *Description) Plan(name string, s Stack) *Deployment {
 	}
 	if d.Secret.Value != "" {
 		values[d.Secret.Value] = ValueUse{Path: d.Secret.Value, Value: p.Secret, From: "Differently"}
+	}
+	for _, path := range sortedKeys(ingress) {
+		values[path] = ValueUse{Path: path, Value: ingress[path], From: "Differently"}
+	}
+	if p.PullSecret != "" {
+		values[d.PullSecrets.Value] = ValueUse{Path: d.PullSecrets.Value, Value: []any{map[string]any{"name": p.PullSecret}}, From: "Differently"}
 	}
 	for _, path := range sortedKeys(values) {
 		p.Values = append(p.Values, values[path])
@@ -457,6 +589,10 @@ type Connection struct {
 
 	// What a sandboxes need hands out instead.
 	Key, Organization, Project, Template string
+
+	// What an objectStorage need hands out instead: a bucket that speaks
+	// the S3 protocol.
+	Endpoint, Bucket, Region, AccessKey, SecretKey string
 }
 
 // ParseConnection reads a connection URL such as
@@ -510,6 +646,16 @@ func (c Connection) Field(name string) (string, error) {
 		return c.Project, nil
 	case "template":
 		return c.Template, nil
+	case "endpoint":
+		return c.Endpoint, nil
+	case "bucket":
+		return c.Bucket, nil
+	case "region":
+		return c.Region, nil
+	case "accessKey":
+		return c.AccessKey, nil
+	case "secretKey":
+		return c.SecretKey, nil
 	}
 	return "", fmt.Errorf("a need gives no %s", name)
 }

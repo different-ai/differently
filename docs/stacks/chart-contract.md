@@ -197,12 +197,14 @@ update:
 | `release` | The application's name. |
 | `secret.value` | The chart value that takes the name of an existing Secret. |
 | `secret.keys` | Each key the chart reads from that Secret, and where it comes from. |
-| `needs.<name>` | Something the application needs: `type` is `mysql`, `postgres`, `redis` or `sandboxes`; `version` is the one it is tested with; `optional: true` when it runs without; `bundled.value` when the chart can run its own. |
+| `needs.<name>` | Something the application needs: `type` is `mysql`, `postgres`, `redis`, `objectStorage` or `sandboxes`; `version` is the one it is tested with; `optional: true` when it runs without; `bundled.value` when the chart can run its own. |
 | `inputs.<name>` | What the person installing must say, with the `description` they will read. `example` is what the check renders with. |
 | `addresses.<name>` | A public name the application answers on. The first has no `subdomain`. |
 | `values` | Chart values by dotted path, set as written or from one of the forms below. |
 | `profiles.<name>` | What `evaluation`, `small` or `production` changes: more chart `values`, and the optional `needs` that size cannot do without. |
 | `parts.<name>` | An optional piece: its own `values`, `keys`, `needs`, `inputs` and `addresses`, and the parts it `requires`. |
+| `ingress.class` | The chart value that takes the IngressClass name. With `ingress.annotations` (a map) and `ingress.tls` (the Ingress's `tls` list), it lets Differently give every application the cluster's own way in and a certificate. Left out by a chart nobody reaches from outside. |
+| `pullSecrets.value` | The chart value that takes the image pull Secrets, as Kubernetes writes the list: `[{name: NAME}]`. Left out by a chart whose images are public. |
 | `update.from` | The oldest installed version that may update to this chart, as `">=1.0.0"`. |
 | `update.migration.rolling` | `true` when the previous version's code works on the migrated schema, so old and new pods may serve side by side. |
 | `update.migration.reversible` | `true` when the migration can be undone without restoring a snapshot. |
@@ -216,6 +218,7 @@ A chart value or a Secret key comes from one of these:
 | `{address: NAME}` | That address as a URL; with `field: host`, the host name alone. | `values`, `secret.keys` |
 | `{need: NAME}` | The need's whole connection, as a URL. | `secret.keys` |
 | `{need: NAME, field: host}` | One part of it: `host`, `port`, `database`, `tls` in `values`; `username`, `password`, `url`, `caCertificate` in `secret.keys` only, because they are or carry a secret. | both |
+| `{need: NAME, field: bucket}` | For an `objectStorage` need, a bucket that speaks the S3 protocol: `endpoint`, `bucket`, `region` in `values` or `secret.keys`; `accessKey`, `secretKey` in `secret.keys` only. It has no single URL, so a field is always named. | both |
 | `{generate: 32-bytes, rotate: restart}` | A random value made once. `rotate: restart` means it is safe to replace and the pods restart; `rotate: never` means replacing it loses data, so nothing ever will. | `secret.keys` |
 | nothing, or `{optional: true}` | The person installing supplies the key, as a credential reference under their stack's `secrets`; with `optional`, the application runs without it. | `secret.keys` |
 
@@ -226,6 +229,18 @@ key that takes its connection, an application with a database must say
 chart. Then each input and address is set to a made-up value, and the check
 fails for a chart value that changes nothing in the render: a misspelt path
 is silent in Helm.
+
+When the file has an `ingress` block, the chart is rendered with a made-up
+ingress class, issuer annotation and certificate. Every Ingress must name
+that class; when `annotations` and `tls` are named, every Ingress must carry
+them, and its `tls` must list each name it routes. No Service may be of type
+`LoadBalancer`: that is a second way in, beside the cluster's ingress
+controller, with no certificate.
+
+When the file names `pullSecrets.value`, the chart is rendered with a
+made-up image pull Secret and **every pod must carry it**, the migration
+Job and any other hook or test included. A pod without it cannot pull from
+a private registry, and the install stops at that pod.
 
 Both `rolling` and `reversible` must be stated because the careful answer
 differs by application and a wrong guess loses data. When you do not know,
