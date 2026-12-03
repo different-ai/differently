@@ -663,3 +663,23 @@ It creates the namespace `stackcheck` and deletes it at the end.
 Two runs on one machine need a port and a cluster name each:
 `PORT=18940 CLUSTER=stacks-check-2 make stacks-check`. The check stops when
 another server already answers on its port.
+
+## Control outbound traffic from application pods
+
+Set `egress` on a stack in `differently.yaml` to manage a Kubernetes NetworkPolicy. Use `scope: pods` with labels from the application's pod template. In a dedicated application namespace, `scope: namespace` selects every pod, including migration jobs and in-cluster databases. This example lets the selected pods query cluster DNS and reach an HTTPS endpoint.
+
+```yaml
+egress:
+  scope: pods
+  podLabels: {app.kubernetes.io/component: web}
+  allow:
+    - {namespace: kube-system, podLabels: {k8s-app: kube-dns}, protocol: UDP, port: 53}
+    - {namespace: kube-system, podLabels: {k8s-app: kube-dns}, protocol: TCP, port: 53}
+    - {cidr: 192.0.2.24/32, port: 443}
+```
+
+Replace the example IP and selectors with the application's actual destinations and labels. An external IPv4 or IPv6 prefix permits that address range. A namespace rule permits pods in that namespace and can narrow the destination with `podLabels`. An empty `allow: []` grants no outbound connections through this policy. Include required database, cache, sandbox API and DNS destinations explicitly.
+
+`differently diff -f differently.yaml` shows the scope and proposed destinations. `differently apply -f differently.yaml` creates the policy before starting the application, or updates it at the reviewed Kubernetes resource version. Changing only egress leaves the Helm release at its current revision. Removing the field from the file leaves the last installed policy in place. To retire it, remove the field and explicitly delete the `differently-egress` NetworkPolicy in that namespace after reviewing the effect.
+
+Kubernetes NetworkPolicies require a network plugin that enforces them. Other policies selecting the same pods may allow additional destinations. The API accepting an object establishes that it was installed. Verify traffic from a selected application pod to an allowed and a denied endpoint on the target cluster. Domain-name rules, NAT addresses, and cloud firewall rules belong to the cluster or provider. [Kubernetes NetworkPolicy behavior](https://kubernetes.io/docs/concepts/services-networking/network-policies/)

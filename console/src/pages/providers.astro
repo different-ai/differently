@@ -19,7 +19,7 @@ const behind = [...providers].sort((a, b) => a.name.localeCompare(b.name));
     <h2 class="section-title">Your pools</h2>
     <div id="list"></div>
     <p class="table-note">
-      Spend is an estimate from each pool's prices and how long its sandboxes ran. It is not an invoice.
+      Recorded cost uses the full runtime of sandboxes overlapping this calendar month. Pools with a budget also report their monthly spend estimate.
       Registering a managed provider does not authorize its use: work reaches it only when placement policy allows external placement.
     </p>
   </section>
@@ -89,6 +89,7 @@ const behind = [...providers].sort((a, b) => a.name.localeCompare(b.name));
       <fieldset class="group">
         <legend>Prices</legend>
         <p class="hint">What a sandbox costs on this pool, per hour. Differently estimates spend from these figures. It does not read them from the provider.</p>
+        <label class="field"><span>Currency</span><input name="currency" type="text" placeholder="e.g. USD" /></label>
         <div class="grid-4">
           <label class="field"><span>Per vCPU</span><input type="number" name="cpuHour" min="0" step="any" inputmode="decimal" placeholder="0" /></label>
           <label class="field"><span>Per GiB of memory</span><input type="number" name="memoryGiBHour" min="0" step="any" inputmode="decimal" placeholder="0" /></label>
@@ -104,7 +105,7 @@ const behind = [...providers].sort((a, b) => a.name.localeCompare(b.name));
       <fieldset class="group">
         <legend>Monthly budget</legend>
         <div class="grid-2">
-          <label class="field"><span>Budget, in dollars a month</span>
+          <label class="field"><span>Budget per month in pool currency</span>
             <input type="number" name="budget" id="m-budget" min="0" step="any" inputmode="decimal" placeholder="No budget" />
             <small id="m-budget-note"></small>
           </label>
@@ -143,10 +144,11 @@ const behind = [...providers].sort((a, b) => a.name.localeCompare(b.name));
   import { markURL } from '../lib/marks';
   import {
     PRICES_READ_LABEL, addRoute, attestationValid, budgetView, costText, entryFor, hasPrices, listCost, monthStart,
-    priceState, providers, sameCost, search, slotText, stated, supportLabel, tags, totalsOf, usd,
+    priceState, providers, sameCost, search, slotText, stated, supportLabel, tags, totalsOf,
   } from '../lib/catalog';
   import type { KindKey, Provider } from '../lib/catalog';
-  import type { Attestation, CostModel, CreatePoolParams, Pool, UpdatePoolParams } from '@differently/sdk';
+  import { formatEstimate } from '../../../internal/dashboard/static/usage.js';
+  import type { Attestation, CostModel, CreatePoolParams, Pool, UpdatePoolParams, UsageReport, UsageLine } from '@differently/sdk';
 
   const c = client();
   const kinds = providerKinds.map((k) => k.kind);
@@ -157,8 +159,8 @@ const behind = [...providers].sort((a, b) => a.name.localeCompare(b.name));
   const billed: Record<Provider['billing'], string> = { wall: 'billed while it runs', usage: 'billed on the CPU it uses', tier: 'sold in bundled sizes', infra: 'runs on your infrastructure' };
 
   let pools: Pool[] = [];
-  /** This month's estimated cost by pool, from the usage report: the server reports spend only for pools with a budget. */
-  let usage: Record<string, number> = {};
+  let recorded: UsageReport | null = null;
+  let usage = new Map<string, UsageLine>();
 
   const mark = (p: Provider | undefined, cls = 'pmark'): HTMLElement => {
     const url = markURL(p?.logo);
@@ -169,13 +171,13 @@ const behind = [...providers].sort((a, b) => a.name.localeCompare(b.name));
 
   function renderTotals() {
     if (!pools.length) return mount('#totals');
-    const t = totalsOf(pools, usage);
-    const priced = pools.length - t.unpriced;
+    const t = totalsOf(pools);
     const stat = (label: string, value: string, hint: string, tone = '') =>
       el('div', { class: `stat ${tone}` }, el('div', { class: 'label' }, label), el('div', { class: 'value' }, value), el('div', { class: 'hint' }, hint));
     mount('#totals', el('div', { class: 'stats money' },
-      stat('Estimated spend this month', usd(t.spent), t.unpriced ? `${plural(priced, 'pool')} with prices, ${t.unpriced} without` : `From the prices of ${plural(priced, 'pool')}`),
-      stat('Monthly budgets', t.withBudget ? usd(t.budgeted) : 'None', t.withBudget ? `On ${t.withBudget} of ${plural(pools.length, 'pool')}` : 'No pool has a budget'),
+      stat('Recorded cost', recorded && recorded.total.sandboxes > 0 && !t.unpriced ? formatEstimate(recorded.total) : '—',
+        t.unpriced ? `${plural(t.unpriced, 'pool')} missing rates or currency` : 'Lifetime usage of records overlapping this month'),
+      stat('Monthly budgets', t.withBudget ? t.budgeted ?? 'See pools' : 'None', t.withBudget ? `On ${t.withBudget} of ${plural(pools.length, 'pool')}` : 'No pool has a budget'),
       stat('At their budget', String(t.reached), t.reached ? 'They take no new sandboxes this month' : 'No pool has used up its budget', t.reached ? 'warn' : ''),
       stat('External, no budget', String(t.externalOpen), t.externalOpen ? 'Spend there has no ceiling' : 'Every external pool has a ceiling', t.externalOpen ? 'warn' : ''),
     ));
@@ -183,7 +185,7 @@ const behind = [...providers].sort((a, b) => a.name.localeCompare(b.name));
 
   function poolRow(p: Pool): HTMLElement {
     const entry = entryFor(p);
-    const b = budgetView(p, usage[p.name]);
+    const b = budgetView(p, usage.get(p.name));
     const list = listCost(entry);
     const prices = priceState(p, entry);
     const status = !p.enabled ? 'disabled' : p.draining ? 'draining' : p.health?.status ?? 'unknown';
@@ -192,20 +194,20 @@ const behind = [...providers].sort((a, b) => a.name.localeCompare(b.name));
     const priceNote = prices === 'list' ? `${entry!.name}'s list price`
       : prices === 'custom' ? (list ? `Your own. List is ${costText(list)}` : 'Your own')
       : list ? `None set. List is ${costText(list)}` : 'None set, so spend cannot be estimated';
-    const budgetNote = { none: 'No budget', ok: 'Within its budget', near: 'Close to its budget', reached: 'Budget reached: no new sandboxes' }[b.state];
+    const budgetNote = { unknown: 'No spend reading', none: 'No budget', ok: 'Within its budget', near: 'Close to its budget', reached: 'Budget reached: no new sandboxes' }[b.state];
     return el('div', { class: 'prow' },
       el('div', { class: 'p-id' }, mark(entry),
         el('div', {},
           el('div', { class: 'p-name' }, p.name, badge(status)),
-          el('div', { class: 'p-sub' }, [entry?.name ?? p.adapter, p.trust, p.region, p.released ? `${p.active} active, ${p.released} paused` : `${p.active} active`].filter(Boolean).join(' · ')))),
+          el('div', { class: 'p-sub' }, [entry?.name ?? p.adapter, p.trust, p.region, p.released ? `${p.active} slots occupied, ${p.released} paused without a slot` : `${p.active} slots occupied`].filter(Boolean).join(' · ')))),
       el('div', { class: 'p-cell' },
         el('div', { class: 'p-label' }, 'Prices'),
         el('div', { class: 'p-value mono' }, costText(p.costModel) || '—'),
         el('div', { class: 'p-note' }, priceNote)),
       el('div', { class: 'p-cell' },
-        el('div', { class: 'p-label' }, 'This month'),
+        el('div', { class: 'p-label' }, b.limit ? 'This month' : 'Recorded cost'),
         el('div', { class: 'p-value' }, b.text),
-        b.limit ? el('div', { class: `meter ${b.state}`, role: 'img', 'aria-label': `${Math.round(b.share * 100)}% of the budget` }, el('i', { style: `width:${(b.share * 100).toFixed(1)}%` })) : null,
+        b.limit && b.spent !== undefined ? el('div', { class: `meter ${b.state}`, role: 'img', 'aria-label': `${Math.round(b.share * 100)}% of the budget` }, el('i', { style: `width:${(b.share * 100).toFixed(1)}%` })) : null,
         el('div', { class: `p-note ${b.state === 'reached' || b.state === 'near' ? 'warn' : ''}` }, budgetNote)),
       el('div', { class: 'p-cell' },
         el('div', { class: 'p-label' }, 'Attestations'),
@@ -230,7 +232,8 @@ const behind = [...providers].sort((a, b) => a.name.localeCompare(b.name));
         c.usage.get({ from: monthStart(new Date()), groupBy: 'pool' }).catch(() => null),
       ]);
       pools = list;
-      usage = Object.fromEntries((report?.lines ?? []).map((l) => [l.key, l.estimatedCost]));
+      recorded = report;
+      usage = new Map((report?.lines ?? []).map((l) => [l.key, l]));
       return pools.length
         ? el('div', { class: 'prows' }, ...pools.map(poolRow))
         : empty('No providers yet. Add OpenSandbox, a managed provider from the catalog below, or a plugin.', ['server']);
@@ -372,7 +375,8 @@ const behind = [...providers].sort((a, b) => a.name.localeCompare(b.name));
   function costFrom(form: HTMLFormElement): CostModel {
     const cost: CostModel = {};
     for (const k of RATES) { const v = num(form, k); if (v > 0) cost[k] = v; }
-    if (hasPrices(cost)) cost.currency = current?.costModel?.currency || 'USD';
+    const currency = field(form, 'currency');
+    if (currency) cost.currency = currency;
     return cost;
   }
   const dateOf = (iso?: string): string => (iso && !iso.startsWith('0001-') ? iso.slice(0, 10) : '');
@@ -469,6 +473,7 @@ const behind = [...providers].sort((a, b) => a.name.localeCompare(b.name));
   byId('m-use-list').addEventListener('click', () => {
     const list = listCost(current && entryFor(current));
     if (!list) return;
+    (manage.form.elements.namedItem('currency') as HTMLInputElement).value = list.currency || '';
     for (const k of RATES) if (k !== 'diskGiBHour') (manage.form.elements.namedItem(k) as HTMLInputElement).value = list[k] ? String(list[k]) : '';
     syncManage();
   });
@@ -482,15 +487,16 @@ const behind = [...providers].sort((a, b) => a.name.localeCompare(b.name));
     byId('m-name').textContent = `Manage ${p.name}`;
     mount('#m-mark', mark(entry, 'pmark small'));
     byId('m-config').hidden = !fromFile;
+    (form.elements.namedItem('currency') as HTMLInputElement).value = p.costModel?.currency ?? '';
     for (const k of RATES) (form.elements.namedItem(k) as HTMLInputElement).value = p.costModel?.[k] ? String(p.costModel[k]) : '';
     budgetInput.value = p.budget?.monthly ? String(p.budget.monthly) : '';
     budgetInput.disabled = fromFile;
     (form.elements.namedItem('maxConcurrency') as HTMLInputElement).value = p.maxConcurrency ? String(p.maxConcurrency) : '';
     (form.elements.namedItem('enabled') as HTMLInputElement).checked = p.enabled;
-    byId('m-spent').textContent = budgetView(p, usage[p.name]).text;
+    byId('m-spent').textContent = p.budget?.monthly ? budgetView(p).text : 'No monthly budget';
 
     const list = listCost(entry);
-    byId('m-list').hidden = !list;
+    byId('m-list').hidden = !list || (!!p.costModel?.currency && p.costModel.currency !== list.currency);
     if (list && entry) {
       const used = entry.rates!.basis === 'used' ? ' It bills only what a sandbox uses, so spend estimated from these rates is an upper bound.' : '';
       mount('#m-list-text', `${entry.name}'s list price is ${costText(list)}, read on ${PRICES_READ_LABEL}.${used}${entry.rates!.note ? ` ${entry.rates!.note}` : ''} `,

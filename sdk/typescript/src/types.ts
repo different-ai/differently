@@ -264,6 +264,7 @@ export interface CandidateEvaluation {
   unmetPreferences?: SandboxCapability[];
   hasCapacity: boolean;
   estimatedCostPerHour: number;
+  costCurrency?: string;
   rank?: number;
   reasons?: string[];
 }
@@ -761,6 +762,14 @@ export interface AuditVerifyResult {
   headHash?: string;
 }
 
+export interface PoolUsageDetails {
+  running: number;
+  /** Requested resources of currently running sandboxes in this usage row. */
+  resources: Resources;
+  hourlyEstimate: number;
+  costModel?: CostModel;
+}
+
 export interface UsageLine {
   key: string;
   sandboxes: number;
@@ -769,6 +778,9 @@ export interface UsageLine {
   runSeconds: number;
   queueSeconds: number;
   estimatedCost: number;
+  /** Set when all records have configured rates in one currency. */
+  costCurrency?: string;
+  poolDetails?: PoolUsageDetails;
 }
 
 export interface UsageReport {

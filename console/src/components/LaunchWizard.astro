@@ -53,7 +53,7 @@ import Icon from './Icon.astro';
   import { MAX_PER_POOL, MAX_TOTAL, STEPS, capTotals, choicesOf, clampCount, planOf, poolsOf, reviewRow, runLimited, sharedLimit, sizeOf, summarize, totalsOf, verdictOf } from '../lib/launch';
   import type { Outcome, Plan, PoolChoice, ReviewRow, Step } from '../lib/launch';
   import { client, entryPage } from '../lib/connection';
-  import { money } from '../lib/routing';
+  import { amount } from '../../../internal/dashboard/static/usage.js';
   import { el, message, mount, toast } from '../lib/ui';
 
   const c = client();
@@ -203,7 +203,7 @@ import Icon from './Icon.astro';
 
   function poolRow(ch: PoolChoice): HTMLElement {
     const sub = ch.trust === 'private' ? 'private' : 'external';
-    const cost = el('div', { class: 'lcost mono' }, ch.hourly > 0 ? `${money(ch.hourly)}/h each` : '');
+    const cost = el('div', { class: 'lcost mono' }, ch.currency ? `${amount(ch.hourly, ch.currency)}/h each` : '');
     const head = el('div', {}, el('div', { class: 'ln' }, ch.pool, el('span', { class: 'ls' }, sub)), el('div', { class: 'lnote' }, ch.note));
     if (mode === 'auto') return el('div', { class: `lrow auto ${ch.open ? '' : 'shut'}` }, head, cost);
     const input = el('input', { type: 'number', min: 0, max: MAX_PER_POOL, step: 1, value: counts[ch.pool] ?? 0, inputmode: 'numeric', 'aria-label': `Sandboxes on ${ch.pool}`, disabled: !ch.open });
@@ -259,10 +259,10 @@ import Icon from './Icon.astro';
   }
 
   /** What the plan would cost, from the pools' prices. Placement's choice is priced at its first pool. */
-  function costLine(now: number, all: number, rows: ReviewRow[]): string {
+  function costLine(now: number, all: number, rows: ReviewRow[], currency: string): string {
     const first = rows.find((r) => !r.pool)?.placedOn;
     const basis = first ? ` Priced at ${first}'s rate; any that go to another pool are billed at that pool's rate.` : " Estimates from the pools' prices.";
-    const head = now > 0 ? `About ${money(now)} per hour for those that start now, ${money(all)} once every accepted sandbox runs.` : `Nothing would start now; about ${money(all)} per hour once every accepted sandbox runs.`;
+    const head = now > 0 ? `About ${amount(now, currency)} per hour for those that start now, ${amount(all, currency)} once every accepted sandbox runs.` : `Nothing would start now; about ${amount(all, currency)} per hour once every accepted sandbox runs.`;
     return head + basis;
   }
 
@@ -288,9 +288,9 @@ import Icon from './Icon.astro';
           el('td', {}, String(row.count)),
           el('td', {}, cell(row.accepted, row.count)),
           el('td', {}, cell(row.startNow, row.accepted)),
-          el('td', { class: 'mono' }, row.hourly > 0 ? money(row.hourly) : '—'),
+          el('td', { class: 'mono' }, row.currency ? amount(row.hourly, row.currency) : '—'),
           el('td', { class: row.refusal ? 'bad' : 'muted' }, row.refusal || row.waits))))),
-      ...(t.hourlyAll > 0 ? [el('p', { class: 'wz-cost' }, costLine(t.hourlyNow, t.hourlyAll, rows))] : []),
+      ...(t.currency ? [el('p', { class: 'wz-cost' }, costLine(t.hourlyNow, t.hourlyAll, rows, t.currency))] : t.accepted ? [el('p', { class: 'wz-cost' }, 'A plan estimate requires a price in the same currency for every pool in the plan.')] : []),
       el('p', { class: 'muted wz-small' }, 'This is a preview, not a reservation. Room and quotas can change before the sandboxes are created, and each request is checked again then.'));
   }
 

@@ -23,7 +23,7 @@
 .ds-pill { display: inline-flex; align-items: center; font-size: 12px; line-height: 1.4; font-weight: 600; border-radius: 99px; padding: 3px 10px; color: var(--ds-muted); background: color-mix(in srgb, currentColor 9%, transparent); }
 .ds-service .ds-pill { min-width: 72px; justify-content: center; margin-left: 8px; }
 .ds-pill.good { color: var(--ok, var(--accent, #007358)); } .ds-pill.bad { color: var(--danger, var(--bad, #b42318)); } .ds-pill.warn { color: var(--warn, #9c5800); }
-.ds-facts { margin: 4px 0 16px; display: grid; grid-template-columns: max-content minmax(0,1fr); gap: 7px 22px; font-size: 13px; }
+.ds-facts { margin: 4px 0 16px; display: grid; grid-template-columns: fit-content(42%) minmax(0,1fr); gap: 7px 22px; font-size: 13px; }
 .ds-service .ds-facts { margin-left: 61px; }
 .ds-facts dt, .ds-stats dt { color: var(--ds-muted); } .ds-facts dd { margin: 0; overflow-wrap: anywhere; }
 .ds-caret { display: inline-block; width: 7px; height: 7px; border: solid var(--ds-muted); border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); margin-right: 5px; flex-shrink: 0; }
@@ -33,7 +33,7 @@ details[open] > summary > .ds-caret { transform: rotate(135deg); }
 .ds-stats > div { padding: 0 clamp(14px, 1.6vw, 24px); min-width: 0; }
 .ds-stats > div + div { border-left: 1px solid var(--ds-line); }
 .ds-stats dt { font-size: 13px; font-weight: 550; }
-.ds-stats dd { margin: 5px 0 0; font-size: 29px; line-height: 1.15; font-weight: 620; letter-spacing: -.035em; font-variant-numeric: tabular-nums; }
+.ds-stats dd { margin: 5px 0 0; font-size: clamp(20px, 2.2vw, 29px); overflow-wrap: anywhere; line-height: 1.15; font-weight: 620; letter-spacing: -.035em; font-variant-numeric: tabular-nums; }
 .ds-stats .ds-stat-detail { margin-top: 6px; color: var(--ds-muted); font-size: 12px; font-weight: 400; letter-spacing: 0; line-height: 1.5; overflow-wrap: anywhere; }
 .ds-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 320px),1fr)); gap: 16px; align-items: start; }
 .ds-pool { padding: 18px; min-width: 0; } .ds-pool h3 { font-size: 15px; margin: 0; overflow-wrap: anywhere; } .ds-pool .ds-pill { margin-left: auto; }
@@ -41,8 +41,12 @@ details[open] > summary > .ds-caret { transform: rotate(135deg); }
 .ds-pool-head { gap: 9px; }
 .ds-pool p { color: var(--ds-muted); margin: 6px 0 17px; font-size: 13px; overflow-wrap: anywhere; }
 .ds-load { justify-content: space-between; font-size: 13px; } .ds-load span + span { color: var(--ds-muted); }
-.ds-pool progress { display: block; width: 100%; height: 6px; margin-top: 7px; border: none; border-radius: 9px; overflow: hidden; background: var(--ds-line); color: var(--ok, var(--accent)); accent-color: var(--ok, var(--accent)); }
-.ds-pool progress::-webkit-progress-bar { background: var(--ds-line); } .ds-pool progress::-webkit-progress-value { background: var(--ok, var(--accent)); }
+.ds-meter { --ds-fill: var(--ok, var(--accent, #007557)); display: block; width: 100%; height: 7px; margin-top: 7px; appearance: none; border: 0; border-radius: 6px; background: var(--ds-line); color: var(--ds-fill); overflow: hidden; }
+.ds-meter::-webkit-meter-bar { height: 7px; border: 0; border-radius: 6px; background: var(--ds-line); }
+.ds-meter::-webkit-meter-optimum-value { background: var(--ds-fill); border-radius: 6px; }
+.ds-meter::-moz-meter-bar { background: var(--ds-fill); border-radius: 6px; }
+.ds-stats .ds-meter-cell { margin-top: 6px; }
+.ds-stats .ds-meter-cell .ds-meter { margin: 0; }
 .ds-pool details { border-top: 1px solid var(--ds-line); margin-top: 14px; padding-top: 9px; }
 .ds-pool summary { min-height: 24px; font-size: 13px; } .ds-pool .ds-facts { margin: 12px 0 0; }
 .ds-message { padding: 14px 16px; color: var(--ds-muted); }
@@ -59,3 +63,22 @@ details[open] > summary > .ds-caret { transform: rotate(135deg); }
   .ds-service summary { flex-wrap: wrap; gap: 8px; } .ds-role { order: 1; flex-basis: 100%; padding-left: 40px; font-size: 12px; } .ds-service .ds-pill { margin-left:auto; }
   .ds-service .ds-facts { margin-left: 12px; }
 }
+
+.deployment-summary .ds-explanation { margin: 10px 0; color: var(--ds-muted); font-size: 13px; }
+.ds-explanation summary { display: flex; align-items: center; gap: 8px; min-height: 28px; font-weight: 550; }
+.ds-explanation summary:not(:has(.ds-caret)) { display: list-item; list-style: disclosure-closed inside; }
+.ds-explanation[open] summary:not(:has(.ds-caret)) { list-style-type: disclosure-open; }
+.ds-explanation h3 { font-size: 14px; margin: 10px 0 0; color: var(--fg, inherit); }
+.ds-explanation p { max-width: 76ch; margin: 5px 0 8px; }
+.ds-explanation dt { overflow-wrap: anywhere; }
+.ds-usage-controls { display: flex; flex-wrap: wrap; gap: 12px 20px; margin-top: 22px; }
+.ds-usage-controls label { display: grid; gap: 4px; color: var(--ds-muted); font-size: 13px; }
+.ds-usage-controls select { padding: 6px 9px; min-height: 36px; border: 1px solid var(--ds-line); border-radius: 6px; background: var(--ds-surface); color: var(--fg, inherit); font: inherit; }
+.ds-window { max-width: 78ch; color: var(--ds-muted); margin: 14px 0; }
+.ds-usage-table { max-width: 100%; overflow-x: auto; border: 1px solid var(--ds-line); border-radius: 8px; }
+.ds-usage-table table { border: 0; width: 100%; border-collapse: collapse; text-align: right; font-variant-numeric: tabular-nums; }
+.ds-usage-table th, .ds-usage-table td { padding: 9px 12px; font-weight: 400; border: 0; text-align: right; }
+.ds-usage-table thead th, .ds-usage-table tfoot th, .ds-usage-table tfoot td { font-weight: 600; }
+.ds-usage-table thead th { white-space: nowrap; color: var(--ds-muted); background: var(--rail, var(--ds-surface)); }
+.ds-usage-table tr > :first-child { text-align: left; }
+.ds-usage-table tbody tr, .ds-usage-table tfoot { border-top: 1px solid var(--ds-line); }

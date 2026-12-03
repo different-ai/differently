@@ -123,6 +123,7 @@ class _CandidateRequired(TypedDict):
 
 
 class CandidateEvaluation(_CandidateRequired, total=False):
+    costCurrency: str
     rank: int
     unmetPreferences: List[str]
     reasons: List[str]
@@ -587,7 +588,17 @@ class AuditVerifyResult(_AuditVerifyRequired, total=False):
     headHash: str
 
 
-class UsageLine(TypedDict):
+class _PoolUsageRequired(TypedDict):
+    running: int
+    resources: Resources
+    hourlyEstimate: float
+
+
+class PoolUsageDetails(_PoolUsageRequired, total=False):
+    costModel: CostModel
+
+
+class _UsageLineRequired(TypedDict):
     key: str
     sandboxes: int
     cpuSeconds: float
@@ -595,6 +606,11 @@ class UsageLine(TypedDict):
     runSeconds: float
     queueSeconds: float
     estimatedCost: float
+
+
+class UsageLine(_UsageLineRequired, total=False):
+    costCurrency: str
+    poolDetails: PoolUsageDetails
 
 
 # Functional form because "from" is a Python keyword.

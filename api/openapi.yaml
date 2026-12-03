@@ -1184,6 +1184,7 @@ components:
               eligible: { type: boolean }
               hasCapacity: { type: boolean }
               estimatedCostPerHour: { type: number }
+              costCurrency: { type: string, description: Configured currency when the pool has rates }
               rank: { type: integer }
               unmetPreferences: { type: array, items: { type: string } }
               reasons: { type: array, items: { type: string } }
@@ -1383,7 +1384,31 @@ components:
         total: { $ref: "#/components/schemas/UsageLine" }
     UsageLine:
       type: object
-      properties: { key: { type: string }, sandboxes: { type: integer }, cpuSeconds: { type: number }, memoryGiBSeconds: { type: number }, runSeconds: { type: number }, queueSeconds: { type: number }, estimatedCost: { type: number } }
+      properties:
+        key: { type: string }
+        sandboxes: { type: integer }
+        cpuSeconds: { type: number }
+        memoryGiBSeconds: { type: number }
+        runSeconds: { type: number, description: Lifetime runtime for records overlapping the selected window }
+        queueSeconds: { type: number }
+        estimatedCost: { type: number }
+        costCurrency: { type: string, description: Present when all records have configured rates in the same currency }
+        poolDetails:
+          type: object
+          description: Returned on pool rows. Current running figures cover the selected sandbox records.
+          required: [running, resources, hourlyEstimate]
+          properties:
+            running: { type: integer }
+            resources: { $ref: "#/components/schemas/Resources" }
+            hourlyEstimate: { type: number }
+            costModel:
+              type: object
+              properties:
+                currency: { type: string }
+                cpuHour: { type: number }
+                memoryGiBHour: { type: number }
+                diskGiBHour: { type: number }
+                sandboxHour: { type: number }
     AuditEvent:
       type: object
       properties:

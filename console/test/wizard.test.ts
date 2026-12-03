@@ -65,3 +65,11 @@ test('the whole batch caps what the pools accept together', () => {
   assert.equal(capTotals(same, undefined), same);
   assert.equal(capTotals(same, preview({ count: 4, accepted: 4 })), same);
 });
+
+test('a launch aggregate needs one known currency across all accepted previews', () => {
+  const base = reviewRow('', 1, preview({}));
+  const row = { ...base, currency: 'EUR' };
+  assert.equal(totalsOf([row, row]).currency, 'EUR');
+  assert.equal(totalsOf([row, { ...row, currency: 'USD' }]).currency, undefined);
+  assert.equal(totalsOf([row, { ...row, currency: undefined }]).currency, undefined);
+});
