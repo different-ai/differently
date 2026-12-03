@@ -47,10 +47,10 @@ Apache-2.0, fully self-hosted, no telemetry. Built by the
   <br><sub>▶ <a href="https://different-ai.github.io/differently/media/differently-intro.mp4">Watch the 36-second intro</a></sub>
 </p>
 
-> **Pre-release ([`v0.1.0-rc.3`](https://github.com/different-ai/differently/releases)).**
-> The third release candidate covers provider-neutral placement, portable
-> workspaces, the Helm install wizard (now able to create a cluster) and
-> local-first sandbox access, with nothing to start by hand on a laptop.
+> **Pre-release ([`v0.1.0-rc.4`](https://github.com/different-ai/differently/releases)).**
+> This candidate includes application stacks, managed storage, and a local
+> console. To try an application deployment, start with the
+> [OpenWork guide](docs/guides/openwork.md).
 > See the [release readiness record](docs/release/v0.1.0-readiness.md) for
 > verified configurations and remaining stable release checks.
 
