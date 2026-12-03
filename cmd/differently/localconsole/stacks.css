@@ -1,0 +1,30 @@
+#stacks { max-width: 860px; }
+.stack { border: 1px solid var(--line); border-radius: 10px; background: var(--card); padding: clamp(14px, 3vw, 24px); margin: 18px 0; }
+.stack h2 { margin: 0 0 12px; font-size: 19px; } .stack h2 .tag { font-weight: 500; margin-left: 6px; }
+.stack h3 { margin: 22px 0 8px; font-size: 15px; } .stack h4 { margin: 14px 0 4px; font-size: 13px; }
+.stack-facts { align-items: baseline; gap: 8px 16px; }
+.stack-facts dd { overflow-wrap: anywhere; }
+.stack label.check { display: inline-flex; align-items: center; gap: 7px; font-weight: 400; }
+.stack-update { border-left: 3px solid var(--warn); padding: 6px 12px; }
+.stack-needs { list-style: none; padding: 0; margin: 0; }
+.stack-need { border-top: 1px solid var(--line); padding: 10px 0; }
+.stack-need-line { display: grid; grid-template-columns: 90px 1fr auto; gap: 12px; align-items: start; }
+.stack-editor { margin: 12px 0 4px 102px; padding: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); display: grid; gap: 10px; }
+.stack-how { display: grid; gap: 10px; margin-left: 24px; } .stack-how[hidden] { display: none; }
+.stack-field { display: grid; grid-template-columns: 150px minmax(0, 260px); gap: 3px 12px; align-items: center; }
+.stack-field label, .stack-field > span { font-weight: 500; }
+.stack-field small { grid-column: 2 / -1; color: var(--muted); max-width: 60ch; }
+.stack-field input[type=checkbox] { justify-self: start; width: 16px; height: 16px; accent-color: var(--accent); }
+.stack-more { margin-top: 10px; }
+.stack-review, .stack-run { border-top: 1px solid var(--line); margin-top: 16px; }
+.stack-review ul, .stack-run ol { margin: 4px 0; padding-left: 20px; }
+.stack-refused { border-left-color: var(--bad); } .stack-fix { font-weight: 550; }
+.stack-forever li { color: var(--warn); }
+.stack-steps li { padding: 3px 0; } .stack-steps .stack-state { color: var(--muted); }
+.stack-steps li.done .stack-state { color: var(--accent); } .stack-steps li.failed .stack-state { color: var(--bad); font-weight: 600; }
+.stack-steps li.running .stack-state { color: var(--fg); font-weight: 600; } .stack-steps li.skipped, .stack-steps li.pending { color: var(--muted); }
+.stack button.primary:not(:disabled) { background: var(--accent); color: var(--bg); }
+@media (max-width: 640px) {
+  .stack-need-line { grid-template-columns: 1fr auto; } .stack-need-line > strong { grid-column: 1 / -1; }
+  .stack-editor { margin-left: 0; } .stack-field { grid-template-columns: 1fr; } .stack-field small { grid-column: 1; }
+}

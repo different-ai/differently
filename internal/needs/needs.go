@@ -40,8 +40,10 @@ const (
 type Target struct {
 	Name     string
 	Cloud    string // aws, gcp or azure
-	Account  string
+	Account  string // the AWS account, Google Cloud project or Azure subscription
 	Location string
+	// ResourceGroup is the Azure resource group the needs are created in.
+	ResourceGroup string
 	// CLIProfile is the cloud CLI's profile on this machine (aws --profile).
 	// It is never written into generated files.
 	CLIProfile string
@@ -198,7 +200,7 @@ func (r Request) validate() error {
 	// here, so nothing in them is free text.
 	for _, v := range []struct{ name, value string }{
 		{"account", r.Target.Account}, {"location", r.Target.Location}, {"CLI profile", r.Target.CLIProfile},
-		{"network", r.Network.ID},
+		{"network", r.Network.ID}, {"resource group", r.Target.ResourceGroup},
 	} {
 		if v.value != "" && !idRE.MatchString(v.value) {
 			return refuse("", "The %s %q of target %s is not an identifier.", v.name, v.value, r.Target.Name)
@@ -213,7 +215,7 @@ func (r Request) validate() error {
 }
 
 // idRE is a cloud's own identifier: an account, a region, a resource ID.
-var idRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@+=-]{0,254}$`)
+var idRE = regexp.MustCompile(`^[A-Za-z0-9/][A-Za-z0-9._:/@+=-]{0,511}$`)
 
 // Runner runs a program. Dir is the working directory; env is added to the
 // process environment.

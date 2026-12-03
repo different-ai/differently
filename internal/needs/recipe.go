@@ -73,8 +73,10 @@ type recipe struct {
 	// effects says what a change to an attribute of primaryType does.
 	effects      map[string]Effect
 	irreversible []string
-	summary      func(v values, version string) string
-	creates      func(name string) []Resource
+	// check refuses values that are each valid and cannot go together.
+	check   func(v values, at string) error
+	summary func(v values, version string) string
+	creates func(name string) []Resource
 	// render writes the role's part of main.tf.
 	render func(w *hcl, c renderContext)
 	// providers are the required_providers entries the recipe needs.
@@ -192,6 +194,11 @@ func resolveNeed(req Request, role string) (ResolvedNeed, error) {
 	}
 	if err := r.checkCombination(vals, at); err != nil {
 		return out, err
+	}
+	if r.check != nil {
+		if err := r.check(vals, at); err != nil {
+			return out, err
+		}
 	}
 	out.Version = version
 	out.Product = r.product
