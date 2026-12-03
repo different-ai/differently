@@ -106,7 +106,7 @@ export interface PoolView {
   filled: number;
   more: number;
   load: string;
-  budget?: { spent: number; limit: number; reached: boolean };
+  budget?: { spent: number; limit: number; reached: boolean; currency?: string };
   attestations: string[];
 }
 
@@ -140,8 +140,10 @@ export function poolView(p: Pool, gate: Gate, now: number = Date.now()): PoolVie
     slots,
     filled,
     more: p.active - filled,
-    load: cap > 0 ? `${p.active} / ${cap} slots` : `${p.active} running`,
-    budget: p.budget?.monthly ? { spent: p.spend?.estimated ?? 0, limit: p.budget.monthly, reached: !!p.spend?.budgetReached } : undefined,
+    load: cap > 0 ? `${p.active} / ${cap} slots` : `${p.active} occupied slots`,
+    budget: p.budget?.monthly && p.spend ? {
+      spent: p.spend.estimated, limit: p.budget.monthly, reached: p.spend.budgetReached, currency: p.costModel?.currency,
+    } : undefined,
     attestations: held,
   };
 }
@@ -159,10 +161,6 @@ export function shortId(id: string): string {
 
 export function clock(iso: string): string {
   return new Date(iso).toLocaleTimeString(undefined, { hour12: false });
-}
-
-export function money(n: number): string {
-  return n >= 100 ? `$${Math.round(n)}` : `$${n.toFixed(2)}`;
 }
 
 // Wire geometry: horizontal-first cubic curves, like the diagram in the intro video.

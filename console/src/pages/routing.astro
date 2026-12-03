@@ -54,9 +54,10 @@ import LaunchWizard from '../components/LaunchWizard.astro';
 <script>
   import { DifferentlyError } from '@differently/sdk';
   import type { PlacementDecision, Pool, Profile, SandboxInfo } from '@differently/sdk';
+  import { amount } from '../../../internal/dashboard/static/usage.js';
   import { client, entryPage } from '../lib/connection';
   import { logo } from '../lib/icons';
-  import { along, clock, ease, flowOf, gateOf, hcurve, money, pathOf, poolView, shortId, sortPools, statsOf } from '../lib/routing';
+  import { along, clock, ease, flowOf, gateOf, hcurve, pathOf, poolView, shortId, sortPools, statsOf } from '../lib/routing';
   import type { Curve, Flow, Gate, PoolView, Stats, XY } from '../lib/routing';
   import { badge, el, empty, message, mount, relTime, table, toast } from '../lib/ui';
 
@@ -143,11 +144,11 @@ import LaunchWizard from '../components/LaunchWizard.astro';
   }
 
   function renderStats(s: Stats): void {
-    const running = pools.reduce((n, p) => n + p.active, 0);
+    const occupied = pools.reduce((n, p) => n + p.active, 0);
     const tile = (label: string, value: string) => el('div', { class: 'stat' }, el('div', { class: 'label' }, label), el('div', { class: 'value' }, value));
     mount('#stats',
       tile('Placed in the last minute', String(s.perMinute)),
-      tile('Running now', tenantView ? '—' : String(running)),
+      tile('Occupied slots', tenantView ? '—' : String(occupied)),
       tile('Waiting', String(waiting.filter((x) => x.status === 'queued').length)),
       tile('Sent to providers, 5 min', `${s.external} of ${s.placed}`),
       tile('Refused or failed, 5 min', String(s.refused + s.failed)));
@@ -169,7 +170,7 @@ import LaunchWizard from '../components/LaunchWizard.astro';
         closed ? ` · ${gate.mode === 'never' ? 'gate closed' : 'not approved'}` : ''),
       v.budget ? el('div', { class: `fbudget ${v.budget.reached ? 'reached' : ''}` },
         el('div', { class: 'bar' }, el('i', { style: `width:${Math.min(100, (v.budget.spent / v.budget.limit) * 100).toFixed(1)}%` })),
-        el('span', { class: 'mono' }, `${money(v.budget.spent)} of ${money(v.budget.limit)} this month`)) : null,
+        el('span', { class: 'mono' }, `${amount(v.budget.spent, v.budget.currency)} of ${amount(v.budget.limit, v.budget.currency)} this month`)) : null,
       v.attestations.length ? el('div', { class: 'fchips' }, ...v.attestations.map((a) => el('span', { class: 'fchip mono' }, a))) : null);
   }
 
@@ -314,7 +315,7 @@ import LaunchWizard from '../components/LaunchWizard.astro';
           { label: 'Trust', cell: (x) => x.trust },
           { label: 'Verdict', cell: (x) => verdict(x) },
           { label: 'Why', cell: (x) => (x.reasons ?? []).join('; ') || '—' },
-          { label: 'Est. cost / h', cell: (x) => (x.estimatedCostPerHour ? `$${x.estimatedCostPerHour.toFixed(4)}` : '—') },
+          { label: 'Est. cost / h', cell: (x) => amount(x.estimatedCostPerHour, x.costCurrency) },
         ], d.candidates ?? [], el('p', { class: 'muted' }, 'No pools were considered.')));
     } catch (e) {
       mount('#ex-body', el('div', { class: 'notice bad' }, message(e)));

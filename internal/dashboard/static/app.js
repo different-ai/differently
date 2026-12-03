@@ -1,6 +1,7 @@
 // Differently console: a thin client over the public API. Every action uses
 // the signed-in key, so the console can do nothing the key cannot.
 import { connectedSummary, mountSummary, readReadiness } from "./summary.js";
+import { mountUsage } from "./usage.js";
 import { createNavigation, hasScope } from "./navigation.js";
 import { createStorageView } from "./storage.js";
 const $ = (s) => document.querySelector(s);
@@ -123,10 +124,7 @@ const views = {
       can("usage:read") ? `<button data-workspace-usage="${esc(w.id)}">Show usage</button>` : "—",
     ])) + detail;
   },
-  async usage() {
-    const u = await call("GET", "/v1/usage?groupBy=pool");
-    return `<h1>Usage</h1><p class="tag">${esc(u.note)}</p>${table(["Pool", "Sandboxes", "Run hours", "vCPU hours", "Est. cost"], u.lines.map((l) => [esc(l.key), l.sandboxes, (l.runSeconds / 3600).toFixed(2), (l.cpuSeconds / 3600).toFixed(2), l.estimatedCost.toFixed(4)]))}`;
-  },
+  usage() { return '<div id="usage-report"></div>'; },
   async audit() {
     const ev = await call("GET", "/v1/audit-events?limit=200&order=desc");
     const verify = me.operator ? await call("GET", "/v1/admin/audit/verify") : null;
@@ -199,6 +197,7 @@ async function render() {
     return mountSummary($("#summary"), () => connectedSummary({
       version: () => call("GET", "/version"), identity: () => call("GET", "/v1/me"),
       readiness: () => readReadiness(location.origin),
+      usage: () => call("GET", "/v1/usage?groupBy=pool"),
       adminPools: async () => (await call("GET", "/v1/admin/pools")).items,
       visiblePools: async () => (await call("GET", "/v1/capabilities")).items,
     }));
@@ -206,6 +205,8 @@ async function render() {
   let html; try { html = await views[name](); } catch (e) { html = `<p class="error">${esc(e.message)}</p>`; }
   if (id !== renderID) return;
   $("#view").innerHTML = (note ? `<div class="notice">${note}</div>` : "") + html;
+  if (name === "usage") return mountUsage($("#usage-report"), (from, groupBy) =>
+    call("GET", "/v1/usage?" + new URLSearchParams({from: from.toISOString(), groupBy})));
   if ($("#pk-kind")) pickKind();
   if (name === "activity" && !document.hidden) refreshTimer = setTimeout(render, 10000);
 }

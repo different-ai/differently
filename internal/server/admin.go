@@ -212,7 +212,10 @@ func (s *Server) decoratedPools(r *http.Request) ([]api.Pool, error) {
 	if err != nil {
 		return nil, err
 	}
-	active, _ := s.Store.PoolActive(r.Context())
+	active, err := s.Store.PoolActive(r.Context())
+	if err != nil {
+		return nil, err
+	}
 	for i := range list {
 		s.Pools.Decorate(&list[i], active[list[i].Name])
 		s.decorateSpend(r, &list[i])

@@ -1,9 +1,6 @@
 # OpenWork as a Differently release, written in Compose
 
-**A proposal, shown as files.** No released Differently deploys applications,
-and nothing here has been deployed. It answers one question: if Differently
-deployed whole applications and not only sandboxes, what would OpenWork
-publish, and what would a customer write?
+**Compose design proposal.** These files illustrate a Compose-based release format. The product CLI now deploys the official OpenWork Den Helm release through the [tested operator walkthrough](../../stacks/openwork/install/local/README.md). The Compose example below was not used for that install.
 
 The application is plain [Compose](https://compose-spec.io/), with nothing
 about Differently in it. One more file says where its variables come from.

@@ -1,4 +1,6 @@
-# OpenWork on Differently: one setup file for the whole installation.
+# OpenWork development configuration for the whole installation.
+# For a working 0.18.75 release install, use install/local/differently.yaml.
+# The published chart rejects the computers part in this development example.
 #
 # OpenWork is the first application to use Differently both ways. Its Workbot
 # asks Differently for computers (sandboxes), and Differently deploys

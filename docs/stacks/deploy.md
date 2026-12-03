@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Built: `differently diff` and `differently apply` deploy a stack from a chart that meets [the chart contract](chart-contract.md), with its database in a container in the cluster, one you already run, or one the cloud's own service runs (MySQL, PostgreSQL and Redis on AWS, Google Cloud and Azure), with a snapshot before each update. An application that starts sandboxes gets a project of its own on this installation and one key for it, and a chart may read more than one Secret. The stack may use an existing bucket, an in-cluster S3 gateway or a managed AWS bucket. Removing a stack remains manual. [The list](#what-is-not-built). |
-| Checked on | On December 3, 2026, a kind 1.37 cluster and Helm 4.2.3 passed stack installation, updates, failed migration recovery, credential rotation and revocation, HTTP routing and self-signed TLS. The packaged RC.3 console deployed nginx and agreed with CLI diff before and after apply. A local registry served authenticated chart pulls. Provider schemas were validated offline. Cloud database provisioning, backups, public DNS and certificates, and deployment of OpenWork’s own chart remain unverified. [Verification details](verification.md). |
+| Checked on | On December 3, 2026, a kind 1.37 cluster and Helm 4.2.3 passed stack installation, updates, failed migration recovery, credential rotation and revocation, HTTP routing and self-signed TLS. The packaged RC.3 console deployed nginx and agreed with CLI diff before and after apply. A local registry served authenticated chart pulls. Provider schemas were validated offline. The [official OpenWork Den 0.18.75 release](../guides/openwork.md#deploy-den-with-the-product-cli) ran on kind, including migration and first-admin sign-in. Cloud database provisioning, backups, public DNS and publicly trusted certificates remain unverified. [Verification details](verification.md). |
 
 A **stack** is an application that runs beside the sandboxes: its services,
 its database and its secrets. It arrives as a Helm chart. You add a few
@@ -666,3 +666,23 @@ It creates the namespace `stackcheck` and deletes it at the end.
 Two runs on one machine need a port and a cluster name each:
 `PORT=18940 CLUSTER=stacks-check-2 make stacks-check`. The check stops when
 another server already answers on its port.
+
+## Control outbound traffic from application pods
+
+Set `egress` on a stack in `differently.yaml` to manage a Kubernetes NetworkPolicy. Use `scope: pods` with labels from the application's pod template. In a dedicated application namespace, `scope: namespace` selects every pod, including migration jobs and in-cluster databases. This example lets the selected pods query cluster DNS and reach an HTTPS endpoint.
+
+```yaml
+egress:
+  scope: pods
+  podLabels: {app.kubernetes.io/component: web}
+  allow:
+    - {namespace: kube-system, podLabels: {k8s-app: kube-dns}, protocol: UDP, port: 53}
+    - {namespace: kube-system, podLabels: {k8s-app: kube-dns}, protocol: TCP, port: 53}
+    - {cidr: 192.0.2.24/32, port: 443}
+```
+
+Replace the example IP and selectors with the application's actual destinations and labels. An external IPv4 or IPv6 prefix permits that address range. A namespace rule permits pods in that namespace and can narrow the destination with `podLabels`. An empty `allow: []` grants no outbound connections through this policy. Include required database, cache, sandbox API and DNS destinations explicitly.
+
+`differently diff -f differently.yaml` shows the scope and proposed destinations. `differently apply -f differently.yaml` creates the policy before starting the application, or updates it at the reviewed Kubernetes resource version. Changing only egress leaves the Helm release at its current revision. Removing the field from the file leaves the last installed policy in place. To retire it, remove the field and explicitly delete the `differently-egress` NetworkPolicy in that namespace after reviewing the effect.
+
+Kubernetes NetworkPolicies require a network plugin that enforces them. Other policies selecting the same pods may allow additional destinations. The API accepting an object establishes that it was installed. Verify traffic from a selected application pod to an allowed and a denied endpoint on the target cluster. Domain-name rules, NAT addresses, and cloud firewall rules belong to the cluster or provider. [Kubernetes NetworkPolicy behavior](https://kubernetes.io/docs/concepts/services-networking/network-policies/)

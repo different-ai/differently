@@ -74,17 +74,29 @@ func planStacks(ctx context.Context, m *manifest.Manifest, file string, srv *sta
 	for _, name := range manifest.Names(m.Stacks) {
 		item := planned{Kind: "stack", Name: name}
 		w, details, err := readStack(ctx, m, file, name, srv)
-		switch {
-		case err != nil:
+		if err == nil {
+			var egress *stackEgressChange
+			egress, err = readStackEgress(ctx, w)
+			if egress != nil {
+				item.Details = append(item.Details, egress.details...)
+				item.steps = append(item.steps, step{run: egress.apply})
+			}
+		}
+		if err != nil {
 			item.Action, item.Details = actBlocked, strings.Split(err.Error(), "\n")
-		case details == nil:
-			continue // deployed and the same
-		default:
-			item.Action, item.Details = actCreate, details
+			item.steps = nil
+		} else {
+			if details != nil {
+				item.Details = append(item.Details, details...)
+				item.steps = append(item.steps, step{run: func(ctx context.Context) error { return deployStack(ctx, w) }})
+			}
+			if len(item.steps) == 0 {
+				continue
+			}
+			item.Action = actCreate
 			if w.installed != "" {
 				item.Action = actChange
 			}
-			item.steps = []step{{run: func(ctx context.Context) error { return deployStack(ctx, w) }}}
 		}
 		items = append(items, item)
 	}
