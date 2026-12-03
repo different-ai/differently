@@ -38,7 +38,8 @@ $ differently diff
 nothing and prints no secret value.
 
 You need `helm` and `kubectl` installed, and kubectl connected to the
-cluster.
+cluster. `differently tools` says whether Helm is there and
+`differently tools install helm` shows how to install it.
 
 ## What apply does
 
