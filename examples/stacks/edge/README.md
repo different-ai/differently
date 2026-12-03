@@ -18,3 +18,9 @@ The CLI tests exercise the same setup file against recorded-in-memory provider s
 ```sh
 go test ./cmd/differently -run '^TestEdge'
 ```
+
+For the same managed-provider check on a real cluster, preload the chart's Node image into a local kind cluster and run the integration test with its context. The test creates a temporary namespace, uses real Helm and kubectl, verifies both endpoint outputs, and deletes its namespace.
+
+```sh
+DIFFERENTLY_EDGE_KIND_CONTEXT=kind-lab go test ./cmd/differently -run '^TestEdgeManagedNeedsOnKind$' -count=1
+```
