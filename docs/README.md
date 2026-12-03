@@ -54,6 +54,7 @@ at [Use Differently with a coding agent](guides/agents.md).
 | [Fast Sandbox pause time](research/fast-sandbox-pause-time.md) | Where a desktop's pause spends its time, what cut it, and the upstream patches for the rest |
 | [Cloud integrations against the standards](research/cloud-integration-standards.md) | Where the Google Cloud, Azure and AWS integrations follow a standard, where they use something of our own, and ten changes ranked |
 | [Need recipes and self-serve defaults](research/need-recipes.md) | A design: one reviewed way to run MySQL and Redis per cloud and profile, and defaults a person can accept, adjust or replace |
+| [AWS readiness](research/cloud-readiness-aws.md) | What would make the first real run of an application on AWS fail, found before spending anything, and the checklist for that run |
 | [Architecture RFC](architecture/README.md) | Layers, components, request lifecycle, state machine, HA |
 | [Security and trust model](security/trust-model.md) | Threats, boundaries, enforced controls, residual risks |
 | [Adapter specification](adapters/specification.md) | The backend contract and the HTTP plugin protocol |
