@@ -101,6 +101,10 @@ replace the email allowlist with your own rule. See the
 The installation summary shows pool health and occupied slots from the latest inventory.
 The green bar uses only pools that report both a slot count and a configured limit.
 Pool details include provider-reported free CPU and memory when available.
+After a second refresh, **Capacity and usage details** shows the two local observation
+times and the change in running sandboxes and occupied slots. Slot counts are
+compared only when both reads cover the same pools. Navigating away or reloading
+starts a new comparison.
 
 **Running sandboxes** counts records visible to the signed-in key. The CPU, RAM and
 disk figures are their requested sizes. **Estimated per hour** uses those sizes and

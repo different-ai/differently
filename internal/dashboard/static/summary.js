@@ -1,5 +1,5 @@
 // Shared by the CLI, the built-in dashboard and the hosted console.
-import { escape, poolUsageFacts, runningMetrics } from "./usage.js";
+import { escape, poolUsageFacts, runningMetrics, runningRows } from "./usage.js";
 import { hasScope } from "./navigation.js";
 
 const paths = {
@@ -77,7 +77,41 @@ export function poolMetrics(pools) {
   ];
 }
 
-function resources(s) {
+// Two browser observations, held only while this summary is mounted.
+export function observedLoad(s, at) {
+  if (!s.keyId || !(s.installation || s.url) || s.problem) return undefined;
+  const pools = s.poolProblem ? undefined : s.pools;
+  const rows = runningRows(s.usage);
+  return {
+    at, identity: JSON.stringify([s.url, s.installation, s.keyId]),
+    inventory: pools && JSON.stringify(pools.map(p => p.pool).sort()),
+    occupied: pools?.every(p => Number.isInteger(p.active)) ? pools.reduce((n, p) => n + p.active, 0) : undefined,
+    running: rows?.reduce((n, l) => n + l.poolDetails.running, 0),
+  };
+}
+
+export function recentChange(before, after) {
+  if (!before || !after || before.identity !== after.identity || after.at < before.at) return undefined;
+  const rows = [];
+  function compare(label, previous, current) {
+    if (previous === undefined || current === undefined) return;
+    const diff = current - previous;
+    const delta = diff ? (diff > 0 ? "+" : "−") + Math.abs(diff).toLocaleString() : "no change";
+    rows.push([label, `${previous.toLocaleString()} → ${current.toLocaleString()} (${delta})`]);
+  }
+  if (before.inventory === after.inventory) compare("Occupied slots", before.occupied, after.occupied);
+  compare("Running sandboxes", before.running, after.running);
+  if (rows.length) return { from: before.at, to: after.at, rows };
+}
+
+function readingInterval(from, to) {
+  const ms = to - from;
+  const [unit, divisor] = ms < 1000 ? ["millisecond", 1] : ms < 60000 ? ["second", 1000] : ms < 3600000 ? ["minute", 60000] : ["hour", 3600000];
+  const elapsed = new Intl.NumberFormat(undefined, {style: "unit", unit, unitDisplay: "long", maximumFractionDigits: 1}).format(ms / divisor);
+  return `${new Date(from).toLocaleString()} → ${new Date(to).toLocaleString()} (${elapsed} apart)`;
+}
+
+function resources(s, change) {
   const result = s.reachable ? "Answering" : "Check failed";
   const services = [service("api", "services", "Differently server", s.version ? `Routes sandbox requests · ${s.version}` : "Routes sandbox requests", result, [
     ["Address", s.url], ["Version", s.version], ["Installation", s.installation], ["Signed in as", s.keyId], ["Access", s.scopes?.join(", ")],
@@ -106,7 +140,9 @@ function resources(s) {
     `<div><dt>${m.label}</dt><dd>${escape(m.value)}</dd>${m.meter ? `<dd class="ds-meter-cell">${slotMeter(m.meter.occupied, m.meter.limit, "Occupied slots on pools reporting a limit")}</dd>` : ""}
     <dd class="ds-stat-detail">${escape(m.detail)}</dd></div>`
   ).join("")}</dl>`;
-  const help = `<details class="ds-explanation" data-resource="readings"><summary><i class="ds-caret"></i>How these figures are counted</summary>
+  const help = `<details class="ds-explanation" data-resource="readings"><summary><i class="ds-caret"></i>Capacity and usage details</summary>
+    ${change ? `<h3>Since the previous reading</h3><p>${escape(readingInterval(change.from, change.to))}</p>${facts(change.rows)}`
+      : '<p>Refresh to compare two readings on this page.</p>'}
     <p>Pool health and occupied slots use the latest pool inventory. Slots count sandboxes holding a place on a pool. The bar covers only pools reporting both occupancy and a limit. A full bar means those slots are occupied.</p>
     <p>Running sandboxes and their requested resources come from records visible to this key. The hourly estimate assumes those sandboxes keep running at their current sizes. Pool details show the configured rates. Provider invoices can differ.</p></details>`;
   const geography = s.pools?.length ? `${visible.detail} · ${regions.detail}` : "";
@@ -162,15 +198,19 @@ export function mountSummary(root, load) {
   const button = root.querySelector("button");
   const read = root.querySelector(".ds-read");
   const results = root.querySelector(".ds-results");
+  let previous;
   async function refresh() {
     button.disabled = true;
     read.textContent = "Checking resources…";
     try {
       const s = await load();
       const open = new Set(Array.from(results.querySelectorAll("details[open]"), el => el.dataset.resource));
-      results.innerHTML = resources(s);
+      const at = Date.now();
+      const current = observedLoad(s, at);
+      results.innerHTML = resources(s, recentChange(previous, current));
+      if (current) previous = current;
       for (const el of results.querySelectorAll("details")) el.open = open.has(el.dataset.resource);
-      read.textContent = "Last read at " + new Date().toLocaleTimeString();
+      read.textContent = "Last read at " + new Date(at).toLocaleTimeString();
     } catch {
       results.innerHTML = '<p class="ds-message">Could not read the summary. Check your connection and refresh.</p>';
       read.textContent = "Check failed";

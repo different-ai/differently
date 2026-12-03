@@ -14,13 +14,18 @@ const resourceSize = r => `${number.format(r.cpu)} vCPU · ${number.format(r.mem
 const ratesFor = model => Object.entries(units).filter(([k]) => model?.[k] > 0)
   .map(([k, unit]) => `${model.currency || "(currency unset)"} ${model[k]} / ${unit}`).join(" + ");
 
-// A usage report from an older server has lifetime usage but no running snapshot.
-export function runningMetrics(report, unavailable = "Usage unavailable") {
+// Older servers provide lifetime usage without current allocations.
+export function runningRows(report) {
   const rows = report?.lines ?? [];
-  const known = report && (rows.length ? rows.every(l => l.poolDetails) : report.total?.sandboxes === 0);
+  if (rows.length) return rows.every(l => Number.isInteger(l.poolDetails?.running)) ? rows : undefined;
+  return report?.total?.sandboxes === 0 ? [] : undefined;
+}
+
+export function runningMetrics(report, unavailable = "Usage unavailable") {
+  const rows = runningRows(report);
   let running = 0, priced = 0, cpu = 0, memoryMiB = 0;
   const costs = new Map();
-  for (const line of known ? rows : []) {
+  for (const line of rows ?? []) {
     const d = line.poolDetails;
     running += d.running;
     cpu += d.resources.cpu;
@@ -38,10 +43,10 @@ export function runningMetrics(report, unavailable = "Usage unavailable") {
     cost = amount(total, currency);
   }
   return [
-    { label: "Running sandboxes", value: known ? number.format(running) : "—",
-      detail: known ? resourceSize({cpu, memoryMiB}) + " allocated" : unavailable },
+    { label: "Running sandboxes", value: rows ? number.format(running) : "—",
+      detail: rows ? resourceSize({cpu, memoryMiB}) + " allocated" : unavailable },
     { label: "Estimated per hour", value: cost,
-      detail: !known ? unavailable : !running ? "No running sandboxes" : priced < running ? `${priced} of ${running} running sandbox${running === 1 ? "" : "es"} priced` : costs.size > 1 ? "See estimates by pool" : "At configured pool rates" },
+      detail: !rows ? unavailable : !running ? "No running sandboxes" : priced < running ? `${priced} of ${running} running sandbox${running === 1 ? "" : "es"} priced` : costs.size > 1 ? "See estimates by pool" : "At configured pool rates" },
   ];
 }
 

@@ -66,3 +66,19 @@ test('running resources and estimates preserve currency, scope and missing readi
   assert.equal(formatEstimate({estimatedCost: 0.005, costCurrency: 'USD'}), 'USD 0.01');
   assert.equal(formatEstimate({estimatedCost: .00001, costCurrency: 'CHF'}), '< CHF 0.01');
 });
+
+test('recent change compares two observed readings from the same installation and key', async () => {
+  const { observedLoad, recentChange } = await import('../../internal/dashboard/static/summary.js');
+  const read = (active, running, at, extra = {}) => observedLoad({
+    reachable: true, installation: 'i1', keyId: 'k1', pools: [{pool: 'a', active}],
+    usage: {lines: [{poolDetails: {running}}]}, ...extra,
+  }, at);
+  const first = read(1, 0, 1000), second = read(2, 1, 65000);
+  assert.equal(recentChange(null, second), undefined);
+  assert.deepEqual(recentChange(first, second), {from: 1000, to: 65000, rows: [
+    ['Occupied slots', '1 → 2 (+1)'], ['Running sandboxes', '0 → 1 (+1)'],
+  ]});
+  assert.equal(recentChange(first, read(2, 1, 70000, {keyId: 'k2'})), undefined);
+  const partial = read(undefined, 0, 90000, {poolProblem: 'Failed to read inventory'});
+  assert.deepEqual(recentChange(second, partial).rows, [['Running sandboxes', '1 → 0 (−1)']]);
+});

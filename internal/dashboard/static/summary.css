@@ -68,6 +68,7 @@ details[open] > summary > .ds-caret { transform: rotate(135deg); }
 .ds-explanation summary { display: flex; align-items: center; gap: 8px; min-height: 28px; font-weight: 550; }
 .ds-explanation summary:not(:has(.ds-caret)) { display: list-item; list-style: disclosure-closed inside; }
 .ds-explanation[open] summary:not(:has(.ds-caret)) { list-style-type: disclosure-open; }
+.ds-explanation h3 { font-size: 14px; margin: 10px 0 0; color: var(--fg, inherit); }
 .ds-explanation p { max-width: 76ch; margin: 5px 0 8px; }
 .ds-explanation dt { overflow-wrap: anywhere; }
 .ds-usage-controls { display: flex; flex-wrap: wrap; gap: 12px 20px; margin-top: 22px; }
