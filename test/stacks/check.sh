@@ -218,7 +218,7 @@ hasnot "$(helm --kube-context "$context" -n stackcheck get values stackcheck2 -a
 has "$("$cli" diff -f "$file")" "matches"
 
 step "a generated key taken out of the Secret is made again, and the pods restart"
-[ "$(k -n stackcheck get secret stackcheck -o jsonpath='{.metadata.annotations.differently\.dev/generated-keys}')" = "APP_SECRET" ] ||
+[ "$(k -n stackcheck get secret stackcheck -o jsonpath='{.metadata.annotations.differently\.dev/generated-keys}')" = "APP_SECRET,DATA_KEY" ] ||
 	fail "the Secret does not record which keys were generated"
 before=$(k -n stackcheck get secret stackcheck -o jsonpath='{.data.APP_SECRET}')
 generation=$(k -n stackcheck get deployment stackcheck-web -o jsonpath='{.metadata.generation}')
@@ -229,6 +229,21 @@ after=$(k -n stackcheck get secret stackcheck -o jsonpath='{.data.APP_SECRET}')
 [ -n "$after" ] && [ "$after" != "$before" ] || fail "the key was not made again"
 [ "$(k -n stackcheck get deployment stackcheck-web -o jsonpath='{.metadata.generation}')" != "$generation" ] || fail "the pods were not restarted"
 k -n stackcheck rollout status deployment/stackcheck-web --timeout 120s >/dev/null
+has "$("$cli" diff -f "$file")" "matches"
+
+step "a key the chart says must never be replaced is not made a second time"
+kept=$(k -n stackcheck get secret stackcheck -o jsonpath='{.data.DATA_KEY}')
+[ -n "$kept" ] || fail "the key was never made"
+k -n stackcheck patch secret stackcheck --type json -p '[{"op":"remove","path":"/data/DATA_KEY"}]' >/dev/null
+out=$("$cli" diff -f "$file")
+printf '%s\n' "$out"
+has "$out" "! stack/stackcheck"
+has "$out" "the Secret stackcheck no longer holds DATA_KEY"
+if "$cli" apply -f "$file" >/dev/null 2>&1; then
+	fail "apply went ahead without the key"
+fi
+[ -z "$(k -n stackcheck get secret stackcheck -o jsonpath='{.data.DATA_KEY}')" ] || fail "a second key was made"
+k -n stackcheck patch secret stackcheck --type json -p "[{\"op\":\"add\",\"path\":\"/data/DATA_KEY\",\"value\":\"$kept\"}]" >/dev/null
 has "$("$cli" diff -f "$file")" "matches"
 
 step "a cache in a container asks for its password"

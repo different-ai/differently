@@ -27,7 +27,7 @@ spec:
           env:
             - name: PUBLIC_URL
               value: {{ .Values.publicUrl | quote }}
-            {{- range $key := list "DATABASE_URL" "CACHE_URL" "APP_SECRET" }}
+            {{- range $key := list "DATABASE_URL" "CACHE_URL" "APP_SECRET" "DATA_KEY" }}
             - name: {{ $key }}
               valueFrom:
                 secretKeyRef:
