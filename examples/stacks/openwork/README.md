@@ -1,19 +1,12 @@
 # OpenWork from its own chart
 
-OpenWork already publishes a Helm chart
-(`oci://ghcr.io/different-ai/charts/openwork-ee`). This example is how a
-company would configure Differently for OpenWork: one
-[setup file](differently.yaml) for the whole installation, the description
-file the chart would carry, the three ways to ask for OpenWork, and what
-`differently chart check` found in the chart as it is today.
+For the published OpenWork EE **0.18.75**, use the [local Den walkthrough and acceptance results](install/local/README.md). It deploys MySQL, migrates the database, and starts Den Web and API with `differently apply`. First-administrator setup and sign-in ran on a disposable Kubernetes cluster.
 
-`differently apply` [deploys a chart](../../docs/stacks/deploy.md) like this
-one. **OpenWork itself has not been deployed this way**: nobody has run it.
-Its chart and images are private, so the stack gives a `registry` sign-in
-([a private registry](../../docs/stacks/deploy.md#a-private-registry)). OpenWork's chart is not copied
-into this repository and was not changed.
+## Compatibility of the full-stack example
 
-## The whole installation in one file
+The [full-stack description](stack.yaml) below describes an OpenWork development checkout at `cf47f55`. Its Workbot `computers` part needs a matching chart and runner build. Chart 0.18.75 rejects `config.features.workbotDifferently` during Helm schema validation. Use the release-specific walkthrough above for a working 0.18.75 install. The full-stack example records the intended cloud and runner configuration.
+
+## The development configuration in one file
 
 [differently.yaml](differently.yaml) is everything a company writes.
 OpenWork uses Differently both ways, and the file says both:
@@ -21,24 +14,13 @@ OpenWork uses Differently both ways, and the file says both:
 | Section | What it sets up | Today |
 |---|---|---|
 | `targets` | The cloud account and region. | Works. |
-| `pools`, `policy` | Where Workbot's computers may run: a private OpenSandbox runtime, with Daytona and Freestyle taking work only when it is full. | Works ([guide](../../docs/guides/openwork.md)). |
+| `pools`, `policy` | Where Workbot's computers may run: a private OpenSandbox runtime, with Daytona and Freestyle taking work only when it is full. | Works ([guide](../../../docs/guides/openwork.md)). |
 | `templates` | `workbot-computer`: one name, with each pool's copy of the image. | Works. |
 | `organizations` | OpenWork as an organization and Workbot as its project, with the pools it may use. | Works. |
 | `stacks.openwork` | OpenWork from its chart: Helm, the Secret, the migration before each update, and Cloud SQL for MySQL created with Terraform, with a snapshot before each update. | Built. The cluster part is checked on a real cluster with a test chart; the cloud part against fakes. Not run with OpenWork or on a real account. |
 | `stacks.openwork.parts`, `needs.sandboxes` | The runner, Workbot and Workbot's computers, each with a Secret of its own; the runner's project and key on this installation, written into the Secret it reads the key from. | Built. The description passes the check against the real chart with these parts on. The project and key were tested against an in-process control plane and a fake cluster, and on a real cluster with a test chart. Not run with OpenWork: no Workbot has obtained a sandbox this way. |
 
-To try it, with access to OpenWork's registry, `gcloud` signed in, and
-`tofu` or `terraform` installed:
-
-```bash
-differently diff  -f examples/stacks/openwork/differently.yaml
-differently apply -f examples/stacks/openwork/differently.yaml
-```
-
-`diff` creates nothing and shows the Cloud SQL instance `apply` would
-create, which costs money while it exists. For a trial with no cloud
-database, change `profile` to `evaluation`: Differently then runs MySQL in a
-container in the cluster, with no backups.
+With a matching OpenWork build, the `small` profile on Google Cloud plans a managed Cloud SQL database. The local walkthrough uses the `evaluation` profile and a MySQL container.
 
 ## Who writes what
 
@@ -253,7 +235,7 @@ first.
 1. **Built.** `differently apply` deploys a conforming chart with Helm, with
    the database given as `existing` or as a container, the Secret written
    by `apply`, and updates through the migration hook
-   ([guide](../../docs/stacks/deploy.md)).
+   ([guide](../../../docs/stacks/deploy.md)).
 2. **Built, not yet run on a real account.** Managed needs through
    Terraform: MySQL on AWS and Google Cloud and Redis on AWS, the plan shown
    in `differently diff`, the outputs written into the Secret, a snapshot

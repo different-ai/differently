@@ -29,19 +29,20 @@ var openWorkVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+(
 var kubeLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 type openWorkRequest struct {
-	PlanID       string `json:"planId"`
-	Version      string `json:"version"`
-	ImageVersion string `json:"imageVersion"`
-	WebHost      string `json:"webHost"`
-	APIHost      string `json:"apiHost"`
-	AdminEmail   string `json:"adminEmail"`
-	Namespace    string `json:"namespace"`
-	Secrets      string `json:"secrets"`
-	IngressClass string `json:"ingressClass"`
-	TLSSecret    string `json:"tlsSecret"`
-	Publish      bool   `json:"publish"`
-	LocalWebPort int    `json:"localWebPort"`
-	LocalAPIPort int    `json:"localAPIPort"`
+	PlanID          string `json:"planId"`
+	Version         string `json:"version"`
+	ImageVersion    string `json:"imageVersion"`
+	WebHost         string `json:"webHost"`
+	APIHost         string `json:"apiHost"`
+	AdminEmail      string `json:"adminEmail"`
+	Namespace       string `json:"namespace"`
+	Secrets         string `json:"secrets"`
+	ImagePullSecret string `json:"imagePullSecret,omitempty"`
+	IngressClass    string `json:"ingressClass"`
+	TLSSecret       string `json:"tlsSecret"`
+	Publish         bool   `json:"publish"`
+	LocalWebPort    int    `json:"localWebPort"`
+	LocalAPIPort    int    `json:"localAPIPort"`
 }
 
 type openWorkJob struct {
@@ -92,6 +93,9 @@ func (o openWorkRequest) validate(p installRequest) error {
 		if !kubeLabel.MatchString(v) {
 			return fmt.Errorf("enter valid Kubernetes names for the namespace, Secrets and ingress class")
 		}
+	}
+	if o.ImagePullSecret != "" && !kubeLabel.MatchString(o.ImagePullSecret) {
+		return fmt.Errorf("enter a valid Kubernetes name for the image pull Secret")
 	}
 	if o.Namespace == p.Name {
 		return fmt.Errorf("use a separate namespace for OpenWork")
@@ -145,6 +149,9 @@ func (o openWorkRequest) values() ([]byte, error) {
 		"migrations": map[string]bool{"enabled": true, "hook": true},
 		"ingress":    map[string]bool{"enabled": false},
 	}
+	if o.ImagePullSecret != "" {
+		values["imagePullSecrets"] = []map[string]string{{"name": o.ImagePullSecret}}
+	}
 	if o.Publish {
 		values["ingress"] = map[string]any{
 			"enabled": true, "className": o.IngressClass,
@@ -184,6 +191,13 @@ func deployOpenWork(ctx context.Context, p installRequest, o openWorkRequest) er
 	got, err := kube("secret", o.Secrets, "-o", "go-template="+credentialKeys)
 	if err != nil || string(got) != "ok" {
 		return fmt.Errorf("check that Secret %s/%s exists and contains DATABASE_URL, BETTER_AUTH_SECRET, DEN_DB_ENCRYPTION_KEY and DEN_INITIAL_ADMIN_BOOTSTRAP_CODE", o.Namespace, o.Secrets)
+	}
+	if o.ImagePullSecret != "" {
+		const pullConfig = `{{if and (eq .type "kubernetes.io/dockerconfigjson") (index .data ".dockerconfigjson")}}ok{{end}}`
+		got, err := kube("secret", o.ImagePullSecret, "-o", "go-template="+pullConfig)
+		if err != nil || string(got) != "ok" {
+			return fmt.Errorf("check that image pull Secret %s/%s exists with type kubernetes.io/dockerconfigjson and a .dockerconfigjson key", o.Namespace, o.ImagePullSecret)
+		}
 	}
 	if o.Publish {
 		const tlsKeys = `{{if and (eq .type "kubernetes.io/tls") (index .data "tls.crt") (index .data "tls.key")}}ok{{end}}`

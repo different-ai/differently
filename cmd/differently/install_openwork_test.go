@@ -29,7 +29,11 @@ func TestDeployOpenWorkWaitsForHelmAndUsesTheSelectedCloud(t *testing.T) {
 		t.Run(cloud, func(t *testing.T) {
 			p := wizardExample(cloud, "opensandbox")
 			o := openWorkExample()
+			if err := json.Unmarshal([]byte(`{"imagePullSecret":"openwork-registry"}`), &o); err != nil {
+				t.Fatal(err)
+			}
 			var helmCalls int
+			registryReady := false
 			secretsReady := false
 			runInstallCommand = func(_ context.Context, input []byte, tool string, args ...string) ([]byte, error) {
 				argsText := strings.Join(args, " ")
@@ -39,6 +43,8 @@ func TestDeployOpenWorkWaitsForHelmAndUsesTheSelectedCloud(t *testing.T) {
 						t.Fatalf("unexpected kubectl target %v", args)
 					}
 					switch {
+					case strings.Contains(argsText, "get secret openwork-registry") && !registryReady:
+						return nil, nil
 					case strings.Contains(argsText, "get ingressclass "+o.IngressClass):
 						return nil, nil
 					case strings.Contains(argsText, "get secret "+o.Secrets) && !secretsReady:
@@ -53,7 +59,7 @@ func TestDeployOpenWorkWaitsForHelmAndUsesTheSelectedCloud(t *testing.T) {
 						!strings.Contains(argsText, "--values - --wait --wait-for-jobs") {
 						t.Fatalf("unexpected Helm invocation %v", args)
 					}
-					for _, required := range []string{`"allowPublicSignup":"false"`, `"create":false`, `"existingSecret":"openwork-credentials"`, `"webOrigin":"https://openwork.example.test"`, `"className":"public-ingress"`} {
+					for _, required := range []string{`"imagePullSecrets":[{"name":"openwork-registry"}]`, `"allowPublicSignup":"false"`, `"create":false`, `"existingSecret":"openwork-credentials"`, `"webOrigin":"https://openwork.example.test"`, `"className":"public-ingress"`} {
 						if !bytes.Contains(input, []byte(required)) {
 							t.Errorf("values missing %s", required)
 						}
@@ -68,6 +74,10 @@ func TestDeployOpenWorkWaitsForHelmAndUsesTheSelectedCloud(t *testing.T) {
 				t.Fatalf("missing Secret: %v / %d Helm calls", err, helmCalls)
 			}
 			secretsReady = true
+			if err := deployOpenWork(t.Context(), p, o); err == nil || !strings.Contains(err.Error(), "openwork-registry") || helmCalls != 0 {
+				t.Fatalf("missing registry Secret: %v / %d Helm calls", err, helmCalls)
+			}
+			registryReady = true
 			if err := deployOpenWork(t.Context(), p, o); err != nil || helmCalls != 1 {
 				t.Fatalf("deployment: %v / %d Helm calls", err, helmCalls)
 			}
