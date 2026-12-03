@@ -278,7 +278,11 @@ func renderAKS(f infraFile, t infraTarget) string {
 	renderTerraformBlock(w, "azurerm", "hashicorp/azurerm", infraAzurermProvider, "azurerm")
 
 	w.open(`provider "azurerm"`)
-	w.attrs(hkv("subscription_id", hclString(t.Account)))
+	if t.Tenant != "" {
+		w.attrs(hkv("subscription_id", hclString(t.Account)), hkv("tenant_id", hclString(t.Tenant)))
+	} else {
+		w.attrs(hkv("subscription_id", hclString(t.Account)))
+	}
 	w.blank()
 	w.comment("Registered once with `az provider register`, before the first apply.")
 	w.attrs(hkv("resource_provider_registrations", hclString("none")))
@@ -324,6 +328,26 @@ func renderAKS(f infraFile, t infraTarget) string {
 		hkv("resource_group_name", "local.group"),
 		hkv("virtual_network_name", network+".name"),
 		hkv("address_prefixes", `["10.225.0.0/24"]`),
+	)
+	w.close()
+	w.blank()
+
+	w.comment("The name a stack's managed MySQL answers to inside this network. A resource")
+	w.comment("group holds one zone of a name, so it belongs to the cluster, not to a stack.")
+	w.open(`resource "azurerm_private_dns_zone" "mysql"`)
+	w.attrs(
+		hkv("name", hclString(infraAKSMySQLZone)),
+		hkv("resource_group_name", "local.group"),
+		hkv("tags", "local.tags"),
+	)
+	w.close()
+	w.blank()
+	w.open(`resource "azurerm_private_dns_zone_virtual_network_link" "mysql"`)
+	w.attrs(
+		hkv("name", hclString(f.Cluster.Name)),
+		hkv("private_dns_zone_id", "azurerm_private_dns_zone.mysql.id"),
+		hkv("virtual_network_id", network+".id"),
+		hkv("tags", "local.tags"),
 	)
 	w.close()
 	w.blank()
@@ -395,11 +419,15 @@ func renderAKS(f infraFile, t infraTarget) string {
 	)
 	w.close()
 	w.blank()
+	w.comment("Azure moves the cluster to the newest patch of the minor version before the")
+	w.comment("latest, so it stays on a supported Kubernetes version without an apply.")
+	w.attrs(hkv("automatic_upgrade_channel", hclString("stable")))
+	w.blank()
 	w.attrs(hkv("tags", "local.tags"))
 	w.blank()
 	w.attrs(hkv("depends_on", "[azurerm_role_assignment.cluster_network]"))
 	w.blank()
-	w.comment("Azure upgrades the Kubernetes version and tunes upgrades itself.")
+	w.comment("The upgrade channel changes the version, and Azure tunes upgrades itself.")
 	w.open("lifecycle")
 	w.attrs(hkv("ignore_changes", "[kubernetes_version, default_node_pool[0].upgrade_settings]"))
 	w.close()
@@ -428,6 +456,10 @@ func renderAKS(f infraFile, t infraTarget) string {
 		hkv("nodes_subnet_id", "azurerm_subnet.nodes.id"),
 		hkv("private_endpoint_subnet_id", "azurerm_subnet.endpoints.id"),
 	)
+	w.comment("Private DNS zones already linked to the network, by zone name.")
+	w.open("private_dns_zones =")
+	w.attrs(hkv(`"`+infraAKSMySQLZone+`"`, "azurerm_private_dns_zone.mysql.id"))
+	w.close()
 	w.close()
 	w.close()
 	w.blank()
@@ -437,6 +469,10 @@ func renderAKS(f infraFile, t infraTarget) string {
 
 // infraAKSNodePool is the system node pool the configuration creates.
 const infraAKSNodePool = "nodepool1"
+
+// infraAKSMySQLZone is the private DNS zone of Azure Database for MySQL's
+// private endpoints. internal/needs knows it by the same name.
+const infraAKSMySQLZone = "privatelink.mysql.database.azure.com"
 
 // renderOutputs ends every module with the cluster's ID and the command that
 // connects kubectl to it, which is what `differently cloud apply` runs next.
@@ -458,6 +494,11 @@ func infraConnect(t infraTarget, cluster string) string {
 		// The file is applied with whatever credentials the deployer has;
 		// leave the gcloud account to whoever runs the command.
 		connect = slices.DeleteFunc(connect, func(arg string) bool { return strings.HasPrefix(arg, "--account=") })
+	}
+	if t.Cloud == "azure" {
+		// The same context name apply gives it: the cluster and the target,
+		// so two targets never share one.
+		connect = append(connect, "--context", cluster+"-"+t.Name)
 	}
 	return strings.Join(connect, " ")
 }
