@@ -31,7 +31,7 @@ type fakeTerraform struct {
 	// states holds what each state's last apply created, by bucket/key, and
 	// the tool that wrote it.
 	states map[string]fakeState
-	// planned is what each directory's saved plan would create.
+	// planned is indexed by the token written into each saved plan.
 	planned map[string]fakeState
 	ran     []string
 	// forbidden makes head-bucket answer 403; locked makes plan fail on the
@@ -138,6 +138,16 @@ func (f *fakeTerraform) desired(dir string) fakeState {
 		f.t.Fatalf("main.tf names no backend:\n%s", b)
 	}
 	return s
+}
+
+func (f *fakeTerraform) readPlan(path string) fakeState {
+	f.t.Helper()
+	data, err := os.ReadFile(path)
+	state, ok := f.planned[string(data)]
+	if err != nil || !ok {
+		f.t.Fatalf("expected the saved Terraform plan at %q: %v", path, err)
+	}
+	return state
 }
 
 func (f *fakeTerraform) Run(_ context.Context, c tfrun.Command) ([]byte, []byte, error) {
@@ -247,10 +257,11 @@ func (f *fakeTerraform) Run(_ context.Context, c tfrun.Command) ([]byte, []byte,
 		if want.Tool != c.Name {
 			f.t.Fatalf("the plan records the tool that runs it: %s", command)
 		}
-		f.planned[c.Dir] = want
-		return nil, nil, os.WriteFile(filepath.Join(c.Dir, "differently.tfplan"), []byte("plan"), 0o600)
+		path := flag(c.Args, "-out")
+		f.planned[path] = want
+		return nil, nil, os.WriteFile(path, []byte(path), 0o600)
 	case "show":
-		want = f.planned[c.Dir]
+		want = f.readPlan(c.Args[len(c.Args)-1])
 		var changes []map[string]any
 		change := func(kind, name string, actions []string, before, after map[string]any) {
 			changes = append(changes, map[string]any{"address": "module.x." + kind + "." + name, "mode": "managed", "type": kind, "name": name,
@@ -312,10 +323,7 @@ func (f *fakeTerraform) Run(_ context.Context, c tfrun.Command) ([]byte, []byte,
 		raw, _ := json.Marshal(map[string]any{"resource_changes": changes})
 		return raw, nil, nil
 	case "apply":
-		if c.Args[len(c.Args)-1] != "differently.tfplan" {
-			f.t.Fatalf("apply runs the saved plan, never a new one: %s", command)
-		}
-		want = f.planned[c.Dir]
+		want = f.readPlan(c.Args[len(c.Args)-1])
 		if want.Key == "" {
 			f.t.Fatal("a preview against no state must never be applied")
 		}
@@ -389,6 +397,27 @@ func TestInfraAWSRenderedClusterMatchesWhatDiffExpects(t *testing.T) {
 				t.Fatalf("a second plan: %+v", again)
 			}
 		})
+	}
+}
+
+func TestConcurrentClusterCommandsLeaveTheReviewedInputsAlone(t *testing.T) {
+	clouds := newFakeClouds(t)
+	newFakeTerraform(t, clouds)
+	file := writeInfra(t, awsClouds)
+	dir := t.TempDir()
+	release, err := tfrun.LockDir(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	for _, command := range []string{"render", "diff", "apply"} {
+		_, _, err := runCLI(t, "", "cloud", command, "-f", file, "--dir", dir, "--target", "aws")
+		if err == nil || !strings.Contains(err.Error(), "another operation") {
+			t.Errorf("cloud %s with busy inputs: %v", command, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "aws", tfrun.MainFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("busy render directory was modified: %v", err)
 	}
 }
 

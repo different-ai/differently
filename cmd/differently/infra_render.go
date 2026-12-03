@@ -718,6 +718,11 @@ in the directory differ from what the file renders, for CI.`,
 				fmt.Fprintln(cmd.ErrOrStderr(), n)
 			}
 			if !check {
+				unlock, err := tfrun.LockDir(cmd.Context(), dir)
+				if err != nil {
+					return err
+				}
+				defer unlock()
 				if err := writeInfraRender(out, dir, files, target); err != nil {
 					return err
 				}

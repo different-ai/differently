@@ -428,6 +428,11 @@ type infraAKSOutputs struct {
 // been applied, or whose cluster Differently did not create, returns ok
 // false.
 func readInfraClusterOutputs(ctx context.Context, f infraFile, t infraTarget, source, dir string) (out infraClusterOutputs, ok bool, err error) {
+	unlock, err := tfrun.LockDir(ctx, dir)
+	if err != nil {
+		return out, false, err
+	}
+	defer unlock()
 	files, err := renderTerraformTarget(source, f, t)
 	if err != nil {
 		return out, false, err
