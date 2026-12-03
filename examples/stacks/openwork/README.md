@@ -1,0 +1,158 @@
+# OpenWork from its own chart
+
+OpenWork already publishes a Helm chart
+(`oci://ghcr.io/different-ai/charts/openwork-ee`). This example is what it
+would take for Differently to deploy that chart: the description file the
+chart would carry, the three ways a company would ask for OpenWork, and what
+`differently chart check` found in the chart as it is today.
+
+Nothing here deploys. `differently apply` does not read `stacks` yet; the
+check is the only part that runs. OpenWork's chart is not copied into this
+repository and was not changed.
+
+## Who writes what
+
+| | Who writes it | What it is |
+|---|---|---|
+| The chart | OpenWork | Ordinary Helm: `packaging/helm/openwork-ee` in `different-ai/openwork`. It says nothing about Differently. |
+| [stack.yaml](stack.yaml) | OpenWork | The description that would sit beside the chart's `Chart.yaml`: MySQL 8.4 and an optional Redis, which Secret keys the chart reads and where each comes from, the two things only the customer knows, and what an update involves. |
+| [install/](install/) | The customer | A `stacks` entry in their own `differently.yaml`. |
+
+## Three levels
+
+The same entry, said with as much or as little as a company wants. The local
+console would show the same three levels with the first one filled in.
+
+| Level | File | What the company says |
+|---|---|---|
+| Accept | [install/accept](install/accept/differently.yaml) | The chart and its version, the target, a size, an address and the first administrator's email. Six lines. The `small` profile on Google Cloud means Cloud SQL for MySQL. |
+| Adjust | [install/adjust](install/adjust/differently.yaml) | The same, with the model gateway turned on, a larger database with 30 days of backups, one chart value and the mail server's password. Moving to AWS changed `target` and nothing else. |
+| Replace | [install/replace](install/replace/differently.yaml) | A database the company already runs, given as a reference; Redis as a container; and the company's own [Helm values file](install/replace/openwork.values.yaml), merged last as `helm --values` does. |
+
+| In a `stacks` entry | Means |
+|---|---|
+| `release`, `version` | The chart and the chart version. |
+| `target` | Where it runs: one of the setup file's targets. |
+| `profile` | `evaluation`, `small` or `production`. |
+| `parts` | The optional pieces to turn on, from the description's `parts`. |
+| `inputs` | The answers the description asks for. |
+| `needs.<name>` | Changes to how a need is met: `provider: managed`, `container` or a named recipe; `existing:` with a credential reference to use one you already run; or `size`, `storageGiB`, `backupDays`, `highAvailability`, `deletionProtection`, `maintenanceWindow`. |
+| `values` | Chart values by path, as `helm --set` takes them. Never a secret. |
+| `secrets` | The Secret keys the description leaves to the customer, each as a credential reference (`secret:NAME`, `env:NAME`, `file:/path`). |
+| `files` | Your own Helm values files, merged last. |
+
+## Needs and recipes
+
+The description says *MySQL 8.4*. A **recipe** turns that into something
+real on the target, and the profile picks the recipe: `evaluation` runs a
+container in the cluster, `small` and `production` use the cloud's own
+service. The recipes are designed in a separate page and are not built.
+
+| Need | Google Cloud | AWS | Azure | In the cluster |
+|---|---|---|---|---|
+| `mysql` 8.4 | Cloud SQL for MySQL | Amazon RDS for MySQL | Azure Database for MySQL Flexible Server | A MySQL container, `evaluation` only |
+| `redis` | Memorystore for Valkey | ElastiCache for Valkey | Azure Managed Redis | A Redis container, any profile |
+
+Whichever recipe runs, it hands the chart the same thing: a connection,
+written into the Secret under the key the description names
+(`DATABASE_URL: {need: database}`).
+
+## What does the work
+
+Each job goes to the tool that already does it. Differently passes through
+and does not model the application again.
+
+| Job | Done by |
+|---|---|
+| Run and update the containers | Helm, with OpenWork's chart |
+| Create the database and the cache on a cloud | Terraform, from files Differently generates for the recipe |
+| Put secrets in the cluster | `differently apply` writes one Kubernetes Secret; External Secrets Operator instead, when a target asks for it |
+| Decide what goes where, show the changes, snapshot before an update | Differently |
+
+## What the check found in OpenWork's chart
+
+Run on 2026-12-02 with Helm 4.2.3 against `packaging/helm/openwork-ee`,
+chart 0.2.0, at commit `cf47f55` of `different-ai/openwork`:
+
+```bash
+differently chart check PATH/TO/openwork/packaging/helm/openwork-ee \
+  --description examples/stacks/openwork/stack.yaml
+```
+
+```text
+openwork-ee 0.2.0 (application 0.1.0)
+Described by examples/stacks/openwork/stack.yaml
+Rendered with profile evaluation; profile evaluation and parts gateway; profile production; profile production and parts gateway; profile small; profile small and parts gateway
+
+1  Secrets come from an existing Secret              met: 9 keys read from the Secret named in secret.existingSecret
+     note: some keys reach a pod only through envFrom, which gives it the whole Secret: the check sees that the pod is given the key, not that the application reads it
+2  A bundled database or cache can be switched off   met: the chart bundles none: every need is given as a connection
+3  The migration runs before the upgrade             met: Job check-openwork-ee-migrate (pre-install, pre-upgrade)
+4  Every service has a health check                  met: 3 containers in 3 services
+5  Images are pinned                                 met: 3 images, 0 by digest
+     note: 3 images are fixed by tag only (ghcr.io/different-ai/openwork-den-api:0.1.0, ghcr.io/different-ai/openwork-den-web:0.1.0, ghcr.io/different-ai/openwork-inference:0.1.0); a registry lets a tag be moved to other code, a digest cannot
+6  The description file says the rest                met: 2 needs, 2 inputs, 3 profiles, 1 part
+     note: parts.gateway.values.gateway.enabled is not in the chart's values.yaml; Helm ignores a misspelt path silently
+
+The chart meets the contract.
+```
+
+With the description from this folder, the chart as OpenWork ships it meets
+all six items. Without one, which is how the chart is today, items 1 and 2
+cannot be checked and item 6 is not met.
+
+### The gaps
+
+What stands between this chart and Differently deploying it, most important
+first.
+
+1. **The chart carries no description.** [stack.yaml](stack.yaml) is written
+   here, by reading the chart. OpenWork has to own it and ship it in the
+   chart.
+2. **Nobody has said what a migration does to running code.** The
+   description answers `rolling: false` and `reversible: false` because that
+   is the careful answer, not because OpenWork said so. The chart's
+   `migrations.writersStoppedFor0097` shows at least one migration that
+   needs writers stopped first, so `rolling: false` is right for now; a
+   rollback plan needs OpenWork's real answer.
+3. **The runner and Workbot are not described.** Each reads a Secret of its
+   own (`headlessRunner.secret.existingSecret`, `workbot.secret.existingSecret`),
+   and the contract's description names one. Either the description learns
+   to name several Secrets, or the chart accepts one for all three. Workbot
+   also needs an organization, a project and a key on Differently itself (a
+   `sandboxes` need), which nothing fills in yet.
+4. **Images are named by tag.** The published chart sets every tag to the
+   release version, which meets item 5. A digest would make a moved tag
+   impossible.
+5. **A changed Secret restarts nothing.** The chart's own README says that
+   with `secret.existingSecret` an edited Secret needs a manual
+   `kubectl rollout restart`. That is not a fault in the chart, and it means
+   Differently has to restart the services itself after it replaces a value
+   marked `rotate: restart`.
+6. **The check passed on a checkout.** There the application version is the
+   placeholder `0.1.0`. The published chart was not pulled and checked.
+
+### What the check could not see
+
+- Most keys reach the pods through `envFrom`, so the check knows the Secret
+  is given to them, not which keys OpenWork reads.
+- `update.from: ">=0.1.0"` in the description is a placeholder. Which
+  versions may update straight to which is OpenWork's to say.
+- Whether MySQL 8.4 on each cloud's service works with OpenWork's
+  migrations. Nothing ran against a database.
+- The note on `gateway.enabled` is the check being careful: the chart reads
+  it from an empty `gateway: {}` map, and the gateway did render.
+
+## What would have to be built
+
+In the order planned, one piece at a time:
+
+1. `differently apply` deploys a conforming chart with Helm onto a cluster
+   it created, with the database given as `existing` or as a container, the
+   Secret written by `apply`, and one update through the migration hook.
+2. The Terraform engine for needs: one managed MySQL recipe on one cloud,
+   its plan shown in `differently diff`, its outputs written into the
+   Secret.
+3. The other recipes and clouds, External Secrets Operator as a target's
+   choice, and the local console's screens.
+4. OpenWork ships `stack.yaml` in its chart and answers the questions above.

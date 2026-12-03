@@ -81,6 +81,8 @@ helm-lint:
 		helm template differently deploy/helm/differently -f $$f >/dev/null || exit 1; \
 	done
 	sh test/helm/default-storage.sh
+	helm lint examples/stacks/notes
+	go run ./cmd/differently chart check examples/stacks/notes
 
 verify: fmt-check vet vocabulary test test-stores experimental sdk-test helm-lint compose-lint
 

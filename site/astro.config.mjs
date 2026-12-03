@@ -64,6 +64,7 @@ export default defineConfig({
           { label: 'Go SDK', link: '/docs/sdks/go/' },
           { label: 'Adapter specification', link: '/docs/adapters/specification/' },
           { label: 'Store drivers', link: '/docs/adapters/stores/' },
+          { label: 'Chart contract', link: '/docs/stacks/chart-contract/' },
         ] },
         { label: 'Providers', items: [{ autogenerate: { directory: 'docs/providers' } }] },
         { label: 'Deploy and operate', items: [{ autogenerate: { directory: 'docs/deploy' } }] },

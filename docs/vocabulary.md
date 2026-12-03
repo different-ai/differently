@@ -38,7 +38,7 @@ column appears in the docs, on a screen or in the CLI's help
 | **Backend** | The running system a pool points at, when no particular provider is meant. | | |
 | **Runtime** | What isolates a sandbox inside a backend: Docker, Kubernetes, a microVM. | Container runtime. | |
 | **Template** | One name for the image a sandbox starts from, mapped to each pool's own image or snapshot. | An image name or tag. | baseline (plain English for "what a sandbox starts from", never a name) |
-| **Profile** | A named size: CPU, memory and disk. | Instance size, flavor. | |
+| **Profile** | A named size: CPU, memory and disk. A stack's profile is its size too: `evaluation`, `small` or `production`. | Instance size, flavor. | |
 | **Capability** | A feature a pool offers, such as `snapshots.disk`. | | feature flag |
 | **Snapshot** | A sandbox's saved disk, kept on the pool that took it. | Disk snapshot. | checkpoint |
 
@@ -91,6 +91,9 @@ column appears in the docs, on a screen or in the CLI's help
 | **Server config** | What the server reads when it starts. Generated from the setup file. | A daemon's config file. | setup file |
 | **Target** | One cloud account and location that receives a cluster. | A deployment target. | environment |
 | **Stack** | A group of services Differently watches for health, such as an OpenWork installation. | A Compose or CloudFormation stack. | app, deployment |
+| **Chart** | A Helm chart: how an application for a stack is packaged. The [chart contract](stacks/chart-contract.md) is what a chart must do before Differently can deploy it. | Helm chart. | package, bundle |
+| **Description** | `stack.yaml` beside a chart's `Chart.yaml`: what the application needs, which Secret keys it reads and what an update involves. The only file in a chart that is Differently's own. | | manifest, metadata |
+| **Need** | Something an application needs from outside its own containers: a database, a cache. | A Compose `depends_on`; a service binding. | dependency, add-on |
 | **Stored secret** | A provider credential sealed inside Differently and named `secret:NAME`. | | key |
 | **Credential reference** | `env:NAME`, `file:/path` or `secret:NAME`: where a credential is, never its value. | | |
 | **Browser gateway** | The optional service that gives a sandbox's port a shareable link. Always two words. | | gateway |
