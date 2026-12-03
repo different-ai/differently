@@ -16,6 +16,10 @@ Two decisions drive it:
    overrides. Replacing swaps the recipe for the customer's own instance or
    another provider.
 
+The application arrives as the vendor's Helm chart. Each recipe is
+Terraform, on every cloud: standard files that OpenTofu or Terraform can
+run, a thin layer of chosen inputs over a maintained module where one fits.
+
 Legend: **Verified** = read in the provider's current documentation on
 2026-12-02, with the link beside it; **Unverified** = not found, or the page
 could not be read, and said so where it appears. Nothing here was created in
@@ -30,10 +34,11 @@ These hold for every need on every cloud. None is an override.
 | | Fixed to | Why it is not offered |
 | --- | --- | --- |
 | Network | Private only: no public address, reachable from the stack's cluster and nowhere else. | The exception that is needed once is the one that stays. |
-| How the application authenticates | A username and a generated password over TLS, delivered as a secret in the target's secret store. | The application is an unmodified Compose service that reads a URL. Cloud identity tokens (IAM, Entra) expire in minutes and need a driver or a sidecar that knows the cloud. |
+| How the application authenticates | A username and a generated password over TLS, delivered as a secret in the target's secret store. | The application reads a URL from a Secret and knows nothing of the cloud it is on. Cloud identity tokens (IAM, Entra) expire in minutes and need a driver or a sidecar that knows the cloud. |
 | Encryption at rest | On, with the provider's key. | On AWS and with customer keys everywhere, it can only be set at creation. |
 | TLS | Required by the server, and the CA handed to the application. | A server that also accepts plaintext is one mistyped URL from using it. |
 | Version | The major the application asks for, at the provider's newest minor, with automatic minor upgrades in the maintenance window. | A database that is never patched is the usual outcome of making patching a choice. |
+| Passwords | Never in Terraform state. The cloud generates and keeps them where it can; otherwise they are generated where state never sees them ([below](#what-terraform-needs-kept-out-of-sight)). | State is a file many tools and people can read. |
 | Ownership | Every resource carries `managed-by=differently`, `differently-installation` and the stack's name. | `differently cloud inventory` finds them, and `diff` can tell "present" from "someone else's". |
 
 Customer-managed keys, cross-region replicas, read replicas and public
@@ -44,11 +49,15 @@ their own instance and uses `existing:`.
 
 | Profile | For | Needs are supplied by | Availability | Protection |
 | --- | --- | --- | --- | --- |
-| `evaluation` | Trying it. Not for data anyone would miss. | A container in the cluster, on every target. The managed recipe is available by writing `provider: managed`. | One copy | None: deleting the stack deletes the data |
+| `evaluation` | Trying it. Not for data anyone would miss. | The database and cache the chart bundles, in the cluster, on every target. The managed recipe is available by writing `provider: managed`. | One copy | None: deleting the stack deletes the data |
 | `small` | A team | The target cloud's managed product | One zone | Backups, deletion protection |
 | `production` | A company | The target cloud's managed product | A standby in a second zone, automatic failover | Longer backups, deletion protection |
 
 ### MySQL
+
+The tables name each product's own settings as its documentation does. In
+the generated Terraform they are the arguments of the module or resource
+that sets them.
 
 The application asks for MySQL 8. Every recipe supplies **8.4**, not 8.0:
 8.0 reached end of life upstream in April 2026
@@ -73,8 +82,8 @@ where `mysql_native_password` is off by default
 | **TLS** | A parameter group with `require_secure_transport=1`; it is off by default on 8.4. TLS 1.2 and 1.3 only. The CA is AWS's global bundle. [Verified](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/mysql-ssl-connections.require-ssl.html), [bundle](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.SSL.html) | `ssl_mode = ENCRYPTED_ONLY`; the default allows plaintext. The per-instance CA, read from the instance. [Verified](https://docs.cloud.google.com/sql/docs/mysql/configure-ssl-instance) | `require_secure_transport` is on by default; `tls_version` set to 1.2 and 1.3. Clients trust DigiCert Global Root G2 and Microsoft RSA Root CA 2017. [Verified](https://learn.microsoft.com/en-us/azure/mysql/flexible-server/security-tls) |
 | **Encryption at rest** | `StorageEncrypted: true` with the AWS managed key. Off by default, creation only, cannot be turned off. [Verified](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Overview.Encryption.html) | Google's key; a customer key is creation only. [Verified](https://docs.cloud.google.com/sql/docs/mysql/configure-cmek) (the default is implied, not stated) | AES-256, always on. [Verified](https://learn.microsoft.com/en-us/azure/mysql/flexible-server/security-customer-managed-key) |
 | **Availability** (`production`) | `MultiAZ: true`: one standby in another zone, failover in one to two minutes. [Verified](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Concepts.MultiAZ.html) | `availability_type = REGIONAL`: a standby in a second zone, failover in about a minute; needs backups and binary logging. [Verified](https://docs.cloud.google.com/sql/docs/mysql/high-availability) | Zone-redundant high availability, failover in 60 to 120 seconds. **Creation only**, and not on Burstable sizes. [Verified](https://learn.microsoft.com/en-us/azure/mysql/flexible-server/concepts-high-availability) |
-| **Backups** | Automated backups kept `backupDays` (0 to 35; CloudFormation's default is 1). Point-in-time restore to within about five minutes, always into a new instance. [Verified](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_PIT.html) | `backupDays` daily backups (1 to 365, default 7) and binary logs for point-in-time restore, always into a new instance. [Verified](https://docs.cloud.google.com/sql/docs/mysql/backup-recovery/backing-up). The log retention limit for MySQL is **unverified** (7 days assumed). | Kept `backupDays` (1 to 35, default 7); restore always creates a new server. [Verified](https://learn.microsoft.com/en-us/azure/mysql/flexible-server/concepts-backup-restore) |
-| **On delete** | `DeletionProtection`, and `DeletionPolicy: Snapshot` so removing the stack leaves a final snapshot. [Verified](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-rds-dbinstance.html) | `deletion_protection_enabled`, and a final backup on delete kept 30 days. [Verified](https://docs.cloud.google.com/sql/docs/mysql/deletion-protection) | No deletion-protection flag exists: a `CanNotDelete` management lock. Deleting the server deletes its backups; one page says a deleted server is restorable for five days, another says not. **Conflicting**, treated as gone. |
+| **Backups** | Automated backups kept `backupDays` (0 to 35). Point-in-time restore to within about five minutes, always into a new instance. [Verified](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_PIT.html) | `backupDays` daily backups (1 to 365, default 7) and binary logs for point-in-time restore, always into a new instance. [Verified](https://docs.cloud.google.com/sql/docs/mysql/backup-recovery/backing-up). The log retention limit for MySQL is **unverified** (7 days assumed). | Kept `backupDays` (1 to 35, default 7); restore always creates a new server. [Verified](https://learn.microsoft.com/en-us/azure/mysql/flexible-server/concepts-backup-restore) |
+| **On delete** | Deletion protection, and a final snapshot when the instance is destroyed (`skip_final_snapshot = false`, an input of the [module](https://github.com/terraform-aws-modules/terraform-aws-rds)). | `deletion_protection_enabled`, and a final backup on delete kept 30 days. [Verified](https://docs.cloud.google.com/sql/docs/mysql/deletion-protection) | No deletion-protection flag exists: a `CanNotDelete` management lock. Deleting the server deletes its backups; one page says a deleted server is restorable for five days, another says not. **Conflicting**, treated as gone. |
 | **Maintenance** | `AutoMinorVersionUpgrade: true`; `maintenanceWindow` as `ddd:hh24:mi-ddd:hh24:mi`. Verified from a summary of the page, not its text. | A one-hour window on a day and hour; update track `stable` (Google's "week 2"). [Verified](https://docs.cloud.google.com/sql/docs/mysql/maintenance) | A custom window (day and hour). Not on Burstable sizes, where it is system-managed. [Verified](https://learn.microsoft.com/en-us/azure/mysql/flexible-server/concepts-maintenance) |
 | **Storage** | gp3, from 20 GiB, grows by itself up to twice `storageGiB` (`MaxAllocatedStorage`). Never shrinks. [Verified](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_Storage.html) | SSD, from 10 GB, automatic increase on. Google's pages disagree on shrinking; treated as never. [Verified](https://docs.cloud.google.com/sql/docs/mysql/instance-settings) | From 20 GiB, autogrow on. Never shrinks. [Verified](https://learn.microsoft.com/en-us/azure/mysql/flexible-server/concepts-service-tiers-storage) |
 
@@ -106,13 +115,15 @@ Per profile, and the overrides:
 | `maintenanceWindow` | a day and an hour, UTC | Sunday 03:00 | Sunday 03:00 | Sunday 03:00 | Online |
 
 **The application user (design, not verified by a run).** Each cloud creates
-an administrator. The recipe then runs one job in the cluster, as that
+an administrator, whose password the cloud keeps (AWS) or that is passed as
+a write-only argument and so never stored in state (Google Cloud, Azure). The recipe then runs one job in the cluster, as that
 administrator, that creates the database and one user limited to it with a
 generated password, and stores the URL in the target's secret store. The
 application gets that user. This keeps RDS's seven-day rotation of the
 master password away from the application, and makes `outputs` the same on
-every cloud. It is the largest piece of the recipe that is Differently's own
-code and not the provider's format.
+every cloud, and the application's password is generated in the cluster,
+where Terraform never sees it. It is the largest piece of the recipe that is
+Differently's own code and not a module's.
 
 ### Redis
 
@@ -165,20 +176,19 @@ everywhere) decide whether an unmodified application can connect at all.
 
 ### In the cluster
 
-The `provider: container` recipes, the default for `evaluation` and the
-only choice on a target that has no cloud.
+`provider: container` means the database or cache the vendor's chart
+bundles, switched on. It is the default for `evaluation`. Differently does
+not choose its image or settings; the chart does, and the
+[chart contract](#where-a-recipe-meets-the-chart) says what a bundled
+dependency must do. What Differently holds it to:
 
-| | MySQL | Redis |
+| | Bundled MySQL | Bundled Redis |
 | --- | --- | --- |
-| **Image** | `mysql:8.4`, the Docker Official Image, pinned by digest. Not `mysql:lts`, which now means 9.7. [Verified](https://github.com/docker-library/docs/blob/master/mysql/README.md) | `valkey/valkey:8`, pinned by digest: BSD-licensed, and the same engine the AWS and Google Cloud recipes supply. It is the Valkey project's image, not a Docker Official Image. [Verified](https://hub.docker.com/r/valkey/valkey). Redis 7.4 and later are under RSALv2, SSPLv1 or AGPLv3 ([Redis licenses](https://redis.io/legal/licenses/)). |
-| **Runs as** | A StatefulSet of one with a volume claim (on a Docker target, one container and a named volume). Deleting the StatefulSet keeps the claim by default. [Verified](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/) | The same |
-| **Network** | A ClusterIP service; a NetworkPolicy that admits the stack's own pods | The same |
-| **Identity** | `MYSQL_ROOT_PASSWORD_FILE`, `MYSQL_DATABASE`, `MYSQL_USER` and `MYSQL_PASSWORD_FILE` from generated secrets. [Verified](https://github.com/docker-library/docs/blob/master/mysql/README.md) | A password for the default user, from a generated secret. [Verified](https://github.com/valkey-io/valkey/blob/unstable/valkey.conf) |
-| **TLS** | `require_secure_transport=ON` with the certificate MySQL generates at first start. The connection is encrypted; the server's identity cannot be verified with that certificate, so `outputs.tls` is `required`, not `verify-full`. [Verified](https://dev.mysql.com/doc/refman/8.4/en/creating-ssl-rsa-files-using-mysql.html) | None. Plaintext inside the cluster, limited by the NetworkPolicy. `outputs.tls` is `off`. |
-| **Availability** | One copy | One copy |
-| **Backups** | None | None; `appendonly yes` so a restart keeps the data |
-| **Overrides** | `storageGiB` (default 5) | none |
-| **Profiles** | `evaluation` only. `small` and `production` refuse it for MySQL because it has no backups. | Every profile: a cache can be rebuilt. |
+| **Profiles** | `evaluation` only. `small` and `production` refuse it, because it has no backups. | Every profile: a cache can be rebuilt. |
+| **Version** | The major the release declares. A chart that pins `mysql:lts` now gets 9.7, not 8.4; pin `mysql:8.4` by digest. [Verified](https://github.com/docker-library/docs/blob/master/mysql/README.md) | Redis 7.2 or Valkey, so that a release tested on the bundled cache also works on the managed ones. Redis 7.4 and later are under RSALv2, SSPLv1 or AGPLv3 ([Redis licenses](https://redis.io/legal/licenses/)); `valkey/valkey` is BSD-licensed and is the Valkey project's image, not a Docker Official Image ([Verified](https://hub.docker.com/r/valkey/valkey)). |
+| **Storage** | A StatefulSet with a volume claim. Deleting the StatefulSet keeps the claim by default. [Verified](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/) | The same |
+| **Outputs** | The same Secret as a managed recipe, with `tls` set to what the bundled server offers. MySQL's self-generated certificate encrypts but cannot prove the server's identity ([Verified](https://dev.mysql.com/doc/refman/8.4/en/creating-ssl-rsa-files-using-mysql.html)), so `required`, not `verify-full`. | The same; `tls: off` if it runs plaintext inside the cluster. |
+| **Overrides** | None of Differently's. The chart's own values apply. | None |
 
 ### Fixed, or a named override
 
@@ -193,8 +203,7 @@ setting whose wrong value loses data or exposes it is fixed.
 
 ## The shape of a recipe
 
-A recipe is data, compiled into the CLI, with one renderer per native format
-behind it. Everything a person sees about a need comes from the fields
+A recipe is data, compiled into the CLI, beside the Terraform it generates. Everything a person sees about a need comes from the fields
 below, so the CLI and the local console render any recipe with no code that
 knows what MySQL is.
 
@@ -202,7 +211,7 @@ knows what MySQL is.
 # recipes/mysql/aws.yaml (compiled in; not something a customer writes)
 need: mysql                       # the kind of need this fills
 versions: ["8.4"]                 # majors it can supply; a request for another is refused
-cloud: aws                        # the target cloud; `container` recipes say `runtime: kubernetes`
+cloud: aws                        # the target cloud
 product: Amazon RDS for MySQL     # the provider's own name for it
 summary: "{product} {version}, {size.class}, {storageGiB} GiB, {availability}, backups kept {backupDays} days"
 reason: >-
@@ -235,11 +244,20 @@ fixed:                            # shown under "Everything else", never editabl
   - {setting: Network,    value: "private subnets only; port 3306 from the cluster's nodes", why: "A database with a public address is the commonest way to lose one."}
   - {setting: Encryption, value: "at rest with the provider's key; TLS required", why: "Neither can be added later without replacing the server."}
 
-creates:                          # what `diff` and the console list, in the native format's own type names
-  - {type: "AWS::RDS::DBInstance",      name: "{installation}-{stack}-mysql", billed: hourly}
-  - {type: "AWS::RDS::DBSubnetGroup",   name: "{installation}-{stack}-mysql"}
-  - {type: "AWS::EC2::SecurityGroup",   name: "{installation}-{stack}-mysql"}
-  - {type: "AWS::SecretsManager::Secret", name: "{installation}/{stack}/mysql"}
+module:                           # the maintained body, pinned; raising the pin is a recipe change
+  source: terraform-aws-modules/rds/aws
+  version: 7.2.2
+inputs:                           # the module's inputs, as templates over the resolved values
+  engine_version: "{version}"
+  instance_class: "{size.class}"
+  multi_az: "{highAvailability}"
+  manage_master_user_password: true
+
+creates:                          # what `diff` and the console list, with Terraform's type names
+  - {type: aws_db_instance,       name: "{installation}-{stack}-mysql", billed: hourly}
+  - {type: aws_db_subnet_group,   name: "{installation}-{stack}-mysql"}
+  - {type: aws_security_group,    name: "{installation}-{stack}-mysql"}
+  - {type: aws_secretsmanager_secret, name: "the administrator's password, kept by RDS"}
 
 irreversible:                     # stated before apply; each is a sentence a person can act on
   - "Storage only grows. 50 GiB can become 100 GiB, never 20 GiB."
@@ -258,11 +276,11 @@ restore: >-                       # printed with the snapshot's name; never run 
   check the data, then point the stack at it with `existing:`.
 
 outputs:                          # the connection values handed to the application
-  host:          {from: "DBInstance.Endpoint.Address"}
+  host:          {from: module.db_instance_address}
   port:          {value: 3306}
   database:      {from: need.name}
   username:      {from: need.user}
-  password:      {secret: true}
+  password:      {secret: true}            # never a Terraform output
   url:           {secret: true, format: "mysql://{username}:{password}@{host}:{port}/{database}"}
   caCertificate: {file: true}
   tls:           {value: verify-full}
@@ -275,14 +293,15 @@ What each field is for:
 | `need`, `versions`, `cloud` (or `runtime`) | yes | Choosing the recipe: one match per need, target and provider, or a refusal that names what is missing. |
 | `product`, `summary` | yes | The one line per need, in `differently diff`, in the console and in `differently recipes`. The summary is a template over resolved values, so it always states what will exist, not what the profile is called. |
 | `reason` | yes | The sentence under the summary. It says why this product and not the obvious alternative. A recipe without one is not reviewed. |
-| `profiles` | yes | The preselected values. Every override must have a value in every profile the recipe supports; a profile the recipe leaves out is refused for that need (a container has no `production`). |
+| `profiles` | yes | The preselected values. Every override must have a value in every profile the recipe supports; a profile the recipe leaves out is refused for that need. |
 | `overrides` | yes, may be empty | The form: type, limits, help and what a later change does. Types are a closed set: `enum`, `integer`, `boolean`, `window`. No free text reaches a cloud API. |
 | `fixed` | yes | "Everything else": the settings that are part of the recipe and are not offered. Each carries its reason. |
-| `creates` | yes | "What will be created", with the native format's type names so it matches the cloud's own preview. `billed` marks what costs money while it exists. |
+| `module`, `inputs` | yes, unless hand-written | The body: a maintained module at a pinned version and the recipe's values as its inputs. A test fails when a profile leaves a module input that matters at the module's default. |
+| `creates` | yes | "What will be created", with Terraform's resource type names so it matches the plan. A test compares it with a real plan. `billed` marks what costs money while it exists. |
 | `irreversible` | yes, may be empty | What cannot be undone, shown before apply and again in the confirmation. |
 | `requires` | no | Preconditions with their fix, checked by `diff` before any cloud call that changes something. |
 | `snapshot`, `restore` | for a need that holds data | [What a recipe owes an update](#what-a-recipe-owes-an-update). A recipe with no `snapshot` cannot be named in a release's `update.snapshot` outside `evaluation`. |
-| `outputs` | yes | The connection values. The same names for every recipe of one need, so an application never learns which product it got. `secret: true` values exist only in the target's secret store. |
+| `outputs` | yes | The connection values. The same names for every recipe of one need, so an application never learns which product it got. `secret: true` values exist only in the target's secret store and the cluster's Secret, never in state or in a plan. |
 
 Rules the loader enforces, so a recipe cannot be half-written:
 
@@ -291,8 +310,7 @@ Rules the loader enforces, so a recipe cannot be half-written:
 - All recipes for one need declare the same `outputs` names. That set is the
   need's contract: `mysql` hands out `url`, `host`, `port`, `database`,
   `username`, `password`, `caCertificate`, `tls`; `redis` hands out the
-  same without `database`. A release reads one by environment name:
-  `{need: database}` is the `url`, `{need: database, field: host}` another.
+  same without `database`. They are the keys of the Secret the chart reads.
 - A need type whose recipe creates nothing in a cloud fits the same shape.
   `type: sandboxes` is supplied by Differently itself (an organization, a
   project, a key and a template through the admin API) and hands out `url`,
@@ -314,36 +332,45 @@ the right major version and offer TLS) and no `creates`.
 The same three levels in the setup file and in the local console. The file
 after each level is exactly what the console writes.
 
-The application is a release: the vendor's Compose files, plain Compose
-with nothing of Differently's in them, and one file beside them,
-`stack.yaml`, whose keys are the defaults of the customer's `stacks` entry.
-`stack.yaml` declares each need by its role, and which Compose service fills
-it as a container:
+The application is a release: the vendor's Helm chart, published to an OCI
+registry, with one small description file inside it, `stack.yaml`, whose
+keys are the defaults of the customer's `stacks` entry. It declares each
+need by its role, and the two chart values that connect it:
 
 ```yaml
-# release/stack.yaml, written by the vendor
+# stack.yaml, inside the vendor's chart
 needs:
-  database: {type: mysql, version: "8.4", service: mysql}
-  cache:    {type: redis, service: redis, in: compose.cache.yaml}
-values:                                    # by environment name
-  OPENWORK_DATABASE_URL: {need: database}             # the recipe's `url`
-  OPENWORK_DATABASE_CA:  {need: database, field: caCertificate}
-  OPENWORK_REDIS_URL:    {need: cache}
-profiles:                                  # only which of its own files a profile uses
-  production: {files: [compose.yaml, compose.cache.yaml, compose.production.yaml]}
+  database:
+    type: mysql
+    version: "8.4"
+    bundled: mysql.enabled               # the chart value that switches the bundled one off
+    secret: database.existingSecret      # the chart value that takes the Secret's name
+  cache:
+    type: redis
+    bundled: redis.enabled
+    secret: cache.existingSecret
+    part: cache                          # exists only when this optional part is on
+inputs:
+  address:    {help: "Where people open OpenWork", required: true}
+  adminEmail: {help: "The first administrator", required: true}
+profiles:                                # only the vendor's own sizes: replicas and limits
+  production: {values: values.production.yaml}
+update:
+  from: ">=0.18.0"
+  migration: {hook: pre-upgrade, rolling: false, reversible: false}
+  snapshot: [database]
+  rollback: images
 ```
 
 The vendor says what the application needs and never how large or how
 protected. Those are the recipe's, chosen by the stack's `profile` and
-adjusted under `needs`, keyed by the need's role (`database`, `cache`). When
-a recipe or `existing:` fills a need, the Compose service named by `service`
-is not deployed. One set of override names serves every release, and no
-vendor invents a variable for a database's size.
+adjusted under `needs`, keyed by the need's role (`database`, `cache`). One
+set of override names serves every release, and no vendor invents a value
+for a database's size. The key names inside `needs` and `update` here are
+this page's proposal; the main thread's example settles them.
 
 **Accept.** The stack names the release, the target and the profile, and
-gives the answers only the customer has. Nothing is written about a need,
-and no list of files: the release's `stack.yaml` says which of its files
-each profile uses.
+gives the answers only the customer has. Nothing is written about a need.
 
 ```yaml
 stacks:
@@ -400,20 +427,20 @@ stacks:
       database:
         existing: secret:openwork-database-url    # env:, file: or secret:, never the value
       cache:
-        provider: container                    # the release's own Redis container, not the cloud's product
+        provider: container                    # the chart's bundled Redis, not the cloud's product
 ```
 
 `existing` and `provider` cannot be set together. With `existing`,
 Differently creates nothing for that need and no override applies; it only
 checks the instance. `provider` is `managed` (the recipe for the target's
-cloud, preselected by `small` and `production`), `container` (the Compose
-service the release names, preselected by `evaluation`) or a named provider
+cloud, preselected by `small` and `production`), `container` (the one the
+chart bundles, preselected by `evaluation`) or a named provider
 such as `planetscale`; that provider's recipe and overrides then apply.
 
 The rest of a stack entry is not about needs: `parts` turns on optional
 parts the vendor declares, `values` sets a variable to a string or to
-`{from: secret:NAME}`, and `files` adds the customer's own Compose
-overrides, merged last. None of them can change a recipe's fixed settings.
+`{from: secret:NAME}`, and `files` adds the customer's own Helm values
+files, applied last. None of them can change a recipe's fixed settings.
 
 There is deliberately no fourth level. A setting that is neither an override
 nor reachable by replacing the need is not available. Someone who needs it
@@ -467,9 +494,10 @@ marked as theirs.
 
 **What will be created** is `differently diff` for this stack, the same
 lines from the same code, not a second description. When the target is
-signed in, it includes the cloud's own preview (a CloudFormation change set,
-an Infrastructure Manager preview, `az deployment what-if`), as
-`differently cloud apply` shows today.
+signed in, the lines come from a real plan, put in plain words: "creates a
+MySQL 8.4 database, db.m7g.large, with a standby", not
+`aws_db_instance.this[0] will be created`. The plan itself is one click
+away for those who want it.
 
 **Review, then apply.** `Review` shows three things on one page: the change
 to the setup file as a text diff, the diff of resources, and what cannot be
@@ -492,8 +520,8 @@ it opens again.
 | --- | --- |
 | Which cloud, account and region | The stack's `target`. With one target, it is preselected; with none, the console offers the install wizard first. |
 | Which product fills a need | The recipe for the target's cloud. |
-| Network, subnets and the cluster's security group | The outputs of the target's own deployment (the stack `differently cloud apply` created), read with the person's cloud sign-in. |
-| Which needs the application has, and their versions | `needs` in the release's `stack.yaml`. |
+| Network, subnets and the cluster's security group | The target's cluster, read with the person's cloud sign-in. |
+| Which needs the application has, and their versions | `needs` in the chart's `stack.yaml`. |
 | Whether a need already exists | `differently cloud inventory` and its ownership labels: a database labelled for this installation and stack is shown as present, not as something to create. |
 | Sizes that are unavailable | The cloud's own answer for the region (an instance class not offered there is greyed out with the reason). |
 | DNS zone for the address | The zones the sign-in can see that are a suffix of the address. One match is preselected. |
@@ -510,9 +538,10 @@ one thing to do. The console puts the fix on a button when it can run it.
 | Refused | Shown |
 | --- | --- |
 | No sign-in for the target's cloud | "Not signed in to AWS account 123456789012. Run `aws sso login --profile acme`, then Refresh." |
-| A managed recipe on a target without a cloud | "A laptop has no managed MySQL. Run it in a container. [Use a container]" |
-| `production` with a container database | "The container recipe has no backups, so it is not offered for production. Choose the managed database, or one you already run. [Use Amazon RDS]" |
+| A managed recipe on a target without a cloud | "A laptop has no managed MySQL. Use the one the chart bundles. [Use the bundled one]" |
+| `production` with the bundled database | "The bundled database has no backups, so it is not offered for production. Choose the managed database, or one you already run. [Use Amazon RDS]" |
 | A size not offered in the region | "db.m7g.large is not available in eu-south-2. `medium` there is db.m6g.large. [Use it]" |
+| Another apply is running, or one was interrupted | "The state for openwork on aws-prod is locked by maria@acme.com since 14:02 (apply). If that run is still going, wait. If it was interrupted, run `differently cloud unlock openwork`." |
 | Shrinking storage | "Storage only grows: 50 GiB cannot become 20 GiB. To shrink, create a new database and move the data." |
 | An `existing:` that does not answer | "openwork-database-url did not answer from the cluster: connection timed out to 10.4.0.12:3306. Check that its network allows the cluster's nodes." The value is never shown. |
 | An `existing:` on the wrong version | "The application needs MySQL 8; this server is 5.7.44." |
@@ -530,6 +559,7 @@ differently stack add openwork --release oci://ghcr.io/different-ai/openwork-rel
 differently stack set openwork needs.database.size=large needs.database.backupDays=30   # adjust
 differently stack set openwork needs.database.existing=secret:openwork-database-url # replace
 differently recipes show mysql --target aws-prod --profile production   # the recipe, resolved
+differently cloud render                                                # the generated Terraform, for those who want to read it
 differently diff                                                        # what the console shows
 differently apply --yes
 ```
@@ -548,81 +578,185 @@ where.
 
 | Work | Done by | Differently's part |
 | --- | --- | --- |
-| Cloud resources: the database, the cache, their network | Each cloud's deployment service, through the CLI the person is signed in to: CloudFormation, Infrastructure Manager, an ARM deployment | The recipe: which product and settings, rendered as that cloud's file |
-| Running and updating the application's containers | Helm | The values, the order, and when to stop |
+| Cloud resources: the database, the cache, their private network | OpenTofu or Terraform, running standard files over maintained modules | The recipe: which product and settings, and everything in [the next section](#what-terraform-needs-kept-out-of-sight) |
+| Running and updating the application | Helm, with the vendor's chart | The values, the order, and when to stop |
 | Secrets in the cluster | A plain Kubernetes Secret by default. With `targets.<name>.secrets: {delivery: external-secrets}`, the [External Secrets Operator](https://external-secrets.io/latest/api/externalsecret/) the customer already runs syncs it from the cloud's secret store. | Generating values, storing them once, never printing them |
-| On a laptop | `docker compose` | Nothing |
 
 What stays Differently's is what none of those engines has: the choices
 (recipes and profiles), the checks before anything changes, the order
 between cloud and cluster, and one place to see it, the diff and the
 console.
 
+The customer's side does not change. The `stacks` entry is as short as
+above. `differently diff` shows the plan in plain words. The generated
+Terraform is [generated output](../vocabulary.md): it lives in the cache
+(`~/.differently/cache/<folder>/rendered/<target>/stacks/<stack>/`), is
+never edited and can always be deleted. `differently cloud render` prints
+it or writes it somewhere to be read or reviewed.
+
 ## The body of a recipe
 
-A recipe decides the settings. It does not have to be the code that turns
-them into resources. Where a cloud publishes maintained modules in the
-format `differently cloud apply` already deploys, the module is the body and
-the recipe is the inputs chosen for each profile.
+One body per need per cloud: a root module of a few dozen lines that calls a
+maintained module at a pinned version, with the recipe's values as inputs,
+plus the few resources the module leaves out.
 
-| | Google Cloud | Azure | AWS |
+| | AWS | Google Cloud | Azure |
 | --- | --- | --- | --- |
-| **Maintained modules** | Cloud Foundation Toolkit: Terraform, Apache-2.0, Google LLC's copyright and Google code owners. No written support commitment was found. [Verified](https://github.com/terraform-google-modules/terraform-google-sql-db) | Azure Verified Modules: Bicep, "an open-source Microsoft project with dedicated engineers", issues handled on GitHub with no response-time commitment. [Verified](https://azure.github.io/Azure-Verified-Modules/help-support/module-support/) | None from AWS in CloudFormation's format. Quick Starts ended and their RDS template is archived ([Verified](https://github.com/aws-quickstart)). The maintained modules are the community's Terraform AWS modules ([RDS](https://github.com/terraform-aws-modules/terraform-aws-rds), [ElastiCache](https://github.com/terraform-aws-modules/terraform-aws-elasticache)). |
-| **Fits how apply deploys today** | Yes. Infrastructure Manager runs Terraform, 1.5.7 by default, and both modules need 1.3 or later. [Verified](https://docs.cloud.google.com/infrastructure-manager/docs/terraform-version-deprecation) | Yes, compiled. Bicep modules compile into one ARM template with nested templates ([Verified](https://learn.microsoft.com/en-us/azure/azure-resource-manager/bicep/bicep-cli)), which is what `az deployment sub create --template-file azuredeploy.json` takes today. | No. Apply deploys CloudFormation, and AWS has no service that runs Terraform and keeps its state ([Verified](https://docs.aws.amazon.com/servicecatalog/latest/adminguide/getstarted-terraform-engine.html): Service Catalog's Terraform products need an engine you install). |
-| **MySQL** | `sql-db//modules/mysql` 28.4.0. Takes `MYSQL_8_4`, edition, tier, availability, `ssl_mode`, deletion protection, backups with binary logs and retention, final backup on delete, maintenance window and track, Private Service Connect. [Verified](https://github.com/terraform-google-modules/terraform-google-sql-db/blob/main/modules/mysql/variables.tf) | `avm/res/db-for-my-sql/flexible-server` 0.11.2. Takes `8.4`, SKU, zone-redundant availability, backup retention, public access off, a private endpoint with its DNS zone group, maintenance window, autogrow, server configurations, a lock. [Verified](https://github.com/Azure/bicep-registry-modules/blob/main/avm/res/db-for-my-sql/flexible-server/main.bicep) | The raw resource types cover the recipe: `ManageMasterUserPassword` with the secret's ARN as an attribute, parameter group family `mysql8.4`. [Verified](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-rds-dbinstance.html) |
-| **Cache** | `memorystore//modules/valkey` 16.4.1. Takes mode, authorization mode, TLS mode, node type, replica count, persistence, maintenance window, and creates the service connection policy. [Verified](https://github.com/terraform-google-modules/terraform-google-memorystore/blob/main/modules/valkey/variables.tf) | `avm/res/cache/redis-enterprise` 0.5.2. Covers Azure Managed Redis sizes, clustering policy, access keys, availability, public access, private endpoints, persistence. [Verified](https://github.com/Azure/bicep-registry-modules/blob/main/avm/res/cache/redis-enterprise/main.bicep) | `AWS::ElastiCache::ReplicationGroup` accepts `Engine: valkey`; users and user groups accept it too. [Verified](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-elasticache-replicationgroup.html) |
-| **What the recipe still writes** | The Private Service Connect endpoint for Cloud SQL (the module returns only the attachment). Every default that differs from the recipe, set explicitly: the module's track is `canary` and its availability `REGIONAL`. | A subscription-scope wrapper (both modules deploy into a resource group). The secret-store write: the Redis module returns keys as secure outputs and no longer exports them to Key Vault. `EnterpriseCluster` and version `8.4` set explicitly: the modules default to `OSSCluster` and `8.0.21`. | All of it. |
-| **Gaps** | The Valkey token cannot be read with a released provider: the resource `google_memorystore_auth_token` was merged on 18 November 2026 and is not in 8.12.0, the latest release ([source](https://github.com/hashicorp/terraform-provider-google/blob/main/website/docs/r/memorystore_auth_token.html.markdown)). Until it ships, the Google Cloud Redis recipe cannot hand over a password. Whether Infrastructure Manager fetches modules from the public registry is **unverified**. | The compiled template embeds the Bicep version and a hash, so the same module compiled by two Bicep versions differs. Byte-for-byte repeatable output is **unverified**. | No maintained body to follow in the native format. |
+| **Modules** | [terraform-aws-modules](https://github.com/terraform-aws-modules/terraform-aws-rds): community-maintained ("maintained by Anton Babenko"), not AWS. Apache-2.0. | [Cloud Foundation Toolkit](https://github.com/terraform-google-modules/terraform-google-sql-db): Google LLC's copyright and Google code owners. Apache-2.0. No written support commitment found. | [Azure Verified Modules](https://azure.github.io/Azure-Verified-Modules/help-support/module-support/), Terraform variants: a Microsoft project, issues on GitHub with no response-time commitment. MIT. |
+| **MySQL** | `rds` 7.2.2. Needs 1.11.1 or later. Managed master password on by default, encryption on by default, Multi-AZ, deletion protection, backups, subnet group, parameters, storage autoscaling, final snapshot. 8.4 through `engine_version` and `family`; its examples still show 8.0 and none sets `require_secure_transport`. [Verified](https://github.com/terraform-aws-modules/terraform-aws-rds) | `sql-db//modules/mysql` 28.4.0. Needs 1.3 or later. `MYSQL_8_4`, edition, tier, availability, `ssl_mode`, deletion protection, backups with binary logs, final backup on delete, maintenance window and track, Private Service Connect. [Verified](https://github.com/terraform-google-modules/terraform-google-sql-db/blob/main/modules/mysql/variables.tf) | `avm-res-dbformysql-flexibleserver` 0.1.9. Declares 1.3 but uses write-only arguments, so needs 1.11. Needs `azurerm` 4.55 or later and below 5, while the provider is at 5.15. [Verified](https://github.com/Azure/terraform-azurerm-avm-res-dbformysql-flexibleserver). That its inputs cover the recipe (private endpoint, zone-redundant availability, lock, configurations) was read for the Bicep variant and is **unverified** for this one. |
+| **Cache** | `elasticache` 1.11.2. Engine `valkey`, cluster mode off by default, encryption in transit and at rest on by default, Multi-AZ with failover, snapshot retention; users and groups in its `user-group` submodule. [Verified](https://github.com/terraform-aws-modules/terraform-aws-elasticache) | `memorystore//modules/valkey` 16.4.1. Mode, authorization mode, TLS mode, node type, replica count, persistence, maintenance window; creates the service connection policy. [Verified](https://github.com/terraform-google-modules/terraform-google-memorystore/blob/main/modules/valkey/variables.tf) | `avm-res-cache-redisenterprise` 0.3.0, on the `azapi` provider only. Needs 1.9 or later. [Verified](https://github.com/Azure/terraform-azurerm-avm-res-cache-redisenterprise). Its inputs for clustering policy, access keys and private endpoints are **unverified** for this variant. |
+| **What the recipe adds** | The security group rule from the cluster's nodes, a parameter group with `require_secure_transport`, and every default it does not want set explicitly. | The Private Service Connect endpoint (the module returns only the attachment). The module's track is `canary` and its availability `REGIONAL`; both set explicitly. | `EnterpriseCluster` and version `8.4` set explicitly, if the defaults match the Bicep variant's (`OSSCluster`, `8.0.21`). The provider pinned to 4.x. |
+| **On OpenTofu** | No statement of support; OpenTofu appears only under known limitations. | Not mentioned. | **Not tested by the maintainers**, who say they lack the capacity and that authors may use Terraform-only features. [Verified](https://github.com/Azure/Azure-Verified-Modules/discussions/1512) |
 
-How each would be used:
+OpenTofu 1.13.11 meets every module's version constraint, has the features
+they use (write-only arguments, `removed` blocks, provider functions) and
+has every provider they need in its registry ([Verified](https://registry.opentofu.org/v1/providers/hashicorp/azurerm/versions)).
+That is a reading of constraints and source. **No module was planned or
+applied on either tool.** Each recipe's test should run `tofu validate` and
+`terraform validate` on the generated files, and raising a module's pin
+should not merge without it. That matters most for Azure.
 
-- **Google Cloud.** The rendered `main.tf` calls the module at a pinned
-  version with the recipe's inputs. If Infrastructure Manager cannot fetch
-  from the registry, the pinned module's source is rendered into the same
-  folder that `--local-source` already uploads; the licence allows it.
-- **Azure.** Compile the pinned module once, when Differently is built, and
-  embed the resulting template. Render then places it as a nested deployment
-  inside `azuredeploy.json`, as the AKS cluster already is, with the
-  recipe's values as its parameters. Apply needs neither Bicep nor the
-  registry at run time, render stays deterministic, and what-if works as
-  today. The alternative, rendering a `.bicep` file and letting `az` compile
-  it at deploy, is simpler to build but fetches modules on every apply and
-  adds a tool. Not tried: no module was compiled.
-- **AWS.** Two options.
-  1. *Write the recipe in CloudFormation*, with the community module's
-     choices as the checklist. It keeps one deployment path per cloud, the
-     change-set preview, and no state for the customer to keep. The cost is
-     that Differently maintains about a dozen resources per recipe itself.
-  2. *Add a Terraform path for AWS* and use the community modules. It gives
-     a maintained body, at the price of the customer running OpenTofu and
-     keeping state, which is what "Differently needs no OpenTofu" exists to
-     avoid, and of depending on modules one person maintains.
+Two gaps:
 
-  **Recommended: the first.** The second remains available where it already
-  belongs: `differently cloud render --format terraform`, for teams that run
-  Terraform themselves, can call the community modules with the same inputs.
-  A test should hold the CloudFormation recipe to the module's defaults that
-  matter (encryption on, managed master password, private subnets) so the
-  two do not drift.
+- **Google Cloud Redis cannot hand over a password yet.** Memorystore for
+  Valkey generates the token, and the resource that reads it,
+  `google_memorystore_auth_token`, was merged on 18 November 2026 and is in
+  no released provider ([source](https://github.com/hashicorp/terraform-provider-google/blob/main/website/docs/r/memorystore_auth_token.html.markdown)).
+  When it ships it will put the token in state unless read another way.
+- **The Google MySQL module generates a password into state** when it is not
+  given one. Whether it accepts a write-only password is **unverified**; if
+  not, the recipe sets the administrator on the resource directly.
 
-The modules do not change what a recipe declares. `creates` lists what the
-module creates, read from the cloud's own preview in a test, not typed by
-hand. A recipe pins its module's version, and raising the pin is a recipe
-change that shows in `differently diff` like any other.
+### Set aside
 
-## Where a recipe meets Helm
+- **Hand-written CloudFormation for AWS.** It would keep AWS's own
+  deployment service and change-set preview with no state to keep. Set
+  aside because AWS publishes no maintained module in that format (Quick
+  Starts ended; [Verified](https://github.com/aws-quickstart)), so
+  Differently would maintain every resource itself, and because one
+  language on three clouds is one renderer, one plan format and one set of
+  tests.
+- **Azure Verified Modules as Bicep, compiled to an ARM template.** It fits
+  how `differently cloud apply` deploys Azure today and is the variant
+  Microsoft tests. Set aside for the same reason: a second language for one
+  cloud.
+- **Compose as the application's format, and converting it** with Kompose or
+  Compose Bridge. The application arrives as the vendor's chart.
 
-The application's containers run from a Helm chart, and an update is a Helm
-upgrade. A recipe and the chart meet at one place, a Secret, and know
-nothing else about each other.
+## What Terraform needs, kept out of sight
+
+Terraform brings four things a person usually has to learn. The design is
+that they never have to.
+
+**The tool and its licence.** Differently generates standard files that run
+on either tool, and prefers OpenTofu when it runs the tool itself.
+
+| | Licence | |
+| --- | --- | --- |
+| OpenTofu | MPL-2.0, a CNCF Sandbox project | 1.13.11. [Verified](https://github.com/opentofu/opentofu/releases/latest) |
+| Terraform | Business Source License 1.1 since 1.6.0, licensor IBM. Use is allowed except offering it to others in competition with IBM's paid versions. | 1.17.3. [Verified](https://github.com/hashicorp/terraform/blob/main/LICENSE) |
+
+The owner accepts both. Differently requires 1.11 or later of either, the
+first with write-only arguments on both ([OpenTofu](https://github.com/opentofu/opentofu/blob/main/website/docs/language/ephemerality/write-only-attributes.mdx)).
+It uses `tofu` when it is on the path, else `terraform`, and says which. If
+neither is there, it offers to fetch the pinned OpenTofu release into the
+cache, checking the release's checksums and signature first; nothing is
+installed system-wide. The generated folder carries a `.terraform.lock.hcl`
+that pins every provider's version and checksums, so two people get the
+same providers.
+
+**State.** One private bucket per target, created on the first apply with
+the cloud's own CLI and labelled like everything else. Each stack's state is
+one object in it.
+
+| | AWS | Google Cloud | Azure |
+| --- | --- | --- | --- |
+| Where | An S3 bucket: versioning on, public access blocked, encrypted | A Cloud Storage bucket: versioning on, uniform access | A storage account and container, no shared-key access |
+| Locking | `use_lockfile = true`, the one setting that works on both tools (OpenTofu 1.10, Terraform 1.11); no DynamoDB table. [Verified](https://developer.hashicorp.com/terraform/language/backend/s3) | Built into the backend. [Verified](https://github.com/opentofu/opentofu/blob/main/website/docs/language/settings/backends/gcs.mdx) | Blob leases; signed in through Entra (`use_azuread_auth`), not a storage key. [Verified](https://github.com/opentofu/opentofu/blob/main/website/docs/language/settings/backends/azurerm.mdx) |
+
+The bucket settings are this design's; the backend pages recommend
+versioning and say nothing of public access. `targets.<name>.state` names an
+existing bucket for teams that have one. OpenTofu can also encrypt state
+before it leaves the machine, with a key in each cloud's key service
+([Verified](https://github.com/opentofu/opentofu/blob/main/website/docs/language/state/encryption.mdx));
+Terraform has no documented equivalent, so it is not relied on.
+
+**Passwords stay out of state.** The rule: no recipe output is a secret.
+
+| | How |
+| --- | --- |
+| RDS administrator | RDS generates and keeps it in Secrets Manager; state holds only the secret's ARN. [Verified](https://github.com/hashicorp/terraform-provider-aws/blob/main/website/docs/r/db_instance.html.markdown) |
+| Cloud SQL and Azure MySQL administrator | Neither cloud manages one. An ephemeral random password passed to a write-only argument (`root_password_wo`, `administrator_password_wo`), which state never stores. [Verified](https://github.com/hashicorp/terraform-provider-google/blob/main/website/docs/r/sql_user.html.markdown), [Azure](https://github.com/hashicorp/terraform-provider-azurerm/blob/main/website/docs/r/mysql_flexible_server.html.markdown). Writing it to the cloud's secret store in the same run needs a write-only argument there too, which is **unverified**. |
+| The application's database user | Generated by the one-time job in the cluster. Terraform never sees it. |
+| ElastiCache user | `passwords_wo`; the plain `passwords` argument is stored in state. [Verified](https://github.com/hashicorp/terraform-provider-aws/blob/main/website/docs/r/elasticache_user.html.markdown) |
+| Azure Managed Redis keys, Memorystore token | Generated by the cloud. Read after apply with the cloud's CLI, not declared as outputs. The commands are **unverified**. |
+
+A test fails any recipe whose plan or state holds a value marked secret.
+
+**A locked or interrupted state.** Differently reads the tool's lock error
+(who, when, which operation; [source](https://github.com/opentofu/opentofu/blob/main/internal/command/clistate/state.go))
+and says it in one sentence with the one fix, as in the refusals above. A
+first interrupt lets the tool finish and write state; Differently never
+sends a second. After an interrupted run, the next `differently diff` plans
+again and shows what is left to do.
+
+## Access
+
+Always the account and location the target names, and nothing wider.
+
+| Where | AWS | Google Cloud | Azure |
+| --- | --- | --- | --- |
+| A person's machine | The `aws` CLI's session and profile, which the provider reads from the same files. `allowed_account_ids` set to the target's account, so a wrong sign-in is refused before anything is planned. [Verified](https://github.com/hashicorp/terraform-provider-aws/blob/main/website/docs/index.html.markdown) | **A separate step.** The provider uses application-default credentials, which `gcloud auth login` does not create: `gcloud auth application-default login` does. [Verified](https://github.com/hashicorp/terraform-provider-google/blob/main/website/docs/guides/provider_reference.html.markdown). Differently detects that they are missing and says so with the command. Not needed when Infrastructure Manager runs the plan. | The `az` session; `subscription_id` set to the target's account. [Verified](https://github.com/hashicorp/terraform-provider-azurerm/blob/main/website/docs/guides/4.0-upgrade-guide.html.markdown) |
+| A pipeline | `aws-actions/configure-aws-credentials` v6, a role assumed through GitHub's federated identity | `google-github-actions/auth` v3, workload identity federation | `azure/login` v3 with `ARM_USE_OIDC` |
+
+In a pipeline the credentials come from the environment and no key is
+stored; `opentofu/setup-opentofu` v2 supplies the tool. Differently reads
+the same variables the providers do and adds none of its own.
+
+**Google Cloud may keep Infrastructure Manager as the runner.** It is how
+`differently cloud apply` deploys there today: no application-default
+credentials, and Google keeps and locks the state. Its limits: it runs
+Terraform only, 1.5.7 unless a paid 1.16.5 is chosen
+([Verified](https://docs.cloud.google.com/infrastructure-manager/docs/infra-manager-terraform)),
+and it needs a service account. Both Google modules run on 1.5.7, but
+write-only arguments do not, so on the default version the administrator's
+password would sit in the state Google keeps. This page recommends running
+OpenTofu directly for recipes on Google Cloud as on the others, and leaves
+the choice as open question 4.
+
+## Where a recipe meets the chart
+
+The application is the vendor's Helm chart, and an update is a Helm upgrade.
+A recipe and the chart meet at one place, a Secret, and know nothing else
+about each other.
+
+### The chart contract
+
+What a vendor's chart must do to be a release. Each item is something Helm
+charts already do.
+
+| The chart | So that |
+| --- | --- |
+| Reads each need's connection from an existing Secret, named by a value | The same chart runs on any cloud and on a database the customer already has |
+| Can switch off the database or cache it bundles, by a value | A managed one replaces it without a fork ([the convention](https://github.com/bitnami/charts/tree/main/bitnami/wordpress): `mariadb.enabled=false` and an existing secret) |
+| Runs its migration as a `pre-upgrade` hook | It finishes before any container changes ([hooks](https://helm.sh/docs/topics/charts_hooks/)) |
+| Has readiness and liveness checks on every service | "Healthy" means something when the upgrade ends |
+| Pins its images by digest | The version that was reviewed is the one that runs |
+| Ships a `values.schema.json` | A wrong value is refused before anything is deployed ([charts](https://helm.sh/docs/topics/charts/)) |
+| Carries `stack.yaml`: its needs, inputs, generated secrets and update paths | Differently can show the pre-filled screen without code for this application |
+
+`differently release check CHART` would report each item with the line that
+fails it. It does not exist.
+
+### The join
 
 1. **A recipe takes the cluster's network as input**: the VPC or virtual
    network, its private subnets and the nodes' security group, read from the
-   target's own deployment. That is what makes the database reachable from
-   the cluster and from nowhere else.
+   target's cluster. That is what makes the database reachable from the
+   cluster and from nowhere else.
 2. **Every recipe returns the same named outputs**, whatever is behind it:
    `url`, `host`, `port`, `database`, `username`, `password`,
-   `caCertificate`, `tls`. A managed database, a container and an
+   `caCertificate`, `tls`. A managed database, the bundled one and an
    `existing:` reference are indistinguishable from here on.
 3. **Differently stores them.** The values go to the target's secret store
    (Secrets Manager, Secret Manager or Key Vault) and to a Kubernetes Secret
@@ -631,12 +765,10 @@ nothing else about each other.
    only the cloud secret and an `ExternalSecret` that produces the same
    Kubernetes Secret, so the cluster never receives a value from the
    person's machine.
-4. **The chart reads the Secret by name.** The release's `values` say which
-   variable gets which output (`OPENWORK_DATABASE_URL: {need: database}`);
-   that becomes a `secretKeyRef` on the services that use it. The Compose
-   service the need replaces (`service: mysql`) is left out of the chart, as
-   charts conventionally do with `mysql.enabled: false` and an existing
-   secret ([an example of the convention](https://github.com/bitnami/charts/tree/main/bitnami/wordpress)).
+4. **Differently sets two chart values per need**, the ones `stack.yaml`
+   names: the bundled dependency off (`mysql.enabled: false`) and the
+   Secret's name (`database.existingSecret: openwork-database`). Which
+   variable each service reads from which key is the chart's business.
 
 The two lifecycles are separate, and the diff shows which one a change
 belongs to:
@@ -645,30 +777,30 @@ belongs to:
 stack/openwork
   cloud   ~ needs/database.size: medium → large      db.m7g.large → db.m7g.xlarge   restarts the database
   cloud   ~ needs/database.backupDays: 14 → 30                                      online
-  helm    ~ version: 0.18.46 → 0.18.47               den, web restart; den-migrate runs first
+  helm    ~ version: 0.18.46 → 0.18.47               migration runs first; den and web restart
 ```
 
-- **An update of the application is a Helm upgrade.** It does not render,
-  preview or deploy any recipe. A database is not touched because the
-  application's version changed.
-- **A recipe change is a cloud-side change.** It goes through the cloud's
-  preview and deployment, and its line says whether the database restarts,
-  fails over or is replaced, from the override's `change`. The chart is not
-  upgraded unless an output changed, and then only the Secret and the
-  services that read it.
-- **`helm rollback` returns the containers to the previous revision, not
-  the data** ([Helm](https://helm.sh/docs/overview/)). That is why the next
+- **An update of the application is a Helm upgrade.** It plans and applies
+  no recipe. A database is not touched because the application's version
+  changed.
+- **A recipe change is a cloud-side change.** It is planned and applied by
+  Terraform, and its line says whether the database restarts, fails over or
+  is replaced, from the override's `change` checked against the plan. The
+  chart is not upgraded unless an output changed, and then only the Secret
+  and the services that read it.
+- **`helm rollback` returns the release to a previous revision, not the
+  data** ([Helm](https://helm.sh/docs/overview/)). That is why the next
   section exists.
 
 ## What a recipe owes an update
 
 A release says what its update needs in `stack.yaml`: `update: {migration:
-{service: den-migrate, …}, snapshot: [database], rollback: images}`. Two
+{hook: pre-upgrade, …}, snapshot: [database], rollback: images}`. Two
 things in that are the recipe's to supply.
 
 **A snapshot before a migration.** For every need named under
 `update.snapshot`, apply runs the recipe's `snapshot` operation after the
-checks and before the migration service, waits for it to complete, and
+checks and before the Helm upgrade whose hook migrates, waits for it to complete, and
 names it in the report: "Snapshot `acme-openwork-mysql-0-18-47-20261202`
 taken before migrating." The step can be skipped only in `evaluation`. If
 the snapshot fails, the update stops with nothing changed.
@@ -681,7 +813,7 @@ the snapshot fails, the update stops with nothing changed.
 | ElastiCache | `aws elasticache create-snapshot` | A new replication group. [Verified](https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/backups-restoring.html) |
 | Memorystore for Valkey | `gcloud memorystore instances backup` | A new instance. [Verified](https://docs.cloud.google.com/memorystore/docs/valkey/manage-backups) |
 | Azure Managed Redis | `az redisenterprise database export`, to blob storage. A preview command, and it needs a storage account the recipe does not create today. [Verified](https://learn.microsoft.com/en-us/cli/azure/redisenterprise/database) | An import into a database |
-| The MySQL container | `mysqldump --single-transaction` in a one-time job, to a second volume claim (design; the option is [documented](https://dev.mysql.com/doc/refman/8.4/en/mysqldump.html), its limits with schema changes were not read) | The same container, by loading the dump |
+| The bundled MySQL | `mysqldump --single-transaction` in a one-time job, to a second volume claim (design; the option is [documented](https://dev.mysql.com/doc/refman/8.4/en/mysqldump.html), its limits with schema changes were not read) | The same server, by loading the dump |
 | `existing:` | None. Differently cannot snapshot what it did not create. | The update says so and asks for confirmation that a backup exists. |
 
 **A restore procedure.** Rolling back data is never automatic. `rollback:
@@ -697,34 +829,28 @@ it.
 
 ## Open questions
 
-1. **Compose has its own attribute for a service another program
-   supplies.** Since Compose 2.36 a service can carry `provider:` with a
-   `type` and `options`; Compose runs a plugin of that name and passes what
-   it reports to dependent services
-   ([services reference](https://docs.docker.com/reference/compose-file/services/),
-   [provider protocol](https://github.com/docker/compose/blob/main/docs/extension.md)).
-   This design does not use it: the vendor's Compose files stay free of
-   anything of Differently's, and needs are declared in `stack.yaml`.
-   `AGENTS.md` asks for a standard before an invention, so the choice should
-   be made knowingly. The attribute would let `docker compose up` create the
-   managed database too, at the price of a Differently plugin on every
-   laptop and option names inside the vendor's files.
+1. **Do clusters move to Terraform too?** Today `differently cloud apply`
+   creates clusters with CloudFormation, Infrastructure Manager and an ARM
+   template, and the default path needs no Terraform. Recipes in Terraform
+   beside clusters in three other formats is two ways to do one kind of
+   thing. Moving clusters gives one language and one state bucket per
+   target, and costs the "no OpenTofu needed" promise for everyone, not only
+   those who deploy an application. Not decided here.
 2. **Two words are taken.** In the [vocabulary](../vocabulary.md), *profile*
    is a sandbox's size and *provider* is the company whose product runs
    sandboxes. Here a profile is `evaluation`, `small` or `production`, and a
    provider is who supplies a need. The example writes *stack profile* where
    a sandbox profile is nearby; the vocabulary page should say so. Rule 2 asks for a qualifier (*stack
-   profile*) or another word (Compose's own `profiles` means something else
-   again).
+   profile*).
 3. **Who creates the application user.** The job described under MySQL is
    the only part of a database recipe that is not the provider's format. The
    alternative is handing the application the administrator, which is
    simpler and breaks on RDS's rotation unless rotation is turned off.
-4. **Where a recipe's resources are rendered.** In the target's deployment
-   (one CloudFormation stack, one Infrastructure Manager deployment) or in
-   one per stack. One per stack makes deleting a stack clean and keeps a
-   database's lifetime apart from the cluster's; it needs the target's
-   network as inputs.
+4. **The runner on Google Cloud.** OpenTofu run directly, as on the other
+   clouds (one path, write-only passwords, a separate sign-in step), or
+   Infrastructure Manager (no extra sign-in, Google keeps the state,
+   Terraform 1.5.7 unless paid for, and a password in that state). This page
+   recommends the first.
 5. **Cloud SQL edition for `production`.** Enterprise Plus has the higher
    SLA and near-zero maintenance downtime and starts at 2 vCPU and 16 GB.
    The recipe uses Enterprise everywhere. An `edition` override would be the
@@ -742,13 +868,11 @@ it.
    to argue with, not a finding.
 10. **Adopting a restored database.** After a restore into a new instance,
     `existing:` works but gives up the recipe's management. Importing the
-    new instance into the recipe's deployment (a CloudFormation import, a
-    Terraform import block) keeps it and is more to build.
-11. **Who makes the chart.** This page assumes a chart exists for the
-    release's services and that it can leave a service out and read a
-    Secret by name. Compose Bridge and Kompose can both produce a chart from
-    Compose files; in both, that ability is in the source and not in the
-    user guide.
+    new instance into the recipe's deployment (a Terraform
+    import block) keeps it and is more to build.
+11. **Fetching the tool.** Offering to download OpenTofu is convenient and
+    means Differently fetches and runs a program. The alternative is to
+    stop and print the install command.
 12. **The Google Cloud Redis recipe waits on a provider release.** Either it
     ships when `google_memorystore_auth_token` does, or it starts on
     Memorystore for Redis, whose AUTH string the provider already returns,
@@ -756,17 +880,19 @@ it.
 
 ## What was not examined
 
-- Nothing was created, previewed or validated in any cloud. No module was
-  compiled, planned or applied, and no template was
-  written, so no CloudFormation, Terraform or ARM property name here has
-  been through a linter. Property names come from the providers' pages on
+- Nothing was created, planned or validated in any cloud. No Terraform was
+  written or run on either tool, and no module was planned or applied.
+  Setting and argument names come from the providers' and modules' pages on
   2026-12-02.
 - Marked unverified above: binary log retention for Cloud SQL for MySQL;
   a backup schedule and replica zones for Memorystore for Valkey; whether
   Google recommends Valkey for new work; whether Infrastructure Manager
-  fetches registry modules, and whether the Google provider versions the
-  modules need run on its Terraform 1.5.7; whether a compiled Bicep module
-  is byte-for-byte repeatable; `mysqldump`'s limits during schema changes; whether ElastiCache Serverless works with a non-cluster client;
+  fetches registry modules; the inputs of the two Azure Terraform modules;
+  whether the Google MySQL module takes a write-only password; write-only
+  arguments on the clouds' secret-store resources; the commands that read
+  Azure Managed Redis keys and the Memorystore token; whether Terraform has
+  an equivalent of OpenTofu's state encryption; `mysqldump`'s limits during
+  schema changes; whether ElastiCache Serverless works with a non-cluster client;
   the RDS `t4g` figures and maintenance window format (read from a summary);
   the Azure Managed Redis size names; SLA percentages for Azure; the end
   dates of MySQL 8.4 support upstream.
@@ -780,6 +906,8 @@ it.
   `evaluation`, or between clouds. The design refuses and says so.
 - Whether OpenWork's drivers work with MySQL 8.4's default authentication
   and with Valkey. Nothing was run against either.
+- The chart contract was not checked against a real chart, OpenWork's
+  included.
 - The local console pages as they are today were read for their structure
   (the install wizard's review card and planned resources list); no screen
   was built or tested with a person.
