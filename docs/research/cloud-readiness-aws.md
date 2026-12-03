@@ -20,17 +20,19 @@ was found in.
 Each finding is marked:
 
 - **Run**: a minimal configuration was written and passed, or failed,
-  `tofu init -backend=false` and `tofu validate` on OpenTofu 1.13.11 with
-  `hashicorp/aws` 6.74.0, or the fact was read from the module source that
-  `init` downloaded or from the provider's schema.
+  `init -backend=false` and `validate` on both OpenTofu 1.13.11 and
+  Terraform 1.17.3, each in its own folder, with `hashicorp/aws` 6.74.0; or
+  the fact was read from the module source that `init` downloaded or from
+  the provider's schema.
 - **Docs**: read on 2026-12-02 on the page linked beside it.
 - **Unconfirmed**: neither. It is here because it is cheap to rule out and
   expensive to meet.
 
 Nothing was created, planned or applied, and no AWS account was used:
-`validate` checks names and types, not what AWS accepts. `terraform` is not
-installed on the machine this was done on, so nothing ran on Terraform, only
-on OpenTofu. No linter (`tflint`, `trivy`, `checkov`) was installed either.
+`validate` checks names and types, not what AWS accepts. No linter
+(`tflint`, `trivy`, `checkov`) was installed. The two tools agreed on every
+configuration; where they differ is the lock file
+([12](#12-one-lock-file-does-not-serve-both-tools)).
 
 ## The short list
 
@@ -272,6 +274,30 @@ for the extra node a managed node group starts while it updates. `size:
 standard` (two `m6i.xlarge`, 8 vCPUs) does not fit at all: the node group
 fails after the control plane has been created and billed. Nothing checks
 the quota before a deploy.
+
+### 12. One lock file does not serve both tools
+
+**Run.** This settles open question 11 of the recipes design. Each tool
+writes `.terraform.lock.hcl` for its own registry:
+`registry.opentofu.org/hashicorp/aws` from OpenTofu,
+`registry.terraform.io/hashicorp/aws` from Terraform, with different
+checksums for the same version 6.74.0.
+
+| Given the other tool's lock file | `init` | `init -lockfile=readonly` |
+| --- | --- | --- |
+| Terraform 1.17.3, OpenTofu's file | Succeeds and writes its own entries in place of OpenTofu's | Fails: "Provider dependency changes detected" |
+| OpenTofu 1.13.11, Terraform's file | Succeeds and rewrites the entries to its registry: "The version selections were preserved, but the hashes were not because the OpenTofu project's provider releases are not byte-for-byte identical" | Fails the same way |
+
+So a generated lock file pins providers for one tool only. If the engine
+ships one, it needs one per tool, chosen by the tool that owns the target's
+state; with `-lockfile=readonly` the wrong one stops `init`, and without it
+the pin is silently replaced. The recipe draft ships none today, so `init`
+takes the newest provider its constraint allows each time.
+
+Nothing else differed. All six configurations are valid on both tools with
+the same module and provider versions, the wrong `passwords_wo` placement
+fails on both with the same message, and `tofu fmt` and `terraform fmt`
+give the same output for the generated file.
 
 ## Findings for the cache recipe, before it is written
 
@@ -522,10 +548,11 @@ Terraform cluster module created one, stays for at least seven days.
 ## What was not checked
 
 - Nothing ran in an AWS account. No plan, no apply, no CloudFormation
-  change set, no `aws` command: the CLI is not installed on the machine
-  used. Every "fails at apply" above is from documentation.
-- Nothing ran on Terraform, only on OpenTofu 1.13.11. Whether one
-  `.terraform.lock.hcl` serves both tools was not looked at.
+  change set, no `aws` command: the `aws` CLI is not installed on the
+  machine used. Every "fails at apply" above is from documentation.
+- Both tools ran `init` and `validate` only. Whether a state written by
+  one can be read by the other was not tried: it needs a backend and an
+  apply.
 - The CloudFormation template was read, not validated: `aws cloudformation
   validate-template` needs credentials. No template linter was installed.
 - OpenWork's chart and its database and cache clients were not read.
