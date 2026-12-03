@@ -338,6 +338,7 @@ applying clears the failed update.
 | PostgreSQL anywhere, Redis on Google Cloud and Azure | `diff` says there is no recipe. Use `existing:`. |
 | The Entra tenant of an Azure target | The Azure CLI's current tenant is used. |
 | Sandboxes for the application (a need of type `sandboxes`): its organization, project and key | `apply` refuses the stack, unless the need is optional and the entry does not ask for it. |
+| A bucket for the application (a need of type `objectStorage`) | A description may declare it and `differently chart check` checks it. `apply` refuses the stack: no bucket is created and none can be given yet. Azure Blob Storage does not speak the S3 protocol, which the managed path has to settle. |
 | A snapshot of a database you run or a container | None is taken. |
 | Removing a stack | Taking a stack out of the file removes nothing. `helm uninstall` it yourself; the namespace, the Secret, an in-cluster database's disk and whatever was created on the cloud stay until you delete them. |
 | A credential stored in Differently (`secret:NAME`) for `existing:` and `secrets:` | Refused: the CLI cannot read a stored value back. Use `env:` or `file:`. |

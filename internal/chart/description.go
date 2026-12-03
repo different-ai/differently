@@ -237,12 +237,15 @@ func Parse(b []byte) (*Description, error) {
 // The need types a recipe exists or is planned for, and the profile names a
 // stack may ask for.
 var (
-	needTypes     = map[string]bool{"mysql": true, "postgres": true, "redis": true, "sandboxes": true}
+	needTypes     = map[string]bool{"mysql": true, "postgres": true, "redis": true, "sandboxes": true, "objectStorage": true}
 	databaseTypes = map[string]bool{"mysql": true, "postgres": true}
 	profileNames  = map[string]bool{"evaluation": true, "small": true, "production": true}
 	// What a need hands out. A source with no field is the whole connection.
-	needFields  = map[string]bool{"url": true, "host": true, "port": true, "database": true, "username": true, "password": true, "caCertificate": true, "tls": true, "key": true, "organization": true, "project": true, "template": true}
-	plainFields = map[string]bool{"host": true, "port": true, "database": true, "tls": true, "organization": true, "project": true, "template": true}
+	needFields  = map[string]bool{"url": true, "host": true, "port": true, "database": true, "username": true, "password": true, "caCertificate": true, "tls": true, "key": true, "organization": true, "project": true, "template": true, "endpoint": true, "bucket": true, "region": true, "accessKey": true, "secretKey": true}
+	plainFields = map[string]bool{"host": true, "port": true, "database": true, "tls": true, "organization": true, "project": true, "template": true, "endpoint": true, "bucket": true, "region": true}
+	// What an objectStorage need hands out: a bucket that speaks the S3
+	// protocol, and the keys to it. It has no single connection URL.
+	storageFields = map[string]bool{"endpoint": true, "bucket": true, "region": true, "accessKey": true, "secretKey": true}
 
 	generateForm = regexp.MustCompile(`^(\d+)-bytes$`)
 	fromForm     = regexp.MustCompile(`^>=\s*(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?$`)
@@ -344,9 +347,9 @@ func (d *Description) Validate(chartVersion string) []string {
 		n := all.Needs[name]
 		switch {
 		case n.Type == "":
-			add("needs.%s.type: say what it is: mysql, postgres, redis or sandboxes", name)
+			add("needs.%s.type: say what it is: mysql, postgres, redis, objectStorage or sandboxes", name)
 		case !needTypes[n.Type]:
-			add("needs.%s.type: %q is not one of mysql, postgres, redis, sandboxes", name, n.Type)
+			add("needs.%s.type: %q is not one of mysql, postgres, redis, objectStorage, sandboxes", name, n.Type)
 		case databaseTypes[n.Type] && n.Version == "":
 			add("needs.%s.version: say which %s version the application is tested with", name, n.Type)
 		}
@@ -387,6 +390,13 @@ func (d *Description) Validate(chartVersion string) []string {
 			}
 			if s.Field != "" && !needFields[s.Field] {
 				add("%s: a need does not give %s", where, s.Field)
+			}
+			switch n, ok := all.Needs[s.Need]; {
+			case !ok:
+			case n.Type == "objectStorage" && !storageFields[s.Field]:
+				add("%s: an objectStorage need gives endpoint, bucket, region, accessKey or secretKey; name one with field", where)
+			case n.Type != "objectStorage" && storageFields[s.Field]:
+				add("%s: only an objectStorage need gives %s", where, s.Field)
 			}
 			if !secret && !plainFields[s.Field] {
 				what := s.Field

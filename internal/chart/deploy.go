@@ -589,6 +589,10 @@ type Connection struct {
 
 	// What a sandboxes need hands out instead.
 	Key, Organization, Project, Template string
+
+	// What an objectStorage need hands out instead: a bucket that speaks
+	// the S3 protocol.
+	Endpoint, Bucket, Region, AccessKey, SecretKey string
 }
 
 // ParseConnection reads a connection URL such as
@@ -642,6 +646,16 @@ func (c Connection) Field(name string) (string, error) {
 		return c.Project, nil
 	case "template":
 		return c.Template, nil
+	case "endpoint":
+		return c.Endpoint, nil
+	case "bucket":
+		return c.Bucket, nil
+	case "region":
+		return c.Region, nil
+	case "accessKey":
+		return c.AccessKey, nil
+	case "secretKey":
+		return c.SecretKey, nil
 	}
 	return "", fmt.Errorf("a need gives no %s", name)
 }

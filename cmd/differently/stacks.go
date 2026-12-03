@@ -140,6 +140,8 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string) (*s
 		switch {
 		case n.Type == "sandboxes" && n.How != chart.Unused:
 			problems = append(problems, fmt.Sprintf("needs.%s: handing an application its own project and key on this installation is not built yet", n.Name))
+		case n.Type == "objectStorage" && n.How != chart.Unused:
+			problems = append(problems, fmt.Sprintf("needs.%s: giving an application a bucket is not built yet: none is created and none can be given. The chart can be checked, not deployed, unless the need is optional and left out", n.Name))
 		case n.How == chart.Container && !chart.CanRunInCluster(n.Type):
 			problems = append(problems, fmt.Sprintf("needs.%s: Differently has no container for %s; give existing:", n.Name, n.Type))
 		case n.How == chart.Existing && strings.HasPrefix(n.Existing, "secret:"):

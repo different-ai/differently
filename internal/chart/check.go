@@ -477,7 +477,10 @@ func made(d *Description, s Source) (value any, traced string) {
 			return 3306, ""
 		case "tls":
 			return true, ""
-		case "database", "organization", "project", "template":
+		case "endpoint":
+			v := "https://" + strings.ToLower(s.Need) + ".check.internal"
+			return v, v
+		case "database", "organization", "project", "template", "bucket", "region":
 			v := "check-" + strings.ToLower(s.Need) + "-" + s.Field
 			return v, v
 		}
