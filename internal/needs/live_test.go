@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// TestLive runs the engine against a real AWS account with the installed
+// TestLive runs the engine against a real cloud account with the installed
 // tools. It is skipped unless DIFFERENTLY_NEEDS_LIVE=1.
 //
 // By default it only previews: it reads the account, creates nothing and
@@ -24,13 +24,20 @@ import (
 //	DIFFERENTLY_NEEDS_LIVE_SECURITY_GROUPS=sg-…,sg-… \
 //	go test ./internal/needs -run TestLive -v -count=1 -timeout 60m
 //
+// Another need or cloud: DIFFERENTLY_NEEDS_LIVE_NEED (mysql, postgres or
+// redis; default mysql) and DIFFERENTLY_NEEDS_LIVE_CLOUD (aws, gcp or azure;
+// default aws). ACCOUNT is then the Google Cloud project or the Azure
+// subscription, VPC the network's name or the virtual network's ID, and
+// SUBNETS the subnet the private endpoints go in. Azure also takes
+// DIFFERENTLY_NEEDS_LIVE_RESOURCE_GROUP and, optionally, _TENANT.
+//
 // Optional: DIFFERENTLY_NEEDS_LIVE_PROFILE (an AWS CLI profile),
 // DIFFERENTLY_NEEDS_LIVE_SIZE (evaluation, small or production; default
 // evaluation, which has no deletion protection and no final snapshot),
 // DIFFERENTLY_TERRAFORM (tofu or terraform), DIFFERENTLY_NEEDS_LIVE_DIR.
 func TestLive(t *testing.T) {
 	if os.Getenv("DIFFERENTLY_NEEDS_LIVE") == "" {
-		t.Skip("set DIFFERENTLY_NEEDS_LIVE=1 and the account's values to run against AWS")
+		t.Skip("set DIFFERENTLY_NEEDS_LIVE=1 and the account's values to run against a cloud account")
 	}
 	env := func(name string) string { return os.Getenv("DIFFERENTLY_NEEDS_LIVE_" + name) }
 	profile := env("SIZE")
@@ -45,15 +52,28 @@ func TestLive(t *testing.T) {
 		}
 		dir = filepath.Join(cache, "differently-needs-live")
 	}
+	cloud, need := env("CLOUD"), env("NEED")
+	if cloud == "" {
+		cloud = "aws"
+	}
+	if need == "" {
+		need = "mysql"
+	}
+	list := func(name string) []string {
+		if env(name) == "" {
+			return nil
+		}
+		return strings.Split(env(name), ",")
+	}
 	req := Request{
 		Installation: "live",
 		Stack:        "needs-test",
 		StackVersion: "0.0.1",
 		Profile:      profile,
-		Target:       Target{Name: "live", Cloud: "aws", Account: env("ACCOUNT"), Location: env("REGION"), CLIProfile: env("PROFILE")},
-		Network:      Network{ID: env("VPC"), PrivateSubnets: strings.Split(env("SUBNETS"), ","), ClientSecurityGroups: strings.Split(env("SECURITY_GROUPS"), ",")},
+		Target:       Target{Name: "live", Cloud: cloud, Account: env("ACCOUNT"), Location: env("REGION"), Tenant: env("TENANT"), ResourceGroup: env("RESOURCE_GROUP"), CLIProfile: env("PROFILE")},
+		Network:      Network{ID: env("VPC"), PrivateSubnets: list("SUBNETS"), ClientSecurityGroups: list("SECURITY_GROUPS")},
 		// Managed even in evaluation, which would otherwise use the chart's own.
-		Needs: map[string]Need{"database": {Type: "mysql", Provider: ProviderManaged}},
+		Needs: map[string]Need{"database": {Type: need, Provider: ProviderManaged}},
 	}
 	e := &Engine{CacheDir: dir, Tool: os.Getenv("DIFFERENTLY_TERRAFORM"), Progress: os.Stderr}
 	ctx := context.Background()
@@ -63,7 +83,7 @@ func TestLive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("database: %s", res.Needs[0].Summary)
+	t.Logf("%s: %s", need, res.Needs[0].Summary)
 
 	plan, err := e.Plan(ctx, req, PlanOptions{CreateState: apply})
 	if err != nil {

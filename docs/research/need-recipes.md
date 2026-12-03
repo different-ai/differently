@@ -34,7 +34,7 @@ the engine's tests plan and read outputs against a stand-in for the tool.
 | --- | --- | --- | --- |
 | `mysql` 8.4 | Validated | Validated | Validated |
 | `postgres` 17, 18, 16 | Validated | Validated | Validated |
-| `redis` 7.2 | Validated | None yet | None yet |
+| `redis` 7.2 | Validated | Validated | Validated |
 
 Legend: **Verified** = read in the provider's current documentation on
 2026-12-02, with the link beside it; **Unverified** = not found, or the page
@@ -217,8 +217,44 @@ table as an image.
 
 The Redis recipes differ more between clouds than the MySQL ones. That is
 the reason to own them: three settings that are not the provider's default
-(`EnterpriseCluster` and access keys on Azure, cluster mode disabled
+(no clustering and access keys on Azure, cluster mode disabled
 everywhere) decide whether an unmodified application can connect at all.
+
+**As built on Google Cloud and Azure**, where the engine's recipes depart
+from the tables above (read again on 2026-12-02):
+
+- **Google Cloud: Memorystore for Valkey 8.0 with `TOKEN_AUTH`**, as the
+  provider's own resources and no module. Token authentication became
+  generally available on 18 September 2026
+  ([release notes](https://docs.cloud.google.com/memorystore/docs/valkey/release-notes));
+  on provider 7 it is in the `google-beta` provider only, so the instance
+  uses that one. The recipe never declares the resource that reads the
+  token, so the token is in no state. It is read with
+  `gcloud memorystore instances token-auth-users auth-tokens describe version-1`
+  when the Secret is written; `gcloud` 567 has that command in its alpha
+  track only, so the alpha form is tried second. The token's name and the
+  field it is printed in are **unverified** until a first run. Google
+  publishes no sentence recommending Valkey over Memorystore for Redis;
+  the choice rests on where features land, on Memorystore for Redis
+  stopping at 7.2 and on its AUTH string being an attribute Terraform keeps
+  in state. TLS uses the instance's own certificate authority and the host
+  is an address, so the connection is `required`, not `verify-full`.
+  `backupDays` is an override (a daily backup, kept that many days) and so
+  is `maintenanceWindow`. A network holds one service connection policy
+  per service class: the recipe creates it unless the target says it has
+  one, so a second stack on the same network needs the target to say so.
+- **Azure: Azure Managed Redis with `clusteringPolicy: NoCluster`**, not
+  `EnterpriseCluster`. Both give one endpoint; `EnterpriseCluster` still
+  shards and refuses most commands over several keys across shards, while
+  `NoCluster` behaves as a single server, up to 25 GB
+  ([architecture](https://learn.microsoft.com/en-us/azure/redis/architecture)).
+  Written with the `azapi` provider and not `azurerm_managed_redis`, which
+  exports both access keys into state; the Azure Verified Module cannot
+  turn access keys on. The key is read with
+  `az redisenterprise database list-keys`, a preview command, when the
+  Secret is written. No `backupDays` and no `maintenanceWindow`: Azure has
+  no scheduled backup, and a window of one's own is in preview. That the
+  certificate chains to a public root is **unverified**.
 
 ### In the cluster
 
@@ -668,11 +704,12 @@ should not merge without it. That matters most for Azure.
 
 Two gaps:
 
-- **Google Cloud Redis cannot hand over a password yet.** Memorystore for
-  Valkey generates the token, and the resource that reads it,
-  `google_memorystore_auth_token`, was merged on 18 November 2026 and is in
-  no released provider ([source](https://github.com/hashicorp/terraform-provider-google/blob/main/website/docs/r/memorystore_auth_token.html.markdown)).
-  When it ships it will put the token in state unless read another way.
+- **Google Cloud Redis hands over its password outside Terraform.**
+  Memorystore for Valkey generates the token, and the resource that reads
+  it, `google_memorystore_auth_token`, keeps it in state
+  ([source](https://github.com/hashicorp/terraform-provider-google/blob/main/website/docs/r/memorystore_auth_token.html.markdown)).
+  The recipe as built does not use it: the token is read with `gcloud`
+  ([Redis, as built](#redis)).
 - **The Google MySQL module generates a password into state** when it is not
   given one. Whether it accepts a write-only password is **unverified**; if
   not, the recipe sets the administrator on the resource directly.
@@ -958,10 +995,9 @@ it.
 11. **One lock file for two tools.** The two tools fetch providers from
     different registries. Whether one generated `.terraform.lock.hcl` is
     accepted unchanged by both was not checked.
-12. **The Google Cloud Redis recipe waits on a provider release.** Either it
-    ships when `google_memorystore_auth_token` does, or it starts on
-    Memorystore for Redis, whose AUTH string the provider already returns,
-    and moves later.
+12. **Settled: the Google Cloud Redis recipe does not wait on a provider
+    release.** It uses Memorystore for Valkey with token authentication and
+    reads the token with `gcloud`, so no resource that returns it is needed.
 
 ## What was not examined
 

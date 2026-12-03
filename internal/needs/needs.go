@@ -70,6 +70,12 @@ type Network struct {
 	// name, so they belong with the target. A zone that is not given is
 	// created by the recipe, which only one stack per resource group can do.
 	PrivateDNSZones map[string]string
+	// ServiceConnectionPolicies are the service classes ("gcp-memorystore")
+	// that already have a service connection policy on the network in the
+	// target's region, on Google Cloud. A network holds one policy per
+	// class, so they belong with the target. For a class that is not listed
+	// the recipe creates the policy, which only one stack on a network can do.
+	ServiceConnectionPolicies []string
 }
 
 // Need is one `needs` entry of a stack, merged with what the release declares.
@@ -216,6 +222,7 @@ func (r Request) validate() error {
 		}
 	}
 	ids := append(append([]string{r.Target.Tenant}, r.Network.PrivateSubnets...), r.Network.ClientSecurityGroups...)
+	ids = append(ids, r.Network.ServiceConnectionPolicies...)
 	for name, id := range r.Network.PrivateDNSZones {
 		ids = append(ids, name, id)
 	}
