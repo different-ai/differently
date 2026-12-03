@@ -125,7 +125,7 @@ def check_stack(name, base):
 
     model, err = config(files, {k: f"@@{k}@@" for k in active})
     if model is None:
-        return fail(f"{name}: compose config: {err[:300]}")
+        return fail(f"{name}: docker compose config failed")
     services = model["services"]
     readers = {k: set() for k in active}
     for sn, s in services.items():
@@ -177,11 +177,10 @@ def check_stack(name, base):
             continue
         reps = (s.get("deploy") or {}).get("replicas")
         deployed.append(sn + (f" x{reps}" if reps else ""))
-    kinds = {k: sum(1 for v in active.values() if kind(v) == k) for k in ("setting", "secret", "connection")}
     print(f"ok   {name}: {target['cloud']}, profile {profile}, parts {parts or 'none'}")
     print(f"     deploys: {', '.join(deployed)}")
     print(f"     needs: {', '.join(f'{n}={filled[n]}' for n in sorted(needs))}")
-    print(f"     values: {kinds['setting']} settings, {kinds['secret']} secrets, {kinds['connection']} connections; {len(optional - set(active))} variables left at the file's default")
+    print(f"     {len(active)} variables supplied, {len(optional - set(active))} left at the file's default")
     for k in sorted(active):
         if kind(active[k]) != "setting" and len(readers[k]) > 1:
             print(f"     a change to {k} restarts: {', '.join(sorted(readers[k]))}")
@@ -192,9 +191,9 @@ def check_stack(name, base):
 # Laptop: plain Compose with the example env file, and refused without one.
 env = dict(l.strip().split("=", 1) for l in open(os.path.join(root, "install/laptop/env.example")) if l.strip() and not l.startswith("#"))
 model, err = config(["compose.yaml"], env)
-print("ok   laptop: plain docker compose loads with the example env:", ", ".join(sorted(model["services"]))) if model else fail("laptop: " + err[:200])
+print("ok   laptop: plain docker compose loads with the example env:", ", ".join(sorted(model["services"]))) if model else fail("laptop: docker compose config failed with the example env")
 model, err = config(["compose.yaml"], {})
-print("ok   laptop with no .env is refused:", err.splitlines()[-1][:100]) if model is None and "OPENWORK_" in err else fail("laptop: loads with no variables")
+print("ok   laptop with no .env is refused") if model is None and "OPENWORK_" in err else fail("laptop: loads with no variables")
 all_files = sorted(f for f in os.listdir(rel) if f.startswith("compose"))
 for f in all_files:
     if "ifferently" in open(os.path.join(rel, f)).read().replace("HEADLESS_DIFFERENTLY_", "").replace("DIFFERENTLY_", ""):
@@ -208,7 +207,7 @@ for inst in ["accept", "adjust", "replace"]:
     if inst == "replace" and m:
         den, web = m["services"]["den"]["deploy"], m["services"]["web"]["deploy"]
         if den["replicas"] != 2 or den["resources"]["limits"]["memory"] != str(4 * 1024**3) or web["replicas"] != 3:
-            fail(f"replace: the override did not apply: {den} {web}")
+            fail("replace: the replica or memory override did not apply")
 
 print("FAILED" if failures else "all checks passed")
 sys.exit(1 if failures else 0)
