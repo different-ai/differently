@@ -135,7 +135,7 @@ output "cluster_id" {
 
 output "connect" {
   description = "Connects kubectl to the cluster."
-  value       = "az aks get-credentials --resource-group differently --name differently --subscription REPLACE_WITH_SUBSCRIPTION_ID --only-show-errors"
+  value       = "az aks get-credentials --resource-group differently --name differently --subscription REPLACE_WITH_SUBSCRIPTION_ID --only-show-errors --context differently-azure"
 }
 
 output "cluster" {

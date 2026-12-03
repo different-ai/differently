@@ -75,6 +75,7 @@ targets:                   # keyed by name
     location: eastus
     resourceGroup: differently     # default: the cluster name
     # machineType: Standard_D4as_v5  # replaces the size class on this target
+    # tenant: 00000000-0000-0000-0000-000000000000  # Entra tenant ID; default: the sign-in's
   aws:
     cloud: aws
     account: "000000000000"        # 12-digit account ID, quoted
@@ -115,7 +116,7 @@ What each cloud gets:
 | Cluster | GKE Standard, regular release channel, Dataplane V2 (NetworkPolicy), Workload Identity | AKS, Azure CNI overlay with Cilium (NetworkPolicy), no SSH key | EKS at its default Kubernetes version in a VPC of its own, VPC CNI with network policy, EKS Pod Identity |
 | Before creating | Turns on the Kubernetes Engine, Compute Engine, IAM and Cloud Resource Manager APIs | Registers the `Microsoft.ContainerService`, `Network`, `Compute`, `ManagedIdentity` and `Storage` resource providers; creates the resource group only if it does not exist | Checks with `aws sts get-caller-identity` that the CLI is signed in to the target's account |
 | Ownership | GKE resource labels | Tags on the cluster, its network and identity, and on the resource group when apply creates it | Tags on the cluster, node group and network the configuration creates |
-| kubectl context | `gke_PROJECT_LOCATION_NAME` | the cluster name | `CLUSTER-TARGET`, such as `differently-aws` |
+| kubectl context | `gke_PROJECT_LOCATION_NAME` | `CLUSTER-TARGET`, such as `differently-azure` | `CLUSTER-TARGET`, such as `differently-aws` |
 | Node count | per zone: a regional cluster has `count` nodes in each of its zones | total | total, in one managed node group |
 
 ## What diff reads and apply does
@@ -357,7 +358,9 @@ differently cloud apply --yes            # connects kubectl, installs OpenSandbo
   APIs with `gcloud services enable`; diff lists that step. They stay on
   when the cluster is removed.
 - **Credentials on Azure.** The tool reads your `az login` session itself,
-  for the target's subscription (`ARM_SUBSCRIPTION_ID`); in a pipeline, the
+  for the target's subscription (`ARM_SUBSCRIPTION_ID`) and, when the target
+  names a `tenant`, that Entra tenant (`ARM_TENANT_ID`, and `tenant_id` in
+  the provider and the backend); in a pipeline, the
   `ARM_*` credentials in the environment. A pipeline's service principal
   gets no role assignment from apply: give it `Storage Blob Data
   Contributor` on the storage account, or on the resource group, yourself.

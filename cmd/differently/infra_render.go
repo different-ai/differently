@@ -278,7 +278,11 @@ func renderAKS(f infraFile, t infraTarget) string {
 	renderTerraformBlock(w, "azurerm", "hashicorp/azurerm", infraAzurermProvider, "azurerm")
 
 	w.open(`provider "azurerm"`)
-	w.attrs(hkv("subscription_id", hclString(t.Account)))
+	if t.Tenant != "" {
+		w.attrs(hkv("subscription_id", hclString(t.Account)), hkv("tenant_id", hclString(t.Tenant)))
+	} else {
+		w.attrs(hkv("subscription_id", hclString(t.Account)))
+	}
 	w.blank()
 	w.comment("Registered once with `az provider register`, before the first apply.")
 	w.attrs(hkv("resource_provider_registrations", hclString("none")))
@@ -458,6 +462,11 @@ func infraConnect(t infraTarget, cluster string) string {
 		// The file is applied with whatever credentials the deployer has;
 		// leave the gcloud account to whoever runs the command.
 		connect = slices.DeleteFunc(connect, func(arg string) bool { return strings.HasPrefix(arg, "--account=") })
+	}
+	if t.Cloud == "azure" {
+		// The same context name apply gives it: the cluster and the target,
+		// so two targets never share one.
+		connect = append(connect, "--context", cluster+"-"+t.Name)
 	}
 	return strings.Join(connect, " ")
 }

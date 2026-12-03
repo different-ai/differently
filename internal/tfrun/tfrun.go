@@ -63,6 +63,9 @@ type Target struct {
 	// ResourceGroup is the Azure resource group that holds the target's
 	// resources and its state.
 	ResourceGroup string
+	// Tenant is the Entra tenant of an Azure target; "" is the
+	// subscription's own.
+	Tenant string
 }
 
 // Config is one generated configuration and where its state lives.
@@ -529,6 +532,9 @@ func (e *Engine) env(ctx context.Context, cfg Config) ([]string, error) {
 		// pipeline's ARM_* credentials are used as they are. The subscription
 		// is the target's, whatever az's default is.
 		env = append(env, "ARM_SUBSCRIPTION_ID="+cfg.Target.Account)
+		if cfg.Target.Tenant != "" {
+			env = append(env, "ARM_TENANT_ID="+cfg.Target.Tenant)
+		}
 	}
 	return env, nil
 }

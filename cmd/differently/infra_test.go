@@ -224,7 +224,13 @@ func (f *fakeClouds) change(name string, args []string) error {
 			"location": flag(args, "--location"), "provisioningState": "Succeeded", "fqdn": cluster + ".aks.test", "tags": tags,
 			"agentPoolProfiles": []any{map[string]any{"vmSize": flag(args, "--node-vm-size"), "count": 2}}}
 	case strings.HasPrefix(command, "az aks get-credentials "):
-		f.contexts[flag(args, "--name")] = flag(args, "--name") + ".aks.test"
+		// az names the context after the cluster unless --context says otherwise.
+		name := flag(args, "--name")
+		kubeContext := flag(args, "--context")
+		if kubeContext == "" {
+			kubeContext = name
+		}
+		f.contexts[kubeContext] = name + ".aks.test"
 	case strings.HasPrefix(command, "helm upgrade --install opensandbox-server "):
 		f.runtimes[flag(args, "--kube-context")] = true
 	case strings.HasPrefix(command, "helm upgrade --install traefik "):
@@ -308,6 +314,8 @@ func TestInfraFileDefaultsAndRefusals(t *testing.T) {
 		"version: 1\ninstallation: ok\ntargets: [{name: a1, cloud: aws, account: \"123456789012\", location: us-east-1, profile: \"--x\"}]":                       "profile must be",
 		"version: 1\ninstallation: ok\ntargets: [{name: a1, cloud: aws, account: \"123456789012\", location: us-east-1, resourceGroup: g}]":                       "AWS uses profile",
 		"version: 1\ninstallation: ok\ntargets: [{name: a1, cloud: gcp, account: p, location: us-east1, profile: dev}]":                                           "profile is for AWS",
+		"version: 1\ninstallation: ok\ntargets: [{name: a1, cloud: gcp, account: p, location: us-east1, tenant: 11111111-2222-3333-4444-555555555555}]":           "tenant is for Azure",
+		"version: 1\ninstallation: ok\ntargets: [{name: a1, cloud: azure, account: s, location: eastus, tenant: contoso.onmicrosoft.com}]":                        "tenant must be an Entra tenant ID",
 		"version: 1\ninstallation: ok\ntargets: [{name: a1, cloud: gcp, account: p, location: us-east1}, {name: a2, cloud: gcp, account: p, location: us-east1}]": "name the same cluster",
 		"version: 1\ninstallation: ok\ntargets: [{name: a1, cloud: gcp, account: x, location: --project=evil}]":                                                   "location",
 		"version: 1\ninstallation: ok\ntargets: [{name: a1, cloud: gcp, account: -x, location: us-east1}]":                                                        "account",
@@ -407,7 +415,7 @@ func TestInfraAdoptsAnExistingClusterWithoutChangingItsShape(t *testing.T) {
 		descriptions = append(descriptions, a.Description)
 	}
 	if len(azure.Actions) != 3 || !strings.HasPrefix(descriptions[0], "Add the ownership labels") || !strings.HasPrefix(descriptions[1], "Connect kubectl") ||
-		azure.Actions[2].OpenSandbox != "differently" {
+		azure.Actions[2].OpenSandbox != "differently-azure" || !strings.HasSuffix(strings.Join(azure.Actions[1].Commands[0], " "), "--context differently-azure") {
 		t.Fatalf("actions: %v", descriptions)
 	}
 	tag := strings.Join(azure.Actions[0].Commands[0], " ")

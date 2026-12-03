@@ -23,8 +23,10 @@ var (
 	idRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@+=-]{0,254}$`)
 	// groupRE is an Azure resource group name, without the characters a
 	// command line or a generated file would need quoted.
-	groupRE = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,88}[A-Za-z0-9_-]$|^[A-Za-z0-9_]$`)
-	keyRE   = regexp.MustCompile(`^[a-z0-9][a-z0-9._/-]{0,200}\.tfstate$`)
+	// tenantRE is an Entra tenant's ID.
+	tenantRE = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
+	groupRE  = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,88}[A-Za-z0-9_-]$|^[A-Za-z0-9_]$`)
+	keyRE    = regexp.MustCompile(`^[a-z0-9][a-z0-9._/-]{0,200}\.tfstate$`)
 )
 
 // validate checks everything that reaches a command line or a generated
@@ -57,6 +59,9 @@ func (c Config) validate() error {
 	case "azure":
 		if !groupRE.MatchString(c.Target.ResourceGroup) {
 			return refuse("", "The resource group %q of target %s is not a resource group name.", c.Target.ResourceGroup, c.Target.Name)
+		}
+		if c.Target.Tenant != "" && !tenantRE.MatchString(c.Target.Tenant) {
+			return refuse("", "The tenant %q of target %s is not an Entra tenant.", c.Target.Tenant, c.Target.Name)
 		}
 	default:
 		return refuse("", "There is no state backend for cloud %q.", c.Target.Cloud)
@@ -129,8 +134,12 @@ func Backend(c Config) ([]byte, error) {
 	if c.Target.Cloud == "azure" {
 		// Signed in through Entra, never with the account's key. The blob's
 		// lease is the lock.
-		return fmt.Appendf(nil, "%ssubscription_id      = %q\nresource_group_name  = %q\nstorage_account_name = %q\ncontainer_name       = %q\nkey                  = %q\nuse_azuread_auth     = true\n",
-			generatedHeader, c.Target.Account, c.Target.ResourceGroup, StateBucket(c), AzureStateContainer, c.Key), nil
+		tenant := ""
+		if c.Target.Tenant != "" {
+			tenant = fmt.Sprintf("tenant_id            = %q\n", c.Target.Tenant)
+		}
+		return fmt.Appendf(nil, "%ssubscription_id      = %q\n%sresource_group_name  = %q\nstorage_account_name = %q\ncontainer_name       = %q\nkey                  = %q\nuse_azuread_auth     = true\n",
+			generatedHeader, c.Target.Account, tenant, c.Target.ResourceGroup, StateBucket(c), AzureStateContainer, c.Key), nil
 	}
 	// A lock object beside the state: the one locking setting both OpenTofu
 	// (1.10) and Terraform (1.11) support, with no DynamoDB table.
