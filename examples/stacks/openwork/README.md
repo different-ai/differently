@@ -79,8 +79,8 @@ credentials (`secret:`), which `apply` cannot read yet: it takes `env:` and
 The description says *MySQL 8.4*. A **recipe** turns that into something
 real on the target, and the profile picks the recipe: `evaluation` runs a
 container in the cluster, `small` and `production` use the cloud's own
-service. Built: the container, MySQL on AWS and Google Cloud, and Redis on
-AWS. The rest of the table is not.
+service. Built: the container, MySQL on AWS, Google Cloud and Azure, and
+Redis on AWS. The rest of the table is not.
 
 | Need | Google Cloud | AWS | Azure | In the cluster |
 |---|---|---|---|---|

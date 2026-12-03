@@ -138,7 +138,7 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string) (*s
 	problems := append([]string{}, w.dep.Problems...)
 	for _, n := range w.dep.Needs {
 		switch {
-		case n.Type == "sandboxes":
+		case n.Type == "sandboxes" && n.How != chart.Unused:
 			problems = append(problems, fmt.Sprintf("needs.%s: handing an application its own project and key on this installation is not built yet", n.Name))
 		case n.How == chart.Container && !chart.CanRunInCluster(n.Type):
 			problems = append(problems, fmt.Sprintf("needs.%s: Differently has no container for %s; give existing:", n.Name, n.Type))
@@ -169,6 +169,19 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string) (*s
 		f, err := infraFromManifest(m)
 		if err != nil {
 			return nil, nil, err
+		}
+		// Two targets of one file can share a kubectl context (two Azure
+		// targets do: the context is the cluster's name alone). The name
+		// would then not say which cluster a stack goes to.
+		for _, t := range f.Targets {
+			if t.Name != s.Target {
+				continue
+			}
+			for _, other := range f.Targets {
+				if other.Name != t.Name && f.infraContext(other) == f.infraContext(t) {
+					return nil, nil, fmt.Errorf("targets %s and %s share the kubectl context %s, so it does not say which cluster this stack would go to. Give the stack a context of its own (context: NAME, after kubectl config rename-context) and leave target out", t.Name, other.Name, f.infraContext(t))
+				}
+			}
 		}
 		for _, t := range f.Targets {
 			if t.Name == s.Target {

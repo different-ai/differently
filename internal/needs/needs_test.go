@@ -1026,3 +1026,40 @@ func TestShorten(t *testing.T) {
 		t.Error("a short name changed")
 	}
 }
+
+// A need that left the request (removed, renamed, or now one the person
+// runs) still has its database in the state, and the plan deletes it. The
+// plan marks it as the need itself, so a caller that never deletes a
+// database refuses this one too.
+func TestPlanMarksTheDatabaseOfANeedThatLeftTheFile(t *testing.T) {
+	res, err := (&Engine{}).Resolve(request())
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := parsePlan([]byte(`{"resource_changes": [
+ {"address": "module.olddb.module.db_instance.aws_db_instance.this[0]", "mode": "managed", "type": "aws_db_instance", "name": "this",
+  "change": {"actions": ["delete"], "before": {"identifier": "acme-openwork-olddb"}, "after": null}},
+ {"address": "aws_security_group.olddb", "mode": "managed", "type": "aws_security_group", "name": "olddb",
+  "change": {"actions": ["delete"], "before": {"name": "acme-openwork-olddb"}, "after": null}}
+]}`), request(), res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var database, group Change
+	for _, c := range plan.Changes {
+		if c.Type == "aws_db_instance" {
+			database = c
+		} else {
+			group = c
+		}
+	}
+	if !database.Primary || !database.Removed || database.Role != "olddb" || database.Action != ActionDestroy {
+		t.Errorf("the database of the need that left: %+v", database)
+	}
+	if group.Primary || group.Removed {
+		t.Errorf("what surrounded it is marked as the database: %+v", group)
+	}
+	if len(plan.Irreversible) != 1 || !strings.Contains(plan.Irreversible[0], "no longer a managed need in the file") {
+		t.Errorf("irreversible: %q", plan.Irreversible)
+	}
+}

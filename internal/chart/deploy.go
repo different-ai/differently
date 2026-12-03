@@ -222,6 +222,9 @@ func (d *Description) Plan(name string, s Stack) *Deployment {
 	if s.Target == "" && s.Context == "" {
 		bad("target: say which of the setup file's targets runs it")
 	}
+	if s.Target != "" && s.Context != "" {
+		bad("context: give target or context, not both: the chart would go to the context's cluster while a managed need joined the target's network")
+	}
 
 	switch {
 	case len(d.Profiles) > 0 && s.Profile == "":
@@ -298,13 +301,15 @@ func (d *Description) Plan(name string, s Stack) *Deployment {
 		ask, asked := s.Needs[n]
 		use := NeedUse{Name: n, Type: def.Type, Version: def.Version, Settings: ask}
 		switch {
+		case def.Optional && !asked && !required[n]:
+			// Left out, whatever its type: an application that runs
+			// without sandboxes of its own is deployed without them.
+			use.How = Unused
 		case def.Type == "sandboxes":
 			use.How = Managed
 			if ask.Provider != "" || ask.Existing != "" || ask.hasSettings() {
 				bad("needs.%s: sandboxes come from this installation; there is nothing to choose", n)
 			}
-		case def.Optional && !asked && !required[n]:
-			use.How = Unused
 		case ask.Existing != "":
 			use.How, use.Existing = Existing, ask.Existing
 			if ask.Provider != "" {
