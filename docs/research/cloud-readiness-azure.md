@@ -14,6 +14,15 @@ Azure code on `pre-release` (`cmd/differently/infra_render.go`,
 stood on its branch (`internal/needs`, AWS only so far). **Nothing here was
 run against Azure.** No resource was created and no account was used.
 
+**Updated the same day, after the Azure code merged.** Azure clusters are
+now created with the installed OpenTofu or Terraform
+([PR 268](https://github.com/different-ai/differently/pull/268)); the ARM
+template and `cloud render --format terraform` are gone. The MySQL recipe
+for Azure merged too. Both took most of what this page asked for.
+[What the merged code settles and what it adds](#after-the-azure-code-merged)
+lists which findings are closed and six new ones; the rest of the page
+describes the code as it stood before, and says so where that matters.
+
 Legend, on every finding:
 
 - **Run**: confirmed by `init` and `validate` with both OpenTofu 1.13.11 and
@@ -103,12 +112,80 @@ Each links to its section. "Fails" means the first run stops with an error;
 | 25 | A lock file written by one tool pins nothing for the other. [Where the two tools differ](#where-the-two-tools-differ) | Run |
 | 24 | `azure/login@v2` in the GitHub Actions kit; v3 is current. | Docs |
 
+### After the Azure code merged
+
+Read on `pre-release` at `9904057`: `cmd/differently/infra_render.go` and
+`infra_terraform.go`, `internal/tfrun`, `internal/needs/recipe_mysql_azure.go`
+and `internal/needs/state.go`. The committed cluster
+(`examples/infrastructure/infra/azure/main.tf`, `azurerm` 5.15.0) and the
+committed MySQL configuration
+(`internal/needs/testdata/mysql-azure-production/main.tf`, `azurerm` 4.81.0,
+`azapi` 2.14.0) both pass `init` and `validate` on OpenTofu and on Terraform
+(**Run**).
+
+Closed by the merged code:
+
+- **2**: the cluster has its own network (`10.224.0.0/12`) with a `nodes`
+  and a `private-endpoints` subnet, and a user-assigned identity with
+  Network Contributor on it.
+- **3**, **11**: the state account's name is `dfy` and 21 hexadecimal
+  characters, and the server's name ends in a hash of the subscription.
+- **5**, **6**: the recipe sets the tier prefix, turns geo-redundant backups
+  off, and leaves availability and the maintenance window out on a
+  Burstable size.
+- **7**: the cluster's provider block sets
+  `resource_provider_registrations = "none"` and `cloud apply` runs
+  `az provider register` first, for the five providers a cluster needs.
+- **9**: the cluster and each stack's needs are separate configurations
+  with separate state.
+- **18**: the OIDC issuer and workload identity are both on in the cluster
+  Terraform creates.
+
+Still open: **1** (no Redis recipe for Azure exists yet), **4** in a new
+form (26 below), **8**, **10** (27 below), **19**, and everything under
+"depend on the subscription".
+
+New, from reading the merged code. None was run against Azure; "Docs" is
+Microsoft's statement that a role assignment can take up to ten minutes to
+apply
+([troubleshooting](https://learn.microsoft.com/en-us/azure/role-based-access-control/troubleshooting#symptom---role-assignment-changes-are-not-being-detected)).
+
+| # | Finding | Effect | Checked | Owner |
+|---|---|---|---|---|
+| 26 | `internal/tfrun/state.go` creates the state container with `az storage container create --auth-mode login`, a data call, one step after it assigns `Storage Blob Data Contributor`. `internal/needs/state.go` uses `az storage container-rm create`, a management call that needs no data role. | The first `cloud apply` on a new target is likely to stop at the container with a permission error; the same run a few minutes later passes. `init` right after can stop the same way, and `tfrun` then says to wait and run again | Code read, Docs | Cluster |
+| 27 | Nothing fills `Network.PrivateDNSZones`, so every stack's configuration creates `privatelink.mysql.database.azure.com` in the target's resource group. | The second stack with a database on one target fails: the zone exists. Finding 10, still open | Code read, Docs | Needs engine |
+| 28 | The password goes to two places from one value that is new on every run: the server (`administrator_password_wo`, version 1) and the Key Vault secret (`value_wo`, version 1). The secret waits for a role assignment made in the same run; the server does not wait for the secret. | If the secret's write is refused because the role has not applied yet, the server is created with one password and the next run writes another to the vault. Neither version changes, so nothing corrects it: the application gets a password the server refuses | Code read, Docs | Needs engine |
+| 29 | `Microsoft.DBforMySQL` and `Microsoft.KeyVault` are registered nowhere: the needs' provider block sets `resource_provider_registrations = "none"`, and `infraAKSProviders` holds the cluster's five. | Fails with `MissingSubscriptionRegistration` on a subscription that never used them | Code read | Needs engine |
+| 30 | Both state paths pass `--assignee-principal-type User` and the signed-in user's ID. | A pipeline's service principal cannot create the state; a person has to run the first apply of each target and stack, or grant the role beforehand | Code read | Both |
+| 31 | The cluster's comment says "Azure upgrades the Kubernetes version", and `ignore_changes` covers it, but no `automatic_upgrade_channel` is set, so nothing upgrades it. | The cluster stays on the version of its creation day until it leaves support. Finding 19 | Code read, Run (`validate` accepts the argument) | Cluster |
+
+For 28, the smallest change that removes the wrong result: make the server
+depend on the secret, so a refused write leaves no server behind and the
+next run sets one new value in both places. A wait after the role
+assignment (`time_sleep`; the module already brings the `time` provider)
+makes the first run pass instead of the second.
+
+Smaller: the Key Vault has `purge_protection_enabled = false` and seven
+days of soft delete, so a stack destroyed and created again within a week
+depends on the provider recovering or purging the old vault, which needs
+its own permission; the state account has blob versioning and no soft
+delete for the container.
+
 ## Clusters
 
-### What Differently renders today
+### What Differently rendered before PR 268
 
-One cluster is described three times, and the three do not create the same
-cluster:
+This table describes the three ways a cluster was created when this page
+was first written. Today there are two: `az aks create` from the install
+wizard and `cloud apply --add-only`, unchanged from the first column, and
+the Terraform that `cloud apply` writes and applies, which now has its own
+network, a user-assigned identity, the OIDC issuer and workload identity
+on, and provider registration by `az provider register` beforehand. A
+cluster made by `az aks create` therefore still has no subnet for a
+private endpoint, and the MySQL recipe cannot be used with it.
+
+One cluster was described three times, and the three did not create the
+same cluster:
 
 | | `az aks create` (install wizard, `install_cluster.go`) | ARM template (`cloud apply`, `renderARM`) | Terraform (`cloud render --format terraform`, `renderAKS`) |
 |---|---|---|---|
@@ -125,6 +202,9 @@ version ([template reference](https://learn.microsoft.com/en-us/azure/templates/
 **Docs**).
 
 ### What would fail or mislead, and what the Terraform replacement must get right
+
+Items 1 to 4 are done in the Terraform that `cloud apply` now writes, and
+still hold for `az aks create`. Items 5 to 9 stand.
 
 1. **The cluster has no network of its own, so a managed need has nowhere
    to go.** A database or cache with a private endpoint needs a subnet in
@@ -216,8 +296,8 @@ Azure Database for MySQL Flexible Server, through
 ### The provider conflict, and keeping the two apart
 
 **Run.** One configuration that holds `azurerm ~> 5.0` (what
-`differently cloud render --format terraform` writes for the cluster,
-`cmd/differently/infra_render.go:60`) and the MySQL module fails at `init`:
+`differently cloud render` writes for the cluster) and the MySQL module
+fails at `init`:
 
 ```text
 Could not resolve provider hashicorp/azurerm: no available releases match the
@@ -617,8 +697,10 @@ fix.
   `Microsoft.ManagedIdentity`, `Microsoft.DBforMySQL`, `Microsoft.Cache` and,
   to raise quotas from the CLI, `Microsoft.Quota`. Which of these a new
   subscription already has is **unconfirmed**; registering one twice is
-  harmless. An ARM template registers what it names, Terraform on `azurerm`
-  5 registers nothing.
+  harmless. `cloud apply` registers the first five before it creates a
+  cluster; nothing registers `Microsoft.DBforMySQL`, `Microsoft.KeyVault`
+  (the MySQL recipe keeps the password in a vault) or `Microsoft.Cache`
+  (finding 29).
 - **Quota.** vCPUs per region and per VM family (see clusters); MySQL has
   its own vCore quota per family (`standardDADSv5Family`, 4 vCores for a
   zone-redundant `D2ads_v5`).
@@ -698,28 +780,30 @@ and a stack's values meet on AKS.
 
 ## The builders' Azure code
 
-As of this page, neither builder has Azure code to review:
+When this page was first written neither builder had Azure code. Both do
+now, and it was read and validated on the day it merged:
+[after the Azure code merged](#after-the-azure-code-merged) has the result.
+In short:
 
-- **The needs engine** ([PR 250](https://github.com/different-ai/differently/pull/250),
-  `internal/needs`) has the engine, MySQL on AWS and a Redis recipe on AWS
-  in progress. For Azure it has only the backend's type name. Read for what
-  will not carry over: `StateBucket()` and `resourceName()` (findings 3 and
-  11), `Network`, which has AWS's fields only and needs a subnet for private
-  endpoints and the DNS zones' IDs, `Target`, which has no resource group or
-  tenant, and the provider block, which is written for AWS only (`azurerm`
-  has no `default_tags`; tags go on each resource).
-- **Stacks, Helm and secrets** (the `feat/stacks-helm-deploy` branch, not
-  pushed) has no Azure-specific code. What it will meet on AKS is under
-  [Helm and Kubernetes](#helm-and-kubernetes-on-aks).
+- **Clusters** (`infra_render.go`, `infra_terraform.go`, `internal/tfrun`):
+  the rendered cluster is right in every point this page raised. Open:
+  the state container's creation (26), the principal type (30), the
+  upgrade channel (31).
+- **Needs** (`internal/needs`): the MySQL recipe took the sizes, the
+  backup and availability settings, the lock, the unique name and the
+  private endpoint. Its state path is right where the cluster's is not.
+  Open: the shared DNS zone (27), the password in two places (28),
+  provider registration (29). There is no Redis recipe for Azure; findings
+  1 and 17 and the [Redis](#redis) section are what it has to get right.
+- **Stacks, Helm and secrets**: no Azure-specific code. What it meets on
+  AKS is under [Helm and Kubernetes](#helm-and-kubernetes-on-aks).
 
-Both were sent these findings as they were confirmed. The Azure recipes and
-their rendered Terraform should be read against this page when they exist;
-that review has not happened.
+Both builders were sent these findings as they were confirmed.
 
 Configurations that passed `validate` while writing this page, kept with the
-sessions' shared notes, not in the repository: the rendered cluster, a
-cluster with its own network, MySQL on the module, Redis on `azapi`, and the
-combined one that fails.
+sessions' shared notes, not in the repository: the cluster as first
+rendered, a cluster with its own network, MySQL on the module, Redis on
+`azapi`, and the combined one that fails.
 
 ## Before the first real run
 
@@ -761,11 +845,11 @@ resource. `SUB` is the subscription ID, `REGION` the target's location.
 4. **Resource providers.** Register and wait until each says `Registered`:
 
    ```bash
-   for ns in Microsoft.ContainerService Microsoft.Network Microsoft.Compute Microsoft.Storage Microsoft.ManagedIdentity Microsoft.DBforMySQL Microsoft.Cache Microsoft.Quota; do az provider register --namespace $ns --subscription SUB --wait; done
+   for ns in Microsoft.ContainerService Microsoft.Network Microsoft.Compute Microsoft.Storage Microsoft.ManagedIdentity Microsoft.DBforMySQL Microsoft.KeyVault Microsoft.Cache Microsoft.Quota; do az provider register --namespace $ns --subscription SUB --wait; done
    ```
 
    ```bash
-   az provider list --subscription SUB --query "[?contains(['Microsoft.ContainerService','Microsoft.Network','Microsoft.Compute','Microsoft.Storage','Microsoft.ManagedIdentity','Microsoft.DBforMySQL','Microsoft.Cache'], namespace)].{namespace:namespace, state:registrationState}" -o table
+   az provider list --subscription SUB --query "[?contains(['Microsoft.ContainerService','Microsoft.Network','Microsoft.Compute','Microsoft.Storage','Microsoft.ManagedIdentity','Microsoft.DBforMySQL','Microsoft.KeyVault','Microsoft.Cache'], namespace)].{namespace:namespace, state:registrationState}" -o table
    ```
 
 5. **The node size is offered to this subscription in this region.** No row
@@ -806,6 +890,12 @@ resource. `SUB` is the subscription ID, `REGION` the target's location.
     `azure/login` log, the roles of step 3, and `ARM_USE_OIDC=true`,
     `ARM_USE_CLI=false`, `ARM_CLIENT_ID`, `ARM_TENANT_ID`,
     `ARM_SUBSCRIPTION_ID`.
+
+On the first `cloud apply` of a new target, a stop at the state container
+or at `init` with a permission error is finding 26: wait a few minutes and
+run it again. After the first apply of a stack with a database, compare the
+vault's password with the server before trusting it (finding 28): connect
+from a pod with the value `az keyvault secret show` returns.
 
 After the first apply, three things to look at before trusting it: a pod
 resolves the database's name to a `10.` address
