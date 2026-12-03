@@ -200,7 +200,7 @@ func ValidateBudget(b *api.Budget, cost api.CostModel) error {
 		return nil
 	case b.Monthly < 0 || math.IsNaN(b.Monthly) || math.IsInf(b.Monthly, 0):
 		return fmt.Errorf("budget.monthly must be a positive amount, not %v", b.Monthly)
-	case cost.CPUHour <= 0 && cost.MemoryGiBHour <= 0 && cost.DiskGiBHour <= 0 && cost.SandboxHour <= 0:
+	case !cost.HasRates():
 		return errors.New("a budget needs a costModel: spend is estimated from the pool's prices, and without any it would always be 0")
 	}
 	return nil

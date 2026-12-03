@@ -397,10 +397,29 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request, p auth.Principal)
 		if key == "" {
 			key = "(unplaced)"
 		}
+		model, hasModel := costs[rec.Pool]
+		hourly := model.HourlyCost(rec.Resources)
+		currency := model.Currency
+		if !model.HasRates() {
+			currency = ""
+		}
 		l, ok := lines[key]
 		if !ok {
 			l = &api.UsageLine{Key: key}
+			if groupBy == "pool" {
+				l.PoolDetails = &api.PoolUsageDetails{}
+				if hasModel {
+					l.PoolDetails.CostModel = &model
+				}
+			}
 			lines[key] = l
+		}
+		if d := l.PoolDetails; d != nil && rec.Status == api.StatusRunning {
+			d.Running++
+			d.Resources.CPU += rec.Resources.CPU
+			d.Resources.MemoryMiB += rec.Resources.MemoryMiB
+			d.Resources.DiskGiB += rec.Resources.DiskGiB
+			d.HourlyEstimate += hourly
 		}
 		run := rec.RunSeconds
 		if rec.RunningSince != nil {
@@ -409,9 +428,14 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request, p auth.Principal)
 		add := api.UsageLine{
 			Sandboxes: 1, RunSeconds: run, QueueSeconds: rec.QueueSeconds,
 			CPUSeconds: run * float64(rec.Resources.CPU), MemoryGiBSeconds: run * float64(rec.Resources.MemoryMiB) / 1024,
-			EstimatedCost: run / 3600 * costs[rec.Pool].HourlyCost(rec.Resources),
+			EstimatedCost: run / 3600 * hourly,
 		}
 		for _, t := range []*api.UsageLine{l, &total} {
+			if t.Sandboxes == 0 {
+				t.CostCurrency = currency
+			} else if t.CostCurrency != currency {
+				t.CostCurrency = ""
+			}
 			t.Sandboxes += add.Sandboxes
 			t.RunSeconds += add.RunSeconds
 			t.QueueSeconds += add.QueueSeconds
@@ -420,7 +444,7 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request, p auth.Principal)
 			t.EstimatedCost += add.EstimatedCost
 		}
 	}
-	rep := api.UsageReport{From: from, To: to, GroupBy: groupBy, Total: total, Note: "estimated from configured pool cost models; provider invoices are not reconciled"}
+	rep := api.UsageReport{From: from, To: to, GroupBy: groupBy, Total: total, Note: "Lifetime runtime of sandbox records overlapping the selected window. Estimates use current configured pool rates and exclude provider invoice adjustments."}
 	for _, l := range lines {
 		rep.Lines = append(rep.Lines, *l)
 	}
