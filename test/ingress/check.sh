@@ -63,6 +63,14 @@ nodes:
 KIND
 kind delete cluster --name "$cluster" >/dev/null 2>&1 || true
 kind create cluster --name "$cluster" --config "$work/kind.yaml" --wait 120s
+# A new cluster's API can answer slowly at first, and the command below gives
+# each read ten seconds: wait until a read comes back.
+i=0
+until kubectl --context "$context" --request-timeout=5s get ingressclass >/dev/null 2>&1; do
+	i=$((i + 1))
+	[ $i -lt 60 ] || fail "the new cluster's API does not answer"
+	sleep 2
+done
 
 step "the cluster has no ingress: the command lists the steps and changes nothing"
 "$differently" cloud ingress --context "$context" --certificates self-signed --node-ports | tee "$work/review"
