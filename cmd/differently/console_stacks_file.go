@@ -80,7 +80,12 @@ func (f *consoleStackFile) stack(name string) (consoleStackEntry, bool) {
 
 var errStackFileChanged = errors.New("the setup file changed since this page read it; nothing was written. Look again, then make the change")
 
-var stackName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
+// stackName is the rule `differently apply` holds a stack's name to: it names
+// cloud resources and a Helm release. A name the page took and apply refused
+// would be a choice that cannot be applied.
+var stackName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,38}[a-z0-9]$`)
+
+const stackNameRule = "Use lower-case letters, digits and hyphens, starting with a letter and ending with a letter or digit, 2 to 40 characters; differently apply refuses any other name."
 
 // credentialReference matches where a credential is, never its value.
 var credentialReference = regexp.MustCompile(`^(env:[A-Za-z_][A-Za-z0-9_]*|file:/\S+|secret:[A-Za-z0-9][A-Za-z0-9_.-]*)$`)
@@ -255,6 +260,10 @@ func readConsoleStacks(root string) (*consoleStackFile, error) {
 func decodeStackEntry(name string, n *yaml.Node, d *stackDoc) consoleStackEntry {
 	e := consoleStackEntry{Name: name, File: d.file, Line: n.Line, Digest: fileDigest(d.raw),
 		Inputs: map[string]string{}, Needs: map[string]consoleStackNeed{}, Secrets: map[string]string{}}
+	if !stackName.MatchString(name) {
+		e.Problem = fmt.Sprintf("%s:%d: %q is not a stack's name. %s", d.file, n.Line, name, stackNameRule)
+		return e
+	}
 	var raw struct {
 		Release string                    `yaml:"release"`
 		Version string                    `yaml:"version"`
@@ -298,7 +307,7 @@ func decodeStackEntry(name string, n *yaml.Node, d *stackDoc) consoleStackEntry 
 // through a temporary file, so a reader never sees half of it.
 func editConsoleStack(root, name, digest string, change func(entry *yaml.Node) error) (string, error) {
 	if !stackName.MatchString(name) {
-		return "", fmt.Errorf("%q is not a stack's name", name)
+		return "", fmt.Errorf("%q is not a stack's name. %s", name, stackNameRule)
 	}
 	var d *stackDoc
 	var entry *yaml.Node

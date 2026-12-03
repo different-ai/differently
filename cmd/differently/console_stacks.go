@@ -342,7 +342,7 @@ func (a *localConsole) reviewStack(ctx context.Context, f *consoleStackFile, e c
 	refuse := func(problem, fix string) { refusals = append(refusals, consoleStackRefusal{problem, fix}) }
 	where := fmt.Sprintf("%s:%d", e.File, e.Line)
 	if e.Problem != "" {
-		refuse("The stack's entry cannot be read.", e.Problem)
+		refuse("The stack's entry cannot be used as written.", e.Problem)
 	}
 	if e.Release == "" || e.Version == "" {
 		refuse("The stack does not say which release and version to run.", "Set release and version at "+where+".")

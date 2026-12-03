@@ -156,7 +156,7 @@ export function stacksPage({ esc }) {
   function stack(s) {
     const u = of(s.name);
     if (s.problem) {
-      return `<article class="stack" data-stack="${esc(s.name)}"><h2>${esc(s.name)}</h2><div class="notice"><strong>This entry cannot be read.</strong> ${esc(s.problem)}</div></article>`;
+      return `<article class="stack" data-stack="${esc(s.name)}"><h2>${esc(s.name)}</h2><div class="notice"><strong>This entry cannot be used as written.</strong> ${esc(s.problem)}</div></article>`;
     }
     const busy = s.run?.state === "running";
     const targets = state.targets.some((t) => t.name === s.target) ? state.targets : [{ name: s.target }, ...state.targets];
