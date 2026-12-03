@@ -53,6 +53,11 @@ const (
 	releaseName = "check"
 	// secretName stands for the Secret Differently writes before Helm runs.
 	secretName = "differently-check"
+	// What stands for the cluster's ingress class, certificate issuer and
+	// certificate Secret.
+	ingressClassName = "differently-check"
+	issuerName       = "differently-check-issuer"
+	tlsSecretName    = "differently-check-tls"
 	// pullSecretName stands for the image pull Secret Differently writes.
 	pullSecretName = "differently-check-pull"
 )
@@ -356,6 +361,7 @@ func (k *checker) withDescription() {
 		}
 		k.secret(p.label, eff, objects, ws)
 		k.pullSecrets(p.label, ws)
+		k.ingress(p.label, eff, objects)
 		k.bundledLeft(p.label, ws)
 		k.migration(p.label, ws, eff)
 		k.health(p.label, ws)
@@ -416,6 +422,21 @@ func (k *checker) values(eff *Description, profile string, parts []string, on st
 	}
 	if pathForm.MatchString(d.Secret.Value) {
 		setPath(values, d.Secret.Value, secretName)
+	}
+	if in := d.Ingress; in != nil {
+		if pathForm.MatchString(in.Class) {
+			setPath(values, in.Class, ingressClassName)
+		}
+		if pathForm.MatchString(in.Annotations) {
+			setPath(values, in.Annotations, map[string]any{IssuerAnnotation: issuerName})
+		}
+		if pathForm.MatchString(in.TLS) {
+			var hosts []any
+			for _, h := range madeHosts(eff) {
+				hosts = append(hosts, h)
+			}
+			setPath(values, in.TLS, []any{map[string]any{"secretName": tlsSecretName, "hosts": hosts}})
+		}
 	}
 	if pathForm.MatchString(d.PullSecrets.Value) {
 		setPath(values, d.PullSecrets.Value, []any{map[string]any{"name": pullSecretName}})
@@ -576,6 +597,70 @@ func (k *checker) secret(label string, eff *Description, objects []object, ws []
 				k.c.note(1, label, "%s pulls its images with Secret %s, which the chart does not create", w, name)
 			}
 		}
+	}
+}
+
+// madeHosts are the made-up names the check renders the addresses with.
+func madeHosts(eff *Description) []string {
+	var hosts []string
+	for _, a := range sortedKeys(eff.Addresses) {
+		if _, host := made(eff, Source{Address: a, Field: "host"}); host != "" && !slices.Contains(hosts, host) {
+			hosts = append(hosts, host)
+		}
+	}
+	return hosts
+}
+
+// ingress checks the chart values the description names for the Ingress:
+// given the cluster's ingress class, every Ingress names it; given an
+// issuer and a certificate, each Ingress carries them; and no Service asks
+// the cloud for a load balancer of its own, which would be a second way in.
+func (k *checker) ingress(label string, eff *Description, objects []object) {
+	in := k.d.Ingress
+	if in == nil {
+		return
+	}
+	hosts := madeHosts(eff)
+	found := false
+	for _, o := range objects {
+		spec := asMap(o.raw["spec"])
+		switch o.Kind {
+		case "Service":
+			if asString(spec["type"]) == "LoadBalancer" {
+				k.c.problem(6, label, "ingress: Service %s is of type LoadBalancer, a way in beside the cluster's ingress controller; make it ClusterIP and reach it through the Ingress", o.Name)
+			}
+		case "Ingress":
+			found = true
+			if got := asString(spec["ingressClassName"]); got != ingressClassName {
+				k.c.problem(6, label, "ingress.class: Ingress %s does not take its class from the chart value %s", o.Name, in.Class)
+			}
+			if in.Annotations != "" && o.Annotations[IssuerAnnotation] != issuerName {
+				k.c.problem(6, label, "ingress.annotations: Ingress %s does not take its annotations from the chart value %s", o.Name, in.Annotations)
+			}
+			if in.TLS != "" {
+				var listed []string
+				secret := false
+				for _, t := range asList(spec["tls"]) {
+					entry := asMap(t)
+					secret = secret || asString(entry["secretName"]) == tlsSecretName
+					for _, h := range asList(entry["hosts"]) {
+						listed = append(listed, asString(h))
+					}
+				}
+				if !secret {
+					k.c.problem(6, label, "ingress.tls: Ingress %s does not take its tls from the chart value %s", o.Name, in.TLS)
+				}
+				// Each Ingress asks for a certificate for the names it routes.
+				for _, r := range asList(spec["rules"]) {
+					if h := asString(asMap(r)["host"]); h != "" && slices.Contains(hosts, h) && secret && !slices.Contains(listed, h) {
+						k.c.problem(6, label, "ingress.tls: Ingress %s routes %s and its tls does not list it", o.Name, h)
+					}
+				}
+			}
+		}
+	}
+	if !found && len(hosts) > 0 {
+		k.c.problem(6, label, "ingress: the description names the Ingress's chart values and the chart renders no Ingress; check that the description's values turn it on")
 	}
 }
 

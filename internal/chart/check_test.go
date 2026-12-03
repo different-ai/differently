@@ -328,3 +328,53 @@ func TestEveryPodCarriesThePullSecrets(t *testing.T) {
 		t.Errorf("met %v, item 6: %s", r.Met, got)
 	}
 }
+
+// A chart that names its Ingress's values must use them, and must not open
+// a second way in with a load balancer of its own.
+func TestTheIngressTakesTheClustersClassAndCertificate(t *testing.T) {
+	if _, err := exec.LookPath("helm"); err != nil {
+		if os.Getenv("DIFFERENTLY_TEST_HELM_REQUIRED") != "" {
+			t.Fatal("helm is required and not installed")
+		}
+		t.Skip("helm is not installed")
+	}
+	for _, tc := range []struct{ name, file, old, new, says string }{
+		{"the class is fixed in the template", "templates/ingress.yaml", "  ingressClassName: {{ . }}", "  ingressClassName: nginx",
+			"ingress.class: Ingress check does not take its class from the chart value ingress.className"},
+		{"the tls is ignored", "templates/ingress.yaml", "  {{- with .Values.ingress.tls }}\n  tls:\n    {{- toYaml . | nindent 4 }}\n  {{- end }}\n", "",
+			"ingress.tls: Ingress check does not take its tls from the chart value ingress.tls"},
+		{"a load balancer of its own", "templates/web.yaml", "kind: Service\n", "kind: Service\n# its own way in\n",
+			""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "notes")
+			if err := os.CopyFS(dir, os.DirFS("../../examples/stacks/notes")); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, tc.file)
+			b, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			changed := strings.Replace(string(b), tc.old, tc.new, 1)
+			if tc.says == "" {
+				// Make the web Service ask the cloud for a load balancer.
+				changed = strings.Replace(string(b), "spec:\n  selector:", "spec:\n  type: LoadBalancer\n  selector:", 1)
+				tc.says = "is of type LoadBalancer, a way in beside the cluster's ingress controller"
+			}
+			if changed == string(b) {
+				t.Fatalf("%s has nothing to change", tc.file)
+			}
+			if err := os.WriteFile(path, []byte(changed), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			r, err := Check(context.Background(), Options{Dir: dir, Render: Helm})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Join(r.Items[5].Problems, "\n"); r.Met || !strings.Contains(got, tc.says) {
+				t.Errorf("met %v, item 6: %s", r.Met, got)
+			}
+		})
+	}
+}

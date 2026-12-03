@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -46,6 +47,27 @@ type Stack struct {
 	// Registry signs in to a private registry, to pull the chart and for
 	// the cluster to pull its images.
 	Registry *Registry `json:"registry,omitempty"`
+	// Ingress changes how the application is reached, for a cluster with
+	// an ingress controller or a certificate issuer of its own.
+	Ingress *StackIngress `json:"ingress,omitempty"`
+}
+
+// What `differently cloud apply` installs on every cluster: one ingress
+// controller under this IngressClass and one cert-manager ClusterIssuer.
+const (
+	DefaultIngressClass = "differently"
+	DefaultIssuer       = "differently"
+	// IssuerAnnotation is how an Ingress asks cert-manager for a certificate.
+	IssuerAnnotation = "cert-manager.io/cluster-issuer"
+)
+
+// StackIngress replaces the cluster's own ingress class or issuer.
+type StackIngress struct {
+	// Class is the IngressClass; default: differently.
+	Class string `json:"class,omitempty"`
+	// Issuer is the cert-manager ClusterIssuer; default: differently. Set
+	// to "" for no certificate: no annotation and no tls on the Ingress.
+	Issuer *string `json:"issuer,omitempty"`
 }
 
 // Registry is the sign-in to a private registry. Username and Password are
@@ -115,9 +137,15 @@ type Deployment struct {
 	Secret string `json:"secret"`
 	// PullSecret is the name of the image pull Secret written for a stack
 	// with a registry sign-in, "" when it has none.
-	PullSecret string   `json:"pullSecret,omitempty"`
-	Profile    string   `json:"profile,omitempty"`
-	Parts      []string `json:"parts,omitempty"`
+	PullSecret string `json:"pullSecret,omitempty"`
+	// IngressClass is the IngressClass the application's Ingress names,
+	// "" when the chart describes no ingress or the stack has no address.
+	// The cluster must have it.
+	IngressClass string `json:"ingressClass,omitempty"`
+	// Hosts are the names the application answers on, sorted.
+	Hosts   []string `json:"hosts,omitempty"`
+	Profile string   `json:"profile,omitempty"`
+	Parts   []string `json:"parts,omitempty"`
 
 	Needs     []NeedUse         `json:"needs,omitempty"`
 	Values    []ValueUse        `json:"values,omitempty"`
@@ -358,6 +386,47 @@ func (d *Description) Plan(name string, s Stack) *Deployment {
 	if d.Secret.Value != "" {
 		own[d.Secret.Value] = "the Secret's name"
 	}
+	// How the application is reached: the same on every cluster.
+	ingress := map[string]any{}
+	for _, a := range sortedKeys(p.Addresses) {
+		if h := p.Addresses[a]; h != "" && !slices.Contains(p.Hosts, h) {
+			p.Hosts = append(p.Hosts, h)
+		}
+	}
+	sort.Strings(p.Hosts)
+	switch in := d.Ingress; {
+	case in == nil && s.Ingress != nil:
+		bad("ingress: the chart's description names no chart values for its Ingress (ingress.class), so there is nothing to set")
+	case in != nil && len(p.Hosts) > 0:
+		class, issuer := DefaultIngressClass, DefaultIssuer
+		if s.Ingress != nil {
+			if s.Ingress.Class != "" {
+				class = s.Ingress.Class
+			}
+			if s.Ingress.Issuer != nil {
+				issuer = *s.Ingress.Issuer
+			}
+		}
+		p.IngressClass = class
+		ingress[in.Class] = class
+		own[in.Class] = "the cluster's ingress class; change ingress.class in the stack instead"
+		if in.Annotations != "" {
+			own[in.Annotations] = "the certificate issuer; change ingress.issuer in the stack instead"
+			if issuer != "" {
+				ingress[in.Annotations] = map[string]any{IssuerAnnotation: issuer}
+			}
+		}
+		if in.TLS != "" {
+			own[in.TLS] = "the certificate's names; change ingress.issuer in the stack instead"
+			if issuer != "" {
+				hosts := make([]any, len(p.Hosts))
+				for i, h := range p.Hosts {
+					hosts[i] = h
+				}
+				ingress[in.TLS] = []any{map[string]any{"secretName": name + "-tls", "hosts": hosts}}
+			}
+		}
+	}
 	if r := s.Registry; r != nil {
 		switch {
 		case d.PullSecrets.Value == "":
@@ -403,6 +472,9 @@ func (d *Description) Plan(name string, s Stack) *Deployment {
 	}
 	if d.Secret.Value != "" {
 		values[d.Secret.Value] = ValueUse{Path: d.Secret.Value, Value: p.Secret, From: "Differently"}
+	}
+	for _, path := range sortedKeys(ingress) {
+		values[path] = ValueUse{Path: path, Value: ingress[path], From: "Differently"}
 	}
 	if p.PullSecret != "" {
 		values[d.PullSecrets.Value] = ValueUse{Path: d.PullSecrets.Value, Value: []any{map[string]any{"name": p.PullSecret}}, From: "Differently"}

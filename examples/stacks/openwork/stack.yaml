@@ -21,6 +21,13 @@ secret:
     DEN_MAINTENANCE_TOKEN: {generate: 32-bytes, rotate: restart}
     SMTP_PASS: {optional: true, description: The password of the mail server that sends sign-in and invitation email.}
 
+# The chart values of its Ingress: the class, the annotations and the
+# certificate. Differently sets all three.
+ingress:
+  class: ingress.className
+  annotations: ingress.annotations
+  tls: ingress.tls
+
 # The chart's images are private. Every pod takes its image pull Secrets
 # from this chart value.
 pullSecrets:

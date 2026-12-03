@@ -36,4 +36,8 @@ mysql:
 ingress:
   enabled: false
   className: ""
+  # Annotations on the Ingress, such as cert-manager's issuer.
+  annotations: {}
+  # [{secretName: notes-tls, hosts: [notes.example.com]}]
+  tls: []
   host: notes.example.com

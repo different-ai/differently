@@ -13,6 +13,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"sigs.k8s.io/yaml"
 
@@ -192,6 +193,20 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string) (*s
 			return nil, nil, fmt.Errorf("kubectl has no context %s", w.kube)
 		}
 		return nil, nil, fmt.Errorf("kubectl is not connected to the cluster of target %s (no context %s): differently cloud apply creates the cluster and connects kubectl", s.Target, w.kube)
+	}
+
+	// The way in: the application's Ingress names an IngressClass, and a
+	// cluster without it would leave the application installed and
+	// unreachable.
+	if class := w.dep.IngressClass; class != "" {
+		out, err := toolRun(ctx, "kubectl", "--context", w.kube, "get", "ingressclass", class, "--ignore-not-found", "-o", "name")
+		if err != nil {
+			return nil, nil, fmt.Errorf("kubectl could not read the cluster's ingress classes: %w", err)
+		}
+		if strings.TrimSpace(out) == "" {
+			return nil, nil, fmt.Errorf("the cluster has no IngressClass %s, so nothing would route %s to the application. differently cloud apply installs the ingress controller and the certificate issuer on a target's cluster; for a cluster with its own, name them in the stack: ingress: {class: NAME, issuer: NAME}",
+				class, strings.Join(w.dep.Hosts, ", "))
+		}
 	}
 
 	// What the cloud's own services would have to create or change.
@@ -879,6 +894,14 @@ func deployStack(ctx context.Context, w *stackWork) error {
 		return fmt.Errorf("%w. Nothing is rolled back: helm status %s --kube-context %s -n %s says where it stopped, and a failed migration Job keeps its log%s", err, w.name, w.kube, p.Namespace, snapshots)
 	}
 
+	if p.IngressClass != "" {
+		if address := ingressAddress(ctx, w.kube, p.Namespace); address != "" {
+			say("Reached at %s: point the DNS of %s there", address, strings.Join(p.Hosts, ", "))
+		} else {
+			say("The ingress controller has given %s no address yet: kubectl --context %s -n %s get ingress shows it once it has", strings.Join(p.Hosts, ", "), w.kube, p.Namespace)
+		}
+	}
+
 	// A Secret that changed under a running release restarts nothing by
 	// itself, and the pods read it only when they start.
 	if w.installed != "" && len(changed) > 0 {
@@ -897,6 +920,49 @@ func deployStack(ctx context.Context, w *stackWork) error {
 		}
 	}
 	return nil
+}
+
+// How long apply waits for the ingress controller to give the
+// application's Ingress an address, and how often it looks.
+var ingressWait, ingressPoll = 2 * time.Minute, 5 * time.Second
+
+// ingressAddress waits for the address the namespace's Ingresses are
+// reached at: where the application's DNS names must point. It returns ""
+// when none appears in time; the application is installed all the same.
+func ingressAddress(ctx context.Context, kube, namespace string) string {
+	deadline := time.Now().Add(ingressWait)
+	for {
+		out, err := toolRun(ctx, "kubectl", "--context", kube, "--namespace", namespace, "get", "ingress", "-o", "json")
+		var list struct {
+			Items []struct {
+				Status struct {
+					LoadBalancer struct {
+						Ingress []struct{ IP, Hostname string }
+					}
+				}
+			}
+		}
+		if err == nil && json.Unmarshal([]byte(out), &list) == nil {
+			for _, it := range list.Items {
+				for _, in := range it.Status.LoadBalancer.Ingress {
+					if in.IP != "" {
+						return in.IP
+					}
+					if in.Hostname != "" {
+						return in.Hostname
+					}
+				}
+			}
+		}
+		if !time.Now().Before(deadline) {
+			return ""
+		}
+		select {
+		case <-ctx.Done():
+			return ""
+		case <-time.After(ingressPoll):
+		}
+	}
 }
 
 // readCredential reads the value behind an env: or file: reference.
