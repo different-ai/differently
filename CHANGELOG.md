@@ -6,6 +6,10 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+### Added
+
+- The same ingress and certificates on every cluster. `runtime.ingress` in `differently.yaml` makes `differently cloud apply` install the Traefik ingress controller as IngressClass `differently`, cert-manager, and a ClusterIssuer named `differently` (Let's Encrypt over the HTTP challenge, or self-signed), so an application's chart is given the same two names on every cloud and needs no values file for each one. What differs by cloud, the load balancer's annotations, is set by Differently. `differently cloud diff` reports the load balancer's address to point DNS at, and `differently cloud ingress --context NAME` shows or installs the same on a cluster Differently did not create ([guide](docs/guides/infrastructure-file.md#ingress-and-certificates)). Run on a kind cluster with self-signed certificates (`make ingress-check`); not yet run on GKE, AKS or EKS.
+
 ### Changed
 
 - One vocabulary across the docs, the CLI, the screens and the code ([vocabulary](docs/vocabulary.md)). `differently console` opens the local console and prints `Local console:` before its address; `differently summary` is gone, and `differently console -o json` prints the installation summary. The dashboard's Organizations page replaces Tenants. A storage pool is always written in full, and a pool for sandboxes is an execution pool where the two meet. The setup file is the source of an installation, and "project" means only an organization's project: `--setup-file` and `DIFFERENTLY_SETUP_FILE` name the file, `differently installation` shows the current one and `differently installation move DIR` moves a managed one, the local console's page is Installation, and managed setup files live in `~/.differently/installations/` ([guide](docs/guides/installation.md)). `make vocabulary` checks the docs, the screens and the CLI's help.
