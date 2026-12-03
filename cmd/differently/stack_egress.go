@@ -24,6 +24,14 @@ type stackEgressChange struct {
 	details         []string
 }
 
+func egressLabels(labels map[string]string) string {
+	parts := make([]string, 0, len(labels))
+	for _, k := range sortedKeysOf(labels) {
+		parts = append(parts, k+"="+labels[k])
+	}
+	return strings.Join(parts, ",")
+}
+
 func egressSpec(e *chart.StackEgress) (map[string]any, []string, error) {
 	selector := map[string]any{}
 	switch {
@@ -59,7 +67,7 @@ func egressSpec(e *chart.StackEgress) (map[string]any, []string, error) {
 			destination = "namespace " + d.Namespace
 			if len(d.PodLabels) > 0 {
 				peer["podSelector"] = map[string]any{"matchLabels": d.PodLabels}
-				destination += fmt.Sprintf(" pods %v", d.PodLabels)
+				destination += " pods " + egressLabels(d.PodLabels)
 			}
 		default:
 			return nil, nil, fmt.Errorf("stack egress allow[%d]: choose an external cidr or a Kubernetes namespace with optional podLabels", i)
@@ -93,7 +101,7 @@ func readStackEgress(ctx context.Context, w *stackWork) (*stackEgressChange, err
 	}
 	scope := "every pod"
 	if e.Scope == "pods" {
-		scope = fmt.Sprintf("pods matching %v", e.PodLabels)
+		scope = "pods matching " + egressLabels(e.PodLabels)
 	}
 	change := &stackEgressChange{kube: w.kube, namespace: ns, verb: "create", details: []string{
 		fmt.Sprintf("egress NetworkPolicy for %s in namespace %s (enforcement depends on the cluster network plugin and other policies)", scope, ns),
@@ -107,7 +115,8 @@ func readStackEgress(ctx context.Context, w *stackWork) (*stackEgressChange, err
 		}
 		meta, _ := object["metadata"].(map[string]any)
 		labels, _ := meta["labels"].(map[string]any)
-		if labels["app.kubernetes.io/managed-by"] != "differently" || labels["differently.dev/stack"] != w.name || meta["resourceVersion"] == nil {
+		version, _ := meta["resourceVersion"].(string)
+		if labels["app.kubernetes.io/managed-by"] != "differently" || labels["differently.dev/stack"] != w.name || version == "" {
 			return nil, fmt.Errorf("egress NetworkPolicy %s/%s is not owned by stack %s or lacks a resource version", ns, stackEgressPolicy, w.name)
 		}
 		current, _ := json.Marshal(object["spec"])
