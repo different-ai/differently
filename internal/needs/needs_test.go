@@ -254,6 +254,7 @@ func TestResolveRefuses(t *testing.T) {
 		{"no profile", func(r *Request) { r.Profile = "" }, "has no profile"},
 		{"unknown profile", func(r *Request) { r.Profile = "huge" }, "is not a profile"},
 		{"bad stack name", func(r *Request) { r.Stack = "Open Work" }, "lower-case"},
+		{"double hyphen", func(r *Request) { r.Stack = "open--work" }, "single hyphens"},
 		{"unknown override", func(r *Request) {
 			r.Needs["database"] = Need{Type: "mysql", Overrides: map[string]any{"iops": 3000}}
 		}, "not an override of mysql on aws"},
@@ -494,6 +495,28 @@ func TestRenderMySQLOnGoogleCloud(t *testing.T) {
 	}
 }
 
+// A zonal cluster's location is a zone; the database and its endpoint are regional.
+func TestGoogleCloudZonalTarget(t *testing.T) {
+	req := gcpRequest()
+	req.Target.Location = "us-central1-a"
+	_, files, err := (&Engine{CacheDir: t.TempDir()}).Render(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if main := string(files[mainFile]); strings.Contains(main, `"us-central1-a"`) || !strings.Contains(main, `"us-central1"`) {
+		t.Error("a zone was rendered as a region")
+	}
+	if gcpRegion("europe-west1") != "europe-west1" {
+		t.Error("a region changed")
+	}
+	// Two targets in one project do not share names.
+	other := gcpRequest()
+	other.Target.Name = "gcp-staging"
+	if resourceName(req, "database") == resourceName(other, "database") {
+		t.Error("two targets share a resource name")
+	}
+}
+
 func TestGoogleCloudStateAndSecret(t *testing.T) {
 	dir := fake(t, "tofu", "gcloud")
 	put(t, dir, "plan.json", `{"resource_changes": []}`)
@@ -512,15 +535,15 @@ func TestGoogleCloudStateAndSecret(t *testing.T) {
 		t.Errorf("the preview kept the real backend in %s", plan.Dir)
 	}
 	put(t, dir, "secret", "s3cret")
-	got, err := e.Secret(context.Background(), req, "gcp-secretmanager:projects/acme-prod-1234/secrets/acme-openwork-database-password")
+	got, err := e.Secret(context.Background(), req, "gcp-secretmanager:projects/acme-prod-1234/secrets/acme-gcp-prod-openwork-database-password")
 	if err != nil || got != "s3cret" {
 		t.Fatalf("secret %q, %v", got, err)
 	}
-	if !strings.Contains(calls(t, dir), "gcloud secrets versions access latest --secret acme-openwork-database-password --project acme-prod-1234") {
+	if !strings.Contains(calls(t, dir), "gcloud secrets versions access latest --secret acme-gcp-prod-openwork-database-password --project acme-prod-1234") {
 		t.Errorf("calls:\n%s", calls(t, dir))
 	}
 	name, err := e.Snapshot(context.Background(), req, "database", "2026-12-02")
-	if err != nil || !strings.Contains(calls(t, dir), "gcloud sql backups create --instance acme-openwork-database --description "+name) {
+	if err != nil || !strings.Contains(calls(t, dir), "gcloud sql backups create --instance acme-gcp-prod-openwork-database --description "+name) {
 		t.Errorf("snapshot %q, %v", name, err)
 	}
 }
@@ -605,7 +628,7 @@ func TestRenderMySQLOnAzure(t *testing.T) {
 	if !strings.Contains(string(zoned[backendFile]), `"11111111-1111-1111-1111-111111111111"`) {
 		t.Error("backend.hcl lacks the tenant")
 	}
-	if a, b := azureServerName(req, "acme-openwork-database"), azureServerName(withZone, "acme-openwork-database"); a != b || len(a) > 63 || !strings.HasPrefix(a, "acme-openwork-database-") {
+	if a, b := azureServerName(req, "acme-azure-prod-openwork-database"), azureServerName(withZone, "acme-azure-prod-openwork-database"); a != b || len(a) > 63 || !strings.HasPrefix(a, "acme-azure-prod-openwork-database-") {
 		t.Errorf("server name %q %q", a, b)
 	}
 
@@ -647,7 +670,7 @@ func TestAzureStateAndSecret(t *testing.T) {
 		t.Fatalf("secret %q, %v", got, err)
 	}
 	name, err := e.Snapshot(ctx, req, "database", "2026-12-02")
-	if err != nil || !strings.Contains(calls(t, dir), "az mysql flexible-server backup create --resource-group differently --name "+azureServerName(req, "acme-openwork-database")+" --backup-name "+name) {
+	if err != nil || !strings.Contains(calls(t, dir), "az mysql flexible-server backup create --resource-group differently --name "+azureServerName(req, "acme-azure-prod-openwork-database")+" --backup-name "+name) {
 		t.Errorf("snapshot %q, %v", name, err)
 	}
 }
@@ -670,8 +693,57 @@ func TestRenderNothingWithoutAManagedNeed(t *testing.T) {
 	// And planning it needs no tool at all.
 	fake(t)
 	plan, err := e.Plan(context.Background(), req, PlanOptions{})
-	if err != nil || !plan.Empty() {
+	if err != nil || !plan.Empty() || !strings.Contains(plan.Unchecked, "`aws` CLI is not installed") {
 		t.Fatalf("plan %+v, err %v", plan, err)
+	}
+	// On a target with no cloud there is nothing to look for.
+	req.Target = Target{Name: "laptop"}
+	plan, err = e.Plan(context.Background(), req, PlanOptions{})
+	if err != nil || !plan.Empty() || plan.Unchecked != "" {
+		t.Fatalf("plan %+v, err %v", plan, err)
+	}
+}
+
+// A stack whose managed needs all left the file still has its database in
+// the state. The plan is made from that state and says what it would delete.
+func TestPlanFindsWhatANeedLeftBehind(t *testing.T) {
+	dir := fake(t, "tofu", "aws")
+	req := request()
+	req.Needs["database"] = Need{Type: "mysql", Existing: "env:DATABASE_URL"}
+	e := &Engine{CacheDir: t.TempDir()}
+	ctx := context.Background()
+
+	// No bucket, or a bucket with no state for this stack: nothing to plan, no tool run.
+	plan, err := e.Plan(ctx, req, PlanOptions{})
+	if err != nil || !plan.Empty() || strings.Contains(calls(t, dir), "tofu") {
+		t.Fatalf("plan %+v, %v", plan, err)
+	}
+	put(t, dir, "bucket", "")
+	put(t, dir, "fail-s3api-head-object", "An error occurred (404) when calling the HeadObject operation: Not Found")
+	plan, err = e.Plan(ctx, req, PlanOptions{})
+	if err != nil || !plan.Empty() || strings.Contains(calls(t, dir), "tofu") {
+		t.Fatalf("plan %+v, %v", plan, err)
+	}
+
+	// A state is there: the empty configuration is planned against it.
+	os.Remove(filepath.Join(dir, "fail-s3api-head-object"))
+	put(t, dir, "plan.json", `{"resource_changes": [
+ {"address": "module.database.module.db_instance.aws_db_instance.this[0]", "mode": "managed", "type": "aws_db_instance", "name": "this",
+  "change": {"actions": ["delete"], "before": {"identifier": "acme-prod-openwork-database"}, "after": null}}
+]}`)
+	plan, err = e.Plan(ctx, req, PlanOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Changes) != 1 || plan.Changes[0].Action != ActionDestroy || plan.Changes[0].Type != "aws_db_instance" {
+		t.Fatalf("changes %+v", plan.Changes)
+	}
+	main, _ := os.ReadFile(filepath.Join(plan.Dir, mainFile))
+	if !strings.Contains(string(main), `provider "aws"`) || strings.Contains(string(main), "module ") {
+		t.Errorf("the configuration for a stack with no managed need:\n%s", main)
+	}
+	if !strings.Contains(calls(t, dir), "aws s3api head-object --bucket differently-acme-prod-123456789012-state --key stacks/openwork/needs.tfstate") {
+		t.Errorf("calls:\n%s", calls(t, dir))
 	}
 }
 
@@ -698,7 +770,10 @@ func TestRenderedFilesValidate(t *testing.T) {
 }
 
 func validateWith(t *testing.T, tool ToolInfo) {
-	cases := map[string]Request{"gcp": gcpRequest(), "azure": azureRequest()}
+	// A stack whose managed needs left the file: an empty configuration.
+	left := request()
+	left.Needs["database"] = Need{Type: "mysql", Existing: "env:DATABASE_URL"}
+	cases := map[string]Request{"gcp": gcpRequest(), "azure": azureRequest(), "aws nothing managed": left}
 	for _, profile := range []string{ProfileSmall, ProfileProduction} {
 		req := request()
 		req.Profile = profile
@@ -706,7 +781,12 @@ func validateWith(t *testing.T, tool ToolInfo) {
 		cases["aws "+profile] = req
 	}
 	for profile, req := range cases {
-		dir, _, err := (&Engine{CacheDir: t.TempDir()}).Render(req)
+		e := &Engine{CacheDir: t.TempDir()}
+		res, err := e.Resolve(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir, _, err := e.render(req, res)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -726,16 +806,16 @@ func validateWith(t *testing.T, tool ToolInfo) {
 
 const planCreate = `{"resource_changes": [
  {"address": "module.database.module.db_instance.aws_db_instance.this[0]", "mode": "managed", "type": "aws_db_instance", "name": "this",
-  "change": {"actions": ["create"], "before": null, "after": {"identifier": "acme-openwork-database"}}},
+  "change": {"actions": ["create"], "before": null, "after": {"identifier": "acme-prod-openwork-database"}}},
  {"address": "aws_security_group.database", "mode": "managed", "type": "aws_security_group", "name": "database",
-  "change": {"actions": ["create"], "before": null, "after": {"name": "acme-openwork-database"}}},
+  "change": {"actions": ["create"], "before": null, "after": {"name": "acme-prod-openwork-database"}}},
  {"address": "data.aws_partition.current", "mode": "data", "type": "aws_partition", "name": "current",
   "change": {"actions": ["read"], "before": null, "after": {}}}
 ]}`
 
 const outputsAfterApply = `{
  "differently_tool": {"value": "tofu"},
- "database": {"value": {"host": "acme-openwork-database.abc.eu-west-1.rds.amazonaws.com", "database": "openwork", "username": "differently",
+ "database": {"value": {"host": "acme-prod-openwork-database.abc.eu-west-1.rds.amazonaws.com", "database": "openwork", "username": "differently",
    "password_secret_arn": "arn:aws:secretsmanager:eu-west-1:123456789012:secret:rds!db-1234"}}
 }`
 
@@ -777,7 +857,7 @@ func TestPlanApplyOutputs(t *testing.T) {
 		t.Errorf("plan %+v", plan)
 	}
 	first := plan.Changes[0]
-	if !first.Primary || first.Role != "database" || first.Action != ActionCreate || first.Text() != "+ aws_db_instance acme-openwork-database" {
+	if !first.Primary || first.Role != "database" || first.Action != ActionCreate || first.Text() != "+ aws_db_instance acme-prod-openwork-database" {
 		t.Errorf("first change %+v %q", first, first.Text())
 	}
 	if len(plan.Irreversible) == 0 || !strings.Contains(strings.Join(plan.Irreversible, " "), "never lowered") {
@@ -791,7 +871,7 @@ func TestPlanApplyOutputs(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := out["database"]
-	if c.Host != "acme-openwork-database.abc.eu-west-1.rds.amazonaws.com" || c.Port != 3306 || c.Username != "differently" || c.Database != "openwork" || c.TLS != "verify-full" {
+	if c.Host != "acme-prod-openwork-database.abc.eu-west-1.rds.amazonaws.com" || c.Port != 3306 || c.Username != "differently" || c.Database != "openwork" || c.TLS != "verify-full" {
 		t.Errorf("connection %+v", c)
 	}
 	if c.Password != "aws-secretsmanager:arn:aws:secretsmanager:eu-west-1:123456789012:secret:rds!db-1234#password" {
@@ -804,7 +884,7 @@ func TestPlanApplyOutputs(t *testing.T) {
 	if err != nil || password != "p@ss/w:rd" {
 		t.Fatalf("secret %q, %v", password, err)
 	}
-	if got := c.URL(password); got != "mysql://differently:p%40ss%2Fw%3Ard@acme-openwork-database.abc.eu-west-1.rds.amazonaws.com:3306/openwork" {
+	if got := c.URL(password); got != "mysql://differently:p%40ss%2Fw%3Ard@acme-prod-openwork-database.abc.eu-west-1.rds.amazonaws.com:3306/openwork" {
 		t.Errorf("url %q", got)
 	}
 	if strings.Contains(progress.String(), "p@ss") {
@@ -950,8 +1030,8 @@ func TestPlanReadsReplaceAndRestart(t *testing.T) {
 	}
 	plan, err := parsePlan([]byte(`{"resource_changes": [
  {"address": "module.database.module.db_instance.aws_db_instance.this[0]", "mode": "managed", "type": "aws_db_instance", "name": "this",
-  "change": {"actions": ["update"], "before": {"identifier": "acme-openwork-database", "instance_class": "db.t4g.medium", "allocated_storage": 20},
-             "after": {"identifier": "acme-openwork-database", "instance_class": "db.m7g.large", "allocated_storage": 50}}},
+  "change": {"actions": ["update"], "before": {"identifier": "acme-prod-openwork-database", "instance_class": "db.t4g.medium", "allocated_storage": 20},
+             "after": {"identifier": "acme-prod-openwork-database", "instance_class": "db.m7g.large", "allocated_storage": 50}}},
  {"address": "aws_security_group.database", "mode": "managed", "type": "aws_security_group", "name": "database",
   "change": {"actions": ["no-op"], "before": {}, "after": {}}}
 ]}`), request(), res)
@@ -961,13 +1041,13 @@ func TestPlanReadsReplaceAndRestart(t *testing.T) {
 	if len(plan.Changes) != 1 || plan.Changes[0].Effect != EffectRestart {
 		t.Fatalf("%+v", plan.Changes)
 	}
-	if got := plan.Changes[0].Text(); got != "~ aws_db_instance acme-openwork-database   restarts (allocated_storage, instance_class)" {
+	if got := plan.Changes[0].Text(); got != "~ aws_db_instance acme-prod-openwork-database   restarts (allocated_storage, instance_class)" {
 		t.Errorf("%q", got)
 	}
 
 	plan, err = parsePlan([]byte(`{"resource_changes": [
  {"address": "module.database.module.db_instance.aws_db_instance.this[0]", "mode": "managed", "type": "aws_db_instance", "name": "this",
-  "change": {"actions": ["delete", "create"], "before": {"identifier": "acme-openwork-database"}, "after": {"identifier": "acme-openwork-database"}}}
+  "change": {"actions": ["delete", "create"], "before": {"identifier": "acme-prod-openwork-database"}, "after": {"identifier": "acme-prod-openwork-database"}}}
 ]}`), request(), res)
 	if err != nil {
 		t.Fatal(err)
@@ -984,14 +1064,14 @@ func TestSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if name != "acme-openwork-database-1-4-0-2026-12-02t09-14z" {
+	if name != "acme-prod-openwork-database-1-4-0-2026-12-02t09-14z" {
 		t.Errorf("name %q", name)
 	}
 	log := calls(t, dir)
-	if !strings.Contains(log, "aws rds wait db-instance-available --db-instance-identifier acme-openwork-database") {
+	if !strings.Contains(log, "aws rds wait db-instance-available --db-instance-identifier acme-prod-openwork-database") {
 		t.Errorf("no wait before the snapshot:\n%s", log)
 	}
-	if !strings.Contains(log, "aws rds create-db-snapshot --db-instance-identifier acme-openwork-database --db-snapshot-identifier "+name) ||
+	if !strings.Contains(log, "aws rds create-db-snapshot --db-instance-identifier acme-prod-openwork-database --db-snapshot-identifier "+name) ||
 		!strings.Contains(log, "aws rds wait db-snapshot-available --db-snapshot-identifier "+name) {
 		t.Errorf("calls:\n%s", log)
 	}

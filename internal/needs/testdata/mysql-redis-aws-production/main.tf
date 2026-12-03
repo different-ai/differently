@@ -32,7 +32,7 @@ output "differently_tool" {
 
 # cache: Amazon ElastiCache for Valkey 8.2, cache.m7g.large, replica in a second zone, snapshots kept 7 days
 resource "aws_security_group" "cache" {
-  name        = "acme-openwork-cache"
+  name        = "acme-prod-openwork-cache"
   description = "Valkey for openwork, from the cluster nodes only"
   vpc_id      = "vpc-0abc"
 }
@@ -54,7 +54,7 @@ ephemeral "random_password" "cache" {
 }
 
 resource "aws_secretsmanager_secret" "cache" {
-  name_prefix             = "acme-openwork-cache-"
+  name_prefix             = "acme-prod-openwork-cache-"
   description             = "Password of the cache user of stack openwork"
   recovery_window_in_days = 7
 }
@@ -66,7 +66,7 @@ resource "aws_secretsmanager_secret_version" "cache" {
 }
 
 resource "aws_elasticache_user" "cache" {
-  user_id              = "acme-openwork-cache"
+  user_id              = "acme-prod-openwork-cache"
   user_name            = "app"
   engine               = "valkey"
   access_string        = "on ~* &* +@all"
@@ -76,7 +76,7 @@ resource "aws_elasticache_user" "cache" {
 
 resource "aws_elasticache_user_group" "cache" {
   engine        = "valkey"
-  user_group_id = "acme-openwork-cache"
+  user_group_id = "acme-prod-openwork-cache"
   user_ids      = [aws_elasticache_user.cache.user_id]
 }
 
@@ -84,7 +84,7 @@ module "cache" {
   source  = "terraform-aws-modules/elasticache/aws"
   version = "1.11.2"
 
-  replication_group_id = "acme-openwork-cache"
+  replication_group_id = "acme-prod-openwork-cache"
   description          = "Valkey for openwork"
   engine               = "valkey"
   engine_version       = "8.2"
@@ -102,11 +102,11 @@ module "cache" {
 
   create_security_group = false
   security_group_ids    = [aws_security_group.cache.id]
-  subnet_group_name     = "acme-openwork-cache"
+  subnet_group_name     = "acme-prod-openwork-cache"
   subnet_ids            = ["subnet-0aaa", "subnet-0bbb"]
 
   create_parameter_group = true
-  parameter_group_name   = "acme-openwork-cache"
+  parameter_group_name   = "acme-prod-openwork-cache"
   parameter_group_family = "valkey8"
 
   snapshot_retention_limit   = 7
@@ -126,7 +126,7 @@ output "cache" {
 
 # database: Amazon RDS for MySQL 8.4, db.m7g.large, 50 GiB, standby in a second zone, backups kept 14 days
 resource "aws_security_group" "database" {
-  name        = "acme-openwork-database"
+  name        = "acme-prod-openwork-database"
   description = "MySQL for openwork, from the cluster nodes only"
   vpc_id      = "vpc-0abc"
 }
@@ -145,7 +145,7 @@ module "database" {
   source  = "terraform-aws-modules/rds/aws"
   version = "7.2.2"
 
-  identifier                 = "acme-openwork-database"
+  identifier                 = "acme-prod-openwork-database"
   engine                     = "mysql"
   engine_version             = "8.4"
   family                     = "mysql8.4"

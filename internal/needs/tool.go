@@ -138,7 +138,11 @@ type Plan struct {
 	// creates first. A plan made without it is a preview against no state:
 	// everything is a create, and it cannot be applied as it is.
 	NewStateBucket string
-	file           string
+	// Unchecked is set when the stack has no managed need and the engine
+	// could not look for what an earlier apply may have left: why it could
+	// not. Nothing is planned, and nothing is deleted.
+	Unchecked string
+	file      string
 }
 
 // PlanOptions say what a plan may do besides read.
@@ -160,20 +164,32 @@ const planFile = "needs.tfplan"
 // missing. Without CreateState a missing bucket is reported in
 // NewStateBucket and the plan is a preview against no state.
 //
-// A stack with no managed need returns an empty plan and needs no tool.
+// A stack with no managed need and no state returns an empty plan and needs
+// no tool. One whose needs left the file after an apply is planned from its
+// state: the plan removes what is left, and says so.
 func (e *Engine) Plan(ctx context.Context, req Request, opts PlanOptions) (Plan, error) {
 	res, err := e.Resolve(req)
 	if err != nil {
 		return Plan{}, err
 	}
 	if !res.Managed() {
-		return Plan{Dir: e.dir(req)}, nil
+		// A stack whose managed needs all left the file may still have what
+		// an earlier apply created. Only then is there anything to plan:
+		// removing it, which the plan marks and the caller decides.
+		left, err := e.stateExists(ctx, req)
+		if err != nil {
+			// Not knowing deletes nothing: say so and plan nothing.
+			return Plan{Dir: e.dir(req), Unchecked: err.Error()}, nil
+		}
+		if !left {
+			return Plan{Dir: e.dir(req)}, nil
+		}
 	}
 	tool, err := CheckTool(ctx, e.runner(), e.Tool)
 	if err != nil {
 		return Plan{}, err
 	}
-	dir, _, err := e.Render(req)
+	dir, _, err := e.render(req, res)
 	if err != nil {
 		return Plan{}, err
 	}
