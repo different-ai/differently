@@ -46,6 +46,11 @@ second time or carries a format of its own:
 - **The cloud secret stores and the server do not meet** except through a
   path documented for Azure only.
 
+Later the same day a direction was chosen: Terraform for the cloud resources
+an application needs. [Section 3](#3-terraform-for-the-cloud-resources-an-application-needs)
+checks its assumptions and recommends moving the clusters to it too, which
+changes the ranked list in section 2.
+
 ## 1. Integration points by cloud
 
 ### Clusters: `differently cloud diff`, `apply` and `render`
@@ -316,6 +321,192 @@ These are Differently's own and should stay.
   the setup file. It is small; remove it when the setup file can list what
   an installation owns, rather than as a change of its own.
 
+## 3. Terraform for the cloud resources an application needs
+
+Added on 2026-12-02, after a direction was chosen: Differently deploys an
+application as a Helm chart and creates the databases and caches it needs
+with Terraform on AWS, Google Cloud and Azure. The generated files are meant
+to work with Terraform and OpenTofu, and Differently prefers OpenTofu when it
+runs the tool itself. `differently apply` writes secrets as plain Kubernetes
+Secrets, and the External Secrets Operator is an option. This section checks
+the assumptions behind that against current documentation, then answers
+whether the clusters should move too. Nothing here was run.
+
+### OpenTofu and Terraform today
+
+| Question | Finding | Checked |
+|---|---|---|
+| OpenTofu's licence | MPL-2.0. | The repository. |
+| Who governs it | It was given to the Linux Foundation; a steering committee decides large changes. It joined the CNCF at Sandbox level on 23 April 2025. | OpenTofu's FAQ, CNCF's project page. |
+| Current releases | OpenTofu 1.13.11 (30 November 2026). Terraform 1.17.3 (2 December 2026). | Both release pages. |
+| Terraform's licence | Business Source License 1.1 for version 1.6.0 and later; the licensor is IBM. Production use is allowed unless Terraform is offered to others, hosted or embedded, to compete with the paid versions. Embedded means including Terraform's source or executable code. Internal use does not count as competing. Each release becomes MPL 2.0 four years after it is published. | The LICENSE file. HashiCorp's licence FAQ loaded without its answers. |
+| The cloud providers' plugins | OpenTofu says it works with the current Terraform providers, and its own registry carries `hashicorp/aws`, `hashicorp/google` and `hashicorp/azurerm`. | OpenTofu's FAQ and registry repository. The versions it serves were not read. |
+| The same files in both tools | Both accept `.tf.json`. OpenTofu also reads `.tofu.json`, which wins over a `.tf.json` of the same name. `tofu show -json` gives a plan with `resource_changes`, the shape `infraPlanSummary` already reads. | OpenTofu's syntax and JSON output pages. |
+| Terraform AWS modules | `terraform-aws-rds` needs Terraform 1.11.1 or later, `terraform-aws-eks` 1.5.7 or later. Their READMEs mention OpenTofu only in a note on a known limit. No statement of support. | Both READMEs. |
+| Cloud Foundation Toolkit | `terraform-google-sql-db` is for Terraform 1.3 or later and tested on 1.6 or later. It does not mention OpenTofu. | Its README. |
+| Azure Verified Modules | Microsoft's statement (October 2024, updated March 2026) is that it has no capacity to prioritise OpenTofu support. Module authors are asked not to use features only OpenTofu has. The Terraform modules are required to use the AzAPI provider. | The AVM discussion and specification. |
+
+What follows from it:
+
+- **The licence plan holds as written.** Generating files, and running a
+  `terraform` the user installed, includes none of Terraform's code, so it is
+  outside what the licence calls embedded. Shipping or downloading the
+  `terraform` binary inside Differently would include it. OpenTofu's licence
+  allows either. So: generate for both, run `tofu` when Differently chooses,
+  never ship `terraform`. This is a reading of the licence text, not legal
+  advice.
+- **No module publisher tests on OpenTofu.** "Works with either" is true of
+  the language, and nobody upstream promises it for a given module release.
+  Differently has to hold that promise itself: pin each module version and
+  run `validate` on both tools in CI. `make infra-validate` already runs
+  OpenTofu 1.13.11 (`.github/workflows/ci.yml:217`); it has no Terraform run.
+- **Module floors differ by cloud.** A recipe built on `terraform-aws-rds`
+  cannot run on Terraform older than 1.11.1. That matters on Google Cloud
+  only if Infrastructure Manager runs it (below).
+
+### State
+
+Terraform and OpenTofu record what they created in a state file. It needs a
+home that is private, versioned and locked, and it must exist before the
+first apply.
+
+| | Google Cloud | Azure | AWS |
+|---|---|---|---|
+| Standard home | A Cloud Storage bucket (the `gcs` backend). | A blob container (the `azurerm` backend). | An S3 bucket (the `s3` backend). |
+| Locking | Built into the backend; nothing else to create. | Built in: Azure locks the blob before a write. | `use_lockfile = true`, a lock object in the same bucket. AWS's own guidance recommends it and says it needs Terraform 1.11 or later; OpenTofu has had it since 1.10. Terraform has deprecated the DynamoDB lock table; OpenTofu has not. |
+| Recovery and privacy | Turn on object versioning. | Encrypted at rest; restrict the account with a firewall or private endpoint. | Turn on versioning, SSE-KMS and a policy that refuses plain HTTP. |
+| Sign-in to the backend | Application Default Credentials. | Entra ID (`use_azuread_auth`), with `use_cli`, `use_oidc` or `use_msi`, in preference to an access key. | Not read for this review. |
+
+**What Infrastructure Manager handles on Google Cloud.** It runs Terraform in
+Cloud Build as a service account you name. It keeps the state for each
+deployment and revision, with a copy in a bucket of the project
+(`gs://PROJECT_NUMBER-LOCATION-blueprint-config`). A deployment can be locked,
+and the state exported or imported (`gcloud infra-manager deployments lock`,
+`export-statefile`, `import-statefile`). So it needs no state bucket, no
+local tool and no local Google credentials beyond `gcloud`. Its limits: it
+runs Terraform only, never OpenTofu, and the versions are 1.2.3, 1.3.10,
+1.4.7 and 1.5.7 in the free tier (1.5.7 is the default) and 1.16.5 in a paid
+one.
+
+What follows from it:
+
+- **A state bucket per target is a new first step**, and it is the main thing
+  the native formats did without: CloudFormation, ARM and Infrastructure
+  Manager each keep the record themselves. The bucket cannot be created by
+  the configuration whose state it holds. The CLI code that creates a
+  private, versioned bucket on each cloud already exists
+  (`internal/cloudadmin/workspace_*.go`); this is the job it should keep if
+  [change 3](#3-put-storage-and-its-identity-in-the-same-deployment-file-as-the-cluster)
+  moves the rest into deployment files.
+- **State holds what the provider returns, passwords included**, unless the
+  cloud keeps the password itself, as RDS's managed master password does
+  (checked for the recipes design, not here).
+  OpenTofu can encrypt state and plan files itself (since 1.7) with a key in
+  AWS KMS, Cloud KMS or Azure Key Vault. That is a reason beyond the licence
+  to prefer OpenTofu when Differently runs the tool.
+
+### Access
+
+| | Google Cloud | Azure | AWS |
+|---|---|---|---|
+| On a workstation | Application Default Credentials, made with `gcloud auth application-default login`. **This is a separate sign-in:** `gcloud` itself does not use these credentials, so a machine where `differently cloud apply` works today is not signed in for the provider. | The `az login` session; `az` must be on the path. `subscription_id` has been required in the provider block since version 4.0. | The same order as the AWS CLI: environment variables, the shared credentials and config files, then container and instance credentials. `profile` and `AWS_PROFILE` select a profile. |
+| In GitHub Actions | `google-github-actions/auth` (v3) with a workload identity provider writes a credentials file and sets `GOOGLE_APPLICATION_CREDENTIALS`. | `use_oidc` in the provider with a federated credential on an app registration. `azure/login` (v3) signs `az` in the same way. | `aws-actions/configure-aws-credentials` (v6) exchanges GitHub's token for a role's short-lived credentials. |
+| Needed in the job | `id-token: write` | `id-token: write` | `id-token: write` |
+
+What follows from it:
+
+- **Google Cloud needs a check the other two do not.** Before a plan,
+  Differently should test for Application Default Credentials and, when they
+  are missing, offer `gcloud auth application-default login` as a fix, the
+  way the install wizard offers its other fixes. The provider also takes a
+  token from `gcloud auth print-access-token` (`GOOGLE_OAUTH_ACCESS_TOKEN`),
+  but that token expires and cannot be renewed, so it is a poor fit for a
+  database that takes many minutes to create.
+- **The GitHub Actions kit is close.** It already signs in to Azure and
+  Google Cloud with GitHub's token (`deploy/github-actions/differently.yml:95`,
+  `:113`). It uses `azure/login@v2`, one major version behind; it has no AWS
+  step; and it needs `opentofu/setup-opentofu` (v2), which CI already uses.
+
+### External Secrets Operator
+
+| Question | Finding |
+|---|---|
+| Release | 2.15.0 on 10 November 2026. The five latest releases are 7 to 18 days apart. |
+| Support | Only the current minor version is supported. |
+| Standing | CNCF Sandbox since 26 July 2022. |
+| Maintenance | In July 2025 the maintainers stopped releases for lack of people (issue 5084). The issue is closed: new maintainers joined and releases resumed. |
+| Providers | AWS Secrets Manager, Google Secret Manager and Azure Key Vault are marked stable. |
+| Install | The Helm repository `https://charts.external-secrets.io`; the chart installs the CRDs. |
+
+Workload identity for each cloud, in a `SecretStore`:
+
+| Google Cloud | Azure | AWS |
+|---|---|---|
+| `auth.workloadIdentity` with `clusterProjectID`, `clusterLocation`, `clusterName` and `serviceAccountRef`. Both the direct principal binding and the annotation link are documented. | `authType: WorkloadIdentity`, `vaultUrl` and `serviceAccountRef`, with `azure.workload.identity/client-id` and `tenant-id` on the service account. | EKS Pod Identity with no `auth` section, or IRSA through `auth.jwt.serviceAccountRef` on a service account that carries the role. The two cannot be combined. |
+
+What follows from it:
+
+- **Opt-in is the right default.** It is a cluster-wide operator with CRDs
+  that supports one minor version at a time, so an installation that turns
+  it on takes on its upgrades. A plain Kubernetes Secret has no such cost
+  and is what a chart's `existingSecret` reads.
+- **What the default gives up.** With a plain Secret the value passes through
+  the machine that runs `differently apply`. With the operator it goes from
+  the cloud's secret store to the cluster and never leaves the cloud.
+- **It does not replace [change 4](#4-reach-each-clouds-secret-store-the-same-standard-way-on-all-three-clouds).**
+  The Secrets Store CSI Driver mounts files, which suits Differently's own
+  `file:` references. The operator makes Kubernetes Secrets, which suits an
+  application's chart. Both use the same workload identity.
+
+### Should the clusters move to Terraform too?
+
+**Yes, after the application resources, one cloud at a time, and then delete
+the native renderers.** Keeping both is the costly choice.
+
+What running two approaches costs:
+
+| | Clusters in native formats, application resources in Terraform | Everything in Terraform |
+|---|---|---|
+| Formats Differently writes | Four: CloudFormation, ARM, Terraform for Google Cloud, Terraform for the resources. | One. |
+| Previews it reads | Four: a change set, what-if, an Infrastructure Manager export, a plan. | One: the plan's JSON. |
+| Record of what exists | A stack on AWS, a deployment history on Azure that removes nothing, a deployment on Google Cloud, plus state. | State. |
+| Joining a database to its cluster's network | Glue per cloud: read the stack's or the deployment's outputs and pass them in. | A reference between two modules. |
+| Sign-ins on Google Cloud | Two: `gcloud` for the cluster, Application Default Credentials for the resources. | One. |
+| Removal | Delete a stack, delete a resource group by hand, delete a deployment, and `destroy`. | `destroy`. |
+| Published modules | Only for the resources. The AWS cluster stays 24 hand-written resources. | `terraform-aws-modules/eks`, which `deploy/terraform/aws` already uses, and the Google and Azure equivalents. |
+
+What moving costs:
+
+- **A tool and a state bucket for clusters too.** Today `cloud apply` needs
+  only the cloud CLIs, and the guide says so. Once application resources use
+  Terraform, both are already required for anyone who deploys an application.
+- **Providers are downloaded at `init`.** An air-gapped installation needs a
+  mirror.
+- **The CloudFormation and ARM renderers and the three previews are
+  deleted**, most of the 1,300 lines in `cmd/differently/infra_aws.go` and
+  `cmd/differently/infra_render.go`. The loss is small: the CloudFormation template and the Infrastructure Manager
+  module have never been deployed, and the ARM template has only been
+  previewed.
+
+The order:
+
+1. Build the Terraform path for application resources, with its parts made
+   to be shared: `.tf.json` output
+   ([change 6](#6-render-terraform-as-json-and-delete-the-hcl-writer)), the
+   state bucket, the access checks, the plan reader.
+2. Move AWS clusters first. The gain is largest there, and a database must
+   sit in the cluster's VPC.
+3. Move Azure, which has no record and no removal today.
+4. On Google Cloud the files are already Terraform. Only the runner changes:
+   `tofu` with a Cloud Storage backend. Infrastructure Manager stays
+   reachable through `cloud render` for teams that want Google to run it,
+   within its Terraform 1.5.7.
+5. Delete a native renderer only after one real apply on that cloud.
+
+How this changes the ranked list above: changes 2 and 3 become part of the
+move, change 5 (deployment stacks) is dropped, change 6 comes first, and
+changes 1, 4 and 7 to 10 stand as written.
+
 ## What was not examined
 
 - **No real cloud.** No command ran against Google Cloud, Azure or AWS, and
@@ -344,6 +535,13 @@ These are Differently's own and should stay.
 - **`internal/storage` beyond clients and identity**: placement, copies,
   verification and the transfer helper.
 - **Image signing and provenance**, beyond where the chart is published.
+- **Section 3, not confirmed.** HashiCorp's licence FAQ loaded without its
+  answers, so the licence reading rests on the LICENSE text alone. Not read:
+  which provider versions OpenTofu's registry serves; whether OpenTofu 1.13
+  accepts every module that asks for Terraform 1.11 or later; whether the
+  AWS provider reads `aws sso login` sessions; whether the Google provider's
+  database resources keep a password out of state; what Infrastructure
+  Manager's paid tier costs. No `tofu` or `terraform` command was run.
 - **Tests.** None were run; this page changes no code.
 
 ## Sources
@@ -376,6 +574,48 @@ Provider and project pages read on 2026-12-02:
   [static credentials](https://docs.aws.amazon.com/sdkref/latest/guide/feature-static-credentials.html),
   [`update-kubeconfig`](https://docs.aws.amazon.com/cli/latest/reference/eks/update-kubeconfig.html),
   [`GetResources`](https://docs.aws.amazon.com/resourcegroupstagging/latest/APIReference/API_GetResources.html).
+- Section 3, OpenTofu and Terraform: [OpenTofu repository](https://github.com/opentofu/opentofu),
+  [FAQ](https://opentofu.org/faq/), [CNCF project page](https://www.cncf.io/projects/opentofu/),
+  [releases](https://github.com/opentofu/opentofu/releases/latest),
+  [registry providers](https://github.com/opentofu/registry/tree/main/providers/h/hashicorp),
+  [JSON syntax](https://opentofu.org/docs/language/syntax/json/),
+  [JSON output](https://opentofu.org/docs/internals/json-format/),
+  [state encryption](https://opentofu.org/docs/language/state/encryption/),
+  [1.7](https://opentofu.org/blog/opentofu-1-7-0/) and [1.10](https://opentofu.org/blog/opentofu-1-10-0/) announcements;
+  [Terraform LICENSE](https://github.com/hashicorp/terraform/blob/main/LICENSE),
+  [Terraform releases](https://github.com/hashicorp/terraform/releases/latest);
+  [terraform-aws-rds](https://github.com/terraform-aws-modules/terraform-aws-rds),
+  [terraform-aws-eks](https://github.com/terraform-aws-modules/terraform-aws-eks),
+  [terraform-google-sql-db](https://github.com/terraform-google-modules/terraform-google-sql-db),
+  [AVM and OpenTofu](https://github.com/Azure/Azure-Verified-Modules/discussions/1512),
+  [AVM Terraform specification](https://azure.github.io/Azure-Verified-Modules/specs/tf/).
+- Section 3, state: [S3 backend](https://developer.hashicorp.com/terraform/language/backend/s3),
+  [OpenTofu's S3 backend](https://opentofu.org/docs/language/settings/backends/s3/),
+  [GCS backend](https://developer.hashicorp.com/terraform/language/backend/gcs),
+  [azurerm backend](https://developer.hashicorp.com/terraform/language/backend/azurerm),
+  [AWS guidance on backends](https://docs.aws.amazon.com/prescriptive-guidance/latest/terraform-aws-provider-best-practices/backend.html),
+  [state in Azure Storage](https://learn.microsoft.com/en-us/azure/developer/terraform/store-state-in-azure-storage),
+  Infrastructure Manager's [Terraform versions](https://docs.cloud.google.com/infrastructure-manager/docs/infra-manager-terraform.md.txt),
+  [deployments and revisions](https://docs.cloud.google.com/infrastructure-manager/docs/deployments-revisions.md.txt)
+  and [state file](https://docs.cloud.google.com/infrastructure-manager/docs/state-file.md.txt).
+- Section 3, access: the [AWS](https://github.com/hashicorp/terraform-provider-aws/blob/main/website/docs/index.html.markdown),
+  [Google](https://github.com/hashicorp/terraform-provider-google/blob/main/website/docs/guides/provider_reference.html.markdown)
+  and Azure ([CLI](https://github.com/hashicorp/terraform-provider-azurerm/blob/main/website/docs/guides/azure_cli.html.markdown),
+  [OIDC](https://github.com/hashicorp/terraform-provider-azurerm/blob/main/website/docs/guides/service_principal_oidc.html.markdown))
+  provider guides; [local Application Default Credentials](https://docs.cloud.google.com/docs/authentication/provide-credentials-adc);
+  [configure-aws-credentials](https://github.com/aws-actions/configure-aws-credentials),
+  [google-github-actions/auth](https://github.com/google-github-actions/auth),
+  [azure/login](https://github.com/Azure/login),
+  [setup-opentofu](https://github.com/opentofu/setup-opentofu),
+  [GitHub's OpenID Connect](https://docs.github.com/en/actions/concepts/security/openid-connect).
+- Section 3, External Secrets Operator: [releases](https://github.com/external-secrets/external-secrets/releases),
+  [stability and support](https://external-secrets.io/latest/introduction/stability-support/),
+  [issue 5084](https://github.com/external-secrets/external-secrets/issues/5084),
+  [CNCF project page](https://www.cncf.io/projects/external-secrets/),
+  [getting started](https://external-secrets.io/latest/introduction/getting-started/),
+  [AWS access](https://external-secrets.io/latest/provider/aws-access/),
+  [Google Secret Manager](https://external-secrets.io/latest/provider/google-secrets-manager/),
+  [Azure Key Vault](https://external-secrets.io/latest/provider/azure-key-vault/).
 - Across clouds: [Terraform JSON syntax](https://developer.hashicorp.com/terraform/language/syntax/json),
   [OpenTelemetry Collector configuration](https://opentelemetry.io/docs/collector/configuration/),
   [Helm registries](https://helm.sh/docs/topics/registries/),
