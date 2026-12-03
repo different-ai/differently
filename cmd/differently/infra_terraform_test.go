@@ -630,10 +630,11 @@ func TestInfraClusterOutputsPerCloud(t *testing.T) {
 				return o.EKS == nil && o.AKS == nil && o.GKE != nil && o.GKE.Cluster.WorkloadPool == "demo-project.svc.id.goog" &&
 					o.GKE.Network.Network == "net-id" && o.GKE.Network.Subnetwork == "subnet-id" && o.GKE.Network.Region == "us-central1"
 			}},
-		"azure": {twoClouds, `"cluster":{"value":{"name":"differently","oidc_issuer_url":"https://issuer"}},"network":{"value":{"network_id":"vnet","nodes_subnet_id":"nodes","private_endpoint_subnet_id":"endpoints"}}`,
+		"azure": {twoClouds, `"cluster":{"value":{"name":"differently","oidc_issuer_url":"https://issuer"}},"network":{"value":{"network_id":"vnet","nodes_subnet_id":"nodes","private_endpoint_subnet_id":"endpoints","private_dns_zones":{"privatelink.mysql.database.azure.com":"zone-id"}}}`,
 			func(o infraClusterOutputs) bool {
 				return o.EKS == nil && o.GKE == nil && o.AKS != nil && o.AKS.Cluster.OIDCIssuerURL == "https://issuer" && o.AKS.Network.NetworkID == "vnet" &&
-					o.AKS.Network.NodesSubnetID == "nodes" && o.AKS.Network.PrivateEndpointSubnetID == "endpoints"
+					o.AKS.Network.NodesSubnetID == "nodes" && o.AKS.Network.PrivateEndpointSubnetID == "endpoints" &&
+					o.AKS.Network.PrivateDNSZones[infraAKSMySQLZone] == "zone-id"
 			}},
 	} {
 		t.Run(cloud, func(t *testing.T) {

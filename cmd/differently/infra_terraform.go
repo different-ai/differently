@@ -417,6 +417,9 @@ type infraAKSOutputs struct {
 		NetworkID               string `json:"network_id"`
 		NodesSubnetID           string `json:"nodes_subnet_id"`
 		PrivateEndpointSubnetID string `json:"private_endpoint_subnet_id"`
+		// PrivateDNSZones are the zones the cluster created and linked to
+		// its network, by zone name, each a resource ID.
+		PrivateDNSZones map[string]string `json:"private_dns_zones"`
 	}
 }
 

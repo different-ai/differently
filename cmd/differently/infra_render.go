@@ -332,6 +332,26 @@ func renderAKS(f infraFile, t infraTarget) string {
 	w.close()
 	w.blank()
 
+	w.comment("The name a stack's managed MySQL answers to inside this network. A resource")
+	w.comment("group holds one zone of a name, so it belongs to the cluster, not to a stack.")
+	w.open(`resource "azurerm_private_dns_zone" "mysql"`)
+	w.attrs(
+		hkv("name", hclString(infraAKSMySQLZone)),
+		hkv("resource_group_name", "local.group"),
+		hkv("tags", "local.tags"),
+	)
+	w.close()
+	w.blank()
+	w.open(`resource "azurerm_private_dns_zone_virtual_network_link" "mysql"`)
+	w.attrs(
+		hkv("name", hclString(f.Cluster.Name)),
+		hkv("private_dns_zone_id", "azurerm_private_dns_zone.mysql.id"),
+		hkv("virtual_network_id", network+".id"),
+		hkv("tags", "local.tags"),
+	)
+	w.close()
+	w.blank()
+
 	identity := "azurerm_user_assigned_identity.cluster"
 	w.comment("The cluster acts as its own identity, which may change only this network.")
 	w.open(`resource "azurerm_user_assigned_identity" "cluster"`)
@@ -432,6 +452,10 @@ func renderAKS(f infraFile, t infraTarget) string {
 		hkv("nodes_subnet_id", "azurerm_subnet.nodes.id"),
 		hkv("private_endpoint_subnet_id", "azurerm_subnet.endpoints.id"),
 	)
+	w.comment("Private DNS zones already linked to the network, by zone name.")
+	w.open("private_dns_zones =")
+	w.attrs(hkv(`"`+infraAKSMySQLZone+`"`, "azurerm_private_dns_zone.mysql.id"))
+	w.close()
 	w.close()
 	w.close()
 	w.blank()
@@ -441,6 +465,10 @@ func renderAKS(f infraFile, t infraTarget) string {
 
 // infraAKSNodePool is the system node pool the configuration creates.
 const infraAKSNodePool = "nodepool1"
+
+// infraAKSMySQLZone is the private DNS zone of Azure Database for MySQL's
+// private endpoints. internal/needs knows it by the same name.
+const infraAKSMySQLZone = "privatelink.mysql.database.azure.com"
 
 // renderOutputs ends every module with the cluster's ID and the command that
 // connects kubectl to it, which is what `differently cloud apply` runs next.
