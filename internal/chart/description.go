@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 
+	"golang.org/x/mod/semver"
 	"sigs.k8s.io/yaml"
 )
 
@@ -273,8 +274,7 @@ var (
 	reservedSecrets = map[string]bool{"pull": true, "tls": true}
 
 	generateForm = regexp.MustCompile(`^(\d+)-bytes$`)
-	fromForm     = regexp.MustCompile(`^>=\s*(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?$`)
-	versionForm  = regexp.MustCompile(`^v?(\d+)\.(\d+)\.(\d+)`)
+	fromForm     = regexp.MustCompile(`^>=\s*(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$`)
 	pathForm     = regexp.MustCompile(`^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$`)
 	keyForm      = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 )
@@ -609,10 +609,10 @@ func (d *Description) Validate(chartVersion string) []string {
 	switch m := fromForm.FindStringSubmatch(d.Update.From); {
 	case d.Update.From == "":
 		add("update.from: say the oldest version that may update to this one, for example \">=1.4.0\"")
-	case m == nil:
+	case m == nil || !semver.IsValid("v"+m[1]):
 		add("update.from: write it as \">=1.4.0\"")
 	default:
-		if v := versionForm.FindStringSubmatch(chartVersion); v != nil && newer(m[1:4], v[1:4]) {
+		if semver.IsValid("v"+strings.TrimPrefix(chartVersion, "v")) && VersionBefore(chartVersion, m[1]) {
 			add("update.from: %s is newer than the chart's own version %s", strings.TrimSpace(strings.TrimPrefix(d.Update.From, ">=")), chartVersion)
 		}
 	}
@@ -632,14 +632,8 @@ func (d *Description) Validate(chartVersion string) []string {
 	return bad
 }
 
-// newer reports whether version a is after b, each major, minor, patch.
-func newer(a, b []string) bool {
-	for i := 0; i < 3; i++ {
-		x, _ := strconv.Atoi(a[i])
-		y, _ := strconv.Atoi(b[i])
-		if x != y {
-			return x > y
-		}
-	}
-	return false
+// VersionBefore compares Helm chart versions by SemVer precedence, including
+// prerelease identifiers. Build metadata does not affect precedence.
+func VersionBefore(a, b string) bool {
+	return semver.Compare("v"+strings.TrimPrefix(a, "v"), "v"+strings.TrimPrefix(b, "v")) < 0
 }

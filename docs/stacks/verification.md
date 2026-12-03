@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | A runbook, not a report. **Only step 1 has been run.** Every other step was built and tested against fakes of the cluster, the Terraform tool and the cloud CLIs, and has never met a real account, registry or certificate authority. |
+| Status | Local kind, Helm, registry and provider-schema checks ran on December 3, 2026. Steps 4–8 still require a cloud account. |
 | Written | 2026-12-02. Costs are rough list prices, not read from a price page that day. |
 
 This is the order to prove [deploying an application from its
@@ -30,7 +30,7 @@ go build -o /tmp/differently ./cmd/differently
 | Step | Proves | Cost | Run so far |
 |---|---|---|---|
 | 1 | Install, repeat, value change, update, failed migration, refused update, existing database, a cache in a container that refuses a client without its password, a generated key replaced, on a real cluster | none | Yes: kind 1.37 and Helm 4.2.3 locally, and in CI on every pull request |
-| 2 | A private registry: chart pull and image pull Secret | none | No |
+| 2 | A private registry: chart pull and image pull Secret | none | Partial. Real Helm signed in and pulled from a loopback registry. A pod pulling a private image is still unverified. |
 | 3 | OpenWork's own chart on a local cluster | none | No (`diff` only, before pull secrets existed) |
 | 4 | A cluster on each cloud, with its ingress controller and issuer | about $0.25 to $0.55 an hour | No |
 | 5 | The in-cluster database on a cloud disk; the address and the certificate | the cluster's | No |
@@ -53,8 +53,10 @@ cluster you already have:
 KUBE_CONTEXT=my-context make stacks-check
 ```
 
-Not covered: the chart has no `ingress` block and public images, so neither
-the ingress values nor a pull Secret is exercised.
+The stack test uses public images. `make ingress-check` separately deployed a
+chart and a stack, reached each over HTTP and HTTPS and verified the served
+certificate against the one issued locally by cert-manager. The packaged
+console also deployed a stack to kind and agreed with CLI diff.
 
 ## 2. A private registry
 
@@ -100,8 +102,10 @@ Success:
 - A second `diff` shows nothing. With a new token in the variable, `diff`
   shows `the sign-in to ghcr.io changed`.
 
-Untested: every line of this step. A registry that needs a different host
-for images than for the chart needs `registry.host`.
+Authenticated chart pulls and switching between repositories at the same
+version passed with a loopback registry and real Helm. The fixture used HTTP.
+Registry TLS and a private pod image pull still need this check. Set
+`registry.host` when the chart and its images use different registry hosts.
 
 ## 3. OpenWork's chart on a local cluster
 
@@ -349,10 +353,10 @@ in the state and stay until deleted in the cloud's console.
 
 ## What no step covers
 
-- A stack that needs sandboxes of its own (an organization, a project and a
-  key on this installation): not built.
+- A pod calling a production sandbox installation. Step 1 uses the key
+  issued to the worker to start a sandbox on the local development pool.
 - OpenWork on a cloud with a managed database: steps 3 and 6 together, after
   both pass. Its chart has not been changed to carry its own `stack.yaml`.
-- External Secrets Operator, several Secrets per chart, removing a stack
+- External Secrets Operator, removing a stack
   with `apply`, and changing a stack's ingress or registry sign-in from the
   console's Stacks page (both are edited in the file).
