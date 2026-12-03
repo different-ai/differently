@@ -111,8 +111,10 @@ sandbox) needs the server to stay up.
    differently doctor
    ```
 
-   Check: `doctor` prints three `[ok  ]` lines: the server, the key and the
-   pool `local`.
+   Check: `doctor` prints an `[ok  ]` line for the server, for the key and
+   for the pool `local`. Its lines about `tofu`, `terraform` and `helm` come
+   first and matter only when you deploy applications or create cloud
+   resources ([tools](../deploy/prerequisites.md#tools-beside-the-cli)).
 
    If port 8080 is taken, add `--listen 127.0.0.1:18080` and set
    `DIFFERENTLY_URL=http://127.0.0.1:18080` for every later command.
@@ -290,8 +292,9 @@ cluster on more than one cloud, add `installation`, `cluster`, `runtime` and
 `differently.yaml` and run `differently cloud diff`. Show the plan, and
 confirm before `differently cloud apply --yes`, which creates billable
 clusters. Without `--yes`, apply also shows each cloud's preview of the
-deploy; show that too. Apply deploys each cloud's own deployment file (an ARM
-template, a CloudFormation template or an Infrastructure Manager module; Google Cloud
+deploy; show that too. Apply deploys each target's generated files (an ARM
+template, an Infrastructure Manager module, or for AWS a Terraform
+configuration run with the installed `tofu` or `terraform`; Google Cloud
 targets need `--service-account`), so a cluster that differs from the file
 is changed to match; `--add-only` only adds and reports drift instead.
 See [Keep the clusters in a file](infrastructure-file.md).

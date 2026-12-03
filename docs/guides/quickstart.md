@@ -129,7 +129,7 @@ console` offers both on its first screen.
 A sandbox you keep, with files, a fork and the placement decision:
 
 ```bash
-differently doctor                                   # server, key and pools
+differently doctor                                   # server, key, pools, and the tools beside the CLI
 differently capabilities                             # what each pool can do, side by side
 differently sandbox create --wait                    # prints the sandbox ID
 ID=<the ID it printed>

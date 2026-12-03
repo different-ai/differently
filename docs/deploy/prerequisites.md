@@ -1,11 +1,62 @@
 # Prerequisites
 
+## Tools beside the CLI
+
+Differently uses programs that are already installed where `differently`
+runs. It never downloads, bundles or redistributes them.
+
+| Program | Supported | Needed for |
+|---|---|---|
+| `tofu` ([OpenTofu](https://opentofu.org/docs/intro/install/)) or `terraform` ([Terraform](https://developer.hashicorp.com/terraform/install)) | 1.11.1 or later | Cloud resources Differently creates: a stack's managed needs, such as a database |
+| `helm` ([Helm](https://helm.sh/docs/intro/install/)) | 3.8 or later, including Helm 4 | Deploying the chart and applications |
+
+One of `tofu` and `terraform` is enough. With both installed Differently
+runs `tofu`, unless you choose: `differently tools use terraform`, or
+`DIFFERENTLY_TERRAFORM=terraform` for one command. The two do not share a
+state format, so a target keeps the tool that first wrote its state.
+
+```sh
+differently doctor                    # what is installed, its version, and the install command for this machine
+differently tools install tofu        # shows the command, and runs it after you say yes
+differently tools use terraform       # choose the tool when both are installed
+```
+
+When a command needs a program that is missing or too old, it stops before it
+renders or changes anything. At a terminal it shows the exact install command
+and asks before running it, then checks the version again and carries on.
+With no terminal (CI, an agent) it prints the command and fails; add
+`--install-tools` to have it run the command. With neither tool installed,
+say which one first: `DIFFERENTLY_TERRAFORM=tofu`.
+
+The commands are the publishers' own, checked against their install pages on
+2026-12-02:
+
+| Machine | OpenTofu | Terraform | Helm |
+|---|---|---|---|
+| macOS, or Linux with Homebrew | `brew install opentofu` | `brew tap hashicorp/tap`, then `brew install hashicorp/tap/terraform` | `brew install helm` |
+| Debian, Ubuntu | OpenTofu's installer script, `--install-method deb` | HashiCorp's apt repository | Helm's installer script (`get-helm-4`) |
+| Fedora | OpenTofu's installer script, `--install-method rpm` | HashiCorp's dnf repository | `sudo dnf install helm` |
+| RHEL and its relatives, Amazon Linux | OpenTofu's installer script, `--install-method rpm` | HashiCorp's yum repository | Helm's installer script |
+| Windows | `winget install --exact --id=OpenTofu.Tofu` | none: HashiCorp publishes a download only | `winget install Helm.Helm` |
+
+Terraform on Homebrew comes from HashiCorp's own tap because the `terraform`
+formula in Homebrew's core stopped at 1.5.7. A method that asks for your
+password runs only in a terminal: the local console shows it for you to copy.
+Where no package manager is found, Differently links the publisher's page and
+runs nothing.
+
+What has been run: the check on macOS against Homebrew's packages (OpenTofu
+1.13.11, Terraform 1.17.3, Helm 4.2.3), and the offer end to end against a
+stand-in package manager in the tests. The apt, dnf, yum and winget commands
+and both installer scripts have not been run by Differently on a real
+machine.
+
 ## Control plane
 
 | Requirement | Notes |
 |---|---|
 | Kubernetes 1.29 or newer | The chart's `kubeVersion` floor. Any conformant distribution |
-| Helm 3.8+ or Helm 4 | |
+| Helm 3.8+ or Helm 4 | `differently doctor` checks it ([tools](#tools-beside-the-cli)) |
 | Volume for default SQLite | One ReadWriteOnce volume provisioned by a StorageClass, or an existing claim with POSIX file locking and fsync |
 | PostgreSQL for multiple replicas | Managed PostgreSQL or CloudNativePG. The evaluation-only embedded database uses PostgreSQL 17. |
 | A CNI that enforces NetworkPolicy | Optional but recommended: Calico, Cilium, GKE Dataplane V2, or k3s's built-in controller |

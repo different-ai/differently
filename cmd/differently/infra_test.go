@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -34,15 +35,8 @@ type fakeClouds struct {
 	// run, which change nothing; previewErr makes them fail with this text.
 	previews   []string
 	previewErr string
-	// awsAccount is the account aws sts reports; stacks are CloudFormation
-	// stacks by region/name.
+	// awsAccount is the account aws sts reports.
 	awsAccount string
-	stacks     map[string]fakeStack
-}
-
-type fakeStack struct {
-	Status string
-	Tags   map[string]string
 }
 
 // preview answers the commands that show a deploy without making it, and
@@ -50,28 +44,6 @@ type fakeStack struct {
 func (f *fakeClouds) preview(name string, args []string) ([]byte, bool, error) {
 	command := name + " " + strings.Join(args, " ")
 	switch {
-	case strings.HasPrefix(command, "aws cloudformation delete-change-set "), strings.HasPrefix(command, "aws cloudformation wait change-set-create-complete "):
-		return nil, true, nil
-	case strings.HasPrefix(command, "aws cloudformation delete-stack "):
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		if s, ok := f.stacks[flag(args, "--region")+"/"+flag(args, "--stack-name")]; ok && s.Status != "REVIEW_IN_PROGRESS" {
-			return nil, true, errors.New("preview must never delete a real stack")
-		}
-		delete(f.stacks, flag(args, "--region")+"/"+flag(args, "--stack-name"))
-		return nil, true, nil
-	case strings.HasPrefix(command, "aws cloudformation describe-change-set "):
-		return []byte(`{"Status":"CREATE_COMPLETE","Changes":[{"ResourceChange":{"Action":"Add","LogicalResourceId":"Cluster","ResourceType":"AWS::EKS::Cluster"}},` +
-			`{"ResourceChange":{"Action":"Add","LogicalResourceId":"NodeGroup","ResourceType":"AWS::EKS::Nodegroup"}}]}`), true, nil
-	case strings.HasPrefix(command, "aws cloudformation create-change-set "):
-		if flag(args, "--change-set-type") == "CREATE" {
-			f.mu.Lock()
-			key := flag(args, "--region") + "/" + flag(args, "--stack-name")
-			if _, ok := f.stacks[key]; !ok {
-				f.stacks[key] = fakeStack{Status: "REVIEW_IN_PROGRESS"}
-			}
-			f.mu.Unlock()
-		}
 	case strings.HasPrefix(command, "az deployment sub what-if "), strings.HasPrefix(command, "gcloud infra-manager previews create "):
 	case strings.HasPrefix(command, "gcloud infra-manager previews delete "):
 		return nil, true, nil
@@ -93,16 +65,13 @@ func (f *fakeClouds) preview(name string, args []string) ([]byte, bool, error) {
 	if name == "az" {
 		return []byte("Resource changes: 2 to create.\n"), true, nil
 	}
-	if name == "aws" {
-		return []byte(`{"Id":"arn:aws:cloudformation:changeSet/differently-preview"}`), true, nil
-	}
 	return nil, true, nil
 }
 
 func newFakeClouds(t *testing.T) *fakeClouds {
 	t.Helper()
 	f := &fakeClouds{clusters: map[string]map[string]any{}, groups: map[string]bool{}, contexts: map[string]string{},
-		runtimes: map[string]bool{}, ingress: map[string]ingressState{}, values: map[string]string{}, readErr: map[string]string{}, awsAccount: "123456789012", stacks: map[string]fakeStack{}}
+		runtimes: map[string]bool{}, ingress: map[string]ingressState{}, values: map[string]string{}, readErr: map[string]string{}, awsAccount: "123456789012"}
 	oldLook, oldRun, oldExec := toolLook, toolRun, runInstallCommand
 	t.Cleanup(func() { toolLook, toolRun, runInstallCommand = oldLook, oldRun, oldExec })
 	toolLook = func(name string) (string, error) { return "/tool/" + name, nil }
@@ -142,17 +111,6 @@ func (f *fakeClouds) read(name string, args []string) (string, error) {
 	switch {
 	case strings.HasPrefix(command, "aws sts get-caller-identity"):
 		return `{"Account":"` + f.awsAccount + `","Arn":"arn:aws:iam::` + f.awsAccount + `:user/operator"}`, nil
-	case strings.HasPrefix(command, "aws cloudformation describe-stacks "):
-		s, ok := f.stacks[flag(args, "--region")+"/"+flag(args, "--stack-name")]
-		if !ok {
-			return "", errors.New("An error occurred (ValidationError) when calling the DescribeStacks operation: Stack with id " + flag(args, "--stack-name") + " does not exist")
-		}
-		var tags []map[string]string
-		for k, v := range s.Tags {
-			tags = append(tags, map[string]string{"Key": k, "Value": v})
-		}
-		raw, _ := json.Marshal(map[string]any{"Stacks": []any{map[string]any{"StackStatus": s.Status, "Tags": tags}}})
-		return string(raw), nil
 	case strings.HasPrefix(command, "aws eks describe-cluster "):
 		if c, ok := f.clusters["aws/"+flag(args, "--region")+"/"+flag(args, "--name")]; ok {
 			raw, _ := json.Marshal(map[string]any{"cluster": c["cluster"]})
@@ -235,6 +193,11 @@ func (f *fakeClouds) change(name string, args []string) error {
 	switch {
 	case strings.HasPrefix(command, "aws eks update-kubeconfig "):
 		f.contexts[flag(args, "--alias")] = flag(args, "--name") + ".eks.test"
+	case strings.HasPrefix(command, "aws eks update-nodegroup-config "):
+		c := f.clusters["aws/"+flag(args, "--region")+"/"+flag(args, "--cluster-name")]
+		var n int
+		fmt.Sscanf(flag(args, "--scaling-config"), "minSize=%d", &n)
+		c["nodegroup"].(map[string]any)["scalingConfig"] = map[string]any{"desiredSize": n}
 	case strings.HasPrefix(command, "aws eks tag-resource "):
 		for key, c := range f.clusters {
 			cluster, _ := c["cluster"].(map[string]any)

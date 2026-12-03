@@ -2,6 +2,8 @@ package needs
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
 )
@@ -24,6 +26,11 @@ func backendType(cloud string) string {
 // StateBucket is the name of the target's state bucket. Bucket names are
 // global on AWS, so the account is part of it.
 func StateBucket(req Request) string {
+	if req.Target.Cloud == "azure" {
+		// A storage account: global, 24 lower-case letters and digits.
+		sum := sha256.Sum256([]byte(req.Installation + "/" + req.Target.Name + "/" + req.Target.Account))
+		return "dfy" + hex.EncodeToString(sum[:])[:21]
+	}
 	return shorten("differently-"+req.Installation+"-"+req.Target.Name+"-"+req.Target.Account+"-state", 63)
 }
 
@@ -42,6 +49,17 @@ func renderBackend(req Request) ([]byte, error) {
 		// OpenTofu (1.10) and Terraform (1.11) support, with no DynamoDB table.
 		w.attr("use_lockfile", true)
 		return []byte(w.String()), nil
+	case "azure":
+		w := &hcl{}
+		w.raw(generatedHeader)
+		w.attr("subscription_id", req.Target.Account)
+		w.attr("resource_group_name", req.Target.ResourceGroup)
+		w.attr("storage_account_name", StateBucket(req))
+		w.attr("container_name", azureStateContainer)
+		w.attr("key", stateKey(req))
+		// Signed in through Entra, never with the account's key.
+		w.attr("use_azuread_auth", true)
+		return []byte(w.String()), nil
 	case "gcp":
 		w := &hcl{}
 		w.raw(generatedHeader)
@@ -58,6 +76,16 @@ func renderBackend(req Request) ([]byte, error) {
 func (e *Engine) stateBucketExists(ctx context.Context, req Request) (bool, error) {
 	bucket := StateBucket(req)
 	switch req.Target.Cloud {
+	case "azure":
+		_, stderr, err := e.cli(ctx, req, "az", "storage", "account", "show", "--name", bucket, "--resource-group", req.Target.ResourceGroup, "--query", "id", "--output", "tsv")
+		text := string(stderr)
+		switch {
+		case err == nil:
+			return true, nil
+		case strings.Contains(text, "ResourceNotFound") || strings.Contains(text, "was not found"):
+			return false, nil
+		}
+		return false, azureProblem(req, text, err)
 	case "aws":
 	case "gcp":
 		_, stderr, err := e.cli(ctx, req, "gcloud", "storage", "buckets", "describe", "gs://"+bucket, "--format=value(name)")
@@ -94,6 +122,9 @@ func (e *Engine) stateBucketExists(ctx context.Context, req Request) (bool, erro
 // access blocked, and labelled. S3 encrypts new buckets by default.
 func (e *Engine) createStateBucket(ctx context.Context, req Request) error {
 	bucket := StateBucket(req)
+	if req.Target.Cloud == "azure" {
+		return e.createAzureState(ctx, req)
+	}
 	if req.Target.Cloud == "gcp" {
 		// Private, versioned and labelled. Cloud Storage encrypts everything.
 		steps := [][]string{
@@ -153,6 +184,9 @@ func (e *Engine) cli(ctx context.Context, req Request, name string, args ...stri
 	if name == "gcloud" {
 		args = append(args, "--project", req.Target.Account)
 	}
+	if name == "az" {
+		args = append(args, "--subscription", req.Target.Account)
+	}
 	return e.runner().Run(ctx, Command{Name: name, Args: args})
 }
 
@@ -168,10 +202,60 @@ func gcpProblem(req Request, stderr string, err error) error {
 	return fmt.Errorf("gcloud: %s", lastLines(stderr, err))
 }
 
+const azureStateContainer = "tfstate"
+
+// createAzureState creates the target's storage account: no public access,
+// no account keys, versioned, labelled, with a container for the state. The
+// person who creates it is given the role that reads and writes its blobs,
+// because the backend signs in through Entra.
+func (e *Engine) createAzureState(ctx context.Context, req Request) error {
+	account, group := StateBucket(req), req.Target.ResourceGroup
+	run := func(args ...string) (string, error) {
+		stdout, stderr, err := e.cli(ctx, req, "az", args...)
+		if err != nil {
+			return "", azureProblem(req, string(stderr), err)
+		}
+		return strings.TrimSpace(string(stdout)), nil
+	}
+	id, err := run("storage", "account", "create", "--name", account, "--resource-group", group, "--location", req.Target.Location,
+		"--sku", "Standard_LRS", "--kind", "StorageV2", "--min-tls-version", "TLS1_2",
+		"--allow-blob-public-access", "false", "--allow-shared-key-access", "false",
+		"--tags", "managed-by=differently", "differently-installation="+req.Installation,
+		"--query", "id", "--output", "tsv")
+	if err != nil {
+		return err
+	}
+	if _, err := run("storage", "account", "blob-service-properties", "update", "--account-name", account, "--resource-group", group, "--enable-versioning", "true"); err != nil {
+		return err
+	}
+	who, err := run("ad", "signed-in-user", "show", "--query", "id", "--output", "tsv")
+	if err != nil {
+		return err
+	}
+	if _, err := run("role", "assignment", "create", "--assignee-object-id", who, "--assignee-principal-type", "User", "--role", "Storage Blob Data Contributor", "--scope", id); err != nil {
+		return err
+	}
+	_, err = run("storage", "container", "create", "--name", azureStateContainer, "--account-name", account, "--auth-mode", "login")
+	return err
+}
+
+func azureProblem(req Request, stderr string, err error) error {
+	switch {
+	case strings.Contains(stderr, "az login") || strings.Contains(stderr, "AADSTS"):
+		return refuse("Run `az login`, then try again.", "Not signed in to Azure subscription %s.", req.Target.Account)
+	case strings.Contains(stderr, "executable file not found") || strings.Contains(err.Error(), "executable file not found"):
+		return refuse("Install it: https://learn.microsoft.com/cli/azure/install-azure-cli", "The `az` CLI is not installed.")
+	}
+	return fmt.Errorf("az: %s", lastLines(stderr, err))
+}
+
 // cliProblem explains a failed cloud CLI call in the target's own terms.
 func cliProblem(req Request, stderr string, err error) error {
-	if req.Target.Cloud == "gcp" {
+	switch req.Target.Cloud {
+	case "gcp":
 		return gcpProblem(req, stderr, err)
+	case "azure":
+		return azureProblem(req, stderr, err)
 	}
 	return awsProblem(req, stderr, err)
 }
