@@ -58,7 +58,7 @@ func fakeTool(dir, name string, args []string) int {
 	}
 	if name == "az" {
 		switch sub {
-		case "keyvault-secret-show":
+		case "keyvault-secret-show", "redisenterprise-database-list-keys":
 			b, _ := read("secret")
 			fmt.Println(string(b))
 		case "storage-account-show":
@@ -75,7 +75,7 @@ func fakeTool(dir, name string, args []string) int {
 		return 0
 	}
 	if name == "gcloud" {
-		if sub == "secrets-versions-access" {
+		if sub == "secrets-versions-access" || strings.Contains(sub, "memorystore-instances") {
 			b, _ := read("secret")
 			fmt.Println(string(b))
 		}
@@ -708,7 +708,12 @@ func validateWith(t *testing.T, tool ToolInfo) {
 		req.Needs["cache"] = Need{Type: "redis"}
 		cases["aws "+profile] = req
 	}
+	// DIFFERENTLY_VALIDATE_ONLY=redis runs the cases whose name contains it.
+	only := os.Getenv("DIFFERENTLY_VALIDATE_ONLY")
 	for profile, req := range cases {
+		if !strings.Contains(profile, only) {
+			continue
+		}
 		dir, _, err := (&Engine{CacheDir: t.TempDir()}).Render(req)
 		if err != nil {
 			t.Fatal(err)

@@ -9,6 +9,7 @@ All notable changes are recorded here. The format follows
 ### Added
 
 - The needs engine (`internal/needs`, in no release yet) has recipes for PostgreSQL 17, 18 and 16 on AWS (Amazon RDS), Google Cloud (Cloud SQL, Enterprise edition) and Azure (Flexible Server), with the profiles, overrides and outputs of the MySQL recipes ([design](docs/research/need-recipes.md#postgresql)). Their resource names carry the target. OpenTofu and Terraform both validate the rendered files; none has been applied on a real account.
+- The needs engine has Redis recipes for Google Cloud (Memorystore for Valkey, token authentication) and Azure (Azure Managed Redis, the service Microsoft recommends now that Azure Cache for Redis is being retired), each with one endpoint and no cluster mode, private networking and TLS ([design](docs/research/need-recipes.md#redis)). The cloud generates the password, Terraform never reads it, and it is fetched with `gcloud` or `az` when the stack's Secret is written. Validated by both tools; not applied on a real account. Google Cloud needs `memorystore.googleapis.com`, `networkconnectivity.googleapis.com` and `serviceconsumermanagement.googleapis.com` enabled; Azure needs the `Microsoft.Cache` resource provider registered.
 
 ### Changed
 

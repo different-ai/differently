@@ -147,6 +147,12 @@ func renderFiles(req Request, res Resolution) (map[string][]byte, error) {
 		w.raw(w.indent() + "features {}\n")
 		w.close()
 		w.blank()
+		if _, ok := providers["azapi"]; ok {
+			w.open(`provider "azapi"`)
+			w.attr("subscription_id", req.Target.Account)
+			w.close()
+			w.blank()
+		}
 	case "gcp":
 		for _, name := range []string{"google", "google-beta"} {
 			if _, ok := providers[name]; !ok {

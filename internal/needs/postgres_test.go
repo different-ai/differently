@@ -205,14 +205,7 @@ func TestPostgresPlanApplyOutputsOnAWS(t *testing.T) {
 		t.Fatalf("secret %q, %v", password, err)
 	}
 	// The password is in no rendered file, nowhere in the cache and not in the tool's output.
-	filepath.Walk(e.CacheDir, func(path string, info os.FileInfo, err error) error {
-		if err == nil && !info.IsDir() {
-			if b, _ := os.ReadFile(path); bytes.Contains(b, []byte("p@ss")) {
-				t.Errorf("the password is in %s", path)
-			}
-		}
-		return nil
-	})
+	noSecretInCache(t, e.CacheDir, "p@ss")
 	if strings.Contains(progress.String(), "p@ss") {
 		t.Error("the password reached Progress")
 	}
@@ -436,6 +429,19 @@ func TestScopedName(t *testing.T) {
 	}
 }
 
+// noSecretInCache fails when a secret's value is in any file of the cache.
+func noSecretInCache(t *testing.T, dir, secret string) {
+	t.Helper()
+	filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
+		if err == nil && !info.IsDir() {
+			if b, _ := os.ReadFile(path); bytes.Contains(b, []byte(secret)) {
+				t.Errorf("the secret is in %s", path)
+			}
+		}
+		return nil
+	})
+}
+
 // moreValidateCases are the requests TestRenderedFilesValidate also runs
 // the installed tools on.
 func moreValidateCases() map[string]Request {
@@ -445,6 +451,13 @@ func moreValidateCases() map[string]Request {
 			req := postgres(base)
 			req.Profile = profile
 			cases["postgres "+name+" "+profile] = req
+			if name != "aws" {
+				// The database and the cache of one stack share a configuration.
+				both := postgres(base)
+				both.Profile = profile
+				both.Needs["cache"] = Need{Type: "redis"}
+				cases["postgres and redis "+name+" "+profile] = both
+			}
 		}
 	}
 	return cases
