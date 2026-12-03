@@ -1,0 +1,53 @@
+# What Differently needs to know that the chart cannot say in Helm's own
+# terms. Everything else about deploying this application is the chart.
+release: notes
+
+# The one Secret the chart reads, and where each key comes from.
+secret:
+  value: secret.existingSecret
+  keys:
+    DATABASE_URL: {need: database}
+    # Signs sessions. Replacing it signs everyone out and nothing more.
+    SESSION_SECRET: {generate: 32-bytes, rotate: restart}
+    # Encrypts stored notes. Replacing it makes them unreadable.
+    ENCRYPTION_KEY: {generate: 32-bytes, rotate: never}
+
+# What the application needs from outside its own containers. The chart can
+# run its own MySQL; mysql.enabled is what switches that off.
+needs:
+  database:
+    type: mysql
+    version: "8.4"
+    bundled: {value: mysql.enabled}
+
+# What the person installing must say.
+inputs:
+  address:
+    description: The address people will open the notes at, such as notes.acme.com.
+    example: notes.acme.com
+
+addresses:
+  web: {}
+
+# Chart values, by path. A plain value is set as written.
+values:
+  publicUrl: {address: web}
+  ingress.enabled: true
+  ingress.host: {address: web, field: host}
+
+profiles:
+  evaluation: {}
+  small: {}
+  production:
+    values:
+      replicas: 2
+
+update:
+  # Versions before 1.0.0 must go to 1.0.0 first.
+  from: ">=1.0.0"
+  migration:
+    # The previous version's code works on the migrated schema, so old and
+    # new pods may serve side by side during an update.
+    rolling: true
+    # Columns are dropped; going back means restoring the snapshot.
+    reversible: false

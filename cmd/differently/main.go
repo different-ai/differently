@@ -291,7 +291,7 @@ https://different-ai.github.io/differently/agents.txt`,
 	root.PersistentFlags().StringVar(&flagProject, "project", "", "project ID for org/operator keys (env DIFFERENTLY_PROJECT; default: the one login or admin org create saved for this server)")
 	root.PersistentFlags().StringVar(&flagSetupFile, "setup-file", "", "the installation's differently.yaml, or its folder (env "+setupFileEnv+"; default: the nearest differently.yaml above, else the last one used)")
 	root.PersistentFlags().StringVarP(&flagOutput, "output", "o", "table", "output format: table or json")
-	root.AddCommand(runCmd(), loginCmd(), sandboxCmd(), projectCmd(), keyCmd(), usageCmd(), adminCmd(), doctorCmd(), discoverCmd(), cloudCmd(), setupCmd(), consoleCmd(), gatewayCmd(), demosCmd(), diffCmd(), applyCmd(), fmtCmd(), configCmd(), initCmd(), openCmd(), installationCmd(),
+	root.AddCommand(runCmd(), loginCmd(), sandboxCmd(), projectCmd(), keyCmd(), usageCmd(), adminCmd(), doctorCmd(), discoverCmd(), cloudCmd(), setupCmd(), consoleCmd(), gatewayCmd(), demosCmd(), diffCmd(), applyCmd(), fmtCmd(), configCmd(), initCmd(), openCmd(), installationCmd(), chartCmd(),
 		&cobra.Command{Use: "whoami", Short: "Show the current key", RunE: func(*cobra.Command, []string) error { return raw("GET", "/v1/me", nil) }},
 		capabilitiesCmd(), templatesCmd(), workspaceCmd(), storageCmd(),
 	)

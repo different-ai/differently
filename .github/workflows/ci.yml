@@ -23,6 +23,8 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      # internal/chart renders the example chart with the real Helm.
+      - uses: azure/setup-helm@v5
       - name: vocabulary (the docs and the screens use the words in docs/vocabulary.md)
         run: make vocabulary
       - name: gofmt
@@ -31,6 +33,9 @@ jobs:
         run: make vet
       - name: test
         run: go test -race -count=1 -coverprofile=coverage.out ./...
+        env:
+          # A missing helm fails the chart tests, never skips them.
+          DIFFERENTLY_TEST_HELM_REQUIRED: "1"
       - name: cross-build linux amd64/arm64
         run: make build-linux
 
@@ -227,6 +232,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
       - uses: azure/setup-helm@v5
       - run: make helm-lint
 

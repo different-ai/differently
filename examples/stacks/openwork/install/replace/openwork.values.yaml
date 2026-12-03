@@ -1,0 +1,8 @@
+# This company's own changes, as an ordinary Helm values file for OpenWork's
+# chart: more memory for the API, and a third copy of the web app.
+denApi:
+  resources:
+    limits:
+      memory: 4Gi
+denWeb:
+  replicaCount: 3

@@ -151,6 +151,13 @@ that covers it, and say in the PR what did not run.
   snapshots across providers, [docs/guides/baselines.md](docs/guides/baselines.md)
   (`templates[].images`, `differently templates`, `differently capabilities`).
   An answer there must say where Differently stops, and match the code.
+- Applications from a chart: `internal/chart` (the description `stack.yaml`
+  and the six checks of [the chart contract](docs/stacks/chart-contract.md)),
+  `cmd/differently/chart.go` (`differently chart check`), `examples/stacks`
+  (the conforming `notes` chart the tests render with the real Helm, and
+  OpenWork's description). Only the check exists; nothing deploys a chart.
+  A check added to the code goes on the contract page too, with what it
+  cannot see.
 - Templates: the config file's (`config.Templates`) and those set through
   the API (`internal/server/templates.go`, stored by `internal/store`) are
   one list, `scheduler.Templates`. The config file wins a shared name, and

@@ -1,0 +1,34 @@
+{{/*
+The schema change runs to completion before any new pod starts, and a
+failure stops the upgrade with the old pods still serving. On a first
+install with the chart's own MySQL the database does not exist until the
+release is installed, so there the Job runs after it.
+*/}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "notes.name" . }}-migrate
+  labels:
+    {{- include "notes.labels" . | nindent 4 }}
+    app.kubernetes.io/component: migrate
+  annotations:
+    "helm.sh/hook": {{ ternary "post-install,pre-upgrade" "pre-install,pre-upgrade" .Values.mysql.enabled }}
+    "helm.sh/hook-weight": "-5"
+    # A failed Job stays, with its log, until the next attempt.
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/component: migrate
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: migrate
+          image: {{ include "notes.image" . | quote }}
+          args: ["migrate"]
+          env:
+            {{- include "notes.secretEnv" . | nindent 12 }}

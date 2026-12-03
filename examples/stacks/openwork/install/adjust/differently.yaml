@@ -1,0 +1,37 @@
+# Level 2, adjust. The same entry with an optional part, a few named changes
+# to the recipes and one chart value. Only `target` changed to move to AWS:
+# the `production` profile now means Amazon RDS for MySQL and ElastiCache.
+#
+# A proposal: `differently apply` does not read `stacks` yet. See ../../README.md.
+version: 2
+installation: acme
+
+targets:
+  aws-prod:
+    cloud: aws
+    account: "123456789012"
+    location: us-east-1
+    # How secrets reach the cluster. `apply` (the default) has
+    # `differently apply` write the Kubernetes Secret; `external-secrets`
+    # writes External Secrets Operator's resources instead. Same source and
+    # same Secret either way.
+    # secrets: {delivery: external-secrets}
+
+stacks:
+  openwork:
+    release: oci://ghcr.io/different-ai/charts/openwork-ee
+    version: 0.18.46
+    target: aws-prod
+    profile: production
+    parts: [gateway]
+    inputs:
+      address: openwork.acme.com
+      adminEmail: it@acme.com
+    needs:
+      database:
+        size: large
+        backupDays: 30
+        maintenanceWindow: "sun:06:00-sun:07:00"
+    # Chart values by path, as `helm --set` takes them.
+    values:
+      config.tenancy.singleOrgName: Acme

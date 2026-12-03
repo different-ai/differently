@@ -6,6 +6,10 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+### Added
+
+- `differently chart check DIR` reports where a Helm chart falls short of the [chart contract](docs/stacks/chart-contract.md): the six things a chart must do before Differently can deploy the application in it (secrets from an existing Secret, a bundled database that can be switched off, a migration that runs before the upgrade, a health check on every service, pinned images, and a small description file, `stack.yaml`). It renders the chart with `helm template` and installs nothing. `examples/stacks` holds a minimal conforming chart and the description OpenWork's own chart would carry. Deploying a chart is not built: `differently apply` does not read `stacks` yet.
+
 ### Changed
 
 - One vocabulary across the docs, the CLI, the screens and the code ([vocabulary](docs/vocabulary.md)). `differently console` opens the local console and prints `Local console:` before its address; `differently summary` is gone, and `differently console -o json` prints the installation summary. The dashboard's Organizations page replaces Tenants. A storage pool is always written in full, and a pool for sandboxes is an execution pool where the two meet. The setup file is the source of an installation, and "project" means only an organization's project: `--setup-file` and `DIFFERENTLY_SETUP_FILE` name the file, `differently installation` shows the current one and `differently installation move DIR` moves a managed one, the local console's page is Installation, and managed setup files live in `~/.differently/installations/` ([guide](docs/guides/installation.md)). `make vocabulary` checks the docs, the screens and the CLI's help.
