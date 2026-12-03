@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -175,5 +177,25 @@ func TestIngressInTheSetupFile(t *testing.T) {
 	}
 	if f.Runtime.Ingress == nil || f.Runtime.Ingress.Certificates != certificatesLetsEncrypt || f.Runtime.OpenSandbox {
 		t.Fatalf("runtime: %+v", f.Runtime)
+	}
+}
+
+// A failed helm step is reported with helm's reason, its last line, not the
+// notice it opens with.
+func TestIngressInstallReportsWhyHelmFailed(t *testing.T) {
+	old := runInstallCommand
+	t.Cleanup(func() { runInstallCommand = old })
+	runInstallCommand = func(context.Context, []byte, string, ...string) ([]byte, error) {
+		return []byte("Release \"cert-manager\" does not exist. Installing it now.\nError: context deadline exceeded\n"), errors.New("exit status 1")
+	}
+	err := installIngress(t.Context(), "kind-test", "", true, infraIngress{Certificates: certificatesSelfSigned}, func(string) {})
+	if err == nil || !strings.Contains(err.Error(), "context deadline exceeded") || strings.Contains(err.Error(), "Installing it now") {
+		t.Fatalf("got %v, want helm's last line", err)
+	}
+	runInstallCommand = func(context.Context, []byte, string, ...string) ([]byte, error) {
+		return nil, errors.New("exit status 1")
+	}
+	if err := installIngress(t.Context(), "kind-test", "", true, infraIngress{Certificates: certificatesSelfSigned}, func(string) {}); err == nil || !strings.Contains(err.Error(), "exit status 1") {
+		t.Fatalf("with no output the exit status is reported: %v", err)
 	}
 }

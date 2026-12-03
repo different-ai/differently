@@ -204,11 +204,23 @@ func installIngress(ctx context.Context, kubeContext, cloud string, nodePorts bo
 			return fmt.Errorf("setup steps cannot run %s", step.Args[0])
 		}
 		progress(step.Label)
-		if _, err := installExec(ctx, step.Label, step.Input, tool, step.Args[1:]...); err != nil {
-			return err
+		if out, err := runInstallCommand(ctx, step.Input, tool, step.Args[1:]...); err != nil {
+			return ingressStepError(step.Label, out, err)
 		}
 	}
 	return nil
+}
+
+// ingressStepError reports a failed step with the tool's last line. helm
+// upgrade --install opens with a notice ("Release ... does not exist.
+// Installing it now.") and ends with the reason, so the first line would
+// hide why it failed.
+func ingressStepError(label string, out []byte, err error) error {
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if last := strings.TrimSpace(lines[len(lines)-1]); last != "" {
+		return fmt.Errorf("%s: %s", label, last)
+	}
+	return fmt.Errorf("%s: %w", label, err)
 }
 
 // ingressState is what a cluster's ingress looks like now.
