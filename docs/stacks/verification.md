@@ -29,7 +29,7 @@ go build -o /tmp/differently ./cmd/differently
 
 | Step | Proves | Cost | Run so far |
 |---|---|---|---|
-| 1 | Install, repeat, value change, update, failed migration, refused update, existing database, a cache in a container that refuses a client without its password, on a real cluster | none | Yes: kind 1.37 and Helm 4.2.3 locally, and in CI on every pull request |
+| 1 | Install, repeat, value change, update, failed migration, refused update, existing database, a cache in a container that refuses a client without its password, a generated key replaced, on a real cluster | none | Yes: kind 1.37 and Helm 4.2.3 locally, and in CI on every pull request |
 | 2 | A private registry: chart pull and image pull Secret | none | No |
 | 3 | OpenWork's own chart on a local cluster | none | No (`diff` only, before pull secrets existed) |
 | 4 | A cluster on each cloud, with its ingress controller and issuer | about $0.25 to $0.55 an hour | No |
@@ -292,6 +292,13 @@ new version serves.
 **A failed migration.** Use a chart version whose migration exits non-zero.
 Success: `apply` fails and names the snapshot; the old pods are still ready
 and serving; `diff` shows `last update: to X, failed; Y is still running`.
+
+**A generated value.** Take a `rotate: restart` key out of the Secret (the
+`kubectl patch` line in [the guide](deploy.md#replacing-a-generated-value))
+and apply. Success: a new value, and the pods restart. Then take out a
+`rotate: never` key. Success: `diff` marks the stack as one that cannot be
+applied and names the key; `apply` changes nothing; putting the old value
+back clears it.
 
 **A size change.** With the version as it is, change the database's size
 (the `production` profile, or a larger `needs.database` size) and apply.

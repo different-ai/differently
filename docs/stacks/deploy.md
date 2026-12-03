@@ -81,6 +81,35 @@ Secret, and names the key, never the value:
     secret keys: DATABASE_URL changed where they come from; the services restart to read them
 ```
 
+### Replacing a generated value
+
+A chart's description says, for each value it has generated, whether it may
+ever be replaced: `rotate: restart` (safe: sessions end, nothing is lost) or
+`rotate: never` (a new value loses what the old one protects, such as rows
+encrypted with it). `apply` keeps beside the Secret the names of the keys it
+generated there, in the annotation `differently.dev/generated-keys`.
+
+- **To replace a `rotate: restart` value**, take the key out of the Secret
+  and apply. `diff` shows `secret keys: (missing) → NAME`, `apply` makes a
+  new value and restarts the services.
+
+  ```bash
+  kubectl --context CONTEXT -n NAMESPACE patch secret STACK --type json -p '[{"op":"remove","path":"/data/NAME"}]'
+  ```
+
+- **A `rotate: never` value is never made a second time.** If the key, or
+  the whole Secret, is gone while the application is installed, `diff` marks
+  the stack as one that cannot be applied and `apply` changes nothing. Put
+  the old value back from a backup of the Secret. If that data is gone for
+  good, set a value of your own for the key, or `helm uninstall` the release
+  and apply for a new installation.
+
+A `rotate: never` key that a newer chart version adds was never made, so it
+is made at that update like any other.
+
+Nothing replaces a value on a schedule, and no command replaces one for
+you: taking the key out is the act.
+
 ## The entry
 
 | Field | Says |
@@ -354,7 +383,6 @@ installed, so this is not going back.
 | Sandboxes for the application (a need of type `sandboxes`): its organization, project and key | `apply` refuses the stack, unless the need is optional and the entry does not ask for it. |
 | A bucket for the application (a need of type `objectStorage`) | A description may declare it and `differently chart check` checks it. `apply` refuses the stack: no bucket is created and none can be given yet. Azure Blob Storage does not speak the S3 protocol, which the managed path has to settle. |
 | A snapshot of a database you run or a container | None is taken. |
-| Replacing a generated value (`rotate: restart` in a description) | The description's word is recorded and nothing acts on it: a generated value is made once and no command replaces it. |
 | Removing a stack | Taking a stack out of the file removes nothing. `helm uninstall` it yourself; the namespace, the Secret, an in-cluster database's disk and whatever was created on the cloud stay until you delete them. |
 | A credential stored in Differently (`secret:NAME`) for `existing:` and `secrets:` | Refused: the CLI cannot read a stored value back. Use `env:` or `file:`. |
 | A chart that reads more than one Secret | The description names one. |

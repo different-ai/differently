@@ -2,8 +2,9 @@
 # Proves `differently diff` and `differently apply` on a stack against a real
 # Kubernetes cluster: a first install, the same file applied twice, a chart
 # value changed, an update through the migration hook, a migration that
-# fails, a chart too new to update to, a database that already exists, and a
-# cache in a container that asks for its password.
+# fails, a chart too new to update to, a database that already exists, a
+# generated key that is replaced, and a cache in a container that asks for
+# its password.
 #
 # The chart is test/stacks/hello: public images only (nginx, and a migration
 # that really connects to the MySQL it is given), so it runs anywhere.
@@ -214,6 +215,20 @@ hasnot "$out" "$password"
 [ "$(k -n stackcheck get deployment stackcheck2-web -o jsonpath='{.status.readyReplicas}')" = 2 ] || fail "the second stack is not ready"
 [ -z "$(k -n stackcheck get statefulset stackcheck2-database --ignore-not-found -o name)" ] || fail "a database was started for a stack that has its own"
 hasnot "$(helm --kube-context "$context" -n stackcheck get values stackcheck2 -a -o json)" "$password"
+has "$("$cli" diff -f "$file")" "matches"
+
+step "a generated key taken out of the Secret is made again, and the pods restart"
+[ "$(k -n stackcheck get secret stackcheck -o jsonpath='{.metadata.annotations.differently\.dev/generated-keys}')" = "APP_SECRET" ] ||
+	fail "the Secret does not record which keys were generated"
+before=$(k -n stackcheck get secret stackcheck -o jsonpath='{.data.APP_SECRET}')
+generation=$(k -n stackcheck get deployment stackcheck-web -o jsonpath='{.metadata.generation}')
+k -n stackcheck patch secret stackcheck --type json -p '[{"op":"remove","path":"/data/APP_SECRET"}]' >/dev/null
+has "$("$cli" diff -f "$file")" "secret keys: (missing) → APP_SECRET"
+"$cli" apply -f "$file" >/dev/null
+after=$(k -n stackcheck get secret stackcheck -o jsonpath='{.data.APP_SECRET}')
+[ -n "$after" ] && [ "$after" != "$before" ] || fail "the key was not made again"
+[ "$(k -n stackcheck get deployment stackcheck-web -o jsonpath='{.metadata.generation}')" != "$generation" ] || fail "the pods were not restarted"
+k -n stackcheck rollout status deployment/stackcheck-web --timeout 120s >/dev/null
 has "$("$cli" diff -f "$file")" "matches"
 
 step "a cache in a container asks for its password"

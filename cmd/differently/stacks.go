@@ -256,7 +256,7 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string) (*s
 	if err != nil {
 		return nil, nil, err
 	}
-	have, err := readSecret(ctx, w.kube, w.dep.Namespace, w.dep.Secret)
+	have, made, err := readSecretAndRecord(ctx, w.kube, w.dep.Namespace, w.dep.Secret)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -276,6 +276,16 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string) (*s
 	if w.installed == "" {
 		// The first install failed: nothing of the application runs.
 		return w, append(append(w.describe(where, want, pending), needLines...), fmt.Sprintf("the last install, of %s, failed: applying tries again", release.attempt)), nil
+	}
+	// A key the chart says must never be replaced, and that is gone: a new
+	// value would start the services on data they can no longer read.
+	if lost := w.dep.Lost(have, made); len(lost) > 0 {
+		what := fmt.Sprintf("the Secret %s no longer holds %s", w.dep.Secret, strings.Join(lost, ", "))
+		if have == nil {
+			what = fmt.Sprintf("the Secret %s is gone, and with it %s", w.dep.Secret, strings.Join(lost, ", "))
+		}
+		return nil, nil, fmt.Errorf("%s is installed and %s. The chart says a new value loses what the old one protects (rotate: never), so differently apply does not make another. Put the old value back from a backup of the Secret (kubectl --context %s -n %s get secret %s shows what is there). If that data is gone for good, set a value of your own for the key, or helm uninstall the release and apply for a new installation",
+			w.installed, what, w.kube, w.dep.Namespace, w.dep.Secret)
 	}
 	var details []string
 	if release.status == "failed" {
@@ -318,7 +328,7 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string) (*s
 		}
 	}
 	if len(missing) > 0 {
-		details = append(details, fmt.Sprintf("secret keys: (missing) → %s", strings.Join(missing, ", ")))
+		details = append(details, fmt.Sprintf("secret keys: (missing) → %s; the services restart to read them", strings.Join(missing, ", ")))
 	}
 	// A value that changed where it comes from: a password the cloud
 	// rotated, or the variable behind a supplied key. Names only.
@@ -754,28 +764,48 @@ func releaseValues(ctx context.Context, kube, namespace, name string) (map[strin
 // values stay in memory: the caller compares and re-writes them, and
 // prints only key names.
 func readSecret(ctx context.Context, kube, namespace, name string) (map[string][]byte, error) {
+	data, _, err := readSecretAndRecord(ctx, kube, namespace, name)
+	return data, err
+}
+
+// madeAnnotation is the record, on a stack's Secret, of the keys
+// Differently generated there. It tells a key that was lost from one a new
+// chart version adds.
+const madeAnnotation = "differently.dev/generated-keys"
+
+// readSecretAndRecord reads a Secret and the keys recorded as generated.
+func readSecretAndRecord(ctx context.Context, kube, namespace, name string) (map[string][]byte, []string, error) {
 	out, err := toolRun(ctx, "kubectl", "--context", kube, "--namespace", namespace, "get", "secret", name, "--ignore-not-found", "-o", "json")
 	if err != nil {
-		return nil, fmt.Errorf("kubectl could not read the cluster: %w", err)
+		return nil, nil, fmt.Errorf("kubectl could not read the cluster: %w", err)
 	}
 	if strings.TrimSpace(out) == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	var secret struct {
+		Metadata struct {
+			Annotations map[string]string `json:"annotations"`
+		} `json:"metadata"`
 		Data map[string]string `json:"data"`
 	}
 	if err := json.Unmarshal([]byte(out), &secret); err != nil {
-		return nil, fmt.Errorf("kubectl's answer for Secret %s does not read", name)
+		return nil, nil, fmt.Errorf("kubectl's answer for Secret %s does not read", name)
 	}
 	data := map[string][]byte{}
 	for k, v := range secret.Data {
 		b, err := base64.StdEncoding.DecodeString(v)
 		if err != nil {
-			return nil, fmt.Errorf("Secret %s, key %s: not base64", name, k)
+			return nil, nil, fmt.Errorf("Secret %s, key %s: not base64", name, k)
 		}
 		data[k] = b
 	}
-	return data, nil
+	var made []string
+	for _, k := range strings.Split(secret.Metadata.Annotations[madeAnnotation], ",") {
+		if k = strings.TrimSpace(k); k != "" {
+			made = append(made, k)
+		}
+	}
+	return data, made, nil
 }
 
 // kubectlApply applies objects given on standard input, so a Secret's
@@ -790,15 +820,18 @@ func kubectlApply(ctx context.Context, step, kube string, objects ...map[string]
 	return err
 }
 
-func secretObject(namespace, name, stack string, data map[string][]byte) map[string]any {
+func secretObject(namespace, name, stack string, data map[string][]byte, made ...string) map[string]any {
 	encoded := map[string]any{}
 	for k, v := range data {
 		encoded[k] = base64.StdEncoding.EncodeToString(v)
 	}
-	return map[string]any{"apiVersion": "v1", "kind": "Secret", "type": "Opaque",
-		"metadata": map[string]any{"name": name, "namespace": namespace, "labels": map[string]any{
-			"app.kubernetes.io/managed-by": "differently", "differently.dev/stack": stack}},
-		"data": encoded}
+	meta := map[string]any{"name": name, "namespace": namespace, "labels": map[string]any{
+		"app.kubernetes.io/managed-by": "differently", "differently.dev/stack": stack}}
+	if len(made) > 0 {
+		// Names only: which keys were generated here.
+		meta["annotations"] = map[string]any{madeAnnotation: strings.Join(made, ",")}
+	}
+	return map[string]any{"apiVersion": "v1", "kind": "Secret", "type": "Opaque", "metadata": meta, "data": encoded}
 }
 
 // deployStack makes the cluster match one stack: the namespace, the needs
@@ -871,17 +904,25 @@ func deployStack(ctx context.Context, w *stackWork) error {
 		}
 	}
 
-	have, err := readSecret(ctx, w.kube, p.Namespace, p.Secret)
+	have, made, err := readSecretAndRecord(ctx, w.kube, p.Namespace, p.Secret)
 	if err != nil {
 		return err
+	}
+	// Asked again here: the Secret may have changed since the plan.
+	if lost := p.Lost(have, made); w.installed != "" && len(lost) > 0 {
+		return fmt.Errorf("the Secret %s no longer holds %s, which the chart says must never be replaced (rotate: never). Nothing was changed", p.Secret, strings.Join(lost, ", "))
 	}
 	data, changed, err := p.SecretData(have, connections, read)
 	if err != nil {
 		return err
 	}
-	if len(changed) > 0 || have == nil {
-		say("Writing Secret %s (%s)", p.Secret, strings.Join(changed, ", "))
-		if err := kubectlApply(ctx, "write the Secret "+p.Secret, w.kube, secretObject(p.Namespace, p.Secret, w.name, data)); err != nil {
+	// Written too when only the record of what was generated is behind.
+	record := p.Made(data)
+	if len(changed) > 0 || have == nil || !slices.Equal(record, made) {
+		if len(changed) > 0 || have == nil {
+			say("Writing Secret %s (%s)", p.Secret, strings.Join(changed, ", "))
+		}
+		if err := kubectlApply(ctx, "write the Secret "+p.Secret, w.kube, secretObject(p.Namespace, p.Secret, w.name, data, record...)); err != nil {
 			return err
 		}
 	}

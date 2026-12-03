@@ -468,3 +468,31 @@ func TestAKeyFromAnAddressNobodyGaveIsEmpty(t *testing.T) {
 		t.Errorf("PUBLIC_URL = %+v", k)
 	}
 }
+
+// A key that must never be replaced is lost when it was made here and is
+// gone, or when the whole Secret is gone; not when the chart only now asks
+// for it.
+func TestLostKeys(t *testing.T) {
+	d := describe(t, "../../examples/stacks/notes/stack.yaml")
+	p := d.Plan("notes", stackFrom(t, "release: ./notes\ncontext: lab\nprofile: evaluation\ninputs: {address: notes.acme.com}\n"))
+	full := map[string][]byte{"DATABASE_URL": []byte("u"), "SESSION_SECRET": []byte("s"), "ENCRYPTION_KEY": []byte("e")}
+	if got := p.Made(full); strings.Join(got, ",") != "ENCRYPTION_KEY,SESSION_SECRET" {
+		t.Errorf("made = %v", got)
+	}
+	for _, c := range []struct {
+		name     string
+		existing map[string][]byte
+		made     []string
+		want     string
+	}{
+		{"nothing missing", full, []string{"ENCRYPTION_KEY", "SESSION_SECRET"}, ""},
+		{"the replaceable key gone", map[string][]byte{"ENCRYPTION_KEY": []byte("e")}, []string{"ENCRYPTION_KEY", "SESSION_SECRET"}, ""},
+		{"the never key gone", map[string][]byte{"SESSION_SECRET": []byte("s")}, []string{"ENCRYPTION_KEY", "SESSION_SECRET"}, "ENCRYPTION_KEY"},
+		{"the never key new to this version", map[string][]byte{"SESSION_SECRET": []byte("s")}, []string{"SESSION_SECRET"}, ""},
+		{"the Secret gone", nil, nil, "ENCRYPTION_KEY"},
+	} {
+		if got := strings.Join(p.Lost(c.existing, c.made), ","); got != c.want {
+			t.Errorf("%s: lost %q, want %q", c.name, got, c.want)
+		}
+	}
+}

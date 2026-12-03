@@ -28,6 +28,7 @@ type fakeCluster struct {
 	mu       sync.Mutex
 	contexts []string
 	secrets  map[string]map[string]string // namespace/name → key → value
+	notes    map[string]map[string]string // namespace/name → the Secret's annotations
 	applied  []string                     // Kind namespace/name, in order
 	release  map[string]any               // nil until helm installs
 	version  string
@@ -54,7 +55,7 @@ type fakeCluster struct {
 
 func newFakeCluster(t *testing.T, contexts ...string) *fakeCluster {
 	t.Helper()
-	f := &fakeCluster{contexts: contexts, secrets: map[string]map[string]string{}, ingressClasses: []string{"differently"},
+	f := &fakeCluster{contexts: contexts, secrets: map[string]map[string]string{}, notes: map[string]map[string]string{}, ingressClasses: []string{"differently"},
 		// The chart labels nothing the way a selector would hope for.
 		manifest: "---\napiVersion: v1\nkind: Service\nmetadata:\n  name: notes\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: notes-web\n"}
 	oldLook, oldRun, oldExec, oldProgress := toolLook, toolRun, runInstallCommand, stackProgress
@@ -134,7 +135,7 @@ func (f *fakeCluster) read(name string, args []string) (string, error) {
 		for k, v := range s {
 			data[k] = base64.StdEncoding.EncodeToString([]byte(v))
 		}
-		b, _ := json.Marshal(map[string]any{"data": data})
+		b, _ := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": f.notes[flag(args, "--namespace")+"/"+args[len(args)-4]]}, "data": data})
 		return string(b), nil
 	}
 	if f.cloud != nil && (name == "aws" || name == "gcloud" || name == "az") {
@@ -155,6 +156,7 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 				Kind     string `json:"kind"`
 				Metadata struct {
 					Name, Namespace string
+					Annotations     map[string]string
 				} `json:"metadata"`
 				Data       map[string]string `json:"data"`
 				StringData map[string]string `json:"stringData"`
@@ -177,7 +179,7 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 			for k, v := range it.StringData {
 				s[k] = v
 			}
-			f.secrets[id] = s
+			f.secrets[id], f.notes[id] = s, it.Metadata.Annotations
 		}
 		return nil
 	case name == "kubectl" && strings.Contains(command, " rollout status "):
@@ -943,5 +945,93 @@ func TestAContainerAskedForLaterIsStarted(t *testing.T) {
 	}
 	if out = mustCLI(t, "diff", "-f", file); strings.Contains(out, "stack/notes") {
 		t.Errorf("diff after apply:\n%s", out)
+	}
+}
+
+// What a description says about replacing a generated key is acted on. A
+// key that is safe to replace is made again when it is taken out of the
+// Secret, and the services restart. A key that must never be replaced is
+// not made a second time: the stack is refused until someone puts it back.
+// A key a new chart version adds is made, never-replace or not.
+func TestAGeneratedKeyIsReplacedOnlyWhenTheChartSaysItMayBe(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "lab")
+	dir := notesChart(t)
+	file := setup(t, stackFile(dir, evaluation))
+	mustCLI(t, "apply", "-f", file)
+	if got := f.notes["notes/notes"]["differently.dev/generated-keys"]; got != "ENCRYPTION_KEY,SESSION_SECRET" {
+		t.Fatalf("the record of generated keys = %q", got)
+	}
+	session, encryption := f.secrets["notes/notes"]["SESSION_SECRET"], f.secrets["notes/notes"]["ENCRYPTION_KEY"]
+
+	// rotate: restart. Taken out by hand, it is made again.
+	delete(f.secrets["notes/notes"], "SESSION_SECRET")
+	out := mustCLI(t, "diff", "-f", file)
+	if !strings.Contains(out, "secret keys: (missing) → SESSION_SECRET; the services restart to read them") {
+		t.Errorf("diff:\n%s", out)
+	}
+	mustCLI(t, "apply", "-f", file)
+	if got := f.secrets["notes/notes"]["SESSION_SECRET"]; got == "" || got == session || f.restarts != 1 {
+		t.Errorf("the session key was not replaced (restarts %d)", f.restarts)
+	}
+	if f.secrets["notes/notes"]["ENCRYPTION_KEY"] != encryption {
+		t.Error("the encryption key changed with it")
+	}
+
+	// rotate: never. Gone, it is not made again, by diff or by apply.
+	delete(f.secrets["notes/notes"], "ENCRYPTION_KEY")
+	upgrades := f.upgrades
+	out = mustCLI(t, "diff", "-f", file)
+	if !strings.Contains(out, "! stack/notes") || !strings.Contains(out, "the Secret notes no longer holds ENCRYPTION_KEY") || !strings.Contains(out, "rotate: never") {
+		t.Errorf("diff:\n%s", out)
+	}
+	if _, _, err := runCLI(t, "", "apply", "-f", file); err == nil {
+		t.Error("apply went ahead")
+	}
+	if _, made := f.secrets["notes/notes"]["ENCRYPTION_KEY"]; made || f.upgrades != upgrades {
+		t.Error("a second encryption key was made, or Helm ran")
+	}
+
+	// The whole Secret gone is the same loss.
+	kept := f.secrets["notes/notes"]
+	delete(f.secrets, "notes/notes")
+	if out = mustCLI(t, "diff", "-f", file); !strings.Contains(out, "the Secret notes is gone, and with it ENCRYPTION_KEY") {
+		t.Errorf("diff:\n%s", out)
+	}
+
+	// Put back by a person, the stack applies again.
+	kept["ENCRYPTION_KEY"] = encryption
+	f.secrets["notes/notes"] = kept
+	if out = mustCLI(t, "diff", "-f", file); strings.Contains(out, "stack/notes") {
+		t.Errorf("diff with the key back:\n%s", out)
+	}
+
+	// A chart version that adds a key that must never be replaced: it was
+	// never made here, so it is made now.
+	stackYAML := filepath.Join(dir, "stack.yaml")
+	b, _ := os.ReadFile(stackYAML)
+	const line = "    ENCRYPTION_KEY: {generate: 32-bytes, rotate: never}\n"
+	if !strings.Contains(string(b), line) {
+		t.Fatal("the test chart's description changed")
+	}
+	if err := os.WriteFile(stackYAML, []byte(strings.Replace(string(b), line, line+"    SEARCH_KEY: {generate: 32-bytes, rotate: never}\n", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// The chart's pods read the new key, as the contract asks.
+	helpers := filepath.Join(dir, "templates", "_helpers.tpl")
+	h, _ := os.ReadFile(helpers)
+	if !strings.Contains(string(h), `"SESSION_SECRET" "ENCRYPTION_KEY"`) {
+		t.Fatal("the test chart's helpers changed")
+	}
+	if err := os.WriteFile(helpers, []byte(strings.Replace(string(h), `"SESSION_SECRET" "ENCRYPTION_KEY"`, `"SESSION_SECRET" "ENCRYPTION_KEY" "SEARCH_KEY"`, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustCLI(t, "apply", "-f", file)
+	if f.secrets["notes/notes"]["SEARCH_KEY"] == "" || f.secrets["notes/notes"]["ENCRYPTION_KEY"] != encryption {
+		t.Error("the key the new version adds was not made, or the old one changed")
+	}
+	if got := f.notes["notes/notes"]["differently.dev/generated-keys"]; got != "ENCRYPTION_KEY,SEARCH_KEY,SESSION_SECRET" {
+		t.Errorf("the record of generated keys = %q", got)
 	}
 }

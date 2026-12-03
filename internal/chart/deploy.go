@@ -748,6 +748,42 @@ func (p *Deployment) SecretData(existing map[string][]byte, connections map[stri
 	return data, changed, nil
 }
 
+// Made names the generated keys the Secret holds, sorted: the record kept
+// beside the Secret of what was made here.
+func (p *Deployment) Made(data map[string][]byte) []string {
+	var made []string
+	for _, k := range p.Keys {
+		if _, ok := data[k.Key]; ok && k.From == Generated {
+			made = append(made, k.Key)
+		}
+	}
+	sort.Strings(made)
+	return made
+}
+
+// Lost names the generated keys of an installed stack that are gone and
+// may not be made again: the description says rotate: never, so a new
+// value loses what the old one protects. existing is the Secret as it is
+// (nil when the Secret itself is gone) and made the record of what was
+// made before. A never key the record does not hold is one this chart
+// version adds, and is not lost.
+func (p *Deployment) Lost(existing map[string][]byte, made []string) []string {
+	var lost []string
+	for _, k := range p.Keys {
+		if k.From != Generated || k.Rotate != "never" {
+			continue
+		}
+		if _, ok := existing[k.Key]; ok {
+			continue
+		}
+		if existing == nil || slices.Contains(made, k.Key) {
+			lost = append(lost, k.Key)
+		}
+	}
+	sort.Strings(lost)
+	return lost
+}
+
 // SecretChanges names the keys already in the Secret whose value would be
 // replaced: a need's connection that changed (a rotated password), an
 // address, or a value the person supplies. A key the Secret lacks is not
