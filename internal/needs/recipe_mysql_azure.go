@@ -28,6 +28,7 @@ const (
 	azureMySQLModuleAt = "0.1.9"
 	azureMySQLZone     = "privatelink.mysql.database.azure.com"
 	azureSecretPrefix  = "azure-keyvault:"
+	timeProvider       = "~> 0.11"
 )
 
 var mysqlAzureClasses = map[string]string{
@@ -109,8 +110,10 @@ func init() {
 		providers: map[string]providerPin{
 			"azurerm": {"hashicorp/azurerm", azurermProvider},
 			"random":  {"hashicorp/random", randomProvider},
+			"time":    {"hashicorp/time", timeProvider},
 		},
-		render: renderMySQLAzure,
+		registrations: []string{"Microsoft.DBforMySQL", "Microsoft.KeyVault", "Microsoft.Network"},
+		render:        renderMySQLAzure,
 		connection: func(out map[string]any) (Connection, error) {
 			host, _ := out["host"].(string)
 			vault, _ := out["vault"].(string)
@@ -202,6 +205,12 @@ func renderMySQLAzure(w *hcl, c renderContext) {
 	w.attr("key_vault_id", expr("azurerm_key_vault."+c.role+".id"))
 	w.attr("value_wo", expr("ephemeral.random_password."+c.role+".result"))
 	w.attr("value_wo_version", 1)
+	w.attr("depends_on", []expr{expr("time_sleep." + c.role)})
+	w.close()
+	w.blank()
+	w.comment("A new role assignment takes a while to take effect; writing the secret at once is refused.")
+	w.open(fmt.Sprintf("resource \"time_sleep\" %q", c.role))
+	w.attr("create_duration", "120s")
 	w.attr("depends_on", []expr{expr("azurerm_role_assignment." + c.role)})
 	w.close()
 	w.blank()
@@ -273,6 +282,9 @@ func renderMySQLAzure(w *hcl, c renderContext) {
 	w.raw(w.indent() + "}\n")
 	w.attr("enable_telemetry", false)
 	w.attr("tags", labels(c.req))
+	w.blank()
+	w.comment("The password is in the vault before a server takes it: a refused write leaves no server with a password nobody holds.")
+	w.attr("depends_on", []expr{expr("azurerm_key_vault_secret." + c.role)})
 	w.close()
 	w.blank()
 
