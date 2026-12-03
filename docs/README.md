@@ -52,6 +52,7 @@ at [Use Differently with a coding agent](guides/agents.md).
 | [Competitive landscape](competitive-landscape.md) | Ownership models and where Differently fits |
 | [OpenSandbox spike](research/opensandbox-spike.md) | What OpenSandbox offers as a backend or foundation, observed and read |
 | [Fast Sandbox pause time](research/fast-sandbox-pause-time.md) | Where a desktop's pause spends its time, what cut it, and the upstream patches for the rest |
+| [Azure readiness](research/cloud-readiness-azure.md) | What would make a first real run on Azure fail (cluster, MySQL, Redis, state, sign-in), how each was checked, and the checklist before it |
 | [Architecture RFC](architecture/README.md) | Layers, components, request lifecycle, state machine, HA |
 | [Security and trust model](security/trust-model.md) | Threats, boundaries, enforced controls, residual risks |
 | [Adapter specification](adapters/specification.md) | The backend contract and the HTTP plugin protocol |

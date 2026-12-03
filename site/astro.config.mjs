@@ -86,6 +86,7 @@ export default defineConfig({
           { label: 'Backlog', link: '/docs/backlog/' },
           { label: 'Proofs of concept', link: '/docs/proof-of-concepts/' },
           { label: 'OpenSandbox spike', link: '/docs/research/opensandbox-spike/' },
+          { label: 'Azure readiness', link: '/docs/research/cloud-readiness-azure/' },
           { label: 'Acceptance scenarios', link: '/docs/acceptance-scenarios/' },
           { label: 'Maintaining', link: '/docs/maintaining/' },
         ] },
