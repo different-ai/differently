@@ -1,0 +1,12 @@
+release: visitor
+needs:
+  visits: {type: cloudflareWorker}
+  greeting: {type: vercelFunction}
+secret:
+  value: existingSecret
+  keys:
+    VISITS_URL: {need: visits, field: url}
+    VERCEL_BYPASS: {optional: true, description: Automation bypass secret for a protected preview.}
+values:
+  greetingUrl: {need: greeting, field: url}
+update: {from: ">=1.0.0"}
