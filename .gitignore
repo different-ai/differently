@@ -1,5 +1,11 @@
 /bin/
 /dist/
+# `go build ./cmd/NAME` writes the program here, and `git add -A` then takes it.
+/differently
+/differently-server
+/differently-acid
+/differently-loadsim
+/differently-capsim
 *.test
 *.out
 coverage.*
