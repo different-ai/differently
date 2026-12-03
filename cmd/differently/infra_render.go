@@ -11,30 +11,29 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"github.com/different-ai/differently/internal/tfrun"
 )
 
 // `differently cloud render` turns infrastructure.yaml into files each
 // cloud's own tooling applies, for people who keep infrastructure as reviewed
-// files. By default every target gets its cloud's native format, applied by
-// the CLI people already have; AWS, the first cloud moved to Terraform, is
-// applied with the OpenTofu or Terraform the person has installed:
+// files. Google Cloud and AWS targets are Terraform, applied with the
+// OpenTofu or Terraform the person has installed; Azure, which moves there
+// next, still gets its native format by default:
 //
 //   - Azure: an ARM template (azuredeploy.json), applied with
 //     `az deployment sub create`.
-//   - Google Cloud: a Terraform module (main.tf), applied with
-//     `gcloud infra-manager deployments apply`. Google retired Deployment
-//     Manager; Infrastructure Manager, which runs Terraform, replaced it.
-//   - AWS: a Terraform configuration (main.tf and backend.hcl, infra_aws.go),
-//     planned and applied through internal/tfrun (infra_terraform.go).
+//   - Google Cloud: a Terraform configuration (main.tf and backend.hcl,
+//     renderGKE), planned and applied through internal/tfrun
+//     (infra_terraform.go).
+//   - AWS: the same, over the terraform-aws-modules (infra_aws.go).
 //
-// `--format terraform` writes a Terraform module for every Azure and Google
-// Cloud target instead,
-// for teams that run OpenTofu or Terraform themselves.
+// `--format terraform` writes a Terraform module for every Azure target
+// instead, for teams that run OpenTofu or Terraform themselves.
 //
 // Each file describes the cluster `differently cloud apply` would create for
 // that target: the same name, location, machine type, node count, network
@@ -56,7 +55,7 @@ const (
 	infraRenderMarker    = "differently cloud render"
 	infraRenderFile      = "main.tf"
 	infraARMFile         = "azuredeploy.json"
-	infraTerraformMin    = ">= 1.5" // Infrastructure Manager's default is Terraform 1.5.7
+	infraTerraformMin    = ">= 1.5"
 	infraGoogleProvider  = "~> 8.0"
 	infraAzurermProvider = "~> 5.0"
 
@@ -67,17 +66,6 @@ const (
 	armGroupAPI      = "2025-04-01"
 	armDeploymentAPI = "2025-04-01"
 )
-
-// infraGKEScopes are gcloud's default node scopes (the gke-default alias),
-// written out because the API adds none when a node pool names none.
-var infraGKEScopes = []string{
-	"https://www.googleapis.com/auth/devstorage.read_only",
-	"https://www.googleapis.com/auth/logging.write",
-	"https://www.googleapis.com/auth/monitoring",
-	"https://www.googleapis.com/auth/service.management.readonly",
-	"https://www.googleapis.com/auth/servicecontrol",
-	"https://www.googleapis.com/auth/trace.append",
-}
 
 // renderInfra returns each generated file's path, relative to the output
 // directory, and its contents. A target whose cloud has no renderer yet is
@@ -96,8 +84,6 @@ func renderInfra(f infraFile, source, only, format string) (map[string][]byte, [
 			continue
 		}
 		switch {
-		case t.Cloud == "gcp":
-			out[filepath.Join(t.Name, infraRenderFile)] = []byte(renderPreamble(source, f, t) + renderGKE(f, t))
 		case t.Cloud == "azure" && format == infraFormatNative:
 			out[filepath.Join(t.Name, infraARMFile)] = renderARM(source, f, t)
 		case t.Cloud == "azure":
@@ -119,9 +105,8 @@ func renderInfra(f infraFile, source, only, format string) (map[string][]byte, [
 	return out, notes, nil
 }
 
-// infraDeploymentName names the Infrastructure Manager or ARM deployment:
-// the installation and the target, or the target alone when that would be
-// longer than either cloud accepts.
+// infraDeploymentName names the ARM deployment: the installation and the
+// target, or the target alone when that would be longer than Azure accepts.
 func infraDeploymentName(f infraFile, t infraTarget) string {
 	if name := f.Installation + "-" + t.Name; len(name) <= 63 {
 		return name
@@ -137,10 +122,6 @@ func infraApplyCommand(f infraFile, t infraTarget, format, dir string) string {
 		return infraTerraformByHand(dir)
 	case format == infraFormatTerraform:
 		return "tofu -chdir=" + dir + " init && tofu -chdir=" + dir + " apply   # or terraform"
-	case t.Cloud == "gcp":
-		region := infraZone.ReplaceAllString(t.Location, "")
-		return "gcloud infra-manager deployments apply projects/" + t.Account + "/locations/" + region + "/deployments/" + infraDeploymentName(f, t) +
-			" --service-account=projects/" + t.Account + "/serviceAccounts/SERVICE_ACCOUNT_EMAIL --local-source=" + dir
 	default:
 		return "az deployment sub create --subscription " + t.Account + " --location " + t.Location + " --name " + infraDeploymentName(f, t) +
 			" --template-file " + filepath.Join(dir, infraARMFile)
@@ -152,37 +133,99 @@ func renderPreamble(source string, f infraFile, t infraTarget) string {
 	b.WriteString(infraRenderHeader + " from " + filepath.ToSlash(filepath.Base(source)) + ", target " + t.Name + ".\n" +
 		"# Do not edit this file: change the infrastructure file and render again.\n" +
 		"# Put your own settings (a backend, more outputs) in other .tf files here;\n" +
-		"# render never touches them.\n#\n# Apply it from this directory with\n")
-	if t.Cloud == "gcp" {
-		// The same module in both formats: Infrastructure Manager, or tofu.
-		b.WriteString("#   " + infraApplyCommand(f, t, infraFormatNative, ".") + "\n# or with OpenTofu or Terraform:\n")
-	}
-	b.WriteString("#   tofu init && tofu apply\n\n")
+		"# render never touches them.\n#\n# Apply it from this directory with\n#   tofu init && tofu apply\n\n")
 	return b.String()
 }
 
-func renderGKE(f infraFile, t infraTarget) string {
-	w := &hclWriter{}
+// renderTerraformBlock opens a configuration the installed tool applies: the
+// tool floor, one provider, and the backend whose settings are in
+// backend.hcl.
+func renderTerraformBlock(w *hclWriter, provider, source, version, backend string) {
 	w.open("terraform")
-	w.attrs(hkv("required_version", hclString(infraTerraformMin)))
+	w.attrs(hkv("required_version", hclString(">= "+tfrun.ToolFloor)))
 	w.blank()
 	w.open("required_providers")
-	w.open("google =")
-	w.attrs(hkv("source", hclString("hashicorp/google")), hkv("version", hclString(infraGoogleProvider)))
-	w.close()
+	w.open(provider + " =")
+	w.attrs(hkv("source", hclString(source)), hkv("version", hclString(version)))
 	w.close()
 	w.close()
 	w.blank()
+	w.comment("The state's location is in " + tfrun.BackendFile + ".")
+	w.open(`backend "` + backend + `"`)
+	w.close()
+	w.close()
+	w.blank()
+}
+
+// renderToolVariable records the tool that owns the state: the variable
+// apply passes, and the output the other tool is refused by.
+func renderToolVariable(w *hclWriter) {
+	w.open(`variable "` + tfrun.ToolVariable + `"`)
+	w.attrs(hkv("description", hclString("The tool that owns this state: tofu or terraform.")), hkv("type", "string"))
+	w.close()
+	w.blank()
+	w.open(`output "` + tfrun.ToolVariable + `"`)
+	w.attrs(hkv("value", "var."+tfrun.ToolVariable))
+	w.close()
+}
+
+// infraGKEAPIs are the APIs the configuration needs, turned on with gcloud
+// before the first apply: a resource created right after its API is enabled
+// in the same run often fails while that spreads.
+var infraGKEAPIs = []string{"container.googleapis.com", "compute.googleapis.com", "iam.googleapis.com", "cloudresourcemanager.googleapis.com"}
+
+// renderGKE writes a Google Cloud target: the cluster's own network, a
+// service account for its nodes, the cluster and one node pool.
+func renderGKE(f infraFile, t infraTarget) string {
+	w := &hclWriter{}
+	renderTerraformBlock(w, "google", "hashicorp/google", infraGoogleProvider, "gcs")
 
 	w.open(`provider "google"`)
 	w.attrs(hkv("project", hclString(t.Account)))
+	w.blank()
+	w.comment("A person's sign-in names no quota project: bill API calls to this one.")
+	w.attrs(hkv("user_project_override", "true"), hkv("billing_project", hclString(t.Account)))
 	w.close()
 	w.blank()
 
-	w.comment("The cluster API, enabled the way `differently cloud apply` enables it.")
-	w.comment("Destroying this module leaves it enabled for anything else in the project.")
-	w.open(`resource "google_project_service" "container"`)
-	w.attrs(hkv("service", hclString("container.googleapis.com")), hkv("disable_on_destroy", "false"))
+	region := infraZone.ReplaceAllString(t.Location, "")
+	w.comment("The cluster's own network, so nothing depends on the project's default")
+	w.comment("network, which an organization may not create.")
+	w.open(`resource "google_compute_network" "network"`)
+	w.attrs(hkv("name", hclString(f.Cluster.Name)), hkv("auto_create_subnetworks", "false"))
+	w.close()
+	w.blank()
+	w.open(`resource "google_compute_subnetwork" "nodes"`)
+	w.attrs(
+		hkv("name", hclString(f.Cluster.Name)),
+		hkv("region", hclString(region)),
+		hkv("network", "google_compute_network.network.id"),
+		hkv("ip_cidr_range", hclString("10.42.0.0/20")),
+		hkv("private_ip_google_access", "true"),
+	)
+	w.blank()
+	w.open("secondary_ip_range")
+	w.attrs(hkv("range_name", hclString("pods")), hkv("ip_cidr_range", hclString("10.44.0.0/14")))
+	w.close()
+	w.blank()
+	w.open("secondary_ip_range")
+	w.attrs(hkv("range_name", hclString("services")), hkv("ip_cidr_range", hclString("10.43.0.0/20")))
+	w.close()
+	w.close()
+	w.blank()
+
+	w.comment("Nodes run as their own service account with the one role GKE nodes need.")
+	w.comment("The Compute Engine default account has no roles in newer organizations.")
+	w.open(`resource "google_service_account" "nodes"`)
+	w.attrs(hkv("account_id", hclString(infraGKENodeAccount(f.Cluster.Name))), hkv("display_name", hclString("Nodes of GKE cluster "+f.Cluster.Name)))
+	w.close()
+	w.blank()
+	w.open(`resource "google_project_iam_member" "nodes"`)
+	w.attrs(
+		hkv("project", hclString(t.Account)),
+		hkv("role", hclString("roles/container.defaultNodeServiceAccount")),
+		hkv("member", "google_service_account.nodes.member"),
+	)
 	w.close()
 	w.blank()
 
@@ -190,14 +233,21 @@ func renderGKE(f infraFile, t infraTarget) string {
 	w.open(`resource "google_container_cluster" "cluster"`)
 	w.attrs(hkv("name", hclString(f.Cluster.Name)), hkv("location", hclString(t.Location)))
 	w.blank()
-	w.comment("No default node pool: nodes live in the node pool below, so changing")
-	w.comment("them never replaces the cluster.")
-	w.attrs(hkv("initial_node_count", "0"))
+	w.attrs(hkv("network", "google_compute_network.network.id"), hkv("subnetwork", "google_compute_subnetwork.nodes.id"))
+	w.blank()
+	w.open("ip_allocation_policy")
+	w.attrs(hkv("cluster_secondary_range_name", hclString("pods")), hkv("services_secondary_range_name", hclString("services")))
+	w.close()
+	w.blank()
+	w.comment("Nodes live in the node pool below, so changing them never replaces the")
+	w.comment("cluster. The default pool is created and removed, which every GKE")
+	w.comment("version accepts.")
+	w.attrs(hkv("initial_node_count", "1"), hkv("remove_default_node_pool", "true"))
 	w.blank()
 	w.comment("Dataplane V2 enforces NetworkPolicy, which sandbox egress rules rely on.")
 	w.attrs(hkv("datapath_provider", hclString("ADVANCED_DATAPATH")))
 	w.blank()
-	w.comment("Set to false and apply before `tofu destroy` can remove the cluster.")
+	w.comment("Set to false and apply before the cluster can be destroyed.")
 	w.attrs(hkv("deletion_protection", "true"))
 	w.blank()
 	w.open("release_channel")
@@ -209,36 +259,75 @@ func renderGKE(f infraFile, t infraTarget) string {
 	w.close()
 	w.blank()
 	w.mapAttr("resource_labels", f.labels())
-	w.blank()
-	w.attrs(hkv("depends_on", "[google_project_service.container]"))
 	w.close()
 	w.blank()
 
 	if !infraZone.MatchString(t.Location) {
 		w.comment(fmt.Sprintf("A regional cluster: node_count is per zone, so each zone gets %d nodes.", f.Cluster.Nodes.Count))
 	}
-	w.open(`resource "google_container_node_pool" "default"`)
+	w.open(`resource "google_container_node_pool" "nodes"`)
 	w.attrs(
-		hkv("name", hclString("default-pool")),
+		hkv("name", hclString(infraGKENodePool)),
 		hkv("cluster", cluster+".name"),
 		hkv("location", hclString(t.Location)),
 		hkv("node_count", fmt.Sprint(f.Cluster.Nodes.Count)),
 	)
 	w.blank()
 	w.open("node_config")
-	w.attrs(hkv("machine_type", hclString(f.machineType(t))))
+	w.attrs(hkv("machine_type", hclString(f.machineType(t))), hkv("service_account", "google_service_account.nodes.email"))
 	w.blank()
-	w.list("oauth_scopes", infraGKEScopes)
+	w.comment("The service account's roles decide what nodes may do, not scopes.")
+	w.list("oauth_scopes", []string{"https://www.googleapis.com/auth/cloud-platform"})
 	w.blank()
 	w.open("workload_metadata_config")
 	w.attrs(hkv("mode", hclString("GKE_METADATA")))
 	w.close()
 	w.close()
+	w.blank()
+	w.attrs(hkv("depends_on", "[google_project_iam_member.nodes]"))
 	w.close()
 	w.blank()
 
 	renderOutputs(w, cluster+".id", t, f.Cluster.Name)
+	w.blank()
+	w.open(`output "cluster"`)
+	w.attrs(hkv("description", hclString("The cluster's identity, for what is deployed onto it.")))
+	w.open("value =")
+	w.attrs(
+		hkv("name", cluster+".name"),
+		hkv("id", cluster+".id"),
+		hkv("endpoint", cluster+".endpoint"),
+		hkv("location", cluster+".location"),
+		hkv("workload_pool", hclString(t.Account+".svc.id.goog")),
+	)
+	w.close()
+	w.close()
+	w.blank()
+	w.open(`output "network"`)
+	w.attrs(hkv("description", hclString("The cluster's private network, for a database or cache that joins it.")))
+	w.open("value =")
+	w.attrs(
+		hkv("network", "google_compute_network.network.id"),
+		hkv("subnetwork", "google_compute_subnetwork.nodes.id"),
+		hkv("region", hclString(region)),
+	)
+	w.close()
+	w.close()
+	w.blank()
+	renderToolVariable(w)
 	return w.String()
+}
+
+// infraGKENodePool is the node pool the configuration creates.
+const infraGKENodePool = "differently"
+
+// infraGKENodeAccount is the node service account's ID, at most 30
+// characters.
+func infraGKENodeAccount(cluster string) string {
+	if len(cluster) > 24 {
+		cluster = strings.TrimRight(cluster[:24], "-")
+	}
+	return cluster + "-nodes"
 }
 
 func renderAKS(f infraFile, t infraTarget) string {
@@ -618,15 +707,14 @@ files per target. By default they go to the setup folder's cache,
 folder's name and a hash of its path (DIFFERENTLY_HOME moves it), because
 differently.yaml is what you edit and commit; --dir writes them where you
 say instead, for teams that review the generated files too. Each describes the cluster that differently cloud apply would create.
-By default every target gets its cloud's native format, applied with the
-cloud CLI you already have:
+By default:
 
   Azure         azuredeploy.json, an ARM template: az deployment sub create
-  Google Cloud  main.tf, a Terraform module: gcloud infra-manager deployments apply
+  Google Cloud  main.tf and backend.hcl, a Terraform configuration: tofu or terraform
   AWS           main.tf and backend.hcl, a Terraform configuration: tofu or terraform
 
---format terraform writes a Terraform module for every Azure and Google Cloud
-target instead, for OpenTofu or Terraform (AWS targets are Terraform either way). Review and commit the files, then apply them; render
+--format terraform writes a Terraform module for every Azure target instead,
+for OpenTofu or Terraform (Google Cloud and AWS targets are Terraform either way). Review and commit the files, then apply them; render
 prints each target's command. Afterwards differently cloud apply finds the
 clusters, connects kubectl and installs OpenSandbox.
 
@@ -696,51 +784,30 @@ in the directory differ from what the file renders, for CI.`,
 	return cmd
 }
 
-// infraServiceAccount is a Google service account email: the identity
-// Infrastructure Manager runs a deployment as.
-var infraServiceAccount = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z][a-z0-9-]{4,28}[a-z0-9]\.iam\.gserviceaccount\.com$`)
-
-// infraNativeAction applies one target's rendered native file with its
-// cloud's own CLI. dir holds the target's directories.
-func infraNativeAction(f infraFile, t infraTarget, dir, serviceAccount string) infraAction {
+// infraNativeAction applies an Azure target's rendered ARM template with az.
+// dir holds the target's directories.
+func infraNativeAction(f infraFile, t infraTarget, dir string) infraAction {
 	source := filepath.Join(dir, t.Name)
 	name := infraDeploymentName(f, t)
-	if t.Cloud == "azure" {
-		return infraAction{
-			Description: "Deploy " + filepath.Join(source, infraARMFile) + " with az (ARM deployment " + name + ")",
-			Commands: [][]string{{"az", "deployment", "sub", "create", "--subscription", t.Account, "--location", t.Location, "--name", name,
-				"--template-file", filepath.Join(source, infraARMFile), "--output", "none", "--only-show-errors"}},
-		}
-	}
-	account := func(args []string) []string {
-		if t.Identity != "" {
-			args = append(args, "--account="+t.Identity)
-		}
-		return append(args, "--quiet")
-	}
-	region := infraZone.ReplaceAllString(t.Location, "")
-	// The preview before it turns on config.googleapis.com.
 	return infraAction{
-		Description: "Deploy " + source + " with Infrastructure Manager (deployment " + name + " in " + region + "; the preview turns on config.googleapis.com)",
-		Commands: [][]string{
-			account([]string{"gcloud", "infra-manager", "deployments", "apply", "projects/" + t.Account + "/locations/" + region + "/deployments/" + name,
-				"--service-account=projects/" + t.Account + "/serviceAccounts/" + serviceAccount, "--local-source=" + source}),
-		},
+		Description: "Deploy " + filepath.Join(source, infraARMFile) + " with az (ARM deployment " + name + ")",
+		Commands: [][]string{{"az", "deployment", "sub", "create", "--subscription", t.Account, "--location", t.Location, "--name", name,
+			"--template-file", filepath.Join(source, infraARMFile), "--output", "none", "--only-show-errors"}},
 	}
 }
 
 // planInfraFiles turns the plan diff made into one that applies the rendered
-// native files: a target whose cluster is missing or differs from the file
-// gets its cloud's deploy command instead of the create commands. A cluster
-// that is present as the file describes is not deployed again; it keeps
-// diff's own steps (labels, kubectl, OpenSandbox), which only add, so a
-// second apply runs nothing. It keeps diff's refusals (another
-// installation's cluster, an unreadable target), and adds two of its own: a
-// Google target needs the service account Infrastructure Manager runs as, and
-// an Azure resource group that exists without this installation's label is
-// left alone, because deploying the template would replace its tags.
+// files. A Terraform target (AWS, Google Cloud) is planned by the installed
+// tool, and deployed when that plan changes anything. An Azure target whose
+// cluster is missing or differs from the file gets az's deploy command
+// instead of the create commands; one that is present as the file describes
+// is not deployed again and keeps diff's own steps (labels, kubectl,
+// OpenSandbox), which only add, so a second apply runs nothing. It keeps
+// diff's refusals (another installation's cluster, an unreadable target),
+// and an Azure resource group that exists without this installation's label
+// is left alone, because deploying the template would replace its tags.
 func planInfraFiles(ctx context.Context, f infraFile, base infraPlan, opts infraFilesOptions) infraPlan {
-	dir, serviceAccount := opts.Dir, opts.ServiceAccount
+	dir := opts.Dir
 	targets := map[string]infraTarget{}
 	for _, t := range f.Targets {
 		targets[t.Name] = t
@@ -759,18 +826,12 @@ func planInfraFiles(ctx context.Context, f infraFile, base infraPlan, opts infra
 			planTerraformTarget(ctx, f, t, &p, base.Targets[i].Actions, opts)
 		case !infraNeedsDeploy(p):
 			p.Actions = base.Targets[i].Actions
-		case t.Cloud == "gcp" && serviceAccount == "":
-			p.Problem = "Pass --service-account: the Google service account Infrastructure Manager deploys as (roles/config.agent, roles/container.admin). Or pass --add-only to create the cluster with gcloud directly."
-		case t.Cloud == "gcp" && !infraServiceAccount.MatchString(serviceAccount):
-			p.Problem = "--service-account must be a service account email such as deployer@" + t.Account + ".iam.gserviceaccount.com."
-		case t.Cloud == "azure":
+		default:
 			if problem := infraGroupBelongsElsewhere(ctx, f, t); problem != "" {
 				p.Problem = problem
 				break
 			}
-			p.Actions, p.deploy = append(p.Actions, infraNativeAction(f, t, dir, serviceAccount)), true
-		default:
-			p.Actions, p.deploy = append(p.Actions, infraNativeAction(f, t, dir, serviceAccount)), true
+			p.Actions, p.deploy = append(p.Actions, infraNativeAction(f, t, dir)), true
 		}
 		out.Targets = append(out.Targets, p)
 	}
@@ -829,17 +890,14 @@ func infraNeedsDeploy(p infraTargetPlan) bool {
 	return p.Problem == "" && (p.Status != "present" || len(p.Drift) > 0)
 }
 
-// previewInfraFiles shows, for every target apply would deploy, what its
-// cloud says deploying the rendered file would change: az deployment sub
-// what-if for Azure, an Infrastructure Manager preview for Google Cloud, a
-// change set for AWS.
-// Nothing is deployed. With deploying (apply --yes), the Infrastructure
-// Manager API is turned on first, as the deploy would, and a target whose
+// previewInfraFiles shows, for every Azure target apply would deploy, what
+// az deployment sub what-if says deploying the rendered template would
+// change. Nothing is deployed. With deploying (apply --yes), a target whose
 // preview failed is returned as a problem with no actions, so a file nobody
-// could preview is never deployed. Without it, a failed preview (for one, a
-// project whose API is still off) is reported and the plan kept, because
-// --yes previews again before it deploys.
-func previewInfraFiles(ctx context.Context, f infraFile, plan infraPlan, dir, serviceAccount string, deploying bool, out io.Writer) infraPlan {
+// could preview is never deployed. Without it, a failed preview is reported
+// and the plan kept, because --yes previews again before it deploys. A
+// Terraform target's plan is already in the plan itself.
+func previewInfraFiles(ctx context.Context, f infraFile, plan infraPlan, dir string, deploying bool, out io.Writer) infraPlan {
 	targets := map[string]infraTarget{}
 	for _, t := range f.Targets {
 		targets[t.Name] = t
@@ -848,117 +906,27 @@ func previewInfraFiles(ctx context.Context, f infraFile, plan infraPlan, dir, se
 	for i := range plan.Targets {
 		p := &plan.Targets[i]
 		t := targets[p.Target]
-		// A Terraform target's plan is already in the plan itself.
 		if len(p.Actions) == 0 || !p.deploy || infraUsesTerraform(t) {
 			continue
 		}
-		service := map[string]string{"azure": "az deployment sub what-if", "gcp": "an Infrastructure Manager preview"}[t.Cloud]
-		fmt.Fprintf(out, "Preview of %s, from %s:\n", p.Target, service)
-		end := func() { fmt.Fprintln(out) }
-		text, err := previewInfraTarget(ctx, f, t, dir, serviceAccount, deploying)
+		fmt.Fprintf(out, "Preview of %s, from az deployment sub what-if:\n", p.Target)
+		b, err := installExec(ctx, "az deployment sub what-if", nil, "az", "deployment", "sub", "what-if", "--subscription", t.Account,
+			"--location", t.Location, "--name", infraDeploymentName(f, t), "--template-file", filepath.Join(dir, t.Name, infraARMFile), "--only-show-errors")
 		if err != nil {
 			fmt.Fprintf(out, "  The preview failed: %s\n", err)
 			if deploying {
 				p.Problem = "The preview failed, so the file was not deployed: " + err.Error()
 				p.Actions = []infraAction{}
 			} else {
-				fmt.Fprintln(out, "  With --yes, apply turns on what the deploy needs, previews again and deploys only if that preview succeeds.")
+				fmt.Fprintln(out, "  With --yes, apply previews again and deploys only if that preview succeeds.")
 			}
-			end()
+			fmt.Fprintln(out)
 			continue
 		}
-		for _, line := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
+		for _, line := range strings.Split(strings.TrimRight(string(b), "\n"), "\n") {
 			fmt.Fprintln(out, strings.TrimRight("  "+line, " "))
 		}
-		end()
+		fmt.Fprintln(out)
 	}
 	return plan
-}
-
-func previewInfraTarget(ctx context.Context, f infraFile, t infraTarget, dir, serviceAccount string, enable bool) (string, error) {
-	source := filepath.Join(dir, t.Name)
-	name := infraDeploymentName(f, t)
-	if t.Cloud == "azure" {
-		b, err := installExec(ctx, "az deployment sub what-if", nil, "az", "deployment", "sub", "what-if", "--subscription", t.Account,
-			"--location", t.Location, "--name", name, "--template-file", filepath.Join(source, infraARMFile), "--only-show-errors")
-		return string(b), err
-	}
-	gcloud := func(args ...string) []string {
-		if t.Identity != "" {
-			args = append(args, "--account="+t.Identity)
-		}
-		return append(args, "--quiet")
-	}
-	region := infraZone.ReplaceAllString(t.Location, "")
-	deployment := "projects/" + t.Account + "/locations/" + region + "/deployments/" + name
-	preview := "projects/" + t.Account + "/locations/" + region + "/previews/" + name
-	if enable {
-		if _, err := installExec(ctx, "enable Infrastructure Manager", nil, "gcloud", gcloud("services", "enable", "config.googleapis.com", "--project="+t.Account)...); err != nil {
-			return "", err
-		}
-	}
-	// A preview left by an interrupted run would make create fail.
-	_, _ = runInstallCommand(ctx, nil, "gcloud", gcloud("infra-manager", "previews", "delete", preview)...)
-	defer func() {
-		_, _ = runInstallCommand(context.WithoutCancel(ctx), nil, "gcloud", gcloud("infra-manager", "previews", "delete", preview)...)
-	}()
-	create := []string{"infra-manager", "previews", "create", preview,
-		"--service-account=projects/" + t.Account + "/serviceAccounts/" + serviceAccount, "--local-source=" + source}
-	if _, err := runInstallCommand(ctx, nil, "gcloud", gcloud("infra-manager", "deployments", "describe", deployment, "--format=value(name)")...); err == nil {
-		create = append(create, "--deployment="+deployment) // an update to the existing deployment
-	}
-	if _, err := installExec(ctx, "gcloud infra-manager previews create", nil, "gcloud", gcloud(create...)...); err != nil {
-		return "", err
-	}
-	tmp, err := os.MkdirTemp("", "differently-preview-")
-	if err != nil {
-		return "", err
-	}
-	defer os.RemoveAll(tmp)
-	if _, err := installExec(ctx, "gcloud infra-manager previews export", nil, "gcloud", gcloud("infra-manager", "previews", "export", preview, "--file="+filepath.Join(tmp, "preview"))...); err != nil {
-		return "", err
-	}
-	return infraPlanSummary(tmp), nil
-}
-
-// infraPlanSummary lists the resource changes in the Terraform JSON plan an
-// Infrastructure Manager preview exported into dir. The export's file names
-// are not documented, so any JSON file holding resource_changes is read.
-func infraPlanSummary(dir string) string {
-	var lines []string
-	found := false
-	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || found {
-			return nil
-		}
-		b, err := os.ReadFile(path)
-		if err != nil {
-			return nil
-		}
-		var plan struct {
-			ResourceChanges *[]struct {
-				Address string `json:"address"`
-				Change  struct {
-					Actions []string `json:"actions"`
-				} `json:"change"`
-			} `json:"resource_changes"`
-		}
-		if json.Unmarshal(b, &plan) != nil || plan.ResourceChanges == nil {
-			return nil
-		}
-		found = true
-		for _, c := range *plan.ResourceChanges {
-			if action := strings.Join(c.Change.Actions, "/"); action != "no-op" && action != "read" {
-				lines = append(lines, action+" "+c.Address)
-			}
-		}
-		return nil
-	})
-	switch {
-	case !found:
-		return "The preview succeeded, but its exported plan held no JSON plan Differently could read."
-	case len(lines) == 0:
-		return "No changes."
-	}
-	return strings.Join(lines, "\n")
 }
