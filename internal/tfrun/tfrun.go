@@ -31,6 +31,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -90,6 +91,36 @@ type Engine struct {
 	Tool string
 	// Progress receives the tool's own output while it works.
 	Progress io.Writer
+	// Sleep waits between tries while a new role assignment applies.
+	// Default: a timer that ends early with ctx.
+	Sleep func(ctx context.Context, d time.Duration) error
+}
+
+// A new Azure role assignment takes up to a few minutes to apply. The first
+// read of a state that was just created is tried again for this long.
+const (
+	roleWaitStep  = 20 * time.Second
+	roleWaitTries = 12
+)
+
+func (e *Engine) sleep(ctx context.Context, d time.Duration) error {
+	if e.Sleep != nil {
+		return e.Sleep(ctx, d)
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+// roleNotApplied says the storage account refused a sign-in whose role may
+// simply not have applied yet.
+func roleNotApplied(stderr []byte) bool {
+	return bytes.Contains(stderr, []byte("AuthorizationPermissionMismatch")) || bytes.Contains(stderr, []byte("AuthorizationFailure"))
 }
 
 // Runner runs a program.
@@ -276,12 +307,14 @@ func (e *Engine) Plan(ctx context.Context, cfg Config, opts PlanOptions) (Plan, 
 		return Plan{}, err
 	}
 	dir, preview := cfg.Dir, ""
+	created := false
 	switch {
 	case exists:
 	case opts.CreateState:
 		if err := e.createStateBucket(ctx, cfg); err != nil {
 			return Plan{}, err
 		}
+		created = true
 	default:
 		// Nothing may be created: plan against an empty local state, in a
 		// copy of the files that is never applied.
@@ -290,7 +323,7 @@ func (e *Engine) Plan(ctx context.Context, cfg Config, opts PlanOptions) (Plan, 
 			return Plan{}, err
 		}
 	}
-	if err := e.init(ctx, cfg, tool, dir, preview != ""); err != nil {
+	if err := e.init(ctx, cfg, tool, dir, preview != "", created && cfg.Target.Cloud == "azure"); err != nil {
 		return Plan{}, err
 	}
 	if preview == "" {
@@ -352,7 +385,7 @@ func (e *Engine) Outputs(ctx context.Context, cfg Config) (map[string]json.RawMe
 	if !exists {
 		return map[string]json.RawMessage{}, nil
 	}
-	if err := e.init(ctx, cfg, tool, cfg.Dir, false); err != nil {
+	if err := e.init(ctx, cfg, tool, cfg.Dir, false, false); err != nil {
 		return nil, err
 	}
 	return e.outputs(ctx, cfg, tool, cfg.Dir)
@@ -414,12 +447,24 @@ func previewDir(dir string) (string, error) {
 	return preview, os.WriteFile(filepath.Join(preview, MainFile), main, 0o644)
 }
 
-func (e *Engine) init(ctx context.Context, cfg Config, tool ToolInfo, dir string, local bool) error {
+// init prepares dir. With newRole, the state was created a moment ago with a
+// role assignment that may not have applied: a refusal is tried again for a
+// few minutes before it is reported.
+func (e *Engine) init(ctx context.Context, cfg Config, tool ToolInfo, dir string, local, newRole bool) error {
 	args := []string{"init", "-input=false", "-reconfigure"}
 	if !local {
 		args = append(args, "-backend-config="+BackendFile)
 	}
 	_, stderr, err := e.tool(ctx, cfg, tool, dir, args...)
+	for try := 0; err != nil && newRole && roleNotApplied(stderr) && try < roleWaitTries; try++ {
+		if e.Progress != nil {
+			fmt.Fprintf(e.Progress, "Waiting for the new role on the state's storage account to apply (%d of %d)\n", try+1, roleWaitTries)
+		}
+		if waitErr := e.sleep(ctx, roleWaitStep); waitErr != nil {
+			return waitErr
+		}
+		_, stderr, err = e.tool(ctx, cfg, tool, dir, args...)
+	}
 	if err != nil {
 		return toolProblem(cfg, tool, dir, "init", stderr, err)
 	}
@@ -606,8 +651,8 @@ func toolProblem(cfg Config, tool ToolInfo, dir, step string, stderr []byte, err
 	case cfg.Target.Cloud == "azure" && (strings.Contains(text, "az login") || strings.Contains(text, "AADSTS") || strings.Contains(text, "unable to build authorizer")):
 		return cliProblem(cfg, "az login", err)
 	case strings.Contains(text, "AuthorizationPermissionMismatch") || strings.Contains(text, "AuthorizationFailure"):
-		return refuse("Wait a minute and run it again. If it persists, the sign-in needs the role Storage Blob Data Contributor on the state's storage account.",
-			"This sign-in may not read the state of %s yet: a new role assignment takes a minute or two to apply.", cfg.What)
+		return refuse("Wait a few minutes and run it again. If it persists, the sign-in needs the role Storage Blob Data Contributor on the state's storage account.",
+			"This sign-in may not read the state of %s yet: a new role assignment can take several minutes to apply.", cfg.What)
 	case strings.Contains(text, "AWS account ID not allowed"):
 		return refuse("Sign in to that account, or set the target's `profile`.", "The AWS sign-in is for another account than target %s names (%s).", cfg.Target.Name, cfg.Target.Account)
 	}

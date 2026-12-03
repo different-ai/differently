@@ -207,7 +207,9 @@ func stateBucketSteps(c Config) [][]string {
 			{"az", "storage", "account", "blob-service-properties", "update", "--account-name", bucket, "--resource-group", group, "--enable-versioning", "true"},
 			{"az", "role", "assignment", "create", "--assignee-object-id", azureSignedIn, "--assignee-principal-type", "User",
 				"--role", "Storage Blob Data Contributor", "--scope", azureAccountID},
-			{"az", "storage", "container", "create", "--name", AzureStateContainer, "--account-name", bucket, "--auth-mode", "login"},
+			// Through the management API, which needs no data role: the role
+			// above can take minutes to apply.
+			{"az", "storage", "container-rm", "create", "--storage-account", bucket, "--resource-group", group, "--name", AzureStateContainer},
 		}
 	}
 	if c.Target.Cloud == "gcp" {
@@ -238,9 +240,10 @@ const (
 )
 
 // createAzureState runs the Azure steps, filling in the storage account's ID
-// and the signed-in user. An existing resource group is left as it is. A
-// sign-in that is not a user (a pipeline's service principal) gets no role
-// assignment here: it needs Storage Blob Data Contributor from its own setup.
+// and the signed-in identity. An existing resource group is left as it is.
+// A pipeline's service principal gets the role as a service principal; one
+// that may not read its own directory entry gets no role assignment here and
+// needs Storage Blob Data Contributor from its own setup.
 func (e *Engine) createAzureState(ctx context.Context, c Config) error {
 	run := func(args ...string) (string, error) {
 		stdout, stderr, err := e.cli(ctx, c, "az", args...)
@@ -261,7 +264,15 @@ func (e *Engine) createAzureState(ctx context.Context, c Config) error {
 		if step[1] == "role" {
 			var err error
 			if who, err = run("ad", "signed-in-user", "show", "--query", "id", "--output", "tsv"); err != nil || who == "" {
-				continue
+				// Not a user: a service principal is found by its application ID.
+				app, appErr := run("account", "show", "--query", "user.name", "--output", "tsv")
+				if appErr != nil || app == "" {
+					continue
+				}
+				if who, err = run("ad", "sp", "show", "--id", app, "--query", "id", "--output", "tsv"); err != nil || who == "" {
+					continue
+				}
+				args = slicesReplace(args, "User", "ServicePrincipal")
 			}
 			args = slicesReplace(args, azureSignedIn, who)
 		}

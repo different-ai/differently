@@ -184,8 +184,8 @@ func (f *fakeTerraform) Run(_ context.Context, c tfrun.Command) ([]byte, []byte,
 			return []byte("/subscriptions/x/storageAccounts/" + flag(c.Args, "--name") + "\n"), nil, nil
 		case strings.HasPrefix(command, "az ad signed-in-user show "):
 			return []byte("user-object-id\n"), nil, nil
-		case strings.HasPrefix(command, "az storage container create "):
-			f.buckets[flag(c.Args, "--account-name")] = true
+		case strings.HasPrefix(command, "az storage container-rm create "):
+			f.buckets[flag(c.Args, "--storage-account")] = true
 		case strings.HasPrefix(command, "az storage account blob-service-properties update "), strings.HasPrefix(command, "az role assignment create "):
 		default:
 			f.t.Fatalf("an az command the state does not need: %s", command)

@@ -202,7 +202,7 @@ func TestInfraRenderedModulesCarryTheFileShape(t *testing.T) {
 		`network_data_plane  = "cilium"`,
 		`resource "azurerm_virtual_network" "network"`, `name                 = "private-endpoints"`,
 		`type         = "UserAssigned"`, `role_definition_name = "Network Contributor"`,
-		"oidc_issuer_enabled       = true", "workload_identity_enabled = true",
+		"oidc_issuer_enabled       = true", "workload_identity_enabled = true", `automatic_upgrade_channel = "stable"`,
 		`output "network"`, "private_endpoint_subnet_id = azurerm_subnet.endpoints.id",
 		`resource "azurerm_private_dns_zone" "mysql"`, `"privatelink.mysql.database.azure.com" = azurerm_private_dns_zone.mysql.id`,
 		"private_dns_zone_id = azurerm_private_dns_zone.mysql.id", `variable "differently_tool"`,
@@ -517,7 +517,7 @@ func TestInfraApplyFilesDeploysTheRenderedFiles(t *testing.T) {
 	// role for the person, a container.
 	state := strings.Join(tf.ran, "\n")
 	for _, want := range []string{"az group create --name differently --location eastus --tags managed-by=differently differently-installation=sandbox-eu",
-		"--allow-shared-key-access false", "az role assignment create --assignee-object-id user-object-id", "az storage container create --name tfstate"} {
+		"--allow-shared-key-access false", "az role assignment create --assignee-object-id user-object-id", "az storage container-rm create --storage-account"} {
 		if !strings.Contains(state, want) {
 			t.Fatalf("the Azure state lacks %q:\n%s", want, state)
 		}
