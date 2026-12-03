@@ -42,6 +42,13 @@ func renderBackend(req Request) ([]byte, error) {
 		// OpenTofu (1.10) and Terraform (1.11) support, with no DynamoDB table.
 		w.attr("use_lockfile", true)
 		return []byte(w.String()), nil
+	case "gcp":
+		w := &hcl{}
+		w.raw(generatedHeader)
+		w.attr("bucket", StateBucket(req))
+		// The object is <prefix>/default.tfstate; the backend locks by itself.
+		w.attr("prefix", "stacks/"+req.Stack+"/needs")
+		return []byte(w.String()), nil
 	}
 	return nil, refuse("", "There is no state backend yet for cloud %q.", req.Target.Cloud)
 }
@@ -49,10 +56,25 @@ func renderBackend(req Request) ([]byte, error) {
 // stateBucketExists reports whether the target's bucket is there and this
 // sign-in may use it.
 func (e *Engine) stateBucketExists(ctx context.Context, req Request) (bool, error) {
-	if req.Target.Cloud != "aws" {
+	bucket := StateBucket(req)
+	switch req.Target.Cloud {
+	case "aws":
+	case "gcp":
+		_, stderr, err := e.cli(ctx, req, "gcloud", "storage", "buckets", "describe", "gs://"+bucket, "--format=value(name)")
+		text := string(stderr)
+		switch {
+		case err == nil:
+			return true, nil
+		case strings.Contains(text, "not found") || strings.Contains(text, "404"):
+			return false, nil
+		case strings.Contains(text, "403") || strings.Contains(text, "does not have"):
+			return false, refuse("Sign in as someone who may use it, or remove it if it is not yours to keep.",
+				"The state bucket %s exists and this sign-in may not use it, or it belongs to another project.", bucket)
+		}
+		return false, gcpProblem(req, text, err)
+	default:
 		return false, refuse("", "There is no state backend yet for cloud %q.", req.Target.Cloud)
 	}
-	bucket := StateBucket(req)
 	_, stderr, err := e.cli(ctx, req, "aws", "s3api", "head-bucket", "--bucket", bucket, "--expected-bucket-owner", req.Target.Account)
 	if err == nil {
 		return true, nil
@@ -72,6 +94,19 @@ func (e *Engine) stateBucketExists(ctx context.Context, req Request) (bool, erro
 // access blocked, and labelled. S3 encrypts new buckets by default.
 func (e *Engine) createStateBucket(ctx context.Context, req Request) error {
 	bucket := StateBucket(req)
+	if req.Target.Cloud == "gcp" {
+		// Private, versioned and labelled. Cloud Storage encrypts everything.
+		steps := [][]string{
+			{"storage", "buckets", "create", "gs://" + bucket, "--location", req.Target.Location, "--uniform-bucket-level-access", "--public-access-prevention"},
+			{"storage", "buckets", "update", "gs://" + bucket, "--versioning", "--update-labels", "managed-by=differently,differently-installation=" + req.Installation},
+		}
+		for _, step := range steps {
+			if _, stderr, err := e.cli(ctx, req, "gcloud", step...); err != nil {
+				return gcpProblem(req, string(stderr), err)
+			}
+		}
+		return nil
+	}
 	create := []string{"aws", "s3api", "create-bucket", "--bucket", bucket}
 	if req.Target.Location != "us-east-1" {
 		create = append(create, "--create-bucket-configuration", "LocationConstraint="+req.Target.Location)
@@ -115,7 +150,30 @@ func (e *Engine) cli(ctx context.Context, req Request, name string, args ...stri
 			args = append(args, "--profile", req.Target.CLIProfile)
 		}
 	}
+	if name == "gcloud" {
+		args = append(args, "--project", req.Target.Account)
+	}
 	return e.runner().Run(ctx, Command{Name: name, Args: args})
+}
+
+func gcpProblem(req Request, stderr string, err error) error {
+	switch {
+	case strings.Contains(stderr, "gcloud auth login") || strings.Contains(stderr, "Reauthentication") || strings.Contains(stderr, "do not currently have an active account"):
+		return refuse("Run `gcloud auth login` and `gcloud auth application-default login`, then try again.", "Not signed in to Google Cloud project %s.", req.Target.Account)
+	case strings.Contains(stderr, "could not find default credentials") || strings.Contains(stderr, "application-default login"):
+		return refuse("Run `gcloud auth application-default login`, then try again.", "Terraform has no Google Cloud sign-in for project %s.", req.Target.Account)
+	case strings.Contains(stderr, "executable file not found") || strings.Contains(err.Error(), "executable file not found"):
+		return refuse("Install it: https://cloud.google.com/sdk/docs/install", "The `gcloud` CLI is not installed.")
+	}
+	return fmt.Errorf("gcloud: %s", lastLines(stderr, err))
+}
+
+// cliProblem explains a failed cloud CLI call in the target's own terms.
+func cliProblem(req Request, stderr string, err error) error {
+	if req.Target.Cloud == "gcp" {
+		return gcpProblem(req, stderr, err)
+	}
+	return awsProblem(req, stderr, err)
 }
 
 func awsProblem(req Request, stderr string, err error) error {

@@ -330,6 +330,14 @@ const awsSecretPrefix = "aws-secretsmanager:"
 // CLI as the target. The value is returned and nothing else: it is not
 // written to the cache, to Progress or into an error.
 func (e *Engine) Secret(ctx context.Context, req Request, ref string) (string, error) {
+	if name, ok := strings.CutPrefix(ref, gcpSecretPrefix); ok {
+		// projects/P/secrets/NAME
+		stdout, stderr, err := e.cli(ctx, req, "gcloud", "secrets", "versions", "access", "latest", "--secret", name[strings.LastIndex(name, "/")+1:])
+		if err != nil {
+			return "", gcpProblem(req, string(stderr), err)
+		}
+		return strings.TrimRight(string(stdout), "\r\n"), nil
+	}
 	if !strings.HasPrefix(ref, awsSecretPrefix) {
 		return "", refuse("", "This is not a reference the needs engine can read.")
 	}
@@ -436,7 +444,7 @@ func (e *Engine) Snapshot(ctx context.Context, req Request, role, stamp string) 
 				args = append(append([]string{}, args...), "--profile", req.Target.CLIProfile)
 			}
 			if _, stderr, err := e.runner().Run(ctx, Command{Name: cmd[0], Args: args, Progress: e.Progress}); err != nil {
-				return "", awsProblem(req, string(stderr), err)
+				return "", cliProblem(req, string(stderr), err)
 			}
 		}
 		return name, nil
@@ -522,6 +530,8 @@ func toolProblem(req Request, tool ToolInfo, dir, step string, stderr []byte, er
 		return locked
 	case strings.Contains(text, "No valid credential sources found") || strings.Contains(text, "ExpiredToken") || strings.Contains(text, "failed to refresh cached credentials") || strings.Contains(text, "SSO session"):
 		return awsProblem(req, "ExpiredToken", err)
+	case strings.Contains(text, "could not find default credentials") || strings.Contains(text, "application-default login"):
+		return gcpProblem(req, text, err)
 	case strings.Contains(text, "AWS account ID not allowed"):
 		return refuse("Sign in to that account, or set the target's `profile`.", "The AWS sign-in is for another account than target %s names (%s).", req.Target.Name, req.Target.Account)
 	}
