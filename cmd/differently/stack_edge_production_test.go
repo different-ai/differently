@@ -162,6 +162,13 @@ stacks:
 	if f.writes != 2 || f.serving != "dpl_2" || cluster.release["greetingUrl"] != "https://"+productionDomain+"/api/function" {
 		t.Fatal("unstable production endpoint or duplicate publish")
 	}
+	// READY only describes the build. Diff should keep the old URL pending
+	// until the alias actually routes to it.
+	f.serving = ""
+	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out, "to serve dpl_2") || f.writes != 2 {
+		t.Fatal(out)
+	}
+	f.serving = f.current
 	f.deployments["dpl_foreign"] = map[string]any{"id": "dpl_foreign", "target": "production", "readyState": "READY", "meta": map[string]string{}}
 	f.serving = "dpl_foreign"
 	refused("alias currently serves another publisher")

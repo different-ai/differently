@@ -54,7 +54,7 @@ func (r *Resource) checkProductionProject(ctx context.Context, p vercelProject, 
 	}
 	var domains []string
 	found := false
-	q := url.Values{"limit": {"100"}}
+	q := url.Values{"limit": {"100"}, "target": {"production"}, "redirects": {"false"}}
 	for {
 		var page struct {
 			Domains    []domain
@@ -92,8 +92,10 @@ func (r *Resource) checkProductionProject(ctx context.Context, p vercelProject, 
 	}
 	// An alias can be moved separately from the project's production target.
 	// Verify its current publisher too before replacing what serves here.
-	if _, err := r.productionServing(ctx, "", owner); err != nil {
-		return nil, err
+	for _, domain := range domains {
+		if _, err := r.productionServing(ctx, domain, "", owner); err != nil {
+			return nil, err
+		}
 	}
 	sort.Strings(domains)
 	return domains, nil
@@ -101,17 +103,17 @@ func (r *Resource) checkProductionProject(ctx context.Context, p vercelProject, 
 
 // productionServing looks up the actual alias routing record. READY alone
 // means the build finished, and may precede assignment of a production domain.
-func (r *Resource) productionServing(ctx context.Context, want, owner string) (bool, error) {
+func (r *Resource) productionServing(ctx context.Context, domain, want, owner string) (bool, error) {
 	v := r.settings.Vercel
 	var alias struct{ Alias, ProjectID, DeploymentID, Redirect string }
-	err := r.vercel(ctx, "GET", "/v4/aliases/"+v.ProductionDomain, url.Values{}, nil, &alias)
+	err := r.vercel(ctx, "GET", "/v4/aliases/"+domain, url.Values{}, nil, &alias)
 	if vercelNotFound(err) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	if alias.ProjectID != v.ProjectID || alias.Alias != v.ProductionDomain || alias.Redirect != "" {
+	if alias.ProjectID != v.ProjectID || alias.Alias != domain || alias.Redirect != "" {
 		return false, errors.New("production alias belongs to a different project or redirects elsewhere")
 	}
 	if alias.DeploymentID == "" {

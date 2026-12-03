@@ -109,7 +109,7 @@ func (r *Resource) function(ctx context.Context, apply bool) (Status, error) {
 			st.URL, err = functionURL(dep.URL)
 			return st, err
 		}
-		live, err := r.productionServing(ctx, dep.ID, owner)
+		live, err := r.productionServing(ctx, v.ProductionDomain, dep.ID, owner)
 		if err != nil {
 			return st, err
 		}
@@ -130,37 +130,47 @@ func (r *Resource) function(ctx context.Context, apply bool) (Status, error) {
 		return st, nil
 	}
 	if create {
-		query := url.Values{"skipAutoDetectionConfirmation": {"1"}}
-		if dep.ID != "" || mode == "production" {
-			query.Set("forceNew", "1")
-		}
-		// An explicit project ID and team scope prevent project discovery or
-		// creation by name. Omitting target requests a preview deployment.
-		payload := map[string]any{
-			"project": v.ProjectID, "name": project.Name,
-			"projectSettings": map[string]any{"framework": nil},
-			"meta":            map[string]string{"differentlyRevision": rev},
-			"files": []map[string]string{
-				{"file": "api/function.js", "encoding": "base64", "data": base64.StdEncoding.EncodeToString(r.source)},
-				{"file": "package.json", "data": fmt.Sprintf(`{"name":%q,"private":true,"type":"module"}`, owner)},
-			},
-		}
-		if mode == "production" {
-			payload["target"] = "production"
-			payload["meta"] = map[string]string{"differentlyRevision": rev, "differentlyOwner": owner}
-		}
-		body, err := json.Marshal(payload)
+		var err error
+		dep, err = r.createFunction(ctx, project.Name, mode, owner, rev, dep.ID != "" || mode == "production")
 		if err != nil {
 			return st, err
-		}
-		dep = deployment{}
-		if err := r.vercel(ctx, "POST", "/v13/deployments", query, bytes.NewReader(body), &dep); err != nil {
-			return st, fmt.Errorf("create %s deployment: %w", mode, err)
 		}
 	}
 	endpoint, err := r.waitFunction(ctx, dep, owner)
 	st.URL = endpoint
 	return st, err
+}
+
+func (r *Resource) createFunction(ctx context.Context, projectName, mode, owner, rev string, force bool) (deployment, error) {
+	v := r.settings.Vercel
+	query := url.Values{"skipAutoDetectionConfirmation": {"1"}}
+	if force {
+		query.Set("forceNew", "1")
+	}
+	// An explicit project ID and team scope prevent project discovery or
+	// creation by name. Omitting target requests a preview deployment.
+	payload := map[string]any{
+		"project": v.ProjectID, "name": projectName,
+		"projectSettings": map[string]any{"framework": nil},
+		"meta":            map[string]string{"differentlyRevision": rev},
+		"files": []map[string]string{
+			{"file": "api/function.js", "encoding": "base64", "data": base64.StdEncoding.EncodeToString(r.source)},
+			{"file": "package.json", "data": fmt.Sprintf(`{"name":%q,"private":true,"type":"module"}`, owner)},
+		},
+	}
+	if mode == "production" {
+		payload["target"] = "production"
+		payload["meta"] = map[string]string{"differentlyRevision": rev, "differentlyOwner": owner}
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return deployment{}, err
+	}
+	var dep deployment
+	if err := r.vercel(ctx, "POST", "/v13/deployments", query, bytes.NewReader(body), &dep); err != nil {
+		return deployment{}, fmt.Errorf("create %s deployment: %w", mode, err)
+	}
+	return dep, nil
 }
 
 func building(state string) bool {
@@ -192,7 +202,7 @@ func (r *Resource) waitFunction(ctx context.Context, dep deployment, owner strin
 		switch {
 		case dep.ReadyState == "READY":
 			if domain := r.settings.Vercel.ProductionDomain; domain != "" {
-				live, err := r.productionServing(ctx, id, owner)
+				live, err := r.productionServing(ctx, domain, id, owner)
 				if err != nil {
 					return "", err
 				}
