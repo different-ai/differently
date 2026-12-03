@@ -23,12 +23,11 @@ To keep the clusters themselves in your repository, describe them once in
 `differently.yaml` with a target per Google Cloud project, Azure
 subscription or AWS account and region, and let `differently cloud diff` and
 `differently cloud apply` make the clouds match: apply deploys each cloud's
-generated files (an ARM template with `az`, an Infrastructure Manager module
-with `gcloud`, and for AWS a Terraform configuration with the OpenTofu or
-Terraform you have installed), rendered into
+generated files (an ARM template with `az`, and for Google Cloud and AWS a
+Terraform configuration with the OpenTofu or Terraform you have installed), rendered into
 `~/.differently/cache/<folder>/rendered`, then connects kubectl and
-installs OpenSandbox. AWS targets need `tofu` or `terraform` 1.11.1 or later;
-the other clouds are moving to the same path.
+installs OpenSandbox. Google Cloud and AWS targets need `tofu` or
+`terraform` 1.11.1 or later; Azure is moving to the same path.
 [Keep the clusters in a file](../guides/infrastructure-file.md)
 
 ### Check your deployment

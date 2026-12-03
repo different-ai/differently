@@ -101,6 +101,9 @@ type localConsole struct {
 	// reads its differently.yaml unless -f named one.
 	installationMu sync.Mutex
 	installation   *installation
+	// tools is the one install of tofu, terraform or helm the page may be
+	// running (console_tools.go).
+	tools toolJobs
 	// stacks is the Stacks page's engine and its applies (console_stacks.go).
 	stacks consoleStacks
 }
@@ -139,6 +142,7 @@ func (a *localConsole) handler() http.Handler {
 	a.installationRoutes(mux)
 	a.stackRoutes(mux)
 	a.installRoutes(mux)
+	a.toolRoutes(mux)
 	localLaunchRoutes(mux, a.connection)
 	localDemoRoutes(mux, a.connection, a.run)
 	mux.HandleFunc("GET /local/setup/export", a.downloadPlacement)

@@ -507,6 +507,10 @@ func TestGoogleCloudStateAndSecret(t *testing.T) {
 	if strings.Contains(calls(t, dir), "buckets create") {
 		t.Error("a preview created the bucket")
 	}
+	// The preview must not reach for the real bucket.
+	if b, _ := os.ReadFile(filepath.Join(plan.Dir, mainFile)); !strings.Contains(string(b), `backend "local" {}`) {
+		t.Errorf("the preview kept the real backend in %s", plan.Dir)
+	}
 	put(t, dir, "secret", "s3cret")
 	got, err := e.Secret(context.Background(), req, "gcp-secretmanager:projects/acme-prod-1234/secrets/acme-openwork-database-password")
 	if err != nil || got != "s3cret" {
@@ -575,13 +579,34 @@ func TestRenderMySQLOnAzure(t *testing.T) {
 		}
 	}
 	backend := regexp.MustCompile(` +=`).ReplaceAllString(string(files[backendFile]), " =")
-	for _, want := range []string{`use_azuread_auth = true`, `container_name = "tfstate"`, `resource_group_name = "differently"`, `key = "stacks/openwork/needs.tfstate"`} {
+	for _, want := range []string{`use_azuread_auth = true`, `container_name = "tfstate"`, `key = "stacks/openwork/needs.tfstate"`} {
 		if !strings.Contains(backend, want) {
 			t.Errorf("backend.hcl lacks %s", want)
 		}
 	}
 	if name := StateBucket(req); len(name) != 24 || name != strings.ToLower(name) {
 		t.Errorf("storage account name %q", name)
+	}
+
+	if strings.Contains(main, "tenant_id =") && strings.Contains(backend, "tenant_id") {
+		t.Error("a tenant nobody gave")
+	}
+	// The target's own zone is used when it is given, and none is created.
+	withZone := azureRequest()
+	withZone.Target.Tenant = "11111111-1111-1111-1111-111111111111"
+	withZone.Network.PrivateDNSZones = map[string]string{azureMySQLZone: "/subscriptions/s/resourceGroups/differently/providers/Microsoft.Network/privateDnsZones/" + azureMySQLZone}
+	_, zoned, err := e.Render(withZone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(zoned[mainFile]), `resource "azurerm_private_dns_zone"`) || !strings.Contains(string(zoned[mainFile]), "privateDnsZones/"+azureMySQLZone) {
+		t.Error("the target's zone was not used")
+	}
+	if !strings.Contains(string(zoned[backendFile]), `"11111111-1111-1111-1111-111111111111"`) {
+		t.Error("backend.hcl lacks the tenant")
+	}
+	if a, b := azureServerName(req, "acme-openwork-database"), azureServerName(withZone, "acme-openwork-database"); a != b || len(a) > 63 || !strings.HasPrefix(a, "acme-openwork-database-") {
+		t.Errorf("server name %q %q", a, b)
 	}
 
 	// A burstable server has no standby.
@@ -610,7 +635,7 @@ func TestAzureStateAndSecret(t *testing.T) {
 		"--allow-blob-public-access false --allow-shared-key-access false",
 		"az storage account blob-service-properties update",
 		"az role assignment create --assignee-object-id 11111111-2222-3333-4444-555555555555 --assignee-principal-type User --role Storage Blob Data Contributor --scope /subscriptions/s/",
-		"az storage container create --name tfstate --account-name " + StateBucket(req) + " --auth-mode login",
+		"az storage container-rm create --storage-account " + StateBucket(req) + " --resource-group differently --name tfstate",
 	} {
 		if !strings.Contains(log, want) {
 			t.Errorf("no call %q in:\n%s", want, log)
@@ -622,7 +647,7 @@ func TestAzureStateAndSecret(t *testing.T) {
 		t.Fatalf("secret %q, %v", got, err)
 	}
 	name, err := e.Snapshot(ctx, req, "database", "2026-12-02")
-	if err != nil || !strings.Contains(calls(t, dir), "az mysql flexible-server backup create --resource-group differently --name acme-openwork-database --backup-name "+name) {
+	if err != nil || !strings.Contains(calls(t, dir), "az mysql flexible-server backup create --resource-group differently --name "+azureServerName(req, "acme-openwork-database")+" --backup-name "+name) {
 		t.Errorf("snapshot %q, %v", name, err)
 	}
 }
@@ -809,9 +834,18 @@ func TestPlanApplyOutputs(t *testing.T) {
 
 func TestRefusesTheOtherTool(t *testing.T) {
 	dir := fake(t, "terraform", "aws")
+	// No bucket, no state, and nothing is created to find out.
+	wrote, err := (&Engine{CacheDir: t.TempDir()}).StateTool(context.Background(), request())
+	if err != nil || wrote != "" || strings.Contains(calls(t, dir), "create-bucket") {
+		t.Fatalf("state tool %q, %v", wrote, err)
+	}
 	put(t, dir, "bucket", "")
 	put(t, dir, "outputs.json", outputsAfterApply) // written by tofu
-	_, err := (&Engine{CacheDir: t.TempDir()}).Plan(context.Background(), request(), PlanOptions{})
+	wrote, err = (&Engine{CacheDir: t.TempDir()}).StateTool(context.Background(), request())
+	if err != nil || wrote != "tofu" {
+		t.Fatalf("state tool %q, %v", wrote, err)
+	}
+	_, err = (&Engine{CacheDir: t.TempDir()}).Plan(context.Background(), request(), PlanOptions{})
 	r := refusal(t, err, "was written by `tofu`")
 	if !strings.Contains(r.Fix, "DIFFERENTLY_TERRAFORM=tofu") {
 		t.Errorf("fix %q", r.Fix)
@@ -954,6 +988,9 @@ func TestSnapshot(t *testing.T) {
 		t.Errorf("name %q", name)
 	}
 	log := calls(t, dir)
+	if !strings.Contains(log, "aws rds wait db-instance-available --db-instance-identifier acme-openwork-database") {
+		t.Errorf("no wait before the snapshot:\n%s", log)
+	}
 	if !strings.Contains(log, "aws rds create-db-snapshot --db-instance-identifier acme-openwork-database --db-snapshot-identifier "+name) ||
 		!strings.Contains(log, "aws rds wait db-snapshot-available --db-snapshot-identifier "+name) {
 		t.Errorf("calls:\n%s", log)

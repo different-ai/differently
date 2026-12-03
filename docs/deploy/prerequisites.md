@@ -45,6 +45,11 @@ password runs only in a terminal: the local console shows it for you to copy.
 Where no package manager is found, Differently links the publisher's page and
 runs nothing.
 
+The local console offers the same on its **This machine** page, and the
+install wizard offers Helm when it is missing: the command, then a **Run this
+for me** button. The page names a method and the local console runs its own
+command for it, never one a page sent.
+
 What has been run: the check on macOS against Homebrew's packages (OpenTofu
 1.13.11, Terraform 1.17.3, Helm 4.2.3), and the offer end to end against a
 stand-in package manager in the tests. The apt, dnf, yum and winget commands

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -308,7 +309,7 @@ func TestStackRefusalsStateTheFixAndNeverShowAValue(t *testing.T) {
 // A build that does not deploy stacks yet still shows the file and writes
 // choices to it; review says so and what to do.
 func TestStacksPageWithoutAnEngine(t *testing.T) {
-	c, base, file := stackConsole(t, stackSetup, nil)
+	c, base, file := stackConsole(t, stackSetup, pendingStackEngine{})
 	st, _ := getStacks(t, c, base)
 	s := st.Stacks[0]
 	if s.Note == "" || s.Sample || len(s.Needs) != 1 || s.Needs[0].Role != "database" {
@@ -335,5 +336,46 @@ func TestStacksPageWithoutAnEngine(t *testing.T) {
 	}
 	if _, err := editConsoleStack(root, "openwork", f.Stacks[0].Digest, func(n *yaml.Node) error { return yamlSet(n, []string{"profile"}, "production") }); err != nil || !strings.Contains(read(t, own), "profile: production") {
 		t.Errorf("edit in a setup folder: %v\n%s", err, read(t, own))
+	}
+}
+
+// The default engine names the real recipe behind each need, offline, and
+// previews what it creates; nothing can be applied from the preview.
+func TestStacksPageShowsTheRealRecipes(t *testing.T) {
+	c, base, file := stackConsole(t, stackSetup, nil)
+	st, _ := getStacks(t, c, base)
+	s := st.Stacks[0]
+	if len(s.Needs) != 2 || s.Sample || s.Note == "" {
+		t.Fatalf("stack = %+v", s)
+	}
+	db, cache := s.Needs[0], s.Needs[1]
+	if db.Problem != "" || !strings.Contains(db.Summary, "Amazon RDS for MySQL 8.4") || !strings.Contains(db.Summary, "30 days") || db.Reason == "" || len(db.Fixed) == 0 || db.ProviderDefault != "managed" {
+		t.Errorf("database = %+v", db)
+	}
+	var days consoleStackOverride
+	for _, o := range db.Overrides {
+		if o.Name == "backupDays" {
+			days = o
+		}
+	}
+	if !days.Set || days.Type != "integer" || days.Max == 0 || fmt.Sprint(days.Value) != "30" || fmt.Sprint(days.Default) == "30" {
+		t.Errorf("backupDays = %+v", days)
+	}
+	if cache.Problem != "" || cache.Summary == "" || len(cache.Overrides) == 0 {
+		t.Errorf("cache = %+v", cache)
+	}
+	// An override goes through the recipe's own limits, and the profile's value is not written.
+	if code, text := postStack(t, c, base+"/local/stacks/set", setBody(st, change{"path": []string{"needs", "database", "backupDays"}, "value": 4000}), nil); code != 400 {
+		t.Errorf("out of range: %d %s", code, text)
+	}
+	if code, text := postStack(t, c, base+"/local/stacks/set", setBody(st, change{"path": []string{"needs", "database", "backupDays"}, "value": days.Default}), nil); code != 200 || strings.Contains(read(t, file), "backupDays") {
+		t.Errorf("back to the profile's value: %d %s\n%s", code, text, read(t, file))
+	}
+	var p consoleStackPlan
+	if code, text := postStack(t, c, base+"/local/stacks/plan", change{"stack": "openwork"}, &p); code != 200 || len(p.New) == 0 || len(p.Refusals) != 1 || !strings.Contains(p.Raw, "aws_db_instance") {
+		t.Fatalf("preview: %d %s", code, text)
+	}
+	if code, _ := postStack(t, c, base+"/local/stacks/apply", change{"stack": "openwork", "plan": p.ID, "understood": true}, nil); code != http.StatusConflict {
+		t.Errorf("applying a preview: status %d", code)
 	}
 }

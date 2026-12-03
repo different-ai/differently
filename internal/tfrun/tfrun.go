@@ -10,7 +10,10 @@
 // tfrun adds no credential of its own. The tool and the cloud CLI use the
 // signed-in session (or, in a pipeline, the environment), and the generated
 // provider block names the account, so a session for another account fails
-// instead of creating anything there.
+// instead of creating anything there. On Google Cloud the tool cannot read
+// the gcloud sign-in, so tfrun hands it a short-lived access token from
+// gcloud, in the tool's environment only, unless the environment already
+// carries Google credentials.
 package tfrun
 
 import (
@@ -55,6 +58,8 @@ type Target struct {
 	// CLIProfile is the cloud CLI's profile on this machine (aws --profile).
 	// It is never written into generated files.
 	CLIProfile string
+	// Identity is the gcloud account to act as; "" is the active one.
+	Identity string
 }
 
 // Config is one generated configuration and where its state lives.
@@ -291,7 +296,7 @@ func (e *Engine) Plan(ctx context.Context, cfg Config, opts PlanOptions) (Plan, 
 	if err != nil {
 		return Plan{}, toolProblem(cfg, tool, dir, "plan", stderr, err)
 	}
-	stdout, stderr, err := e.runner().Run(ctx, Command{Dir: dir, Env: env(cfg), Name: tool.Name, Args: []string{"show", "-json", planFile}})
+	stdout, stderr, err := e.quiet(ctx, cfg, tool, dir, "show", "-json", planFile)
 	if err != nil {
 		return Plan{}, toolProblem(cfg, tool, dir, "show", stderr, err)
 	}
@@ -347,8 +352,23 @@ func (e *Engine) Outputs(ctx context.Context, cfg Config) (map[string]json.RawMe
 	return e.outputs(ctx, cfg, tool, cfg.Dir)
 }
 
+// StateTool is the tool that wrote the configuration's state, "tofu" or
+// "terraform", and "" when there is no state yet. It reads the state with
+// whichever tool is installed, which either can do for an output.
+func (e *Engine) StateTool(ctx context.Context, cfg Config) (string, error) {
+	outputs, err := e.Outputs(ctx, cfg)
+	if err != nil {
+		return "", err
+	}
+	var wrote string
+	if o, ok := outputs[ToolVariable]; ok {
+		_ = json.Unmarshal(o, &wrote)
+	}
+	return wrote, nil
+}
+
 func (e *Engine) outputs(ctx context.Context, cfg Config, tool ToolInfo, dir string) (map[string]json.RawMessage, error) {
-	stdout, stderr, err := e.runner().Run(ctx, Command{Dir: dir, Env: env(cfg), Name: tool.Name, Args: []string{"output", "-json"}})
+	stdout, stderr, err := e.quiet(ctx, cfg, tool, dir, "output", "-json")
 	if err != nil {
 		return nil, toolProblem(cfg, tool, dir, "output", stderr, err)
 	}
@@ -472,19 +492,54 @@ func (e *Engine) runner() Runner {
 	return ExecRunner{}
 }
 
+// googleCredentials are the variables that already give the tool Google
+// credentials, as a pipeline sets them.
+var googleCredentials = []string{"GOOGLE_OAUTH_ACCESS_TOKEN", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CREDENTIALS"}
+
 // env is what the tool runs with: no prompts, no colour, and the target's
-// CLI profile. It adds no credential of its own.
-func env(cfg Config) []string {
+// sign-in. On AWS that is the CLI profile. On Google Cloud the provider and
+// the state backend cannot read the gcloud sign-in, so they get an access
+// token from it, which lasts an hour and is never written or printed; a
+// pipeline that set Google credentials in the environment keeps them.
+func (e *Engine) env(ctx context.Context, cfg Config) ([]string, error) {
 	env := []string{"TF_IN_AUTOMATION=1", "TF_INPUT=0", "NO_COLOR=1", "CHECKPOINT_DISABLE=1"}
-	if cfg.Target.Cloud == "aws" && cfg.Target.CLIProfile != "" {
-		env = append(env, "AWS_PROFILE="+cfg.Target.CLIProfile)
+	switch cfg.Target.Cloud {
+	case "aws":
+		if cfg.Target.CLIProfile != "" {
+			env = append(env, "AWS_PROFILE="+cfg.Target.CLIProfile)
+		}
+	case "gcp":
+		for _, name := range googleCredentials {
+			if os.Getenv(name) != "" {
+				return env, nil
+			}
+		}
+		stdout, stderr, err := e.cli(ctx, cfg, "gcloud", "auth", "print-access-token")
+		token := strings.TrimSpace(string(stdout))
+		if err != nil || token == "" {
+			return nil, cliProblem(cfg, string(stderr), errors.Join(err, errors.New("gcloud printed no access token")))
+		}
+		env = append(env, "GOOGLE_OAUTH_ACCESS_TOKEN="+token)
 	}
-	return env
+	return env, nil
 }
 
 func (e *Engine) tool(ctx context.Context, cfg Config, tool ToolInfo, dir string, args ...string) ([]byte, []byte, error) {
+	env, err := e.env(ctx, cfg)
+	if err != nil {
+		return nil, nil, err
+	}
 	args = append([]string{args[0], "-no-color"}, args[1:]...)
-	return e.runner().Run(ctx, Command{Dir: dir, Env: env(cfg), Name: tool.Name, Args: args, Progress: e.Progress})
+	return e.runner().Run(ctx, Command{Dir: dir, Env: env, Name: tool.Name, Args: args, Progress: e.Progress})
+}
+
+// quiet runs the tool for its output alone, which is not sent to Progress.
+func (e *Engine) quiet(ctx context.Context, cfg Config, tool ToolInfo, dir string, args ...string) ([]byte, []byte, error) {
+	env, err := e.env(ctx, cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	return e.runner().Run(ctx, Command{Dir: dir, Env: env, Name: tool.Name, Args: args})
 }
 
 // LockedError is a state another run holds, or one an interrupted run left.
@@ -498,6 +553,10 @@ var lockFieldRE = regexp.MustCompile(`(?m)^\s*(ID|Who|Created|Operation):\s*(.+?
 // toolProblem turns the tool's error output into something a person can act
 // on. What it does not recognise is passed on, cut to its last lines.
 func toolProblem(cfg Config, tool ToolInfo, dir, step string, stderr []byte, err error) error {
+	var refusal *Refusal
+	if errors.As(err, &refusal) {
+		return err // the sign-in failed before the tool ran
+	}
 	text := string(stderr)
 	switch {
 	case strings.Contains(text, "Error acquiring the state lock"):
@@ -526,7 +585,9 @@ func toolProblem(cfg Config, tool ToolInfo, dir, step string, stderr []byte, err
 		locked.Fix = fmt.Sprintf("If that run is still going, wait for it. If it was interrupted, release the lock: `%s -chdir=%s force-unlock %s`.", tool.Name, dir, locked.ID)
 		return locked
 	case strings.Contains(text, "No valid credential sources found") || strings.Contains(text, "ExpiredToken") || strings.Contains(text, "failed to refresh cached credentials") || strings.Contains(text, "SSO session"):
-		return awsProblem(cfg, "ExpiredToken", err)
+		return cliProblem(cfg, "ExpiredToken", err)
+	case strings.Contains(text, "could not find default credentials") || strings.Contains(text, "invalid_grant") || strings.Contains(text, "oauth2: token expired"):
+		return cliProblem(cfg, "Reauthentication required", err)
 	case strings.Contains(text, "AWS account ID not allowed"):
 		return refuse("Sign in to that account, or set the target's `profile`.", "The AWS sign-in is for another account than target %s names (%s).", cfg.Target.Name, cfg.Target.Account)
 	}
