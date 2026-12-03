@@ -268,6 +268,11 @@ func (e *Engine) Apply(ctx context.Context, req Request, plan Plan) error {
 	if plan.file == "" {
 		return refuse("Plan again with CreateState, then apply that plan.", "This plan is a preview made before the state bucket %s existed, and cannot be applied.", plan.NewStateBucket)
 	}
+	if req.Target.Cloud == "azure" {
+		if err := e.registerAzureProviders(ctx, req); err != nil {
+			return err
+		}
+	}
 	_, stderr, err := e.tool(ctx, req, plan.Tool, plan.Dir, "apply", "-input=false", "-lock-timeout=20s", planFile)
 	_ = os.Remove(plan.file)
 	if err != nil {
