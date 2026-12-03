@@ -122,7 +122,7 @@ func defaultProvider(profile string) string {
 func resolveNeed(req Request, role string) (ResolvedNeed, error) {
 	n := req.Needs[role]
 	at := fmt.Sprintf("stacks.%s.needs.%s", req.Stack, role)
-	if !nameRE.MatchString(role) {
+	if !nameRE.MatchString(role) || strings.Contains(role, "--") {
 		return ResolvedNeed{}, refuse("", "%s: a need's name must be lower-case letters, digits and hyphens.", at)
 	}
 	out := ResolvedNeed{Role: role, Type: n.Type, Version: n.Version}
@@ -290,10 +290,11 @@ var databaseRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,62}$`)
 
 var credentialRefRE = regexp.MustCompile(`^(env:[A-Za-z_][A-Za-z0-9_]*|file:/.+|secret:[A-Za-z0-9][A-Za-z0-9._-]*)$`)
 
-// resourceName is the name a role's resources share: installation, stack and
-// role, which also keeps two stacks on one target apart.
+// resourceName is the name a role's resources share: installation, target,
+// stack and role. The target keeps two targets in one account apart, the
+// stack two stacks on one target.
 func resourceName(req Request, role string) string {
-	return shorten(req.Installation+"-"+req.Stack+"-"+role, 60)
+	return shorten(req.Installation+"-"+req.Target.Name+"-"+req.Stack+"-"+role, 60)
 }
 
 func contains(list []string, s string) bool {
