@@ -148,19 +148,9 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string) (*s
 		if err != nil {
 			return nil, nil, err
 		}
-		// Two targets of one file can share a kubectl context (two Azure
-		// targets do: the context is the cluster's name alone). The name
-		// would then not say which cluster a stack goes to.
-		for _, t := range f.Targets {
-			if t.Name != s.Target {
-				continue
-			}
-			for _, other := range f.Targets {
-				if other.Name != t.Name && f.infraContext(other) == f.infraContext(t) {
-					return nil, nil, fmt.Errorf("targets %s and %s share the kubectl context %s, so it does not say which cluster this stack would go to. Give the stack a context of its own (context: NAME, after kubectl config rename-context) and leave target out", t.Name, other.Name, f.infraContext(t))
-				}
-			}
-		}
+		// Every target has a kubectl context of its own: the file refuses
+		// two targets that name one cluster, and AWS and Azure contexts
+		// carry the target's name. So the context says which cluster.
 		for _, t := range f.Targets {
 			if t.Name == s.Target {
 				w.kube = f.infraContext(t)
