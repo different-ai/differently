@@ -69,6 +69,15 @@ step "a second run finds it and does nothing"
 grep -q "^Ingress: IngressClass differently, ClusterIssuer differently (self-signed), on every node's ports" "$work/again" || fail "the second run did not find the ingress"
 grep -q "helm upgrade" "$work/again" && fail "the second run wants to install again"
 
+step "a release at another chart version is a step again"
+helm upgrade --install traefik traefik --repo https://traefik.github.io/charts --version 42.0.0 --set service.spec.type=NodePort \
+	--kube-context "$context" --namespace differently-ingress --wait --timeout 5m >/dev/null
+"$differently" cloud ingress --context "$context" --certificates self-signed --node-ports >"$work/stale" 2>&1
+grep -q "helm upgrade --install traefik" "$work/stale" || fail "an older Traefik chart reads as done"
+"$differently" cloud ingress --context "$context" --certificates self-signed --node-ports --yes >/dev/null
+"$differently" cloud ingress --context "$context" --certificates self-signed --node-ports | grep -q "^Ingress: IngressClass differently" || fail "the pinned chart was not put back"
+echo "an older chart is found and replaced by the pinned one"
+
 step "install an application chart with no values that differ by cloud"
 helm upgrade --install hello "$repo/test/ingress/chart" --kube-context "$context" --namespace hello --create-namespace --wait --timeout 5m \
 	--set ingress.className=differently \
