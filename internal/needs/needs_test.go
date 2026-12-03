@@ -348,6 +348,62 @@ func TestRenderMySQLOnAWS(t *testing.T) {
 	}
 }
 
+func TestRenderRedisOnAWS(t *testing.T) {
+	req := request()
+	req.Needs["cache"] = Need{Type: "redis", Version: "7"}
+	e := &Engine{CacheDir: t.TempDir()}
+	res, err := e.Resolve(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := res.Needs[0].Summary; got != "Amazon ElastiCache for Valkey 8.2, cache.m7g.large, replica in a second zone, snapshots kept 7 days" {
+		t.Errorf("summary %q", got)
+	}
+	_, files, err := e.Render(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	golden := filepath.Join("testdata", "mysql-redis-aws-production", mainFile)
+	if os.Getenv("DIFFERENTLY_UPDATE_GOLDEN") != "" {
+		os.MkdirAll(filepath.Dir(golden), 0o755)
+		os.WriteFile(golden, files[mainFile], 0o644)
+	}
+	if want, _ := os.ReadFile(golden); !bytes.Equal(files[mainFile], want) {
+		t.Errorf("main.tf differs from %s; refresh with DIFFERENTLY_UPDATE_GOLDEN=1", golden)
+	}
+	main := regexp.MustCompile(` +=`).ReplaceAllString(string(files[mainFile]), " =")
+	for _, want := range []string{
+		`random = { source = "hashicorp/random", version = "~> 3.7" }`,
+		`ephemeral "random_password" "cache"`,
+		`passwords_wo = ephemeral.random_password.cache.result`,
+		`secret_string_wo = ephemeral.random_password.cache.result`,
+		`engine = "valkey"`,
+		`transit_encryption_enabled = true`,
+		`at_rest_encryption_enabled = true`,
+		`num_cache_clusters = 2`,
+		`module "database"`,
+	} {
+		if !strings.Contains(main, want) {
+			t.Errorf("main.tf lacks %s", want)
+		}
+	}
+	for _, never := range []string{`(?m)^\s*passwords\s*=`, `(?m)^\s*secret_string\s*=`, `(?m)^\s*auth_token\s*=`} {
+		if regexp.MustCompile(never).MatchString(main) {
+			t.Errorf("main.tf puts a password in state: %s", never)
+		}
+	}
+	c, err := findRecipe("redis", "aws").connection(map[string]any{"host": "master.acme.cache.amazonaws.com", "username": "app", "password_secret_arn": "arn:aws:secretsmanager:eu-west-1:123456789012:secret:acme-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.URL("s3cret"); got != "rediss://app:s3cret@master.acme.cache.amazonaws.com:6379" {
+		t.Errorf("url %q", got)
+	}
+	if got := awsCacheName("acme--openwork-" + strings.Repeat("x", 40)); len(got) > 40 || strings.Contains(got, "--") {
+		t.Errorf("cache name %q", got)
+	}
+}
+
 func TestRenderNeedsTheNetwork(t *testing.T) {
 	req := request()
 	req.Network = Network{}
@@ -397,6 +453,7 @@ func validateWith(t *testing.T, tool ToolInfo) {
 	for _, profile := range []string{ProfileSmall, ProfileProduction} {
 		req := request()
 		req.Profile = profile
+		req.Needs["cache"] = Need{Type: "redis"}
 		dir, _, err := (&Engine{CacheDir: t.TempDir()}).Render(req)
 		if err != nil {
 			t.Fatal(err)

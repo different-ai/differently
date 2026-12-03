@@ -314,7 +314,10 @@ type Connection struct {
 // URL is the connection URL with the password filled in. The result is a
 // secret: write it into the Secret and nowhere else.
 func (c Connection) URL(password string) string {
-	u := url.URL{Scheme: c.Scheme, Host: net.JoinHostPort(c.Host, strconv.Itoa(c.Port)), Path: "/" + c.Database}
+	u := url.URL{Scheme: c.Scheme, Host: net.JoinHostPort(c.Host, strconv.Itoa(c.Port))}
+	if c.Database != "" {
+		u.Path = "/" + c.Database
+	}
 	if c.Username != "" || password != "" {
 		u.User = url.UserPassword(c.Username, password)
 	}
