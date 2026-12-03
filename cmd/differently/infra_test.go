@@ -24,7 +24,11 @@ type fakeClouds struct {
 	groupTags map[string]map[string]string
 	contexts  map[string]string // context -> server host
 	runtimes  map[string]bool   // context -> OpenSandbox installed
-	ran       []string
+	// ingress is each context's ingress; values are the Traefik values
+	// files helm was given, by context.
+	ingress map[string]ingressState
+	values  map[string]string
+	ran     []string
 	// readErr makes reads for an account fail with this text.
 	readErr map[string]string
 	// previews are the what-if commands
@@ -56,14 +60,17 @@ func (f *fakeClouds) preview(name string, args []string) ([]byte, bool, error) {
 func newFakeClouds(t *testing.T) *fakeClouds {
 	t.Helper()
 	f := &fakeClouds{clusters: map[string]map[string]any{}, groups: map[string]bool{}, contexts: map[string]string{},
-		runtimes: map[string]bool{}, readErr: map[string]string{}, awsAccount: "123456789012"}
+		runtimes: map[string]bool{}, ingress: map[string]ingressState{}, values: map[string]string{}, readErr: map[string]string{}, awsAccount: "123456789012"}
 	oldLook, oldRun, oldExec := toolLook, toolRun, runInstallCommand
 	t.Cleanup(func() { toolLook, toolRun, runInstallCommand = oldLook, oldRun, oldExec })
 	toolLook = func(name string) (string, error) { return "/tool/" + name, nil }
 	toolRun = func(_ context.Context, name string, args ...string) (string, error) { return f.read(name, args) }
-	runInstallCommand = func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
+	runInstallCommand = func(_ context.Context, input []byte, name string, args ...string) ([]byte, error) {
 		if out, ok, err := f.preview(name, args); ok {
 			return out, err
+		}
+		if bytes.Contains(input, []byte(`"kind":"ClusterIssuer"`)) {
+			f.issue(args[1], input)
 		}
 		return nil, f.change(name, args)
 	}
@@ -146,6 +153,23 @@ func (f *fakeClouds) read(name string, args []string) (string, error) {
 			return "service/opensandbox-server", nil
 		}
 		return "", errors.New(`Error from server (NotFound): services "opensandbox-server" not found`)
+	case strings.HasPrefix(command, "kubectl --context ") && strings.Contains(command, "get ingressclass "+clusterIngressClass):
+		if f.ingress[args[1]].Class != "" {
+			return "ingressclass.networking.k8s.io/" + clusterIngressClass, nil
+		}
+		return "", nil
+	case strings.HasPrefix(command, "kubectl --context ") && strings.Contains(command, "get clusterissuers.cert-manager.io"):
+		state := f.ingress[args[1]]
+		if state.Issuer == "" {
+			return "", errors.New(`error: the server doesn't have a resource type "clusterissuers"`)
+		}
+		server := ""
+		if state.Certificates == certificatesLetsEncrypt {
+			server = letsEncryptDirectory
+		}
+		return state.Issuer + "|" + server + "|" + state.Email, nil
+	case strings.HasPrefix(command, "kubectl --context ") && strings.Contains(command, "get service "+clusterIngressService):
+		return "LoadBalancer|" + f.ingress[args[1]].Address, nil
 	}
 	return "", errors.New("unexpected read: " + command)
 }
@@ -228,8 +252,39 @@ func (f *fakeClouds) change(name string, args []string) error {
 		f.contexts[flag(args, "--name")] = flag(args, "--name") + ".aks.test"
 	case strings.HasPrefix(command, "helm upgrade --install opensandbox-server "):
 		f.runtimes[flag(args, "--kube-context")] = true
+	case strings.HasPrefix(command, "helm upgrade --install traefik "):
+		kubeContext := flag(args, "--kube-context")
+		raw, err := os.ReadFile(flag(args, "--values"))
+		if err != nil {
+			return err
+		}
+		state := f.ingress[kubeContext]
+		state.Class, state.Address = clusterIngressClass, "203.0.113.7"
+		if strings.Contains(string(raw), "aws-load-balancer-type") {
+			state.Address = "k8s-traefik-0123.elb.us-east-1.amazonaws.com"
+		}
+		f.ingress[kubeContext], f.values[kubeContext] = state, string(raw)
 	}
 	return nil
+}
+
+// issue records the ClusterIssuer kubectl apply was given.
+func (f *fakeClouds) issue(kubeContext string, manifest []byte) {
+	var issuer struct {
+		Metadata struct{ Name string }
+		Spec     struct{ Acme *struct{ Email string } }
+	}
+	if json.Unmarshal(manifest, &issuer) != nil {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	state := f.ingress[kubeContext]
+	state.Issuer, state.Certificates, state.Email = issuer.Metadata.Name, certificatesSelfSigned, ""
+	if issuer.Spec.Acme != nil {
+		state.Certificates, state.Email = certificatesLetsEncrypt, issuer.Spec.Acme.Email
+	}
+	f.ingress[kubeContext] = state
 }
 
 func writeInfra(t *testing.T, body string) string {

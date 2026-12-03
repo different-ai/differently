@@ -64,6 +64,7 @@ cluster:
 
 runtime:
   opensandbox: true        # install the private sandbox runtime
+  ingress: {}              # the same ingress and certificates on every cluster
 
 targets:                   # keyed by name
   gcp:
@@ -128,13 +129,15 @@ three states:
 
 - **missing:** apply deploys the target's rendered file, which creates the
   cluster with the file's shape and labels, then connects kubectl to it and,
-  with `runtime.opensandbox`, installs OpenSandbox.
+  with `runtime.opensandbox`, installs OpenSandbox, and with
+  `runtime.ingress`, [the ingress](#ingress-and-certificates).
 - **present:** a cluster that differs from the file (its location, machine
   type or node count, listed with `~`) is deployed again, so it changes to
   match. A cluster as the file describes is not deployed again: apply adds
   any ownership labels the cluster lacks (merging, never replacing its other
   labels or tags), connects kubectl when there is no context pointing at the
-  cluster's endpoint, and installs OpenSandbox when its server is not there. A label the cluster already has with another
+  cluster's endpoint, installs OpenSandbox when its server is not there, and
+  with `runtime.ingress` installs [the ingress](#ingress-and-certificates). A label the cluster already has with another
   value, such as `managed-by=terraform`, is reported and kept. A cluster
   labelled for another `differently-installation` is left alone entirely:
   diff reports it and apply does nothing there.
@@ -188,6 +191,84 @@ IAM roles and a node group, which only the rendered Terraform files create
 together. For a missing AWS cluster, diff and apply with `--add-only` say so
 and do nothing; on a present one they add tags, connect kubectl and install
 OpenSandbox as on the other clouds.
+
+## Ingress and certificates
+
+An application's chart should not need one values file for each cloud. The
+clouds differ in exactly the part a chart is worst at: which ingress class
+exists, which annotations the load balancer wants, and where a certificate
+comes from. With `runtime.ingress`, apply gives every cluster the same three
+things, so a chart is told the same two names everywhere.
+
+```yaml
+runtime:
+  ingress:
+    certificates: letsencrypt   # or self-signed; default: letsencrypt
+    email: ops@acme.com         # optional: where Let's Encrypt sends expiry notices
+```
+
+| Installed | What it is | The name a chart is given |
+| --- | --- | --- |
+| [Traefik](https://traefik.io/traefik) (chart 43.0.0, Traefik 3.8), in namespace `differently-ingress` | The ingress controller, behind one load balancer from the cloud. It is not the cluster's default class: only an Ingress that names it is served | `ingressClassName: differently` |
+| [cert-manager](https://cert-manager.io) v1.21.3, in namespace `cert-manager` | Issues and renews certificates | |
+| A `ClusterIssuer` | Let's Encrypt, answering the HTTP challenge through the same ingress, so no DNS credentials are needed; or self-signed | annotation `cert-manager.io/cluster-issuer: differently` |
+
+Both charts are the projects' own, pinned by version, and helm fetches them
+from the projects' chart repositories when apply runs. Traefik is the choice
+because the Kubernetes project retired ingress-nginx in March 2026.
+
+An Ingress that sets the class, the annotation and a `tls` entry naming a
+Secret gets a certificate in that Secret and is served over HTTPS:
+
+```yaml
+metadata:
+  annotations:
+    cert-manager.io/cluster-issuer: differently
+spec:
+  ingressClassName: differently
+  tls:
+    - secretName: notes-tls
+      hosts: [notes.acme.com]
+```
+
+**What the clouds still differ in** is decided by Differently, not by the
+chart: the annotations on Traefik's own Service. AWS gets an internet-facing
+Network Load Balancer, Azure gets TCP health probes (Traefik answers 404 on
+`/` when no route matches, which Azure's HTTP probe reads as down), and
+Google Cloud needs none.
+
+**What you still do yourself: DNS.** The zone is yours, so Differently does
+not write to it. Once the ingress is installed, diff ends each target with
+the address:
+
+```text
+gcp (gcp my-project): cluster differently present
+  Nothing to do.
+  Ingress: IngressClass differently, ClusterIssuer differently (letsencrypt). Point each application's host name at 203.0.113.7 with an A record.
+```
+
+Point every host name an application answers on at that address: an A record
+for an IP address (Google Cloud, Azure), a CNAME for a host name (AWS). A
+Let's Encrypt certificate is issued only after the name resolves there,
+because Let's Encrypt fetches the challenge over it. `-o json` carries the
+same as `targets[].ingress.address`.
+
+Changing `certificates` or `email` is a step in the next diff. Removing
+`runtime.ingress` from the file removes nothing from a cluster.
+
+**A cluster Differently did not create** gets the same with its kubectl
+context:
+
+```bash
+differently cloud ingress --context my-cluster          # what is there, and the steps
+differently cloud ingress --context my-cluster --yes    # install
+```
+
+`--certificates` and `--email` are the file's two settings. `--node-ports`
+is for a local cluster (kind, minikube) that has no cloud load balancer: the
+controller then listens on every node's ports 30080 and 30443. A cluster that
+already has a controller you want to keep needs none of this: its class and
+issuer are named where the application is deployed.
 
 ## Deploy through each cloud's deployment service
 
@@ -402,7 +483,7 @@ Two things differ from `apply --add-only`, which only ever adds:
 
 | File | Owns | Commands |
 | --- | --- | --- |
-| `differently.yaml`: `installation`, `cluster`, `runtime`, `targets` | Clusters, nodes, the OpenSandbox runtime, ownership labels | `differently cloud diff` and `apply` (through each cloud's deployment service, or `--add-only` with the cloud CLIs directly), or `differently cloud render` and the cloud's own CLI |
+| `differently.yaml`: `installation`, `cluster`, `runtime`, `targets` | Clusters, nodes, the OpenSandbox runtime, the ingress and certificate issuer, ownership labels | `differently cloud diff` and `apply` (through each cloud's deployment service, or `--add-only` with the cloud CLIs directly), or `differently cloud render` and the cloud's own CLI |
 | Helm values and overrides | The control plane on a cluster, the `opensandbox` and `providers.*` pools | `helm upgrade --install`, the [GitHub Actions kit](../../deploy/github-actions/README.md), or the [install wizard](install-wizard.md)'s export |
 | [`differently.yaml`](setup-file.md): the rest | Other pools, the global policy, templates, organizations, projects, quotas | `differently diff` and `apply` |
 | `~/.differently/cache/<folder>/rendered/` | Nothing of its own: rendered files, written again on every render | `differently cloud render`, `differently cloud apply` |
@@ -427,6 +508,8 @@ labels, and `--compare` reports drift against a saved copy.
 - KVM node pools for Fast Sandbox microVMs.
 - Managed databases, registries and secret stores. The default control plane
   uses SQLite on a persistent volume and needs none of them.
+- DNS records for the ingress's address, a redirect from HTTP to HTTPS, and
+  certificates for a name that does not resolve publicly (the DNS challenge).
 - Deleting what `apply` created. Delete the cluster with the cloud's tools;
   for a dedicated Azure resource group, delete the group. Rendered modules
   are removed with the cloud's own tools, as the table above says.
@@ -448,4 +531,6 @@ labels, and `--compare` reports drift against a saved copy.
 | Real Azure, read only | On 2026-12-02 against a real subscription, for a resource group that did not exist: `az deployment sub validate` on a rendered ARM template returned `Succeeded`, and `az deployment sub what-if` listed exactly two creates, the group and an AKS cluster with the file's shape and tags. `tofu plan` on the `--format terraform` module planned the same two resources. |
 | AWS | **Unverified on a real cloud.** Tests against a fake `aws` and a fake Terraform tool (`internal/tfrun` runs fake `tofu`, `terraform` and `aws` programs; the command tests use an in-process fake that reads the rendered `main.tf`): the EKS cluster the files describe (instance type, node count, tags, region) is present with no drift once applied; diff and apply without `--yes` show the plan in plain words and create nothing, not even the state bucket; with `--yes` apply creates the bucket, applies the saved plan once, connects kubectl as `differently-aws` and installs OpenSandbox, and a second apply plans and applies nothing; a new node count resizes the group with the aws CLI before the plan is applied; on a present cluster the tags are merged with `aws eks tag-resource`. Refused: another installation's cluster, a cluster that is not `ACTIVE`, a cluster that is not in the state, a locked state, a state the other tool wrote, a state bucket this sign-in may not use, a signed-in account that differs, no tool or one older than 1.11.1, `--add-only` for a missing cluster; invalid accounts, regions, profiles, Azure or Google fields on an AWS target, and two targets naming one cluster are file errors. On 2026-12-02 the rendered example passed `init -backend=false` and `validate` with both OpenTofu 1.13.11 and Terraform 1.17.3 (`hashicorp/aws` within `~> 6.59`), in separate folders; CI runs the OpenTofu check (`make infra-validate`). Not run: `plan` or `apply` against a real account, the S3 backend, the state bucket's creation, the node group resize. |
 | Google Cloud | **Unverified on a real cloud.** Tests against a fake `gcloud` and a fake Terraform tool, as for AWS: the GKE cluster the files describe (zonal and regional, machine type, node count, labels) is present with no drift once applied; diff and apply without `--yes` show the plan in plain words and create nothing, not even the state bucket or an enabled API; with `--yes` apply enables the APIs, creates the bucket, applies the saved plan once, connects kubectl and installs OpenSandbox, and a second apply changes nothing; the access token reaches only the tool's environment and no output. On 2026-12-02 the rendered files passed `init -backend=false` and `validate` with OpenTofu 1.13.11 and Terraform 1.17.3 against `hashicorp/google` 8.x, with the one deprecation warning named above. No plan or apply has run against a real project. |
+| Ingress and certificates, local | On 2026-12-02 `make ingress-check` (`test/ingress/check.sh`) passed on a kind cluster (Kubernetes 1.37): `differently cloud ingress --node-ports --certificates self-signed` listed its steps and changed nothing, then with `--yes` installed Traefik, cert-manager and the issuer, and a second run found them and listed no step. A minimal chart given only the class, the issuer annotation, a host and a TLS Secret name was then reached through the ingress over HTTP and over HTTPS, serving the certificate cert-manager issued for the host. Tests against the fakes: both clouds' clusters get the same class and issuer with only the load balancer annotations differing, diff then reports the address, and a changed `certificates` is a step again. |
+| Ingress and certificates, real clouds | Not run on GKE, AKS or EKS: no cloud's load balancer has been given an address through this, the AWS and Azure Service annotations are untested, and no Let's Encrypt certificate has been issued (it needs a public DNS name). |
 | Real clouds, apply | Not run: it creates billable clusters. The commands are the install wizard's, whose create step has also not yet run against a real cloud ([verification](install-wizard.md#verification)). |

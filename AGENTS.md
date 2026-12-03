@@ -82,6 +82,12 @@ that covers it, and say in the PR what did not run.
   `internal/store/postgres` is the shared one
   ([store drivers](docs/adapters/stores.md)). Every write in `memory.go`
   goes through `put`, `drop` or `note`, or the file driver loses it.
+- What apply installs on a cluster: OpenSandbox
+  (`cmd/differently/install_opensandbox.go`) and, with `runtime.ingress`,
+  the ingress controller and certificate issuer
+  (`cmd/differently/install_ingress.go`: IngressClass and ClusterIssuer
+  `differently` on every cloud, per-cloud load balancer annotations in
+  `ingressServiceAnnotations` only). `make ingress-check` proves it on kind.
 - Stored credentials: `internal/secrets` (sealed values, `secret:` refs).
 - Capacity: `internal/scheduler/capacity.go` (slots, resume queue,
   preemption, lifecycle limits) and its model `internal/capsim`

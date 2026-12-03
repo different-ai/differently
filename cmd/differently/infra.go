@@ -50,6 +50,9 @@ type infraNodes struct {
 type infraRuntime struct {
 	// OpenSandbox installs the private sandbox runtime into each cluster.
 	OpenSandbox bool `json:"opensandbox,omitempty"`
+	// Ingress installs the ingress controller and the certificate issuer
+	// into each cluster (install_ingress.go).
+	Ingress *infraIngress `json:"ingress,omitempty"`
 }
 
 type infraTarget struct {
@@ -141,6 +144,9 @@ func (f *infraFile) normalize() error {
 	}
 	if f.Cluster.Nodes.Count < 1 || f.Cluster.Nodes.Count > 50 {
 		return errors.New("cluster.nodes.count must be between 1 and 50")
+	}
+	if err := f.Runtime.Ingress.normalize(); err != nil {
+		return err
 	}
 	if len(f.Targets) == 0 {
 		return errors.New("add at least one target under targets")
@@ -253,11 +259,16 @@ func (f infraFile) labels() map[string]string {
 }
 
 // infraAction is one step apply takes. Commands run in order; OpenSandbox
-// names the kubectl context the runtime goes into instead.
+// and Ingress name the kubectl context the runtime or the ingress goes into
+// instead.
 type infraAction struct {
 	Description string     `json:"description"`
 	Commands    [][]string `json:"commands,omitempty"`
 	OpenSandbox string     `json:"openSandbox,omitempty"`
+	Ingress     string     `json:"ingress,omitempty"`
+	// cloud and ingress are what the Ingress step installs with.
+	cloud   string
+	ingress infraIngress
 	// run does the step itself (applying a saved Terraform plan); Commands
 	// then only say what it does.
 	run func(ctx context.Context, progress func(string)) error
@@ -276,6 +287,9 @@ type infraTargetPlan struct {
 	// Changes is the Terraform plan of the target's cluster in plain words.
 	Changes []string      `json:"changes,omitempty"`
 	Actions []infraAction `json:"actions"`
+	// Ingress is the cluster's ingress when the file asks for one and the
+	// cluster has it: the names a chart is given and the address for DNS.
+	Ingress *ingressState `json:"ingress,omitempty"`
 	// deploy marks a plan whose actions deploy the rendered files; apply
 	// then finishes the target (kubectl, OpenSandbox) once the cluster is up.
 	deploy bool
@@ -378,6 +392,9 @@ func planInfraTarget(ctx context.Context, f infraFile, t infraTarget) infraTarge
 		if f.Runtime.OpenSandbox {
 			p.Actions = append(p.Actions, infraOpenSandboxAction(p.Context))
 		}
+		if f.Runtime.Ingress != nil {
+			p.Actions = append(p.Actions, f.ingressAction(t, p.Context))
+		}
 		return p
 	}
 	p.Status = "present"
@@ -412,20 +429,40 @@ func planInfraTarget(ctx context.Context, f infraFile, t infraTarget) infraTarge
 		p.Actions = append(p.Actions, infraAction{Description: "Connect kubectl to " + f.Cluster.Name + " as context " + p.Context,
 			Commands: [][]string{infraConnectCommand(host, f, t, p.Context)}})
 	}
-	if !f.Runtime.OpenSandbox {
-		return p
+	if f.Runtime.OpenSandbox {
+		if !connected {
+			p.Actions = append(p.Actions, infraOpenSandboxAction(p.Context))
+		} else {
+			switch runtime, err := infraOpenSandboxPresent(ctx, p.Context); {
+			case err != nil:
+				p.Problem = "Could not check OpenSandbox on " + p.Context + ": " + toolProblem(err)
+			case !runtime:
+				p.Actions = append(p.Actions, infraOpenSandboxAction(p.Context))
+			}
+		}
 	}
-	if !connected {
-		p.Actions = append(p.Actions, infraOpenSandboxAction(p.Context))
-		return p
-	}
-	switch runtime, err := infraOpenSandboxPresent(ctx, p.Context); {
-	case err != nil:
-		p.Problem = "Could not check OpenSandbox on " + p.Context + ": " + toolProblem(err)
-	case !runtime:
-		p.Actions = append(p.Actions, infraOpenSandboxAction(p.Context))
+	if in := f.Runtime.Ingress; in != nil {
+		if !connected {
+			p.Actions = append(p.Actions, f.ingressAction(t, p.Context))
+			return p
+		}
+		switch state, err := readIngress(ctx, p.Context); {
+		case err != nil:
+			p.Problem = "Could not check the ingress on " + p.Context + ": " + toolProblem(err)
+		case !state.matches(*in):
+			p.Actions = append(p.Actions, f.ingressAction(t, p.Context))
+		default:
+			p.Ingress = &state
+		}
 	}
 	return p
+}
+
+// ingressAction is the Install ingress step for one target's cluster.
+func (f infraFile) ingressAction(t infraTarget, kubeContext string) infraAction {
+	action := infraIngressAction(kubeContext, *f.Runtime.Ingress)
+	action.cloud, action.ingress = t.Cloud, *f.Runtime.Ingress
+	return action
 }
 
 // infraConnectCommand adds the cluster's credentials under the target's
@@ -731,6 +768,9 @@ func runInfraAction(ctx context.Context, action infraAction, progress func(strin
 		}
 		return installOpenSandbox(ctx, action.OpenSandbox, progress)
 	}
+	if action.Ingress != "" {
+		return installIngress(ctx, action.Ingress, action.cloud, false, action.ingress, progress)
+	}
 	for _, command := range action.Commands {
 		if len(command) == 0 {
 			return errors.New("empty command")
@@ -768,6 +808,9 @@ func writeInfraPlan(w io.Writer, plan infraPlan) {
 		if len(t.Actions) == 0 && t.Problem == "" {
 			fmt.Fprintln(w, "  Nothing to do.")
 		}
+		if t.Ingress != nil {
+			fmt.Fprintf(w, "  %s\n", ingressDNS(*t.Ingress))
+		}
 	}
 }
 
@@ -802,7 +845,9 @@ func infraCmds() []*cobra.Command {
 	diff := &cobra.Command{Use: "diff", Short: "Compare the clusters in differently.yaml with what the signed-in cloud CLIs can see", Args: cobra.NoArgs,
 		Long: `Read each target through the signed-in cloud CLI and list what apply would
 do: deploy the rendered file of a missing or drifted cluster (or, with
---add-only, create what is missing), connect kubectl and install OpenSandbox.
+--add-only, create what is missing), connect kubectl and install OpenSandbox
+and, with runtime.ingress, the ingress controller and certificate issuer.
+Once the ingress is there, diff reports the address to point DNS at.
 Diff changes nothing in the clouds. For an AWS or Google Cloud target it
 writes the generated Terraform files into the cache and shows the installed tool's plan in plain
 words; apply previews each deploy first.`,
@@ -847,7 +892,9 @@ creates.
 A target whose cluster is missing or differs from the file is deployed; the
 files own what they create, so a cluster that differs is changed to match.
 A cluster already as the file describes is not deployed again. Apply then
-connects kubectl and installs OpenSandbox. A cluster labelled for another
+connects kubectl and installs OpenSandbox and, with runtime.ingress, the
+same ingress controller and certificate issuer on every cloud (differently
+cloud ingress --help). A cluster labelled for another
 installation, an Azure resource group not labelled for this one, and an AWS
 or Google Cloud cluster that is busy, failed, or not in this target's
 Terraform state, are left alone.
@@ -939,5 +986,5 @@ create an EKS cluster, which needs the rendered VPC, roles and node group.`,
 		c.Flags().BoolVar(&addOnly, "add-only", false, "create what is missing with the cloud CLIs directly instead of deploying the rendered files; never resizes, deletes or rewrites a shared group's tags")
 		c.Flags().StringVar(&dir, "dir", "", "render into this directory (default: ~/.differently/cache/<folder>/rendered)")
 	}
-	return []*cobra.Command{diff, apply, infraRenderCmd()}
+	return []*cobra.Command{diff, apply, infraRenderCmd(), ingressCmd()}
 }
