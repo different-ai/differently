@@ -41,6 +41,9 @@ type fakeTerraform struct {
 type fakeState struct {
 	Tool, Name, Region, Account, Installation, Machine, Key string
 	Nodes                                                   int
+	Cloud                                                   string
+	// described is the cluster as gcloud describes it once applied.
+	described map[string]any
 }
 
 func newFakeTerraform(t *testing.T, clouds *fakeClouds) *fakeTerraform {
@@ -72,6 +75,8 @@ var fakeHCL = map[string]*regexp.Regexp{
 	"max":          regexp.MustCompile(`max_size\s+= (\d+)`),
 	"bucket":       regexp.MustCompile(`(?m)^bucket\s+= "([^"]+)"`),
 	"key":          regexp.MustCompile(`(?m)^key\s+= "([^"]+)"`),
+	"prefix":       regexp.MustCompile(`(?m)^prefix\s+= "([^"]+)"`),
+	"project":      regexp.MustCompile(`(?m)^  project\s+= "([^"]+)"`),
 }
 
 // desired reads the cluster a directory's main.tf describes, and where its
@@ -89,17 +94,33 @@ func (f *fakeTerraform) desired(dir string) fakeState {
 		}
 		return string(m[1])
 	}
-	s := fakeState{Name: get("name", b), Region: get("region", b), Account: get("account", b), Installation: get("installation", b), Machine: get("machine", b)}
-	s.Nodes, _ = strconv.Atoi(get("min", b))
-	if get("desired", b) != get("min", b) || get("max", b) != get("min", b) {
-		f.t.Fatalf("a fixed node count:\n%s", b)
+	var s fakeState
+	remote := `backend "s3" {}`
+	if bytes.Contains(b, []byte(`provider "google"`)) {
+		// The cluster is read back the way the render tests read it.
+		name, _, cluster := renderedCluster(f.t, "gcp", string(b))
+		pools := cluster["nodePools"].([]any)[0].(map[string]any)["config"].(map[string]any)
+		s = fakeState{Cloud: "gcp", Name: name, Account: get("project", b), Region: cluster["location"].(string), Machine: pools["machineType"].(string),
+			Nodes: cluster["currentNodeCount"].(int), described: cluster}
+		remote = `backend "gcs" {}`
+	} else {
+		s = fakeState{Cloud: "aws", Name: get("name", b), Region: get("region", b), Account: get("account", b), Installation: get("installation", b), Machine: get("machine", b)}
+		s.Nodes, _ = strconv.Atoi(get("min", b))
+		if get("desired", b) != get("min", b) || get("max", b) != get("min", b) {
+			f.t.Fatalf("a fixed node count:\n%s", b)
+		}
 	}
-	if bytes.Contains(b, []byte(`backend "s3" {}`)) {
+	if bytes.Contains(b, []byte(remote)) {
 		backend, err := os.ReadFile(filepath.Join(dir, tfrun.BackendFile))
 		if err != nil {
 			f.t.Fatal(err)
 		}
-		s.Key = get("bucket", backend) + "/" + get("key", backend)
+		s.Key = get("bucket", backend) + "/"
+		if s.Cloud == "gcp" {
+			s.Key += get("prefix", backend)
+		} else {
+			s.Key += get("key", backend)
+		}
 	} else if !bytes.Contains(b, []byte(`backend "local" {}`)) {
 		f.t.Fatalf("main.tf names no backend:\n%s", b)
 	}
@@ -109,6 +130,24 @@ func (f *fakeTerraform) desired(dir string) fakeState {
 func (f *fakeTerraform) Run(_ context.Context, c tfrun.Command) ([]byte, []byte, error) {
 	command := c.Name + " " + strings.Join(c.Args, " ")
 	fail := func(text string) ([]byte, []byte, error) { return nil, []byte(text), errors.New("exit status 1") }
+	if c.Name == "gcloud" {
+		switch {
+		case strings.HasPrefix(command, "gcloud auth print-access-token"):
+			return []byte("ya29.fake\n"), nil, nil
+		case strings.HasPrefix(command, "gcloud storage buckets describe gs://"):
+			if !f.buckets[strings.TrimPrefix(c.Args[3], "gs://")] {
+				return fail("ERROR: (gcloud.storage.buckets.describe) " + c.Args[3] + " not found: 404.")
+			}
+			return nil, nil, nil
+		case strings.HasPrefix(command, "gcloud storage buckets create gs://"):
+			f.buckets[strings.TrimPrefix(c.Args[3], "gs://")] = true
+		case strings.HasPrefix(command, "gcloud storage buckets update gs://"):
+		default:
+			f.t.Fatalf("a gcloud command the state bucket does not need: %s", command)
+		}
+		f.ran = append(f.ran, command)
+		return nil, nil, nil
+	}
 	if c.Name == "aws" {
 		bucket := flag(c.Args, "--bucket")
 		switch {
@@ -138,6 +177,9 @@ func (f *fakeTerraform) Run(_ context.Context, c tfrun.Command) ([]byte, []byte,
 	}
 	if !slices.Contains(c.Env, "TF_IN_AUTOMATION=1") {
 		f.t.Fatalf("the tool runs without prompts: %v", c.Env)
+	}
+	if strings.Contains(command, "ya29") {
+		f.t.Fatalf("the access token is never an argument: %s", command)
 	}
 	f.ran = append(f.ran, command)
 	want := f.desired(c.Dir)
@@ -174,6 +216,20 @@ func (f *fakeTerraform) Run(_ context.Context, c tfrun.Command) ([]byte, []byte,
 				"scaling_config": []any{map[string]any{"min_size": n, "max_size": n, "desired_size": running}}}
 		}
 		switch {
+		case want.Cloud == "gcp" && !applied:
+			if !slices.Contains(c.Env, "GOOGLE_OAUTH_ACCESS_TOKEN=ya29.fake") {
+				f.t.Fatalf("the tool gets gcloud's token: %v", c.Env)
+			}
+			create := []string{"create"}
+			change("google_container_cluster", "cluster", create, nil, map[string]any{"name": want.Name})
+			change("google_container_node_pool", "nodes", create, nil, map[string]any{"name": "differently"})
+			change("google_compute_network", "network", create, nil, map[string]any{"name": want.Name})
+			change("google_compute_subnetwork", "nodes", create, nil, map[string]any{"name": want.Name})
+			change("google_service_account", "nodes", create, nil, map[string]any{})
+			change("google_project_iam_member", "nodes", create, nil, map[string]any{})
+		case want.Cloud == "gcp" && (have.Nodes != want.Nodes || have.Machine != want.Machine):
+			change("google_container_node_pool", "nodes", []string{"update"}, map[string]any{"name": "differently", "node_count": have.Nodes}, map[string]any{"name": "differently", "node_count": want.Nodes})
+		case want.Cloud == "gcp":
 		case !applied:
 			create := []string{"create"}
 			change("aws_eks_cluster", "this", create, nil, map[string]any{"name": want.Name})
@@ -206,6 +262,11 @@ func (f *fakeTerraform) Run(_ context.Context, c tfrun.Command) ([]byte, []byte,
 		}
 		f.states[want.Key] = want
 		f.clouds.mu.Lock()
+		if want.Cloud == "gcp" {
+			f.clouds.clusters["gcp/"+want.Account+"/"+want.Name] = want.described
+			f.clouds.mu.Unlock()
+			return nil, nil, nil
+		}
 		f.clouds.clusters["aws/"+want.Region+"/"+want.Name] = map[string]any{
 			"cluster": map[string]any{"arn": "arn:aws:eks:" + want.Region + ":" + want.Account + ":cluster/" + want.Name, "status": "ACTIVE",
 				"endpoint": "https://" + want.Name + ".eks.test",
