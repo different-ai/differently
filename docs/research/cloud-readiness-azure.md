@@ -159,6 +159,25 @@ apply
 | 30 | Both state paths pass `--assignee-principal-type User` and the signed-in user's ID. | A pipeline's service principal cannot create the state; a person has to run the first apply of each target and stack, or grant the role beforehand | Code read | Both |
 | 31 | The cluster's comment says "Azure upgrades the Kubernetes version", and `ignore_changes` covers it, but no `automatic_upgrade_channel` is set, so nothing upgrades it. | The cluster stays on the version of its creation day until it leaves support. Finding 19 | Code read, Run (`validate` accepts the argument) | Cluster |
 
+**Since that read** (`pre-release` at `de67562`, a few hours later; read,
+not run against Azure):
+
+- **27**: the cluster now creates the zone, links it to its network and
+  gives its ID as an output
+  ([PR 282](https://github.com/different-ai/differently/pull/282)). A
+  stack still creates its own when no ID reaches the recipe, as on a
+  cluster made by `az aks create`.
+- **28**, **29**: fixed in
+  [PR 286](https://github.com/different-ai/differently/pull/286). The
+  secret waits on a `time_sleep` after the role assignment, the server
+  depends on the secret, and the engine runs `az provider register` for
+  the namespaces each recipe lists.
+- **26**, **31**, and **30** for a service principal that can read the
+  directory: fixed in
+  [PR 292](https://github.com/different-ai/differently/pull/292), open
+  when this was written. It also retries the first `init` of a state made
+  in the same run.
+
 For 28, the smallest change that removes the wrong result: make the server
 depend on the secret, so a refused write leaves no server behind and the
 next run sets one new value in both places. A wait after the role
