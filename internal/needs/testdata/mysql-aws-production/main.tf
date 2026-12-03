@@ -31,7 +31,7 @@ output "differently_tool" {
 
 # database: Amazon RDS for MySQL 8.4, db.m7g.large, 50 GiB, standby in a second zone, backups kept 14 days
 resource "aws_security_group" "database" {
-  name        = "acme-openwork-database"
+  name        = "acme-prod-openwork-database"
   description = "MySQL for openwork, from the cluster nodes only"
   vpc_id      = "vpc-0abc"
 }
@@ -50,7 +50,7 @@ module "database" {
   source  = "terraform-aws-modules/rds/aws"
   version = "7.2.2"
 
-  identifier                 = "acme-openwork-database"
+  identifier                 = "acme-prod-openwork-database"
   engine                     = "mysql"
   engine_version             = "8.4"
   family                     = "mysql8.4"
