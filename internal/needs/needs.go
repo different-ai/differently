@@ -18,6 +18,7 @@ import (
 	"io"
 	"regexp"
 	"sort"
+	"strings"
 )
 
 // Profiles a stack may choose. A recipe gives every override a value in each
@@ -200,8 +201,8 @@ func (r Request) validate() error {
 	for _, v := range []struct{ name, value string }{
 		{"installation", r.Installation}, {"stack", r.Stack}, {"target", r.Target.Name},
 	} {
-		if !nameRE.MatchString(v.value) {
-			return refuse("", "The %s name %q must be lower-case letters, digits and hyphens, starting with a letter.", v.name, v.value)
+		if !nameRE.MatchString(v.value) || strings.Contains(v.value, "--") {
+			return refuse("", "The %s name %q must be lower-case letters, digits and single hyphens, starting with a letter.", v.name, v.value)
 		}
 	}
 	// What reaches the generated files and the command lines is checked
