@@ -25,7 +25,7 @@ type consoleStackEngine interface {
 	Plan(ctx context.Context, f *consoleStackFile, e consoleStackEntry) (consoleStackPlan, error)
 	// Apply does what Plan said, reporting each step as it starts and ends.
 	// A *consoleStackFailure says what to do and what is still running.
-	Apply(ctx context.Context, f *consoleStackFile, e consoleStackEntry, report func(step, state, detail string)) error
+	Apply(ctx context.Context, f *consoleStackFile, e consoleStackEntry, p consoleStackPlan, report func(step, state, detail string)) error
 }
 
 // The steps of an apply, in the order they run.
@@ -194,7 +194,8 @@ type consoleStackItem struct {
 // consoleStackPlan is the review: what will happen, in plain words, with
 // the engine's own output beside it.
 type consoleStackPlan struct {
-	Stack string `json:"stack"`
+	item  *planned // executable steps from this specific review
+	Stack string   `json:"stack"`
 	// ID names this plan of this file; apply runs only the plan it is given.
 	ID           string                `json:"id"`
 	Sample       bool                  `json:"sample,omitempty"`
@@ -585,11 +586,7 @@ func (s *sampleStackEngine) Plan(ctx context.Context, f *consoleStackFile, e con
 	return p, nil
 }
 
-func (s *sampleStackEngine) Apply(ctx context.Context, f *consoleStackFile, e consoleStackEntry, report func(step, state, detail string)) error {
-	p, err := s.Plan(ctx, f, e)
-	if err != nil {
-		return err
-	}
+func (s *sampleStackEngine) Apply(ctx context.Context, f *consoleStackFile, e consoleStackEntry, p consoleStackPlan, report func(step, state, detail string)) error {
 	done := map[string]string{
 		"cloud": "Created or already as reviewed.", "secrets": "One Secret written.", "snapshot": "Snapshot taken.",
 		"migration": "Migration finished.", "services": "Running " + e.Version + ".", "health": "Every service answers.",

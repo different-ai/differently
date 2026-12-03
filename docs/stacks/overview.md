@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **A desired end state, partly built.** This page says where deploying applications with Differently is going and why. Each piece is marked as merged, in an open pull request, or not built in [the status table](#status), dated 2026-12-02. Nothing on this page is in a release. |
+| Status | **A desired end state, partly built.** This page says where deploying applications with Differently is going and why. Each piece is marked as merged, in an open pull request, or not built in [the status table](#status), dated 2026-12-02. The December 2 tables record the review before integration. The [RC.3 changelog](https://github.com/different-ai/differently/blob/pre-release/CHANGELOG.md) and [deployment guide](deploy.md) describe the candidate. |
 | Checked on | A local Kubernetes cluster (kind) with a test chart of public images, and on kind the cluster's ingress together with a chart that uses it. **No application has been deployed to a real cloud this way, no database has been created in a real cloud account by `differently apply`, and OpenWork has not been deployed this way.** |
 
 Differently places and governs sandboxes. It is being grown to deploy the

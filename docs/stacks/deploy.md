@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Built: `differently diff` and `differently apply` deploy a stack from a chart that meets [the chart contract](chart-contract.md), with its database in a container in the cluster, one you already run, or one the cloud's own service runs (MySQL on AWS, Google Cloud and Azure, Redis on AWS), with a snapshot before each update. An application that starts sandboxes gets a project of its own on this installation and one key for it, and a chart may read more than one Secret. Not built: removing a stack. [The list](#what-is-not-built). |
+| Status | Built: `differently diff` and `differently apply` deploy a stack from a chart that meets [the chart contract](chart-contract.md), with its database in a container in the cluster, one you already run, or one the cloud's own service runs (MySQL, PostgreSQL and Redis on AWS, Google Cloud and Azure), with a snapshot before each update. An application that starts sandboxes gets a project of its own on this installation and one key for it, and a chart may read more than one Secret. Not built: removing a stack. [The list](#what-is-not-built). |
 | Checked on | A real Kubernetes cluster (kind 1.37, Helm 4.2.3) on 2026-12-02 and in CI, with `make stacks-check`: install, repeat, value change, update, a failed migration, a refused update, an existing database, a generated key replaced or refused, and a cache container with its password. The chart was a test chart of public images. **A database on a cloud was tested only against fakes** of the Terraform tool and the AWS CLI: nothing was created in a real account from `differently apply`, and reading the network of a Google Cloud or Azure cluster has no test at all. A private registry was tested against a fake of Helm's sign-in and pull only, and the ingress values against a fake cluster: no certificate was issued and no name was served. **Sandboxes for an application** were tested against an in-process control plane and a fake cluster, and by `make stacks-check` on a real cluster, where the key written into the Secret created a sandbox on the development pool; it has not run against a production installation. OpenWork's own chart has not been deployed this way. |
 
 A **stack** is an application that runs beside the sandboxes: its services,
@@ -251,10 +251,10 @@ like any other; its keys are then written empty and no server is asked.
 ## A database on your cloud
 
 With the `small` or `production` profile, a need is met by the cloud's own
-service on the stack's `target`: Amazon RDS for MySQL, Cloud SQL for MySQL
-or Azure Database for MySQL, and ElastiCache for Redis on AWS. There is no
-recipe yet for PostgreSQL, or for Redis on Google Cloud and Azure; `diff`
-says so.
+service on the stack's `target`. MySQL and PostgreSQL use Amazon RDS, Cloud
+SQL or Azure Database. Redis uses ElastiCache on AWS, Memorystore for
+Valkey on Google Cloud or Azure Managed Redis. The recipes have been
+tested with local tools and fakes. Live account verification is still open.
 
 ```text
 + stack/notes
@@ -511,7 +511,6 @@ cluster.
 
 | Not built | What happens today |
 |---|---|
-| PostgreSQL anywhere, Redis on Google Cloud and Azure | `diff` says there is no recipe. Use `existing:`. |
 | The Entra tenant of an Azure target | The Azure CLI's current tenant is used. |
 | A second stack with a managed MySQL in one Azure resource group, on a cluster Differently did not create | The zone comes from a cluster `differently cloud apply` created. On another cluster each stack creates the private DNS zone itself, and a resource group holds one, so the second `apply` fails at the zone. |
 | A bucket for the application (a need of type `objectStorage`) | A description may declare it and `differently chart check` checks it. `apply` refuses the stack: no bucket is created and none can be given yet. Azure Blob Storage does not speak the S3 protocol, which the managed path has to settle. |

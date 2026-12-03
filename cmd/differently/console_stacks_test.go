@@ -464,7 +464,7 @@ func TestAStackIsNamedAndAddedByTheLoadersRules(t *testing.T) {
 	c, base, file := stackConsole(t, strings.Replace(notesTargets, "  notes:", "  Open.Work:", 1)+dir+"\n", nil)
 	st, _ := getStacks(t, c, base)
 	_, loadErr := manifest.Load(file)
-	const rule = "lower-case letters, digits and hyphens, starting with a letter, at most 40 characters"
+	const rule = "lower-case letters, digits and hyphens, starting with a letter and ending with a letter or digit, 2 to 40 characters"
 	if loadErr == nil || !strings.Contains(loadErr.Error(), rule) || !strings.Contains(st.Stacks[0].Problem, rule) {
 		t.Fatalf("the page says %q, the loader %v", st.Stacks[0].Problem, loadErr)
 	}
@@ -663,7 +663,7 @@ func TestTheOpenWorkExampleReadsTheSameOnThePageAndInDiff(t *testing.T) {
 		t.Fatal(err)
 	}
 	dep := d.Plan("openwork", m.Stacks["openwork"])
-	if len(s.Needs) != len(dep.Needs) || len(s.Needs) != 2 {
+	if len(s.Needs) != len(dep.Needs) || len(s.Needs) != 3 {
 		t.Fatalf("the page has %d needs, the planner %d", len(s.Needs), len(dep.Needs))
 	}
 	for _, n := range dep.Needs {
@@ -677,19 +677,40 @@ func TestTheOpenWorkExampleReadsTheSameOnThePageAndInDiff(t *testing.T) {
 	if cache := needOf(t, s, "cache"); cache.State != needUnused || !cache.Optional {
 		t.Errorf("cache = %+v", cache)
 	}
-	if len(s.Inputs) != 2 || s.Inputs[0].Name != "address" || s.Inputs[1].Name != "adminEmail" || s.Inputs[1].Help == "" {
-		t.Errorf("inputs = %+v", s.Inputs)
+	if sb := needOf(t, s, "sandboxes"); sb.How != chart.Provided || sb.Summary == "" {
+		t.Errorf("sandboxes = %+v", sb)
 	}
-	if len(s.Parts) != 1 || s.Parts[0].Name != "gateway" || s.Parts[0].On || s.Parts[0].Description == "" {
-		t.Errorf("parts = %+v", s.Parts)
+	eff := d.With(dep.Parts)
+	if len(s.Inputs) != len(eff.Inputs) || len(s.Parts) != 5 {
+		t.Fatalf("inputs %v, parts %v", s.Inputs, s.Parts)
 	}
-	if len(s.Secrets) != len(dep.Keys) || len(s.Problems) != len(dep.Problems) {
-		t.Errorf("keys %d and %d, problems %v and %v", len(s.Secrets), len(dep.Keys), s.Problems, dep.Problems)
+	for _, part := range s.Parts {
+		if !part.On || part.Description == "" {
+			t.Errorf("part = %+v", part)
+		}
+	}
+	var keys int
+	for _, secret := range dep.AllSecrets() {
+		keys += len(secret.Keys)
+	}
+	if len(s.Secrets) != keys || len(s.Problems) != len(dep.Problems) {
+		t.Errorf("keys %d and %d, problems %v and %v", len(s.Secrets), keys, s.Problems, dep.Problems)
 	}
 
-	// A part adds its keys; an optional need is turned on by naming it.
+	// Start from the small install to check the gateway can also be enabled
+	// from the page and adds exactly its two keys to the main Secret.
+	small := mustRead(t, "../../examples/stacks/openwork/install/accept/differently.yaml")
+	smallWithDescription := strings.Replace(string(small), "    release:", "    description: ./stack.yaml\n    release:", 1)
+	if err := os.WriteFile(file, []byte(smallWithDescription), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, _ = getStacks(t, c, base)
+	initialKeys := len(st.Stacks[0].Secrets)
+	if len(st.Stacks[0].Inputs) != 2 || st.Stacks[0].Inputs[0].Name != "address" || st.Stacks[0].Inputs[1].Name != "adminEmail" || st.Stacks[0].Inputs[1].Help == "" {
+		t.Errorf("inputs = %+v", st.Stacks[0].Inputs)
+	}
 	code, text, st := setStack(t, c, base, "openwork", st, []string{"parts"}, []string{"gateway"})
-	if code != 200 || !st.Stacks[0].Parts[0].On || len(st.Stacks[0].Secrets) != len(dep.Keys)+2 {
+	if code != 200 || len(st.Stacks[0].Secrets) != initialKeys+2 {
 		t.Fatalf("turning the gateway on: %d %s", code, text)
 	}
 	if code, text, st = setStack(t, c, base, "openwork", st, []string{"needs", "cache", "existing"}, "env:OPENWORK_REDIS_URL"); code != 200 {
@@ -728,5 +749,26 @@ func TestStacksPageHoldsNamesToApplysRule(t *testing.T) {
 	}
 	if manifest.StackNameProblem("openwork-eu2") != "" || manifest.StackNameProblem("x"+strings.Repeat("y", 39)) != "" {
 		t.Error("a valid name was refused")
+	}
+}
+
+func TestConsoleReviewsSandboxNeedAgainstItsConnection(t *testing.T) {
+	needHelm(t)
+	server := realServer(t)
+	newFakeCluster(t, "lab")
+	file := setup(t, stackFile(notesChart(t), withRunner))
+	a, base := startLocalConsole(t, settings{URL: server.BaseURL, APIKey: server.APIKey})
+	a.setupFile = file
+	c := signedIn(t, a, base)
+	p := consoleReview(t, c, base, "notes")
+	if !strings.Contains(p.Raw, "this installation has no template python") {
+		t.Fatalf("review before the template exists: %s", p.Raw)
+	}
+	// The stack page deploys one application. Creating a template is a
+	// separate installation change, even when the same file declares it.
+	mustCLI(t, "apply", "-f", setup(t, "version: 2\ninstallation: acme\n"+pythonTemplate))
+	p = consoleReview(t, c, base, "notes")
+	if len(p.Refusals) != 0 || !strings.Contains(p.Raw, "stack-notes-sandboxes") {
+		t.Fatalf("review with the template: %s", p.Raw)
 	}
 }

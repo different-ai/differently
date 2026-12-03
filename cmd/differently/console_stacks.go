@@ -41,11 +41,12 @@ const stackEngineEnv = "DIFFERENTLY_STACKS_ENGINE"
 
 // eng is the engine: the code `differently diff` and `apply` run, unless
 // the sample was asked for.
-func (s *consoleStacks) eng() consoleStackEngine {
+func (a *localConsole) stackEngine() consoleStackEngine {
+	s := &a.stacks
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.engine == nil {
-		s.engine = &chartStackEngine{progress: s.progress}
+		s.engine = &chartStackEngine{progress: s.progress, client: a.client}
 		if os.Getenv(stackEngineEnv) == "sample" {
 			s.engine = &sampleStackEngine{Pause: 900 * time.Millisecond}
 		}
@@ -127,7 +128,7 @@ func (a *localConsole) stackView(ctx context.Context, f *consoleStackFile, e con
 	if t, ok := f.Targets[e.Target]; ok {
 		v.TargetDetail = targetDetail(t)
 	}
-	v.consoleStackDescription = a.stacks.eng().Describe(ctx, f, e)
+	v.consoleStackDescription = a.stackEngine().Describe(ctx, f, e)
 	v.Run = a.stacks.run(e.Name)
 	return v
 }
@@ -442,7 +443,7 @@ func (a *localConsole) reviewStack(ctx context.Context, f *consoleStackFile, e c
 	if e.Problem != "" {
 		refusals = append(refusals, consoleStackRefusal{"The stack's entry cannot be read.", e.Problem})
 	}
-	p, err := a.stacks.eng().Plan(ctx, f, e)
+	p, err := a.stackEngine().Plan(ctx, f, e)
 	if err != nil {
 		return p, err
 	}
@@ -612,7 +613,7 @@ func (a *localConsole) stackRoutes(mux *http.ServeMux) {
 			refuseJSON(w, http.StatusBadRequest, "name the changes to write")
 			return
 		}
-		d := a.stacks.eng().Describe(r.Context(), f, e)
+		d := a.stackEngine().Describe(r.Context(), f, e)
 		var edits []stackChange
 		for _, c := range req.Changes {
 			more, err := checkStackChange(f, d, c)
@@ -630,7 +631,7 @@ func (a *localConsole) stackRoutes(mux *http.ServeMux) {
 					return err
 				}
 			}
-			return stackEntryProblem(r.Context(), a.stacks.eng(), f, e, entry, edits)
+			return stackEntryProblem(r.Context(), a.stackEngine(), f, e, entry, edits)
 		})
 		if err != nil {
 			code := http.StatusBadRequest
@@ -747,9 +748,9 @@ func (a *localConsole) stackRoutes(mux *http.ServeMux) {
 		if ctx == nil {
 			ctx = context.Background()
 		}
-		engine := a.stacks.eng()
+		engine := a.stackEngine()
 		go func() {
-			err := engine.Apply(ctx, f, e, func(step, state, detail string) { a.stacks.report(run, step, state, detail) })
+			err := engine.Apply(ctx, f, e, p, func(step, state, detail string) { a.stacks.report(run, step, state, detail) })
 			a.stacks.finish(run, err)
 		}()
 		writeLocalJSON(w, a.stacks.run(p.Stack))
