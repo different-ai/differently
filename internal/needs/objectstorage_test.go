@@ -28,7 +28,7 @@ func TestRenderObjectStorageOnAWS(t *testing.T) {
 	}
 	// The names carry the target, and the bucket's the account: the same
 	// stack on a second target, or in a second account, is another bucket.
-	if n.Creates[0].Name != "acme-openwork-files-prod-123456789012" || n.Creates[len(n.Creates)-1].Name != "acme-openwork-files-prod" {
+	if n.Creates[0].Name != "acme-prod-openwork-files-123456789012" || n.Creates[len(n.Creates)-1].Name != "acme-prod-openwork-files" {
 		t.Errorf("creates %+v", n.Creates)
 	}
 	other := bucketRequest()
@@ -56,14 +56,14 @@ func TestRenderObjectStorageOnAWS(t *testing.T) {
 	}
 	main := regexp.MustCompile(` +=`).ReplaceAllString(string(files[mainFile]), " =")
 	for _, want := range []string{
-		`bucket = "acme-openwork-files-prod-123456789012"`,
+		`bucket = "acme-prod-openwork-files-123456789012"`,
 		`force_destroy = false`,
 		`block_public_acls = true`, `block_public_policy = true`, `ignore_public_acls = true`, `restrict_public_buckets = true`,
 		`object_ownership = "BucketOwnerEnforced"`,
 		`sse_algorithm = "AES256"`,
 		`"aws:SecureTransport" = "false"`,
 		`noncurrent_days = 30`,
-		`name = "acme-openwork-files-prod"`,
+		`name = "acme-prod-openwork-files"`,
 		`Resource = aws_s3_bucket.files.arn`,
 		`Resource = "${aws_s3_bucket.files.arn}/*"`,
 	} {
@@ -130,19 +130,19 @@ func TestNewAccessKeyReplacesTheOnesBefore(t *testing.T) {
 	req := bucketRequest()
 	req.Target.CLIProfile = "acme"
 
-	ids, err := e.AccessKeys(t.Context(), req, "acme-openwork-files-prod")
+	ids, err := e.AccessKeys(t.Context(), req, "acme-prod-openwork-files")
 	if err != nil || strings.Join(ids, ",") != "AKIAOLD1" {
 		t.Fatalf("active keys %v, %v", ids, err)
 	}
-	id, secret, err := e.NewAccessKey(t.Context(), req, "acme-openwork-files-prod")
+	id, secret, err := e.NewAccessKey(t.Context(), req, "acme-prod-openwork-files")
 	if err != nil || id != "AKIANEW" || secret != "wJalrNewSecret" {
 		t.Fatalf("new key %q, %v", id, err)
 	}
 	log := calls(t, dir)
 	for _, want := range []string{
-		"aws iam delete-access-key --user-name acme-openwork-files-prod --access-key-id AKIAOLD1 --region eu-west-1 --profile acme",
-		"aws iam delete-access-key --user-name acme-openwork-files-prod --access-key-id AKIAOLD2",
-		"aws iam create-access-key --user-name acme-openwork-files-prod --output json",
+		"aws iam delete-access-key --user-name acme-prod-openwork-files --access-key-id AKIAOLD1 --region eu-west-1 --profile acme",
+		"aws iam delete-access-key --user-name acme-prod-openwork-files --access-key-id AKIAOLD2",
+		"aws iam create-access-key --user-name acme-prod-openwork-files --output json",
 	} {
 		if !strings.Contains(log, want) {
 			t.Errorf("the calls lack %q:\n%s", want, log)
@@ -154,11 +154,11 @@ func TestNewAccessKeyReplacesTheOnesBefore(t *testing.T) {
 
 	// An answer that is not a key never repeats what it held.
 	put(t, dir, "new-access-key", `{"AccessKey":{"SecretAccessKey":"wJalrHalf"}}`)
-	if _, _, err := e.NewAccessKey(t.Context(), req, "acme-openwork-files-prod"); err == nil || strings.Contains(err.Error(), "wJalrHalf") {
+	if _, _, err := e.NewAccessKey(t.Context(), req, "acme-prod-openwork-files"); err == nil || strings.Contains(err.Error(), "wJalrHalf") {
 		t.Errorf("err = %v", err)
 	}
 	put(t, dir, "fail-iam-create-access-key", "An error occurred (ExpiredToken) when calling the CreateAccessKey operation")
-	if _, _, err := e.NewAccessKey(t.Context(), req, "acme-openwork-files-prod"); err == nil || !strings.Contains(err.Error(), "aws sso login --profile acme") {
+	if _, _, err := e.NewAccessKey(t.Context(), req, "acme-prod-openwork-files"); err == nil || !strings.Contains(err.Error(), "aws sso login --profile acme") {
 		t.Errorf("signed out: %v", err)
 	}
 }

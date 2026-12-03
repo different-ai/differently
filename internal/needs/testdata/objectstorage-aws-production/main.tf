@@ -34,7 +34,7 @@ data "aws_partition" "files" {
 }
 
 resource "aws_s3_bucket" "files" {
-  bucket = "acme-openwork-files-prod-123456789012"
+  bucket = "acme-prod-openwork-files-123456789012"
   # Off, Terraform refuses to delete a bucket that holds objects.
   force_destroy = false
 }
@@ -122,7 +122,7 @@ resource "aws_s3_bucket_policy" "files" {
 
 # The application's identity. Its access key is made at apply and is not in this file or in state.
 resource "aws_iam_user" "files" {
-  name = "acme-openwork-files-prod"
+  name = "acme-prod-openwork-files"
   # Removing the user removes its access key, which Terraform did not make.
   force_destroy = true
 }

@@ -174,12 +174,12 @@ func (c *bucketCloud) Run(ctx context.Context, cmd needs.Command) ([]byte, []byt
 	case has("tofu show -json") && !applied:
 		note()
 		return []byte(`{"resource_changes":[
-			{"address":"aws_s3_bucket.files","mode":"managed","type":"aws_s3_bucket","name":"files","change":{"actions":["create"],"after":{"bucket":"acme-notes-files-prod-123456789012"}}},
-			{"address":"aws_iam_user.files","mode":"managed","type":"aws_iam_user","name":"files","change":{"actions":["create"],"after":{"name":"acme-notes-files-prod"}}}]}`), nil, nil
+			{"address":"aws_s3_bucket.files","mode":"managed","type":"aws_s3_bucket","name":"files","change":{"actions":["create"],"after":{"bucket":"acme-prod-notes-files-123456789012"}}},
+			{"address":"aws_iam_user.files","mode":"managed","type":"aws_iam_user","name":"files","change":{"actions":["create"],"after":{"name":"acme-prod-notes-files"}}}]}`), nil, nil
 	case has("tofu output -json") && applied:
 		note()
-		return []byte(`{"differently_tool":{"value":"tofu"},"files":{"value":{"bucket":"acme-notes-files-prod-123456789012","region":"eu-west-1",
-			"endpoint":"https://s3.eu-west-1.amazonaws.com","user":"acme-notes-files-prod"}}}`), nil, nil
+		return []byte(`{"differently_tool":{"value":"tofu"},"files":{"value":{"bucket":"acme-prod-notes-files-123456789012","region":"eu-west-1",
+			"endpoint":"https://s3.eu-west-1.amazonaws.com","user":"acme-prod-notes-files"}}}`), nil, nil
 	case has("iam list-access-keys"):
 		note()
 		var meta []string
@@ -216,8 +216,8 @@ func TestAManagedBucketIsCreatedAndItsKeyKeptInTheSecret(t *testing.T) {
 	out := mustCLI(t, "diff", "-f", file)
 	for _, want := range []string{
 		"files: Amazon S3 bucket, private, encrypted, old versions kept 7 days, one access key for this bucket only",
-		"needs.files: + aws_s3_bucket acme-notes-files-prod-123456789012",
-		"needs.files: + aws_iam_user acme-notes-files-prod",
+		"needs.files: + aws_s3_bucket acme-prod-notes-files-123456789012",
+		"needs.files: + aws_iam_user acme-prod-notes-files",
 		"values.storage.bucket = (from the need, read at apply)",
 	} {
 		if !strings.Contains(out, want) {
@@ -227,7 +227,7 @@ func TestAManagedBucketIsCreatedAndItsKeyKeptInTheSecret(t *testing.T) {
 	if cloud.made != 0 || cloud.did("tofu apply") != 0 || len(f.applied) != 0 {
 		t.Fatalf("diff changed something: %v", cloud.ran)
 	}
-	for _, want := range []string{`bucket = "acme-notes-files-prod-123456789012"`, `name = "acme-notes-files-prod"`} {
+	for _, want := range []string{`bucket = "acme-prod-notes-files-123456789012"`, `name = "acme-prod-notes-files"`} {
 		if !strings.Contains(strings.Join(strings.Fields(cloud.planned), " "), want) {
 			t.Errorf("the rendered files lack %s", want)
 		}
@@ -245,7 +245,7 @@ func TestAManagedBucketIsCreatedAndItsKeyKeptInTheSecret(t *testing.T) {
 		t.Errorf("the Secret's keys = %q", secret["S3_ACCESS_KEY_ID"])
 	}
 	storage, _ := f.release["storage"].(map[string]any)
-	if storage["endpoint"] != "https://s3.eu-west-1.amazonaws.com" || storage["bucket"] != "acme-notes-files-prod-123456789012" || storage["region"] != "eu-west-1" || storage["pathStyle"] != false {
+	if storage["endpoint"] != "https://s3.eu-west-1.amazonaws.com" || storage["bucket"] != "acme-prod-notes-files-123456789012" || storage["region"] != "eu-west-1" || storage["pathStyle"] != false {
 		t.Errorf("values.storage = %v", storage)
 	}
 	for _, text := range append([]string{out, errOut, fmt.Sprint(f.release), cloud.planned}, append(f.ran, cloud.ran...)...) {

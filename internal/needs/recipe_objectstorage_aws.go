@@ -68,8 +68,8 @@ func init() {
 			}
 			return strings.Join(parts, ", ") + ", one access key for this bucket only"
 		},
-		// creates is given the name with the target and the account in it
-		// by createsFor below; the shared name alone would collide.
+		// resolveNeed gives the bucket resources the name with the account in
+		// it; the shared name alone could collide with another account's.
 		creates: func(name string) []Resource {
 			return []Resource{
 				{Type: "aws_s3_bucket", Name: name, Billed: true},
@@ -98,17 +98,17 @@ func init() {
 	})
 }
 
-// awsBucketName is the bucket of a role. Bucket names are global, so the
-// account is part of it; the target is too, so the same stack on two targets
-// of one account gets two buckets.
+// awsBucketName is the bucket of a role: the name every recipe gives a
+// role's resources (installation, target, stack, role), and the account,
+// because bucket names are global.
 func awsBucketName(req Request, role string) string {
-	return shorten(req.Installation+"-"+req.Stack+"-"+role+"-"+req.Target.Name+"-"+req.Target.Account, s3BucketNameLimit)
+	return shorten(resourceName(req, role)+"-"+req.Target.Account, s3BucketNameLimit)
 }
 
-// awsBucketUser is the IAM user of a role. IAM names are per account, not
-// per region, so the target is part of it.
+// awsBucketUser is the IAM user of a role. IAM names are per account, and the
+// shared name already carries the target.
 func awsBucketUser(req Request, role string) string {
-	return shorten(req.Installation+"-"+req.Stack+"-"+role+"-"+req.Target.Name, iamUserNameLimit)
+	return shorten(resourceName(req, role), iamUserNameLimit)
 }
 
 func renderObjectStorageAWS(w *hcl, c renderContext) {

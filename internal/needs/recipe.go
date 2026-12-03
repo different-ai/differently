@@ -214,12 +214,11 @@ func resolveNeed(req Request, role string) (ResolvedNeed, error) {
 	out.Summary = r.summary(vals, version)
 	out.Creates = r.creates(resourceName(req, role))
 	if n.Type == ObjectStorage {
-		// A bucket's name is global and an IAM user's is per account: both
-		// carry the target, and the bucket the account.
-		out.Creates = r.creates(awsBucketName(req, role))
+		// A bucket's name is global, so the bucket's resources also carry the
+		// account; the IAM user keeps the shared name.
 		for i := range out.Creates {
-			if strings.HasPrefix(out.Creates[i].Type, "aws_iam_") {
-				out.Creates[i].Name = awsBucketUser(req, role)
+			if strings.HasPrefix(out.Creates[i].Type, "aws_s3_") {
+				out.Creates[i].Name = awsBucketName(req, role)
 			}
 		}
 	}
