@@ -77,6 +77,9 @@ type recipe struct {
 	check   func(v values, at string) error
 	summary func(v values, version string) string
 	creates func(name string) []Resource
+	// name is the name the role's resources share, for a recipe whose cloud
+	// allows fewer or more characters than resourceName gives.
+	name func(req Request, role string) string
 	// render writes the role's part of main.tf.
 	render func(w *hcl, c renderContext)
 	// providers are the required_providers entries the recipe needs.
@@ -152,7 +155,7 @@ func resolveNeed(req Request, role string) (ResolvedNeed, error) {
 		if len(n.Overrides) > 0 {
 			return out, refuse("Remove them, or set `provider: managed`.", "%s: the bundled %s takes no overrides (%s).", at, n.Type, strings.Join(sortedKeys(n.Overrides), ", "))
 		}
-		if n.Type == "mysql" && req.Profile != ProfileEvaluation {
+		if isDatabase(n.Type) && req.Profile != ProfileEvaluation {
 			return out, refuse("Choose `provider: managed`, or `existing:` for one you already run.", "%s: the bundled database has no backups, so it is not offered for the %s profile.", at, req.Profile)
 		}
 		return out, nil
@@ -212,13 +215,22 @@ func resolveNeed(req Request, role string) (ResolvedNeed, error) {
 	out.Fixed = r.fixed
 	out.Irreversible = r.irreversible
 	out.Summary = r.summary(vals, version)
-	out.Creates = r.creates(resourceName(req, role))
+	out.Creates = r.creates(r.nameOf(req, role))
+	if n.Type == ObjectStorage {
+		// A bucket's name is global, so the bucket's resources also carry the
+		// account; the IAM user keeps the shared name.
+		for i := range out.Creates {
+			if strings.HasPrefix(out.Creates[i].Type, "aws_s3_") {
+				out.Creates[i].Name = awsBucketName(req, role)
+			}
+		}
+	}
 	return out, nil
 }
 
 // checkCombination refuses values that are each valid and cannot go together.
 func (r *recipe) checkCombination(v values, at string) error {
-	if _, has := v["backupDays"]; has && r.need == "mysql" && v.num("backupDays") == 0 {
+	if _, has := v["backupDays"]; has && isDatabase(r.need) && v.num("backupDays") == 0 {
 		return refuse("Use 1 or more.", "%s.backupDays: a managed database always keeps backups.", at)
 	}
 	return nil
@@ -299,6 +311,24 @@ var credentialRefRE = regexp.MustCompile(`^(env:[A-Za-z_][A-Za-z0-9_]*|file:/.+|
 // stack two stacks on one target.
 func resourceName(req Request, role string) string {
 	return shorten(req.Installation+"-"+req.Target.Name+"-"+req.Stack+"-"+role, 60)
+}
+
+// nameOf is the name a role's resources share under this recipe.
+func (r *recipe) nameOf(req Request, role string) string {
+	if r.name != nil {
+		return r.name(req, role)
+	}
+	return resourceName(req, role)
+}
+
+// nameWithin is resourceName for a cloud whose limit is not 60 characters.
+func nameWithin(req Request, role string, limit int) string {
+	return shorten(req.Installation+"-"+req.Target.Name+"-"+req.Stack+"-"+role, limit)
+}
+
+// isDatabase reports whether a need type holds data that must be backed up.
+func isDatabase(needType string) bool {
+	return needType == "mysql" || needType == "postgres"
 }
 
 func contains(list []string, s string) bool {

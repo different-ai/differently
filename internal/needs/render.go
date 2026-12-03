@@ -119,7 +119,7 @@ func renderFiles(req Request, res Resolution) (map[string][]byte, error) {
 		for name, pin := range r.providers {
 			providers[name] = pin
 		}
-		contexts = append(contexts, renderContext{req: req, role: n.Role, need: n, name: resourceName(req, n.Role), recipe: r, version: n.Version})
+		contexts = append(contexts, renderContext{req: req, role: n.Role, need: n, name: r.nameOf(req, n.Role), recipe: r, version: n.Version})
 	}
 
 	if len(contexts) == 0 {
@@ -168,6 +168,12 @@ func renderFiles(req Request, res Resolution) (map[string][]byte, error) {
 		w.raw(w.indent() + "features {}\n")
 		w.close()
 		w.blank()
+		if _, ok := providers["azapi"]; ok {
+			w.open(`provider "azapi"`)
+			w.attr("subscription_id", req.Target.Account)
+			w.close()
+			w.blank()
+		}
 	case "gcp":
 		for _, name := range []string{"google", "google-beta"} {
 			if _, ok := providers[name]; !ok {

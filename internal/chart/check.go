@@ -255,9 +255,9 @@ type checker struct {
 	rendered []string
 
 	// What the renders saw, for the summaries.
-	keysRead, services, containers int
-	byTag, byDigest                map[string]bool
-	migrations                     map[string]bool
+	keysRead, secretsRead, services, containers int
+	byTag, byDigest                             map[string]bool
+	migrations                                  map[string]bool
 }
 
 // trace is a made-up value that must appear somewhere in what the chart
@@ -420,8 +420,12 @@ func (k *checker) values(eff *Description, profile string, parts []string, on st
 			setPath(values, b.Value, name == on)
 		}
 	}
-	if pathForm.MatchString(d.Secret.Value) {
-		setPath(values, d.Secret.Value, secretName)
+	for _, cs := range checkedSecrets(eff) {
+		for _, path := range cs.paths {
+			if pathForm.MatchString(path) {
+				setPath(values, path, cs.name)
+			}
+		}
 	}
 	if in := d.Ingress; in != nil {
 		if pathForm.MatchString(in.Class) {
@@ -480,6 +484,12 @@ func made(d *Description, s Source) (value any, traced string) {
 		case "endpoint":
 			v := "https://" + strings.ToLower(s.Need) + ".check.internal"
 			return v, v
+		case "url":
+			// Only a sandboxes need gives its address as a chart value.
+			v := "https://" + strings.ToLower(s.Need) + ".check.example.com"
+			return v, v
+		case "pathStyle":
+			return true, ""
 		case "database", "organization", "project", "template", "bucket", "region":
 			v := "check-" + strings.ToLower(s.Need) + "-" + s.Field
 			return v, v
@@ -515,60 +525,103 @@ func hasPath(m map[string]any, path string) bool {
 	return ok
 }
 
-// secret is item 1: with the Secret's name given, every key comes from that
-// Secret and the chart renders none of its own holding them.
+// checkedSecret is one Secret of the description as the check renders it:
+// the made-up name it gave the chart, and the keys the chart should read.
+type checkedSecret struct {
+	// where is the description's field: secret, or secrets.NAME.
+	where, name string
+	paths       []string
+	keys        map[string]Source
+}
+
+// checkedSecrets are the description's Secrets with the parts given on: the
+// main one first.
+func checkedSecrets(eff *Description) []checkedSecret {
+	out := []checkedSecret{{"secret", secretName, eff.Secret.paths(), eff.Secret.Keys}}
+	for _, id := range sortedKeys(eff.Secrets) {
+		out = append(out, checkedSecret{"secrets." + id, secretName + "-" + id, eff.Secrets[id].paths(), eff.Secrets[id].Keys})
+	}
+	return out
+}
+
+// secret is item 1: with each Secret's name given, every key comes from
+// that Secret and the chart renders none of its own holding them.
 func (k *checker) secret(label string, eff *Description, objects []object, ws []workload) {
-	value := k.d.Secret.Value
-	if !pathForm.MatchString(value) {
+	if !pathForm.MatchString(k.d.Secret.Value) {
 		k.c.unchecked[1] = "the description names no chart value for the Secret's name"
 		return
 	}
-	declared := eff.Secret.Keys
+	all := checkedSecrets(eff)
+	given := map[string]string{} // made-up name to the description's field
+	declared := map[string]bool{}
+	for _, cs := range all {
+		given[cs.name] = cs.where
+		for key := range cs.keys {
+			declared[key] = true
+		}
+	}
 	rendered := map[string]bool{}
 	for _, o := range objects {
 		if o.Kind != "Secret" {
 			continue
 		}
 		rendered[o.Name] = true
-		if o.Name == secretName {
-			k.c.problem(1, label, "the chart renders a Secret with the name it was given in %s; it must leave an existing Secret alone", value)
+		if where, ok := given[o.Name]; ok {
+			k.c.problem(1, label, "the chart renders a Secret with the name it was given in %s.value; it must leave an existing Secret alone", where)
 			continue
 		}
 		var held []string
 		for _, key := range secretKeys(o) {
-			if _, ok := declared[key]; ok {
+			if declared[key] {
 				held = append(held, key)
 			}
 		}
 		if len(held) > 0 {
-			k.c.problem(1, label, "with %s set the chart still renders its own Secret %s holding %s, so secret values would have to be in the chart's values", value, o.Name, strings.Join(held, ", "))
+			k.c.problem(1, label, "with %s set the chart still renders its own Secret %s holding %s, so secret values would have to be in the chart's values", k.d.Secret.Value, o.Name, strings.Join(held, ", "))
 		}
 	}
 
-	readers := 0
-	for _, w := range ws {
-		if contains(w.secrets(), secretName) {
-			readers++
-		}
-	}
-	if readers == 0 {
-		k.c.problem(1, label, "no pod reads the Secret named in %s: setting it changes nothing", value)
-		return
-	}
 	read, whole := 0, 0
-	for _, key := range sortedKeys(declared) {
-		found, named := false, false
+	for _, cs := range all {
+		value := strings.Join(cs.paths, ", ")
+		readers := 0
 		for _, w := range ws {
-			found = found || w.reads(secretName, key)
-			named = named || w.names(secretName, key)
+			if contains(w.secrets(), cs.name) {
+				readers++
+			}
 		}
-		if !found {
-			k.c.problem(1, label, "no pod reads %s from the Secret, though the description lists it", key)
+		if readers == 0 {
+			k.c.problem(1, label, "no pod reads the Secret named in %s: setting it changes nothing", value)
 			continue
 		}
-		read++
-		if !named {
-			whole++
+		for _, key := range sortedKeys(cs.keys) {
+			found, named := false, false
+			for _, w := range ws {
+				found = found || w.reads(cs.name, key)
+				named = named || w.names(cs.name, key)
+			}
+			if !found {
+				k.c.problem(1, label, "no pod reads %s from the Secret named in %s, though the description lists it", key, value)
+				continue
+			}
+			read++
+			if !named {
+				whole++
+			}
+		}
+		for _, w := range ws {
+			for _, ct := range w.all() {
+				for _, ref := range ct.Refs {
+					if _, ok := cs.keys[ref.Key]; ref.Secret == cs.name && !ok && !ref.Optional {
+						k.c.problem(1, label, "%s reads %s from the Secret named in %s and %s.keys does not list it, so the pod would not start", w, ref.Key, value, cs.where)
+					}
+				}
+				for _, key := range sortedKeys(cs.keys) {
+					if v := ct.Plain[key]; v != "" {
+						k.c.problem(1, label, "%s sets %s as a plain value in the manifest; it must come from the Secret", w, key)
+					}
+				}
+			}
 		}
 	}
 	if whole > 0 {
@@ -577,23 +630,29 @@ func (k *checker) secret(label string, eff *Description, objects []object, ws []
 	if read > k.keysRead {
 		k.keysRead = read
 	}
+	if len(all) > k.secretsRead {
+		k.secretsRead = len(all)
+	}
 	for _, w := range ws {
+		// A Secret nobody writes: a variable that must come from it keeps
+		// the pod from starting, so Helm would wait and then fail.
+		must := map[string]bool{}
 		for _, ct := range w.all() {
 			for _, ref := range ct.Refs {
-				if _, ok := declared[ref.Key]; ref.Secret == secretName && !ok && !ref.Optional {
-					k.c.problem(1, label, "%s reads %s from the Secret and the description does not list it, so the pod would not start", w, ref.Key)
-				}
-			}
-			for _, key := range sortedKeys(declared) {
-				if v := ct.Plain[key]; v != "" {
-					k.c.problem(1, label, "%s sets %s as a plain value in the manifest; it must come from the Secret", w, key)
+				if !ref.Optional {
+					must[ref.Secret] = true
 				}
 			}
 		}
 		for _, name := range w.secrets() {
-			if name != secretName && !rendered[name] {
-				k.c.note(1, label, "%s also reads Secret %s, which the chart does not create and the description does not mention", w, name)
+			if _, ok := given[name]; ok || rendered[name] {
+				continue
 			}
+			if must[name] {
+				k.c.problem(1, label, "%s must read Secret %s, which the chart does not create and the description does not describe, so the pod would not start: describe it under secrets with the chart value that takes its name", w, name)
+				continue
+			}
+			k.c.note(1, label, "%s also reads Secret %s, which the chart does not create and the description does not mention", w, name)
 		}
 		for _, name := range w.PullSecrets {
 			if !rendered[name] && name != pullSecretName {
@@ -870,6 +929,9 @@ func (k *checker) summaries() {
 	c := k.c
 	if k.d != nil {
 		c.summary[1] = fmt.Sprintf("%s read from the Secret named in %s", count(k.keysRead, "key"), k.d.Secret.Value)
+		if k.secretsRead > 1 {
+			c.summary[1] = fmt.Sprintf("%s read from %d Secrets, each named in a chart value", count(k.keysRead, "key"), k.secretsRead)
+		}
 		bundled := 0
 		for _, n := range k.d.with(sortedKeys(k.d.Parts)).Needs {
 			if n.Bundled != nil {

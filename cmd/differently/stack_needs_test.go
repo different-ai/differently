@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/manifest"
 	"github.com/different-ai/differently/internal/needs"
+	"github.com/different-ai/differently/internal/tfrun"
 )
 
 // fakeCloud stands for the Terraform tool and the AWS CLI as the needs
@@ -23,11 +25,15 @@ type fakeCloud struct {
 	bucket    bool
 	applied   bool
 	replace   bool // the next plan replaces the database
+	resize    bool // the next plan changes the database's size
 	ran       []string
 	snapshots []string
 	planned   string // the rendered main file the last plan saw
 	password  string // what the cloud keeps now; it may rotate it
 	drift     bool   // the plan made once the state bucket exists has one change more
+	// cluster is what the cluster's own state outputs, as differently cloud
+	// apply left it; empty when the cluster was made some other way.
+	cluster string
 }
 
 const fakePassword = "s3cret-kept-by-rds"
@@ -35,9 +41,11 @@ const fakePassword = "s3cret-kept-by-rds"
 func newFakeCloud(t *testing.T, f *fakeCluster) *fakeCloud {
 	t.Helper()
 	c := &fakeCloud{password: fakePassword}
-	old, oldFetch := toolRunner, fetchCertificate
-	t.Cleanup(func() { toolRunner, fetchCertificate = old, oldFetch })
+	old, oldFetch, oldInfra := toolRunner, fetchCertificate, infraTerraformRunner
+	t.Cleanup(func() { toolRunner, fetchCertificate, infraTerraformRunner = old, oldFetch, oldInfra })
 	toolRunner = c
+	// The cluster's own state is read with the same tool and cloud.
+	infraTerraformRunner = tfrunFake{c}
 	fetchCertificate = func(context.Context, string) (string, error) { return "-----BEGIN CERTIFICATE-----", nil }
 	// What `aws` says about the cluster's network.
 	f.cloud = func(command string) (string, error) {
@@ -54,6 +62,15 @@ func newFakeCloud(t *testing.T, f *fakeCluster) *fakeCloud {
 	}
 	return c
 }
+
+// tfrunFake hands the cluster engine's commands to the fake cloud.
+type tfrunFake struct{ c *fakeCloud }
+
+func (f tfrunFake) Run(ctx context.Context, cmd tfrun.Command) ([]byte, []byte, error) {
+	return f.c.Run(ctx, needs.Command(cmd))
+}
+
+func (f tfrunFake) LookPath(name string) (string, error) { return f.c.LookPath(name) }
 
 func (c *fakeCloud) LookPath(name string) (string, error) {
 	if name == "terraform" {
@@ -95,6 +112,9 @@ func (c *fakeCloud) Run(_ context.Context, cmd needs.Command) ([]byte, []byte, e
 		case c.replace:
 			return []byte(`{"resource_changes":[{"address":"module.database.aws_db_instance.this[0]","mode":"managed","type":"aws_db_instance","name":"this",
 				"change":{"actions":["delete","create"],"before":{"identifier":"acme-notes-database","engine_version":"8.4"},"after":{"identifier":"acme-notes-database","engine_version":"9.0"}}}]}`), nil, nil
+		case c.resize:
+			return []byte(`{"resource_changes":[{"address":"module.database.aws_db_instance.this[0]","mode":"managed","type":"aws_db_instance","name":"this",
+				"change":{"actions":["update"],"before":{"identifier":"acme-notes-database","instance_class":"db.t4g.medium"},"after":{"identifier":"acme-notes-database","instance_class":"db.m7g.large"}}}]}`), nil, nil
 		case c.applied:
 			return []byte(`{"resource_changes":[]}`), nil, nil
 		case c.drift && c.bucket:
@@ -110,8 +130,13 @@ func (c *fakeCloud) Run(_ context.Context, cmd needs.Command) ([]byte, []byte, e
 		if !c.bucket {
 			return nil, []byte("no state bucket"), errors.New("exit status 1")
 		}
-		c.applied = true
+		c.applied, c.resize = true, false
 		return nil, nil, nil
+	case has("tofu output -json") && strings.Contains(cmd.Dir, "differently-cluster-outputs-"):
+		if c.cluster == "" {
+			return []byte(`{}`), nil, nil
+		}
+		return []byte(c.cluster), nil, nil
 	case has("tofu output -json"):
 		if !c.applied {
 			return []byte(`{}`), nil, nil
@@ -346,6 +371,41 @@ func TestAnUpdateSnapshotsTheManagedDatabaseFirst(t *testing.T) {
 	}
 }
 
+// A change to the database itself, with the version as it was, gets a
+// snapshot first too: a new size restarts it, and a resize can go wrong.
+func TestAChangeToTheManagedDatabaseSnapshotsItFirst(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "differently-prod")
+	cloud := newFakeCloud(t, f)
+	file := setup(t, managedFile(notesChart(t), ""))
+	mustCLI(t, "apply", "-f", file)
+	mustCLI(t, "apply", "-f", file)
+	if len(cloud.snapshots) != 0 {
+		t.Fatalf("applying with nothing to change took a snapshot: %v", cloud.snapshots)
+	}
+
+	cloud.resize = true
+	applies := cloud.did("tofu apply")
+	mustCLI(t, "apply", "-f", file)
+	if len(cloud.snapshots) != 1 || cloud.did("tofu apply") != applies+1 {
+		t.Fatalf("snapshots = %v, applies %d → %d", cloud.snapshots, applies, cloud.did("tofu apply"))
+	}
+	// The snapshot came before the tool changed anything.
+	snapshot, apply := -1, -1
+	for i, line := range cloud.ran {
+		if strings.Contains(line, "rds create-db-snapshot") {
+			snapshot = i
+		}
+		if strings.Contains(line, "tofu apply") {
+			apply = i
+		}
+	}
+	if snapshot > apply {
+		t.Errorf("the snapshot (command %d) came after the change (command %d)", snapshot, apply)
+	}
+}
+
 // A plan that would put a new, empty database in place of the one with the
 // data is shown and never applied.
 func TestReplacingAManagedDatabaseIsRefused(t *testing.T) {
@@ -444,5 +504,51 @@ func TestTheOpenWorkLevelsComeToRecipes(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A cluster differently cloud apply created says which network it runs in,
+// and a managed need joins that one: the cloud's CLI is not asked.
+func TestAManagedNeedJoinsTheNetworkTheClusterRecorded(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "differently-prod")
+	cloud := newFakeCloud(t, f)
+	cloud.bucket = true
+	cloud.cluster = `{"cluster":{"value":{"name":"differently"}},"network":{"value":{"vpc_id":"vpc-0state",` +
+		`"private_subnets":["subnet-0two","subnet-0one"],"node_security_groups":["sg-0node","sg-0primary"]}}}`
+	mustCLI(t, "diff", "-f", setup(t, managedFile(notesChart(t), "")))
+	for _, want := range []string{"vpc-0state", "subnet-0one", "subnet-0two", "sg-0node", "sg-0primary"} {
+		if !strings.Contains(cloud.planned, want) {
+			t.Errorf("the rendered files lack %s", want)
+		}
+	}
+	if strings.Contains(cloud.planned, "vpc-0abc") || cloud.did("describe-cluster") != 0 {
+		t.Errorf("the cloud's CLI was asked for the network the cluster recorded: %v", cloud.ran)
+	}
+}
+
+func TestNetworkFromOutputs(t *testing.T) {
+	aks := &infraAKSOutputs{}
+	aks.Network.NetworkID, aks.Network.NodesSubnetID, aks.Network.PrivateEndpointSubnetID = "vnet", "nodes", "endpoints"
+	aks.Network.PrivateDNSZones = map[string]string{infraAKSMySQLZone: "zone-id"}
+	n, ok := networkFromOutputs(infraClusterOutputs{AKS: aks})
+	// The endpoint subnet, never the nodes', and the zone the cluster linked.
+	if !ok || n.ID != "vnet" || !slices.Equal(n.PrivateSubnets, []string{"endpoints"}) || n.PrivateDNSZones[infraAKSMySQLZone] != "zone-id" {
+		t.Errorf("azure: %+v %v", n, ok)
+	}
+	gke := &infraGKEOutputs{}
+	gke.Network.Network, gke.Network.Subnetwork = "net", "subnet"
+	if n, ok := networkFromOutputs(infraClusterOutputs{GKE: gke}); !ok || n.ID != "net" || !slices.Equal(n.PrivateSubnets, []string{"subnet"}) {
+		t.Errorf("gcp: %+v %v", n, ok)
+	}
+	eks := &infraEKSOutputs{}
+	eks.Network.VPCID, eks.Network.PrivateSubnets, eks.Network.NodeSecurityGroups = "vpc", []string{"b", "a"}, []string{"sg-2", "sg-1", "sg-2"}
+	if n, ok := networkFromOutputs(infraClusterOutputs{EKS: eks}); !ok || !slices.Equal(n.PrivateSubnets, []string{"a", "b"}) || !slices.Equal(n.ClientSecurityGroups, []string{"sg-1", "sg-2"}) {
+		t.Errorf("aws: %+v %v", n, ok)
+	}
+	// Outputs without the network a need joins: the CLI is asked instead.
+	if _, ok := networkFromOutputs(infraClusterOutputs{AKS: &infraAKSOutputs{}}); ok {
+		t.Error("an empty network was taken")
 	}
 }

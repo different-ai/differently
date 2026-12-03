@@ -1,13 +1,19 @@
 # The description OpenWork's own Helm chart would carry, as stack.yaml beside
-# its Chart.yaml. Written against packaging/helm/openwork-ee (chart 0.2.0) in
-# different-ai/openwork at commit cf47f55. The chart itself is not copied
-# here: check it with
+# its Chart.yaml. Written against the chart's source, packaging/helm/openwork-ee
+# in different-ai/openwork at commit cf47f55. That source says version 0.2.0;
+# the published chart carries OpenWork's release version instead (its publish
+# workflow packages the chart with the release tag), so a stack pins a
+# release. cf47f55 is 57 commits after 0.18.75, the newest release when this
+# was written, so no published chart is exactly this source: check the
+# version you pin. The chart itself is not copied here: check it with
 #
 #   differently chart check PATH/TO/openwork/packaging/helm/openwork-ee \
 #     --description examples/stacks/openwork/stack.yaml
 release: openwork
 
-# The chart reads one Secret. Given its name, it creates none of its own.
+# The chart's main Secret. Given its name, it creates none of its own. The
+# runner and Workbot each read a Secret of their own, described with their
+# parts below: the chart refuses to let them share this one.
 secret:
   value: secret.existingSecret
   keys:
@@ -19,7 +25,8 @@ secret:
     DEN_DB_ENCRYPTION_KEY: {generate: 32-bytes, rotate: never}
     DEN_INITIAL_ADMIN_BOOTSTRAP_CODE: {generate: 16-bytes, rotate: never}
     DEN_MAINTENANCE_TOKEN: {generate: 32-bytes, rotate: restart}
-    SMTP_PASS: {optional: true, description: The password of the mail server that sends sign-in and invitation email.}
+    # The mail server's keys are in the `mail` part: OpenWork reads an empty
+    # SMTP_PORT as port 0, so they are written together or not at all.
 
 # The chart values of its Ingress: the class, the annotations and the
 # certificate. Differently sets all three.
@@ -52,10 +59,17 @@ addresses:
 
 values:
   secret.create: false
+  # The chart names its Services after the Helm release, which is the name
+  # the stack has in the setup file. A fixed name keeps the gateway's address
+  # inside the cluster (below) the same whatever the stack is called.
+  fullnameOverride: openwork
   config.public.webOrigin: {address: web}
   config.public.authCallbackUrl: {address: web}
   config.public.apiOrigin: {address: api}
   config.public.bootstrapAdminEmails: {input: adminEmail}
+  # Only this person may become the owner of the organization. Left empty,
+  # the first person to sign in does.
+  config.tenancy.ownerEmails: {input: adminEmail}
   ingress.enabled: true
   ingress.web.host: {address: web, field: host}
   ingress.api.host: {address: api, field: host}
@@ -71,17 +85,147 @@ profiles:
       denWeb.replicaCount: 2
 
 parts:
+  # The mail server that sends sign-in and invitation email. Without this
+  # part OpenWork sends none. Host, port, user and sender are not secrets,
+  # but OpenWork reads them from its Secret, so that is where they go.
+  mail:
+    description: The mail server (SMTP) that sends sign-in and invitation email.
+    inputs:
+      mailHost:
+        description: The mail server's host name.
+        example: smtp.acme.com
+      mailPort:
+        description: The mail server's port, usually 587, or 465 when it takes TLS from the first byte.
+        example: "587"
+      mailUser:
+        description: The user name OpenWork signs in to the mail server with.
+        example: openwork
+      mailFrom:
+        description: The address the email comes from.
+        example: openwork@acme.com
+      mailSecure:
+        description: Say "true" when the server takes TLS from the first byte (port 465). Left out, the connection upgrades with STARTTLS.
+        example: "false"
+        optional: true
+    keys:
+      SMTP_HOST: {input: mailHost}
+      SMTP_PORT: {input: mailPort}
+      SMTP_USER: {input: mailUser}
+      EMAIL_FROM: {input: mailFrom}
+      SMTP_SECURE: {input: mailSecure}
+      SMTP_PASS: {description: The password of the mail server.}
+
+  # The model gateway (the chart's `gateway`, whose Service keeps the older
+  # name `inference`). The chart creates no Ingress for it: its README at
+  # cf47f55 says to route the public address yourself. So turning this part
+  # on is not enough for desktop apps to reach it. Send the `models` address
+  # (models.<address>) to the Service openwork-inference, port 8791, with an
+  # Ingress of your own, or give the Service a load balancer in a values
+  # file under the stack's `files` (gateway.service.type: LoadBalancer).
   gateway:
-    description: The model gateway, which gives every member the models you connect.
+    description: The model gateway, which gives every member the models you connect. Its public address is not routed by the chart.
     addresses:
       models: {subdomain: models}
     values:
       gateway.enabled: true
+      # Where Den reaches the gateway: its Service inside the cluster.
+      config.internal.gatewayProxyBaseUrl: http://openwork-inference:8791
+      # Where desktop apps reach it. The chart also gives this address to
+      # its older Models setting when that one is left unset.
       config.public.gatewayPublicBaseUrl: {address: models}
-      config.internal.inferenceProxyBaseUrl: {address: models}
+      # The chart leaves the gateway's two tokens empty unless each is
+      # turned on; with these the keys below are the ones it reads.
+      gateway.admin.enabled: true
+      gateway.webhook.enabled: true
     keys:
       INFERENCE_ADMIN_TOKEN: {generate: 32-bytes, rotate: restart}
       INFERENCE_WEBHOOK_SECRET: {generate: 32-bytes, rotate: restart}
+
+  # The headless runner (the chart's headlessRunner companion): it runs
+  # agents for members. It keeps a Secret of its own.
+  runner:
+    description: The headless runner, which runs agents for members.
+    requires: [gateway]
+    inputs:
+      runnerModel:
+        description: The model the runner uses, as the Gateway model alias (gwm_...) shown in the gateway's settings once a model is connected.
+        example: gwm_01j0000000000000000000000a_01j0000000000000000000000b_01j0000000000000000000000c
+      runnerModelProtocol:
+        description: How the runner speaks to that model, one of anthropic, openai or openai-responses.
+        example: anthropic
+    values:
+      headlessRunner.enabled: true
+      # The runner keeps its conversations on a disk; the chart refuses to
+      # run it without one.
+      headlessRunner.persistence.enabled: true
+      headlessRunner.model.alias: {input: runnerModel}
+      headlessRunner.model.protocol: {input: runnerModelProtocol}
+    secrets:
+      # Written as openwork-runner.
+      runner:
+        value: headlessRunner.secret.existingSecret
+        keys:
+          # Den and Workbot call the runner with this.
+          HEADLESS_API_TOKEN: {generate: 32-bytes, rotate: restart}
+          # The runner calls Den back with this.
+          HEADLESS_DEN_CALLBACK_TOKEN: {generate: 32-bytes, rotate: restart}
+          # Encrypts the runner's stored grants. A new value keeps old
+          # conversations from resuming.
+          HEADLESS_GRANT_KEY: {generate: 32-bytes, rotate: never}
+
+  # Workbot (the chart's workbot companion): the assistant members talk to,
+  # which works through the runner. Its own Ingress has a class, annotations
+  # and a certificate Secret of its own (workbot.ingress.*), and a
+  # description names one Ingress only, so that Ingress is not turned on
+  # here: give workbot.ingress in a values file under the stack's `files`.
+  workbot:
+    description: Workbot, the assistant members talk to. It works through the runner.
+    requires: [runner]
+    addresses:
+      workbot: {subdomain: workbot}
+    values:
+      workbot.enabled: true
+      workbot.publicUrl: {address: workbot}
+    secrets:
+      # Written as openwork-workbot.
+      workbot:
+        value: workbot.secret.existingSecret
+        keys:
+          # Encrypts sign-in cookies. A new value signs everyone out.
+          WORKBOT_SESSION_SECRET: {generate: 32-bytes, rotate: restart}
+
+  # Workbot's computers from Differently: the runner asks the installation
+  # that deploys this chart for sandboxes. The names are the ones the runner
+  # reads at cf47f55 (ee/apps/headless-runner/src/config.ts, and the chart's
+  # templates/companions.yaml): HEADLESS_DIFFERENTLY_URL, _API_KEY,
+  # _PROJECT_ID, _ORGANIZATION_ID and _TEMPLATE.
+  computers:
+    description: Workbot's computers, as sandboxes from this Differently installation.
+    requires: [workbot]
+    needs:
+      # A project of OpenWork's own on this installation, and one key that
+      # works in that project alone.
+      sandboxes: {type: sandboxes}
+    inputs:
+      # OpenWork's organization, not Differently's: the runner serves one
+      # OpenWork organization through this connection.
+      openworkOrganization:
+        description: The ID of the OpenWork organization whose Workbot uses these computers (org_...), shown in Den Admin once the organization exists.
+        example: org_01j00000000000000000000000
+    values:
+      config.features.workbotDifferently: "true"
+      # Not secrets. The runner takes an https address only.
+      headlessRunner.differently.url: {need: sandboxes, field: url}
+      headlessRunner.differently.projectId: {need: sandboxes, field: project}
+      headlessRunner.differently.template: {need: sandboxes, field: template}
+      headlessRunner.differently.organizationId: {input: openworkOrganization}
+    secrets:
+      # Written as openwork-computers: the chart takes the name of the
+      # Secret that holds the Differently key in a value of its own.
+      computers:
+        value: headlessRunner.differently.apiKeySecret
+        keys:
+          HEADLESS_DIFFERENTLY_API_KEY: {need: sandboxes, field: key}
 
 update:
   from: ">=0.1.0"

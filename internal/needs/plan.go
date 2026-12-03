@@ -48,7 +48,7 @@ func parsePlan(raw []byte, req Request, res Resolution) (Plan, error) {
 			continue
 		}
 		c := Change{Action: action, Type: rc.Type, Address: rc.Address, Role: roleOf(rc.Address, rc.Name, managed)}
-		for _, key := range []string{"identifier", "replication_group_id", "name", "id"} {
+		for _, key := range []string{"identifier", "replication_group_id", "bucket", "name", "id"} {
 			if s, ok := rc.Change.After[key].(string); ok && s != "" {
 				c.Name = s
 				break
@@ -149,10 +149,18 @@ func planAction(actions []string) string {
 // roleOf finds the need a resource belongs to: a recipe names its module
 // and its own resources after the role.
 func roleOf(address, name string, managed map[string]ResolvedNeed) string {
-	for role := range managed {
-		if name == role || strings.HasPrefix(address, "module."+role+".") {
+	// The module first: a resource inside module.database is the
+	// database's, whatever the resource itself is called. Modules call
+	// theirs "this" and "default", which a need may be called too.
+	if rest, ok := strings.CutPrefix(address, "module."); ok {
+		role, _, _ := strings.Cut(rest, ".")
+		if _, ok := managed[role]; ok {
 			return role
 		}
+		return ""
+	}
+	if _, ok := managed[name]; ok {
+		return name
 	}
 	return ""
 }
@@ -186,6 +194,8 @@ func (c Change) Text() string {
 		line += " " + c.Name
 	}
 	switch {
+	case c.Removed:
+		line += "   no longer a need in the file"
 	case c.Action == ActionReplace && c.Primary:
 		line += "   replaced by a new, empty one"
 	case c.Effect == EffectRestart:

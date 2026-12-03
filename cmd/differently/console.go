@@ -409,6 +409,8 @@ For a terminal-only status check, use "differently console -o json".`,
 				ln.Close()
 				return err
 			}
+			// What apply says while it deploys a stack reaches the page too.
+			a.consoleStackProgress(cmd.ErrOrStderr())
 			if cmd.Flags().Changed("file") {
 				if a.setupFile, err = filepath.Abs(file); err != nil {
 					ln.Close()

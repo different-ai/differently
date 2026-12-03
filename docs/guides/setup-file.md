@@ -73,7 +73,12 @@ organizations:
 
 A file may also hold **`stacks`**: applications to deploy from their Helm
 charts beside the sandboxes
-([deploy an application from its chart](../stacks/deploy.md)).
+([deploy an application from its chart](../stacks/deploy.md)). A stack can use [S3-compatible object storage](../stacks/deploy.md#a-bucket). A file with
+only `stacks` and `targets` is applied without a Differently server. An
+application that starts sandboxes gets its own project and key on this
+installation; name that project under `organizations` in the same file to
+give it a quota and a placement policy
+([sandboxes for the application](../stacks/deploy.md#sandboxes-for-the-application)).
 
 Credentials are never in the file. A pool names an environment variable or
 a file on the server, or a secret stored in Differently

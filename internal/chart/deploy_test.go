@@ -109,8 +109,15 @@ func TestPlanAcceptsTheDefaults(t *testing.T) {
 	if k := key(p, "DEN_DB_ENCRYPTION_KEY"); k.From != Generated || k.Bytes != 32 || k.Rotate != "never" {
 		t.Errorf("DEN_DB_ENCRYPTION_KEY = %+v", k)
 	}
-	if k := key(p, "SMTP_PASS"); k.From != Empty {
-		t.Errorf("SMTP_PASS = %+v", k)
+	// An empty SMTP_PORT reads as port 0, so no mail key is written
+	// without the mail part.
+	for _, name := range []string{"SMTP_PASS", "SMTP_PORT", "SMTP_HOST"} {
+		if k := key(p, name); k.Key != "" {
+			t.Errorf("a mail key is planned without the mail part: %+v", k)
+		}
+	}
+	if got := value(p, "config.tenancy.ownerEmails"); got != "it@acme.com" {
+		t.Errorf("config.tenancy.ownerEmails = %v, want the first administrator", got)
 	}
 	if k := key(p, "INFERENCE_ADMIN_TOKEN"); k.Key != "" {
 		t.Errorf("the gateway's key is planned without the gateway: %+v", k)
@@ -125,8 +132,14 @@ version: 0.18.46
 target: azure-prod
 namespace: work
 profile: production
-parts: [gateway]
-inputs: {address: "https://openwork.acme.com/", adminEmail: it@acme.com}
+parts: [gateway, mail]
+inputs:
+  address: "https://openwork.acme.com/"
+  adminEmail: it@acme.com
+  mailHost: smtp.acme.com
+  mailPort: "587"
+  mailUser: openwork
+  mailFrom: openwork@acme.com
 needs:
   database: {existing: "secret:openwork-database-url"}
   cache: {provider: container}
@@ -140,7 +153,7 @@ files: [./openwork.values.yaml]
 	if len(p.Problems) != 0 {
 		t.Fatalf("problems: %v", p.Problems)
 	}
-	if p.Namespace != "work" || !reflect.DeepEqual(p.Parts, []string{"gateway"}) {
+	if p.Namespace != "work" || !reflect.DeepEqual(p.Parts, []string{"gateway", "mail"}) {
 		t.Errorf("namespace %q parts %v", p.Namespace, p.Parts)
 	}
 	if n := need(p, "database"); n.How != Existing || n.Existing != "secret:openwork-database-url" {
@@ -155,6 +168,13 @@ files: [./openwork.values.yaml]
 		"gateway.enabled":                    true,
 		"config.public.gatewayPublicBaseUrl": "https://models.openwork.acme.com",
 		"config.public.webOrigin":            "https://openwork.acme.com",
+		// Den reaches the gateway at its Service, whose name the
+		// description fixes; the gateway reads both of its tokens.
+		"config.internal.gatewayProxyBaseUrl":   "http://openwork-inference:8791",
+		"fullnameOverride":                      "openwork",
+		"gateway.admin.enabled":                 true,
+		"gateway.webhook.enabled":               true,
+		"config.internal.inferenceProxyBaseUrl": nil,
 	} {
 		if got := value(p, path); !reflect.DeepEqual(got, want) {
 			t.Errorf("value %s = %v (%T), want %v", path, got, got, want)
@@ -165,6 +185,13 @@ files: [./openwork.values.yaml]
 	}
 	if k := key(p, "SMTP_PASS"); k.From != Supplied || k.Ref != "env:SMTP_PASSWORD" {
 		t.Errorf("SMTP_PASS = %+v", k)
+	}
+	if k := key(p, "SMTP_PORT"); k.From != FromInput || k.Value != "587" {
+		t.Errorf("SMTP_PORT = %+v, want the port the file gives", k)
+	}
+	// Left out of the file: written empty, which OpenWork reads as false.
+	if k := key(p, "SMTP_SECURE"); k.From != FromInput || k.Value != "" {
+		t.Errorf("SMTP_SECURE = %+v", k)
 	}
 	if k := key(p, "INFERENCE_ADMIN_TOKEN"); k.From != Generated {
 		t.Errorf("INFERENCE_ADMIN_TOKEN = %+v", k)
@@ -198,7 +225,7 @@ func TestPlanSaysWhatIsWrong(t *testing.T) {
 		{"an unknown profile", "profile: small", "profile: huge", "the chart has no profile huge"},
 		{"an input left out", "  adminEmail: it@acme.com\n", "", "inputs.adminEmail: The email address of the first administrator."},
 		{"an input nobody asked for", "  adminEmail: it@acme.com", "  adminEmail: it@acme.com\n  region: eu", "inputs.region: the chart asks for no such input"},
-		{"an unknown part", "profile: small", "profile: small\nparts: [search]", "parts: the chart has no part search; it has gateway"},
+		{"an unknown part", "profile: small", "profile: small\nparts: [search]", "parts: the chart has no part search; it has computers, gateway, mail, runner, workbot"},
 		{"an unknown need", "profile: small", "profile: small\nneeds: {queue: {provider: managed}}", "needs.queue: the chart has no such need"},
 		{"a connection written out", "profile: small", "profile: small\nneeds: {database: {existing: \"mysql://root:hunter2@db/openwork\"}}", "needs.database.existing: give a credential reference"},
 		{"existing and provider", "profile: small", "profile: small\nneeds: {database: {existing: \"env:DB\", provider: managed}}", "give existing or provider, not both"},
@@ -208,7 +235,7 @@ func TestPlanSaysWhatIsWrong(t *testing.T) {
 		{"a value Differently sets", "profile: small", "profile: small\nvalues: {secret.existingSecret: mine}", "values.secret.existingSecret: Differently sets this (the Secret's name)"},
 		{"a secret the chart does not read", "profile: small", "profile: small\nsecrets: {LICENSE: env:LICENSE}", "secrets.LICENSE: the chart reads no such key"},
 		{"a secret the description already fills", "profile: small", "profile: small\nsecrets: {DATABASE_URL: env:DB}", "already says where this comes from"},
-		{"a secret value written out", "profile: small", "profile: small\nsecrets: {SMTP_PASS: hunter2}", "secrets.SMTP_PASS: give a credential reference"},
+		{"a secret value written out", "profile: small", "profile: small\nparts: [mail]\nsecrets: {SMTP_PASS: hunter2}", "secrets.SMTP_PASS: give a credential reference"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if !strings.Contains(openworkAccept, tc.from) {
@@ -228,7 +255,7 @@ func TestPlanSaysWhatIsWrong(t *testing.T) {
 
 func TestSecretDataKeepsWhatWasGenerated(t *testing.T) {
 	d := describe(t, "../../examples/stacks/openwork/stack.yaml")
-	p := d.Plan("openwork", stackFrom(t, openworkAccept+"secrets: {SMTP_PASS: env:SMTP_PASSWORD}\n"))
+	p := d.Plan("openwork", stackFrom(t, openworkAccept+"  mailHost: smtp.acme.com\n  mailPort: \"587\"\n  mailUser: openwork\n  mailFrom: openwork@acme.com\nparts: [mail]\nsecrets: {SMTP_PASS: env:SMTP_PASSWORD}\n"))
 	if len(p.Problems) != 0 {
 		t.Fatal(p.Problems)
 	}
@@ -337,12 +364,42 @@ func TestRunInCluster(t *testing.T) {
 		t.Error("the database should read its password from its Secret")
 	}
 
-	cache, err := RunInCluster("openwork", "cache", "redis", "openwork", "")
+	// The cache asks for a password too, kept the same way.
+	cache, err := RunInCluster("openwork", "cache", "redis", "openwork", "pw456")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cache.Secret != nil || cache.Connection.URL != "redis://openwork-cache.openwork.svc.cluster.local:6379" {
+	if cache.Secret == nil || cache.Connection.URL != "redis://:pw456@openwork-cache.openwork.svc.cluster.local:6379" || cache.Connection.Password != "pw456" {
 		t.Errorf("cache = %+v", cache.Connection)
+	}
+	b, _ = yaml.Marshal(cache.Objects)
+	if strings.Contains(string(b), "pw456") || !strings.Contains(string(b), "--requirepass") || !strings.Contains(string(b), "REDISCLI_AUTH") {
+		t.Errorf("the cache should take its password from its Secret, and its probe sign in:\n%s", b)
+	}
+
+	// Only the stack's namespace reaches either.
+	for _, c := range []InCluster{db, cache} {
+		var policy map[string]any
+		for _, o := range c.Objects {
+			if o["kind"] == "NetworkPolicy" {
+				policy = o
+			}
+		}
+		b, _ := yaml.Marshal(policy)
+		if policy == nil || !strings.Contains(string(b), "podSelector: {}") || !strings.Contains(string(b), "app.kubernetes.io/instance: "+c.Name) || strings.Contains(string(b), "namespaceSelector") {
+			t.Errorf("%s: want a NetworkPolicy that lets in the namespace's own pods only:\n%s", c.Name, b)
+		}
+	}
+
+	// MySQL takes a user's name up to 32 characters; two long stacks that
+	// start alike keep users of their own.
+	long, err := RunInCluster("a-stack-with-a-name-longer-than-mysql-takes-one", "database", "mysql", "x", "pw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _ := RunInCluster("a-stack-with-a-name-longer-than-mysql-takes-two", "database", "mysql", "x", "pw")
+	if u := long.Connection.Username; len(u) != 32 || u == other.Connection.Username || long.Connection.Database != "a_stack_with_a_name_longer_than_mysql_takes_one" {
+		t.Errorf("user %q (%d), other %q, database %q", u, len(u), other.Connection.Username, long.Connection.Database)
 	}
 	if _, err := RunInCluster("a", "b", "postgres", "a", "x"); err == nil {
 		t.Error("postgres has no container yet and should say so")
@@ -401,7 +458,7 @@ func TestAnObjectStorageNeedIsDescribed(t *testing.T) {
 		{"a key as a chart value", head + "    S3_SECRET_KEY: {need: files, field: secretKey}\nvalues:\n  storage.accessKey: {need: files, field: accessKey}\n" + tail,
 			"values.storage.accessKey: a need's accessKey carries a password"},
 		{"the whole connection", head + "    S3_URL: {need: files}\n" + tail,
-			"secret.keys.S3_URL: an objectStorage need gives endpoint, bucket, region, accessKey or secretKey"},
+			"secret.keys.S3_URL: object storage has no single connection URL; name a field"},
 		{"a bucket of a database", head + "    DATABASE_URL: {need: files, field: secretKey}\n    X: {need: db, field: bucket}\nneeds:\n  files: {type: objectStorage}\n  db: {type: mysql, version: \"8.4\"}\nupdate:\n  from: \">=1.0.0\"\n  migration: {rolling: true, reversible: false}\n",
 			"secret.keys.X: only an objectStorage need gives bucket"},
 	} {
@@ -411,6 +468,58 @@ func TestAnObjectStorageNeedIsDescribed(t *testing.T) {
 		}
 		if got := strings.Join(d.Validate("1.0.0"), "\n"); !strings.Contains(got, tc.says) {
 			t.Errorf("%s: %s", tc.name, got)
+		}
+	}
+}
+
+// An address nobody gave makes an empty key and a problem, never the
+// scheme alone.
+func TestAKeyFromAnAddressNobodyGaveIsEmpty(t *testing.T) {
+	b, err := os.ReadFile("../../examples/stacks/notes/stack.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := Parse([]byte(strings.Replace(string(b), "    DATABASE_URL: {need: database}\n", "    DATABASE_URL: {need: database}\n    PUBLIC_URL: {address: web}\n", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := d.Plan("notes", stackFrom(t, "release: ./notes\ncontext: lab\nprofile: evaluation\n"))
+	if k := key(p, "PUBLIC_URL"); k.From != Empty || k.Value != "" {
+		t.Errorf("PUBLIC_URL = %+v, want it empty", k)
+	}
+	if len(p.Problems) == 0 {
+		t.Error("the missing address is not a problem")
+	}
+	p = d.Plan("notes", stackFrom(t, "release: ./notes\ncontext: lab\nprofile: evaluation\ninputs: {address: notes.acme.com}\n"))
+	if k := key(p, "PUBLIC_URL"); k.From != FromInput || k.Value != "https://notes.acme.com" {
+		t.Errorf("PUBLIC_URL = %+v", k)
+	}
+}
+
+// A key that must never be replaced is lost when it was made here and is
+// gone, or when the whole Secret is gone; not when the chart only now asks
+// for it.
+func TestLostKeys(t *testing.T) {
+	d := describe(t, "../../examples/stacks/notes/stack.yaml")
+	p := d.Plan("notes", stackFrom(t, "release: ./notes\ncontext: lab\nprofile: evaluation\ninputs: {address: notes.acme.com}\n"))
+	full := map[string][]byte{"DATABASE_URL": []byte("u"), "SESSION_SECRET": []byte("s"), "ENCRYPTION_KEY": []byte("e")}
+	if got := p.Made(full); strings.Join(got, ",") != "ENCRYPTION_KEY,SESSION_SECRET" {
+		t.Errorf("made = %v", got)
+	}
+	for _, c := range []struct {
+		name     string
+		existing map[string][]byte
+		made     []string
+		want     string
+	}{
+		{"nothing missing", full, []string{"ENCRYPTION_KEY", "SESSION_SECRET"}, ""},
+		{"the replaceable key gone", map[string][]byte{"ENCRYPTION_KEY": []byte("e")}, []string{"ENCRYPTION_KEY", "SESSION_SECRET"}, ""},
+		{"the never key gone", map[string][]byte{"SESSION_SECRET": []byte("s")}, []string{"ENCRYPTION_KEY", "SESSION_SECRET"}, "ENCRYPTION_KEY"},
+		{"the never key new to this version", map[string][]byte{"SESSION_SECRET": []byte("s")}, []string{"SESSION_SECRET"}, ""},
+		{"the Secret gone", nil, nil, "ENCRYPTION_KEY"},
+	} {
+		if got := strings.Join(p.Lost(c.existing, c.made), ","); got != c.want {
+			t.Errorf("%s: lost %q, want %q", c.name, got, c.want)
 		}
 	}
 }

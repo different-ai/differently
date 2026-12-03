@@ -53,11 +53,14 @@ at [Use Differently with a coding agent](guides/agents.md).
 | [OpenSandbox spike](research/opensandbox-spike.md) | What OpenSandbox offers as a backend or foundation, observed and read |
 | [Fast Sandbox pause time](research/fast-sandbox-pause-time.md) | Where a desktop's pause spends its time, what cut it, and the upstream patches for the rest |
 | [Cloud integrations against the standards](research/cloud-integration-standards.md) | Where the Google Cloud, Azure and AWS integrations follow a standard, where they use something of our own, and ten changes ranked |
-| [Need recipes and self-serve defaults](research/need-recipes.md) | A design: one reviewed way to run MySQL and Redis per cloud and profile, and defaults a person can accept, adjust or replace |
+| [Need recipes and self-serve defaults](research/need-recipes.md) | A design: one reviewed way to run MySQL, PostgreSQL and Redis per cloud and profile, and defaults a person can accept, adjust or replace |
 | [AWS readiness](research/cloud-readiness-aws.md) | What would make the first real run of an application on AWS fail, found before spending anything, and the checklist for that run |
+| [Azure readiness](research/cloud-readiness-azure.md) | What would make a first real run on Azure fail (cluster, MySQL, Redis, state, sign-in), how each was checked, and the checklist before it |
+| [Google Cloud readiness](research/cloud-readiness-gcp.md) | What would make the first real deployment to Google Cloud fail, and the checks to do before it |
 | [Architecture RFC](architecture/README.md) | Layers, components, request lifecycle, state machine, HA |
 | [Security and trust model](security/trust-model.md) | Threats, boundaries, enforced controls, residual risks |
 | [Adapter specification](adapters/specification.md) | The backend contract and the HTTP plugin protocol |
+| [Applications from their own chart](stacks/overview.md) | The desired end state for deploying applications and the case for it: what the author ships, what the customer writes, what `apply` does in order, needs, comparisons with Helm, Terraform, Pulumi, Alchemy, Score, KubeVela, Radius and Crossplane, and a dated table of what is built |
 | [The chart contract](stacks/chart-contract.md) | The six things a Helm chart must do before Differently can deploy the application in it, and `differently chart check`, which reports what a chart is missing |
 | [Verifying stacks on real accounts](stacks/verification.md) | The runbook for the first real run: each step's commands, what success looks like, its cost, how to remove it, and what has never been run |
 | [Deploy an application from its chart](stacks/deploy.md) | `stacks` in the setup file: what `differently apply` does with a chart in order, how a database is given to it, updates and a failed migration, and what is not built |

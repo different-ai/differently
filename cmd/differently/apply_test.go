@@ -30,11 +30,17 @@ var registerAdapters sync.Once
 // handlers and one pool its config file declares (local, devhost). The file
 // commands are tested against it and not against a stand-in, because what
 // they must agree with is what the server validates, stores and reports.
-func realServer(t *testing.T) *client.Client {
+func realServer(t *testing.T) *client.Client { return realServerWith(t, nil) }
+
+// realServerWith is realServer with its config changed first.
+func realServerWith(t *testing.T, change func(*config.Config)) *client.Client {
 	t.Helper()
 	registerAdapters.Do(wiring.Register)
 	dir := t.TempDir()
 	cfg := config.DevDefault(filepath.Join(dir, "data"))
+	if change != nil {
+		change(&cfg)
+	}
 	cfg.RateLimit.RequestsPerSecond = 0
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	ctx := context.Background()

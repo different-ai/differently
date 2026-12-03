@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/different-ai/differently/internal/chart"
 )
 
 // consoleStackEngine is everything the Stacks page asks of the code that
@@ -23,7 +25,7 @@ type consoleStackEngine interface {
 	Plan(ctx context.Context, f *consoleStackFile, e consoleStackEntry) (consoleStackPlan, error)
 	// Apply does what Plan said, reporting each step as it starts and ends.
 	// A *consoleStackFailure says what to do and what is still running.
-	Apply(ctx context.Context, f *consoleStackFile, e consoleStackEntry, report func(step, state, detail string)) error
+	Apply(ctx context.Context, f *consoleStackFile, e consoleStackEntry, p consoleStackPlan, report func(step, state, detail string)) error
 }
 
 // The steps of an apply, in the order they run.
@@ -47,26 +49,76 @@ type consoleStackDescription struct {
 	// Sample marks made-up data: nothing it shows exists.
 	Sample bool `json:"sample,omitempty"`
 	// Note says what this build cannot tell about the stack.
-	Note     string               `json:"note,omitempty"`
-	Status   string               `json:"status,omitempty"`
-	Profiles []string             `json:"profiles"`
-	Inputs   []consoleStackInput  `json:"inputs"`
-	Needs    []consoleStackNeedV  `json:"needs"`
-	Secrets  []consoleStackSecret `json:"secrets"`
-	Update   *consoleStackUpdate  `json:"update,omitempty"`
+	Note   string `json:"note,omitempty"`
+	Status string `json:"status,omitempty"`
+	// Chart is the stack's chart and its check against the chart contract.
+	Chart    *consoleStackChart  `json:"chart,omitempty"`
+	Profiles []string            `json:"profiles"`
+	Parts    []consoleStackPart  `json:"parts,omitempty"`
+	Inputs   []consoleStackInput `json:"inputs"`
+	Needs    []consoleStackNeedV `json:"needs"`
+	// Secrets are the keys of the one Secret the chart reads.
+	Secrets []consoleStackSecret `json:"secrets"`
+	// Problems are the planner's reasons the stack cannot be deployed as
+	// written that belong to no need, input or key above.
+	Problems []string            `json:"problems,omitempty"`
+	Update   *consoleStackUpdate `json:"update,omitempty"`
+}
+
+// consoleStackChart is the chart a stack deploys and the six items of the
+// chart contract as `differently chart check` reports them.
+type consoleStackChart struct {
+	Name    string                `json:"name,omitempty"`
+	Version string                `json:"version,omitempty"`
+	Met     bool                  `json:"met"`
+	Items   []consoleContractItem `json:"items,omitempty"`
+	// Check is the command that prints the same report.
+	Check string `json:"check,omitempty"`
+	// Problem is why the chart could not be found, pulled or checked.
+	Problem string `json:"problem,omitempty"`
+}
+
+type consoleContractItem struct {
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+	// Status is met, not met or not checked.
+	Status   string   `json:"status"`
+	Summary  string   `json:"summary,omitempty"`
+	Problems []string `json:"problems,omitempty"`
+	Notes    []string `json:"notes,omitempty"`
+}
+
+// consoleStackPart is one optional piece of the chart.
+type consoleStackPart struct {
+	Name        string   `json:"name"`
+	Description string   `json:"description,omitempty"`
+	Requires    []string `json:"requires,omitempty"`
+	// On says the stack has it; Written that the setup file names it (a
+	// part another part requires is on without being written).
+	On      bool `json:"on"`
+	Written bool `json:"written"`
 }
 
 type consoleStackInput struct {
 	Name     string `json:"name"`
 	Value    string `json:"value"`
 	Help     string `json:"help,omitempty"`
+	Example  string `json:"example,omitempty"`
 	Required bool   `json:"required,omitempty"`
 }
 
 // consoleStackNeedV is one need as shown: one line and one reason.
 type consoleStackNeedV struct {
-	Role string `json:"role"`
-	Type string `json:"type,omitempty"`
+	Role    string `json:"role"`
+	Type    string `json:"type,omitempty"`
+	Version string `json:"version,omitempty"`
+	// State is the planner's answer: provided, unused, blocked or missing.
+	State string `json:"state,omitempty"`
+	// How is what the planner chose: managed, container, existing or unused.
+	How      string `json:"how,omitempty"`
+	Optional bool   `json:"optional,omitempty"`
+	// NoChoice says why this need offers nothing to choose.
+	NoChoice string `json:"noChoice,omitempty"`
 	// Provider is what supplies it: managed, container or a named provider.
 	Provider string `json:"provider,omitempty"`
 	// ProviderDefault is the profile's own choice, which is never written.
@@ -76,6 +128,7 @@ type consoleStackNeedV struct {
 	Reason          string   `json:"reason,omitempty"`
 	// Existing is the credential reference of an instance already run.
 	Existing  string                 `json:"existing,omitempty"`
+	Bucket    *chart.Bucket          `json:"bucket,omitempty"`
 	Overrides []consoleStackOverride `json:"overrides,omitempty"`
 	Fixed     []consoleStackFixed    `json:"fixed,omitempty"`
 	Problem   string                 `json:"problem,omitempty"`
@@ -113,9 +166,11 @@ type consoleStackFixed struct {
 // has no field for the value.
 type consoleStackSecret struct {
 	Key string `json:"key"`
-	// Source is need, generated, reference or unset.
-	Source   string   `json:"source"`
-	From     string   `json:"from"`
+	// Source is need, generated, input, reference, unset or unused.
+	Source string `json:"source"`
+	From   string `json:"from"`
+	// Help is what the chart's description says the key is.
+	Help     string   `json:"help,omitempty"`
 	Services []string `json:"services"`
 	Optional bool     `json:"optional,omitempty"`
 	Problem  string   `json:"problem,omitempty"`
@@ -140,7 +195,8 @@ type consoleStackItem struct {
 // consoleStackPlan is the review: what will happen, in plain words, with
 // the engine's own output beside it.
 type consoleStackPlan struct {
-	Stack string `json:"stack"`
+	item  *planned // executable steps from this specific review
+	Stack string   `json:"stack"`
 	// ID names this plan of this file; apply runs only the plan it is given.
 	ID           string                `json:"id"`
 	Sample       bool                  `json:"sample,omitempty"`
@@ -150,8 +206,10 @@ type consoleStackPlan struct {
 	Restarts     []consoleStackItem    `json:"restarts"`
 	Irreversible []string              `json:"irreversible"`
 	Steps        []consoleStackStep    `json:"steps"`
-	// Raw is what the engine itself printed.
+	// Raw is what `differently diff` prints for this stack.
 	Raw string `json:"raw"`
+	// Command is the command that applies the same plan from a terminal.
+	Command string `json:"command,omitempty"`
 }
 
 func (p consoleStackPlan) empty() bool {
@@ -179,7 +237,7 @@ func writtenNeeds(e consoleStackEntry) []consoleStackNeedV {
 		case n.Existing != "":
 			v.Summary, v.Existing = "One you already run", shownReference(n.Existing)
 			if v.Existing == "" {
-				v.Problem = "existing is not a credential reference. Write env:NAME, file:/path or secret:NAME, never the address itself."
+				v.Problem = "existing is not a credential reference. Write env:NAME or file:/path, never the address itself."
 			}
 		case n.Provider != "":
 			v.Summary = "Provider " + n.Provider
@@ -197,7 +255,7 @@ func writtenNeeds(e consoleStackEntry) []consoleStackNeedV {
 // shownReference returns s when it is a credential reference and nothing
 // otherwise: a value pasted where a reference belongs must not reach a page.
 func shownReference(s string) string {
-	if credentialReference.MatchString(s) {
+	if chart.IsReference(s) && !strings.ContainsAny(s, " \t\r\n") {
 		return s
 	}
 	return ""
@@ -208,7 +266,7 @@ func writtenSecrets(e consoleStackEntry) []consoleStackSecret {
 	for _, k := range sortedMapKeys(e.Secrets) {
 		s := consoleStackSecret{Key: k, Source: "reference", From: shownReference(e.Secrets[k]), Services: []string{}}
 		if s.From == "" {
-			s.Problem = "Not a credential reference. Replace it with env:NAME, file:/path or secret:NAME."
+			s.Problem = "Not a credential reference. Replace it with env:NAME or file:/path."
 		}
 		out = append(out, s)
 	}
@@ -233,30 +291,6 @@ func sortedMapKeys[V any](m map[string]V) []string {
 }
 
 var consoleStackProfiles = []string{"evaluation", "small", "production"}
-
-// pendingStackEngine is the engine of a build that does not deploy stacks
-// yet. It shows what the setup file says and refuses the rest, saying so.
-type pendingStackEngine struct{}
-
-const pendingStackNote = "This build of Differently does not deploy stacks yet, so it cannot name the recipe behind each need or review what would be created. Your choices are still written to the setup file."
-
-func (pendingStackEngine) Describe(_ context.Context, _ *consoleStackFile, e consoleStackEntry) consoleStackDescription {
-	return consoleStackDescription{Note: pendingStackNote, Profiles: consoleStackProfiles,
-		Inputs: writtenInputs(e), Needs: writtenNeeds(e), Secrets: writtenSecrets(e)}
-}
-
-var errStacksPending = &consoleStackFailure{
-	Problem: "This build of Differently does not deploy stacks yet.",
-	Fix:     "Nothing was changed. Commit the setup file; a release that deploys stacks reviews and applies it as written.",
-}
-
-func (pendingStackEngine) Plan(_ context.Context, _ *consoleStackFile, e consoleStackEntry) (consoleStackPlan, error) {
-	return consoleStackPlan{Stack: e.Name, Refusals: []consoleStackRefusal{{errStacksPending.Problem, errStacksPending.Fix}}}, nil
-}
-
-func (pendingStackEngine) Apply(context.Context, *consoleStackFile, consoleStackEntry, func(step, state, detail string)) error {
-	return errStacksPending
-}
 
 // sampleStackEngine makes up a cloud so the page can be tried and tested:
 // it reads the real setup file, answers with plausible recipes and remembers
@@ -456,8 +490,42 @@ func nextPatch(v string) string {
 	return v[:i+1] + strconv.Itoa(n+1)
 }
 
-func (s *sampleStackEngine) Plan(_ context.Context, f *consoleStackFile, e consoleStackEntry) (consoleStackPlan, error) {
-	p := consoleStackPlan{Stack: e.Name, Sample: true}
+// sampleRefusals are what the made-up engine rules out before it plans.
+func (s *sampleStackEngine) sampleRefusals(ctx context.Context, f *consoleStackFile, e consoleStackEntry) []consoleStackRefusal {
+	d := s.Describe(ctx, f, e)
+	var refusals []consoleStackRefusal
+	refuse := func(problem, fix string) { refusals = append(refusals, consoleStackRefusal{problem, fix}) }
+	where := fmt.Sprintf("%s:%d", e.File, e.Line)
+	if e.Release == "" || e.Version == "" {
+		refuse("The stack does not say which release and version to run.", "Set release and version at "+where+".")
+	}
+	if _, ok := f.Targets[e.Target]; !ok {
+		fix := "Add a target under targets in the setup file, then choose it here."
+		if len(f.Targets) > 0 {
+			fix = "Choose one of the setup file's targets: " + strings.Join(sortedMapKeys(f.Targets), ", ") + "."
+		}
+		refuse(fmt.Sprintf("The stack's target %q is not in the setup file.", e.Target), fix)
+	}
+	for _, in := range d.Inputs {
+		if in.Required && in.Value == "" {
+			refuse("The input "+in.Name+" has no answer.", "Fill it in above. "+in.Help)
+		}
+	}
+	for _, n := range d.Needs {
+		if n.Problem != "" {
+			refuse("The need "+n.Role+" cannot be supplied.", n.Problem)
+		}
+	}
+	for _, x := range d.Secrets {
+		if x.Problem != "" {
+			refuse("The secret "+x.Key+" is not usable.", x.Problem)
+		}
+	}
+	return refusals
+}
+
+func (s *sampleStackEngine) Plan(ctx context.Context, f *consoleStackFile, e consoleStackEntry) (consoleStackPlan, error) {
+	p := consoleStackPlan{Stack: e.Name, Sample: true, Refusals: s.sampleRefusals(ctx, f, e)}
 	s.mu.Lock()
 	was, deployed := s.applied[e.Name]
 	s.mu.Unlock()
@@ -519,11 +587,7 @@ func (s *sampleStackEngine) Plan(_ context.Context, f *consoleStackFile, e conso
 	return p, nil
 }
 
-func (s *sampleStackEngine) Apply(ctx context.Context, f *consoleStackFile, e consoleStackEntry, report func(step, state, detail string)) error {
-	p, err := s.Plan(ctx, f, e)
-	if err != nil {
-		return err
-	}
+func (s *sampleStackEngine) Apply(ctx context.Context, f *consoleStackFile, e consoleStackEntry, p consoleStackPlan, report func(step, state, detail string)) error {
 	done := map[string]string{
 		"cloud": "Created or already as reviewed.", "secrets": "One Secret written.", "snapshot": "Snapshot taken.",
 		"migration": "Migration finished.", "services": "Running " + e.Version + ".", "health": "Every service answers.",

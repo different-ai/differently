@@ -198,10 +198,10 @@ An application's chart should not need one values file for each cloud. The
 clouds differ in exactly the part a chart is worst at: which ingress class
 exists, which annotations the load balancer wants, and where a certificate
 comes from. With `runtime.ingress`, apply gives every cluster the same three
-things, so the same two names work everywhere. Today you set them on a chart
-yourself, as the Ingress below shows; `differently apply` setting them for a
-stack is not merged yet
-([#271](https://github.com/different-ai/differently/pull/271)).
+things, so the same two names work everywhere. For a
+[stack](../stacks/deploy.md#how-the-application-is-reached) whose chart
+describes its `ingress` values, `differently apply` sets them. On any other
+chart you set them yourself, as the Ingress below shows.
 
 ```yaml
 runtime:

@@ -13,3 +13,12 @@ publicUrl: http://localhost
 secret:
   # Required: the name of the Secret that holds DATABASE_URL and APP_SECRET.
   existingSecret: ""
+
+worker:
+  # A second service that asks Differently for sandboxes, with the key in
+  # a Secret of its own.
+  enabled: false
+  existingSecret: ""
+  differently:
+    url: ""
+    project: ""

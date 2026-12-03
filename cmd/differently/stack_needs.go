@@ -55,6 +55,12 @@ type stackNeeds struct {
 	plan needs.Plan
 	// applied is the file that notes these needs exist once apply made them.
 	applied string
+	// keyUsers are the managed buckets' users, by need: the access key of
+	// each is made at apply and kept in the stack's Secret (bucketKeys).
+	keyUsers map[string]string
+	// keysGone are the buckets whose key in the Secret the cloud no longer
+	// has, found while reading for `diff`.
+	keysGone []string
 }
 
 // managedNeeds are the needs the cloud's own service meets.
@@ -130,7 +136,7 @@ func readNeeds(ctx context.Context, m *manifest.Manifest, file, name, version st
 		engine: &needs.Engine{CacheDir: cache, Run: toolRunner, Tool: cliTerraformTool(), Progress: stackProgress},
 		req: needs.Request{
 			Installation: m.Installation, Stack: name, StackVersion: version, Profile: dep.Profile,
-			Target: needs.Target{Name: target.Name, Cloud: target.Cloud, Account: target.Account, Location: target.Location, CLIProfile: target.Profile, ResourceGroup: target.ResourceGroup},
+			Target: needs.Target{Name: target.Name, Cloud: target.Cloud, Account: target.Account, Location: target.Location, CLIProfile: target.Profile, ResourceGroup: target.ResourceGroup, Tenant: target.Tenant},
 			Needs:  map[string]needs.Need{},
 		},
 		words:   map[string]string{},
@@ -146,7 +152,7 @@ func readNeeds(ctx context.Context, m *manifest.Manifest, file, name, version st
 	for _, r := range n.res.Needs {
 		n.words[r.Role] = r.Summary
 	}
-	if n.req.Network, err = stackNetwork(ctx, f.Cluster.Name, *target); err != nil {
+	if n.req.Network, err = clusterNetwork(ctx, f, *target, file); err != nil {
 		return nil, err
 	}
 	if n.plan, err = n.engine.Plan(ctx, n.req, needs.PlanOptions{}); err != nil {
@@ -281,6 +287,10 @@ func (n *stackNeeds) connections(ctx context.Context, wantsCertificate map[strin
 	}
 	connections := map[string]chart.Connection{}
 	for role, c := range outputs {
+		if c.AccessKeyUser != "" {
+			connections[role] = n.bucket(role, c)
+			continue
+		}
 		password := ""
 		if c.Password != "" {
 			if password, err = n.engine.Secret(ctx, n.req, c.Password); err != nil {
@@ -301,6 +311,17 @@ func (n *stackNeeds) connections(ctx context.Context, wantsCertificate map[strin
 // exists reports whether the managed needs are created and as the file
 // asks: nothing left for the tool to change.
 func (n *stackNeeds) exists() bool { return n != nil && n.plan.Empty() }
+
+// changesDatabase reports whether the plan changes a database that already
+// exists: its size, its storage, its settings. A snapshot comes first.
+func (n *stackNeeds) changesDatabase() bool {
+	for _, c := range n.plan.Changes {
+		if c.Primary && c.Action == needs.ActionChange {
+			return true
+		}
+	}
+	return false
+}
 
 // creates reports whether the plan creates the need's own resource: the
 // database is not there yet.
@@ -325,7 +346,7 @@ func (n *stackNeeds) snapshot(ctx context.Context, say func(string, ...any)) (ma
 		if n.creates(r.Role) {
 			continue // not there yet: nothing to keep
 		}
-		say("Taking a snapshot of the %s before the migration", r.Role)
+		say("Taking a snapshot of the %s before anything changes", r.Role)
 		name, err := n.engine.Snapshot(ctx, n.req, r.Role, stamp)
 		if err != nil {
 			return taken, fmt.Errorf("needs.%s: the snapshot before the update failed, so the update did not start: %w", r.Role, err)
@@ -338,6 +359,55 @@ func (n *stackNeeds) snapshot(ctx context.Context, say func(string, ...any)) (ma
 
 // stackNetwork reads the network of a target's cluster from its cloud, for
 // a managed need to join: reachable from the cluster and from nowhere else.
+// clusterNetwork is the network a target's cluster runs in, for a managed
+// need that joins it. A cluster `differently cloud apply` created says so in
+// its own state's outputs, which also name what a need must share with the
+// other stacks on it (on Azure, the private DNS zones). A cluster created
+// some other way, or not yet, is asked of the cloud's CLI.
+func clusterNetwork(ctx context.Context, f infraFile, t infraTarget, file string) (needs.Network, error) {
+	dir, err := os.MkdirTemp("", "differently-cluster-outputs-")
+	if err != nil {
+		return needs.Network{}, err
+	}
+	defer os.RemoveAll(dir)
+	out, ok, err := readInfraClusterOutputs(ctx, f, t, file, dir)
+	if err != nil {
+		return needs.Network{}, fmt.Errorf("target %s: could not read what differently cloud apply recorded about the cluster: %w", t.Name, err)
+	}
+	if ok {
+		if n, ok := networkFromOutputs(out); ok {
+			return n, nil
+		}
+	}
+	return stackNetwork(ctx, f.Cluster.Name, t)
+}
+
+// networkFromOutputs is the network as the cluster's outputs give it, and
+// false when they leave out what a need joins.
+func networkFromOutputs(out infraClusterOutputs) (needs.Network, bool) {
+	switch {
+	case out.EKS != nil:
+		n := out.EKS.Network
+		groups := slices.Clone(n.NodeSecurityGroups)
+		slices.Sort(groups)
+		subnets := slices.Clone(n.PrivateSubnets)
+		slices.Sort(subnets)
+		return needs.Network{ID: n.VPCID, PrivateSubnets: subnets, ClientSecurityGroups: slices.Compact(groups)}, n.VPCID != "" && len(subnets) > 0
+	case out.GKE != nil:
+		n := out.GKE.Network
+		return needs.Network{ID: n.Network, PrivateSubnets: []string{n.Subnetwork}}, n.Network != "" && n.Subnetwork != ""
+	case out.AKS != nil:
+		// A private endpoint goes in the subnet the cluster keeps for them,
+		// and its DNS record in the zone the cluster already linked.
+		n := out.AKS.Network
+		return needs.Network{ID: n.NetworkID, PrivateSubnets: []string{n.PrivateEndpointSubnetID}, PrivateDNSZones: n.PrivateDNSZones},
+			n.NetworkID != "" && n.PrivateEndpointSubnetID != ""
+	}
+	return needs.Network{}, false
+}
+
+// stackNetwork asks the cloud's CLI for the network of a cluster
+// Differently did not create.
 func stackNetwork(ctx context.Context, cluster string, t infraTarget) (needs.Network, error) {
 	first := fmt.Sprintf("Run differently cloud apply for target %s first: it creates the cluster and its network.", t.Name)
 	switch t.Cloud {

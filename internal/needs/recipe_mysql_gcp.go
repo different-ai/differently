@@ -21,7 +21,9 @@ import (
 // and to Secret Manager, so it is in no plan and no state.
 
 const (
-	googleProvider  = "~> 7.22"
+	// 7.46: the PostgreSQL module asks for 7.26, and token authentication on
+	// Memorystore arrived in the beta provider after that.
+	googleProvider  = "~> 7.46"
 	gcpSQLModule    = "terraform-google-modules/sql-db/google//modules/mysql"
 	gcpSQLModuleAt  = "28.4.0"
 	gcpSecretPrefix = "gcp-secretmanager:"

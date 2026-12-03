@@ -1,0 +1,56 @@
+{{- /*
+The runner: an optional second service that runs the code cells of a note,
+each in a sandbox it asks Differently for. It keeps a Secret of its own, so
+the web service never holds the key that starts sandboxes.
+*/ -}}
+{{- if .Values.runner.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "notes.name" . }}-runner
+  labels:
+    {{- include "notes.labels" . | nindent 4 }}
+    app.kubernetes.io/component: runner
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: runner
+  template:
+    metadata:
+      labels:
+        {{- include "notes.labels" . | nindent 8 }}
+        app.kubernetes.io/component: runner
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: runner
+          image: {{ include "notes.image" . | quote }}
+          args: [runner]
+          ports:
+            - name: http
+              containerPort: 8081
+          env:
+            - name: DIFFERENTLY_URL
+              value: {{ required "runner.differently.url is required" .Values.runner.differently.url | quote }}
+            - name: DIFFERENTLY_PROJECT
+              value: {{ required "runner.differently.project is required" .Values.runner.differently.project | quote }}
+            - name: DIFFERENTLY_TEMPLATE
+              value: {{ .Values.runner.differently.template | quote }}
+            {{- range $key := list "DIFFERENTLY_API_KEY" "RUNNER_TOKEN" }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "runner.existingSecret is required" $.Values.runner.existingSecret | quote }}
+                  key: {{ $key }}
+            {{- end }}
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: http
+            periodSeconds: 5
+{{- end }}

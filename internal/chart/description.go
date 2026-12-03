@@ -26,8 +26,13 @@ const DescriptionFile = "stack.yaml"
 type Description struct {
 	// Release names the application, as a stack's `release` does.
 	Release string `json:"release"`
-	// Secret is the one Kubernetes Secret the chart reads.
+	// Secret is the main Kubernetes Secret the chart reads, named after the
+	// stack.
 	Secret Secret `json:"secret"`
+	// Secrets are the other Secrets the chart reads, by a short name: one a
+	// part of the application keeps to itself. Each is written as
+	// STACK-NAME.
+	Secrets map[string]Secret `json:"secrets,omitempty"`
 	// Needs are what the application needs from outside its own containers:
 	// a database, a cache.
 	Needs map[string]Need `json:"needs,omitempty"`
@@ -76,8 +81,18 @@ type PullSecrets struct {
 // Secret names the chart value that takes an existing Secret's name, and the
 // keys the chart reads from it.
 type Secret struct {
-	Value string            `json:"value"`
-	Keys  map[string]Source `json:"keys,omitempty"`
+	Value string `json:"value"`
+	// Also are more chart values that take the same Secret's name.
+	Also []string          `json:"also,omitempty"`
+	Keys map[string]Source `json:"keys,omitempty"`
+}
+
+// paths are the chart values that take the Secret's name.
+func (s Secret) paths() []string {
+	if s.Value == "" {
+		return s.Also
+	}
+	return append([]string{s.Value}, s.Also...)
 }
 
 // Need is one thing the application needs.
@@ -119,13 +134,15 @@ type Profile struct {
 // Part is an optional piece: what it sets and what it adds to the needs,
 // the inputs, the addresses and the Secret.
 type Part struct {
-	Description string             `json:"description,omitempty"`
-	Requires    []string           `json:"requires,omitempty"`
-	Values      map[string]Source  `json:"values,omitempty"`
-	Keys        map[string]Source  `json:"keys,omitempty"`
-	Needs       map[string]Need    `json:"needs,omitempty"`
-	Inputs      map[string]Input   `json:"inputs,omitempty"`
-	Addresses   map[string]Address `json:"addresses,omitempty"`
+	Description string            `json:"description,omitempty"`
+	Requires    []string          `json:"requires,omitempty"`
+	Values      map[string]Source `json:"values,omitempty"`
+	Keys        map[string]Source `json:"keys,omitempty"`
+	// Secrets are Secrets of the part's own, as the description's `secrets`.
+	Secrets   map[string]Secret  `json:"secrets,omitempty"`
+	Needs     map[string]Need    `json:"needs,omitempty"`
+	Inputs    map[string]Input   `json:"inputs,omitempty"`
+	Addresses map[string]Address `json:"addresses,omitempty"`
 }
 
 // Update is what an update from an older version involves.
@@ -237,15 +254,23 @@ func Parse(b []byte) (*Description, error) {
 // The need types a recipe exists or is planned for, and the profile names a
 // stack may ask for.
 var (
-	needTypes     = map[string]bool{"mysql": true, "postgres": true, "redis": true, "sandboxes": true, "objectStorage": true}
+	needTypes     = map[string]bool{"mysql": true, "postgres": true, "redis": true, "sandboxes": true, ObjectStorage: true}
 	databaseTypes = map[string]bool{"mysql": true, "postgres": true}
 	profileNames  = map[string]bool{"evaluation": true, "small": true, "production": true}
 	// What a need hands out. A source with no field is the whole connection.
-	needFields  = map[string]bool{"url": true, "host": true, "port": true, "database": true, "username": true, "password": true, "caCertificate": true, "tls": true, "key": true, "organization": true, "project": true, "template": true, "endpoint": true, "bucket": true, "region": true, "accessKey": true, "secretKey": true}
-	plainFields = map[string]bool{"host": true, "port": true, "database": true, "tls": true, "organization": true, "project": true, "template": true, "endpoint": true, "bucket": true, "region": true}
-	// What an objectStorage need hands out: a bucket that speaks the S3
-	// protocol, and the keys to it. It has no single connection URL.
-	storageFields = map[string]bool{"endpoint": true, "bucket": true, "region": true, "accessKey": true, "secretKey": true}
+	needFields = map[string]bool{"url": true, "host": true, "port": true, "database": true, "username": true, "password": true, "caCertificate": true, "tls": true, "key": true, "organization": true, "project": true, "template": true,
+		"endpoint": true, "bucket": true, "region": true, "pathStyle": true, "accessKey": true, "secretKey": true}
+	plainFields = map[string]bool{"host": true, "port": true, "database": true, "tls": true, "organization": true, "project": true, "template": true,
+		"endpoint": true, "bucket": true, "region": true, "pathStyle": true}
+	// What a sandboxes need hands out: this installation's address, a key
+	// for the application's own project, and the names it works under. Only
+	// the key is a secret.
+	sandboxFields = map[string]bool{"url": true, "key": true, "organization": true, "project": true, "template": true}
+	sandboxOnly   = map[string]bool{"key": true, "organization": true, "project": true, "template": true}
+	// A named Secret is written as STACK-NAME, so the name is short and is
+	// not one Differently uses for a Secret of its own.
+	secretNameForm  = regexp.MustCompile(`^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$`)
+	reservedSecrets = map[string]bool{"pull": true, "tls": true}
 
 	generateForm = regexp.MustCompile(`^(\d+)-bytes$`)
 	fromForm     = regexp.MustCompile(`^>=\s*(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?$`)
@@ -261,6 +286,7 @@ func (d *Description) with(parts []string) *Description {
 	out := *d
 	out.Needs, out.Inputs, out.Addresses = copyMap(d.Needs), copyMap(d.Inputs), copyMap(d.Addresses)
 	out.Values, out.Secret.Keys = copyMap(d.Values), copyMap(d.Secret.Keys)
+	out.Secrets = copyMap(d.Secrets)
 	for _, name := range parts {
 		p := d.Parts[name]
 		for k, v := range p.Needs {
@@ -278,9 +304,21 @@ func (d *Description) with(parts []string) *Description {
 		for k, v := range p.Keys {
 			out.Secret.Keys[k] = v
 		}
+		for k, v := range p.Secrets {
+			out.Secrets[k] = v
+		}
 	}
 	return &out
 }
+
+// With is the description as it reads with the named parts turned on. A
+// form built from a description, the local console's for one, asks here
+// for the needs, inputs and Secret keys those parts add.
+func (d *Description) With(parts []string) *Description { return d.with(parts) }
+
+// Supplied reports whether a Secret key names no source of its own: the
+// person installing gives it, as a credential reference.
+func (s Source) Supplied() bool { return s.kind() == "" }
 
 func copyMap[V any](m map[string]V) map[string]V {
 	out := make(map[string]V, len(m))
@@ -385,18 +423,31 @@ func (d *Description) Validate(chartVersion string) []string {
 				add("%s: an address gives url or host, not %s", where, s.Field)
 			}
 		case "need":
-			if _, ok := all.Needs[s.Need]; !ok {
+			n, ok := all.Needs[s.Need]
+			if !ok {
 				add("%s: there is no need %s", where, s.Need)
+			}
+			// Object storage has fields of its own and no URL form.
+			if problem := objectStorageSource(n.Type, ok, s.Field); problem != "" {
+				add("%s: %s", where, problem)
+				break
 			}
 			if s.Field != "" && !needFields[s.Field] {
 				add("%s: a need does not give %s", where, s.Field)
 			}
-			switch n, ok := all.Needs[s.Need]; {
-			case !ok:
-			case n.Type == "objectStorage" && !storageFields[s.Field]:
-				add("%s: an objectStorage need gives endpoint, bucket, region, accessKey or secretKey; name one with field", where)
-			case n.Type != "objectStorage" && storageFields[s.Field]:
-				add("%s: only an objectStorage need gives %s", where, s.Field)
+			if ok && n.Type == "sandboxes" {
+				switch {
+				case s.Field == "":
+					add("%s: say which part of the sandboxes need it takes with field: url, key, organization, project or template", where)
+				case !sandboxFields[s.Field]:
+					add("%s: a sandboxes need gives url, key, organization, project or template, not %s", where, s.Field)
+				case s.Field == "key" && !secret:
+					add("%s: a sandboxes need's key is a secret, so it belongs in a Secret's keys, not in a chart value", where)
+				}
+				break
+			}
+			if ok && sandboxOnly[s.Field] {
+				add("%s: only a sandboxes need gives %s; %s is %s", where, s.Field, s.Need, n.Type)
 			}
 			if !secret && !plainFields[s.Field] {
 				what := s.Field
@@ -459,6 +510,53 @@ func (d *Description) Validate(chartVersion string) []string {
 	}
 	values("values", d.Values)
 	keys("secret.keys", d.Secret.Keys)
+	// The other Secrets: each with its own chart value and its own keys. A
+	// key belongs to one Secret, so a stack gives a supplied key by name.
+	owner := map[string]string{}
+	for key := range d.Secret.Keys {
+		owner[key] = "secret"
+	}
+	for _, name := range sortedKeys(d.Parts) {
+		for key := range d.Parts[name].Keys {
+			owner[key] = "secret"
+		}
+	}
+	named := map[string]string{}
+	secrets := func(where string, m map[string]Secret) {
+		for _, name := range sortedKeys(m) {
+			at := where + "." + name
+			sec := m[name]
+			switch _, isNeed := all.Needs[name]; {
+			case !secretNameForm.MatchString(name):
+				add("%s: name it in lower-case letters, digits and hyphens, at most 20 characters; the Secret is written as STACK-%s", at, name)
+			case reservedSecrets[name] || isNeed:
+				add("%s: Differently writes a Secret of its own under that name; choose another", at)
+			}
+			if before, ok := named[name]; ok {
+				add("%s: %s already describes a Secret named %s", at, before, name)
+			}
+			named[name] = at
+			if sec.Value == "" {
+				add("%s.value: name the chart value that takes this Secret's name", at)
+			}
+			for _, path := range sec.paths() {
+				if !pathForm.MatchString(path) {
+					add("%s: %q is not a chart value path such as worker.existingSecret", at, path)
+				}
+			}
+			if len(sec.Keys) == 0 {
+				add("%s.keys: list the keys the chart reads from this Secret", at)
+			}
+			keys(at+".keys", sec.Keys)
+			for _, key := range sortedKeys(sec.Keys) {
+				if other, ok := owner[key]; ok && other != at {
+					add("%s.keys.%s: %s lists the same key; a key belongs to one Secret", at, key, other)
+				}
+				owner[key] = at
+			}
+		}
+	}
+	secrets("secrets", d.Secrets)
 	for _, name := range sortedKeys(d.Profiles) {
 		values("profiles."+name+".values", d.Profiles[name].Values)
 		for _, need := range d.Profiles[name].Needs {
@@ -473,18 +571,33 @@ func (d *Description) Validate(chartVersion string) []string {
 	for _, name := range sortedKeys(d.Parts) {
 		values("parts."+name+".values", d.Parts[name].Values)
 		keys("parts."+name+".keys", d.Parts[name].Keys)
+		secrets("parts."+name+".secrets", d.Parts[name].Secrets)
 	}
 
-	// A need nobody is given the connection of cannot be used.
+	// A need nobody is given the connection of cannot be used. For
+	// sandboxes that is the key: the address and the names open nothing.
 	for _, name := range sortedKeys(all.Needs) {
+		sandboxes := all.Needs[name].Type == "sandboxes"
+		takes := func(s Source) bool { return s.Need == name && (!sandboxes || s.Field == "key") }
 		used := false
 		for _, s := range all.Secret.Keys {
-			used = used || s.Need == name
+			used = used || takes(s)
+		}
+		for _, sec := range all.Secrets {
+			for _, s := range sec.Keys {
+				used = used || takes(s)
+			}
 		}
 		for _, s := range all.Values {
-			used = used || s.Need == name
+			used = used || takes(s)
 		}
-		if !used {
+		switch {
+		case used:
+		case sandboxes:
+			add("needs.%s: no Secret key takes its key; add one, for example DIFFERENTLY_API_KEY: {need: %s, field: key}", name, name)
+		case all.Needs[name].Type == ObjectStorage:
+			add("needs.%s: nothing takes its bucket; add, for example, S3_BUCKET: {need: %s, field: bucket} and a key for each of endpoint, accessKey and secretKey", name, name)
+		default:
 			add("needs.%s: no Secret key takes its connection; add one, for example DATABASE_URL: {need: %s}", name, name)
 		}
 	}

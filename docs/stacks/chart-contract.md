@@ -11,7 +11,8 @@ arrives as a **Helm chart**, because that is how applications for Kubernetes
 are already packaged. Helm starts and updates the containers. Differently
 does what a chart cannot do alone: it gives the application a database,
 writes the secrets, and runs the update in a safe order
-([what is built](deploy.md)).
+([what is built](deploy.md)). Where this is going, and how it compares
+with other tools, is in [the end state](overview.md).
 
 For that to work without Differently knowing anything about one particular
 application, the chart has to keep six promises. Five are ordinary Helm
@@ -24,15 +25,15 @@ differently chart check ./my-chart
 ```text
 notes 1.4.2 (application 1.4.2)
 Described by examples/stacks/notes/stack.yaml
-Rendered with profile evaluation; profile production; profile small
+Rendered with profile evaluation; profile evaluation and parts runner; profile production; profile production and parts runner; profile small; profile small and parts runner
 
-1  Secrets come from an existing Secret              met: 3 keys read from the Secret named in secret.existingSecret
+1  Secrets come from an existing Secret              met: 5 keys read from 2 Secrets, each named in a chart value
 2  A bundled database or cache can be switched off   met: 1 bundled need switched off
      note: database: the chart's own copy is StatefulSet check-mysql, left out when mysql.enabled is false
 3  The migration runs before the upgrade             met: Job check-migrate (pre-install, pre-upgrade)
-4  Every service has a health check                  met: 1 container in 1 service
+4  Every service has a health check                  met: 2 containers in 2 services
 5  Images are pinned                                 met: 1 image, all by digest
-6  The description file says the rest                met: 1 need, 1 input, 3 profiles
+6  The description file says the rest                met: 2 needs, 1 input, 3 profiles, 1 part
 
 The chart meets the contract.
 ```
@@ -57,12 +58,26 @@ No secret value is ever a chart value.
 chart value is in all three. With an existing Secret, Differently writes the
 Secret, or External Secrets Operator does, and Helm never sees the values.
 
+**More than one Secret.** A part of an application may keep a Secret to
+itself, so that one service never holds another's credentials: a worker
+that starts sandboxes, beside a web service that must not. The description
+lists each under `secrets.<name>` (or under the part that needs it, as
+`parts.<part>.secrets.<name>`), with the chart value that takes its name
+and its own keys. Differently writes it as `STACK-NAME`, in the same
+namespace, before Helm runs. A key belongs to one Secret.
+
 **How it is checked.** The chart is rendered with the description's
-`secret.value` set to a made-up name. The check fails when no pod reads a
+`secret.value`, and the `value` of every Secret under `secrets`, each set
+to a made-up name. For each of them the check fails when no pod reads a
 Secret of that name, when the chart still renders a Secret holding one of
-the described keys, when a described key reaches no pod, when a pod asks for
-a key the description does not list, or when a described key appears as a
-plain `value:` in a manifest.
+the described keys, when a described key reaches no pod, when a pod asks
+for a key the description does not list, or when a described key appears as
+a plain `value:` in a manifest. It also fails when a pod must read a Secret
+that the chart does not create and the description does not describe (a
+`secretKeyRef` that is not `optional`): nobody would write that Secret, the
+pod would never start, and Helm would wait for it and then fail. A Secret
+read only through `envFrom` or a volume, or by an optional reference, is a
+note.
 
 **What it cannot see.** A pod given the whole Secret with `envFrom` is
 counted as reading every key. The check knows the key reaches the pod, not
@@ -196,12 +211,13 @@ update:
 | `release` | The application's name. |
 | `secret.value` | The chart value that takes the name of an existing Secret. |
 | `secret.keys` | Each key the chart reads from that Secret, and where it comes from. |
-| `needs.<name>` | Something the application needs: `type` is `mysql`, `postgres`, `redis`, `objectStorage` or `sandboxes`; `version` is the one it is tested with; `optional: true` when it runs without; `bundled.value` when the chart can run its own. |
+| `secrets.<name>` | Another Secret the chart reads, written as `STACK-NAME`: `value` is the chart value that takes its name, `also` lists more chart values that take the same name, and `keys` are its keys, in the same forms as `secret.keys`. The name is lower-case, at most 20 characters, and not `pull`, `tls` or a need's name, which Differently uses itself. |
+| `needs.<name>` | Something the application needs: `type` is `mysql`, `postgres`, `redis`, `objectStorage` or `sandboxes`; `version` is the one it is tested with; `optional: true` when it runs without; `bundled.value` when the chart can run its own. A `sandboxes` need is met by the Differently installation that deploys the chart: [what it gives](#a-sandboxes-need). |
 | `inputs.<name>` | What the person installing must say, with the `description` they will read. `example` is what the check renders with. |
 | `addresses.<name>` | A public name the application answers on. The first has no `subdomain`. |
 | `values` | Chart values by dotted path, set as written or from one of the forms below. |
 | `profiles.<name>` | What `evaluation`, `small` or `production` changes: more chart `values`, and the optional `needs` that size cannot do without. |
-| `parts.<name>` | An optional piece: its own `values`, `keys`, `needs`, `inputs` and `addresses`, and the parts it `requires`. |
+| `parts.<name>` | An optional piece: its own `values`, `keys` (added to the main Secret), `secrets`, `needs`, `inputs` and `addresses`, and the parts it `requires`. |
 | `ingress.class` | The chart value that takes the IngressClass name. With `ingress.annotations` (a map) and `ingress.tls` (the Ingress's `tls` list), it lets Differently give every application the cluster's own way in and a certificate. Left out by a chart nobody reaches from outside. |
 | `pullSecrets.value` | The chart value that takes the image pull Secrets, as Kubernetes writes the list: `[{name: NAME}]`. Left out by a chart whose images are public. |
 | `update.from` | The oldest installed version that may update to this chart, as `">=1.0.0"`. |
@@ -217,13 +233,92 @@ A chart value or a Secret key comes from one of these:
 | `{address: NAME}` | That address as a URL; with `field: host`, the host name alone. | `values`, `secret.keys` |
 | `{need: NAME}` | The need's whole connection, as a URL. | `secret.keys` |
 | `{need: NAME, field: host}` | One part of it: `host`, `port`, `database`, `tls` in `values`; `username`, `password`, `url`, `caCertificate` in `secret.keys` only, because they are or carry a secret. | both |
-| `{need: NAME, field: bucket}` | For an `objectStorage` need, a bucket that speaks the S3 protocol: `endpoint`, `bucket`, `region` in `values` or `secret.keys`; `accessKey`, `secretKey` in `secret.keys` only. It has no single URL, so a field is always named. | both |
-| `{generate: 32-bytes, rotate: restart}` | A random value made once. `rotate: restart` means it is safe to replace and the pods restart; `rotate: never` means replacing it loses data, so nothing ever will. | `secret.keys` |
+| `{need: NAME, field: bucket}` | For an `objectStorage` need, a bucket that speaks the S3 protocol: `endpoint`, `bucket`, `region`, `pathStyle` in `values` or `secret.keys`; `accessKey`, `secretKey` in `secret.keys` only. It has no single URL, so a field is always named. | both |
+| `{need: NAME, field: key}` | For a `sandboxes` need: `key` in a Secret's keys only; `url`, `organization`, `project` and `template` in `values` or a Secret. A field is always named. | both |
+| `{generate: 32-bytes, rotate: restart}` | A random value made once. `rotate: restart` means it is safe to replace and the pods restart; `rotate: never` means replacing it loses data, so nothing ever will. `differently apply` acts on it: a `restart` key taken out of the Secret is made again and the pods restart; a `never` key that is gone is not made again, and the stack is refused until it is put back ([replacing a generated value](deploy.md#replacing-a-generated-value)). | `secret.keys` |
 | nothing, or `{optional: true}` | The person installing supplies the key, as a credential reference under their stack's `secrets`; with `optional`, the application runs without it. | `secret.keys` |
+
+### A bucket
+
+An application that keeps files in S3-compatible storage declares a need of
+type `objectStorage`. An S3 client is configured with several settings and
+not with one URL, so this need has no `{need: NAME}` form: each setting is a
+field.
+
+```yaml
+needs:
+  files: {type: objectStorage}
+
+secret:
+  keys:
+    S3_ACCESS_KEY_ID: {need: files, field: accessKey}
+    S3_SECRET_ACCESS_KEY: {need: files, field: secretKey}
+
+values:
+  storage.endpoint: {need: files, field: endpoint}
+  storage.bucket: {need: files, field: bucket}
+  storage.region: {need: files, field: region}
+  storage.forcePathStyle: {need: files, field: pathStyle}
+```
+
+| Field | Gives | Where |
+|---|---|---|
+| `endpoint` | Where the S3 API answers, such as `https://s3.eu-west-1.amazonaws.com`. | both |
+| `bucket` | The bucket's name. | both |
+| `region` | The region to sign requests with. `us-east-1` for a service that has none. | both |
+| `pathStyle` | `true` when the bucket is addressed as `endpoint/bucket` and not as `bucket.endpoint`: most services that are not Amazon S3, and the container Differently runs. | both |
+| `accessKey`, `secretKey` | The credential for that bucket. | `secret.keys` only |
+
+The application must take all of them from its configuration: an endpoint
+other than Amazon's, and path-style addressing, are what make it work with
+an S3-compatible service as well as with Amazon S3. A need that the cloud's
+own service meets keeps its key in the Secret, so both `accessKey` and
+`secretKey` must go to Secret keys. The contract is the S3 protocol; an
+application that speaks only Azure Blob Storage's own protocol cannot
+declare its storage this way ([on Azure](deploy.md#a-bucket)).
+
+### A sandboxes need
+
+An application that starts sandboxes declares `needs.<name>: {type:
+sandboxes}`. The installation that deploys the chart then gives it a
+project of its own and one key that works in that project alone
+([how](deploy.md#sandboxes-for-the-application)). The chart says where each
+part goes:
+
+| Field | Gives | A secret |
+|---|---|---|
+| `url` | The address the application reaches this installation at. | no |
+| `key` | The key: it creates, runs and reads sandboxes in the application's project, and nothing else. | yes: a Secret key only |
+| `organization` | The ID of the organization the project is in. | no |
+| `project` | The project's ID, which the application sends with each request. | no |
+| `template` | The name of the template its sandboxes start from, as the person installing chose it. | no |
+
+```yaml
+parts:
+  runner:
+    needs:
+      sandboxes: {type: sandboxes}
+    values:
+      runner.enabled: true
+      runner.differently.url: {need: sandboxes, field: url}
+      runner.differently.project: {need: sandboxes, field: project}
+      runner.differently.template: {need: sandboxes, field: template}
+    secrets:
+      runner:
+        value: runner.existingSecret
+        keys:
+          DIFFERENTLY_API_KEY: {need: sandboxes, field: key}
+          RUNNER_TOKEN: {generate: 32-bytes, rotate: restart}
+```
+
+This is the `runner` part of the [example chart](../../examples/stacks/notes).
+The description does not say which templates the application uses or where
+they may run: that stays with the installation, whose `templates` and
+policies decide it. A stack never widens where work may run.
 
 **How it is checked.** The file must read, with no field it does not know.
 Every reference must name something the file declares, a need must have a
-key that takes its connection, an application with a database must say
+key that takes its connection (for a `sandboxes` need, its `key`), an application with a database must say
 `rolling` and `reversible`, and `update.from` must not be newer than the
 chart. Then each input and address is set to a made-up value, and the check
 fails for a chart value that changes nothing in the render: a misspelt path
