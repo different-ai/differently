@@ -156,7 +156,8 @@ configs:
       execd_image = "opensandbox/execd:release-1.2.0"
 
       [egress]
-      image = "opensandbox/egress:v1.1.7"
+      image = "opensandbox/egress:release-1.2.0"
+      mode = "dns+nft"
       readiness_timeout_seconds = 30.0
 
       [docker]

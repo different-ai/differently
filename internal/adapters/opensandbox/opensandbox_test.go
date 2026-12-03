@@ -633,3 +633,27 @@ func TestFileReadLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestDeclaredNetworkFeaturesNeedTheirRuntimeSettings(t *testing.T) {
+	cfg := map[string]string{"apiURL": "http://local/v1", "features": "network.egress-control,ports.local,ports.expose,exec"}
+	check := func(want bool, key string) {
+		t.Helper()
+		o, err := FromConfig(cfg, api.TrustPrivate, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := New(o).Capabilities(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, feature := range []string{adapter.FeatureEgressControl, adapter.FeatureLocalPorts, adapter.FeaturePorts} {
+			if c.Has(feature) != want {
+				t.Errorf("feature %s=%v, want %v", feature, c.Has(feature), want)
+			}
+		}
+	}
+	check(false, "")
+	cfg["ports"] = "signed"
+	cfg["egress"] = "none"
+	check(true, "local-key")
+}

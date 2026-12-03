@@ -133,7 +133,7 @@ func cloudCmd() *cobra.Command {
 	publish.Flags().StringVar(&req.AWSRegion, "aws-region", "", "AWS region of the Secrets Manager secret")
 	publish.Flags().StringVar(&fromFile, "from-file", "", "read the exact UTF-8 bytes from this file")
 	secrets.AddCommand(publish)
-	cmd.AddCommand(inventory, secrets)
+	cmd.AddCommand(inventory, secrets, cloudDNSCmd())
 	cmd.AddCommand(infraCmds()...)
 	return cmd
 }

@@ -120,6 +120,8 @@ func (m *Manager) Sync(pools []api.Pool) {
 			// A pool stored by a build that had the kind (an experimental
 			// adapter, say) stays registered and reports why it cannot run.
 			e.buildErr = errors.New(config.UnavailableAdapter(p.Adapter))
+		} else if err := config.ValidatePoolEgress(p.Adapter, p.Config); err != nil {
+			e.buildErr = err
 		} else if a, err := f(p, m.deps); err != nil {
 			e.buildErr = err
 		} else {

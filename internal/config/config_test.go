@@ -219,3 +219,15 @@ func TestStoreDriverMustBeRegistered(t *testing.T) {
 		t.Fatalf("registered driver: %+v, %v", c.Store, err)
 	}
 }
+
+func TestUnsupportedPoolEgressDoesNotPassValidation(t *testing.T) {
+	for _, tc := range []struct{ adapter, settings string }{
+		{"daytona", "egress: none"}, {"devhost", "egress: none"}, {"fake", "egress: allowlist"}, {"remote", "egress: none, endpoint: https://plugin.example"},
+		{"freestyle", "egress: allowlist"}, {"opensandbox", "apiURL: https://runtime.example, egressAllow: example.com"},
+	} {
+		_, err := Parse([]byte("dev: true\npools:\n  - name: local\n    adapter: " + tc.adapter + "\n    trust: private\n    config: {" + tc.settings + "}\n"))
+		if err == nil || !strings.Contains(err.Error(), "egress") {
+			t.Errorf("accepted unused setting %s %s: %v", tc.adapter, tc.settings, err)
+		}
+	}
+}

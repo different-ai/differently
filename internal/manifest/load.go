@@ -16,6 +16,7 @@ import (
 
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/config"
+	"github.com/different-ai/differently/internal/dnsrecord"
 )
 
 // rootOnly are the top-level keys that live only in the root file.
@@ -353,6 +354,12 @@ func (m *Manifest) decodeEntry(e entry) error {
 			return err
 		}
 		setMap(&m.Organizations, e.name, o)
+	case "dns":
+		var r dnsrecord.Spec
+		if err := decodeStrict(e.node, file, &r, nil); err != nil {
+			return err
+		}
+		setMap(&m.DNS, e.name, r)
 	case "stacks":
 		st, err := DecodeStack(e.node, file)
 		if err != nil {
@@ -513,6 +520,11 @@ func (m *Manifest) validate() error {
 		t := m.Targets[name]
 		if t.Cloud == "" || t.Account == "" || t.Location == "" {
 			bad("target/"+name, "needs cloud, account and location")
+		}
+	}
+	for _, name := range sortedKeys(m.DNS) {
+		if err := m.DNS[name].Validate(); err != nil {
+			bad("dnsRecord/"+name, "%v", err)
 		}
 	}
 	for _, name := range sortedKeys(m.Stacks) {

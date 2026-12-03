@@ -145,9 +145,8 @@ The adapter's default features are `exec`, `exec.stream`, `files`,
 `isolation.container` or `isolation.microvm` from `isolation`. Setting
 `features` replaces the list. A feature backed by an adapter method the
 OpenSandbox adapter lacks is dropped, so stop/start cannot be added this way;
-features with no adapter method behind them (such as
-`network.egress-control` or `gpu`) are advertised as declared, so declare
-them only if the runtime really provides them.
+the adapter derives `network.egress-control`, `ports.local` and `ports.expose`
+from its network settings. Declare `gpu` only if the runtime provides it.
 
 ## Kubernetes runtime: snapshot registry, signed ports and egress
 
@@ -363,11 +362,21 @@ Gaps found running Workbot's desktop:
   Fast Sandbox gives each sandbox a microVM. Declare what you deployed.
 - **Egress is a pool setting.** `egress: none` or `allowlist` (with
   `egressAllow`) sends OpenSandbox's network policy with every sandbox, and
-  the pool advertises `network.egress-control`. It is checked live on the
-  Kubernetes runtime only. With `egress` empty or `public`, outbound traffic
-  is open: restrict it in OpenSandbox's own configuration, with NetworkPolicy
-  in its namespace, or with host and VPC firewalls, and block cloud metadata
-  endpoints. Per-request allowlists are
+  the pool advertises `network.egress-control`. Docker and Kubernetes need the
+  OpenSandbox server's `[egress] mode = "dns+nft"` and an egress sidecar.
+  Before marking a new sandbox running, and when adopting one after a crash,
+  Differently reads the sandbox's reported policy and verifies its rules.
+  A DNS-only mode or a mismatch fails the sandbox. An unreadable policy
+  goes through provisioning retries and cannot release an unchecked sandbox.
+  Fast Sandbox uses its native per-sandbox policy report. This check runs at
+  provisioning, without continuous monitoring of later runtime changes.
+  The Docker check observed direct IPv4 access to a local HTTP peer with
+  `egress: public` and a timeout with `egress: none`. Earlier Kubernetes
+  checks covered deny-all and an allowlist. Empty or `public` sends no
+  per-sandbox restrictions. Request `sandbox create --allow-egress none` to
+  require a matching pool. Pools with unknown egress cannot satisfy that
+  request. A pool setting that an adapter cannot apply is rejected, and an
+  existing such pool is unavailable when its adapter is rebuilt. Per-request allowlists are
   [backlog E19](../backlog.md#e19-opensandbox-network-policy-and-egress).
 - **The API key stays in the control plane.** It is sent only to the
   OpenSandbox server (as `OPEN-SANDBOX-API-KEY`, including through its
