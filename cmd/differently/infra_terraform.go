@@ -56,7 +56,7 @@ func infraRequireTerraform(cmd *cobra.Command, f infraFile, only string) error {
 func infraTerraformConfig(f infraFile, t infraTarget, dir string) tfrun.Config {
 	return tfrun.Config{
 		Installation: f.Installation,
-		Target:       tfrun.Target{Name: t.Name, Cloud: t.Cloud, Account: t.Account, Location: t.Location, CLIProfile: t.Profile, Identity: t.Identity, ResourceGroup: t.ResourceGroup},
+		Target:       tfrun.Target{Name: t.Name, Cloud: t.Cloud, Account: t.Account, Location: t.Location, CLIProfile: t.Profile, Identity: t.Identity, ResourceGroup: t.ResourceGroup, Tenant: t.Tenant},
 		Key:          infraClusterStateKey,
 		Dir:          filepath.Join(dir, t.Name),
 		What:         "the cluster of target " + t.Name,
@@ -364,24 +364,69 @@ func infraPlanName(c tfrun.ResourceChange) string {
 }
 
 // infraClusterOutputs is what a target's cluster state says about the
-// cluster, for what is deployed onto it and for a stack's needs.
+// cluster and its network, for what is deployed onto it and for a stack's
+// needs. Each cloud names its own things, so exactly one of the three is
+// set: the one for the target's cloud.
 type infraClusterOutputs struct {
+	EKS *infraEKSOutputs
+	GKE *infraGKEOutputs
+	AKS *infraAKSOutputs
+}
+
+// infraEKSOutputs are an AWS target's outputs.
+type infraEKSOutputs struct {
 	Cluster struct {
 		Name            string `json:"name"`
 		ARN             string `json:"arn"`
 		Endpoint        string `json:"endpoint"`
 		OIDCProviderARN string `json:"oidc_provider_arn"`
-	} `json:"cluster"`
+	}
 	Network struct {
 		VPCID              string   `json:"vpc_id"`
 		PrivateSubnets     []string `json:"private_subnets"`
 		NodeSecurityGroups []string `json:"node_security_groups"`
-	} `json:"network"`
+	}
+}
+
+// infraGKEOutputs are a Google Cloud target's outputs.
+type infraGKEOutputs struct {
+	Cluster struct {
+		Name         string `json:"name"`
+		ID           string `json:"id"`
+		Endpoint     string `json:"endpoint"`
+		Location     string `json:"location"`
+		WorkloadPool string `json:"workload_pool"`
+	}
+	Network struct {
+		Network    string `json:"network"`
+		Subnetwork string `json:"subnetwork"`
+		Region     string `json:"region"`
+	}
+}
+
+// infraAKSOutputs are an Azure target's outputs. A database's or cache's
+// private endpoint goes in PrivateEndpointSubnetID, not the nodes' subnet.
+type infraAKSOutputs struct {
+	Cluster struct {
+		Name          string `json:"name"`
+		ID            string `json:"id"`
+		ResourceGroup string `json:"resource_group"`
+		OIDCIssuerURL string `json:"oidc_issuer_url"`
+	}
+	Network struct {
+		NetworkID               string `json:"network_id"`
+		NodesSubnetID           string `json:"nodes_subnet_id"`
+		PrivateEndpointSubnetID string `json:"private_endpoint_subnet_id"`
+		// PrivateDNSZones are the zones the cluster created and linked to
+		// its network, by zone name, each a resource ID.
+		PrivateDNSZones map[string]string `json:"private_dns_zones"`
+	}
 }
 
 // readInfraClusterOutputs reads the cluster's outputs from the target's
 // state, after writing the generated files into dir. A target that has not
-// been applied returns ok false.
+// been applied, or whose cluster Differently did not create, returns ok
+// false.
 func readInfraClusterOutputs(ctx context.Context, f infraFile, t infraTarget, source, dir string) (out infraClusterOutputs, ok bool, err error) {
 	files, err := renderTerraformTarget(source, f, t)
 	if err != nil {
@@ -401,10 +446,24 @@ func readInfraClusterOutputs(ctx context.Context, f infraFile, t infraTarget, so
 	if raw["cluster"] == nil || raw["network"] == nil {
 		return out, false, nil
 	}
-	if err := json.Unmarshal(raw["cluster"], &out.Cluster); err != nil {
+	var cluster, network any
+	switch t.Cloud {
+	case "aws":
+		out.EKS = &infraEKSOutputs{}
+		cluster, network = &out.EKS.Cluster, &out.EKS.Network
+	case "gcp":
+		out.GKE = &infraGKEOutputs{}
+		cluster, network = &out.GKE.Cluster, &out.GKE.Network
+	case "azure":
+		out.AKS = &infraAKSOutputs{}
+		cluster, network = &out.AKS.Cluster, &out.AKS.Network
+	default:
+		return out, false, fmt.Errorf("target %s: no cluster outputs for cloud %q", t.Name, t.Cloud)
+	}
+	if err := json.Unmarshal(raw["cluster"], cluster); err != nil {
 		return out, false, fmt.Errorf("target %s: the cluster output is unreadable: %w", t.Name, err)
 	}
-	if err := json.Unmarshal(raw["network"], &out.Network); err != nil {
+	if err := json.Unmarshal(raw["network"], network); err != nil {
 		return out, false, fmt.Errorf("target %s: the network output is unreadable: %w", t.Name, err)
 	}
 	return out, true, nil

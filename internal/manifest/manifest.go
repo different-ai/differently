@@ -107,6 +107,8 @@ type Target struct {
 	MachineType   string `json:"machineType,omitempty"`
 	// Profile is the AWS CLI profile (aws targets).
 	Profile string `json:"profile,omitempty"`
+	// Tenant is the Entra tenant (azure targets).
+	Tenant string `json:"tenant,omitempty"`
 }
 
 // Template names each pool's own image. A field left out is not managed.

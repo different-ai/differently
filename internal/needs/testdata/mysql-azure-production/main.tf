@@ -6,6 +6,7 @@ terraform {
   required_providers {
     azurerm = { source = "hashicorp/azurerm", version = "~> 4.55" }
     random  = { source = "hashicorp/random", version = "~> 3.7" }
+    time    = { source = "hashicorp/time", version = "~> 0.11" }
   }
   backend "azurerm" {}
 }
@@ -64,7 +65,13 @@ resource "azurerm_key_vault_secret" "database" {
   key_vault_id     = azurerm_key_vault.database.id
   value_wo         = ephemeral.random_password.database.result
   value_wo_version = 1
-  depends_on       = [azurerm_role_assignment.database]
+  depends_on       = [time_sleep.database]
+}
+
+# A new role assignment takes a while to take effect; writing the secret at once is refused.
+resource "time_sleep" "database" {
+  create_duration = "120s"
+  depends_on      = [azurerm_role_assignment.database]
 }
 
 # The name the server answers to inside the cluster's network.
@@ -123,6 +130,9 @@ module "database" {
     "differently-stack"        = "openwork"
     "managed-by"               = "differently"
   }
+
+  # The password is in the vault before a server takes it: a refused write leaves no server with a password nobody holds.
+  depends_on = [azurerm_key_vault_secret.database]
 }
 
 output "database" {
