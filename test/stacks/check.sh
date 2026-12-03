@@ -15,13 +15,15 @@
 # Needs go, helm, kubectl and, without KUBE_CONTEXT, kind and Docker. With
 # KUBE_CONTEXT it uses your kubeconfig, creates the namespace stackcheck on
 # that cluster and deletes it at the end.
-# PORT chooses where the local control plane listens (default 18931).
+# PORT chooses where the local control plane listens (default 18931) and
+# CLUSTER names the kind cluster (default differently-stacks-check): set
+# both when two runs share a machine.
 set -eu
 
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d)
 port=${PORT:-18931}
-cluster=differently-stacks-check
+cluster=${CLUSTER:-differently-stacks-check}
 made_cluster=
 server_pid=
 
@@ -50,7 +52,11 @@ cleanup() {
 	rm -rf "$work"
 	exit $status
 }
-trap cleanup EXIT INT TERM
+# A signal ends the run as a failure: without these, the exit status of
+# an interrupted run is the last command's, which may be 0.
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 for tool in go helm kubectl; do
 	command -v $tool >/dev/null || fail "$tool is not installed"
@@ -74,18 +80,27 @@ fi
 k() { kubectl --context "$context" "$@"; }
 
 step "start a local control plane"
+# Another run's control plane on this port would answer in place of ours.
+if curl -fsS -o /dev/null --max-time 2 "http://127.0.0.1:$port/healthz" 2>/dev/null; then
+	fail "something already answers on 127.0.0.1:$port: set PORT to a free port"
+fi
 "$work/differently-server" --dev --data-dir "$work/data" --listen "127.0.0.1:$port" >"$work/server.log" 2>&1 &
 server_pid=$!
 i=0
 until [ -s "$work/data/token" ] && curl -fsS -o /dev/null "http://127.0.0.1:$port/healthz" 2>/dev/null; do
 	i=$((i + 1))
-	[ $i -lt 60 ] || fail "the control plane did not start"
+	# Two minutes: a busy machine has taken twenty seconds.
+	[ $i -lt 240 ] || fail "the control plane did not start"
 	kill -0 "$server_pid" 2>/dev/null || fail "the control plane stopped"
 	sleep 0.5
 done
 export DIFFERENTLY_URL=http://127.0.0.1:$port
 DIFFERENTLY_API_KEY=$(cat "$work/data/token")
 export DIFFERENTLY_API_KEY
+# The one that answers must be the one started here: it takes this key.
+kill -0 "$server_pid" 2>/dev/null || fail "the control plane stopped; is 127.0.0.1:$port taken? Set PORT"
+curl -fsS -o /dev/null -H "Authorization: Bearer $DIFFERENTLY_API_KEY" "$DIFFERENTLY_URL/v1/templates" ||
+	fail "the server on 127.0.0.1:$port does not take this run's key: another one is listening there. Set PORT"
 
 # The chart at other versions, the way a vendor would publish them.
 version() {

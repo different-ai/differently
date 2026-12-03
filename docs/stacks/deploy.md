@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Built: `differently diff` and `differently apply` deploy a stack from a chart that meets [the chart contract](chart-contract.md), with its database in a container in the cluster, one you already run, or one the cloud's own service runs (MySQL on AWS, Google Cloud and Azure, Redis on AWS), with a snapshot before each update. Not built: sandboxes for the application and removing a stack. [The list](#what-is-not-built). |
-| Checked on | A real Kubernetes cluster (kind 1.37, Helm 4.2.3) on 2026-12-02 and in CI, with `make stacks-check`: install, repeat, value change, update, a failed migration, a refused update and an existing database. The chart was a test chart of public images. **A database on a cloud was tested only against fakes** of the Terraform tool and the AWS CLI: nothing was created in a real account from `differently apply`, and reading the network of a Google Cloud or Azure cluster has no test at all. A private registry was tested against a fake of Helm's sign-in and pull only, and the ingress values against a fake cluster: no certificate was issued and no name was served. OpenWork's own chart has not been deployed this way. |
+| Checked on | A real Kubernetes cluster (kind 1.37, Helm 4.2.3) on 2026-12-02 and in CI, with `make stacks-check`: install, repeat, value change, update, a failed migration, a refused update, an existing database, a generated key replaced or refused, and a cache container with its password. The chart was a test chart of public images. **A database on a cloud was tested only against fakes** of the Terraform tool and the AWS CLI: nothing was created in a real account from `differently apply`, and reading the network of a Google Cloud or Azure cluster has no test at all. A private registry was tested against a fake of Helm's sign-in and pull only, and the ingress values against a fake cluster: no certificate was issued and no name was served. OpenWork's own chart has not been deployed this way. |
 
 A **stack** is an application that runs beside the sandboxes: its services,
 its database and its secrets. It arrives as a Helm chart. You add a few
@@ -400,9 +400,11 @@ installed, so this is not going back.
 the service and a migration that connects to the MySQL it is given. It
 checks the first install, a second apply that changes nothing, a changed
 value, an update that records its migration, a migration that fails with
-both old pods still ready, an update the chart refuses, and a second stack
+both old pods still ready, an update the chart refuses, a second stack
 on a database that already exists, whose password appears in no output and
-no Helm value. CI runs it on every pull request.
+no Helm value, a generated key that is replaced and one that must never be,
+and a cache in a container that refuses a client without its password. CI
+runs it on every pull request.
 
 [Verifying stacks on real accounts](verification.md) is the order to prove
 the rest: a private registry, a cloud's disk, the certificate, a managed
@@ -415,3 +417,7 @@ KUBE_CONTEXT=my-context make stacks-check
 ```
 
 It creates the namespace `stackcheck` and deletes it at the end.
+
+Two runs on one machine need a port and a cluster name each:
+`PORT=18940 CLUSTER=stacks-check-2 make stacks-check`. The check stops when
+another server already answers on its port.
