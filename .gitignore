@@ -5,6 +5,7 @@
 /differently-server
 /differently-acid
 /differently-loadsim
+/differently-capsim
 *.test
 *.out
 coverage.*
