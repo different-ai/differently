@@ -212,7 +212,7 @@ A chart value or a Secret key comes from one of these:
 | `{need: NAME}` | The need's whole connection, as a URL. | `secret.keys` |
 | `{need: NAME, field: host}` | One part of it: `host`, `port`, `database`, `tls` in `values`; `username`, `password`, `url`, `caCertificate` in `secret.keys` only, because they are or carry a secret. | both |
 | `{generate: 32-bytes, rotate: restart}` | A random value made once. `rotate: restart` means it is safe to replace and the pods restart; `rotate: never` means replacing it loses data, so nothing ever will. | `secret.keys` |
-| nothing, or `{optional: true}` | The person installing supplies the key; with `optional`, the application runs without it. | `secret.keys` |
+| nothing, or `{optional: true}` | The person installing supplies the key, as a credential reference under their stack's `secrets`; with `optional`, the application runs without it. | `secret.keys` |
 
 **How it is checked.** The file must read, with no field it does not know.
 Every reference must name something the file declares, a need must have a

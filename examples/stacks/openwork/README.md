@@ -26,7 +26,7 @@ console would show the same three levels with the first one filled in.
 | Level | File | What the company says |
 |---|---|---|
 | Accept | [install/accept](install/accept/differently.yaml) | The chart and its version, the target, a size, an address and the first administrator's email. Six lines. The `small` profile on Google Cloud means Cloud SQL for MySQL. |
-| Adjust | [install/adjust](install/adjust/differently.yaml) | The same, with the model gateway turned on, a larger database with 30 days of backups, and one chart value. Moving to AWS changed `target` and nothing else. |
+| Adjust | [install/adjust](install/adjust/differently.yaml) | The same, with the model gateway turned on, a larger database with 30 days of backups, one chart value and the mail server's password. Moving to AWS changed `target` and nothing else. |
 | Replace | [install/replace](install/replace/differently.yaml) | A database the company already runs, given as a reference; Redis as a container; and the company's own [Helm values file](install/replace/openwork.values.yaml), merged last as `helm --values` does. |
 
 | In a `stacks` entry | Means |
@@ -37,7 +37,8 @@ console would show the same three levels with the first one filled in.
 | `parts` | The optional pieces to turn on, from the description's `parts`. |
 | `inputs` | The answers the description asks for. |
 | `needs.<name>` | Changes to how a need is met: `provider: managed`, `container` or a named recipe; `existing:` with a credential reference to use one you already run; or `size`, `storageGiB`, `backupDays`, `highAvailability`, `deletionProtection`, `maintenanceWindow`. |
-| `values` | Chart values by path, as `helm --set` takes them. |
+| `values` | Chart values by path, as `helm --set` takes them. Never a secret. |
+| `secrets` | The Secret keys the description leaves to the customer, each as a credential reference (`secret:NAME`, `env:NAME`, `file:/path`). |
 | `files` | Your own Helm values files, merged last. |
 
 ## Needs and recipes

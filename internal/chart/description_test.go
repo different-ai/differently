@@ -185,15 +185,16 @@ func TestTheOpenWorkInstallsAskForWhatTheDescriptionOffers(t *testing.T) {
 			var file struct {
 				Targets map[string]any `json:"targets"`
 				Stacks  map[string]struct {
-					Release string         `json:"release"`
-					Version string         `json:"version"`
-					Target  string         `json:"target"`
-					Profile string         `json:"profile"`
-					Parts   []string       `json:"parts"`
-					Inputs  map[string]any `json:"inputs"`
-					Needs   map[string]any `json:"needs"`
-					Values  map[string]any `json:"values"`
-					Files   []string       `json:"files"`
+					Release string            `json:"release"`
+					Version string            `json:"version"`
+					Target  string            `json:"target"`
+					Profile string            `json:"profile"`
+					Parts   []string          `json:"parts"`
+					Inputs  map[string]any    `json:"inputs"`
+					Needs   map[string]any    `json:"needs"`
+					Values  map[string]any    `json:"values"`
+					Secrets map[string]string `json:"secrets"`
+					Files   []string          `json:"files"`
 				} `json:"stacks"`
 			}
 			if err := yaml.Unmarshal(b, &file); err != nil {
@@ -228,6 +229,14 @@ func TestTheOpenWorkInstallsAskForWhatTheDescriptionOffers(t *testing.T) {
 			for name := range s.Needs {
 				if _, ok := eff.Needs[name]; !ok {
 					t.Errorf("need %q is not in the description", name)
+				}
+			}
+			for key, ref := range s.Secrets {
+				if src, ok := eff.Secret.Keys[key]; !ok || src.kind() != "" {
+					t.Errorf("secret %q is not a key the description leaves to the customer", key)
+				}
+				if !strings.HasPrefix(ref, "secret:") && !strings.HasPrefix(ref, "env:") && !strings.HasPrefix(ref, "file:") {
+					t.Errorf("secret %q is %q, not a credential reference", key, ref)
 				}
 			}
 			for _, f := range s.Files {

@@ -35,3 +35,7 @@ stacks:
     # Chart values by path, as `helm --set` takes them.
     values:
       config.tenancy.singleOrgName: Acme
+    # The Secret keys the description leaves to you, each a credential
+    # reference, never the value.
+    secrets:
+      SMTP_PASS: secret:openwork-smtp-password
