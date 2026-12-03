@@ -89,7 +89,7 @@ module "database" {
   source  = "Azure/avm-res-dbformysql-flexibleserver/azurerm"
   version = "0.1.9"
 
-  name                = "acme-openwork-database"
+  name                = "acme-openwork-database-12b937"
   location            = "westeurope"
   resource_group_name = "differently"
 
@@ -103,14 +103,11 @@ module "database" {
   geo_redundant_backup_enabled = false
   high_availability            = { mode = "ZoneRedundant" }
   maintenance_window           = { day_of_week = "0", start_hour = 3, start_minute = 0 }
-  storage                      = { auto_grow_enabled = true, size_gb = 50 }
+  storage                      = { auto_grow_enabled = true, io_scaling_enabled = false, size_gb = 50 }
   public_network_access        = "Disabled"
 
   databases = {
     main = { name = "openwork", charset = "utf8mb4", collation = "utf8mb4_0900_ai_ci" }
-  }
-  server_configuration = {
-    tls = { name = "tls_version", value = "TLSv1.2,TLSv1.3" }
   }
   lock = { kind = "CanNotDelete" }
 

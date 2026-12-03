@@ -12,8 +12,10 @@ terraform {
 }
 
 provider "google" {
-  project = "acme-prod-1234"
-  region  = "europe-west1"
+  project               = "acme-prod-1234"
+  region                = "europe-west1"
+  user_project_override = true
+  billing_project       = "acme-prod-1234"
   default_labels = {
     "differently-installation" = "acme"
     "differently-stack"        = "openwork"
@@ -22,8 +24,10 @@ provider "google" {
 }
 
 provider "google-beta" {
-  project = "acme-prod-1234"
-  region  = "europe-west1"
+  project               = "acme-prod-1234"
+  region                = "europe-west1"
+  user_project_override = true
+  billing_project       = "acme-prod-1234"
   default_labels = {
     "differently-installation" = "acme"
     "differently-stack"        = "openwork"

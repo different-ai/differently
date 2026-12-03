@@ -52,13 +52,16 @@ func renderBackend(req Request) ([]byte, error) {
 	case "azure":
 		w := &hcl{}
 		w.raw(generatedHeader)
-		w.attr("subscription_id", req.Target.Account)
-		w.attr("resource_group_name", req.Target.ResourceGroup)
+		// Only what both tools accept: an argument one of them does not
+		// know is an error at init.
 		w.attr("storage_account_name", StateBucket(req))
 		w.attr("container_name", azureStateContainer)
 		w.attr("key", stateKey(req))
 		// Signed in through Entra, never with the account's key.
 		w.attr("use_azuread_auth", true)
+		if req.Target.Tenant != "" {
+			w.attr("tenant_id", req.Target.Tenant)
+		}
 		return []byte(w.String()), nil
 	case "gcp":
 		w := &hcl{}
@@ -235,7 +238,8 @@ func (e *Engine) createAzureState(ctx context.Context, req Request) error {
 	if _, err := run("role", "assignment", "create", "--assignee-object-id", who, "--assignee-principal-type", "User", "--role", "Storage Blob Data Contributor", "--scope", id); err != nil {
 		return err
 	}
-	_, err = run("storage", "container", "create", "--name", azureStateContainer, "--account-name", account, "--auth-mode", "login")
+	// Through the management plane, which needs no data role yet.
+	_, err = run("storage", "container-rm", "create", "--storage-account", account, "--resource-group", group, "--name", azureStateContainer)
 	return err
 }
 
