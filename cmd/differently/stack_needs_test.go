@@ -298,17 +298,20 @@ func TestAManagedNeedThatLeavesTheFileIsNotForgotten(t *testing.T) {
 	}
 }
 
-// Two targets that share a kubectl context: the name does not say which
-// cluster a stack goes to, so the stack is refused.
+// Two targets that would share a kubectl context: the name would not say
+// which cluster a stack goes to, so the file is refused.
 func TestTargetsThatShareAContextAreRefused(t *testing.T) {
 	needHelm(t)
 	realServer(t)
 	newFakeCluster(t, "differently")
-	body := "version: 2\ninstallation: acme\ntargets:\n  east: {cloud: azure, account: 00000000-0000-0000-0000-000000000001, location: eastus, resourceGroup: east}\n" +
-		"  west: {cloud: azure, account: 00000000-0000-0000-0000-000000000001, location: westus, resourceGroup: west}\n" +
+	// Two targets in one Google Cloud project and region would share GKE's
+	// context, which is named after the project, the region and the
+	// cluster. The file refuses them before a stack could go to either.
+	body := "version: 2\ninstallation: acme\ntargets:\n  east: {cloud: gcp, account: acme-prod, location: us-central1}\n" +
+		"  west: {cloud: gcp, account: acme-prod, location: us-central1}\n" +
 		"stacks:\n  notes:\n    target: east\n    release: " + notesChart(t) + "\n" + evaluation
 	out, _, _ := runCLI(t, "", "diff", "-f", setup(t, body))
-	if !strings.Contains(out, "targets east and west share the kubectl context differently") {
+	if !strings.Contains(out, "targets.east and targets.west name the same cluster") {
 		t.Errorf("diff:\n%s", out)
 	}
 
