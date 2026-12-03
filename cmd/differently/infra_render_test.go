@@ -31,16 +31,15 @@ func TestInfraRenderExampleMatchesTheCommittedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	for format, want := range map[string][]string{
-		infraFormatNative:    {"aws/cloudformation.json", "azure/azuredeploy.json", "gcp/main.tf"},
-		infraFormatTerraform: {"azure/main.tf", "gcp/main.tf"},
+		infraFormatNative:    {"aws/backend.hcl", "aws/main.tf", "azure/azuredeploy.json", "gcp/main.tf"},
+		infraFormatTerraform: {"aws/backend.hcl", "aws/main.tf", "azure/main.tf", "gcp/main.tf"},
 	} {
 		dir := "../../examples/infrastructure/infra"
 		if format == infraFormatTerraform {
 			dir += "-terraform"
 		}
 		files, notes, err := renderInfra(f, source, "", format)
-		// AWS has no Terraform format yet: skipped with a note.
-		if err != nil || len(notes) != map[string]int{infraFormatNative: 0, infraFormatTerraform: 1}[format] {
+		if err != nil || len(notes) != 0 {
 			t.Fatal(err, notes)
 		}
 		if os.Getenv("DIFFERENTLY_UPDATE_GOLDEN") != "" {
@@ -293,20 +292,13 @@ func TestInfraRenderedModulesCarryTheFileShape(t *testing.T) {
 		t.Fatal("an unknown --format must be refused")
 	}
 
-	// AWS renders a CloudFormation template; with --format terraform it has
-	// no format yet, so it is skipped with a note, and refused when it is the
-	// one target asked for.
+	// AWS renders the same Terraform files in both formats.
 	f.Targets = append(f.Targets, infraTarget{Name: "eks", Cloud: "aws", Account: "123456789012", Location: "us-east-1"})
-	all, notes, err := renderInfra(f, "infrastructure.yaml", "", "")
-	if err != nil || len(all) != 3 || len(notes) != 0 || all["eks/cloudformation.json"] == nil {
-		t.Fatalf("an aws target: %v %v %v", slices.Collect(maps.Keys(all)), notes, err)
-	}
-	all, notes, err = renderInfra(f, "infrastructure.yaml", "", infraFormatTerraform)
-	if err != nil || len(all) != 2 || len(notes) != 1 || !strings.Contains(notes[0], "eks") {
-		t.Fatalf("an aws target in terraform: %v %v %v", slices.Collect(maps.Keys(all)), notes, err)
-	}
-	if _, _, err := renderInfra(f, "infrastructure.yaml", "eks", infraFormatTerraform); err == nil {
-		t.Fatal("--target naming a cloud with no format must be refused")
+	for _, format := range []string{"", infraFormatTerraform} {
+		all, notes, err := renderInfra(f, "infrastructure.yaml", "", format)
+		if err != nil || len(all) != 4 || len(notes) != 0 || all["eks/main.tf"] == nil || all["eks/backend.hcl"] == nil {
+			t.Fatalf("an aws target (%q): %v %v %v", format, slices.Collect(maps.Keys(all)), notes, err)
+		}
 	}
 }
 
@@ -616,29 +608,6 @@ func nativeClouds(t *testing.T, clouds *fakeClouds) *[]string {
 			clouds.clusters["azure/"+flag(args, "--subscription")+"/"+cluster] = c
 			clouds.mu.Unlock()
 			return nil, nil
-		case strings.HasPrefix(command, "aws cloudformation deploy "):
-			native = append(native, command)
-			b, err := os.ReadFile(flag(args, "--template-file"))
-			if err != nil {
-				return nil, err
-			}
-			region := flag(args, "--region")
-			name, c := renderedCFNCluster(t, string(b), region, clouds.awsAccount)
-			tags := map[string]string{}
-			if i := slices.Index(args, "--tags"); i >= 0 {
-				for _, pair := range args[i+1:] {
-					if strings.HasPrefix(pair, "--") {
-						break
-					}
-					k, v, _ := strings.Cut(pair, "=")
-					tags[k] = v
-				}
-			}
-			clouds.mu.Lock()
-			clouds.clusters["aws/"+region+"/"+name] = c
-			clouds.stacks[region+"/"+flag(args, "--stack-name")] = fakeStack{Status: "CREATE_COMPLETE", Tags: tags}
-			clouds.mu.Unlock()
-			return nil, nil
 		case strings.HasPrefix(command, "gcloud services enable config.googleapis.com"):
 			native = append(native, command)
 			return nil, nil
@@ -679,7 +648,7 @@ func TestInfraApplyFilesDeploysTheRenderedFilesWithEachCloudsCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan := planInfraFiles(t.Context(), f, base, dir, testServiceAccount)
+	plan := planInfraFiles(t.Context(), f, base, infraFilesOptions{Dir: dir, ServiceAccount: testServiceAccount, Source: "infrastructure.yaml"})
 	for _, target := range plan.Targets {
 		if target.Problem != "" || len(target.Actions) != 1 || !strings.HasPrefix(target.Actions[0].Description, "Deploy ") {
 			t.Fatalf("%s: %+v", target.Target, target)
@@ -715,7 +684,7 @@ func TestInfraApplyFilesDeploysTheRenderedFilesWithEachCloudsCLI(t *testing.T) {
 		t.Fatalf("after apply a diff is empty: %+v %v", after, err)
 	}
 	// Applying again deploys nothing: the clusters match their files.
-	if again := planInfraFiles(t.Context(), f, after, dir, testServiceAccount); again.pending() {
+	if again := planInfraFiles(t.Context(), f, after, infraFilesOptions{Dir: dir, ServiceAccount: testServiceAccount, Source: "infrastructure.yaml"}); again.pending() {
 		t.Fatalf("a second apply has nothing to do: %+v", again)
 	}
 	// Drift is deployed again, so the file wins; a present cluster without
@@ -724,11 +693,11 @@ func TestInfraApplyFilesDeploysTheRenderedFilesWithEachCloudsCLI(t *testing.T) {
 	drifted.Targets = slices.Clone(after.Targets)
 	drifted.Targets[0].Drift = []string{"nodes: 3, file says 2"}
 	drifted.Targets[1].Actions = []infraAction{{Description: "Install OpenSandbox"}}
-	plan = planInfraFiles(t.Context(), f, drifted, dir, testServiceAccount)
+	plan = planInfraFiles(t.Context(), f, drifted, infraFilesOptions{Dir: dir, ServiceAccount: testServiceAccount, Source: "infrastructure.yaml"})
 	if !strings.HasPrefix(plan.Targets[0].Actions[0].Description, "Deploy ") || plan.Targets[1].Actions[0].Description != "Install OpenSandbox" {
 		t.Fatalf("drift is deployed, the rest finished as diff planned: %+v", plan)
 	}
-	if plan := planInfraFiles(t.Context(), f, after, dir, ""); plan.pending() {
+	if plan := planInfraFiles(t.Context(), f, after, infraFilesOptions{Dir: dir, ServiceAccount: "", Source: "infrastructure.yaml"}); plan.pending() {
 		t.Fatalf("matching clusters need no --service-account: %+v", plan)
 	}
 }
@@ -743,11 +712,11 @@ func TestInfraApplyFilesRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan := planInfraFiles(t.Context(), f, base, t.TempDir(), "")
+	plan := planInfraFiles(t.Context(), f, base, infraFilesOptions{Dir: t.TempDir(), ServiceAccount: "", Source: "infrastructure.yaml"})
 	if gcp := plan.Targets[0]; len(gcp.Actions) != 0 || !strings.Contains(gcp.Problem, "--service-account") {
 		t.Fatalf("Infrastructure Manager needs a service account: %+v", gcp)
 	}
-	if plan := planInfraFiles(t.Context(), f, base, t.TempDir(), "--impersonate=x"); !strings.Contains(plan.Targets[0].Problem, "service account email") {
+	if plan := planInfraFiles(t.Context(), f, base, infraFilesOptions{Dir: t.TempDir(), ServiceAccount: "--impersonate=x", Source: "infrastructure.yaml"}); !strings.Contains(plan.Targets[0].Problem, "service account email") {
 		t.Fatalf("a malformed service account is refused: %+v", plan.Targets[0])
 	}
 
@@ -755,12 +724,12 @@ func TestInfraApplyFilesRefusals(t *testing.T) {
 	clouds.groups["demo-subscription/differently"] = true
 	clouds.groupTags = map[string]map[string]string{"demo-subscription/differently": {"team": "platform"}}
 	base, _ = planInfra(t.Context(), f, "")
-	plan = planInfraFiles(t.Context(), f, base, t.TempDir(), testServiceAccount)
+	plan = planInfraFiles(t.Context(), f, base, infraFilesOptions{Dir: t.TempDir(), ServiceAccount: testServiceAccount, Source: "infrastructure.yaml"})
 	if azure := plan.Targets[1]; len(azure.Actions) != 0 || !strings.Contains(azure.Problem, "would replace its tags") {
 		t.Fatalf("a group labelled for nobody: %+v", azure)
 	}
 	clouds.groupTags["demo-subscription/differently"]["differently-installation"] = "sandbox-eu"
-	plan = planInfraFiles(t.Context(), f, base, t.TempDir(), testServiceAccount)
+	plan = planInfraFiles(t.Context(), f, base, infraFilesOptions{Dir: t.TempDir(), ServiceAccount: testServiceAccount, Source: "infrastructure.yaml"})
 	if azure := plan.Targets[1]; len(azure.Actions) != 1 || azure.Problem != "" {
 		t.Fatalf("a group labelled for this installation: %+v", azure)
 	}
@@ -770,7 +739,7 @@ func TestInfraApplyFilesRefusals(t *testing.T) {
 		"currentNodeCount": 2, "resourceLabels": map[string]string{"managed-by": "differently", "differently-installation": "someone-else"},
 		"nodePools": []any{map[string]any{"config": map[string]any{"machineType": "e2-standard-4"}}}}
 	base, _ = planInfra(t.Context(), f, "")
-	plan = planInfraFiles(t.Context(), f, base, t.TempDir(), testServiceAccount)
+	plan = planInfraFiles(t.Context(), f, base, infraFilesOptions{Dir: t.TempDir(), ServiceAccount: testServiceAccount, Source: "infrastructure.yaml"})
 	if gcp := plan.Targets[0]; len(gcp.Actions) != 0 || !strings.Contains(gcp.Problem, "belongs to installation someone-else") {
 		t.Fatalf("another installation's cluster: %+v", gcp)
 	}
@@ -805,177 +774,12 @@ func TestInfraApplyCommandPreviewsThenDeploys(t *testing.T) {
 	}
 }
 
-// renderedCFNCluster reads the EKS cluster and node group back from a
-// CloudFormation template, as aws eks would describe them once deployed.
-func renderedCFNCluster(t *testing.T, template, region, account string) (string, map[string]any) {
-	t.Helper()
-	var doc struct {
-		Resources map[string]struct {
-			Type       string
-			DependsOn  []string
-			Properties struct {
-				Name          string
-				Tags          json.RawMessage
-				InstanceTypes []string
-				ScalingConfig struct{ MinSize, DesiredSize, MaxSize int }
-			}
-		}
-	}
-	if err := json.Unmarshal([]byte(template), &doc); err != nil {
-		t.Fatalf("not a CloudFormation template: %v\n%s", err, template)
-	}
-	cluster, group := doc.Resources["Cluster"], doc.Resources["NodeGroup"]
-	if cluster.Type != "AWS::EKS::Cluster" || group.Type != "AWS::EKS::Nodegroup" || len(group.Properties.InstanceTypes) != 1 {
-		t.Fatalf("the template must hold one EKS cluster and one node group:\n%s", template)
-	}
-	var list []struct{ Key, Value string }
-	if err := json.Unmarshal(cluster.Properties.Tags, &list); err != nil {
-		t.Fatalf("cluster tags: %v", err)
-	}
-	tags := map[string]string{}
-	for _, tag := range list {
-		tags[tag.Key] = tag.Value
-	}
-	name, scaling := cluster.Properties.Name, group.Properties.ScalingConfig
-	if scaling.MinSize != scaling.DesiredSize || scaling.MaxSize != scaling.DesiredSize {
-		t.Fatalf("a fixed node count: %+v", scaling)
-	}
-	return name, map[string]any{
-		"cluster": map[string]any{"arn": "arn:aws:eks:" + region + ":" + account + ":cluster/" + name, "status": "ACTIVE",
-			"endpoint": "https://" + name + ".eks.test", "tags": tags},
-		"nodegroup": map[string]any{"instanceTypes": group.Properties.InstanceTypes, "scalingConfig": map[string]any{"desiredSize": scaling.DesiredSize}},
-	}
-}
-
 // awsClouds is twoClouds with an AWS target.
 const awsClouds = twoClouds + `  - name: aws
     cloud: aws
     account: "123456789012"
     location: us-east-1
 `
-
-func TestInfraAWSRenderedClusterMatchesWhatDiffExpects(t *testing.T) {
-	for name, body := range map[string]string{
-		"standard":              awsClouds,
-		"large, own type, prof": strings.Replace(awsClouds, "size: standard, count: 2", "size: large, count: 3", 1) + "    machineType: m7i.4xlarge\n    profile: sandbox-admin\n",
-	} {
-		t.Run(name, func(t *testing.T) {
-			clouds := newFakeClouds(t)
-			f, err := readInfraFile(writeInfra(t, body))
-			if err != nil {
-				t.Fatal(err)
-			}
-			files, _, err := renderInfra(f, "infrastructure.yaml", "aws", infraFormatNative)
-			if err != nil {
-				t.Fatal(err)
-			}
-			cluster, c := renderedCFNCluster(t, string(files["aws/cloudformation.json"]), "us-east-1", clouds.awsAccount)
-			clouds.clusters["aws/us-east-1/"+cluster] = c
-			plan, err := planInfra(t.Context(), f, "aws")
-			if err != nil {
-				t.Fatal(err)
-			}
-			p := plan.Targets[0]
-			if p.Status != "present" || len(p.Drift) != 0 || p.Problem != "" || len(p.Actions) != 2 || !strings.HasPrefix(p.Actions[0].Description, "Connect kubectl") ||
-				!slices.Contains(p.Actions[0].Commands[0], "--alias") || p.Context != "differently-aws" {
-				t.Fatalf("after deploying the template: %+v", p)
-			}
-			if f.Targets[2].Profile != "" && !slices.Contains(p.Actions[0].Commands[0], "--profile") {
-				t.Fatalf("every aws command takes the profile: %v", p.Actions[0].Commands[0])
-			}
-		})
-	}
-}
-
-func TestInfraAWSApplyPreviewsThenDeploysTheTemplate(t *testing.T) {
-	clouds := newFakeClouds(t)
-	native := nativeClouds(t, clouds)
-	t.Setenv("DIFFERENTLY_HOME", t.TempDir())
-	path := writeInfra(t, awsClouds)
-	run := func(args ...string) (string, error) {
-		root := newRoot()
-		var out bytes.Buffer
-		root.SetOut(&out)
-		root.SetErr(&out)
-		root.SetArgs(append([]string{"cloud", "apply", "-f", path, "--target", "aws"}, args...))
-		err := root.Execute()
-		return out.String(), err
-	}
-	// --add-only cannot create an EKS cluster.
-	if out, err := run("--add-only"); err == nil || !strings.Contains(out, "created only from the rendered CloudFormation template") {
-		t.Fatalf("--add-only on a missing EKS cluster: %v\n%s", err, out)
-	}
-	out, err := run()
-	if err != nil || !strings.Contains(out, "Preview of aws, from a CloudFormation change set:\n  CREATE stack sandbox-eu-aws:\n  Add Cluster (AWS::EKS::Cluster)") ||
-		!strings.Contains(out, "aws cloudformation deploy --template-file ") || len(clouds.ran) != 0 || len(*native) != 0 {
-		t.Fatalf("apply without --yes: %v %v\n%s", err, clouds.ran, out)
-	}
-	if len(clouds.stacks) != 0 {
-		t.Fatalf("a preview of a new stack leaves no stack behind: %v", clouds.stacks)
-	}
-	if out, err = run("--yes"); err != nil {
-		t.Fatal(err, out)
-	}
-	deploy := "aws cloudformation deploy --template-file "
-	if len(*native) != 1 || !strings.HasPrefix((*native)[0], deploy) ||
-		!strings.Contains((*native)[0], "--stack-name sandbox-eu-aws --capabilities CAPABILITY_IAM --no-fail-on-empty-changeset --tags differently-installation=sandbox-eu managed-by=differently --region us-east-1") {
-		t.Fatalf("one deploy of the template: %v", *native)
-	}
-	if clouds.contexts["differently-aws"] != "differently.eks.test" || !clouds.runtimes["differently-aws"] {
-		t.Fatalf("kubectl connected as differently-aws and OpenSandbox installed: %v %v", clouds.contexts, clouds.runtimes)
-	}
-	// A second apply previews and deploys nothing.
-	clouds.previews, *native = nil, nil
-	if out, err = run("--yes"); err != nil || len(clouds.previews) != 0 || len(*native) != 0 {
-		t.Fatalf("a second apply: %v %v %v\n%s", err, clouds.previews, *native, out)
-	}
-}
-
-func TestInfraAWSRefusals(t *testing.T) {
-	clouds := newFakeClouds(t)
-	f, err := readInfraFile(writeInfra(t, awsClouds))
-	if err != nil {
-		t.Fatal(err)
-	}
-	files := func() infraTargetPlan {
-		t.Helper()
-		base, err := planInfra(t.Context(), f, "aws")
-		if err != nil {
-			t.Fatal(err)
-		}
-		return planInfraFiles(t.Context(), f, base, t.TempDir(), "").Targets[0]
-	}
-	// The aws CLI signed in to another account reads nothing.
-	clouds.awsAccount = "999999999999"
-	if p := files(); p.Status != "unknown" || !strings.Contains(p.Problem, "signed in to account 999999999999, not 123456789012") || len(p.Actions) != 0 {
-		t.Fatalf("another account: %+v", p)
-	}
-	clouds.awsAccount = "123456789012"
-	for status, want := range map[string]string{"ROLLBACK_COMPLETE": "delete or fix it", "UPDATE_IN_PROGRESS": "Wait for it"} {
-		clouds.stacks["us-east-1/sandbox-eu-aws"] = fakeStack{Status: status, Tags: map[string]string{"differently-installation": "sandbox-eu"}}
-		if p := files(); !strings.Contains(p.Problem, want) || len(p.Actions) != 0 {
-			t.Fatalf("a %s stack: %+v", status, p)
-		}
-	}
-	clouds.stacks["us-east-1/sandbox-eu-aws"] = fakeStack{Status: "CREATE_COMPLETE", Tags: map[string]string{"team": "platform"}}
-	if p := files(); !strings.Contains(p.Problem, "not labelled for installation sandbox-eu") || len(p.Actions) != 0 {
-		t.Fatalf("a stack of someone else: %+v", p)
-	}
-	delete(clouds.stacks, "us-east-1/sandbox-eu-aws")
-	// A cluster made elsewhere, with drift, cannot be taken over by a new stack.
-	_, c := renderedCFNCluster(t, string(renderCFN("x", f, f.Targets[2])), "us-east-1", clouds.awsAccount)
-	c["nodegroup"].(map[string]any)["scalingConfig"] = map[string]any{"desiredSize": 5}
-	clouds.clusters["aws/us-east-1/differently"] = c
-	if p := files(); len(p.Drift) == 0 || !strings.Contains(p.Problem, "was not created by stack sandbox-eu-aws") || len(p.Actions) != 0 {
-		t.Fatalf("a cluster made elsewhere: %+v", p)
-	}
-	// Its missing ownership tags are added with tag-resource, which keeps the others.
-	c["cluster"].(map[string]any)["tags"] = map[string]string{"team": "platform"}
-	base, _ := planInfra(t.Context(), f, "aws")
-	if a := base.Targets[0].Actions; len(a) == 0 || !strings.HasPrefix(strings.Join(a[0].Commands[0], " "), "aws eks tag-resource --resource-arn arn:aws:eks:us-east-1:123456789012:cluster/differently --tags ") {
-		t.Fatalf("tags are merged on a present cluster: %+v", base.Targets[0])
-	}
-}
 
 // An AWS profile survives migration into differently.yaml and back.
 func TestInfraAWSProfileMigrates(t *testing.T) {

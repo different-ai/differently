@@ -290,8 +290,9 @@ cluster on more than one cloud, add `installation`, `cluster`, `runtime` and
 `differently.yaml` and run `differently cloud diff`. Show the plan, and
 confirm before `differently cloud apply --yes`, which creates billable
 clusters. Without `--yes`, apply also shows each cloud's preview of the
-deploy; show that too. Apply deploys each cloud's own deployment file (an ARM
-template, a CloudFormation template or an Infrastructure Manager module; Google Cloud
+deploy; show that too. Apply deploys each target's generated files (an ARM
+template, an Infrastructure Manager module, or for AWS a Terraform
+configuration run with the installed `tofu` or `terraform`; Google Cloud
 targets need `--service-account`), so a cluster that differs from the file
 is changed to match; `--add-only` only adds and reports drift instead.
 See [Keep the clusters in a file](infrastructure-file.md).
