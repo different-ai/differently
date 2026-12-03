@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -52,7 +53,8 @@ type stackWork struct {
 	kube         string
 	files        []string
 	// installed is the chart version running now, "" when there is none.
-	installed string
+	installed     string
+	sourceChanged bool
 	// needs is the stack's managed needs, nil when it has none.
 	needs *stackNeeds
 	// sandboxes is the stack's sandboxes needs, nil when it has none and
@@ -281,17 +283,31 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string, srv
 			w.installed, what, w.kube, w.dep.Namespace, secret.Name)
 	}
 	var details []string
+	// A vendor or repository can change without changing the chart's name or
+	// version. Use the source of the deployed revision, even after a failed update.
+	source := ""
+	if strings.HasPrefix(s.Release, "oci://") {
+		source = s.Release
+	}
+	w.sourceChanged = source != release.source
+	if w.sourceChanged {
+		old := release.source
+		if old == "" {
+			old = "(previous source unrecorded)"
+		}
+		details = append(details, fmt.Sprintf("chart source: %s → %s", old, s.Release))
+	}
 	if release.status == "failed" {
 		details = append(details, fmt.Sprintf("last update: to %s, failed; %s is still running", release.attempt, w.installed))
 	}
 	if w.installed != w.chartVersion {
-		if oldest := strings.TrimSpace(strings.TrimPrefix(d.Update.From, ">=")); olderThan(w.installed, oldest) {
+		if oldest := strings.TrimSpace(strings.TrimPrefix(d.Update.From, ">=")); chart.VersionBefore(w.installed, oldest) {
 			return nil, nil, fmt.Errorf("version %s is installed and this chart takes updates from %s on: update to %s first", w.installed, oldest, oldest)
 		}
 		// Going back: Helm would run the older chart on a schema the newer
 		// one migrated. Only a chart that says its migration can be undone
 		// may do that.
-		if m := d.Update.Migration; olderThan(w.chartVersion, w.installed) && m != nil && (m.Reversible == nil || !*m.Reversible) {
+		if m := d.Update.Migration; chart.VersionBefore(w.chartVersion, w.installed) && m != nil && (m.Reversible == nil || !*m.Reversible) {
 			return nil, nil, fmt.Errorf("version %s is installed and the file asks for the older %s. The chart says its migration cannot be undone, so the older version would run on a database the newer one changed. Going back means restoring a backup taken before the update, which a person decides; differently apply does not do it", w.installed, w.chartVersion)
 		}
 		details = append(details, fmt.Sprintf("version: %s → %s", w.installed, w.chartVersion))
@@ -358,7 +374,7 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string, srv
 	details = append(details, w.needs.keyLines()...)
 	details = append(details, needLines...)
 	details = append(details, w.sandboxes.changes(true)...)
-	if len(details) > 0 && w.installed != w.chartVersion {
+	if w.sourceChanged || w.installed != w.chartVersion {
 		details = append(details, "migration: "+migrationWords(d))
 	}
 	return w, details, nil
@@ -584,28 +600,6 @@ func sortedUnion(a, b map[string]string) []string {
 	return sortedKeysOf(seen)
 }
 
-// olderThan compares two versions by major, minor and patch. With those
-// equal, a pre-release (1.5.0-rc1) is older than the release (1.5.0).
-func olderThan(version, than string) bool {
-	parse := func(s string) (out [3]int, pre bool) {
-		s = strings.TrimPrefix(s, "v")
-		s, _, _ = strings.Cut(s, "+")
-		s, _, pre = strings.Cut(s, "-")
-		for i, part := range strings.SplitN(s, ".", 3) {
-			fmt.Sscanf(part, "%d", &out[i])
-		}
-		return out, pre
-	}
-	a, aPre := parse(version)
-	b, bPre := parse(than)
-	for i := range a {
-		if a[i] != b[i] {
-			return a[i] < b[i]
-		}
-	}
-	return aPre && !bPre
-}
-
 // stackChart returns the folder of the stack's chart: a folder beside the
 // setup file, or an oci:// chart pulled into the cache.
 //
@@ -633,14 +627,23 @@ func stackChart(ctx context.Context, file, root, name string, s chart.Stack) (st
 	if err != nil {
 		return "", err
 	}
-	into := filepath.Join(cache, "charts", name, s.Version)
+	// The chart version alone cannot distinguish two registries or vendors.
+	base := filepath.Join(cache, "charts", name)
+	key := sha256.Sum256([]byte(s.Release + "\x00" + s.Version))
+	into := filepath.Join(base, fmt.Sprintf("%x", key))
 	if dir := pulledChart(into); dir != "" {
 		return dir, nil
 	}
-	if err := os.MkdirAll(into, 0o755); err != nil {
+	if err := os.MkdirAll(base, 0o755); err != nil {
 		return "", err
 	}
-	pull := []string{"pull", s.Release, "--version", s.Version, "--untar", "--untardir", into}
+	// A failed or concurrent pull must never expose a half-extracted chart.
+	staging, err := os.MkdirTemp(base, ".pull-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(staging)
+	pull := []string{"pull", s.Release, "--version", s.Version, "--untar", "--untardir", staging}
 	if s.Registry != nil {
 		// Helm signs in with a registry file of its own for this one pull:
 		// the person's own Helm sign-ins are neither read nor changed, and
@@ -665,10 +668,17 @@ func stackChart(ctx context.Context, file, root, name string, s chart.Stack) (st
 	if _, err := installExec(ctx, "pull the chart "+s.Release, nil, "helm", pull...); err != nil {
 		return "", err
 	}
-	if dir := pulledChart(into); dir != "" {
-		return dir, nil
+	dir := pulledChart(staging)
+	if dir == "" {
+		return "", fmt.Errorf("helm pulled %s %s and left no chart", s.Release, s.Version)
 	}
-	return "", fmt.Errorf("helm pulled %s %s and left no chart in %s", s.Release, s.Version, into)
+	if err := os.Rename(staging, into); err != nil {
+		if winner := pulledChart(into); winner != "" {
+			return winner, nil
+		}
+		return "", err
+	}
+	return filepath.Join(into, filepath.Base(dir)), nil
 }
 
 // registrySignIn reads a stack's registry sign-in from its references.
@@ -728,6 +738,10 @@ func pulledChart(dir string) string {
 	return ""
 }
 
+// Helm records the description with the revision. A failed pull or upgrade
+// cannot replace the source recorded for a successful revision.
+const chartSourceDescription = "Differently chart source: "
+
 // installedRelease is a release as Helm has it.
 type installedRelease struct {
 	// version is the chart version of the last revision that deployed, ""
@@ -737,6 +751,7 @@ type installedRelease struct {
 	status string
 	// attempt is the chart version of the latest revision.
 	attempt string
+	source  string
 }
 
 // chartVersionOf takes Helm's "openwork-ee-0.18.46" apart. With the chart's
@@ -774,19 +789,21 @@ func helmRelease(ctx context.Context, kube, namespace, name, chartName string) (
 		return nil, nil
 	}
 	r := &installedRelease{status: list[0].Status, attempt: chartVersionOf(list[0].Chart, chartName)}
+	historyLimit := "50"
 	if r.status == "deployed" {
 		r.version = r.attempt
-		return r, nil
+		historyLimit = "1"
 	}
 	// The list shows the latest revision. After an update that failed, the
 	// one before it is still what runs.
-	out, err = toolRun(ctx, "helm", "history", name, "--kube-context", kube, "--namespace", namespace, "--max", "50", "-o", "json")
+	out, err = toolRun(ctx, "helm", "history", name, "--kube-context", kube, "--namespace", namespace, "--max", historyLimit, "-o", "json")
 	if err != nil {
 		return nil, fmt.Errorf("helm could not read the history of %s: %w", name, err)
 	}
 	var history []struct {
-		Chart  string `json:"chart"`
-		Status string `json:"status"`
+		Description string `json:"description"`
+		Chart       string `json:"chart"`
+		Status      string `json:"status"`
 	}
 	if err := json.Unmarshal([]byte(out), &history); err != nil {
 		return nil, fmt.Errorf("helm history answered something that is not a list of revisions: %w", err)
@@ -794,6 +811,9 @@ func helmRelease(ctx context.Context, kube, namespace, name, chartName string) (
 	for _, h := range history {
 		if h.Status == "deployed" {
 			r.version = chartVersionOf(h.Chart, chartName)
+			if source, ok := strings.CutPrefix(h.Description, chartSourceDescription); ok {
+				r.source = source
+			}
 		}
 	}
 	return r, nil
@@ -925,7 +945,7 @@ func deployStack(ctx context.Context, w *stackWork) error {
 	// touches it: the cloud's changes below, then the migration. A trial
 	// has no data worth one.
 	snapshots := ""
-	if w.needs != nil && w.installed != "" && p.Profile != "evaluation" && (w.installed != w.chartVersion || w.needs.changesDatabase()) {
+	if w.needs != nil && w.installed != "" && p.Profile != "evaluation" && (w.sourceChanged || w.installed != w.chartVersion || w.needs.changesDatabase()) {
 		taken, err := w.needs.snapshot(ctx, say)
 		if err != nil {
 			return err
@@ -1067,6 +1087,9 @@ func deployStack(ctx context.Context, w *stackWork) error {
 	args := []string{"upgrade", "--install", w.name, w.chartDir, "--kube-context", w.kube, "--namespace", p.Namespace, "--values", f.Name()}
 	for _, file := range w.files {
 		args = append(args, "--values", file)
+	}
+	if strings.HasPrefix(w.stack.Release, "oci://") {
+		args = append(args, "--description", chartSourceDescription+w.stack.Release)
 	}
 	args = append(args, "--wait", "--timeout", "15m")
 	switch w.installed {

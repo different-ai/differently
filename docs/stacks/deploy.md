@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Built: `differently diff` and `differently apply` deploy a stack from a chart that meets [the chart contract](chart-contract.md), with its database in a container in the cluster, one you already run, or one the cloud's own service runs (MySQL, PostgreSQL and Redis on AWS, Google Cloud and Azure), with a snapshot before each update. An application that starts sandboxes gets a project of its own on this installation and one key for it, and a chart may read more than one Secret. The stack may use an existing bucket, an in-cluster S3 gateway or a managed AWS bucket. Removing a stack remains manual. [The list](#what-is-not-built). |
-| Checked on | A real Kubernetes cluster (kind 1.37, Helm 4.2.3) on 2026-12-02 and in CI, with `make stacks-check`: install, repeat, value change, update, a failed migration, a refused update, an existing database, a generated key replaced or refused, and a cache container with its password. The chart was a test chart of public images. **A database on a cloud was tested only against fakes** of the Terraform tool and the AWS CLI: nothing was created in a real account from `differently apply`, and reading the network of a Google Cloud or Azure cluster has no test at all. A private registry was tested against a fake of Helm's sign-in and pull only, and the ingress values against a fake cluster: no certificate was issued and no name was served. **Sandboxes for an application** were tested against an in-process control plane and a fake cluster, and by `make stacks-check` on a real cluster, where the key written into the Secret created a sandbox on the development pool; it has not run against a production installation. OpenWork's own chart has not been deployed this way. |
+| Checked on | On December 3, 2026, a kind 1.37 cluster and Helm 4.2.3 passed stack installation, updates, failed migration recovery, credential rotation and revocation, HTTP routing and self-signed TLS. The packaged RC.3 console deployed nginx and agreed with CLI diff before and after apply. A local registry served authenticated chart pulls. Provider schemas were validated offline. Cloud database provisioning, backups, public DNS and certificates, and deployment of OpenWork’s own chart remain unverified. [Verification details](verification.md). |
 
 A **stack** is an application that runs beside the sandboxes: its services,
 its database and its secrets. It arrives as a Helm chart. You add a few
@@ -488,8 +488,11 @@ chart in a folder, or images in another registry than the chart, name it:
 1. **Sign Helm in for the one pull**, with `helm registry login
    --password-stdin` and a registry file of its own in a temporary folder.
    The password is never a command argument, and your own Helm sign-ins are
-   neither read nor changed. A chart already in the cache is not pulled
-   again.
+   neither read nor changed. The cache keeps each OCI address and version
+   separately. Changing the registry or repository at the same version
+   shows a chart source change in `diff` and deploys the selected chart on
+   `apply`. A release installed before its source was recorded shows this
+   change once.
 2. **Write an image pull Secret** named `<stack>-pull` in the stack's
    namespace (`kubernetes.io/dockerconfigjson`), which the cluster's nodes
    present to the registry.
@@ -646,8 +649,8 @@ revokes it. The worker is nginx: no pod calls Differently in this check. CI
 runs it on every pull request.
 
 [Verifying stacks on real accounts](verification.md) is the order to prove
-the rest: a private registry, a cloud's disk, the certificate, a managed
-database, a rotated password. None of that has been run.
+private pod image pulls, cloud disks, public certificates, managed databases
+and password rotation on a cloud account. Those checks remain open.
 
 To run it on a cluster you have:
 

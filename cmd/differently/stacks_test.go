@@ -25,19 +25,20 @@ import (
 // the Secrets and the release it is given, and every command it was run
 // with, so a test can say what reached the cluster and what never did.
 type fakeCluster struct {
-	mu       sync.Mutex
-	contexts []string
-	secrets  map[string]map[string]string // namespace/name → key → value
-	notes    map[string]map[string]string // namespace/name → the Secret's annotations
-	applied  []string                     // Kind namespace/name, in order
-	release  map[string]any               // nil until helm installs
-	version  string
-	upgrades int
-	restarts int
-	ran      []string // every command line, arguments only
-	helmFail string
-	failed   string // the chart version of an update that failed, as Helm keeps it
-	pending  bool   // Helm holds the release in pending-upgrade
+	mu          sync.Mutex
+	contexts    []string
+	secrets     map[string]map[string]string // namespace/name → key → value
+	notes       map[string]map[string]string // namespace/name → the Secret's annotations
+	applied     []string                     // Kind namespace/name, in order
+	release     map[string]any               // nil until helm installs
+	version     string
+	description string // description of the last successful Helm revision
+	upgrades    int
+	restarts    int
+	ran         []string // every command line, arguments only
+	helmFail    string
+	failed      string // the chart version of an update that failed, as Helm keeps it
+	pending     bool   // Helm holds the release in pending-upgrade
 	// private makes the chart registry want a sign-in; logins are the
 	// passwords helm registry login was given.
 	private bool
@@ -97,7 +98,7 @@ func (f *fakeCluster) read(name string, args []string) (string, error) {
 		// stays deployed.
 		var revisions []string
 		if f.version != "" {
-			revisions = append(revisions, fmt.Sprintf(`{"chart":"notes-%s","status":"deployed"}`, f.version))
+			revisions = append(revisions, fmt.Sprintf(`{"chart":"notes-%s","status":"deployed","description":%q}`, f.version, f.description))
 		}
 		revisions = append(revisions, fmt.Sprintf(`{"chart":"notes-%s","status":"failed"}`, f.failed))
 		return "[" + strings.Join(revisions, ",") + "]", nil
@@ -229,6 +230,7 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 			f.failed = meta.Version
 			return errors.New(f.helmFail)
 		}
+		f.description = flag(args, "--description")
 		f.version, f.failed = meta.Version, ""
 		f.upgrades++
 		return nil
@@ -648,9 +650,11 @@ func TestVersionsAreReadFromHelmsNames(t *testing.T) {
 		older         bool
 	}{
 		{"1.4.2", "1.5.0", true}, {"1.5.0", "1.5.0", false}, {"1.5.0-rc1", "1.5.0", true}, {"1.5.0", "1.5.0-rc1", false}, {"v2.0.0", "1.9.9", false},
+		{"1.5.0-rc.2", "1.5.0-rc.10", true}, {"1.5.0-rc.10", "1.5.0-rc.2", false},
+		{"1.5.0-alpha", "1.5.0-beta", true}, {"1.5.0+first", "1.5.0+second", false},
 	} {
-		if got := olderThan(c.version, c.than); got != c.older {
-			t.Errorf("olderThan(%q, %q) = %v", c.version, c.than, got)
+		if got := chart.VersionBefore(c.version, c.than); got != c.older {
+			t.Errorf("VersionBefore(%q, %q) = %v", c.version, c.than, got)
 		}
 	}
 }
@@ -722,18 +726,108 @@ func TestAnOCIChartIsPulledIntoTheCache(t *testing.T) {
 	needHelm(t)
 	realServer(t)
 	f := newFakeCluster(t, "lab")
-	file := setup(t, "version: 2\ninstallation: acme\nstacks:\n  notes:\n    context: lab\n    release: oci://registry.example.com/charts/notes\n    version: 1.4.2\n"+evaluation)
+	first := "oci://registry.example.com/team-a/notes"
+	second := "oci://registry.example.com/team-b/notes"
+	manifest := "version: 2\ninstallation: acme\nstacks:\n  notes:\n    context: lab\n    release: " + first + "\n    version: 1.4.2\n" + evaluation
+	file := setup(t, manifest)
 	mustCLI(t, "apply", "-f", file)
-	pulls := 0
-	for _, c := range f.ran {
-		if strings.HasPrefix(c, "helm pull oci://registry.example.com/charts/notes --version 1.4.2 --untar") {
-			pulls++
+	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out, "matches") {
+		t.Fatal(out)
+	}
+	if err := os.WriteFile(file, []byte(strings.Replace(manifest, first, second, 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out, first+" → "+second) {
+		t.Fatal(out)
+	}
+	mustCLI(t, "apply", "-f", file)
+	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out, "matches") {
+		t.Fatal(out)
+	}
+	var pulls []string
+	for _, command := range f.ran {
+		if fields := strings.Fields(command); len(fields) > 2 && fields[0] == "helm" && fields[1] == "pull" {
+			pulls = append(pulls, fields[2])
 		}
 	}
-	// diff inside apply reads the chart once; nothing pulls it again.
-	mustCLI(t, "diff", "-f", file)
-	if pulls != 1 || f.upgrades != 1 {
-		t.Errorf("pulled %d times, helm ran %d times", pulls, f.upgrades)
+	if !slices.Equal(pulls, []string{first, second}) || f.upgrades != 2 {
+		t.Fatalf("pulls %v, upgrades %d", pulls, f.upgrades)
+	}
+}
+
+func TestChartCachePublishesOnlyCompletedPulls(t *testing.T) {
+	t.Setenv("DIFFERENTLY_HOME", t.TempDir())
+	newFakeCluster(t, "lab")
+	file := setup(t, "")
+	stack := chart.Stack{Release: "oci://registry.example.com/team/notes", Version: "1.4.2"}
+	pull := func() (string, error) {
+		return stackChart(t.Context(), file, filepath.Dir(file), "notes", stack)
+	}
+
+	// Helm writes Chart.yaml before a failed pull is interrupted.
+	runInstallCommand = func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
+		dir := filepath.Join(flag(args, "--untardir"), "notes")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(filepath.Join(dir, "Chart.yaml"), []byte("partial"), 0o600); err != nil {
+			return nil, err
+		}
+		return nil, errors.New("pull interrupted")
+	}
+	if _, err := pull(); err == nil {
+		t.Fatal("incomplete pull succeeded")
+	}
+
+	// Both callers start before either publishes its complete extraction.
+	started, finish := make(chan struct{}, 2), make(chan struct{})
+	runInstallCommand = func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
+		started <- struct{}{}
+		<-finish
+		return nil, copyDir("../../examples/stacks/notes", filepath.Join(flag(args, "--untardir"), "notes"))
+	}
+	type result struct {
+		dir string
+		err error
+	}
+	results := make(chan result, 2)
+	for range 2 {
+		go func() {
+			dir, err := pull()
+			results <- result{dir, err}
+		}()
+	}
+	for range 2 {
+		select {
+		case <-started:
+		case r := <-results:
+			close(finish)
+			<-results
+			t.Fatalf("pull returned before it fetched the chart: %+v", r)
+		}
+	}
+	close(finish)
+	a, b := <-results, <-results
+	if a.err != nil || b.err != nil || a.dir != b.dir {
+		t.Fatalf("parallel pulls: %+v, %+v", a, b)
+	}
+	if _, err := os.Stat(filepath.Join(a.dir, "templates", "web.yaml")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestApplyRefusesAnIrreversiblePrereleaseDowngrade(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "lab")
+	later := setup(t, stackFile(newerNotes(t, "1.5.0-rc.2", ""), evaluation))
+	mustCLI(t, "apply", "-f", later)
+	earlier := setup(t, stackFile(newerNotes(t, "1.5.0-rc.1", ""), evaluation))
+	if diff := mustCLI(t, "diff", "-f", earlier); !strings.Contains(diff, "its migration cannot be undone") {
+		t.Fatal(diff)
+	}
+	if _, _, err := runCLI(t, "", "apply", "-f", earlier); err == nil || f.upgrades != 1 || f.version != "1.5.0-rc.2" {
+		t.Fatalf("downgrade returned %v, upgrades %d, installed version %s", err, f.upgrades, f.version)
 	}
 }
 
