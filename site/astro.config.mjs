@@ -86,6 +86,8 @@ export default defineConfig({
           { label: 'Backlog', link: '/docs/backlog/' },
           { label: 'Proofs of concept', link: '/docs/proof-of-concepts/' },
           { label: 'OpenSandbox spike', link: '/docs/research/opensandbox-spike/' },
+          { label: 'Cloud integration standards', link: '/docs/research/cloud-integration-standards/' },
+          { label: 'Need recipes', link: '/docs/research/need-recipes/' },
           { label: 'AWS readiness', link: '/docs/research/cloud-readiness-aws/' },
           { label: 'Acceptance scenarios', link: '/docs/acceptance-scenarios/' },
           { label: 'Maintaining', link: '/docs/maintaining/' },

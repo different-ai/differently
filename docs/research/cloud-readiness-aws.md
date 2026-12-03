@@ -8,8 +8,8 @@ was found before any money was spent, and the checklist for that first run.
 **A review, not a feature.** No released Differently deploys an application.
 The designs reviewed are the
 [chart contract](https://github.com/different-ai/differently/pull/249), the
-[need recipes](https://github.com/different-ai/differently/pull/247) and the
-[cloud standards review](https://github.com/different-ai/differently/pull/246),
+[need recipes](need-recipes.md) and the
+[cloud standards review](cloud-integration-standards.md),
 and the code is what `differently cloud apply` renders for AWS today
 (`cmd/differently/infra_aws.go`, `deploy/terraform/aws`) plus two unmerged
 drafts: the Terraform engine with its MySQL recipe (`internal/needs`) and the

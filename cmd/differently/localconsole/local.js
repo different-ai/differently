@@ -3,6 +3,7 @@ import { createNavigation } from "/dashboard/navigation.js";
 import { launchWizard } from "./launch.js";
 import { cloudAdmin } from "./cloud.js";
 import { installationPage } from "./installation.js";
+import { stacksPage } from "./stacks.js";
 const navigation = createNavigation(true);
 let page = "summary";
 const $ = (s) => document.querySelector(s);
@@ -25,6 +26,7 @@ function nextStep(next) {
 }
 
 async function machine() {
+  window.renderToolPrerequisites?.($("#prerequisites"), { onChange: machine });
   let d;
   try { d = await get("/local/discover"); } catch (e) { $("#tools").innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
   $("#tools").innerHTML = table(["Tool", "Version", "Pointed at"], d.tools.map((t) => t.installed
@@ -34,8 +36,9 @@ async function machine() {
     ? table(["Found", "Name", "Detail", "Seen by"], d.found.map((f) => [esc(f.kind), `<code>${esc(f.name)}</code>`, esc(f.detail || "—"), `<code>${esc(f.tool)}</code>`]))
     : "<p class='tag'>Nothing that could host sandboxes.</p>";
   $("#possible").innerHTML = `<ol class="possible">${d.possible.map((p) => `<li><strong>${esc(p.what)}</strong><div class="why">${esc(p.why)}</div><div>${nextStep(p.next)}</div></li>`).join("")}</ol>`;
-  $("#commands").textContent = d.commands.join("\n");
-  $("#commands-box").hidden = !d.commands.length;
+  const commands = d.commands || [];
+  $("#commands").textContent = commands.join("\n");
+  $("#commands-box").hidden = !commands.length;
 }
 
 const ACTS = { create: ["create", "+ create"], change: ["change", "~ change"], delete: ["delete", "- delete"], blocked: ["blocked", "cannot apply"], extra: ["extra", "not in the file"] };
@@ -102,8 +105,9 @@ async function snapshot() {
 const wizard = launchWizard($("#launch"));
 const cloud = cloudAdmin({ table, esc });
 const installations = installationPage({ table, esc });
+const stacks = stacksPage({ esc });
 function navigate() {
-  const pages = { summary: "Summary", launch: "Launch sandbox", installation: "Installation", "setup-file": "Setup file", machine: "This machine", cloud: "Cloud resources", "cloud-secrets": "Cloud secrets" };
+  const pages = { summary: "Summary", launch: "Launch sandbox", installation: "Installation", stacks: "Stacks", "setup-file": "Setup file", machine: "This machine", cloud: "Cloud resources", "cloud-secrets": "Cloud secrets" };
   const hash = location.hash.slice(1);
   page = Object.hasOwn(pages, hash) ? hash : "summary";
   $("#place").textContent = pages[page];
@@ -114,6 +118,7 @@ function navigate() {
   if (page === "summary") mountSummary($("#summary"), snapshot);
   if (page === "setup-file") setup();
   if (page === "installation") installations.open();
+  if (page === "stacks") stacks.open();
   if (page === "machine") machine();
   if (page === "launch") wizard.open();
   if (page === "cloud") cloud.open();
@@ -163,7 +168,7 @@ $("#generate-helm").addEventListener("click", async () => {
 $("#refresh-setup").addEventListener("click", setup);
 $("#refresh-machine").addEventListener("click", machine);
 navigation.update([]);
-if (["#launch", "#installation", "#setup-file", "#machine", "#cloud", "#cloud-secrets"].includes(location.hash)) {
+if (["#launch", "#installation", "#stacks", "#setup-file", "#machine", "#cloud", "#cloud-secrets"].includes(location.hash)) {
   get("/v1/me").then(me => { navigation.update(me.scopes || []); navigation.select(page); }).catch(() => {});
 }
 window.addEventListener("hashchange", navigate);

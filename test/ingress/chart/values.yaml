@@ -1,0 +1,8 @@
+# Everything Differently sets about ingress, on every cloud alike: the class,
+# the certificate issuer's annotation, the host and the TLS Secret.
+image: traefik/whoami:v1.11.0
+ingress:
+  className: ""
+  annotations: {}
+  host: hello.example.com
+  tls: []

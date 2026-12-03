@@ -257,6 +257,9 @@ func infraFromManifest(m *manifest.Manifest) (infraFile, error) {
 	}
 	if m.Runtime != nil {
 		f.Runtime.OpenSandbox = m.Runtime.OpenSandbox
+		if in := m.Runtime.Ingress; in != nil {
+			f.Runtime.Ingress = &infraIngress{Certificates: in.Certificates, Email: in.Email}
+		}
 	}
 	for _, name := range manifest.Names(m.Targets) {
 		t := m.Targets[name]
@@ -475,8 +478,11 @@ func fromInfraFile(path string) (*manifest.Manifest, error) {
 	}
 	m := &manifest.Manifest{Installation: f.Installation,
 		Cluster: &manifest.Cluster{Name: f.Cluster.Name, Nodes: &manifest.Nodes{Size: f.Cluster.Nodes.Size, Count: f.Cluster.Nodes.Count}}}
-	if f.Runtime.OpenSandbox {
-		m.Runtime = &manifest.Runtime{OpenSandbox: true}
+	if f.Runtime.OpenSandbox || f.Runtime.Ingress != nil {
+		m.Runtime = &manifest.Runtime{OpenSandbox: f.Runtime.OpenSandbox}
+		if in := f.Runtime.Ingress; in != nil {
+			m.Runtime.Ingress = &manifest.Ingress{Certificates: in.Certificates, Email: in.Email}
+		}
 	}
 	for _, t := range f.Targets {
 		setEntry(&m.Targets, t.Name, manifest.Target{Name: t.Name, Cloud: t.Cloud, Account: t.Account, Location: t.Location,
