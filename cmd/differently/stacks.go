@@ -43,6 +43,8 @@ type stackWork struct {
 	stack    chart.Stack
 	dep      *chart.Deployment
 	chartDir string
+	// chartName is the chart's name in its Chart.yaml.
+	chartName string
 	// chartVersion is the version in the chart's own Chart.yaml.
 	chartVersion string
 	kube         string
@@ -104,7 +106,7 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string) (*s
 	if err != nil {
 		return nil, nil, err
 	}
-	w.chartVersion = report.Version
+	w.chartName, w.chartVersion = report.Chart, report.Version
 	if !report.Met {
 		again := "differently chart check " + w.chartDir
 		if description != "" {
@@ -169,6 +171,13 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string) (*s
 		for _, t := range f.Targets {
 			if t.Name == s.Target {
 				w.kube = f.infraContext(t)
+				if t.Cloud == "gcp" {
+					// kubectl and helm reach GKE through this plugin, and
+					// fail without it in words that do not name it.
+					if _, err := toolLook("gke-gcloud-auth-plugin"); err != nil {
+						return nil, nil, errors.New("kubectl and helm reach a GKE cluster through gke-gcloud-auth-plugin, which is not installed: gcloud components install gke-gcloud-auth-plugin")
+					}
+				}
 			}
 		}
 		where = fmt.Sprintf("target %s (kubectl context %s)", s.Target, w.kube)
@@ -194,7 +203,7 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string) (*s
 	}
 
 	// What is there now.
-	release, err := helmRelease(ctx, w.kube, w.dep.Namespace, name)
+	release, err := helmRelease(ctx, w.kube, w.dep.Namespace, name, w.chartName)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -255,6 +264,19 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string) (*s
 	}
 	if len(missing) > 0 {
 		details = append(details, fmt.Sprintf("secret keys: (missing) → %s", strings.Join(missing, ", ")))
+	}
+	// A value that changed where it comes from: a password the cloud
+	// rotated, or the variable behind a supplied key. Names only.
+	known, err := w.knownConnections(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	replaced, err := w.dep.SecretChanges(have, known, readCredential)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(replaced) > 0 {
+		details = append(details, fmt.Sprintf("secret keys: %s changed where they come from; the services restart to read them", strings.Join(replaced, ", ")))
 	}
 	details = append(details, needLines...)
 	if len(details) > 0 && w.installed != w.chartVersion {
@@ -435,25 +457,26 @@ func sortedUnion(a, b map[string]string) []string {
 	return sortedKeysOf(seen)
 }
 
-// olderThan compares two versions by major, minor and patch.
+// olderThan compares two versions by major, minor and patch. With those
+// equal, a pre-release (1.5.0-rc1) is older than the release (1.5.0).
 func olderThan(version, than string) bool {
-	parse := func(s string) [3]int {
-		var out [3]int
+	parse := func(s string) (out [3]int, pre bool) {
 		s = strings.TrimPrefix(s, "v")
-		s, _, _ = strings.Cut(s, "-")
 		s, _, _ = strings.Cut(s, "+")
+		s, _, pre = strings.Cut(s, "-")
 		for i, part := range strings.SplitN(s, ".", 3) {
 			fmt.Sscanf(part, "%d", &out[i])
 		}
-		return out
+		return out, pre
 	}
-	a, b := parse(version), parse(than)
+	a, aPre := parse(version)
+	b, bPre := parse(than)
 	for i := range a {
 		if a[i] != b[i] {
 			return a[i] < b[i]
 		}
 	}
-	return false
+	return aPre && !bPre
 }
 
 // stackChart returns the folder of the stack's chart: a folder beside the
@@ -525,19 +548,23 @@ type installedRelease struct {
 	attempt string
 }
 
-// chartVersionOf takes "openwork-ee-0.18.46" apart: the version is what
-// follows the first hyphen that a digit comes after.
-func chartVersionOf(chartName string) string {
-	for i := 1; i < len(chartName); i++ {
-		if chartName[i-1] == '-' && chartName[i] >= '0' && chartName[i] <= '9' {
-			return chartName[i:]
+// chartVersionOf takes Helm's "openwork-ee-0.18.46" apart. With the chart's
+// name known, the version is what follows it. For a release of some other
+// chart it is what follows the first hyphen that a digit comes after.
+func chartVersionOf(nameAndVersion, chartName string) string {
+	if v, ok := strings.CutPrefix(nameAndVersion, chartName+"-"); ok && chartName != "" {
+		return v
+	}
+	for i := 1; i < len(nameAndVersion); i++ {
+		if nameAndVersion[i-1] == '-' && nameAndVersion[i] >= '0' && nameAndVersion[i] <= '9' {
+			return nameAndVersion[i:]
 		}
 	}
-	return chartName
+	return nameAndVersion
 }
 
 // helmRelease is the release as Helm has it, nil when there is none.
-func helmRelease(ctx context.Context, kube, namespace, name string) (*installedRelease, error) {
+func helmRelease(ctx context.Context, kube, namespace, name, chartName string) (*installedRelease, error) {
 	// Helm 3 hides some states without --all and Helm 4 has no --all, so
 	// the states are named.
 	out, err := toolRun(ctx, "helm", "list", "--kube-context", kube, "--namespace", namespace, "--filter", "^"+name+"$", "--deployed", "--failed", "--pending", "--uninstalling", "-o", "json")
@@ -555,7 +582,7 @@ func helmRelease(ctx context.Context, kube, namespace, name string) (*installedR
 	if len(list) == 0 {
 		return nil, nil
 	}
-	r := &installedRelease{status: list[0].Status, attempt: chartVersionOf(list[0].Chart)}
+	r := &installedRelease{status: list[0].Status, attempt: chartVersionOf(list[0].Chart, chartName)}
 	if r.status == "deployed" {
 		r.version = r.attempt
 		return r, nil
@@ -575,7 +602,7 @@ func helmRelease(ctx context.Context, kube, namespace, name string) (*installedR
 	}
 	for _, h := range history {
 		if h.Status == "deployed" {
-			r.version = chartVersionOf(h.Chart)
+			r.version = chartVersionOf(h.Chart, chartName)
 		}
 	}
 	return r, nil
@@ -588,7 +615,9 @@ func releaseValues(ctx context.Context, kube, namespace, name string) (map[strin
 		return nil, fmt.Errorf("helm could not read the release's values: %w", err)
 	}
 	var nested map[string]any
-	_ = json.Unmarshal([]byte(out), &nested)
+	if err := json.Unmarshal([]byte(out), &nested); err != nil {
+		return nil, fmt.Errorf("helm get values answered something that is not the release's values: %w", err)
+	}
 	flat := map[string]string{}
 	flattenValues("", nested, flat)
 	return flat, nil
@@ -656,17 +685,26 @@ func deployStack(ctx context.Context, w *stackWork) error {
 		return err
 	}
 
-	read := func(ref string) (string, error) { return config.ParseCredentialRef(ref).Resolve() }
+	// A snapshot of each managed database, before anything of this update
+	// touches it: the cloud's changes below, then the migration. A trial
+	// has no data worth one.
+	snapshots := ""
+	if w.needs != nil && w.installed != "" && w.installed != w.chartVersion && p.Profile != "evaluation" {
+		taken, err := w.needs.snapshot(ctx, say)
+		if err != nil {
+			return err
+		}
+		for _, role := range sortedKeysOf(taken) {
+			snapshots += fmt.Sprintf(". The %s as it was before this update is in the snapshot %s", role, taken[role])
+		}
+	}
+
+	read := readCredential
 	connections := map[string]chart.Connection{}
 	if w.needs != nil {
-		// The chart asks for a need's certificate bundle by naming the field.
-		wants := map[string]bool{}
-		for _, k := range p.Keys {
-			wants[k.Need] = wants[k.Need] || k.Field == "caCertificate"
-		}
-		managed, err := w.needs.apply(ctx, say, wants)
+		managed, err := w.needs.apply(ctx, say, wantsCertificate(p))
 		if err != nil {
-			return fmt.Errorf("needs: %w", err)
+			return fmt.Errorf("needs: %w%s", err, snapshots)
 		}
 		for role, c := range managed {
 			connections[role] = c
@@ -675,13 +713,9 @@ func deployStack(ctx context.Context, w *stackWork) error {
 	for _, n := range p.Needs {
 		switch n.How {
 		case chart.Existing:
-			raw, err := read(n.Existing)
+			c, err := existingConnection(n)
 			if err != nil {
-				return fmt.Errorf("needs.%s.existing: %w", n.Name, err)
-			}
-			c, err := chart.ParseConnection(raw)
-			if err != nil {
-				return fmt.Errorf("needs.%s.existing (%s): %w", n.Name, n.Existing, err)
+				return err
 			}
 			connections[n.Name] = c
 		case chart.Container:
@@ -741,18 +775,6 @@ func deployStack(ctx context.Context, w *stackWork) error {
 	default:
 		say("Updating %s from %s to %s with Helm; the migration runs first", w.name, w.installed, w.chartVersion)
 	}
-	// A snapshot of each managed database before a migration may change it.
-	// A trial has no data worth one.
-	snapshots := ""
-	if w.needs != nil && w.installed != "" && w.installed != w.chartVersion && p.Profile != "evaluation" {
-		taken, err := w.needs.snapshot(ctx, say)
-		if err != nil {
-			return err
-		}
-		for _, role := range sortedKeysOf(taken) {
-			snapshots += fmt.Sprintf(". The %s as it was before this update is in the snapshot %s", role, taken[role])
-		}
-	}
 	if _, err := installExec(ctx, "helm upgrade --install "+w.name, nil, "helm", args...); err != nil {
 		return fmt.Errorf("%w. Nothing is rolled back: helm status %s --kube-context %s -n %s says where it stopped, and a failed migration Job keeps its log%s", err, w.name, w.kube, p.Namespace, snapshots)
 	}
@@ -760,13 +782,144 @@ func deployStack(ctx context.Context, w *stackWork) error {
 	// A Secret that changed under a running release restarts nothing by
 	// itself, and the pods read it only when they start.
 	if w.installed != "" && len(changed) > 0 {
-		say("Restarting the services so they read the new Secret")
-		if _, err := installExec(ctx, "restart the services of "+w.name, nil, "kubectl", "--context", w.kube, "--namespace", p.Namespace,
-			"rollout", "restart", "deployment,statefulset", "--selector", "app.kubernetes.io/instance="+w.name); err != nil {
+		services, err := releaseServices(ctx, w.kube, p.Namespace, w.name)
+		if err != nil {
+			return err
+		}
+		if len(services) == 0 {
+			say("The Secret changed and the release has no Deployment, StatefulSet or DaemonSet to restart")
+			return nil
+		}
+		say("Restarting %s so they read the new Secret", strings.Join(services, ", "))
+		args := append([]string{"--context", w.kube, "--namespace", p.Namespace, "rollout", "restart"}, services...)
+		if _, err := installExec(ctx, "restart the services of "+w.name, nil, "kubectl", args...); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// readCredential reads the value behind an env: or file: reference.
+func readCredential(ref string) (string, error) { return config.ParseCredentialRef(ref).Resolve() }
+
+// wantsCertificate says which needs the chart asks a certificate authority
+// bundle of: it names the field in a Secret key.
+func wantsCertificate(p *chart.Deployment) map[string]bool {
+	wants := map[string]bool{}
+	for _, k := range p.Keys {
+		if k.Field == "caCertificate" {
+			wants[k.Need] = true
+		}
+	}
+	return wants
+}
+
+// existingConnection reads the connection of a need the person runs.
+func existingConnection(n chart.NeedUse) (chart.Connection, error) {
+	raw, err := readCredential(n.Existing)
+	if err != nil {
+		return chart.Connection{}, fmt.Errorf("needs.%s.existing: %w", n.Name, err)
+	}
+	c, err := chart.ParseConnection(raw)
+	if err != nil {
+		return chart.Connection{}, fmt.Errorf("needs.%s.existing (%s): %w", n.Name, n.Existing, err)
+	}
+	return c, nil
+}
+
+// knownConnections are the connections that can be read without changing
+// anything: a need the person runs, a container that already has its
+// password, and what the cloud runs once nothing of it is left to create.
+func (w *stackWork) knownConnections(ctx context.Context) (map[string]chart.Connection, error) {
+	known := map[string]chart.Connection{}
+	if w.needs.exists() {
+		managed, err := w.needs.connections(ctx, wantsCertificate(w.dep))
+		if err != nil {
+			return nil, fmt.Errorf("needs: %w", err)
+		}
+		for role, c := range managed {
+			known[role] = c
+		}
+	}
+	for _, n := range w.dep.Needs {
+		switch n.How {
+		case chart.Existing:
+			c, err := existingConnection(n)
+			if err != nil {
+				return nil, err
+			}
+			known[n.Name] = c
+		case chart.Container:
+			have, err := readSecret(ctx, w.kube, w.dep.Namespace, w.name+"-"+n.Name)
+			if err != nil {
+				return nil, err
+			}
+			password := string(have["password"])
+			if n.Type == "mysql" && password == "" {
+				continue
+			}
+			c, err := chart.RunInCluster(w.name, n.Name, n.Type, w.dep.Namespace, password)
+			if err != nil {
+				continue
+			}
+			known[n.Name] = c.Connection
+		}
+	}
+	return known, nil
+}
+
+// releaseServices names the workloads of a release, as kubectl takes them
+// (deployment/web), from the manifest Helm keeps. A chart need not label
+// its pods in any one way, so a label is not what finds them.
+func releaseServices(ctx context.Context, kube, namespace, name string) ([]string, error) {
+	out, err := toolRun(ctx, "helm", "get", "manifest", name, "--kube-context", kube, "--namespace", namespace)
+	if err != nil {
+		return nil, fmt.Errorf("helm could not read what %s runs: %w", name, err)
+	}
+	var services []string
+	for _, part := range strings.Split("\n"+out, "\n---") {
+		var doc struct {
+			Kind     string `json:"kind"`
+			Metadata struct {
+				Name string `json:"name"`
+			} `json:"metadata"`
+		}
+		if err := yaml.Unmarshal([]byte(part), &doc); err != nil {
+			return nil, fmt.Errorf("helm get manifest %s: %w", name, err)
+		}
+		switch doc.Kind {
+		case "Deployment", "StatefulSet", "DaemonSet":
+			services = append(services, strings.ToLower(doc.Kind)+"/"+doc.Metadata.Name)
+		}
+	}
+	sort.Strings(services)
+	return services, nil
+}
+
+// defaultStorageClass reports whether the cluster has a StorageClass that
+// a volume claim naming none gets.
+func defaultStorageClass(ctx context.Context, kube string) (bool, error) {
+	out, err := toolRun(ctx, "kubectl", "--context", kube, "get", "storageclass", "-o", "json")
+	if err != nil {
+		return false, fmt.Errorf("kubectl could not list the cluster's storage classes: %w", err)
+	}
+	var list struct {
+		Items []struct {
+			Metadata struct {
+				Annotations map[string]string `json:"annotations"`
+			} `json:"metadata"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(out), &list); err != nil {
+		return false, fmt.Errorf("kubectl get storageclass: %w", err)
+	}
+	for _, it := range list.Items {
+		a := it.Metadata.Annotations
+		if a["storageclass.kubernetes.io/is-default-class"] == "true" || a["storageclass.beta.kubernetes.io/is-default-class"] == "true" {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // runContainerNeed runs a need as a container in the stack's namespace
@@ -779,18 +932,31 @@ func runContainerNeed(ctx context.Context, w *stackWork, n chart.NeedUse, say fu
 	if err != nil {
 		return chart.Connection{}, err
 	}
-	password := string(have["password"])
+	password, made := string(have["password"]), false
 	if password == "" {
 		if password, err = chart.NewPassword(); err != nil {
 			return chart.Connection{}, err
 		}
+		made = true
 	}
 	c, err := chart.RunInCluster(w.name, n.Name, n.Type, p.Namespace, password)
 	if err != nil {
 		return chart.Connection{}, fmt.Errorf("needs.%s: %w", n.Name, err)
 	}
 	say("Running %s as a container (%s)", n.Name, c.Workload)
-	if c.Secret != nil && have == nil {
+	if n.Type == "mysql" && have == nil {
+		// Its disk is a volume claim that names no class.
+		ok, err := defaultStorageClass(ctx, w.kube)
+		if err != nil {
+			return chart.Connection{}, err
+		}
+		if !ok {
+			return chart.Connection{}, fmt.Errorf("needs.%s: the cluster has no default StorageClass, so the database's disk would never be created. kubectl --context %s get storageclass lists them; mark one default (kubectl patch storageclass NAME -p '{\"metadata\":{\"annotations\":{\"storageclass.kubernetes.io/is-default-class\":\"true\"}}}'), or give existing: with a database you run", n.Name, w.kube)
+		}
+	}
+	// Written whenever the password was made in this run, so the one in
+	// the application's Secret is always the one the database has.
+	if c.Secret != nil && made {
 		if err := kubectlApply(ctx, "write the Secret "+name, w.kube, c.Secret); err != nil {
 			return chart.Connection{}, err
 		}

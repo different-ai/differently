@@ -81,7 +81,9 @@ func RunInCluster(stack, need, needType, namespace, password string) (InCluster,
 				"exec":          map[string]any{"command": []any{"sh", "-c", `mysqladmin ping -h 127.0.0.1 -u root -p"$MYSQL_ROOT_PASSWORD"`}},
 				"periodSeconds": 5, "failureThreshold": 30,
 			},
-			"volumeMounts": []any{map[string]any{"name": "data", "mountPath": "/var/lib/mysql"}},
+			// A new cloud disk holds lost+found, and mysqld refuses to
+			// initialise a folder that is not empty: mount a folder of it.
+			"volumeMounts": []any{map[string]any{"name": "data", "mountPath": "/var/lib/mysql", "subPath": "mysql"}},
 		}
 		out.Objects = []map[string]any{
 			service(3306),

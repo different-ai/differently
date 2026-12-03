@@ -596,6 +596,46 @@ func (p *Deployment) SecretData(existing map[string][]byte, connections map[stri
 	return data, changed, nil
 }
 
+// SecretChanges names the keys already in the Secret whose value would be
+// replaced: a need's connection that changed (a rotated password), an
+// address, or a value the person supplies. A key the Secret lacks is not
+// listed, and neither is one whose need has no connection in connections
+// yet. It returns names only.
+func (p *Deployment) SecretChanges(existing map[string][]byte, connections map[string]Connection, read func(ref string) (string, error)) ([]string, error) {
+	var changed []string
+	for _, k := range p.Keys {
+		old, ok := existing[k.Key]
+		if !ok {
+			continue
+		}
+		var value string
+		var err error
+		switch k.From {
+		case FromNeed:
+			c, known := connections[k.Need]
+			if !known {
+				continue
+			}
+			if value, err = c.Field(k.Field); err != nil {
+				return nil, fmt.Errorf("%s: %w", k.Key, err)
+			}
+		case FromInput:
+			value = k.Value
+		case Supplied:
+			if value, err = read(k.Ref); err != nil {
+				return nil, fmt.Errorf("secrets.%s: %w", k.Key, err)
+			}
+		default:
+			continue
+		}
+		if string(old) != value {
+			changed = append(changed, k.Key)
+		}
+	}
+	sort.Strings(changed)
+	return changed, nil
+}
+
 // random returns n random bytes as text safe in a URL, a shell and YAML.
 func random(n int) (string, error) {
 	if n < 16 {
