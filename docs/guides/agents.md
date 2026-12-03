@@ -111,8 +111,10 @@ sandbox) needs the server to stay up.
    differently doctor
    ```
 
-   Check: `doctor` prints three `[ok  ]` lines: the server, the key and the
-   pool `local`.
+   Check: `doctor` prints an `[ok  ]` line for the server, for the key and
+   for the pool `local`. Its lines about `tofu`, `terraform` and `helm` come
+   first and matter only when you deploy applications or create cloud
+   resources ([tools](../deploy/prerequisites.md#tools-beside-the-cli)).
 
    If port 8080 is taken, add `--listen 127.0.0.1:18080` and set
    `DIFFERENTLY_URL=http://127.0.0.1:18080` for every later command.
