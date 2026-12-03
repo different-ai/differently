@@ -74,10 +74,18 @@ func (e *Engine) dir(req Request) string {
 }
 
 func checkNetwork(req Request) error {
-	if req.Target.Cloud != "aws" {
+	n := req.Network
+	switch req.Target.Cloud {
+	case "aws":
+	case "gcp":
+		if n.ID == "" || len(n.PrivateSubnets) == 0 {
+			return refuse("Run `differently cloud apply` for the target first: it creates the cluster and its network.",
+				"The network of target %s is not known: a managed need on Google Cloud gets an endpoint in the cluster's network and subnet.", req.Target.Name)
+		}
+		return nil
+	default:
 		return nil
 	}
-	n := req.Network
 	if n.ID == "" || len(n.ClientSecurityGroups) == 0 || len(n.PrivateSubnets) < 2 {
 		return refuse("Run `differently cloud apply` for the target first: it creates the cluster and its network.",
 			"The network of target %s is not known: a managed need on AWS joins the cluster's VPC, two private subnets and the nodes' security groups.", req.Target.Name)
@@ -125,6 +133,18 @@ func renderFiles(req Request, res Resolution) (map[string][]byte, error) {
 		w.close()
 		w.close()
 		w.blank()
+	case "gcp":
+		for _, name := range []string{"google", "google-beta"} {
+			if _, ok := providers[name]; !ok {
+				continue
+			}
+			w.open(fmt.Sprintf("provider %q", name))
+			w.attr("project", req.Target.Account)
+			w.attr("region", req.Target.Location)
+			w.attr("default_labels", labels(req))
+			w.close()
+			w.blank()
+		}
 	}
 
 	// Which tool wrote this state. Read back before every plan: the other
@@ -193,7 +213,9 @@ func (w *hcl) raw(s string)   { w.b.WriteString(s) }
 func (w *hcl) blank()         { w.b.WriteString("\n") }
 func (w *hcl) String() string { return alignHCL(w.b.String()) }
 
-var attrRE = regexp.MustCompile(`^(\s*)([A-Za-z0-9_"-]+) = (.*)$`)
+// An attribute on one line. One whose value opens over several lines stands
+// alone, as `tofu fmt` leaves it.
+var attrRE = regexp.MustCompile(`^(\s*)([A-Za-z0-9_"-]+) = (.*[^{\[(])$`)
 
 // alignHCL lines up the equals signs of neighbouring attributes, as
 // `tofu fmt` does: a run of attribute lines at one depth, ended by a blank

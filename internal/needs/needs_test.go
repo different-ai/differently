@@ -21,7 +21,7 @@ import (
 func TestMain(m *testing.M) {
 	if dir := os.Getenv("NEEDS_FAKE_DIR"); dir != "" {
 		switch name := filepath.Base(os.Args[0]); name {
-		case "tofu", "terraform", "aws":
+		case "tofu", "terraform", "aws", "gcloud":
 			os.Exit(fakeTool(dir, name, os.Args[1:]))
 		}
 	}
@@ -49,9 +49,19 @@ func fakeTool(dir, name string, args []string) int {
 	if name == "aws" {
 		sub = strings.Join(args[:2], "-") // s3api-head-bucket, rds-create-db-snapshot
 	}
+	if name == "gcloud" {
+		sub = strings.Join(args[:3], "-") // storage-buckets-describe, secrets-versions-access
+	}
 	if msg, ok := read("fail-" + sub); ok {
 		os.Stderr.Write(msg)
 		return 1
+	}
+	if name == "gcloud" {
+		if sub == "secrets-versions-access" {
+			b, _ := read("secret")
+			fmt.Println(string(b))
+		}
+		return 0
 	}
 	if name == "aws" {
 		switch sub {
@@ -348,6 +358,151 @@ func TestRenderMySQLOnAWS(t *testing.T) {
 	}
 }
 
+func TestRenderRedisOnAWS(t *testing.T) {
+	req := request()
+	req.Needs["cache"] = Need{Type: "redis", Version: "7"}
+	e := &Engine{CacheDir: t.TempDir()}
+	res, err := e.Resolve(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := res.Needs[0].Summary; got != "Amazon ElastiCache for Valkey 8.2, cache.m7g.large, replica in a second zone, snapshots kept 7 days" {
+		t.Errorf("summary %q", got)
+	}
+	_, files, err := e.Render(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	golden := filepath.Join("testdata", "mysql-redis-aws-production", mainFile)
+	if os.Getenv("DIFFERENTLY_UPDATE_GOLDEN") != "" {
+		os.MkdirAll(filepath.Dir(golden), 0o755)
+		os.WriteFile(golden, files[mainFile], 0o644)
+	}
+	if want, _ := os.ReadFile(golden); !bytes.Equal(files[mainFile], want) {
+		t.Errorf("main.tf differs from %s; refresh with DIFFERENTLY_UPDATE_GOLDEN=1", golden)
+	}
+	main := regexp.MustCompile(` +=`).ReplaceAllString(string(files[mainFile]), " =")
+	for _, want := range []string{
+		`random = { source = "hashicorp/random", version = "~> 3.7" }`,
+		`ephemeral "random_password" "cache"`,
+		`passwords_wo = ephemeral.random_password.cache.result`,
+		`secret_string_wo = ephemeral.random_password.cache.result`,
+		`engine = "valkey"`,
+		`transit_encryption_enabled = true`,
+		`at_rest_encryption_enabled = true`,
+		`num_cache_clusters = 2`,
+		`module "database"`,
+	} {
+		if !strings.Contains(main, want) {
+			t.Errorf("main.tf lacks %s", want)
+		}
+	}
+	for _, never := range []string{`(?m)^\s*passwords\s*=`, `(?m)^\s*secret_string\s*=`, `(?m)^\s*auth_token\s*=`} {
+		if regexp.MustCompile(never).MatchString(main) {
+			t.Errorf("main.tf puts a password in state: %s", never)
+		}
+	}
+	c, err := findRecipe("redis", "aws").connection(map[string]any{"host": "master.acme.cache.amazonaws.com", "username": "app", "password_secret_arn": "arn:aws:secretsmanager:eu-west-1:123456789012:secret:acme-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.URL("s3cret"); got != "rediss://app:s3cret@master.acme.cache.amazonaws.com:6379" {
+		t.Errorf("url %q", got)
+	}
+	if got := awsCacheName("acme--openwork-" + strings.Repeat("x", 40)); len(got) > 40 || strings.Contains(got, "--") {
+		t.Errorf("cache name %q", got)
+	}
+}
+
+func gcpRequest() Request {
+	req := request()
+	req.Target = Target{Name: "gcp-prod", Cloud: "gcp", Account: "acme-prod-1234", Location: "europe-west1"}
+	req.Network = Network{ID: "projects/acme-prod-1234/global/networks/differently", PrivateSubnets: []string{"projects/acme-prod-1234/regions/europe-west1/subnetworks/nodes"}}
+	return req
+}
+
+func TestRenderMySQLOnGoogleCloud(t *testing.T) {
+	req := gcpRequest()
+	e := &Engine{CacheDir: t.TempDir()}
+	res, err := e.Resolve(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := res.Needs[0].Summary; got != "Cloud SQL for MySQL 8.4, db-custom-2-7680, 50 GiB, standby in a second zone, backups kept 14 days" {
+		t.Errorf("summary %q", got)
+	}
+	_, files, err := e.Render(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, b := range files {
+		golden := filepath.Join("testdata", "mysql-gcp-production", name)
+		if os.Getenv("DIFFERENTLY_UPDATE_GOLDEN") != "" {
+			os.MkdirAll(filepath.Dir(golden), 0o755)
+			os.WriteFile(golden, b, 0o644)
+		}
+		if want, _ := os.ReadFile(golden); !bytes.Equal(b, want) {
+			t.Errorf("%s differs from %s; refresh with DIFFERENTLY_UPDATE_GOLDEN=1", name, golden)
+		}
+	}
+	main := regexp.MustCompile(` +=`).ReplaceAllString(string(files[mainFile]), " =")
+	for _, want := range []string{
+		`backend "gcs" {}`,
+		`database_version = "MYSQL_8_4"`,
+		`edition = "ENTERPRISE"`,
+		`availability_type = "REGIONAL"`,
+		`ipv4_enabled = false`,
+		`psc_enabled = true`,
+		`ssl_mode = "ENCRYPTED_ONLY"`,
+		`enable_default_user = false`,
+		`password_wo = ephemeral.random_password.database.result`,
+		`secret_data_wo = ephemeral.random_password.database.result`,
+		`deletion_protection_enabled = true`,
+		`retained_backups = 15`,
+		`maintenance_window_day = 7`,
+	} {
+		if !strings.Contains(main, want) {
+			t.Errorf("main.tf lacks %s", want)
+		}
+	}
+	for _, never := range []string{`(?m)^\s*(root_|user_)?password\s*=`, `(?m)^\s*secret_data\s*=`} {
+		if regexp.MustCompile(never).MatchString(main) {
+			t.Errorf("main.tf puts a password in state: %s", never)
+		}
+	}
+	backend := regexp.MustCompile(` +=`).ReplaceAllString(string(files[backendFile]), " =")
+	if !strings.Contains(backend, `bucket = "differently-acme-gcp-prod-acme-prod-1234-state"`) || !strings.Contains(backend, `prefix = "stacks/openwork/needs"`) {
+		t.Errorf("backend.hcl:\n%s", backend)
+	}
+}
+
+func TestGoogleCloudStateAndSecret(t *testing.T) {
+	dir := fake(t, "tofu", "gcloud")
+	put(t, dir, "plan.json", `{"resource_changes": []}`)
+	put(t, dir, "fail-storage-buckets-describe", "ERROR: (gcloud.storage.buckets.describe) gs://x not found: 404.")
+	req := gcpRequest()
+	e := &Engine{CacheDir: t.TempDir()}
+	plan, err := e.Plan(context.Background(), req, PlanOptions{})
+	if err != nil || plan.NewStateBucket == "" {
+		t.Fatalf("plan %+v, %v", plan, err)
+	}
+	if strings.Contains(calls(t, dir), "buckets create") {
+		t.Error("a preview created the bucket")
+	}
+	put(t, dir, "secret", "s3cret")
+	got, err := e.Secret(context.Background(), req, "gcp-secretmanager:projects/acme-prod-1234/secrets/acme-openwork-database-password")
+	if err != nil || got != "s3cret" {
+		t.Fatalf("secret %q, %v", got, err)
+	}
+	if !strings.Contains(calls(t, dir), "gcloud secrets versions access latest --secret acme-openwork-database-password --project acme-prod-1234") {
+		t.Errorf("calls:\n%s", calls(t, dir))
+	}
+	name, err := e.Snapshot(context.Background(), req, "database", "2026-12-02")
+	if err != nil || !strings.Contains(calls(t, dir), "gcloud sql backups create --instance acme-openwork-database --description "+name) {
+		t.Errorf("snapshot %q, %v", name, err)
+	}
+}
+
 func TestRenderNeedsTheNetwork(t *testing.T) {
 	req := request()
 	req.Network = Network{}
@@ -394,9 +549,14 @@ func TestRenderedFilesValidate(t *testing.T) {
 }
 
 func validateWith(t *testing.T, tool ToolInfo) {
+	cases := map[string]Request{"gcp": gcpRequest()}
 	for _, profile := range []string{ProfileSmall, ProfileProduction} {
 		req := request()
 		req.Profile = profile
+		req.Needs["cache"] = Need{Type: "redis"}
+		cases["aws "+profile] = req
+	}
+	for profile, req := range cases {
 		dir, _, err := (&Engine{CacheDir: t.TempDir()}).Render(req)
 		if err != nil {
 			t.Fatal(err)
