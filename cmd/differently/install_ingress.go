@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/mail"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -238,6 +239,8 @@ type ingressState struct {
 	// NodePorts says the controller listens on every node's ports 30080 and
 	// 30443 instead of a cloud load balancer (a local cluster).
 	NodePorts bool `json:"nodePorts,omitempty"`
+	// A LoadBalancer Service may exist before the cloud assigns an address.
+	loadBalancer bool
 	// Controller and CertManager are the charts of the two Helm releases,
 	// such as traefik-43.0.0; empty when a release is missing or its last
 	// install or upgrade did not finish.
@@ -250,8 +253,9 @@ type ingressState struct {
 // deployed at the pinned chart versions. A release left failed by an
 // interrupted install, or at another version after the pin moved, is a step
 // again.
-func (s ingressState) matches(in infraIngress) bool {
-	return s.Class != "" && s.Issuer != "" && s.Certificates == in.Certificates && s.Email == in.Email &&
+func (s ingressState) matches(in infraIngress, nodePorts bool) bool {
+	return ((nodePorts && s.NodePorts) || (!nodePorts && s.loadBalancer)) &&
+		s.Class != "" && s.Issuer != "" && s.Certificates == in.Certificates && s.Email == in.Email &&
 		s.Controller == "traefik-"+clusterIngressRelease.Traefik && s.CertManager == "cert-manager-"+clusterIngressRelease.CertManager
 }
 
@@ -316,13 +320,19 @@ func readIngress(ctx context.Context, kubeContext string) (ingressState, error) 
 	if s.Class == "" {
 		return s, nil
 	}
-	address, err := kubectl("-n", clusterIngressNamespace, "get", "service", clusterIngressService, "--ignore-not-found", "-o",
-		`jsonpath={.spec.type}{"|"}{.status.loadBalancer.ingress[0].ip}{.status.loadBalancer.ingress[0].hostname}`)
+	service, err := kubectl("-n", clusterIngressNamespace, "get", "service", clusterIngressService, "--ignore-not-found", "-o",
+		`jsonpath={.spec.type}{"|"}{range .status.loadBalancer.ingress[*]}{.ip}{" "}{.hostname}{" "}{end}{"|"}`+
+			`{.spec.ports[?(@.name=="web")].nodePort}{"|"}{.spec.ports[?(@.name=="websecure")].nodePort}`)
 	if err != nil {
 		return s, err
 	}
-	kind, address, _ := strings.Cut(address, "|")
-	s.Address, s.NodePorts = address, kind == "NodePort"
+	kind, details, _ := strings.Cut(service, "|")
+	addresses, ports, _ := strings.Cut(details, "|")
+	if addrs := strings.Fields(addresses); len(addrs) > 0 {
+		s.Address = addrs[0]
+	}
+	s.loadBalancer = kind == "LoadBalancer"
+	s.NodePorts = kind == "NodePort" && ports == fmt.Sprintf("%d|%d", clusterIngressHTTPPort, clusterIngressHTTPSPort)
 	return s, nil
 }
 
@@ -335,10 +345,15 @@ func ingressDNS(s ingressState) string {
 		return fmt.Sprintf("Ingress: %s, on every node's ports %d (HTTP) and %d (HTTPS).", names, clusterIngressHTTPPort, clusterIngressHTTPSPort)
 	case s.Address == "":
 		return "Ingress: " + names + ". The load balancer has no address yet; run diff again in a minute."
-	case strings.Trim(s.Address, "0123456789.") == "" || strings.Contains(s.Address, ":"):
-		return "Ingress: " + names + ". Point each application's host name at " + s.Address + " with an A record."
 	}
-	return "Ingress: " + names + ". Point each application's host name at " + s.Address + " with a CNAME record."
+	record := "a CNAME"
+	if ip, err := netip.ParseAddr(s.Address); err == nil {
+		record = "an A"
+		if ip.Is6() {
+			record = "an AAAA"
+		}
+	}
+	return "Ingress: " + names + ". Point each application's host name at " + s.Address + " with " + record + " record."
 }
 
 func infraIngressAction(kubeContext string, in infraIngress) infraAction {
@@ -389,7 +404,7 @@ balancer, which a local cluster (kind, minikube) cannot give.`,
 			if err != nil {
 				return fmt.Errorf("could not read %s: %s", kubeContext, toolProblem(err))
 			}
-			if state.matches(in) {
+			if state.matches(in, nodePorts) {
 				if flagOutput == "json" {
 					return cloudJSON(out, state)
 				}

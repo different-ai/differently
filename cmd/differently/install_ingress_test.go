@@ -62,7 +62,7 @@ func TestInfraInstallsTheSameIngressOnEveryCloud(t *testing.T) {
 		t.Fatalf("a second diff after apply should be empty: %+v", again)
 	}
 	for _, target := range again.Targets {
-		want := ingressState{Class: "differently", Issuer: "differently", Certificates: "letsencrypt", Email: "ops@example.test", Address: "203.0.113.7",
+		want := ingressState{Class: "differently", Issuer: "differently", Certificates: "letsencrypt", Email: "ops@example.test", Address: "203.0.113.7", loadBalancer: true,
 			Controller: "traefik-" + clusterIngressRelease.Traefik, CertManager: "cert-manager-" + clusterIngressRelease.CertManager}
 		if target.Ingress == nil || *target.Ingress != want {
 			t.Fatalf("%s: ingress %+v, want %+v", target.Target, target.Ingress, want)
@@ -128,6 +128,52 @@ func TestInfraInstallsIngressAgainWhenAReleaseIsStaleOrFailed(t *testing.T) {
 		}
 		if again, _ := planInfra(t.Context(), f, "gcp"); again.pending() {
 			t.Fatalf("%s: apply repairs it: %+v", name, again.Targets[0])
+		}
+	}
+}
+
+func TestIngressReviewsServiceType(t *testing.T) {
+	newFakeClouds(t)
+	cmd := []string{"cloud", "ingress", "--context", "fixture", "--certificates", "self-signed"}
+	mustCLI(t, append(cmd, "--yes")...)
+	read := toolRun
+	for _, tc := range []struct {
+		name, service, want string
+		nodePorts           bool
+	}{
+		{"missing service", "", "+ Install ingress", false},
+		{"cluster IP only", "ClusterIP|", "+ Install ingress", false},
+		{"switch to node ports", "LoadBalancer|", "+ Install ingress", true},
+		{"switch to load balancer", "NodePort||30080|30443", "+ Install ingress", false},
+		{"load balancer awaiting IP", "LoadBalancer|||", "no address yet", false},
+		{"dual stack load balancer", "LoadBalancer| 2001:db8::10  203.0.113.20 ||", "2001:db8::10 with an AAAA record", false},
+		{"node ports ready", "NodePort||30080|30443", "on every node's ports", true},
+		{"allocated ports differ", "NodePort||31735|32002", "+ Install ingress", true},
+		{"HTTPS port missing", "NodePort||30080|", "+ Install ingress", true},
+		{"web and websecure ports swapped", "NodePort||30443|30080", "+ Install ingress", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			toolRun = func(ctx context.Context, name string, args ...string) (string, error) {
+				if name == "kubectl" && strings.Contains(strings.Join(args, " "), "get service "+clusterIngressService) {
+					return tc.service, nil
+				}
+				return read(ctx, name, args...)
+			}
+			args := cmd
+			if tc.nodePorts {
+				args = append(args, "--node-ports")
+			}
+			if got := mustCLI(t, args...); !strings.Contains(got, tc.want) {
+				t.Errorf("review with service %q: %s", tc.service, got)
+			}
+		})
+	}
+}
+
+func TestIngressIPv6DNS(t *testing.T) {
+	for _, address := range []string{"2001:db8::10", "2001:db8:0:0:1:0:0:1"} {
+		if got := ingressDNS(ingressState{Address: address}); !strings.Contains(got, address+" with an AAAA record") {
+			t.Errorf("DNS for %s: %s", address, got)
 		}
 	}
 }
