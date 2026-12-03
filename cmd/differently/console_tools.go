@@ -124,22 +124,32 @@ func (a *localConsole) toolRoutes(mux *http.ServeMux) {
 			installReply(w, 400, err)
 			return
 		}
-		if req.Program != "tofu" && req.Program != "terraform" && req.Program != "helm" {
+		// The program that is looked up and run is one of these constants,
+		// never the request's own text.
+		program := ""
+		switch req.Program {
+		case "tofu":
+			program = "tofu"
+		case "terraform":
+			program = "terraform"
+		case "helm":
+			program = "helm"
+		default:
 			installReply(w, 400, fmt.Errorf("install tofu, terraform or helm"))
 			return
 		}
 		// The method is looked up again here, on this machine, so what runs
 		// is this file's command and nothing the page sent.
-		method, ok := prereq.FindMethod(req.Program, req.Method, toolMachine())
+		method, ok := prereq.FindMethod(program, req.Method, toolMachine())
 		switch {
 		case !ok:
-			installReply(w, 409, fmt.Errorf("that way of installing %s is not available on this machine. Look again", prereq.Product(req.Program)))
+			installReply(w, 409, fmt.Errorf("that way of installing %s is not available on this machine. Look again", prereq.Product(program)))
 			return
 		case !method.Runnable():
-			installReply(w, 409, fmt.Errorf("there is no command to run for %s here. Follow %s", prereq.Product(req.Program), method.Docs))
+			installReply(w, 409, fmt.Errorf("there is no command to run for %s here. Follow %s", prereq.Product(program), method.Docs))
 			return
 		case method.Sudo:
-			installReply(w, 409, fmt.Errorf("this command asks for your password, which the local console cannot do. Run it in a terminal, or run `differently tools install %s`", req.Program))
+			installReply(w, 409, fmt.Errorf("this command asks for your password, which the local console cannot do. Run it in a terminal, or run `differently tools install %s`", program))
 			return
 		}
 		jobs.mu.Lock()
@@ -148,7 +158,7 @@ func (a *localConsole) toolRoutes(mux *http.ServeMux) {
 			installReply(w, 409, fmt.Errorf("an install is running"))
 			return
 		}
-		jobs.job = installJob{PlanID: req.Program, Status: "running", Steps: []string{"Started: install " + prereq.Product(req.Program) + " with " + method.Label}}
+		jobs.job = installJob{PlanID: program, Status: "running", Steps: []string{"Started: install " + prereq.Product(program) + " with " + method.Label}}
 		jobs.mu.Unlock()
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), toolInstallTimeout)
@@ -157,15 +167,15 @@ func (a *localConsole) toolRoutes(mux *http.ServeMux) {
 			err := toolInstaller(ctx, method, nil, out)
 			var status prereq.Status
 			if err == nil {
-				status = prereq.Check(ctx, toolRunner, req.Program)
+				status = prereq.Check(ctx, toolRunner, program)
 				switch {
-				case status.OK && req.Program != "helm":
-					err = rememberTerraformTool(req.Program)
+				case status.OK && program != "helm":
+					err = rememberTerraformTool(program)
 				case status.OK:
 				case status.Found:
-					err = fmt.Errorf("the install ran, and `%s` on the PATH is still %s (%s)", req.Program, status.Version, status.Path)
+					err = fmt.Errorf("the install ran, and `%s` on the PATH is still %s (%s)", program, status.Version, status.Path)
 				default:
-					err = fmt.Errorf("the install ran, and `%s` is not on the PATH the local console started with. Start `differently console` again from a new terminal", req.Program)
+					err = fmt.Errorf("the install ran, and `%s` is not on the PATH the local console started with. Start `differently console` again from a new terminal", program)
 				}
 			}
 			jobs.mu.Lock()
