@@ -55,3 +55,23 @@ func TestSetupWorkspaceStorageS3HelmValues(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkspaceRetentionFlagMatchesProvider(t *testing.T) {
+	cmd := workspaceStorageCmd(cloudadmin.NewWorkspaceStorage())
+	for _, provider := range []string{"azure", "gcs", "aws", "s3"} {
+		t.Run(provider, func(t *testing.T) {
+			sub, _, err := cmd.Find([]string{provider})
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = sub.ParseFlags([]string{"--soft-delete-days", "30"})
+			if provider == "azure" || provider == "gcs" {
+				if err != nil {
+					t.Fatalf("custom retention should be supported: %v", err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), "unknown flag") {
+				t.Fatalf("unsupported retention option should be rejected: %v", err)
+			}
+		})
+	}
+}
