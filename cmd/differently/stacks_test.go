@@ -41,6 +41,8 @@ type fakeCluster struct {
 	// passwords helm registry login was given.
 	private bool
 	logins  []string
+	// nodePorts says the ingress controller listens on node ports.
+	nodePorts bool
 	// ingressClasses are the IngressClasses the cluster has.
 	ingressClasses []string
 	// manifest is what helm get manifest prints.
@@ -105,7 +107,15 @@ func (f *fakeCluster) read(name string, args []string) (string, error) {
 			return "ingressclass.networking.k8s.io/" + args[4], nil
 		}
 		return "", nil
+	case name == "kubectl" && strings.Contains(command, " get service traefik "):
+		if f.nodePorts {
+			return "NodePort", nil
+		}
+		return "LoadBalancer", nil
 	case name == "kubectl" && strings.Contains(command, " get ingress "):
+		if f.nodePorts {
+			return "", errors.New("apply waited for an address a node-port cluster never gives")
+		}
 		return `{"items":[{"status":{"loadBalancer":{"ingress":[{"ip":"203.0.113.7"}]}}}]}`, nil
 	case name == "kubectl" && strings.Contains(command, " get storageclass "):
 		if f.noStorageClass {
@@ -543,6 +553,19 @@ func TestTheIngressIsTheClustersOwn(t *testing.T) {
 	if out := mustCLI(t, "diff", "-f", file); strings.Contains(out, "stack/notes") {
 		t.Errorf("diff after apply:\n%s", out)
 	}
+
+	// A local cluster, whose controller listens on node ports: there is no
+	// address to wait for, and apply does not wait.
+	f.nodePorts = true
+	said.Reset()
+	if err := os.WriteFile(file, append(mustRead(t, file), []byte("    values: {replicas: 2}\n")...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mustCLI(t, "apply", "-f", file)
+	if !strings.Contains(said.String(), "listens on its nodes' ports 30080 and 30443") || strings.Contains(said.String(), "Reached at") {
+		t.Errorf("apply on a node-port cluster:\n%s", said.String())
+	}
+	f.nodePorts = false
 
 	// A cluster with its own controller and no cert-manager.
 	f.ingressClasses = []string{"nginx"}
