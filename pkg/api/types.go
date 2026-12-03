@@ -255,6 +255,7 @@ type CandidateEvaluation struct {
 	Eligible         bool     `json:"eligible"`
 	HasCapacity      bool     `json:"hasCapacity"`
 	EstimatedCost    float64  `json:"estimatedCostPerHour"`
+	CostCurrency     string   `json:"costCurrency,omitempty"`
 	Rank             int      `json:"rank,omitempty"`
 	UnmetPreferences []string `json:"unmetPreferences,omitempty"`
 	Reasons          []string `json:"reasons,omitempty"`
@@ -449,6 +450,15 @@ type CostModel struct {
 // HasRates reports whether the model has a positive configured rate.
 func (c CostModel) HasRates() bool {
 	return c.CPUHour > 0 || c.MemoryGiBHour > 0 || c.DiskGiBHour > 0 || c.SandboxHour > 0
+}
+
+// PricedCurrency identifies comparable estimates. A currency without any rates
+// cannot distinguish an unpriced pool from a free one.
+func (c CostModel) PricedCurrency() string {
+	if c.HasRates() {
+		return c.Currency
+	}
+	return ""
 }
 
 // HourlyCost estimates the hourly price of a resource envelope.

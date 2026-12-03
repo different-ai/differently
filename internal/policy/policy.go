@@ -293,7 +293,7 @@ func Decide(in Input) Result {
 			}
 		}
 		cost := p.CostModel.HourlyCost(sb.Resources)
-		ev.EstimatedCost = cost
+		ev.EstimatedCost, ev.CostCurrency = cost, p.CostModel.PricedCurrency()
 		if eff.MaxCostPerHour > 0 && cost > eff.MaxCostPerHour {
 			reject("estimated cost %.4f/h exceeds ceiling %.4f/h", cost, eff.MaxCostPerHour)
 		}

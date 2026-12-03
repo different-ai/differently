@@ -399,10 +399,7 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request, p auth.Principal)
 		}
 		model, hasModel := costs[rec.Pool]
 		hourly := model.HourlyCost(rec.Resources)
-		currency := model.Currency
-		if !model.HasRates() {
-			currency = ""
-		}
+		currency := model.PricedCurrency()
 		l, ok := lines[key]
 		if !ok {
 			l = &api.UsageLine{Key: key}

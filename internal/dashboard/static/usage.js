@@ -5,7 +5,7 @@ const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 });
 const money = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const units = { sandboxHour: "sandbox-hour", cpuHour: "vCPU-hour", memoryGiBHour: "GiB-hour of RAM", diskGiBHour: "GiB-hour of disk" };
 
-function amount(value, currency) {
+export function amount(value, currency) {
   if (!currency || !Number.isFinite(value)) return "Unknown";
   return value > 0 && value < .005 ? `< ${currency} 0.01` : `${currency} ${money.format(value)}`;
 }

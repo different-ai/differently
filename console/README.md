@@ -96,6 +96,23 @@ Auth plugin, move users to Postgres with a Better Auth database adapter, or
 replace the email allowlist with your own rule. See the
 [Better Auth documentation](https://www.better-auth.com/docs) for the options.
 
+## Reading capacity and usage
+
+The installation summary shows pool health and occupied slots from the latest inventory.
+The green bar uses only pools that report both a slot count and a configured limit.
+Pool details include provider-reported free CPU and memory when available.
+
+**Running sandboxes** counts records visible to the signed-in key. The CPU, RAM and
+disk figures are their requested sizes. **Estimated per hour** uses those sizes and
+the current pool rates. A combined price needs a known rate and a common currency
+for every running sandbox. Expand a pool for its rates and estimate.
+
+**Usage** selects sandbox records that overlapped the chosen period. CPU-hours,
+GiB-hours, runtime and cost include those sandboxes’ full accumulated runtime.
+Changing the period changes the set of records. Older servers can return these
+resource-hours without running allocations or a cost currency. The console leaves
+the missing readings unknown.
+
 ## Providers, prices and budgets
 
 The **Providers** page is where an operator decides what each pool charges and

@@ -62,5 +62,7 @@ test('running resources and estimates preserve currency, scope and missing readi
   assert.equal(runningMetrics({ lines: [{}] })[0].value, '—');
   assert.equal(runningMetrics({ lines: null, total: { sandboxes: 0 } })[0].value, '0');
   assert.equal(formatEstimate({estimatedCost: 0}), 'Unknown');
+  assert.equal(formatEstimate({estimatedCost: 0, costCurrency: 'USD'}), 'USD 0.00');
+  assert.equal(formatEstimate({estimatedCost: 0.005, costCurrency: 'USD'}), 'USD 0.01');
   assert.equal(formatEstimate({estimatedCost: .00001, costCurrency: 'CHF'}), '< CHF 0.01');
 });

@@ -264,6 +264,7 @@ export interface CandidateEvaluation {
   unmetPreferences?: SandboxCapability[];
   hasCapacity: boolean;
   estimatedCostPerHour: number;
+  costCurrency?: string;
   rank?: number;
   reasons?: string[];
 }

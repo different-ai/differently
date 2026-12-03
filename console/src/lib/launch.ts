@@ -1,5 +1,6 @@
 // The launcher's model: how a batch is planned and sent, and what the
 // server's preview says about it. Nothing here touches the DOM.
+import { commonCurrency } from './pricing.ts';
 import type { CandidateEvaluation, PlacementDecision, SandboxPreview } from '@differently/sdk';
 
 /** Guards against a slip of the hand; the server's quotas and budgets are the real limits. */
@@ -99,6 +100,7 @@ export interface PoolChoice {
   rank: number;
   /** Estimated cost of one sandbox of this request, per hour. */
   hourly: number;
+  currency?: string;
   note: string;
 }
 
@@ -122,6 +124,7 @@ export function choicesOf(d: PlacementDecision | undefined): PoolChoice[] {
     ready: c.eligible && c.hasCapacity,
     rank: c.rank ?? 0,
     hourly: c.estimatedCostPerHour ?? 0,
+    currency: c.costCurrency,
     note: noteOf(c),
   }));
   const order = (r: PoolChoice) => (r.ready ? 0 : r.open ? 1 : 2);
@@ -156,6 +159,7 @@ export interface ReviewRow {
   accepted: number;
   startNow: number;
   hourly: number;
+  currency?: string;
   waits: string;
   refusal: string;
   outcome: string;
@@ -164,7 +168,11 @@ export interface ReviewRow {
 export function reviewRow(pool: string, count: number, p: SandboxPreview): ReviewRow {
   const d = p.decision;
   const where = pool || d?.pool || '';
-  const cand = d?.candidates?.find((c) => c.pool === where);
+  const candidates = d?.candidates ?? [];
+  const cand = candidates.find(c => c.pool === where);
+  const currency = !pool && count > 1
+    ? commonCurrency(candidates.filter(c => c.eligible).map(c => c.costCurrency))
+    : cand?.costCurrency;
   return {
     pool,
     placedOn: d?.outcome === 'placed' ? (d.pool ?? '') : '',
@@ -172,6 +180,7 @@ export function reviewRow(pool: string, count: number, p: SandboxPreview): Revie
     accepted: p.accepted,
     startNow: p.startNow,
     hourly: cand?.estimatedCostPerHour ?? 0,
+    currency,
     waits: p.waits ?? '',
     refusal: p.refusal?.message ?? '',
     outcome: d?.outcome ?? '',
@@ -186,10 +195,12 @@ export interface Totals {
   hourlyNow: number;
   /** Estimated cost per hour once every accepted sandbox runs. */
   hourlyAll: number;
+  currency?: string;
 }
 
 export function totalsOf(rows: ReviewRow[]): Totals {
-  const t: Totals = { count: 0, accepted: 0, startNow: 0, hourlyNow: 0, hourlyAll: 0 };
+  const currency = commonCurrency(rows.filter(r => r.accepted > 0).map(r => r.currency));
+  const t: Totals = { currency, count: 0, accepted: 0, startNow: 0, hourlyNow: 0, hourlyAll: 0 };
   for (const r of rows) {
     t.count += r.count;
     t.accepted += r.accepted;

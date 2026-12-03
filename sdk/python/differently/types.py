@@ -123,6 +123,7 @@ class _CandidateRequired(TypedDict):
 
 
 class CandidateEvaluation(_CandidateRequired, total=False):
+    costCurrency: str
     rank: int
     unmetPreferences: List[str]
     reasons: List[str]

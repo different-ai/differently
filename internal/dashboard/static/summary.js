@@ -53,11 +53,11 @@ export function poolMetrics(pools) {
   const total = (field) => pools.reduce((n, pool) => n + pool[field], 0).toLocaleString();
   const knownSlots = pools.every(p => Number.isInteger(p.active));
   const limited = pools.filter(p => p.maxConcurrency > 0 && Number.isInteger(p.active));
-  const meter = limited.length ? { occupied: 0, limit: 0, pools: limited.length } : undefined;
-  for (const p of limited) {
-    meter.occupied += p.active;
-    meter.limit += p.maxConcurrency;
-  }
+  const meter = limited.length ? {
+    occupied: limited.reduce((n, p) => n + p.active, 0),
+    limit: limited.reduce((n, p) => n + p.maxConcurrency, 0),
+    pools: limited.length,
+  } : undefined;
   const regions = [...new Set(pools.map(p => p.region).filter(Boolean))].sort();
   const healthCounts = new Map();
   for (const p of pools) {
@@ -71,7 +71,7 @@ export function poolMetrics(pools) {
       detail: healthCounts.size ? [...healthCounts].map(([h, n]) => `${n} ${h}`).join(" · ") : (pools.length ? "All reporting healthy" : "No visible pools") },
     { label: "Occupied slots", value: knownSlots ? total("active") : "—",
       meter, detail: meter ? (limited.length === pools.length ? `of ${meter.limit} configured slot${meter.limit === 1 ? "" : "s"}${meter.occupied >= meter.limit ? " · Full" : ""}` : `${meter.occupied} of ${meter.limit} slots across ${limited.length} of ${pools.length} pools`)
-        : knownSlots && pools.length ? "No reported slot limit" : "Occupancy not reported" },
+        : !pools.length ? "No visible pools" : knownSlots ? "No reported slot limit" : "Occupancy not reported" },
     { label: "Reported regions", value: regions.length ? regions.length.toLocaleString() : "—",
       detail: regions.length ? regions.join(" · ") : "No region reported" },
   ];
@@ -132,6 +132,7 @@ export async function readReadiness(baseURL) {
 // The CLI supplies the same fields from its loopback server, including errors
 // before a key or a server exists.
 export async function withUsage(s, readUsage) {
+  if (!s.reachable) return { ...s, usageProblem: "Server unavailable" };
   if (!readUsage || !hasScope(s.scopes || [], "usage:read")) return { ...s, usageProblem: "Usage permission required" };
   try { return { ...s, usage: await readUsage() }; }
   catch { return { ...s, usageProblem: "Usage report unavailable" }; }
