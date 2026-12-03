@@ -111,16 +111,19 @@ that covers it, and say in the PR what did not run.
   `manifest.Load` and `infraFromManifest`) or an older `infrastructure.yaml`,
   one shape for every target. `differently cloud
   render` (`cmd/differently/infra_render.go`) writes those clusters as each
-  cloud's native files (an ARM template for `az`, a CloudFormation
-  template for `aws cloudformation deploy` (`infra_aws.go`), a Terraform
+  cloud's native files (an ARM template for `az`, a Terraform
   module for `gcloud infra-manager`) or, with `--format terraform`, Terraform for every
-  target, into `~/.differently/cache/<project>/rendered` by default;
-  users need only their cloud CLI. `cloud apply` previews (what-if, a
-  CloudFormation change set, an Infrastructure Manager preview) and deploys the rendered files for a
+  target, into `~/.differently/cache/<project>/rendered` by default. AWS
+  targets are Terraform in both (`infra_aws.go`), planned and applied by
+  `infra_terraform.go` through `internal/tfrun`, the one place that finds
+  and runs the installed `tofu` or `terraform` and keeps state in the
+  target's bucket; Google Cloud and Azure are moving there, and the native
+  renderers go once they have. `cloud apply` previews (what-if, an
+  Infrastructure Manager preview, the tool's plan) and deploys the rendered files for a
   missing or drifted cluster, then connects kubectl and installs
   OpenSandbox; `apply --add-only` runs the create commands
   (`clusterCreateCommands`) instead and only adds, never resizes or deletes
-  (it cannot create an EKS cluster, which needs the template's VPC and roles). A change to the shape belongs in
+  (it cannot create an EKS cluster, which needs the rendered VPC and roles). A change to the shape belongs in
   all of them, and `TestInfraRenderedClustersMatchWhatDiffExpects` checks
   that diff sees a rendered cluster as the file's. Refresh the committed
   examples with `DIFFERENTLY_UPDATE_GOLDEN=1` and run `make infra-validate`

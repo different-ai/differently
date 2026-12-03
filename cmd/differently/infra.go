@@ -258,6 +258,9 @@ type infraAction struct {
 	Description string     `json:"description"`
 	Commands    [][]string `json:"commands,omitempty"`
 	OpenSandbox string     `json:"openSandbox,omitempty"`
+	// run does the step itself (applying a saved Terraform plan); Commands
+	// then only say what it does.
+	run func(ctx context.Context, progress func(string)) error
 }
 
 type infraTargetPlan struct {
@@ -267,12 +270,17 @@ type infraTargetPlan struct {
 	Cluster string `json:"cluster"`
 	Context string `json:"context"`
 	// Status is missing, present or unknown (Problem says why).
-	Status  string        `json:"status"`
-	Problem string        `json:"problem,omitempty"`
-	Drift   []string      `json:"drift,omitempty"`
+	Status  string   `json:"status"`
+	Problem string   `json:"problem,omitempty"`
+	Drift   []string `json:"drift,omitempty"`
+	// Changes is the Terraform plan of the target's cluster in plain words.
+	Changes []string      `json:"changes,omitempty"`
 	Actions []infraAction `json:"actions"`
+	// deploy marks a plan whose actions deploy the rendered files; apply
+	// then finishes the target (kubectl, OpenSandbox) once the cluster is up.
+	deploy bool
 	// filesOnly marks a missing cluster only a rendered file can create (EKS):
-	// --add-only reports Problem, and apply deploys the file instead.
+	// --add-only reports Problem, and apply deploys the files instead.
 	filesOnly bool
 }
 
@@ -343,10 +351,10 @@ func planInfraTarget(ctx context.Context, f infraFile, t infraTarget) infraTarge
 		return p
 	case missing && t.Cloud == "aws":
 		// An EKS cluster needs a VPC, roles and a node group first: it is
-		// created only from the rendered CloudFormation template, never by
-		// the create commands --add-only runs.
+		// created only from the rendered Terraform files, never by the
+		// create commands --add-only runs.
 		p.Status, p.filesOnly = "missing", true
-		p.Problem = "An EKS cluster is created only from the rendered CloudFormation template, with its VPC, roles and node group; run apply without --add-only."
+		p.Problem = "An EKS cluster is created only from the rendered Terraform files, with its VPC, roles and node group; run apply without --add-only."
 		return p
 	case missing:
 		p.Status = "missing"
@@ -425,7 +433,7 @@ func infraConnectCommand(host installHost, f infraFile, t infraTarget, kubeConte
 }
 
 // infraAWSAccountProblem checks that the aws CLI is signed in to the
-// target's account: a profile pointed elsewhere would deploy the stack in
+// target's account: a profile pointed elsewhere would read, and then create, in
 // someone else's account.
 func infraAWSAccountProblem(ctx context.Context, t infraTarget) string {
 	raw, err := toolRun(ctx, "aws", awsArgs(t, "sts", "get-caller-identity", "--output", "json")...)
@@ -704,6 +712,9 @@ func applyInfra(ctx context.Context, plan infraPlan, progress func(string)) erro
 }
 
 func runInfraAction(ctx context.Context, action infraAction, progress func(string)) error {
+	if action.run != nil {
+		return action.run(ctx, progress)
+	}
 	if action.OpenSandbox != "" {
 		present, err := infraOpenSandboxPresent(ctx, action.OpenSandbox)
 		if err != nil {
@@ -739,6 +750,9 @@ func writeInfraPlan(w io.Writer, plan infraPlan) {
 		}
 		for _, d := range t.Drift {
 			fmt.Fprintf(w, "  ~ %s (apply leaves this as it is)\n", d)
+		}
+		for _, c := range t.Changes {
+			fmt.Fprintf(w, "  > %s\n", c)
 		}
 		for _, a := range t.Actions {
 			fmt.Fprintf(w, "  + %s\n", a.Description)
@@ -784,7 +798,9 @@ func infraCmds() []*cobra.Command {
 		Long: `Read each target through the signed-in cloud CLI and list what apply would
 do: deploy the rendered file of a missing or drifted cluster (or, with
 --add-only, create what is missing), connect kubectl and install OpenSandbox.
-Diff changes nothing and writes no files; apply previews each deploy first.`,
+Diff changes nothing in the clouds. For an AWS target it writes the generated
+Terraform files into the cache and shows the installed tool's plan in plain
+words; apply previews each deploy first.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			f, err := load(cmd)
 			if err != nil {
@@ -801,7 +817,7 @@ Diff changes nothing and writes no files; apply previews each deploy first.`,
 						return err
 					}
 				}
-				plan = planInfraFiles(cmd.Context(), f, plan, dir, serviceAccount)
+				plan = planInfraFiles(cmd.Context(), f, plan, infraFilesOptions{Dir: dir, ServiceAccount: serviceAccount, Source: source})
 			}
 			if flagOutput == "json" {
 				return cloudJSON(cmd.OutOrStdout(), plan)
@@ -809,31 +825,34 @@ Diff changes nothing and writes no files; apply previews each deploy first.`,
 			writeInfraPlan(cmd.OutOrStdout(), plan)
 			return nil
 		}}
-	apply := &cobra.Command{Use: "apply", Short: "Deploy the clusters in differently.yaml with each cloud's own deployment service, then connect kubectl and install OpenSandbox",
+	apply := &cobra.Command{Use: "apply", Short: "Deploy the clusters in differently.yaml from their rendered files, then connect kubectl and install OpenSandbox",
 		Long: `Make the clouds match the clusters in differently.yaml (version 2:
 installation, cluster, runtime and targets) or an older infrastructure.yaml:
 the cluster, the kubectl context and OpenSandbox.
 
-Apply renders each target's native file into the setup folder's cache (as
-differently cloud render does) and deploys it with the cloud's own CLI:
-az deployment sub create for Azure, gcloud infra-manager deployments apply
-for Google Cloud (pass --service-account), aws cloudformation deploy for AWS. A target whose cluster is missing
-or differs from the file is deployed; the files own what they create, so a
-cluster that differs is changed to match. A cluster already as the file
-describes is not deployed again. Apply then connects kubectl and installs
-OpenSandbox. A cluster labelled for another installation, an Azure
-resource group not labelled for this one, and an AWS stack of another
-installation, failed, busy or not owning its cluster, are left alone.
+Apply renders each target's files into the setup folder's cache (as
+differently cloud render does) and deploys them: az deployment sub create
+for Azure, gcloud infra-manager deployments apply for Google Cloud (pass
+--service-account), and for AWS the OpenTofu or Terraform you have installed
+(1.11.1 or later; DIFFERENTLY_TERRAFORM chooses when both are), with its
+state in a private S3 bucket per target that the first apply --yes creates.
+A target whose cluster is missing or differs from the file is deployed; the
+files own what they create, so a cluster that differs is changed to match.
+A cluster already as the file describes is not deployed again. Apply then
+connects kubectl and installs OpenSandbox. A cluster labelled for another
+installation, an Azure resource group not labelled for this one, and an AWS
+cluster that is busy, failed, or not in this target's Terraform state, are
+left alone.
 
-Before anything is deployed, apply shows each cloud's own preview of the
-change (az deployment sub what-if, an Infrastructure Manager preview, a
-CloudFormation change set), with
-and without --yes. A target whose preview fails is not deployed.
+Before anything is deployed, apply shows what would change (az deployment
+sub what-if, an Infrastructure Manager preview, the Terraform tool's plan in
+plain words), with and without --yes. A target whose preview fails is not
+deployed, and an AWS target applies exactly the plan it showed.
 
 With --add-only, apply creates what is missing with the cloud CLIs directly
 instead, and only adds: it never resizes, replaces or deletes, and never
 rewrites a resource group's tags; drift is reported, not changed. It cannot
-create an EKS cluster, which needs the template's VPC, roles and node group.`,
+create an EKS cluster, which needs the rendered VPC, roles and node group.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			f, err := load(cmd)
@@ -863,7 +882,9 @@ create an EKS cluster, which needs the template's VPC, roles and node group.`,
 					return err
 				}
 				fmt.Fprintln(out)
-				plan = planInfraFiles(cmd.Context(), f, plan, dir, serviceAccount)
+				// With --yes a Terraform target's state bucket is created, so the
+				// plan shown is the one applied.
+				plan = planInfraFiles(cmd.Context(), f, plan, infraFilesOptions{Dir: dir, ServiceAccount: serviceAccount, Source: source, CreateState: yes, Progress: errOut})
 				plan = previewInfraFiles(cmd.Context(), f, plan, dir, serviceAccount, yes, out)
 			}
 			writeInfraPlan(out, plan)

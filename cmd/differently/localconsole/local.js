@@ -3,6 +3,7 @@ import { createNavigation } from "/dashboard/navigation.js";
 import { launchWizard } from "./launch.js";
 import { cloudAdmin } from "./cloud.js";
 import { installationPage } from "./installation.js";
+import { stacksPage } from "./stacks.js";
 const navigation = createNavigation(true);
 let page = "summary";
 const $ = (s) => document.querySelector(s);
@@ -104,8 +105,9 @@ async function snapshot() {
 const wizard = launchWizard($("#launch"));
 const cloud = cloudAdmin({ table, esc });
 const installations = installationPage({ table, esc });
+const stacks = stacksPage({ esc });
 function navigate() {
-  const pages = { summary: "Summary", launch: "Launch sandbox", installation: "Installation", "setup-file": "Setup file", machine: "This machine", cloud: "Cloud resources", "cloud-secrets": "Cloud secrets" };
+  const pages = { summary: "Summary", launch: "Launch sandbox", installation: "Installation", stacks: "Stacks", "setup-file": "Setup file", machine: "This machine", cloud: "Cloud resources", "cloud-secrets": "Cloud secrets" };
   const hash = location.hash.slice(1);
   page = Object.hasOwn(pages, hash) ? hash : "summary";
   $("#place").textContent = pages[page];
@@ -116,6 +118,7 @@ function navigate() {
   if (page === "summary") mountSummary($("#summary"), snapshot);
   if (page === "setup-file") setup();
   if (page === "installation") installations.open();
+  if (page === "stacks") stacks.open();
   if (page === "machine") machine();
   if (page === "launch") wizard.open();
   if (page === "cloud") cloud.open();
@@ -165,7 +168,7 @@ $("#generate-helm").addEventListener("click", async () => {
 $("#refresh-setup").addEventListener("click", setup);
 $("#refresh-machine").addEventListener("click", machine);
 navigation.update([]);
-if (["#launch", "#installation", "#setup-file", "#machine", "#cloud", "#cloud-secrets"].includes(location.hash)) {
+if (["#launch", "#installation", "#stacks", "#setup-file", "#machine", "#cloud", "#cloud-secrets"].includes(location.hash)) {
   get("/v1/me").then(me => { navigation.update(me.scopes || []); navigation.select(page); }).catch(() => {});
 }
 window.addEventListener("hashchange", navigate);
