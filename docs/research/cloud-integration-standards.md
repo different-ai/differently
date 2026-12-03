@@ -344,7 +344,7 @@ whether the clusters should move too. Nothing here was run.
 | The same files in both tools | Both accept `.tf.json`. OpenTofu also reads `.tofu.json`, which wins over a `.tf.json` of the same name. `tofu show -json` gives a plan with `resource_changes`, the shape `infraPlanSummary` already reads. | OpenTofu's syntax and JSON output pages. |
 | Terraform AWS modules | `terraform-aws-rds` needs Terraform 1.11.1 or later, `terraform-aws-eks` 1.5.7 or later. Their READMEs mention OpenTofu only in a note on a known limit. No statement of support. | Both READMEs. |
 | Cloud Foundation Toolkit | `terraform-google-sql-db` is for Terraform 1.3 or later and tested on 1.6 or later. It does not mention OpenTofu. | Its README. |
-| Azure Verified Modules | Microsoft's statement (October 2024, updated March 2026) is that it has no capacity to prioritise OpenTofu support. Module authors are asked not to use features only OpenTofu has. The Terraform modules are required to use the AzAPI provider. | The AVM discussion and specification. |
+| Azure Verified Modules | Microsoft's statement (October 2024, updated March 2026) is that it has no capacity to prioritise OpenTofu support. Module authors are asked not to use features only OpenTofu has. The specification asks Terraform modules to use the AzAPI provider, but the MySQL Flexible Server module also requires `azurerm` 4.55 or later and below 5.0, while the provider is at 5.15. | The AVM discussion and specification, the module's README, the provider's releases. |
 
 What follows from it:
 
@@ -363,6 +363,12 @@ What follows from it:
 - **Module floors differ by cloud.** A recipe built on `terraform-aws-rds`
   cannot run on Terraform older than 1.11.1. That matters on Google Cloud
   only if Infrastructure Manager runs it (below).
+- **One provider version per configuration.** The Azure cluster module
+  Differently renders asks for `azurerm ~> 5.0`
+  (`cmd/differently/infra_render.go:60`), and the AVM MySQL module asks for a
+  version below 5.0. The two cannot be in one configuration. Either the
+  cluster and the database are separate configurations with separate state,
+  or the cluster stays on `azurerm` 4 until the module moves.
 
 ### State
 
@@ -398,9 +404,16 @@ What follows from it:
   (`internal/cloudadmin/workspace_*.go`); this is the job it should keep if
   [change 3](#3-put-storage-and-its-identity-in-the-same-deployment-file-as-the-cluster)
   moves the rest into deployment files.
-- **State holds what the provider returns, passwords included**, unless the
-  cloud keeps the password itself, as RDS's managed master password does
-  (checked for the recipes design, not here).
+- **State holds what the provider returns, passwords included**, with two
+  ways out. The cloud can keep the password itself, as RDS's managed master
+  password does (checked for the recipes design, not here); Cloud SQL has no
+  such thing. Or the resource takes a write-only password that is never
+  stored: `password_wo` on `google_sql_user`, `root_password_wo` on
+  `google_sql_database_instance`, `administrator_password_wo` on
+  `azurerm_mysql_flexible_server`, `passwords_wo` on `aws_elasticache_user`.
+  Write-only arguments need Terraform 1.11 or OpenTofu 1.11, so they do not
+  run on Infrastructure Manager's default 1.5.7. The recipes design
+  (PR 247) found these; this review then read the same pages.
   OpenTofu can encrypt state and plan files itself (since 1.7) with a key in
   AWS KMS, Cloud KMS or Azure Key Vault. That is a reason beyond the licence
   to prefer OpenTofu when Differently runs the tool.
@@ -539,8 +552,7 @@ changes 1, 4 and 7 to 10 stand as written.
   answers, so the licence reading rests on the LICENSE text alone. Not read:
   which provider versions OpenTofu's registry serves; whether OpenTofu 1.13
   accepts every module that asks for Terraform 1.11 or later; whether the
-  AWS provider reads `aws sso login` sessions; whether the Google provider's
-  database resources keep a password out of state; what Infrastructure
+  AWS provider reads `aws sso login` sessions; what Infrastructure
   Manager's paid tier costs. No `tofu` or `terraform` command was run.
 - **Tests.** None were run; this page changes no code.
 
@@ -588,7 +600,15 @@ Provider and project pages read on 2026-12-02:
   [terraform-aws-eks](https://github.com/terraform-aws-modules/terraform-aws-eks),
   [terraform-google-sql-db](https://github.com/terraform-google-modules/terraform-google-sql-db),
   [AVM and OpenTofu](https://github.com/Azure/Azure-Verified-Modules/discussions/1512),
-  [AVM Terraform specification](https://azure.github.io/Azure-Verified-Modules/specs/tf/).
+  [AVM Terraform specification](https://azure.github.io/Azure-Verified-Modules/specs/tf/),
+  [AVM MySQL Flexible Server module](https://github.com/Azure/terraform-azurerm-avm-res-dbformysql-flexibleserver),
+  [azurerm releases](https://github.com/hashicorp/terraform-provider-azurerm/releases/latest);
+  write-only arguments in the provider documentation for
+  [`google_sql_user`](https://github.com/hashicorp/terraform-provider-google/blob/main/website/docs/r/sql_user.html.markdown),
+  [`google_sql_database_instance`](https://github.com/hashicorp/terraform-provider-google/blob/main/website/docs/r/sql_database_instance.html.markdown),
+  [`azurerm_mysql_flexible_server`](https://github.com/hashicorp/terraform-provider-azurerm/blob/main/website/docs/r/mysql_flexible_server.html.markdown)
+  and [`aws_elasticache_user`](https://github.com/hashicorp/terraform-provider-aws/blob/main/website/docs/r/elasticache_user.html.markdown),
+  and in [OpenTofu 1.11](https://opentofu.org/blog/opentofu-1-11-0/).
 - Section 3, state: [S3 backend](https://developer.hashicorp.com/terraform/language/backend/s3),
   [OpenTofu's S3 backend](https://opentofu.org/docs/language/settings/backends/s3/),
   [GCS backend](https://developer.hashicorp.com/terraform/language/backend/gcs),
