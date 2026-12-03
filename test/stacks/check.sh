@@ -107,8 +107,24 @@ setup() {
 		[ -z "${second:-}" ] || printf '%s\n' "$second"
 	} >"$file"
 }
+# The versions the chart's migration has recorded, read inside the database
+# pod. It is asked a few times: the answer matters, not how soon it comes.
 migrations() {
-	k -n stackcheck exec stackcheck-database-0 -- sh -c 'mysql -N -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" "$MYSQL_DATABASE" -e "select version from migrations order by version"' 2>/dev/null | tr '\n' ' '
+	i=0
+	while :; do
+		if rows=$(k -n stackcheck exec stackcheck-database-0 -- sh -c \
+			'mysql -N -h 127.0.0.1 -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" "$MYSQL_DATABASE" -e "select version from migrations order by version"' 2>"$work/mysql.err") && [ -n "$rows" ]; then
+			printf '%s' "$rows" | tr '\n' ' '
+			return 0
+		fi
+		i=$((i + 1))
+		if [ $i -ge 10 ]; then
+			printf 'could not read the migrations table:\n' >&2
+			grep -v 'Using a password' "$work/mysql.err" >&2 || true
+			return 0
+		fi
+		sleep 2
+	done
 }
 ready() { k -n "$1" get deployment "$1-web" -o jsonpath='{.status.readyReplicas}'; }
 
