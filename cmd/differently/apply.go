@@ -699,15 +699,35 @@ func loadPlan(ctx context.Context, c *client.Client, file string, prune bool) ([
 	if err != nil {
 		return nil, err
 	}
-	s, err := readServer(ctx, c, d.managesOrgs)
-	if err != nil {
-		return nil, err
+	stacks := d.manifest != nil && len(d.manifest.Stacks) > 0
+	var items []planned
+	// A file that only deploys applications names nothing the server
+	// keeps, so it is planned without one. A stack asks the server itself
+	// when it has a sandboxes need.
+	if !stacks || prune || d.namesServer() {
+		s, err := readServer(ctx, c, d.managesOrgs)
+		if err != nil {
+			return nil, err
+		}
+		items = plan(d, s, prune)
 	}
-	items := plan(d, s, prune)
-	if d.manifest != nil && len(d.manifest.Stacks) > 0 {
-		items = append(items, planStacks(ctx, d.manifest, file)...)
+	if stacks {
+		srv := &stackServer{c: c, pools: map[string]bool{}, templates: map[string]bool{}}
+		for name := range d.manifest.Pools {
+			srv.pools[name] = true
+		}
+		for name := range d.manifest.Templates {
+			srv.templates[name] = true
+		}
+		items = append(items, planStacks(ctx, d.manifest, file, srv)...)
 	}
 	return items, nil
+}
+
+// namesServer reports whether the file names anything the server keeps:
+// a pool, the policy, a template or an organization.
+func (d desired) namesServer() bool {
+	return len(d.Pools) > 0 || d.Policy != nil || len(d.Templates) > 0 || d.managesOrgs
 }
 
 // runPlan makes the planned calls in order and stops at the first the

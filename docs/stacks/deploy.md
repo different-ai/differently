@@ -2,13 +2,14 @@
 
 | | |
 |---|---|
-| Status | Built: `differently diff` and `differently apply` deploy a stack from a chart that meets [the chart contract](chart-contract.md), with its database in a container in the cluster, one you already run, or one the cloud's own service runs (MySQL on AWS, Google Cloud and Azure, Redis on AWS), with a snapshot before each update. Not built: sandboxes for the application and removing a stack. [The list](#what-is-not-built). |
-| Checked on | A real Kubernetes cluster (kind 1.37, Helm 4.2.3) on 2026-12-02 and in CI, with `make stacks-check`: install, repeat, value change, update, a failed migration, a refused update and an existing database. The chart was a test chart of public images. **A database on a cloud was tested only against fakes** of the Terraform tool and the AWS CLI: nothing was created in a real account from `differently apply`, and reading the network of a Google Cloud or Azure cluster has no test at all. A private registry was tested against a fake of Helm's sign-in and pull only, and the ingress values against a fake cluster: no certificate was issued and no name was served. OpenWork's own chart has not been deployed this way. |
+| Status | Built: `differently diff` and `differently apply` deploy a stack from a chart that meets [the chart contract](chart-contract.md), with its database in a container in the cluster, one you already run, or one the cloud's own service runs (MySQL on AWS, Google Cloud and Azure, Redis on AWS), with a snapshot before each update. An application that starts sandboxes gets a project of its own on this installation and one key for it, and a chart may read more than one Secret. Not built: removing a stack. [The list](#what-is-not-built). |
+| Checked on | A real Kubernetes cluster (kind 1.37, Helm 4.2.3) on 2026-12-02 and in CI, with `make stacks-check`: install, repeat, value change, update, a failed migration, a refused update, an existing database, a generated key replaced or refused, and a cache container with its password. The chart was a test chart of public images. **A database on a cloud was tested only against fakes** of the Terraform tool and the AWS CLI: nothing was created in a real account from `differently apply`, and reading the network of a Google Cloud or Azure cluster has no test at all. A private registry was tested against a fake of Helm's sign-in and pull only, and the ingress values against a fake cluster: no certificate was issued and no name was served. **Sandboxes for an application** were tested against an in-process control plane and a fake cluster, and by `make stacks-check` on a real cluster, where the key written into the Secret created a sandbox on the development pool; it has not run against a production installation. OpenWork's own chart has not been deployed this way. |
 
 A **stack** is an application that runs beside the sandboxes: its services,
 its database and its secrets. It arrives as a Helm chart. You add a few
 lines to the [setup file](../guides/setup-file.md), and `differently apply`
 does the rest in a fixed order.
+[The end state](overview.md) says where this is going and why.
 
 ```yaml
 stacks:
@@ -37,6 +38,11 @@ $ differently diff
 `diff` reads the chart, the cluster and the Secret's key names. It changes
 nothing and prints no secret value.
 
+A file that only has `stacks` (and the targets they run on) is planned and
+applied with no Differently server at all: the server is read only when the
+file names something it keeps (a pool, the policy, a template, an
+organization) or a stack has a [`sandboxes` need](#sandboxes-for-the-application).
+
 You need `helm` and `kubectl` installed, and kubectl connected to the
 cluster. A database on a cloud also needs `tofu` or `terraform`, and that
 cloud's CLI signed in. `differently tools` says whether Helm is there and
@@ -50,16 +56,20 @@ For each stack, in this order:
    that does not meet it is not deployed, and `diff` lists what is missing.
 2. **Checks the update is allowed.** A chart says the oldest version it
    takes updates from (`update.from`). An older installation is refused,
-   with the version to go through first.
+   with the version to go through first. Going back to an older version is
+   refused when the chart says its migration cannot be undone.
 3. **Creates the namespace**, named after the stack unless you say
    otherwise.
 4. **Takes a snapshot** of a database the cloud runs, when this is an update
-   to another version and the profile is not `evaluation`. It comes before
-   anything else of the update touches the database.
+   to another version or the plan changes the database itself (its size,
+   its storage), and the profile is not `evaluation`. It comes before
+   anything else touches the database.
 5. **Gives each need a connection.** See [needs](#needs). What the cloud
    has to create is applied here, with the plan `diff` showed.
-6. **Writes one Kubernetes Secret**, named after the stack: values it
-   generates, each need's connection, and what you supplied.
+6. **Writes the application's Secret**, named after the stack: values it
+   generates, each need's connection, and what you supplied. A chart that
+   describes more Secrets, one for a part that keeps its credentials to
+   itself, gets each written as `<stack>-<name>` in the same way.
 7. **Runs `helm upgrade --install --wait`.** The chart's migration runs
    first, as its `pre-upgrade` hook, and the services roll after it.
 8. **Restarts the services** if the Secret changed under a running release,
@@ -78,6 +88,37 @@ Secret, and names the key, never the value:
 ~ stack/notes
     secret keys: DATABASE_URL changed where they come from; the services restart to read them
 ```
+
+### Replacing a generated value
+
+A chart's description says, for each value it has generated, whether it may
+ever be replaced: `rotate: restart` (safe: sessions end, nothing is lost) or
+`rotate: never` (a new value loses what the old one protects, such as rows
+encrypted with it). `apply` keeps beside the Secret the names of the keys it
+generated there, in the annotation `differently.dev/generated-keys`. A
+chart that reads several Secrets has that record, and this protection, on
+each of them.
+
+- **To replace a `rotate: restart` value**, take the key out of the Secret
+  and apply. `diff` shows `secret keys: (missing) → NAME`, `apply` makes a
+  new value and restarts the services.
+
+  ```bash
+  kubectl --context CONTEXT -n NAMESPACE patch secret STACK --type json -p '[{"op":"remove","path":"/data/NAME"}]'
+  ```
+
+- **A `rotate: never` value is never made a second time.** If the key, or
+  the whole Secret, is gone while the application is installed, `diff` marks
+  the stack as one that cannot be applied and `apply` changes nothing. Put
+  the old value back from a backup of the Secret. If that data is gone for
+  good, set a value of your own for the key, or `helm uninstall` the release
+  and apply for a new installation.
+
+A `rotate: never` key that a newer chart version adds was never made, so it
+is made at that update like any other.
+
+Nothing replaces a value on a schedule, and no command replaces one for
+you: taking the key out is the act.
 
 ## The entry
 
@@ -108,9 +149,10 @@ The chart's description lists them; the entry says how each is met.
 
 | How | In the entry | What happens |
 |---|---|---|
-| A container in the cluster | `provider: container`, or nothing with the `evaluation` profile | Differently runs MySQL 8.4 or Redis 7 in the stack's namespace: one pod, a 10 GiB disk for MySQL, no backups. The disk comes from the cluster's default StorageClass, and `apply` refuses a cluster that has none. The password is generated once and kept in the Secret `<stack>-<need>`. Refused for a database outside `evaluation`. |
+| A container in the cluster | `provider: container`, or nothing with the `evaluation` profile | Differently runs MySQL 8.4 or Redis 7 in the stack's namespace: one pod, a 10 GiB disk for MySQL, no backups. The disk comes from the cluster's default StorageClass, and `apply` refuses a cluster that has none. Each asks for a password, generated once and kept in the Secret `<stack>-<need>`, and a NetworkPolicy lets in pods of the stack's namespace only (a cluster whose network does not enforce NetworkPolicy ignores it; the password still stands). Refused for a database outside `evaluation`. |
 | One you already run | `existing: env:NAME` | The variable holds the connection as a URL, such as `mysql://user:password@host:3306/name`. Nothing is created. `file:/path` works the same. |
 | The cloud's own service | `provider: managed`, or nothing with `small` and `production` | Differently writes Terraform for it and runs `tofu` or `terraform`. See [a database on your cloud](#a-database-on-your-cloud). |
+| This installation | A need of type `sandboxes`: `organization`, `project`, `template`, `url`, all optional | The application gets a project and a key on the Differently server the command line talks to. See [sandboxes for the application](#sandboxes-for-the-application). |
 
 The chart's own bundled database is always switched off. If Differently let
 the chart run it, the chart would hold the password and Differently could
@@ -118,6 +160,93 @@ not write the connection into the Secret.
 
 An optional need, such as a cache, is left out unless the entry names it or
 the profile requires it. Its Secret keys are then written empty.
+
+## Sandboxes for the application
+
+An application that starts sandboxes says so in its chart's description,
+with a need of type `sandboxes`. The Differently installation that deploys
+the chart is the one that serves it.
+
+```yaml
+stacks:
+  notes:
+    release: ./notes
+    target: gcp-prod
+    profile: small
+    parts: [runner]
+    inputs: {address: notes.acme.com}
+    needs:
+      sandboxes:
+        template: python
+        url: https://differently.acme.com
+```
+
+```text
+$ differently diff
++ stack/notes
+    ...
+    sandboxes: sandboxes from this installation at https://differently.acme.com: project notes in organization applications, both created; a key for that project alone (stack-notes-sandboxes), made once and kept in the Secret, template python
+    Secret notes: 3 keys (2 generated once and kept, 1 from a need's connection)
+    Secret notes-runner: 2 keys (1 generated once and kept, 1 from a need's connection)
+    values.runner.differently.project = (from the need, read at apply)
+```
+
+**What apply creates.** Through the admin API, with the operator's key the
+command line already uses:
+
+| | |
+|---|---|
+| An organization | Found by name, created when missing. `applications` unless the entry says `organization`. |
+| A project | Found by name in that organization, created when missing. The stack's name unless the entry says `project`. Neither is ever deleted. |
+| One key | Named `stack-<stack>-<need>`, for that project alone, with the scopes `sandboxes:read`, `sandboxes:write` and `sandboxes:exec`. It cannot read another project, make keys or projects, change a policy or reach the admin API. |
+| No policy and no template | The project is governed by the installation's placement policy, and by what the same file says under [`organizations`](../guides/setup-file.md) for that organization and project. A stack never widens where work may run. |
+
+**What the application is given.** The chart's description decides which
+chart value or Secret key takes each:
+
+| Field | What | Where it may go |
+|---|---|---|
+| `url` | The entry's `url`, or the address the command line uses. | a chart value or a Secret key |
+| `key` | The key. | a Secret key only |
+| `organization`, `project` | Their IDs (`org_…`, `prj_…`), known once they exist: `diff` shows `(from the need, read at apply)`. | a chart value or a Secret key |
+| `template` | The entry's `template`, a name. | a chart value or a Secret key |
+
+**What the entry may say.**
+
+| Field | Says |
+|---|---|
+| `organization`, `project` | Where the application's sandboxes are kept, by name. Name the ones your file's `organizations` section already governs to give the application a quota and its own placement policy. |
+| `template` | The template the application's sandboxes start from. It must be one of the installation's templates, or one the same file adds; a chart that asks for a template is refused until one is named. |
+| `url` | The address the application's pods reach this installation at. Needed when the command line uses an address of this machine (`http://localhost:8080`), which no pod can open. |
+
+**The key is made once.** Its value is in two places: the server, which
+keeps only what it needs to recognise it, and the application's Secret.
+The Secret also records the key's ID, which is not a secret, in the
+annotation `differently.dev/sandbox-keys`. Applying again finds that key
+live and changes nothing. The value is never in the setup file, `diff` or
+`apply` output, a chart value, a command's arguments or the cache.
+
+| What happened | What `diff` shows and `apply` does |
+|---|---|
+| The key was revoked on the server, or the Secret lost it | `needs.sandboxes: key …: (missing or revoked) → made anew`. A new key is made, any live key under the same name is revoked first, and the services restart to read it. |
+| The need was taken away (its part turned off, or the chart dropped it) | `needs.sandboxes: no longer used: its key … is revoked`. The key is revoked and its record removed. The project, its sandboxes and its history are left. A Secret that belonged only to the part stays in the namespace, holding a key that no longer works. |
+| The whole stack was taken out of the file | Nothing: [removing a stack is not built](#what-is-not-built). The key stays live until you revoke it: `differently key list` shows `stack-<stack>-<need>`, and `differently key revoke ID` ends it. |
+
+**When it is refused.** `diff` and `apply` block the stack, and change
+nothing, when:
+
+- the installation has no pool and the file adds none: the application
+  could not be given a sandbox. `differently cloud apply` installs
+  OpenSandbox on a target's cluster and registers it; `pools` in the setup
+  file registers one that already runs. Installing a runtime because a
+  stack asks for sandboxes is not automatic.
+- the address is this machine's own and the entry gives no `url`;
+- the chart asks for a template and the entry names none, or names one the
+  installation does not have;
+- the command line's key is not an operator's.
+
+A need the chart marks `optional` is left out unless the entry names it,
+like any other; its keys are then written empty and no server is asked.
 
 ## A database on your cloud
 
@@ -318,6 +447,16 @@ Restoring one is never automatic: a person decides it. **A database you run
 yourself (`existing:`) or one in a container gets no snapshot**: back it up
 yourself before an update whose migration cannot be undone.
 
+The same snapshot is taken when the version stays and the plan changes the
+database itself, such as a larger size from another profile.
+
+**Going back.** Putting an older version in the file is refused when the
+chart's description says `reversible: false`: the older code would run on a
+database the newer version changed. `diff` says so and `apply` does not run
+Helm. Going back then means restoring a backup and installing the older
+version on it, which is yours to do. A chart that says `reversible: true`
+goes back like any update.
+
 When the migration fails, Helm stops before it changes any service, and the
 old version keeps serving. `apply` exits with an error and rolls nothing
 back. `diff` then shows it:
@@ -329,7 +468,44 @@ back. `diff` then shows it:
 ```
 
 Applying again tries again. Putting the old version back in the file and
-applying clears the failed update.
+applying clears the failed update: the old version is the one still
+installed, so this is not going back.
+
+## From the local console
+
+`differently console` has a Stacks page that edits the same `stacks` entries
+and runs the same code as the two commands, so the page and the commands
+cannot disagree:
+
+- **Add an application** takes a name, the chart's address (with a version
+  for an `oci://` chart), a target and, for a private registry, the two
+  credential references. It writes a new entry under `stacks`.
+- The form of each stack is built from the chart's description: the chart is
+  found or pulled into the same cache `diff` uses and checked against the
+  contract, and the six items are shown as met, not met or not checked. A
+  description beside the setup file (`description:`) builds the form even
+  when its chart cannot be pulled yet.
+- Each need the description declares is one row with the planner's answer:
+  provided (and by what), not used, blocked with the reason, or missing.
+  Its choices are the three above: the cloud's own service, a container
+  Differently runs (the chart's bundled copy stays off), or one you already
+  run, given as a reference.
+- The inputs are asked with the description's own words, the optional parts
+  are switches, and each Secret key shows where its value comes from. A key
+  only you have takes a credential reference. No value is shown, stored or
+  sent to the page.
+- A choice the planner objects to is refused in the planner's words and
+  nothing is written. A stack's name and keys are read by the setup file's
+  loader, so an entry the page accepts is one `diff` accepts.
+- **Review** prints what `differently diff` prints for that stack, from the
+  same function, and reads the cluster and the cloud as `diff` does.
+  **Apply** runs that reviewed plan, the steps `differently apply` runs for
+  the stack, and shows Helm's progress lines. A plan that changed since the
+  review is not applied.
+
+The page writes only to the setup file. Set
+`DIFFERENTLY_STACKS_ENGINE=sample` to try it with made-up answers and no
+cluster.
 
 ## What is not built
 
@@ -337,17 +513,20 @@ applying clears the failed update.
 |---|---|
 | PostgreSQL anywhere, Redis on Google Cloud and Azure | `diff` says there is no recipe. Use `existing:`. |
 | The Entra tenant of an Azure target | The Azure CLI's current tenant is used. |
-| Sandboxes for the application (a need of type `sandboxes`): its organization, project and key | `apply` refuses the stack, unless the need is optional and the entry does not ask for it. |
+| A second stack with a managed MySQL in one Azure resource group, on a cluster Differently did not create | The zone comes from a cluster `differently cloud apply` created. On another cluster each stack creates the private DNS zone itself, and a resource group holds one, so the second `apply` fails at the zone. |
 | A bucket for the application (a need of type `objectStorage`) | A description may declare it and `differently chart check` checks it. `apply` refuses the stack: no bucket is created and none can be given yet. Azure Blob Storage does not speak the S3 protocol, which the managed path has to settle. |
+| Installing a runtime for an application's sandboxes | A stack with a `sandboxes` need on an installation with no pool is refused, with the command to run. |
+| Templates declared by the chart | The description cannot say which templates the application uses, their images or where each was verified to run. The person installing names one existing template. |
+| Rotating an application's key on a schedule | The key has no expiry. Revoke it on the server and apply: a new one is made. |
 | A snapshot of a database you run or a container | None is taken. |
 | Removing a stack | Taking a stack out of the file removes nothing. `helm uninstall` it yourself; the namespace, the Secret, an in-cluster database's disk and whatever was created on the cloud stay until you delete them. |
 | A credential stored in Differently (`secret:NAME`) for `existing:` and `secrets:` | Refused: the CLI cannot read a stored value back. Use `env:` or `file:`. |
-| A chart that reads more than one Secret | The description names one. |
+| An Ingress of a part's own | The description names one Ingress (`ingress.class`). A part with its own Ingress takes its class and certificate from a values file under `files`. |
 | Images in more than one private registry | One `registry` sign-in, for one host. |
 | A registry sign-in stored in Differently (`secret:NAME`), or one the cloud gives the nodes (ECR, Artifact Registry, ACR) | `env:` or `file:` only. A cloud's own registry needs no `registry` entry when the nodes may already pull from it. |
 | External Secrets Operator instead of a Secret written by `apply` | Not offered. |
 | `differently diff --offline` | Checks the entry's shape only. |
-| Stacks in the local console | Its Stacks page writes a stack's choices to the setup file. It does not read the chart's description, run the check or apply. |
+| On the local console's Stacks page | Removing a stack, `values`, `files`, `namespace`, `ingress` and a kubectl `context` are edited in the file. The page shows no status of a deployed stack beyond what Review prints, and its Apply runs one stack, not the whole file. |
 | Deleting a managed database | Never done. A managed need that leaves the file blocks the stack until you put it back or delete the database yourself. The note that it exists is kept on the machine that ran `apply`; from another machine, a need removed from the file is not noticed. |
 
 ## How it was checked
@@ -357,9 +536,19 @@ applying clears the failed update.
 the service and a migration that connects to the MySQL it is given. It
 checks the first install, a second apply that changes nothing, a changed
 value, an update that records its migration, a migration that fails with
-both old pods still ready, an update the chart refuses, and a second stack
+both old pods still ready, an update the chart refuses, a second stack
 on a database that already exists, whose password appears in no output and
-no Helm value. CI runs it on every pull request.
+no Helm value, a generated key that is replaced and one that must never be,
+and a cache in a container that refuses a client without its password. Last,
+it turns on the chart's `worker` part, which has a
+`sandboxes` need and a Secret of its own: it checks that the key is in that
+Secret and in no output or Helm value, that the worker's pod reads it, that
+the key starts a sandbox in the application's project on the control
+plane's development pool (`differently run`, from the machine running the
+check, with the key read back from the cluster) and is refused by the admin
+API, that applying again keeps the same key, and that turning the part off
+revokes it. The worker is nginx: no pod calls Differently in this check. CI
+runs it on every pull request.
 
 [Verifying stacks on real accounts](verification.md) is the order to prove
 the rest: a private registry, a cloud's disk, the certificate, a managed
@@ -371,5 +560,8 @@ To run it on a cluster you have:
 KUBE_CONTEXT=my-context make stacks-check
 ```
 
-It creates the namespaces `stackcheck` and `stackcheck2` and deletes them at
-the end.
+It creates the namespace `stackcheck` and deletes it at the end.
+
+Two runs on one machine need a port and a cluster name each:
+`PORT=18940 CLUSTER=stacks-check-2 make stacks-check`. The check stops when
+another server already answers on its port.

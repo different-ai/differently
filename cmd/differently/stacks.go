@@ -55,16 +55,23 @@ type stackWork struct {
 	installed string
 	// needs is the stack's managed needs, nil when it has none.
 	needs *stackNeeds
+	// sandboxes is the stack's sandboxes needs, nil when it has none and
+	// had none.
+	sandboxes *stackSandboxes
 }
 
 // planStacks compares every stack in the file with its cluster. A stack
 // that cannot be deployed as written is blocked, with the reason, like any
 // other item apply cannot make match.
-func planStacks(ctx context.Context, m *manifest.Manifest, file string) []planned {
+//
+// srv is the control plane, which is asked only for a stack that has a
+// sandboxes need: a stack without one is planned and deployed with no
+// server at all.
+func planStacks(ctx context.Context, m *manifest.Manifest, file string, srv *stackServer) []planned {
 	var items []planned
 	for _, name := range manifest.Names(m.Stacks) {
 		item := planned{Kind: "stack", Name: name}
-		w, details, err := readStack(ctx, m, file, name)
+		w, details, err := readStack(ctx, m, file, name, srv)
 		switch {
 		case err != nil:
 			item.Action, item.Details = actBlocked, strings.Split(err.Error(), "\n")
@@ -85,7 +92,7 @@ func planStacks(ctx context.Context, m *manifest.Manifest, file string) []planne
 // readStack works out what deploying one stack takes and what differs from
 // the cluster. It returns nil details when nothing does. An error is why
 // the stack cannot be deployed; it may hold several lines.
-func readStack(ctx context.Context, m *manifest.Manifest, file, name string) (*stackWork, []string, error) {
+func readStack(ctx context.Context, m *manifest.Manifest, file, name string, srv *stackServer) (*stackWork, []string, error) {
 	s := m.Stacks[name]
 	w := &stackWork{name: name, stack: s}
 	for _, tool := range []string{"helm", "kubectl"} {
@@ -135,32 +142,8 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string) (*s
 	}
 
 	w.dep = d.Plan(name, s)
-	problems := append([]string{}, w.dep.Problems...)
-	for _, n := range w.dep.Needs {
-		switch {
-		case n.Type == "sandboxes" && n.How != chart.Unused:
-			problems = append(problems, fmt.Sprintf("needs.%s: handing an application its own project and key on this installation is not built yet", n.Name))
-		case n.Type == "objectStorage" && n.How != chart.Unused:
-			problems = append(problems, fmt.Sprintf("needs.%s: giving an application a bucket is not built yet: none is created and none can be given. The chart can be checked, not deployed, unless the need is optional and left out", n.Name))
-		case n.How == chart.Container && !chart.CanRunInCluster(n.Type):
-			problems = append(problems, fmt.Sprintf("needs.%s: Differently has no container for %s; give existing:", n.Name, n.Type))
-		case n.How == chart.Existing && strings.HasPrefix(n.Existing, "secret:"):
-			problems = append(problems, fmt.Sprintf("needs.%s.existing: a stored secret can be written to the server and never read back, so apply cannot copy it into the cluster. Use env:NAME or file:/path", n.Name))
-		}
-	}
-	for _, k := range w.dep.Keys {
-		if k.From == chart.Supplied && strings.HasPrefix(k.Ref, "secret:") {
-			problems = append(problems, fmt.Sprintf("secrets.%s: a stored secret can be written to the server and never read back, so apply cannot copy it into the cluster. Use env:NAME or file:/path", k.Key))
-		}
-	}
-	for _, f := range s.Files {
-		path := beside(root, f)
-		if _, err := os.Stat(path); err != nil {
-			problems = append(problems, fmt.Sprintf("files: %s is not there", f))
-		}
-		w.files = append(w.files, path)
-	}
-	if len(problems) > 0 {
+	var problems []string
+	if problems, w.files = stackProblems(w.dep, s, root); len(problems) > 0 {
 		return nil, nil, errors.New(strings.Join(problems, "\n"))
 	}
 
@@ -246,8 +229,24 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string) (*s
 	if err != nil {
 		return nil, nil, err
 	}
-	have, err := readSecret(ctx, w.kube, w.dep.Namespace, w.dep.Secret)
-	if err != nil {
+	// Every Secret the chart reads, as the cluster has it, with the record
+	// of the keys generated in it. The main one also records which key
+	// each sandboxes need was given.
+	have := map[string]map[string][]byte{}
+	made := map[string][]string{}
+	var annotations map[string]string
+	for i, secret := range w.dep.AllSecrets() {
+		data, notes, err := readSecretObject(ctx, w.kube, w.dep.Namespace, secret.Name)
+		if err != nil {
+			return nil, nil, err
+		}
+		have[secret.Name] = data
+		made[secret.Name] = madeKeys(notes)
+		if i == 0 {
+			annotations = notes
+		}
+	}
+	if w.sandboxes, err = readSandboxes(ctx, srv, w, have, annotations); err != nil {
 		return nil, nil, err
 	}
 	want, pending, err := w.staticValues()
@@ -256,7 +255,7 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string) (*s
 	}
 
 	if release == nil {
-		return w, append(w.describe(where, want, pending), needLines...), nil
+		return w, append(append(w.describe(where, want, pending), needLines...), w.sandboxes.changes(false)...), nil
 	}
 	if release.status != "deployed" && release.status != "failed" {
 		return nil, nil, fmt.Errorf("Helm says the release is %s: another install or update of it has not finished. helm status %s --kube-context %s -n %s shows it; if nothing is running, helm rollback %s --kube-context %s -n %s ends it",
@@ -265,7 +264,21 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string) (*s
 	w.installed = release.version
 	if w.installed == "" {
 		// The first install failed: nothing of the application runs.
-		return w, append(append(w.describe(where, want, pending), needLines...), fmt.Sprintf("the last install, of %s, failed: applying tries again", release.attempt)), nil
+		return w, append(append(append(w.describe(where, want, pending), needLines...), w.sandboxes.changes(false)...), fmt.Sprintf("the last install, of %s, failed: applying tries again", release.attempt)), nil
+	}
+	// A key the chart says must never be replaced, and that is gone: a new
+	// value would start the services on data they can no longer read.
+	for _, secret := range w.dep.AllSecrets() {
+		lost := chart.Lost(secret.Keys, have[secret.Name], made[secret.Name])
+		if len(lost) == 0 {
+			continue
+		}
+		what := fmt.Sprintf("the Secret %s no longer holds %s", secret.Name, strings.Join(lost, ", "))
+		if have[secret.Name] == nil {
+			what = fmt.Sprintf("the Secret %s is gone, and with it %s", secret.Name, strings.Join(lost, ", "))
+		}
+		return nil, nil, fmt.Errorf("%s is installed and %s. The chart says a new value loses what the old one protects (rotate: never), so differently apply does not make another. Put the old value back from a backup of the Secret (kubectl --context %s -n %s get secret %s shows what is there). If that data is gone for good, set a value of your own for the key, or helm uninstall the release and apply for a new installation",
+			w.installed, what, w.kube, w.dep.Namespace, secret.Name)
 	}
 	var details []string
 	if release.status == "failed" {
@@ -274,6 +287,12 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string) (*s
 	if w.installed != w.chartVersion {
 		if oldest := strings.TrimSpace(strings.TrimPrefix(d.Update.From, ">=")); olderThan(w.installed, oldest) {
 			return nil, nil, fmt.Errorf("version %s is installed and this chart takes updates from %s on: update to %s first", w.installed, oldest, oldest)
+		}
+		// Going back: Helm would run the older chart on a schema the newer
+		// one migrated. Only a chart that says its migration can be undone
+		// may do that.
+		if m := d.Update.Migration; olderThan(w.chartVersion, w.installed) && m != nil && (m.Reversible == nil || !*m.Reversible) {
+			return nil, nil, fmt.Errorf("version %s is installed and the file asks for the older %s. The chart says its migration cannot be undone, so the older version would run on a database the newer one changed. Going back means restoring a backup taken before the update, which a person decides; differently apply does not do it", w.installed, w.chartVersion)
 		}
 		details = append(details, fmt.Sprintf("version: %s → %s", w.installed, w.chartVersion))
 	}
@@ -295,33 +314,87 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string) (*s
 			details = append(details, fmt.Sprintf("values.%s: %s → %s", path, a, b))
 		}
 	}
-	var missing []string
-	for _, k := range w.dep.Keys {
-		if _, ok := have[k.Key]; !ok {
-			missing = append(missing, k.Key)
-		}
-	}
-	if len(missing) > 0 {
-		details = append(details, fmt.Sprintf("secret keys: (missing) → %s", strings.Join(missing, ", ")))
-	}
 	// A value that changed where it comes from: a password the cloud
 	// rotated, or the variable behind a supplied key. Names only.
 	known, err := w.knownConnections(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	replaced, err := w.dep.SecretChanges(have, known, readCredential)
-	if err != nil {
-		return nil, nil, err
+	// A container the entry asks for now and that is not running: its
+	// password does not exist yet, so its keys cannot be compared.
+	for _, n := range w.dep.Needs {
+		if _, running := known[n.Name]; n.How == chart.Container && !running {
+			details = append(details, fmt.Sprintf("%s: %s in a container in the cluster, not started yet; apply starts it, writes its connection and restarts the services",
+				n.Name, strings.TrimSpace(n.Type+" "+n.Version)))
+		}
 	}
-	if len(replaced) > 0 {
-		details = append(details, fmt.Sprintf("secret keys: %s changed where they come from; the services restart to read them", strings.Join(replaced, ", ")))
+	for i, secret := range w.dep.AllSecrets() {
+		// The main Secret is "secret keys", as before; another is named.
+		label := "secret keys"
+		if i > 0 {
+			label = "secret " + secret.Name
+		}
+		if have[secret.Name] == nil && i > 0 {
+			details = append(details, fmt.Sprintf("%s: (missing) → %d keys", label, len(secret.Keys)))
+			continue
+		}
+		var missing []string
+		for _, k := range secret.Keys {
+			if _, ok := have[secret.Name][k.Key]; !ok {
+				missing = append(missing, k.Key)
+			}
+		}
+		if len(missing) > 0 {
+			details = append(details, fmt.Sprintf("%s: (missing) → %s; the services restart to read them", label, strings.Join(missing, ", ")))
+		}
+		replaced, err := chart.SecretChanges(secret.Keys, have[secret.Name], known, readCredential)
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(replaced) > 0 {
+			details = append(details, fmt.Sprintf("%s: %s changed where they come from; the services restart to read them", label, strings.Join(replaced, ", ")))
+		}
 	}
 	details = append(details, needLines...)
+	details = append(details, w.sandboxes.changes(true)...)
 	if len(details) > 0 && w.installed != w.chartVersion {
 		details = append(details, "migration: "+migrationWords(d))
 	}
 	return w, details, nil
+}
+
+// stackProblems is every reason a planned stack cannot be deployed as
+// written, known without asking a cluster or a cloud: the planner's own,
+// then what this build cannot do yet for a need or a key. It also returns
+// the stack's values files as paths. diff, apply and the local console's
+// Stacks page all read a stack's problems here.
+func stackProblems(dep *chart.Deployment, s chart.Stack, root string) (problems, files []string) {
+	problems = append([]string{}, dep.Problems...)
+	for _, n := range dep.Needs {
+		switch {
+		case n.Type == "objectStorage" && n.How != chart.Unused:
+			problems = append(problems, fmt.Sprintf("needs.%s: giving an application a bucket is not built yet: none is created and none can be given. The chart can be checked, not deployed, unless the need is optional and left out", n.Name))
+		case n.How == chart.Container && !chart.CanRunInCluster(n.Type):
+			problems = append(problems, fmt.Sprintf("needs.%s: Differently has no container for %s; give existing:", n.Name, n.Type))
+		case n.How == chart.Existing && strings.HasPrefix(n.Existing, "secret:"):
+			problems = append(problems, fmt.Sprintf("needs.%s.existing: a stored secret can be written to the server and never read back, so apply cannot copy it into the cluster. Use env:NAME or file:/path", n.Name))
+		}
+	}
+	for _, secret := range dep.AllSecrets() {
+		for _, k := range secret.Keys {
+			if k.From == chart.Supplied && strings.HasPrefix(k.Ref, "secret:") {
+				problems = append(problems, fmt.Sprintf("secrets.%s: a stored secret can be written to the server and never read back, so apply cannot copy it into the cluster. Use env:NAME or file:/path", k.Key))
+			}
+		}
+	}
+	for _, f := range s.Files {
+		path := beside(root, f)
+		if _, err := os.Stat(path); err != nil {
+			problems = append(problems, fmt.Sprintf("files: %s is not there", f))
+		}
+		files = append(files, path)
+	}
+	return problems, files
 }
 
 // describe says what a first install does, a line for each thing a person
@@ -347,24 +420,28 @@ func (w *stackWork) describe(where string, values map[string]string, pending map
 			lines = append(lines, fmt.Sprintf("%s: %s in a container in the cluster, for trying the application out: one pod, no backups", n.Name, what))
 		case chart.Managed:
 			lines = append(lines, fmt.Sprintf("%s: %s", n.Name, w.needs.words[n.Name]))
+		case chart.Provided:
+			lines = append(lines, fmt.Sprintf("%s: %s", n.Name, w.sandboxes.words(n.Name)))
 		case chart.Unused:
 			lines = append(lines, fmt.Sprintf("%s: not used", n.Name))
 		}
 	}
-	count := map[string]int{}
-	for _, k := range p.Keys {
-		count[k.From]++
-	}
-	var kinds []string
-	for _, kv := range []struct{ from, words string }{
-		{chart.Generated, "generated once and kept"}, {chart.FromNeed, "from a need's connection"}, {chart.Supplied, "from your references"},
-		{chart.FromInput, "from the inputs"}, {chart.Empty, "left empty"},
-	} {
-		if n := count[kv.from]; n > 0 {
-			kinds = append(kinds, fmt.Sprintf("%d %s", n, kv.words))
+	for _, secret := range p.AllSecrets() {
+		count := map[string]int{}
+		for _, k := range secret.Keys {
+			count[k.From]++
 		}
+		var kinds []string
+		for _, kv := range []struct{ from, words string }{
+			{chart.Generated, "generated once and kept"}, {chart.FromNeed, "from a need's connection"}, {chart.Supplied, "from your references"},
+			{chart.FromInput, "from the inputs"}, {chart.Empty, "left empty"},
+		} {
+			if n := count[kv.from]; n > 0 {
+				kinds = append(kinds, fmt.Sprintf("%d %s", n, kv.words))
+			}
+		}
+		lines = append(lines, fmt.Sprintf("Secret %s: %d keys (%s)", secret.Name, len(secret.Keys), strings.Join(kinds, ", ")))
 	}
-	lines = append(lines, fmt.Sprintf("Secret %s: %d keys (%s)", p.Secret, len(p.Keys), strings.Join(kinds, ", ")))
 	for _, path := range sortedKeysOf(values) {
 		lines = append(lines, fmt.Sprintf("values.%s = %s", path, values[path]))
 	}
@@ -730,28 +807,53 @@ func releaseValues(ctx context.Context, kube, namespace, name string) (map[strin
 // values stay in memory: the caller compares and re-writes them, and
 // prints only key names.
 func readSecret(ctx context.Context, kube, namespace, name string) (map[string][]byte, error) {
+	data, _, err := readSecretObject(ctx, kube, namespace, name)
+	return data, err
+}
+
+// madeAnnotation is the record, on each of a stack's Secrets, of the keys
+// Differently generated there. It tells a key that was lost from one a new
+// chart version adds.
+const madeAnnotation = "differently.dev/generated-keys"
+
+// madeKeys reads that record from a Secret's annotations.
+func madeKeys(notes map[string]string) []string {
+	var made []string
+	for _, k := range strings.Split(notes[madeAnnotation], ",") {
+		if k = strings.TrimSpace(k); k != "" {
+			made = append(made, k)
+		}
+	}
+	return made
+}
+
+// readSecretObject is readSecret with the Secret's annotations.
+func readSecretObject(ctx context.Context, kube, namespace, name string) (map[string][]byte, map[string]string, error) {
 	out, err := toolRun(ctx, "kubectl", "--context", kube, "--namespace", namespace, "get", "secret", name, "--ignore-not-found", "-o", "json")
 	if err != nil {
-		return nil, fmt.Errorf("kubectl could not read the cluster: %w", err)
+		return nil, nil, fmt.Errorf("kubectl could not read the cluster: %w", err)
 	}
 	if strings.TrimSpace(out) == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	var secret struct {
+		Metadata struct {
+			Annotations map[string]string `json:"annotations"`
+		} `json:"metadata"`
 		Data map[string]string `json:"data"`
 	}
 	if err := json.Unmarshal([]byte(out), &secret); err != nil {
-		return nil, fmt.Errorf("kubectl's answer for Secret %s does not read", name)
+		return nil, nil, fmt.Errorf("kubectl's answer for Secret %s does not read", name)
 	}
 	data := map[string][]byte{}
 	for k, v := range secret.Data {
 		b, err := base64.StdEncoding.DecodeString(v)
 		if err != nil {
-			return nil, fmt.Errorf("Secret %s, key %s: not base64", name, k)
+			return nil, nil, fmt.Errorf("Secret %s, key %s: not base64", name, k)
 		}
 		data[k] = b
 	}
-	return data, nil
+	return data, secret.Metadata.Annotations, nil
 }
 
 // kubectlApply applies objects given on standard input, so a Secret's
@@ -766,15 +868,18 @@ func kubectlApply(ctx context.Context, step, kube string, objects ...map[string]
 	return err
 }
 
-func secretObject(namespace, name, stack string, data map[string][]byte) map[string]any {
+func secretObject(namespace, name, stack string, data map[string][]byte, made ...string) map[string]any {
 	encoded := map[string]any{}
 	for k, v := range data {
 		encoded[k] = base64.StdEncoding.EncodeToString(v)
 	}
-	return map[string]any{"apiVersion": "v1", "kind": "Secret", "type": "Opaque",
-		"metadata": map[string]any{"name": name, "namespace": namespace, "labels": map[string]any{
-			"app.kubernetes.io/managed-by": "differently", "differently.dev/stack": stack}},
-		"data": encoded}
+	meta := map[string]any{"name": name, "namespace": namespace, "labels": map[string]any{
+		"app.kubernetes.io/managed-by": "differently", "differently.dev/stack": stack}}
+	if len(made) > 0 {
+		// Names only: which keys were generated here.
+		meta["annotations"] = map[string]any{madeAnnotation: strings.Join(made, ",")}
+	}
+	return map[string]any{"apiVersion": "v1", "kind": "Secret", "type": "Opaque", "metadata": meta, "data": encoded}
 }
 
 // deployStack makes the cluster match one stack: the namespace, the needs
@@ -809,7 +914,7 @@ func deployStack(ctx context.Context, w *stackWork) error {
 	// touches it: the cloud's changes below, then the migration. A trial
 	// has no data worth one.
 	snapshots := ""
-	if w.needs != nil && w.installed != "" && w.installed != w.chartVersion && p.Profile != "evaluation" {
+	if w.needs != nil && w.installed != "" && p.Profile != "evaluation" && (w.installed != w.chartVersion || w.needs.changesDatabase()) {
 		taken, err := w.needs.snapshot(ctx, say)
 		if err != nil {
 			return err
@@ -847,18 +952,80 @@ func deployStack(ctx context.Context, w *stackWork) error {
 		}
 	}
 
-	have, err := readSecret(ctx, w.kube, p.Namespace, p.Secret)
-	if err != nil {
-		return err
+	// Every Secret as it is now, with the record of what was generated in
+	// it. Asked again here: a Secret may have changed since the plan.
+	type current struct {
+		data  map[string][]byte
+		notes map[string]string
 	}
-	data, changed, err := p.SecretData(have, connections, read)
-	if err != nil {
-		return err
-	}
-	if len(changed) > 0 || have == nil {
-		say("Writing Secret %s (%s)", p.Secret, strings.Join(changed, ", "))
-		if err := kubectlApply(ctx, "write the Secret "+p.Secret, w.kube, secretObject(p.Namespace, p.Secret, w.name, data)); err != nil {
+	now := map[string]current{}
+	for _, secret := range p.AllSecrets() {
+		data, notes, err := readSecretObject(ctx, w.kube, p.Namespace, secret.Name)
+		if err != nil {
 			return err
+		}
+		if lost := chart.Lost(secret.Keys, data, madeKeys(notes)); w.installed != "" && len(lost) > 0 {
+			return fmt.Errorf("the Secret %s no longer holds %s, which the chart says must never be replaced (rotate: never). Nothing was changed", secret.Name, strings.Join(lost, ", "))
+		}
+		now[secret.Name] = current{data, notes}
+	}
+
+	// The application's own project and key on this installation.
+	provided, keyIDs, err := w.sandboxes.apply(ctx, say)
+	if err != nil {
+		return err
+	}
+	for need, c := range provided {
+		connections[need] = c
+	}
+
+	var changed []string
+	for i, secret := range p.AllSecrets() {
+		have, notes := now[secret.Name].data, now[secret.Name].notes
+		if w.sandboxes != nil {
+			// A key that was revoked is not left in the Secret.
+			for _, k := range secret.Keys {
+				if _, gone := w.sandboxes.revoke[k.Need]; gone && k.From == chart.Empty && k.Field == "key" {
+					delete(have, k.Key)
+				}
+			}
+		}
+		data, differs, err := chart.SecretData(secret.Keys, have, connections, read)
+		if err != nil {
+			return err
+		}
+		// Each Secret records the keys generated in it, by name. The main
+		// one also records which key each sandboxes need was given: the
+		// key's ID, which is not a secret.
+		record := chart.Made(secret.Keys, data)
+		object := secretObject(p.Namespace, secret.Name, w.name, data, record...)
+		recorded := !slices.Equal(record, madeKeys(notes))
+		if i == 0 && w.sandboxes != nil {
+			note := ""
+			if len(keyIDs) > 0 {
+				b, err := json.Marshal(keyIDs)
+				if err != nil {
+					return err
+				}
+				note = string(b)
+				meta := object["metadata"].(map[string]any)
+				annotations, _ := meta["annotations"].(map[string]any)
+				if annotations == nil {
+					annotations = map[string]any{}
+				}
+				annotations[sandboxKeysAnnotation] = note
+				meta["annotations"] = annotations
+			}
+			recorded = recorded || note != notes[sandboxKeysAnnotation]
+		}
+		changed = append(changed, differs...)
+		if len(differs) > 0 || have == nil || recorded {
+			if len(differs) > 0 || have == nil {
+				say("Writing Secret %s (%s)", secret.Name, strings.Join(differs, ", "))
+			}
+			if err := kubectlApply(ctx, "write the Secret "+secret.Name, w.kube, object); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -904,7 +1071,7 @@ func deployStack(ctx context.Context, w *stackWork) error {
 	case p.IngressClass == chart.DefaultIngressClass && ingressOnNodePorts(ctx, w.kube):
 		// A local cluster: the controller listens on the nodes' ports and
 		// gives no Ingress an address, so there is none to wait for.
-		say("The cluster's ingress controller listens on its nodes' ports %d and %d: %s is reached there, with no address of its own", ingressHTTPPort, ingressHTTPSPort, strings.Join(p.Hosts, ", "))
+		say("The cluster's ingress controller listens on its nodes' ports %d and %d: %s is reached there, with no address of its own", clusterIngressHTTPPort, clusterIngressHTTPSPort, strings.Join(p.Hosts, ", "))
 	default:
 		if address := ingressAddress(ctx, w.kube, p.Namespace); address != "" {
 			say("Reached at %s: point the DNS of %s there", address, strings.Join(p.Hosts, ", "))
@@ -933,20 +1100,11 @@ func deployStack(ctx context.Context, w *stackWork) error {
 	return nil
 }
 
-// Where `differently cloud ingress` installs the controller, and the node
-// ports it listens on when a cluster has no load balancer to give it.
-const (
-	ingressNamespace = "differently-ingress"
-	ingressService   = "traefik"
-	ingressHTTPPort  = 30080
-	ingressHTTPSPort = 30443
-)
-
 // ingressOnNodePorts reports whether Differently's ingress controller
 // listens on node ports: a local cluster (kind, minikube), where an
 // Ingress never gets an address.
 func ingressOnNodePorts(ctx context.Context, kube string) bool {
-	out, err := toolRun(ctx, "kubectl", "--context", kube, "--namespace", ingressNamespace, "get", "service", ingressService, "--ignore-not-found", "-o", "jsonpath={.spec.type}")
+	out, err := toolRun(ctx, "kubectl", "--context", kube, "--namespace", clusterIngressNamespace, "get", "service", clusterIngressService, "--ignore-not-found", "-o", "jsonpath={.spec.type}")
 	return err == nil && strings.TrimSpace(out) == "NodePort"
 }
 
@@ -1000,9 +1158,11 @@ func readCredential(ref string) (string, error) { return config.ParseCredentialR
 // bundle of: it names the field in a Secret key.
 func wantsCertificate(p *chart.Deployment) map[string]bool {
 	wants := map[string]bool{}
-	for _, k := range p.Keys {
-		if k.Field == "caCertificate" {
-			wants[k.Need] = true
+	for _, secret := range p.AllSecrets() {
+		for _, k := range secret.Keys {
+			if k.From == chart.FromNeed && k.Field == "caCertificate" {
+				wants[k.Need] = true
+			}
 		}
 	}
 	return wants
@@ -1025,7 +1185,7 @@ func existingConnection(n chart.NeedUse) (chart.Connection, error) {
 // anything: a need the person runs, a container that already has its
 // password, and what the cloud runs once nothing of it is left to create.
 func (w *stackWork) knownConnections(ctx context.Context) (map[string]chart.Connection, error) {
-	known := map[string]chart.Connection{}
+	known := w.sandboxes.connections()
 	if w.needs.exists() {
 		managed, err := w.needs.connections(ctx, wantsCertificate(w.dep))
 		if err != nil {
@@ -1049,7 +1209,7 @@ func (w *stackWork) knownConnections(ctx context.Context) (map[string]chart.Conn
 				return nil, err
 			}
 			password := string(have["password"])
-			if n.Type == "mysql" && password == "" {
+			if password == "" {
 				continue
 			}
 			c, err := chart.RunInCluster(w.name, n.Name, n.Type, w.dep.Namespace, password)
@@ -1150,7 +1310,7 @@ func runContainerNeed(ctx context.Context, w *stackWork, n chart.NeedUse, say fu
 	}
 	// Written whenever the password was made in this run, so the one in
 	// the application's Secret is always the one the database has.
-	if c.Secret != nil && made {
+	if made {
 		if err := kubectlApply(ctx, "write the Secret "+name, w.kube, c.Secret); err != nil {
 			return chart.Connection{}, err
 		}

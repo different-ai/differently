@@ -43,8 +43,8 @@ func TestChartCheckPrintsTheSixItems(t *testing.T) {
 	}
 	for _, want := range []string{
 		"notes 1.4.2 (application 1.4.2)",
-		"Rendered with profile evaluation; profile production; profile small",
-		"1  Secrets come from an existing Secret              met: 3 keys read from the Secret named in secret.existingSecret",
+		"Rendered with profile evaluation; profile evaluation and parts runner; profile production; profile production and parts runner; profile small; profile small and parts runner",
+		"1  Secrets come from an existing Secret              met: 5 keys read from 2 Secrets, each named in a chart value",
 		"2  A bundled database or cache can be switched off   met: 1 bundled need switched off",
 		"     note: database: the chart's own copy is StatefulSet check-mysql, left out when mysql.enabled is false",
 		"3  The migration runs before the upgrade             met: Job check-migrate (pre-install, pre-upgrade)",

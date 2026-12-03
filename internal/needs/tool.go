@@ -406,6 +406,17 @@ func (e *Engine) Secret(ctx context.Context, req Request, ref string) (string, e
 		}
 		return strings.TrimRight(string(stdout), "\r\n"), nil
 	}
+	if name, ok := strings.CutPrefix(ref, gcpTokenPrefix); ok {
+		return e.memorystoreToken(ctx, req, name)
+	}
+	if name, ok := strings.CutPrefix(ref, azureRedisKeyPrefix); ok {
+		group, cache, _ := strings.Cut(name, "/")
+		stdout, stderr, err := e.cli(ctx, req, "az", "redisenterprise", "database", "list-keys", "--cluster-name", cache, "--resource-group", group, "--query", "primaryKey", "--output", "tsv")
+		if err != nil {
+			return "", azureProblem(req, string(stderr), err)
+		}
+		return nonEmptySecret(stdout, "Azure returned no access key for the cache "+cache)
+	}
 	if !strings.HasPrefix(ref, awsSecretPrefix) {
 		return "", refuse("", "This is not a reference the needs engine can read.")
 	}
@@ -427,6 +438,39 @@ func (e *Engine) Secret(ctx context.Context, req Request, ref string) (string, e
 		return "", fmt.Errorf("the secret %s has no %s", arn, key)
 	}
 	return s, nil
+}
+
+// memorystoreToken reads the first token of a Memorystore instance's default
+// user. name is projects/P/locations/L/instances/I. Older gcloud releases
+// have the command in the alpha track only, so that form is tried second.
+func (e *Engine) memorystoreToken(ctx context.Context, req Request, name string) (string, error) {
+	parts := strings.Split(name, "/")
+	if len(parts) != 6 || parts[2] != "locations" || parts[4] != "instances" {
+		return "", refuse("", "This is not a reference the needs engine can read.")
+	}
+	args := []string{"memorystore", "instances", "token-auth-users", "auth-tokens", "describe", gcpFirstToken,
+		"--instance", parts[5], "--location", parts[3], "--token-auth-user", gcpCacheUser, "--format", "value(token)"}
+	stdout, stderr, err := e.cli(ctx, req, "gcloud", args...)
+	if err != nil && strings.Contains(string(stderr), "Invalid choice") {
+		stdout, stderr, err = e.cli(ctx, req, "gcloud", append([]string{"alpha"}, args...)...)
+	}
+	if err != nil {
+		if strings.Contains(string(stderr), "Invalid choice") {
+			return "", refuse("Update it with `gcloud components update`, then try again.", "This `gcloud` cannot read a Memorystore token.")
+		}
+		return "", gcpProblem(req, string(stderr), err)
+	}
+	return nonEmptySecret(stdout, "Google Cloud returned no token for the cache "+parts[5])
+}
+
+// nonEmptySecret is a CLI's answer as a secret, refused when it is empty: an
+// empty password in a Secret would look like success.
+func nonEmptySecret(stdout []byte, problem string) (string, error) {
+	value := strings.TrimRight(string(stdout), "\r\n")
+	if value == "" {
+		return "", fmt.Errorf("%s", problem)
+	}
+	return value, nil
 }
 
 // Outputs reads the connection of each managed need from the state. It needs
@@ -504,9 +548,13 @@ func (e *Engine) Snapshot(ctx context.Context, req Request, role, stamp string) 
 		if r.snapshot == nil {
 			return "", refuse("", "The %s recipe on %s has no snapshot.", n.Type, req.Target.Cloud)
 		}
-		c := renderContext{req: req, role: role, need: n, name: resourceName(req, role), recipe: r, version: n.Version}
+		c := renderContext{req: req, role: role, need: n, name: r.nameOf(req, role), recipe: r, version: n.Version}
 		name := shorten(c.name+"-"+snapshotPart(req.StackVersion)+"-"+snapshotPart(stamp), 63)
-		for _, cmd := range r.snapshot(c, name) {
+		commands := r.snapshot(c, name)
+		if len(commands) == 0 {
+			return "", refuse("", "The %s of stack %s has no snapshot at this size on %s.", role, req.Stack, req.Target.Cloud)
+		}
+		for _, cmd := range commands {
 			args := cmd[1:]
 			if req.Target.CLIProfile != "" && cmd[0] == "aws" {
 				args = append(append([]string{}, args...), "--profile", req.Target.CLIProfile)

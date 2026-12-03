@@ -28,6 +28,7 @@ type fakeCluster struct {
 	mu       sync.Mutex
 	contexts []string
 	secrets  map[string]map[string]string // namespace/name → key → value
+	notes    map[string]map[string]string // namespace/name → the Secret's annotations
 	applied  []string                     // Kind namespace/name, in order
 	release  map[string]any               // nil until helm installs
 	version  string
@@ -54,7 +55,7 @@ type fakeCluster struct {
 
 func newFakeCluster(t *testing.T, contexts ...string) *fakeCluster {
 	t.Helper()
-	f := &fakeCluster{contexts: contexts, secrets: map[string]map[string]string{}, ingressClasses: []string{"differently"},
+	f := &fakeCluster{contexts: contexts, secrets: map[string]map[string]string{}, notes: map[string]map[string]string{}, ingressClasses: []string{"differently"},
 		// The chart labels nothing the way a selector would hope for.
 		manifest: "---\napiVersion: v1\nkind: Service\nmetadata:\n  name: notes\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: notes-web\n"}
 	oldLook, oldRun, oldExec, oldProgress := toolLook, toolRun, runInstallCommand, stackProgress
@@ -134,7 +135,7 @@ func (f *fakeCluster) read(name string, args []string) (string, error) {
 		for k, v := range s {
 			data[k] = base64.StdEncoding.EncodeToString([]byte(v))
 		}
-		b, _ := json.Marshal(map[string]any{"data": data})
+		b, _ := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": f.notes[flag(args, "--namespace")+"/"+args[len(args)-4]]}, "data": data})
 		return string(b), nil
 	}
 	if f.cloud != nil && (name == "aws" || name == "gcloud" || name == "az") {
@@ -155,6 +156,7 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 				Kind     string `json:"kind"`
 				Metadata struct {
 					Name, Namespace string
+					Annotations     map[string]string
 				} `json:"metadata"`
 				Data       map[string]string `json:"data"`
 				StringData map[string]string `json:"stringData"`
@@ -177,7 +179,7 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 			for k, v := range it.StringData {
 				s[k] = v
 			}
-			f.secrets[id] = s
+			f.secrets[id], f.notes[id] = s, it.Metadata.Annotations
 		}
 		return nil
 	case name == "kubectl" && strings.Contains(command, " rollout status "):
@@ -317,7 +319,7 @@ func TestApplyDeploysAStackAndApplyingAgainChangesNothing(t *testing.T) {
 	}
 
 	mustCLI(t, "apply", "-f", file)
-	want := []string{"Namespace /notes", "Secret notes/notes-database", "Service notes/notes-database", "StatefulSet notes/notes-database", "Secret notes/notes"}
+	want := []string{"Namespace /notes", "Secret notes/notes-database", "NetworkPolicy notes/notes-database", "Service notes/notes-database", "StatefulSet notes/notes-database", "Secret notes/notes"}
 	if strings.Join(f.applied, "; ") != strings.Join(want, "; ") {
 		t.Errorf("applied %v, want %v", f.applied, want)
 	}
@@ -391,6 +393,34 @@ func TestAChangedValueAndANewVersionShowInDiff(t *testing.T) {
 	mustCLI(t, "apply", "-f", file)
 	if f.version != "1.5.0" {
 		t.Errorf("version = %s", f.version)
+	}
+
+	// Going back: the chart says its migration cannot be undone, so the
+	// older version is refused by diff and by apply, and Helm is not run.
+	if err := os.WriteFile(chartYAML, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	upgrades := f.upgrades
+	out = mustCLI(t, "diff", "-f", file)
+	if !strings.Contains(out, "! stack/notes") || !strings.Contains(out, "version 1.5.0 is installed and the file asks for the older 1.4.2") {
+		t.Errorf("diff:\n%s", out)
+	}
+	if _, _, err := runCLI(t, "", "apply", "-f", file); err == nil || f.upgrades != upgrades || f.version != "1.5.0" {
+		t.Errorf("apply went back: err %v, upgrades %d → %d, version %s", err, upgrades, f.upgrades, f.version)
+	}
+
+	// A chart whose migration can be undone may go back.
+	stackYAML := filepath.Join(dir, "stack.yaml")
+	d, _ := os.ReadFile(stackYAML)
+	if !strings.Contains(string(d), "reversible: false") {
+		t.Fatal("the test chart no longer says reversible: false")
+	}
+	if err := os.WriteFile(stackYAML, []byte(strings.Replace(string(d), "reversible: false", "reversible: true", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustCLI(t, "apply", "-f", file)
+	if f.version != "1.4.2" {
+		t.Errorf("version = %s, want the older one back", f.version)
 	}
 }
 
@@ -813,7 +843,13 @@ func TestTheOpenWorkSetupFileAsksOnlyForWhatIsBuilt(t *testing.T) {
 	for _, n := range dep.Needs {
 		switch {
 		case n.Type == "sandboxes":
-			t.Errorf("need %s asks for what is not built", n.Name)
+			// The runner's project is one the same file governs.
+			if _, ok := m.Organizations[n.Settings.Organization].Projects[n.Settings.Project]; !ok || n.How != chart.Provided {
+				t.Errorf("need %s = %+v, want the project the file's organizations name", n.Name, n)
+			}
+			if _, ok := m.Templates[n.Settings.Template]; !ok {
+				t.Errorf("need %s names template %q, which the file does not have", n.Name, n.Settings.Template)
+			}
 		case n.How == chart.Existing && !strings.HasPrefix(n.Existing, "env:") && !strings.HasPrefix(n.Existing, "file:"):
 			t.Errorf("need %s names %s, which apply cannot read", n.Name, n.Existing)
 		case n.How == chart.Managed:
@@ -867,5 +903,153 @@ func TestADescriptionBesideTheSetupFileStandsInForTheCharts(t *testing.T) {
 	out = mustCLI(t, "diff", "-f", setup(t, stackFile(bare, evaluation+"    description: missing.yaml\n")))
 	if !strings.Contains(out, "! stack/notes") || !strings.Contains(out, "missing.yaml is not there") {
 		t.Errorf("a description that is not there:\n%s", out)
+	}
+}
+
+// A container the entry asks for after the stack is installed: diff says it
+// is not running yet, and apply starts it with a password of its own,
+// writes its connection and restarts the services.
+func TestAContainerAskedForLaterIsStarted(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "lab")
+	dir := notesChart(t)
+	edit := func(name, old, new string) {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil || !strings.Contains(string(b), old) {
+			t.Fatalf("%s has no %q (%v)", name, old, err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(strings.Replace(string(b), old, new, 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The chart can use a cache and runs without one.
+	edit("stack.yaml", "    DATABASE_URL: {need: database}\n", "    DATABASE_URL: {need: database}\n    CACHE_URL: {need: cache}\n")
+	edit("stack.yaml", "    bundled: {value: mysql.enabled}\n", "    bundled: {value: mysql.enabled}\n  cache: {type: redis, optional: true}\n")
+	edit("templates/_helpers.tpl", `"SESSION_SECRET" "ENCRYPTION_KEY"`, `"SESSION_SECRET" "ENCRYPTION_KEY" "CACHE_URL"`)
+	file := setup(t, stackFile(dir, evaluation))
+	mustCLI(t, "apply", "-f", file)
+	if got, ok := f.secrets["notes/notes"]["CACHE_URL"]; !ok || got != "" {
+		t.Fatalf("CACHE_URL = %q, want it there and empty", got)
+	}
+
+	if err := os.WriteFile(file, []byte(stackFile(dir, evaluation+"    needs: {cache: {provider: container}}\n")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := mustCLI(t, "diff", "-f", file)
+	if !strings.Contains(out, "~ stack/notes") || !strings.Contains(out, "cache: redis in a container in the cluster, not started yet") {
+		t.Errorf("diff:\n%s", out)
+	}
+	mustCLI(t, "apply", "-f", file)
+	password := f.secrets["notes/notes-cache"]["password"]
+	if password == "" || f.secrets["notes/notes"]["CACHE_URL"] != "redis://:"+password+"@notes-cache.notes.svc.cluster.local:6379" || f.restarts != 1 {
+		t.Errorf("the cache's connection was not written, or the services not restarted (restarts %d)", f.restarts)
+	}
+	if strings.Contains(strings.Join(f.ran, "\n"), password) {
+		t.Error("the cache's password reached a command line")
+	}
+	if out = mustCLI(t, "diff", "-f", file); strings.Contains(out, "stack/notes") {
+		t.Errorf("diff after apply:\n%s", out)
+	}
+}
+
+// What a description says about replacing a generated key is acted on. A
+// key that is safe to replace is made again when it is taken out of the
+// Secret, and the services restart. A key that must never be replaced is
+// not made a second time: the stack is refused until someone puts it back.
+// A key a new chart version adds is made, never-replace or not.
+func TestAGeneratedKeyIsReplacedOnlyWhenTheChartSaysItMayBe(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "lab")
+	dir := notesChart(t)
+	file := setup(t, stackFile(dir, evaluation))
+	mustCLI(t, "apply", "-f", file)
+	if got := f.notes["notes/notes"]["differently.dev/generated-keys"]; got != "ENCRYPTION_KEY,SESSION_SECRET" {
+		t.Fatalf("the record of generated keys = %q", got)
+	}
+	session, encryption := f.secrets["notes/notes"]["SESSION_SECRET"], f.secrets["notes/notes"]["ENCRYPTION_KEY"]
+
+	// rotate: restart. Taken out by hand, it is made again.
+	delete(f.secrets["notes/notes"], "SESSION_SECRET")
+	out := mustCLI(t, "diff", "-f", file)
+	if !strings.Contains(out, "secret keys: (missing) → SESSION_SECRET; the services restart to read them") {
+		t.Errorf("diff:\n%s", out)
+	}
+	mustCLI(t, "apply", "-f", file)
+	if got := f.secrets["notes/notes"]["SESSION_SECRET"]; got == "" || got == session || f.restarts != 1 {
+		t.Errorf("the session key was not replaced (restarts %d)", f.restarts)
+	}
+	if f.secrets["notes/notes"]["ENCRYPTION_KEY"] != encryption {
+		t.Error("the encryption key changed with it")
+	}
+
+	// rotate: never. Gone, it is not made again, by diff or by apply.
+	delete(f.secrets["notes/notes"], "ENCRYPTION_KEY")
+	upgrades := f.upgrades
+	out = mustCLI(t, "diff", "-f", file)
+	if !strings.Contains(out, "! stack/notes") || !strings.Contains(out, "the Secret notes no longer holds ENCRYPTION_KEY") || !strings.Contains(out, "rotate: never") {
+		t.Errorf("diff:\n%s", out)
+	}
+	if _, _, err := runCLI(t, "", "apply", "-f", file); err == nil {
+		t.Error("apply went ahead")
+	}
+	if _, made := f.secrets["notes/notes"]["ENCRYPTION_KEY"]; made || f.upgrades != upgrades {
+		t.Error("a second encryption key was made, or Helm ran")
+	}
+
+	// The whole Secret gone is the same loss.
+	kept := f.secrets["notes/notes"]
+	delete(f.secrets, "notes/notes")
+	if out = mustCLI(t, "diff", "-f", file); !strings.Contains(out, "the Secret notes is gone, and with it ENCRYPTION_KEY") {
+		t.Errorf("diff:\n%s", out)
+	}
+
+	// Put back by a person, the stack applies again.
+	kept["ENCRYPTION_KEY"] = encryption
+	f.secrets["notes/notes"] = kept
+	if out = mustCLI(t, "diff", "-f", file); strings.Contains(out, "stack/notes") {
+		t.Errorf("diff with the key back:\n%s", out)
+	}
+
+	// A chart version that adds a key that must never be replaced: it was
+	// never made here, so it is made now.
+	stackYAML := filepath.Join(dir, "stack.yaml")
+	b, _ := os.ReadFile(stackYAML)
+	const line = "    ENCRYPTION_KEY: {generate: 32-bytes, rotate: never}\n"
+	if !strings.Contains(string(b), line) {
+		t.Fatal("the test chart's description changed")
+	}
+	if err := os.WriteFile(stackYAML, []byte(strings.Replace(string(b), line, line+"    SEARCH_KEY: {generate: 32-bytes, rotate: never}\n", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// The chart's pods read the new key, as the contract asks.
+	helpers := filepath.Join(dir, "templates", "_helpers.tpl")
+	h, _ := os.ReadFile(helpers)
+	if !strings.Contains(string(h), `"SESSION_SECRET" "ENCRYPTION_KEY"`) {
+		t.Fatal("the test chart's helpers changed")
+	}
+	if err := os.WriteFile(helpers, []byte(strings.Replace(string(h), `"SESSION_SECRET" "ENCRYPTION_KEY"`, `"SESSION_SECRET" "ENCRYPTION_KEY" "SEARCH_KEY"`, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustCLI(t, "apply", "-f", file)
+	if f.secrets["notes/notes"]["SEARCH_KEY"] == "" || f.secrets["notes/notes"]["ENCRYPTION_KEY"] != encryption {
+		t.Error("the key the new version adds was not made, or the old one changed")
+	}
+	if got := f.notes["notes/notes"]["differently.dev/generated-keys"]; got != "ENCRYPTION_KEY,SEARCH_KEY,SESSION_SECRET" {
+		t.Errorf("the record of generated keys = %q", got)
+	}
+}
+
+// The names `differently cloud ingress` gives a cluster are the names a
+// stack's Ingress asks for. The chart package cannot import this one, so
+// its defaults are a copy; this is what keeps the copy equal.
+func TestAStackAsksForTheNamesTheClusterWasGiven(t *testing.T) {
+	if chart.DefaultIngressClass != clusterIngressClass {
+		t.Errorf("a stack's Ingress names class %q and the cluster is given %q", chart.DefaultIngressClass, clusterIngressClass)
+	}
+	if chart.DefaultIssuer != clusterIssuer {
+		t.Errorf("a stack's Ingress asks issuer %q and the cluster is given %q", chart.DefaultIssuer, clusterIssuer)
 	}
 }

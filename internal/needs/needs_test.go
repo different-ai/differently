@@ -58,7 +58,7 @@ func fakeTool(dir, name string, args []string) int {
 	}
 	if name == "az" {
 		switch sub {
-		case "keyvault-secret-show":
+		case "keyvault-secret-show", "redisenterprise-database-list-keys":
 			b, _ := read("secret")
 			fmt.Println(string(b))
 		case "storage-account-show":
@@ -83,7 +83,7 @@ func fakeTool(dir, name string, args []string) int {
 		return 0
 	}
 	if name == "gcloud" {
-		if sub == "secrets-versions-access" {
+		if sub == "secrets-versions-access" || strings.Contains(sub, "memorystore-instances") {
 			b, _ := read("secret")
 			fmt.Println(string(b))
 		}
@@ -823,13 +823,21 @@ func validateWith(t *testing.T, tool ToolInfo) {
 	left := request()
 	left.Needs["database"] = Need{Type: "mysql", Existing: "env:DATABASE_URL"}
 	cases := map[string]Request{"gcp": gcpRequest(), "azure": azureRequest(), "aws nothing managed": left}
+	for name, add := range moreValidateCases() {
+		cases[name] = add
+	}
 	for _, profile := range []string{ProfileSmall, ProfileProduction} {
 		req := request()
 		req.Profile = profile
 		req.Needs["cache"] = Need{Type: "redis"}
 		cases["aws "+profile] = req
 	}
+	// DIFFERENTLY_VALIDATE_ONLY=redis runs the cases whose name contains it.
+	only := os.Getenv("DIFFERENTLY_VALIDATE_ONLY")
 	for profile, req := range cases {
+		if !strings.Contains(profile, only) {
+			continue
+		}
 		e := &Engine{CacheDir: t.TempDir()}
 		res, err := e.Resolve(req)
 		if err != nil {
@@ -1185,10 +1193,32 @@ func TestPlanMarksTheDatabaseOfANeedThatLeftTheFile(t *testing.T) {
 	if !database.Primary || !database.Removed || database.Role != "olddb" || database.Action != ActionDestroy {
 		t.Errorf("the database of the need that left: %+v", database)
 	}
+	if got := database.Text(); got != "- aws_db_instance acme-openwork-olddb   no longer a need in the file" {
+		t.Errorf("the line of the database that left: %q", got)
+	}
 	if group.Primary || group.Removed {
 		t.Errorf("what surrounded it is marked as the database: %+v", group)
 	}
 	if len(plan.Irreversible) != 1 || !strings.Contains(plan.Irreversible[0], "no longer a managed need in the file") {
 		t.Errorf("irreversible: %q", plan.Irreversible)
+	}
+}
+
+// A resource belongs to the need whose module holds it. Modules call their
+// resources "this" and "default", and a need may carry those names too.
+func TestAResourceBelongsToTheNeedOfItsModule(t *testing.T) {
+	managed := map[string]ResolvedNeed{"database": {}, "this": {}, "default": {}}
+	for i := 0; i < 50; i++ { // the map is walked in no fixed order
+		for _, c := range []struct{ address, name, want string }{
+			{"module.database.module.db_instance.aws_db_instance.this[0]", "this", "database"},
+			{"module.this.aws_elasticache_replication_group.default", "default", "this"},
+			{"module.olddb.aws_db_instance.this[0]", "this", ""},
+			{"aws_security_group.database", "database", "database"},
+			{"aws_security_group.other", "other", ""},
+		} {
+			if got := roleOf(c.address, c.name, managed); got != c.want {
+				t.Fatalf("%s: role %q, want %q", c.address, got, c.want)
+			}
+		}
 	}
 }

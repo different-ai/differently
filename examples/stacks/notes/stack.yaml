@@ -2,7 +2,8 @@
 # terms. Everything else about deploying this application is the chart.
 release: notes
 
-# The one Secret the chart reads, and where each key comes from.
+# The chart's main Secret, and where each key comes from. The runner part
+# below keeps a second one to itself.
 secret:
   value: secret.existingSecret
   keys:
@@ -53,6 +54,29 @@ profiles:
   production:
     values:
       replicas: 2
+
+# The optional pieces a stack can turn on with `parts`.
+parts:
+  runner:
+    description: Runs the code cells of a note, each in a sandbox from this installation.
+    # Sandboxes come from the Differently installation that deploys the
+    # chart: the runner gets a project of its own and a key for it.
+    needs:
+      sandboxes: {type: sandboxes}
+    values:
+      runner.enabled: true
+      # Not secrets: the address, the project's ID and the template's name.
+      runner.differently.url: {need: sandboxes, field: url}
+      runner.differently.project: {need: sandboxes, field: project}
+      runner.differently.template: {need: sandboxes, field: template}
+    # The runner reads a Secret of its own, written as STACK-runner. The web
+    # service is never given the key that starts sandboxes.
+    secrets:
+      runner:
+        value: runner.existingSecret
+        keys:
+          DIFFERENTLY_API_KEY: {need: sandboxes, field: key}
+          RUNNER_TOKEN: {generate: 32-bytes, rotate: restart}
 
 update:
   # Versions before 1.0.0 must go to 1.0.0 first.

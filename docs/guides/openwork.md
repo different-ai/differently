@@ -118,7 +118,7 @@ OpenWork computers:
 ## Templates: route one image name to every provider
 
 Workbot boots a prepared image, and each provider names its own copy
-differently (the runner's `SANDBOX_GATEWAY_TEMPLATE` names the template). A Differently template maps one
+differently (the runner's `HEADLESS_DIFFERENTLY_TEMPLATE` names the template). A Differently template maps one
 name to each pool's image, so the same computer can be placed on any of them:
 
 ```yaml
@@ -154,7 +154,7 @@ The key holds the default `sandboxes:read`, `sandboxes:write` and
 
 To replace the runner's key without downtime, rotate it with a grace period
 (`differently key rotate <key-id> --grace 1h`), set the new token as the
-runner's `SANDBOX_GATEWAY_API_KEY`, and let the old key lapse
+runner's `HEADLESS_DIFFERENTLY_API_KEY`, and let the old key lapse
 ([rotating API keys](keys-and-providers.md#rotate-differently-api-keys-without-downtime)).
 Provider keys can be stored in Differently, and which provider new computers
 use can be switched there (`differently admin pool use NAME`), with no change
@@ -162,21 +162,46 @@ to OpenWork ([keys and providers](keys-and-providers.md)).
 
 ## 3. Turn it on in OpenWork
 
-Differently is a **sandbox gateway** for Workbot, configured on the runner
-apart from its own provider (`HEADLESS_COMPUTER`, which stays Freestyle or
-Daytona). This describes OpenWork's
-[pull request #6649](https://github.com/different-ai/openwork/pull/6649);
-check it for the current state before relying on the details.
+The runner is told where Differently is and which project and template to
+ask under. These are the variables it reads at OpenWork commit `cf47f55`
+(`ee/apps/headless-runner/src/config.ts`); its own provider setting
+(`HEADLESS_COMPUTER`) stays as it is for the organizations that do not use
+Differently.
 
 ```bash
-SANDBOX_GATEWAY=differently
-SANDBOX_GATEWAY_URL=https://differently.example.com   # HTTPS only
-SANDBOX_GATEWAY_API_KEY=<the project key>
-SANDBOX_GATEWAY_TEMPLATE=workbot-computer             # the Differently template
+HEADLESS_DIFFERENTLY_URL=https://differently.example.com   # HTTPS only
+HEADLESS_DIFFERENTLY_API_KEY=<the project key>
+HEADLESS_DIFFERENTLY_PROJECT_ID=<the Differently project's ID, prj_...>
+HEADLESS_DIFFERENTLY_ORGANIZATION_ID=<the OpenWork organization's ID, org_...>
+HEADLESS_DIFFERENTLY_TEMPLATE=workbot-computer             # the Differently template
 ```
 
-Then turn on the `sandboxGateway` feature flag for the organizations that
-should use it; every other organization keeps the runner's own provider.
+`HEADLESS_DIFFERENTLY_ORGANIZATION_ID` is OpenWork's organization, the one
+whose Workbot uses these computers, not Differently's. All five must be set
+together, with the runner's `HEADLESS_DEN_API_URL` and
+`HEADLESS_DEN_CALLBACK_TOKEN`. Optional: `HEADLESS_DIFFERENTLY_PORT_MODE`
+(`native` or `gateway`), `HEADLESS_DIFFERENTLY_CONTRACT_COMMIT`, and
+`HEADLESS_DIFFERENTLY_SEED_NAME` with `HEADLESS_DIFFERENTLY_SEED_VERSION`.
+In OpenWork's Helm chart they are the values under
+`headlessRunner.differently`, and the key is read from the Secret named in
+`headlessRunner.differently.apiKeySecret`.
+
+Then turn on the `workbotDifferently` feature for the organizations that
+should use it (`config.features.workbotDifferently` in the chart, or the
+organization's override in Den Admin); every other organization keeps the
+runner's own provider.
+
+When Differently deploys OpenWork itself, none of this is typed by hand:
+the `computers` part of [the OpenWork stack](../../examples/stacks/openwork/README.md)
+has a `sandboxes` need, and `differently apply` makes the project's key and
+writes it into that Secret
+([sandboxes for the application](../stacks/deploy.md#sandboxes-for-the-application)).
+
+How Workbot behaves when Differently is unreachable or refuses, below, was
+written from OpenWork's
+[pull request #6649](https://github.com/different-ai/openwork/pull/6649),
+which named these settings `SANDBOX_GATEWAY_*`. It has not been checked
+again against `cf47f55`.
 
 - **Health decides, per new computer.** A flagged conversation's computer
   goes through Differently when `GET /v1/capabilities` answers with an

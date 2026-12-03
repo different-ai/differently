@@ -72,13 +72,16 @@ organizations:
 # read from Secret Manager into the Secret, and a snapshot taken before each
 # update. Tested against fakes of the tool and the cloud; not yet run on a
 # real account.
-# Not built: handing the runner its Differently key (create it with
-# `differently key create` and give it to the chart yourself).
+# Built and tested against fakes too: the runner and Workbot parts, each with
+# a Secret of its own, and the `computers` part's `sandboxes` need: apply
+# finds the project named below, makes one key for it, and writes the key
+# into the Secret the runner reads it from. Not yet proven: Workbot obtaining a sandbox from a real
+# deployment (README.md says what that takes).
 
 stacks:
   openwork:
     release: oci://ghcr.io/different-ai/charts/openwork-ee
-    version: 0.18.46
+    version: 0.18.75
     # The chart and its images are private: a GitHub login and a token that
     # may read packages, each in an environment variable.
     registry:
@@ -91,10 +94,43 @@ stacks:
     inputs:
       address: openwork.acme.com
       adminEmail: it@acme.com
-    # Nothing under `needs`: the profile decides, and `differently diff`
-    # shows what would be created before anything is. To use a MySQL 8.4 you
-    # already run instead, as mysql://user:password@host:3306/name in an
-    # environment variable whose value never enters this file:
+      # The model the runner uses: a Gateway model alias, known only once a
+      # model is connected in the gateway. Deploy without the runner first,
+      # connect a model, then add the parts and this alias.
+      runnerModel: gwm_01j0000000000000000000000a_01j0000000000000000000000b_01j0000000000000000000000c
+      runnerModelProtocol: anthropic
+      # The OpenWork organization whose Workbot gets these computers, from
+      # Den Admin: also known only once OpenWork runs.
+      openworkOrganization: org_01j00000000000000000000000
+      # The mail server that sends sign-in and invitation email.
+      mailHost: smtp.acme.com
+      mailPort: "587"
+      mailUser: openwork
+      mailFrom: openwork@acme.com
+    # The mail server, the gateway, the runner, Workbot, and Workbot's
+    # computers from this installation. The chart creates no Ingress for the
+    # gateway: models.openwork.acme.com has to be sent to the Service
+    # openwork-inference, port 8791, by an Ingress or a load balancer of your
+    # own before desktop apps can reach it (stack.yaml says how).
+    parts: [mail, gateway, runner, workbot, computers]
+    # The mail server's password, from an environment variable whose value
+    # never enters this file.
+    secrets:
+      SMTP_PASS: env:OPENWORK_SMTP_PASSWORD
+    needs:
+      # The runner's project and key on this installation. The project is the
+      # one `organizations` above governs, so the pools Workbot's computers
+      # may use are decided there and nowhere else. The address is the one
+      # the runner's pod reaches this installation at: it takes https only.
+      sandboxes:
+        organization: openwork
+        project: workbot
+        template: workbot-computer
+        url: https://differently.acme.com
+    # Nothing is said about the database: the profile decides, and
+    # `differently diff` shows what would be created before anything is. To
+    # use a MySQL 8.4 you already run instead, add this under `needs`, with
+    # mysql://user:password@host:3306/name in an environment variable whose
+    # value never enters this file:
     #
-    # needs:
     #   database: {existing: env:OPENWORK_DATABASE_URL}

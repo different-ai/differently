@@ -41,3 +41,18 @@ ingress:
   # [{secretName: notes-tls, hosts: [notes.example.com]}]
   tls: []
   host: notes.example.com
+
+runner:
+  # An optional second service that runs a note's code cells, each in a
+  # sandbox it asks Differently for.
+  enabled: false
+  # The name of a Secret that already exists, with the keys
+  # DIFFERENTLY_API_KEY and RUNNER_TOKEN. The chart never makes it: the key
+  # that starts sandboxes is kept apart from the web service's Secret.
+  existingSecret: ""
+  differently:
+    # Where the runner reaches Differently, and the project its key is for.
+    url: ""
+    project: ""
+    # The template its sandboxes start from.
+    template: ""

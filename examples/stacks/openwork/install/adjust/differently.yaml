@@ -1,4 +1,4 @@
-# Level 2, adjust. The same entry with an optional part, a few named changes
+# Level 2, adjust. The same entry with two optional parts, a few named changes
 # to the recipes and one chart value. Only `target` changed to move to AWS:
 # the `production` profile now means Amazon RDS for MySQL and ElastiCache.
 #
@@ -22,7 +22,7 @@ targets:
 stacks:
   openwork:
     release: oci://ghcr.io/different-ai/charts/openwork-ee
-    version: 0.18.46
+    version: 0.18.75
     # The chart and its images are private: a GitHub login and a token that
     # may read packages, each in an environment variable.
     registry:
@@ -30,10 +30,17 @@ stacks:
       password: env:OPENWORK_REGISTRY_TOKEN
     target: aws-prod
     profile: production
-    parts: [gateway]
+    # The model gateway and the mail server. The chart creates no Ingress
+    # for the gateway: send models.openwork.acme.com to the Service
+    # openwork-inference, port 8791, yourself.
+    parts: [gateway, mail]
     inputs:
       address: openwork.acme.com
       adminEmail: it@acme.com
+      mailHost: smtp.acme.com
+      mailPort: "587"
+      mailUser: openwork
+      mailFrom: openwork@acme.com
     needs:
       database:
         size: large
