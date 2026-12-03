@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="/dashboard/style.css">
 <link rel="stylesheet" href="/dashboard/summary.css">
 <link rel="stylesheet" href="local.css">
+<link rel="stylesheet" href="stacks.css">
 </head>
 <body>
 <aside class="rail">
@@ -27,6 +28,11 @@
     <h1>Installation</h1>
     <p class="tag">One <code>differently.yaml</code> holds everything this installation should be: its clusters and the server setup. It holds credential references only, so it is safe to commit. Generated output stays out of it.</p>
     <div id="installation-body"><p class="tag">Reading…</p></div>
+  </section>
+  <section id="stacks" hidden>
+    <h1>Stacks</h1>
+    <p class="tag">The groups of services this installation deploys from a Helm chart, each with the databases and caches it needs. Everything is chosen for you; change what you want, and each choice is written to the setup file.</p>
+    <div id="stacks-body"><p class="tag">Reading…</p></div>
   </section>
   <section id="setup-file" hidden>
   <h1>Setup file</h1>

@@ -101,6 +101,8 @@ type localConsole struct {
 	// reads its differently.yaml unless -f named one.
 	installationMu sync.Mutex
 	installation   *installation
+	// stacks is the Stacks page's engine and its applies (console_stacks.go).
+	stacks consoleStacks
 }
 
 func newLocalConsole(upstream settings, addr net.Addr) (*localConsole, error) {
@@ -135,6 +137,7 @@ func (a *localConsole) handler() http.Handler {
 	})
 	localCloudRoutes(mux)
 	a.installationRoutes(mux)
+	a.stackRoutes(mux)
 	a.installRoutes(mux)
 	localLaunchRoutes(mux, a.connection)
 	localDemoRoutes(mux, a.connection, a.run)
@@ -366,6 +369,8 @@ differently.yaml by its path, lists recent ones or starts one as
 "differently init" does. Setup file compares the installation's differently.yaml
 (or -f FILE) with the server. Its Apply
 button applies the reviewed changes and preserves resources outside the file.
+Stacks shows the stacks in that file and writes each choice made on the page
+to it. This build does not deploy stacks yet: its review says so.
 
 With no server configured and none running here, the console starts
 differently-server --dev on 127.0.0.1:8080 for as long as it runs (set
