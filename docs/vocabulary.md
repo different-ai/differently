@@ -90,7 +90,7 @@ column appears in the docs, on a screen or in the CLI's help
 | **Managed installation** | An installation whose setup file Differently keeps in its own folder because none was chosen. Not under version control until `differently installation move DIR`. | | |
 | **Server config** | What the server reads when it starts. Generated from the setup file. | A daemon's config file. | setup file |
 | **Target** | One cloud account and location that receives a cluster. | A deployment target. | environment |
-| **Stack** | A group of services Differently watches for health, such as an OpenWork installation. | A Compose or CloudFormation stack. | app, deployment |
+| **Stack** | An application running beside the sandboxes, such as an OpenWork installation: a group of services Differently [deploys from a chart](stacks/deploy.md), watches for health, or both. | A Compose or CloudFormation stack. | app, deployment |
 | **Chart** | A Helm chart: how an application for a stack is packaged. The [chart contract](stacks/chart-contract.md) is what a chart must do before Differently can deploy it. | Helm chart. | package, bundle |
 | **Description** | `stack.yaml` beside a chart's `Chart.yaml`: what the application needs, which Secret keys it reads and what an update involves. The only file in a chart that is Differently's own. | | manifest, metadata |
 | **Need** | Something an application needs from outside its own containers: a database, a cache. | A Compose `depends_on`; a service binding. | dependency, add-on |

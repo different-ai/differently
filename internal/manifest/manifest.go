@@ -9,6 +9,7 @@ package manifest
 import (
 	"fmt"
 
+	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/config"
 	"github.com/different-ai/differently/pkg/api"
 )
@@ -36,6 +37,9 @@ type Manifest struct {
 	Policy          *api.PlacementPolicy          `json:"policy,omitempty"`
 	Templates       map[string]Template           `json:"templates,omitempty"`
 	Organizations   map[string]Organization       `json:"organizations,omitempty"`
+	// Stacks are the applications deployed from a Helm chart beside the
+	// sandboxes, each on one target's cluster.
+	Stacks map[string]chart.Stack `json:"stacks,omitempty"`
 
 	// Sources says where each resource was defined ("pool/daytona" →
 	// pools/daytona.yaml:1).
@@ -156,6 +160,7 @@ var collections = []kind{
 	{"pools", "pool", "pools"},
 	{"templates", "template", "templates"},
 	{"organizations", "organization", "organizations"},
+	{"stacks", "stack", "stacks"},
 }
 
 var singletons = []kind{{"policy", "policy", "policy.yaml"}}

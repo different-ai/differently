@@ -1,7 +1,8 @@
 # Level 3, replace. A database you already run, Redis as a container in the
 # cluster, and your own Helm values file.
 #
-# A proposal: `differently apply` does not read `stacks` yet. See ../../README.md.
+# It names stored credentials (`secret:`), which `differently apply` cannot
+# read yet: use `env:` or `file:` today. See ../../README.md.
 version: 2
 installation: acme
 

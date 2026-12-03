@@ -1,0 +1,350 @@
+package chart
+
+import (
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+
+	"sigs.k8s.io/yaml"
+)
+
+func describe(t *testing.T, path string) *Description {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := Parse(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func stackFrom(t *testing.T, text string) Stack {
+	t.Helper()
+	var s Stack
+	if err := yaml.UnmarshalStrict([]byte(text), &s); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func value(p *Deployment, path string) any {
+	for _, v := range p.Values {
+		if v.Path == path {
+			if v.Need != "" {
+				return "need:" + v.Need + "." + v.Field
+			}
+			return v.Value
+		}
+	}
+	return nil
+}
+
+func need(p *Deployment, name string) NeedUse {
+	for _, n := range p.Needs {
+		if n.Name == name {
+			return n
+		}
+	}
+	return NeedUse{}
+}
+
+func key(p *Deployment, name string) KeyUse {
+	for _, k := range p.Keys {
+		if k.Key == name {
+			return k
+		}
+	}
+	return KeyUse{}
+}
+
+const openworkAccept = `
+release: oci://ghcr.io/different-ai/charts/openwork-ee
+version: 0.18.46
+target: gcp-prod
+profile: small
+inputs:
+  address: openwork.acme.com
+  adminEmail: it@acme.com
+`
+
+func TestPlanAcceptsTheDefaults(t *testing.T) {
+	d := describe(t, "../../examples/stacks/openwork/stack.yaml")
+	p := d.Plan("openwork", stackFrom(t, openworkAccept))
+	if len(p.Problems) != 0 {
+		t.Fatalf("problems: %v", p.Problems)
+	}
+	if p.Namespace != "openwork" || p.Secret != "openwork" {
+		t.Errorf("namespace %q, secret %q", p.Namespace, p.Secret)
+	}
+	if n := need(p, "database"); n.How != Managed || n.Version != "8.4" {
+		t.Errorf("database = %+v", n)
+	}
+	if n := need(p, "cache"); n.How != Unused {
+		t.Errorf("cache = %+v, want it unused in the small profile", n)
+	}
+	for path, want := range map[string]any{
+		"secret.existingSecret":              "openwork",
+		"secret.create":                      false,
+		"config.public.webOrigin":            "https://openwork.acme.com",
+		"config.public.apiOrigin":            "https://api.openwork.acme.com",
+		"ingress.api.host":                   "api.openwork.acme.com",
+		"config.public.bootstrapAdminEmails": "it@acme.com",
+		"denApi.replicaCount":                nil,
+		"config.public.gatewayPublicBaseUrl": nil,
+	} {
+		if got := value(p, path); !reflect.DeepEqual(got, want) {
+			t.Errorf("value %s = %v, want %v", path, got, want)
+		}
+	}
+	if k := key(p, "DATABASE_URL"); k.From != FromNeed || k.Need != "database" || k.Field != "url" {
+		t.Errorf("DATABASE_URL = %+v", k)
+	}
+	if k := key(p, "DATABASE_REDIS_URL"); k.From != Empty {
+		t.Errorf("DATABASE_REDIS_URL = %+v, want it written empty", k)
+	}
+	if k := key(p, "DEN_DB_ENCRYPTION_KEY"); k.From != Generated || k.Bytes != 32 || k.Rotate != "never" {
+		t.Errorf("DEN_DB_ENCRYPTION_KEY = %+v", k)
+	}
+	if k := key(p, "SMTP_PASS"); k.From != Empty {
+		t.Errorf("SMTP_PASS = %+v", k)
+	}
+	if k := key(p, "INFERENCE_ADMIN_TOKEN"); k.Key != "" {
+		t.Errorf("the gateway's key is planned without the gateway: %+v", k)
+	}
+}
+
+func TestPlanFollowsTheProfileThePartsAndTheSetupFile(t *testing.T) {
+	d := describe(t, "../../examples/stacks/openwork/stack.yaml")
+	p := d.Plan("openwork", stackFrom(t, `
+release: oci://ghcr.io/different-ai/charts/openwork-ee
+version: 0.18.46
+target: azure-prod
+namespace: work
+profile: production
+parts: [gateway]
+inputs: {address: "https://openwork.acme.com/", adminEmail: it@acme.com}
+needs:
+  database: {existing: "secret:openwork-database-url"}
+  cache: {provider: container}
+values:
+  denApi.replicaCount: 3
+  config.tenancy.singleOrgName: Acme
+secrets:
+  SMTP_PASS: env:SMTP_PASSWORD
+files: [./openwork.values.yaml]
+`))
+	if len(p.Problems) != 0 {
+		t.Fatalf("problems: %v", p.Problems)
+	}
+	if p.Namespace != "work" || !reflect.DeepEqual(p.Parts, []string{"gateway"}) {
+		t.Errorf("namespace %q parts %v", p.Namespace, p.Parts)
+	}
+	if n := need(p, "database"); n.How != Existing || n.Existing != "secret:openwork-database-url" {
+		t.Errorf("database = %+v", n)
+	}
+	if n := need(p, "cache"); n.How != Container {
+		t.Errorf("cache = %+v, want a container", n)
+	}
+	for path, want := range map[string]any{
+		"denApi.replicaCount":                float64(3), // the setup file over the profile's 2
+		"denWeb.replicaCount":                float64(2),
+		"gateway.enabled":                    true,
+		"config.public.gatewayPublicBaseUrl": "https://models.openwork.acme.com",
+		"config.public.webOrigin":            "https://openwork.acme.com",
+	} {
+		if got := value(p, path); !reflect.DeepEqual(got, want) {
+			t.Errorf("value %s = %v (%T), want %v", path, got, got, want)
+		}
+	}
+	if k := key(p, "DATABASE_REDIS_URL"); k.From != FromNeed || k.Need != "cache" {
+		t.Errorf("DATABASE_REDIS_URL = %+v", k)
+	}
+	if k := key(p, "SMTP_PASS"); k.From != Supplied || k.Ref != "env:SMTP_PASSWORD" {
+		t.Errorf("SMTP_PASS = %+v", k)
+	}
+	if k := key(p, "INFERENCE_ADMIN_TOKEN"); k.From != Generated {
+		t.Errorf("INFERENCE_ADMIN_TOKEN = %+v", k)
+	}
+}
+
+// The chart's own MySQL stays off under Differently, whichever way the
+// need is met: a container is one Differently runs itself.
+func TestPlanLeavesTheBundledCopyOff(t *testing.T) {
+	d := describe(t, "../../examples/stacks/notes/stack.yaml")
+	for profile, want := range map[string]string{"evaluation": Container, "small": Managed} {
+		p := d.Plan("notes", Stack{Release: "./notes", Target: "lab", Profile: profile, Inputs: map[string]string{"address": "notes.acme.com"}})
+		if len(p.Problems) != 0 {
+			t.Fatalf("%s: %v", profile, p.Problems)
+		}
+		if got := value(p, "mysql.enabled"); got != false {
+			t.Errorf("%s: mysql.enabled = %v, want false", profile, got)
+		}
+		if n := need(p, "database"); n.How != want {
+			t.Errorf("%s: database = %+v, want %s", profile, n, want)
+		}
+	}
+}
+
+func TestPlanSaysWhatIsWrong(t *testing.T) {
+	d := describe(t, "../../examples/stacks/openwork/stack.yaml")
+	for _, tc := range []struct{ name, from, to, says string }{
+		{"no version", "version: 0.18.46\n", "", "version: say which chart version"},
+		{"no target", "target: gcp-prod\n", "", "target: say which of the setup file's targets"},
+		{"no profile", "profile: small\n", "", "profile: choose one of evaluation, production, small"},
+		{"an unknown profile", "profile: small", "profile: huge", "the chart has no profile huge"},
+		{"an input left out", "  adminEmail: it@acme.com\n", "", "inputs.adminEmail: The email address of the first administrator."},
+		{"an input nobody asked for", "  adminEmail: it@acme.com", "  adminEmail: it@acme.com\n  region: eu", "inputs.region: the chart asks for no such input"},
+		{"an unknown part", "profile: small", "profile: small\nparts: [search]", "parts: the chart has no part search; it has gateway"},
+		{"an unknown need", "profile: small", "profile: small\nneeds: {queue: {provider: managed}}", "needs.queue: the chart has no such need"},
+		{"a connection written out", "profile: small", "profile: small\nneeds: {database: {existing: \"mysql://root:hunter2@db/openwork\"}}", "needs.database.existing: give a credential reference"},
+		{"existing and provider", "profile: small", "profile: small\nneeds: {database: {existing: \"env:DB\", provider: managed}}", "give existing or provider, not both"},
+		{"a database container outside evaluation", "profile: small", "profile: small\nneeds: {database: {provider: container}}", "a mysql container is for the evaluation profile only"},
+		{"settings on a container", "profile: small", "profile: evaluation\nneeds: {database: {backupDays: 7}}", "belong to a managed one"},
+		{"an unknown provider", "profile: small", "profile: small\nneeds: {database: {provider: planetscale}}", "planetscale is not managed or container"},
+		{"a value Differently sets", "profile: small", "profile: small\nvalues: {secret.existingSecret: mine}", "values.secret.existingSecret: Differently sets this (the Secret's name)"},
+		{"a secret the chart does not read", "profile: small", "profile: small\nsecrets: {LICENSE: env:LICENSE}", "secrets.LICENSE: the chart reads no such key"},
+		{"a secret the description already fills", "profile: small", "profile: small\nsecrets: {DATABASE_URL: env:DB}", "already says where this comes from"},
+		{"a secret value written out", "profile: small", "profile: small\nsecrets: {SMTP_PASS: hunter2}", "secrets.SMTP_PASS: give a credential reference"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if !strings.Contains(openworkAccept, tc.from) {
+				t.Fatalf("nothing to change: %q", tc.from)
+			}
+			p := d.Plan("openwork", stackFrom(t, strings.Replace(openworkAccept, tc.from, tc.to, 1)))
+			got := strings.Join(p.Problems, "\n")
+			if !strings.Contains(got, tc.says) {
+				t.Errorf("want a problem saying %q, got:\n%s", tc.says, got)
+			}
+			if strings.Contains(got, "hunter2") {
+				t.Errorf("a problem repeats the secret it was given:\n%s", got)
+			}
+		})
+	}
+}
+
+func TestSecretDataKeepsWhatWasGenerated(t *testing.T) {
+	d := describe(t, "../../examples/stacks/openwork/stack.yaml")
+	p := d.Plan("openwork", stackFrom(t, openworkAccept+"secrets: {SMTP_PASS: env:SMTP_PASSWORD}\n"))
+	if len(p.Problems) != 0 {
+		t.Fatal(p.Problems)
+	}
+	conns := map[string]Connection{"database": {URL: "mysql://openwork:pw@db.internal:3306/openwork"}}
+	read := func(ref string) (string, error) { return "mail-" + ref, nil }
+
+	first, changed, err := p.SecretData(nil, conns, read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(changed) != len(p.Keys) {
+		t.Errorf("first write changed %v, want every key", changed)
+	}
+	if string(first["DATABASE_URL"]) != conns["database"].URL || string(first["SMTP_PASS"]) != "mail-env:SMTP_PASSWORD" {
+		t.Errorf("DATABASE_URL or SMTP_PASS is wrong")
+	}
+	if got := len(first["BETTER_AUTH_SECRET"]); got < 40 {
+		t.Errorf("BETTER_AUTH_SECRET is %d characters, want 32 bytes' worth", got)
+	}
+	if v, ok := first["DATABASE_REDIS_URL"]; !ok || len(v) != 0 {
+		t.Errorf("DATABASE_REDIS_URL should be written empty")
+	}
+
+	// Again, with the database moved: only that key changes.
+	conns["database"] = Connection{URL: "mysql://openwork:pw@db2.internal:3306/openwork"}
+	second, changed, err := p.SecretData(first, conns, read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(changed, []string{"DATABASE_URL"}) {
+		t.Errorf("changed = %v, want only DATABASE_URL", changed)
+	}
+	for _, k := range []string{"BETTER_AUTH_SECRET", "DEN_DB_ENCRYPTION_KEY", "DEN_INITIAL_ADMIN_BOOTSTRAP_CODE"} {
+		if string(second[k]) != string(first[k]) {
+			t.Errorf("%s was generated again", k)
+		}
+	}
+
+	if _, _, err := p.SecretData(nil, nil, read); err == nil || !strings.Contains(err.Error(), "the need database has no connection yet") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestHelmValuesTakeANeedsPlainFields(t *testing.T) {
+	d, err := Parse([]byte(`
+release: app
+secret: {value: existingSecret, keys: {DB_PASSWORD: {need: database, field: password}}}
+needs: {database: {type: postgres, version: "17"}}
+values:
+  db.host: {need: database, field: host}
+  db.port: {need: database, field: port}
+  db.tls: {need: database, field: tls}
+update: {from: ">=1.0.0", migration: {rolling: true, reversible: true}}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bad := d.Validate("1.0.0"); len(bad) != 0 {
+		t.Fatal(bad)
+	}
+	p := d.Plan("app", Stack{Release: "./app", Target: "lab", Needs: map[string]StackNeed{"database": {Existing: "env:DB"}}})
+	if len(p.Problems) != 0 {
+		t.Fatal(p.Problems)
+	}
+	c, err := ParseConnection("postgres://app:s3cret@db.acme.internal/app?sslmode=require")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := p.HelmValues(map[string]Connection{"database": c})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"existingSecret": "app", "db": map[string]any{"host": "db.acme.internal", "port": 5432, "tls": true}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("values = %v, want %v", got, want)
+	}
+	data, _, err := p.SecretData(nil, map[string]Connection{"database": c}, nil)
+	if err != nil || string(data["DB_PASSWORD"]) != "s3cret" {
+		t.Errorf("DB_PASSWORD wrong, err %v", err)
+	}
+}
+
+func TestParseConnectionNeverRepeatsWhatItWasGiven(t *testing.T) {
+	_, err := ParseConnection("root:hunter2@db")
+	if err == nil || strings.Contains(err.Error(), "hunter2") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestRunInCluster(t *testing.T) {
+	db, err := RunInCluster("open-work", "database", "mysql", "work", "pw123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if db.Name != "open-work-database" || db.Workload != "statefulset/open-work-database" {
+		t.Errorf("name %q workload %q", db.Name, db.Workload)
+	}
+	if want := "mysql://open_work:pw123@open-work-database.work.svc.cluster.local:3306/open_work"; db.Connection.URL != want {
+		t.Errorf("url = %q, want %q", db.Connection.URL, want)
+	}
+	b, _ := yaml.Marshal(db.Objects)
+	if strings.Contains(string(b), "pw123") {
+		t.Error("the password is in an object other than the Secret")
+	}
+	if db.Secret == nil || !strings.Contains(string(b), "secretKeyRef") {
+		t.Error("the database should read its password from its Secret")
+	}
+
+	cache, err := RunInCluster("openwork", "cache", "redis", "openwork", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cache.Secret != nil || cache.Connection.URL != "redis://openwork-cache.openwork.svc.cluster.local:6379" {
+		t.Errorf("cache = %+v", cache.Connection)
+	}
+	if _, err := RunInCluster("a", "b", "postgres", "a", "x"); err == nil {
+		t.Error("postgres has no container yet and should say so")
+	}
+}

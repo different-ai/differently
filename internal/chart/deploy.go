@@ -1,0 +1,609 @@
+package chart
+
+import (
+	"crypto/rand"
+	"encoding/base64"
+	"fmt"
+	"net/url"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// Stack is one entry of the setup file's `stacks`: an application from one
+// chart, on one target.
+type Stack struct {
+	// Release is the chart: an oci:// address, or a folder beside the
+	// setup file.
+	Release string `json:"release"`
+	// Version is the chart version.
+	Version string `json:"version,omitempty"`
+	// Target is the setup file's target whose cluster runs it.
+	Target string `json:"target"`
+	// Namespace defaults to the stack's name.
+	Namespace string `json:"namespace,omitempty"`
+	// Profile is evaluation, small or production.
+	Profile string `json:"profile,omitempty"`
+	// Parts are the description's optional pieces to turn on.
+	Parts []string `json:"parts,omitempty"`
+	// Inputs answer what the description asks.
+	Inputs map[string]string `json:"inputs,omitempty"`
+	// Needs change how a need is met.
+	Needs map[string]StackNeed `json:"needs,omitempty"`
+	// Values are chart values by dotted path, never a secret.
+	Values map[string]any `json:"values,omitempty"`
+	// Secrets give the Secret keys the description leaves to the person
+	// installing, each as a credential reference.
+	Secrets map[string]string `json:"secrets,omitempty"`
+	// Files are Helm values files, merged last.
+	Files []string `json:"files,omitempty"`
+	// Description is the chart's description file, for a chart that does
+	// not carry its own stack.yaml yet.
+	Description string `json:"description,omitempty"`
+	// Context is a kubectl context to deploy to instead of the target's
+	// cluster: a cluster Differently did not create.
+	Context string `json:"context,omitempty"`
+}
+
+// StackNeed changes how one need is met.
+type StackNeed struct {
+	// Provider is managed (the cloud's own service) or container (in the
+	// cluster). Empty takes the profile's default.
+	Provider string `json:"provider,omitempty"`
+	// Existing is a credential reference to the connection of one that is
+	// already running. Nothing is created.
+	Existing string `json:"existing,omitempty"`
+
+	Size               string `json:"size,omitempty"`
+	StorageGiB         int    `json:"storageGiB,omitempty"`
+	BackupDays         *int   `json:"backupDays,omitempty"`
+	HighAvailability   *bool  `json:"highAvailability,omitempty"`
+	DeletionProtection *bool  `json:"deletionProtection,omitempty"`
+	MaintenanceWindow  string `json:"maintenanceWindow,omitempty"`
+}
+
+func (n StackNeed) hasSettings() bool {
+	return n.Size != "" || n.StorageGiB != 0 || n.BackupDays != nil || n.HighAvailability != nil || n.DeletionProtection != nil || n.MaintenanceWindow != ""
+}
+
+// How a need is met.
+const (
+	Managed   = "managed"   // the cloud's own service, created for this stack
+	Container = "container" // a container Differently runs in the cluster
+	Existing  = "existing"  // one that is already running, given by reference
+	Unused    = "unused"    // an optional need this stack does without
+)
+
+// Deployment is what deploying a stack takes, worked out from the chart's
+// description and the setup file's entry alone. Nothing in it is a secret
+// value: a Secret key is described by where its value will come from.
+type Deployment struct {
+	Name      string `json:"name"`
+	Release   string `json:"release"`
+	Version   string `json:"version,omitempty"`
+	Namespace string `json:"namespace"`
+	// Secret is the name of the Kubernetes Secret written before Helm runs.
+	Secret  string   `json:"secret"`
+	Profile string   `json:"profile,omitempty"`
+	Parts   []string `json:"parts,omitempty"`
+
+	Needs     []NeedUse         `json:"needs,omitempty"`
+	Values    []ValueUse        `json:"values,omitempty"`
+	Keys      []KeyUse          `json:"keys,omitempty"`
+	Addresses map[string]string `json:"addresses,omitempty"`
+	Files     []string          `json:"files,omitempty"`
+
+	// Problems are why the stack cannot be deployed as written.
+	Problems []string `json:"problems,omitempty"`
+}
+
+// NeedUse is one need and how this stack meets it.
+type NeedUse struct {
+	Name    string `json:"name"`
+	Type    string `json:"type"`
+	Version string `json:"version,omitempty"`
+	How     string `json:"how"`
+	// Existing is the credential reference when How is existing.
+	Existing string    `json:"existing,omitempty"`
+	Settings StackNeed `json:"settings,omitempty"`
+}
+
+// ValueUse is one chart value Differently sets.
+type ValueUse struct {
+	Path string `json:"path"`
+	// Value is set unless the value is only known once a need exists.
+	Value any `json:"value,omitempty"`
+	// Need and Field say which part of which need's connection it takes.
+	Need  string `json:"need,omitempty"`
+	Field string `json:"field,omitempty"`
+	// From says in a word where the value comes from: the description, the
+	// profile, a part, the setup file, or Differently itself.
+	From string `json:"from"`
+}
+
+// Where a Secret key's value comes from.
+const (
+	Generated = "generated" // made once by Differently and kept
+	FromNeed  = "need"      // a need's connection
+	FromInput = "input"     // an input or an address: not a secret, set for convenience
+	Supplied  = "supplied"  // the person installing gave a credential reference
+	Empty     = "empty"     // written empty: an optional need or key this stack does without
+)
+
+// KeyUse is one key of the Secret.
+type KeyUse struct {
+	Key    string `json:"key"`
+	From   string `json:"from"`
+	Need   string `json:"need,omitempty"`
+	Field  string `json:"field,omitempty"`
+	Bytes  int    `json:"bytes,omitempty"`
+	Rotate string `json:"rotate,omitempty"`
+	// Ref is the credential reference of a supplied key.
+	Ref string `json:"ref,omitempty"`
+	// Value is set for inputs and addresses only.
+	Value string `json:"value,omitempty"`
+}
+
+// Plan works out what deploying the stack takes. It reads no cluster and no
+// cloud; what it cannot know yet, a managed need's host for example, it
+// leaves named. The description must already be valid.
+func (d *Description) Plan(name string, s Stack) *Deployment {
+	p := &Deployment{Name: name, Release: s.Release, Version: s.Version, Namespace: s.Namespace, Secret: name, Profile: s.Profile, Files: s.Files}
+	bad := func(format string, a ...any) { p.Problems = append(p.Problems, fmt.Sprintf(format, a...)) }
+	if p.Namespace == "" {
+		p.Namespace = name
+	}
+	if s.Release == "" {
+		bad("release: name the chart, as an oci:// address or a folder")
+	}
+	if strings.HasPrefix(s.Release, "oci://") && s.Version == "" {
+		bad("version: say which chart version to deploy")
+	}
+	if s.Target == "" && s.Context == "" {
+		bad("target: say which of the setup file's targets runs it")
+	}
+
+	switch {
+	case len(d.Profiles) > 0 && s.Profile == "":
+		bad("profile: choose one of %s", strings.Join(sortedKeys(d.Profiles), ", "))
+	case len(d.Profiles) > 0:
+		if _, ok := d.Profiles[s.Profile]; !ok {
+			bad("profile: the chart has no profile %s; it has %s", s.Profile, strings.Join(sortedKeys(d.Profiles), ", "))
+		}
+	case s.Profile != "" && !profileNames[s.Profile]:
+		bad("profile: %s is not evaluation, small or production", s.Profile)
+	}
+
+	// Parts, with what each requires first.
+	seen := map[string]bool{}
+	var turnOn func(part, wantedBy string)
+	turnOn = func(part, wantedBy string) {
+		if seen[part] {
+			return
+		}
+		seen[part] = true
+		def, ok := d.Parts[part]
+		if !ok {
+			if wantedBy == "" {
+				bad("parts: the chart has no part %s; it has %s", part, orNone(sortedKeys(d.Parts)))
+			}
+			return
+		}
+		for _, r := range def.Requires {
+			turnOn(r, part)
+		}
+		p.Parts = append(p.Parts, part)
+	}
+	for _, part := range s.Parts {
+		turnOn(part, "")
+	}
+	eff := d.with(p.Parts)
+
+	// Inputs and addresses.
+	for _, in := range sortedKeys(s.Inputs) {
+		if _, ok := eff.Inputs[in]; !ok {
+			bad("inputs.%s: the chart asks for no such input; it asks for %s", in, orNone(sortedKeys(eff.Inputs)))
+		}
+	}
+	for _, in := range sortedKeys(eff.Inputs) {
+		if s.Inputs[in] == "" && !eff.Inputs[in].Optional {
+			bad("inputs.%s: %s", in, eff.Inputs[in].Description)
+		}
+	}
+	if len(eff.Addresses) > 0 {
+		p.Addresses = map[string]string{}
+		base := strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(s.Inputs[AddressInput], "https://"), "http://"), "/")
+		for _, a := range sortedKeys(eff.Addresses) {
+			host := base
+			if sub := eff.Addresses[a].Subdomain; sub != "" && base != "" {
+				host = sub + "." + base
+			}
+			p.Addresses[a] = host
+		}
+	}
+
+	// Needs.
+	how := map[string]NeedUse{}
+	for _, n := range sortedKeys(s.Needs) {
+		if _, ok := eff.Needs[n]; !ok {
+			bad("needs.%s: the chart has no such need; it has %s", n, orNone(sortedKeys(eff.Needs)))
+		}
+	}
+	required := map[string]bool{}
+	for _, n := range d.Profiles[s.Profile].Needs {
+		required[n] = true
+	}
+	for _, n := range sortedKeys(eff.Needs) {
+		def := eff.Needs[n]
+		ask, asked := s.Needs[n]
+		use := NeedUse{Name: n, Type: def.Type, Version: def.Version, Settings: ask}
+		switch {
+		case def.Type == "sandboxes":
+			use.How = Managed
+			if ask.Provider != "" || ask.Existing != "" || ask.hasSettings() {
+				bad("needs.%s: sandboxes come from this installation; there is nothing to choose", n)
+			}
+		case def.Optional && !asked && !required[n]:
+			use.How = Unused
+		case ask.Existing != "":
+			use.How, use.Existing = Existing, ask.Existing
+			if ask.Provider != "" {
+				bad("needs.%s: give existing or provider, not both", n)
+			}
+			if ask.hasSettings() {
+				bad("needs.%s: size, storage, backups and the like belong to one Differently creates; an existing one keeps its own", n)
+			}
+			if !IsReference(ask.Existing) {
+				bad("needs.%s.existing: give a credential reference to its connection (secret:NAME, env:NAME or file:/path), never the connection itself", n)
+			}
+		default:
+			use.How = ask.Provider
+			if use.How == "" {
+				use.How = Managed
+				if s.Profile == "evaluation" {
+					use.How = Container
+				}
+			}
+			switch use.How {
+			case Managed:
+			case Container:
+				if databaseTypes[def.Type] && s.Profile != "evaluation" {
+					bad("needs.%s: a %s container is for the evaluation profile only: it has no backups and its data lives on one node. Use provider: managed, or existing", n, def.Type)
+				}
+				if ask.hasSettings() {
+					bad("needs.%s: size, storage, backups and the like belong to a managed one", n)
+				}
+			default:
+				bad("needs.%s.provider: %s is not managed or container", n, ask.Provider)
+			}
+		}
+		how[n] = use
+		p.Needs = append(p.Needs, use)
+	}
+
+	// Chart values, a later layer replacing an earlier one.
+	values := map[string]ValueUse{}
+	layer := func(from string, m map[string]Source) {
+		for _, path := range sortedKeys(m) {
+			src := m[path]
+			v := ValueUse{Path: path, From: from}
+			switch src.kind() {
+			case "plain":
+				v.Value = src.Literal
+			case "input":
+				if s.Inputs[src.Input] == "" {
+					continue
+				}
+				v.Value = s.Inputs[src.Input]
+			case "address":
+				host := p.Addresses[src.Address]
+				if host == "" {
+					continue
+				}
+				v.Value = "https://" + host
+				if src.Field == "host" {
+					v.Value = host
+				}
+			case "need":
+				if how[src.Need].How == Unused {
+					continue
+				}
+				v.Need, v.Field = src.Need, src.Field
+			default:
+				continue
+			}
+			values[path] = v
+		}
+	}
+	layer("the description", d.Values)
+	if s.Profile != "" {
+		layer("profile "+s.Profile, d.Profiles[s.Profile].Values)
+	}
+	for _, part := range p.Parts {
+		layer("part "+part, d.Parts[part].Values)
+	}
+	own := map[string]string{} // the paths Differently sets itself
+	if d.Secret.Value != "" {
+		own[d.Secret.Value] = "the Secret's name"
+	}
+	for _, n := range sortedKeys(eff.Needs) {
+		if b := eff.Needs[n].Bundled; b != nil {
+			own[b.Value] = "whether the chart runs its own " + eff.Needs[n].Type
+		}
+	}
+	for _, path := range sortedKeys(s.Values) {
+		if what, ok := own[path]; ok {
+			bad("values.%s: Differently sets this (%s); change needs.%s instead", path, what, needFor(eff, path))
+			continue
+		}
+		if !pathForm.MatchString(path) {
+			bad("values: %q is not a chart value path such as ingress.host; put structured values in a file under files", path)
+			continue
+		}
+		values[path] = ValueUse{Path: path, Value: s.Values[path], From: "the setup file"}
+	}
+	for _, n := range sortedKeys(eff.Needs) {
+		if b := eff.Needs[n].Bundled; b != nil {
+			// The chart's own copy stays off: a container is one Differently
+			// runs, so its connection is known and goes in the Secret.
+			values[b.Value] = ValueUse{Path: b.Value, Value: false, From: "Differently"}
+		}
+	}
+	if d.Secret.Value != "" {
+		values[d.Secret.Value] = ValueUse{Path: d.Secret.Value, Value: p.Secret, From: "Differently"}
+	}
+	for _, path := range sortedKeys(values) {
+		p.Values = append(p.Values, values[path])
+	}
+
+	// The Secret's keys.
+	for _, key := range sortedKeys(s.Secrets) {
+		src, ok := eff.Secret.Keys[key]
+		switch {
+		case !ok:
+			bad("secrets.%s: the chart reads no such key", key)
+		case src.kind() != "":
+			bad("secrets.%s: the chart's description already says where this comes from", key)
+		case !IsReference(s.Secrets[key]):
+			bad("secrets.%s: give a credential reference (secret:NAME, env:NAME or file:/path), never the value", key)
+		}
+	}
+	for _, key := range sortedKeys(eff.Secret.Keys) {
+		src := eff.Secret.Keys[key]
+		k := KeyUse{Key: key}
+		switch src.kind() {
+		case "generate":
+			k.From, k.Rotate = Generated, src.Rotate
+			if m := generateForm.FindStringSubmatch(src.Generate); m != nil {
+				k.Bytes, _ = strconv.Atoi(m[1])
+			}
+		case "need":
+			if how[src.Need].How == Unused {
+				k.From = Empty
+				break
+			}
+			k.From, k.Need, k.Field = FromNeed, src.Need, src.Field
+			if k.Field == "" {
+				k.Field = "url"
+			}
+		case "input":
+			k.From, k.Value = FromInput, s.Inputs[src.Input]
+		case "address":
+			k.From, k.Value = FromInput, "https://"+p.Addresses[src.Address]
+			if src.Field == "host" {
+				k.Value = p.Addresses[src.Address]
+			}
+		default:
+			switch ref := s.Secrets[key]; {
+			case ref != "":
+				k.From, k.Ref = Supplied, ref
+			case src.Optional:
+				k.From = Empty
+			default:
+				k.From = Empty
+				what := src.Description
+				if what == "" {
+					what = "the chart needs it and only you have it"
+				}
+				bad("secrets.%s: %s Give a credential reference (secret:NAME, env:NAME or file:/path)", key, strings.TrimSuffix(what, ".")+".")
+			}
+		}
+		p.Keys = append(p.Keys, k)
+	}
+	return p
+}
+
+// AddressInput is the input every address is built from: the name people
+// will open the application at.
+const AddressInput = "address"
+
+func orNone(names []string) string {
+	if len(names) == 0 {
+		return "none"
+	}
+	return strings.Join(names, ", ")
+}
+
+func needFor(d *Description, path string) string {
+	for _, n := range sortedKeys(d.Needs) {
+		if b := d.Needs[n].Bundled; b != nil && b.Value == path {
+			return n
+		}
+	}
+	return "<name>"
+}
+
+// IsReference reports whether s is a credential reference: where a secret
+// is, not the secret.
+func IsReference(s string) bool {
+	for _, prefix := range []string{"secret:", "env:", "file:"} {
+		if strings.HasPrefix(s, prefix) && len(s) > len(prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// Connection is what a need hands the application once it exists.
+type Connection struct {
+	URL           string
+	Host          string
+	Port          int
+	Database      string
+	Username      string
+	Password      string
+	CACertificate string
+	TLS           bool
+
+	// What a sandboxes need hands out instead.
+	Key, Organization, Project, Template string
+}
+
+// ParseConnection reads a connection URL such as
+// mysql://user:password@host:3306/database, which is how an existing need
+// is given.
+func ParseConnection(raw string) (Connection, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme == "" || u.Hostname() == "" {
+		// The URL holds a password: never repeat it in the error.
+		return Connection{}, fmt.Errorf("the connection is not a URL such as mysql://user:password@host:3306/database")
+	}
+	c := Connection{URL: strings.TrimSpace(raw), Host: u.Hostname(), Database: strings.TrimPrefix(u.Path, "/"), Username: u.User.Username()}
+	c.Password, _ = u.User.Password()
+	if port := u.Port(); port != "" {
+		c.Port, _ = strconv.Atoi(port)
+	} else {
+		c.Port = map[string]int{"mysql": 3306, "postgres": 5432, "postgresql": 5432, "redis": 6379, "rediss": 6379}[u.Scheme]
+	}
+	q := u.Query()
+	c.TLS = u.Scheme == "rediss" || q.Get("ssl") == "true" || q.Get("sslmode") == "require" || q.Get("sslmode") == "verify-full" || q.Get("ssl-mode") == "REQUIRED"
+	return c, nil
+}
+
+// Field returns one part of the connection, by the name a description uses.
+func (c Connection) Field(name string) (string, error) {
+	switch name {
+	case "", "url":
+		return c.URL, nil
+	case "host":
+		return c.Host, nil
+	case "port":
+		if c.Port == 0 {
+			return "", nil
+		}
+		return strconv.Itoa(c.Port), nil
+	case "database":
+		return c.Database, nil
+	case "username":
+		return c.Username, nil
+	case "password":
+		return c.Password, nil
+	case "caCertificate":
+		return c.CACertificate, nil
+	case "tls":
+		return strconv.FormatBool(c.TLS), nil
+	case "key":
+		return c.Key, nil
+	case "organization":
+		return c.Organization, nil
+	case "project":
+		return c.Project, nil
+	case "template":
+		return c.Template, nil
+	}
+	return "", fmt.Errorf("a need gives no %s", name)
+}
+
+// HelmValues builds the chart values Helm is given, from the connections of
+// the needs that now exist. No value in it is a secret: a description
+// cannot put a password or a whole connection in a chart value.
+func (p *Deployment) HelmValues(connections map[string]Connection) (map[string]any, error) {
+	out := map[string]any{}
+	for _, v := range p.Values {
+		value := v.Value
+		if v.Need != "" {
+			c, ok := connections[v.Need]
+			if !ok {
+				return nil, fmt.Errorf("values.%s: the need %s has no connection yet", v.Path, v.Need)
+			}
+			switch v.Field {
+			case "port":
+				value = c.Port
+			case "tls":
+				value = c.TLS
+			default:
+				s, err := c.Field(v.Field)
+				if err != nil {
+					return nil, fmt.Errorf("values.%s: %w", v.Path, err)
+				}
+				value = s
+			}
+		}
+		setPath(out, v.Path, value)
+	}
+	return out, nil
+}
+
+// SecretData builds the Secret's contents. existing is what the Secret
+// holds now: a generated key that is already there is kept, whatever its
+// rotate rule, so applying twice changes nothing. read turns a credential
+// reference into its value. It returns the data and the keys whose value is
+// new or different, by name only.
+func (p *Deployment) SecretData(existing map[string][]byte, connections map[string]Connection, read func(ref string) (string, error)) (data map[string][]byte, changed []string, err error) {
+	data = map[string][]byte{}
+	for k, v := range existing {
+		data[k] = v
+	}
+	for _, k := range p.Keys {
+		var value string
+		switch k.From {
+		case Generated:
+			if _, ok := existing[k.Key]; ok {
+				continue
+			}
+			if value, err = random(k.Bytes); err != nil {
+				return nil, nil, err
+			}
+		case FromNeed:
+			c, ok := connections[k.Need]
+			if !ok {
+				return nil, nil, fmt.Errorf("%s: the need %s has no connection yet", k.Key, k.Need)
+			}
+			if value, err = c.Field(k.Field); err != nil {
+				return nil, nil, fmt.Errorf("%s: %w", k.Key, err)
+			}
+			if value == "" {
+				return nil, nil, fmt.Errorf("%s: the need %s gives no %s", k.Key, k.Need, k.Field)
+			}
+		case FromInput:
+			value = k.Value
+		case Supplied:
+			if value, err = read(k.Ref); err != nil {
+				return nil, nil, fmt.Errorf("%s: %w", k.Key, err)
+			}
+		case Empty:
+			// Kept if someone put a value there by hand.
+			if _, ok := existing[k.Key]; ok {
+				continue
+			}
+		}
+		if old, ok := existing[k.Key]; !ok || string(old) != value {
+			changed = append(changed, k.Key)
+		}
+		data[k.Key] = []byte(value)
+	}
+	sort.Strings(changed)
+	return data, changed, nil
+}
+
+// random returns n random bytes as text safe in a URL, a shell and YAML.
+func random(n int) (string, error) {
+	if n < 16 {
+		n = 32
+	}
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
+}

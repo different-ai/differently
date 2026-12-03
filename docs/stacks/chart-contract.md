@@ -2,15 +2,16 @@
 
 | | |
 |---|---|
-| Status | The check exists: `differently chart check`. Deploying a chart does not: `differently apply` does not read `stacks` from the setup file yet. |
-| Checked on | The example chart in [examples/stacks/notes](../../examples/stacks/notes), in the tests, and OpenWork's own chart on 2026-12-02 ([what it found](../../examples/stacks/openwork/README.md)). Nothing was installed on a cluster. |
+| Status | Built: `differently chart check`, and `differently apply` [deploys a chart that passes it](deploy.md). |
+| Checked on | The example chart in [examples/stacks/notes](../../examples/stacks/notes), in the tests, and OpenWork's own chart on 2026-12-02 ([what it found](../../examples/stacks/openwork/README.md)). The check itself installs nothing. |
 
 Differently is being taught to run a whole application beside the sandboxes:
 its services, its database, its secrets and its updates. The application
 arrives as a **Helm chart**, because that is how applications for Kubernetes
 are already packaged. Helm starts and updates the containers. Differently
-does what a chart cannot do alone: it creates the database on your cloud,
-writes the secrets, and takes a snapshot before an update.
+does what a chart cannot do alone: it gives the application a database,
+writes the secrets, and runs the update in a safe order
+([what is built](deploy.md)).
 
 For that to work without Differently knowing anything about one particular
 application, the chart has to keep six promises. Five are ordinary Helm
@@ -77,6 +78,9 @@ the Secret. A chart that bundles none already keeps this promise.
 trying it out and wrong for a company's data. Differently gives the
 application a database from the cloud's own service, or one you already
 run, and that only works if the chart's own copy can be left out.
+Differently always switches the chart's copy off, even for a trial: it runs
+its own container then, because it must know the password to write the
+connection into the Secret.
 
 **How it is checked.** With every `needs.<name>.bundled.value` set to false,
 no service may run an image named for a database or a cache. Then each
@@ -233,26 +237,26 @@ migration, call a health route or pull an image. A chart that passes can
 still fail on a cluster; a chart that fails cannot be deployed safely by
 Differently at all.
 
-## What Differently will do with a conforming chart
+## What Differently does with a conforming chart
 
-Planned, not built. On `differently apply`, for each stack in the setup
-file:
+On `differently apply`, for each stack in the setup file
+([the guide](deploy.md)):
 
-1. Check that the installed version may update to this one (`update.from`)
-   and that the application is healthy.
-2. Create or change what the needs ask for on the target's cloud, with
-   Terraform.
+1. Check the chart against this contract, and that the installed version
+   may update to this one (`update.from`).
+2. Give each need a connection: a container in the cluster, or a database
+   you already run. Creating one on the target's cloud, with Terraform, is
+   not built.
 3. Write the Secret: generated values made once and kept, each need's
    connection, and what the person installing supplied.
-4. Take a snapshot of the database. Only the `evaluation` profile may skip
-   it.
-5. Run `helm upgrade --install`. The migration hook runs first; the services
+4. Run `helm upgrade --install`. The migration hook runs first; the services
    roll after it.
-6. Wait for the health checks and report the snapshot's name.
+5. Wait for the health checks.
+
+A snapshot of the database before the update is planned and not built.
 
 A data rollback is never automatic. When `reversible` is false, going back
-means restoring that snapshot, and a person decides it.
+means restoring a backup, and a person decides it.
 
-The setup file's side of this, and the recipes that turn a need into a cloud
-service, are described with the
+The setup file's side of this is shown whole in the
 [OpenWork example](../../examples/stacks/openwork/README.md).

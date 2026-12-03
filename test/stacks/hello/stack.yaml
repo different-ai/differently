@@ -1,0 +1,24 @@
+release: hello
+secret:
+  value: secret.existingSecret
+  keys:
+    DATABASE_URL: {need: database}
+    APP_SECRET: {generate: 32-bytes, rotate: restart}
+needs:
+  database: {type: mysql, version: "8.4"}
+inputs:
+  address:
+    description: The address people will open it at.
+    example: hello.example.com
+addresses:
+  web: {}
+values:
+  publicUrl: {address: web}
+profiles:
+  evaluation: {}
+  production:
+    values:
+      replicas: 2
+update:
+  from: ">=1.0.0"
+  migration: {rolling: true, reversible: true}

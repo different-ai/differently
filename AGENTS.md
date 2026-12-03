@@ -161,9 +161,19 @@ that covers it, and say in the PR what did not run.
   and the six checks of [the chart contract](docs/stacks/chart-contract.md)),
   `cmd/differently/chart.go` (`differently chart check`), `examples/stacks`
   (the conforming `notes` chart the tests render with the real Helm, and
-  OpenWork's description). Only the check exists; nothing deploys a chart.
-  A check added to the code goes on the contract page too, with what it
-  cannot see.
+  OpenWork's description and its whole setup file). A check added to the
+  code goes on the contract page too, with what it cannot see.
+  `internal/chart/deploy.go` turns a `stacks` entry and a description into
+  what to deploy (`Plan`, `HelmValues`, `SecretData`), `incluster.go` is the
+  MySQL or Redis Differently runs for a trial, and `cmd/differently/stacks.go`
+  is what `diff` and `apply` do with them: it runs `helm` and `kubectl`
+  through `toolRun` and `runInstallCommand`, which the tests replace with a
+  fake cluster (`stacks_test.go`). No secret value may reach a detail line,
+  a chart value or an error. `make stacks-check` (`test/stacks/check.sh`,
+  CI's `a stack on a kind cluster`) runs the same on a real cluster with the
+  chart in `test/stacks/hello`; run it after a change to the deploy path,
+  because the fake answers what the code asks and real Helm may not
+  ([guide](docs/stacks/deploy.md)).
 - Templates: the config file's (`config.Templates`) and those set through
   the API (`internal/server/templates.go`, stored by `internal/store`) are
   one list, `scheduler.Templates`. The config file wins a shared name, and

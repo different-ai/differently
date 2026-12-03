@@ -3,7 +3,8 @@
 # Differently's recipe: on this target the `small` profile runs the database
 # as Cloud SQL for MySQL.
 #
-# A proposal: `differently apply` does not read `stacks` yet. See ../../README.md.
+# It asks for a database created on the cloud, which is not built: `differently apply`
+# refuses it today. See ../../README.md.
 version: 2
 installation: acme
 
