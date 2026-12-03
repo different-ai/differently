@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | **A desired end state, partly built.** This page says where deploying applications with Differently is going and why. Each piece is marked as merged, in an open pull request, or not built in [the status table](#status), dated 2026-12-02. Nothing on this page is in a release. |
-| Checked on | A local Kubernetes cluster (kind) with a test chart of public images. **No application has been deployed to a real cloud this way, no database has been created in a real cloud account by `differently apply`, and OpenWork has not been deployed this way.** |
+| Checked on | A local Kubernetes cluster (kind) with a test chart of public images, and on kind the cluster's ingress together with a chart that uses it. **No application has been deployed to a real cloud this way, no database has been created in a real cloud account by `differently apply`, and OpenWork has not been deployed this way.** |
 
 Differently places and governs sandboxes. It is being grown to deploy the
 whole application that uses those sandboxes, beside them, in the customer's
@@ -88,7 +88,7 @@ Three things, none of which mentions a cloud:
    out, a migration that is a `pre-upgrade` hook, a readiness probe on
    every service, and pinned images.
 3. **`stack.yaml`** beside `Chart.yaml`, the sixth promise. OpenWork's would
-   be about sixty lines
+   be about seventy lines
    ([the full file](../../examples/stacks/openwork/stack.yaml)); this is the
    core of it, with its chart `values` and its optional `parts` left out:
 
@@ -117,6 +117,14 @@ inputs:
 addresses:
   web: {}
   api: {subdomain: api}
+
+ingress:                                # the chart values that take the class,
+  class: ingress.className              # the certificate annotation and the
+  annotations: ingress.annotations      # TLS names, the same on every cluster
+  tls: ingress.tls
+
+pullSecrets:
+  value: imagePullSecrets               # the chart value that takes a pull Secret
 
 profiles:
   evaluation: {}
@@ -154,8 +162,7 @@ cluster:
 
 runtime:
   opensandbox: true            # the private sandbox runtime, on the cluster
-  # ingress: {}                # the same ingress and certificates on every
-                               # cluster: open pull request 264, not merged
+  ingress: {}                  # the same ingress and certificates on every cluster
 
 targets:
   gcp-prod: {cloud: gcp, account: acme-prod, location: us-central1}
@@ -197,6 +204,9 @@ stacks:
   openwork:
     release: oci://ghcr.io/different-ai/charts/openwork-ee
     version: 0.18.46
+    registry:                  # the chart and its images are private
+      username: env:OPENWORK_REGISTRY_USERNAME
+      password: env:OPENWORK_REGISTRY_TOKEN
     target: gcp-prod
     profile: small
     inputs:
@@ -204,7 +214,8 @@ stacks:
       adminEmail: it@acme.com
 ```
 
-The `stacks` entry is eight lines. It names no database: the `small` profile
+The `stacks` entry is eleven lines, eight for a chart anyone may pull. It
+names no database: the `small` profile
 on a Google Cloud target means Cloud SQL for MySQL, and `differently diff`
 shows it before anything is created.
 
@@ -276,7 +287,8 @@ needs:
 ```
 
 The type is a protocol, never a product: `mysql`, not "RDS". The types the
-description accepts today are `mysql`, `postgres`, `redis` and `sandboxes`.
+description accepts are `mysql`, `postgres`, `redis`, `objectStorage` and
+`sandboxes`. Accepting a type is not providing it: see the last two below.
 
 **Several of one type.** The name is the author's, so an application may
 declare two databases (`database`, `analytics`) and each is provided and
@@ -322,16 +334,21 @@ values:
 Whichever way the need is provided, the application reads the same key. It
 never learns which cloud it is on.
 
-**Planned types.**
+**Types that are declared and not yet provided.**
 
 - **`sandboxes`** is the join with Differently's core: the application gets
   an organization, a project, a policy, a template and a scoped key in its
-  Secret. The description already accepts the type; nothing provides it.
-- **`objectStorage`** has been asked for and is not designed. Two questions
-  are open [below](#open-questions): Azure, which has no S3 protocol, and
-  whether the need can come from the
-  [storage allocations](../guides/storage-allocations.md) Differently
-  already has.
+  Secret. The description accepts the type; nothing provides it, and `apply`
+  refuses a stack that requires one.
+- **`objectStorage`** is a bucket that speaks the S3 protocol. A bucket has
+  no single connection URL, so the description always names a field:
+  `endpoint`, `bucket` and `region` to chart values or Secret keys,
+  `accessKey` and `secretKey` to Secret keys only. The contract is in pull
+  request 274, where `apply` still refuses the stack. Pull request 280
+  provides it three ways: a bucket you already have, a container for
+  `evaluation`, and an S3 bucket on AWS with a user limited to it. There is
+  no recipe for Google Cloud or Azure. None of it has run against a real
+  account.
 
 ## What Differently takes over
 
@@ -340,13 +357,14 @@ is in the application's chart or in a module the author maintains.
 
 | Concern | Without Differently | With it | State on 2026-12-02 |
 |---|---|---|---|
-| The cluster | A Terraform module or a console session per cloud | `cluster` and `targets` in the setup file; EKS, GKE or AKS | Merged. AWS and Google Cloud through generated Terraform, Azure through an ARM template and moving to Terraform. **No cluster has been created by apply on a real cloud**: read-only checks ran against real Azure. |
+| The cluster | A Terraform module or a console session per cloud | `cluster` and `targets` in the setup file; EKS, GKE or AKS | Merged, on all three clouds through generated Terraform run with the installed tool. **No cluster has been created by apply on a real cloud.** |
 | The sandbox runtime | Installed by hand | OpenSandbox installed on the cluster | Merged |
-| The database and cache | The author's module per cloud, or the customer's own work | A recipe per need type and cloud | MySQL on AWS, Google Cloud and Azure and Redis on AWS are merged as recipes; using them from `apply` is in pull requests 263 and 267. **Tested against fakes only.** No PostgreSQL; no Redis on Google Cloud or Azure. |
+| The database and cache | The author's module per cloud, or the customer's own work | A recipe per need type and cloud | MySQL on AWS, Google Cloud and Azure and Redis on AWS are merged as recipes; using them from `apply` is in pull requests 263, 267 and 273. PostgreSQL recipes for the three clouds are in pull request 275. **Tested against fakes only.** No Redis on Google Cloud or Azure. |
 | Where the password lives | Differs by cloud | The cloud's secret store, read once into the Kubernetes Secret | Pull requests 263 and 267, against fakes |
 | Secrets in the cluster | A values file, or a Secret made by hand | One Secret written by apply from references | Pull request 260, checked on kind |
-| Ingress and certificates | A values file per cloud naming that cloud's load balancer and certificate | Traefik as IngressClass `differently` and cert-manager with ClusterIssuer `differently`, the same on every cluster | The cluster side is pull request 264, proven on kind only. The chart side, an `ingress` block in `stack.yaml`, is **not built**. DNS records stay the customer's. |
-| Pulling a private chart and private images | A pull secret made by hand in each namespace | A registry credential reference in the setup file | **Not built**, no pull request. It blocks deploying OpenWork's private chart. |
+| Ingress and certificates | A values file per cloud naming that cloud's load balancer and certificate | Traefik as IngressClass `differently` and cert-manager with ClusterIssuer `differently`, the same on every cluster | The cluster side is merged. The chart side, an `ingress` block in `stack.yaml`, is pull request 271. The two were run together on kind on 2026-12-02, by hand, and a certificate was issued and served. **No cloud load balancer and no Let's Encrypt certificate yet.** DNS records stay the customer's. |
+| Pulling a private chart and private images | A pull secret made by hand in each namespace | A registry credential reference in the setup file | Pull request 269: one sign-in for one registry host, as `env:` or `file:` references. Tested against fakes of Helm's sign-in and the cluster; not run against a real private registry. |
+| A bucket | Differs by cloud, and Azure has no S3 protocol | An `objectStorage` need | The contract is pull request 274; a bucket on AWS, a container and an existing bucket are pull request 280. Against fakes. |
 | Sizes | Replica counts and instance types per cloud | `profile`, and size classes that map to each cloud's machine types | Cluster sizes merged; stack profiles in pull request 260 |
 | The update order | A runbook | Snapshot, migration hook, then services | Pull requests 260 and 263; the snapshot against fakes only |
 
@@ -395,10 +413,12 @@ another way to edit `differently.yaml`. In the end state a person pastes a
 chart, sees the contract check, sees each need as provided, missing or
 blocked, answers the inputs, reviews the same change list `diff` prints,
 and applies. Each choice is written to the file, so the file in version
-control is still the whole truth. Today the console has a Stacks page that
+control is still the whole truth. What is merged today is a Stacks page that
 writes each choice to the setup file and shows the recipe behind each need;
 it assumes a MySQL database and a Redis cache instead of reading the
-chart's description, and it does not apply.
+chart's description, and it does not apply. Pull request 279 replaces it
+with a page built from the chart's description that runs the same code as
+`diff` and `apply`.
 
 ## Compared with other ways to do it
 
@@ -623,13 +643,16 @@ As of **2026-12-02**. "Merged" means on the `pre-release` branch, in no
 release yet. Pull requests are in
 [different-ai/differently](https://github.com/different-ai/differently/pulls).
 The pages [deploy](deploy.md) and [chart contract](chart-contract.md)
-describe the code in pull requests 249, 260, 263 and 267 as built, because
-they travel with it.
+describe the code in the open pull requests as built, because they travel
+with it. Pull requests 249, 260, 263, 267, 269, 271, 272, 273 and 274 are one
+chain, each stacked on the one before; 279 and 280 are stacked on its end.
+[Verify on real accounts](verification.md) is the runbook for proving all of
+this for real, cheapest step first. Only its first step, a stack on a local
+cluster, has ever been run.
 
 | Piece | State | Proven on |
 |---|---|---|
-| Clusters from `differently.yaml` on AWS and Google Cloud, through generated Terraform | Merged | Fakes of the tool and the cloud CLIs. Not run on a real account. |
-| Clusters on Azure, through an ARM template | Merged; moving to Terraform is not started in a pull request | `validate` and `what-if` against a real subscription, read only. No cluster created. |
+| Clusters from `differently.yaml` on AWS, Google Cloud and Azure, through generated Terraform run with the installed tool | Merged | Fakes of the tool and the cloud CLIs; the rendered files validated with OpenTofu and Terraform. Not run on a real account. |
 | OpenSandbox installed on the cluster by `cloud apply` | Merged | Fakes of kubectl and Helm. Not run by `cloud apply` on a real cloud cluster ([verification](../guides/infrastructure-file.md#verification)). |
 | Pools, policy, templates, organizations and projects through `differently apply` | Released in the file's older list form; version 2 of the file, which `stacks` needs, is merged | A released CLI against the released Docker host stack, 2026-11-27 ([setup file](../guides/setup-file.md)) |
 | OpenWork's Workbot using sandboxes through Differently | Released | Run end to end on Azure VMs, 2026-10-29 ([guide](../guides/openwork.md)) |
@@ -638,25 +661,30 @@ they travel with it.
 | `stacks` in the setup file: the Secret, a container database, an existing database, Helm with the migration hook, updates and a failed migration | Pull request 260 | A kind cluster in CI, with a test chart of public images |
 | Managed needs from `apply`, and the snapshot before an update | Pull request 263 | Fakes of the Terraform tool and the AWS CLI only |
 | Fixes from the review and the cloud readiness checks: changed secret values noticed, the restart, Azure and Google Cloud network reading | Pull request 267 | Fakes; the Azure and Google Cloud network readers have no test |
-| The same ingress and certificates on every cluster | Pull request 264 | A kind cluster, by hand. No cloud load balancer, no Let's Encrypt certificate. |
+| The same ingress and certificates on every cluster | Merged. Pull request 281 makes a stale or half-failed install a step again. | A kind cluster, by hand. No cloud load balancer, no Let's Encrypt certificate. |
+| The `ingress` block in `stack.yaml`: the class, the certificate annotation and the TLS names set on the chart | Pull request 271 | A fake cluster with real `helm template`; and with the cluster's ingress on kind, by hand, 2026-12-02 |
+| A sign-in to a private registry, and a pull Secret for the chart | Pull request 269 | Fakes of Helm's sign-in and the cluster. No real private registry. |
+| The runbook for verifying stacks on real accounts | Pull request 272 | Step 1 of 8 run |
+| A managed database that leaves the file is never deleted; `apply` applies only the plan `diff` showed | Pull request 273 | Fakes |
+| A context per Azure target and a target's Entra tenant | Pull request 278 | Fakes; rendered files validated |
 | The local console's Stacks page | Merged: writes choices to the file and shows recipes. Does not read the chart's description and does not apply. | Tests, and the page in a browser with sample data |
-| The `ingress` block in `stack.yaml` | Not built | |
-| A pull secret for a private chart and private images | Not built | |
+| The console's page built from the chart's description: add a chart, the contract check, each need's state, review, apply | Pull request 279 | Tests against the example chart; not on a cloud |
 | The `sandboxes` need | Not built: the type is accepted and the stack refused | |
-| The `objectStorage` need | Not built, not designed | |
-| PostgreSQL recipes; Redis on Google Cloud and Azure | Not built | |
+| The `objectStorage` need: the contract | Pull request 274, where `apply` refuses the stack | `chart check` with real Helm |
+| The `objectStorage` need: an existing bucket, a container, an S3 bucket on AWS | Pull request 280 | Fakes; the rendered files validated. No bucket created. Not on Google Cloud or Azure. |
+| PostgreSQL recipes on AWS, Google Cloud and Azure | Pull request 275 | A fake tool; the rendered files validated. Nothing created. |
+| Redis on Google Cloud and Azure | Not built | |
 | Several Secrets for one chart | Not built. OpenWork's runner and Workbot each read their own. | |
 | Removing a stack | Not built: taking it out of the file removes nothing | |
 | `secret:` references for a stack's secrets; External Secrets Operator | Not built | |
-| The console's paste-a-chart, contract check and apply screens | Not built | |
 | One command for the cluster and the application | Not built: `cloud apply`, then `apply` | |
 | A managed need created on a real cloud | **Not run** | |
 | OpenWork deployed this way | **Not run.** Its published chart and images are private, and it ships no `stack.yaml`. | |
 
 ## Open questions
 
-These were discussed and are **not decided**. None is part of the plan
-above.
+These were discussed and are **not decided**, except where an item says a
+decision is recorded. None is part of the plan above.
 
 1. **A need provided by the customer's own Terraform module.** A `recipe:`
    on a need would point at a module with a standard set of outputs (host,
@@ -669,17 +697,21 @@ above.
    declarative, so it can still be checked without running the author's
    code. Open: whether a helper is worth a second thing to maintain.
 4. **A command that drafts a description from a chart**, by reading its
-   values and what it renders. OpenWork's was written by hand in an
-   afternoon; a draft would still need the author's answers about
-   migrations.
+   values and what it renders. OpenWork's was written by hand; a draft
+   would still need the author's answers about migrations.
 5. **Providing a need with a Crossplane resource** where a customer already
    runs Crossplane, in place of Terraform.
-6. **Object storage on Azure.** Azure Blob Storage has no S3 protocol, so
-   an `objectStorage` need cannot hand every application one kind of
-   connection on every cloud.
-7. **`objectStorage` from storage allocations.** Whether the need can be met
-   by the project [storage allocations](../guides/storage-allocations.md)
-   Differently already issues, and what the application would hold then.
+6. **Object storage on Azure.** Azure Blob Storage has no S3 protocol.
+   Pull request 280 records a decision: a storage account behind an S3
+   gateway that runs as pods in the cluster. It is not built, and whether
+   the gateway can reach the storage account with workload identity and no
+   account key is not established.
+7. **`objectStorage` and Differently's own storage.** Pull request 280 found
+   that a project's [storage allocation](../guides/storage-allocations.md)
+   cannot meet the need as it is: its data is reached through Differently's
+   file API, and nothing hands out S3 credentials. It records the direction
+   as the reverse, Differently's own storage pools made by the same bucket
+   recipe, which is not built.
 8. **Several Secrets, or one.** Whether the description learns to name
    several Secrets, or the contract asks a chart to read one.
 9. **What OpenWork's migrations allow.** Its description says `rolling:
