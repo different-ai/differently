@@ -202,6 +202,7 @@ update:
 | `values` | Chart values by dotted path, set as written or from one of the forms below. |
 | `profiles.<name>` | What `evaluation`, `small` or `production` changes: more chart `values`, and the optional `needs` that size cannot do without. |
 | `parts.<name>` | An optional piece: its own `values`, `keys`, `needs`, `inputs` and `addresses`, and the parts it `requires`. |
+| `ingress.class` | The chart value that takes the IngressClass name. With `ingress.annotations` (a map) and `ingress.tls` (the Ingress's `tls` list), it lets Differently give every application the cluster's own way in and a certificate. Left out by a chart nobody reaches from outside. |
 | `pullSecrets.value` | The chart value that takes the image pull Secrets, as Kubernetes writes the list: `[{name: NAME}]`. Left out by a chart whose images are public. |
 | `update.from` | The oldest installed version that may update to this chart, as `">=1.0.0"`. |
 | `update.migration.rolling` | `true` when the previous version's code works on the migrated schema, so old and new pods may serve side by side. |
@@ -226,6 +227,13 @@ key that takes its connection, an application with a database must say
 chart. Then each input and address is set to a made-up value, and the check
 fails for a chart value that changes nothing in the render: a misspelt path
 is silent in Helm.
+
+When the file has an `ingress` block, the chart is rendered with a made-up
+ingress class, issuer annotation and certificate. Every Ingress must name
+that class; when `annotations` and `tls` are named, every Ingress must carry
+them, and its `tls` must list each name it routes. No Service may be of type
+`LoadBalancer`: that is a second way in, beside the cluster's ingress
+controller, with no certificate.
 
 When the file names `pullSecrets.value`, the chart is rendered with a
 made-up image pull Secret and **every pod must carry it**, the migration

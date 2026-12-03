@@ -41,12 +41,29 @@ type Description struct {
 	Profiles map[string]Profile `json:"profiles,omitempty"`
 	// Parts are the optional pieces a person can turn on.
 	Parts map[string]Part `json:"parts,omitempty"`
+	// Ingress names the chart values of the application's Ingress, for a
+	// chart that is reached from outside the cluster.
+	Ingress *IngressValues `json:"ingress,omitempty"`
 	// PullSecrets names the chart value that takes the image pull Secrets,
 	// for a chart whose images are in a private registry.
 	PullSecrets PullSecrets `json:"pullSecrets,omitempty"`
 	// Update says which versions may move to this one and what the
 	// migration does to them.
 	Update Update `json:"update"`
+}
+
+// IngressValues names the chart values Differently sets so that every
+// application is reached the same way on every cluster: through the
+// cluster's ingress controller, with a certificate cert-manager issues.
+type IngressValues struct {
+	// Class is the chart value that takes the IngressClass name.
+	Class string `json:"class"`
+	// Annotations is the chart value that takes the Ingress's annotations,
+	// a map. The certificate issuer is named there.
+	Annotations string `json:"annotations,omitempty"`
+	// TLS is the chart value that takes the Ingress's tls list:
+	// [{secretName: NAME, hosts: [HOST]}].
+	TLS string `json:"tls,omitempty"`
 }
 
 // PullSecrets names the chart value that takes a list of image pull
@@ -293,6 +310,16 @@ func (d *Description) Validate(chartVersion string) []string {
 		add("secret.value: name the chart value that takes an existing Secret's name")
 	case !pathForm.MatchString(d.Secret.Value):
 		add("secret.value: %q is not a chart value path such as secret.existingSecret", d.Secret.Value)
+	}
+	if in := d.Ingress; in != nil {
+		if in.Class == "" {
+			add("ingress.class: name the chart value that takes the IngressClass, such as ingress.className")
+		}
+		for field, v := range map[string]string{"class": in.Class, "annotations": in.Annotations, "tls": in.TLS} {
+			if v != "" && !pathForm.MatchString(v) {
+				add("ingress.%s: %q is not a chart value path such as ingress.className", field, v)
+			}
+		}
 	}
 	if v := d.PullSecrets.Value; v != "" && !pathForm.MatchString(v) {
 		add("pullSecrets.value: %q is not a chart value path such as imagePullSecrets", v)

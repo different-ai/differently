@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Built: `differently diff` and `differently apply` deploy a stack from a chart that meets [the chart contract](chart-contract.md), with its database in a container in the cluster, one you already run, or one the cloud's own service runs (MySQL on AWS, Google Cloud and Azure, Redis on AWS), with a snapshot before each update. Not built: sandboxes for the application and removing a stack. [The list](#what-is-not-built). |
-| Checked on | A real Kubernetes cluster (kind 1.37, Helm 4.2.3) on 2026-12-02 and in CI, with `make stacks-check`: install, repeat, value change, update, a failed migration, a refused update and an existing database. The chart was a test chart of public images. **A database on a cloud was tested only against fakes** of the Terraform tool and the AWS CLI: nothing was created in a real account from `differently apply`, and reading the network of a Google Cloud or Azure cluster has no test at all. A private registry was tested against a fake of Helm's sign-in and pull only. OpenWork's own chart has not been deployed this way. |
+| Checked on | A real Kubernetes cluster (kind 1.37, Helm 4.2.3) on 2026-12-02 and in CI, with `make stacks-check`: install, repeat, value change, update, a failed migration, a refused update and an existing database. The chart was a test chart of public images. **A database on a cloud was tested only against fakes** of the Terraform tool and the AWS CLI: nothing was created in a real account from `differently apply`, and reading the network of a Google Cloud or Azure cluster has no test at all. A private registry was tested against a fake of Helm's sign-in and pull only, and the ingress values against a fake cluster: no certificate was issued and no name was served. OpenWork's own chart has not been deployed this way. |
 
 A **stack** is an application that runs beside the sandboxes: its services,
 its database and its secrets. It arrives as a Helm chart. You add a few
@@ -96,6 +96,7 @@ Secret, and names the key, never the value:
 | `secrets.<KEY>` | A Secret key the description leaves to you, as a credential reference: `env:NAME` or `file:/path`. |
 | `files` | Helm values files, merged last. |
 | `description` | A description file for a chart that carries none. |
+| `ingress` | The cluster's own ingress class and certificate issuer, when they are not Differently's. See [how the application is reached](#how-the-application-is-reached). |
 | `registry` | The sign-in to a private registry. See [a private registry](#a-private-registry). |
 
 A stack's name is also the Helm release's name and the Secret's.
@@ -179,6 +180,51 @@ cannot be applied and says which setting causes it.
 
 `differently tools` says which of `tofu` and `terraform` is installed and
 which one runs. A state written by one is never run with the other.
+
+## How the application is reached
+
+Every application is reached the same way on every cluster: through the
+cluster's ingress controller, with a certificate that cert-manager issues.
+`differently cloud apply` installs both on a target's cluster, as the
+IngressClass `differently` and the ClusterIssuer `differently`.
+
+For a chart whose description has an `ingress` block and a stack with an
+address, `apply` sets three chart values:
+
+| Chart value | Set to |
+|---|---|
+| the one named in `ingress.class` | `differently` |
+| the one named in `ingress.annotations` | `cert-manager.io/cluster-issuer: differently` |
+| the one named in `ingress.tls` | `[{secretName: <stack>-tls, hosts: [every address]}]` |
+
+`diff` refuses a cluster that has no such IngressClass, before anything is
+installed: the application would run and nothing would route to it. After
+Helm, `apply` waits up to two minutes for the Ingress's address and says
+where the DNS names must point:
+
+```text
+  Reached at 203.0.113.7: point the DNS of notes.acme.com there
+```
+
+The certificate is issued once the name resolves there. On a local cluster
+whose controller was installed to listen on node ports (`differently cloud
+ingress --node-ports`), no Ingress gets an address: `apply` says so and does
+not wait. A cluster's own controller that publishes no address costs the two
+minutes and a line saying none came; it is not an error.
+
+A cluster with its own controller or issuer names them in the stack:
+
+```yaml
+stacks:
+  notes:
+    ingress:
+      class: nginx
+      issuer: letsencrypt-prod
+```
+
+`issuer: ""` sets no annotation and no `tls`: the Ingress serves whatever
+certificate the controller has. These three chart values are Differently's
+to set; giving one under `values` is refused.
 
 ## A private registry
 
