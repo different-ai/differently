@@ -140,12 +140,17 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string) (*s
 		switch {
 		case n.Type == "sandboxes" && n.How != chart.Unused:
 			problems = append(problems, fmt.Sprintf("needs.%s: handing an application its own project and key on this installation is not built yet", n.Name))
-		case n.Type == "objectStorage" && n.How != chart.Unused:
-			problems = append(problems, fmt.Sprintf("needs.%s: giving an application a bucket is not built yet: none is created and none can be given. The chart can be checked, not deployed, unless the need is optional and left out", n.Name))
 		case n.How == chart.Container && !chart.CanRunInCluster(n.Type):
 			problems = append(problems, fmt.Sprintf("needs.%s: Differently has no container for %s; give existing:", n.Name, n.Type))
 		case n.How == chart.Existing && strings.HasPrefix(n.Existing, "secret:"):
 			problems = append(problems, fmt.Sprintf("needs.%s.existing: a stored secret can be written to the server and never read back, so apply cannot copy it into the cluster. Use env:NAME or file:/path", n.Name))
+		case n.How == chart.Existing && n.Bucket != nil:
+			refs := n.Bucket.References()
+			for _, field := range sortedKeysOf(refs) {
+				if strings.HasPrefix(refs[field], "secret:") {
+					problems = append(problems, fmt.Sprintf("needs.%s.existing.%s: a stored secret can be written to the server and never read back, so apply cannot copy it into the cluster. Use env:NAME or file:/path", n.Name, field))
+				}
+			}
 		}
 	}
 	for _, k := range w.dep.Keys {
@@ -366,6 +371,10 @@ func (w *stackWork) describe(where string, values map[string]string, pending map
 		what := strings.TrimSpace(n.Type + " " + n.Version)
 		switch n.How {
 		case chart.Existing:
+			if b := n.Bucket; b != nil {
+				lines = append(lines, fmt.Sprintf("%s: your own bucket %s at %s, its keys read from %s and %s; nothing is created", n.Name, b.Bucket, b.Endpoint, b.AccessKey, b.SecretKey))
+				continue
+			}
 			lines = append(lines, fmt.Sprintf("%s: your own %s, its connection read from %s; nothing is created", n.Name, what, n.Existing))
 		case chart.Container:
 			lines = append(lines, fmt.Sprintf("%s: %s in a container in the cluster, for trying the application out: one pod, no backups", n.Name, what))
@@ -1034,6 +1043,13 @@ func wantsCertificate(p *chart.Deployment) map[string]bool {
 
 // existingConnection reads the connection of a need the person runs.
 func existingConnection(n chart.NeedUse) (chart.Connection, error) {
+	if n.Bucket != nil {
+		c, err := n.Bucket.Connection(readCredential)
+		if err != nil {
+			return chart.Connection{}, fmt.Errorf("needs.%s.%w", n.Name, err)
+		}
+		return c, nil
+	}
 	raw, err := readCredential(n.Existing)
 	if err != nil {
 		return chart.Connection{}, fmt.Errorf("needs.%s.existing: %w", n.Name, err)
@@ -1162,14 +1178,14 @@ func runContainerNeed(ctx context.Context, w *stackWork, n chart.NeedUse, say fu
 		return chart.Connection{}, fmt.Errorf("needs.%s: %w", n.Name, err)
 	}
 	say("Running %s as a container (%s)", n.Name, c.Workload)
-	if n.Type == "mysql" && have == nil {
+	if chart.ContainerHoldsData(n.Type) && have == nil {
 		// Its disk is a volume claim that names no class.
 		ok, err := defaultStorageClass(ctx, w.kube)
 		if err != nil {
 			return chart.Connection{}, err
 		}
 		if !ok {
-			return chart.Connection{}, fmt.Errorf("needs.%s: the cluster has no default StorageClass, so the database's disk would never be created. kubectl --context %s get storageclass lists them; mark one default (kubectl patch storageclass NAME -p '{\"metadata\":{\"annotations\":{\"storageclass.kubernetes.io/is-default-class\":\"true\"}}}'), or give existing: with a database you run", n.Name, w.kube)
+			return chart.Connection{}, fmt.Errorf("needs.%s: the cluster has no default StorageClass, so its disk would never be created. kubectl --context %s get storageclass lists them; mark one default (kubectl patch storageclass NAME -p '{\"metadata\":{\"annotations\":{\"storageclass.kubernetes.io/is-default-class\":\"true\"}}}'), or give existing: with one you run", n.Name, w.kube)
 		}
 	}
 	// Written whenever the password was made in this run, so the one in

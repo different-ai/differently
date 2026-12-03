@@ -12,6 +12,11 @@ import (
 const (
 	mysqlImage = "mysql:8.4"
 	redisImage = "redis:7-alpine"
+	// Versity Gateway, Apache-2.0: one process that serves the S3 API over a
+	// folder, with one access key. Pinned by version and by the digest of its
+	// multi-architecture manifest.
+	objectStorageImage = "versity/versitygw:v1.11.0@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5"
+	objectStoragePort  = 7070
 )
 
 // InCluster is a need run as a container beside the application: the
@@ -31,7 +36,15 @@ type InCluster struct {
 }
 
 // CanRunInCluster reports whether Differently has a container for the type.
-func CanRunInCluster(needType string) bool { return needType == "mysql" || needType == "redis" }
+func CanRunInCluster(needType string) bool {
+	return needType == "mysql" || needType == "redis" || needType == ObjectStorage
+}
+
+// ContainerHoldsData reports whether the type's container keeps data on a
+// volume: it needs a disk from the cluster's default StorageClass.
+func ContainerHoldsData(needType string) bool {
+	return needType == "mysql" || needType == ObjectStorage
+}
 
 // RunInCluster builds the container for one need. The caller makes the
 // password once and keeps it.
@@ -141,6 +154,53 @@ func RunInCluster(stack, need, needType, namespace, password string) (InCluster,
 				}},
 			},
 			Connection: Connection{URL: fmt.Sprintf("redis://:%s@%s:6379", password, host), Host: host, Port: 6379, Password: password},
+		}, nil
+	case ObjectStorage:
+		// The gateway serves each folder of its data folder as a bucket, to
+		// the one access key it is started with and to nobody else: a request
+		// that is not signed with it is refused. The access key's name is the
+		// container's, and its secret half is the Secret's password. The
+		// bucket is the folder an init container makes; both mount a folder of
+		// the disk, so the disk's own lost+found is not served as a bucket.
+		mounts := []any{map[string]any{"name": "data", "mountPath": "/data", "subPath": "buckets"}}
+		container := map[string]any{
+			"name": "object-storage", "image": objectStorageImage,
+			"args":  []any{"--health", "/health", "posix", "/data"},
+			"ports": []any{map[string]any{"name": "s3", "containerPort": objectStoragePort}},
+			"env": []any{
+				map[string]any{"name": "ROOT_ACCESS_KEY", "value": name},
+				map[string]any{"name": "ROOT_SECRET_KEY", "valueFrom": fromSecret},
+			},
+			"readinessProbe": map[string]any{
+				"httpGet":       map[string]any{"path": "/health", "port": objectStoragePort},
+				"periodSeconds": 5, "failureThreshold": 30,
+			},
+			"volumeMounts": mounts,
+		}
+		template := pod(container)
+		template["spec"].(map[string]any)["initContainers"] = []any{map[string]any{
+			"name": "bucket", "image": objectStorageImage,
+			"command":      []any{"mkdir", "-p", "/data/" + name},
+			"volumeMounts": mounts,
+		}}
+		return InCluster{
+			Name: name, Workload: "statefulset/" + name, Secret: secret,
+			Objects: []map[string]any{
+				onlyTheNamespace(objectStoragePort),
+				service(objectStoragePort),
+				{"apiVersion": "apps/v1", "kind": "StatefulSet", "metadata": meta(), "spec": map[string]any{
+					"serviceName": name, "replicas": 1, "selector": selector, "template": template,
+					"volumeClaimTemplates": []any{map[string]any{
+						"metadata": map[string]any{"name": "data"},
+						"spec": map[string]any{"accessModes": []any{"ReadWriteOnce"},
+							"resources": map[string]any{"requests": map[string]any{"storage": "10Gi"}}},
+					}},
+				}},
+			},
+			Connection: Connection{
+				Endpoint: fmt.Sprintf("http://%s:%d", host, objectStoragePort), Bucket: name, Region: DefaultRegion, PathStyle: true,
+				AccessKey: name, SecretKey: password,
+			},
 		}, nil
 	}
 	return InCluster{}, fmt.Errorf("Differently has no container for %s; give existing, or use a chart that runs its own", needType)

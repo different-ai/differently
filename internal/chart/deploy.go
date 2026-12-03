@@ -103,7 +103,11 @@ type StackNeed struct {
 	Provider string `json:"provider,omitempty"`
 	// Existing is a credential reference to the connection of one that is
 	// already running. Nothing is created.
+	// For an objectStorage need it is written as a mapping instead, and is
+	// read into Bucket.
 	Existing string `json:"existing,omitempty"`
+	// Bucket is the bucket an objectStorage need's `existing` describes.
+	Bucket *Bucket `json:"-"`
 
 	Size               string `json:"size,omitempty"`
 	StorageGiB         int    `json:"storageGiB,omitempty"`
@@ -164,7 +168,10 @@ type NeedUse struct {
 	Version string `json:"version,omitempty"`
 	How     string `json:"how"`
 	// Existing is the credential reference when How is existing.
-	Existing string    `json:"existing,omitempty"`
+	Existing string `json:"existing,omitempty"`
+	// Bucket is the customer's own bucket when How is existing and the need
+	// is object storage. Its two keys are references.
+	Bucket   *Bucket   `json:"bucket,omitempty"`
 	Settings StackNeed `json:"settings,omitempty"`
 }
 
@@ -307,18 +314,29 @@ func (d *Description) Plan(name string, s Stack) *Deployment {
 			use.How = Unused
 		case def.Type == "sandboxes":
 			use.How = Managed
-			if ask.Provider != "" || ask.Existing != "" || ask.hasSettings() {
+			if ask.Provider != "" || ask.Existing != "" || ask.Bucket != nil || ask.hasSettings() {
 				bad("needs.%s: sandboxes come from this installation; there is nothing to choose", n)
 			}
-		case ask.Existing != "":
-			use.How, use.Existing = Existing, ask.Existing
+		case def.Optional && !asked && !required[n]:
+			use.How = Unused
+		case ask.Existing != "" || ask.Bucket != nil:
+			use.How, use.Existing, use.Bucket = Existing, ask.Existing, ask.Bucket
 			if ask.Provider != "" {
 				bad("needs.%s: give existing or provider, not both", n)
 			}
 			if ask.hasSettings() {
 				bad("needs.%s: size, storage, backups and the like belong to one Differently creates; an existing one keeps its own", n)
 			}
-			if !IsReference(ask.Existing) {
+			switch {
+			case def.Type == ObjectStorage && ask.Bucket == nil:
+				bad("needs.%s.existing: a bucket is not one URL; write a mapping with endpoint, bucket, region, accessKey and secretKey, the two keys as credential references (env:NAME or file:/path)", n)
+			case def.Type == ObjectStorage:
+				for _, problem := range ask.Bucket.problems() {
+					bad("needs.%s.existing.%s", n, problem)
+				}
+			case ask.Bucket != nil:
+				bad("needs.%s.existing: a %s is given as one credential reference to its connection URL (env:NAME or file:/path); the mapping form is for object storage", n, def.Type)
+			case !IsReference(ask.Existing):
 				bad("needs.%s.existing: give a credential reference to its connection (secret:NAME, env:NAME or file:/path), never the connection itself", n)
 			}
 		default:
@@ -332,7 +350,7 @@ func (d *Description) Plan(name string, s Stack) *Deployment {
 			switch use.How {
 			case Managed:
 			case Container:
-				if databaseTypes[def.Type] && s.Profile != "evaluation" {
+				if (databaseTypes[def.Type] || def.Type == ObjectStorage) && s.Profile != "evaluation" {
 					bad("needs.%s: a %s container is for the evaluation profile only: it has no backups and its data lives on one node. Use provider: managed, or existing", n, def.Type)
 				}
 				if ask.hasSettings() {
@@ -596,9 +614,11 @@ type Connection struct {
 	// What a sandboxes need hands out instead.
 	Key, Organization, Project, Template string
 
-	// What an objectStorage need hands out instead: a bucket that speaks
-	// the S3 protocol.
-	Endpoint, Bucket, Region, AccessKey, SecretKey string
+	// What an objectStorage need hands out instead: where the S3 API
+	// answers, the bucket, and the two keys of a credential for it.
+	Endpoint, Bucket, Region string
+	PathStyle                bool
+	AccessKey, SecretKey     string
 }
 
 // ParseConnection reads a connection URL such as
@@ -652,16 +672,9 @@ func (c Connection) Field(name string) (string, error) {
 		return c.Project, nil
 	case "template":
 		return c.Template, nil
-	case "endpoint":
-		return c.Endpoint, nil
-	case "bucket":
-		return c.Bucket, nil
-	case "region":
-		return c.Region, nil
-	case "accessKey":
-		return c.AccessKey, nil
-	case "secretKey":
-		return c.SecretKey, nil
+	}
+	if v, ok := c.objectStorageField(name); ok {
+		return v, nil
 	}
 	return "", fmt.Errorf("a need gives no %s", name)
 }
@@ -683,6 +696,8 @@ func (p *Deployment) HelmValues(connections map[string]Connection) (map[string]a
 				value = c.Port
 			case "tls":
 				value = c.TLS
+			case "pathStyle":
+				value = c.PathStyle
 			default:
 				s, err := c.Field(v.Field)
 				if err != nil {

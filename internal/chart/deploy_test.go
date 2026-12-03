@@ -431,7 +431,7 @@ func TestAnObjectStorageNeedIsDescribed(t *testing.T) {
 		{"a key as a chart value", head + "    S3_SECRET_KEY: {need: files, field: secretKey}\nvalues:\n  storage.accessKey: {need: files, field: accessKey}\n" + tail,
 			"values.storage.accessKey: a need's accessKey carries a password"},
 		{"the whole connection", head + "    S3_URL: {need: files}\n" + tail,
-			"secret.keys.S3_URL: an objectStorage need gives endpoint, bucket, region, accessKey or secretKey"},
+			"secret.keys.S3_URL: object storage has no single connection URL; name a field"},
 		{"a bucket of a database", head + "    DATABASE_URL: {need: files, field: secretKey}\n    X: {need: db, field: bucket}\nneeds:\n  files: {type: objectStorage}\n  db: {type: mysql, version: \"8.4\"}\nupdate:\n  from: \">=1.0.0\"\n  migration: {rolling: true, reversible: false}\n",
 			"secret.keys.X: only an objectStorage need gives bucket"},
 	} {

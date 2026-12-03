@@ -237,15 +237,14 @@ func Parse(b []byte) (*Description, error) {
 // The need types a recipe exists or is planned for, and the profile names a
 // stack may ask for.
 var (
-	needTypes     = map[string]bool{"mysql": true, "postgres": true, "redis": true, "sandboxes": true, "objectStorage": true}
+	needTypes     = map[string]bool{"mysql": true, "postgres": true, "redis": true, "sandboxes": true, ObjectStorage: true}
 	databaseTypes = map[string]bool{"mysql": true, "postgres": true}
 	profileNames  = map[string]bool{"evaluation": true, "small": true, "production": true}
 	// What a need hands out. A source with no field is the whole connection.
-	needFields  = map[string]bool{"url": true, "host": true, "port": true, "database": true, "username": true, "password": true, "caCertificate": true, "tls": true, "key": true, "organization": true, "project": true, "template": true, "endpoint": true, "bucket": true, "region": true, "accessKey": true, "secretKey": true}
-	plainFields = map[string]bool{"host": true, "port": true, "database": true, "tls": true, "organization": true, "project": true, "template": true, "endpoint": true, "bucket": true, "region": true}
-	// What an objectStorage need hands out: a bucket that speaks the S3
-	// protocol, and the keys to it. It has no single connection URL.
-	storageFields = map[string]bool{"endpoint": true, "bucket": true, "region": true, "accessKey": true, "secretKey": true}
+	needFields = map[string]bool{"url": true, "host": true, "port": true, "database": true, "username": true, "password": true, "caCertificate": true, "tls": true, "key": true, "organization": true, "project": true, "template": true,
+		"endpoint": true, "bucket": true, "region": true, "pathStyle": true, "accessKey": true, "secretKey": true}
+	plainFields = map[string]bool{"host": true, "port": true, "database": true, "tls": true, "organization": true, "project": true, "template": true,
+		"endpoint": true, "bucket": true, "region": true, "pathStyle": true}
 
 	generateForm = regexp.MustCompile(`^(\d+)-bytes$`)
 	fromForm     = regexp.MustCompile(`^>=\s*(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?$`)
@@ -385,18 +384,17 @@ func (d *Description) Validate(chartVersion string) []string {
 				add("%s: an address gives url or host, not %s", where, s.Field)
 			}
 		case "need":
-			if _, ok := all.Needs[s.Need]; !ok {
+			n, ok := all.Needs[s.Need]
+			if !ok {
 				add("%s: there is no need %s", where, s.Need)
+			}
+			// Object storage has fields of its own and no URL form.
+			if problem := objectStorageSource(n.Type, ok, s.Field); problem != "" {
+				add("%s: %s", where, problem)
+				break
 			}
 			if s.Field != "" && !needFields[s.Field] {
 				add("%s: a need does not give %s", where, s.Field)
-			}
-			switch n, ok := all.Needs[s.Need]; {
-			case !ok:
-			case n.Type == "objectStorage" && !storageFields[s.Field]:
-				add("%s: an objectStorage need gives endpoint, bucket, region, accessKey or secretKey; name one with field", where)
-			case n.Type != "objectStorage" && storageFields[s.Field]:
-				add("%s: only an objectStorage need gives %s", where, s.Field)
 			}
 			if !secret && !plainFields[s.Field] {
 				what := s.Field
@@ -485,6 +483,10 @@ func (d *Description) Validate(chartVersion string) []string {
 			used = used || s.Need == name
 		}
 		if !used {
+			if all.Needs[name].Type == ObjectStorage {
+				add("needs.%s: nothing takes its bucket; add, for example, S3_BUCKET: {need: %s, field: bucket} and a key for each of endpoint, accessKey and secretKey", name, name)
+				continue
+			}
 			add("needs.%s: no Secret key takes its connection; add one, for example DATABASE_URL: {need: %s}", name, name)
 		}
 	}
