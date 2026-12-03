@@ -106,12 +106,13 @@
             <form id="openwork-form" hidden>
               <p>Install OpenWork Den beside Differently on <strong id="openwork-target"></strong>. Use a separate namespace and a reachable MySQL database.</p>
               <label>First administrator email <input name="adminEmail" type="email" required /></label>
-              <label>OpenWork chart version <input name="version" placeholder="0.17.1" required /></label>
+              <label>OpenWork chart version <input name="version" placeholder="0.18.75" required /></label>
               <details>
                 <summary>Kubernetes prerequisites and settings</summary>
                 <label>Image version override <input name="imageVersion" placeholder="Use version pinned by chart" /></label>
                 <label>Namespace <input name="namespace" value="openwork-ee" required /></label>
                 <label>Credentials Secret <input name="secrets" value="openwork-credentials" required /></label>
+                <label>Image pull Secret <input name="imagePullSecret" placeholder="If needed for private images" /></label>
                 <div id="openwork-local-fields">
                   <label>Local web port <input name="localWebPort" type="number" min="1024" max="65535" value="18480" required /></label>
                   <label>Local API port <input name="localAPIPort" type="number" min="1024" max="65535" value="18481" required /></label>

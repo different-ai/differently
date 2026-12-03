@@ -15,6 +15,12 @@ viewer streamed it, and OpenWork's `proof:live` passed through the gateway,
 pause and resume included. The runner fell back to its own provider when the
 gateway could not start a computer.
 
+## Deploy Den with the product CLI
+
+The [OpenWork 0.18.75 walkthrough](../../examples/stacks/openwork/install/local/README.md) installs the published Den Web and Den API with `differently diff` and `differently apply`, runs the MySQL migration, and opens first-administrator setup on loopback. This path supports an existing Kubernetes context, including EKS. The acceptance run used kind and verified local administrator sign-in. EKS was not exercised.
+
+The 0.18.75 chart predates the Workbot runner settings described below. The application-side sandbox acceptance used OpenWork's provider package and a real Differently/OpenSandbox pool. For a Workbot conversation, use a runner and chart build with the organization feature and Differently settings.
+
 ## Self-host OpenWork Den from the install wizard
 
 After Differently deploys to a Google Cloud or Azure Kubernetes cluster, open
@@ -25,7 +31,7 @@ override for a matching OpenWork build. Choose a release that supports
 [first-administrator setup](https://github.com/different-ai/openwork/blob/dev/packages/docs/self-host/deploy-to-your-cloud/first-administrator.mdx).
 
 Use the [OpenWork self-hosting guide](https://github.com/different-ai/openwork/blob/dev/packages/docs/start-here/self-host.mdx)
-to prepare MySQL and the credentials Secret. **Deploy OpenWork** is opt-in.
+to prepare MySQL and the credentials Secret. Sign Helm in to the chart registry. If the nodes need registry credentials for the private images, enter the name of an existing image pull Secret in the OpenWork namespace under **Kubernetes prerequisites and settings**. **Deploy OpenWork** is opt-in.
 By default the chart creates internal services and the CLI forwards Den Web
 and Den API to `127.0.0.1`. Keep the wizard open and follow the local
 **Open administrator setup** link. Use the nominated email and the one-time
