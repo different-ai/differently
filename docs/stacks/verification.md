@@ -207,8 +207,9 @@ default annotation off one class to see it.
 
 ## 6. A managed database
 
-Change the entry to `profile: small`. The cluster's network is read from the
-cloud, so nothing about it goes in the file.
+Change the entry to `profile: small`. For a cluster created with
+`differently cloud apply`, the managed need uses the cluster's recorded network
+outputs. For an existing cluster, the cloud CLI discovers its network.
 
 ```bash
 /tmp/differently diff -f differently.yaml
@@ -242,10 +243,10 @@ Cost while it exists, on top of the cluster: AWS about $0.07 an hour
 about $0.06 (`db-custom-1-3840` and a forwarding rule); Azure about $0.08
 (`B_Standard_B2s` and a private endpoint).
 
-Untested, and the likeliest to fail:
+Checks that still need a real cloud account include the following.
 
-- Reading the network of a Google Cloud or Azure cluster (`gcloud container
-  clusters describe`, `az aks show`) has no test, not even against a fake.
+- Verify network discovery for an existing Google Cloud or Azure cluster.
+  Local tests cover reading the recorded GKE and AKS network outputs.
 - On AWS, that every node security group is found by the tag
   `kubernetes.io/cluster/<name>` on the instances.
 - Whether the application's database client asks for TLS when the database
@@ -255,8 +256,9 @@ Untested, and the likeliest to fail:
   run it again. Two stacks with a database in one resource group share the
   cluster's private DNS zone only when `differently cloud apply` created the
   cluster; on a cluster made some other way they still collide on it.
-- Redis: only AWS has a recipe, and whether ElastiCache accepts its settings
-  at create was never tried.
+- Create the Redis recipe on each cloud and connect from the application.
+  The recipes target ElastiCache on AWS, Memorystore for Valkey on Google
+  Cloud, and Azure Managed Redis. This release exercised them locally.
 
 ## 7. Rotation, an update, a failed migration
 
