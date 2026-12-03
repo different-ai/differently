@@ -8,6 +8,13 @@ All notable changes are recorded here. The format follows
 
 ## [0.1.0-rc.4] — release candidate
 
+### Added
+
+- Install OpenWork Den 0.18.75 from its official chart and private images on an existing Kubernetes context. The release-specific walkthrough covers MySQL, first-administrator sign-in and a repeat deployment.
+- Supply application endpoints from a Cloudflare Worker, a SQLite-backed Durable Object or a Vercel Function through the stack's normal review and apply commands.
+- Review authoritative DNS changes on Cloudflare, Vercel, AWS Route 53, Google Cloud DNS and Azure DNS. An application stack can also manage outbound Kubernetes NetworkPolicy rules for selected pods or a namespace.
+- The installation summary shows pool health, occupied slots, running allocations and estimated hourly cost. Expand the summary for usage details, price coverage and observations over time.
+
 ### Fixed
 
 - Stack upgrades use the chart from the selected repository and refuse prerelease downgrades across irreversible migrations.
