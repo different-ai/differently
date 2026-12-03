@@ -335,7 +335,10 @@ after each level is exactly what the console writes.
 The application is a release: the vendor's Helm chart, published to an OCI
 registry, with one small description file inside it, `stack.yaml`, whose
 keys are the defaults of the customer's `stacks` entry. It declares each
-need by its role, and the two chart values that connect it:
+need by its role, the chart value that switches off the chart's own copy,
+and which key of the chart's one Secret takes which part of a connection.
+The chart contract ([different-ai/differently#249](https://github.com/different-ai/differently/pull/249))
+is the reference for every field; this is the part a recipe meets:
 
 ```yaml
 # stack.yaml, inside the vendor's chart
@@ -343,23 +346,23 @@ needs:
   database:
     type: mysql
     version: "8.4"
-    bundled: mysql.enabled               # the chart value that switches the bundled one off
-    secret: database.existingSecret      # the chart value that takes the Secret's name
+    bundled: {value: mysql.enabled}      # the chart's switch for its own copy
   cache:
     type: redis
-    bundled: redis.enabled
-    secret: cache.existingSecret
-    part: cache                          # exists only when this optional part is on
+    optional: true                       # needed only by the sizes and parts that say so
+    bundled: {value: redis.enabled}
+secret:
+  value: secret.existingSecret           # the chart value that takes the Secret's name
+  keys:
+    DATABASE_URL: {need: database}       # the connection URL
+    REDIS_HOST:   {need: cache, field: host}
 inputs:
-  address:    {help: "Where people open OpenWork", required: true}
-  adminEmail: {help: "The first administrator", required: true}
+  adminEmail: {description: "The first administrator"}
 profiles:                                # only the vendor's own sizes: replicas and limits
-  production: {values: values.production.yaml}
+  production: {values: {den.replicas: 3}, needs: [cache]}
 update:
   from: ">=0.18.0"
-  migration: {hook: pre-upgrade, rolling: false, reversible: false}
-  snapshot: [database]
-  rollback: images
+  migration: {rolling: false, reversible: false}
 ```
 
 The vendor says what the application needs and never how large or how
@@ -438,9 +441,10 @@ chart bundles, preselected by `evaluation`) or a named provider
 such as `planetscale`; that provider's recipe and overrides then apply.
 
 The rest of a stack entry is not about needs: `parts` turns on optional
-parts the vendor declares, `values` sets a variable to a string or to
-`{from: secret:NAME}`, and `files` adds the customer's own Helm values
-files, applied last. None of them can change a recipe's fixed settings.
+parts the vendor declares, `values` sets chart values by dotted path (plain
+values, never a secret), `secrets.<KEY>` gives a Secret key the vendor left
+to the customer as `secret:NAME`, `env:NAME` or `file:/path`, and `files`
+adds the customer's own Helm values files, merged last. None of them can change a recipe's fixed settings.
 
 There is deliberately no fourth level. A setting that is neither an override
 nor reachable by replacing the need is not available. Someone who needs it
@@ -788,16 +792,16 @@ fails it. It does not exist.
    `caCertificate`, `tls`. A managed database, the bundled one and an
    `existing:` reference are indistinguishable from here on.
 3. **Differently stores them.** The values go to the target's secret store
-   (Secrets Manager, Secret Manager or Key Vault) and to a Kubernetes Secret
-   named for the stack and the need, such as `openwork-database`, with one
-   key per output. With `delivery: external-secrets`, Differently writes
-   only the cloud secret and an `ExternalSecret` that produces the same
-   Kubernetes Secret, so the cluster never receives a value from the
-   person's machine.
-4. **Differently sets two chart values per need**, the ones `stack.yaml`
-   names: the bundled dependency off (`mysql.enabled: false`) and the
-   Secret's name (`database.existingSecret: openwork-database`). Which
-   variable each service reads from which key is the chart's business.
+   (Secrets Manager, Secret Manager or Key Vault) and into the one
+   Kubernetes Secret the chart reads, under the keys `stack.yaml` maps
+   (`secret.keys`): a whole connection URL, or one field of it. With
+   `delivery: external-secrets`, Differently writes only the cloud secret
+   and an `ExternalSecret` that produces the same Kubernetes Secret, so the
+   cluster never receives a value from the person's machine.
+4. **Differently sets the chart values `stack.yaml` names**: each need's
+   bundled copy off (`mysql.enabled: false`) and the Secret's name
+   (`secret.existingSecret`). Which variable each service reads from which
+   key is the chart's business.
 
 The two lifecycles are separate, and the diff shows which one a change
 belongs to:
@@ -823,12 +827,12 @@ stack/openwork
 
 ## What a recipe owes an update
 
-A release says what its update needs in `stack.yaml`: `update: {migration:
-{hook: pre-upgrade, …}, snapshot: [database], rollback: images}`. Two
-things in that are the recipe's to supply.
+A release says what its update needs in `stack.yaml`: `update: {from,
+migration: {rolling, reversible}}`. The check finds the migration job
+itself, and a snapshot before an update is always taken, so neither is
+declared. Two things are the recipe's to supply.
 
-**A snapshot before a migration.** For every need named under
-`update.snapshot`, apply runs the recipe's `snapshot` operation after the
+**A snapshot before a migration.** For every database need, apply runs the recipe's `snapshot` operation after the
 checks and before the Helm upgrade whose hook migrates, waits for it to complete, and
 names it in the report: "Snapshot `acme-openwork-mysql-0-18-47-20261202`
 taken before migrating." The step can be skipped only in `evaluation`. If
@@ -845,8 +849,8 @@ the snapshot fails, the update stops with nothing changed.
 | The bundled MySQL | `mysqldump --single-transaction` in a one-time job, to a second volume claim (design; the option is [documented](https://dev.mysql.com/doc/refman/8.4/en/mysqldump.html), its limits with schema changes were not read) | The same server, by loading the dump |
 | `existing:` | None. Differently cannot snapshot what it did not create. | The update says so and asks for confirmation that a backup exists. |
 
-**A restore procedure.** Rolling back data is never automatic. `rollback:
-images` means a failed update returns the containers to the previous
+**A restore procedure.** Rolling back data is never automatic. A failed
+update returns the containers to the previous
 version and leaves the database as the migration left it. If the data must
 go back too, a person does it, and the recipe's `restore` text is what they
 are given, with the snapshot's name filled in. On five of the six managed
