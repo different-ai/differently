@@ -255,7 +255,7 @@ func Parse(b []byte) (*Description, error) {
 // The need types a recipe exists or is planned for, and the profile names a
 // stack may ask for.
 var (
-	needTypes     = map[string]bool{"mysql": true, "postgres": true, "redis": true, "sandboxes": true, ObjectStorage: true}
+	needTypes     = map[string]bool{"mysql": true, "postgres": true, "redis": true, "sandboxes": true, ObjectStorage: true, CloudflareWorker: true, VercelFunction: true}
 	databaseTypes = map[string]bool{"mysql": true, "postgres": true}
 	profileNames  = map[string]bool{"evaluation": true, "small": true, "production": true}
 	// What a need hands out. A source with no field is the whole connection.
@@ -385,9 +385,9 @@ func (d *Description) Validate(chartVersion string) []string {
 		n := all.Needs[name]
 		switch {
 		case n.Type == "":
-			add("needs.%s.type: say what it is: mysql, postgres, redis, objectStorage or sandboxes", name)
+			add("needs.%s.type: say what it is: mysql, postgres, redis, objectStorage, sandboxes, cloudflareWorker or vercelFunction", name)
 		case !needTypes[n.Type]:
-			add("needs.%s.type: %q is not one of mysql, postgres, redis, objectStorage, sandboxes", name, n.Type)
+			add("needs.%s.type: %q is not one of mysql, postgres, redis, objectStorage, sandboxes, cloudflareWorker, vercelFunction", name, n.Type)
 		case databaseTypes[n.Type] && n.Version == "":
 			add("needs.%s.version: say which %s version the application is tested with", name, n.Type)
 		}
@@ -426,6 +426,12 @@ func (d *Description) Validate(chartVersion string) []string {
 			n, ok := all.Needs[s.Need]
 			if !ok {
 				add("%s: there is no need %s", where, s.Need)
+			}
+			if ok && IsEdgeNeed(n.Type) {
+				if s.Field != "url" {
+					add("%s: a %s gives its HTTP endpoint with field: url", where, n.Type)
+				}
+				break
 			}
 			// Object storage has fields of its own and no URL form.
 			if problem := objectStorageSource(n.Type, ok, s.Field); problem != "" {
@@ -595,6 +601,8 @@ func (d *Description) Validate(chartVersion string) []string {
 		case used:
 		case sandboxes:
 			add("needs.%s: no Secret key takes its key; add one, for example DIFFERENTLY_API_KEY: {need: %s, field: key}", name, name)
+		case IsEdgeNeed(all.Needs[name].Type):
+			add("needs.%s: give its endpoint to a chart value or Secret key with {need: %s, field: url}", name, name)
 		case all.Needs[name].Type == ObjectStorage:
 			add("needs.%s: nothing takes its bucket; add, for example, S3_BUCKET: {need: %s, field: bucket} and a key for each of endpoint, accessKey and secretKey", name, name)
 		default:

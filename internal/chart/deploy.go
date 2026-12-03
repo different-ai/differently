@@ -99,6 +99,9 @@ func (s Stack) RegistryHost() string {
 
 // StackNeed changes how one need is met.
 type StackNeed struct {
+	Cloudflare *Cloudflare `json:"cloudflare,omitempty"`
+	Vercel     *Vercel     `json:"vercel,omitempty"`
+
 	// Provider is managed (the cloud's own service) or container (in the
 	// cluster). Empty takes the profile's default.
 	Provider string `json:"provider,omitempty"`
@@ -344,6 +347,9 @@ func (d *Description) Plan(name string, s Stack) *Deployment {
 		def := eff.Needs[n]
 		ask, asked := s.Needs[n]
 		use := NeedUse{Name: n, Type: def.Type, Version: def.Version, Settings: ask}
+		if !IsEdgeNeed(def.Type) && (ask.Cloudflare != nil || ask.Vercel != nil) {
+			bad("needs.%s: cloudflare and vercel settings belong to an edge need", n)
+		}
 		if def.Type != "sandboxes" && ask.hasSandboxSettings() {
 			bad("needs.%s: organization, project, template and url belong to a sandboxes need; this one is %s", n, def.Type)
 		}
@@ -352,6 +358,13 @@ func (d *Description) Plan(name string, s Stack) *Deployment {
 			// Left out, whatever its type: an application that runs
 			// without sandboxes of its own is deployed without them.
 			use.How = Unused
+		case IsEdgeNeed(def.Type):
+			var err error
+			use.How, err = ask.edgeProvider(def.Type)
+			use.Existing = ask.Existing
+			if err != nil {
+				bad("needs.%s: %s", n, err)
+			}
 		case def.Type == "sandboxes":
 			use.How = Provided
 			if ask.Provider != "" || ask.Existing != "" || ask.Bucket != nil || ask.hasSettings() {
