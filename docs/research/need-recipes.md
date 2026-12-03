@@ -648,22 +648,33 @@ Two gaps:
 Terraform brings four things a person usually has to learn. The design is
 that they never have to.
 
-**The tool and its licence.** Differently generates standard files that run
-on either tool, and prefers OpenTofu when it runs the tool itself.
+**The tool.** OpenTofu or Terraform is a prerequisite, installed by the
+person like `helm` and the cloud CLIs. Differently generates standard files
+that work with both, uses whichever is installed, and neither downloads nor
+ships either one. The licences, as background:
 
 | | Licence | |
 | --- | --- | --- |
 | OpenTofu | MPL-2.0, a CNCF Sandbox project | 1.13.11. [Verified](https://github.com/opentofu/opentofu/releases/latest) |
 | Terraform | Business Source License 1.1 since 1.6.0, licensor IBM. Use is allowed except offering it to others in competition with IBM's paid versions. | 1.17.3. [Verified](https://github.com/hashicorp/terraform/blob/main/LICENSE) |
 
-The owner accepts both. Differently requires 1.11 or later of either, the
-first with write-only arguments on both ([OpenTofu](https://github.com/opentofu/opentofu/blob/main/website/docs/language/ephemerality/write-only-attributes.mdx)).
-It uses `tofu` when it is on the path, else `terraform`, and says which. If
-neither is there, it offers to fetch the pinned OpenTofu release into the
-cache, checking the release's checksums and signature first; nothing is
-installed system-wide. The generated folder carries a `.terraform.lock.hcl`
-that pins every provider's version and checksums, so two people get the
-same providers.
+Differently redistributes neither, so neither licence's terms on
+distribution apply to it. It requires 1.11 or later of either, the first
+with write-only arguments on both ([OpenTofu](https://github.com/opentofu/opentofu/blob/main/website/docs/language/ephemerality/write-only-attributes.mdx)).
+
+- **Detected.** `tofu` or `terraform` on the path. When both are installed,
+  a setting chooses (proposed: `DIFFERENTLY_TERRAFORM=tofu|terraform`, and
+  `terraform:` in the setup file for a team's choice). The plan's heading
+  says which tool and version ran.
+- **Reported by `differently doctor`**, with the supported range: "OpenTofu
+  1.13.11 (supported: 1.11 or later)", or the refusal with its fix,
+  "Neither `tofu` nor `terraform` is installed. Stacks with a managed
+  database need one, 1.11 or later: https://opentofu.org/docs/intro/install/".
+- **Needed only for what uses it.** A stack whose needs are all bundled or
+  `existing:` plans nothing in a cloud and does not ask for the tool.
+- **Providers are pinned.** The generated folder carries a
+  `.terraform.lock.hcl` with every provider's version and checksums, so two
+  people, or a person and a pipeline, get the same providers.
 
 **State.** One private bucket per target, created on the first apply with
 the cloud's own CLI and labelled like everything else. Each stack's state is
@@ -718,7 +729,8 @@ were not read here. That is why it is an opt-in for teams that already run
 it, not something Differently installs.
 
 In a pipeline the credentials come from the environment and no key is
-stored; `opentofu/setup-opentofu` v2 supplies the tool. Differently reads
+stored; the pipeline installs the tool itself, for example with
+`opentofu/setup-opentofu` v2. Differently reads
 the same variables the providers do and adds none of its own.
 
 **Google Cloud may keep Infrastructure Manager as the runner.** It is how
@@ -884,9 +896,9 @@ it.
     `existing:` works but gives up the recipe's management. Importing the
     new instance into the recipe's deployment (a Terraform
     import block) keeps it and is more to build.
-11. **Fetching the tool.** Offering to download OpenTofu is convenient and
-    means Differently fetches and runs a program. The alternative is to
-    stop and print the install command.
+11. **One lock file for two tools.** The two tools fetch providers from
+    different registries. Whether one generated `.terraform.lock.hcl` is
+    accepted unchanged by both was not checked.
 12. **The Google Cloud Redis recipe waits on a provider release.** Either it
     ships when `google_memorystore_auth_token` does, or it starts on
     Memorystore for Redis, whose AUTH string the provider already returns,
