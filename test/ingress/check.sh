@@ -4,7 +4,10 @@
 # ingress`, then a minimal application chart (test/ingress/chart) is
 # installed with only what Differently sets on every cloud alike (the class,
 # the issuer's annotation, the host and the TLS Secret) and is reached
-# through the ingress over HTTP and HTTPS.
+# through the ingress over HTTP and HTTPS. Then the other half: a stack
+# deployed with `differently apply`, whose chart only describes its ingress
+# values, gets the same class, issuer and certificate and is reached the
+# same way.
 #
 #   test/ingress/check.sh          create a kind cluster, check, delete it
 #   KEEP=1 test/ingress/check.sh   leave the cluster for a look around
@@ -19,6 +22,9 @@ cluster=${CLUSTER:-differently-ingress}
 http=${HTTP_PORT:-38080}
 https=${HTTPS_PORT:-38443}
 host=hello.differently.test
+stackhost=stack.differently.test
+port=${PORT:-18932}
+server_pid=
 work=$(mktemp -d)
 export KUBECONFIG="$work/kubeconfig"
 context=kind-$cluster
@@ -29,6 +35,7 @@ fail() {
 	exit 1
 }
 cleanup() {
+	[ -z "$server_pid" ] || kill "$server_pid" 2>/dev/null || true
 	if [ -z "${KEEP:-}" ]; then
 		kind delete cluster --name "$cluster" >/dev/null 2>&1 || true
 		rm -rf "$work"
@@ -37,9 +44,11 @@ cleanup() {
 	fi
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 step "build differently"
-(cd "$repo" && go build -o "$work/differently" ./cmd/differently)
+(cd "$repo" && go build -o "$work/differently" ./cmd/differently && go build -o "$work/differently-server" ./cmd/differently-server)
 differently="$work/differently"
 
 step "create kind cluster $cluster (node ports 30080 and 30443 on localhost:$http and :$https)"
@@ -111,4 +120,74 @@ step "a host no Ingress names is not served"
 status=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 --resolve "other.differently.test:$http:127.0.0.1" "http://other.differently.test:$http/")
 [ "$status" = 404 ] || fail "an unknown host answered $status, want 404"
 
-printf '\nPASS: ingress and certificates work on %s with no values that differ by cloud.\n' "$context"
+# The other half. The chart is test/stacks/hello with an Ingress whose
+# class, annotations and TLS are chart values, and a description that names
+# those values. Nothing in the setup file says a class or an issuer.
+step "a stack's chart describes its ingress values"
+cp -R "$repo/test/stacks/hello" "$work/stackchart"
+cp "$repo/test/ingress/stack/ingress.yaml" "$work/stackchart/templates/ingress.yaml"
+printf '\ningress:\n  className: ""\n  annotations: {}\n  tls: []\n  host: ""\n' >>"$work/stackchart/values.yaml"
+awk '{print} /^  publicUrl: \{address: web\}$/ {print "  ingress.host: {address: web, field: host}"}' "$repo/test/stacks/hello/stack.yaml" >"$work/stackchart/stack.yaml"
+grep -q "ingress.host" "$work/stackchart/stack.yaml" || fail "the test chart's description no longer has the line the ingress host goes after"
+printf '\ningress:\n  class: ingress.className\n  annotations: ingress.annotations\n  tls: ingress.tls\n' >>"$work/stackchart/stack.yaml"
+"$differently" chart check "$work/stackchart" | tail -3
+
+step "start a local control plane"
+if curl -fsS -o /dev/null --max-time 2 "http://127.0.0.1:$port/healthz" 2>/dev/null; then
+	fail "something already answers on 127.0.0.1:$port: set PORT to a free port"
+fi
+"$work/differently-server" --dev --data-dir "$work/data" --listen "127.0.0.1:$port" >"$work/server.log" 2>&1 &
+server_pid=$!
+i=0
+until [ -s "$work/data/token" ] && curl -fsS -o /dev/null "http://127.0.0.1:$port/healthz" 2>/dev/null; do
+	i=$((i + 1))
+	[ $i -lt 240 ] || fail "the control plane did not start"
+	kill -0 "$server_pid" 2>/dev/null || fail "the control plane stopped"
+	sleep 0.5
+done
+export DIFFERENTLY_URL=http://127.0.0.1:$port
+DIFFERENTLY_API_KEY=$(cat "$work/data/token")
+export DIFFERENTLY_API_KEY
+
+file=$work/differently.yaml
+# stackfile [extra lines of the stack]
+stackfile() {
+	{
+		printf 'version: 2\ninstallation: ingresscheck\nstacks:\n  hellostack:\n    context: %s\n    release: %s\n    profile: evaluation\n    inputs: {address: %s}\n' "$context" "$work/stackchart" "$stackhost"
+		for line in "$@"; do printf '    %s\n' "$line"; done
+	} >"$file"
+}
+
+step "a class the cluster does not have is refused before anything is installed"
+stackfile "ingress: {class: no-such-class}"
+out=$("$differently" diff -f "$file" 2>&1 || true)
+printf '%s\n' "$out"
+case $out in *"the cluster has no IngressClass no-such-class"*) ;; *) fail "diff did not refuse a class the cluster lacks" ;; esac
+[ -z "$(kubectl --context "$context" get namespace hellostack --ignore-not-found -o name)" ] || fail "diff created the namespace"
+
+step "differently apply deploys the stack with the cluster's class and issuer"
+stackfile
+"$differently" diff -f "$file"
+"$differently" apply -f "$file" >"$work/applied" 2>&1 || { cat "$work/applied"; fail "apply failed"; }
+cat "$work/applied"
+grep -q "listens on its nodes' ports 30080 and 30443" "$work/applied" || fail "apply did not say where the application is reached"
+ingress() { kubectl --context "$context" -n hellostack get ingress hellostack-web -o "jsonpath=$1"; }
+[ "$(ingress '{.spec.ingressClassName}')" = differently ] || fail "the stack's Ingress does not name class differently"
+[ "$(ingress '{.metadata.annotations.cert-manager\.io/cluster-issuer}')" = differently ] || fail "the stack's Ingress does not ask the issuer differently"
+[ "$(ingress '{.spec.tls[0].secretName}')" = hellostack-tls ] || fail "the stack's Ingress names no TLS Secret"
+[ "$(ingress '{.spec.tls[0].hosts[0]}')" = "$stackhost" ] || fail "the stack's certificate is not asked for $stackhost"
+kubectl --context "$context" -n hellostack wait certificate/hellostack-tls --for=condition=Ready --timeout=180s
+
+step "the stack answers through the ingress"
+case $(try --resolve "$stackhost:$http:127.0.0.1" "http://$stackhost:$http/") in *"Welcome to nginx"*) ;; *) fail "HTTP did not reach the stack" ;; esac
+case $(try -k --resolve "$stackhost:$https:127.0.0.1" "https://$stackhost:$https/") in *"Welcome to nginx"*) ;; *) fail "HTTPS did not reach the stack" ;; esac
+kubectl --context "$context" -n hellostack get secret hellostack-tls -o jsonpath='{.data.tls\.crt}' | base64 -d >"$work/stack.pem"
+openssl x509 -in "$work/stack.pem" -noout -text | grep -q "DNS:$stackhost" || fail "the stack's certificate is not for $stackhost"
+served=$(openssl s_client -connect "127.0.0.1:$https" -servername "$stackhost" </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256)
+[ -n "$served" ] && [ "$served" = "$(openssl x509 -in "$work/stack.pem" -noout -fingerprint -sha256)" ] || fail "the ingress does not serve the stack's certificate"
+echo "https://$stackhost/ reaches the stack with cert-manager's certificate"
+
+step "the same file again changes nothing"
+case $("$differently" diff -f "$file") in *matches*) ;; *) fail "a second diff still shows the stack" ;; esac
+
+printf '\nPASS: ingress and certificates work on %s with no values that differ by cloud, for a chart and for a stack.\n' "$context"

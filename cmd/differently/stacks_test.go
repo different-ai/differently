@@ -1035,3 +1035,15 @@ func TestAGeneratedKeyIsReplacedOnlyWhenTheChartSaysItMayBe(t *testing.T) {
 		t.Errorf("the record of generated keys = %q", got)
 	}
 }
+
+// The names `differently cloud ingress` gives a cluster are the names a
+// stack's Ingress asks for. The chart package cannot import this one, so
+// its defaults are a copy; this is what keeps the copy equal.
+func TestAStackAsksForTheNamesTheClusterWasGiven(t *testing.T) {
+	if chart.DefaultIngressClass != clusterIngressClass {
+		t.Errorf("a stack's Ingress names class %q and the cluster is given %q", chart.DefaultIngressClass, clusterIngressClass)
+	}
+	if chart.DefaultIssuer != clusterIssuer {
+		t.Errorf("a stack's Ingress asks issuer %q and the cluster is given %q", chart.DefaultIssuer, clusterIssuer)
+	}
+}
