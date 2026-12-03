@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -200,6 +201,24 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string) (*s
 	needLines, refused := w.needs.details()
 	if refused != nil {
 		return nil, nil, refused
+	}
+
+	// The image pull Secret: shown as made or changed, never its content.
+	if name := w.dep.PullSecret; name != "" {
+		_, config, err := pullSecret(w.dep.Namespace, w.name, s)
+		if err != nil {
+			return nil, nil, err
+		}
+		there, err := readSecret(ctx, w.kube, w.dep.Namespace, name)
+		if err != nil {
+			return nil, nil, err
+		}
+		switch {
+		case there == nil:
+			needLines = append([]string{fmt.Sprintf("image pull Secret %s: made for %s from registry.username and registry.password", name, s.RegistryHost())}, needLines...)
+		case !bytes.Equal(there[".dockerconfigjson"], config):
+			needLines = append([]string{fmt.Sprintf("image pull Secret %s: the sign-in to %s changed", name, s.RegistryHost())}, needLines...)
+		}
 	}
 
 	// What is there now.
@@ -513,14 +532,78 @@ func stackChart(ctx context.Context, file, root, name string, s chart.Stack) (st
 	if err := os.MkdirAll(into, 0o755); err != nil {
 		return "", err
 	}
+	pull := []string{"pull", s.Release, "--version", s.Version, "--untar", "--untardir", into}
+	if s.Registry != nil {
+		// Helm signs in with a registry file of its own for this one pull:
+		// the person's own Helm sign-ins are neither read nor changed, and
+		// the password reaches Helm on its standard input.
+		host, user, password, err := registrySignIn(s)
+		if err != nil {
+			return "", err
+		}
+		dir, err := os.MkdirTemp("", "differently-registry-*")
+		if err != nil {
+			return "", err
+		}
+		defer os.RemoveAll(dir)
+		config := filepath.Join(dir, "config.json")
+		if _, err := runInstallCommand(ctx, []byte(password), "helm", "registry", "login", host, "--username", user, "--password-stdin", "--registry-config", config); err != nil {
+			// Helm's own words are left out: they are about a credential.
+			return "", fmt.Errorf("helm could not sign in to %s with registry.username and registry.password: check both, and that the password may read packages there", host)
+		}
+		pull = append(pull, "--registry-config", config)
+	}
 	fmt.Fprintf(stackProgress, "Pulling %s %s\n", s.Release, s.Version)
-	if _, err := installExec(ctx, "pull the chart "+s.Release, nil, "helm", "pull", s.Release, "--version", s.Version, "--untar", "--untardir", into); err != nil {
+	if _, err := installExec(ctx, "pull the chart "+s.Release, nil, "helm", pull...); err != nil {
 		return "", err
 	}
 	if dir := pulledChart(into); dir != "" {
 		return dir, nil
 	}
 	return "", fmt.Errorf("helm pulled %s %s and left no chart in %s", s.Release, s.Version, into)
+}
+
+// registrySignIn reads a stack's registry sign-in from its references.
+func registrySignIn(s chart.Stack) (host, user, password string, err error) {
+	r := s.Registry
+	if host = s.RegistryHost(); host == "" {
+		return "", "", "", errors.New("registry.host: name the registry, such as ghcr.io; only an oci:// release says it by itself")
+	}
+	for _, f := range []struct {
+		field, ref string
+		into       *string
+	}{{"username", r.Username, &user}, {"password", r.Password, &password}} {
+		if !chart.IsReference(f.ref) || strings.HasPrefix(f.ref, "secret:") {
+			return "", "", "", fmt.Errorf("registry.%s: give a credential reference (env:NAME or file:/path), never the value", f.field)
+		}
+		v, err := readCredential(f.ref)
+		if err != nil {
+			return "", "", "", fmt.Errorf("registry.%s: %w", f.field, err)
+		}
+		if *f.into = strings.TrimSpace(v); *f.into == "" {
+			return "", "", "", fmt.Errorf("registry.%s: %s is empty", f.field, f.ref)
+		}
+	}
+	return host, user, password, nil
+}
+
+// pullSecret is the image pull Secret of a stack with a registry sign-in:
+// what the cluster's nodes present to the registry.
+func pullSecret(namespace, name string, s chart.Stack) (map[string]any, []byte, error) {
+	host, user, password, err := registrySignIn(s)
+	if err != nil {
+		return nil, nil, err
+	}
+	config, err := json.Marshal(map[string]any{"auths": map[string]any{host: map[string]any{
+		"username": user, "password": password,
+		"auth": base64.StdEncoding.EncodeToString([]byte(user + ":" + password)),
+	}}})
+	if err != nil {
+		return nil, nil, err
+	}
+	object := secretObject(namespace, name+"-pull", name, map[string][]byte{".dockerconfigjson": config})
+	object["type"] = "kubernetes.io/dockerconfigjson"
+	return object, config, nil
 }
 
 // pulledChart finds the chart helm untarred into dir: one folder, named
@@ -683,6 +766,23 @@ func deployStack(ctx context.Context, w *stackWork) error {
 	if err := kubectlApply(ctx, "create the namespace "+p.Namespace, w.kube,
 		map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": p.Namespace}}); err != nil {
 		return err
+	}
+
+	if p.PullSecret != "" {
+		object, config, err := pullSecret(p.Namespace, w.name, w.stack)
+		if err != nil {
+			return err
+		}
+		there, err := readSecret(ctx, w.kube, p.Namespace, p.PullSecret)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(there[".dockerconfigjson"], config) {
+			say("Writing image pull Secret %s", p.PullSecret)
+			if err := kubectlApply(ctx, "write the image pull Secret "+p.PullSecret, w.kube, object); err != nil {
+				return err
+			}
+		}
 	}
 
 	// A snapshot of each managed database, before anything of this update

@@ -14,6 +14,11 @@ stacks:
   openwork:
     release: oci://ghcr.io/different-ai/charts/openwork-ee
     version: 0.18.46
+    # The chart and its images are private: a GitHub login and a token that
+    # may read packages, each in an environment variable.
+    registry:
+      username: env:OPENWORK_REGISTRY_USERNAME
+      password: env:OPENWORK_REGISTRY_TOKEN
     target: gcp-prod
     profile: small
     inputs:

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"sigs.k8s.io/yaml"
@@ -52,6 +53,8 @@ const (
 	releaseName = "check"
 	// secretName stands for the Secret Differently writes before Helm runs.
 	secretName = "differently-check"
+	// pullSecretName stands for the image pull Secret Differently writes.
+	pullSecretName = "differently-check-pull"
 )
 
 // Options are what one check reads.
@@ -352,6 +355,7 @@ func (k *checker) withDescription() {
 			}
 		}
 		k.secret(p.label, eff, objects, ws)
+		k.pullSecrets(p.label, ws)
 		k.bundledLeft(p.label, ws)
 		k.migration(p.label, ws, eff)
 		k.health(p.label, ws)
@@ -412,6 +416,9 @@ func (k *checker) values(eff *Description, profile string, parts []string, on st
 	}
 	if pathForm.MatchString(d.Secret.Value) {
 		setPath(values, d.Secret.Value, secretName)
+	}
+	if pathForm.MatchString(d.PullSecrets.Value) {
+		setPath(values, d.PullSecrets.Value, []any{map[string]any{"name": pullSecretName}})
 	}
 	return values, traces
 }
@@ -565,9 +572,24 @@ func (k *checker) secret(label string, eff *Description, objects []object, ws []
 			}
 		}
 		for _, name := range w.PullSecrets {
-			if !rendered[name] {
+			if !rendered[name] && name != pullSecretName {
 				k.c.note(1, label, "%s pulls its images with Secret %s, which the chart does not create", w, name)
 			}
+		}
+	}
+}
+
+// pullSecrets checks the chart value the description names for image pull
+// Secrets: given a name, every pod must carry it, hooks and tests
+// included. A pod without it cannot pull from a private registry, and the
+// install stops at that pod.
+func (k *checker) pullSecrets(label string, ws []workload) {
+	if !pathForm.MatchString(k.d.PullSecrets.Value) {
+		return
+	}
+	for _, w := range ws {
+		if !slices.Contains(w.PullSecrets, pullSecretName) {
+			k.c.problem(6, label, "pullSecrets.value: %s does not take its image pull Secrets from the chart value %s, so it could not pull from a private registry", w, k.d.PullSecrets.Value)
 		}
 	}
 }
