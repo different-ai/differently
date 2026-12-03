@@ -338,6 +338,14 @@ func (e *Engine) Secret(ctx context.Context, req Request, ref string) (string, e
 		}
 		return strings.TrimRight(string(stdout), "\r\n"), nil
 	}
+	if name, ok := strings.CutPrefix(ref, azureSecretPrefix); ok {
+		vault, secret, _ := strings.Cut(name, "/")
+		stdout, stderr, err := e.cli(ctx, req, "az", "keyvault", "secret", "show", "--vault-name", vault, "--name", secret, "--query", "value", "--output", "tsv")
+		if err != nil {
+			return "", azureProblem(req, string(stderr), err)
+		}
+		return strings.TrimRight(string(stdout), "\r\n"), nil
+	}
 	if !strings.HasPrefix(ref, awsSecretPrefix) {
 		return "", refuse("", "This is not a reference the needs engine can read.")
 	}

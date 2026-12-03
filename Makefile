@@ -94,11 +94,13 @@ verify: fmt-check vet vocabulary test test-stores experimental sdk-test helm-lin
 # of verify. The Go tests already check that the committed files match what
 # the example renders.
 INFRA_MODULES = $(sort $(dir $(wildcard examples/infrastructure/infra*/*/main.tf)))
+# TF_TOOL=terraform runs the same check with Terraform.
+TF_TOOL ?= tofu
 infra-validate:
 	tofu fmt -check -recursive examples/infrastructure
 	for dir in $(INFRA_MODULES); do \
-		tofu -chdir=$$dir init -backend=false -input=false -no-color >/dev/null && \
-		tofu -chdir=$$dir validate -no-color || exit 1; \
+		$(TF_TOOL) -chdir=$$dir init -backend=false -input=false -no-color >/dev/null && \
+		$(TF_TOOL) -chdir=$$dir validate -no-color || exit 1; \
 	done
 
 dev: build

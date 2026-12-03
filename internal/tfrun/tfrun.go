@@ -1,0 +1,573 @@
+// Package tfrun runs the OpenTofu or Terraform a person has installed on
+// files Differently generated: it finds the tool, keeps each target's state
+// in a private bucket, plans, and applies exactly the plan that was shown.
+//
+// The tool is a prerequisite, like helm and the cloud CLIs: tfrun uses
+// whichever of tofu and terraform is installed and never downloads or ships
+// one. One tool owns a state: the generated files record which wrote it, and
+// the other is refused, because the two no longer share a state format.
+//
+// tfrun adds no credential of its own. The tool and the cloud CLI use the
+// signed-in session (or, in a pipeline, the environment), and the generated
+// provider block names the account, so a session for another account fails
+// instead of creating anything there.
+package tfrun
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+const (
+	// ToolFloor is the oldest OpenTofu or Terraform the generated files work
+	// with: both lock an S3 state with use_lockfile from here on.
+	ToolFloor = "1.11.1"
+	// ToolVariable is the variable, and the output of the same name, in which
+	// generated files record the tool that wrote the state.
+	ToolVariable = "differently_tool"
+	// BackendFile holds the state's location beside the generated files.
+	BackendFile = "backend.hcl"
+	// MainFile is the generated configuration.
+	MainFile = "main.tf"
+
+	planFile = "differently.tfplan"
+)
+
+// Target is the cloud account and location a configuration is applied to: a
+// `targets` entry of the setup file.
+type Target struct {
+	Name     string
+	Cloud    string // aws, gcp or azure
+	Account  string
+	Location string
+	// CLIProfile is the cloud CLI's profile on this machine (aws --profile).
+	// It is never written into generated files.
+	CLIProfile string
+}
+
+// Config is one generated configuration and where its state lives.
+type Config struct {
+	Installation string
+	Target       Target
+	// Key is the state's object in the target's bucket, such as
+	// cluster/cluster.tfstate.
+	Key string
+	// Dir holds main.tf and backend.hcl.
+	Dir string
+	// What names the configuration in messages: "the cluster of target aws".
+	What string
+}
+
+// Engine runs the tool. The zero value uses the real programs.
+type Engine struct {
+	// Run executes the tool and the cloud CLI. Default: os/exec.
+	Run Runner
+	// Tool is "tofu" or "terraform" when the person chose one; "" takes
+	// whichever is installed, tofu first.
+	Tool string
+	// Progress receives the tool's own output while it works.
+	Progress io.Writer
+}
+
+// Runner runs a program.
+type Runner interface {
+	Run(ctx context.Context, cmd Command) (stdout, stderr []byte, err error)
+	LookPath(name string) (string, error)
+}
+
+// Command is one program run. Env is added to the process environment.
+type Command struct {
+	Dir  string
+	Env  []string
+	Name string
+	Args []string
+	// Progress, when set, also receives the program's output as it is written.
+	Progress io.Writer
+}
+
+// Refusal is an error a person can act on: what was refused and the one
+// thing to do about it.
+type Refusal struct {
+	Message string
+	Fix     string
+}
+
+func (r *Refusal) Error() string {
+	if r.Fix == "" {
+		return r.Message
+	}
+	return r.Message + " " + r.Fix
+}
+
+func refuse(fix, format string, args ...any) *Refusal {
+	return &Refusal{Message: fmt.Sprintf(format, args...), Fix: fix}
+}
+
+// ToolInfo is the installed tool.
+type ToolInfo struct {
+	Name    string // tofu or terraform
+	Product string // OpenTofu or Terraform
+	Version string
+	Path    string
+}
+
+func (t ToolInfo) String() string { return t.Product + " " + t.Version }
+
+const installToolFix = "Install OpenTofu (https://opentofu.org/docs/intro/install/) or Terraform (https://developer.hashicorp.com/terraform/install), " + ToolFloor + " or later."
+
+// CheckTool finds the installed tool and checks its version. prefer is
+// "tofu", "terraform" or "" to take what is installed, tofu first.
+func CheckTool(ctx context.Context, run Runner, prefer string) (ToolInfo, error) {
+	if run == nil {
+		run = ExecRunner{}
+	}
+	var candidates []string
+	switch prefer {
+	case "":
+		candidates = []string{"tofu", "terraform"}
+	case "tofu", "terraform":
+		candidates = []string{prefer}
+	default:
+		return ToolInfo{}, refuse("Use tofu or terraform.", "%q is not a Terraform tool.", prefer)
+	}
+	for _, name := range candidates {
+		path, err := run.LookPath(name)
+		if err != nil {
+			continue
+		}
+		stdout, stderr, err := run.Run(ctx, Command{Name: name, Args: []string{"version", "-json"}})
+		if err != nil {
+			return ToolInfo{}, fmt.Errorf("%s version: %s", name, lastLines(string(stderr), err))
+		}
+		var v struct {
+			Version string `json:"terraform_version"`
+		}
+		if err := json.Unmarshal(stdout, &v); err != nil || v.Version == "" {
+			return ToolInfo{}, fmt.Errorf("%s version -json did not say its version", name)
+		}
+		info := ToolInfo{Name: name, Product: map[string]string{"tofu": "OpenTofu", "terraform": "Terraform"}[name], Version: v.Version, Path: path}
+		if versionLess(v.Version, ToolFloor) {
+			return info, refuse("Upgrade it to "+ToolFloor+" or later.", "%s is installed, and Differently needs %s or later.", info, ToolFloor)
+		}
+		return info, nil
+	}
+	if prefer != "" {
+		return ToolInfo{}, refuse(installToolFix, "`%s` is not installed.", prefer)
+	}
+	return ToolInfo{}, refuse(installToolFix, "Neither `tofu` nor `terraform` is installed.")
+}
+
+// versionLess compares dotted versions by their first three numbers; a
+// pre-release suffix is ignored.
+func versionLess(a, b string) bool {
+	pa, pb := versionParts(a), versionParts(b)
+	for i := range 3 {
+		if pa[i] != pb[i] {
+			return pa[i] < pb[i]
+		}
+	}
+	return false
+}
+
+func versionParts(v string) [3]int {
+	var out [3]int
+	v = strings.TrimPrefix(v, "v")
+	if i := strings.IndexAny(v, "-+"); i >= 0 {
+		v = v[:i]
+	}
+	for i, p := range strings.SplitN(v, ".", 3) {
+		out[i], _ = strconv.Atoi(p)
+	}
+	return out
+}
+
+// Change actions, in the words `differently cloud diff` uses.
+const (
+	ActionCreate  = "create"
+	ActionChange  = "change"
+	ActionReplace = "replace"
+	ActionDestroy = "destroy"
+)
+
+// ResourceChange is one resource a plan would create, change, replace or
+// destroy, as the tool's JSON plan describes it.
+type ResourceChange struct {
+	Address string
+	Type    string
+	Name    string
+	Action  string
+	Before  map[string]any
+	After   map[string]any
+}
+
+// Changed lists the top-level attributes whose values differ.
+func (c ResourceChange) Changed() []string {
+	var out []string
+	for key, a := range c.After {
+		if b, ok := c.Before[key]; ok && !reflect.DeepEqual(a, b) {
+			out = append(out, key)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// Plan is what applying would do.
+type Plan struct {
+	Tool    ToolInfo
+	Dir     string
+	Changes []ResourceChange
+	// NewStateBucket is the bucket that does not exist yet and an apply
+	// creates first. A plan made without it is a preview against no state:
+	// everything is a create, and it cannot be applied as it is.
+	NewStateBucket string
+	file           string
+}
+
+// Empty reports whether applying would change nothing.
+func (p Plan) Empty() bool { return len(p.Changes) == 0 }
+
+// PlanOptions say what a plan may do besides read.
+type PlanOptions struct {
+	// CreateState lets the plan create the target's state bucket when it is
+	// missing. A diff leaves it false and changes nothing in the cloud; an
+	// apply sets it once the person has said yes.
+	CreateState bool
+}
+
+// Plan asks the installed tool what applying the files in cfg.Dir would
+// change. It changes nothing in the cloud, except that with CreateState it
+// creates the target's state bucket when that is missing. Without
+// CreateState a missing bucket is reported in NewStateBucket and the plan is
+// a preview against no state.
+func (e *Engine) Plan(ctx context.Context, cfg Config, opts PlanOptions) (Plan, error) {
+	if err := cfg.validate(); err != nil {
+		return Plan{}, err
+	}
+	tool, err := CheckTool(ctx, e.runner(), e.Tool)
+	if err != nil {
+		return Plan{}, err
+	}
+	exists, err := e.stateBucketExists(ctx, cfg)
+	if err != nil {
+		return Plan{}, err
+	}
+	dir, preview := cfg.Dir, ""
+	switch {
+	case exists:
+	case opts.CreateState:
+		if err := e.createStateBucket(ctx, cfg); err != nil {
+			return Plan{}, err
+		}
+	default:
+		// Nothing may be created: plan against an empty local state, in a
+		// copy of the files that is never applied.
+		preview = StateBucket(cfg)
+		if dir, err = previewDir(cfg.Dir); err != nil {
+			return Plan{}, err
+		}
+	}
+	if err := e.init(ctx, cfg, tool, dir, preview != ""); err != nil {
+		return Plan{}, err
+	}
+	if preview == "" {
+		if err := e.checkStateTool(ctx, cfg, tool, dir); err != nil {
+			return Plan{}, err
+		}
+	}
+	_, stderr, err := e.tool(ctx, cfg, tool, dir, "plan", "-input=false", "-lock-timeout=20s", "-out="+planFile, "-var", ToolVariable+"="+tool.Name)
+	if err != nil {
+		return Plan{}, toolProblem(cfg, tool, dir, "plan", stderr, err)
+	}
+	stdout, stderr, err := e.runner().Run(ctx, Command{Dir: dir, Env: env(cfg), Name: tool.Name, Args: []string{"show", "-json", planFile}})
+	if err != nil {
+		return Plan{}, toolProblem(cfg, tool, dir, "show", stderr, err)
+	}
+	changes, err := parseChanges(stdout)
+	if err != nil {
+		return Plan{}, err
+	}
+	plan := Plan{Tool: tool, Dir: dir, Changes: changes, NewStateBucket: preview}
+	if preview == "" {
+		plan.file = filepath.Join(dir, planFile)
+	}
+	return plan, nil
+}
+
+// Apply applies exactly the plan that was shown: the saved plan file, which
+// the tool refuses if the state changed since.
+func (e *Engine) Apply(ctx context.Context, cfg Config, plan Plan) error {
+	if plan.Empty() {
+		return nil
+	}
+	if plan.file == "" {
+		return refuse("Plan again with the state bucket created, then apply that plan.", "This plan is a preview made before the state bucket %s existed, and cannot be applied.", plan.NewStateBucket)
+	}
+	_, stderr, err := e.tool(ctx, cfg, plan.Tool, plan.Dir, "apply", "-input=false", "-lock-timeout=20s", planFile)
+	_ = os.Remove(plan.file)
+	if err != nil {
+		return toolProblem(cfg, plan.Tool, plan.Dir, "apply", stderr, err)
+	}
+	return nil
+}
+
+// Outputs reads the configuration's outputs from its state. It needs the
+// tool and a state that an apply has written; a state with no outputs yet
+// returns an empty map.
+func (e *Engine) Outputs(ctx context.Context, cfg Config) (map[string]json.RawMessage, error) {
+	if err := cfg.validate(); err != nil {
+		return nil, err
+	}
+	tool, err := CheckTool(ctx, e.runner(), e.Tool)
+	if err != nil {
+		return nil, err
+	}
+	exists, err := e.stateBucketExists(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	if !exists {
+		return map[string]json.RawMessage{}, nil
+	}
+	if err := e.init(ctx, cfg, tool, cfg.Dir, false); err != nil {
+		return nil, err
+	}
+	return e.outputs(ctx, cfg, tool, cfg.Dir)
+}
+
+func (e *Engine) outputs(ctx context.Context, cfg Config, tool ToolInfo, dir string) (map[string]json.RawMessage, error) {
+	stdout, stderr, err := e.runner().Run(ctx, Command{Dir: dir, Env: env(cfg), Name: tool.Name, Args: []string{"output", "-json"}})
+	if err != nil {
+		return nil, toolProblem(cfg, tool, dir, "output", stderr, err)
+	}
+	var raw map[string]struct {
+		Value json.RawMessage `json:"value"`
+	}
+	if err := json.Unmarshal(stdout, &raw); err != nil {
+		return nil, fmt.Errorf("%s output -json: %w", tool.Name, err)
+	}
+	out := map[string]json.RawMessage{}
+	for name, o := range raw {
+		out[name] = o.Value
+	}
+	return out, nil
+}
+
+var backendBlock = regexp.MustCompile(`backend "[a-z0-9]+" \{\}`)
+
+// previewDir copies the generated configuration beside itself with a local
+// backend in place of the bucket, so a first plan needs no bucket.
+func previewDir(dir string) (string, error) {
+	preview := filepath.Join(dir, ".preview")
+	if err := os.RemoveAll(preview); err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(preview, 0o755); err != nil {
+		return "", err
+	}
+	main, err := os.ReadFile(filepath.Join(dir, MainFile))
+	if err != nil {
+		return "", err
+	}
+	if !backendBlock.Match(main) {
+		return "", fmt.Errorf("%s names no backend", filepath.Join(dir, MainFile))
+	}
+	main = backendBlock.ReplaceAll(main, []byte(`backend "local" {}`))
+	return preview, os.WriteFile(filepath.Join(preview, MainFile), main, 0o644)
+}
+
+func (e *Engine) init(ctx context.Context, cfg Config, tool ToolInfo, dir string, local bool) error {
+	args := []string{"init", "-input=false", "-reconfigure"}
+	if !local {
+		args = append(args, "-backend-config="+BackendFile)
+	}
+	_, stderr, err := e.tool(ctx, cfg, tool, dir, args...)
+	if err != nil {
+		return toolProblem(cfg, tool, dir, "init", stderr, err)
+	}
+	return nil
+}
+
+// checkStateTool refuses a state the other tool wrote. OpenTofu and
+// Terraform no longer share a state format, and switching in place can lose
+// what one of them does not understand.
+func (e *Engine) checkStateTool(ctx context.Context, cfg Config, tool ToolInfo, dir string) error {
+	outputs, err := e.outputs(ctx, cfg, tool, dir)
+	if err != nil {
+		return err
+	}
+	var wrote string
+	if o, ok := outputs[ToolVariable]; ok {
+		_ = json.Unmarshal(o, &wrote)
+	}
+	if wrote != "" && wrote != tool.Name {
+		return refuse(fmt.Sprintf("Install `%s`, or choose it if both are installed (DIFFERENTLY_TERRAFORM=%s).", wrote, wrote),
+			"The state of %s was written by `%s`, and this would run `%s`. The two do not share a state format.", cfg.What, wrote, tool.Name)
+	}
+	return nil
+}
+
+func parseChanges(raw []byte) ([]ResourceChange, error) {
+	var p struct {
+		ResourceChanges []struct {
+			Address string `json:"address"`
+			Mode    string `json:"mode"`
+			Type    string `json:"type"`
+			Name    string `json:"name"`
+			Change  struct {
+				Actions []string       `json:"actions"`
+				Before  map[string]any `json:"before"`
+				After   map[string]any `json:"after"`
+			} `json:"change"`
+		} `json:"resource_changes"`
+	}
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return nil, fmt.Errorf("the plan is not JSON: %w", err)
+	}
+	var out []ResourceChange
+	for _, rc := range p.ResourceChanges {
+		if rc.Mode != "managed" {
+			continue
+		}
+		action := planAction(rc.Change.Actions)
+		if action == "" {
+			continue
+		}
+		out = append(out, ResourceChange{Address: rc.Address, Type: rc.Type, Name: rc.Name, Action: action, Before: rc.Change.Before, After: rc.Change.After})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Address < out[j].Address })
+	return out, nil
+}
+
+func planAction(actions []string) string {
+	switch strings.Join(actions, ",") {
+	case "create":
+		return ActionCreate
+	case "update":
+		return ActionChange
+	case "delete,create", "create,delete":
+		return ActionReplace
+	case "delete":
+		return ActionDestroy
+	}
+	return "" // no-op, read
+}
+
+func (e *Engine) runner() Runner {
+	if e.Run != nil {
+		return e.Run
+	}
+	return ExecRunner{}
+}
+
+// env is what the tool runs with: no prompts, no colour, and the target's
+// CLI profile. It adds no credential of its own.
+func env(cfg Config) []string {
+	env := []string{"TF_IN_AUTOMATION=1", "TF_INPUT=0", "NO_COLOR=1", "CHECKPOINT_DISABLE=1"}
+	if cfg.Target.Cloud == "aws" && cfg.Target.CLIProfile != "" {
+		env = append(env, "AWS_PROFILE="+cfg.Target.CLIProfile)
+	}
+	return env
+}
+
+func (e *Engine) tool(ctx context.Context, cfg Config, tool ToolInfo, dir string, args ...string) ([]byte, []byte, error) {
+	args = append([]string{args[0], "-no-color"}, args[1:]...)
+	return e.runner().Run(ctx, Command{Dir: dir, Env: env(cfg), Name: tool.Name, Args: args, Progress: e.Progress})
+}
+
+// LockedError is a state another run holds, or one an interrupted run left.
+type LockedError struct {
+	Refusal
+	ID, Who, Created, Operation string
+}
+
+var lockFieldRE = regexp.MustCompile(`(?m)^\s*(ID|Who|Created|Operation):\s*(.+?)\s*$`)
+
+// toolProblem turns the tool's error output into something a person can act
+// on. What it does not recognise is passed on, cut to its last lines.
+func toolProblem(cfg Config, tool ToolInfo, dir, step string, stderr []byte, err error) error {
+	text := string(stderr)
+	switch {
+	case strings.Contains(text, "Error acquiring the state lock"):
+		locked := &LockedError{}
+		for _, m := range lockFieldRE.FindAllStringSubmatch(text, -1) {
+			switch m[1] {
+			case "ID":
+				locked.ID = m[2]
+			case "Who":
+				locked.Who = m[2]
+			case "Created":
+				locked.Created = m[2]
+			case "Operation":
+				locked.Operation = m[2]
+			}
+		}
+		by := ""
+		if locked.Who != "" {
+			by = " by " + locked.Who
+		}
+		since := ""
+		if locked.Created != "" {
+			since = " since " + locked.Created
+		}
+		locked.Message = fmt.Sprintf("The state of %s is locked%s%s.", cfg.What, by, since)
+		locked.Fix = fmt.Sprintf("If that run is still going, wait for it. If it was interrupted, release the lock: `%s -chdir=%s force-unlock %s`.", tool.Name, dir, locked.ID)
+		return locked
+	case strings.Contains(text, "No valid credential sources found") || strings.Contains(text, "ExpiredToken") || strings.Contains(text, "failed to refresh cached credentials") || strings.Contains(text, "SSO session"):
+		return awsProblem(cfg, "ExpiredToken", err)
+	case strings.Contains(text, "AWS account ID not allowed"):
+		return refuse("Sign in to that account, or set the target's `profile`.", "The AWS sign-in is for another account than target %s names (%s).", cfg.Target.Name, cfg.Target.Account)
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) || text != "" {
+		return fmt.Errorf("%s %s failed:\n%s", tool.Name, step, lastLines(text, err))
+	}
+	return fmt.Errorf("%s %s: %w", tool.Name, step, err)
+}
+
+// lastLines keeps the end of a tool's error output, where the cause is.
+func lastLines(stderr string, err error) string {
+	text := strings.TrimSpace(stderr)
+	if text == "" {
+		return err.Error()
+	}
+	lines := strings.Split(text, "\n")
+	if len(lines) > 12 {
+		lines = lines[len(lines)-12:]
+	}
+	return strings.Join(lines, "\n")
+}
+
+// ExecRunner runs real programs.
+type ExecRunner struct{}
+
+func (ExecRunner) LookPath(name string) (string, error) { return exec.LookPath(name) }
+
+func (ExecRunner) Run(ctx context.Context, c Command) ([]byte, []byte, error) {
+	cmd := exec.CommandContext(ctx, c.Name, c.Args...)
+	cmd.Dir = c.Dir
+	cmd.Env = append(os.Environ(), c.Env...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if c.Progress != nil {
+		cmd.Stdout = io.MultiWriter(&stdout, c.Progress)
+		cmd.Stderr = io.MultiWriter(&stderr, c.Progress)
+	}
+	// An interrupt lets the tool finish and write its state; it is never
+	// killed outright, which could leave the state locked or behind.
+	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+	err := cmd.Run()
+	return stdout.Bytes(), stderr.Bytes(), err
+}

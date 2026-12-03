@@ -21,7 +21,7 @@ import (
 func TestMain(m *testing.M) {
 	if dir := os.Getenv("NEEDS_FAKE_DIR"); dir != "" {
 		switch name := filepath.Base(os.Args[0]); name {
-		case "tofu", "terraform", "aws", "gcloud":
+		case "tofu", "terraform", "aws", "gcloud", "az":
 			os.Exit(fakeTool(dir, name, os.Args[1:]))
 		}
 	}
@@ -49,12 +49,30 @@ func fakeTool(dir, name string, args []string) int {
 	if name == "aws" {
 		sub = strings.Join(args[:2], "-") // s3api-head-bucket, rds-create-db-snapshot
 	}
-	if name == "gcloud" {
-		sub = strings.Join(args[:3], "-") // storage-buckets-describe, secrets-versions-access
+	if name == "gcloud" || name == "az" {
+		sub = strings.Join(args[:3], "-") // storage-buckets-describe, keyvault-secret-show
 	}
 	if msg, ok := read("fail-" + sub); ok {
 		os.Stderr.Write(msg)
 		return 1
+	}
+	if name == "az" {
+		switch sub {
+		case "keyvault-secret-show":
+			b, _ := read("secret")
+			fmt.Println(string(b))
+		case "storage-account-show":
+			if _, ok := read("bucket"); !ok {
+				fmt.Fprintln(os.Stderr, "(ResourceNotFound) The Resource 'Microsoft.Storage/storageAccounts/x' under resource group 'differently' was not found.")
+				return 3
+			}
+		case "storage-account-create":
+			os.WriteFile(filepath.Join(dir, "bucket"), nil, 0o644)
+			fmt.Println("/subscriptions/s/resourceGroups/differently/providers/Microsoft.Storage/storageAccounts/x")
+		case "ad-signed-in-user-show":
+			fmt.Println("11111111-2222-3333-4444-555555555555")
+		}
+		return 0
 	}
 	if name == "gcloud" {
 		if sub == "secrets-versions-access" {
@@ -503,6 +521,112 @@ func TestGoogleCloudStateAndSecret(t *testing.T) {
 	}
 }
 
+func azureRequest() Request {
+	req := request()
+	req.Target = Target{Name: "azure-prod", Cloud: "azure", Account: "00000000-0000-0000-0000-000000000000", Location: "westeurope", ResourceGroup: "differently"}
+	vnet := "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/differently/providers/Microsoft.Network/virtualNetworks/differently"
+	req.Network = Network{ID: vnet, PrivateSubnets: []string{vnet + "/subnets/endpoints"}}
+	return req
+}
+
+func TestRenderMySQLOnAzure(t *testing.T) {
+	req := azureRequest()
+	e := &Engine{CacheDir: t.TempDir()}
+	res, err := e.Resolve(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := res.Needs[0].Summary; got != "Azure Database for MySQL 8.4, GP_Standard_D2ads_v5, 50 GiB, standby in a second zone, backups kept 14 days" {
+		t.Errorf("summary %q", got)
+	}
+	_, files, err := e.Render(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, b := range files {
+		golden := filepath.Join("testdata", "mysql-azure-production", name)
+		if os.Getenv("DIFFERENTLY_UPDATE_GOLDEN") != "" {
+			os.MkdirAll(filepath.Dir(golden), 0o755)
+			os.WriteFile(golden, b, 0o644)
+		}
+		if want, _ := os.ReadFile(golden); !bytes.Equal(b, want) {
+			t.Errorf("%s differs from %s; refresh with DIFFERENTLY_UPDATE_GOLDEN=1", name, golden)
+		}
+	}
+	main := regexp.MustCompile(` +=`).ReplaceAllString(string(files[mainFile]), " =")
+	for _, want := range []string{
+		`backend "azurerm" {}`,
+		`azurerm = { source = "hashicorp/azurerm", version = "~> 4.55" }`,
+		`mysql_version = "8.4"`,
+		`public_network_access = "Disabled"`,
+		`administrator_password_wo = ephemeral.random_password.database.result`,
+		`value_wo = ephemeral.random_password.database.result`,
+		`high_availability = { mode = "ZoneRedundant" }`,
+		`lock = { kind = "CanNotDelete" }`,
+		`privatelink.mysql.database.azure.com`,
+	} {
+		if !strings.Contains(main, want) {
+			t.Errorf("main.tf lacks %s", want)
+		}
+	}
+	for _, never := range []string{`(?m)^\s*administrator_password\s*=`, `(?m)^\s*value\s*=\s*ephemeral`} {
+		if regexp.MustCompile(never).MatchString(main) {
+			t.Errorf("main.tf puts a password in state: %s", never)
+		}
+	}
+	backend := regexp.MustCompile(` +=`).ReplaceAllString(string(files[backendFile]), " =")
+	for _, want := range []string{`use_azuread_auth = true`, `container_name = "tfstate"`, `resource_group_name = "differently"`, `key = "stacks/openwork/needs.tfstate"`} {
+		if !strings.Contains(backend, want) {
+			t.Errorf("backend.hcl lacks %s", want)
+		}
+	}
+	if name := StateBucket(req); len(name) != 24 || name != strings.ToLower(name) {
+		t.Errorf("storage account name %q", name)
+	}
+
+	// A burstable server has no standby.
+	req.Profile = ProfileSmall
+	req.Needs["database"] = Need{Type: "mysql", Overrides: map[string]any{"highAvailability": true}}
+	_, err = e.Resolve(req)
+	refusal(t, err, "no standby")
+}
+
+func TestAzureStateAndSecret(t *testing.T) {
+	dir := fake(t, "tofu", "az")
+	put(t, dir, "plan.json", `{"resource_changes": []}`)
+	req := azureRequest()
+	e := &Engine{CacheDir: t.TempDir()}
+	ctx := context.Background()
+	plan, err := e.Plan(ctx, req, PlanOptions{})
+	if err != nil || plan.NewStateBucket == "" || strings.Contains(calls(t, dir), "account create") {
+		t.Fatalf("preview %+v, %v\n%s", plan, err, calls(t, dir))
+	}
+	if _, err := e.Plan(ctx, req, PlanOptions{CreateState: true}); err != nil {
+		t.Fatal(err)
+	}
+	log := calls(t, dir)
+	for _, want := range []string{
+		"az storage account create --name " + StateBucket(req) + " --resource-group differently --location westeurope",
+		"--allow-blob-public-access false --allow-shared-key-access false",
+		"az storage account blob-service-properties update",
+		"az role assignment create --assignee-object-id 11111111-2222-3333-4444-555555555555 --assignee-principal-type User --role Storage Blob Data Contributor --scope /subscriptions/s/",
+		"az storage container create --name tfstate --account-name " + StateBucket(req) + " --auth-mode login",
+	} {
+		if !strings.Contains(log, want) {
+			t.Errorf("no call %q in:\n%s", want, log)
+		}
+	}
+	put(t, dir, "secret", "s3cret")
+	got, err := e.Secret(ctx, req, "azure-keyvault:dfy-abc/password")
+	if err != nil || got != "s3cret" {
+		t.Fatalf("secret %q, %v", got, err)
+	}
+	name, err := e.Snapshot(ctx, req, "database", "2026-12-02")
+	if err != nil || !strings.Contains(calls(t, dir), "az mysql flexible-server backup create --resource-group differently --name acme-openwork-database --backup-name "+name) {
+		t.Errorf("snapshot %q, %v", name, err)
+	}
+}
+
 func TestRenderNeedsTheNetwork(t *testing.T) {
 	req := request()
 	req.Network = Network{}
@@ -549,7 +673,7 @@ func TestRenderedFilesValidate(t *testing.T) {
 }
 
 func validateWith(t *testing.T, tool ToolInfo) {
-	cases := map[string]Request{"gcp": gcpRequest()}
+	cases := map[string]Request{"gcp": gcpRequest(), "azure": azureRequest()}
 	for _, profile := range []string{ProfileSmall, ProfileProduction} {
 		req := request()
 		req.Profile = profile
