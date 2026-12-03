@@ -163,7 +163,7 @@ func TestInfraRenderedClustersMatchWhatDiffExpects(t *testing.T) {
 
 func TestInfraRenderedModulesCarryTheFileShape(t *testing.T) {
 	body := strings.NewReplacer("us-central1-a", "europe-west4", "count: 2", "count: 4").Replace(twoClouds) +
-		"    machineType: Standard_D8as_v5\n"
+		"    machineType: Standard_D8as_v5\n    tenant: 11111111-2222-3333-4444-555555555555\n"
 	f, err := readInfraFile(writeInfra(t, body))
 	if err != nil {
 		t.Fatal(err)
@@ -193,7 +193,7 @@ func TestInfraRenderedModulesCarryTheFileShape(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		`subscription_id = "demo-subscription"`,
+		`subscription_id = "demo-subscription"`, `tenant_id       = "11111111-2222-3333-4444-555555555555"`,
 		`resource_provider_registrations = "none"`,
 		`required_version = ">= 1.11.1"`, `backend "azurerm" {}`,
 		`group    = "differently"`, `location = "eastus"`,
@@ -204,7 +204,7 @@ func TestInfraRenderedModulesCarryTheFileShape(t *testing.T) {
 		`type         = "UserAssigned"`, `role_definition_name = "Network Contributor"`,
 		"oidc_issuer_enabled       = true", "workload_identity_enabled = true",
 		`output "network"`, "private_endpoint_subnet_id = azurerm_subnet.endpoints.id", `variable "differently_tool"`,
-		`--resource-group differently --name differently --subscription demo-subscription`,
+		`--resource-group differently --name differently --subscription demo-subscription --only-show-errors --context differently-azure`,
 	} {
 		if !strings.Contains(aks, want) {
 			t.Errorf("AKS configuration lacks %q:\n%s", want, aks)
@@ -215,7 +215,8 @@ func TestInfraRenderedModulesCarryTheFileShape(t *testing.T) {
 	if strings.Contains(aks, "azurerm_resource_group") {
 		t.Error("the AKS configuration must not manage the resource group")
 	}
-	for _, want := range []string{`storage_account_name = "dfy`, `resource_group_name  = "differently"`, `key                  = "cluster/cluster.tfstate"`, "use_azuread_auth     = true"} {
+	for _, want := range []string{`storage_account_name = "dfy`, `resource_group_name  = "differently"`, `key                  = "cluster/cluster.tfstate"`, "use_azuread_auth     = true",
+		`tenant_id            = "11111111-2222-3333-4444-555555555555"`} {
 		if !strings.Contains(string(files["azure/backend.hcl"]), want) {
 			t.Errorf("the Azure backend lacks %q:\n%s", want, files["azure/backend.hcl"])
 		}
@@ -651,7 +652,7 @@ func TestInfraApplyCommandPlansThenDeploys(t *testing.T) {
 	if i, j := strings.Index(out.String(), "create AKS cluster differently"), strings.Index(out.String(), "After apply:"); i < 0 || j < i {
 		t.Fatalf("the plan is shown before apply runs:\n%s", out.String())
 	}
-	for _, context := range []string{"gke_demo-project_us-central1-a_differently", "differently"} {
+	for _, context := range []string{"gke_demo-project_us-central1-a_differently", "differently-azure"} {
 		if !clouds.runtimes[context] {
 			t.Fatalf("OpenSandbox on the cluster the tool created (%s): %v", context, clouds.runtimes)
 		}

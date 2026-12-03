@@ -17,7 +17,7 @@ import (
 // fail on the state lock, and `log`, one line per run.
 const fakeTool = `#!/bin/sh
 name=$(basename "$0")
-echo "$name $* [dir=$(basename "$PWD") auto=$TF_IN_AUTOMATION profile=$AWS_PROFILE token=${GOOGLE_OAUTH_ACCESS_TOKEN:+passed}${ARM_SUBSCRIPTION_ID:+ subscription=$ARM_SUBSCRIPTION_ID}]" >> "$FAKE/log"
+echo "$name $* [dir=$(basename "$PWD") auto=$TF_IN_AUTOMATION profile=$AWS_PROFILE token=${GOOGLE_OAUTH_ACCESS_TOKEN:+passed}${ARM_SUBSCRIPTION_ID:+ subscription=$ARM_SUBSCRIPTION_ID}${ARM_TENANT_ID:+ tenant=$ARM_TENANT_ID}]" >> "$FAKE/log"
 case "$1" in
 version) echo "{\"terraform_version\":\"$(cat "$FAKE/$name.version")\"}" ;;
 init)
@@ -442,6 +442,21 @@ func TestAzureStateAndSignIn(t *testing.T) {
 	if StateAddress(f.cfg) != "https://"+account+".blob.core.windows.net/tfstate/cluster/cluster.tfstate" {
 		t.Fatal(StateAddress(f.cfg))
 	}
+	if strings.Contains(string(backend), "tenant_id") {
+		t.Fatal("a target with no tenant leaves the tenant to the sign-in")
+	}
+	other := f.cfg
+	other.Target.Tenant = "11111111-2222-3333-4444-555555555555"
+	if b, err := Backend(other); err != nil || !strings.Contains(string(b), `tenant_id            = "11111111-2222-3333-4444-555555555555"`) {
+		t.Fatalf("a target's tenant reaches the backend: %v\n%s", err, b)
+	}
+	if StateBucket(other) != account {
+		t.Fatal("a tenant does not rename the state's storage account")
+	}
+	other.Target.Tenant = "contoso; rm"
+	if _, err := Backend(other); err == nil {
+		t.Fatal("a tenant is checked before it reaches a file")
+	}
 	bad := f.cfg
 	bad.Target.ResourceGroup = "apps; rm"
 	if _, err := Backend(bad); err == nil {
@@ -461,6 +476,12 @@ func TestAzureStateAndSignIn(t *testing.T) {
 		!strings.Contains(log, "az storage account show --name "+account+" --resource-group apps --query id --output tsv --subscription 00000000-0000-0000-0000-000000000001 --only-show-errors") ||
 		!strings.Contains(log, "[dir=.preview auto=1 profile= token= subscription=00000000-0000-0000-0000-000000000001]") {
 		t.Fatalf("a preview: %v\n%s", err, log)
+	}
+	// A target's tenant reaches the tool's environment.
+	inTenant := f.cfg
+	inTenant.Target.Tenant = "11111111-2222-3333-4444-555555555555"
+	if _, err := e.Plan(t.Context(), inTenant, PlanOptions{}); err != nil || !strings.Contains(f.log(), " tenant=11111111-2222-3333-4444-555555555555]") {
+		t.Fatalf("a preview in a named tenant: %v\n%s", err, f.log())
 	}
 	// An apply creates the group, the account and its container, and gives
 	// the person the blob role.
