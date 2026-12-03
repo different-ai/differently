@@ -80,6 +80,14 @@ func parsePlan(raw []byte, req Request, res Resolution) (Plan, error) {
 				}
 			}
 		}
+		// A need the request no longer has, removed, renamed or given as
+		// one the person runs: its database is still in the state, and the
+		// plan deletes it. It is the need itself all the same, so a caller
+		// that refuses to lose data sees it.
+		if _, ok := managed[c.Role]; !ok && (action == ActionDestroy || action == ActionReplace) && holdsData(rc.Type, req.Target.Cloud) {
+			c.Primary, c.Role, c.Removed = true, formerRole(rc.Address, rc.Name), true
+			plan.Irreversible = append(plan.Irreversible, fmt.Sprintf("The %s of stack %s is no longer a managed need in the file, and it would be deleted.", c.Role, req.Stack))
+		}
 		plan.Changes = append(plan.Changes, c)
 	}
 	// A need that is being created brings its recipe's own list.
@@ -101,6 +109,27 @@ func parsePlan(raw []byte, req Request, res Resolution) (Plan, error) {
 		return a.Address < b.Address
 	})
 	return plan, nil
+}
+
+// holdsData reports whether a resource type is some recipe's own need on
+// the cloud: a database or a cache, as against what surrounds one.
+func holdsData(resourceType, cloud string) bool {
+	for _, r := range recipes {
+		if r.cloud == cloud && r.primaryType == resourceType {
+			return true
+		}
+	}
+	return false
+}
+
+// formerRole is the need a resource belonged to, read from its address the
+// way a recipe names things: module.<role>.… or a resource named <role>.
+func formerRole(address, name string) string {
+	if rest, ok := strings.CutPrefix(address, "module."); ok {
+		role, _, _ := strings.Cut(rest, ".")
+		return role
+	}
+	return name
 }
 
 func planAction(actions []string) string {

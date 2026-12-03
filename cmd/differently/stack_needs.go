@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -51,6 +53,8 @@ type stackNeeds struct {
 	words map[string]string
 	// plan is the preview made for `diff`; apply plans again.
 	plan needs.Plan
+	// applied is the file that notes these needs exist once apply made them.
+	applied string
 }
 
 // managedNeeds are the needs the cloud's own service meets.
@@ -95,6 +99,11 @@ func overrides(s chart.StackNeed) map[string]any {
 func readNeeds(ctx context.Context, m *manifest.Manifest, file, name, version string, dep *chart.Deployment, s chart.Stack) (*stackNeeds, error) {
 	managed := managedNeeds(dep)
 	if len(managed) == 0 {
+		// A managed need this machine created, which the file no longer
+		// asks for: it is still running, and nothing here will delete it.
+		if left := appliedNeeds(file, s.Target, name); left != "" {
+			return nil, fmt.Errorf("the file no longer asks for the managed %s that differently apply created for this stack, and it is still running and billed. Differently never deletes a database. Put the need back; or delete it yourself and then remove %s; or remove that file alone to leave the database running", left, appliedNeedsFile(file, s.Target, name))
+		}
 		return nil, nil
 	}
 	if s.Target == "" {
@@ -124,7 +133,8 @@ func readNeeds(ctx context.Context, m *manifest.Manifest, file, name, version st
 			Target: needs.Target{Name: target.Name, Cloud: target.Cloud, Account: target.Account, Location: target.Location, CLIProfile: target.Profile, ResourceGroup: target.ResourceGroup},
 			Needs:  map[string]needs.Need{},
 		},
-		words: map[string]string{},
+		words:   map[string]string{},
+		applied: appliedNeedsFile(file, s.Target, name),
 	}
 	for _, need := range managed {
 		n.req.Needs[need.Name] = needs.Need{Type: need.Type, Version: need.Version, Provider: needs.ProviderManaged, Overrides: overrides(need.Settings)}
@@ -159,6 +169,11 @@ func (n *stackNeeds) details() (lines []string, refused error) {
 			role = "shared"
 		}
 		lines = append(lines, fmt.Sprintf("needs.%s: %s", role, c.Text()))
+		if c.Removed {
+			lost = append(lost, fmt.Sprintf("needs.%s: the file no longer asks for it as a managed need, and applying would delete %s %s and its data. differently apply does not do that: put the need back, or delete it yourself once its data is somewhere else",
+				role, c.Type, c.Name))
+			continue
+		}
 		if c.Primary && (c.Action == needs.ActionReplace || c.Action == needs.ActionDestroy) {
 			lost = append(lost, fmt.Sprintf("needs.%s: this would delete %s %s and its data (%s). differently apply does not do that: change the setting back, or move the data and remove the old one yourself",
 				role, c.Type, c.Name, strings.Join(c.Changed, ", ")))
@@ -180,6 +195,7 @@ func (n *stackNeeds) details() (lines []string, refused error) {
 // connection with its password read from where the cloud keeps it.
 // wantsCertificate says which needs' certificate bundle the chart asks for.
 func (n *stackNeeds) apply(ctx context.Context, say func(string, ...any), wantsCertificate map[string]bool) (map[string]chart.Connection, error) {
+	shown := changeLines(n.plan)
 	plan, err := n.engine.Plan(ctx, n.req, needs.PlanOptions{CreateState: true})
 	if err != nil {
 		return nil, err
@@ -188,13 +204,71 @@ func (n *stackNeeds) apply(ctx context.Context, say func(string, ...any), wantsC
 	if _, refused := n.details(); refused != nil {
 		return nil, refused
 	}
+	// Only the plan that was shown is applied. The cloud may have changed
+	// since: then the new plan is shown, and nothing is applied from it.
+	if now := changeLines(plan); !slices.Equal(shown, now) {
+		return nil, fmt.Errorf("the plan changed since it was shown, so nothing was applied. It is now:\n%s\nRun differently diff again and apply what it shows", strings.Join(now, "\n"))
+	}
 	if !plan.Empty() {
 		say("Applying %d change(s) on %s with %s; a new database takes several minutes", len(plan.Changes), n.req.Target.Name, plan.Tool.Product)
 		if err := n.engine.Apply(ctx, n.req, plan); err != nil {
 			return nil, err
 		}
 	}
+	n.noteApplied()
 	return n.connections(ctx, wantsCertificate)
+}
+
+// changeLines are a plan's changes as `diff` shows them.
+func changeLines(plan needs.Plan) []string {
+	lines := []string{}
+	for _, c := range plan.Changes {
+		role := c.Role
+		if role == "" {
+			role = "shared"
+		}
+		lines = append(lines, fmt.Sprintf("needs.%s: %s", role, c.Text()))
+	}
+	return lines
+}
+
+// appliedNeedsFile is where apply notes that it created managed needs for
+// a stack from this machine. The tool's state says so too, but reading it
+// takes the needs to ask about, and a stack that dropped them has none.
+func appliedNeedsFile(file, target, stack string) string {
+	cache, err := manifest.CacheDir(file)
+	if err != nil || target == "" {
+		return ""
+	}
+	return filepath.Join(cache, "needs-applied", target, stack)
+}
+
+// appliedNeeds names the managed needs apply created for a stack from this
+// machine, "" when it created none.
+func appliedNeeds(file, target, stack string) string {
+	path := appliedNeedsFile(file, target, stack)
+	if path == "" {
+		return ""
+	}
+	b, _ := os.ReadFile(path)
+	return strings.TrimSpace(string(b))
+}
+
+// noteApplied records the managed needs that now exist. A failure to
+// write it loses a warning, not data, so it is not an error.
+func (n *stackNeeds) noteApplied() {
+	if n.applied == "" {
+		return
+	}
+	var roles []string
+	for _, r := range n.res.Needs {
+		if r.Provider == needs.ProviderManaged {
+			roles = append(roles, r.Type+" ("+r.Role+")")
+		}
+	}
+	if os.MkdirAll(filepath.Dir(n.applied), 0o755) == nil {
+		_ = os.WriteFile(n.applied, []byte(strings.Join(roles, ", ")+"\n"), 0o644)
+	}
 }
 
 // connections reads each need's connection from what the tool created, and

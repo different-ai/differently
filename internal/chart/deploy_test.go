@@ -348,3 +348,33 @@ func TestRunInCluster(t *testing.T) {
 		t.Error("postgres has no container yet and should say so")
 	}
 }
+
+// An optional need is left out unless the stack asks for it, sandboxes
+// included: a chart that can use sandboxes of its own still deploys
+// without them.
+func TestAnOptionalSandboxesNeedIsLeftOut(t *testing.T) {
+	d, err := Parse([]byte(`
+release: notes
+secret:
+  value: secret.existingSecret
+  keys:
+    SANDBOX_KEY: {need: computers, field: key}
+needs:
+  computers: {type: sandboxes, optional: true}
+update:
+  from: ">=1.0.0"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := d.Plan("notes", Stack{Release: "./notes", Context: "lab"})
+	if len(p.Problems) != 0 {
+		t.Fatalf("problems: %v", p.Problems)
+	}
+	if len(p.Needs) != 1 || p.Needs[0].How != Unused {
+		t.Errorf("needs: %+v", p.Needs)
+	}
+	if len(p.Keys) != 1 || p.Keys[0].From != Empty {
+		t.Errorf("the key of a need left out: %+v", p.Keys)
+	}
+}

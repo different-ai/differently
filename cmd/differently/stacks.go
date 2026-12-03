@@ -138,7 +138,7 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string) (*s
 	problems := append([]string{}, w.dep.Problems...)
 	for _, n := range w.dep.Needs {
 		switch {
-		case n.Type == "sandboxes":
+		case n.Type == "sandboxes" && n.How != chart.Unused:
 			problems = append(problems, fmt.Sprintf("needs.%s: handing an application its own project and key on this installation is not built yet", n.Name))
 		case n.How == chart.Container && !chart.CanRunInCluster(n.Type):
 			problems = append(problems, fmt.Sprintf("needs.%s: Differently has no container for %s; give existing:", n.Name, n.Type))
@@ -170,6 +170,9 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string) (*s
 		if err != nil {
 			return nil, nil, err
 		}
+		// Every target has a kubectl context of its own: the file refuses
+		// two targets that name one cluster, and AWS and Azure contexts
+		// carry the target's name. So the context says which cluster.
 		for _, t := range f.Targets {
 			if t.Name == s.Target {
 				w.kube = f.infraContext(t)

@@ -27,6 +27,7 @@ type fakeCloud struct {
 	snapshots []string
 	planned   string // the rendered main file the last plan saw
 	password  string // what the cloud keeps now; it may rotate it
+	drift     bool   // the plan made once the state bucket exists has one change more
 }
 
 const fakePassword = "s3cret-kept-by-rds"
@@ -96,6 +97,11 @@ func (c *fakeCloud) Run(_ context.Context, cmd needs.Command) ([]byte, []byte, e
 				"change":{"actions":["delete","create"],"before":{"identifier":"acme-notes-database","engine_version":"8.4"},"after":{"identifier":"acme-notes-database","engine_version":"9.0"}}}]}`), nil, nil
 		case c.applied:
 			return []byte(`{"resource_changes":[]}`), nil, nil
+		case c.drift && c.bucket:
+			return []byte(`{"resource_changes":[
+				{"address":"module.database.aws_db_instance.this[0]","mode":"managed","type":"aws_db_instance","name":"this","change":{"actions":["create"],"after":{"identifier":"acme-notes-database"}}},
+				{"address":"aws_security_group.database","mode":"managed","type":"aws_security_group","name":"database","change":{"actions":["create"],"after":{"name":"acme-notes-database"}}},
+				{"address":"aws_db_parameter_group.database","mode":"managed","type":"aws_db_parameter_group","name":"database","change":{"actions":["create"],"after":{"name":"acme-notes-database"}}}]}`), nil, nil
 		}
 		return []byte(`{"resource_changes":[
 			{"address":"module.database.aws_db_instance.this[0]","mode":"managed","type":"aws_db_instance","name":"this","change":{"actions":["create"],"after":{"identifier":"acme-notes-database"}}},
@@ -236,6 +242,84 @@ func TestAManagedDatabaseIsPlannedByDiffAndCreatedByApply(t *testing.T) {
 	}
 	if cloud.did("tofu apply") != applies {
 		t.Error("a rotation ran the tool's apply")
+	}
+}
+
+// apply applies the plan diff showed and no other. If the tool plans
+// something else by the time apply asks again, nothing is applied.
+func TestOnlyThePlanThatWasShownIsApplied(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "differently-prod")
+	cloud := newFakeCloud(t, f)
+	cloud.drift = true
+	_, _, err := runCLI(t, "", "apply", "-f", setup(t, managedFile(notesChart(t), "")))
+	if err == nil || !strings.Contains(err.Error(), "the plan changed since it was shown, so nothing was applied") || !strings.Contains(err.Error(), "needs.database: + aws_db_parameter_group acme-notes-database") {
+		t.Fatalf("apply: %v", err)
+	}
+	if cloud.did("tofu apply") != 0 || f.upgrades != 0 {
+		t.Errorf("the changed plan was applied, or the chart installed without its database")
+	}
+}
+
+// A managed database the file stops asking for (the need is now one the
+// person runs) is still running. Nothing deletes it, and diff does not
+// pass over it in silence.
+func TestAManagedNeedThatLeavesTheFileIsNotForgotten(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "differently-prod")
+	cloud := newFakeCloud(t, f)
+	chartDir := notesChart(t)
+	file := setup(t, managedFile(chartDir, ""))
+	mustCLI(t, "apply", "-f", file)
+
+	t.Setenv("NOTES_DATABASE_URL", "mysql://notes:hunter2@db.acme.internal:3306/notes")
+	if err := os.WriteFile(file, []byte(managedFile(chartDir, "    needs:\n      database: {existing: env:NOTES_DATABASE_URL}\n")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	applies := cloud.did("tofu apply")
+	out, _, err := runCLI(t, "", "apply", "-f", file)
+	if err == nil || !strings.Contains(out, "the file no longer asks for the managed mysql (database)") || !strings.Contains(out, "Differently never deletes a database") {
+		t.Fatalf("apply after the need left the file: %v\n%s", err, out)
+	}
+	if cloud.did("tofu apply") != applies || strings.Contains(f.secrets["notes/notes"]["DATABASE_URL"], "db.acme.internal") {
+		t.Error("something was applied")
+	}
+
+	// The tool's own plan for a need that left: its database is refused
+	// like any other deletion, whatever surrounds it.
+	n := &stackNeeds{plan: needs.Plan{Changes: []needs.Change{
+		{Role: "olddb", Action: needs.ActionDestroy, Type: "aws_db_instance", Name: "acme-notes-olddb", Primary: true, Removed: true},
+		{Action: needs.ActionDestroy, Type: "aws_security_group", Name: "acme-notes-olddb"},
+	}}}
+	if _, refused := n.details(); refused == nil || !strings.Contains(refused.Error(), "needs.olddb: the file no longer asks for it as a managed need, and applying would delete aws_db_instance acme-notes-olddb") {
+		t.Errorf("a plan that deletes a removed need's database: %v", refused)
+	}
+}
+
+// Two targets that would share a kubectl context: the name would not say
+// which cluster a stack goes to, so the file is refused.
+func TestTargetsThatShareAContextAreRefused(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	newFakeCluster(t, "differently")
+	// Two targets in one Google Cloud project and region would share GKE's
+	// context, which is named after the project, the region and the
+	// cluster. The file refuses them before a stack could go to either.
+	body := "version: 2\ninstallation: acme\ntargets:\n  east: {cloud: gcp, account: acme-prod, location: us-central1}\n" +
+		"  west: {cloud: gcp, account: acme-prod, location: us-central1}\n" +
+		"stacks:\n  notes:\n    target: east\n    release: " + notesChart(t) + "\n" + evaluation
+	out, _, _ := runCLI(t, "", "diff", "-f", setup(t, body))
+	if !strings.Contains(out, "targets.east and targets.west name the same cluster") {
+		t.Errorf("diff:\n%s", out)
+	}
+
+	// A target and a context together would send the chart one way and a
+	// managed database the other.
+	out, _, _ = runCLI(t, "", "diff", "-f", setup(t, managedFile(notesChart(t), "    context: differently\n")))
+	if !strings.Contains(out, "context: give target or context, not both") {
+		t.Errorf("diff with a target and a context:\n%s", out)
 	}
 }
 

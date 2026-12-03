@@ -86,7 +86,7 @@ Secret, and names the key, never the value:
 | `release` | The chart: `oci://…`, or a folder beside the setup file. |
 | `version` | The chart version, for an `oci://` chart. A folder's version is its `Chart.yaml`'s. |
 | `target` | One of the file's `targets`: the stack runs on that target's cluster. |
-| `context` | A kubectl context to use instead of a target's cluster, for a cluster Differently did not create. |
+| `context` | A kubectl context to use instead of a target, for a cluster Differently did not create. Give one or the other: with both, the chart and a managed need could land on different clusters. |
 | `namespace` | The Kubernetes namespace. The stack's name when left out. |
 | `profile` | `evaluation`, `small` or `production`: the sizes the chart describes. |
 | `parts` | The optional parts of the application to turn on. |
@@ -176,7 +176,19 @@ database.
 
 **A change that would delete the database, or put a new, empty one in its
 place, is shown and never applied.** `diff` marks the stack as one that
-cannot be applied and says which setting causes it.
+cannot be applied and says which setting causes it. That includes a need
+that leaves the file: removed, renamed, or changed to `existing:`. The
+database is still running and billed, so the stack is refused until you put
+the need back or delete the database yourself.
+
+**`apply` applies the plan `diff` showed.** It plans again first, because
+the cloud may have changed, and when the new plan differs it prints it and
+applies nothing.
+
+Each target has a kubectl context of its own, so a stack's `target` says
+which cluster it goes to: AWS and Azure contexts carry the target's name,
+and the file refuses two targets that name one cluster (two Google Cloud
+targets in one project and region would otherwise share GKE's context).
 
 `differently tools` says which of `tofu` and `terraform` is installed and
 which one runs. A state written by one is never run with the other.
@@ -325,7 +337,7 @@ applying clears the failed update.
 |---|---|
 | PostgreSQL anywhere, Redis on Google Cloud and Azure | `diff` says there is no recipe. Use `existing:`. |
 | The Entra tenant of an Azure target | The Azure CLI's current tenant is used. |
-| Sandboxes for the application (a need of type `sandboxes`): its organization, project and key | `apply` refuses the stack. |
+| Sandboxes for the application (a need of type `sandboxes`): its organization, project and key | `apply` refuses the stack, unless the need is optional and the entry does not ask for it. |
 | A snapshot of a database you run or a container | None is taken. |
 | Removing a stack | Taking a stack out of the file removes nothing. `helm uninstall` it yourself; the namespace, the Secret, an in-cluster database's disk and whatever was created on the cloud stay until you delete them. |
 | A credential stored in Differently (`secret:NAME`) for `existing:` and `secrets:` | Refused: the CLI cannot read a stored value back. Use `env:` or `file:`. |
@@ -334,7 +346,8 @@ applying clears the failed update.
 | A registry sign-in stored in Differently (`secret:NAME`), or one the cloud gives the nodes (ECR, Artifact Registry, ACR) | `env:` or `file:` only. A cloud's own registry needs no `registry` entry when the nodes may already pull from it. |
 | External Secrets Operator instead of a Secret written by `apply` | Not offered. |
 | `differently diff --offline` | Checks the entry's shape only. |
-| Stacks in the local console | Not shown. |
+| Stacks in the local console | Its Stacks page writes a stack's choices to the setup file. It does not read the chart's description, run the check or apply. |
+| Deleting a managed database | Never done. A managed need that leaves the file blocks the stack until you put it back or delete the database yourself. The note that it exists is kept on the machine that ran `apply`; from another machine, a need removed from the file is not noticed. |
 
 ## How it was checked
 
