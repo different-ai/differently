@@ -1,0 +1,314 @@
+package tfrun
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+// The tests run real processes: a fake `tofu`, `terraform` and `aws` on PATH,
+// so the engine's own runner, environment and arguments are what is tested.
+// The fakes keep their state in $FAKE: a `bucket` file once the bucket
+// exists, `outputs` and `plan.json` for what the tool prints, `locked` to
+// fail on the state lock, and `log`, one line per run.
+const fakeTool = `#!/bin/sh
+name=$(basename "$0")
+echo "$name $* [dir=$(basename "$PWD") auto=$TF_IN_AUTOMATION profile=$AWS_PROFILE]" >> "$FAKE/log"
+case "$1" in
+version) echo "{\"terraform_version\":\"$(cat "$FAKE/$name.version")\"}" ;;
+init)
+  case "$*" in
+  *-backend-config=backend.hcl*)
+    [ -f backend.hcl ] || { echo "no backend.hcl" >&2; exit 1; }
+    [ -f "$FAKE/bucket" ] || { echo "Error: S3 bucket does not exist." >&2; exit 1; } ;;
+  *) grep -q 'backend "local" {}' main.tf || { echo "init without a backend file needs the local backend" >&2; exit 1; } ;;
+  esac ;;
+output) if [ -f "$FAKE/outputs" ] && [ -f backend.hcl ]; then cat "$FAKE/outputs"; else echo "{}"; fi ;;
+plan)
+  if [ -f "$FAKE/locked" ]; then
+    printf 'Error: Error acquiring the state lock\n\nLock Info:\n  ID:        6a1b-22\n  Who:       ci@runner\n  Created:   2026-12-02 10:00:00 UTC\n  Operation: OperationTypeApply\n' >&2
+    exit 1
+  fi
+  if [ -f "$FAKE/wrong-account" ]; then echo "Error: AWS account ID not allowed: 999999999999" >&2; exit 1; fi
+  touch differently.tfplan ;;
+show) cat "$FAKE/plan.json" ;;
+apply) [ -f differently.tfplan ] || { echo "no saved plan" >&2; exit 1; } ;;
+*) echo "unexpected $*" >&2; exit 2 ;;
+esac
+`
+
+const fakeAWS = `#!/bin/sh
+echo "aws $*" >> "$FAKE/log"
+case "$2" in
+head-bucket)
+  if [ -f "$FAKE/forbidden" ]; then echo "An error occurred (403) when calling the HeadBucket operation: Forbidden" >&2; exit 254; fi
+  if [ -f "$FAKE/expired" ]; then echo "An error occurred (ExpiredToken) when calling the HeadBucket operation" >&2; exit 254; fi
+  [ -f "$FAKE/bucket" ] || { echo "An error occurred (404) when calling the HeadBucket operation: Not Found" >&2; exit 254; } ;;
+create-bucket) touch "$FAKE/bucket" ;;
+esac
+`
+
+const planJSON = `{"resource_changes":[
+ {"address":"module.eks.aws_eks_cluster.this[0]","mode":"managed","type":"aws_eks_cluster","name":"this","change":{"actions":["create"],"before":null,"after":{"name":"differently"}}},
+ {"address":"aws_eks_node_group.a","mode":"managed","type":"aws_eks_node_group","name":"a","change":{"actions":["update"],"before":{"version":"1","x":1},"after":{"version":"2","x":1}}},
+ {"address":"aws_vpc.b","mode":"managed","type":"aws_vpc","name":"b","change":{"actions":["delete","create"]}},
+ {"address":"aws_vpc.c","mode":"managed","type":"aws_vpc","name":"c","change":{"actions":["no-op"]}},
+ {"address":"data.aws_availability_zones.available","mode":"data","type":"aws_availability_zones","name":"available","change":{"actions":["read"]}}]}`
+
+type fake struct {
+	t   *testing.T
+	dir string // $FAKE
+	cfg Config
+}
+
+func newFake(t *testing.T, tools map[string]string) *fake {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake tools are shell scripts")
+	}
+	bin, state, work := t.TempDir(), t.TempDir(), t.TempDir()
+	write := func(path, body string, mode os.FileMode) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, version := range tools {
+		write(filepath.Join(bin, name), fakeTool, 0o755)
+		write(filepath.Join(state, name+".version"), version, 0o600)
+	}
+	write(filepath.Join(bin, "aws"), fakeAWS, 0o755)
+	write(filepath.Join(state, "plan.json"), planJSON, 0o600)
+	// Only the fakes and the shell's own tools are on PATH.
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+"/usr/bin"+string(os.PathListSeparator)+"/bin")
+	t.Setenv("FAKE", state)
+	f := &fake{t: t, dir: state, cfg: Config{Installation: "acme", Key: "cluster/cluster.tfstate", Dir: work, What: "the cluster of target prod",
+		Target: Target{Name: "prod", Cloud: "aws", Account: "123456789012", Location: "eu-west-1", CLIProfile: "admin"}}}
+	backend, err := Backend(f.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(work, BackendFile), string(backend), 0o644)
+	write(filepath.Join(work, MainFile), "terraform {\n  backend \"s3\" {}\n}\n", 0o644)
+	return f
+}
+
+func (f *fake) set(name, body string) {
+	f.t.Helper()
+	if err := os.WriteFile(filepath.Join(f.dir, name), []byte(body), 0o600); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *fake) unset(name string) { _ = os.Remove(filepath.Join(f.dir, name)) }
+
+// log returns the runs so far and forgets them.
+func (f *fake) log() string {
+	b, _ := os.ReadFile(filepath.Join(f.dir, "log"))
+	f.unset("log")
+	return string(b)
+}
+
+func TestBackendAndBucketName(t *testing.T) {
+	f := newFake(t, map[string]string{"tofu": "1.13.11"})
+	b, _ := Backend(f.cfg)
+	for _, want := range []string{`bucket       = "differently-acme-prod-123456789012-state"`, `key          = "cluster/cluster.tfstate"`, `region       = "eu-west-1"`,
+		"encrypt      = true", "use_lockfile = true"} {
+		if !strings.Contains(string(b), want) {
+			t.Fatalf("backend.hcl lacks %q:\n%s", want, b)
+		}
+	}
+	if strings.Contains(string(b), "admin") {
+		t.Fatal("the CLI profile is never written into a generated file")
+	}
+	if StateAddress(f.cfg) != "s3://differently-acme-prod-123456789012-state/cluster/cluster.tfstate" {
+		t.Fatal(StateAddress(f.cfg))
+	}
+	long := f.cfg
+	long.Installation = strings.Repeat("a", 40)
+	if name := StateBucket(long); len(name) > 63 || strings.HasSuffix(name, "-") {
+		t.Fatalf("a bucket name within S3's limit: %q", name)
+	}
+	// Nothing free-form reaches a command line or a file.
+	for name, change := range map[string]func(*Config){
+		"installation": func(c *Config) { c.Installation = "Acme; rm" },
+		"account":      func(c *Config) { c.Target.Account = "--profile=x" },
+		"location":     func(c *Config) { c.Target.Location = "eu west" },
+		"profile":      func(c *Config) { c.Target.CLIProfile = "-x" },
+		"key":          func(c *Config) { c.Key = "../other.tfstate" },
+		"cloud":        func(c *Config) { c.Target.Cloud = "gcp" },
+	} {
+		bad := f.cfg
+		change(&bad)
+		if _, err := Backend(bad); err == nil {
+			t.Fatalf("%s must be refused", name)
+		}
+		if _, err := (&Engine{}).Plan(t.Context(), bad, PlanOptions{}); err == nil {
+			t.Fatalf("%s must be refused before anything runs", name)
+		}
+	}
+	if f.log() != "" {
+		t.Fatal("a refused configuration runs nothing")
+	}
+}
+
+func TestCheckToolFloorAndChoice(t *testing.T) {
+	f := newFake(t, map[string]string{"tofu": "1.13.11", "terraform": "1.17.3"})
+	for prefer, want := range map[string]string{"": "OpenTofu 1.13.11", "tofu": "OpenTofu 1.13.11", "terraform": "Terraform 1.17.3"} {
+		info, err := CheckTool(t.Context(), nil, prefer)
+		if err != nil || info.String() != want {
+			t.Fatalf("prefer %q: %v %v", prefer, info, err)
+		}
+	}
+	if _, err := CheckTool(t.Context(), nil, "pulumi"); err == nil {
+		t.Fatal("only tofu and terraform")
+	}
+	f.set("tofu.version", "1.11.0")
+	var refusal *Refusal
+	if _, err := CheckTool(t.Context(), nil, ""); !errors.As(err, &refusal) || !strings.Contains(refusal.Fix, "Upgrade it to 1.11.1") {
+		t.Fatalf("below the floor: %v", err)
+	}
+	f.set("tofu.version", "1.11.1-rc1")
+	if _, err := CheckTool(t.Context(), nil, ""); err != nil {
+		t.Fatalf("the floor itself: %v", err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	if _, err := CheckTool(t.Context(), nil, ""); err == nil || !strings.Contains(err.Error(), "Neither `tofu` nor `terraform` is installed") {
+		t.Fatalf("no tool: %v", err)
+	}
+}
+
+func TestPlanPreviewsWithoutABucketAndAppliesTheSavedPlan(t *testing.T) {
+	f := newFake(t, map[string]string{"tofu": "1.13.11"})
+	e := &Engine{}
+	// A diff: the bucket is missing and nothing may be created, so the plan
+	// is made against no state in a copy of the files.
+	plan, err := e.Plan(t.Context(), f.cfg, PlanOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := f.log()
+	if plan.NewStateBucket != "differently-acme-prod-123456789012-state" || strings.Contains(log, "create-bucket") || !strings.Contains(log, "[dir=.preview ") ||
+		strings.Contains(log, "-backend-config") {
+		t.Fatalf("a preview against no state: %+v\n%s", plan, log)
+	}
+	if !strings.Contains(log, "aws s3api head-bucket --bucket differently-acme-prod-123456789012-state --expected-bucket-owner 123456789012 --region eu-west-1 --profile admin") ||
+		!strings.Contains(log, "tofu plan -no-color -input=false -lock-timeout=20s -out=differently.tfplan -var differently_tool=tofu [dir=.preview auto=1 profile=admin]") {
+		t.Fatalf("the commands of a preview:\n%s", log)
+	}
+	// Changes: no-ops and data reads are left out; actions are in plain words.
+	var got []string
+	for _, c := range plan.Changes {
+		got = append(got, c.Action+" "+c.Address+" "+strings.Join(c.Changed(), ","))
+	}
+	if strings.Join(got, "\n") != "change aws_eks_node_group.a version\nreplace aws_vpc.b \ncreate module.eks.aws_eks_cluster.this[0] " {
+		t.Fatalf("changes:\n%s", strings.Join(got, "\n"))
+	}
+	// A preview is never applied.
+	if err := e.Apply(t.Context(), f.cfg, plan); err == nil || !strings.Contains(err.Error(), "cannot be applied") || strings.Contains(f.log(), "apply") {
+		t.Fatalf("applying a preview: %v", err)
+	}
+
+	// An apply: the bucket is created first (private, versioned, labelled),
+	// then the plan is saved and exactly that plan applied.
+	plan, err = e.Plan(t.Context(), f.cfg, PlanOptions{CreateState: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	log = f.log()
+	for _, want := range []string{
+		"aws s3api create-bucket --bucket differently-acme-prod-123456789012-state --create-bucket-configuration LocationConstraint=eu-west-1 --region eu-west-1 --profile admin",
+		"put-public-access-block", "BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true",
+		"put-bucket-versioning", "Status=Enabled", "{Key=differently-installation,Value=acme}",
+		"tofu init -no-color -input=false -reconfigure -backend-config=backend.hcl [dir=" + filepath.Base(f.cfg.Dir),
+		"tofu output -json",
+	} {
+		if !strings.Contains(log, want) {
+			t.Fatalf("an apply's plan lacks %q:\n%s", want, log)
+		}
+	}
+	if plan.NewStateBucket != "" || plan.Dir != f.cfg.Dir {
+		t.Fatalf("a plan against the real state: %+v", plan)
+	}
+	if err := e.Apply(t.Context(), f.cfg, plan); err != nil {
+		t.Fatal(err)
+	}
+	if log = f.log(); !strings.Contains(log, "tofu apply -no-color -input=false -lock-timeout=20s differently.tfplan") {
+		t.Fatalf("the saved plan is applied:\n%s", log)
+	}
+	if _, err := os.Stat(filepath.Join(f.cfg.Dir, "differently.tfplan")); err == nil {
+		t.Fatal("the saved plan is removed once applied")
+	}
+	// us-east-1 takes no location constraint.
+	east := f.cfg
+	east.Target.Location = "us-east-1"
+	if c := strings.Join(StateBucketCommands(east)[0], " "); strings.Contains(c, "LocationConstraint") || !strings.HasSuffix(c, "--region us-east-1 --profile admin") {
+		t.Fatal(c)
+	}
+	// An empty plan applies nothing.
+	if err := e.Apply(t.Context(), f.cfg, Plan{}); err != nil || f.log() != "" {
+		t.Fatal("an empty plan runs nothing")
+	}
+}
+
+func TestOneToolPerStateAndOutputs(t *testing.T) {
+	f := newFake(t, map[string]string{"tofu": "1.13.11", "terraform": "1.17.3"})
+	// No bucket: no outputs, and nothing is initialised.
+	out, err := (&Engine{}).Outputs(t.Context(), f.cfg)
+	if err != nil || len(out) != 0 || strings.Contains(f.log(), "init") {
+		t.Fatalf("outputs before any apply: %v %v", out, err)
+	}
+	f.set("bucket", "")
+	f.set("outputs", `{"differently_tool":{"value":"terraform"},"network":{"value":{"vpc_id":"vpc-1"}}}`)
+	_, err = (&Engine{}).Plan(t.Context(), f.cfg, PlanOptions{})
+	var refusal *Refusal
+	if !errors.As(err, &refusal) || !strings.Contains(refusal.Message, "was written by `terraform`, and this would run `tofu`") || !strings.Contains(refusal.Fix, "DIFFERENTLY_TERRAFORM=terraform") {
+		t.Fatalf("the other tool's state: %v", err)
+	}
+	if strings.Contains(f.log(), "tofu plan") {
+		t.Fatal("the other tool's state is never planned against")
+	}
+	// The tool that wrote it may go on, and reads the outputs.
+	e := &Engine{Tool: "terraform"}
+	if _, err := e.Plan(t.Context(), f.cfg, PlanOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	out, err = e.Outputs(t.Context(), f.cfg)
+	if err != nil || string(out["network"]) != `{"vpc_id":"vpc-1"}` {
+		t.Fatalf("outputs: %s %v", out["network"], err)
+	}
+}
+
+func TestProblemsAPersonCanActOn(t *testing.T) {
+	f := newFake(t, map[string]string{"tofu": "1.13.11"})
+	e := &Engine{}
+	plan := func() error {
+		_, err := e.Plan(t.Context(), f.cfg, PlanOptions{CreateState: true})
+		return err
+	}
+	f.set("forbidden", "")
+	if err := plan(); err == nil || !strings.Contains(err.Error(), "exists and this sign-in may not use it") || strings.Contains(f.log(), "tofu init") {
+		t.Fatalf("a bucket of someone else: %v", err)
+	}
+	f.unset("forbidden")
+	f.set("expired", "")
+	if err := plan(); err == nil || !strings.Contains(err.Error(), "Not signed in to AWS account 123456789012. Run `aws sso login --profile admin`") {
+		t.Fatalf("an expired sign-in: %v", err)
+	}
+	f.unset("expired")
+	f.set("locked", "")
+	var locked *LockedError
+	if err := plan(); !errors.As(err, &locked) || locked.ID != "6a1b-22" || locked.Who != "ci@runner" ||
+		!strings.Contains(locked.Error(), "The state of the cluster of target prod is locked by ci@runner since 2026-12-02 10:00:00 UTC.") ||
+		!strings.Contains(locked.Fix, "tofu -chdir="+f.cfg.Dir+" force-unlock 6a1b-22") {
+		t.Fatalf("a locked state: %v", err)
+	}
+	f.unset("locked")
+	f.set("wrong-account", "")
+	if err := plan(); err == nil || !strings.Contains(err.Error(), "another account than target prod names (123456789012)") {
+		t.Fatalf("a sign-in for another account: %v", err)
+	}
+}
