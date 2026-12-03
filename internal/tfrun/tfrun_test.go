@@ -16,7 +16,7 @@ import (
 // fail on the state lock, and `log`, one line per run.
 const fakeTool = `#!/bin/sh
 name=$(basename "$0")
-echo "$name $* [dir=$(basename "$PWD") auto=$TF_IN_AUTOMATION profile=$AWS_PROFILE]" >> "$FAKE/log"
+echo "$name $* [dir=$(basename "$PWD") auto=$TF_IN_AUTOMATION profile=$AWS_PROFILE token=${GOOGLE_OAUTH_ACCESS_TOKEN:+passed}]" >> "$FAKE/log"
 case "$1" in
 version) echo "{\"terraform_version\":\"$(cat "$FAKE/$name.version")\"}" ;;
 init)
@@ -51,6 +51,18 @@ create-bucket) touch "$FAKE/bucket" ;;
 esac
 `
 
+const fakeGcloud = `#!/bin/sh
+echo "gcloud $*" >> "$FAKE/log"
+case "$1 $2 $3" in
+"auth print-access-token"*)
+  if [ -f "$FAKE/signed-out" ]; then echo "ERROR: (gcloud.auth.print-access-token) You do not currently have an active account selected." >&2; exit 1; fi
+  echo "ya29.a-secret-token" ;;
+"storage buckets describe")
+  [ -f "$FAKE/bucket" ] || { echo "ERROR: (gcloud.storage.buckets.describe) gs://x not found: 404." >&2; exit 1; } ;;
+"storage buckets create") touch "$FAKE/bucket" ;;
+esac
+`
+
 const planJSON = `{"resource_changes":[
  {"address":"module.eks.aws_eks_cluster.this[0]","mode":"managed","type":"aws_eks_cluster","name":"this","change":{"actions":["create"],"before":null,"after":{"name":"differently"}}},
  {"address":"aws_eks_node_group.a","mode":"managed","type":"aws_eks_node_group","name":"a","change":{"actions":["update"],"before":{"version":"1","x":1},"after":{"version":"2","x":1}}},
@@ -81,6 +93,10 @@ func newFake(t *testing.T, tools map[string]string) *fake {
 		write(filepath.Join(state, name+".version"), version, 0o600)
 	}
 	write(filepath.Join(bin, "aws"), fakeAWS, 0o755)
+	write(filepath.Join(bin, "gcloud"), fakeGcloud, 0o755)
+	for _, name := range googleCredentials {
+		t.Setenv(name, "")
+	}
 	write(filepath.Join(state, "plan.json"), planJSON, 0o600)
 	// Only the fakes and the shell's own tools are on PATH.
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+"/usr/bin"+string(os.PathListSeparator)+"/bin")
@@ -139,7 +155,8 @@ func TestBackendAndBucketName(t *testing.T) {
 		"location":     func(c *Config) { c.Target.Location = "eu west" },
 		"profile":      func(c *Config) { c.Target.CLIProfile = "-x" },
 		"key":          func(c *Config) { c.Key = "../other.tfstate" },
-		"cloud":        func(c *Config) { c.Target.Cloud = "gcp" },
+		"cloud":        func(c *Config) { c.Target.Cloud = "azure" },
+		"identity":     func(c *Config) { c.Target.Identity = "--impersonate" },
 	} {
 		bad := f.cfg
 		change(&bad)
@@ -196,7 +213,7 @@ func TestPlanPreviewsWithoutABucketAndAppliesTheSavedPlan(t *testing.T) {
 		t.Fatalf("a preview against no state: %+v\n%s", plan, log)
 	}
 	if !strings.Contains(log, "aws s3api head-bucket --bucket differently-acme-prod-123456789012-state --expected-bucket-owner 123456789012 --region eu-west-1 --profile admin") ||
-		!strings.Contains(log, "tofu plan -no-color -input=false -lock-timeout=20s -out=differently.tfplan -var differently_tool=tofu [dir=.preview auto=1 profile=admin]") {
+		!strings.Contains(log, "tofu plan -no-color -input=false -lock-timeout=20s -out=differently.tfplan -var differently_tool=tofu [dir=.preview auto=1 profile=admin token=]") {
 		t.Fatalf("the commands of a preview:\n%s", log)
 	}
 	// Changes: no-ops and data reads are left out; actions are in plain words.
@@ -261,6 +278,9 @@ func TestOneToolPerStateAndOutputs(t *testing.T) {
 	if err != nil || len(out) != 0 || strings.Contains(f.log(), "init") {
 		t.Fatalf("outputs before any apply: %v %v", out, err)
 	}
+	if wrote, err := (&Engine{}).StateTool(t.Context(), f.cfg); err != nil || wrote != "" {
+		t.Fatalf("no state has no tool: %q %v", wrote, err)
+	}
 	f.set("bucket", "")
 	f.set("outputs", `{"differently_tool":{"value":"terraform"},"network":{"value":{"vpc_id":"vpc-1"}}}`)
 	_, err = (&Engine{}).Plan(t.Context(), f.cfg, PlanOptions{})
@@ -279,6 +299,10 @@ func TestOneToolPerStateAndOutputs(t *testing.T) {
 	out, err = e.Outputs(t.Context(), f.cfg)
 	if err != nil || string(out["network"]) != `{"vpc_id":"vpc-1"}` {
 		t.Fatalf("outputs: %s %v", out["network"], err)
+	}
+	// Either tool can say which one wrote the state.
+	if wrote, err := (&Engine{}).StateTool(t.Context(), f.cfg); err != nil || wrote != "terraform" {
+		t.Fatalf("the state's tool: %q %v", wrote, err)
 	}
 }
 
@@ -310,5 +334,68 @@ func TestProblemsAPersonCanActOn(t *testing.T) {
 	f.set("wrong-account", "")
 	if err := plan(); err == nil || !strings.Contains(err.Error(), "another account than target prod names (123456789012)") {
 		t.Fatalf("a sign-in for another account: %v", err)
+	}
+}
+
+// On Google Cloud the tool cannot read the gcloud sign-in: it gets a
+// short-lived token from gcloud in its environment, the state is in a Cloud
+// Storage bucket, and a pipeline's own credentials are left alone.
+func TestGoogleCloudStateAndSignIn(t *testing.T) {
+	f := newFake(t, map[string]string{"tofu": "1.13.11"})
+	f.cfg.Target = Target{Name: "prod", Cloud: "gcp", Account: "demo-project", Location: "us-central1-a", Identity: "ops@example.test"}
+	backend, err := Backend(f.cfg)
+	if err != nil || !strings.Contains(string(backend), `bucket = "differently-acme-prod-demo-project-state"`) || !strings.Contains(string(backend), `prefix = "cluster/cluster"`) ||
+		strings.Contains(string(backend), "key") || strings.Contains(string(backend), "use_lockfile") {
+		t.Fatalf("a Cloud Storage backend takes a bucket and a prefix: %v\n%s", err, backend)
+	}
+	if err := os.WriteFile(filepath.Join(f.cfg.Dir, BackendFile), backend, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.cfg.Dir, MainFile), []byte("terraform {\n  backend \"gcs\" {}\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if StateAddress(f.cfg) != "gs://differently-acme-prod-demo-project-state/cluster/cluster/default.tfstate" {
+		t.Fatal(StateAddress(f.cfg))
+	}
+	var progress strings.Builder
+	e := &Engine{Progress: &progress}
+	plan, err := e.Plan(t.Context(), f.cfg, PlanOptions{CreateState: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := f.log()
+	for _, want := range []string{
+		"gcloud storage buckets describe gs://differently-acme-prod-demo-project-state --format=value(name) --project=demo-project --account=ops@example.test --quiet",
+		"gcloud storage buckets create gs://differently-acme-prod-demo-project-state --location=us-central1 --uniform-bucket-level-access --public-access-prevention --project=demo-project",
+		"gcloud storage buckets update gs://differently-acme-prod-demo-project-state --versioning --update-labels=managed-by=differently,differently-installation=acme",
+		"gcloud auth print-access-token --account=ops@example.test --quiet",
+		"tofu plan -no-color -input=false -lock-timeout=20s -out=differently.tfplan -var differently_tool=tofu [dir=" + filepath.Base(f.cfg.Dir) + " auto=1 profile= token=passed]",
+	} {
+		if !strings.Contains(log, want) {
+			t.Fatalf("missing %q:\n%s", want, log)
+		}
+	}
+	if strings.Contains(log+progress.String(), "ya29") {
+		t.Fatal("the access token is never an argument or printed")
+	}
+	if err := e.Apply(t.Context(), f.cfg, plan); err != nil || !strings.Contains(f.log(), "token=passed") {
+		t.Fatalf("apply runs with the token too: %v", err)
+	}
+	// A pipeline's credentials are used as they are.
+	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", "/run/secrets/key.json")
+	if _, err := e.Plan(t.Context(), f.cfg, PlanOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if log = f.log(); strings.Contains(log, "print-access-token") || strings.Contains(log, "token=passed") {
+		t.Fatalf("credentials from the environment are left alone:\n%s", log)
+	}
+	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", "")
+	// Signed out: the refusal names the command, and the tool does not run.
+	f.set("signed-out", "")
+	_, err = e.Plan(t.Context(), f.cfg, PlanOptions{})
+	var refusal *Refusal
+	if !errors.As(err, &refusal) || !strings.Contains(refusal.Error(), "Not signed in to Google Cloud for project demo-project. Run `gcloud auth login ops@example.test`") ||
+		strings.Contains(f.log(), "tofu init") {
+		t.Fatalf("signed out: %v", err)
 	}
 }

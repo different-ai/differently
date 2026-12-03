@@ -31,7 +31,7 @@ const (
 // Who supplies a need.
 const (
 	ProviderManaged   = "managed"   // the recipe for the target's cloud
-	ProviderContainer = "container" // the one the application's chart bundles
+	ProviderContainer = "container" // one that runs in the cluster, deployed by the caller; no Terraform
 	ProviderExisting  = "existing"  // one the customer already runs; reported, never set
 )
 
@@ -42,6 +42,8 @@ type Target struct {
 	Cloud    string // aws, gcp or azure
 	Account  string // the AWS account, Google Cloud project or Azure subscription
 	Location string
+	// Tenant is the Entra tenant on Azure, for people signed in to several.
+	Tenant string
 	// ResourceGroup is the Azure resource group the needs are created in.
 	ResourceGroup string
 	// CLIProfile is the cloud CLI's profile on this machine (aws --profile).
@@ -61,6 +63,12 @@ type Network struct {
 	// the cluster security group, and the node group's own where it has one.
 	// Each is let in on the need's port.
 	ClientSecurityGroups []string
+	// PrivateDNSZones are the target's private DNS zones on Azure, by zone
+	// name ("privatelink.mysql.database.azure.com") to resource ID, already
+	// linked to the virtual network. A resource group holds one zone of a
+	// name, so they belong with the target. A zone that is not given is
+	// created by the recipe, which only one stack per resource group can do.
+	PrivateDNSZones map[string]string
 }
 
 // Need is one `needs` entry of a stack, merged with what the release declares.
@@ -206,7 +214,14 @@ func (r Request) validate() error {
 			return refuse("", "The %s %q of target %s is not an identifier.", v.name, v.value, r.Target.Name)
 		}
 	}
-	for _, id := range append(append([]string{}, r.Network.PrivateSubnets...), r.Network.ClientSecurityGroups...) {
+	ids := append(append([]string{r.Target.Tenant}, r.Network.PrivateSubnets...), r.Network.ClientSecurityGroups...)
+	for name, id := range r.Network.PrivateDNSZones {
+		ids = append(ids, name, id)
+	}
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
 		if !idRE.MatchString(id) {
 			return refuse("", "The subnet or security group %q of target %s is not an identifier.", id, r.Target.Name)
 		}

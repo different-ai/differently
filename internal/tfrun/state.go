@@ -44,7 +44,10 @@ func (c Config) validate() error {
 	if c.Dir == "" {
 		return refuse("", "No folder holds the generated files of %s.", c.What)
 	}
-	if c.Target.Cloud != "aws" {
+	if c.Target.Identity != "" && !idRE.MatchString(c.Target.Identity) {
+		return refuse("", "The identity %q of target %s is not an account.", c.Target.Identity, c.Target.Name)
+	}
+	if c.Target.Cloud != "aws" && c.Target.Cloud != "gcp" {
 		return refuse("", "There is no state backend yet for cloud %q.", c.Target.Cloud)
 	}
 	return nil
@@ -62,13 +65,22 @@ func BackendType(cloud string) string {
 }
 
 // StateBucket is the name of the target's state bucket. Bucket names are
-// global on AWS, so the account is part of it.
+// global on AWS and Google Cloud, so the account is part of it.
 func StateBucket(c Config) string {
 	return shorten("differently-"+c.Installation+"-"+c.Target.Name+"-"+c.Target.Account+"-state", 63)
 }
 
+// statePrefix is where a Cloud Storage backend keeps the state: the object
+// is <prefix>/default.tfstate.
+func statePrefix(c Config) string { return strings.TrimSuffix(c.Key, ".tfstate") }
+
 // StateAddress is where the state is, for a person to read.
-func StateAddress(c Config) string { return "s3://" + StateBucket(c) + "/" + c.Key }
+func StateAddress(c Config) string {
+	if c.Target.Cloud == "gcp" {
+		return "gs://" + StateBucket(c) + "/" + statePrefix(c) + "/default.tfstate"
+	}
+	return "s3://" + StateBucket(c) + "/" + c.Key
+}
 
 // shorten cuts a name to a cloud's limit, keeping it ending in a letter or
 // digit.
@@ -85,36 +97,57 @@ func Backend(c Config) ([]byte, error) {
 	if err := c.validate(); err != nil {
 		return nil, err
 	}
+	if c.Target.Cloud == "gcp" {
+		// The Cloud Storage backend takes a bucket and a prefix and locks
+		// on its own.
+		return fmt.Appendf(nil, "%sbucket = %q\nprefix = %q\n", generatedHeader, StateBucket(c), statePrefix(c)), nil
+	}
 	// A lock object beside the state: the one locking setting both OpenTofu
 	// (1.10) and Terraform (1.11) support, with no DynamoDB table.
 	return fmt.Appendf(nil, "%sbucket       = %q\nkey          = %q\nregion       = %q\nencrypt      = true\nuse_lockfile = true\n",
 		generatedHeader, StateBucket(c), c.Key, c.Target.Location), nil
 }
 
+var zoneRE = regexp.MustCompile(`-[a-z]$`)
+
 // stateBucketExists reports whether the target's bucket is there and this
 // sign-in may use it.
 func (e *Engine) stateBucketExists(ctx context.Context, c Config) (bool, error) {
 	bucket := StateBucket(c)
-	_, stderr, err := e.cli(ctx, c, "aws", "s3api", "head-bucket", "--bucket", bucket, "--expected-bucket-owner", c.Target.Account)
+	var stderr []byte
+	var err error
+	if c.Target.Cloud == "gcp" {
+		_, stderr, err = e.cli(ctx, c, "gcloud", "storage", "buckets", "describe", "gs://"+bucket, "--format=value(name)")
+	} else {
+		_, stderr, err = e.cli(ctx, c, "aws", "s3api", "head-bucket", "--bucket", bucket, "--expected-bucket-owner", c.Target.Account)
+	}
 	if err == nil {
 		return true, nil
 	}
 	text := string(stderr)
 	switch {
-	case strings.Contains(text, "404") || strings.Contains(text, "Not Found") || strings.Contains(text, "NoSuchBucket"):
+	case strings.Contains(text, "404") || strings.Contains(text, "Not Found") || strings.Contains(text, "not found") || strings.Contains(text, "NoSuchBucket"):
 		return false, nil
-	case strings.Contains(text, "403") || strings.Contains(text, "Forbidden"):
+	case strings.Contains(text, "403") || strings.Contains(text, "Forbidden") || strings.Contains(text, "does not have storage.buckets.get access"):
 		return false, refuse("Sign in to the account that owns it, or remove it if it is not yours to keep.",
 			"The state bucket %s exists and this sign-in may not use it, or it belongs to another account.", bucket)
 	}
-	return false, awsProblem(c, text, err)
+	return false, cliProblem(c, text, err)
 }
 
 // stateBucketSteps are the commands that create the target's bucket:
-// versioned, with public access blocked, and labelled. S3 encrypts new
-// buckets by default.
+// versioned, with public access blocked, and labelled. Both clouds encrypt
+// new buckets by default.
 func stateBucketSteps(c Config) [][]string {
 	bucket := StateBucket(c)
+	if c.Target.Cloud == "gcp" {
+		return [][]string{
+			{"gcloud", "storage", "buckets", "create", "gs://" + bucket, "--location=" + zoneRE.ReplaceAllString(c.Target.Location, ""),
+				"--uniform-bucket-level-access", "--public-access-prevention"},
+			{"gcloud", "storage", "buckets", "update", "gs://" + bucket, "--versioning",
+				"--update-labels=managed-by=differently,differently-installation=" + c.Installation},
+		}
+	}
 	create := []string{"aws", "s3api", "create-bucket", "--bucket", bucket}
 	if c.Target.Location != "us-east-1" {
 		create = append(create, "--create-bucket-configuration", "LocationConstraint="+c.Target.Location)
@@ -132,7 +165,7 @@ func stateBucketSteps(c Config) [][]string {
 func (e *Engine) createStateBucket(ctx context.Context, c Config) error {
 	for _, step := range stateBucketSteps(c) {
 		if _, stderr, err := e.cli(ctx, c, step[0], step[1:]...); err != nil {
-			return awsProblem(c, string(stderr), err)
+			return cliProblem(c, string(stderr), err)
 		}
 	}
 	return nil
@@ -148,15 +181,24 @@ func StateBucketCommands(c Config) [][]string {
 	return steps
 }
 
-// cliArgs scopes a cloud CLI command to the target: its region and, when
-// set, its profile.
+// cliArgs scopes a cloud CLI command to the target: its region and profile
+// on AWS, its project and account on Google Cloud.
 func cliArgs(c Config, name string, args ...string) []string {
 	out := append([]string{name}, args...)
-	if name == "aws" {
+	switch name {
+	case "aws":
 		out = append(out, "--region", c.Target.Location)
 		if c.Target.CLIProfile != "" {
 			out = append(out, "--profile", c.Target.CLIProfile)
 		}
+	case "gcloud":
+		if len(args) > 0 && args[0] != "auth" {
+			out = append(out, "--project="+c.Target.Account)
+		}
+		if c.Target.Identity != "" {
+			out = append(out, "--account="+c.Target.Identity)
+		}
+		out = append(out, "--quiet")
 	}
 	return out
 }
@@ -166,7 +208,23 @@ func (e *Engine) cli(ctx context.Context, c Config, name string, args ...string)
 	return e.runner().Run(ctx, Command{Name: full[0], Args: full[1:]})
 }
 
-func awsProblem(c Config, stderr string, err error) error {
+// cliProblem explains a cloud CLI failure: an expired or missing sign-in and
+// a missing CLI name what to do; anything else is passed on.
+func cliProblem(c Config, stderr string, err error) error {
+	if c.Target.Cloud == "gcp" {
+		switch {
+		case strings.Contains(stderr, "Reauthentication") || strings.Contains(stderr, "gcloud auth login") || strings.Contains(stderr, "do not currently have an active account") ||
+			strings.Contains(stderr, "invalid_grant") || strings.Contains(err.Error(), "printed no access token"):
+			fix := "Run `gcloud auth login`, then try again."
+			if c.Target.Identity != "" {
+				fix = "Run `gcloud auth login " + c.Target.Identity + "`, then try again."
+			}
+			return refuse(fix, "Not signed in to Google Cloud for project %s.", c.Target.Account)
+		case strings.Contains(stderr, "executable file not found") || strings.Contains(err.Error(), "executable file not found"):
+			return refuse("Install it: https://cloud.google.com/sdk/docs/install", "The `gcloud` CLI is not installed.")
+		}
+		return fmt.Errorf("gcloud: %s", lastLines(stderr, err))
+	}
 	switch {
 	case strings.Contains(stderr, "ExpiredToken") || strings.Contains(stderr, "Token has expired") || strings.Contains(stderr, "Unable to locate credentials") || strings.Contains(stderr, "SSO session"):
 		fix := "Run `aws sso login`, then try again."
