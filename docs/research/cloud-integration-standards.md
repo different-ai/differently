@@ -323,6 +323,10 @@ These are Differently's own and should stay.
 
 ## 3. Terraform for the cloud resources an application needs
 
+The design built on this section is
+[need recipes and self-serve defaults](need-recipes.md): the recipe per need
+and cloud, the profiles, and what a person may adjust.
+
 Added on 2026-12-02, after a direction was chosen: Differently deploys an
 application as a Helm chart and creates the databases and caches it needs
 with Terraform on AWS, Google Cloud and Azure. The generated files work

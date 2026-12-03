@@ -20,6 +20,11 @@ The application arrives as the vendor's Helm chart. Each recipe is
 Terraform, on every cloud: standard files that OpenTofu or Terraform can
 run, a thin layer of chosen inputs over a maintained module where one fits.
 
+The [cloud standards review](cloud-integration-standards.md) is where the
+choice of Terraform for these resources was argued; this page is the design
+that follows from it. The engine it describes is `internal/needs`, in the
+repository and in no release yet.
+
 Legend: **Verified** = read in the provider's current documentation on
 2026-12-02, with the link beside it; **Unverified** = not found, or the page
 could not be read, and said so where it appears. Nothing here was created in
