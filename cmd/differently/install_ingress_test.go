@@ -245,3 +245,26 @@ func TestIngressInstallReportsWhyHelmFailed(t *testing.T) {
 		t.Fatalf("with no output the exit status is reported: %v", err)
 	}
 }
+
+// A fresh cluster has neither resource. Reading a missing optional kind
+// through discovery can consume the whole tool deadline.
+func TestFreshIngressReviewUsesKnownAPIPaths(t *testing.T) {
+	old := toolRun
+	t.Cleanup(func() { toolRun = old })
+	toolRun = func(_ context.Context, tool string, args ...string) (string, error) {
+		call := strings.Join(args, " ")
+		if tool != "kubectl" || !strings.Contains(call, "get --raw /apis/") {
+			return "", errors.New("unexpected discovery or Helm call: " + call)
+		}
+		return "", errors.New("Error from server (NotFound): the server could not find the requested resource")
+	}
+	state, err := readIngress(t.Context(), "local")
+	if err != nil || state != (ingressState{}) {
+		t.Fatalf("fresh cluster: %+v, %v", state, err)
+	}
+	toolRun = func(context.Context, string, ...string) (string, error) { return "", errors.New("no answer in 10s") }
+	_, err = readIngress(t.Context(), "local")
+	if err == nil || !strings.Contains(err.Error(), "IngressClass differently") || !strings.Contains(err.Error(), "10s") {
+		t.Fatalf("read failure lost its resource or deadline: %v", err)
+	}
+}

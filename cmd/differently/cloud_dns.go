@@ -33,12 +33,15 @@ func cloudDNSCmd() *cobra.Command {
 				return err
 			}
 			if s.IngressContext != "" {
-				state, err := readIngress(ctx, s.IngressContext)
-				if err != nil {
+				var state ingressState
+				if err := state.readService(ctx, s.IngressContext); err != nil {
 					return err
 				}
 				if !state.loadBalancer || state.Address == "" {
 					return errors.New("ingress has no load balancer address; supply address for an independently reachable ingress")
+				}
+				if state.multipleAddresses {
+					return errors.New("ingress has multiple addresses; set address to the one this DNS record should use")
 				}
 				s.Address = state.Address
 			}

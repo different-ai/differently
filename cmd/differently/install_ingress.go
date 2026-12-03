@@ -240,7 +240,8 @@ type ingressState struct {
 	// 30443 instead of a cloud load balancer (a local cluster).
 	NodePorts bool `json:"nodePorts,omitempty"`
 	// A LoadBalancer Service may exist before the cloud assigns an address.
-	loadBalancer bool
+	loadBalancer      bool
+	multipleAddresses bool
 	// Controller and CertManager are the charts of the two Helm releases,
 	// such as traefik-43.0.0; empty when a release is missing or its last
 	// install or upgrade did not finish.
@@ -278,66 +279,86 @@ func deployedChart(ctx context.Context, kubeContext, namespace, release string) 
 	return "", nil
 }
 
-func kubeAbsent(err error) bool {
-	lower := strings.ToLower(err.Error())
-	return strings.Contains(lower, "notfound") || strings.Contains(lower, "not found") || strings.Contains(lower, "doesn't have a resource type")
+// Read named objects through their stable API paths. Asking kubectl to
+// discover an optional CRD on a new cluster can use up the tool deadline.
+func ingressObject(ctx context.Context, kube, resource, path string, out any) (bool, error) {
+	raw, err := toolRun(ctx, "kubectl", "--context", kube, "get", "--raw", path)
+	if err != nil {
+		if strings.Contains(err.Error(), "(NotFound)") {
+			return false, nil
+		}
+		return false, fmt.Errorf("%s: %w", resource, err)
+	}
+	if err := json.Unmarshal([]byte(raw), out); err != nil {
+		return false, fmt.Errorf("%s: invalid Kubernetes response: %w", resource, err)
+	}
+	return true, nil
 }
 
-// readIngress reads the class, the issuer, the two Helm releases and the
-// load balancer's address.
 func readIngress(ctx context.Context, kubeContext string) (ingressState, error) {
 	var s ingressState
-	kubectl := func(args ...string) (string, error) {
-		out, err := toolRun(ctx, "kubectl", append([]string{"--context", kubeContext}, args...)...)
-		if err != nil && kubeAbsent(err) {
-			return "", nil
+	var class struct{ Metadata struct{ Name string } }
+	_, err := ingressObject(ctx, kubeContext, "IngressClass "+clusterIngressClass, "/apis/networking.k8s.io/v1/ingressclasses/"+clusterIngressClass, &class)
+	if err != nil {
+		return s, err
+	}
+	s.Class = class.Metadata.Name
+	var issuer struct {
+		Metadata struct{ Name string }
+		Spec     struct {
+			ACME       *struct{ Server, Email string }
+			SelfSigned *struct{}
 		}
-		return strings.TrimSpace(out), err
 	}
-	class, err := kubectl("get", "ingressclass", clusterIngressClass, "--ignore-not-found", "-o", "name")
+	found, err := ingressObject(ctx, kubeContext, "ClusterIssuer "+clusterIssuer, "/apis/cert-manager.io/v1/clusterissuers/"+clusterIssuer, &issuer)
 	if err != nil {
 		return s, err
 	}
-	if class != "" {
-		s.Class = clusterIngressClass
-	}
-	issuer, err := kubectl("get", "clusterissuers.cert-manager.io", clusterIssuer, "--ignore-not-found", "-o", `jsonpath={.metadata.name}{"|"}{.spec.acme.server}{"|"}{.spec.acme.email}`)
-	if err != nil {
-		return s, err
-	}
-	if parts := strings.Split(issuer, "|"); len(parts) == 3 && parts[0] != "" {
-		s.Issuer, s.Certificates, s.Email = clusterIssuer, certificatesSelfSigned, parts[2]
-		if parts[1] != "" {
+	if found {
+		s.Issuer = issuer.Metadata.Name
+		if issuer.Spec.ACME != nil {
 			s.Certificates = certificatesLetsEncrypt
+			s.Email = issuer.Spec.ACME.Email
+		}
+		if issuer.Spec.SelfSigned != nil {
+			s.Certificates = certificatesSelfSigned
 		}
 	}
-	if s.Controller, err = deployedChart(ctx, kubeContext, clusterIngressNamespace, clusterIngressService); err != nil {
-		return s, err
-	}
-	if s.CertManager, err = deployedChart(ctx, kubeContext, clusterCertNamespace, "cert-manager"); err != nil {
-		return s, err
-	}
-	if s.Class == "" {
+	if s.Class == "" && s.Issuer == "" {
 		return s, nil
 	}
-	service, err := kubectl("-n", clusterIngressNamespace, "get", "service", clusterIngressService, "--ignore-not-found", "-o",
+	if s.Controller, err = deployedChart(ctx, kubeContext, clusterIngressNamespace, clusterIngressService); err != nil {
+		return s, fmt.Errorf("Helm release %s/%s: %w", clusterIngressNamespace, clusterIngressService, err)
+	}
+	if s.CertManager, err = deployedChart(ctx, kubeContext, clusterCertNamespace, "cert-manager"); err != nil {
+		return s, fmt.Errorf("Helm release %s/cert-manager: %w", clusterCertNamespace, err)
+	}
+	if s.Class != "" {
+		err = s.readService(ctx, kubeContext)
+	}
+	return s, err
+}
+
+// DNS only needs permission to read the controller Service.
+func (s *ingressState) readService(ctx context.Context, kubeContext string) error {
+	service, err := toolRun(ctx, "kubectl", "--context", kubeContext, "-n", clusterIngressNamespace, "get", "service", clusterIngressService, "--ignore-not-found", "-o",
 		`jsonpath={.spec.type}{"|"}{range .status.loadBalancer.ingress[*]}{.ip}{" "}{.hostname}{" "}{end}{"|"}`+
 			`{.spec.ports[?(@.name=="web")].nodePort}{"|"}{.spec.ports[?(@.name=="websecure")].nodePort}`)
 	if err != nil {
-		return s, err
+		return fmt.Errorf("Service %s/%s: %w", clusterIngressNamespace, clusterIngressService, err)
 	}
 	kind, details, _ := strings.Cut(service, "|")
 	addresses, ports, _ := strings.Cut(details, "|")
 	if addrs := strings.Fields(addresses); len(addrs) > 0 {
 		s.Address = addrs[0]
+		s.multipleAddresses = len(addrs) > 1
 	}
 	s.loadBalancer = kind == "LoadBalancer"
 	s.NodePorts = kind == "NodePort" && ports == fmt.Sprintf("%d|%d", clusterIngressHTTPPort, clusterIngressHTTPSPort)
-	return s, nil
+	return nil
 }
 
-// ingressDNS tells the person what to do with the address: the one step
-// Differently cannot take, because the DNS zone is theirs.
+// ingressDNS reports the DNS record that points at a ready load balancer.
 func ingressDNS(s ingressState) string {
 	names := "IngressClass " + clusterIngressClass + ", ClusterIssuer " + clusterIssuer + " (" + s.Certificates + ")"
 	switch {
@@ -353,7 +374,7 @@ func ingressDNS(s ingressState) string {
 			record = "an AAAA"
 		}
 	}
-	return "Ingress: " + names + ". Point each application's host name at " + s.Address + " with " + record + " record."
+	return "Ingress: " + names + ". Point each application's host name at " + s.Address + " with " + record + " record. Review a setup file DNS entry with differently cloud dns diff NAME."
 }
 
 func infraIngressAction(kubeContext string, in infraIngress) infraAction {
