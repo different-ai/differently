@@ -57,6 +57,7 @@ at [Use Differently with a coding agent](guides/agents.md).
 | [Architecture RFC](architecture/README.md) | Layers, components, request lifecycle, state machine, HA |
 | [Security and trust model](security/trust-model.md) | Threats, boundaries, enforced controls, residual risks |
 | [Adapter specification](adapters/specification.md) | The backend contract and the HTTP plugin protocol |
+| [Applications from their own chart](stacks/overview.md) | The desired end state for deploying applications and the case for it: what the author ships, what the customer writes, what `apply` does in order, needs, comparisons with Helm, Terraform, Pulumi, Alchemy, Score, KubeVela, Radius and Crossplane, and a dated table of what is built |
 | [The chart contract](stacks/chart-contract.md) | The six things a Helm chart must do before Differently can deploy the application in it, and `differently chart check`, which reports what a chart is missing |
 | [Deploy an application from its chart](stacks/deploy.md) | `stacks` in the setup file: what `differently apply` does with a chart in order, how a database is given to it, updates and a failed migration, and what is not built |
 | [Store drivers](adapters/stores.md) | Where Differently keeps its own records, the drivers in a build and the contract for adding one |

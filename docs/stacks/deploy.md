@@ -9,6 +9,7 @@ A **stack** is an application that runs beside the sandboxes: its services,
 its database and its secrets. It arrives as a Helm chart. You add a few
 lines to the [setup file](../guides/setup-file.md), and `differently apply`
 does the rest in a fixed order.
+[The end state](overview.md) says where this is going and why.
 
 ```yaml
 stacks:

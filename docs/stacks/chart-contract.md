@@ -11,7 +11,8 @@ arrives as a **Helm chart**, because that is how applications for Kubernetes
 are already packaged. Helm starts and updates the containers. Differently
 does what a chart cannot do alone: it gives the application a database,
 writes the secrets, and runs the update in a safe order
-([what is built](deploy.md)).
+([what is built](deploy.md)). Where this is going, and how it compares
+with other tools, is in [the end state](overview.md).
 
 For that to work without Differently knowing anything about one particular
 application, the chart has to keep six promises. Five are ordinary Helm

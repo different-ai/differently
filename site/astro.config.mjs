@@ -56,6 +56,11 @@ export default defineConfig({
           { label: 'Storage allocations', link: '/docs/guides/storage-allocations/' },
           { label: 'OpenWork on Differently', link: '/docs/guides/openwork/' },
         ] },
+        { label: 'Applications', items: [
+          { label: 'The end state and the case for it', link: '/docs/stacks/overview/' },
+          { label: 'Deploy an application', link: '/docs/stacks/deploy/' },
+          { label: 'Chart contract', link: '/docs/stacks/chart-contract/' },
+        ] },
         { label: 'Reference', items: [
           { label: 'HTTP API', link: '/docs/reference/api/' },
           { label: 'CLI', link: '/docs/reference/cli/' },
@@ -64,8 +69,6 @@ export default defineConfig({
           { label: 'Go SDK', link: '/docs/sdks/go/' },
           { label: 'Adapter specification', link: '/docs/adapters/specification/' },
           { label: 'Store drivers', link: '/docs/adapters/stores/' },
-          { label: 'Deploy an application', link: '/docs/stacks/deploy/' },
-          { label: 'Chart contract', link: '/docs/stacks/chart-contract/' },
         ] },
         { label: 'Providers', items: [{ autogenerate: { directory: 'docs/providers' } }] },
         { label: 'Deploy and operate', items: [{ autogenerate: { directory: 'docs/deploy' } }] },
