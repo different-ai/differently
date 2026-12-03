@@ -2,8 +2,8 @@
 # (the rest of the file, such as pools and templates, can sit beside it).
 # Replace the accounts, then:
 #   differently cloud diff
-#   differently cloud apply --service-account deployer@PROJECT.iam.gserviceaccount.com --yes
-# Or render the files each cloud's own CLI applies (az, gcloud, aws; copies in infra/):
+#   differently cloud apply --yes
+# Or render the files apply deploys (copies in infra/):
 #   differently cloud render --dir infra
 # Guide: docs/guides/infrastructure-file.md
 version: 2
