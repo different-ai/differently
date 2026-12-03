@@ -119,7 +119,7 @@ func renderFiles(req Request, res Resolution) (map[string][]byte, error) {
 		for name, pin := range r.providers {
 			providers[name] = pin
 		}
-		contexts = append(contexts, renderContext{req: req, role: n.Role, need: n, name: resourceName(req, n.Role), recipe: r, version: n.Version})
+		contexts = append(contexts, renderContext{req: req, role: n.Role, need: n, name: r.nameOf(req, n.Role), recipe: r, version: n.Version})
 	}
 
 	if len(contexts) == 0 {

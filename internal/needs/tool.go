@@ -501,9 +501,13 @@ func (e *Engine) Snapshot(ctx context.Context, req Request, role, stamp string) 
 		if r.snapshot == nil {
 			return "", refuse("", "The %s recipe on %s has no snapshot.", n.Type, req.Target.Cloud)
 		}
-		c := renderContext{req: req, role: role, need: n, name: resourceName(req, role), recipe: r, version: n.Version}
+		c := renderContext{req: req, role: role, need: n, name: r.nameOf(req, role), recipe: r, version: n.Version}
 		name := shorten(c.name+"-"+snapshotPart(req.StackVersion)+"-"+snapshotPart(stamp), 63)
-		for _, cmd := range r.snapshot(c, name) {
+		commands := r.snapshot(c, name)
+		if len(commands) == 0 {
+			return "", refuse("", "The %s of stack %s has no snapshot at this size on %s.", role, req.Stack, req.Target.Cloud)
+		}
+		for _, cmd := range commands {
 			args := cmd[1:]
 			if req.Target.CLIProfile != "" && cmd[0] == "aws" {
 				args = append(append([]string{}, args...), "--profile", req.Target.CLIProfile)

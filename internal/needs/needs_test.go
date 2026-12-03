@@ -823,6 +823,9 @@ func validateWith(t *testing.T, tool ToolInfo) {
 	left := request()
 	left.Needs["database"] = Need{Type: "mysql", Existing: "env:DATABASE_URL"}
 	cases := map[string]Request{"gcp": gcpRequest(), "azure": azureRequest(), "aws nothing managed": left}
+	for name, add := range moreValidateCases() {
+		cases[name] = add
+	}
 	for _, profile := range []string{ProfileSmall, ProfileProduction} {
 		req := request()
 		req.Profile = profile
