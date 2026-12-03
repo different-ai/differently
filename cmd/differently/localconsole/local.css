@@ -55,3 +55,11 @@ button.primary { border-color: var(--accent); color: var(--accent); font-weight:
 .launch-panel textarea { min-height: 7em; padding: 9px; margin: 6px 0; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
 .launch-panel .facts dd, .launch-endpoint { overflow-wrap: anywhere; }
 .launch-endpoint { display: block; margin-bottom: 15px; user-select: all; }
+
+.fixes { display: grid; gap: 12px; margin: 12px 0; max-width: 760px; }
+.fix { border: 1px solid var(--line); border-radius: 9px; background: var(--card); padding: 12px 16px; }
+.fix p { margin: 4px 0 8px; color: var(--muted); }
+.fix pre { white-space: pre-wrap; word-break: break-all; font-size: 12px; user-select: all; }
+.fix details { margin-top: 6px; }
+.fix-status ol { margin: 0; padding-left: 20px; color: var(--muted); }
+.fix-error { color: var(--bad); }
