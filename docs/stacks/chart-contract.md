@@ -196,7 +196,7 @@ update:
 | `release` | The application's name. |
 | `secret.value` | The chart value that takes the name of an existing Secret. |
 | `secret.keys` | Each key the chart reads from that Secret, and where it comes from. |
-| `needs.<name>` | Something the application needs: `type` is `mysql`, `postgres`, `redis` or `sandboxes`; `version` is the one it is tested with; `optional: true` when it runs without; `bundled.value` when the chart can run its own. |
+| `needs.<name>` | Something the application needs: `type` is `mysql`, `postgres`, `redis`, `objectStorage` or `sandboxes`; `version` is the one it is tested with; `optional: true` when it runs without; `bundled.value` when the chart can run its own. |
 | `inputs.<name>` | What the person installing must say, with the `description` they will read. `example` is what the check renders with. |
 | `addresses.<name>` | A public name the application answers on. The first has no `subdomain`. |
 | `values` | Chart values by dotted path, set as written or from one of the forms below. |
@@ -217,6 +217,7 @@ A chart value or a Secret key comes from one of these:
 | `{address: NAME}` | That address as a URL; with `field: host`, the host name alone. | `values`, `secret.keys` |
 | `{need: NAME}` | The need's whole connection, as a URL. | `secret.keys` |
 | `{need: NAME, field: host}` | One part of it: `host`, `port`, `database`, `tls` in `values`; `username`, `password`, `url`, `caCertificate` in `secret.keys` only, because they are or carry a secret. | both |
+| `{need: NAME, field: bucket}` | For an `objectStorage` need, a bucket that speaks the S3 protocol: `endpoint`, `bucket`, `region` in `values` or `secret.keys`; `accessKey`, `secretKey` in `secret.keys` only. It has no single URL, so a field is always named. | both |
 | `{generate: 32-bytes, rotate: restart}` | A random value made once. `rotate: restart` means it is safe to replace and the pods restart; `rotate: never` means replacing it loses data, so nothing ever will. | `secret.keys` |
 | nothing, or `{optional: true}` | The person installing supplies the key, as a credential reference under their stack's `secrets`; with `optional`, the application runs without it. | `secret.keys` |
 
