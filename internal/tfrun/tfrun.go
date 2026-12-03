@@ -45,8 +45,6 @@ const (
 	BackendFile = "backend.hcl"
 	// MainFile is the generated configuration.
 	MainFile = "main.tf"
-
-	planFile = "differently.tfplan"
 )
 
 // Target is the cloud account and location a configuration is applied to: a
@@ -275,7 +273,7 @@ type Plan struct {
 	// creates first. A plan made without it is a preview against no state:
 	// everything is a create, and it cannot be applied as it is.
 	NewStateBucket string
-	file           string
+	saved          []byte
 }
 
 // Empty reports whether applying would change nothing.
@@ -331,6 +329,11 @@ func (e *Engine) Plan(ctx context.Context, cfg Config, opts PlanOptions) (Plan, 
 			return Plan{}, err
 		}
 	}
+	planFile, cleanup, err := TempPlanFile(nil)
+	if err != nil {
+		return Plan{}, err
+	}
+	defer cleanup()
 	_, stderr, err := e.tool(ctx, cfg, tool, dir, "plan", "-input=false", "-lock-timeout=20s", "-out="+planFile, "-var", ToolVariable+"="+tool.Name)
 	if err != nil {
 		return Plan{}, toolProblem(cfg, tool, dir, "plan", stderr, err)
@@ -344,8 +347,11 @@ func (e *Engine) Plan(ctx context.Context, cfg Config, opts PlanOptions) (Plan, 
 		return Plan{}, err
 	}
 	plan := Plan{Tool: tool, Dir: dir, Changes: changes, NewStateBucket: preview}
-	if preview == "" {
-		plan.file = filepath.Join(dir, planFile)
+	if preview == "" && !plan.Empty() {
+		plan.saved, err = ReadPlanFile(planFile)
+		if err != nil {
+			return Plan{}, err
+		}
 	}
 	return plan, nil
 }
@@ -356,11 +362,15 @@ func (e *Engine) Apply(ctx context.Context, cfg Config, plan Plan) error {
 	if plan.Empty() {
 		return nil
 	}
-	if plan.file == "" {
+	if len(plan.saved) == 0 {
 		return refuse("Plan again with the state bucket created, then apply that plan.", "This plan is a preview made before the state bucket %s existed, and cannot be applied.", plan.NewStateBucket)
 	}
+	planFile, cleanup, err := TempPlanFile(plan.saved)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
 	_, stderr, err := e.tool(ctx, cfg, plan.Tool, plan.Dir, "apply", "-input=false", "-lock-timeout=20s", planFile)
-	_ = os.Remove(plan.file)
 	if err != nil {
 		return toolProblem(cfg, plan.Tool, plan.Dir, "apply", stderr, err)
 	}

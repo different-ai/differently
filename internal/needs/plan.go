@@ -80,11 +80,9 @@ func parsePlan(raw []byte, req Request, res Resolution) (Plan, error) {
 				}
 			}
 		}
-		// A need the request no longer has, removed, renamed or given as
-		// one the person runs: its database is still in the state, and the
-		// plan deletes it. It is the need itself all the same, so a caller
-		// that refuses to lose data sees it.
-		if _, ok := managed[c.Role]; !ok && (action == ActionDestroy || action == ActionReplace) && holdsData(rc.Type, req.Target.Cloud) {
+		// A removed need can still hold data in the state, even when the
+		// file reuses its role for a different kind of managed resource.
+		if !c.Primary && (action == ActionDestroy || action == ActionReplace) && holdsData(rc.Type, req.Target.Cloud) {
 			c.Primary, c.Role, c.Removed = true, formerRole(rc.Address, rc.Name), true
 			plan.Irreversible = append(plan.Irreversible, fmt.Sprintf("The %s of stack %s is no longer a managed need in the file, and it would be deleted.", c.Role, req.Stack))
 		}

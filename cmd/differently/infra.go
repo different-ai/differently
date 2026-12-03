@@ -16,6 +16,8 @@ import (
 
 	"github.com/spf13/cobra"
 	"sigs.k8s.io/yaml"
+
+	"github.com/different-ai/differently/internal/tfrun"
 )
 
 // infrastructure.yaml describes the Kubernetes clusters an installation runs
@@ -891,6 +893,11 @@ OpenTofu or Terraform in plain words.`,
 						return err
 					}
 				}
+				unlock, err := tfrun.LockDir(cmd.Context(), dir)
+				if err != nil {
+					return err
+				}
+				defer unlock()
 				plan = planInfraFiles(cmd.Context(), f, plan, infraFilesOptions{Dir: dir, Source: source})
 			}
 			if flagOutput == "json" {
@@ -947,6 +954,11 @@ create an EKS cluster, which needs the rendered VPC, roles and node group.`,
 						return err
 					}
 				}
+				unlock, err := tfrun.LockDir(cmd.Context(), dir)
+				if err != nil {
+					return err
+				}
+				defer unlock()
 				rendered, notes, err := renderInfra(f, source, target)
 				if err != nil {
 					return err

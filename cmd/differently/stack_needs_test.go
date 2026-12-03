@@ -106,7 +106,12 @@ func (c *fakeCloud) Run(_ context.Context, cmd needs.Command) ([]byte, []byte, e
 			return nil, []byte(err.Error()), err
 		}
 		c.planned = string(b)
-		return nil, nil, os.WriteFile(filepath.Join(cmd.Dir, "needs.tfplan"), []byte("plan"), 0o644)
+		for _, arg := range cmd.Args {
+			if path, ok := strings.CutPrefix(arg, "-out="); ok {
+				return nil, nil, os.WriteFile(path, []byte("plan"), 0o600)
+			}
+		}
+		return nil, nil, errors.New("plan has no -out file")
 	case has("tofu show -json"):
 		switch {
 		case c.replace:

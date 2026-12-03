@@ -1,6 +1,7 @@
 package needs
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -10,6 +11,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/different-ai/differently/internal/tfrun"
 )
 
 // ToolFloor is the oldest OpenTofu or Terraform the generated files work
@@ -50,6 +53,11 @@ func (e *Engine) Render(req Request) (dir string, files map[string][]byte, err e
 	if !res.Managed() {
 		return e.dir(req), nil, nil
 	}
+	unlock, err := tfrun.LockDir(context.Background(), e.dir(req))
+	if err != nil {
+		return "", nil, err
+	}
+	defer unlock()
 	return e.render(req, res)
 }
 

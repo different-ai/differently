@@ -37,9 +37,10 @@ plan)
     exit 1
   fi
   if [ -f "$FAKE/wrong-account" ]; then echo "Error: AWS account ID not allowed: 999999999999" >&2; exit 1; fi
-  touch differently.tfplan ;;
-show) cat "$FAKE/plan.json" ;;
-apply) [ -f differently.tfplan ] || { echo "no saved plan" >&2; exit 1; } ;;
+  for arg do case "$arg" in -out=*) cp "$FAKE/plan.json" "${arg#-out=}"; exit $? ;; esac; done
+  echo "no plan output specified" >&2; exit 1 ;;
+show) cat "$3" ;;
+apply) for arg do saved="$arg"; done; cp "$saved" "$FAKE/applied" ;;
 *) echo "unexpected $*" >&2; exit 2 ;;
 esac
 `
@@ -239,7 +240,7 @@ func TestPlanPreviewsWithoutABucketAndAppliesTheSavedPlan(t *testing.T) {
 		t.Fatalf("a preview against no state: %+v\n%s", plan, log)
 	}
 	if !strings.Contains(log, "aws s3api head-bucket --bucket differently-acme-prod-123456789012-state --expected-bucket-owner 123456789012 --region eu-west-1 --profile admin") ||
-		!strings.Contains(log, "tofu plan -no-color -input=false -lock-timeout=20s -out=differently.tfplan -var differently_tool=tofu [dir=.preview auto=1 profile=admin token=]") {
+		!strings.Contains(log, "tofu plan -no-color -input=false -lock-timeout=20s -out=") || !strings.Contains(log, "reviewed.tfplan -var differently_tool=tofu [dir=.preview auto=1 profile=admin token=]") {
 		t.Fatalf("the commands of a preview:\n%s", log)
 	}
 	// Changes: no-ops and data reads are left out; actions are in plain words.
@@ -279,10 +280,13 @@ func TestPlanPreviewsWithoutABucketAndAppliesTheSavedPlan(t *testing.T) {
 	if err := e.Apply(t.Context(), f.cfg, plan); err != nil {
 		t.Fatal(err)
 	}
-	if log = f.log(); !strings.Contains(log, "tofu apply -no-color -input=false -lock-timeout=20s differently.tfplan") {
+	log = f.log()
+	_, applyArgs, found := strings.Cut(log, "tofu apply -no-color -input=false -lock-timeout=20s ")
+	appliedPath, _, _ := strings.Cut(applyArgs, " [dir=")
+	if !found || !filepath.IsAbs(appliedPath) {
 		t.Fatalf("the saved plan is applied:\n%s", log)
 	}
-	if _, err := os.Stat(filepath.Join(f.cfg.Dir, "differently.tfplan")); err == nil {
+	if _, err := os.Stat(appliedPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("the saved plan is removed once applied")
 	}
 	// us-east-1 takes no location constraint.
@@ -294,6 +298,27 @@ func TestPlanPreviewsWithoutABucketAndAppliesTheSavedPlan(t *testing.T) {
 	// An empty plan applies nothing.
 	if err := e.Apply(t.Context(), f.cfg, Plan{}); err != nil || f.log() != "" {
 		t.Fatal("an empty plan runs nothing")
+	}
+}
+
+func TestApplyUsesTheReviewedClusterPlanAfterAnotherReview(t *testing.T) {
+	f := newFake(t, map[string]string{"tofu": "1.13.11"})
+	f.set("bucket", "")
+	e := &Engine{}
+	first, err := e.Plan(t.Context(), f.cfg, PlanOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.set("plan.json", strings.ReplaceAll(planJSON, "aws_vpc.b", "aws_vpc.other"))
+	if _, err := e.Plan(t.Context(), f.cfg, PlanOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Apply(t.Context(), f.cfg, first); err != nil {
+		t.Fatal(err)
+	}
+	applied, err := os.ReadFile(filepath.Join(f.dir, "applied"))
+	if err != nil || string(applied) != planJSON {
+		t.Fatalf("first review applied different cluster plan: %s (%v)", applied, err)
 	}
 }
 
@@ -395,7 +420,8 @@ func TestGoogleCloudStateAndSignIn(t *testing.T) {
 		"gcloud storage buckets create gs://differently-acme-prod-demo-project-state --location=us-central1 --uniform-bucket-level-access --public-access-prevention --project=demo-project",
 		"gcloud storage buckets update gs://differently-acme-prod-demo-project-state --versioning --update-labels=managed-by=differently,differently-installation=acme",
 		"gcloud auth print-access-token --account=ops@example.test --quiet",
-		"tofu plan -no-color -input=false -lock-timeout=20s -out=differently.tfplan -var differently_tool=tofu [dir=" + filepath.Base(f.cfg.Dir) + " auto=1 profile= token=passed]",
+		"tofu plan -no-color -input=false -lock-timeout=20s -out=",
+		"reviewed.tfplan -var differently_tool=tofu [dir=" + filepath.Base(f.cfg.Dir) + " auto=1 profile= token=passed]",
 	} {
 		if !strings.Contains(log, want) {
 			t.Fatalf("missing %q:\n%s", want, log)

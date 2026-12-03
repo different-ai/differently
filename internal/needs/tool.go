@@ -15,6 +15,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/different-ai/differently/internal/tfrun"
 )
 
 // The Terraform tool is a prerequisite, installed by the person like helm
@@ -142,7 +144,7 @@ type Plan struct {
 	// could not look for what an earlier apply may have left: why it could
 	// not. Nothing is planned, and nothing is deleted.
 	Unchecked string
-	file      string
+	saved     []byte
 }
 
 // PlanOptions say what a plan may do besides read.
@@ -155,8 +157,6 @@ type PlanOptions struct {
 
 // Empty reports whether applying would change nothing.
 func (p Plan) Empty() bool { return len(p.Changes) == 0 }
-
-const planFile = "needs.tfplan"
 
 // Plan renders the stack's managed needs and asks the installed tool what
 // applying them would change. It changes nothing in the cloud, except that
@@ -189,6 +189,11 @@ func (e *Engine) Plan(ctx context.Context, req Request, opts PlanOptions) (Plan,
 	if err != nil {
 		return Plan{}, err
 	}
+	unlock, err := tfrun.LockDir(ctx, e.dir(req))
+	if err != nil {
+		return Plan{}, err
+	}
+	defer unlock()
 	dir, _, err := e.render(req, res)
 	if err != nil {
 		return Plan{}, err
@@ -220,6 +225,11 @@ func (e *Engine) Plan(ctx context.Context, req Request, opts PlanOptions) (Plan,
 			return Plan{}, err
 		}
 	}
+	planFile, cleanup, err := tfrun.TempPlanFile(nil)
+	if err != nil {
+		return Plan{}, err
+	}
+	defer cleanup()
 	_, stderr, err := e.tool(ctx, req, tool, dir, "plan", "-input=false", "-lock-timeout=20s", "-out="+planFile, "-var", "differently_tool="+tool.Name)
 	if err != nil {
 		return Plan{}, toolProblem(req, tool, dir, "plan", stderr, err)
@@ -233,8 +243,11 @@ func (e *Engine) Plan(ctx context.Context, req Request, opts PlanOptions) (Plan,
 		return Plan{}, err
 	}
 	plan.Tool, plan.Dir, plan.NewStateBucket = tool, dir, preview
-	if preview == "" {
-		plan.file = filepath.Join(dir, planFile)
+	if preview == "" && !plan.Empty() {
+		plan.saved, err = tfrun.ReadPlanFile(planFile)
+		if err != nil {
+			return Plan{}, err
+		}
 	}
 	return plan, nil
 }
@@ -265,16 +278,25 @@ func (e *Engine) Apply(ctx context.Context, req Request, plan Plan) error {
 	if plan.Empty() {
 		return nil
 	}
-	if plan.file == "" {
+	if plan.saved == nil {
 		return refuse("Plan again with CreateState, then apply that plan.", "This plan is a preview made before the state bucket %s existed, and cannot be applied.", plan.NewStateBucket)
 	}
+	unlock, err := tfrun.LockDir(ctx, plan.Dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if req.Target.Cloud == "azure" {
 		if err := e.registerAzureProviders(ctx, req); err != nil {
 			return err
 		}
 	}
+	planFile, cleanup, err := tfrun.TempPlanFile(plan.saved)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
 	_, stderr, err := e.tool(ctx, req, plan.Tool, plan.Dir, "apply", "-input=false", "-lock-timeout=20s", planFile)
-	_ = os.Remove(plan.file)
 	if err != nil {
 		return toolProblem(req, plan.Tool, plan.Dir, "apply", stderr, err)
 	}
@@ -323,7 +345,12 @@ func (e *Engine) StateTool(ctx context.Context, req Request) (string, error) {
 	if exists, err := e.stateBucketExists(ctx, req); err != nil || !exists {
 		return "", err
 	}
-	dir, _, err := e.Render(req)
+	unlock, err := tfrun.LockDir(ctx, e.dir(req))
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	dir, _, err := e.render(req, res)
 	if err != nil {
 		return "", err
 	}
@@ -494,7 +521,12 @@ func (e *Engine) Outputs(ctx context.Context, req Request) (map[string]Connectio
 	if err != nil {
 		return nil, err
 	}
-	dir, _, err := e.Render(req)
+	unlock, err := tfrun.LockDir(ctx, e.dir(req))
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	dir, _, err := e.render(req, res)
 	if err != nil {
 		return nil, err
 	}

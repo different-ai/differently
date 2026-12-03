@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/different-ai/differently/internal/store/lockfile"
 )
 
 // The tests run the engine against a fake `tofu`, `terraform` and `aws`: this
@@ -124,15 +126,28 @@ func fakeTool(dir, name string, args []string) int {
 			fmt.Print("{}")
 		}
 	case "plan":
+		plan, ok := read("plan-bytes")
+		if !ok {
+			plan = []byte("plan")
+		}
 		for _, a := range args {
 			if strings.HasPrefix(a, "-out=") {
-				os.WriteFile(strings.TrimPrefix(a, "-out="), []byte("plan"), 0o644)
+				if err := os.WriteFile(strings.TrimPrefix(a, "-out="), plan, 0o600); err != nil {
+					fmt.Fprintln(os.Stderr, err)
+					return 1
+				}
 			}
 		}
 	case "show":
 		b, _ := read("plan.json")
 		os.Stdout.Write(b)
 	case "apply":
+		saved, err := os.ReadFile(args[len(args)-1])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		os.WriteFile(filepath.Join(dir, "applied-plan"), saved, 0o600)
 		if b, ok := read("outputs-after-apply.json"); ok {
 			os.WriteFile(filepath.Join(dir, "outputs.json"), b, 0o644)
 		}
@@ -956,6 +971,8 @@ func TestPlanApplyOutputs(t *testing.T) {
 	}
 
 	log := calls(t, dir)
+	tempPlans := regexp.MustCompile(regexp.QuoteMeta(filepath.Join(os.TempDir(), "differently-plan-")) + `[0-9]+` + regexp.QuoteMeta(string(filepath.Separator)+"reviewed.tfplan"))
+	log = tempPlans.ReplaceAllString(log, "reviewed.tfplan")
 	for _, want := range []string{
 		"aws secretsmanager get-secret-value --secret-id arn:aws:secretsmanager:eu-west-1:123456789012:secret:rds!db-1234 --query SecretString --output text --region eu-west-1 --profile acme-prod",
 		"aws s3api head-bucket --bucket differently-acme-prod-123456789012-state --expected-bucket-owner 123456789012 --region eu-west-1 --profile acme-prod",
@@ -963,9 +980,9 @@ func TestPlanApplyOutputs(t *testing.T) {
 		"aws s3api put-public-access-block",
 		"aws s3api put-bucket-versioning",
 		"tofu init -no-color -input=false -reconfigure -backend-config=backend.hcl | dir=openwork profile=acme-prod automation=1",
-		"tofu plan -no-color -input=false -lock-timeout=20s -out=needs.tfplan -var differently_tool=tofu",
-		"tofu show -json needs.tfplan",
-		"tofu apply -no-color -input=false -lock-timeout=20s needs.tfplan",
+		"tofu plan -no-color -input=false -lock-timeout=20s -out=reviewed.tfplan -var differently_tool=tofu",
+		"tofu show -json reviewed.tfplan",
+		"tofu apply -no-color -input=false -lock-timeout=20s reviewed.tfplan",
 	} {
 		if !strings.Contains(log, want) {
 			t.Errorf("no call %q in:\n%s", want, log)
@@ -973,6 +990,80 @@ func TestPlanApplyOutputs(t *testing.T) {
 	}
 	if strings.Contains(log, "-auto-approve") {
 		t.Error("apply must run the saved plan, never -auto-approve")
+	}
+}
+
+func TestApplyKeepsItsSavedPlanWhenAnotherDiffRuns(t *testing.T) {
+	dir := fake(t, "tofu", "aws")
+	put(t, dir, "bucket", "")
+	put(t, dir, "plan.json", planCreate)
+	e := Engine{CacheDir: t.TempDir()}
+	req := request()
+	req.Profile = ProfileSmall
+	put(t, dir, "plan-bytes", "small")
+	shown, err := e.Plan(t.Context(), req, PlanOptions{CreateState: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := req
+	other.Profile = ProfileProduction
+	put(t, dir, "plan-bytes", "production")
+	if _, err := e.Plan(t.Context(), other, PlanOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Apply(t.Context(), req, shown); err != nil {
+		t.Fatal(err)
+	}
+	applied, err := os.ReadFile(filepath.Join(dir, "applied-plan"))
+	if err != nil || string(applied) != "small" {
+		t.Fatalf("first apply ran plan %q, want small: %v", applied, err)
+	}
+}
+
+type runnerWithPlanHook struct {
+	execRunner
+	beforePlan func(Command)
+}
+
+func (r runnerWithPlanHook) Run(ctx context.Context, c Command) ([]byte, []byte, error) {
+	if len(c.Args) > 0 && c.Args[0] == "plan" {
+		r.beforePlan(c)
+	}
+	return r.execRunner.Run(ctx, c)
+}
+
+func TestRenderCannotChangeTheConfigurationBeingPlanned(t *testing.T) {
+	dir := fake(t, "tofu", "aws")
+	put(t, dir, "bucket", "")
+	put(t, dir, "plan.json", planCreate)
+	e := Engine{CacheDir: t.TempDir()}
+	req := request()
+	req.Profile = ProfileSmall
+	_, files, err := e.Render(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := req
+	other.Profile = ProfileProduction
+	checked := false
+	e.Run = runnerWithPlanHook{beforePlan: func(cmd Command) {
+		checked = true
+		if _, _, err := e.Render(other); !errors.Is(err, lockfile.ErrLocked) {
+			t.Errorf("concurrent production render: %v", err)
+		}
+		input, err := os.ReadFile(filepath.Join(cmd.Dir, mainFile))
+		if err != nil || !bytes.Equal(input, files[mainFile]) {
+			t.Errorf("small configuration changed before the tool read it: %v", err)
+		}
+	}}
+	if _, err := e.Plan(t.Context(), req, PlanOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if !checked {
+		t.Fatal("the planning tool did not run")
+	}
+	if _, _, err := e.Render(other); err != nil {
+		t.Fatalf("render after the plan finished: %v", err)
 	}
 }
 
@@ -1208,6 +1299,40 @@ func TestPlanMarksTheDatabaseOfANeedThatLeftTheFile(t *testing.T) {
 	}
 	if len(plan.Irreversible) != 1 || !strings.Contains(plan.Irreversible[0], "no longer a managed need in the file") {
 		t.Errorf("irreversible: %q", plan.Irreversible)
+	}
+}
+
+func TestPlanProtectsDataWhenAManagedRoleChangesType(t *testing.T) {
+	for _, tc := range []struct {
+		name, address, resource, label string
+		req                            Request
+	}{
+		{"AWS database", "module.database.module.db_instance.aws_db_instance.this[0]", "aws_db_instance", "this", request()},
+		{"Google Cloud SQL", "module.database.google_sql_database_instance.default", "google_sql_database_instance", "default", gcpRequest()},
+		{"Azure PostgreSQL", "module.database.azurerm_postgresql_flexible_server.this", "azurerm_postgresql_flexible_server", "this", azureRequest()},
+		{"S3 bucket", "aws_s3_bucket.database", "aws_s3_bucket", "database", request()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.req.Needs = map[string]Need{"database": {Type: "redis", Provider: ProviderManaged}}
+			res, err := (&Engine{}).Resolve(tc.req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, actions := range []string{`["delete"]`, `["create","delete"]`, `["delete","create"]`} {
+				raw := fmt.Sprintf(`{"resource_changes":[{"address":%q,"mode":"managed","type":%q,"name":%q,"change":{"actions":%s,"before":{"name":"old-storage"}}}]}`, tc.address, tc.resource, tc.label, actions)
+				plan, err := parsePlan([]byte(raw), tc.req, res)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(plan.Changes) != 1 {
+					t.Fatalf("%s: changes %+v", actions, plan.Changes)
+				}
+				c := plan.Changes[0]
+				if !c.Primary || !c.Removed || c.Role != "database" || len(plan.Irreversible) != 1 {
+					t.Errorf("%s: displaced storage must be protected: %+v, warnings %v", actions, c, plan.Irreversible)
+				}
+			}
+		})
 	}
 }
 
