@@ -1,0 +1,5 @@
+apiVersion: v2
+name: hello
+description: A minimal application chart with no values that differ by cloud, for test/ingress/check.sh.
+version: 0.1.0
+appVersion: "1.11.0"

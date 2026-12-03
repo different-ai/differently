@@ -6,6 +6,7 @@ terraform {
   required_providers {
     azurerm = { source = "hashicorp/azurerm", version = "~> 4.55" }
     random  = { source = "hashicorp/random", version = "~> 3.7" }
+    time    = { source = "hashicorp/time", version = "~> 0.11" }
   }
   backend "azurerm" {}
 }
@@ -38,7 +39,7 @@ ephemeral "random_password" "database" {
 
 # Where the password is kept. Whoever applies may write it; reading is granted separately.
 resource "azurerm_key_vault" "database" {
-  name                       = "dfy-684534ca9ec5364ee1c4"
+  name                       = "dfy-f00cd5b3485a48d5232e"
   location                   = "westeurope"
   resource_group_name        = "differently"
   tenant_id                  = data.azurerm_client_config.database.tenant_id
@@ -64,7 +65,13 @@ resource "azurerm_key_vault_secret" "database" {
   key_vault_id     = azurerm_key_vault.database.id
   value_wo         = ephemeral.random_password.database.result
   value_wo_version = 1
-  depends_on       = [azurerm_role_assignment.database]
+  depends_on       = [time_sleep.database]
+}
+
+# A new role assignment takes a while to take effect; writing the secret at once is refused.
+resource "time_sleep" "database" {
+  create_duration = "120s"
+  depends_on      = [azurerm_role_assignment.database]
 }
 
 # The name the server answers to inside the cluster's network.
@@ -79,7 +86,7 @@ resource "azurerm_private_dns_zone" "database" {
 }
 
 resource "azurerm_private_dns_zone_virtual_network_link" "database" {
-  name                  = "acme-openwork-database"
+  name                  = "acme-azure-prod-openwork-database"
   resource_group_name   = "differently"
   private_dns_zone_name = azurerm_private_dns_zone.database.name
   virtual_network_id    = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/differently/providers/Microsoft.Network/virtualNetworks/differently"
@@ -89,7 +96,7 @@ module "database" {
   source  = "Azure/avm-res-dbformysql-flexibleserver/azurerm"
   version = "0.1.9"
 
-  name                = "acme-openwork-database-12b937"
+  name                = "acme-azure-prod-openwork-database-12b937"
   location            = "westeurope"
   resource_group_name = "differently"
 
@@ -123,6 +130,9 @@ module "database" {
     "differently-stack"        = "openwork"
     "managed-by"               = "differently"
   }
+
+  # The password is in the vault before a server takes it: a refused write leaves no server with a password nobody holds.
+  depends_on = [azurerm_key_vault_secret.database]
 }
 
 output "database" {

@@ -283,10 +283,10 @@ the need back or delete the database yourself.
 the cloud may have changed, and when the new plan differs it prints it and
 applies nothing.
 
-Two targets can share a kubectl context: two Azure targets do, because the
-context is the cluster's name alone. A stack on either is refused, since the
-name would not say which cluster it goes to. Rename one context and give the
-stack `context:` instead.
+Each target has a kubectl context of its own, so a stack's `target` says
+which cluster it goes to: AWS and Azure contexts carry the target's name,
+and the file refuses two targets that name one cluster (two Google Cloud
+targets in one project and region would otherwise share GKE's context).
 
 `differently tools` says which of `tofu` and `terraform` is installed and
 which one runs. A state written by one is never run with the other.

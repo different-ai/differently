@@ -5,7 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"regexp"
 	"strings"
+
+	"github.com/different-ai/differently/internal/tfrun"
 )
 
 // State lives in one private bucket per target, one object per stack. The
@@ -31,7 +34,8 @@ func StateBucket(req Request) string {
 		sum := sha256.Sum256([]byte(req.Installation + "/" + req.Target.Name + "/" + req.Target.Account))
 		return "dfy" + hex.EncodeToString(sum[:])[:21]
 	}
-	return shorten("differently-"+req.Installation+"-"+req.Target.Name+"-"+req.Target.Account+"-state", 63)
+	// The bucket is the target's, shared with its cluster: one definition.
+	return tfrun.StateBucket(tfrun.Config{Installation: req.Installation, Target: tfrun.Target{Name: req.Target.Name, Cloud: req.Target.Cloud, Account: req.Target.Account}})
 }
 
 func stateKey(req Request) string { return "stacks/" + req.Stack + "/needs.tfstate" }
@@ -72,6 +76,53 @@ func renderBackend(req Request) ([]byte, error) {
 		return []byte(w.String()), nil
 	}
 	return nil, refuse("", "There is no state backend yet for cloud %q.", req.Target.Cloud)
+}
+
+var gcpZoneRE = regexp.MustCompile(`^([a-z]+-[a-z]+[0-9]+)-[a-z]$`)
+
+// gcpRegion is the region of a target's location, which may be a zone
+// ("us-central1-a") when the cluster is zonal.
+func gcpRegion(location string) string {
+	if m := gcpZoneRE.FindStringSubmatch(location); m != nil {
+		return m[1]
+	}
+	return location
+}
+
+// stateExists reports whether the stack's needs have a state object in the
+// target's bucket: something was applied once, whatever the request says now.
+func (e *Engine) stateExists(ctx context.Context, req Request) (bool, error) {
+	if req.Target.Cloud == "" || req.Target.Account == "" {
+		return false, nil
+	}
+	if exists, err := e.stateBucketExists(ctx, req); err != nil || !exists {
+		return false, err
+	}
+	bucket := StateBucket(req)
+	missing := func(text string) bool {
+		return strings.Contains(text, "404") || strings.Contains(text, "Not Found") || strings.Contains(text, "not found") || strings.Contains(text, "No URLs matched")
+	}
+	switch req.Target.Cloud {
+	case "aws":
+		_, stderr, err := e.cli(ctx, req, "aws", "s3api", "head-object", "--bucket", bucket, "--key", stateKey(req))
+		if err != nil && !missing(string(stderr)) {
+			return false, awsProblem(req, string(stderr), err)
+		}
+		return err == nil, nil
+	case "gcp":
+		_, stderr, err := e.cli(ctx, req, "gcloud", "storage", "objects", "describe", "gs://"+bucket+"/stacks/"+req.Stack+"/needs/default.tfstate", "--format=value(name)")
+		if err != nil && !missing(string(stderr)) {
+			return false, gcpProblem(req, string(stderr), err)
+		}
+		return err == nil, nil
+	case "azure":
+		stdout, stderr, err := e.cli(ctx, req, "az", "storage", "blob", "exists", "--account-name", bucket, "--container-name", azureStateContainer, "--name", stateKey(req), "--auth-mode", "login", "--query", "exists", "--output", "tsv")
+		if err != nil {
+			return false, azureProblem(req, string(stderr), err)
+		}
+		return strings.TrimSpace(string(stdout)) == "true", nil
+	}
+	return false, nil
 }
 
 // stateBucketExists reports whether the target's bucket is there and this
@@ -131,7 +182,7 @@ func (e *Engine) createStateBucket(ctx context.Context, req Request) error {
 	if req.Target.Cloud == "gcp" {
 		// Private, versioned and labelled. Cloud Storage encrypts everything.
 		steps := [][]string{
-			{"storage", "buckets", "create", "gs://" + bucket, "--location", req.Target.Location, "--uniform-bucket-level-access", "--public-access-prevention"},
+			{"storage", "buckets", "create", "gs://" + bucket, "--location", gcpRegion(req.Target.Location), "--uniform-bucket-level-access", "--public-access-prevention"},
 			{"storage", "buckets", "update", "gs://" + bucket, "--versioning", "--update-labels", "managed-by=differently,differently-installation=" + req.Installation},
 		}
 		for _, step := range steps {
@@ -207,6 +258,32 @@ func gcpProblem(req Request, stderr string, err error) error {
 
 const azureStateContainer = "tfstate"
 
+// registerAzureProviders registers the resource providers the stack's
+// recipes use, and waits. It is what `differently cloud apply` does for the
+// cluster's; registering one that is registered changes nothing.
+func (e *Engine) registerAzureProviders(ctx context.Context, req Request) error {
+	res, err := e.Resolve(req)
+	if err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	for _, n := range res.Needs {
+		if n.Provider != ProviderManaged {
+			continue
+		}
+		for _, namespace := range findRecipe(n.Type, req.Target.Cloud).registrations {
+			if seen[namespace] {
+				continue
+			}
+			seen[namespace] = true
+			if _, stderr, err := e.cli(ctx, req, "az", "provider", "register", "--namespace", namespace, "--wait"); err != nil {
+				return azureProblem(req, string(stderr), err)
+			}
+		}
+	}
+	return nil
+}
+
 // createAzureState creates the target's storage account: no public access,
 // no account keys, versioned, labelled, with a container for the state. The
 // person who creates it is given the role that reads and writes its blobs,
@@ -231,11 +308,24 @@ func (e *Engine) createAzureState(ctx context.Context, req Request) error {
 	if _, err := run("storage", "account", "blob-service-properties", "update", "--account-name", account, "--resource-group", group, "--enable-versioning", "true"); err != nil {
 		return err
 	}
-	who, err := run("ad", "signed-in-user", "show", "--query", "id", "--output", "tsv")
+	// A person or, in a pipeline, a service principal.
+	signedIn, err := run("account", "show", "--query", "[user.type, user.name]", "--output", "tsv")
 	if err != nil {
 		return err
 	}
-	if _, err := run("role", "assignment", "create", "--assignee-object-id", who, "--assignee-principal-type", "User", "--role", "Storage Blob Data Contributor", "--scope", id); err != nil {
+	kind, name, _ := strings.Cut(strings.ReplaceAll(signedIn, "\r", ""), "\n")
+	var who, principal string
+	if strings.EqualFold(strings.TrimSpace(kind), "servicePrincipal") {
+		principal = "ServicePrincipal"
+		who, err = run("ad", "sp", "show", "--id", strings.TrimSpace(name), "--query", "id", "--output", "tsv")
+	} else {
+		principal = "User"
+		who, err = run("ad", "signed-in-user", "show", "--query", "id", "--output", "tsv")
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := run("role", "assignment", "create", "--assignee-object-id", who, "--assignee-principal-type", principal, "--role", "Storage Blob Data Contributor", "--scope", id); err != nil {
 		return err
 	}
 	// Through the management plane, which needs no data role yet.

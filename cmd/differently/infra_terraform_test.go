@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,7 +18,7 @@ import (
 	"github.com/different-ai/differently/internal/tfrun"
 )
 
-// fakeTerraform stands in for tofu or terraform and for the aws CLI calls
+// fakeTerraform stands in for tofu or terraform and for the cloud CLI calls
 // that manage the state bucket. It reads the rendered main.tf the way the
 // tool would, keeps one state per bucket and key, and on apply makes the
 // cluster the files describe appear in the fake clouds.
@@ -36,6 +37,9 @@ type fakeTerraform struct {
 	// forbidden makes head-bucket answer 403; locked makes plan fail on the
 	// state lock.
 	forbidden, locked bool
+	// outputs is JSON appended to an applied state's outputs, starting
+	// with a comma.
+	outputs string
 }
 
 type fakeState struct {
@@ -77,6 +81,8 @@ var fakeHCL = map[string]*regexp.Regexp{
 	"key":          regexp.MustCompile(`(?m)^key\s+= "([^"]+)"`),
 	"prefix":       regexp.MustCompile(`(?m)^prefix\s+= "([^"]+)"`),
 	"project":      regexp.MustCompile(`(?m)^  project\s+= "([^"]+)"`),
+	"subscription": regexp.MustCompile(`(?m)^  subscription_id = "([^"]+)"`),
+	"storage":      regexp.MustCompile(`(?m)^storage_account_name\s+= "([^"]+)"`),
 }
 
 // desired reads the cluster a directory's main.tf describes, and where its
@@ -103,6 +109,11 @@ func (f *fakeTerraform) desired(dir string) fakeState {
 		s = fakeState{Cloud: "gcp", Name: name, Account: get("project", b), Region: cluster["location"].(string), Machine: pools["machineType"].(string),
 			Nodes: cluster["currentNodeCount"].(int), described: cluster}
 		remote = `backend "gcs" {}`
+	} else if bytes.Contains(b, []byte(`provider "azurerm"`)) {
+		name, group, cluster := renderedCluster(f.t, "azure", string(b))
+		pool := cluster["agentPoolProfiles"].([]any)[0].(map[string]any)
+		s = fakeState{Cloud: "azure", Name: name, Account: get("subscription", b), Region: group, Machine: pool["vmSize"].(string), Nodes: pool["count"].(int), described: cluster}
+		remote = `backend "azurerm" {}`
 	} else {
 		s = fakeState{Cloud: "aws", Name: get("name", b), Region: get("region", b), Account: get("account", b), Installation: get("installation", b), Machine: get("machine", b)}
 		s.Nodes, _ = strconv.Atoi(get("min", b))
@@ -115,11 +126,13 @@ func (f *fakeTerraform) desired(dir string) fakeState {
 		if err != nil {
 			f.t.Fatal(err)
 		}
-		s.Key = get("bucket", backend) + "/"
-		if s.Cloud == "gcp" {
-			s.Key += get("prefix", backend)
-		} else {
-			s.Key += get("key", backend)
+		switch s.Cloud {
+		case "gcp":
+			s.Key = get("bucket", backend) + "/" + get("prefix", backend)
+		case "azure":
+			s.Key = get("storage", backend) + "/" + get("key", backend)
+		default:
+			s.Key = get("bucket", backend) + "/" + get("key", backend)
 		}
 	} else if !bytes.Contains(b, []byte(`backend "local" {}`)) {
 		f.t.Fatalf("main.tf names no backend:\n%s", b)
@@ -144,6 +157,38 @@ func (f *fakeTerraform) Run(_ context.Context, c tfrun.Command) ([]byte, []byte,
 		case strings.HasPrefix(command, "gcloud storage buckets update gs://"):
 		default:
 			f.t.Fatalf("a gcloud command the state bucket does not need: %s", command)
+		}
+		f.ran = append(f.ran, command)
+		return nil, nil, nil
+	}
+	if c.Name == "az" {
+		// The state's storage account, in the target's resource group.
+		group := flag(c.Args, "--subscription") + "/" + cmp.Or(flag(c.Args, "--resource-group"), flag(c.Args, "--name"))
+		f.clouds.mu.Lock()
+		defer f.clouds.mu.Unlock()
+		switch {
+		case strings.HasPrefix(command, "az storage account show "):
+			if !f.buckets[flag(c.Args, "--name")] {
+				return fail("ERROR: (ResourceNotFound) The Resource 'Microsoft.Storage/storageAccounts/" + flag(c.Args, "--name") + "' was not found.")
+			}
+			return nil, nil, nil
+		case strings.HasPrefix(command, "az group show "):
+			if !f.clouds.groups[group] {
+				return fail("ERROR: (ResourceGroupNotFound) Resource group could not be found.")
+			}
+			return nil, nil, nil
+		case strings.HasPrefix(command, "az group create "):
+			f.clouds.groups[group] = true
+		case strings.HasPrefix(command, "az storage account create "):
+			f.ran = append(f.ran, command)
+			return []byte("/subscriptions/x/storageAccounts/" + flag(c.Args, "--name") + "\n"), nil, nil
+		case strings.HasPrefix(command, "az ad signed-in-user show "):
+			return []byte("user-object-id\n"), nil, nil
+		case strings.HasPrefix(command, "az storage container-rm create "):
+			f.buckets[flag(c.Args, "--storage-account")] = true
+		case strings.HasPrefix(command, "az storage account blob-service-properties update "), strings.HasPrefix(command, "az role assignment create "):
+		default:
+			f.t.Fatalf("an az command the state does not need: %s", command)
 		}
 		f.ran = append(f.ran, command)
 		return nil, nil, nil
@@ -193,7 +238,7 @@ func (f *fakeTerraform) Run(_ context.Context, c tfrun.Command) ([]byte, []byte,
 		if !applied {
 			return []byte(`{}`), nil, nil
 		}
-		return []byte(`{"differently_tool":{"value":"` + have.Tool + `"}}`), nil, nil
+		return []byte(`{"differently_tool":{"value":"` + have.Tool + `"}` + f.outputs + `}`), nil, nil
 	case "plan":
 		if f.locked {
 			return fail("Error: Error acquiring the state lock\n\nLock Info:\n  ID:        6a1b\n  Who:       ci@runner\n  Created:   2026-12-02 10:00:00 UTC\n  Operation: OperationTypeApply\n")
@@ -230,6 +275,20 @@ func (f *fakeTerraform) Run(_ context.Context, c tfrun.Command) ([]byte, []byte,
 		case want.Cloud == "gcp" && (have.Nodes != want.Nodes || have.Machine != want.Machine):
 			change("google_container_node_pool", "nodes", []string{"update"}, map[string]any{"name": "differently", "node_count": have.Nodes}, map[string]any{"name": "differently", "node_count": want.Nodes})
 		case want.Cloud == "gcp":
+		case want.Cloud == "azure" && !applied:
+			if !slices.Contains(c.Env, "ARM_SUBSCRIPTION_ID="+want.Account) {
+				f.t.Fatalf("the tool is given the target's subscription: %v", c.Env)
+			}
+			create := []string{"create"}
+			change("azurerm_kubernetes_cluster", "cluster", create, nil, map[string]any{"name": want.Name})
+			change("azurerm_virtual_network", "network", create, nil, map[string]any{"name": want.Name})
+			change("azurerm_subnet", "nodes", create, nil, map[string]any{"name": "nodes"})
+			change("azurerm_subnet", "endpoints", create, nil, map[string]any{"name": "private-endpoints"})
+			change("azurerm_user_assigned_identity", "cluster", create, nil, map[string]any{})
+			change("azurerm_role_assignment", "cluster_network", create, nil, map[string]any{})
+		case want.Cloud == "azure" && (have.Nodes != want.Nodes || have.Machine != want.Machine):
+			change("azurerm_kubernetes_cluster", "cluster", []string{"update"}, map[string]any{"name": want.Name, "node_count": have.Nodes}, map[string]any{"name": want.Name, "node_count": want.Nodes})
+		case want.Cloud == "azure":
 		case !applied:
 			create := []string{"create"}
 			change("aws_eks_cluster", "this", create, nil, map[string]any{"name": want.Name})
@@ -262,8 +321,8 @@ func (f *fakeTerraform) Run(_ context.Context, c tfrun.Command) ([]byte, []byte,
 		}
 		f.states[want.Key] = want
 		f.clouds.mu.Lock()
-		if want.Cloud == "gcp" {
-			f.clouds.clusters["gcp/"+want.Account+"/"+want.Name] = want.described
+		if want.Cloud == "gcp" || want.Cloud == "azure" {
+			f.clouds.clusters[want.Cloud+"/"+want.Account+"/"+want.Name] = want.described
 			f.clouds.mu.Unlock()
 			return nil, nil, nil
 		}
@@ -524,7 +583,7 @@ func TestInfraAWSRenderedFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	files, _, err := renderInfra(f, "infrastructure.yaml", "aws", "")
+	files, _, err := renderInfra(f, "infrastructure.yaml", "aws")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -551,5 +610,63 @@ func TestInfraAWSRenderedFiles(t *testing.T) {
 	}
 	if !infraGenerated(files["aws/main.tf"]) || !infraGenerated(files["aws/backend.hcl"]) {
 		t.Fatal("both files are marked as generated")
+	}
+}
+
+// Each cloud's outputs are read into that cloud's own struct, and a target
+// that has not been applied has none.
+func TestInfraClusterOutputsPerCloud(t *testing.T) {
+	for cloud, c := range map[string]struct {
+		body, outputs string
+		check         func(infraClusterOutputs) bool
+	}{
+		"aws": {awsClouds, `"cluster":{"value":{"name":"differently","oidc_provider_arn":"arn:oidc"}},"network":{"value":{"vpc_id":"vpc-1","private_subnets":["subnet-a","subnet-b"],"node_security_groups":["sg-1"]}}`,
+			func(o infraClusterOutputs) bool {
+				return o.GKE == nil && o.AKS == nil && o.EKS != nil && o.EKS.Cluster.OIDCProviderARN == "arn:oidc" && o.EKS.Network.VPCID == "vpc-1" &&
+					len(o.EKS.Network.PrivateSubnets) == 2 && o.EKS.Network.NodeSecurityGroups[0] == "sg-1"
+			}},
+		"gcp": {twoClouds, `"cluster":{"value":{"name":"differently","workload_pool":"demo-project.svc.id.goog"}},"network":{"value":{"network":"net-id","subnetwork":"subnet-id","region":"us-central1"}}`,
+			func(o infraClusterOutputs) bool {
+				return o.EKS == nil && o.AKS == nil && o.GKE != nil && o.GKE.Cluster.WorkloadPool == "demo-project.svc.id.goog" &&
+					o.GKE.Network.Network == "net-id" && o.GKE.Network.Subnetwork == "subnet-id" && o.GKE.Network.Region == "us-central1"
+			}},
+		"azure": {twoClouds, `"cluster":{"value":{"name":"differently","oidc_issuer_url":"https://issuer"}},"network":{"value":{"network_id":"vnet","nodes_subnet_id":"nodes","private_endpoint_subnet_id":"endpoints","private_dns_zones":{"privatelink.mysql.database.azure.com":"zone-id"}}}`,
+			func(o infraClusterOutputs) bool {
+				return o.EKS == nil && o.GKE == nil && o.AKS != nil && o.AKS.Cluster.OIDCIssuerURL == "https://issuer" && o.AKS.Network.NetworkID == "vnet" &&
+					o.AKS.Network.NodesSubnetID == "nodes" && o.AKS.Network.PrivateEndpointSubnetID == "endpoints" &&
+					o.AKS.Network.PrivateDNSZones[infraAKSMySQLZone] == "zone-id"
+			}},
+	} {
+		t.Run(cloud, func(t *testing.T) {
+			tf := newFakeTerraform(t, newFakeClouds(t))
+			tf.outputs = "," + c.outputs
+			source := writeInfra(t, c.body)
+			f, err := readInfraFile(source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var target infraTarget
+			for _, candidate := range f.Targets {
+				if candidate.Cloud == cloud {
+					target = candidate
+				}
+			}
+			dir := t.TempDir()
+			if _, ok, err := readInfraClusterOutputs(t.Context(), f, target, source, dir); err != nil || ok {
+				t.Fatalf("a target that was never applied has no outputs: %v %v", ok, err)
+			}
+			base, err := planInfra(t.Context(), f, target.Name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			opts := infraFilesOptions{Dir: dir, Source: source, CreateState: true}
+			if err := applyInfra(t.Context(), planInfraFiles(t.Context(), f, base, opts), func(string) {}); err != nil {
+				t.Fatal(err)
+			}
+			out, ok, err := readInfraClusterOutputs(t.Context(), f, target, source, dir)
+			if err != nil || !ok || !c.check(out) {
+				t.Fatalf("outputs: %+v %v %v", out, ok, err)
+			}
+		})
 	}
 }

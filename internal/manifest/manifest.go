@@ -87,6 +87,17 @@ type Nodes struct {
 // Runtime says what runs inside each cluster.
 type Runtime struct {
 	OpenSandbox bool `json:"opensandbox,omitempty"`
+	// Ingress, when present, gives each cluster the same ingress controller
+	// and certificate issuer.
+	Ingress *Ingress `json:"ingress,omitempty"`
+}
+
+// Ingress chooses where a cluster's certificates come from.
+type Ingress struct {
+	// Certificates is letsencrypt (the default) or self-signed.
+	Certificates string `json:"certificates,omitempty"`
+	// Email is where Let's Encrypt sends expiry notices; optional.
+	Email string `json:"email,omitempty"`
 }
 
 // Target is a cloud account and location a cluster is created in.
@@ -100,6 +111,8 @@ type Target struct {
 	MachineType   string `json:"machineType,omitempty"`
 	// Profile is the AWS CLI profile (aws targets).
 	Profile string `json:"profile,omitempty"`
+	// Tenant is the Entra tenant (azure targets).
+	Tenant string `json:"tenant,omitempty"`
 }
 
 // Template names each pool's own image. A field left out is not managed.

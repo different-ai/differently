@@ -28,6 +28,7 @@ const (
 	azureMySQLModuleAt = "0.1.9"
 	azureMySQLZone     = "privatelink.mysql.database.azure.com"
 	azureSecretPrefix  = "azure-keyvault:"
+	timeProvider       = "~> 0.11"
 )
 
 var mysqlAzureClasses = map[string]string{
@@ -102,15 +103,17 @@ func init() {
 				{Type: "azurerm_mysql_flexible_database", Name: name},
 				{Type: "azurerm_private_endpoint", Name: name, Billed: true},
 				{Type: "azurerm_private_dns_zone", Name: azureMySQLZone, Billed: true},
-				{Type: "azurerm_key_vault", Name: azureVaultName(name), Billed: true},
+				{Type: "azurerm_key_vault", Name: "a vault made for the password", Billed: true},
 				{Type: "azurerm_key_vault_secret", Name: "the administrator's password"},
 			}
 		},
 		providers: map[string]providerPin{
 			"azurerm": {"hashicorp/azurerm", azurermProvider},
 			"random":  {"hashicorp/random", randomProvider},
+			"time":    {"hashicorp/time", timeProvider},
 		},
-		render: renderMySQLAzure,
+		registrations: []string{"Microsoft.DBforMySQL", "Microsoft.KeyVault", "Microsoft.Network"},
+		render:        renderMySQLAzure,
 		connection: func(out map[string]any) (Connection, error) {
 			host, _ := out["host"].(string)
 			vault, _ := out["vault"].(string)
@@ -145,10 +148,11 @@ func azureServerName(req Request, name string) string {
 	return shorten(name, 56) + "-" + hex.EncodeToString(sum[:])[:6]
 }
 
-// azureVaultName is a Key Vault's name: global, at most 24 characters, so it
-// is derived from the role's shared name rather than being it.
-func azureVaultName(name string) string {
-	sum := sha256.Sum256([]byte(name))
+// azureVaultName is a Key Vault's name: unique across Azure and at most 24
+// characters, so it is derived from the subscription and the role's shared
+// name rather than being it.
+func azureVaultName(req Request, name string) string {
+	sum := sha256.Sum256([]byte(req.Target.Account + "/" + name))
 	return "dfy-" + hex.EncodeToString(sum[:])[:20]
 }
 
@@ -179,7 +183,7 @@ func renderMySQLAzure(w *hcl, c renderContext) {
 
 	w.comment("Where the password is kept. Whoever applies may write it; reading is granted separately.")
 	w.open(fmt.Sprintf("resource \"azurerm_key_vault\" %q", c.role))
-	w.attr("name", azureVaultName(c.name))
+	w.attr("name", azureVaultName(c.req, c.name))
 	w.attr("location", location)
 	w.attr("resource_group_name", group)
 	w.attr("tenant_id", expr("data.azurerm_client_config."+c.role+".tenant_id"))
@@ -201,6 +205,12 @@ func renderMySQLAzure(w *hcl, c renderContext) {
 	w.attr("key_vault_id", expr("azurerm_key_vault."+c.role+".id"))
 	w.attr("value_wo", expr("ephemeral.random_password."+c.role+".result"))
 	w.attr("value_wo_version", 1)
+	w.attr("depends_on", []expr{expr("time_sleep." + c.role)})
+	w.close()
+	w.blank()
+	w.comment("A new role assignment takes a while to take effect; writing the secret at once is refused.")
+	w.open(fmt.Sprintf("resource \"time_sleep\" %q", c.role))
+	w.attr("create_duration", "120s")
 	w.attr("depends_on", []expr{expr("azurerm_role_assignment." + c.role)})
 	w.close()
 	w.blank()
@@ -272,6 +282,9 @@ func renderMySQLAzure(w *hcl, c renderContext) {
 	w.raw(w.indent() + "}\n")
 	w.attr("enable_telemetry", false)
 	w.attr("tags", labels(c.req))
+	w.blank()
+	w.comment("The password is in the vault before a server takes it: a refused write leaves no server with a password nobody holds.")
+	w.attr("depends_on", []expr{expr("azurerm_key_vault_secret." + c.role)})
 	w.close()
 	w.blank()
 
