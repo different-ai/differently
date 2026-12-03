@@ -326,6 +326,14 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string) (*s
 	if err != nil {
 		return nil, nil, err
 	}
+	// A container the entry asks for now and that is not running: its
+	// password does not exist yet, so its keys cannot be compared.
+	for _, n := range w.dep.Needs {
+		if _, running := known[n.Name]; n.How == chart.Container && !running {
+			details = append(details, fmt.Sprintf("%s: %s in a container in the cluster, not started yet; apply starts it, writes its connection and restarts the services",
+				n.Name, strings.TrimSpace(n.Type+" "+n.Version)))
+		}
+	}
 	replaced, err := w.dep.SecretChanges(have, known, readCredential)
 	if err != nil {
 		return nil, nil, err

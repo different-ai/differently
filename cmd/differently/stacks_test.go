@@ -897,3 +897,51 @@ func TestADescriptionBesideTheSetupFileStandsInForTheCharts(t *testing.T) {
 		t.Errorf("a description that is not there:\n%s", out)
 	}
 }
+
+// A container the entry asks for after the stack is installed: diff says it
+// is not running yet, and apply starts it with a password of its own,
+// writes its connection and restarts the services.
+func TestAContainerAskedForLaterIsStarted(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "lab")
+	dir := notesChart(t)
+	edit := func(name, old, new string) {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil || !strings.Contains(string(b), old) {
+			t.Fatalf("%s has no %q (%v)", name, old, err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(strings.Replace(string(b), old, new, 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The chart can use a cache and runs without one.
+	edit("stack.yaml", "    DATABASE_URL: {need: database}\n", "    DATABASE_URL: {need: database}\n    CACHE_URL: {need: cache}\n")
+	edit("stack.yaml", "    bundled: {value: mysql.enabled}\n", "    bundled: {value: mysql.enabled}\n  cache: {type: redis, optional: true}\n")
+	edit("templates/_helpers.tpl", `"SESSION_SECRET" "ENCRYPTION_KEY"`, `"SESSION_SECRET" "ENCRYPTION_KEY" "CACHE_URL"`)
+	file := setup(t, stackFile(dir, evaluation))
+	mustCLI(t, "apply", "-f", file)
+	if got, ok := f.secrets["notes/notes"]["CACHE_URL"]; !ok || got != "" {
+		t.Fatalf("CACHE_URL = %q, want it there and empty", got)
+	}
+
+	if err := os.WriteFile(file, []byte(stackFile(dir, evaluation+"    needs: {cache: {provider: container}}\n")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := mustCLI(t, "diff", "-f", file)
+	if !strings.Contains(out, "~ stack/notes") || !strings.Contains(out, "cache: redis in a container in the cluster, not started yet") {
+		t.Errorf("diff:\n%s", out)
+	}
+	mustCLI(t, "apply", "-f", file)
+	password := f.secrets["notes/notes-cache"]["password"]
+	if password == "" || f.secrets["notes/notes"]["CACHE_URL"] != "redis://:"+password+"@notes-cache.notes.svc.cluster.local:6379" || f.restarts != 1 {
+		t.Errorf("the cache's connection was not written, or the services not restarted (restarts %d)", f.restarts)
+	}
+	if strings.Contains(strings.Join(f.ran, "\n"), password) {
+		t.Error("the cache's password reached a command line")
+	}
+	if out = mustCLI(t, "diff", "-f", file); strings.Contains(out, "stack/notes") {
+		t.Errorf("diff after apply:\n%s", out)
+	}
+}
