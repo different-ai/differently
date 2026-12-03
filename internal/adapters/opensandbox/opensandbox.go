@@ -132,7 +132,7 @@ type Options struct {
 	PortURLTTL time.Duration
 	// NetworkPolicy is OpenSandbox's per-sandbox egress policy, enforced by
 	// its egress sidecar; nil leaves egress open.
-	NetworkPolicy map[string]any
+	NetworkPolicy *networkPolicy
 	ReadyTimeout  time.Duration
 	// CheckpointTimeout bounds a pause or a snapshot. Fast Sandbox writes a
 	// full checkpoint of disk and memory, about three minutes for a 4 GiB
@@ -170,18 +170,18 @@ func FromConfig(cfg map[string]string, trust, apiKey string) (Options, error) {
 	switch cfg["egress"] {
 	case "", "public":
 	case "none":
-		o.NetworkPolicy = map[string]any{"defaultAction": "deny", "egress": []any{}}
+		o.NetworkPolicy = &networkPolicy{DefaultAction: "deny", Egress: []networkRule{}}
 	case "allowlist":
-		var rules []any
+		var rules []networkRule
 		for _, d := range strings.Split(cfg["egressAllow"], ",") {
 			if d = strings.TrimSpace(d); d != "" {
-				rules = append(rules, map[string]string{"action": "allow", "target": d})
+				rules = append(rules, networkRule{Action: "allow", Target: d})
 			}
 		}
 		if len(rules) == 0 {
 			return o, errors.New("opensandbox config.egress=allowlist needs config.egressAllow, a comma list of hosts")
 		}
-		o.NetworkPolicy = map[string]any{"defaultAction": "deny", "egress": rules}
+		o.NetworkPolicy = &networkPolicy{DefaultAction: "deny", Egress: rules}
 	default:
 		return o, fmt.Errorf("opensandbox config.egress must be none, public or allowlist, not %q", cfg["egress"])
 	}
@@ -276,6 +276,11 @@ func FromConfig(cfg map[string]string, trust, apiKey string) (Options, error) {
 			}
 		}
 	}
+	// These capabilities depend on how this adapter calls the lifecycle server.
+	// A manually supplied features list cannot enable the corresponding operation.
+	o.Features = slices.DeleteFunc(o.Features, func(f string) bool {
+		return (f == adapter.FeaturePorts && !o.SignedPorts) || (f == adapter.FeatureEgressControl && o.NetworkPolicy == nil) || f == adapter.FeatureLocalPorts
+	})
 	if o.NetworkPolicy != nil && !slices.Contains(o.Features, adapter.FeatureEgressControl) {
 		o.Features = append(o.Features, adapter.FeatureEgressControl)
 	}

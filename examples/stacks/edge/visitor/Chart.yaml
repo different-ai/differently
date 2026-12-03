@@ -1,0 +1,5 @@
+apiVersion: v2
+name: visitor
+description: Read a greeting from a Function and a visit count from a Worker.
+version: 1.0.0
+appVersion: "1.0.0"

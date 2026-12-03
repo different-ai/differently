@@ -39,7 +39,7 @@ the same commands as the wizard's **Create a Kubernetes cluster** and
 **Install OpenSandbox** steps, and never changes what exists
 ([below](#create-directly-with---add-only)).
 
-`differently cloud diff`, `apply` and `render` need v0.1.0-rc.3 or later.
+`differently cloud diff`, `apply` and `render` need v0.1.0-rc.4 or later.
 Check with `differently cloud render --help`.
 
 ## The file
@@ -240,9 +240,9 @@ Network Load Balancer, Azure gets TCP health probes (Traefik answers 404 on
 `/` when no route matches, which Azure's HTTP probe reads as down), and
 Google Cloud needs none.
 
-**What you still do yourself: DNS.** The zone is yours, so Differently does
-not write to it. Once the ingress is installed, diff ends each target with
-the address:
+After ingress installation, diff reports the load balancer address for each target.
+Use a reviewed setup-file entry to write DNS in an existing authoritative zone.
+[Point a domain at an application](dns.md).
 
 ```text
 gcp (gcp my-project): cluster differently present
@@ -497,7 +497,7 @@ labels, and `--compare` reports drift against a saved copy.
 - KVM node pools for Fast Sandbox microVMs.
 - Managed databases, registries and secret stores. The default control plane
   uses SQLite on a persistent volume and needs none of them.
-- DNS records for the ingress's address, a redirect from HTTP to HTTPS, and
+- An automatic redirect from HTTP to HTTPS and
   certificates for a name that does not resolve publicly (the DNS challenge).
 - Deleting what `apply` created: use the tool's `destroy`, as the table
   above says.

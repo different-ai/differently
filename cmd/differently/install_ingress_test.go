@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -243,5 +244,96 @@ func TestIngressInstallReportsWhyHelmFailed(t *testing.T) {
 	}
 	if err := installIngress(t.Context(), "kind-test", "", true, infraIngress{Certificates: certificatesSelfSigned}, func(string) {}); err == nil || !strings.Contains(err.Error(), "exit status 1") {
 		t.Fatalf("with no output the exit status is reported: %v", err)
+	}
+}
+
+// A fresh cluster has neither resource. Reading a missing optional kind
+// through discovery can consume the whole tool deadline.
+func TestFreshIngressReviewUsesKnownAPIPaths(t *testing.T) {
+	old := toolRun
+	t.Cleanup(func() { toolRun = old })
+	toolRun = func(_ context.Context, tool string, args ...string) (string, error) {
+		call := strings.Join(args, " ")
+		if tool != "kubectl" || !strings.Contains(call, "get --raw /apis/") {
+			return "", errors.New("unexpected discovery or Helm call: " + call)
+		}
+		return "", errors.New("Error from server (NotFound): the server could not find the requested resource")
+	}
+	state, err := readIngress(t.Context(), "local")
+	if err != nil || state != (ingressState{}) {
+		t.Fatalf("fresh cluster: %+v, %v", state, err)
+	}
+	toolRun = func(context.Context, string, ...string) (string, error) { return "", errors.New("no answer in 10s") }
+	_, err = readIngress(t.Context(), "local")
+	if err == nil || !strings.Contains(err.Error(), "IngressClass differently") || !strings.Contains(err.Error(), "10s") {
+		t.Fatalf("read failure lost its resource or deadline: %v", err)
+	}
+}
+
+func TestDNSCLIReviewsTheIngressAddressBeforeApplying(t *testing.T) {
+	old := toolRun
+	t.Cleanup(func() { toolRun = old })
+	host := "2001:db8::a"
+	var writes int
+	present := false
+	toolRun = func(_ context.Context, name string, args ...string) (string, error) {
+		line := strings.Join(args, " ")
+		switch {
+		case name == "kubectl" && strings.Contains(line, "get service traefik"):
+			return "LoadBalancer|" + host + " ||", nil
+		case name == "aws" && args[1] == "get-hosted-zone":
+			return `{"HostedZone":{"Name":"example.test."}}`, nil
+		case name == "aws" && args[1] == "list-resource-record-sets":
+			if present {
+				return `[{"Name":"example.test.","Type":"AAAA","TTL":300,"ResourceRecords":[{"Value":"2001:db8::a"}]}]`, nil
+			}
+			return "[]", nil
+		case name == "aws" && args[1] == "change-resource-record-sets":
+			if !strings.Contains(line, `"Name":"example.test.","Type":"AAAA"`) {
+				t.Fatal(line)
+			}
+			writes++
+			present = true
+			return `{"ChangeInfo":{"Id":"one"}}`, nil
+		}
+		return "", errors.New("unexpected DNS command " + line)
+	}
+	file := writeFile(t, filepath.Join(t.TempDir(), "differently.yaml"), "version: 2\ndns:\n  web: {provider: route53, zoneId: Z1, zone: example.test, host: example.test, ingressContext: test}\n")
+	command := func(action string, more ...string) (string, error) {
+		c := cloudDNSCmd()
+		var out bytes.Buffer
+		c.SetOut(&out)
+		c.SetErr(&out)
+		c.SetArgs(append([]string{action, "web", "-f", file}, more...))
+		err := c.Execute()
+		return out.String(), err
+	}
+	original := flagOutput
+	flagOutput = "json"
+	t.Cleanup(func() { flagOutput = original })
+	out, err := command("diff")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan struct{ Review, After string }
+	if err := json.Unmarshal([]byte(out), &plan); err != nil || plan.Review == "" || plan.After != host || writes != 0 {
+		t.Fatalf("review: %s %v", out, err)
+	}
+	host = "2001:db8::b"
+	if _, err := command("apply", "--review", plan.Review); err == nil || writes != 0 {
+		t.Fatal("a changed load balancer address was applied")
+	}
+	host = "2001:db8::a 192.0.2.1"
+	if _, err := command("diff"); err == nil || !strings.Contains(err.Error(), "multiple addresses") {
+		t.Fatalf("ambiguous ingress: %v", err)
+	}
+	host = "2001:db8::a"
+	for range 2 {
+		if _, err := command("apply", "--review", plan.Review); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if writes != 1 {
+		t.Fatalf("%d DNS writes", writes)
 	}
 }

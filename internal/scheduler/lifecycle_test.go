@@ -265,3 +265,23 @@ func TestActivationRecordsFallbackConfiguration(t *testing.T) {
 		t.Fatalf("fallback reported the earlier pool's configuration: %+v", got.Decision)
 	}
 }
+
+type refusedEgress struct{ deletionLog }
+
+func (*refusedEgress) VerifyEgress(context.Context, string) error {
+	return api.Errorf(api.CodeInvalidRequest, "runtime has DNS-only egress")
+}
+func TestCrashRecoveryCannotAdoptUnverifiedEgress(t *testing.T) {
+	f := fixture(t)
+	f.set(store.SandboxRecord{Sandbox: api.Sandbox{ID: "recover", Pool: "p", Status: api.StatusProvisioning}})
+	a := &refusedEgress{}
+	instances := []adapter.Instance{{SandboxID: "recover", Ref: "ref", State: adapter.StateRunning}}
+	f.reconcilePool(t.Context(), "p", a, instances)
+	if sb := f.get("recover"); sb.Status != api.StatusFailed || !strings.Contains(sb.StatusReason, "DNS-only") {
+		t.Fatalf("adoption: %+v", sb)
+	}
+	f.reconcilePool(t.Context(), "p", a, instances)
+	if len(a.deleted) != 1 || a.deleted[0] != "ref" {
+		t.Fatalf("orphan cleanup: %v", a.deleted)
+	}
+}

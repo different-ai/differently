@@ -154,6 +154,8 @@ The chart's description lists them; the entry says how each is met.
 | The cloud's own service | `provider: managed`, or nothing with `small` and `production` | Differently writes Terraform for it and runs `tofu` or `terraform`. See [a database on your cloud](#a-database-on-your-cloud). |
 | This installation | A need of type `sandboxes`: `organization`, `project`, `template`, `url`, all optional | The application gets a project and a key on the Differently server the command line talks to. See [sandboxes for the application](#sandboxes-for-the-application). |
 
+A stack can also deploy an HTTP endpoint from a local JavaScript module, including a Worker that uses a SQLite Durable Object. [Cloudflare Workers and Vercel Functions](edge-functions.md).
+
 The chart's own bundled database is always switched off. If Differently let
 the chart run it, the chart would hold the password and Differently could
 not write the connection into the Secret.
@@ -442,6 +444,9 @@ where the DNS names must point:
 ```text
   Reached at 203.0.113.7: point the DNS of notes.acme.com there
 ```
+
+Use a reviewed DNS entry for the zone to point the stack's host at the ingress.
+[Point a domain at an application](../guides/dns.md).
 
 The certificate is issued once the name resolves there. On a local cluster
 whose controller was installed to listen on node ports (`differently cloud

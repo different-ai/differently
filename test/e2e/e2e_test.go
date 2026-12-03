@@ -31,6 +31,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/different-ai/differently/internal/id"
 	"github.com/different-ai/differently/pkg/api"
 	"github.com/different-ai/differently/pkg/client"
 )
@@ -627,20 +628,43 @@ func TestReconcilesDriftInTheBackend(t *testing.T) {
 	// OpenSandbox's Kubernetes runtime can still be busy with an earlier
 	// test's slow create (504 POD_READY_TIMEOUT); retry the plant itself.
 	var code int
+	var marker string
 	for try := 0; try < 3; try++ {
+		marker = id.New("sbx")
 		code = osb(t, "POST", "/sandboxes", map[string]any{
 			"image": map[string]string{"uri": "debian:bookworm-slim"}, "entrypoint": []string{"tail", "-f", "/dev/null"},
 			"timeout": 600, "resourceLimits": map[string]string{"cpu": "1", "memory": "256Mi"},
-			"metadata": map[string]string{"differently-sandbox-id": "sbx_orphan_e2e", "differently-installation": v.Installation},
+			"metadata": map[string]string{"differently-sandbox-id": marker, "differently-installation": v.Installation},
 		}, &orphan)
 		if code != http.StatusGatewayTimeout {
 			break
 		}
 	}
-	if code != 202 || orphan.ID == "" {
+	if code != http.StatusAccepted && code != http.StatusInternalServerError {
 		t.Fatalf("could not plant an orphan: %d", code)
 	}
-	eventually(t, 60*time.Second, "the reconciler to delete the orphan", func() bool { return !osbExists(t, orphan.ID) })
+	if code == http.StatusAccepted && orphan.ID == "" {
+		t.Fatal("OpenSandbox accepted orphan creation without an instance ID")
+	}
+	// The live reconciler may delete our orphan while the backend is still
+	// preparing it. OpenSandbox then returns 500 before it can send the ID.
+	// Require the audit entry for this attempt and an absent or terminated
+	// instance (a Kubernetes backend can retain the terminal status).
+	eventually(t, 60*time.Second, "audited removal of orphan "+marker, func() bool {
+		var events api.List[api.AuditEvent]
+		if err := operator.Do(ctx(t), "GET", "/v1/audit-events?action=reconcile.orphan_deleted&resource="+marker, nil, &events); err != nil {
+			return false
+		}
+		for _, event := range events.Items {
+			ref := event.Details["ref"]
+			if event.Actor == "reconciler" && event.Resource == marker && ref != "" && (orphan.ID == "" || orphan.ID == ref) {
+				var backend struct{ Status struct{ State string } }
+				status := osb(t, "GET", "/sandboxes/"+ref, nil, &backend)
+				return status == http.StatusNotFound || (status == http.StatusOK && backend.Status.State == "Terminated")
+			}
+		}
+		return false
+	})
 
 	c := tenant(t, "drift", api.Quota{MaxActiveSandboxes: 1})
 	sb := create(t, c, api.CreateSandboxRequest{})

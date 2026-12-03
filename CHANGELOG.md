@@ -6,7 +6,24 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
-## [0.1.0-rc.3] — release candidate
+## [0.1.0-rc.4] — release candidate
+
+### Added
+
+- Install OpenWork Den 0.18.75 from its official chart and private images on an existing Kubernetes context. The release-specific walkthrough covers MySQL, first-administrator sign-in and a repeat deployment.
+- Supply application endpoints from a Cloudflare Worker, a SQLite-backed Durable Object or a Vercel Function through the stack's normal review and apply commands.
+- Review authoritative DNS changes on Cloudflare, Vercel, AWS Route 53, Google Cloud DNS and Azure DNS. An application stack can also manage outbound Kubernetes NetworkPolicy rules for selected pods or a namespace.
+- The installation summary shows pool health, occupied slots, running allocations and estimated hourly cost. Expand the summary for usage details, price coverage and observations over time.
+
+### Fixed
+
+- Stack upgrades use the chart from the selected repository and refuse prerelease downgrades across irreversible migrations.
+- Changing a managed role from a database to another service checks for data loss. Concurrent Terraform or OpenTofu operations apply the plan each operator reviewed.
+- Ingress readiness checks the Service type and node ports. IPv6 load balancers receive AAAA record instructions.
+- Concurrent installation edits in the console report a conflict so operators can reload the current file.
+- Workspace storage offers configurable soft-delete retention on Azure and Google Cloud. AWS shows its fixed seven-day lifecycle.
+
+## [0.1.0-rc.3] — local release candidate
 
 ### Added
 
@@ -1647,8 +1664,9 @@ OpenSandbox server on its Docker runtime.
     beyond unit and in-process API tests: no live provider account, real
     cluster or multi-replica run yet.
 
-[Unreleased]: https://github.com/different-ai/differently/compare/v0.1.0-rc.3...pre-release
-[0.1.0-rc.3]: https://github.com/different-ai/differently/releases/tag/v0.1.0-rc.3
+[Unreleased]: https://github.com/different-ai/differently/compare/v0.1.0-rc.4...pre-release
+[0.1.0-rc.4]: https://github.com/different-ai/differently/releases/tag/v0.1.0-rc.4
+[0.1.0-rc.3]: https://github.com/different-ai/differently/commit/e5bb1d6937168b64be1b0fe375c60d2a219d1e19
 [0.1.0-rc.2]: https://github.com/different-ai/differently/releases/tag/v0.1.0-rc.2
 [0.1.0-rc.1]: https://github.com/different-ai/differently/releases/tag/v0.1.0-rc.1
 [0.1.0-alpha.9]: https://github.com/different-ai/differently/releases/tag/v0.1.0-alpha.9
