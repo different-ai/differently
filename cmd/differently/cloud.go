@@ -23,7 +23,7 @@ func cloudJSON(w io.Writer, data any) error {
 }
 
 func cloudCmd() *cobra.Command {
-	cmd := &cobra.Command{Use: "cloud", Short: "Create clusters from infrastructure.yaml, inspect cloud resources and publish secret versions using local cloud sign-ins"}
+	cmd := &cobra.Command{Use: "cloud", Short: "Create clusters from differently.yaml and give them ingress, inspect cloud resources and publish secret versions using local cloud sign-ins"}
 	var export bool
 	var compare string
 	inventory := &cobra.Command{Use: "inventory", Short: "Find Differently infrastructure in accessible Azure subscriptions, the AWS account and Google Cloud projects", Args: cobra.NoArgs,

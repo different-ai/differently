@@ -1,0 +1,373 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/mail"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+	"sigs.k8s.io/yaml"
+)
+
+// Ingress and certificates are the same on every cluster Differently
+// manages, so an application's chart needs no values that differ by cloud:
+// one ingress controller (Traefik), one certificate tool (cert-manager), and
+// two fixed names a chart is given, the IngressClass and the ClusterIssuer.
+// What does differ by cloud, the annotations on the controller's own
+// load balancer Service, is decided here and nowhere else.
+//
+// The charts are the projects' own, pinned by version and fetched by helm
+// from the projects' chart repositories.
+var clusterIngressRelease = struct {
+	Traefik, TraefikRepo, CertManager, CertManagerChart string
+}{
+	Traefik:          "43.0.0", // Traefik v3.8.0
+	TraefikRepo:      "https://traefik.github.io/charts",
+	CertManager:      "v1.21.3",
+	CertManagerChart: "oci://quay.io/jetstack/charts/cert-manager",
+}
+
+const (
+	// clusterIngressClass is the IngressClass an application's Ingress names.
+	clusterIngressClass = "differently"
+	// clusterIssuer is the cert-manager ClusterIssuer an Ingress asks for a
+	// certificate with the annotation cert-manager.io/cluster-issuer.
+	clusterIssuer            = "differently"
+	clusterIngressNamespace  = "differently-ingress"
+	clusterIngressService    = "traefik"
+	clusterCertNamespace     = "cert-manager"
+	clusterIngressHTTPPort   = 30080
+	clusterIngressHTTPSPort  = 30443
+	letsEncryptDirectory     = "https://acme-v02.api.letsencrypt.org/directory"
+	certificatesLetsEncrypt  = "letsencrypt"
+	certificatesSelfSigned   = "self-signed"
+	clusterIssuerAccountName = "differently-issuer-account"
+)
+
+// infraIngress is runtime.ingress: its presence installs the ingress
+// controller and cert-manager on each cluster.
+type infraIngress struct {
+	// Certificates is letsencrypt (the default: certificates browsers trust,
+	// issued once DNS points at the load balancer) or self-signed.
+	Certificates string `json:"certificates,omitempty"`
+	// Email is where Let's Encrypt sends expiry notices; optional.
+	Email string `json:"email,omitempty"`
+}
+
+func (i *infraIngress) normalize() error {
+	if i == nil {
+		return nil
+	}
+	if i.Certificates == "" {
+		i.Certificates = certificatesLetsEncrypt
+	}
+	if i.Certificates != certificatesLetsEncrypt && i.Certificates != certificatesSelfSigned {
+		return errors.New("runtime.ingress.certificates must be letsencrypt or self-signed")
+	}
+	if i.Email != "" {
+		if i.Certificates != certificatesLetsEncrypt {
+			return errors.New("runtime.ingress.email is for letsencrypt certificates")
+		}
+		if a, err := mail.ParseAddress(i.Email); err != nil || a.Address != i.Email || strings.ContainsAny(i.Email, " \t\r\n") {
+			return errors.New("runtime.ingress.email must be one email address")
+		}
+	}
+	return nil
+}
+
+// ingressServiceAnnotations is the one place a cloud changes the ingress:
+// the annotations its load balancer needs on the controller's Service.
+func ingressServiceAnnotations(cloud string) map[string]string {
+	switch cloud {
+	case "aws":
+		// A Network Load Balancer facing the internet, instead of the
+		// Classic one a bare Service gets.
+		return map[string]string{
+			"service.beta.kubernetes.io/aws-load-balancer-type":   "nlb",
+			"service.beta.kubernetes.io/aws-load-balancer-scheme": "internet-facing",
+		}
+	case "azure":
+		// Traefik answers 404 on / with no route, which the Azure load
+		// balancer's HTTP probe reads as down; probe the port instead.
+		return map[string]string{"service.beta.kubernetes.io/port_80_health-probe_protocol": "Tcp",
+			"service.beta.kubernetes.io/port_443_health-probe_protocol": "Tcp"}
+	}
+	return map[string]string{}
+}
+
+// ingressControllerValues are the Traefik chart's values. nodePorts is for a
+// cluster with no cloud load balancer (kind, minikube): the controller then
+// listens on every node's ports 30080 and 30443.
+func ingressControllerValues(cloud string, nodePorts bool) map[string]any {
+	service := map[string]any{"annotations": ingressServiceAnnotations(cloud), "spec": map[string]any{"type": "LoadBalancer"}}
+	ports := map[string]any{}
+	if nodePorts {
+		service = map[string]any{"spec": map[string]any{"type": "NodePort"}}
+		ports = map[string]any{"web": map[string]any{"nodePort": clusterIngressHTTPPort}, "websecure": map[string]any{"nodePort": clusterIngressHTTPSPort}}
+	}
+	return map[string]any{
+		// Not the cluster's default class: only an Ingress that names it is
+		// served, so a controller already in the cluster keeps its own.
+		"ingressClass": map[string]any{"enabled": true, "isDefaultClass": false, "name": clusterIngressClass},
+		"providers": map[string]any{
+			"kubernetesIngress": map[string]any{"enabled": true, "ingressClass": clusterIngressClass,
+				"publishedService": map[string]any{"enabled": !nodePorts}},
+			"kubernetesCRD": map[string]any{"enabled": false},
+		},
+		"service": service,
+		"ports":   ports,
+	}
+}
+
+// clusterIssuerManifest is the ClusterIssuer named clusterIssuer.
+func clusterIssuerManifest(in infraIngress) []byte {
+	spec := map[string]any{"selfSigned": map[string]any{}}
+	if in.Certificates != certificatesSelfSigned {
+		acme := map[string]any{
+			"server":              letsEncryptDirectory,
+			"privateKeySecretRef": map[string]string{"name": clusterIssuerAccountName},
+			// The HTTP challenge is answered through the same ingress, so it
+			// works the same on every cloud and needs no DNS credentials.
+			"solvers": []any{map[string]any{"http01": map[string]any{"ingress": map[string]string{"ingressClassName": clusterIngressClass}}}},
+		}
+		if in.Email != "" {
+			acme["email"] = in.Email
+		}
+		spec = map[string]any{"acme": acme}
+	}
+	raw, _ := json.Marshal(map[string]any{"apiVersion": "cert-manager.io/v1", "kind": "ClusterIssuer",
+		"metadata": map[string]any{"name": clusterIssuer, "labels": map[string]string{"app.kubernetes.io/managed-by": "differently"}},
+		"spec":     spec})
+	return raw
+}
+
+// ingressSteps is the whole sequence for one Kubernetes context. values is
+// the path of the Traefik values file.
+func ingressSteps(kubeContext, values string, in infraIngress) []installStep {
+	kubectl := func(args ...string) []string { return append([]string{"kubectl", "--context", kubeContext}, args...) }
+	helm := func(release, namespace string, chart ...string) []string {
+		args := append([]string{"helm", "upgrade", "--install", release}, chart...)
+		return append(args, "--kube-context", kubeContext, "--namespace", namespace, "--create-namespace", "--wait", "--timeout", "8m")
+	}
+	kind := "Let's Encrypt"
+	if in.Certificates == certificatesSelfSigned {
+		kind = "self-signed"
+	}
+	return []installStep{
+		{Args: append(helm("cert-manager", clusterCertNamespace, clusterIngressRelease.CertManagerChart, "--version", clusterIngressRelease.CertManager), "--set", "crds.enabled=true"),
+			Label: "Installing cert-manager " + clusterIngressRelease.CertManager},
+		{Args: append(helm(clusterIngressService, clusterIngressNamespace, "traefik", "--repo", clusterIngressRelease.TraefikRepo, "--version", clusterIngressRelease.Traefik), "--values", values),
+			Label: "Installing the Traefik ingress controller (chart " + clusterIngressRelease.Traefik + ") with IngressClass " + clusterIngressClass},
+		{Args: kubectl("apply", "-f", "-"), Input: clusterIssuerManifest(in), Label: "Creating ClusterIssuer " + clusterIssuer + " (" + kind + ")",
+			Show: strings.Join(kubectl("apply", "-f", "-"), " ") + "   # ClusterIssuer " + clusterIssuer + ", " + kind + " certificates"},
+	}
+}
+
+// ingressReview is what the person sees before running the step.
+func ingressReview(kubeContext string, in infraIngress) [][]string {
+	var review [][]string
+	for _, step := range ingressSteps(kubeContext, "<values Differently writes for this cloud>", in) {
+		if step.Show != "" {
+			review = append(review, []string{step.Show})
+			continue
+		}
+		review = append(review, step.Args)
+	}
+	return review
+}
+
+// installIngress installs the controller, cert-manager and the issuer on one
+// context. Every step is safe to run again.
+func installIngress(ctx context.Context, kubeContext, cloud string, nodePorts bool, in infraIngress, progress func(string)) error {
+	dir, err := os.MkdirTemp("", "differently-ingress-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	raw, err := yaml.Marshal(ingressControllerValues(cloud, nodePorts))
+	if err != nil {
+		return err
+	}
+	values := filepath.Join(dir, "traefik-values.yaml")
+	if err := os.WriteFile(values, raw, 0o600); err != nil {
+		return err
+	}
+	for _, step := range ingressSteps(kubeContext, values, in) {
+		tool, ok := installFixTools[step.Args[0]]
+		if !ok {
+			return fmt.Errorf("setup steps cannot run %s", step.Args[0])
+		}
+		progress(step.Label)
+		if _, err := installExec(ctx, step.Label, step.Input, tool, step.Args[1:]...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ingressState is what a cluster's ingress looks like now.
+type ingressState struct {
+	// Class and Issuer are the names an application's Ingress uses; empty
+	// when the cluster has none by that name.
+	Class  string `json:"class,omitempty"`
+	Issuer string `json:"issuer,omitempty"`
+	// Certificates is letsencrypt or self-signed, read from the issuer.
+	Certificates string `json:"certificates,omitempty"`
+	Email        string `json:"email,omitempty"`
+	// Address is the load balancer's IP address or host name, once the
+	// cloud has given it one: where DNS for every application points.
+	Address string `json:"address,omitempty"`
+	// NodePorts says the controller listens on every node's ports 30080 and
+	// 30443 instead of a cloud load balancer (a local cluster).
+	NodePorts bool `json:"nodePorts,omitempty"`
+}
+
+// matches says whether the cluster already has what the file asks for.
+func (s ingressState) matches(in infraIngress) bool {
+	return s.Class != "" && s.Issuer != "" && s.Certificates == in.Certificates && s.Email == in.Email
+}
+
+func kubeAbsent(err error) bool {
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "notfound") || strings.Contains(lower, "not found") || strings.Contains(lower, "doesn't have a resource type")
+}
+
+// readIngress reads the class, the issuer and the load balancer's address.
+func readIngress(ctx context.Context, kubeContext string) (ingressState, error) {
+	var s ingressState
+	kubectl := func(args ...string) (string, error) {
+		out, err := toolRun(ctx, "kubectl", append([]string{"--context", kubeContext}, args...)...)
+		if err != nil && kubeAbsent(err) {
+			return "", nil
+		}
+		return strings.TrimSpace(out), err
+	}
+	class, err := kubectl("get", "ingressclass", clusterIngressClass, "--ignore-not-found", "-o", "name")
+	if err != nil {
+		return s, err
+	}
+	if class != "" {
+		s.Class = clusterIngressClass
+	}
+	issuer, err := kubectl("get", "clusterissuers.cert-manager.io", clusterIssuer, "--ignore-not-found", "-o", `jsonpath={.metadata.name}{"|"}{.spec.acme.server}{"|"}{.spec.acme.email}`)
+	if err != nil {
+		return s, err
+	}
+	if parts := strings.Split(issuer, "|"); len(parts) == 3 && parts[0] != "" {
+		s.Issuer, s.Certificates, s.Email = clusterIssuer, certificatesSelfSigned, parts[2]
+		if parts[1] != "" {
+			s.Certificates = certificatesLetsEncrypt
+		}
+	}
+	if s.Class == "" {
+		return s, nil
+	}
+	address, err := kubectl("-n", clusterIngressNamespace, "get", "service", clusterIngressService, "--ignore-not-found", "-o",
+		`jsonpath={.spec.type}{"|"}{.status.loadBalancer.ingress[0].ip}{.status.loadBalancer.ingress[0].hostname}`)
+	if err != nil {
+		return s, err
+	}
+	kind, address, _ := strings.Cut(address, "|")
+	s.Address, s.NodePorts = address, kind == "NodePort"
+	return s, nil
+}
+
+// ingressDNS tells the person what to do with the address: the one step
+// Differently cannot take, because the DNS zone is theirs.
+func ingressDNS(s ingressState) string {
+	names := "IngressClass " + clusterIngressClass + ", ClusterIssuer " + clusterIssuer + " (" + s.Certificates + ")"
+	switch {
+	case s.NodePorts:
+		return fmt.Sprintf("Ingress: %s, on every node's ports %d (HTTP) and %d (HTTPS).", names, clusterIngressHTTPPort, clusterIngressHTTPSPort)
+	case s.Address == "":
+		return "Ingress: " + names + ". The load balancer has no address yet; run diff again in a minute."
+	case strings.Trim(s.Address, "0123456789.") == "" || strings.Contains(s.Address, ":"):
+		return "Ingress: " + names + ". Point each application's host name at " + s.Address + " with an A record."
+	}
+	return "Ingress: " + names + ". Point each application's host name at " + s.Address + " with a CNAME record."
+}
+
+func infraIngressAction(kubeContext string, in infraIngress) infraAction {
+	return infraAction{
+		Description: "Install ingress on " + kubeContext + ": Traefik " + clusterIngressRelease.Traefik + " as IngressClass " + clusterIngressClass +
+			", cert-manager " + clusterIngressRelease.CertManager + " and ClusterIssuer " + clusterIssuer + " (" + in.Certificates + ")",
+		Commands: ingressReview(kubeContext, in),
+		Ingress:  kubeContext,
+	}
+}
+
+// ingressCmd installs the same ingress on a cluster Differently did not
+// create, named by its kubectl context.
+func ingressCmd() *cobra.Command {
+	var kubeContext string
+	var in infraIngress
+	var nodePorts, yes bool
+	cmd := &cobra.Command{Use: "ingress", Short: "Show or install the ingress controller and certificate issuer on one kubectl context", Args: cobra.NoArgs,
+		Long: `Differently gives every cluster it creates the same ingress, so an
+application's chart needs no values that differ by cloud: the Traefik ingress
+controller as IngressClass "differently", cert-manager, and a ClusterIssuer
+named "differently". differently cloud apply installs them when the setup
+file has runtime.ingress.
+
+This command does the same on a cluster named by its kubectl context: one
+you created yourself, or a local one. Without --yes it reports what the
+cluster has and prints the steps. With --node-ports the controller listens
+on every node's ports 30080 and 30443 instead of asking the cloud for a load
+balancer, which a local cluster (kind, minikube) cannot give.`,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if kubeContext == "" || strings.HasPrefix(kubeContext, "-") {
+				return errors.New("name the cluster with --context, as kubectl config get-contexts lists it")
+			}
+			if err := in.normalize(); err != nil {
+				return errors.New(strings.NewReplacer("runtime.ingress.certificates", "--certificates", "runtime.ingress.email", "--email").Replace(err.Error()))
+			}
+			out, errOut := cmd.OutOrStdout(), cmd.ErrOrStderr()
+			state, err := readIngress(cmd.Context(), kubeContext)
+			if err != nil {
+				return fmt.Errorf("could not read %s: %s", kubeContext, toolProblem(err))
+			}
+			if state.matches(in) {
+				if flagOutput == "json" {
+					return cloudJSON(out, state)
+				}
+				fmt.Fprintln(out, ingressDNS(state))
+				return nil
+			}
+			action := infraIngressAction(kubeContext, in)
+			if flagOutput != "json" || !yes {
+				fmt.Fprintf(out, "+ %s\n", action.Description)
+				for _, c := range action.Commands {
+					fmt.Fprintf(out, "    %s\n", strings.Join(c, " "))
+				}
+			}
+			if !yes {
+				fmt.Fprintln(errOut, "Review the steps above, then run again with --yes.")
+				return nil
+			}
+			run, cancel := context.WithTimeout(cmd.Context(), 20*time.Minute)
+			defer cancel()
+			if err := installIngress(run, kubeContext, "", nodePorts, in, func(step string) { fmt.Fprintln(errOut, step) }); err != nil {
+				return err
+			}
+			if state, err = readIngress(cmd.Context(), kubeContext); err != nil {
+				return fmt.Errorf("installed, but could not read %s: %s", kubeContext, toolProblem(err))
+			}
+			if flagOutput == "json" {
+				return cloudJSON(out, state)
+			}
+			fmt.Fprintln(out, ingressDNS(state))
+			return nil
+		}}
+	cmd.Flags().StringVar(&kubeContext, "context", "", "the kubectl context of the cluster")
+	cmd.Flags().StringVar(&in.Certificates, "certificates", "", "letsencrypt (default) or self-signed")
+	cmd.Flags().StringVar(&in.Email, "email", "", "where Let's Encrypt sends expiry notices (optional)")
+	cmd.Flags().BoolVar(&nodePorts, "node-ports", false, "listen on node ports 30080 and 30443 instead of a cloud load balancer (local clusters)")
+	cmd.Flags().BoolVar(&yes, "yes", false, "run the listed steps")
+	return cmd
+}
