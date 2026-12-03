@@ -139,21 +139,20 @@ func (f *fakeClouds) read(name string, args []string) (string, error) {
 		}
 		raw, _ := json.Marshal(list)
 		return string(raw), nil
-	case strings.HasPrefix(command, "kubectl --context ") && strings.Contains(command, "get ingressclass "+clusterIngressClass):
+	case strings.Contains(command, "get --raw /apis/networking.k8s.io/v1/ingressclasses/"+clusterIngressClass):
 		if f.ingress[args[1]].Class != "" {
-			return "ingressclass.networking.k8s.io/" + clusterIngressClass, nil
+			return `{"metadata":{"name":"differently"}}`, nil
 		}
-		return "", nil
-	case strings.HasPrefix(command, "kubectl --context ") && strings.Contains(command, "get clusterissuers.cert-manager.io"):
+		return "", errors.New("Error from server (NotFound): ingressclass")
+	case strings.Contains(command, "get --raw /apis/cert-manager.io/v1/clusterissuers/"+clusterIssuer):
 		state := f.ingress[args[1]]
 		if state.Issuer == "" {
-			return "", errors.New(`error: the server doesn't have a resource type "clusterissuers"`)
+			return "", errors.New("Error from server (NotFound): the server could not find the requested resource")
 		}
-		server := ""
 		if state.Certificates == certificatesLetsEncrypt {
-			server = letsEncryptDirectory
+			return fmt.Sprintf(`{"metadata":{"name":"differently"},"spec":{"acme":{"server":%q,"email":%q}}}`, letsEncryptDirectory, state.Email), nil
 		}
-		return state.Issuer + "|" + server + "|" + state.Email, nil
+		return `{"metadata":{"name":"differently"},"spec":{"selfSigned":{}}}`, nil
 	case strings.HasPrefix(command, "kubectl --context ") && strings.Contains(command, "get service "+clusterIngressService):
 		return "LoadBalancer|" + f.ingress[args[1]].Address, nil
 	}
