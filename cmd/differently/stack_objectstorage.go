@@ -1,0 +1,118 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"slices"
+
+	"github.com/different-ai/differently/internal/chart"
+	"github.com/different-ai/differently/internal/needs"
+)
+
+// A stack's managed bucket. The recipe creates the bucket and a user that
+// reaches only it; the user's access key is made here, when the stack is
+// applied, and kept in the stack's Kubernetes Secret and nowhere else: not
+// in Terraform's state, not in the cache, not in the cloud's secret store.
+// AWS shows a secret key once, so a key the Secret no longer holds is
+// replaced by a new one.
+
+// bucket is a managed bucket's connection without its key, which bucketKeys
+// fills in.
+func (n *stackNeeds) bucket(role string, c needs.Connection) chart.Connection {
+	if n.keyUsers == nil {
+		n.keyUsers = map[string]string{}
+	}
+	n.keyUsers[role] = c.AccessKeyUser
+	return chart.Connection{Endpoint: c.Endpoint, Bucket: c.Bucket, Region: c.Region}
+}
+
+// bucketProblems says why a managed bucket's key would have nowhere to be
+// kept: the description must give both halves to Secret keys.
+func bucketProblems(dep *chart.Deployment) []string {
+	var problems []string
+	for _, n := range dep.Needs {
+		if n.Type != chart.ObjectStorage || n.How != chart.Managed {
+			continue
+		}
+		if id, secret := keptKeyNames(dep, n.Name); id == "" || secret == "" {
+			problems = append(problems, fmt.Sprintf("needs.%s: a managed bucket's access key is kept in the stack's Secret, and the chart's description gives no Secret key its accessKey and its secretKey. Add both to secret.keys, or give existing:", n.Name))
+		}
+	}
+	return problems
+}
+
+// keyLines are the lines `diff` shows for a managed bucket whose key the
+// Secret holds and the cloud no longer has.
+func (n *stackNeeds) keyLines() []string {
+	if n == nil {
+		return nil
+	}
+	var lines []string
+	for _, role := range n.keysGone {
+		lines = append(lines, fmt.Sprintf("needs.%s: the access key in the Secret is no longer one its user has; apply makes a new one and the services restart to read it", role))
+	}
+	return lines
+}
+
+// keptKeyNames are the Secret keys that take a need's accessKey and
+// secretKey, "" for one no key takes.
+func keptKeyNames(dep *chart.Deployment, need string) (id, secret string) {
+	for _, k := range dep.Keys {
+		if k.From != chart.FromNeed || k.Need != need {
+			continue
+		}
+		switch k.Field {
+		case "accessKey":
+			id = k.Key
+		case "secretKey":
+			secret = k.Key
+		}
+	}
+	return id, secret
+}
+
+// bucketKeys gives each managed bucket in connections its access key. have
+// is the stack's Secret as it is now. With mint off nothing is changed: a
+// bucket whose key the Secret does not hold yet is taken out of
+// connections, as not known. With mint on, a key the Secret lacks, or one
+// the user no longer has, is made anew; the caller writes it into the
+// Secret in the same run.
+func (n *stackNeeds) bucketKeys(ctx context.Context, dep *chart.Deployment, have map[string][]byte, connections map[string]chart.Connection, mint bool, say func(string, ...any)) error {
+	if n == nil {
+		return nil
+	}
+	for _, role := range sortedKeysOf(n.keyUsers) {
+		c, ok := connections[role]
+		if !ok {
+			continue
+		}
+		idKey, secretKey := keptKeyNames(dep, role)
+		id, secret := string(have[idKey]), string(have[secretKey])
+		if !mint && (id == "" || secret == "") {
+			// Not made yet: diff lists the Secret keys as missing.
+			delete(connections, role)
+			continue
+		}
+		active, err := n.engine.AccessKeys(ctx, n.req, n.keyUsers[role])
+		if err != nil {
+			return fmt.Errorf("needs.%s: reading its access keys: %w", role, err)
+		}
+		if !mint {
+			if !slices.Contains(active, id) {
+				n.keysGone = append(n.keysGone, role)
+				delete(connections, role)
+				continue
+			}
+		} else {
+			if id == "" || secret == "" || !slices.Contains(active, id) {
+				say("Making the access key of %s; it is kept in Secret %s only", role, dep.Secret)
+				if id, secret, err = n.engine.NewAccessKey(ctx, n.req, n.keyUsers[role]); err != nil {
+					return fmt.Errorf("needs.%s: making its access key: %w", role, err)
+				}
+			}
+		}
+		c.AccessKey, c.SecretKey = id, secret
+		connections[role] = c
+	}
+	return nil
+}

@@ -348,6 +348,12 @@ type Connection struct {
 	TLS string
 	// CACertificateURL is where the certificate authority bundle is published.
 	CACertificateURL string
+
+	// What an objectStorage need has instead: the bucket, where its S3 API
+	// answers, and the user whose access key is the credential. The key is
+	// not here: NewAccessKey makes it.
+	Bucket, Region, Endpoint string
+	AccessKeyUser            string
 }
 
 // URL is the connection URL with the password filled in. The result is a

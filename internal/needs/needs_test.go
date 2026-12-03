@@ -93,6 +93,12 @@ func fakeTool(dir, name string, args []string) int {
 			fmt.Println(string(b))
 		case "s3api-create-bucket":
 			os.WriteFile(filepath.Join(dir, "bucket"), nil, 0o644)
+		case "iam-list-access-keys":
+			b, _ := read("access-keys")
+			os.Stdout.Write(b)
+		case "iam-create-access-key":
+			b, _ := read("new-access-key")
+			os.Stdout.Write(b)
 		}
 		return 0
 	}
@@ -703,6 +709,7 @@ func validateWith(t *testing.T, tool ToolInfo) {
 		req := request()
 		req.Profile = profile
 		req.Needs["cache"] = Need{Type: "redis"}
+		req.Needs["files"] = Need{Type: ObjectStorage}
 		cases["aws "+profile] = req
 	}
 	for profile, req := range cases {

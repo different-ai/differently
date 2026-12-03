@@ -55,6 +55,12 @@ type stackNeeds struct {
 	plan needs.Plan
 	// applied is the file that notes these needs exist once apply made them.
 	applied string
+	// keyUsers are the managed buckets' users, by need: the access key of
+	// each is made at apply and kept in the stack's Secret (bucketKeys).
+	keyUsers map[string]string
+	// keysGone are the buckets whose key in the Secret the cloud no longer
+	// has, found while reading for `diff`.
+	keysGone []string
 }
 
 // managedNeeds are the needs the cloud's own service meets.
@@ -281,6 +287,10 @@ func (n *stackNeeds) connections(ctx context.Context, wantsCertificate map[strin
 	}
 	connections := map[string]chart.Connection{}
 	for role, c := range outputs {
+		if c.AccessKeyUser != "" {
+			connections[role] = n.bucket(role, c)
+			continue
+		}
 		password := ""
 		if c.Password != "" {
 			if password, err = n.engine.Secret(ctx, n.req, c.Password); err != nil {

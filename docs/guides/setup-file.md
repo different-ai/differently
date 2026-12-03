@@ -73,7 +73,9 @@ organizations:
 
 A file may also hold **`stacks`**: applications to deploy from their Helm
 charts beside the sandboxes
-([deploy an application from its chart](../stacks/deploy.md)).
+([deploy an application from its chart](../stacks/deploy.md)). A stack says
+how each thing its application needs is met: a database, a cache, or
+[a bucket](../stacks/deploy.md#a-bucket) reached over the S3 protocol.
 
 Credentials are never in the file. A pool names an environment variable or
 a file on the server, or a secret stored in Differently

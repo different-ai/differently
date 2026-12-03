@@ -153,6 +153,7 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string) (*s
 			}
 		}
 	}
+	problems = append(problems, bucketProblems(w.dep)...)
 	for _, k := range w.dep.Keys {
 		if k.From == chart.Supplied && strings.HasPrefix(k.Ref, "secret:") {
 			problems = append(problems, fmt.Sprintf("secrets.%s: a stored secret can be written to the server and never read back, so apply cannot copy it into the cluster. Use env:NAME or file:/path", k.Key))
@@ -346,6 +347,7 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string) (*s
 	if len(replaced) > 0 {
 		details = append(details, fmt.Sprintf("secret keys: %s changed where they come from; the services restart to read them", strings.Join(replaced, ", ")))
 	}
+	details = append(details, w.needs.keyLines()...)
 	details = append(details, needLines...)
 	if len(details) > 0 && w.installed != w.chartVersion {
 		details = append(details, "migration: "+migrationWords(d))
@@ -884,6 +886,9 @@ func deployStack(ctx context.Context, w *stackWork) error {
 	if err != nil {
 		return err
 	}
+	if err := w.needs.bucketKeys(ctx, p, have, connections, true, say); err != nil {
+		return err
+	}
 	data, changed, err := p.SecretData(have, connections, read)
 	if err != nil {
 		return err
@@ -1073,6 +1078,15 @@ func (w *stackWork) knownConnections(ctx context.Context) (map[string]chart.Conn
 		}
 		for role, c := range managed {
 			known[role] = c
+		}
+		// A managed bucket's key is read from the stack's Secret, where
+		// apply keeps it; until apply has made it, the bucket is not known.
+		have, err := readSecret(ctx, w.kube, w.dep.Namespace, w.dep.Secret)
+		if err != nil {
+			return nil, err
+		}
+		if err := w.needs.bucketKeys(ctx, w.dep, have, known, false, nil); err != nil {
+			return nil, err
 		}
 	}
 	for _, n := range w.dep.Needs {

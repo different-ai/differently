@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Status | Built: `differently diff` and `differently apply` deploy a stack from a chart that meets [the chart contract](chart-contract.md), with its database in a container in the cluster, one you already run, or one the cloud's own service runs (MySQL on AWS, Google Cloud and Azure, Redis on AWS), with a snapshot before each update. Not built: sandboxes for the application and removing a stack. [The list](#what-is-not-built). |
-| Checked on | A real Kubernetes cluster (kind 1.37, Helm 4.2.3) on 2026-12-02 and in CI, with `make stacks-check`: install, repeat, value change, update, a failed migration, a refused update and an existing database. The chart was a test chart of public images. **A database on a cloud was tested only against fakes** of the Terraform tool and the AWS CLI: nothing was created in a real account from `differently apply`, and reading the network of a Google Cloud or Azure cluster has no test at all. A private registry was tested against a fake of Helm's sign-in and pull only, and the ingress values against a fake cluster: no certificate was issued and no name was served. OpenWork's own chart has not been deployed this way. |
+| Status | Built: `differently diff` and `differently apply` deploy a stack from a chart that meets [the chart contract](chart-contract.md), with its database in a container in the cluster, one you already run, or one the cloud's own service runs (MySQL on AWS, Google Cloud and Azure, Redis on AWS), with a snapshot before each update; and with [a bucket](#a-bucket) for an application that keeps files in S3-compatible storage (a container, one you already have, or Amazon S3). Not built: sandboxes for the application and removing a stack. [The list](#what-is-not-built). |
+| Checked on | A real Kubernetes cluster (kind 1.37, Helm 4.2.3) on 2026-12-02 and in CI, with `make stacks-check`: install, repeat, value change, update, a failed migration, a refused update and an existing database. The chart was a test chart of public images. **A database on a cloud was tested only against fakes** of the Terraform tool and the AWS CLI: nothing was created in a real account from `differently apply`, and reading the network of a Google Cloud or Azure cluster has no test at all. A private registry was tested against a fake of Helm's sign-in and pull only, and the ingress values against a fake cluster: no certificate was issued and no name was served. **A bucket was tested against fakes too**: the Terraform for Amazon S3 passes `tofu validate` and `terraform validate` and was never applied, no access key was made in a real account, and the in-cluster gateway's objects were never applied to a cluster; its binary at the pinned version was run on a laptop, where it served a pre-made bucket folder to its key and refused a wrong key and an unsigned request. OpenWork's own chart has not been deployed this way. |
 
 A **stack** is an application that runs beside the sandboxes: its services,
 its database and its secrets. It arrives as a Helm chart. You add a few
@@ -120,6 +120,89 @@ not write the connection into the Secret.
 
 An optional need, such as a cache, is left out unless the entry names it or
 the profile requires it. Its Secret keys are then written empty.
+
+## A bucket
+
+A need of type `objectStorage` is a bucket reached over the S3 protocol
+([the contract](chart-contract.md#a-bucket)). The same three ways meet it.
+
+| How | In the entry | What happens |
+|---|---|---|
+| A container in the cluster | `provider: container`, or nothing with the `evaluation` profile | Differently runs [Versity Gateway](https://github.com/versity/versitygw) 1.11.0 in the stack's namespace: one pod that serves the S3 API over a 10 GiB disk, with one bucket named `<stack>-<need>`. Every request must be signed with its one access key, whose secret half is generated once and kept in the Secret `<stack>-<need>`; a NetworkPolicy lets in pods of the stack's namespace only, on a cluster whose network enforces policies. No backups, no TLS inside the cluster. Refused outside `evaluation`. |
+| One you already have | `existing:` as a mapping, below | Nothing is created. The two keys are read from your references and written into the Secret. |
+| The cloud's own service | `provider: managed`, or nothing with `small` and `production` | On an AWS target: an Amazon S3 bucket and a user that reaches only it, below. On Google Cloud and Azure `diff` says there is no recipe yet. |
+
+A bucket you already have is five settings, so `existing` is a mapping here
+and not one reference:
+
+```yaml
+stacks:
+  notes:
+    needs:
+      files:
+        existing:
+          endpoint: https://s3.eu-west-1.amazonaws.com
+          bucket: acme-notes-files
+          region: eu-west-1          # us-east-1 when left out
+          pathStyle: false           # true for most services that are not Amazon S3
+          accessKey: env:FILES_ACCESS_KEY
+          secretKey: file:/run/secrets/files-secret-key
+```
+
+The endpoint is the address alone: no bucket, no path and no credentials in
+it. `accessKey` and `secretKey` are credential references (`env:NAME` or
+`file:/path`); a key written into the file is refused. `diff` names the
+bucket, the endpoint and the two references. A key you replace where it is
+kept shows in `diff` by the Secret key's name, and `apply` writes it and
+restarts the services.
+
+**On AWS** the managed bucket is private (public access blocked, ACLs
+disabled), encrypted at rest with S3 managed keys, and refuses a request
+that is not over TLS. Its name carries the installation, the stack, the
+need, the target and the account, so the same stack on a second target is a
+second bucket. The application's identity is an IAM user whose only
+permission is that bucket: list it, and read, write and delete its objects.
+
+| Setting | `evaluation` | `small` | `production` | Says |
+|---|---|---|---|---|
+| `backupDays` | 0 | 7 | 30 | Days an overwritten or deleted object can still be recovered (bucket versioning). 0 keeps no old versions. |
+| `deletionProtection` | false | true | true | Refuse to delete the bucket while it holds objects. |
+
+The user's access key is not made by Terraform, which would keep the secret
+key in its state and in every later plan. `apply` makes it with
+`aws iam create-access-key` and writes it into the stack's Secret, and that
+is the only place it is kept. AWS shows a secret key once: when the Secret
+no longer holds the key, or the key was deleted in AWS, `diff` says so and
+`apply` deletes the user's keys, makes a new one and restarts the services.
+The person applying needs `iam:ListAccessKeys`, `iam:CreateAccessKey` and
+`iam:DeleteAccessKey` on that user, besides what Terraform needs.
+
+Two questions are open, each with a recommendation and no decision yet.
+
+**Azure.** Azure Blob Storage does not speak the S3 protocol, so there is
+no managed bucket on an Azure target. Either a gateway translates, or the
+contract grows a second storage type that only applications written for
+Azure can use. The recommendation is the gateway: Versity Gateway, the
+server the `evaluation` container already is, has an Azure Blob backend, so
+an application keeps one way to reach its files on every cloud. It is one
+more service to run and to keep available, and it has not been tried.
+Google Cloud Storage is closer: it answers the S3 protocol itself at
+`https://storage.googleapis.com` for a service account's HMAC key, so its
+recipe would be a bucket, a service account with rights on that bucket
+only, and an HMAC key made at apply the way the AWS key is. Neither is
+built.
+
+**Storage allocations.** Differently already has storage pools and
+per-project [storage allocations](../guides/storage-allocations.md). An
+allocation cannot meet this need as it stands: its data is reached only
+through Differently's own API with a project key, as versioned sets of
+files (256 files and 64 MiB a version at most), under a prefix of a bucket
+that all projects of a pool share, and the server alone holds the bucket's
+credential. No route hands out a key for one prefix, and an allocation is
+made through the running server, not by `apply`. The recommendation is to
+keep them apart: a bucket of its own with a key of its own is what an
+application expects, and it keeps a stack's files out of reach of every
+other project by the cloud's own permissions, not by the server's checks.
 
 ## A database on your cloud
 
@@ -349,10 +432,11 @@ installed, so this is not going back.
 | Not built | What happens today |
 |---|---|
 | PostgreSQL anywhere, Redis on Google Cloud and Azure | `diff` says there is no recipe. Use `existing:`. |
+| A managed bucket on Google Cloud and Azure | `diff` says there is no recipe. Use `existing:`, with a bucket and a key you make. On Azure that means an S3-compatible service or gateway of your own ([a bucket](#a-bucket)). |
+| A role for the application's service account in place of an access key (EKS Pod Identity, IRSA) | Not offered: a managed bucket's credential is an access key. |
 | The Entra tenant of an Azure target | The Azure CLI's current tenant is used. |
 | A second stack with a managed MySQL in one Azure resource group | Each stack creates the private DNS zone of Azure's MySQL itself, and a resource group holds one. The second `apply` fails at the zone. The zone belongs with the cluster, which does not create it yet. |
 | Sandboxes for the application (a need of type `sandboxes`): its organization, project and key | `apply` refuses the stack, unless the need is optional and the entry does not ask for it. |
-| A bucket for the application (a need of type `objectStorage`) | A description may declare it and `differently chart check` checks it. `apply` refuses the stack: no bucket is created and none can be given yet. Azure Blob Storage does not speak the S3 protocol, which the managed path has to settle. |
 | A snapshot of a database you run or a container | None is taken. |
 | Replacing a generated value (`rotate: restart` in a description) | The description's word is recorded and nothing acts on it: a generated value is made once and no command replaces it. |
 | Removing a stack | Taking a stack out of the file removes nothing. `helm uninstall` it yourself; the namespace, the Secret, an in-cluster database's disk and whatever was created on the cloud stay until you delete them. |

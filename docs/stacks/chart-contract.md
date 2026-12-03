@@ -196,7 +196,7 @@ update:
 | `release` | The application's name. |
 | `secret.value` | The chart value that takes the name of an existing Secret. |
 | `secret.keys` | Each key the chart reads from that Secret, and where it comes from. |
-| `needs.<name>` | Something the application needs: `type` is `mysql`, `postgres`, `redis`, `objectStorage` or `sandboxes`; `version` is the one it is tested with; `optional: true` when it runs without; `bundled.value` when the chart can run its own. |
+| `needs.<name>` | Something the application needs: `type` is `mysql`, `postgres`, `redis`, `objectStorage` (a bucket reached over the S3 protocol, [below](#a-bucket)) or `sandboxes`; `version` is the one it is tested with; `optional: true` when it runs without; `bundled.value` when the chart can run its own. |
 | `inputs.<name>` | What the person installing must say, with the `description` they will read. `example` is what the check renders with. |
 | `addresses.<name>` | A public name the application answers on. The first has no `subdomain`. |
 | `values` | Chart values by dotted path, set as written or from one of the forms below. |
@@ -220,6 +220,45 @@ A chart value or a Secret key comes from one of these:
 | `{need: NAME, field: bucket}` | For an `objectStorage` need, a bucket that speaks the S3 protocol: `endpoint`, `bucket`, `region` in `values` or `secret.keys`; `accessKey`, `secretKey` in `secret.keys` only. It has no single URL, so a field is always named. | both |
 | `{generate: 32-bytes, rotate: restart}` | A random value made once. `rotate: restart` means it is safe to replace and the pods restart; `rotate: never` means replacing it loses data, so nothing ever will. Differently records which it is and replaces neither today. | `secret.keys` |
 | nothing, or `{optional: true}` | The person installing supplies the key, as a credential reference under their stack's `secrets`; with `optional`, the application runs without it. | `secret.keys` |
+
+### A bucket
+
+An application that keeps files in S3-compatible storage declares a need of
+type `objectStorage`. An S3 client is configured with several settings and
+not with one URL, so this need has no `{need: NAME}` form: each setting is a
+field.
+
+```yaml
+needs:
+  files: {type: objectStorage}
+
+secret:
+  keys:
+    S3_ACCESS_KEY_ID: {need: files, field: accessKey}
+    S3_SECRET_ACCESS_KEY: {need: files, field: secretKey}
+
+values:
+  storage.endpoint: {need: files, field: endpoint}
+  storage.bucket: {need: files, field: bucket}
+  storage.region: {need: files, field: region}
+  storage.forcePathStyle: {need: files, field: pathStyle}
+```
+
+| Field | Gives | Where |
+|---|---|---|
+| `endpoint` | Where the S3 API answers, such as `https://s3.eu-west-1.amazonaws.com`. | both |
+| `bucket` | The bucket's name. | both |
+| `region` | The region to sign requests with. `us-east-1` for a service that has none. | both |
+| `pathStyle` | `true` when the bucket is addressed as `endpoint/bucket` and not as `bucket.endpoint`: most services that are not Amazon S3, and the container Differently runs. | both |
+| `accessKey`, `secretKey` | The credential for that bucket. | `secret.keys` only |
+
+The application must take all of them from its configuration: an endpoint
+other than Amazon's, and path-style addressing, are what make it work with
+an S3-compatible service as well as with Amazon S3. A need that the cloud's
+own service meets keeps its key in the Secret, so both `accessKey` and
+`secretKey` must go to Secret keys. The contract is the S3 protocol; an
+application that speaks only Azure Blob Storage's own protocol cannot
+declare its storage this way ([what is open](deploy.md#a-bucket)).
 
 **How it is checked.** The file must read, with no field it does not know.
 Every reference must name something the file declares, a need must have a
