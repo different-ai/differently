@@ -134,11 +134,15 @@ resource "azurerm_kubernetes_cluster" "cluster" {
     dns_service_ip      = "10.0.0.10"
   }
 
+  # Azure moves the cluster to the newest patch of the minor version before the
+  # latest, so it stays on a supported Kubernetes version without an apply.
+  automatic_upgrade_channel = "stable"
+
   tags = local.tags
 
   depends_on = [azurerm_role_assignment.cluster_network]
 
-  # Azure upgrades the Kubernetes version and tunes upgrades itself.
+  # The upgrade channel changes the version, and Azure tunes upgrades itself.
   lifecycle {
     ignore_changes = [kubernetes_version, default_node_pool[0].upgrade_settings]
   }
