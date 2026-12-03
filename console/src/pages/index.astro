@@ -13,6 +13,7 @@ import '../../../internal/dashboard/static/summary.css';
     const c = client();
     mountSummary(document.getElementById('summary'), () => connectedSummary({
       readiness: () => readReadiness(c.baseUrl),
+      usage: () => c.usage.get({groupBy: 'pool'}),
       version: () => c.version(), identity: () => c.me(),
       adminPools: () => c.admin.pools.list(), visiblePools: () => c.capabilities.list(),
     }));

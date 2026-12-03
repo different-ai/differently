@@ -75,6 +75,7 @@ type serverPool struct {
 	Active         *int              `json:"active,omitempty"`
 	MaxConcurrency int               `json:"maxConcurrency,omitempty"`
 	Capacity       *api.PoolCapacity `json:"capacity,omitempty"`
+	CostModel      *api.CostModel    `json:"costModel,omitempty"`
 	CheckedAt      time.Time         `json:"checkedAt,omitzero"`
 }
 
@@ -305,7 +306,7 @@ func readDeployment(ctx context.Context, upstream settings) serverStatus {
 				Pool: p.Name, Adapter: p.Adapter, Region: p.Region, Trust: p.Trust,
 				Enabled: p.Enabled && !p.Draining, Draining: p.Enabled && p.Draining,
 				Active: &p.Active, MaxConcurrency: p.MaxConcurrency,
-				Capacity: p.Capacity, Health: "unknown",
+				Capacity: p.Capacity, CostModel: &p.CostModel, Health: "unknown",
 			}
 			if p.Health != nil {
 				row.Health, row.CheckedAt = p.Health.Status, p.Health.CheckedAt

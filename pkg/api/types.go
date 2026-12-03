@@ -255,6 +255,7 @@ type CandidateEvaluation struct {
 	Eligible         bool     `json:"eligible"`
 	HasCapacity      bool     `json:"hasCapacity"`
 	EstimatedCost    float64  `json:"estimatedCostPerHour"`
+	CostCurrency     string   `json:"costCurrency,omitempty"`
 	Rank             int      `json:"rank,omitempty"`
 	UnmetPreferences []string `json:"unmetPreferences,omitempty"`
 	Reasons          []string `json:"reasons,omitempty"`
@@ -444,6 +445,20 @@ type CostModel struct {
 	MemoryGiBHour float64 `json:"memoryGiBHour,omitempty"`
 	DiskGiBHour   float64 `json:"diskGiBHour,omitempty"`
 	SandboxHour   float64 `json:"sandboxHour,omitempty"`
+}
+
+// HasRates reports whether the model has a positive configured rate.
+func (c CostModel) HasRates() bool {
+	return c.CPUHour > 0 || c.MemoryGiBHour > 0 || c.DiskGiBHour > 0 || c.SandboxHour > 0
+}
+
+// PricedCurrency identifies comparable estimates. A currency without any rates
+// cannot distinguish an unpriced pool from a free one.
+func (c CostModel) PricedCurrency() string {
+	if c.HasRates() {
+		return c.Currency
+	}
+	return ""
 }
 
 // HourlyCost estimates the hourly price of a resource envelope.
@@ -811,6 +826,15 @@ type AuditEvent struct {
 	Hash      string            `json:"hash"`
 }
 
+// PoolUsageDetails describes currently running sandboxes among the records
+// selected for a pool usage row. Resources are requested sizes, not telemetry.
+type PoolUsageDetails struct {
+	Running        int        `json:"running"`
+	Resources      Resources  `json:"resources"`
+	HourlyEstimate float64    `json:"hourlyEstimate"`
+	CostModel      *CostModel `json:"costModel,omitempty"`
+}
+
 // UsageLine is one aggregated usage row.
 type UsageLine struct {
 	Key              string  `json:"key"`
@@ -820,6 +844,9 @@ type UsageLine struct {
 	RunSeconds       float64 `json:"runSeconds"`
 	QueueSeconds     float64 `json:"queueSeconds"`
 	EstimatedCost    float64 `json:"estimatedCost"`
+	// CostCurrency is set only if all included records have priced models in one currency.
+	CostCurrency string            `json:"costCurrency,omitempty"`
+	PoolDetails  *PoolUsageDetails `json:"poolDetails,omitempty"`
 }
 
 // UsageReport aggregates usage over a time window.

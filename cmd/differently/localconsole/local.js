@@ -1,4 +1,4 @@
-import { mountSummary } from "/dashboard/summary.js";
+import { mountSummary, withUsage } from "/dashboard/summary.js";
 import { createNavigation } from "/dashboard/navigation.js";
 import { launchWizard } from "./launch.js";
 import { cloudAdmin } from "./cloud.js";
@@ -99,7 +99,7 @@ async function snapshot() {
   navigation.select(page);
   if (!s.reachable) s.problem = `No server answered at ${s.url}. For a local trial, start differently-server --dev and refresh.`;
   else if (!s.authenticated && (!s.hasKey || s.problem?.includes("refused"))) s.problem = "Sign in with differently login, then restart differently console to use the saved key.";
-  return s;
+  return withUsage(s, () => get("/v1/usage?groupBy=pool"));
 }
 
 const wizard = launchWizard($("#launch"));
