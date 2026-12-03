@@ -110,15 +110,17 @@ func workspaceStorageCmd(manager *cloudadmin.WorkspaceStorage) *cobra.Command {
 		} else {
 			flags.BoolVar(&req.Create, "create", false, "Include creating missing storage resources in the plan")
 			flags.BoolVar(&req.GrantRuntimeAccess, "grant-runtime-access", false, "Include scoped IAM grants for the existing runtime identity")
+			flags.StringVar(&req.ServiceAccount, "service-account", "", "Kubernetes service account name for the Helm values")
+			flags.StringVar(&req.Namespace, "namespace", "", "Helm release namespace for the workload identity plan")
+			flags.BoolVar(&options.apply, "apply", false, "Show the plan and apply its cloud changes without a prompt")
+		}
+		if driver.name == "azure" || driver.name == "gcs" {
 			req.SoftDeleteDays = new(int)
 			softDeleteRange := "0 or 1 to 365"
 			if driver.name == "gcs" {
 				softDeleteRange = "0 or 7 to 90"
 			}
 			flags.IntVar(req.SoftDeleteDays, "soft-delete-days", 7, "Days a created bucket or account keeps deleted and overwritten objects recoverable ("+softDeleteRange+"; 0 turns it off)")
-			flags.StringVar(&req.ServiceAccount, "service-account", "", "Kubernetes service account name for the Helm values")
-			flags.StringVar(&req.Namespace, "namespace", "", "Helm release namespace for the workload identity plan")
-			flags.BoolVar(&options.apply, "apply", false, "Show the plan and apply its cloud changes without a prompt")
 		}
 		flags.StringVar(&req.Storage.Region, "region", "", "Storage region (required when creating storage)")
 		flags.StringVar(&req.Storage.Prefix, "prefix", "differently-workspaces", "Dedicated storage prefix")
