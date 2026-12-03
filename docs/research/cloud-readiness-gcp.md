@@ -8,16 +8,17 @@ money was spent, and the checks to do first.
 Nothing was created in any cloud and no command here used an account. Each
 finding is marked:
 
-- **Run**: reproduced on this machine with OpenTofu 1.13.11 and
-  `hashicorp/google` 8.12.0 (`tofu init`, `tofu validate`, the provider's
-  schema), with `gcloud` 567.0.0's built-in help, or by reading the code.
+- **Run**: reproduced on this machine with OpenTofu 1.13.11 and Terraform
+  1.17.3, each in its own folder, with `hashicorp/google` 8.12.0 (`init`,
+  `validate`, the provider's schema), with `gcloud` 567.0.0's built-in help,
+  or by reading the code. The two tools agreed except where
+  [they differ](#where-opentofu-and-terraform-differ).
 - **Docs**: read in the provider's, a module's or Google Cloud's current
   documentation, linked beside it.
 - **Unconfirmed**: expected from experience or from one side of the
   documentation only; a real Google Cloud project is needed to settle it.
 
-`terraform` is not installed on this machine, so nothing was checked on
-Terraform itself, and no linter (`tflint`) was available.
+No linter (`tflint`) was available.
 
 What was reviewed: the cluster Differently renders today
 (`cmd/differently/infra_render.go`, `install_cluster.go`,
@@ -157,8 +158,9 @@ Service Connect instances and only by DNS name
 ([TLS](https://cloud.google.com/sql/docs/mysql/configure-ssl-instance);
 *Docs*). Hand out `dns_name` as `host`, which needs the record from B5, or
 hand out `required` with the address. Also, `server_ca_cert` is marked
-sensitive: a root output that contains it fails validation ("Output refers
-to sensitive values") unless wrapped in `nonsensitive()`. *Run.*
+sensitive: a root output that contains it fails OpenTofu's validation
+("Output refers to sensitive values") unless wrapped in `nonsensitive()`.
+Terraform's `validate` accepts the same file. *Run.*
 
 <a id="b7"></a>**B7. Memorystore for Valkey cannot hand over its token
 today.** `google_memorystore_auth_token` is not in provider 8.12.0. *Run.*
@@ -224,7 +226,8 @@ A cluster applied this way needs the target's state bucket. *Run (read).*
 
 - **The rendered cluster file is sound.**
   `examples/infrastructure/infra/gcp/main.tf` passes `init` and `validate`
-  on OpenTofu 1.13.11 and resolves `hashicorp/google` 8.12.0. *Run.* Whether
+  on OpenTofu 1.13.11 and Terraform 1.17.3 and resolves `hashicorp/google`
+  8.12.0. *Run.* Whether
   Infrastructure Manager's Terraform 1.5.7 accepts provider 8.x was not
   checked.
 - **Enable APIs before the first plan**, with `gcloud services enable`, not
@@ -247,12 +250,33 @@ A cluster applied this way needs the target's state bucket. *Run (read).*
   override on Google Cloud.
 - **Maintenance window.** Cloud SQL's `day` is 1 to 7 with Monday as 1:
   "Sunday 03:00" is day 7, hour 3. *Docs.*
-- **Lock file.** With the Google modules the configuration needs `google`,
+- **Providers.** With the Google modules the configuration needs `google`,
   `google-beta`, `random` and `null`; hand-written it needs `google` and
   `random`. *Run.*
 - **Private services access is not needed.** The recipes use Private Service
   Connect, so there is no peering range to allocate and no
   `servicenetworking` connection to remove later.
+
+## Where OpenTofu and Terraform differ
+
+Every configuration here gave the same result on both tools: the rendered
+cluster file, Cloud SQL hand-written and over the module, Valkey over the
+module, the module's backup validation, the backend refusing `key`, and the
+missing-credentials error, word for word. Two things differ. *Run.*
+
+- **A sensitive value in a root output.** OpenTofu's `validate` refuses it;
+  Terraform's `validate` passes the same file (whether its `plan` then
+  refuses was not run). A recipe test that runs only `terraform validate`
+  would miss it. Run both, as the recipes design asks.
+- **One lock file does not serve both.** This settles the design's open
+  question 11. The tools record providers under different registry names.
+  Terraform, given OpenTofu's `.terraform.lock.hcl`, replaces its entries
+  with its own. OpenTofu, given Terraform's, keeps the versions and replaces
+  the checksums. With `-lockfile=readonly`, each refuses the other's file
+  ("Provider dependency changes detected"). So a generated lock file must be
+  written by the tool that will run, per target, and never passed read-only
+  to the other; or none is generated and the exact provider versions are
+  pinned in `required_providers`.
 
 ## What a chart meets on GKE
 
@@ -310,8 +334,8 @@ gcloud auth application-default set-quota-project PROJECT
 ```
 
 The last two are not needed once Differently passes an access token
-([A1](#a1)). `tofu` 1.11.1 or later, `helm` and `kubectl` must be installed;
-`tofu` 1.13.11 is here.
+([A1](#a1)). `tofu` or `terraform` 1.11.1 or later, `helm` and `kubectl`
+must be installed; `tofu` 1.13.11 and `terraform` 1.17.3 are here.
 
 **The Google Cloud project**
 
@@ -403,8 +427,8 @@ was made for this, `gcloud projects delete PROJECT` removes all of it.
 
 - Anything that needs an account: `plan`, `apply`, enabling an API, quotas,
   organization policies, the GKE versions a channel serves, prices.
-- Terraform itself (not installed), and Infrastructure Manager's Terraform
-  1.5.7 against provider 8.x.
+- Infrastructure Manager's Terraform 1.5.7 against provider 8.x; only
+  Terraform 1.17.3 and OpenTofu 1.13.11 were used.
 - No Google Cloud recipe or backend exists in `internal/needs` yet, so
   there was no rendered Google Cloud Terraform from the builders to review;
   the reference configurations stand in for it. The review of their code
