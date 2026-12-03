@@ -1,0 +1,201 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const ingressClouds = `
+version: 1
+installation: sandbox-eu
+runtime:
+  ingress: {email: ops@example.test}
+targets:
+  - name: gcp
+    cloud: gcp
+    account: demo-project
+    location: us-central1-a
+  - name: azure
+    cloud: azure
+    account: demo-subscription
+    location: eastus
+`
+
+// The same ingress goes onto every cloud's cluster: one class and one issuer
+// name, with only the load balancer's own annotations differing, and a
+// second diff reports the address to point DNS at instead of a step.
+func TestInfraInstallsTheSameIngressOnEveryCloud(t *testing.T) {
+	clouds := newFakeClouds(t)
+	f, err := readInfraFile(writeInfra(t, ingressClouds))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Runtime.Ingress.Certificates != certificatesLetsEncrypt {
+		t.Fatalf("certificates default to letsencrypt: %+v", f.Runtime.Ingress)
+	}
+	plan, err := planInfra(t.Context(), f, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range plan.Targets {
+		if len(target.Actions) != 2 || target.Actions[1].Ingress != target.Context {
+			t.Fatalf("a missing cluster gets the ingress after it is created: %+v", target)
+		}
+		review := strings.Join(target.Actions[1].Commands[1], " ")
+		if !strings.Contains(review, "--version "+clusterIngressRelease.Traefik) || !strings.Contains(review, "--repo "+clusterIngressRelease.TraefikRepo) {
+			t.Fatalf("the review names the pinned chart: %s", review)
+		}
+	}
+	if err := applyInfra(t.Context(), plan, func(string) {}); err != nil {
+		t.Fatal(err)
+	}
+	again, err := planInfra(t.Context(), f, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.pending() {
+		t.Fatalf("a second diff after apply should be empty: %+v", again)
+	}
+	for _, target := range again.Targets {
+		want := ingressState{Class: "differently", Issuer: "differently", Certificates: "letsencrypt", Email: "ops@example.test", Address: "203.0.113.7",
+			Controller: "traefik-" + clusterIngressRelease.Traefik, CertManager: "cert-manager-" + clusterIngressRelease.CertManager}
+		if target.Ingress == nil || *target.Ingress != want {
+			t.Fatalf("%s: ingress %+v, want %+v", target.Target, target.Ingress, want)
+		}
+		values := clouds.values[target.Context]
+		if !strings.Contains(values, "name: differently") || !strings.Contains(values, "isDefaultClass: false") || !strings.Contains(values, "type: LoadBalancer") {
+			t.Fatalf("%s: Traefik values:\n%s", target.Target, values)
+		}
+		if azure := strings.Contains(values, "port_80_health-probe_protocol"); azure != (target.Cloud == "azure") {
+			t.Fatalf("%s: only Azure's load balancer gets Azure's annotations:\n%s", target.Target, values)
+		}
+	}
+	var out bytes.Buffer
+	writeInfraPlan(&out, again)
+	if !strings.Contains(out.String(), "Point each application's host name at 203.0.113.7 with an A record.") {
+		t.Fatalf("diff tells the person where DNS points:\n%s", out.String())
+	}
+
+	// Changing where certificates come from is a step again.
+	f.Runtime.Ingress = &infraIngress{Certificates: certificatesSelfSigned}
+	changed, err := planInfra(t.Context(), f, "gcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(changed.Targets[0].Actions) != 1 || changed.Targets[0].Actions[0].Ingress == "" || changed.Targets[0].Ingress != nil {
+		t.Fatalf("a changed issuer is applied again: %+v", changed.Targets[0])
+	}
+}
+
+// An install that stopped half way, or one made before the pinned chart
+// moved, is a step again instead of reading as done.
+func TestInfraInstallsIngressAgainWhenAReleaseIsStaleOrFailed(t *testing.T) {
+	clouds := newFakeClouds(t)
+	f, err := readInfraFile(writeInfra(t, ingressClouds))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := planInfra(t.Context(), f, "gcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := applyInfra(t.Context(), plan, func(string) {}); err != nil {
+		t.Fatal(err)
+	}
+	kubeContext := plan.Targets[0].Context
+	traefik, certManager := kubeContext+"/"+clusterIngressNamespace+"/traefik", kubeContext+"/"+clusterCertNamespace+"/cert-manager"
+	for name, damage := range map[string]func(){
+		"an older Traefik chart":     func() { clouds.releases[traefik] = [2]string{"traefik-42.0.0", "deployed"} },
+		"a failed Traefik upgrade":   func() { clouds.releases[traefik] = [2]string{"traefik-" + clusterIngressRelease.Traefik, "failed"} },
+		"an older cert-manager":      func() { clouds.releases[certManager] = [2]string{"cert-manager-v1.20.0", "deployed"} },
+		"cert-manager not installed": func() { delete(clouds.releases, certManager) },
+	} {
+		damage()
+		stale, err := planInfra(t.Context(), f, "gcp")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if target := stale.Targets[0]; len(target.Actions) != 1 || target.Actions[0].Ingress != kubeContext || target.Ingress != nil {
+			t.Fatalf("%s: the ingress is a step again: %+v", name, target)
+		}
+		if err := applyInfra(t.Context(), stale, func(string) {}); err != nil {
+			t.Fatal(err)
+		}
+		if again, _ := planInfra(t.Context(), f, "gcp"); again.pending() {
+			t.Fatalf("%s: apply repairs it: %+v", name, again.Targets[0])
+		}
+	}
+}
+
+func TestIngressSettings(t *testing.T) {
+	for body, want := range map[string]string{
+		"ingress: {certificates: acme}":                               "letsencrypt or self-signed",
+		"ingress: {certificates: self-signed, email: a@example.test}": "email is for letsencrypt",
+		"ingress: {email: \"a@example.test, b@example.test\"}":        "one email address",
+		"ingress: {class: nginx}":                                     "unknown field",
+	} {
+		_, err := readInfraFile(writeInfra(t, strings.Replace(ingressClouds, "ingress: {email: ops@example.test}", body, 1)))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got %v, want an error with %q", body, err, want)
+		}
+	}
+	if aws := ingressServiceAnnotations("aws"); aws["service.beta.kubernetes.io/aws-load-balancer-type"] != "nlb" {
+		t.Errorf("AWS gets a Network Load Balancer: %v", aws)
+	}
+	if len(ingressServiceAnnotations("gcp")) != 0 {
+		t.Error("Google Cloud's load balancer needs no annotations")
+	}
+	local := ingressControllerValues("", true)
+	if local["service"].(map[string]any)["spec"].(map[string]any)["type"] != "NodePort" {
+		t.Errorf("--node-ports asks for no load balancer: %v", local["service"])
+	}
+	if !strings.Contains(ingressDNS(ingressState{Certificates: "letsencrypt", Address: "abc.elb.amazonaws.com"}), "CNAME record") {
+		t.Error("a host name address is a CNAME")
+	}
+	if manifest := string(clusterIssuerManifest(infraIngress{Certificates: certificatesLetsEncrypt})); !strings.Contains(manifest, letsEncryptDirectory) ||
+		!strings.Contains(manifest, `"ingressClassName":"differently"`) || strings.Contains(manifest, "email") {
+		t.Errorf("Let's Encrypt issuer: %s", manifest)
+	}
+}
+
+// differently.yaml version 2 carries the same setting, and an empty
+// runtime.ingress is enough to ask for it.
+func TestIngressInTheSetupFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "differently.yaml")
+	body := "version: 2\ninstallation: acme\nruntime:\n  ingress: {}\ntargets:\n  gcp: {cloud: gcp, account: demo-project, location: us-central1-a}\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, _, err := loadInfra(path, &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Runtime.Ingress == nil || f.Runtime.Ingress.Certificates != certificatesLetsEncrypt || f.Runtime.OpenSandbox {
+		t.Fatalf("runtime: %+v", f.Runtime)
+	}
+}
+
+// A failed helm step is reported with helm's reason, its last line, not the
+// notice it opens with.
+func TestIngressInstallReportsWhyHelmFailed(t *testing.T) {
+	old := runInstallCommand
+	t.Cleanup(func() { runInstallCommand = old })
+	runInstallCommand = func(context.Context, []byte, string, ...string) ([]byte, error) {
+		return []byte("Release \"cert-manager\" does not exist. Installing it now.\nError: context deadline exceeded\n"), errors.New("exit status 1")
+	}
+	err := installIngress(t.Context(), "kind-test", "", true, infraIngress{Certificates: certificatesSelfSigned}, func(string) {})
+	if err == nil || !strings.Contains(err.Error(), "context deadline exceeded") || strings.Contains(err.Error(), "Installing it now") {
+		t.Fatalf("got %v, want helm's last line", err)
+	}
+	runInstallCommand = func(context.Context, []byte, string, ...string) ([]byte, error) {
+		return nil, errors.New("exit status 1")
+	}
+	if err := installIngress(t.Context(), "kind-test", "", true, infraIngress{Certificates: certificatesSelfSigned}, func(string) {}); err == nil || !strings.Contains(err.Error(), "exit status 1") {
+		t.Fatalf("with no output the exit status is reported: %v", err)
+	}
+}
