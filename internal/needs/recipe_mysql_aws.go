@@ -126,11 +126,13 @@ func init() {
 		},
 		snapshot: func(c renderContext, name string) [][]string {
 			return [][]string{
+				// A snapshot needs the instance available; right after a change it may still be modifying.
+				{"aws", "rds", "wait", "db-instance-available", "--db-instance-identifier", c.name, "--region", c.req.Target.Location},
 				{"aws", "rds", "create-db-snapshot", "--db-instance-identifier", c.name, "--db-snapshot-identifier", name, "--region", c.req.Target.Location, "--output", "json"},
 				{"aws", "rds", "wait", "db-snapshot-available", "--db-snapshot-identifier", name, "--region", c.req.Target.Location},
 			}
 		},
-		restore: "A snapshot restores into a new database, never this one: `aws rds restore-db-instance-from-db-snapshot --db-snapshot-identifier NAME --db-instance-identifier NEW`. Check the data, then point the stack at it with `existing:`.",
+		restore: "A snapshot restores into a new database, never this one: `aws rds restore-db-instance-from-db-snapshot --db-snapshot-identifier NAME --db-instance-identifier NEW --db-subnet-group-name GROUP --vpc-security-group-ids SG --db-parameter-group-name PARAMETERS --no-publicly-accessible`, with the subnet group, security group and parameter group of this database: without them the copy lands in the default network and accepts connections without TLS. Check the data, then point the stack at it with `existing:`.",
 	})
 }
 

@@ -26,6 +26,7 @@ function nextStep(next) {
 }
 
 async function machine() {
+  window.renderToolPrerequisites?.($("#prerequisites"), { onChange: machine });
   let d;
   try { d = await get("/local/discover"); } catch (e) { $("#tools").innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
   $("#tools").innerHTML = table(["Tool", "Version", "Pointed at"], d.tools.map((t) => t.installed
@@ -35,8 +36,9 @@ async function machine() {
     ? table(["Found", "Name", "Detail", "Seen by"], d.found.map((f) => [esc(f.kind), `<code>${esc(f.name)}</code>`, esc(f.detail || "—"), `<code>${esc(f.tool)}</code>`]))
     : "<p class='tag'>Nothing that could host sandboxes.</p>";
   $("#possible").innerHTML = `<ol class="possible">${d.possible.map((p) => `<li><strong>${esc(p.what)}</strong><div class="why">${esc(p.why)}</div><div>${nextStep(p.next)}</div></li>`).join("")}</ol>`;
-  $("#commands").textContent = d.commands.join("\n");
-  $("#commands-box").hidden = !d.commands.length;
+  const commands = d.commands || [];
+  $("#commands").textContent = commands.join("\n");
+  $("#commands-box").hidden = !commands.length;
 }
 
 const ACTS = { create: ["create", "+ create"], change: ["change", "~ change"], delete: ["delete", "- delete"], blocked: ["blocked", "cannot apply"], extra: ["extra", "not in the file"] };

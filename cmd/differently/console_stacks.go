@@ -37,7 +37,7 @@ func (s *consoleStacks) eng() consoleStackEngine {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.engine == nil {
-		s.engine = pendingStackEngine{}
+		s.engine = recipeStackEngine{}
 		if os.Getenv(stackEngineEnv) == "sample" {
 			s.engine = &sampleStackEngine{Pause: 900 * time.Millisecond}
 		}
@@ -175,7 +175,7 @@ var (
 	stackVersion   = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$`)
 	stackInputName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{0,63}$`)
 	stackSecretKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
-	stackWindow    = regexp.MustCompile(`^[A-Za-z0-9: -]{1,40}$`)
+	stackWindow    = regexp.MustCompile(`^(sun|mon|tue|wed|thu|fri|sat) ([01][0-9]|2[0-3]):[0-5][0-9]$`)
 )
 
 const notAReference = "That is not a credential reference. Write where the value is (env:NAME, file:/path or secret:NAME); the setup file never holds the value itself."

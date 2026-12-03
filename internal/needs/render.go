@@ -155,6 +155,10 @@ func renderFiles(req Request, res Resolution) (map[string][]byte, error) {
 			w.open(fmt.Sprintf("provider %q", name))
 			w.attr("project", req.Target.Account)
 			w.attr("region", req.Target.Location)
+			// With a person's sign-in, some APIs refuse a call that names no
+			// project to bill.
+			w.attr("user_project_override", true)
+			w.attr("billing_project", req.Target.Account)
 			w.attr("default_labels", labels(req))
 			w.close()
 			w.blank()

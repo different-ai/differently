@@ -447,6 +447,12 @@ async function discover() {
     const status = await (await api("status?" + query)).json();
     if (run !== discoveryRun) return;
     discovery = status;
+    // Helm deploys the chart: offer to install it when it is missing.
+    window.renderToolPrerequisites?.(document.getElementById("prerequisites"), {
+      only: ["helm"],
+      quiet: true,
+      onChange: discover,
+    });
     for (const host of discovery.hosts) {
       const card = document.getElementById("host-" + host.platform);
       const signIn = !host.installed
