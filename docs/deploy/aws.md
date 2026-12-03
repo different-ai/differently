@@ -18,7 +18,7 @@ To keep an EKS cluster in your repository instead, add an AWS target to
 `differently.yaml`: `differently cloud apply` renders it as a Terraform
 configuration (its own VPC, roles, cluster and node group, without a KVM node
 group), shows the plan and applies it with the OpenTofu or Terraform you have
-installed ([Keep the clusters in a file](../guides/infrastructure-file.md#aws-terraform)).
+installed ([Keep the clusters in a file](../guides/infrastructure-file.md#google-cloud-and-aws-terraform)).
 That configuration passed `validate` with both tools but has not been
 applied to a real account.
 
