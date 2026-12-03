@@ -71,6 +71,14 @@ func fakeTool(dir, name string, args []string) int {
 			fmt.Println("/subscriptions/s/resourceGroups/differently/providers/Microsoft.Storage/storageAccounts/x")
 		case "ad-signed-in-user-show":
 			fmt.Println("11111111-2222-3333-4444-555555555555")
+		case "account-show---query":
+			if b, ok := read("az-user"); ok {
+				fmt.Print(string(b))
+			} else {
+				fmt.Println("user\nsam@example.com")
+			}
+		case "ad-sp-show":
+			fmt.Println("99999999-8888-7777-6666-555555555555")
 		}
 		return 0
 	}
@@ -591,6 +599,9 @@ func TestRenderMySQLOnAzure(t *testing.T) {
 		`high_availability = { mode = "ZoneRedundant" }`,
 		`lock = { kind = "CanNotDelete" }`,
 		`privatelink.mysql.database.azure.com`,
+		`depends_on = [azurerm_key_vault_secret.database]`,
+		`depends_on = [time_sleep.database]`,
+		`create_duration = "120s"`,
 	} {
 		if !strings.Contains(main, want) {
 			t.Errorf("main.tf lacks %s", want)
@@ -672,6 +683,44 @@ func TestAzureStateAndSecret(t *testing.T) {
 	name, err := e.Snapshot(ctx, req, "database", "2026-12-02")
 	if err != nil || !strings.Contains(calls(t, dir), "az mysql flexible-server backup create --resource-group differently --name "+azureServerName(req, "acme-azure-prod-openwork-database")+" --backup-name "+name) {
 		t.Errorf("snapshot %q, %v", name, err)
+	}
+}
+
+// A pipeline signs in as a service principal, and an apply registers the
+// resource providers the recipes use before anything is created.
+func TestAzureServicePrincipalAndRegistration(t *testing.T) {
+	dir := fake(t, "tofu", "az")
+	put(t, dir, "az-user", "servicePrincipal\n00000000-aaaa-bbbb-cccc-000000000000\n")
+	put(t, dir, "plan.json", `{"resource_changes": [
+ {"address": "module.database.azurerm_mysql_flexible_server.this", "mode": "managed", "type": "azurerm_mysql_flexible_server", "name": "this",
+  "change": {"actions": ["create"], "before": null, "after": {"name": "x"}}}
+]}`)
+	req := azureRequest()
+	e := &Engine{CacheDir: t.TempDir()}
+	ctx := context.Background()
+	plan, err := e.Plan(ctx, req, PlanOptions{CreateState: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(calls(t, dir), "provider register") {
+		t.Error("a plan registered a provider")
+	}
+	if err := e.Apply(ctx, req, plan); err != nil {
+		t.Fatal(err)
+	}
+	log := calls(t, dir)
+	for _, want := range []string{
+		"az ad sp show --id 00000000-aaaa-bbbb-cccc-000000000000",
+		"--assignee-object-id 99999999-8888-7777-6666-555555555555 --assignee-principal-type ServicePrincipal",
+		"az provider register --namespace Microsoft.DBforMySQL --wait",
+		"az provider register --namespace Microsoft.KeyVault --wait",
+	} {
+		if !strings.Contains(log, want) {
+			t.Errorf("no call %q in:\n%s", want, log)
+		}
+	}
+	if strings.Index(log, "provider register") > strings.Index(log, "tofu apply") {
+		t.Error("providers were registered after the apply")
 	}
 }
 
