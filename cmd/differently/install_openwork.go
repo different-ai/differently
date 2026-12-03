@@ -26,6 +26,7 @@ const (
 )
 
 var openWorkVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+([.-][A-Za-z0-9]+)*)?$`)
+var kubeSecretName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`)
 var kubeLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 type openWorkRequest struct {
@@ -94,7 +95,7 @@ func (o openWorkRequest) validate(p installRequest) error {
 			return fmt.Errorf("enter valid Kubernetes names for the namespace, Secrets and ingress class")
 		}
 	}
-	if o.ImagePullSecret != "" && !kubeLabel.MatchString(o.ImagePullSecret) {
+	if o.ImagePullSecret != "" && (len(o.ImagePullSecret) > 253 || !kubeSecretName.MatchString(o.ImagePullSecret)) {
 		return fmt.Errorf("enter a valid Kubernetes name for the image pull Secret")
 	}
 	if o.Namespace == p.Name {

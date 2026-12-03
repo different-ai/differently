@@ -29,9 +29,7 @@ func TestDeployOpenWorkWaitsForHelmAndUsesTheSelectedCloud(t *testing.T) {
 		t.Run(cloud, func(t *testing.T) {
 			p := wizardExample(cloud, "opensandbox")
 			o := openWorkExample()
-			if err := json.Unmarshal([]byte(`{"imagePullSecret":"openwork-registry"}`), &o); err != nil {
-				t.Fatal(err)
-			}
+			o.ImagePullSecret = "openwork-registry"
 			var helmCalls int
 			registryReady := false
 			secretsReady := false
@@ -118,6 +116,18 @@ func TestOpenWorkInstallNeedsReadyPlanAndAnExplicitDeployRequest(t *testing.T) {
 	o.Namespace = p.Request.Name
 	if err := o.validate(p.Request); err == nil {
 		t.Fatal("accepted the Differently namespace")
+	}
+}
+
+func TestOpenWorkImagePullSecretName(t *testing.T) {
+	p := wizardExample("gcp", "opensandbox")
+	for _, name := range []string{"", "registry.openwork", "not/a/name", "--token", strings.Repeat("a", 254)} {
+		o := openWorkExample()
+		o.ImagePullSecret = name
+		wantValid := name == "" || name == "registry.openwork"
+		if err := o.validate(p); (err == nil) != wantValid {
+			t.Errorf("image pull Secret %q: validation returned %v", name, err)
+		}
 	}
 }
 
