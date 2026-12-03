@@ -77,6 +77,12 @@ func checkNetwork(req Request) error {
 	n := req.Network
 	switch req.Target.Cloud {
 	case "aws":
+	case "azure":
+		if n.ID == "" || len(n.PrivateSubnets) == 0 || req.Target.ResourceGroup == "" {
+			return refuse("Run `differently cloud apply` for the target first: it creates the cluster and its network.",
+				"The network of target %s is not known: a managed need on Azure gets a private endpoint in a subnet of the cluster's virtual network, in the target's resource group.", req.Target.Name)
+		}
+		return nil
 	case "gcp":
 		if n.ID == "" || len(n.PrivateSubnets) == 0 {
 			return refuse("Run `differently cloud apply` for the target first: it creates the cluster and its network.",
@@ -131,6 +137,14 @@ func renderFiles(req Request, res Resolution) (map[string][]byte, error) {
 		w.open("default_tags")
 		w.attr("tags", labels(req))
 		w.close()
+		w.close()
+		w.blank()
+	case "azure":
+		w.open(`provider "azurerm"`)
+		w.attr("subscription_id", req.Target.Account)
+		// Registering every resource provider needs rights most people lack.
+		w.attr("resource_provider_registrations", "none")
+		w.raw(w.indent() + "features {}\n")
 		w.close()
 		w.blank()
 	case "gcp":

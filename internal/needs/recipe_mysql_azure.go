@@ -1,0 +1,270 @@
+package needs
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"strings"
+)
+
+// MySQL on Azure: Azure Database for MySQL Flexible Server 8.4 over the
+// Azure Verified Module avm-res-dbformysql-flexibleserver.
+//
+// Reviewed 2026-12-02 against the Azure documentation and the module at
+// 0.1.9 (docs/research/need-recipes.md). The module needs azurerm 4.55 or
+// later and below 5, while the cluster's files use azurerm 5: the needs are
+// always their own configuration, with their own state, so the two never
+// meet. Public network access is off and the server is reached through a
+// private endpoint in the cluster's virtual network; VNet integration would
+// need a delegated subnet and cannot be changed afterwards.
+//
+// Azure manages no administrator secret. The password is an ephemeral random
+// value written through write-only arguments to the server and to a Key
+// Vault the recipe creates, so it is in no plan and no state.
+
+const (
+	azurermProvider    = "~> 4.55"
+	azureMySQLModule   = "Azure/avm-res-dbformysql-flexibleserver/azurerm"
+	azureMySQLModuleAt = "0.1.9"
+	azureMySQLZone     = "privatelink.mysql.database.azure.com"
+	azureSecretPrefix  = "azure-keyvault:"
+)
+
+var mysqlAzureClasses = map[string]string{
+	"small":  "B_Standard_B2s",       // 2 vCPU, 4 GiB, burstable
+	"medium": "GP_Standard_D2ads_v5", // 2 vCPU, 8 GiB
+	"large":  "GP_Standard_D4ads_v5", // 4 vCPU, 16 GiB
+}
+
+func init() {
+	register(&recipe{
+		need:     "mysql",
+		cloud:    "azure",
+		versions: []string{"8.4"},
+		product:  "Azure Database for MySQL Flexible Server",
+		reason:   "Plain MySQL with the provider's backups, patching and failover, and the only MySQL service Azure offers for new servers.",
+		profiles: map[string]map[string]any{
+			ProfileEvaluation: {"size": "small", "storageGiB": 20, "backupDays": 1, "highAvailability": false, "deletionProtection": false, "maintenanceWindow": "sun 03:00"},
+			ProfileSmall:      {"size": "small", "storageGiB": 20, "backupDays": 7, "highAvailability": false, "deletionProtection": true, "maintenanceWindow": "sun 03:00"},
+			ProfileProduction: {"size": "medium", "storageGiB": 50, "backupDays": 14, "highAvailability": true, "deletionProtection": true, "maintenanceWindow": "sun 03:00"},
+		},
+		overrides: []Override{
+			{Name: "size", Kind: KindEnum, Values: []string{"small", "medium", "large"}, Classes: mysqlAzureClasses, Help: "Memory and CPU of the database server.", Change: EffectRestart},
+			{Name: "storageGiB", Kind: KindInteger, Min: 20, Max: 1000, GrowOnly: true, Help: "Disk for data. It grows by itself when it fills, and never shrinks.", Change: EffectOnline},
+			{Name: "backupDays", Kind: KindInteger, Min: 1, Max: 35, Help: "How many days of backups to keep, for restoring to any moment in them.", Change: EffectOnline},
+			{Name: "highAvailability", Kind: KindBoolean, Help: "A standby in a second zone that takes over in a minute or two. Twice the server price, and not offered on the small size.", Change: EffectRestart},
+			{Name: "deletionProtection", Kind: KindBoolean, Help: "A lock that refuses to delete the database until this is turned off.", Change: EffectOnline},
+			{Name: "maintenanceWindow", Kind: KindWindow, Help: "The weekly hour, in UTC, when patches may be applied.", Change: EffectOnline},
+		},
+		check: func(v values, at string) error {
+			if v.on("highAvailability") && v.str("size") == "small" {
+				return refuse("Choose `size: medium` or larger, or turn `highAvailability` off.", "%s: the small size is a burstable server, and Azure offers no standby for those.", at)
+			}
+			return nil
+		},
+		fixed: []Fixed{
+			{"Network", "Public access off; a private endpoint in the cluster's virtual network.", "A database with a public address is the commonest way to lose one."},
+			{"Encryption", "At rest with Microsoft's key. TLS 1.2 or 1.3 required.", "Unencrypted connections are refused by the server."},
+			{"Administrator", "A generated password, kept in a Key Vault made for it.", "It is never in the setup file, in a plan or in Terraform's state."},
+			{"Version", "MySQL 8.4.", "The version the release was tested on."},
+			{"Storage", "Growing by itself.", "A full disk stops a database."},
+		},
+		primaryType: "azurerm_mysql_flexible_server",
+		effects: map[string]Effect{
+			"sku_name":              EffectRestart,
+			"high_availability":     EffectRestart,
+			"version":               EffectRestart,
+			"storage":               EffectOnline,
+			"backup_retention_days": EffectOnline,
+			"maintenance_window":    EffectOnline,
+		},
+		irreversible: []string{
+			"Storage only grows: it can be raised later, never lowered.",
+			"Removing the stack deletes the database and its backups. Azure keeps no final backup: take one first.",
+		},
+		summary: func(v values, version string) string {
+			parts := []string{
+				"Azure Database for MySQL " + version,
+				mysqlAzureClasses[v.str("size")],
+				fmt.Sprintf("%d GiB", v.num("storageGiB")),
+			}
+			if v.on("highAvailability") {
+				parts = append(parts, "standby in a second zone")
+			} else {
+				parts = append(parts, "one zone")
+			}
+			parts = append(parts, fmt.Sprintf("backups kept %d days", v.num("backupDays")))
+			return strings.Join(parts, ", ")
+		},
+		creates: func(name string) []Resource {
+			return []Resource{
+				{Type: "azurerm_mysql_flexible_server", Name: name, Billed: true},
+				{Type: "azurerm_mysql_flexible_database", Name: name},
+				{Type: "azurerm_private_endpoint", Name: name, Billed: true},
+				{Type: "azurerm_private_dns_zone", Name: azureMySQLZone, Billed: true},
+				{Type: "azurerm_key_vault", Name: azureVaultName(name), Billed: true},
+				{Type: "azurerm_key_vault_secret", Name: "the administrator's password"},
+			}
+		},
+		providers: map[string]providerPin{
+			"azurerm": {"hashicorp/azurerm", azurermProvider},
+			"random":  {"hashicorp/random", randomProvider},
+		},
+		render: renderMySQLAzure,
+		connection: func(out map[string]any) (Connection, error) {
+			host, _ := out["host"].(string)
+			vault, _ := out["vault"].(string)
+			secret, _ := out["secret"].(string)
+			database, _ := out["database"].(string)
+			username, _ := out["username"].(string)
+			if host == "" || vault == "" || secret == "" {
+				return Connection{}, fmt.Errorf("the database's address or its secret is missing from the outputs")
+			}
+			return Connection{
+				Host: host, Port: mysqlPort, Database: database, Username: username,
+				Password: azureSecretPrefix + vault + "/" + secret,
+				Scheme:   "mysql",
+				// The server's certificate chains to DigiCert's public roots.
+				TLS: "verify-full",
+			}, nil
+		},
+		snapshot: func(c renderContext, name string) [][]string {
+			return [][]string{
+				{"az", "mysql", "flexible-server", "backup", "create", "--resource-group", c.req.Target.ResourceGroup, "--name", c.name, "--backup-name", name, "--subscription", c.req.Target.Account},
+			}
+		},
+		restore: "A backup restores into a new server, never this one: `az mysql flexible-server restore --source-server THIS --name NEW --restore-time TIME`. Check the data, then point the stack at it with `existing:`.",
+	})
+}
+
+// azureVaultName is a Key Vault's name: global, at most 24 characters, so it
+// is derived from the role's shared name rather than being it.
+func azureVaultName(name string) string {
+	sum := sha256.Sum256([]byte(name))
+	return "dfy-" + hex.EncodeToString(sum[:])[:20]
+}
+
+// azureDays is Azure's numbering of the days of the week.
+var azureDays = map[string]string{"sun": "0", "mon": "1", "tue": "2", "wed": "3", "thu": "4", "fri": "5", "sat": "6"}
+
+func renderMySQLAzure(w *hcl, c renderContext) {
+	v := values(c.need.Values)
+	database := c.req.Needs[c.role].Database
+	if database == "" {
+		database = strings.ReplaceAll(c.req.Stack, "-", "_")
+	}
+	window := v.str("maintenanceWindow")
+	hour := int(window[4]-'0')*10 + int(window[5]-'0')
+	group, location := c.req.Target.ResourceGroup, c.req.Target.Location
+
+	w.raw(fmt.Sprintf("data \"azurerm_client_config\" %q {}\n", c.role))
+	w.blank()
+	w.comment("Generated on each run and kept nowhere by Terraform. It is written only when a version below changes.")
+	w.open(fmt.Sprintf("ephemeral \"random_password\" %q", c.role))
+	w.attr("length", 32)
+	w.attr("min_lower", 1)
+	w.attr("min_upper", 1)
+	w.attr("min_numeric", 1)
+	w.attr("special", false)
+	w.close()
+	w.blank()
+
+	w.comment("Where the password is kept. Whoever applies may write it; reading is granted separately.")
+	w.open(fmt.Sprintf("resource \"azurerm_key_vault\" %q", c.role))
+	w.attr("name", azureVaultName(c.name))
+	w.attr("location", location)
+	w.attr("resource_group_name", group)
+	w.attr("tenant_id", expr("data.azurerm_client_config."+c.role+".tenant_id"))
+	w.attr("sku_name", "standard")
+	w.attr("rbac_authorization_enabled", true)
+	w.attr("purge_protection_enabled", false)
+	w.attr("soft_delete_retention_days", 7)
+	w.attr("tags", labels(c.req))
+	w.close()
+	w.blank()
+	w.open(fmt.Sprintf("resource \"azurerm_role_assignment\" %q", c.role))
+	w.attr("scope", expr("azurerm_key_vault."+c.role+".id"))
+	w.attr("role_definition_name", "Key Vault Secrets Officer")
+	w.attr("principal_id", expr("data.azurerm_client_config."+c.role+".object_id"))
+	w.close()
+	w.blank()
+	w.open(fmt.Sprintf("resource \"azurerm_key_vault_secret\" %q", c.role))
+	w.attr("name", "password")
+	w.attr("key_vault_id", expr("azurerm_key_vault."+c.role+".id"))
+	w.attr("value_wo", expr("ephemeral.random_password."+c.role+".result"))
+	w.attr("value_wo_version", 1)
+	w.attr("depends_on", []expr{expr("azurerm_role_assignment." + c.role)})
+	w.close()
+	w.blank()
+
+	w.comment("The name the server answers to inside the cluster's network.")
+	w.open(fmt.Sprintf("resource \"azurerm_private_dns_zone\" %q", c.role))
+	w.attr("name", azureMySQLZone)
+	w.attr("resource_group_name", group)
+	w.attr("tags", labels(c.req))
+	w.close()
+	w.blank()
+	w.open(fmt.Sprintf("resource \"azurerm_private_dns_zone_virtual_network_link\" %q", c.role))
+	w.attr("name", c.name)
+	w.attr("resource_group_name", group)
+	w.attr("private_dns_zone_name", expr("azurerm_private_dns_zone."+c.role+".name"))
+	w.attr("virtual_network_id", c.req.Network.ID)
+	w.close()
+	w.blank()
+
+	w.open(fmt.Sprintf("module %q", c.role))
+	w.attr("source", azureMySQLModule)
+	w.attr("version", azureMySQLModuleAt)
+	w.blank()
+	w.attr("name", c.name)
+	w.attr("location", location)
+	w.attr("resource_group_name", group)
+	w.blank()
+	w.attr("mysql_version", c.version)
+	w.attr("sku_name", mysqlAzureClasses[v.str("size")])
+	w.attr("administrator_login", mysqlAdminUser)
+	w.attr("administrator_password_wo", expr("ephemeral.random_password."+c.role+".result"))
+	w.attr("administrator_password_wo_version", 1)
+	w.blank()
+	w.attr("backup_retention_days", v.num("backupDays"))
+	w.attr("geo_redundant_backup_enabled", false)
+	if v.on("highAvailability") {
+		w.attr("high_availability", expr(`{ mode = "ZoneRedundant" }`))
+	} else {
+		w.attr("high_availability", expr("null"))
+	}
+	w.attr("maintenance_window", expr(fmt.Sprintf(`{ day_of_week = %q, start_hour = %d, start_minute = 0 }`, azureDays[window[:3]], hour)))
+	w.attr("storage", expr(fmt.Sprintf(`{ auto_grow_enabled = true, size_gb = %d }`, v.num("storageGiB"))))
+	w.attr("public_network_access", "Disabled")
+	w.blank()
+	w.raw(w.indent() + "databases = {\n")
+	w.raw(w.indent() + "  main = { name = " + quote(database) + ", charset = \"utf8mb4\", collation = \"utf8mb4_0900_ai_ci\" }\n")
+	w.raw(w.indent() + "}\n")
+	w.raw(w.indent() + "server_configuration = {\n")
+	w.raw(w.indent() + "  tls = { name = \"tls_version\", value = \"TLSv1.2,TLSv1.3\" }\n")
+	w.raw(w.indent() + "}\n")
+	if v.on("deletionProtection") {
+		w.attr("lock", expr(`{ kind = "CanNotDelete" }`))
+	}
+	w.blank()
+	w.raw(w.indent() + "private_endpoints = {\n")
+	w.raw(w.indent() + "  cluster = {\n")
+	w.raw(w.indent() + "    subnet_resource_id            = " + quote(c.req.Network.PrivateSubnets[0]) + "\n")
+	w.raw(w.indent() + "    private_dns_zone_resource_ids = [azurerm_private_dns_zone." + c.role + ".id]\n")
+	w.raw(w.indent() + "  }\n")
+	w.raw(w.indent() + "}\n")
+	w.attr("enable_telemetry", false)
+	w.attr("tags", labels(c.req))
+	w.close()
+	w.blank()
+
+	w.open(fmt.Sprintf("output %q", c.role))
+	w.raw(w.indent() + "value = {\n")
+	w.raw(w.indent() + "  host     = module." + c.role + ".resource_fqdn\n")
+	w.raw(w.indent() + "  database = " + quote(database) + "\n")
+	w.raw(w.indent() + "  username = " + quote(mysqlAdminUser) + "\n")
+	w.raw(w.indent() + "  vault    = azurerm_key_vault." + c.role + ".name\n")
+	w.raw(w.indent() + "  secret   = azurerm_key_vault_secret." + c.role + ".name\n")
+	w.raw(w.indent() + "}\n")
+	w.close()
+}
