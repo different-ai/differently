@@ -258,7 +258,7 @@ an S3-compatible service as well as with Amazon S3. A need that the cloud's
 own service meets keeps its key in the Secret, so both `accessKey` and
 `secretKey` must go to Secret keys. The contract is the S3 protocol; an
 application that speaks only Azure Blob Storage's own protocol cannot
-declare its storage this way ([what is open](deploy.md#a-bucket)).
+declare its storage this way ([on Azure](deploy.md#a-bucket)).
 
 **How it is checked.** The file must read, with no field it does not know.
 Every reference must name something the file declares, a need must have a

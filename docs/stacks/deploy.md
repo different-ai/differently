@@ -177,32 +177,45 @@ no longer holds the key, or the key was deleted in AWS, `diff` says so and
 The person applying needs `iam:ListAccessKeys`, `iam:CreateAccessKey` and
 `iam:DeleteAccessKey` on that user, besides what Terraform needs.
 
-Two questions are open, each with a recommendation and no decision yet.
+**On Azure**, decided on 2026-12-02 and not built: Azure Blob Storage does
+not speak the S3 protocol, so the managed bucket there will be a storage
+account and a container, with an S3 gateway that Differently runs as pods
+in the cluster: S3 towards the application, Azure Blob towards the storage
+account, an address inside the cluster only, and no data of its own. The
+candidate is Versity Gateway, the server the `evaluation` container already
+is, which has an Azure Blob backend. Still to establish before it is
+built: that it reaches the storage account with the cluster's workload
+identity and not an account key, and how faithful it is for multipart
+uploads, conditional writes, signed URLs and listing, which takes a run
+against a real storage account. An application that speaks Azure Blob
+itself would be better served by the storage account directly; the
+contract has no word for that yet.
 
-**Azure.** Azure Blob Storage does not speak the S3 protocol, so there is
-no managed bucket on an Azure target. Either a gateway translates, or the
-contract grows a second storage type that only applications written for
-Azure can use. The recommendation is the gateway: Versity Gateway, the
-server the `evaluation` container already is, has an Azure Blob backend, so
-an application keeps one way to reach its files on every cloud. It is one
-more service to run and to keep available, and it has not been tried.
-Google Cloud Storage is closer: it answers the S3 protocol itself at
-`https://storage.googleapis.com` for a service account's HMAC key, so its
-recipe would be a bucket, a service account with rights on that bucket
-only, and an HMAC key made at apply the way the AWS key is. Neither is
-built.
+**On Google Cloud**, not built: Cloud Storage answers the S3 protocol
+itself at `https://storage.googleapis.com` for a service account's HMAC
+key, so its recipe would be a bucket, a service account with rights on
+that bucket only, and an HMAC key made at apply the way the AWS key is.
 
-**Storage allocations.** Differently already has storage pools and
-per-project [storage allocations](../guides/storage-allocations.md). An
-allocation cannot meet this need as it stands: its data is reached only
-through Differently's own API with a project key, as versioned sets of
-files (256 files and 64 MiB a version at most), under a prefix of a bucket
-that all projects of a pool share, and the server alone holds the bucket's
-credential. No route hands out a key for one prefix, and an allocation is
-made through the running server, not by `apply`. The recommendation is to
-keep them apart: a bucket of its own with a key of its own is what an
-application expects, and it keeps a stack's files out of reach of every
-other project by the cloud's own permissions, not by the server's checks.
+**Differently's own storage.** Differently has storage pools and
+per-project [storage allocations](../guides/storage-allocations.md) of its
+own. An allocation does not meet this need: its data is reached through
+Differently's API with a project key, as versioned sets of files, under a
+prefix of a bucket all projects of a pool share, and no route hands out a
+key. The direction, decided on 2026-12-02 and not built, is the other way
+round: the bucket of this need is the one way to make a bucket, and the
+buckets behind Differently's storage pools should be made by the same
+recipe. Today `differently setup workspace-storage` makes them with its own
+list of cloud CLI commands
+([workspace storage](../guides/workspace-storage.md)). On AWS the two
+buckets are nearly the same: public access blocked, ACLs off, S3 managed
+encryption, unfinished uploads removed; the recipe adds the policy that
+refuses requests without TLS. They differ in who reaches the bucket: the
+storage pool uses the server's own role, the recipe a user with an access
+key. The recipe's permissions cover every call the server makes. The
+smallest step is for the setup command to take a bucket this recipe made
+and write the pool's `store` from it (bucket, region, and the key as one
+stored credential), leaving the endpoint out so the pool keeps Amazon's
+own addressing.
 
 ## A database on your cloud
 
@@ -432,7 +445,7 @@ installed, so this is not going back.
 | Not built | What happens today |
 |---|---|
 | PostgreSQL anywhere, Redis on Google Cloud and Azure | `diff` says there is no recipe. Use `existing:`. |
-| A managed bucket on Google Cloud and Azure | `diff` says there is no recipe. Use `existing:`, with a bucket and a key you make. On Azure that means an S3-compatible service or gateway of your own ([a bucket](#a-bucket)). |
+| A managed bucket on Google Cloud and Azure | `diff` says there is no recipe. Use `existing:`, with a bucket and a key you make. On Azure the decided way, a gateway in the cluster, is not built ([a bucket](#a-bucket)). |
 | A role for the application's service account in place of an access key (EKS Pod Identity, IRSA) | Not offered: a managed bucket's credential is an access key. |
 | The Entra tenant of an Azure target | The Azure CLI's current tenant is used. |
 | A second stack with a managed MySQL in one Azure resource group | Each stack creates the private DNS zone of Azure's MySQL itself, and a resource group holds one. The second `apply` fails at the zone. The zone belongs with the cluster, which does not create it yet. |
