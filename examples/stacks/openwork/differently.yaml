@@ -81,7 +81,7 @@ organizations:
 stacks:
   openwork:
     release: oci://ghcr.io/different-ai/charts/openwork-ee
-    version: 0.18.46
+    version: 0.18.75
     # The chart and its images are private: a GitHub login and a token that
     # may read packages, each in an environment variable.
     registry:
@@ -102,9 +102,21 @@ stacks:
       # The OpenWork organization whose Workbot gets these computers, from
       # Den Admin: also known only once OpenWork runs.
       openworkOrganization: org_01j00000000000000000000000
-    # The gateway, the runner, Workbot, and Workbot's computers from this
-    # installation.
-    parts: [gateway, runner, workbot, computers]
+      # The mail server that sends sign-in and invitation email.
+      mailHost: smtp.acme.com
+      mailPort: "587"
+      mailUser: openwork
+      mailFrom: openwork@acme.com
+    # The mail server, the gateway, the runner, Workbot, and Workbot's
+    # computers from this installation. The chart creates no Ingress for the
+    # gateway: models.openwork.acme.com has to be sent to the Service
+    # openwork-inference, port 8791, by an Ingress or a load balancer of your
+    # own before desktop apps can reach it (stack.yaml says how).
+    parts: [mail, gateway, runner, workbot, computers]
+    # The mail server's password, from an environment variable whose value
+    # never enters this file.
+    secrets:
+      SMTP_PASS: env:OPENWORK_SMTP_PASSWORD
     needs:
       # The runner's project and key on this installation. The project is the
       # one `organizations` above governs, so the pools Workbot's computers

@@ -59,7 +59,7 @@ credentials (`secret:`), which `apply` cannot read yet: it takes `env:` and
 | Level | File | What the company says |
 |---|---|---|
 | Accept | [install/accept](install/accept/differently.yaml) | The chart and its version, the target, a size, an address and the first administrator's email. Six lines. The `small` profile on Google Cloud means Cloud SQL for MySQL. |
-| Adjust | [install/adjust](install/adjust/differently.yaml) | The same, with the model gateway turned on, a larger database with 30 days of backups, one chart value and the mail server's password. Moving to AWS changed `target` and nothing else. |
+| Adjust | [install/adjust](install/adjust/differently.yaml) | The same, with the model gateway turned on, a larger database with 30 days of backups, one chart value and the mail server. Moving to AWS changed `target` and nothing else. |
 | Replace | [install/replace](install/replace/differently.yaml) | A database the company already runs, given as a reference; Redis as a container; and the company's own [Helm values file](install/replace/openwork.values.yaml), merged last as `helm --values` does. |
 
 | In a `stacks` entry | Means |
@@ -118,17 +118,24 @@ differently chart check PATH/TO/openwork/packaging/helm/openwork-ee \
 ```text
 openwork-ee 0.2.0 (application 0.1.0)
 Described by examples/stacks/openwork/stack.yaml
-Rendered with profile evaluation; profile evaluation and parts gateway; profile production; profile production and parts gateway; profile small; profile small and parts gateway
+Rendered with profile evaluation; profile evaluation and parts computers, gateway, mail, runner, workbot; profile production; profile production and parts computers, gateway, mail, runner, workbot; profile small; profile small and parts computers, gateway, mail, runner, workbot
 
-1  Secrets come from an existing Secret              met: 9 keys read from the Secret named in secret.existingSecret
+1  Secrets come from an existing Secret              met: 19 keys read from 4 Secrets, each named in a chart value
      note: some keys reach a pod only through envFrom, which gives it the whole Secret: the check sees that the pod is given the key, not that the application reads it
 2  A bundled database or cache can be switched off   met: the chart bundles none: every need is given as a connection
-3  The migration runs before the upgrade             met: Job check-openwork-ee-migrate (pre-install, pre-upgrade)
-4  Every service has a health check                  met: 3 containers in 3 services
-5  Images are pinned                                 met: 3 images, 0 by digest
-     note: 3 images are fixed by tag only (ghcr.io/different-ai/openwork-den-api:0.1.0, ghcr.io/different-ai/openwork-den-web:0.1.0, ghcr.io/different-ai/openwork-inference:0.1.0); a registry lets a tag be moved to other code, a digest cannot
-6  The description file says the rest                met: 2 needs, 2 inputs, 3 profiles, 1 part
+3  The migration runs before the upgrade             met: Job openwork-migrate (pre-install, pre-upgrade)
+4  Every service has a health check                  met: 5 containers in 5 services
+5  Images are pinned                                 met: 5 images, 0 by digest
+     note: 5 images are fixed by tag only (ghcr.io/different-ai/openwork-den-api:0.1.0, ghcr.io/different-ai/openwork-den-web:0.1.0, ghcr.io/different-ai/openwork-headless-runner:0.1.0, ghcr.io/different-ai/openwork-inference:0.1.0, ghcr.io/different-ai/openwork-workbot:0.1.0); a registry lets a tag be moved to other code, a digest cannot
+6  The description file says the rest                met: 3 needs, 2 inputs, 3 profiles, 5 parts
+     note: parts.computers.values.config.features.workbotDifferently is not in the chart's values.yaml; Helm ignores a misspelt path silently
+     note: parts.gateway.values.config.internal.gatewayProxyBaseUrl is not in the chart's values.yaml; Helm ignores a misspelt path silently
+     note: parts.gateway.values.gateway.admin.enabled is not in the chart's values.yaml; Helm ignores a misspelt path silently
      note: parts.gateway.values.gateway.enabled is not in the chart's values.yaml; Helm ignores a misspelt path silently
+     note: parts.gateway.values.gateway.webhook.enabled is not in the chart's values.yaml; Helm ignores a misspelt path silently
+     note: parts.runner.values.headlessRunner.enabled is not in the chart's values.yaml; Helm ignores a misspelt path silently
+     note: parts.runner.values.headlessRunner.persistence.enabled is not in the chart's values.yaml; Helm ignores a misspelt path silently
+     note: parts.workbot.values.workbot.enabled is not in the chart's values.yaml; Helm ignores a misspelt path silently
 
 The chart meets the contract.
 ```
@@ -165,6 +172,11 @@ description, the `evaluation` profile and a real (empty) cluster. Run on
 `differently apply` was not run on it: that was before a stack could carry
 a `registry` sign-in, and the chart's images are private.
 
+That output is older than the description's `mail` part and its fixed name.
+Today the same run shows one key fewer in the Secret (`SMTP_PASS` is written
+with the `mail` part only) and two more values, `fullnameOverride` and
+`config.tenancy.ownerEmails`. It was not run again.
+
 ### The gaps
 
 What stands between this chart and Differently deploying it, most important
@@ -193,16 +205,30 @@ first.
    Workbot's own Ingress (`workbot.ingress.*`) has a class and a
    certificate Secret that a description cannot name, so it comes from a
    values file; and the runner takes an `https` address for Differently.
-4. **Images are named by tag.** The published chart sets every tag to the
+4. **The chart gives the gateway no public address.** Its Ingress routes the
+   web and API hosts only, and its README says to provide the gateway's
+   endpoint yourself. The `gateway` part therefore turns the gateway on,
+   points Den at its Service inside the cluster
+   (`config.internal.gatewayProxyBaseUrl`), turns on its two tokens, and
+   tells OpenWork the public address `models.<address>`, and nothing sends
+   that address to the gateway. Until the chart has an Ingress for it, route
+   it to the Service `openwork-inference`, port 8791, with an Ingress of
+   your own, or give the Service a load balancer from a values file. A
+   description names one Ingress, so Differently cannot add this one.
+5. **Images are named by tag.** The published chart sets every tag to the
    release version, which meets item 5. A digest would make a moved tag
    impossible.
-5. **A changed Secret restarts nothing.** The chart's own README says that
+6. **A changed Secret restarts nothing.** The chart's own README says that
    with `secret.existingSecret` an edited Secret needs a manual
    `kubectl rollout restart`. That is not a fault in the chart, and it means
    Differently has to restart the services itself after it replaces a value
    marked `rotate: restart`.
-6. **The check passed on a checkout.** There the application version is the
-   placeholder `0.1.0`. The published chart was not pulled and checked.
+7. **The check passed on a checkout.** There the chart says version `0.2.0`
+   and the application version is the placeholder `0.1.0`; the published
+   chart carries OpenWork's release version in both. The checkout is 57
+   commits after `0.18.75`, the newest release and the one the examples
+   pin, so no published chart is exactly what was checked, and none was
+   pulled.
 
 ### What the check could not see
 
@@ -212,8 +238,15 @@ first.
   versions may update straight to which is OpenWork's to say.
 - Whether MySQL 8.4 on each cloud's service works with OpenWork's
   migrations. Nothing ran against a database.
-- The note on `gateway.enabled` is the check being careful: the chart reads
-  it from an empty `gateway: {}` map, and the gateway did render.
+- The notes on `gateway.*` and `config.internal.gatewayProxyBaseUrl` are the
+  check being careful: the chart reads them from an empty `gateway: {}` map
+  and from a key it leaves out of `values.yaml` on purpose. Rendered with
+  Helm, the gateway's Service is `openwork-inference`, Den and the gateway
+  are given `http://openwork-inference:8791`, and the gateway reads both
+  tokens from the Secret. Whether Den reaches the gateway there was not
+  run.
+- The `mail` part writes the six keys OpenWork reads its mail server from.
+  No email was sent.
 
 ## What is built and what is left
 

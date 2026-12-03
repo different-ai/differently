@@ -116,8 +116,11 @@ page.
 
 Known before running: the published chart carries no `stack.yaml`, so the
 example's `description: ./stack.yaml` stands in; it was written against
-chart 0.2.0 in the repository and the published `0.18.46` was never pulled,
-so `diff` may list contract gaps the page does not. The chart's images are
+the chart's source at commit `cf47f55`, which is 57 commits after the newest
+release (`0.18.75`, the version the example pins), and no published chart
+was ever pulled, so `diff` may list contract gaps the page does not. The
+`gateway` part turns the gateway on and routes nothing to it: the chart
+creates no Ingress for the `models` address. The chart's images are
 pinned by tag, which the check accepts with a note. Whether OpenWork's
 client turns TLS on for a database that requires it is not known. Nothing in
 the OpenWork repository is changed by this step.
