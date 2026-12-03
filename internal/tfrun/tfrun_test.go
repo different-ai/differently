@@ -1,6 +1,7 @@
 package tfrun
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The tests run real processes: a fake `tofu`, `terraform` and `aws` on PATH,
@@ -17,14 +19,15 @@ import (
 // fail on the state lock, and `log`, one line per run.
 const fakeTool = `#!/bin/sh
 name=$(basename "$0")
-echo "$name $* [dir=$(basename "$PWD") auto=$TF_IN_AUTOMATION profile=$AWS_PROFILE token=${GOOGLE_OAUTH_ACCESS_TOKEN:+passed}${ARM_SUBSCRIPTION_ID:+ subscription=$ARM_SUBSCRIPTION_ID}]" >> "$FAKE/log"
+echo "$name $* [dir=$(basename "$PWD") auto=$TF_IN_AUTOMATION profile=$AWS_PROFILE token=${GOOGLE_OAUTH_ACCESS_TOKEN:+passed}${ARM_SUBSCRIPTION_ID:+ subscription=$ARM_SUBSCRIPTION_ID}${ARM_TENANT_ID:+ tenant=$ARM_TENANT_ID}]" >> "$FAKE/log"
 case "$1" in
 version) echo "{\"terraform_version\":\"$(cat "$FAKE/$name.version")\"}" ;;
 init)
   case "$*" in
   *-backend-config=backend.hcl*)
     [ -f backend.hcl ] || { echo "no backend.hcl" >&2; exit 1; }
-    [ -f "$FAKE/bucket" ] || { echo "Error: S3 bucket does not exist." >&2; exit 1; } ;;
+    [ -f "$FAKE/bucket" ] || { echo "Error: S3 bucket does not exist." >&2; exit 1; }
+    if [ -f "$FAKE/role-pending" ]; then rm "$FAKE/role-pending"; echo "Error: Failed to get existing workspaces: AuthorizationPermissionMismatch" >&2; exit 1; fi ;;
   *) grep -q 'backend "local" {}' main.tf || { echo "init without a backend file needs the local backend" >&2; exit 1; } ;;
   esac ;;
 output) if [ -f "$FAKE/outputs" ] && [ -f backend.hcl ]; then cat "$FAKE/outputs"; else echo "{}"; fi ;;
@@ -77,7 +80,11 @@ case "$1 $2 $3" in
 "ad signed-in-user show")
   if [ -f "$FAKE/pipeline" ]; then echo "ERROR: /me request is only valid with delegated authentication flow." >&2; exit 1; fi
   echo "user-object-id" ;;
-"storage container create") touch "$FAKE/bucket" ;;
+"account show"*) echo "app-id" ;;
+"ad sp show")
+  if [ -f "$FAKE/no-directory" ]; then echo "ERROR: Insufficient privileges to complete the operation." >&2; exit 1; fi
+  echo "sp-object-id" ;;
+"storage container-rm create") touch "$FAKE/bucket" ;;
 esac
 `
 
@@ -442,6 +449,21 @@ func TestAzureStateAndSignIn(t *testing.T) {
 	if StateAddress(f.cfg) != "https://"+account+".blob.core.windows.net/tfstate/cluster/cluster.tfstate" {
 		t.Fatal(StateAddress(f.cfg))
 	}
+	if strings.Contains(string(backend), "tenant_id") {
+		t.Fatal("a target with no tenant leaves the tenant to the sign-in")
+	}
+	other := f.cfg
+	other.Target.Tenant = "11111111-2222-3333-4444-555555555555"
+	if b, err := Backend(other); err != nil || !strings.Contains(string(b), `tenant_id            = "11111111-2222-3333-4444-555555555555"`) {
+		t.Fatalf("a target's tenant reaches the backend: %v\n%s", err, b)
+	}
+	if StateBucket(other) != account {
+		t.Fatal("a tenant does not rename the state's storage account")
+	}
+	other.Target.Tenant = "contoso; rm"
+	if _, err := Backend(other); err == nil {
+		t.Fatal("a tenant is checked before it reaches a file")
+	}
 	bad := f.cfg
 	bad.Target.ResourceGroup = "apps; rm"
 	if _, err := Backend(bad); err == nil {
@@ -462,6 +484,12 @@ func TestAzureStateAndSignIn(t *testing.T) {
 		!strings.Contains(log, "[dir=.preview auto=1 profile= token= subscription=00000000-0000-0000-0000-000000000001]") {
 		t.Fatalf("a preview: %v\n%s", err, log)
 	}
+	// A target's tenant reaches the tool's environment.
+	inTenant := f.cfg
+	inTenant.Target.Tenant = "11111111-2222-3333-4444-555555555555"
+	if _, err := e.Plan(t.Context(), inTenant, PlanOptions{}); err != nil || !strings.Contains(f.log(), " tenant=11111111-2222-3333-4444-555555555555]") {
+		t.Fatalf("a preview in a named tenant: %v\n%s", err, f.log())
+	}
 	// An apply creates the group, the account and its container, and gives
 	// the person the blob role.
 	plan, err = e.Plan(t.Context(), f.cfg, PlanOptions{CreateState: true})
@@ -471,7 +499,7 @@ func TestAzureStateAndSignIn(t *testing.T) {
 		"az storage account create --name " + account + " --resource-group apps --location eastus --sku Standard_LRS --kind StorageV2 --min-tls-version TLS1_2 --allow-blob-public-access false --allow-shared-key-access false",
 		"az storage account blob-service-properties update --account-name " + account + " --resource-group apps --enable-versioning true",
 		"az role assignment create --assignee-object-id user-object-id --assignee-principal-type User --role Storage Blob Data Contributor --scope /subscriptions/s/resourceGroups/apps/providers/Microsoft.Storage/storageAccounts/x",
-		"az storage container create --name tfstate --account-name " + account + " --auth-mode login",
+		"az storage container-rm create --storage-account " + account + " --resource-group apps --name tfstate",
 		"tofu init -no-color -input=false -reconfigure -backend-config=backend.hcl",
 	} {
 		if err != nil || !strings.Contains(log, want) {
@@ -481,15 +509,42 @@ func TestAzureStateAndSignIn(t *testing.T) {
 	if plan.NewStateBucket != "" {
 		t.Fatal("the plan is against the real state")
 	}
+	if strings.Contains(log, "--auth-mode login") {
+		t.Fatalf("creating the state needs no data role, which may not have applied yet:\n%s", log)
+	}
 	// An existing group is never created again or retagged, and a pipeline's
-	// service principal gets no role assignment.
+	// service principal gets the role as a service principal.
 	f.unset("bucket")
 	f.set("pipeline", "")
 	if _, err := e.Plan(t.Context(), f.cfg, PlanOptions{CreateState: true}); err != nil {
 		t.Fatal(err)
 	}
-	if log = f.log(); strings.Contains(log, "az group create") || strings.Contains(log, "role assignment") || !strings.Contains(log, "az storage container create") {
+	if log = f.log(); strings.Contains(log, "az group create") || !strings.Contains(log, "az storage container-rm create") ||
+		!strings.Contains(log, "az role assignment create --assignee-object-id sp-object-id --assignee-principal-type ServicePrincipal --role Storage Blob Data Contributor") {
 		t.Fatalf("an existing group, a pipeline:\n%s", log)
+	}
+	// The role may not have applied when the state is first read: that read
+	// is tried again, and only right after the state was created.
+	f.unset("bucket")
+	f.set("role-pending", "")
+	waits := 0
+	waiting := &Engine{Sleep: func(context.Context, time.Duration) error { waits++; return nil }}
+	if _, err := waiting.Plan(t.Context(), f.cfg, PlanOptions{CreateState: true}); err != nil || waits != 1 {
+		t.Fatalf("a role that applies a moment later: %d waits, %v", waits, err)
+	}
+	f.set("role-pending", "")
+	if _, err := waiting.Plan(t.Context(), f.cfg, PlanOptions{CreateState: true}); !errors.As(err, new(*Refusal)) || waits != 1 || !strings.Contains(err.Error(), "may not read the state") {
+		t.Fatalf("an existing state this sign-in may not read is refused at once: %d waits, %v", waits, err)
+	}
+	f.log()
+	// One that may not read its own directory entry gets no role assignment.
+	f.unset("bucket")
+	f.set("no-directory", "")
+	if _, err := e.Plan(t.Context(), f.cfg, PlanOptions{CreateState: true}); err != nil {
+		t.Fatal(err)
+	}
+	if log = f.log(); strings.Contains(log, "role assignment") || !strings.Contains(log, "az storage container-rm create") {
+		t.Fatalf("a pipeline that cannot read the directory:\n%s", log)
 	}
 	f.set("signed-out", "")
 	_, err = e.Plan(t.Context(), f.cfg, PlanOptions{})

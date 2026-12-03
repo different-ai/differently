@@ -37,6 +37,9 @@ type fakeTerraform struct {
 	// forbidden makes head-bucket answer 403; locked makes plan fail on the
 	// state lock.
 	forbidden, locked bool
+	// outputs is JSON appended to an applied state's outputs, starting
+	// with a comma.
+	outputs string
 }
 
 type fakeState struct {
@@ -181,8 +184,8 @@ func (f *fakeTerraform) Run(_ context.Context, c tfrun.Command) ([]byte, []byte,
 			return []byte("/subscriptions/x/storageAccounts/" + flag(c.Args, "--name") + "\n"), nil, nil
 		case strings.HasPrefix(command, "az ad signed-in-user show "):
 			return []byte("user-object-id\n"), nil, nil
-		case strings.HasPrefix(command, "az storage container create "):
-			f.buckets[flag(c.Args, "--account-name")] = true
+		case strings.HasPrefix(command, "az storage container-rm create "):
+			f.buckets[flag(c.Args, "--storage-account")] = true
 		case strings.HasPrefix(command, "az storage account blob-service-properties update "), strings.HasPrefix(command, "az role assignment create "):
 		default:
 			f.t.Fatalf("an az command the state does not need: %s", command)
@@ -235,7 +238,7 @@ func (f *fakeTerraform) Run(_ context.Context, c tfrun.Command) ([]byte, []byte,
 		if !applied {
 			return []byte(`{}`), nil, nil
 		}
-		return []byte(`{"differently_tool":{"value":"` + have.Tool + `"}}`), nil, nil
+		return []byte(`{"differently_tool":{"value":"` + have.Tool + `"}` + f.outputs + `}`), nil, nil
 	case "plan":
 		if f.locked {
 			return fail("Error: Error acquiring the state lock\n\nLock Info:\n  ID:        6a1b\n  Who:       ci@runner\n  Created:   2026-12-02 10:00:00 UTC\n  Operation: OperationTypeApply\n")
@@ -607,5 +610,63 @@ func TestInfraAWSRenderedFiles(t *testing.T) {
 	}
 	if !infraGenerated(files["aws/main.tf"]) || !infraGenerated(files["aws/backend.hcl"]) {
 		t.Fatal("both files are marked as generated")
+	}
+}
+
+// Each cloud's outputs are read into that cloud's own struct, and a target
+// that has not been applied has none.
+func TestInfraClusterOutputsPerCloud(t *testing.T) {
+	for cloud, c := range map[string]struct {
+		body, outputs string
+		check         func(infraClusterOutputs) bool
+	}{
+		"aws": {awsClouds, `"cluster":{"value":{"name":"differently","oidc_provider_arn":"arn:oidc"}},"network":{"value":{"vpc_id":"vpc-1","private_subnets":["subnet-a","subnet-b"],"node_security_groups":["sg-1"]}}`,
+			func(o infraClusterOutputs) bool {
+				return o.GKE == nil && o.AKS == nil && o.EKS != nil && o.EKS.Cluster.OIDCProviderARN == "arn:oidc" && o.EKS.Network.VPCID == "vpc-1" &&
+					len(o.EKS.Network.PrivateSubnets) == 2 && o.EKS.Network.NodeSecurityGroups[0] == "sg-1"
+			}},
+		"gcp": {twoClouds, `"cluster":{"value":{"name":"differently","workload_pool":"demo-project.svc.id.goog"}},"network":{"value":{"network":"net-id","subnetwork":"subnet-id","region":"us-central1"}}`,
+			func(o infraClusterOutputs) bool {
+				return o.EKS == nil && o.AKS == nil && o.GKE != nil && o.GKE.Cluster.WorkloadPool == "demo-project.svc.id.goog" &&
+					o.GKE.Network.Network == "net-id" && o.GKE.Network.Subnetwork == "subnet-id" && o.GKE.Network.Region == "us-central1"
+			}},
+		"azure": {twoClouds, `"cluster":{"value":{"name":"differently","oidc_issuer_url":"https://issuer"}},"network":{"value":{"network_id":"vnet","nodes_subnet_id":"nodes","private_endpoint_subnet_id":"endpoints","private_dns_zones":{"privatelink.mysql.database.azure.com":"zone-id"}}}`,
+			func(o infraClusterOutputs) bool {
+				return o.EKS == nil && o.GKE == nil && o.AKS != nil && o.AKS.Cluster.OIDCIssuerURL == "https://issuer" && o.AKS.Network.NetworkID == "vnet" &&
+					o.AKS.Network.NodesSubnetID == "nodes" && o.AKS.Network.PrivateEndpointSubnetID == "endpoints" &&
+					o.AKS.Network.PrivateDNSZones[infraAKSMySQLZone] == "zone-id"
+			}},
+	} {
+		t.Run(cloud, func(t *testing.T) {
+			tf := newFakeTerraform(t, newFakeClouds(t))
+			tf.outputs = "," + c.outputs
+			source := writeInfra(t, c.body)
+			f, err := readInfraFile(source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var target infraTarget
+			for _, candidate := range f.Targets {
+				if candidate.Cloud == cloud {
+					target = candidate
+				}
+			}
+			dir := t.TempDir()
+			if _, ok, err := readInfraClusterOutputs(t.Context(), f, target, source, dir); err != nil || ok {
+				t.Fatalf("a target that was never applied has no outputs: %v %v", ok, err)
+			}
+			base, err := planInfra(t.Context(), f, target.Name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			opts := infraFilesOptions{Dir: dir, Source: source, CreateState: true}
+			if err := applyInfra(t.Context(), planInfraFiles(t.Context(), f, base, opts), func(string) {}); err != nil {
+				t.Fatal(err)
+			}
+			out, ok, err := readInfraClusterOutputs(t.Context(), f, target, source, dir)
+			if err != nil || !ok || !c.check(out) {
+				t.Fatalf("outputs: %+v %v %v", out, ok, err)
+			}
+		})
 	}
 }
