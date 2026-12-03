@@ -48,8 +48,8 @@ second time or carries a format of its own:
 
 Later the same day a direction was chosen: Terraform for the cloud resources
 an application needs. [Section 3](#3-terraform-for-the-cloud-resources-an-application-needs)
-checks its assumptions and recommends moving the clusters to it too, which
-changes the ranked list in section 2.
+checks its assumptions and recommends moving the clusters to it too. That
+was approved, and it changes the ranked list in section 2.
 
 ## 1. Integration points by cloud
 
@@ -325,9 +325,11 @@ These are Differently's own and should stay.
 
 Added on 2026-12-02, after a direction was chosen: Differently deploys an
 application as a Helm chart and creates the databases and caches it needs
-with Terraform on AWS, Google Cloud and Azure. The generated files are meant
-to work with Terraform and OpenTofu, and Differently prefers OpenTofu when it
-runs the tool itself. `differently apply` writes secrets as plain Kubernetes
+with Terraform on AWS, Google Cloud and Azure. The generated files work
+with Terraform and OpenTofu. The tool is a required install: Differently
+runs whichever of `tofu` or `terraform` is on the machine, and fetches or
+bundles neither ([decided](#decided-run-the-installed-tool-redistribute-neither)
+the same day). `differently apply` writes secrets as plain Kubernetes
 Secrets, and the External Secrets Operator is an option. This section checks
 the assumptions behind that against current documentation, then answers
 whether the clusters should move too. Nothing here was run.
@@ -348,13 +350,14 @@ whether the clusters should move too. Nothing here was run.
 
 What follows from it:
 
-- **The licence plan holds as written.** Generating files, and running a
-  `terraform` the user installed, includes none of Terraform's code, so it is
-  outside what the licence calls embedded. Shipping or downloading the
-  `terraform` binary inside Differently would include it. OpenTofu's licence
-  allows either. So: generate for both, run `tofu` when Differently chooses,
-  never ship `terraform`. This is a reading of the licence text, not legal
-  advice.
+- **The licence allows what was decided** ([below](#decided-run-the-installed-tool-redistribute-neither)).
+  Generating files, and running a `terraform` the user installed, includes
+  none of Terraform's code, so it is outside what the licence calls
+  embedded. Shipping or downloading the `terraform` binary inside
+  Differently would include it. The restriction also applies only to an
+  offering that competes with the paid versions, and Differently is an
+  open-source product that does not. OpenTofu's licence has no such
+  condition. This is a reading of the licence text, not legal advice.
 - **No module publisher tests on OpenTofu.** "Works with either" is true of
   the language, and nobody upstream promises it for a given module release.
   Differently has to hold that promise itself: pin each module version and
@@ -369,6 +372,34 @@ What follows from it:
   version below 5.0. The two cannot be in one configuration. Either the
   cluster and the database are separate configurations with separate state,
   or the cluster stays on `azurerm` 4 until the module moves.
+
+### Decided: run the installed tool, redistribute neither
+
+Decided by the owner on 2026-12-02, with the licence findings above as the
+reasoning:
+
+- **Generate for both.** The files are `.tf.json` that Terraform and OpenTofu
+  both read.
+- **Run the installed one.** `tofu` or `terraform` is a required install, as
+  `gcloud`, `az`, `aws`, `helm` and `kubectl` already are. Differently runs
+  whichever is on the machine.
+- **Redistribute neither.** Differently does not bundle, download or install
+  either tool.
+
+What the decision still needs, from what this section found:
+
+- **A rule for a machine that has both.** This review suggests `tofu` first,
+  because only it can encrypt state, with a setting to choose the other.
+- **One tool per installation.** OpenTofu says it reads state written by
+  Terraform up to 1.5.x. A laptop with `tofu` and a CI job with `terraform`
+  would then share one state file across tools that no longer promise to
+  read each other's. Record which tool wrote a target's state and refuse the
+  other.
+- **A version floor of 1.11.1 for either tool.** Write-only passwords need
+  1.11, AWS's recommended S3 lock needs Terraform 1.11, and `terraform-aws-rds`
+  needs 1.11.1.
+- **A check with a fix.** A missing or old tool is a precondition, reported
+  with the install command, the way a missing `helm` is today.
 
 ### State
 
@@ -415,8 +446,8 @@ What follows from it:
   run on Infrastructure Manager's default 1.5.7. The recipes design
   (PR 247) found these; this review then read the same pages.
   OpenTofu can encrypt state and plan files itself (since 1.7) with a key in
-  AWS KMS, Cloud KMS or Azure Key Vault. That is a reason beyond the licence
-  to prefer OpenTofu when Differently runs the tool.
+  AWS KMS, Cloud KMS or Azure Key Vault. It is there only when the installed
+  tool is OpenTofu.
 
 ### Access
 
@@ -476,6 +507,11 @@ What follows from it:
 **Yes, after the application resources, one cloud at a time, and then delete
 the native renderers.** Keeping both is the costly choice.
 
+The owner approved this on 2026-12-02, to ship with the application
+resources as one release. The order below is then the order to build in,
+and its last step still holds: delete a native renderer only after one real
+apply on that cloud.
+
 What running two approaches costs:
 
 | | Clusters in native formats, application resources in Terraform | Everything in Terraform |
@@ -493,6 +529,7 @@ What moving costs:
 - **A tool and a state bucket for clusters too.** Today `cloud apply` needs
   only the cloud CLIs, and the guide says so. Once application resources use
   Terraform, both are already required for anyone who deploys an application.
+  The tool is now a required install by decision.
 - **Providers are downloaded at `init`.** An air-gapped installation needs a
   mirror.
 - **The CloudFormation and ARM renderers and the three previews are
@@ -511,7 +548,7 @@ The order:
    sit in the cluster's VPC.
 3. Move Azure, which has no record and no removal today.
 4. On Google Cloud the files are already Terraform. Only the runner changes:
-   `tofu` with a Cloud Storage backend. Infrastructure Manager stays
+   the installed tool with a Cloud Storage backend. Infrastructure Manager stays
    reachable through `cloud render` for teams that want Google to run it,
    within its Terraform 1.5.7.
 5. Delete a native renderer only after one real apply on that cloud.
