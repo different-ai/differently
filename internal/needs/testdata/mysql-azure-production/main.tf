@@ -38,7 +38,7 @@ ephemeral "random_password" "database" {
 
 # Where the password is kept. Whoever applies may write it; reading is granted separately.
 resource "azurerm_key_vault" "database" {
-  name                       = "dfy-684534ca9ec5364ee1c4"
+  name                       = "dfy-f00cd5b3485a48d5232e"
   location                   = "westeurope"
   resource_group_name        = "differently"
   tenant_id                  = data.azurerm_client_config.database.tenant_id
@@ -79,7 +79,7 @@ resource "azurerm_private_dns_zone" "database" {
 }
 
 resource "azurerm_private_dns_zone_virtual_network_link" "database" {
-  name                  = "acme-openwork-database"
+  name                  = "acme-azure-prod-openwork-database"
   resource_group_name   = "differently"
   private_dns_zone_name = azurerm_private_dns_zone.database.name
   virtual_network_id    = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/differently/providers/Microsoft.Network/virtualNetworks/differently"
@@ -89,7 +89,7 @@ module "database" {
   source  = "Azure/avm-res-dbformysql-flexibleserver/azurerm"
   version = "0.1.9"
 
-  name                = "acme-openwork-database-12b937"
+  name                = "acme-azure-prod-openwork-database-12b937"
   location            = "westeurope"
   resource_group_name = "differently"
 

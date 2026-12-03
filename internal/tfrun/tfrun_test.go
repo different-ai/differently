@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -16,7 +17,7 @@ import (
 // fail on the state lock, and `log`, one line per run.
 const fakeTool = `#!/bin/sh
 name=$(basename "$0")
-echo "$name $* [dir=$(basename "$PWD") auto=$TF_IN_AUTOMATION profile=$AWS_PROFILE token=${GOOGLE_OAUTH_ACCESS_TOKEN:+passed}]" >> "$FAKE/log"
+echo "$name $* [dir=$(basename "$PWD") auto=$TF_IN_AUTOMATION profile=$AWS_PROFILE token=${GOOGLE_OAUTH_ACCESS_TOKEN:+passed}${ARM_SUBSCRIPTION_ID:+ subscription=$ARM_SUBSCRIPTION_ID}]" >> "$FAKE/log"
 case "$1" in
 version) echo "{\"terraform_version\":\"$(cat "$FAKE/$name.version")\"}" ;;
 init)
@@ -63,6 +64,23 @@ case "$1 $2 $3" in
 esac
 `
 
+const fakeAz = `#!/bin/sh
+echo "az $*" >> "$FAKE/log"
+case "$1 $2 $3" in
+"group show"*) [ -f "$FAKE/group" ] || { echo "ERROR: (ResourceGroupNotFound) Resource group 'apps' could not be found." >&2; exit 3; } ;;
+"group create"*) touch "$FAKE/group" ;;
+"storage account show")
+  if [ -f "$FAKE/signed-out" ]; then echo "ERROR: Please run 'az login' to setup account." >&2; exit 1; fi
+  [ -f "$FAKE/group" ] || { echo "ERROR: (ResourceGroupNotFound) Resource group 'apps' could not be found." >&2; exit 3; }
+  [ -f "$FAKE/bucket" ] || { echo "ERROR: (ResourceNotFound) The Resource 'Microsoft.Storage/storageAccounts/x' was not found." >&2; exit 3; } ;;
+"storage account create") echo "/subscriptions/s/resourceGroups/apps/providers/Microsoft.Storage/storageAccounts/x" ;;
+"ad signed-in-user show")
+  if [ -f "$FAKE/pipeline" ]; then echo "ERROR: /me request is only valid with delegated authentication flow." >&2; exit 1; fi
+  echo "user-object-id" ;;
+"storage container create") touch "$FAKE/bucket" ;;
+esac
+`
+
 const planJSON = `{"resource_changes":[
  {"address":"module.eks.aws_eks_cluster.this[0]","mode":"managed","type":"aws_eks_cluster","name":"this","change":{"actions":["create"],"before":null,"after":{"name":"differently"}}},
  {"address":"aws_eks_node_group.a","mode":"managed","type":"aws_eks_node_group","name":"a","change":{"actions":["update"],"before":{"version":"1","x":1},"after":{"version":"2","x":1}}},
@@ -94,6 +112,7 @@ func newFake(t *testing.T, tools map[string]string) *fake {
 	}
 	write(filepath.Join(bin, "aws"), fakeAWS, 0o755)
 	write(filepath.Join(bin, "gcloud"), fakeGcloud, 0o755)
+	write(filepath.Join(bin, "az"), fakeAz, 0o755)
 	for _, name := range googleCredentials {
 		t.Setenv(name, "")
 	}
@@ -397,5 +416,90 @@ func TestGoogleCloudStateAndSignIn(t *testing.T) {
 	if !errors.As(err, &refusal) || !strings.Contains(refusal.Error(), "Not signed in to Google Cloud for project demo-project. Run `gcloud auth login ops@example.test`") ||
 		strings.Contains(f.log(), "tofu init") {
 		t.Fatalf("signed out: %v", err)
+	}
+}
+
+// On Azure the state is a blob in a storage account in the target's resource
+// group, read through the az sign-in. The group is created only when it is
+// missing, and nothing is created without CreateState.
+func TestAzureStateAndSignIn(t *testing.T) {
+	f := newFake(t, map[string]string{"tofu": "1.13.11"})
+	f.cfg.Target = Target{Name: "prod", Cloud: "azure", Account: "00000000-0000-0000-0000-000000000001", Location: "eastus", ResourceGroup: "apps"}
+	account := StateBucket(f.cfg)
+	if len(account) != 24 || !strings.HasPrefix(account, "dfy") || account != strings.ToLower(account) {
+		t.Fatalf("a storage account name is 24 lower-case letters and digits: %q", account)
+	}
+	backend, err := Backend(f.cfg)
+	for _, want := range []string{`storage_account_name = "` + account + `"`, `resource_group_name  = "apps"`, `container_name       = "tfstate"`,
+		`key                  = "cluster/cluster.tfstate"`, "use_azuread_auth     = true", `subscription_id      = "00000000-0000-0000-0000-000000000001"`} {
+		if err != nil || !strings.Contains(string(backend), want) {
+			t.Fatalf("the backend has no %s: %v\n%s", want, err, backend)
+		}
+	}
+	if strings.Contains(string(backend), "access_key") || strings.Contains(string(backend), "sas_token") {
+		t.Fatal("the backend holds no credential")
+	}
+	if StateAddress(f.cfg) != "https://"+account+".blob.core.windows.net/tfstate/cluster/cluster.tfstate" {
+		t.Fatal(StateAddress(f.cfg))
+	}
+	bad := f.cfg
+	bad.Target.ResourceGroup = "apps; rm"
+	if _, err := Backend(bad); err == nil {
+		t.Fatal("a resource group is checked before it reaches a file or a command")
+	}
+	if err := os.WriteFile(filepath.Join(f.cfg.Dir, BackendFile), backend, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.cfg.Dir, MainFile), []byte("terraform {\n  backend \"azurerm\" {}\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e := &Engine{}
+	// A diff creates nothing, not even the resource group.
+	plan, err := e.Plan(t.Context(), f.cfg, PlanOptions{})
+	log := f.log()
+	if err != nil || plan.NewStateBucket != account || strings.Contains(log, " create") ||
+		!strings.Contains(log, "az storage account show --name "+account+" --resource-group apps --query id --output tsv --subscription 00000000-0000-0000-0000-000000000001 --only-show-errors") ||
+		!strings.Contains(log, "[dir=.preview auto=1 profile= token= subscription=00000000-0000-0000-0000-000000000001]") {
+		t.Fatalf("a preview: %v\n%s", err, log)
+	}
+	// An apply creates the group, the account and its container, and gives
+	// the person the blob role.
+	plan, err = e.Plan(t.Context(), f.cfg, PlanOptions{CreateState: true})
+	log = f.log()
+	for _, want := range []string{
+		"az group create --name apps --location eastus --tags managed-by=differently differently-installation=acme",
+		"az storage account create --name " + account + " --resource-group apps --location eastus --sku Standard_LRS --kind StorageV2 --min-tls-version TLS1_2 --allow-blob-public-access false --allow-shared-key-access false",
+		"az storage account blob-service-properties update --account-name " + account + " --resource-group apps --enable-versioning true",
+		"az role assignment create --assignee-object-id user-object-id --assignee-principal-type User --role Storage Blob Data Contributor --scope /subscriptions/s/resourceGroups/apps/providers/Microsoft.Storage/storageAccounts/x",
+		"az storage container create --name tfstate --account-name " + account + " --auth-mode login",
+		"tofu init -no-color -input=false -reconfigure -backend-config=backend.hcl",
+	} {
+		if err != nil || !strings.Contains(log, want) {
+			t.Fatalf("creating the state: %v\nno %s in\n%s", err, want, log)
+		}
+	}
+	if plan.NewStateBucket != "" {
+		t.Fatal("the plan is against the real state")
+	}
+	// An existing group is never created again or retagged, and a pipeline's
+	// service principal gets no role assignment.
+	f.unset("bucket")
+	f.set("pipeline", "")
+	if _, err := e.Plan(t.Context(), f.cfg, PlanOptions{CreateState: true}); err != nil {
+		t.Fatal(err)
+	}
+	if log = f.log(); strings.Contains(log, "az group create") || strings.Contains(log, "role assignment") || !strings.Contains(log, "az storage container create") {
+		t.Fatalf("an existing group, a pipeline:\n%s", log)
+	}
+	f.set("signed-out", "")
+	_, err = e.Plan(t.Context(), f.cfg, PlanOptions{})
+	var refusal *Refusal
+	if !errors.As(err, &refusal) || !strings.Contains(refusal.Error(), "Not signed in to Azure subscription 00000000-0000-0000-0000-000000000001. Run `az login`") {
+		t.Fatalf("signed out: %v", err)
+	}
+	for _, c := range StateBucketCommands(f.cfg) {
+		if c[0] != "az" || !slices.Contains(c, "--subscription") {
+			t.Fatalf("a command a plan shows: %v", c)
+		}
 	}
 }
