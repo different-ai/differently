@@ -465,7 +465,7 @@ func planInfraTarget(ctx context.Context, f infraFile, t infraTarget) infraTarge
 		switch state, err := readIngress(ctx, p.Context); {
 		case err != nil:
 			p.Problem = "Could not check the ingress on " + p.Context + ": " + toolProblem(err)
-		case !state.matches(*in):
+		case !state.matches(*in, false):
 			p.Actions = append(p.Actions, f.ingressAction(t, p.Context))
 		default:
 			p.Ingress = &state
