@@ -253,8 +253,6 @@ func needView(f *consoleStackFile, e consoleStackEntry, d *chart.Description, de
 	switch n.Type {
 	case "sandboxes":
 		v.NoChoice = "Sandboxes come from this installation: there is nothing to choose."
-	case "objectStorage":
-		v.NoChoice = "Giving an application a bucket is not built yet: none is created and none can be given."
 	default:
 		v.Providers = []string{chart.Managed}
 		if chart.CanRunInCluster(n.Type) {
@@ -279,6 +277,14 @@ func needView(f *consoleStackFile, e consoleStackEntry, d *chart.Description, de
 		v.State = needUnused
 		v.Summary = "Not used. It is optional, and this stack does without it."
 	case chart.Existing:
+		if n.Bucket != nil {
+			v.Summary = "An existing S3-compatible bucket"
+			if len(n.Bucket.Problems()) == 0 {
+				v.Bucket = n.Bucket
+				v.Summary = "Existing bucket " + n.Bucket.Bucket + " at " + n.Bucket.Endpoint
+			}
+			break
+		}
 		v.Existing = shownReference(n.Existing)
 		v.Summary = fmt.Sprintf("Your own %s. Its connection is read from the reference; Differently creates nothing.", what)
 	case chart.Container:

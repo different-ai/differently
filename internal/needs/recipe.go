@@ -216,6 +216,15 @@ func resolveNeed(req Request, role string) (ResolvedNeed, error) {
 	out.Irreversible = r.irreversible
 	out.Summary = r.summary(vals, version)
 	out.Creates = r.creates(r.nameOf(req, role))
+	if n.Type == ObjectStorage {
+		// A bucket's name is global, so the bucket's resources also carry the
+		// account; the IAM user keeps the shared name.
+		for i := range out.Creates {
+			if strings.HasPrefix(out.Creates[i].Type, "aws_s3_") {
+				out.Creates[i].Name = awsBucketName(req, role)
+			}
+		}
+	}
 	return out, nil
 }
 

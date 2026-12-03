@@ -316,7 +316,7 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string, srv
 	}
 	// A value that changed where it comes from: a password the cloud
 	// rotated, or the variable behind a supplied key. Names only.
-	known, err := w.knownConnections(ctx)
+	known, err := w.knownConnections(ctx, have)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -355,6 +355,7 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string, srv
 			details = append(details, fmt.Sprintf("%s: %s changed where they come from; the services restart to read them", label, strings.Join(replaced, ", ")))
 		}
 	}
+	details = append(details, w.needs.keyLines()...)
 	details = append(details, needLines...)
 	details = append(details, w.sandboxes.changes(true)...)
 	if len(details) > 0 && w.installed != w.chartVersion {
@@ -372,14 +373,20 @@ func stackProblems(dep *chart.Deployment, s chart.Stack, root string) (problems,
 	problems = append([]string{}, dep.Problems...)
 	for _, n := range dep.Needs {
 		switch {
-		case n.Type == "objectStorage" && n.How != chart.Unused:
-			problems = append(problems, fmt.Sprintf("needs.%s: giving an application a bucket is not built yet: none is created and none can be given. The chart can be checked, not deployed, unless the need is optional and left out", n.Name))
 		case n.How == chart.Container && !chart.CanRunInCluster(n.Type):
 			problems = append(problems, fmt.Sprintf("needs.%s: Differently has no container for %s; give existing:", n.Name, n.Type))
 		case n.How == chart.Existing && strings.HasPrefix(n.Existing, "secret:"):
 			problems = append(problems, fmt.Sprintf("needs.%s.existing: a stored secret can be written to the server and never read back, so apply cannot copy it into the cluster. Use env:NAME or file:/path", n.Name))
+		case n.How == chart.Existing && n.Bucket != nil:
+			refs := n.Bucket.References()
+			for _, field := range sortedKeysOf(refs) {
+				if strings.HasPrefix(refs[field], "secret:") {
+					problems = append(problems, fmt.Sprintf("needs.%s.existing.%s: a stored secret can be written to the server and never read back, so apply cannot copy it into the cluster. Use env:NAME or file:/path", n.Name, field))
+				}
+			}
 		}
 	}
+	problems = append(problems, bucketProblems(dep)...)
 	for _, secret := range dep.AllSecrets() {
 		for _, k := range secret.Keys {
 			if k.From == chart.Supplied && strings.HasPrefix(k.Ref, "secret:") {
@@ -415,6 +422,10 @@ func (w *stackWork) describe(where string, values map[string]string, pending map
 		what := strings.TrimSpace(n.Type + " " + n.Version)
 		switch n.How {
 		case chart.Existing:
+			if b := n.Bucket; b != nil {
+				lines = append(lines, fmt.Sprintf("%s: your own bucket %s at %s, its keys read from %s and %s; nothing is created", n.Name, b.Bucket, b.Endpoint, b.AccessKey, b.SecretKey))
+				continue
+			}
 			lines = append(lines, fmt.Sprintf("%s: your own %s, its connection read from %s; nothing is created", n.Name, what, n.Existing))
 		case chart.Container:
 			lines = append(lines, fmt.Sprintf("%s: %s in a container in the cluster, for trying the application out: one pod, no backups", n.Name, what))
@@ -969,6 +980,10 @@ func deployStack(ctx context.Context, w *stackWork) error {
 		}
 		now[secret.Name] = current{data, notes}
 	}
+	readKey := func(slot bucketKeySlot) []byte { return now[slot.secret].data[slot.key] }
+	if err := w.needs.bucketKeys(ctx, p, readKey, connections, true, say); err != nil {
+		return err
+	}
 
 	// The application's own project and key on this installation.
 	provided, keyIDs, err := w.sandboxes.apply(ctx, say)
@@ -1170,6 +1185,13 @@ func wantsCertificate(p *chart.Deployment) map[string]bool {
 
 // existingConnection reads the connection of a need the person runs.
 func existingConnection(n chart.NeedUse) (chart.Connection, error) {
+	if n.Bucket != nil {
+		c, err := n.Bucket.Connection(readCredential)
+		if err != nil {
+			return chart.Connection{}, fmt.Errorf("needs.%s.%w", n.Name, err)
+		}
+		return c, nil
+	}
 	raw, err := readCredential(n.Existing)
 	if err != nil {
 		return chart.Connection{}, fmt.Errorf("needs.%s.existing: %w", n.Name, err)
@@ -1184,7 +1206,7 @@ func existingConnection(n chart.NeedUse) (chart.Connection, error) {
 // knownConnections are the connections that can be read without changing
 // anything: a need the person runs, a container that already has its
 // password, and what the cloud runs once nothing of it is left to create.
-func (w *stackWork) knownConnections(ctx context.Context) (map[string]chart.Connection, error) {
+func (w *stackWork) knownConnections(ctx context.Context, have map[string]map[string][]byte) (map[string]chart.Connection, error) {
 	known := w.sandboxes.connections()
 	if w.needs.exists() {
 		managed, err := w.needs.connections(ctx, wantsCertificate(w.dep))
@@ -1193,6 +1215,12 @@ func (w *stackWork) knownConnections(ctx context.Context) (map[string]chart.Conn
 		}
 		for role, c := range managed {
 			known[role] = c
+		}
+		// A managed bucket's key is read from the stack's Secret, where
+		// apply keeps it; until apply has made it, the bucket is not known.
+		readKey := func(slot bucketKeySlot) []byte { return have[slot.secret][slot.key] }
+		if err := w.needs.bucketKeys(ctx, w.dep, readKey, known, false, nil); err != nil {
+			return nil, err
 		}
 	}
 	for _, n := range w.dep.Needs {
@@ -1298,14 +1326,14 @@ func runContainerNeed(ctx context.Context, w *stackWork, n chart.NeedUse, say fu
 		return chart.Connection{}, fmt.Errorf("needs.%s: %w", n.Name, err)
 	}
 	say("Running %s as a container (%s)", n.Name, c.Workload)
-	if n.Type == "mysql" && have == nil {
+	if chart.ContainerHoldsData(n.Type) && have == nil {
 		// Its disk is a volume claim that names no class.
 		ok, err := defaultStorageClass(ctx, w.kube)
 		if err != nil {
 			return chart.Connection{}, err
 		}
 		if !ok {
-			return chart.Connection{}, fmt.Errorf("needs.%s: the cluster has no default StorageClass, so the database's disk would never be created. kubectl --context %s get storageclass lists them; mark one default (kubectl patch storageclass NAME -p '{\"metadata\":{\"annotations\":{\"storageclass.kubernetes.io/is-default-class\":\"true\"}}}'), or give existing: with a database you run", n.Name, w.kube)
+			return chart.Connection{}, fmt.Errorf("needs.%s: the cluster has no default StorageClass, so its disk would never be created. kubectl --context %s get storageclass lists them; mark one default (kubectl patch storageclass NAME -p '{\"metadata\":{\"annotations\":{\"storageclass.kubernetes.io/is-default-class\":\"true\"}}}'), or give existing: with one you run", n.Name, w.kube)
 		}
 	}
 	// Written whenever the password was made in this run, so the one in

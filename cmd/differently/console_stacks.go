@@ -346,6 +346,23 @@ func checkNeedChange(d consoleStackDescription, c stackChange) ([]stackChange, e
 		if c.Value == nil {
 			return []stackChange{{c.Path, nil}}, nil
 		}
+		if need.Type == chart.ObjectStorage {
+			// The stack decoder accepts exactly the same mapping in the file.
+			raw, err := json.Marshal(map[string]any{"existing": c.Value})
+			var ask chart.StackNeed
+			if err != nil || json.Unmarshal(raw, &ask) != nil || ask.Bucket == nil {
+				return nil, errors.New("Give the bucket, endpoint and credential references for its two keys")
+			}
+			if problems := ask.Bucket.Problems(); len(problems) > 0 {
+				return nil, errors.New(strings.Join(problems, "; "))
+			}
+			for _, ref := range ask.Bucket.References() {
+				if shownReference(ref) == "" || strings.HasPrefix(ref, "secret:") {
+					return nil, errors.New(notAReference)
+				}
+			}
+			return []stackChange{{at, nil}, c}, nil
+		}
 		if !isStr || !chart.IsReference(str) || shownReference(str) == "" {
 			return nil, errors.New(notAReference)
 		}

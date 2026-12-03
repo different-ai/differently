@@ -128,6 +128,7 @@ type consoleStackNeedV struct {
 	Reason          string   `json:"reason,omitempty"`
 	// Existing is the credential reference of an instance already run.
 	Existing  string                 `json:"existing,omitempty"`
+	Bucket    *chart.Bucket          `json:"bucket,omitempty"`
 	Overrides []consoleStackOverride `json:"overrides,omitempty"`
 	Fixed     []consoleStackFixed    `json:"fixed,omitempty"`
 	Problem   string                 `json:"problem,omitempty"`

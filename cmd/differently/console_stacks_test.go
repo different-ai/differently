@@ -772,3 +772,27 @@ func TestConsoleReviewsSandboxNeedAgainstItsConnection(t *testing.T) {
 		t.Fatalf("review with the template: %s", p.Raw)
 	}
 }
+
+func TestConsoleSavesAnExistingBucketByReference(t *testing.T) {
+	needHelm(t)
+	newFakeCluster(t, "lab")
+	c, base, file := stackConsole(t, stackFile(notesWithFiles(t), evaluation), nil)
+	state, _ := getStacks(t, c, base)
+	bucket := change{"endpoint": "https://s3.example.test", "bucket": "notes-files", "region": "us-east-1",
+		"pathStyle": true, "accessKey": "env:FILES_ID", "secretKey": "file:/run/secrets/files"}
+	path := []string{"needs", "files", "existing"}
+	code, text, state := setStack(t, c, base, "notes", state, path, bucket)
+	if code != 200 {
+		t.Fatalf("set existing bucket: %d %s", code, text)
+	}
+	files := needOf(t, state.Stacks[0], "files")
+	if files.How != chart.Existing || files.Bucket == nil || !files.Bucket.PathStyle || files.Bucket.SecretKey != bucket["secretKey"] {
+		t.Fatalf("bucket on the page: %+v", files)
+	}
+	before := read(t, file)
+	bucket["secretKey"] = "inline-secret-for-test"
+	code, text, _ = setStack(t, c, base, "notes", state, path, bucket)
+	if code != 400 || strings.Contains(text, "inline-secret-for-test") || read(t, file) != before {
+		t.Fatalf("invalid credential was saved or echoed: %d", code)
+	}
+}

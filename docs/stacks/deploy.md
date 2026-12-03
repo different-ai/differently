@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Built: `differently diff` and `differently apply` deploy a stack from a chart that meets [the chart contract](chart-contract.md), with its database in a container in the cluster, one you already run, or one the cloud's own service runs (MySQL, PostgreSQL and Redis on AWS, Google Cloud and Azure), with a snapshot before each update. An application that starts sandboxes gets a project of its own on this installation and one key for it, and a chart may read more than one Secret. Not built: removing a stack. [The list](#what-is-not-built). |
+| Status | Built: `differently diff` and `differently apply` deploy a stack from a chart that meets [the chart contract](chart-contract.md), with its database in a container in the cluster, one you already run, or one the cloud's own service runs (MySQL, PostgreSQL and Redis on AWS, Google Cloud and Azure), with a snapshot before each update. An application that starts sandboxes gets a project of its own on this installation and one key for it, and a chart may read more than one Secret. The stack may use an existing bucket, an in-cluster S3 gateway or a managed AWS bucket. Removing a stack remains manual. [The list](#what-is-not-built). |
 | Checked on | A real Kubernetes cluster (kind 1.37, Helm 4.2.3) on 2026-12-02 and in CI, with `make stacks-check`: install, repeat, value change, update, a failed migration, a refused update, an existing database, a generated key replaced or refused, and a cache container with its password. The chart was a test chart of public images. **A database on a cloud was tested only against fakes** of the Terraform tool and the AWS CLI: nothing was created in a real account from `differently apply`, and reading the network of a Google Cloud or Azure cluster has no test at all. A private registry was tested against a fake of Helm's sign-in and pull only, and the ingress values against a fake cluster: no certificate was issued and no name was served. **Sandboxes for an application** were tested against an in-process control plane and a fake cluster, and by `make stacks-check` on a real cluster, where the key written into the Secret created a sandbox on the development pool; it has not run against a production installation. OpenWork's own chart has not been deployed this way. |
 
 A **stack** is an application that runs beside the sandboxes: its services,
@@ -247,6 +247,102 @@ nothing, when:
 
 A need the chart marks `optional` is left out unless the entry names it,
 like any other; its keys are then written empty and no server is asked.
+
+## A bucket
+
+A need of type `objectStorage` is a bucket reached over the S3 protocol
+([the contract](chart-contract.md#a-bucket)). The same three ways meet it.
+
+| How | In the entry | What happens |
+|---|---|---|
+| A container in the cluster | `provider: container`, or nothing with the `evaluation` profile | Differently runs [Versity Gateway](https://github.com/versity/versitygw) 1.11.0 in the stack's namespace: one pod that serves the S3 API over a 10 GiB disk, with one bucket named `<stack>-<need>`. Every request must be signed with its one access key, whose secret half is generated once and kept in the Secret `<stack>-<need>`; a NetworkPolicy lets in pods of the stack's namespace only, on a cluster whose network enforces policies. No backups, no TLS inside the cluster. Refused outside `evaluation`. |
+| One you already have | `existing:` as a mapping, below | Nothing is created. The two keys are read from your references and written into the Secret. |
+| The cloud's own service | `provider: managed`, or nothing with `small` and `production` | On an AWS target: an Amazon S3 bucket and a user that reaches only it, below. On Google Cloud and Azure `diff` says there is no recipe yet. |
+
+A bucket you already have is five settings, so `existing` is a mapping here
+and not one reference:
+
+```yaml
+stacks:
+  notes:
+    needs:
+      files:
+        existing:
+          endpoint: https://s3.eu-west-1.amazonaws.com
+          bucket: acme-notes-files
+          region: eu-west-1          # us-east-1 when left out
+          pathStyle: false           # true for most services that are not Amazon S3
+          accessKey: env:FILES_ACCESS_KEY
+          secretKey: file:/run/secrets/files-secret-key
+```
+
+The endpoint is the address alone: no bucket, no path and no credentials in
+it. `accessKey` and `secretKey` are credential references (`env:NAME` or
+`file:/path`); a key written into the file is refused. `diff` names the
+bucket, the endpoint and the two references. A key you replace where it is
+kept shows in `diff` by the Secret key's name, and `apply` writes it and
+restarts the services.
+
+**On AWS** the managed bucket is private (public access blocked, ACLs
+disabled), encrypted at rest with S3 managed keys, and refuses a request
+that is not over TLS. Its name carries the installation, the stack, the
+need, the target and the account, so the same stack on a second target is a
+second bucket. The application's identity is an IAM user whose only
+permission is that bucket: list it, and read, write and delete its objects.
+
+| Setting | `evaluation` | `small` | `production` | Says |
+|---|---|---|---|---|
+| `backupDays` | 0 | 7 | 30 | Days an overwritten or deleted object can still be recovered (bucket versioning). 0 keeps no old versions. |
+| `deletionProtection` | false | true | true | Refuse to delete the bucket while it holds objects. |
+
+The user's access key is not made by Terraform, which would keep the secret
+key in its state and in every later plan. `apply` makes it with
+`aws iam create-access-key` and writes it into the stack's Secret, and that
+is the only place it is kept. AWS shows a secret key once: when the Secret
+no longer holds the key, or the key was deleted in AWS, `diff` says so and
+`apply` deletes the user's keys, makes a new one and restarts the services.
+The person applying needs `iam:ListAccessKeys`, `iam:CreateAccessKey` and
+`iam:DeleteAccessKey` on that user, besides what Terraform needs.
+
+**On Azure**, decided on 2026-12-02 and not built: Azure Blob Storage does
+not speak the S3 protocol, so the managed bucket there will be a storage
+account and a container, with an S3 gateway that Differently runs as pods
+in the cluster: S3 towards the application, Azure Blob towards the storage
+account, an address inside the cluster only, and no data of its own. The
+candidate is Versity Gateway, the server the `evaluation` container already
+is, which has an Azure Blob backend. Still to establish before it is
+built: that it reaches the storage account with the cluster's workload
+identity and not an account key, and how faithful it is for multipart
+uploads, conditional writes, signed URLs and listing, which takes a run
+against a real storage account. An application that speaks Azure Blob
+itself would be better served by the storage account directly; the
+contract has no word for that yet.
+
+**On Google Cloud**, not built: Cloud Storage answers the S3 protocol
+itself at `https://storage.googleapis.com` for a service account's HMAC
+key, so its recipe would be a bucket, a service account with rights on
+that bucket only, and an HMAC key made at apply the way the AWS key is.
+
+**Differently's own storage.** Differently has storage pools and
+per-project [storage allocations](../guides/storage-allocations.md) of its
+own. An allocation does not meet this need: its data is reached through
+Differently's API with a project key, as versioned sets of files, under a
+prefix of a bucket all projects of a pool share, and no route hands out a
+key. The direction, decided on 2026-12-02 and not built, is the other way
+round: the bucket of this need is the one way to make a bucket, and the
+buckets behind Differently's storage pools should be made by the same
+recipe. Today `differently setup workspace-storage` makes them with its own
+list of cloud CLI commands
+([workspace storage](../guides/workspace-storage.md)). On AWS the two
+buckets are nearly the same: public access blocked, ACLs off, S3 managed
+encryption, unfinished uploads removed; the recipe adds the policy that
+refuses requests without TLS. They differ in who reaches the bucket: the
+storage pool uses the server's own role, the recipe a user with an access
+key. The recipe's permissions cover every call the server makes. The
+smallest step is for the setup command to take a bucket this recipe made
+and write the pool's `store` from it (bucket, region, and the key as one
+stored credential), leaving the endpoint out so the pool keeps Amazon's
+own addressing.
 
 ## A database on your cloud
 
@@ -511,9 +607,9 @@ cluster.
 
 | Not built | What happens today |
 |---|---|
-| The Entra tenant of an Azure target | The Azure CLI's current tenant is used. |
 | A second stack with a managed MySQL in one Azure resource group, on a cluster Differently did not create | The zone comes from a cluster `differently cloud apply` created. On another cluster each stack creates the private DNS zone itself, and a resource group holds one, so the second `apply` fails at the zone. |
-| A bucket for the application (a need of type `objectStorage`) | A description may declare it and `differently chart check` checks it. `apply` refuses the stack: no bucket is created and none can be given yet. Azure Blob Storage does not speak the S3 protocol, which the managed path has to settle. |
+| A managed bucket on Google Cloud and Azure | `diff` says there is no recipe. Use `existing:`, with a bucket and a key you make. On Azure the decided way, a gateway in the cluster, is not built ([a bucket](#a-bucket)). |
+| A role for the application's service account in place of an access key (EKS Pod Identity, IRSA) | Not offered: a managed bucket's credential is an access key. |
 | Installing a runtime for an application's sandboxes | A stack with a `sandboxes` need on an installation with no pool is refused, with the command to run. |
 | Templates declared by the chart | The description cannot say which templates the application uses, their images or where each was verified to run. The person installing names one existing template. |
 | Rotating an application's key on a schedule | The key has no expiry. Revoke it on the server and apply: a new one is made. |

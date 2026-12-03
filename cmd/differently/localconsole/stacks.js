@@ -61,11 +61,18 @@ export function stacksPage({ esc }) {
     };
     const choice = (value, label, inner) => `<label class="check"><input type="radio" name="how" value="${esc(value)}" ${now === value ? "checked" : ""}> ${esc(label)}${value === n.providerDefault ? ` <span class="tag">the profile's choice</span>` : ""}</label>
       <div class="stack-how" data-how="${esc(value)}" ${now === value ? "" : "hidden"}>${inner}</div>`;
+    const existing = n.type === "objectStorage"
+      ? [["endpoint", "S3 endpoint"], ["bucket", "Bucket name"], ["region", "Region (optional)"],
+        ["accessKey", "Access key reference"], ["secretKey", "Secret key reference"]]
+        .map(([key, label]) => `<label class="stack-field">${esc(label)}
+          <input data-bucket="${key}" value="${esc(n.bucket?.[key] || "")}" ${key.endsWith("Key") ? 'placeholder="env:NAME or file:/path"' : ""} spellcheck="false"></label>`).join("")
+        + `<label class="check"><input type="checkbox" data-bucket="pathStyle" ${n.bucket?.pathStyle ? "checked" : ""}> Use path-style addressing</label>`
+      : `<div class="stack-field"><label for="need-existing">Where its connection is</label>
+          <input id="need-existing" value="${esc(n.existing || "")}" placeholder="env:${esc((s.name + "_" + n.role).toUpperCase().replace(/[^A-Z0-9]/g, "_"))}_URL" spellcheck="false" autocapitalize="off" autocomplete="off">
+          <small>A credential reference: ${reference}. Never the address or the password itself. Differently creates nothing for this need.</small></div>`;
     return `<form class="stack-editor" data-form="need" data-need="${esc(n.role)}">
       ${providers.map((p) => choice(p, PROVIDERS[p] || p, body[p] || "")).join("")}
-      ${choice("existing", "One I already run", `<div class="stack-field"><label for="need-existing">Where its connection is</label>
-          <input id="need-existing" value="${esc(n.existing || "")}" placeholder="env:${esc((s.name + "_" + n.role).toUpperCase().replace(/[^A-Z0-9]/g, "_"))}_URL" spellcheck="false" autocapitalize="off" autocomplete="off">
-          <small>A credential reference: ${reference}. Never the address or the password itself. Differently creates nothing for this need.</small></div>`)}
+      ${choice("existing", "One I already run", existing)}
       <div class="cloud-actions"><button class="primary" type="submit">Save to the setup file</button>
         <button type="button" data-act="need-defaults" data-need="${esc(n.role)}">${n.optional ? "Do without it" : "Back to the profile's choice"}</button>
         <button type="button" data-act="cancel">Cancel</button></div>
@@ -386,7 +393,11 @@ export function stacksPage({ esc }) {
     const n = s.needs.find((x) => x.role === role);
     const how = form.querySelector("input[name=how]:checked").value;
     if (how === "existing") {
-      write(name, [{ path: ["needs", role, "existing"], value: form.querySelector("#need-existing").value.trim() }]);
+      const value = n.type === "objectStorage"
+        ? Object.fromEntries([...form.querySelectorAll("[data-bucket]")].map((input) =>
+          [input.dataset.bucket, input.type === "checkbox" ? input.checked : input.value.trim()]))
+        : form.querySelector("#need-existing").value.trim();
+      write(name, [{ path: ["needs", role, "existing"], value }]);
       return;
     }
     // Another way of meeting the need is saved by itself: the settings

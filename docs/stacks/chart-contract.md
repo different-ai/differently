@@ -233,10 +233,49 @@ A chart value or a Secret key comes from one of these:
 | `{address: NAME}` | That address as a URL; with `field: host`, the host name alone. | `values`, `secret.keys` |
 | `{need: NAME}` | The need's whole connection, as a URL. | `secret.keys` |
 | `{need: NAME, field: host}` | One part of it: `host`, `port`, `database`, `tls` in `values`; `username`, `password`, `url`, `caCertificate` in `secret.keys` only, because they are or carry a secret. | both |
-| `{need: NAME, field: bucket}` | For an `objectStorage` need, a bucket that speaks the S3 protocol: `endpoint`, `bucket`, `region` in `values` or `secret.keys`; `accessKey`, `secretKey` in `secret.keys` only. It has no single URL, so a field is always named. | both |
+| `{need: NAME, field: bucket}` | For an `objectStorage` need, a bucket that speaks the S3 protocol: `endpoint`, `bucket`, `region`, `pathStyle` in `values` or `secret.keys`; `accessKey`, `secretKey` in `secret.keys` only. It has no single URL, so a field is always named. | both |
 | `{need: NAME, field: key}` | For a `sandboxes` need: `key` in a Secret's keys only; `url`, `organization`, `project` and `template` in `values` or a Secret. A field is always named. | both |
 | `{generate: 32-bytes, rotate: restart}` | A random value made once. `rotate: restart` means it is safe to replace and the pods restart; `rotate: never` means replacing it loses data, so nothing ever will. `differently apply` acts on it: a `restart` key taken out of the Secret is made again and the pods restart; a `never` key that is gone is not made again, and the stack is refused until it is put back ([replacing a generated value](deploy.md#replacing-a-generated-value)). | `secret.keys` |
 | nothing, or `{optional: true}` | The person installing supplies the key, as a credential reference under their stack's `secrets`; with `optional`, the application runs without it. | `secret.keys` |
+
+### A bucket
+
+An application that keeps files in S3-compatible storage declares a need of
+type `objectStorage`. An S3 client is configured with several settings and
+not with one URL, so this need has no `{need: NAME}` form: each setting is a
+field.
+
+```yaml
+needs:
+  files: {type: objectStorage}
+
+secret:
+  keys:
+    S3_ACCESS_KEY_ID: {need: files, field: accessKey}
+    S3_SECRET_ACCESS_KEY: {need: files, field: secretKey}
+
+values:
+  storage.endpoint: {need: files, field: endpoint}
+  storage.bucket: {need: files, field: bucket}
+  storage.region: {need: files, field: region}
+  storage.forcePathStyle: {need: files, field: pathStyle}
+```
+
+| Field | Gives | Where |
+|---|---|---|
+| `endpoint` | Where the S3 API answers, such as `https://s3.eu-west-1.amazonaws.com`. | both |
+| `bucket` | The bucket's name. | both |
+| `region` | The region to sign requests with. `us-east-1` for a service that has none. | both |
+| `pathStyle` | `true` when the bucket is addressed as `endpoint/bucket` and not as `bucket.endpoint`: most services that are not Amazon S3, and the container Differently runs. | both |
+| `accessKey`, `secretKey` | The credential for that bucket. | `secret.keys` only |
+
+The application must take all of them from its configuration: an endpoint
+other than Amazon's, and path-style addressing, are what make it work with
+an S3-compatible service as well as with Amazon S3. A need that the cloud's
+own service meets keeps its key in the Secret, so both `accessKey` and
+`secretKey` must go to Secret keys. The contract is the S3 protocol; an
+application that speaks only Azure Blob Storage's own protocol cannot
+declare its storage this way ([on Azure](deploy.md#a-bucket)).
 
 ### A sandboxes need
 
