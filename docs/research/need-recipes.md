@@ -843,7 +843,13 @@ it.
    beside clusters in three other formats is two ways to do one kind of
    thing. Moving clusters gives one language and one state bucket per
    target, and costs the "no OpenTofu needed" promise for everyone, not only
-   those who deploy an application. Not decided here.
+   those who deploy an application. Not decided here. One constraint
+   already known: the Azure cluster module that `differently cloud render
+   --format terraform` writes asks for `azurerm` 5, and the Azure MySQL
+   module asks for below 5. A configuration holds one version of a provider,
+   so on Azure the cluster and the database cannot share a configuration.
+   This page keeps each stack in its own configuration and state, which
+   avoids it. Found by the cloud standards review; nothing was run.
 2. **Two words are taken.** In the [vocabulary](../vocabulary.md), *profile*
    is a sandbox's size and *provider* is the company whose product runs
    sandboxes. Here a profile is `evaluation`, `small` or `production`, and a
