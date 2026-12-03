@@ -261,8 +261,9 @@ Untested, and the likeliest to fail:
   requires it. The URL carries no TLS parameter; a chart reads the need's
   `tls` and `caCertificate` fields for that.
 - On Azure, a first apply right after the role assignments may answer 403;
-  run it again. Two stacks with a database in one resource group collide on
-  the private DNS zone. The target's Entra tenant is not passed.
+  run it again. Two stacks with a database in one resource group share the
+  cluster's private DNS zone only when `differently cloud apply` created the
+  cluster; on a cluster made some other way they still collide on it.
 - Redis: only AWS has a recipe, and whether ElastiCache accepts its settings
   at create was never tried.
 

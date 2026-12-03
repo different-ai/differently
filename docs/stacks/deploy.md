@@ -379,7 +379,7 @@ installed, so this is not going back.
 |---|---|
 | PostgreSQL anywhere, Redis on Google Cloud and Azure | `diff` says there is no recipe. Use `existing:`. |
 | The Entra tenant of an Azure target | The Azure CLI's current tenant is used. |
-| A second stack with a managed MySQL in one Azure resource group | Each stack creates the private DNS zone of Azure's MySQL itself, and a resource group holds one. The second `apply` fails at the zone. The zone belongs with the cluster, which does not create it yet. |
+| A second stack with a managed MySQL in one Azure resource group, on a cluster Differently did not create | The zone comes from a cluster `differently cloud apply` created. On another cluster each stack creates the private DNS zone itself, and a resource group holds one, so the second `apply` fails at the zone. |
 | Sandboxes for the application (a need of type `sandboxes`): its organization, project and key | `apply` refuses the stack, unless the need is optional and the entry does not ask for it. |
 | A bucket for the application (a need of type `objectStorage`) | A description may declare it and `differently chart check` checks it. `apply` refuses the stack: no bucket is created and none can be given yet. Azure Blob Storage does not speak the S3 protocol, which the managed path has to settle. |
 | A snapshot of a database you run or a container | None is taken. |
