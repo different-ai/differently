@@ -70,7 +70,7 @@ grep -Fq 'publish_host = "${SANDBOX_PUBLISH_HOST:-${SANDBOX_BRIDGE_GATEWAY:-172.
 step "the same images and runtime settings as the end-to-end stack"
 for src in test/e2e/compose.yaml test/e2e/config.yaml test/opensandbox/config.toml; do
 	[ -f "$repo/$src" ] || fail "$src is missing"
-	settings=$(grep -E '^[[:space:]]*(image|execd_image|lineEndings|network_mode|host_ip|drop_capabilities|no_new_privileges|pids_limit|resolve_internal|isolation)[[:space:]]*[:=]' "$repo/$src" |
+	settings=$(grep -E '^[[:space:]]*(image|execd_image|lineEndings|network_mode|host_ip|drop_capabilities|no_new_privileges|pids_limit|resolve_internal|isolation|mode)[[:space:]]*[:=]' "$repo/$src" |
 		grep -v -e 'differently-server:e2e' -e 'image: postgres:' | sed 's/^[[:space:]]*//; s/[[:space:]]*#.*$//')
 	[ -n "$settings" ] || fail "$src has no image or runtime setting to compare"
 	printf '%s\n' "$settings" | while IFS= read -r line; do

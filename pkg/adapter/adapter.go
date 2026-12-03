@@ -215,6 +215,17 @@ type ExecutionAdapter interface {
 	Exec(ctx context.Context, ref string, req api.ExecRequest) (api.ExecResult, error)
 }
 
+// VerifyEgress checks a runtime that can report how a particular sandbox's
+// policy was applied. Other adapters keep their existing creation contract.
+func VerifyEgress(ctx context.Context, a ExecutionAdapter, ref string) error {
+	if verifier, ok := a.(interface {
+		VerifyEgress(context.Context, string) error
+	}); ok {
+		return verifier.VerifyEgress(ctx, ref)
+	}
+	return nil
+}
+
 // Streamer streams command output as it is produced.
 type Streamer interface {
 	ExecStream(ctx context.Context, ref string, req api.ExecRequest, emit func(api.ExecEvent) error) (exitCode int, err error)

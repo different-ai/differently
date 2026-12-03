@@ -206,6 +206,35 @@ func ValidateBudget(b *api.Budget, cost api.CostModel) error {
 	return nil
 }
 
+// ValidatePoolEgress rejects settings that the adapter would silently ignore.
+// Stored pools go through the same check when their adapters are rebuilt.
+func ValidatePoolEgress(adapter string, cfg map[string]string) error {
+	mode, allow := cfg["egress"], strings.TrimSpace(cfg["egressAllow"])
+	if cfg["egressDeny"] != "" && adapter != "groundbox" {
+		return fmt.Errorf("%s does not apply config.egressDeny", adapter)
+	}
+	if allow != "" && mode != "allowlist" {
+		return errors.New("config.egressAllow needs config.egress: allowlist")
+	}
+	if mode == "" {
+		return nil
+	}
+	switch adapter {
+	case "opensandbox", "groundbox":
+		if mode == "allowlist" && strings.Trim(allow, ", \t\r\n") == "" {
+			return errors.New("config.egress: allowlist needs destinations in config.egressAllow")
+		}
+		return ValidateEgressModes([]string{mode})
+	case "freestyle", "e2b", "azuresandboxes":
+		if mode == "none" || mode == "public" {
+			return nil
+		}
+		return fmt.Errorf("%s supports config.egress none or public", adapter)
+	default:
+		return fmt.Errorf("%s does not apply config.egress; use a pool that enforces the required egress mode", adapter)
+	}
+}
+
 func ValidateEgressModes(modes []string) error {
 	for _, mode := range modes {
 		switch mode {
@@ -597,6 +626,9 @@ func (c Config) Validate() error {
 			bad("pool %s: set trust explicitly for the %s adapter: private if you operate it, external if someone else does", p.Name, p.Adapter)
 		case p.Trust != api.TrustPrivate && p.Trust != api.TrustExternal:
 			bad("pool %s: trust must be private or external", p.Name)
+		}
+		if err := ValidatePoolEgress(p.Adapter, p.Config); err != nil {
+			bad("pool %s: %v", p.Name, err)
 		}
 		if p.Adapter == "opensandbox" && p.Config["apiURL"] == "" {
 			bad("pool %s: the opensandbox adapter needs config.apiURL", p.Name)

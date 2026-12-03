@@ -568,6 +568,9 @@ func (s *Scheduler) provision(ctx context.Context, rec store.SandboxRecord) {
 		Env: rec.Env, Labels: labels, TTLSeconds: rec.TTLSeconds, FromSnapshot: rec.SnapshotBackendRef,
 		IdleTimeoutSeconds: rec.IdleTimeoutSeconds,
 	})
+	if err == nil {
+		err = adapter.VerifyEgress(createCtx, a, inst.Ref)
+	}
 	if err != nil {
 		s.retry(ctx, rec, err)
 		return
@@ -951,6 +954,11 @@ func (s *Scheduler) reconcilePool(ctx context.Context, pool string, a adapter.Ex
 			if in, ok := bySandbox[rec.ID]; ok && stale {
 				// Created before a crash: adopt it, unless it was deleted
 				// since the list was read (the terminator then needs the ref).
+				if verifyErr := adapter.VerifyEgress(ctx, a, in.Ref); verifyErr != nil {
+					s.retry(ctx, rec, verifyErr)
+					s.release(rec.ID)
+					continue
+				}
 				adopted := false
 				_, err := s.Store.UpdateSandbox(ctx, rec.ID, func(r *store.SandboxRecord) error {
 					if r.Pool != pool || (r.BackendRef != "" && r.BackendRef != in.Ref) {
