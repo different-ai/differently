@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,89 +24,28 @@ type fakeClouds struct {
 	groupTags map[string]map[string]string
 	contexts  map[string]string // context -> server host
 	runtimes  map[string]bool   // context -> OpenSandbox installed
-	ran       []string
+	// ingress is each context's ingress; values are the Traefik values
+	// files helm was given, by context.
+	ingress map[string]ingressState
+	values  map[string]string
+	ran     []string
 	// readErr makes reads for an account fail with this text.
 	readErr map[string]string
-	// previews are the what-if and Infrastructure Manager preview commands
-	// run, which change nothing; previewErr makes them fail with this text.
-	previews   []string
-	previewErr string
-	// awsAccount is the account aws sts reports; stacks are CloudFormation
-	// stacks by region/name.
+	// awsAccount is the account aws sts reports.
 	awsAccount string
-	stacks     map[string]fakeStack
-}
-
-type fakeStack struct {
-	Status string
-	Tags   map[string]string
-}
-
-// preview answers the commands that show a deploy without making it, and
-// reports whether command was one.
-func (f *fakeClouds) preview(name string, args []string) ([]byte, bool, error) {
-	command := name + " " + strings.Join(args, " ")
-	switch {
-	case strings.HasPrefix(command, "aws cloudformation delete-change-set "), strings.HasPrefix(command, "aws cloudformation wait change-set-create-complete "):
-		return nil, true, nil
-	case strings.HasPrefix(command, "aws cloudformation delete-stack "):
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		if s, ok := f.stacks[flag(args, "--region")+"/"+flag(args, "--stack-name")]; ok && s.Status != "REVIEW_IN_PROGRESS" {
-			return nil, true, errors.New("preview must never delete a real stack")
-		}
-		delete(f.stacks, flag(args, "--region")+"/"+flag(args, "--stack-name"))
-		return nil, true, nil
-	case strings.HasPrefix(command, "aws cloudformation describe-change-set "):
-		return []byte(`{"Status":"CREATE_COMPLETE","Changes":[{"ResourceChange":{"Action":"Add","LogicalResourceId":"Cluster","ResourceType":"AWS::EKS::Cluster"}},` +
-			`{"ResourceChange":{"Action":"Add","LogicalResourceId":"NodeGroup","ResourceType":"AWS::EKS::Nodegroup"}}]}`), true, nil
-	case strings.HasPrefix(command, "aws cloudformation create-change-set "):
-		if flag(args, "--change-set-type") == "CREATE" {
-			f.mu.Lock()
-			key := flag(args, "--region") + "/" + flag(args, "--stack-name")
-			if _, ok := f.stacks[key]; !ok {
-				f.stacks[key] = fakeStack{Status: "REVIEW_IN_PROGRESS"}
-			}
-			f.mu.Unlock()
-		}
-	case strings.HasPrefix(command, "az deployment sub what-if "), strings.HasPrefix(command, "gcloud infra-manager previews create "):
-	case strings.HasPrefix(command, "gcloud infra-manager previews delete "):
-		return nil, true, nil
-	case strings.HasPrefix(command, "gcloud infra-manager deployments describe "):
-		return []byte("ERROR: (gcloud.infra-manager.deployments.describe) NOT_FOUND"), true, errors.New("exit status 1")
-	case strings.HasPrefix(command, "gcloud infra-manager previews export "):
-		plan := `{"resource_changes":[{"address":"google_container_cluster.cluster","change":{"actions":["create"]}},` +
-			`{"address":"google_project_service.container","change":{"actions":["no-op"]}}]}`
-		return nil, true, os.WriteFile(flag(args, "--file")+".json", []byte(plan), 0o600)
-	default:
-		return nil, false, nil
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.previews = append(f.previews, command)
-	if f.previewErr != "" {
-		return []byte(f.previewErr), true, errors.New("exit status 1")
-	}
-	if name == "az" {
-		return []byte("Resource changes: 2 to create.\n"), true, nil
-	}
-	if name == "aws" {
-		return []byte(`{"Id":"arn:aws:cloudformation:changeSet/differently-preview"}`), true, nil
-	}
-	return nil, true, nil
 }
 
 func newFakeClouds(t *testing.T) *fakeClouds {
 	t.Helper()
 	f := &fakeClouds{clusters: map[string]map[string]any{}, groups: map[string]bool{}, contexts: map[string]string{},
-		runtimes: map[string]bool{}, readErr: map[string]string{}, awsAccount: "123456789012", stacks: map[string]fakeStack{}}
+		runtimes: map[string]bool{}, ingress: map[string]ingressState{}, values: map[string]string{}, readErr: map[string]string{}, awsAccount: "123456789012"}
 	oldLook, oldRun, oldExec := toolLook, toolRun, runInstallCommand
 	t.Cleanup(func() { toolLook, toolRun, runInstallCommand = oldLook, oldRun, oldExec })
 	toolLook = func(name string) (string, error) { return "/tool/" + name, nil }
 	toolRun = func(_ context.Context, name string, args ...string) (string, error) { return f.read(name, args) }
-	runInstallCommand = func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
-		if out, ok, err := f.preview(name, args); ok {
-			return out, err
+	runInstallCommand = func(_ context.Context, input []byte, name string, args ...string) ([]byte, error) {
+		if bytes.Contains(input, []byte(`"kind":"ClusterIssuer"`)) {
+			f.issue(args[1], input)
 		}
 		return nil, f.change(name, args)
 	}
@@ -135,17 +75,6 @@ func (f *fakeClouds) read(name string, args []string) (string, error) {
 	switch {
 	case strings.HasPrefix(command, "aws sts get-caller-identity"):
 		return `{"Account":"` + f.awsAccount + `","Arn":"arn:aws:iam::` + f.awsAccount + `:user/operator"}`, nil
-	case strings.HasPrefix(command, "aws cloudformation describe-stacks "):
-		s, ok := f.stacks[flag(args, "--region")+"/"+flag(args, "--stack-name")]
-		if !ok {
-			return "", errors.New("An error occurred (ValidationError) when calling the DescribeStacks operation: Stack with id " + flag(args, "--stack-name") + " does not exist")
-		}
-		var tags []map[string]string
-		for k, v := range s.Tags {
-			tags = append(tags, map[string]string{"Key": k, "Value": v})
-		}
-		raw, _ := json.Marshal(map[string]any{"Stacks": []any{map[string]any{"StackStatus": s.Status, "Tags": tags}}})
-		return string(raw), nil
 	case strings.HasPrefix(command, "aws eks describe-cluster "):
 		if c, ok := f.clusters["aws/"+flag(args, "--region")+"/"+flag(args, "--name")]; ok {
 			raw, _ := json.Marshal(map[string]any{"cluster": c["cluster"]})
@@ -199,6 +128,23 @@ func (f *fakeClouds) read(name string, args []string) (string, error) {
 			return "service/opensandbox-server", nil
 		}
 		return "", errors.New(`Error from server (NotFound): services "opensandbox-server" not found`)
+	case strings.HasPrefix(command, "kubectl --context ") && strings.Contains(command, "get ingressclass "+clusterIngressClass):
+		if f.ingress[args[1]].Class != "" {
+			return "ingressclass.networking.k8s.io/" + clusterIngressClass, nil
+		}
+		return "", nil
+	case strings.HasPrefix(command, "kubectl --context ") && strings.Contains(command, "get clusterissuers.cert-manager.io"):
+		state := f.ingress[args[1]]
+		if state.Issuer == "" {
+			return "", errors.New(`error: the server doesn't have a resource type "clusterissuers"`)
+		}
+		server := ""
+		if state.Certificates == certificatesLetsEncrypt {
+			server = letsEncryptDirectory
+		}
+		return state.Issuer + "|" + server + "|" + state.Email, nil
+	case strings.HasPrefix(command, "kubectl --context ") && strings.Contains(command, "get service "+clusterIngressService):
+		return "LoadBalancer|" + f.ingress[args[1]].Address, nil
 	}
 	return "", errors.New("unexpected read: " + command)
 }
@@ -211,6 +157,11 @@ func (f *fakeClouds) change(name string, args []string) error {
 	switch {
 	case strings.HasPrefix(command, "aws eks update-kubeconfig "):
 		f.contexts[flag(args, "--alias")] = flag(args, "--name") + ".eks.test"
+	case strings.HasPrefix(command, "aws eks update-nodegroup-config "):
+		c := f.clusters["aws/"+flag(args, "--region")+"/"+flag(args, "--cluster-name")]
+		var n int
+		fmt.Sscanf(flag(args, "--scaling-config"), "minSize=%d", &n)
+		c["nodegroup"].(map[string]any)["scalingConfig"] = map[string]any{"desiredSize": n}
 	case strings.HasPrefix(command, "aws eks tag-resource "):
 		for key, c := range f.clusters {
 			cluster, _ := c["cluster"].(map[string]any)
@@ -276,8 +227,39 @@ func (f *fakeClouds) change(name string, args []string) error {
 		f.contexts[flag(args, "--name")] = flag(args, "--name") + ".aks.test"
 	case strings.HasPrefix(command, "helm upgrade --install opensandbox-server "):
 		f.runtimes[flag(args, "--kube-context")] = true
+	case strings.HasPrefix(command, "helm upgrade --install traefik "):
+		kubeContext := flag(args, "--kube-context")
+		raw, err := os.ReadFile(flag(args, "--values"))
+		if err != nil {
+			return err
+		}
+		state := f.ingress[kubeContext]
+		state.Class, state.Address = clusterIngressClass, "203.0.113.7"
+		if strings.Contains(string(raw), "aws-load-balancer-type") {
+			state.Address = "k8s-traefik-0123.elb.us-east-1.amazonaws.com"
+		}
+		f.ingress[kubeContext], f.values[kubeContext] = state, string(raw)
 	}
 	return nil
+}
+
+// issue records the ClusterIssuer kubectl apply was given.
+func (f *fakeClouds) issue(kubeContext string, manifest []byte) {
+	var issuer struct {
+		Metadata struct{ Name string }
+		Spec     struct{ Acme *struct{ Email string } }
+	}
+	if json.Unmarshal(manifest, &issuer) != nil {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	state := f.ingress[kubeContext]
+	state.Issuer, state.Certificates, state.Email = issuer.Metadata.Name, certificatesSelfSigned, ""
+	if issuer.Spec.Acme != nil {
+		state.Certificates, state.Email = certificatesLetsEncrypt, issuer.Spec.Acme.Email
+	}
+	f.ingress[kubeContext] = state
 }
 
 func writeInfra(t *testing.T, body string) string {
@@ -500,6 +482,7 @@ func TestInfraReportsWhatItCannotRead(t *testing.T) {
 
 func TestInfraApplyNeedsYes(t *testing.T) {
 	clouds := newFakeClouds(t)
+	tf := newFakeTerraform(t, clouds)
 	t.Setenv("DIFFERENTLY_HOME", t.TempDir())
 	path := writeInfra(t, twoClouds)
 	apply := func(args ...string) (string, string, error) {
@@ -512,76 +495,65 @@ func TestInfraApplyNeedsYes(t *testing.T) {
 		return out.String(), errOut.String(), err
 	}
 	for _, args := range [][]string{
-		{"--target", "gcp", "--service-account", testServiceAccount}, // the default: deploy the rendered file
-		{"--target", "gcp", "--add-only"},                            // create with the cloud CLIs directly
+		{"--target", "gcp"},               // the default: apply the rendered files
+		{"--target", "gcp", "--add-only"}, // create with the cloud CLIs directly
 	} {
-		clouds.previews = nil
 		out, errOut, err := apply(args...)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(clouds.ran) != 0 || !strings.Contains(errOut, "--yes") || !strings.Contains(out, "gcp (gcp demo-project): cluster differently missing") ||
-			strings.Contains(out, "azure (") {
-			t.Fatalf("apply %v without --yes ran %v\n%s\n%s", args, clouds.ran, out, errOut)
+		if len(clouds.ran) != 0 || tf.applied() != 0 || len(tf.buckets) != 0 || !strings.Contains(errOut, "--yes") ||
+			!strings.Contains(out, "gcp (gcp demo-project): cluster differently missing") || strings.Contains(out, "azure (") {
+			t.Fatalf("apply %v without --yes ran %v %v\n%s\n%s", args, clouds.ran, tf.ran, out, errOut)
 		}
-		deploys := args[2] != "--add-only"
-		if deploys != strings.Contains(out, "gcloud infra-manager deployments apply") || deploys == strings.Contains(out, "gcloud container clusters create") {
+		deploys := len(args) == 2
+		// The tool's plan is shown in plain words, with what apply does first.
+		planned := strings.Contains(out, "  > create GKE cluster differently\n  > create node pool differently\n  > create network differently\n  > create subnet differently\n  > create 2 supporting resources (1 project iam member, 1 service account)\n") &&
+			strings.Contains(out, "+ Create the state bucket differently-sandbox-eu-gcp-demo-project-state") &&
+			strings.Contains(out, "gcloud services enable container.googleapis.com compute.googleapis.com iam.googleapis.com cloudresourcemanager.googleapis.com --project=demo-project --quiet") &&
+			strings.Contains(out, "with OpenTofu 1.13.11 (state: gs://differently-sandbox-eu-gcp-demo-project-state/cluster/cluster/default.tfstate)")
+		if deploys != planned || deploys == strings.Contains(out, "gcloud container clusters create") {
 			t.Fatalf("apply %v planned the wrong steps:\n%s", args, out)
 		}
-		// Every deploy is previewed first, and the plan's changes shown.
-		previewed := strings.Contains(out, "Preview of gcp, from an Infrastructure Manager preview:\n  create google_container_cluster.cluster\n")
-		if deploys != previewed || deploys != (len(clouds.previews) == 1) || strings.Contains(out, "no-op") {
-			t.Fatalf("apply %v previews %v:\n%s", args, clouds.previews, out)
-		}
-		if deploys && strings.Contains(clouds.previews[0], "--deployment=") {
-			t.Fatalf("a new deployment is previewed without --deployment: %s", clouds.previews[0])
-		}
 	}
 
-	// Azure's preview is az deployment sub what-if, printed as az prints it.
+	// Azure is planned the same way, and the plan says what comes first.
 	out, _, err := apply("--target", "azure")
-	if err != nil || !strings.Contains(out, "Preview of azure, from az deployment sub what-if:\n  Resource changes: 2 to create.") {
-		t.Fatalf("Azure what-if: %v\n%s", err, out)
-	}
-
-	// A preview that fails: a note without --yes, and no deploy with it.
-	clouds.previewErr = "ERROR: Infrastructure Manager API has not been used in project demo-project"
-	out, _, err = apply("--target", "gcp", "--service-account", testServiceAccount)
-	if err != nil || !strings.Contains(out, "The preview failed") || !strings.Contains(out, "previews again and deploys only if that preview succeeds") ||
-		!strings.Contains(out, "gcloud infra-manager deployments apply") {
-		t.Fatalf("a failed preview without --yes keeps the plan: %v\n%s", err, out)
-	}
-	out, _, err = apply("--target", "gcp", "--service-account", testServiceAccount, "--yes")
-	if err == nil || !strings.Contains(out, "The preview failed, so the file was not deployed") ||
-		slices.ContainsFunc(clouds.ran, func(c string) bool { return strings.Contains(c, "deployments apply") }) {
-		t.Fatalf("a failed preview with --yes deploys nothing: %v %v\n%s", err, clouds.ran, out)
-	}
-	if !slices.ContainsFunc(clouds.ran, func(c string) bool { return strings.HasPrefix(c, "gcloud services enable config.googleapis.com") }) {
-		t.Fatalf("with --yes the API is turned on before the preview: %v", clouds.ran)
+	if err != nil || len(clouds.ran) != 0 || tf.applied() != 0 || len(tf.buckets) != 0 ||
+		!strings.Contains(out, "  > create AKS cluster differently\n  > create network differently\n") ||
+		!strings.Contains(out, "+ Register the resource providers the cluster needs") ||
+		!strings.Contains(out, "+ Create the state's storage account dfy") || !strings.Contains(out, "in resource group differently") ||
+		!strings.Contains(out, "az group create --name differently --location eastus") ||
+		!strings.Contains(out, ".blob.core.windows.net/tfstate/cluster/cluster.tfstate)") {
+		t.Fatalf("Azure without --yes: %v %v\n%s", err, clouds.ran, out)
 	}
 }
 
 func TestInfraDiffListsWhatApplyWouldDo(t *testing.T) {
 	clouds := newFakeClouds(t)
+	tf := newFakeTerraform(t, clouds)
 	t.Setenv("DIFFERENTLY_HOME", t.TempDir())
 	path := writeInfra(t, twoClouds)
-	for args, want := range map[string]string{
-		"--service-account=" + testServiceAccount: "gcloud infra-manager deployments apply",
-		"--add-only": "gcloud container clusters create",
-	} {
+	diff := func(want string, args ...string) {
+		t.Helper()
 		root := newRoot()
 		var out bytes.Buffer
 		root.SetOut(&out)
 		root.SetErr(&out)
-		root.SetArgs([]string{"cloud", "diff", "-f", path, "--target", "gcp", args})
+		root.SetArgs(append([]string{"cloud", "diff", "-f", path}, args...))
 		if err := root.Execute(); err != nil || !strings.Contains(out.String(), want) {
 			t.Fatalf("diff %s: %v\n%s", args, err, out.String())
 		}
 	}
-	if len(clouds.ran) != 0 || len(clouds.previews) != 0 {
-		t.Fatalf("diff changes and previews nothing: %v %v", clouds.ran, clouds.previews)
-	}
+	diff("gcloud container clusters create", "--target", "gcp", "--add-only")
 	if entries, _ := os.ReadDir(os.Getenv("DIFFERENTLY_HOME")); len(entries) != 0 {
-		t.Fatal("diff writes no files")
+		t.Fatal("diff with --add-only writes no files")
+	}
+	// A diff is the tool's plan, made from generated files in the cache;
+	// nothing in the cloud changes, the state bucket included.
+	diff("> create GKE cluster differently", "--target", "gcp")
+	diff("> create AKS cluster differently", "--target", "azure")
+	if len(clouds.ran) != 0 || tf.applied() != 0 || len(tf.buckets) != 0 || len(clouds.groups) != 0 {
+		t.Fatalf("diff changes nothing: %v %v", clouds.ran, tf.ran)
 	}
 }

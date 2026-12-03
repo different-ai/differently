@@ -31,7 +31,57 @@ branches being built, as they stood on 2026-12-02: the Terraform engine
 No Google Cloud recipe had been written yet, so the recipe findings are
 against the design and the modules it names.
 
+## Since this review
+
+The findings below describe the code as it stood on the morning of
+2026-12-02, when clusters on Google Cloud went through Infrastructure
+Manager and no Google Cloud recipe existed. The same day's changes answered
+most of them. This section is the current state; the findings are kept as
+the record of why.
+
+| Finding | Now |
+| --- | --- |
+| A1, the sign-in | Fixed for clusters: the tool is given an access token from the `gcloud` sign-in, unless the environment already holds Google credentials ([PR 266](https://github.com/different-ai/differently/pull/266)). For needs, the missing-credentials error names `gcloud auth application-default login` ([PR 262](https://github.com/different-ai/differently/pull/262)); whether needs also take the token was not traced. |
+| A2, the GKE auth plugin | Fixed: `cloud apply` offers the install as a step. |
+| A3, the backend's settings | Fixed: `bucket` and `prefix`, and the preview replaces whichever backend the cloud uses (PR 262). |
+| A4, the bundled MySQL | Fixed on the stacks branch (`subPath: mysql`); not on `pre-release` yet. |
+| B1, the edition | Fixed: `edition = "ENTERPRISE"`. |
+| B2, passwords in state | Fixed for the application's user: write-only arguments to the user and to Secret Manager, the module's own user off. **Open:** nothing sets a root password, so `root@%` has none inside the private network. |
+| B3, B4, the module's defaults | Fixed: one more backup than days of logs, no public address, both deletion switches set together. |
+| B5, the service connection policy | The MySQL recipe makes its own endpoint, so it needs none. The Redis recipe in [PR 283](https://github.com/different-ai/differently/pull/283) creates one in the stack's state; the collision between two stacks on one target was not traced there. |
+| B6, the host and TLS | Settled as `required` with the endpoint's address. |
+| B7, B8, Valkey | PR 283 writes the provider's own resource, not the module, and reads the token with `gcloud`. The command's name and output are still unconfirmed and need a first real run. |
+| C1 to C4, the cluster | Fixed (PR 266): the default pool is created and removed, the cluster has its own network and subnet, nodes run as their own service account with the one role, and APIs are enabled with `gcloud` first. |
+| C6, cluster state | Fixed: the cluster's state is in the target's bucket. |
+| The two-tool lock file | Not shipped: providers float within their pins, as PR 262 says. |
+
+Three things this pass found in the new code:
+
+- **Raising `storageGiB` later does nothing.** The Google module ignores
+  changes to the disk's size (`ignore_changes = [settings[0].disk_size]`),
+  so the override applies only when the database is created. *Run (read).*
+- **A Cloud SQL backup is restored by its number, not its description.**
+  The snapshot step reports the description it gave the backup; the restore
+  command it prints takes the ID. The person needs
+  `gcloud sql backups list --instance=NAME` between the two. *Run*
+  (`gcloud` help).
+- **The roles to run the cluster file grew.** It now creates a network, a
+  service account and a role binding, so the person or pipeline also needs
+  `roles/iam.serviceAccountAdmin` and
+  `roles/resourcemanager.projectIamAdmin`. *Unconfirmed* as a set.
+
+Validated on both tools at this point (`fmt -check`, `init`, `validate`;
+OpenTofu 1.13.11 and Terraform 1.17.3): the new cluster file
+(`examples/infrastructure/infra/gcp/main.tf`, with one deprecation warning
+for `remove_default_node_pool`), the MySQL rendering on `pre-release`
+(`internal/needs/testdata/mysql-gcp-production`), and the Redis and
+PostgreSQL renderings of PR 283. All pass. The needs configurations resolve
+`hashicorp/google` 7.46.2 and the cluster file 8.12.0; they are separate
+configurations, so the two pins do not meet.
+
 ## Summary
+
+*As found that morning; see above for what has changed.*
 
 The cluster file Differently renders is valid and resolves a current
 provider. The first run would still stop in five places, in this order:
@@ -227,9 +277,8 @@ A cluster applied this way needs the target's state bucket. *Run (read).*
 - **The rendered cluster file is sound.**
   `examples/infrastructure/infra/gcp/main.tf` passes `init` and `validate`
   on OpenTofu 1.13.11 and Terraform 1.17.3 and resolves `hashicorp/google`
-  8.12.0. *Run.* Whether
-  Infrastructure Manager's Terraform 1.5.7 accepts provider 8.x was not
-  checked.
+  8.12.0. *Run.* (That file was the one deployed through Infrastructure
+  Manager, which clusters no longer use.)
 - **Enable APIs before the first plan**, with `gcloud services enable`, not
   with `google_project_service` in the same configuration: a create right
   after enablement often fails while it propagates. *Unconfirmed.*
@@ -333,8 +382,8 @@ gcloud auth application-default login
 gcloud auth application-default set-quota-project PROJECT
 ```
 
-The last two are not needed once Differently passes an access token
-([A1](#a1)). `tofu` or `terraform` 1.11.1 or later, `helm` and `kubectl`
+The last two are no longer needed for the cluster, which is given an access
+token; keep them for needs until that path is confirmed ([A1](#a1)). `tofu` or `terraform` 1.11.1 or later, `helm` and `kubectl`
 must be installed; `tofu` 1.13.11 and `terraform` 1.17.3 are here.
 
 **The Google Cloud project**
@@ -346,30 +395,19 @@ must be installed; `tofu` 1.13.11 and `terraform` 1.17.3 are here.
 gcloud services enable container.googleapis.com compute.googleapis.com sqladmin.googleapis.com networkconnectivity.googleapis.com dns.googleapis.com secretmanager.googleapis.com serviceusage.googleapis.com cloudresourcemanager.googleapis.com memorystore.googleapis.com serviceconsumermanagement.googleapis.com --project=PROJECT
 ```
 
-  Add `config.googleapis.com` and `cloudbuild.googleapis.com` only if the
-  cluster still goes through Infrastructure Manager.
-- A network exists: `gcloud compute networks list --project=PROJECT` shows
-  `default`, with a subnet in `REGION` ([C2](#findings)).
-- GKE is recent enough ([C1](#findings)):
-
-```bash
-gcloud container get-server-config --location=REGION --project=PROJECT --format="yaml(channels)"
-```
-
-- The node service account has its role ([C3](#findings)):
-
-```bash
-gcloud projects add-iam-policy-binding PROJECT --member=serviceAccount:PROJECT_NUMBER-compute@developer.gserviceaccount.com --role=roles/container.defaultNodeServiceAccount
-```
+  `differently cloud apply` now enables the cluster's own APIs itself; the
+  rest are the needs'.
+- Nothing to prepare for the network, the GKE version or the node service
+  account: the cluster file now creates its own
+  ([Since this review](#since-this-review)).
 
 - Quotas in `REGION`: at least 8 vCPU and 200 GB of SSD for a zonal cluster
   of two `e2-standard-4` nodes, three times that for a regional one:
   `gcloud compute regions describe REGION --project=PROJECT`.
 - Organization policies, if it is in an organization:
-  `gcloud org-policies list --project=PROJECT`. The ones that matter here
-  are `compute.skipDefaultNetworkCreation`, `compute.vmExternalIpAccess`
-  (the nodes have public addresses), `gcp.resourceLocations` and
-  `iam.automaticIamGrantsForDefaultServiceAccounts`.
+  `gcloud org-policies list --project=PROJECT`. The ones that still matter
+  are `compute.vmExternalIpAccess` (the nodes have public addresses) and
+  `gcp.resourceLocations`.
 
 **Roles**
 
@@ -382,6 +420,7 @@ one:
 | `roles/serviceusage.serviceUsageAdmin` | Enabling APIs |
 | `roles/container.admin` | The cluster and its node pool |
 | `roles/iam.serviceAccountUser` on the node service account | Creating nodes that run as it |
+| `roles/iam.serviceAccountAdmin`, `roles/resourcemanager.projectIamAdmin` | The node service account and its role |
 | `roles/compute.networkAdmin` | Reading the network, the endpoint's address |
 | `roles/networkconnectivity.consumerNetworkAdmin` | The service connection policy |
 | `roles/cloudsql.admin` | The database and its backups |
@@ -427,12 +466,11 @@ was made for this, `gcloud projects delete PROJECT` removes all of it.
 
 - Anything that needs an account: `plan`, `apply`, enabling an API, quotas,
   organization policies, the GKE versions a channel serves, prices.
-- Infrastructure Manager's Terraform 1.5.7 against provider 8.x; only
-  Terraform 1.17.3 and OpenTofu 1.13.11 were used.
-- No Google Cloud recipe or backend exists in `internal/needs` yet, so
-  there was no rendered Google Cloud Terraform from the builders to review;
-  the reference configurations stand in for it. The review of their code
-  continues as it is pushed.
+- Any version of the tools other than Terraform 1.17.3 and OpenTofu
+  1.13.11.
+- The builders' Google Cloud renderings were validated, not planned: what
+  `validate` cannot see (a tier an edition refuses, a missing policy, an
+  API that is off) still needs the first real run.
 - Whether the one-hour access token is long enough for a highly available
   first apply; which APIs demand a quota project; which Valkey connection is
   the primary; whether OpenWork's drivers accept MySQL 8.4's default

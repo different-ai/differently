@@ -52,6 +52,8 @@ at [Use Differently with a coding agent](guides/agents.md).
 | [Competitive landscape](competitive-landscape.md) | Ownership models and where Differently fits |
 | [OpenSandbox spike](research/opensandbox-spike.md) | What OpenSandbox offers as a backend or foundation, observed and read |
 | [Fast Sandbox pause time](research/fast-sandbox-pause-time.md) | Where a desktop's pause spends its time, what cut it, and the upstream patches for the rest |
+| [Cloud integrations against the standards](research/cloud-integration-standards.md) | Where the Google Cloud, Azure and AWS integrations follow a standard, where they use something of our own, and ten changes ranked |
+| [Need recipes and self-serve defaults](research/need-recipes.md) | A design: one reviewed way to run MySQL and Redis per cloud and profile, and defaults a person can accept, adjust or replace |
 | [Google Cloud readiness](research/cloud-readiness-gcp.md) | What would make the first real deployment to Google Cloud fail, and the checks to do before it |
 | [Architecture RFC](architecture/README.md) | Layers, components, request lifecycle, state machine, HA |
 | [Security and trust model](security/trust-model.md) | Threats, boundaries, enforced controls, residual risks |

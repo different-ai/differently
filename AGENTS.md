@@ -82,6 +82,12 @@ that covers it, and say in the PR what did not run.
   `internal/store/postgres` is the shared one
   ([store drivers](docs/adapters/stores.md)). Every write in `memory.go`
   goes through `put`, `drop` or `note`, or the file driver loses it.
+- What apply installs on a cluster: OpenSandbox
+  (`cmd/differently/install_opensandbox.go`) and, with `runtime.ingress`,
+  the ingress controller and certificate issuer
+  (`cmd/differently/install_ingress.go`: IngressClass and ClusterIssuer
+  `differently` on every cloud, per-cloud load balancer annotations in
+  `ingressServiceAnnotations` only). `make ingress-check` proves it on kind.
 - Stored credentials: `internal/secrets` (sealed values, `secret:` refs).
 - Capacity: `internal/scheduler/capacity.go` (slots, resume queue,
   preemption, lifecycle limits) and its model `internal/capsim`
@@ -110,17 +116,17 @@ that covers it, and say in the PR what did not run.
   read the clusters from `differently.yaml` version 2 (`loadInfra`, through
   `manifest.Load` and `infraFromManifest`) or an older `infrastructure.yaml`,
   one shape for every target. `differently cloud
-  render` (`cmd/differently/infra_render.go`) writes those clusters as each
-  cloud's native files (an ARM template for `az`, a CloudFormation
-  template for `aws cloudformation deploy` (`infra_aws.go`), a Terraform
-  module for `gcloud infra-manager`) or, with `--format terraform`, Terraform for every
-  target, into `~/.differently/cache/<project>/rendered` by default;
-  users need only their cloud CLI. `cloud apply` previews (what-if, a
-  CloudFormation change set, an Infrastructure Manager preview) and deploys the rendered files for a
-  missing or drifted cluster, then connects kubectl and installs
-  OpenSandbox; `apply --add-only` runs the create commands
+  render` (`cmd/differently/infra_render.go`) writes those clusters as
+  Terraform for every target (`renderGKE`, `renderAKS`, and `renderEKS` in
+  `infra_aws.go`), into `~/.differently/cache/<project>/rendered` by
+  default. `infra_terraform.go` plans and applies them through
+  `internal/tfrun`, the one place that finds and runs the installed `tofu`
+  or `terraform` and keeps state in the target's bucket (S3, Cloud Storage,
+  or an Azure storage account in the target's resource group). `cloud
+  apply` shows the tool's plan and applies it when it changes anything,
+  then connects kubectl and installs OpenSandbox; `apply --add-only` runs the create commands
   (`clusterCreateCommands`) instead and only adds, never resizes or deletes
-  (it cannot create an EKS cluster, which needs the template's VPC and roles). A change to the shape belongs in
+  (it cannot create an EKS cluster, which needs the rendered VPC and roles). A change to the shape belongs in
   all of them, and `TestInfraRenderedClustersMatchWhatDiffExpects` checks
   that diff sees a rendered cluster as the file's. Refresh the committed
   examples with `DIFFERENTLY_UPDATE_GOLDEN=1` and run `make infra-validate`
