@@ -168,12 +168,11 @@ standard support on each cloud in early 2027 and is not offered. Read on
 database the API creates. The documentation says so only for databases made
 in the console.
 
-Names in these recipes carry the target (`<installation>-<target>-<stack>-<need>`),
+Names in every recipe carry the target (`<installation>-<target>-<stack>-<need>`),
 so two targets in one Google Cloud project or Azure subscription stay
 apart, and a doubled hyphen in a stack's name is folded with a short hash
 appended. The Key Vault's name, which is global, is derived from the
-subscription and resource group as well. The MySQL recipes and Redis on AWS
-still use the older name without the target.
+subscription and resource group as well.
 
 ### Redis
 

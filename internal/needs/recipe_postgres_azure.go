@@ -145,8 +145,8 @@ func init() {
 	})
 }
 
-// azureScopedVaultName is a Key Vault's name for the recipes that carry the
-// target: global and at most 24 characters, so it is derived from the
+// azureScopedVaultName is a Key Vault's name: global and at most 24
+// characters, so it is derived from the
 // subscription, the resource group and the role's name rather than being it.
 func azureScopedVaultName(req Request, name string) string {
 	sum := sha256.Sum256([]byte(req.Target.Account + "/" + req.Target.ResourceGroup + "/" + name))

@@ -96,13 +96,15 @@ func init() {
 			parts = append(parts, fmt.Sprintf("backups kept %d days", v.num("backupDays")))
 			return strings.Join(parts, ", ")
 		},
+		// The server's name ends with six digits of the subscription's hash.
+		name: func(req Request, role string) string { return scopedName(req, role, 56) },
 		creates: func(name string) []Resource {
 			return []Resource{
 				{Type: "azurerm_mysql_flexible_server", Name: name, Billed: true},
 				{Type: "azurerm_mysql_flexible_database", Name: name},
 				{Type: "azurerm_private_endpoint", Name: name, Billed: true},
 				{Type: "azurerm_private_dns_zone", Name: azureMySQLZone, Billed: true},
-				{Type: "azurerm_key_vault", Name: azureVaultName(name), Billed: true},
+				{Type: "azurerm_key_vault", Name: "the vault that keeps the password", Billed: true},
 				{Type: "azurerm_key_vault_secret", Name: "the administrator's password"},
 			}
 		},
@@ -145,13 +147,6 @@ func azureServerName(req Request, name string) string {
 	return shorten(name, 56) + "-" + hex.EncodeToString(sum[:])[:6]
 }
 
-// azureVaultName is a Key Vault's name: global, at most 24 characters, so it
-// is derived from the role's shared name rather than being it.
-func azureVaultName(name string) string {
-	sum := sha256.Sum256([]byte(name))
-	return "dfy-" + hex.EncodeToString(sum[:])[:20]
-}
-
 // azureDays is Azure's numbering of the days of the week.
 var azureDays = map[string]string{"sun": "0", "mon": "1", "tue": "2", "wed": "3", "thu": "4", "fri": "5", "sat": "6"}
 
@@ -179,7 +174,7 @@ func renderMySQLAzure(w *hcl, c renderContext) {
 
 	w.comment("Where the password is kept. Whoever applies may write it; reading is granted separately.")
 	w.open(fmt.Sprintf("resource \"azurerm_key_vault\" %q", c.role))
-	w.attr("name", azureVaultName(c.name))
+	w.attr("name", azureScopedVaultName(c.req, c.name))
 	w.attr("location", location)
 	w.attr("resource_group_name", group)
 	w.attr("tenant_id", expr("data.azurerm_client_config."+c.role+".tenant_id"))

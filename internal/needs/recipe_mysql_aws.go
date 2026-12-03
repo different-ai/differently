@@ -95,6 +95,7 @@ func init() {
 			parts = append(parts, fmt.Sprintf("backups kept %d days", v.num("backupDays")))
 			return strings.Join(parts, ", ")
 		},
+		name: func(req Request, role string) string { return scopedName(req, role, awsDatabaseNameLimit) },
 		creates: func(name string) []Resource {
 			return []Resource{
 				{Type: "aws_db_instance", Name: name, Billed: true},

@@ -90,8 +90,8 @@ func init() {
 			}
 			return strings.Join(parts, ", ")
 		},
+		name: func(req Request, role string) string { return scopedName(req, role, awsCacheNameLimit) },
 		creates: func(name string) []Resource {
-			name = awsCacheName(name)
 			return []Resource{
 				{Type: "aws_elasticache_replication_group", Name: name, Billed: true},
 				{Type: "aws_elasticache_subnet_group", Name: name},
@@ -128,17 +128,9 @@ func init() {
 	})
 }
 
-// awsCacheName fits a role's shared name into ElastiCache's rules.
-func awsCacheName(name string) string {
-	for strings.Contains(name, "--") {
-		name = strings.ReplaceAll(name, "--", "-")
-	}
-	return shorten(name, awsCacheNameLimit)
-}
-
 func renderRedisAWS(w *hcl, c renderContext) {
 	v := values(c.need.Values)
-	name := awsCacheName(c.name)
+	name := c.name
 	ha := v.on("highAvailability")
 	nodes := 1
 	if ha {

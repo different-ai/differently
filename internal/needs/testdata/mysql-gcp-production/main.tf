@@ -50,7 +50,7 @@ module "database" {
 
   project_id           = "acme-prod-1234"
   region               = "europe-west1"
-  name                 = "acme-openwork-database"
+  name                 = "acme-gcp-prod-openwork-database"
   random_instance_name = false
   database_version     = "MYSQL_8_4"
   edition              = "ENTERPRISE"
@@ -102,14 +102,14 @@ module "database" {
 
 # The endpoint in the cluster's network through which the database is reached.
 resource "google_compute_address" "database" {
-  name         = "acme-openwork-database"
+  name         = "acme-gcp-prod-openwork-database"
   region       = "europe-west1"
   subnetwork   = "projects/acme-prod-1234/regions/europe-west1/subnetworks/nodes"
   address_type = "INTERNAL"
 }
 
 resource "google_compute_forwarding_rule" "database" {
-  name                  = "acme-openwork-database"
+  name                  = "acme-gcp-prod-openwork-database"
   region                = "europe-west1"
   network               = "projects/acme-prod-1234/global/networks/differently"
   ip_address            = google_compute_address.database.id
@@ -132,7 +132,7 @@ resource "google_sql_user" "database" {
 }
 
 resource "google_secret_manager_secret" "database" {
-  secret_id = "acme-openwork-database-password"
+  secret_id = "acme-gcp-prod-openwork-database-password"
   replication {
     auto {
     }

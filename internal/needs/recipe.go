@@ -79,8 +79,8 @@ type recipe struct {
 	check   func(v values, at string) error
 	summary func(v values, version string) string
 	creates func(name string) []Resource
-	// name is the name the role's resources share, for a recipe that does
-	// not use resourceName: one that includes the target.
+	// name is the name the role's resources share, for a recipe whose cloud
+	// allows fewer or more characters than resourceName gives.
 	name func(req Request, role string) string
 	// render writes the role's part of main.tf.
 	render func(w *hcl, c renderContext)
@@ -295,10 +295,10 @@ var databaseRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,62}$`)
 
 var credentialRefRE = regexp.MustCompile(`^(env:[A-Za-z_][A-Za-z0-9_]*|file:/.+|secret:[A-Za-z0-9][A-Za-z0-9._-]*)$`)
 
-// resourceName is the name a role's resources share: installation, stack and
-// role, which also keeps two stacks on one target apart.
+// resourceName is the name a role's resources share unless its recipe has a
+// limit of its own.
 func resourceName(req Request, role string) string {
-	return shorten(req.Installation+"-"+req.Stack+"-"+role, 60)
+	return scopedName(req, role, 60)
 }
 
 // nameOf is the name a role's resources share under this recipe.
@@ -309,8 +309,8 @@ func (r *recipe) nameOf(req Request, role string) string {
 	return resourceName(req, role)
 }
 
-// scopedName is the name the resources of a role share in the recipes that
-// carry the target: installation, target, stack and role. Two targets in one
+// scopedName is the name the resources of a role share: installation,
+// target, stack and role. Two targets in one
 // project or subscription stay apart, and so do two stacks on one target.
 // Clouds refuse a doubled hyphen, so one is folded, and a name that was
 // folded or cut ends with a few digits of the hash of what it was, which
