@@ -51,6 +51,7 @@ type Stack struct {
 	// Ingress changes how the application is reached, for a cluster with
 	// an ingress controller or a certificate issuer of its own.
 	Ingress *StackIngress `json:"ingress,omitempty"`
+	Egress  *StackEgress  `json:"egress,omitempty"`
 }
 
 // What `differently cloud apply` installs on every cluster: one ingress
