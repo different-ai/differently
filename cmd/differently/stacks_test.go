@@ -37,13 +37,18 @@ type fakeCluster struct {
 	helmFail string
 	failed   string // the chart version of an update that failed, as Helm keeps it
 	pending  bool   // Helm holds the release in pending-upgrade
+	// manifest is what helm get manifest prints.
+	manifest       string
+	noStorageClass bool
 	// cloud answers the cloud CLIs that toolRun is asked for; nil answers none.
 	cloud func(command string) (string, error)
 }
 
 func newFakeCluster(t *testing.T, contexts ...string) *fakeCluster {
 	t.Helper()
-	f := &fakeCluster{contexts: contexts, secrets: map[string]map[string]string{}}
+	f := &fakeCluster{contexts: contexts, secrets: map[string]map[string]string{},
+		// The chart labels nothing the way a selector would hope for.
+		manifest: "---\napiVersion: v1\nkind: Service\nmetadata:\n  name: notes\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: notes-web\n"}
 	oldLook, oldRun, oldExec, oldProgress := toolLook, toolRun, runInstallCommand, stackProgress
 	t.Cleanup(func() { toolLook, toolRun, runInstallCommand, stackProgress = oldLook, oldRun, oldExec, oldProgress })
 	stackProgress = io.Discard
@@ -87,6 +92,13 @@ func (f *fakeCluster) read(name string, args []string) (string, error) {
 		}
 		revisions = append(revisions, fmt.Sprintf(`{"chart":"notes-%s","status":"failed"}`, f.failed))
 		return "[" + strings.Join(revisions, ",") + "]", nil
+	case name == "helm" && args[0] == "get" && args[1] == "manifest":
+		return f.manifest, nil
+	case name == "kubectl" && strings.Contains(command, " get storageclass "):
+		if f.noStorageClass {
+			return `{"items":[{"metadata":{"name":"slow"}}]}`, nil
+		}
+		return `{"items":[{"metadata":{"name":"standard","annotations":{"storageclass.kubernetes.io/is-default-class":"true"}}}]}`, nil
 	case name == "helm" && args[0] == "get":
 		b, _ := json.Marshal(f.release)
 		return string(b), nil
@@ -102,7 +114,7 @@ func (f *fakeCluster) read(name string, args []string) (string, error) {
 		b, _ := json.Marshal(map[string]any{"data": data})
 		return string(b), nil
 	}
-	if f.cloud != nil && (name == "aws" || name == "gcloud") {
+	if f.cloud != nil && (name == "aws" || name == "gcloud" || name == "az") {
 		return f.cloud(command)
 	}
 	return "", fmt.Errorf("the fake cluster does not answer %q", command)
@@ -376,14 +388,69 @@ func TestAnExistingDatabaseIsReadFromItsReference(t *testing.T) {
 		t.Error("the password is in the output or a command line")
 	}
 
-	// The database moved: the Secret changes and the services restart.
-	t.Setenv("NOTES_DATABASE_URL", "mysql://notes:hunter2@db2.acme.internal:3306/notes")
-	if err := os.WriteFile(file, append(mustRead(t, file), []byte("    values: {replicas: 4}\n")...), 0o600); err != nil {
-		t.Fatal(err)
+	// The database moved, and nothing in the file changed: diff names the
+	// key, never the value, and apply restarts what the release runs.
+	t.Setenv("NOTES_DATABASE_URL", "mysql://notes:hunter3@db2.acme.internal:3306/notes")
+	out = mustCLI(t, "diff", "-f", file)
+	if !strings.Contains(out, "secret keys: DATABASE_URL changed where they come from") || strings.Contains(out, "hunter3") {
+		t.Errorf("diff after the database moved:\n%s", out)
 	}
 	mustCLI(t, "apply", "-f", file)
 	if f.restarts != 1 || !strings.Contains(f.secrets["notes/notes"]["DATABASE_URL"], "db2.acme.internal") {
 		t.Errorf("restarts %d", f.restarts)
+	}
+	// The chart's pods carry no label of the release: the restart names
+	// the workloads Helm lists.
+	restart := ""
+	for _, line := range f.ran {
+		if strings.Contains(line, " rollout restart ") {
+			restart = line
+		}
+	}
+	if !strings.HasSuffix(restart, " rollout restart deployment/notes-web") {
+		t.Errorf("restarted with %q", restart)
+	}
+	if out := mustCLI(t, "diff", "-f", file); strings.Contains(out, "stack/notes") {
+		t.Errorf("diff after the restart:\n%s", out)
+	}
+}
+
+// A cluster with no default StorageClass never creates the database's
+// disk; apply says so before it starts anything.
+func TestAContainerDatabaseWantsADefaultStorageClass(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "lab")
+	f.noStorageClass = true
+	_, _, err := runCLI(t, "", "apply", "-f", setup(t, stackFile(notesChart(t), evaluation)))
+	if err == nil || !strings.Contains(err.Error(), "the cluster has no default StorageClass") {
+		t.Fatalf("apply: %v", err)
+	}
+	if slices.Contains(f.applied, "StatefulSet notes/notes-database") || f.upgrades != 0 {
+		t.Errorf("the database or the chart was started anyway: %v", f.applied)
+	}
+}
+
+func TestVersionsAreReadFromHelmsNames(t *testing.T) {
+	for _, c := range []struct{ field, chart, want string }{
+		{"notes-1.4.2", "notes", "1.4.2"},
+		{"openwork-ee-0.18.46", "openwork-ee", "0.18.46"},
+		{"k8s-2048-1.0.0", "k8s-2048", "1.0.0"},
+		{"other-2.0.0-rc1", "notes", "2.0.0-rc1"},
+	} {
+		if got := chartVersionOf(c.field, c.chart); got != c.want {
+			t.Errorf("chartVersionOf(%q, %q) = %q, want %q", c.field, c.chart, got, c.want)
+		}
+	}
+	for _, c := range []struct {
+		version, than string
+		older         bool
+	}{
+		{"1.4.2", "1.5.0", true}, {"1.5.0", "1.5.0", false}, {"1.5.0-rc1", "1.5.0", true}, {"1.5.0", "1.5.0-rc1", false}, {"v2.0.0", "1.9.9", false},
+	} {
+		if got := olderThan(c.version, c.than); got != c.older {
+			t.Errorf("olderThan(%q, %q) = %v", c.version, c.than, got)
+		}
 	}
 }
 

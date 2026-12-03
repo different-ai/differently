@@ -26,13 +26,14 @@ type fakeCloud struct {
 	ran       []string
 	snapshots []string
 	planned   string // the rendered main file the last plan saw
+	password  string // what the cloud keeps now; it may rotate it
 }
 
 const fakePassword = "s3cret-kept-by-rds"
 
 func newFakeCloud(t *testing.T, f *fakeCluster) *fakeCloud {
 	t.Helper()
-	c := &fakeCloud{}
+	c := &fakeCloud{password: fakePassword}
 	old, oldFetch := toolRunner, fetchCertificate
 	t.Cleanup(func() { toolRunner, fetchCertificate = old, oldFetch })
 	toolRunner = c
@@ -44,6 +45,9 @@ func newFakeCloud(t *testing.T, f *fakeCluster) *fakeCloud {
 			return `{"vpcId":"vpc-0abc","clusterSecurityGroupId":"sg-0cluster","subnetIds":["subnet-0aaa","subnet-0bbb","subnet-0pub"]}`, nil
 		case strings.Contains(command, "ec2 describe-subnets"):
 			return `["subnet-0bbb","subnet-0aaa"]`, nil
+		case strings.Contains(command, "ec2 describe-instances"):
+			// A node group with its own launch template carries its own group.
+			return `["sg-0nodes","sg-0cluster","sg-0nodes"]`, nil
 		}
 		return "", fmt.Errorf("the fake cloud does not answer %q", command)
 	}
@@ -109,7 +113,7 @@ func (c *fakeCloud) Run(_ context.Context, cmd needs.Command) ([]byte, []byte, e
 		return []byte(`{"differently_tool":{"value":"tofu"},"database":{"value":{"host":"acme-notes-database.abc.eu-west-1.rds.amazonaws.com",
 			"password_secret_arn":"arn:aws:secretsmanager:eu-west-1:123456789012:secret:rds!db-1","database":"notes","username":"notes"}}}`), nil, nil
 	case has("secretsmanager get-secret-value"):
-		return []byte(`{"username":"notes","password":"` + fakePassword + `"}` + "\n"), nil, nil
+		return []byte(`{"username":"notes","password":"` + c.password + `"}` + "\n"), nil, nil
 	case has("rds create-db-snapshot"):
 		for i, a := range cmd.Args {
 			if a == "--db-snapshot-identifier" {
@@ -168,7 +172,7 @@ func TestAManagedDatabaseIsPlannedByDiffAndCreatedByApply(t *testing.T) {
 		t.Fatalf("diff changed something: %v", cloud.ran)
 	}
 	// The cluster's private subnets and its security group reach the files.
-	for _, want := range []string{"subnet-0aaa", "subnet-0bbb", "sg-0cluster", "vpc-0abc"} {
+	for _, want := range []string{"subnet-0aaa", "subnet-0bbb", "sg-0cluster", "sg-0nodes", "vpc-0abc"} {
 		if !strings.Contains(cloud.planned, want) {
 			t.Errorf("the rendered files lack %s", want)
 		}
@@ -207,6 +211,31 @@ func TestAManagedDatabaseIsPlannedByDiffAndCreatedByApply(t *testing.T) {
 	mustCLI(t, "apply", "-f", file)
 	if cloud.did("tofu apply") != applies {
 		t.Error("applying again ran the tool's apply")
+	}
+
+	// The cloud rotates the password: diff names the key, apply writes the
+	// new connection and restarts the services, and neither shows it.
+	cloud.mu.Lock()
+	cloud.password = "rotated-by-rds"
+	cloud.mu.Unlock()
+	out = mustCLI(t, "diff", "-f", file)
+	if !strings.Contains(out, "secret keys: DATABASE_URL changed where they come from") {
+		t.Errorf("diff after a rotation:\n%s", out)
+	}
+	out, errOut, err = runCLI(t, "", "apply", "-f", file)
+	if err != nil {
+		t.Fatalf("apply after a rotation: %v\n%s", err, errOut)
+	}
+	if got := f.secrets["notes/notes"]["DATABASE_URL"]; !strings.Contains(got, "rotated-by-rds") || f.restarts != 1 {
+		t.Errorf("the rotated password did not reach the Secret, or nothing restarted (%d)", f.restarts)
+	}
+	for _, text := range append([]string{out, errOut}, f.ran...) {
+		if strings.Contains(text, "rotated-by-rds") {
+			t.Fatalf("the rotated password leaked: %s", text)
+		}
+	}
+	if cloud.did("tofu apply") != applies {
+		t.Error("a rotation ran the tool's apply")
 	}
 }
 

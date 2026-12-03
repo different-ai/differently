@@ -121,7 +121,7 @@ func readNeeds(ctx context.Context, m *manifest.Manifest, file, name, version st
 		engine: &needs.Engine{CacheDir: cache, Run: toolRunner, Tool: cliTerraformTool(), Progress: stackProgress},
 		req: needs.Request{
 			Installation: m.Installation, Stack: name, StackVersion: version, Profile: dep.Profile,
-			Target: needs.Target{Name: target.Name, Cloud: target.Cloud, Account: target.Account, Location: target.Location, CLIProfile: target.Profile},
+			Target: needs.Target{Name: target.Name, Cloud: target.Cloud, Account: target.Account, Location: target.Location, CLIProfile: target.Profile, ResourceGroup: target.ResourceGroup},
 			Needs:  map[string]needs.Need{},
 		},
 		words: map[string]string{},
@@ -177,8 +177,8 @@ func (n *stackNeeds) details() (lines []string, refused error) {
 }
 
 // apply creates or changes what the needs ask for, and returns each need's
-// connection with its password read from where the cloud keeps it. wants
-// says which needs' certificate bundle the chart asks for.
+// connection with its password read from where the cloud keeps it.
+// wantsCertificate says which needs' certificate bundle the chart asks for.
 func (n *stackNeeds) apply(ctx context.Context, say func(string, ...any), wantsCertificate map[string]bool) (map[string]chart.Connection, error) {
 	plan, err := n.engine.Plan(ctx, n.req, needs.PlanOptions{CreateState: true})
 	if err != nil {
@@ -194,6 +194,13 @@ func (n *stackNeeds) apply(ctx context.Context, say func(string, ...any), wantsC
 			return nil, err
 		}
 	}
+	return n.connections(ctx, wantsCertificate)
+}
+
+// connections reads each need's connection from what the tool created, and
+// its password from where the cloud keeps it. It changes nothing, and it
+// reads the password again each time: the cloud may have rotated it.
+func (n *stackNeeds) connections(ctx context.Context, wantsCertificate map[string]bool) (map[string]chart.Connection, error) {
 	outputs, err := n.engine.Outputs(ctx, n.req)
 	if err != nil {
 		return nil, err
@@ -217,6 +224,21 @@ func (n *stackNeeds) apply(ctx context.Context, say func(string, ...any), wantsC
 	return connections, nil
 }
 
+// exists reports whether the managed needs are created and as the file
+// asks: nothing left for the tool to change.
+func (n *stackNeeds) exists() bool { return n != nil && n.plan.Empty() }
+
+// creates reports whether the plan creates the need's own resource: the
+// database is not there yet.
+func (n *stackNeeds) creates(role string) bool {
+	for _, c := range n.plan.Changes {
+		if c.Role == role && c.Primary && c.Action == needs.ActionCreate {
+			return true
+		}
+	}
+	return false
+}
+
 // snapshot takes a snapshot of each managed database before a migration and
 // returns their names by need.
 func (n *stackNeeds) snapshot(ctx context.Context, say func(string, ...any)) (map[string]string, error) {
@@ -225,6 +247,9 @@ func (n *stackNeeds) snapshot(ctx context.Context, say func(string, ...any)) (ma
 	for _, r := range n.res.Needs {
 		if r.Provider != needs.ProviderManaged || (r.Type != "mysql" && r.Type != "postgres") {
 			continue
+		}
+		if n.creates(r.Role) {
+			continue // not there yet: nothing to keep
 		}
 		say("Taking a snapshot of the %s before the migration", r.Role)
 		name, err := n.engine.Snapshot(ctx, n.req, r.Role, stamp)
@@ -273,7 +298,21 @@ func stackNetwork(ctx context.Context, cluster string, t infraTarget) (needs.Net
 		if len(subnets) < 2 {
 			return needs.Network{}, fmt.Errorf("the cluster's network %s has %d private subnets (tagged kubernetes.io/role/internal-elb=1) and a managed database needs two, in two zones", vpc.VpcID, len(subnets))
 		}
-		return needs.Network{ID: vpc.VpcID, PrivateSubnets: subnets, ClientSecurityGroups: []string{vpc.ClusterSecurityGroupID}}, nil
+		// Every group a node carries is let in: the cluster's own, and the
+		// ones a node group with its own launch template has instead.
+		raw, err = toolRun(ctx, "aws", awsArgs(t, "ec2", "describe-instances",
+			"--filters", "Name=vpc-id,Values="+vpc.VpcID, "Name=tag:kubernetes.io/cluster/"+cluster+",Values=owned,shared", "Name=instance-state-name,Values=pending,running",
+			"--query", "Reservations[].Instances[].SecurityGroups[].GroupId", "--output", "json")...)
+		if err != nil {
+			return needs.Network{}, errors.New(infraAWSProblem(err))
+		}
+		var onNodes []string
+		if json.Unmarshal([]byte(raw), &onNodes) != nil {
+			return needs.Network{}, fmt.Errorf("aws did not list the security groups of the nodes of %s", cluster)
+		}
+		groups := append([]string{vpc.ClusterSecurityGroupID}, onNodes...)
+		slices.Sort(groups)
+		return needs.Network{ID: vpc.VpcID, PrivateSubnets: subnets, ClientSecurityGroups: slices.Compact(groups)}, nil
 	case "gcp":
 		raw, err := toolRun(ctx, "gcloud", "container", "clusters", "describe", cluster, "--location="+t.Location, "--project="+t.Account,
 			"--format=json(networkConfig.network,networkConfig.subnetwork)")
@@ -290,6 +329,26 @@ func stackNetwork(ctx context.Context, cluster string, t infraTarget) (needs.Net
 			return needs.Network{}, fmt.Errorf("gcloud did not say which network the cluster %s is in", cluster)
 		}
 		return needs.Network{ID: described.NetworkConfig.Network, PrivateSubnets: []string{described.NetworkConfig.Subnetwork}}, nil
+	case "azure":
+		if t.ResourceGroup == "" {
+			return needs.Network{}, fmt.Errorf("target %s names no resourceGroup, and a managed need on Azure is created in one", t.Name)
+		}
+		raw, err := toolRun(ctx, "az", "aks", "show", "--name", cluster, "--resource-group", t.ResourceGroup, "--subscription", t.Account,
+			"--query", "agentPoolProfiles[0].vnetSubnetId", "--output", "tsv")
+		if err != nil {
+			if infraNotFound(err) {
+				return needs.Network{}, fmt.Errorf("there is no AKS cluster %s in resource group %s. %s", cluster, t.ResourceGroup, first)
+			}
+			return needs.Network{}, fmt.Errorf("az could not read the cluster %s: %s", cluster, toolProblem(err))
+		}
+		// The private endpoint takes an address in the nodes' subnet, in the
+		// virtual network that subnet belongs to.
+		subnet := strings.TrimSpace(raw)
+		network, _, found := strings.Cut(subnet, "/subnets/")
+		if !found {
+			return needs.Network{}, fmt.Errorf("the cluster %s runs in a network AKS manages, and a managed need joins a virtual network of your own: create the cluster with its own subnet", cluster)
+		}
+		return needs.Network{ID: network, PrivateSubnets: []string{subnet}}, nil
 	}
 	// No recipe exists for other clouds; the engine says so.
 	return needs.Network{}, nil

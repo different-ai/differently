@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Status | Built: `differently diff` and `differently apply` deploy a stack from a chart that meets [the chart contract](chart-contract.md), with its database in a container in the cluster, one you already run, or one the cloud's own service runs (MySQL on AWS and Google Cloud, Redis on AWS), with a snapshot before each update. Not built: sandboxes for the application and removing a stack. [The list](#what-is-not-built). |
-| Checked on | A real Kubernetes cluster (kind 1.37, Helm 4.2.3) on 2026-12-02 and in CI, with `make stacks-check`: install, repeat, value change, update, a failed migration, a refused update and an existing database. The chart was a test chart of public images. **A database on a cloud was tested only against fakes** of the Terraform tool and the AWS CLI: nothing was created in a real account from `differently apply`. OpenWork's own chart has not been deployed this way: its images are private. |
+| Status | Built: `differently diff` and `differently apply` deploy a stack from a chart that meets [the chart contract](chart-contract.md), with its database in a container in the cluster, one you already run, or one the cloud's own service runs (MySQL on AWS, Google Cloud and Azure, Redis on AWS), with a snapshot before each update. Not built: sandboxes for the application and removing a stack. [The list](#what-is-not-built). |
+| Checked on | A real Kubernetes cluster (kind 1.37, Helm 4.2.3) on 2026-12-02 and in CI, with `make stacks-check`: install, repeat, value change, update, a failed migration, a refused update and an existing database. The chart was a test chart of public images. **A database on a cloud was tested only against fakes** of the Terraform tool and the AWS CLI: nothing was created in a real account from `differently apply`, and reading the network of a Google Cloud or Azure cluster has no test at all. OpenWork's own chart has not been deployed this way: its images are private. |
 
 A **stack** is an application that runs beside the sandboxes: its services,
 its database and its secrets. It arrives as a Helm chart. You add a few
@@ -53,19 +53,31 @@ For each stack, in this order:
    with the version to go through first.
 3. **Creates the namespace**, named after the stack unless you say
    otherwise.
-4. **Gives each need a connection.** See [needs](#needs). What the cloud
+4. **Takes a snapshot** of a database the cloud runs, when this is an update
+   to another version and the profile is not `evaluation`. It comes before
+   anything else of the update touches the database.
+5. **Gives each need a connection.** See [needs](#needs). What the cloud
    has to create is applied here, with the plan `diff` showed.
-5. **Writes one Kubernetes Secret**, named after the stack: values it
+6. **Writes one Kubernetes Secret**, named after the stack: values it
    generates, each need's connection, and what you supplied.
-6. **Takes a snapshot** of a database the cloud runs, when this is an update
-   to another version and the profile is not `evaluation`.
 7. **Runs `helm upgrade --install --wait`.** The chart's migration runs
    first, as its `pre-upgrade` hook, and the services roll after it.
 8. **Restarts the services** if the Secret changed under a running release,
-   because pods read a Secret only when they start.
+   because pods read a Secret only when they start. It restarts the
+   Deployments, StatefulSets and DaemonSets Helm lists for the release.
 
 Applying the same file again changes nothing: a generated value is made once
 and kept, so the Secret is the same and Helm is not run.
+
+A value that changes where it comes from is noticed without a change to the
+file: a password the cloud rotated, a database you moved, the variable
+behind a supplied key. `diff` reads each source, compares it with the
+Secret, and names the key, never the value:
+
+```text
+~ stack/notes
+    secret keys: DATABASE_URL changed where they come from; the services restart to read them
+```
 
 ## The entry
 
@@ -94,7 +106,7 @@ The chart's description lists them; the entry says how each is met.
 
 | How | In the entry | What happens |
 |---|---|---|
-| A container in the cluster | `provider: container`, or nothing with the `evaluation` profile | Differently runs MySQL 8.4 or Redis 7 in the stack's namespace: one pod, a 10 GiB disk for MySQL, no backups. The password is generated once and kept in the Secret `<stack>-<need>`. Refused for a database outside `evaluation`. |
+| A container in the cluster | `provider: container`, or nothing with the `evaluation` profile | Differently runs MySQL 8.4 or Redis 7 in the stack's namespace: one pod, a 10 GiB disk for MySQL, no backups. The disk comes from the cluster's default StorageClass, and `apply` refuses a cluster that has none. The password is generated once and kept in the Secret `<stack>-<need>`. Refused for a database outside `evaluation`. |
 | One you already run | `existing: env:NAME` | The variable holds the connection as a URL, such as `mysql://user:password@host:3306/name`. Nothing is created. `file:/path` works the same. |
 | The cloud's own service | `provider: managed`, or nothing with `small` and `production` | Differently writes Terraform for it and runs `tofu` or `terraform`. See [a database on your cloud](#a-database-on-your-cloud). |
 
@@ -108,9 +120,10 @@ the profile requires it. Its Secret keys are then written empty.
 ## A database on your cloud
 
 With the `small` or `production` profile, a need is met by the cloud's own
-service on the stack's `target`: Amazon RDS for MySQL or Cloud SQL for
-MySQL, and ElastiCache for Redis on AWS. There is no recipe yet for Azure,
-for PostgreSQL, or for Redis on Google Cloud; `diff` says so.
+service on the stack's `target`: Amazon RDS for MySQL, Cloud SQL for MySQL
+or Azure Database for MySQL, and ElastiCache for Redis on AWS. There is no
+recipe yet for PostgreSQL, or for Redis on Google Cloud and Azure; `diff`
+says so.
 
 ```text
 + stack/notes
@@ -133,9 +146,26 @@ the cloud keeps it (Secrets Manager, Secret Manager), and writes the
 connection into the stack's Secret. The password is never in the setup
 file, the generated files, a chart value or the output.
 
-The database joins the cluster's own network: `apply` reads the cluster's
-private subnets and security group from the cloud, so the target's cluster
-must exist first (`differently cloud apply`).
+The database joins the cluster's own network, so the target's cluster must
+exist first (`differently cloud apply`). `diff` reads that network from the
+cloud:
+
+| Cloud | What is read | With |
+|---|---|---|
+| AWS | The cluster's VPC, its private subnets (tagged `kubernetes.io/role/internal-elb=1`, at least two), the cluster security group and every security group on the cluster's nodes. Each group is let in on the database's port. | `aws eks describe-cluster`, `aws ec2 describe-subnets`, `aws ec2 describe-instances` |
+| Google Cloud | The cluster's network and subnet. | `gcloud container clusters describe` |
+| Azure | The subnet of the cluster's first node pool and its virtual network; the target must name its `resourceGroup`. A cluster in a network AKS manages itself is refused. | `az aks show` |
+
+On Google Cloud, kubectl and Helm reach the cluster through
+`gke-gcloud-auth-plugin`; `diff` says how to install it when it is missing.
+
+**Encrypted connections.** A managed database may require TLS. The
+connection URL Differently writes carries no TLS parameter, because each
+driver spells it differently. A chart whose application needs to be told
+reads the need's `tls` field into a chart value and, for the certificate
+authority, `caCertificate` into a Secret key
+([the forms](chart-contract.md#6-the-description-file-says-the-rest)). A
+managed cache that requires TLS is given as `rediss://`.
 
 Change it with the entry's `needs.<name>`: `size`, `storageGiB`,
 `backupDays`, `highAvailability`, `deletionProtection`,
@@ -186,7 +216,8 @@ applying clears the failed update.
 
 | Not built | What happens today |
 |---|---|
-| A managed need on Azure, PostgreSQL anywhere, Redis on Google Cloud | `diff` says there is no recipe. Use `existing:`. |
+| PostgreSQL anywhere, Redis on Google Cloud and Azure | `diff` says there is no recipe. Use `existing:`. |
+| The Entra tenant of an Azure target | The Azure CLI's current tenant is used. |
 | Sandboxes for the application (a need of type `sandboxes`): its organization, project and key | `apply` refuses the stack. |
 | A snapshot of a database you run or a container | None is taken. |
 | Removing a stack | Taking a stack out of the file removes nothing. `helm uninstall` it yourself; the namespace, the Secret, an in-cluster database's disk and whatever was created on the cloud stay until you delete them. |
