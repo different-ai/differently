@@ -7,7 +7,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -139,13 +138,4 @@ func (r *Resource) request(ctx context.Context, method, url, contentType string,
 		return nil, fmt.Errorf("%s %s: %w", method, req.URL.Host, err)
 	}
 	return resp, nil
-}
-
-func jsonBody(value any) io.Reader {
-	// Used only with JSON wire structs, strings, booleans, and slices.
-	b, err := json.Marshal(value)
-	if err != nil {
-		panic(err)
-	}
-	return bytes.NewReader(b)
 }

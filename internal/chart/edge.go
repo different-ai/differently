@@ -28,16 +28,20 @@ type DurableObject struct {
 }
 
 type Vercel struct {
-	TeamID    string `json:"teamId"`
-	ProjectID string `json:"projectId"`
-	Token     string `json:"token"`
-	Source    string `json:"source"`
+	// ProductionDomain opts into the dedicated project's production target.
+	// Empty deploys a preview.
+	ProductionDomain string `json:"productionDomain,omitempty"`
+	TeamID           string `json:"teamId"`
+	ProjectID        string `json:"projectId"`
+	Token            string `json:"token"`
+	Source           string `json:"source"`
 }
 
 var (
 	cfAccountID     = regexp.MustCompile(`^[0-9a-fA-F]{32}$`)
 	vercelTeamID    = regexp.MustCompile(`^team_[A-Za-z0-9]+$`)
 	vercelProjectID = regexp.MustCompile(`^prj_[A-Za-z0-9]+$`)
+	edgeHostname    = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
 	jsIdentifier    = regexp.MustCompile(`^[a-zA-Z_$][a-zA-Z0-9_$]*$`)
 )
 
@@ -79,13 +83,23 @@ func (n StackNeed) edgeProvider(kind string) (string, error) {
 		if !vercelTeamID.MatchString(v.TeamID) || !vercelProjectID.MatchString(v.ProjectID) {
 			return "", fmt.Errorf("vercel.teamId and vercel.projectId must be team_ and prj_ IDs")
 		}
+		if v.ProductionDomain != "" && !IsEndpointHost(v.ProductionDomain) {
+			return "", fmt.Errorf("vercel.productionDomain must be the verified production hostname alone")
+		}
 		how, source, token = "vercel", v.Source, v.Token
 	}
 	if !strings.HasSuffix(source, ".js") && !strings.HasSuffix(source, ".mjs") {
 		return "", fmt.Errorf("%s.source must name a .js or .mjs module beside the setup file", how)
 	}
-	if !IsReference(token) || strings.HasPrefix(token, "secret:") {
+	if !edgeTokenRef(token) {
 		return "", fmt.Errorf("%s.token must be a credential reference (env:NAME or file:/path)", how)
 	}
 	return how, nil
 }
+
+func edgeTokenRef(s string) bool {
+	return IsReference(s) && !strings.HasPrefix(s, "secret:")
+}
+
+// IsEndpointHost accepts a DNS hostname without a scheme, credentials or path.
+func IsEndpointHost(s string) bool { return len(s) <= 253 && edgeHostname.MatchString(s) }

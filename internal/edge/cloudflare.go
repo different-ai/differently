@@ -220,13 +220,17 @@ func (r *Resource) uploadWorker(ctx context.Context, script, owner string, tags 
 			meta["migrations"] = map[string]any{"new_tag": "differently-v1", "new_sqlite_classes": []string{obj.ClassName}}
 		}
 	}
+	metadata, err := json.Marshal(meta)
+	if err != nil {
+		return err
+	}
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
 	for _, part := range []struct {
 		name, kind string
 		content    io.Reader
 	}{
-		{"metadata", "application/json", jsonBody(meta)}, {"worker.mjs", "application/javascript+module", bytes.NewReader(r.source)},
+		{"metadata", "application/json", bytes.NewReader(metadata)}, {"worker.mjs", "application/javascript+module", bytes.NewReader(r.source)},
 	} {
 		h := textproto.MIMEHeader{}
 		h.Set("Content-Disposition", mime.FormatMediaType("form-data", map[string]string{"name": part.name, "filename": part.name}))

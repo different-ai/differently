@@ -1,6 +1,7 @@
 package edge
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -11,6 +12,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/different-ai/differently/internal/chart"
 )
 
 const vercelAPI = "https://api.vercel.com"
@@ -19,6 +22,7 @@ type deployment struct {
 	ID         string
 	UID        string // v7 list responses
 	ReadyState string
+	Target     string
 	URL        string
 	Meta       map[string]string
 }
@@ -31,7 +35,7 @@ func (r *Resource) vercel(ctx context.Context, method, path string, q url.Values
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("Vercel %s %s: HTTP %d", method, path, resp.StatusCode)
+		return &vercelHTTPError{Method: method, Path: path, Status: resp.StatusCode}
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(out); err != nil {
 		return fmt.Errorf("Vercel %s %s returned an invalid response", method, path)
@@ -41,11 +45,11 @@ func (r *Resource) vercel(ctx context.Context, method, path string, q url.Values
 
 func (r *Resource) function(ctx context.Context, apply bool) (Status, error) {
 	v := r.settings.Vercel
-	var project struct {
-		ID, AccountID, Name                                                     string
-		Framework, RootDirectory, BuildCommand, InstallCommand, OutputDirectory string
-	}
+	var project vercelProject
 	if err := r.vercel(ctx, "GET", "/v9/projects/"+v.ProjectID, url.Values{}, nil, &project); err != nil {
+		if v.ProductionDomain != "" {
+			return Status{}, fmt.Errorf("read dedicated production project %s (set its ID in projectId): %w", r.resourceName(v.TeamID), err)
+		}
 		return Status{}, fmt.Errorf("read function project: %w", err)
 	}
 	if project.ID != v.ProjectID || project.AccountID != v.TeamID || project.Name == "" {
@@ -56,35 +60,69 @@ func (r *Resource) function(ctx context.Context, apply bool) (Status, error) {
 	}
 	owner := r.resourceName(v.TeamID + "/" + v.ProjectID)
 	rev := owner + "-" + digest(r.source)
-	q := url.Values{"projectId": {v.ProjectID}, "meta-differentlyRevision": {rev}, "limit": {"1"}}
+	mode := "preview"
+	q := url.Values{"projectId": {v.ProjectID}, "meta-differentlyRevision": {rev}, "limit": {"1"}, "target": {"preview"}}
+	st := Status{Target: "Vercel preview function in " + project.Name + " (" + v.TeamID + "/" + v.ProjectID + ")"}
+	if v.ProductionDomain != "" {
+		mode = "production"
+		domains, err := r.checkProductionProject(ctx, project, owner)
+		if err != nil {
+			return st, err
+		}
+		st.Target = "Vercel production function at " + v.ProductionDomain + " in dedicated project " + project.Name + " (" + v.TeamID + "/" + v.ProjectID + "), production domains " + strings.Join(domains, ", ")
+		// Include the newest attempt even if someone else made it or it
+		// predates a source change. Reverting source still needs a rollout.
+		q.Del("meta-differentlyRevision")
+		q.Set("target", mode)
+	}
 	var list struct{ Deployments []deployment }
 	if err := r.vercel(ctx, "GET", "/v7/deployments", q, nil, &list); err != nil {
-		return Status{}, fmt.Errorf("list matching previews: %w", err)
+		return st, fmt.Errorf("list %s deployments: %w", mode, err)
 	}
-	st := Status{Target: "Vercel preview function in " + project.Name + " (" + v.TeamID + "/" + v.ProjectID + ")"}
 	var dep deployment
 	if len(list.Deployments) != 0 {
 		dep = list.Deployments[0]
-		if dep.Meta["differentlyRevision"] != rev {
-			return st, errors.New("Vercel returned a deployment outside this need's revision")
-		}
 		if dep.ID == "" {
 			dep.ID = dep.UID
 		}
+		if !deploymentID.MatchString(dep.ID) {
+			return st, errors.New("Vercel returned an invalid deployment ID")
+		}
+		if mode == "production" {
+			if dep.Target != "production" || dep.Meta["differentlyOwner"] != owner {
+				return st, errors.New("latest production deployment belongs to another publisher; use an empty dedicated project")
+			}
+			if dep.Meta["differentlyRevision"] != rev && building(dep.ReadyState) {
+				return st, fmt.Errorf("production deployment %s is still %s; let it finish before deploying different source", dep.ID, dep.ReadyState)
+			}
+		} else if dep.Meta["differentlyRevision"] != rev || dep.Target == "production" {
+			return st, errors.New("Vercel returned a deployment outside this preview revision")
+		}
 	}
-	create := len(list.Deployments) == 0
+	create := dep.ID == "" || dep.Meta["differentlyRevision"] != rev
 	switch {
 	case create:
-		st.Change = "deploy preview from " + v.Source + " (" + digest(r.source)[:12] + ")"
+		st.Change = "deploy " + mode + " from " + v.Source + " (" + digest(r.source)[:12] + ")"
 	case dep.ReadyState == "READY":
-		var err error
-		st.URL, err = functionURL(dep.URL)
-		return st, err
+		if mode == "preview" {
+			var err error
+			st.URL, err = functionURL(dep.URL)
+			return st, err
+		}
+		live, err := r.productionServing(ctx, dep.ID, owner)
+		if err != nil {
+			return st, err
+		}
+		if live {
+			st.URL, err = functionURL(v.ProductionDomain)
+			return st, err
+		}
+		st.Change = "wait for " + v.ProductionDomain + " to serve " + dep.ID
 	case dep.ReadyState == "ERROR" || dep.ReadyState == "CANCELED":
 		create = true
-		st.Change = fmt.Sprintf("retry %s preview %s", dep.ReadyState, dep.ID)
+		st.Change = fmt.Sprintf("retry %s %s %s", dep.ReadyState, mode, dep.ID)
 	case building(dep.ReadyState):
-		st.Change = "wait for " + dep.ReadyState + " preview " + dep.ID
+		st.Change = "wait for " + dep.ReadyState + " " + mode + " " + dep.ID
 	default:
 		return st, fmt.Errorf("unexpected Vercel deployment state %q", dep.ReadyState)
 	}
@@ -93,7 +131,7 @@ func (r *Resource) function(ctx context.Context, apply bool) (Status, error) {
 	}
 	if create {
 		query := url.Values{"skipAutoDetectionConfirmation": {"1"}}
-		if dep.ID != "" {
+		if dep.ID != "" || mode == "production" {
 			query.Set("forceNew", "1")
 		}
 		// An explicit project ID and team scope prevent project discovery or
@@ -107,12 +145,20 @@ func (r *Resource) function(ctx context.Context, apply bool) (Status, error) {
 				{"file": "package.json", "data": fmt.Sprintf(`{"name":%q,"private":true,"type":"module"}`, owner)},
 			},
 		}
+		if mode == "production" {
+			payload["target"] = "production"
+			payload["meta"] = map[string]string{"differentlyRevision": rev, "differentlyOwner": owner}
+		}
+		body, err := json.Marshal(payload)
+		if err != nil {
+			return st, err
+		}
 		dep = deployment{}
-		if err := r.vercel(ctx, "POST", "/v13/deployments", query, jsonBody(payload), &dep); err != nil {
-			return st, fmt.Errorf("create function preview: %w", err)
+		if err := r.vercel(ctx, "POST", "/v13/deployments", query, bytes.NewReader(body), &dep); err != nil {
+			return st, fmt.Errorf("create %s deployment: %w", mode, err)
 		}
 	}
-	endpoint, err := r.waitFunction(ctx, dep)
+	endpoint, err := r.waitFunction(ctx, dep, owner)
 	st.URL = endpoint
 	return st, err
 }
@@ -126,17 +172,16 @@ func building(state string) bool {
 }
 
 var deploymentID = regexp.MustCompile(`^dpl_[A-Za-z0-9]+$`)
-var deploymentHost = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
 
 func functionURL(host string) (string, error) {
 	// Vercel also supports team-specific deployment URL suffixes.
-	if !deploymentHost.MatchString(host) {
+	if !chart.IsEndpointHost(host) {
 		return "", errors.New("Vercel returned no valid deployment hostname")
 	}
 	return "https://" + host + "/api/function", nil
 }
 
-func (r *Resource) waitFunction(ctx context.Context, dep deployment) (string, error) {
+func (r *Resource) waitFunction(ctx context.Context, dep deployment, owner string) (string, error) {
 	id := dep.ID
 	if !deploymentID.MatchString(id) {
 		return "", errors.New("Vercel returned an invalid deployment ID")
@@ -146,6 +191,21 @@ func (r *Resource) waitFunction(ctx context.Context, dep deployment) (string, er
 	for {
 		switch {
 		case dep.ReadyState == "READY":
+			if domain := r.settings.Vercel.ProductionDomain; domain != "" {
+				live, err := r.productionServing(ctx, id, owner)
+				if err != nil {
+					return "", err
+				}
+				if live {
+					return functionURL(domain)
+				}
+				select {
+				case <-ctx.Done():
+					return "", fmt.Errorf("deployment %s is ready but %s has not switched to it: %w", id, domain, ctx.Err())
+				case <-time.After(2 * time.Second):
+					continue
+				}
+			}
 			return functionURL(dep.URL)
 		case !building(dep.ReadyState):
 			return "", fmt.Errorf("Vercel deployment %s is %s; inspect its build log before retrying", id, strings.ToLower(dep.ReadyState))

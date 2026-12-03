@@ -54,3 +54,13 @@ needs:
 		t.Fatalf("unsafe token validation: %s", problems)
 	}
 }
+
+func TestEdgeProviderTokensAreReferencesBeforeConfigCanPrintThem(t *testing.T) {
+	for _, provider := range []string{"cloudflare", "vercel"} {
+		var n StackNeed
+		err := yaml.UnmarshalStrict([]byte(provider+": {token: private-test-value}"), &n)
+		if err == nil || !strings.Contains(err.Error(), provider+".token") || strings.Contains(err.Error(), "private-test-value") {
+			t.Fatalf("%s token validation: %v", provider, err)
+		}
+	}
+}

@@ -18,6 +18,8 @@ stacks:
           projectId: prj_example
           token: env:VERCEL_TOKEN
           source: greeting.mjs
+          # Opt in only on the dedicated project that diff identifies.
+          # productionDomain: your-verified-production-host.vercel.app
     # For a protected Vercel preview, supply its automation bypass secret.
     # secrets:
     #   VERCEL_BYPASS: env:VERCEL_AUTOMATION_BYPASS_SECRET

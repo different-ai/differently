@@ -153,6 +153,14 @@ func (n *StackNeed) UnmarshalJSON(b []byte) error {
 	if err := dec.Decode(&raw); err != nil {
 		return err
 	}
+	// The manifest can be printed or exported before a chart is fetched.
+	// Reject literal provider tokens as soon as a stack is decoded.
+	if raw.Cloudflare != nil && !edgeTokenRef(raw.Cloudflare.Token) {
+		return fmt.Errorf("cloudflare.token must be a credential reference (env:NAME or file:/path)")
+	}
+	if raw.Vercel != nil && !edgeTokenRef(raw.Vercel.Token) {
+		return fmt.Errorf("vercel.token must be a credential reference (env:NAME or file:/path)")
+	}
 	*n = StackNeed(raw.plain)
 	n.Existing, n.Bucket = "", nil
 	switch e := bytes.TrimSpace(raw.Existing); {
