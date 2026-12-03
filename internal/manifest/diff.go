@@ -70,6 +70,9 @@ func (m *Manifest) Resources() map[string]map[string]string {
 	for n, v := range m.Organizations {
 		add("organization/"+n, v)
 	}
+	for n, v := range m.Stacks {
+		add("stack/"+n, v)
+	}
 	return out
 }
 

@@ -157,6 +157,26 @@ that covers it, and say in the PR what did not run.
   snapshots across providers, [docs/guides/baselines.md](docs/guides/baselines.md)
   (`templates[].images`, `differently templates`, `differently capabilities`).
   An answer there must say where Differently stops, and match the code.
+- Applications from a chart: `internal/chart` (the description `stack.yaml`
+  and the six checks of [the chart contract](docs/stacks/chart-contract.md)),
+  `cmd/differently/chart.go` (`differently chart check`), `examples/stacks`
+  (the conforming `notes` chart the tests render with the real Helm, and
+  OpenWork's description and its whole setup file). A check added to the
+  code goes on the contract page too, with what it cannot see.
+  `internal/chart/deploy.go` turns a `stacks` entry and a description into
+  what to deploy (`Plan`, `HelmValues`, `SecretData`), `incluster.go` is the
+  MySQL or Redis Differently runs for a trial, and `cmd/differently/stacks.go`
+  is what `diff` and `apply` do with them: it runs `helm` and `kubectl`
+  through `toolRun` and `runInstallCommand`, which the tests replace with a
+  fake cluster (`stacks_test.go`). `stack_needs.go` asks `internal/needs` for
+  a stack's managed needs (the plan in `diff`, apply, outputs, the password,
+  the snapshot before an update) and reads the cluster's network from the
+  cloud; its tests replace `toolRunner` with a fake tool and cloud. No secret value may reach a detail line,
+  a chart value or an error. `make stacks-check` (`test/stacks/check.sh`,
+  CI's `a stack on a kind cluster`) runs the same on a real cluster with the
+  chart in `test/stacks/hello`; run it after a change to the deploy path,
+  because the fake answers what the code asks and real Helm may not
+  ([guide](docs/stacks/deploy.md)).
 - Templates: the config file's (`config.Templates`) and those set through
   the API (`internal/server/templates.go`, stored by `internal/store`) are
   one list, `scheduler.Templates`. The config file wins a shared name, and

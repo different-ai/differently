@@ -1,0 +1,39 @@
+{{/* Connects to the database it is given and records the chart version. */}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-migrate
+  annotations:
+    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: {{ if .Values.failMigration }}0{{ else }}4{{ end }}
+  activeDeadlineSeconds: 300
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: migrate
+          image: {{ .Values.image.migrate | quote }}
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "secret.existingSecret is required" .Values.secret.existingSecret }}
+                  key: DATABASE_URL
+          command:
+            - sh
+            - -ec
+            - |
+              {{- if .Values.failMigration }}
+              echo "failMigration is set: this migration fails on purpose"; exit 1
+              {{- end }}
+              rest=${DATABASE_URL#mysql://}
+              creds=${rest%%@*}; where=${rest#*@}
+              user=${creds%%:*}; pass=${creds#*:}
+              hostport=${where%%/*}; db=${where#*/}
+              host=${hostport%%:*}; port=${hostport#*:}
+              mysql -h "$host" -P "$port" -u "$user" -p"$pass" "$db" -e "
+                CREATE TABLE IF NOT EXISTS migrations (version VARCHAR(32) PRIMARY KEY, at TIMESTAMP DEFAULT CURRENT_TIMESTAMP);
+                INSERT IGNORE INTO migrations (version) VALUES ('{{ .Chart.Version }}');
+                SELECT version FROM migrations ORDER BY at;"

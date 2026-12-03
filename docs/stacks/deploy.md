@@ -1,0 +1,417 @@
+# Deploy an application from its chart
+
+| | |
+|---|---|
+| Status | Built: `differently diff` and `differently apply` deploy a stack from a chart that meets [the chart contract](chart-contract.md), with its database in a container in the cluster, one you already run, or one the cloud's own service runs (MySQL on AWS, Google Cloud and Azure, Redis on AWS), with a snapshot before each update. Not built: sandboxes for the application and removing a stack. [The list](#what-is-not-built). |
+| Checked on | A real Kubernetes cluster (kind 1.37, Helm 4.2.3) on 2026-12-02 and in CI, with `make stacks-check`: install, repeat, value change, update, a failed migration, a refused update and an existing database. The chart was a test chart of public images. **A database on a cloud was tested only against fakes** of the Terraform tool and the AWS CLI: nothing was created in a real account from `differently apply`, and reading the network of a Google Cloud or Azure cluster has no test at all. A private registry was tested against a fake of Helm's sign-in and pull only, and the ingress values against a fake cluster: no certificate was issued and no name was served. OpenWork's own chart has not been deployed this way. |
+
+A **stack** is an application that runs beside the sandboxes: its services,
+its database and its secrets. It arrives as a Helm chart. You add a few
+lines to the [setup file](../guides/setup-file.md), and `differently apply`
+does the rest in a fixed order.
+
+```yaml
+stacks:
+  notes:
+    release: oci://registry.example.com/charts/notes
+    version: 1.4.2
+    target: gcp-prod
+    profile: evaluation
+    inputs:
+      address: notes.acme.com
+```
+
+```text
+$ differently diff
++ stack/notes
+    chart oci://registry.example.com/charts/notes 1.4.2 on kubectl context gke_acme-prod_us-central1_differently, namespace notes
+    profile evaluation
+    database: mysql 8.4 in a container in the cluster, for trying the application out: one pod, no backups
+    Secret notes: 3 keys (2 generated once and kept, 1 from a need's connection)
+    values.mysql.enabled = false
+    values.publicUrl = https://notes.acme.com
+    values.secret.existingSecret = notes
+1 to apply.
+```
+
+`diff` reads the chart, the cluster and the Secret's key names. It changes
+nothing and prints no secret value.
+
+You need `helm` and `kubectl` installed, and kubectl connected to the
+cluster. A database on a cloud also needs `tofu` or `terraform`, and that
+cloud's CLI signed in. `differently tools` says whether Helm is there and
+`differently tools install helm` shows how to install it.
+
+## What apply does
+
+For each stack, in this order:
+
+1. **Checks the chart** against the [contract](chart-contract.md). A chart
+   that does not meet it is not deployed, and `diff` lists what is missing.
+2. **Checks the update is allowed.** A chart says the oldest version it
+   takes updates from (`update.from`). An older installation is refused,
+   with the version to go through first. Going back to an older version is
+   refused when the chart says its migration cannot be undone.
+3. **Creates the namespace**, named after the stack unless you say
+   otherwise.
+4. **Takes a snapshot** of a database the cloud runs, when this is an update
+   to another version or the plan changes the database itself (its size,
+   its storage), and the profile is not `evaluation`. It comes before
+   anything else touches the database.
+5. **Gives each need a connection.** See [needs](#needs). What the cloud
+   has to create is applied here, with the plan `diff` showed.
+6. **Writes one Kubernetes Secret**, named after the stack: values it
+   generates, each need's connection, and what you supplied.
+7. **Runs `helm upgrade --install --wait`.** The chart's migration runs
+   first, as its `pre-upgrade` hook, and the services roll after it.
+8. **Restarts the services** if the Secret changed under a running release,
+   because pods read a Secret only when they start. It restarts the
+   Deployments, StatefulSets and DaemonSets Helm lists for the release.
+
+Applying the same file again changes nothing: a generated value is made once
+and kept, so the Secret is the same and Helm is not run.
+
+A value that changes where it comes from is noticed without a change to the
+file: a password the cloud rotated, a database you moved, the variable
+behind a supplied key. `diff` reads each source, compares it with the
+Secret, and names the key, never the value:
+
+```text
+~ stack/notes
+    secret keys: DATABASE_URL changed where they come from; the services restart to read them
+```
+
+### Replacing a generated value
+
+A chart's description says, for each value it has generated, whether it may
+ever be replaced: `rotate: restart` (safe: sessions end, nothing is lost) or
+`rotate: never` (a new value loses what the old one protects, such as rows
+encrypted with it). `apply` keeps beside the Secret the names of the keys it
+generated there, in the annotation `differently.dev/generated-keys`.
+
+- **To replace a `rotate: restart` value**, take the key out of the Secret
+  and apply. `diff` shows `secret keys: (missing) → NAME`, `apply` makes a
+  new value and restarts the services.
+
+  ```bash
+  kubectl --context CONTEXT -n NAMESPACE patch secret STACK --type json -p '[{"op":"remove","path":"/data/NAME"}]'
+  ```
+
+- **A `rotate: never` value is never made a second time.** If the key, or
+  the whole Secret, is gone while the application is installed, `diff` marks
+  the stack as one that cannot be applied and `apply` changes nothing. Put
+  the old value back from a backup of the Secret. If that data is gone for
+  good, set a value of your own for the key, or `helm uninstall` the release
+  and apply for a new installation.
+
+A `rotate: never` key that a newer chart version adds was never made, so it
+is made at that update like any other.
+
+Nothing replaces a value on a schedule, and no command replaces one for
+you: taking the key out is the act.
+
+## The entry
+
+| Field | Says |
+|---|---|
+| `release` | The chart: `oci://…`, or a folder beside the setup file. |
+| `version` | The chart version, for an `oci://` chart. A folder's version is its `Chart.yaml`'s. |
+| `target` | One of the file's `targets`: the stack runs on that target's cluster. |
+| `context` | A kubectl context to use instead of a target, for a cluster Differently did not create. Give one or the other: with both, the chart and a managed need could land on different clusters. |
+| `namespace` | The Kubernetes namespace. The stack's name when left out. |
+| `profile` | `evaluation`, `small` or `production`: the sizes the chart describes. |
+| `parts` | The optional parts of the application to turn on. |
+| `inputs` | The answers the chart asks for, such as its address. |
+| `needs.<name>` | How one need is met. See [needs](#needs). |
+| `values` | Chart values by dotted path, on top of the description's. Never a secret: Helm stores chart values where anyone with access to the release can read them. |
+| `secrets.<KEY>` | A Secret key the description leaves to you, as a credential reference: `env:NAME` or `file:/path`. |
+| `files` | Helm values files, merged last. |
+| `description` | A description file for a chart that carries none. |
+| `ingress` | The cluster's own ingress class and certificate issuer, when they are not Differently's. See [how the application is reached](#how-the-application-is-reached). |
+| `registry` | The sign-in to a private registry. See [a private registry](#a-private-registry). |
+
+A stack's name is also the Helm release's name and the Secret's.
+
+## Needs
+
+A need is something the application needs from outside its own containers.
+The chart's description lists them; the entry says how each is met.
+
+| How | In the entry | What happens |
+|---|---|---|
+| A container in the cluster | `provider: container`, or nothing with the `evaluation` profile | Differently runs MySQL 8.4 or Redis 7 in the stack's namespace: one pod, a 10 GiB disk for MySQL, no backups. The disk comes from the cluster's default StorageClass, and `apply` refuses a cluster that has none. Each asks for a password, generated once and kept in the Secret `<stack>-<need>`, and a NetworkPolicy lets in pods of the stack's namespace only (a cluster whose network does not enforce NetworkPolicy ignores it; the password still stands). Refused for a database outside `evaluation`. |
+| One you already run | `existing: env:NAME` | The variable holds the connection as a URL, such as `mysql://user:password@host:3306/name`. Nothing is created. `file:/path` works the same. |
+| The cloud's own service | `provider: managed`, or nothing with `small` and `production` | Differently writes Terraform for it and runs `tofu` or `terraform`. See [a database on your cloud](#a-database-on-your-cloud). |
+
+The chart's own bundled database is always switched off. If Differently let
+the chart run it, the chart would hold the password and Differently could
+not write the connection into the Secret.
+
+An optional need, such as a cache, is left out unless the entry names it or
+the profile requires it. Its Secret keys are then written empty.
+
+## A database on your cloud
+
+With the `small` or `production` profile, a need is met by the cloud's own
+service on the stack's `target`: Amazon RDS for MySQL, Cloud SQL for MySQL
+or Azure Database for MySQL, and ElastiCache for Redis on AWS. There is no
+recipe yet for PostgreSQL, or for Redis on Google Cloud and Azure; `diff`
+says so.
+
+```text
++ stack/notes
+    chart ./charts/notes 1.4.2 on target prod (kubectl context differently-prod), namespace notes
+    profile small
+    database: Amazon RDS for MySQL 8.4, db.t4g.medium, 20 GiB, one zone, backups kept 7 days
+    Secret notes: 3 keys (2 generated once and kept, 1 from a need's connection)
+    …
+    needs.database: + aws_db_instance acme-notes-database
+    needs.database: + aws_security_group acme-notes-database
+    before you apply: Storage only grows: it can be raised later, never lowered.
+    before you apply: Encryption at rest is set when the database is created.
+    state: apply first creates the bucket differently-acme-prod-123456789012-state, where OpenTofu keeps what it created; this plan is a preview until then
+```
+
+`diff` asks the installed tool for a plan and creates nothing, not even the
+bucket for the tool's state. `apply` plans again, applies that plan, reads
+the database's address from the tool's outputs and its password from where
+the cloud keeps it (Secrets Manager, Secret Manager), and writes the
+connection into the stack's Secret. The password is never in the setup
+file, the generated files, a chart value or the output.
+
+The database joins the cluster's own network, so the target's cluster must
+exist first (`differently cloud apply`). `diff` reads that network from the
+cloud:
+
+| Cloud | What is read | With |
+|---|---|---|
+| AWS | The cluster's VPC, its private subnets (tagged `kubernetes.io/role/internal-elb=1`, at least two), the cluster security group and every security group on the cluster's nodes. Each group is let in on the database's port. | `aws eks describe-cluster`, `aws ec2 describe-subnets`, `aws ec2 describe-instances` |
+| Google Cloud | The cluster's network and subnet. | `gcloud container clusters describe` |
+| Azure | The subnet of the cluster's first node pool and its virtual network; the target must name its `resourceGroup`. A cluster in a network AKS manages itself is refused. | `az aks show` |
+
+On Google Cloud, kubectl and Helm reach the cluster through
+`gke-gcloud-auth-plugin`; `diff` says how to install it when it is missing.
+
+**Encrypted connections.** A managed database may require TLS. The
+connection URL Differently writes carries no TLS parameter, because each
+driver spells it differently. A chart whose application needs to be told
+reads the need's `tls` field into a chart value and, for the certificate
+authority, `caCertificate` into a Secret key
+([the forms](chart-contract.md#6-the-description-file-says-the-rest)). A
+managed cache that requires TLS is given as `rediss://`.
+
+Change it with the entry's `needs.<name>`: `size`, `storageGiB`,
+`backupDays`, `highAvailability`, `deletionProtection`,
+`maintenanceWindow`. `diff` shows what each change does to the running
+database.
+
+**A change that would delete the database, or put a new, empty one in its
+place, is shown and never applied.** `diff` marks the stack as one that
+cannot be applied and says which setting causes it. That includes a need
+that leaves the file: removed, renamed, or changed to `existing:`. The
+database is still running and billed, so the stack is refused until you put
+the need back or delete the database yourself.
+
+**`apply` applies the plan `diff` showed.** It plans again first, because
+the cloud may have changed, and when the new plan differs it prints it and
+applies nothing.
+
+Each target has a kubectl context of its own, so a stack's `target` says
+which cluster it goes to: AWS and Azure contexts carry the target's name,
+and the file refuses two targets that name one cluster (two Google Cloud
+targets in one project and region would otherwise share GKE's context).
+
+`differently tools` says which of `tofu` and `terraform` is installed and
+which one runs. A state written by one is never run with the other.
+
+## How the application is reached
+
+Every application is reached the same way on every cluster: through the
+cluster's ingress controller, with a certificate that cert-manager issues.
+`differently cloud apply` installs both on a target's cluster, as the
+IngressClass `differently` and the ClusterIssuer `differently`.
+
+For a chart whose description has an `ingress` block and a stack with an
+address, `apply` sets three chart values:
+
+| Chart value | Set to |
+|---|---|
+| the one named in `ingress.class` | `differently` |
+| the one named in `ingress.annotations` | `cert-manager.io/cluster-issuer: differently` |
+| the one named in `ingress.tls` | `[{secretName: <stack>-tls, hosts: [every address]}]` |
+
+`diff` refuses a cluster that has no such IngressClass, before anything is
+installed: the application would run and nothing would route to it. After
+Helm, `apply` waits up to two minutes for the Ingress's address and says
+where the DNS names must point:
+
+```text
+  Reached at 203.0.113.7: point the DNS of notes.acme.com there
+```
+
+The certificate is issued once the name resolves there. On a local cluster
+whose controller was installed to listen on node ports (`differently cloud
+ingress --node-ports`), no Ingress gets an address: `apply` says so and does
+not wait. A cluster's own controller that publishes no address costs the two
+minutes and a line saying none came; it is not an error.
+
+A cluster with its own controller or issuer names them in the stack:
+
+```yaml
+stacks:
+  notes:
+    ingress:
+      class: nginx
+      issuer: letsencrypt-prod
+```
+
+`issuer: ""` sets no annotation and no `tls`: the Ingress serves whatever
+certificate the controller has. These three chart values are Differently's
+to set; giving one under `values` is refused.
+
+## A private registry
+
+When the chart or its images are in a registry that asks for a sign-in,
+give one:
+
+```yaml
+stacks:
+  notes:
+    release: oci://ghcr.io/acme/charts/notes
+    version: 1.4.2
+    registry:
+      username: env:REGISTRY_USERNAME
+      password: env:REGISTRY_TOKEN
+```
+
+Both are credential references, `env:NAME` or `file:/path`; neither value is
+ever in the file. The registry is the host of the `oci://` release. For a
+chart in a folder, or images in another registry than the chart, name it:
+`host: ghcr.io`.
+
+`differently diff` and `apply` then:
+
+1. **Sign Helm in for the one pull**, with `helm registry login
+   --password-stdin` and a registry file of its own in a temporary folder.
+   The password is never a command argument, and your own Helm sign-ins are
+   neither read nor changed. A chart already in the cache is not pulled
+   again.
+2. **Write an image pull Secret** named `<stack>-pull` in the stack's
+   namespace (`kubernetes.io/dockerconfigjson`), which the cluster's nodes
+   present to the registry.
+3. **Tell the chart its name**, through the chart value the description
+   names in `pullSecrets.value`.
+
+`diff` shows the Secret as made or changed, never what is in it:
+
+```text
++ stack/notes
+    …
+    values.imagePullSecrets = [{"name":"notes-pull"}]
+    image pull Secret notes-pull: made for ghcr.io from registry.username and registry.password
+```
+
+A new token is noticed on the next `diff` and written by `apply`. Nothing
+restarts: a node presents the Secret when it next pulls an image.
+
+A `registry` for a chart whose description names no `pullSecrets.value` is
+refused: the cluster could not be told to use it. One sign-in covers one
+registry; a chart whose images are spread over several private registries
+is not supported.
+
+For GitHub's registry, the username is a GitHub login and the password a
+token that may read packages. With the GitHub CLI signed in:
+
+```bash
+export REGISTRY_USERNAME=$(gh api user --jq .login) REGISTRY_TOKEN=$(gh auth token)
+```
+
+`gh auth status` lists the token's scopes; `gh auth refresh -s read:packages`
+adds the one it needs.
+
+## Updates
+
+Change `version` (or the folder's chart) and apply.
+
+```text
+~ stack/notes
+    version: 1.4.2 → 1.5.0
+    migration: runs to completion before the new version starts; it cannot be undone, so going back means restoring a backup
+```
+
+The second line is the chart author's word about its migration, from the
+description.
+
+Before Helm runs, `apply` takes a snapshot of a database the cloud's
+service runs and waits for it to complete. If the snapshot fails, the update
+does not start. If the update then fails, the error names the snapshot.
+Restoring one is never automatic: a person decides it. **A database you run
+yourself (`existing:`) or one in a container gets no snapshot**: back it up
+yourself before an update whose migration cannot be undone.
+
+The same snapshot is taken when the version stays and the plan changes the
+database itself, such as a larger size from another profile.
+
+**Going back.** Putting an older version in the file is refused when the
+chart's description says `reversible: false`: the older code would run on a
+database the newer version changed. `diff` says so and `apply` does not run
+Helm. Going back then means restoring a backup and installing the older
+version on it, which is yours to do. A chart that says `reversible: true`
+goes back like any update.
+
+When the migration fails, Helm stops before it changes any service, and the
+old version keeps serving. `apply` exits with an error and rolls nothing
+back. `diff` then shows it:
+
+```text
+~ stack/notes
+    last update: to 1.5.0, failed; 1.4.2 is still running
+    version: 1.4.2 → 1.5.0
+```
+
+Applying again tries again. Putting the old version back in the file and
+applying clears the failed update: the old version is the one still
+installed, so this is not going back.
+
+## What is not built
+
+| Not built | What happens today |
+|---|---|
+| PostgreSQL anywhere, Redis on Google Cloud and Azure | `diff` says there is no recipe. Use `existing:`. |
+| The Entra tenant of an Azure target | The Azure CLI's current tenant is used. |
+| A second stack with a managed MySQL in one Azure resource group | Each stack creates the private DNS zone of Azure's MySQL itself, and a resource group holds one. The second `apply` fails at the zone. The zone belongs with the cluster, which does not create it yet. |
+| Sandboxes for the application (a need of type `sandboxes`): its organization, project and key | `apply` refuses the stack, unless the need is optional and the entry does not ask for it. |
+| A bucket for the application (a need of type `objectStorage`) | A description may declare it and `differently chart check` checks it. `apply` refuses the stack: no bucket is created and none can be given yet. Azure Blob Storage does not speak the S3 protocol, which the managed path has to settle. |
+| A snapshot of a database you run or a container | None is taken. |
+| Removing a stack | Taking a stack out of the file removes nothing. `helm uninstall` it yourself; the namespace, the Secret, an in-cluster database's disk and whatever was created on the cloud stay until you delete them. |
+| A credential stored in Differently (`secret:NAME`) for `existing:` and `secrets:` | Refused: the CLI cannot read a stored value back. Use `env:` or `file:`. |
+| A chart that reads more than one Secret | The description names one. |
+| Images in more than one private registry | One `registry` sign-in, for one host. |
+| A registry sign-in stored in Differently (`secret:NAME`), or one the cloud gives the nodes (ECR, Artifact Registry, ACR) | `env:` or `file:` only. A cloud's own registry needs no `registry` entry when the nodes may already pull from it. |
+| External Secrets Operator instead of a Secret written by `apply` | Not offered. |
+| `differently diff --offline` | Checks the entry's shape only. |
+| Stacks in the local console | Its Stacks page writes a stack's choices to the setup file. It does not read the chart's description, run the check or apply. |
+| Deleting a managed database | Never done. A managed need that leaves the file blocks the stack until you put it back or delete the database yourself. The note that it exists is kept on the machine that ran `apply`; from another machine, a need removed from the file is not noticed. |
+
+## How it was checked
+
+`make stacks-check` creates a kind cluster, starts a control plane, and runs
+`differently diff` and `apply` on the chart in `test/stacks/hello`: nginx as
+the service and a migration that connects to the MySQL it is given. It
+checks the first install, a second apply that changes nothing, a changed
+value, an update that records its migration, a migration that fails with
+both old pods still ready, an update the chart refuses, and a second stack
+on a database that already exists, whose password appears in no output and
+no Helm value. CI runs it on every pull request.
+
+[Verifying stacks on real accounts](verification.md) is the order to prove
+the rest: a private registry, a cloud's disk, the certificate, a managed
+database, a rotated password. None of that has been run.
+
+To run it on a cluster you have:
+
+```bash
+KUBE_CONTEXT=my-context make stacks-check
+```
+
+It creates the namespace `stackcheck` and deletes it at the end.

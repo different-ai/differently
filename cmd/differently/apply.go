@@ -62,6 +62,8 @@ type desired struct {
 	poolKeys []map[string]json.RawMessage
 	// managesOrgs says the file has an organizations key, even an empty one.
 	managesOrgs bool
+	// manifest is the version 2 file the rest was read from, for its stacks.
+	manifest *manifest.Manifest
 }
 
 // readApplyFile reads the setup file: differently.yaml in its version 2
@@ -174,6 +176,8 @@ type step struct {
 	body         any
 	resolve      func(ids map[string]string) (path string, body any)
 	capture      func(response []byte, ids map[string]string)
+	// run is a step that is not an API call: deploying a stack to a cluster.
+	run func(ctx context.Context) error
 }
 
 func call(method, path string, body any) step { return step{method: method, path: path, body: body} }
@@ -699,7 +703,11 @@ func loadPlan(ctx context.Context, c *client.Client, file string, prune bool) ([
 	if err != nil {
 		return nil, err
 	}
-	return plan(d, s, prune), nil
+	items := plan(d, s, prune)
+	if d.manifest != nil && len(d.manifest.Stacks) > 0 {
+		items = append(items, planStacks(ctx, d.manifest, file)...)
+	}
+	return items, nil
 }
 
 // runPlan makes the planned calls in order and stops at the first the
@@ -717,6 +725,12 @@ func runPlan(ctx context.Context, c *client.Client, items []planned, started fun
 			started(it)
 		}
 		for _, st := range it.steps {
+			if st.run != nil {
+				if err := st.run(ctx); err != nil {
+					return done, fmt.Errorf("%s %s: %w (applied %d of %d; the rest is unchanged, and applying again goes on from here)", it.Kind, it.Name, err, done, todo)
+				}
+				continue
+			}
 			path, body := st.path, st.body
 			if st.resolve != nil {
 				path, body = st.resolve(ids)
@@ -811,12 +825,21 @@ func checkApplyFile(out io.Writer, path string) error {
 	if d.Policy != nil {
 		policy = "the global policy"
 	}
+	stacks := 0
+	if d.manifest != nil {
+		stacks = len(d.manifest.Stacks)
+	}
 	if flagOutput == "json" {
 		return writeJSON(out, map[string]any{"file": path, "valid": true, "pools": len(d.Pools), "templates": len(d.Templates),
-			"policy": d.Policy != nil, "organizations": orgs, "projects": projects})
+			"policy": d.Policy != nil, "organizations": orgs, "projects": projects, "stacks": stacks})
 	}
-	fmt.Fprintf(out, "%s reads: %d pools, %d templates, %s, %d organizations with %d projects. Not compared with a server.\n",
-		path, len(d.Pools), len(d.Templates), policy, orgs, projects)
+	// A stack's chart and cluster are read only by diff and apply.
+	more := ""
+	if stacks > 0 {
+		more = fmt.Sprintf(", %d stacks whose charts were not read", stacks)
+	}
+	fmt.Fprintf(out, "%s reads: %d pools, %d templates, %s, %d organizations with %d projects%s. Not compared with a server.\n",
+		path, len(d.Pools), len(d.Templates), policy, orgs, projects, more)
 	return nil
 }
 

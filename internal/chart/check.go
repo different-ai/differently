@@ -1,0 +1,940 @@
+package chart
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"sigs.k8s.io/yaml"
+)
+
+// Renderer turns a chart and values into manifests, as `helm template` does.
+type Renderer func(ctx context.Context, dir string, values map[string]any) ([]byte, error)
+
+// Helm renders with the helm on PATH. The values it is given are the check's
+// own made-up ones, never a real secret.
+func Helm(ctx context.Context, dir string, values map[string]any) ([]byte, error) {
+	b, err := yaml.Marshal(values)
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.CreateTemp("", "differently-chart-values-*.yaml")
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(f.Name())
+	if _, err := f.Write(b); err != nil {
+		f.Close()
+		return nil, err
+	}
+	if err := f.Close(); err != nil {
+		return nil, err
+	}
+	var out, errOut bytes.Buffer
+	cmd := exec.CommandContext(ctx, "helm", "template", releaseName, dir, "--namespace", releaseName, "--values", f.Name())
+	cmd.Stdout, cmd.Stderr = &out, &errOut
+	if err := cmd.Run(); err != nil {
+		if msg := strings.TrimSpace(errOut.String()); msg != "" {
+			return nil, errors.New(msg)
+		}
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+const (
+	// releaseName is the Helm release and namespace the check renders as.
+	releaseName = "check"
+	// secretName stands for the Secret Differently writes before Helm runs.
+	secretName = "differently-check"
+	// What stands for the cluster's ingress class, certificate issuer and
+	// certificate Secret.
+	ingressClassName = "differently-check"
+	issuerName       = "differently-check-issuer"
+	tlsSecretName    = "differently-check-tls"
+	// pullSecretName stands for the image pull Secret Differently writes.
+	pullSecretName = "differently-check-pull"
+)
+
+// Options are what one check reads.
+type Options struct {
+	// Dir is the chart: the folder that holds Chart.yaml.
+	Dir string
+	// Description is the description file; empty means stack.yaml in Dir.
+	Description string
+	Render      Renderer
+}
+
+// The contract's six items, in the order the docs give them.
+var titles = [...]string{
+	1: "Secrets come from an existing Secret",
+	2: "A bundled database or cache can be switched off",
+	3: "The migration runs before the upgrade",
+	4: "Every service has a health check",
+	5: "Images are pinned",
+	6: "The description file says the rest",
+}
+
+// Statuses of an item.
+const (
+	Met        = "met"
+	NotMet     = "not met"
+	NotChecked = "not checked"
+)
+
+// Report is the result of a check.
+type Report struct {
+	Chart      string `json:"chart"`
+	Version    string `json:"version"`
+	AppVersion string `json:"appVersion,omitempty"`
+	// Description is the description file read, empty when there is none.
+	Description string `json:"description,omitempty"`
+	// Renders are the sets of values the chart was rendered with.
+	Renders []string `json:"renders"`
+	Items   []Item   `json:"items"`
+	// Met is true when every item is.
+	Met bool `json:"met"`
+}
+
+// Item is one item of the contract.
+type Item struct {
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+	Status string `json:"status"`
+	// Summary says in a few words what was found when nothing is wrong, or
+	// why the item could not be checked.
+	Summary  string   `json:"summary,omitempty"`
+	Problems []string `json:"problems,omitempty"`
+	// Notes are worth knowing and do not fail the item.
+	Notes []string `json:"notes,omitempty"`
+}
+
+type chartFile struct {
+	Name       string `json:"name"`
+	Version    string `json:"version"`
+	AppVersion string `json:"appVersion"`
+}
+
+// Check renders the chart the way Differently will deploy it and reports
+// each item of the contract. An error means the check could not start; a
+// chart that falls short is a report, not an error.
+func Check(ctx context.Context, o Options) (*Report, error) {
+	raw, err := os.ReadFile(filepath.Join(o.Dir, "Chart.yaml"))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("%s holds no Chart.yaml: give the folder of a Helm chart", o.Dir)
+		}
+		return nil, err
+	}
+	var meta chartFile
+	if err := yaml.Unmarshal(raw, &meta); err != nil {
+		return nil, fmt.Errorf("%s: %w", filepath.Join(o.Dir, "Chart.yaml"), err)
+	}
+	var defaults map[string]any
+	if b, err := os.ReadFile(filepath.Join(o.Dir, "values.yaml")); err == nil {
+		_ = yaml.Unmarshal(b, &defaults)
+	}
+
+	c := &collector{index: map[string]*finding{}}
+	r := &Report{Chart: meta.Name, Version: meta.Version, AppVersion: meta.AppVersion}
+
+	path := o.Description
+	if path == "" {
+		path = filepath.Join(o.Dir, DescriptionFile)
+	}
+	var d *Description
+	switch b, err := os.ReadFile(path); {
+	case errors.Is(err, os.ErrNotExist) && o.Description != "":
+		// Named and missing is a mistake to report, not a chart without one.
+		return nil, fmt.Errorf("the description file %s is not there", o.Description)
+	case errors.Is(err, os.ErrNotExist):
+		c.problem(6, "", "there is no %s beside Chart.yaml: it says what the application needs, which Secret keys it reads and what an update involves", DescriptionFile)
+	case err != nil:
+		return nil, err
+	default:
+		r.Description = path
+		if d, err = Parse(b); err != nil {
+			d = nil
+			c.problem(6, "", "%s does not read: %s", filepath.Base(path), strings.TrimPrefix(err.Error(), "error unmarshaling JSON: "))
+		} else {
+			for _, bad := range d.Validate(meta.Version) {
+				c.problem(6, "", "%s", bad)
+			}
+		}
+	}
+
+	k := &checker{ctx: ctx, o: o, c: c, d: d, defaults: defaults}
+	if d == nil {
+		k.withoutDescription()
+	} else {
+		k.withDescription()
+	}
+	r.Renders = k.rendered
+	c.total = len(k.rendered)
+	for n := 1; n < len(titles); n++ {
+		it := Item{Number: n, Title: titles[n], Problems: c.texts(c.problems[n]), Notes: c.texts(c.notes[n])}
+		switch {
+		case len(it.Problems) > 0:
+			it.Status = NotMet
+		case c.unchecked[n] != "":
+			it.Status, it.Summary = NotChecked, c.unchecked[n]
+		default:
+			it.Status, it.Summary = Met, c.summary[n]
+		}
+		r.Items = append(r.Items, it)
+	}
+	r.Met = true
+	for _, it := range r.Items {
+		r.Met = r.Met && it.Status == Met
+	}
+	return r, nil
+}
+
+// collector gathers what each render finds, and says once what every render
+// found.
+type collector struct {
+	problems, notes    [7][]*finding
+	index              map[string]*finding
+	unchecked, summary [7]string
+	total              int
+}
+
+type finding struct {
+	text    string
+	renders []string
+}
+
+func (c *collector) add(list *[7][]*finding, kind string, item int, render, format string, a ...any) {
+	text := fmt.Sprintf(format, a...)
+	key := fmt.Sprintf("%s/%d/%s", kind, item, text)
+	f := c.index[key]
+	if f == nil {
+		f = &finding{text: text}
+		c.index[key] = f
+		list[item] = append(list[item], f)
+	}
+	if render != "" && !contains(f.renders, render) {
+		f.renders = append(f.renders, render)
+	}
+}
+
+func (c *collector) problem(item int, render, format string, a ...any) {
+	c.add(&c.problems, "problem", item, render, format, a...)
+}
+
+func (c *collector) note(item int, render, format string, a ...any) {
+	c.add(&c.notes, "note", item, render, format, a...)
+}
+
+// texts names the renders a finding came from only when it is not all of
+// them.
+func (c *collector) texts(list []*finding) []string {
+	var out []string
+	for _, f := range list {
+		if len(f.renders) > 0 && len(f.renders) < c.total {
+			out = append(out, f.text+" (with "+strings.Join(f.renders, "; ")+")")
+			continue
+		}
+		out = append(out, f.text)
+	}
+	return out
+}
+
+type checker struct {
+	ctx      context.Context
+	o        Options
+	c        *collector
+	d        *Description
+	defaults map[string]any
+	rendered []string
+
+	// What the renders saw, for the summaries.
+	keysRead, services, containers int
+	byTag, byDigest                map[string]bool
+	migrations                     map[string]bool
+}
+
+// trace is a made-up value that must appear somewhere in what the chart
+// renders, or the chart value it was set through does nothing.
+type trace struct{ where, path, value string }
+
+// withoutDescription checks what can be checked from the chart alone.
+func (k *checker) withoutDescription() {
+	const why = "needs the description, which "
+	k.c.unchecked[1] = why + "names the chart value that takes the Secret's name and the keys the chart reads"
+	k.c.unchecked[2] = why + "names the value that switches each bundled need off"
+	out, err := k.o.Render(k.ctx, k.o.Dir, map[string]any{})
+	if err != nil {
+		k.c.problem(6, "", "helm could not render the chart with its default values: %s", brief(err))
+		k.uncheckedRenders()
+		return
+	}
+	label := "default values"
+	k.rendered = append(k.rendered, label)
+	objects, err := parseManifests(out)
+	if err != nil {
+		k.c.problem(6, "", "%s", err)
+		k.uncheckedRenders()
+		return
+	}
+	ws := workloads(objects)
+	for _, o := range objects {
+		if o.Kind == "Secret" {
+			k.c.note(1, "", "with its default values the chart renders Secret %s with %d keys", o.Name, len(secretKeys(o)))
+		}
+	}
+	for _, w := range ws {
+		for _, ct := range w.Containers {
+			if what := bundledKind(ct.Image); what != "" && w.service() {
+				k.c.note(2, "", "with its default values the chart runs its own %s (%s, image %s)", what, w, ct.Image)
+			}
+		}
+	}
+	if hooks := k.migration(label, ws, nil); len(hooks) == 0 {
+		k.c.unchecked[3] = why + "says whether there is a database: no Job runs before an upgrade, which is right only when there is none"
+	}
+	k.health(label, ws)
+	k.images(label, ws)
+	k.summaries()
+}
+
+func (k *checker) uncheckedRenders() {
+	for _, n := range []int{1, 2, 3, 4, 5} {
+		if k.c.unchecked[n] == "" {
+			k.c.unchecked[n] = "the chart did not render"
+		}
+	}
+}
+
+func (k *checker) withDescription() {
+	d := k.d
+	profiles := sortedKeys(d.Profiles)
+	if len(profiles) == 0 {
+		profiles = []string{""}
+	}
+	parts := sortedKeys(d.Parts)
+	type plan struct {
+		label, profile string
+		parts          []string
+	}
+	var plans []plan
+	for _, p := range profiles {
+		label := "default values"
+		if p != "" {
+			label = "profile " + p
+		}
+		plans = append(plans, plan{label, p, nil})
+		if len(parts) > 0 {
+			plans = append(plans, plan{label + " and parts " + strings.Join(parts, ", "), p, parts})
+		}
+	}
+
+	var base []workload // the first render's workloads, for the bundled comparison
+	for i, p := range plans {
+		eff := d.with(p.parts)
+		values, traces := k.values(eff, p.profile, p.parts, "")
+		out, err := k.o.Render(k.ctx, k.o.Dir, values)
+		if err != nil {
+			k.c.problem(6, "", "helm could not render the chart with %s: %s", p.label, brief(err))
+			continue
+		}
+		objects, err := parseManifests(out)
+		if err != nil {
+			k.c.problem(6, "", "with %s: %s", p.label, err)
+			continue
+		}
+		k.rendered = append(k.rendered, p.label)
+		ws := workloads(objects)
+		if i == 0 {
+			base = ws
+		}
+		for _, t := range traces {
+			if !bytes.Contains(out, []byte(t.value)) {
+				k.c.problem(6, p.label, "%s: setting the chart value %s changes nothing the chart renders; check the path", t.where, t.path)
+			}
+		}
+		k.secret(p.label, eff, objects, ws)
+		k.pullSecrets(p.label, ws)
+		k.ingress(p.label, eff, objects)
+		k.bundledLeft(p.label, ws)
+		k.migration(p.label, ws, eff)
+		k.health(p.label, ws)
+		k.images(p.label, ws)
+	}
+	if len(k.rendered) == 0 {
+		k.uncheckedRenders()
+		return
+	}
+	if base != nil {
+		k.bundledSwitch(d, plans[0].profile, base)
+	}
+	k.literals()
+	k.summaries()
+}
+
+// values builds the chart values for one render: the description's own,
+// then the profile's, then each part's, with every bundled need off and the
+// Secret's name given. on names one bundled need to leave on.
+func (k *checker) values(eff *Description, profile string, parts []string, on string) (map[string]any, []trace) {
+	d := k.d
+	values := map[string]any{}
+	var traces []trace
+	layer := func(where string, m map[string]Source) {
+		for _, path := range sortedKeys(m) {
+			if !pathForm.MatchString(path) {
+				continue
+			}
+			v, traced := made(eff, m[path])
+			if v == nil {
+				continue
+			}
+			setPath(values, path, v)
+			// A later layer may set the same path again.
+			kept := traces[:0]
+			for _, t := range traces {
+				if t.path != path {
+					kept = append(kept, t)
+				}
+			}
+			traces = kept
+			if traced != "" {
+				traces = append(traces, trace{where + "." + path, path, traced})
+			}
+		}
+	}
+	layer("values", d.Values)
+	if profile != "" {
+		layer("profiles."+profile+".values", d.Profiles[profile].Values)
+	}
+	for _, p := range parts {
+		layer("parts."+p+".values", d.Parts[p].Values)
+	}
+	for _, name := range sortedKeys(eff.Needs) {
+		if b := eff.Needs[name].Bundled; b != nil && pathForm.MatchString(b.Value) {
+			setPath(values, b.Value, name == on)
+		}
+	}
+	if pathForm.MatchString(d.Secret.Value) {
+		setPath(values, d.Secret.Value, secretName)
+	}
+	if in := d.Ingress; in != nil {
+		if pathForm.MatchString(in.Class) {
+			setPath(values, in.Class, ingressClassName)
+		}
+		if pathForm.MatchString(in.Annotations) {
+			setPath(values, in.Annotations, map[string]any{IssuerAnnotation: issuerName})
+		}
+		if pathForm.MatchString(in.TLS) {
+			var hosts []any
+			for _, h := range madeHosts(eff) {
+				hosts = append(hosts, h)
+			}
+			setPath(values, in.TLS, []any{map[string]any{"secretName": tlsSecretName, "hosts": hosts}})
+		}
+	}
+	if pathForm.MatchString(d.PullSecrets.Value) {
+		setPath(values, d.PullSecrets.Value, []any{map[string]any{"name": pullSecretName}})
+	}
+	return values, traces
+}
+
+// made is the value the check renders with for a source, and the text to
+// look for in the output when the value can be recognised there.
+func made(d *Description, s Source) (value any, traced string) {
+	switch s.kind() {
+	case "plain":
+		return s.Literal, ""
+	case "input":
+		v := d.Inputs[s.Input].Example
+		if v == "" {
+			v = "check-" + strings.ToLower(s.Input)
+		}
+		return v, v
+	case "address":
+		host := strings.ToLower(s.Address) + ".check.example.com"
+		if s.Field == "host" {
+			return host, host
+		}
+		return "https://" + host, host
+	case "need":
+		switch s.Field {
+		case "host":
+			v := strings.ToLower(s.Need) + ".check.internal"
+			return v, v
+		case "port":
+			switch d.Needs[s.Need].Type {
+			case "postgres":
+				return 5432, ""
+			case "redis":
+				return 6379, ""
+			}
+			return 3306, ""
+		case "tls":
+			return true, ""
+		case "endpoint":
+			v := "https://" + strings.ToLower(s.Need) + ".check.internal"
+			return v, v
+		case "database", "organization", "project", "template", "bucket", "region":
+			v := "check-" + strings.ToLower(s.Need) + "-" + s.Field
+			return v, v
+		}
+	}
+	return nil, ""
+}
+
+// setPath sets a dotted chart value path.
+func setPath(m map[string]any, path string, v any) {
+	parts := strings.Split(path, ".")
+	for _, p := range parts[:len(parts)-1] {
+		next, ok := m[p].(map[string]any)
+		if !ok {
+			next = map[string]any{}
+			m[p] = next
+		}
+		m = next
+	}
+	m[parts[len(parts)-1]] = v
+}
+
+func hasPath(m map[string]any, path string) bool {
+	parts := strings.Split(path, ".")
+	for _, p := range parts[:len(parts)-1] {
+		next, ok := m[p].(map[string]any)
+		if !ok {
+			return false
+		}
+		m = next
+	}
+	_, ok := m[parts[len(parts)-1]]
+	return ok
+}
+
+// secret is item 1: with the Secret's name given, every key comes from that
+// Secret and the chart renders none of its own holding them.
+func (k *checker) secret(label string, eff *Description, objects []object, ws []workload) {
+	value := k.d.Secret.Value
+	if !pathForm.MatchString(value) {
+		k.c.unchecked[1] = "the description names no chart value for the Secret's name"
+		return
+	}
+	declared := eff.Secret.Keys
+	rendered := map[string]bool{}
+	for _, o := range objects {
+		if o.Kind != "Secret" {
+			continue
+		}
+		rendered[o.Name] = true
+		if o.Name == secretName {
+			k.c.problem(1, label, "the chart renders a Secret with the name it was given in %s; it must leave an existing Secret alone", value)
+			continue
+		}
+		var held []string
+		for _, key := range secretKeys(o) {
+			if _, ok := declared[key]; ok {
+				held = append(held, key)
+			}
+		}
+		if len(held) > 0 {
+			k.c.problem(1, label, "with %s set the chart still renders its own Secret %s holding %s, so secret values would have to be in the chart's values", value, o.Name, strings.Join(held, ", "))
+		}
+	}
+
+	readers := 0
+	for _, w := range ws {
+		if contains(w.secrets(), secretName) {
+			readers++
+		}
+	}
+	if readers == 0 {
+		k.c.problem(1, label, "no pod reads the Secret named in %s: setting it changes nothing", value)
+		return
+	}
+	read, whole := 0, 0
+	for _, key := range sortedKeys(declared) {
+		found, named := false, false
+		for _, w := range ws {
+			found = found || w.reads(secretName, key)
+			named = named || w.names(secretName, key)
+		}
+		if !found {
+			k.c.problem(1, label, "no pod reads %s from the Secret, though the description lists it", key)
+			continue
+		}
+		read++
+		if !named {
+			whole++
+		}
+	}
+	if whole > 0 {
+		k.c.note(1, "", "some keys reach a pod only through envFrom, which gives it the whole Secret: the check sees that the pod is given the key, not that the application reads it")
+	}
+	if read > k.keysRead {
+		k.keysRead = read
+	}
+	for _, w := range ws {
+		for _, ct := range w.all() {
+			for _, ref := range ct.Refs {
+				if _, ok := declared[ref.Key]; ref.Secret == secretName && !ok && !ref.Optional {
+					k.c.problem(1, label, "%s reads %s from the Secret and the description does not list it, so the pod would not start", w, ref.Key)
+				}
+			}
+			for _, key := range sortedKeys(declared) {
+				if v := ct.Plain[key]; v != "" {
+					k.c.problem(1, label, "%s sets %s as a plain value in the manifest; it must come from the Secret", w, key)
+				}
+			}
+		}
+		for _, name := range w.secrets() {
+			if name != secretName && !rendered[name] {
+				k.c.note(1, label, "%s also reads Secret %s, which the chart does not create and the description does not mention", w, name)
+			}
+		}
+		for _, name := range w.PullSecrets {
+			if !rendered[name] && name != pullSecretName {
+				k.c.note(1, label, "%s pulls its images with Secret %s, which the chart does not create", w, name)
+			}
+		}
+	}
+}
+
+// madeHosts are the made-up names the check renders the addresses with.
+func madeHosts(eff *Description) []string {
+	var hosts []string
+	for _, a := range sortedKeys(eff.Addresses) {
+		if _, host := made(eff, Source{Address: a, Field: "host"}); host != "" && !slices.Contains(hosts, host) {
+			hosts = append(hosts, host)
+		}
+	}
+	return hosts
+}
+
+// ingress checks the chart values the description names for the Ingress:
+// given the cluster's ingress class, every Ingress names it; given an
+// issuer and a certificate, each Ingress carries them; and no Service asks
+// the cloud for a load balancer of its own, which would be a second way in.
+func (k *checker) ingress(label string, eff *Description, objects []object) {
+	in := k.d.Ingress
+	if in == nil {
+		return
+	}
+	hosts := madeHosts(eff)
+	found := false
+	for _, o := range objects {
+		spec := asMap(o.raw["spec"])
+		switch o.Kind {
+		case "Service":
+			if asString(spec["type"]) == "LoadBalancer" {
+				k.c.problem(6, label, "ingress: Service %s is of type LoadBalancer, a way in beside the cluster's ingress controller; make it ClusterIP and reach it through the Ingress", o.Name)
+			}
+		case "Ingress":
+			found = true
+			if got := asString(spec["ingressClassName"]); got != ingressClassName {
+				k.c.problem(6, label, "ingress.class: Ingress %s does not take its class from the chart value %s", o.Name, in.Class)
+			}
+			if in.Annotations != "" && o.Annotations[IssuerAnnotation] != issuerName {
+				k.c.problem(6, label, "ingress.annotations: Ingress %s does not take its annotations from the chart value %s", o.Name, in.Annotations)
+			}
+			if in.TLS != "" {
+				var listed []string
+				secret := false
+				for _, t := range asList(spec["tls"]) {
+					entry := asMap(t)
+					secret = secret || asString(entry["secretName"]) == tlsSecretName
+					for _, h := range asList(entry["hosts"]) {
+						listed = append(listed, asString(h))
+					}
+				}
+				if !secret {
+					k.c.problem(6, label, "ingress.tls: Ingress %s does not take its tls from the chart value %s", o.Name, in.TLS)
+				}
+				// Each Ingress asks for a certificate for the names it routes.
+				for _, r := range asList(spec["rules"]) {
+					if h := asString(asMap(r)["host"]); h != "" && slices.Contains(hosts, h) && secret && !slices.Contains(listed, h) {
+						k.c.problem(6, label, "ingress.tls: Ingress %s routes %s and its tls does not list it", o.Name, h)
+					}
+				}
+			}
+		}
+	}
+	if !found && len(hosts) > 0 {
+		k.c.problem(6, label, "ingress: the description names the Ingress's chart values and the chart renders no Ingress; check that the description's values turn it on")
+	}
+}
+
+// pullSecrets checks the chart value the description names for image pull
+// Secrets: given a name, every pod must carry it, hooks and tests
+// included. A pod without it cannot pull from a private registry, and the
+// install stops at that pod.
+func (k *checker) pullSecrets(label string, ws []workload) {
+	if !pathForm.MatchString(k.d.PullSecrets.Value) {
+		return
+	}
+	for _, w := range ws {
+		if !slices.Contains(w.PullSecrets, pullSecretName) {
+			k.c.problem(6, label, "pullSecrets.value: %s does not take its image pull Secrets from the chart value %s, so it could not pull from a private registry", w, k.d.PullSecrets.Value)
+		}
+	}
+}
+
+// bundledLeft is the first half of item 2: with every bundled need switched
+// off, the chart runs no database or cache of its own.
+func (k *checker) bundledLeft(label string, ws []workload) {
+	for _, w := range ws {
+		if !w.service() {
+			continue
+		}
+		for _, ct := range w.Containers {
+			if what := bundledKind(ct.Image); what != "" {
+				k.c.problem(2, label, "%s runs %s (image %s) and no need in the description switches it off; add bundled.value to the need it serves", w, what, ct.Image)
+			}
+		}
+	}
+}
+
+// bundledSwitch is the second half: each bundled.value really is the switch.
+// Turning it on must add a workload the off render does not have.
+func (k *checker) bundledSwitch(d *Description, profile string, off []workload) {
+	has := map[string]bool{}
+	for _, w := range off {
+		has[w.String()] = true
+	}
+	for _, name := range sortedKeys(d.Needs) {
+		b := d.Needs[name].Bundled
+		if b == nil || !pathForm.MatchString(b.Value) {
+			continue
+		}
+		values, _ := k.values(d.with(nil), profile, nil, name)
+		out, err := k.o.Render(k.ctx, k.o.Dir, values)
+		if err != nil {
+			k.c.problem(2, "", "needs.%s: helm could not render the chart with %s on: %s", name, b.Value, brief(err))
+			continue
+		}
+		objects, err := parseManifests(out)
+		if err != nil {
+			k.c.problem(2, "", "needs.%s: %s", name, err)
+			continue
+		}
+		var added []workload
+		for _, w := range workloads(objects) {
+			if w.service() && !has[w.String()] {
+				added = append(added, w)
+			}
+		}
+		if len(added) == 0 {
+			k.c.problem(2, "", "needs.%s.bundled.value: turning %s on adds no Deployment or StatefulSet, so it is not what switches the chart's own %s", name, b.Value, d.Needs[name].Type)
+			continue
+		}
+		k.c.note(2, "", "%s: the chart's own copy is %s, left out when %s is false", name, strings.Join(names(added), ", "), b.Value)
+	}
+}
+
+// migration is item 3: a Job runs before the upgrade, and reads the
+// database from the Secret. It returns the Jobs found.
+func (k *checker) migration(label string, ws []workload, eff *Description) []workload {
+	var hooks []workload
+	for _, w := range ws {
+		if w.Kind == "Job" && hasHook(w.Hook, "pre-upgrade") {
+			hooks = append(hooks, w)
+		}
+	}
+	var dbKeys []string
+	hasDatabase := eff == nil
+	if eff != nil {
+		for _, key := range sortedKeys(eff.Secret.Keys) {
+			if n, ok := eff.Needs[eff.Secret.Keys[key].Need]; ok && databaseTypes[n.Type] {
+				dbKeys = append(dbKeys, key)
+			}
+		}
+		for _, n := range eff.Needs {
+			hasDatabase = hasDatabase || databaseTypes[n.Type]
+		}
+	}
+	if len(hooks) == 0 {
+		if eff != nil && hasDatabase {
+			k.c.problem(3, label, "no Job carries the annotation helm.sh/hook: pre-upgrade, so nothing migrates the database before the new code starts, and a failed migration cannot stop the upgrade")
+		}
+		return nil
+	}
+	for _, w := range hooks {
+		if k.migrations == nil {
+			k.migrations = map[string]bool{}
+		}
+		k.migrations[fmt.Sprintf("%s (%s)", w, strings.ReplaceAll(w.Hook, ",", ", "))] = true
+		if !hasHook(w.Hook, "pre-install") {
+			k.c.note(3, label, "%s runs before an upgrade and not before the first install; that is right only when the application creates its own schema on first start", w)
+		}
+		if hasHook(w.HookDelete, "hook-failed") {
+			k.c.note(3, label, "%s is deleted when it fails (hook-delete-policy: hook-failed), which takes the log that says why", w)
+		}
+	}
+	// When no pod reads the Secret at all, item 1 has already said so.
+	given := false
+	for _, w := range ws {
+		given = given || contains(w.secrets(), secretName)
+	}
+	if len(dbKeys) > 0 && given {
+		reads := false
+		for _, w := range hooks {
+			for _, key := range dbKeys {
+				reads = reads || w.reads(secretName, key)
+			}
+		}
+		if !reads {
+			k.c.problem(3, label, "%s does not read %s from the Secret, so it cannot reach the database it is given", strings.Join(names(hooks), ", "), strings.Join(dbKeys, " or "))
+		}
+	}
+	return hooks
+}
+
+func hasHook(annotation, hook string) bool {
+	for _, h := range strings.Split(annotation, ",") {
+		if strings.TrimSpace(h) == hook {
+			return true
+		}
+	}
+	return false
+}
+
+// health is item 4: every container of every service has a readiness probe,
+// which is what a rolling update and `helm upgrade --wait` wait for.
+func (k *checker) health(label string, ws []workload) {
+	services, containers := 0, 0
+	for _, w := range ws {
+		if !w.service() || w.Hook != "" {
+			continue
+		}
+		services++
+		for _, ct := range w.Containers {
+			containers++
+			if !ct.Ready {
+				k.c.problem(4, label, "%s, container %s, has no readinessProbe, so an update cannot tell when it is ready or that it never became so", w, ct.Name)
+			}
+		}
+	}
+	if services == 0 {
+		k.c.problem(4, label, "the chart renders no Deployment, StatefulSet or DaemonSet")
+	}
+	if services > k.services {
+		k.services, k.containers = services, containers
+	}
+}
+
+// images is item 5: every image is fixed by the chart version.
+func (k *checker) images(label string, ws []workload) {
+	if k.byTag == nil {
+		k.byTag, k.byDigest = map[string]bool{}, map[string]bool{}
+	}
+	for _, w := range ws {
+		for _, ct := range w.all() {
+			switch how, problem := pin(ct.Image); how {
+			case "digest":
+				k.byDigest[ct.Image] = true
+			case "tag":
+				k.byTag[ct.Image] = true
+			default:
+				k.c.problem(5, label, "%s, container %s: image %q %s, so the same chart version can start different code", w, ct.Name, ct.Image, problem)
+			}
+		}
+	}
+}
+
+// literals notes the plainly written values whose path the chart's
+// values.yaml does not have: Helm ignores a misspelt path without a word.
+func (k *checker) literals() {
+	if k.defaults == nil {
+		return
+	}
+	check := func(where string, m map[string]Source) {
+		for _, path := range sortedKeys(m) {
+			if m[path].Plain && pathForm.MatchString(path) && !hasPath(k.defaults, path) {
+				k.c.note(6, "", "%s.%s is not in the chart's values.yaml; Helm ignores a misspelt path silently", where, path)
+			}
+		}
+	}
+	check("values", k.d.Values)
+	for _, name := range sortedKeys(k.d.Profiles) {
+		check("profiles."+name+".values", k.d.Profiles[name].Values)
+	}
+	for _, name := range sortedKeys(k.d.Parts) {
+		check("parts."+name+".values", k.d.Parts[name].Values)
+	}
+}
+
+func (k *checker) summaries() {
+	c := k.c
+	if k.d != nil {
+		c.summary[1] = fmt.Sprintf("%s read from the Secret named in %s", count(k.keysRead, "key"), k.d.Secret.Value)
+		bundled := 0
+		for _, n := range k.d.with(sortedKeys(k.d.Parts)).Needs {
+			if n.Bundled != nil {
+				bundled++
+			}
+		}
+		if bundled == 0 {
+			c.summary[2] = "the chart bundles none: every need is given as a connection"
+		} else {
+			c.summary[2] = count(bundled, "bundled need") + " switched off"
+		}
+		c.summary[6] = described(k.d)
+	}
+	if len(k.migrations) > 0 {
+		c.summary[3] = strings.Join(sortedKeys(k.migrations), ", ")
+	} else if k.d != nil {
+		c.summary[3] = "the application has no database need, so nothing to migrate"
+	}
+	c.summary[4] = fmt.Sprintf("%s in %s", count(k.containers, "container"), count(k.services, "service"))
+	switch tags, digests := len(k.byTag), len(k.byDigest); {
+	case tags == 0 && digests > 0:
+		c.summary[5] = count(digests, "image") + ", all by digest"
+	case tags > 0:
+		c.summary[5] = fmt.Sprintf("%s, %d by digest", count(tags+digests, "image"), digests)
+		c.note(5, "", "%s fixed by tag only (%s); a registry lets a tag be moved to other code, a digest cannot", count(tags, "image is", "images are"), strings.Join(sortedKeys(k.byTag), ", "))
+	}
+}
+
+// described counts what the description declares.
+func described(d *Description) string {
+	parts := []string{count(len(d.with(sortedKeys(d.Parts)).Needs), "need"), count(len(d.Inputs), "input")}
+	if n := len(d.Profiles); n > 0 {
+		parts = append(parts, count(n, "profile"))
+	}
+	if n := len(d.Parts); n > 0 {
+		parts = append(parts, count(n, "part"))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// count writes "1 key" or "3 keys"; a third argument is the plural when it
+// is not the singular with an s.
+func count(n int, noun string, plural ...string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	if len(plural) > 0 {
+		return fmt.Sprintf("%d %s", n, plural[0])
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
+}
+
+// brief keeps the part of a Helm error that says what is wrong.
+func brief(err error) string {
+	lines := strings.Split(strings.TrimSpace(err.Error()), "\n")
+	var kept []string
+	for _, l := range lines {
+		l = strings.TrimSpace(l)
+		if l == "" || strings.HasPrefix(l, "Use --debug") {
+			continue
+		}
+		kept = append(kept, l)
+	}
+	if len(kept) > 6 {
+		kept = append(kept[:6], "...")
+	}
+	return strings.Join(kept, " ")
+}

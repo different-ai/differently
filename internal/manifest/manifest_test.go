@@ -32,6 +32,15 @@ server:
   store: {driver: postgres}
 targets:
   gcp-prod: {cloud: gcp, account: acme-prod, location: us-central1}
+stacks:
+  notes:
+    target: gcp-prod
+    release: ./charts/notes
+    profile: small
+    inputs: {address: notes.acme.dev}
+    needs:
+      database: {existing: env:NOTES_DATABASE_URL}
+    values: {ingress.className: nginx}
 organizations:
   research:
     quota: {maxActiveSandboxes: 50}
@@ -107,10 +116,10 @@ func TestSplitJoinLossless(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(files) != 8 {
+	if len(files) != 9 {
 		t.Fatalf("wrote %v", files)
 	}
-	for _, f := range []string{"pools/daytona.yaml", "policy.yaml", "organizations/research.yaml", "targets/gcp-prod.yaml"} {
+	for _, f := range []string{"pools/daytona.yaml", "policy.yaml", "organizations/research.yaml", "targets/gcp-prod.yaml", "stacks/notes.yaml"} {
 		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
 			t.Fatal(err)
 		}
@@ -167,7 +176,7 @@ func TestFormatIdempotent(t *testing.T) {
 		t.Fatal("not idempotent")
 	}
 	s := string(once)
-	order := []string{"version:", "installation:", "server:", "classifications:", "profiles:", "targets:", "pools:", "policy:", "templates:", "organizations:"}
+	order := []string{"version:", "installation:", "server:", "classifications:", "profiles:", "targets:", "pools:", "policy:", "templates:", "organizations:", "stacks:"}
 	last := -1
 	for _, k := range order {
 		i := strings.Index(s, "\n"+k)
@@ -280,5 +289,34 @@ func TestGenerate(t *testing.T) {
 	}
 	if !reflect.DeepEqual(m.Pools, e.Pools) {
 		t.Fatal("effective changed pools")
+	}
+}
+
+func TestAStackNamesAChartAndOneOfTheTargets(t *testing.T) {
+	for _, tc := range []struct{ name, from, to, says string }{
+		{"an unknown target", "target: gcp-prod\n    release", "target: aws-prod\n    release", "stack/notes: target aws-prod is not one of the targets (gcp-prod)"},
+		{"no chart", "    release: ./charts/notes\n", "", "stack/notes: needs release"},
+		{"a name Kubernetes refuses", "\n  notes:\n", "\n  Notes_App:\n", "stack/Notes_App: is not a name Kubernetes takes"},
+		{"a field it does not know", "    profile: small\n", "    profile: small\n    replicas: 3\n", `unknown field "replicas"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if !strings.Contains(sample, tc.from) {
+				t.Fatalf("nothing to change: %q", tc.from)
+			}
+			dir := t.TempDir()
+			write(t, dir, FileName, strings.Replace(sample, tc.from, tc.to, 1))
+			_, err := Load(dir)
+			if err == nil || !strings.Contains(err.Error(), tc.says) {
+				t.Fatalf("err = %v, want it to say %q", err, tc.says)
+			}
+		})
+	}
+	m := load(t, write(t, t.TempDir(), FileName, sample))
+	s := m.Stacks["notes"]
+	if s.Target != "gcp-prod" || s.Needs["database"].Existing != "env:NOTES_DATABASE_URL" || s.Values["ingress.className"] != "nginx" {
+		t.Fatalf("stack = %+v", s)
+	}
+	if got := m.Resources()["stack/notes"]["needs.database.existing"]; got != "env:NOTES_DATABASE_URL" {
+		t.Fatalf("resources: %q", got)
 	}
 }

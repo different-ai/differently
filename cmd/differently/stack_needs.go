@@ -1,0 +1,440 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/different-ai/differently/internal/chart"
+	"github.com/different-ai/differently/internal/manifest"
+	"github.com/different-ai/differently/internal/needs"
+)
+
+// A stack's managed needs: the database or cache the cloud's own service
+// runs. internal/needs renders the Terraform for them and runs the
+// installed tool; this file says what to ask it, shows its plan in
+// `differently diff`, and turns what it created into the connection that
+// `differently apply` writes into the stack's Secret.
+
+// fetchCertificate reads a certificate authority bundle a cloud publishes.
+var fetchCertificate = func(ctx context.Context, url string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("%s answered %s", url, resp.Status)
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	return string(b), err
+}
+
+// stackNeeds is one stack's managed needs and what the tool says about them.
+type stackNeeds struct {
+	engine *needs.Engine
+	req    needs.Request
+	res    needs.Resolution
+	// words is the line `diff` shows for each managed need.
+	words map[string]string
+	// plan is the preview made for `diff`; apply plans again.
+	plan needs.Plan
+	// applied is the file that notes these needs exist once apply made them.
+	applied string
+}
+
+// managedNeeds are the needs the cloud's own service meets.
+func managedNeeds(dep *chart.Deployment) []chart.NeedUse {
+	var out []chart.NeedUse
+	for _, n := range dep.Needs {
+		if n.How == chart.Managed {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// overrides are the settings a stack gives a managed need, by the names the
+// recipes use.
+func overrides(s chart.StackNeed) map[string]any {
+	out := map[string]any{}
+	if s.Size != "" {
+		out["size"] = s.Size
+	}
+	if s.StorageGiB != 0 {
+		out["storageGiB"] = s.StorageGiB
+	}
+	if s.BackupDays != nil {
+		out["backupDays"] = *s.BackupDays
+	}
+	if s.HighAvailability != nil {
+		out["highAvailability"] = *s.HighAvailability
+	}
+	if s.DeletionProtection != nil {
+		out["deletionProtection"] = *s.DeletionProtection
+	}
+	if s.MaintenanceWindow != "" {
+		out["maintenanceWindow"] = s.MaintenanceWindow
+	}
+	return out
+}
+
+// readNeeds resolves the stack's managed needs and asks the installed tool
+// what applying them would change. It changes nothing: with no state bucket
+// yet, the plan is a preview. A stack with no managed need returns nil.
+func readNeeds(ctx context.Context, m *manifest.Manifest, file, name, version string, dep *chart.Deployment, s chart.Stack) (*stackNeeds, error) {
+	managed := managedNeeds(dep)
+	if len(managed) == 0 {
+		// A managed need this machine created, which the file no longer
+		// asks for: it is still running, and nothing here will delete it.
+		if left := appliedNeeds(file, s.Target, name); left != "" {
+			return nil, fmt.Errorf("the file no longer asks for the managed %s that differently apply created for this stack, and it is still running and billed. Differently never deletes a database. Put the need back; or delete it yourself and then remove %s; or remove that file alone to leave the database running", left, appliedNeedsFile(file, s.Target, name))
+		}
+		return nil, nil
+	}
+	if s.Target == "" {
+		return nil, fmt.Errorf("needs.%s: a managed %s is created in a target's cloud account, and this stack names only a kubectl context. Name a target, or give existing: with a reference to one you run", managed[0].Name, managed[0].Type)
+	}
+	f, err := infraFromManifest(m)
+	if err != nil {
+		return nil, err
+	}
+	var target *infraTarget
+	for i := range f.Targets {
+		if f.Targets[i].Name == s.Target {
+			target = &f.Targets[i]
+		}
+	}
+	if target == nil {
+		return nil, fmt.Errorf("target %s is not one of the file's targets", s.Target)
+	}
+	cache, err := manifest.CacheDir(file)
+	if err != nil {
+		return nil, err
+	}
+	n := &stackNeeds{
+		engine: &needs.Engine{CacheDir: cache, Run: toolRunner, Tool: cliTerraformTool(), Progress: stackProgress},
+		req: needs.Request{
+			Installation: m.Installation, Stack: name, StackVersion: version, Profile: dep.Profile,
+			Target: needs.Target{Name: target.Name, Cloud: target.Cloud, Account: target.Account, Location: target.Location, CLIProfile: target.Profile, ResourceGroup: target.ResourceGroup},
+			Needs:  map[string]needs.Need{},
+		},
+		words:   map[string]string{},
+		applied: appliedNeedsFile(file, s.Target, name),
+	}
+	for _, need := range managed {
+		n.req.Needs[need.Name] = needs.Need{Type: need.Type, Version: need.Version, Provider: needs.ProviderManaged, Overrides: overrides(need.Settings)}
+	}
+	// What each need comes to, before any tool or cloud is asked.
+	if n.res, err = n.engine.Resolve(n.req); err != nil {
+		return nil, err
+	}
+	for _, r := range n.res.Needs {
+		n.words[r.Role] = r.Summary
+	}
+	if n.req.Network, err = stackNetwork(ctx, f.Cluster.Name, *target); err != nil {
+		return nil, err
+	}
+	if n.plan, err = n.engine.Plan(ctx, n.req, needs.PlanOptions{}); err != nil {
+		return nil, err
+	}
+	return n, nil
+}
+
+// details are the lines `diff` shows for what the tool would change, and
+// whether apply may go ahead. A plan that would delete a database, or put a
+// new, empty one in its place, is never applied from here.
+func (n *stackNeeds) details() (lines []string, refused error) {
+	if n == nil || n.plan.Empty() {
+		return nil, nil
+	}
+	var lost []string
+	for _, c := range n.plan.Changes {
+		role := c.Role
+		if role == "" {
+			role = "shared"
+		}
+		lines = append(lines, fmt.Sprintf("needs.%s: %s", role, c.Text()))
+		if c.Removed {
+			lost = append(lost, fmt.Sprintf("needs.%s: the file no longer asks for it as a managed need, and applying would delete %s %s and its data. differently apply does not do that: put the need back, or delete it yourself once its data is somewhere else",
+				role, c.Type, c.Name))
+			continue
+		}
+		if c.Primary && (c.Action == needs.ActionReplace || c.Action == needs.ActionDestroy) {
+			lost = append(lost, fmt.Sprintf("needs.%s: this would delete %s %s and its data (%s). differently apply does not do that: change the setting back, or move the data and remove the old one yourself",
+				role, c.Type, c.Name, strings.Join(c.Changed, ", ")))
+		}
+	}
+	for _, line := range n.plan.Irreversible {
+		lines = append(lines, "before you apply: "+line)
+	}
+	if n.plan.NewStateBucket != "" {
+		lines = append(lines, fmt.Sprintf("state: apply first creates the bucket %s, where %s keeps what it created; this plan is a preview until then", n.plan.NewStateBucket, n.plan.Tool.Product))
+	}
+	if len(lost) > 0 {
+		return lines, errors.New(strings.Join(append(lost, lines...), "\n"))
+	}
+	return lines, nil
+}
+
+// apply creates or changes what the needs ask for, and returns each need's
+// connection with its password read from where the cloud keeps it.
+// wantsCertificate says which needs' certificate bundle the chart asks for.
+func (n *stackNeeds) apply(ctx context.Context, say func(string, ...any), wantsCertificate map[string]bool) (map[string]chart.Connection, error) {
+	shown := changeLines(n.plan)
+	plan, err := n.engine.Plan(ctx, n.req, needs.PlanOptions{CreateState: true})
+	if err != nil {
+		return nil, err
+	}
+	n.plan = plan
+	if _, refused := n.details(); refused != nil {
+		return nil, refused
+	}
+	// Only the plan that was shown is applied. The cloud may have changed
+	// since: then the new plan is shown, and nothing is applied from it.
+	if now := changeLines(plan); !slices.Equal(shown, now) {
+		return nil, fmt.Errorf("the plan changed since it was shown, so nothing was applied. It is now:\n%s\nRun differently diff again and apply what it shows", strings.Join(now, "\n"))
+	}
+	if !plan.Empty() {
+		say("Applying %d change(s) on %s with %s; a new database takes several minutes", len(plan.Changes), n.req.Target.Name, plan.Tool.Product)
+		if err := n.engine.Apply(ctx, n.req, plan); err != nil {
+			return nil, err
+		}
+	}
+	n.noteApplied()
+	return n.connections(ctx, wantsCertificate)
+}
+
+// changeLines are a plan's changes as `diff` shows them.
+func changeLines(plan needs.Plan) []string {
+	lines := []string{}
+	for _, c := range plan.Changes {
+		role := c.Role
+		if role == "" {
+			role = "shared"
+		}
+		lines = append(lines, fmt.Sprintf("needs.%s: %s", role, c.Text()))
+	}
+	return lines
+}
+
+// appliedNeedsFile is where apply notes that it created managed needs for
+// a stack from this machine. The tool's state says so too, but reading it
+// takes the needs to ask about, and a stack that dropped them has none.
+func appliedNeedsFile(file, target, stack string) string {
+	cache, err := manifest.CacheDir(file)
+	if err != nil || target == "" {
+		return ""
+	}
+	return filepath.Join(cache, "needs-applied", target, stack)
+}
+
+// appliedNeeds names the managed needs apply created for a stack from this
+// machine, "" when it created none.
+func appliedNeeds(file, target, stack string) string {
+	path := appliedNeedsFile(file, target, stack)
+	if path == "" {
+		return ""
+	}
+	b, _ := os.ReadFile(path)
+	return strings.TrimSpace(string(b))
+}
+
+// noteApplied records the managed needs that now exist. A failure to
+// write it loses a warning, not data, so it is not an error.
+func (n *stackNeeds) noteApplied() {
+	if n.applied == "" {
+		return
+	}
+	var roles []string
+	for _, r := range n.res.Needs {
+		if r.Provider == needs.ProviderManaged {
+			roles = append(roles, r.Type+" ("+r.Role+")")
+		}
+	}
+	if os.MkdirAll(filepath.Dir(n.applied), 0o755) == nil {
+		_ = os.WriteFile(n.applied, []byte(strings.Join(roles, ", ")+"\n"), 0o644)
+	}
+}
+
+// connections reads each need's connection from what the tool created, and
+// its password from where the cloud keeps it. It changes nothing, and it
+// reads the password again each time: the cloud may have rotated it.
+func (n *stackNeeds) connections(ctx context.Context, wantsCertificate map[string]bool) (map[string]chart.Connection, error) {
+	outputs, err := n.engine.Outputs(ctx, n.req)
+	if err != nil {
+		return nil, err
+	}
+	connections := map[string]chart.Connection{}
+	for role, c := range outputs {
+		password := ""
+		if c.Password != "" {
+			if password, err = n.engine.Secret(ctx, n.req, c.Password); err != nil {
+				return nil, fmt.Errorf("needs.%s: reading its password: %w", role, err)
+			}
+		}
+		conn := chart.Connection{URL: c.URL(password), Host: c.Host, Port: c.Port, Database: c.Database, Username: c.Username, Password: password, TLS: c.TLS != "" && c.TLS != "off"}
+		if wantsCertificate[role] && c.CACertificateURL != "" {
+			if conn.CACertificate, err = fetchCertificate(ctx, c.CACertificateURL); err != nil {
+				return nil, fmt.Errorf("needs.%s: reading the certificate authority bundle: %w", role, err)
+			}
+		}
+		connections[role] = conn
+	}
+	return connections, nil
+}
+
+// exists reports whether the managed needs are created and as the file
+// asks: nothing left for the tool to change.
+func (n *stackNeeds) exists() bool { return n != nil && n.plan.Empty() }
+
+// changesDatabase reports whether the plan changes a database that already
+// exists: its size, its storage, its settings. A snapshot comes first.
+func (n *stackNeeds) changesDatabase() bool {
+	for _, c := range n.plan.Changes {
+		if c.Primary && c.Action == needs.ActionChange {
+			return true
+		}
+	}
+	return false
+}
+
+// creates reports whether the plan creates the need's own resource: the
+// database is not there yet.
+func (n *stackNeeds) creates(role string) bool {
+	for _, c := range n.plan.Changes {
+		if c.Role == role && c.Primary && c.Action == needs.ActionCreate {
+			return true
+		}
+	}
+	return false
+}
+
+// snapshot takes a snapshot of each managed database before a migration and
+// returns their names by need.
+func (n *stackNeeds) snapshot(ctx context.Context, say func(string, ...any)) (map[string]string, error) {
+	taken := map[string]string{}
+	stamp := time.Now().UTC().Format("20060102-150405")
+	for _, r := range n.res.Needs {
+		if r.Provider != needs.ProviderManaged || (r.Type != "mysql" && r.Type != "postgres") {
+			continue
+		}
+		if n.creates(r.Role) {
+			continue // not there yet: nothing to keep
+		}
+		say("Taking a snapshot of the %s before anything changes", r.Role)
+		name, err := n.engine.Snapshot(ctx, n.req, r.Role, stamp)
+		if err != nil {
+			return taken, fmt.Errorf("needs.%s: the snapshot before the update failed, so the update did not start: %w", r.Role, err)
+		}
+		say("Snapshot %s is complete", name)
+		taken[r.Role] = name
+	}
+	return taken, nil
+}
+
+// stackNetwork reads the network of a target's cluster from its cloud, for
+// a managed need to join: reachable from the cluster and from nowhere else.
+func stackNetwork(ctx context.Context, cluster string, t infraTarget) (needs.Network, error) {
+	first := fmt.Sprintf("Run differently cloud apply for target %s first: it creates the cluster and its network.", t.Name)
+	switch t.Cloud {
+	case "aws":
+		raw, err := toolRun(ctx, "aws", awsArgs(t, "eks", "describe-cluster", "--name", cluster, "--query", "cluster.resourcesVpcConfig", "--output", "json")...)
+		if err != nil {
+			if strings.Contains(strings.ToLower(err.Error()), "resourcenotfoundexception") {
+				return needs.Network{}, fmt.Errorf("there is no EKS cluster %s in %s. %s", cluster, t.Location, first)
+			}
+			return needs.Network{}, errors.New(infraAWSProblem(err))
+		}
+		var vpc struct {
+			VpcID                  string `json:"vpcId"`
+			ClusterSecurityGroupID string `json:"clusterSecurityGroupId"`
+		}
+		if json.Unmarshal([]byte(raw), &vpc) != nil || vpc.VpcID == "" || vpc.ClusterSecurityGroupID == "" {
+			return needs.Network{}, fmt.Errorf("aws did not say which network the cluster %s is in", cluster)
+		}
+		// The private subnets are the ones tagged for internal load
+		// balancers: a database there has no route to the internet.
+		raw, err = toolRun(ctx, "aws", awsArgs(t, "ec2", "describe-subnets",
+			"--filters", "Name=vpc-id,Values="+vpc.VpcID, "Name=tag:kubernetes.io/role/internal-elb,Values=1",
+			"--query", "Subnets[].SubnetId", "--output", "json")...)
+		if err != nil {
+			return needs.Network{}, errors.New(infraAWSProblem(err))
+		}
+		var subnets []string
+		if json.Unmarshal([]byte(raw), &subnets) != nil {
+			return needs.Network{}, fmt.Errorf("aws did not list the subnets of %s", vpc.VpcID)
+		}
+		slices.Sort(subnets)
+		if len(subnets) < 2 {
+			return needs.Network{}, fmt.Errorf("the cluster's network %s has %d private subnets (tagged kubernetes.io/role/internal-elb=1) and a managed database needs two, in two zones", vpc.VpcID, len(subnets))
+		}
+		// Every group a node carries is let in: the cluster's own, and the
+		// ones a node group with its own launch template has instead.
+		raw, err = toolRun(ctx, "aws", awsArgs(t, "ec2", "describe-instances",
+			"--filters", "Name=vpc-id,Values="+vpc.VpcID, "Name=tag:kubernetes.io/cluster/"+cluster+",Values=owned,shared", "Name=instance-state-name,Values=pending,running",
+			"--query", "Reservations[].Instances[].SecurityGroups[].GroupId", "--output", "json")...)
+		if err != nil {
+			return needs.Network{}, errors.New(infraAWSProblem(err))
+		}
+		var onNodes []string
+		if json.Unmarshal([]byte(raw), &onNodes) != nil {
+			return needs.Network{}, fmt.Errorf("aws did not list the security groups of the nodes of %s", cluster)
+		}
+		groups := append([]string{vpc.ClusterSecurityGroupID}, onNodes...)
+		slices.Sort(groups)
+		return needs.Network{ID: vpc.VpcID, PrivateSubnets: subnets, ClientSecurityGroups: slices.Compact(groups)}, nil
+	case "gcp":
+		raw, err := toolRun(ctx, "gcloud", "container", "clusters", "describe", cluster, "--location="+t.Location, "--project="+t.Account,
+			"--format=json(networkConfig.network,networkConfig.subnetwork)")
+		if err != nil {
+			if infraNotFound(err) {
+				return needs.Network{}, fmt.Errorf("there is no GKE cluster %s in %s. %s", cluster, t.Location, first)
+			}
+			return needs.Network{}, fmt.Errorf("gcloud could not read the cluster %s: %s", cluster, toolProblem(err))
+		}
+		var described struct {
+			NetworkConfig struct{ Network, Subnetwork string }
+		}
+		if json.Unmarshal([]byte(raw), &described) != nil || described.NetworkConfig.Network == "" || described.NetworkConfig.Subnetwork == "" {
+			return needs.Network{}, fmt.Errorf("gcloud did not say which network the cluster %s is in", cluster)
+		}
+		return needs.Network{ID: described.NetworkConfig.Network, PrivateSubnets: []string{described.NetworkConfig.Subnetwork}}, nil
+	case "azure":
+		if t.ResourceGroup == "" {
+			return needs.Network{}, fmt.Errorf("target %s names no resourceGroup, and a managed need on Azure is created in one", t.Name)
+		}
+		raw, err := toolRun(ctx, "az", "aks", "show", "--name", cluster, "--resource-group", t.ResourceGroup, "--subscription", t.Account,
+			"--query", "agentPoolProfiles[0].vnetSubnetId", "--output", "tsv")
+		if err != nil {
+			if infraNotFound(err) {
+				return needs.Network{}, fmt.Errorf("there is no AKS cluster %s in resource group %s. %s", cluster, t.ResourceGroup, first)
+			}
+			return needs.Network{}, fmt.Errorf("az could not read the cluster %s: %s", cluster, toolProblem(err))
+		}
+		// The private endpoint takes an address in the nodes' subnet, in the
+		// virtual network that subnet belongs to.
+		subnet := strings.TrimSpace(raw)
+		network, _, found := strings.Cut(subnet, "/subnets/")
+		if !found {
+			return needs.Network{}, fmt.Errorf("the cluster %s runs in a network AKS manages, and a managed need joins a virtual network of your own: create the cluster with its own subnet", cluster)
+		}
+		return needs.Network{ID: network, PrivateSubnets: []string{subnet}}, nil
+	}
+	// No recipe exists for other clouds; the engine says so.
+	return needs.Network{}, nil
+}

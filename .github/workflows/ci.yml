@@ -23,6 +23,8 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      # internal/chart renders the example chart with the real Helm.
+      - uses: azure/setup-helm@v5
       - name: vocabulary (the docs and the screens use the words in docs/vocabulary.md)
         run: make vocabulary
       - name: gofmt
@@ -31,6 +33,9 @@ jobs:
         run: make vet
       - name: test
         run: go test -race -count=1 -coverprofile=coverage.out ./...
+        env:
+          # A missing helm fails the chart tests, never skips them.
+          DIFFERENTLY_TEST_HELM_REQUIRED: "1"
       - name: cross-build linux amd64/arm64
         run: make build-linux
 
@@ -157,6 +162,28 @@ jobs:
         if: always()
         run: make e2e-down
 
+  # `differently apply` deploying a chart on a real cluster: a first install
+  # with a database in the cluster, a value change, an update through the
+  # migration hook, a migration that fails and a database that already
+  # exists. test/stacks/check.sh, on a kind cluster the runner creates.
+  stacks:
+    name: a stack on a kind cluster
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: azure/setup-helm@v5
+      - name: tool versions
+        run: |
+          kind version
+          helm version --short
+          kubectl version --client
+      - name: install, change, update and refuse a stack
+        run: make stacks-check
+
   # The stack people install (deploy/compose/compose.yaml), started the way
   # docs/deploy/docker.md says: the file alone in an empty directory, the
   # secrets from the guide's own commands, `docker compose up`, then one
@@ -243,6 +270,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
       - uses: azure/setup-helm@v5
       - run: make helm-lint
 
@@ -317,7 +347,7 @@ jobs:
   # again. It approves what CI checked, not what a reviewer read.
   approve:
     name: approve when CI passes
-    needs: [go, go-experimental, postgres, e2e, compose, sdk-typescript, console, sdk-python, helm, images, dco, release-source]
+    needs: [go, go-experimental, postgres, e2e, compose, stacks, sdk-typescript, console, sdk-python, helm, images, dco, release-source]
     if: >-
       always() &&
       github.event_name == 'pull_request' &&

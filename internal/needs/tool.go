@@ -121,6 +121,9 @@ type Change struct {
 	Effect Effect
 	// Changed lists the attributes of a primary resource that differ.
 	Changed []string
+	// Removed marks a need's own resource whose need the request no longer
+	// has as a managed one: it would be deleted because it left the file.
+	Removed bool
 }
 
 // Plan is what applying would do.

@@ -1,0 +1,532 @@
+// Package chart reads a Helm chart the way Differently will deploy one, and
+// reports where the chart does not meet the chart contract
+// (docs/stacks/chart-contract.md).
+//
+// The chart itself is ordinary Helm. The only file of Differently's own is
+// the description, stack.yaml, kept beside Chart.yaml: it says what the
+// application needs and which chart values and Secret keys take it.
+package chart
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+
+	"sigs.k8s.io/yaml"
+)
+
+// DescriptionFile is the description's name inside a chart.
+const DescriptionFile = "stack.yaml"
+
+// Description is stack.yaml.
+type Description struct {
+	// Release names the application, as a stack's `release` does.
+	Release string `json:"release"`
+	// Secret is the one Kubernetes Secret the chart reads.
+	Secret Secret `json:"secret"`
+	// Needs are what the application needs from outside its own containers:
+	// a database, a cache.
+	Needs map[string]Need `json:"needs,omitempty"`
+	// Inputs are what the person installing must say.
+	Inputs map[string]Input `json:"inputs,omitempty"`
+	// Addresses are the public names the application answers on.
+	Addresses map[string]Address `json:"addresses,omitempty"`
+	// Values sets chart values, by dotted path.
+	Values map[string]Source `json:"values,omitempty"`
+	// Profiles are the sizes the chart knows: evaluation, small, production.
+	Profiles map[string]Profile `json:"profiles,omitempty"`
+	// Parts are the optional pieces a person can turn on.
+	Parts map[string]Part `json:"parts,omitempty"`
+	// Ingress names the chart values of the application's Ingress, for a
+	// chart that is reached from outside the cluster.
+	Ingress *IngressValues `json:"ingress,omitempty"`
+	// PullSecrets names the chart value that takes the image pull Secrets,
+	// for a chart whose images are in a private registry.
+	PullSecrets PullSecrets `json:"pullSecrets,omitempty"`
+	// Update says which versions may move to this one and what the
+	// migration does to them.
+	Update Update `json:"update"`
+}
+
+// IngressValues names the chart values Differently sets so that every
+// application is reached the same way on every cluster: through the
+// cluster's ingress controller, with a certificate cert-manager issues.
+type IngressValues struct {
+	// Class is the chart value that takes the IngressClass name.
+	Class string `json:"class"`
+	// Annotations is the chart value that takes the Ingress's annotations,
+	// a map. The certificate issuer is named there.
+	Annotations string `json:"annotations,omitempty"`
+	// TLS is the chart value that takes the Ingress's tls list:
+	// [{secretName: NAME, hosts: [HOST]}].
+	TLS string `json:"tls,omitempty"`
+}
+
+// PullSecrets names the chart value that takes a list of image pull
+// Secrets, as Kubernetes writes it: [{name: NAME}]. Every pod of the chart
+// must carry it.
+type PullSecrets struct {
+	Value string `json:"value,omitempty"`
+}
+
+// Secret names the chart value that takes an existing Secret's name, and the
+// keys the chart reads from it.
+type Secret struct {
+	Value string            `json:"value"`
+	Keys  map[string]Source `json:"keys,omitempty"`
+}
+
+// Need is one thing the application needs.
+type Need struct {
+	Type     string `json:"type"`
+	Version  string `json:"version,omitempty"`
+	Optional bool   `json:"optional,omitempty"`
+	// Bundled is set when the chart can run this itself: the chart value
+	// that turns its own copy on and off.
+	Bundled *Bundled `json:"bundled,omitempty"`
+}
+
+// Bundled names the boolean chart value that switches a bundled need.
+type Bundled struct {
+	Value string `json:"value"`
+}
+
+// Input is one thing the person installing must say.
+type Input struct {
+	Description string `json:"description"`
+	// Example is what the check renders the chart with. Without one the
+	// check uses a made-up value.
+	Example  string `json:"example,omitempty"`
+	Optional bool   `json:"optional,omitempty"`
+}
+
+// Address is one public name. The first has no subdomain.
+type Address struct {
+	Subdomain string `json:"subdomain,omitempty"`
+}
+
+// Profile is the chart values one size sets, and the optional needs that
+// size cannot do without.
+type Profile struct {
+	Values map[string]Source `json:"values,omitempty"`
+	Needs  []string          `json:"needs,omitempty"`
+}
+
+// Part is an optional piece: what it sets and what it adds to the needs,
+// the inputs, the addresses and the Secret.
+type Part struct {
+	Description string             `json:"description,omitempty"`
+	Requires    []string           `json:"requires,omitempty"`
+	Values      map[string]Source  `json:"values,omitempty"`
+	Keys        map[string]Source  `json:"keys,omitempty"`
+	Needs       map[string]Need    `json:"needs,omitempty"`
+	Inputs      map[string]Input   `json:"inputs,omitempty"`
+	Addresses   map[string]Address `json:"addresses,omitempty"`
+}
+
+// Update is what an update from an older version involves.
+type Update struct {
+	// From is the oldest installed version that may update to this chart,
+	// written ">=1.2.3".
+	From      string     `json:"from"`
+	Migration *Migration `json:"migration,omitempty"`
+}
+
+// Migration says the two things about a schema change that decide how an
+// update and a rollback may run. Both must be stated.
+type Migration struct {
+	// Rolling: the previous version's code works on the migrated schema, so
+	// old and new pods may run side by side.
+	Rolling *bool `json:"rolling"`
+	// Reversible: the migration can be undone without restoring a snapshot.
+	Reversible *bool `json:"reversible"`
+}
+
+// Source is where one chart value or Secret key comes from: a plain value,
+// or one of the forms {input}, {address}, {need}, {generate}.
+type Source struct {
+	// Literal is the value when it was written plainly.
+	Literal any  `json:"-"`
+	Plain   bool `json:"-"`
+
+	Input    string `json:"input,omitempty"`
+	Address  string `json:"address,omitempty"`
+	Need     string `json:"need,omitempty"`
+	Field    string `json:"field,omitempty"`
+	Generate string `json:"generate,omitempty"`
+	Rotate   string `json:"rotate,omitempty"`
+	// Optional marks a Secret key the application runs without.
+	Optional    bool   `json:"optional,omitempty"`
+	Description string `json:"description,omitempty"`
+}
+
+// UnmarshalJSON accepts a plain value or one of the forms.
+func (s *Source) UnmarshalJSON(b []byte) error {
+	b = bytes.TrimSpace(b)
+	if bytes.Equal(b, []byte("null")) {
+		return nil
+	}
+	if len(b) > 0 && b[0] == '{' {
+		type form Source
+		var f form
+		dec := json.NewDecoder(bytes.NewReader(b))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&f); err != nil {
+			return err
+		}
+		*s = Source(f)
+		return nil
+	}
+	if len(b) > 0 && b[0] == '[' {
+		return fmt.Errorf("a list is not a value the description can set; set it in the chart's values.yaml")
+	}
+	s.Plain = true
+	return json.Unmarshal(b, &s.Literal)
+}
+
+// MarshalJSON writes a plain value back as it was written.
+func (s Source) MarshalJSON() ([]byte, error) {
+	if s.Plain {
+		return json.Marshal(s.Literal)
+	}
+	type form Source
+	return json.Marshal(form(s))
+}
+
+// kind is which form a source uses; "" when it names none, which for a
+// Secret key means the person installing supplies it.
+func (s Source) kind() string {
+	var kinds []string
+	if s.Plain {
+		kinds = append(kinds, "plain")
+	}
+	if s.Input != "" {
+		kinds = append(kinds, "input")
+	}
+	if s.Address != "" {
+		kinds = append(kinds, "address")
+	}
+	if s.Need != "" {
+		kinds = append(kinds, "need")
+	}
+	if s.Generate != "" {
+		kinds = append(kinds, "generate")
+	}
+	switch len(kinds) {
+	case 0:
+		return ""
+	case 1:
+		return kinds[0]
+	}
+	return "several"
+}
+
+// Parse reads a description and rejects fields it does not know.
+func Parse(b []byte) (*Description, error) {
+	var d Description
+	if err := yaml.UnmarshalStrict(b, &d); err != nil {
+		return nil, err
+	}
+	return &d, nil
+}
+
+// The need types a recipe exists or is planned for, and the profile names a
+// stack may ask for.
+var (
+	needTypes     = map[string]bool{"mysql": true, "postgres": true, "redis": true, "sandboxes": true, "objectStorage": true}
+	databaseTypes = map[string]bool{"mysql": true, "postgres": true}
+	profileNames  = map[string]bool{"evaluation": true, "small": true, "production": true}
+	// What a need hands out. A source with no field is the whole connection.
+	needFields  = map[string]bool{"url": true, "host": true, "port": true, "database": true, "username": true, "password": true, "caCertificate": true, "tls": true, "key": true, "organization": true, "project": true, "template": true, "endpoint": true, "bucket": true, "region": true, "accessKey": true, "secretKey": true}
+	plainFields = map[string]bool{"host": true, "port": true, "database": true, "tls": true, "organization": true, "project": true, "template": true, "endpoint": true, "bucket": true, "region": true}
+	// What an objectStorage need hands out: a bucket that speaks the S3
+	// protocol, and the keys to it. It has no single connection URL.
+	storageFields = map[string]bool{"endpoint": true, "bucket": true, "region": true, "accessKey": true, "secretKey": true}
+
+	generateForm = regexp.MustCompile(`^(\d+)-bytes$`)
+	fromForm     = regexp.MustCompile(`^>=\s*(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?$`)
+	versionForm  = regexp.MustCompile(`^v?(\d+)\.(\d+)\.(\d+)`)
+	pathForm     = regexp.MustCompile(`^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$`)
+	keyForm      = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+)
+
+// with returns the description as it reads with the named parts turned on:
+// each part's needs, inputs, addresses, values and keys added to the top
+// level's. A part's value wins over the top level's.
+func (d *Description) with(parts []string) *Description {
+	out := *d
+	out.Needs, out.Inputs, out.Addresses = copyMap(d.Needs), copyMap(d.Inputs), copyMap(d.Addresses)
+	out.Values, out.Secret.Keys = copyMap(d.Values), copyMap(d.Secret.Keys)
+	for _, name := range parts {
+		p := d.Parts[name]
+		for k, v := range p.Needs {
+			out.Needs[k] = v
+		}
+		for k, v := range p.Inputs {
+			out.Inputs[k] = v
+		}
+		for k, v := range p.Addresses {
+			out.Addresses[k] = v
+		}
+		for k, v := range p.Values {
+			out.Values[k] = v
+		}
+		for k, v := range p.Keys {
+			out.Secret.Keys[k] = v
+		}
+	}
+	return &out
+}
+
+func copyMap[V any](m map[string]V) map[string]V {
+	out := make(map[string]V, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// Validate returns what is wrong with the description on its own, before
+// the chart is rendered: one sentence each, naming the field.
+func (d *Description) Validate(chartVersion string) []string {
+	var bad []string
+	add := func(format string, a ...any) { bad = append(bad, fmt.Sprintf(format, a...)) }
+
+	if d.Release == "" {
+		add("release: name the application")
+	}
+	switch {
+	case d.Secret.Value == "":
+		add("secret.value: name the chart value that takes an existing Secret's name")
+	case !pathForm.MatchString(d.Secret.Value):
+		add("secret.value: %q is not a chart value path such as secret.existingSecret", d.Secret.Value)
+	}
+	if in := d.Ingress; in != nil {
+		if in.Class == "" {
+			add("ingress.class: name the chart value that takes the IngressClass, such as ingress.className")
+		}
+		for field, v := range map[string]string{"class": in.Class, "annotations": in.Annotations, "tls": in.TLS} {
+			if v != "" && !pathForm.MatchString(v) {
+				add("ingress.%s: %q is not a chart value path such as ingress.className", field, v)
+			}
+		}
+	}
+	if v := d.PullSecrets.Value; v != "" && !pathForm.MatchString(v) {
+		add("pullSecrets.value: %q is not a chart value path such as imagePullSecrets", v)
+	}
+	for _, name := range sortedKeys(d.Profiles) {
+		if !profileNames[name] {
+			add("profiles.%s: a profile is evaluation, small or production", name)
+		}
+	}
+	for _, name := range sortedKeys(d.Parts) {
+		for _, r := range d.Parts[name].Requires {
+			if _, ok := d.Parts[r]; !ok {
+				add("parts.%s.requires: there is no part %s", name, r)
+			}
+		}
+	}
+
+	// Everything below is checked once with every part on, so a part's own
+	// needs and inputs count.
+	all := d.with(sortedKeys(d.Parts))
+	for _, name := range sortedKeys(all.Needs) {
+		n := all.Needs[name]
+		switch {
+		case n.Type == "":
+			add("needs.%s.type: say what it is: mysql, postgres, redis, objectStorage or sandboxes", name)
+		case !needTypes[n.Type]:
+			add("needs.%s.type: %q is not one of mysql, postgres, redis, objectStorage, sandboxes", name, n.Type)
+		case databaseTypes[n.Type] && n.Version == "":
+			add("needs.%s.version: say which %s version the application is tested with", name, n.Type)
+		}
+		if n.Bundled != nil && !pathForm.MatchString(n.Bundled.Value) {
+			add("needs.%s.bundled.value: name the chart value that turns the bundled copy on and off", name)
+		}
+	}
+	for _, name := range sortedKeys(all.Inputs) {
+		if all.Inputs[name].Description == "" {
+			add("inputs.%s.description: say what to enter, in the words the person installing will read", name)
+		}
+	}
+
+	if _, ok := all.Inputs[AddressInput]; len(all.Addresses) > 0 && !ok {
+		add("addresses: every address is built from the input named %s; add it to inputs", AddressInput)
+	}
+
+	source := func(where string, s Source, secret bool) {
+		kind := s.kind()
+		switch kind {
+		case "several":
+			add("%s: use one of a plain value, input, address, need or generate", where)
+			return
+		case "input":
+			if _, ok := all.Inputs[s.Input]; !ok {
+				add("%s: there is no input %s", where, s.Input)
+			}
+		case "address":
+			if _, ok := all.Addresses[s.Address]; !ok {
+				add("%s: there is no address %s", where, s.Address)
+			}
+			if s.Field != "" && s.Field != "host" && s.Field != "url" {
+				add("%s: an address gives url or host, not %s", where, s.Field)
+			}
+		case "need":
+			if _, ok := all.Needs[s.Need]; !ok {
+				add("%s: there is no need %s", where, s.Need)
+			}
+			if s.Field != "" && !needFields[s.Field] {
+				add("%s: a need does not give %s", where, s.Field)
+			}
+			switch n, ok := all.Needs[s.Need]; {
+			case !ok:
+			case n.Type == "objectStorage" && !storageFields[s.Field]:
+				add("%s: an objectStorage need gives endpoint, bucket, region, accessKey or secretKey; name one with field", where)
+			case n.Type != "objectStorage" && storageFields[s.Field]:
+				add("%s: only an objectStorage need gives %s", where, s.Field)
+			}
+			if !secret && !plainFields[s.Field] {
+				what := s.Field
+				if what == "" {
+					what = "connection"
+				}
+				add("%s: a need's %s carries a password, so it belongs in secret.keys, not in a chart value", where, what)
+			}
+		case "generate":
+			m := generateForm.FindStringSubmatch(s.Generate)
+			n := 0
+			if m != nil {
+				n, _ = strconv.Atoi(m[1])
+			}
+			if n < 16 || n > 64 {
+				add("%s.generate: write a size from 16-bytes to 64-bytes", where)
+			}
+			if s.Rotate != "restart" && s.Rotate != "never" {
+				add("%s.rotate: say restart (safe to replace, pods restart) or never (replacing it loses data)", where)
+			}
+			if !secret {
+				add("%s: a generated value is a secret, so it belongs in secret.keys", where)
+			}
+		case "plain":
+			if secret {
+				add("%s: a Secret key is not a place for a fixed value; set it in the chart's values.yaml", where)
+			}
+		case "":
+			if !secret {
+				add("%s: give a value or one of input, address, need", where)
+			}
+		}
+		if kind != "generate" && (s.Generate != "" || s.Rotate != "") {
+			add("%s: rotate belongs with generate", where)
+		}
+		if kind != "need" && kind != "address" && s.Field != "" {
+			add("%s: field belongs with need or address", where)
+		}
+		if !secret && s.Optional {
+			add("%s: optional is for Secret keys", where)
+		}
+	}
+	values := func(where string, m map[string]Source) {
+		for _, path := range sortedKeys(m) {
+			if !pathForm.MatchString(path) {
+				add("%s: %q is not a chart value path such as ingress.web.host", where, path)
+				continue
+			}
+			source(where+"."+path, m[path], false)
+		}
+	}
+	keys := func(where string, m map[string]Source) {
+		for _, key := range sortedKeys(m) {
+			if !keyForm.MatchString(key) {
+				add("%s: %q is not a Secret key name", where, key)
+				continue
+			}
+			source(where+"."+key, m[key], true)
+		}
+	}
+	values("values", d.Values)
+	keys("secret.keys", d.Secret.Keys)
+	for _, name := range sortedKeys(d.Profiles) {
+		values("profiles."+name+".values", d.Profiles[name].Values)
+		for _, need := range d.Profiles[name].Needs {
+			switch n, ok := d.Needs[need]; {
+			case !ok:
+				add("profiles.%s.needs: there is no need %s outside the parts", name, need)
+			case !n.Optional:
+				add("profiles.%s.needs: %s is always needed; list only the optional needs this profile requires", name, need)
+			}
+		}
+	}
+	for _, name := range sortedKeys(d.Parts) {
+		values("parts."+name+".values", d.Parts[name].Values)
+		keys("parts."+name+".keys", d.Parts[name].Keys)
+	}
+
+	// A need nobody is given the connection of cannot be used.
+	for _, name := range sortedKeys(all.Needs) {
+		used := false
+		for _, s := range all.Secret.Keys {
+			used = used || s.Need == name
+		}
+		for _, s := range all.Values {
+			used = used || s.Need == name
+		}
+		if !used {
+			add("needs.%s: no Secret key takes its connection; add one, for example DATABASE_URL: {need: %s}", name, name)
+		}
+	}
+
+	hasDatabase := false
+	for _, n := range all.Needs {
+		hasDatabase = hasDatabase || databaseTypes[n.Type]
+	}
+	switch m := fromForm.FindStringSubmatch(d.Update.From); {
+	case d.Update.From == "":
+		add("update.from: say the oldest version that may update to this one, for example \">=1.4.0\"")
+	case m == nil:
+		add("update.from: write it as \">=1.4.0\"")
+	default:
+		if v := versionForm.FindStringSubmatch(chartVersion); v != nil && newer(m[1:4], v[1:4]) {
+			add("update.from: %s is newer than the chart's own version %s", strings.TrimSpace(strings.TrimPrefix(d.Update.From, ">=")), chartVersion)
+		}
+	}
+	if hasDatabase {
+		switch m := d.Update.Migration; {
+		case m == nil:
+			add("update.migration: the application has a database, so say rolling (old code works on the new schema) and reversible (it can be undone), each true or false")
+		default:
+			if m.Rolling == nil {
+				add("update.migration.rolling: say true when the previous version's code works on the migrated schema, false when it does not")
+			}
+			if m.Reversible == nil {
+				add("update.migration.reversible: say true when the migration can be undone without restoring a snapshot, false when it cannot")
+			}
+		}
+	}
+	return bad
+}
+
+// newer reports whether version a is after b, each major, minor, patch.
+func newer(a, b []string) bool {
+	for i := 0; i < 3; i++ {
+		x, _ := strconv.Atoi(a[i])
+		y, _ := strconv.Atoi(b[i])
+		if x != y {
+			return x > y
+		}
+	}
+	return false
+}

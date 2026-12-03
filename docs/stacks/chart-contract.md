@@ -1,0 +1,276 @@
+# The chart contract
+
+| | |
+|---|---|
+| Status | Built: `differently chart check`, and `differently apply` [deploys a chart that passes it](deploy.md). |
+| Checked on | The example chart in [examples/stacks/notes](../../examples/stacks/notes), in the tests, and OpenWork's own chart on 2026-12-02 ([what it found](../../examples/stacks/openwork/README.md)). The check itself installs nothing. |
+
+Differently is being taught to run a whole application beside the sandboxes:
+its services, its database, its secrets and its updates. The application
+arrives as a **Helm chart**, because that is how applications for Kubernetes
+are already packaged. Helm starts and updates the containers. Differently
+does what a chart cannot do alone: it gives the application a database,
+writes the secrets, and runs the update in a safe order
+([what is built](deploy.md)).
+
+For that to work without Differently knowing anything about one particular
+application, the chart has to keep six promises. Five are ordinary Helm
+practice that a careful chart already follows. The sixth is one small file.
+
+```bash
+differently chart check ./my-chart
+```
+
+```text
+notes 1.4.2 (application 1.4.2)
+Described by examples/stacks/notes/stack.yaml
+Rendered with profile evaluation; profile production; profile small
+
+1  Secrets come from an existing Secret              met: 3 keys read from the Secret named in secret.existingSecret
+2  A bundled database or cache can be switched off   met: 1 bundled need switched off
+     note: database: the chart's own copy is StatefulSet check-mysql, left out when mysql.enabled is false
+3  The migration runs before the upgrade             met: Job check-migrate (pre-install, pre-upgrade)
+4  Every service has a health check                  met: 1 container in 1 service
+5  Images are pinned                                 met: 1 image, all by digest
+6  The description file says the rest                met: 1 need, 1 input, 3 profiles
+
+The chart meets the contract.
+```
+
+The check renders the chart with `helm template`, which must be installed,
+once for each profile and again with every part turned on. It renders the
+chart the way Differently will deploy it: the Secret's name given, every
+bundled database and cache switched off, made-up values for the inputs. It
+installs nothing, reads no cluster and no secret, and exits with status 1
+when an item is not met. `-o json` prints the same report for a program, and
+`--description FILE` reads the description from somewhere other than the
+chart, to check a chart you do not own.
+
+## 1. Secrets come from an existing Secret
+
+**The promise.** Given the name of a Kubernetes Secret that already exists,
+the chart reads every secret value from it and creates no Secret of its own.
+No secret value is ever a chart value.
+
+**Why.** Chart values are stored in the release record, printed by
+`helm get values` and shown by `differently diff`. A password that is a
+chart value is in all three. With an existing Secret, Differently writes the
+Secret, or External Secrets Operator does, and Helm never sees the values.
+
+**How it is checked.** The chart is rendered with the description's
+`secret.value` set to a made-up name. The check fails when no pod reads a
+Secret of that name, when the chart still renders a Secret holding one of
+the described keys, when a described key reaches no pod, when a pod asks for
+a key the description does not list, or when a described key appears as a
+plain `value:` in a manifest.
+
+**What it cannot see.** A pod given the whole Secret with `envFrom` is
+counted as reading every key. The check knows the key reaches the pod, not
+that the application uses it. The report says so when it happens.
+
+## 2. A bundled database or cache can be switched off
+
+**The promise.** If the chart can run its own MySQL, PostgreSQL or Redis,
+one boolean chart value turns that off, and the connection then comes from
+the Secret. A chart that bundles none already keeps this promise.
+
+**Why.** A database in a container beside the application is right for
+trying it out and wrong for a company's data. Differently gives the
+application a database from the cloud's own service, or one you already
+run, and that only works if the chart's own copy can be left out.
+Differently always switches the chart's copy off, even for a trial: it runs
+its own container then, because it must know the password to write the
+connection into the Secret.
+
+**How it is checked.** With every `needs.<name>.bundled.value` set to false,
+no service may run an image named for a database or a cache. Then each
+switch is turned on alone, and the render must gain a Deployment or
+StatefulSet: a switch that changes nothing is not the switch.
+
+**What it cannot see.** A database under an image name the check does not
+recognise. It knows `mysql`, `mariadb`, `postgres`, `redis`, `valkey` and
+`mongo`.
+
+## 3. The migration runs before the upgrade
+
+**The promise.** A schema change runs as a Job with Helm's `pre-upgrade`
+hook. Helm runs a hook to completion before it changes anything else, and a
+failed hook fails the upgrade with the old pods still serving.
+
+**Why.** It is the one point where an update can stop safely. Differently
+takes the snapshot just before it, and reports the snapshot's name if the
+Job fails.
+
+**How it is checked.** When the description has a database need, the render
+must hold a Job annotated `helm.sh/hook` with `pre-upgrade`, and that Job
+must read the database's key from the Secret. The report notes a Job that
+does not also run `pre-install`, and one that is deleted when it fails,
+because the log goes with it.
+
+**What it cannot see.** What the Job does. Whether old code works on the new
+schema, and whether the migration can be undone, are the chart author's word
+in the description (`update.migration`).
+
+## 4. Every service has a health check
+
+**The promise.** Every container of every Deployment, StatefulSet and
+DaemonSet has a `readinessProbe`.
+
+**Why.** It is how a rolling update knows a new pod can take traffic before
+an old one stops, and how `helm upgrade --wait` knows the update worked.
+Without it an update that broke the application reports success.
+
+**How it is checked.** Each container in the render is looked at. Jobs are
+not services and need none.
+
+**What it cannot see.** Whether the probe's route really means ready.
+
+## 5. Images are pinned
+
+**The promise.** One chart version always starts the same code. Every image
+is named by digest, or by a tag that is a version.
+
+**Why.** An update and a rollback are both "run this chart version". If the
+same version can pull different code on different days, neither means
+anything.
+
+**How it is checked.** Every container in the render, hooks and tests
+included. An image with no tag, or with a tag that moves (`latest`, `main`,
+`master`, `edge`, `nightly`, `dev`, `develop`, `canary`, `stable`, `head`),
+fails. A version tag passes with a note: a registry lets a tag be pushed
+again, and a digest cannot change.
+
+## 6. The description file says the rest
+
+**The promise.** A file named `stack.yaml` sits beside `Chart.yaml`. It says
+what Helm has no words for: what the application needs from outside its own
+containers, which Secret keys it reads and where each comes from, what the
+person installing must say, and what an update involves. It is the only part
+of the contract that is Differently's own, and Helm ignores it.
+
+```yaml
+release: notes
+
+secret:
+  value: secret.existingSecret        # the chart value that takes the Secret's name
+  keys:
+    DATABASE_URL: {need: database}
+    SESSION_SECRET: {generate: 32-bytes, rotate: restart}
+    ENCRYPTION_KEY: {generate: 32-bytes, rotate: never}
+
+needs:
+  database:
+    type: mysql
+    version: "8.4"
+    bundled: {value: mysql.enabled}   # the switch of item 2
+
+inputs:
+  address:
+    description: The address people will open the notes at, such as notes.acme.com.
+    example: notes.acme.com
+
+addresses:
+  web: {}
+
+values:                               # chart values, by path
+  publicUrl: {address: web}
+  ingress.enabled: true
+  ingress.host: {address: web, field: host}
+
+profiles:
+  evaluation: {}
+  small: {}
+  production:
+    values:
+      replicas: 2
+
+update:
+  from: ">=1.0.0"
+  migration:
+    rolling: true
+    reversible: false
+```
+
+| Field | Says |
+|---|---|
+| `release` | The application's name. |
+| `secret.value` | The chart value that takes the name of an existing Secret. |
+| `secret.keys` | Each key the chart reads from that Secret, and where it comes from. |
+| `needs.<name>` | Something the application needs: `type` is `mysql`, `postgres`, `redis`, `objectStorage` or `sandboxes`; `version` is the one it is tested with; `optional: true` when it runs without; `bundled.value` when the chart can run its own. |
+| `inputs.<name>` | What the person installing must say, with the `description` they will read. `example` is what the check renders with. |
+| `addresses.<name>` | A public name the application answers on. The first has no `subdomain`. |
+| `values` | Chart values by dotted path, set as written or from one of the forms below. |
+| `profiles.<name>` | What `evaluation`, `small` or `production` changes: more chart `values`, and the optional `needs` that size cannot do without. |
+| `parts.<name>` | An optional piece: its own `values`, `keys`, `needs`, `inputs` and `addresses`, and the parts it `requires`. |
+| `ingress.class` | The chart value that takes the IngressClass name. With `ingress.annotations` (a map) and `ingress.tls` (the Ingress's `tls` list), it lets Differently give every application the cluster's own way in and a certificate. Left out by a chart nobody reaches from outside. |
+| `pullSecrets.value` | The chart value that takes the image pull Secrets, as Kubernetes writes the list: `[{name: NAME}]`. Left out by a chart whose images are public. |
+| `update.from` | The oldest installed version that may update to this chart, as `">=1.0.0"`. |
+| `update.migration.rolling` | `true` when the previous version's code works on the migrated schema, so old and new pods may serve side by side. |
+| `update.migration.reversible` | `true` when the migration can be undone without restoring a snapshot. |
+
+A chart value or a Secret key comes from one of these:
+
+| Form | Gives | Where |
+|---|---|---|
+| a plain value | Itself. | `values` |
+| `{input: NAME}` | What the person installing entered. | `values`, `secret.keys` |
+| `{address: NAME}` | That address as a URL; with `field: host`, the host name alone. | `values`, `secret.keys` |
+| `{need: NAME}` | The need's whole connection, as a URL. | `secret.keys` |
+| `{need: NAME, field: host}` | One part of it: `host`, `port`, `database`, `tls` in `values`; `username`, `password`, `url`, `caCertificate` in `secret.keys` only, because they are or carry a secret. | both |
+| `{need: NAME, field: bucket}` | For an `objectStorage` need, a bucket that speaks the S3 protocol: `endpoint`, `bucket`, `region` in `values` or `secret.keys`; `accessKey`, `secretKey` in `secret.keys` only. It has no single URL, so a field is always named. | both |
+| `{generate: 32-bytes, rotate: restart}` | A random value made once. `rotate: restart` means it is safe to replace and the pods restart; `rotate: never` means replacing it loses data, so nothing ever will. `differently apply` acts on it: a `restart` key taken out of the Secret is made again and the pods restart; a `never` key that is gone is not made again, and the stack is refused until it is put back ([replacing a generated value](deploy.md#replacing-a-generated-value)). | `secret.keys` |
+| nothing, or `{optional: true}` | The person installing supplies the key, as a credential reference under their stack's `secrets`; with `optional`, the application runs without it. | `secret.keys` |
+
+**How it is checked.** The file must read, with no field it does not know.
+Every reference must name something the file declares, a need must have a
+key that takes its connection, an application with a database must say
+`rolling` and `reversible`, and `update.from` must not be newer than the
+chart. Then each input and address is set to a made-up value, and the check
+fails for a chart value that changes nothing in the render: a misspelt path
+is silent in Helm.
+
+When the file has an `ingress` block, the chart is rendered with a made-up
+ingress class, issuer annotation and certificate. Every Ingress must name
+that class; when `annotations` and `tls` are named, every Ingress must carry
+them, and its `tls` must list each name it routes. No Service may be of type
+`LoadBalancer`: that is a second way in, beside the cluster's ingress
+controller, with no certificate.
+
+When the file names `pullSecrets.value`, the chart is rendered with a
+made-up image pull Secret and **every pod must carry it**, the migration
+Job and any other hook or test included. A pod without it cannot pull from
+a private registry, and the install stops at that pod.
+
+Both `rolling` and `reversible` must be stated because the careful answer
+differs by application and a wrong guess loses data. When you do not know,
+say `false`.
+
+## What the check does not prove
+
+It reads what Helm renders. It does not install the chart, run the
+migration, call a health route or pull an image. A chart that passes can
+still fail on a cluster; a chart that fails cannot be deployed safely by
+Differently at all.
+
+## What Differently does with a conforming chart
+
+On `differently apply`, for each stack in the setup file
+([the guide](deploy.md)):
+
+1. Check the chart against this contract, and that the installed version
+   may update to this one (`update.from`).
+2. Give each need a connection: a container in the cluster, a database you
+   already run, or one created on the target's cloud with Terraform.
+3. Write the Secret: generated values made once and kept, each need's
+   connection, and what the person installing supplied.
+4. Take a snapshot of a database the cloud's service runs, before an
+   update.
+5. Run `helm upgrade --install`. The migration hook runs first; the services
+   roll after it.
+6. Wait for the health checks.
+
+A data rollback is never automatic. When `reversible` is false, going back
+means restoring a backup, and a person decides it.
+
+The setup file's side of this is shown whole in the
+[OpenWork example](../../examples/stacks/openwork/README.md).

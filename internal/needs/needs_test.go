@@ -1155,3 +1155,62 @@ func TestShorten(t *testing.T) {
 		t.Error("a short name changed")
 	}
 }
+
+// A need that left the request (removed, renamed, or now one the person
+// runs) still has its database in the state, and the plan deletes it. The
+// plan marks it as the need itself, so a caller that never deletes a
+// database refuses this one too.
+func TestPlanMarksTheDatabaseOfANeedThatLeftTheFile(t *testing.T) {
+	res, err := (&Engine{}).Resolve(request())
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := parsePlan([]byte(`{"resource_changes": [
+ {"address": "module.olddb.module.db_instance.aws_db_instance.this[0]", "mode": "managed", "type": "aws_db_instance", "name": "this",
+  "change": {"actions": ["delete"], "before": {"identifier": "acme-openwork-olddb"}, "after": null}},
+ {"address": "aws_security_group.olddb", "mode": "managed", "type": "aws_security_group", "name": "olddb",
+  "change": {"actions": ["delete"], "before": {"name": "acme-openwork-olddb"}, "after": null}}
+]}`), request(), res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var database, group Change
+	for _, c := range plan.Changes {
+		if c.Type == "aws_db_instance" {
+			database = c
+		} else {
+			group = c
+		}
+	}
+	if !database.Primary || !database.Removed || database.Role != "olddb" || database.Action != ActionDestroy {
+		t.Errorf("the database of the need that left: %+v", database)
+	}
+	if got := database.Text(); got != "- aws_db_instance acme-openwork-olddb   no longer a need in the file" {
+		t.Errorf("the line of the database that left: %q", got)
+	}
+	if group.Primary || group.Removed {
+		t.Errorf("what surrounded it is marked as the database: %+v", group)
+	}
+	if len(plan.Irreversible) != 1 || !strings.Contains(plan.Irreversible[0], "no longer a managed need in the file") {
+		t.Errorf("irreversible: %q", plan.Irreversible)
+	}
+}
+
+// A resource belongs to the need whose module holds it. Modules call their
+// resources "this" and "default", and a need may carry those names too.
+func TestAResourceBelongsToTheNeedOfItsModule(t *testing.T) {
+	managed := map[string]ResolvedNeed{"database": {}, "this": {}, "default": {}}
+	for i := 0; i < 50; i++ { // the map is walked in no fixed order
+		for _, c := range []struct{ address, name, want string }{
+			{"module.database.module.db_instance.aws_db_instance.this[0]", "this", "database"},
+			{"module.this.aws_elasticache_replication_group.default", "default", "this"},
+			{"module.olddb.aws_db_instance.this[0]", "this", ""},
+			{"aws_security_group.database", "database", "database"},
+			{"aws_security_group.other", "other", ""},
+		} {
+			if got := roleOf(c.address, c.name, managed); got != c.want {
+				t.Fatalf("%s: role %q, want %q", c.address, got, c.want)
+			}
+		}
+	}
+}
