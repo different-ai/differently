@@ -60,7 +60,8 @@ func TestInfraInstallsTheSameIngressOnEveryCloud(t *testing.T) {
 		t.Fatalf("a second diff after apply should be empty: %+v", again)
 	}
 	for _, target := range again.Targets {
-		want := ingressState{Class: "differently", Issuer: "differently", Certificates: "letsencrypt", Email: "ops@example.test", Address: "203.0.113.7"}
+		want := ingressState{Class: "differently", Issuer: "differently", Certificates: "letsencrypt", Email: "ops@example.test", Address: "203.0.113.7",
+			Controller: "traefik-" + clusterIngressRelease.Traefik, CertManager: "cert-manager-" + clusterIngressRelease.CertManager}
 		if target.Ingress == nil || *target.Ingress != want {
 			t.Fatalf("%s: ingress %+v, want %+v", target.Target, target.Ingress, want)
 		}
@@ -86,6 +87,46 @@ func TestInfraInstallsTheSameIngressOnEveryCloud(t *testing.T) {
 	}
 	if len(changed.Targets[0].Actions) != 1 || changed.Targets[0].Actions[0].Ingress == "" || changed.Targets[0].Ingress != nil {
 		t.Fatalf("a changed issuer is applied again: %+v", changed.Targets[0])
+	}
+}
+
+// An install that stopped half way, or one made before the pinned chart
+// moved, is a step again instead of reading as done.
+func TestInfraInstallsIngressAgainWhenAReleaseIsStaleOrFailed(t *testing.T) {
+	clouds := newFakeClouds(t)
+	f, err := readInfraFile(writeInfra(t, ingressClouds))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := planInfra(t.Context(), f, "gcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := applyInfra(t.Context(), plan, func(string) {}); err != nil {
+		t.Fatal(err)
+	}
+	kubeContext := plan.Targets[0].Context
+	traefik, certManager := kubeContext+"/"+clusterIngressNamespace+"/traefik", kubeContext+"/"+clusterCertNamespace+"/cert-manager"
+	for name, damage := range map[string]func(){
+		"an older Traefik chart":     func() { clouds.releases[traefik] = [2]string{"traefik-42.0.0", "deployed"} },
+		"a failed Traefik upgrade":   func() { clouds.releases[traefik] = [2]string{"traefik-" + clusterIngressRelease.Traefik, "failed"} },
+		"an older cert-manager":      func() { clouds.releases[certManager] = [2]string{"cert-manager-v1.20.0", "deployed"} },
+		"cert-manager not installed": func() { delete(clouds.releases, certManager) },
+	} {
+		damage()
+		stale, err := planInfra(t.Context(), f, "gcp")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if target := stale.Targets[0]; len(target.Actions) != 1 || target.Actions[0].Ingress != kubeContext || target.Ingress != nil {
+			t.Fatalf("%s: the ingress is a step again: %+v", name, target)
+		}
+		if err := applyInfra(t.Context(), stale, func(string) {}); err != nil {
+			t.Fatal(err)
+		}
+		if again, _ := planInfra(t.Context(), f, "gcp"); again.pending() {
+			t.Fatalf("%s: apply repairs it: %+v", name, again.Targets[0])
+		}
 	}
 }
 

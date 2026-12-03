@@ -226,11 +226,40 @@ type ingressState struct {
 	// NodePorts says the controller listens on every node's ports 30080 and
 	// 30443 instead of a cloud load balancer (a local cluster).
 	NodePorts bool `json:"nodePorts,omitempty"`
+	// Controller and CertManager are the charts of the two Helm releases,
+	// such as traefik-43.0.0; empty when a release is missing or its last
+	// install or upgrade did not finish.
+	Controller  string `json:"controller,omitempty"`
+	CertManager string `json:"certManager,omitempty"`
 }
 
-// matches says whether the cluster already has what the file asks for.
+// matches says whether the cluster already has what the file asks for: the
+// class and the issuer as the file describes them, and both releases
+// deployed at the pinned chart versions. A release left failed by an
+// interrupted install, or at another version after the pin moved, is a step
+// again.
 func (s ingressState) matches(in infraIngress) bool {
-	return s.Class != "" && s.Issuer != "" && s.Certificates == in.Certificates && s.Email == in.Email
+	return s.Class != "" && s.Issuer != "" && s.Certificates == in.Certificates && s.Email == in.Email &&
+		s.Controller == "traefik-"+clusterIngressRelease.Traefik && s.CertManager == "cert-manager-"+clusterIngressRelease.CertManager
+}
+
+// deployedChart is the chart of a Helm release whose last install or upgrade
+// finished, or "" when there is none by that name.
+func deployedChart(ctx context.Context, kubeContext, namespace, release string) (string, error) {
+	raw, err := toolRun(ctx, "helm", "list", "--kube-context", kubeContext, "--namespace", namespace, "--deployed", "--output", "json")
+	if err != nil {
+		return "", err
+	}
+	var releases []struct{ Name, Status, Chart string }
+	if err := json.Unmarshal([]byte(raw), &releases); err != nil {
+		return "", errors.New("helm list returned an unreadable answer")
+	}
+	for _, r := range releases {
+		if r.Name == release && r.Status == "deployed" {
+			return r.Chart, nil
+		}
+	}
+	return "", nil
 }
 
 func kubeAbsent(err error) bool {
@@ -238,7 +267,8 @@ func kubeAbsent(err error) bool {
 	return strings.Contains(lower, "notfound") || strings.Contains(lower, "not found") || strings.Contains(lower, "doesn't have a resource type")
 }
 
-// readIngress reads the class, the issuer and the load balancer's address.
+// readIngress reads the class, the issuer, the two Helm releases and the
+// load balancer's address.
 func readIngress(ctx context.Context, kubeContext string) (ingressState, error) {
 	var s ingressState
 	kubectl := func(args ...string) (string, error) {
@@ -264,6 +294,12 @@ func readIngress(ctx context.Context, kubeContext string) (ingressState, error) 
 		if parts[1] != "" {
 			s.Certificates = certificatesLetsEncrypt
 		}
+	}
+	if s.Controller, err = deployedChart(ctx, kubeContext, clusterIngressNamespace, clusterIngressService); err != nil {
+		return s, err
+	}
+	if s.CertManager, err = deployedChart(ctx, kubeContext, clusterCertNamespace, "cert-manager"); err != nil {
+		return s, err
 	}
 	if s.Class == "" {
 		return s, nil
@@ -307,6 +343,7 @@ func infraIngressAction(kubeContext string, in infraIngress) infraAction {
 func ingressCmd() *cobra.Command {
 	var kubeContext string
 	var in infraIngress
+	var cloud string
 	var nodePorts, yes bool
 	cmd := &cobra.Command{Use: "ingress", Short: "Show or install the ingress controller and certificate issuer on one kubectl context", Args: cobra.NoArgs,
 		Long: `Differently gives every cluster it creates the same ingress, so an
@@ -317,12 +354,20 @@ file has runtime.ingress.
 
 This command does the same on a cluster named by its kubectl context: one
 you created yourself, or a local one. Without --yes it reports what the
-cluster has and prints the steps. With --node-ports the controller listens
+cluster has and prints the steps. Pass --cloud for a cluster on Google Cloud,
+Azure or AWS, so the controller's load balancer gets the annotations that
+cloud needs (on AWS, an internet-facing Network Load Balancer). With --node-ports the controller listens
 on every node's ports 30080 and 30443 instead of asking the cloud for a load
 balancer, which a local cluster (kind, minikube) cannot give.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if kubeContext == "" || strings.HasPrefix(kubeContext, "-") {
 				return errors.New("name the cluster with --context, as kubectl config get-contexts lists it")
+			}
+			if cloud != "" && infraKinds[cloud].Kind == "" {
+				return errors.New("--cloud must be gcp, azure or aws")
+			}
+			if cloud != "" && nodePorts {
+				return errors.New("--node-ports asks for no load balancer, so --cloud has nothing to set")
 			}
 			if err := in.normalize(); err != nil {
 				return errors.New(strings.NewReplacer("runtime.ingress.certificates", "--certificates", "runtime.ingress.email", "--email").Replace(err.Error()))
@@ -352,7 +397,7 @@ balancer, which a local cluster (kind, minikube) cannot give.`,
 			}
 			run, cancel := context.WithTimeout(cmd.Context(), 20*time.Minute)
 			defer cancel()
-			if err := installIngress(run, kubeContext, "", nodePorts, in, func(step string) { fmt.Fprintln(errOut, step) }); err != nil {
+			if err := installIngress(run, kubeContext, cloud, nodePorts, in, func(step string) { fmt.Fprintln(errOut, step) }); err != nil {
 				return err
 			}
 			if state, err = readIngress(cmd.Context(), kubeContext); err != nil {
@@ -367,6 +412,7 @@ balancer, which a local cluster (kind, minikube) cannot give.`,
 	cmd.Flags().StringVar(&kubeContext, "context", "", "the kubectl context of the cluster")
 	cmd.Flags().StringVar(&in.Certificates, "certificates", "", "letsencrypt (default) or self-signed")
 	cmd.Flags().StringVar(&in.Email, "email", "", "where Let's Encrypt sends expiry notices (optional)")
+	cmd.Flags().StringVar(&cloud, "cloud", "", "the cloud the cluster runs on (gcp, azure or aws), so its load balancer gets that cloud's annotations")
 	cmd.Flags().BoolVar(&nodePorts, "node-ports", false, "listen on node ports 30080 and 30443 instead of a cloud load balancer (local clusters)")
 	cmd.Flags().BoolVar(&yes, "yes", false, "run the listed steps")
 	return cmd
