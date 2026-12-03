@@ -51,8 +51,8 @@ container in the cluster, with no backups.
 ## Three levels
 
 The `stacks` entry alone, said with as much or as little as a company
-wants. The local console would show the same three levels with the first
-one filled in. Accept is built. Adjust and replace also name stored
+wants. The local console's Stacks page shows the same three levels, with
+the first one filled in from [stack.yaml](stack.yaml). Accept is built. Adjust and replace also name stored
 credentials (`secret:`), which `apply` cannot read yet: it takes `env:` and
 `file:` today.
 
@@ -219,5 +219,5 @@ first.
 3. The application's own organization, project and key on the installation,
    handed to the chart, so Workbot gets its computers with no manual step.
 4. The other recipes and clouds, External Secrets Operator as a target's
-   choice, removing a stack, and the local console's screens.
+   choice, and removing a stack.
 5. OpenWork ships `stack.yaml` in its chart and answers the questions above.

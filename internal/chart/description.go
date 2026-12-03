@@ -282,6 +282,15 @@ func (d *Description) with(parts []string) *Description {
 	return &out
 }
 
+// With is the description as it reads with the named parts turned on. A
+// form built from a description, the local console's for one, asks here
+// for the needs, inputs and Secret keys those parts add.
+func (d *Description) With(parts []string) *Description { return d.with(parts) }
+
+// Supplied reports whether a Secret key names no source of its own: the
+// person installing gives it, as a credential reference.
+func (s Source) Supplied() bool { return s.kind() == "" }
+
 func copyMap[V any](m map[string]V) map[string]V {
 	out := make(map[string]V, len(m))
 	for k, v := range m {

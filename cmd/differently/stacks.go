@@ -135,32 +135,8 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string) (*s
 	}
 
 	w.dep = d.Plan(name, s)
-	problems := append([]string{}, w.dep.Problems...)
-	for _, n := range w.dep.Needs {
-		switch {
-		case n.Type == "sandboxes" && n.How != chart.Unused:
-			problems = append(problems, fmt.Sprintf("needs.%s: handing an application its own project and key on this installation is not built yet", n.Name))
-		case n.Type == "objectStorage" && n.How != chart.Unused:
-			problems = append(problems, fmt.Sprintf("needs.%s: giving an application a bucket is not built yet: none is created and none can be given. The chart can be checked, not deployed, unless the need is optional and left out", n.Name))
-		case n.How == chart.Container && !chart.CanRunInCluster(n.Type):
-			problems = append(problems, fmt.Sprintf("needs.%s: Differently has no container for %s; give existing:", n.Name, n.Type))
-		case n.How == chart.Existing && strings.HasPrefix(n.Existing, "secret:"):
-			problems = append(problems, fmt.Sprintf("needs.%s.existing: a stored secret can be written to the server and never read back, so apply cannot copy it into the cluster. Use env:NAME or file:/path", n.Name))
-		}
-	}
-	for _, k := range w.dep.Keys {
-		if k.From == chart.Supplied && strings.HasPrefix(k.Ref, "secret:") {
-			problems = append(problems, fmt.Sprintf("secrets.%s: a stored secret can be written to the server and never read back, so apply cannot copy it into the cluster. Use env:NAME or file:/path", k.Key))
-		}
-	}
-	for _, f := range s.Files {
-		path := beside(root, f)
-		if _, err := os.Stat(path); err != nil {
-			problems = append(problems, fmt.Sprintf("files: %s is not there", f))
-		}
-		w.files = append(w.files, path)
-	}
-	if len(problems) > 0 {
+	var problems []string
+	if problems, w.files = stackProblems(w.dep, s, root); len(problems) > 0 {
 		return nil, nil, errors.New(strings.Join(problems, "\n"))
 	}
 
@@ -332,6 +308,40 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string) (*s
 		details = append(details, "migration: "+migrationWords(d))
 	}
 	return w, details, nil
+}
+
+// stackProblems is every reason a planned stack cannot be deployed as
+// written, known without asking a cluster or a cloud: the planner's own,
+// then what this build cannot do yet for a need or a key. It also returns
+// the stack's values files as paths. diff, apply and the local console's
+// Stacks page all read a stack's problems here.
+func stackProblems(dep *chart.Deployment, s chart.Stack, root string) (problems, files []string) {
+	problems = append([]string{}, dep.Problems...)
+	for _, n := range dep.Needs {
+		switch {
+		case n.Type == "sandboxes" && n.How != chart.Unused:
+			problems = append(problems, fmt.Sprintf("needs.%s: handing an application its own project and key on this installation is not built yet", n.Name))
+		case n.Type == "objectStorage" && n.How != chart.Unused:
+			problems = append(problems, fmt.Sprintf("needs.%s: giving an application a bucket is not built yet: none is created and none can be given. The chart can be checked, not deployed, unless the need is optional and left out", n.Name))
+		case n.How == chart.Container && !chart.CanRunInCluster(n.Type):
+			problems = append(problems, fmt.Sprintf("needs.%s: Differently has no container for %s; give existing:", n.Name, n.Type))
+		case n.How == chart.Existing && strings.HasPrefix(n.Existing, "secret:"):
+			problems = append(problems, fmt.Sprintf("needs.%s.existing: a stored secret can be written to the server and never read back, so apply cannot copy it into the cluster. Use env:NAME or file:/path", n.Name))
+		}
+	}
+	for _, k := range dep.Keys {
+		if k.From == chart.Supplied && strings.HasPrefix(k.Ref, "secret:") {
+			problems = append(problems, fmt.Sprintf("secrets.%s: a stored secret can be written to the server and never read back, so apply cannot copy it into the cluster. Use env:NAME or file:/path", k.Key))
+		}
+	}
+	for _, f := range s.Files {
+		path := beside(root, f)
+		if _, err := os.Stat(path); err != nil {
+			problems = append(problems, fmt.Sprintf("files: %s is not there", f))
+		}
+		files = append(files, path)
+	}
+	return problems, files
 }
 
 // describe says what a first install does, a line for each thing a person

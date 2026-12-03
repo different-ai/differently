@@ -213,6 +213,24 @@ func slicesClone(s []string) []string { return append([]string(nil), s...) }
 // A stack's name is a Helm release, a namespace and a Secret's name.
 var stackName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,38}[a-z0-9]$`)
 
+// StackNameProblem says why name cannot be a stack's name, "" when it can.
+// Everything that takes a stack's name, the local console included, asks
+// here, so no two of them disagree.
+func StackNameProblem(name string) string {
+	if stackName.MatchString(name) {
+		return ""
+	}
+	return "is not a name Kubernetes takes: lower-case letters, digits and hyphens, starting with a letter, at most 40 characters"
+}
+
+// DecodeStack reads one entry of `stacks` the way Load does: a key the
+// entry does not have is refused, with its line. file is named in the error.
+func DecodeStack(n *yaml.Node, file string) (chart.Stack, error) {
+	var st chart.Stack
+	err := decodeStrict(n, file, &st, nil)
+	return st, err
+}
+
 var resourceName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 
 // folderEntries reads the resource files next to the root file.
@@ -336,8 +354,8 @@ func (m *Manifest) decodeEntry(e entry) error {
 		}
 		setMap(&m.Organizations, e.name, o)
 	case "stacks":
-		var st chart.Stack
-		if err := decodeStrict(e.node, file, &st, nil); err != nil {
+		st, err := DecodeStack(e.node, file)
+		if err != nil {
 			return err
 		}
 		setMap(&m.Stacks, e.name, st)
@@ -500,8 +518,8 @@ func (m *Manifest) validate() error {
 	for _, name := range sortedKeys(m.Stacks) {
 		s := m.Stacks[name]
 		// The name is the Helm release, the namespace and the Secret.
-		if !stackName.MatchString(name) {
-			bad("stack/"+name, "is not a name Kubernetes takes: lower-case letters, digits and hyphens, starting with a letter, at most 40 characters")
+		if problem := StackNameProblem(name); problem != "" {
+			bad("stack/"+name, "%s", problem)
 		}
 		switch _, ok := m.Targets[s.Target]; {
 		case s.Release == "":

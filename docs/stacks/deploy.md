@@ -331,6 +331,42 @@ back. `diff` then shows it:
 Applying again tries again. Putting the old version back in the file and
 applying clears the failed update.
 
+## From the local console
+
+`differently console` has a Stacks page that edits the same `stacks` entries
+and runs the same code as the two commands, so the page and the commands
+cannot disagree:
+
+- **Add an application** takes a name, the chart's address (with a version
+  for an `oci://` chart), a target and, for a private registry, the two
+  credential references. It writes a new entry under `stacks`.
+- The form of each stack is built from the chart's description: the chart is
+  found or pulled into the same cache `diff` uses and checked against the
+  contract, and the six items are shown as met, not met or not checked. A
+  description beside the setup file (`description:`) builds the form even
+  when its chart cannot be pulled yet.
+- Each need the description declares is one row with the planner's answer:
+  provided (and by what), not used, blocked with the reason, or missing.
+  Its choices are the three above: the cloud's own service, a container
+  Differently runs (the chart's bundled copy stays off), or one you already
+  run, given as a reference.
+- The inputs are asked with the description's own words, the optional parts
+  are switches, and each Secret key shows where its value comes from. A key
+  only you have takes a credential reference. No value is shown, stored or
+  sent to the page.
+- A choice the planner objects to is refused in the planner's words and
+  nothing is written. A stack's name and keys are read by the setup file's
+  loader, so an entry the page accepts is one `diff` accepts.
+- **Review** prints what `differently diff` prints for that stack, from the
+  same function, and reads the cluster and the cloud as `diff` does.
+  **Apply** runs that reviewed plan, the steps `differently apply` runs for
+  the stack, and shows Helm's progress lines. A plan that changed since the
+  review is not applied.
+
+The page writes only to the setup file. Set
+`DIFFERENTLY_STACKS_ENGINE=sample` to try it with made-up answers and no
+cluster.
+
 ## What is not built
 
 | Not built | What happens today |
@@ -347,7 +383,7 @@ applying clears the failed update.
 | A registry sign-in stored in Differently (`secret:NAME`), or one the cloud gives the nodes (ECR, Artifact Registry, ACR) | `env:` or `file:` only. A cloud's own registry needs no `registry` entry when the nodes may already pull from it. |
 | External Secrets Operator instead of a Secret written by `apply` | Not offered. |
 | `differently diff --offline` | Checks the entry's shape only. |
-| Stacks in the local console | Its Stacks page writes a stack's choices to the setup file. It does not read the chart's description, run the check or apply. |
+| On the local console's Stacks page | Removing a stack, `values`, `files`, `namespace`, `ingress` and a kubectl `context` are edited in the file. The page shows no status of a deployed stack beyond what Review prints, and its Apply runs one stack, not the whole file. |
 | Deleting a managed database | Never done. A managed need that leaves the file blocks the stack until you put it back or delete the database yourself. The note that it exists is kept on the machine that ran `apply`; from another machine, a need removed from the file is not noticed. |
 
 ## How it was checked

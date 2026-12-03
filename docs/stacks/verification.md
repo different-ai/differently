@@ -327,4 +327,5 @@ in the state and stay until deleted in the cloud's console.
 - OpenWork on a cloud with a managed database: steps 3 and 6 together, after
   both pass. Its chart has not been changed to carry its own `stack.yaml`.
 - External Secrets Operator, several Secrets per chart, removing a stack
-  with `apply`, and the console's pages for a registry and an ingress.
+  with `apply`, and changing a stack's ingress or registry sign-in from the
+  console's Stacks page (both are edited in the file).

@@ -8,11 +8,15 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/different-ai/differently/internal/chart"
+	"github.com/different-ai/differently/internal/manifest"
 )
 
 // Stacks in the local console. The page shows the stacks of the open setup
@@ -27,17 +31,21 @@ type consoleStacks struct {
 	mu     sync.Mutex
 	engine consoleStackEngine
 	runs   map[string]*consoleStackRun
+	// progress receives apply's own lines (console_stacks_chart.go).
+	progress *stackProgressLines
 }
 
 // stackEngineEnv chooses the engine; "sample" makes up a cloud to try the
 // page with.
 const stackEngineEnv = "DIFFERENTLY_STACKS_ENGINE"
 
+// eng is the engine: the code `differently diff` and `apply` run, unless
+// the sample was asked for.
 func (s *consoleStacks) eng() consoleStackEngine {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.engine == nil {
-		s.engine = recipeStackEngine{}
+		s.engine = &chartStackEngine{progress: s.progress}
 		if os.Getenv(stackEngineEnv) == "sample" {
 			s.engine = &sampleStackEngine{Pause: 900 * time.Millisecond}
 		}
@@ -47,7 +55,9 @@ func (s *consoleStacks) eng() consoleStackEngine {
 
 type consoleStacksState struct {
 	// File is the open setup file, "" when none is.
-	File    string               `json:"file"`
+	File string `json:"file"`
+	// Digest is of the root file's bytes; adding a stack names it.
+	Digest  string               `json:"digest,omitempty"`
 	Problem string               `json:"problem,omitempty"`
 	Stacks  []consoleStackView   `json:"stacks"`
 	Targets []consoleStackTarget `json:"targets"`
@@ -56,17 +66,18 @@ type consoleStacksState struct {
 // consoleStackView is one stack as the page shows it: what the file says,
 // then what the engine adds.
 type consoleStackView struct {
-	Name         string   `json:"name"`
-	File         string   `json:"file"`
-	Line         int      `json:"line"`
-	Digest       string   `json:"digest"`
-	Release      string   `json:"release"`
-	Version      string   `json:"version"`
-	Target       string   `json:"target"`
-	TargetDetail string   `json:"targetDetail,omitempty"`
-	Profile      string   `json:"profile"`
-	Parts        []string `json:"parts,omitempty"`
-	Problem      string   `json:"problem,omitempty"`
+	Name    string `json:"name"`
+	File    string `json:"file"`
+	Line    int    `json:"line"`
+	Digest  string `json:"digest"`
+	Release string `json:"release"`
+	Version string `json:"version"`
+	Target  string `json:"target"`
+	// Context is the kubectl context of a stack that names no target.
+	Context      string `json:"context,omitempty"`
+	TargetDetail string `json:"targetDetail,omitempty"`
+	Profile      string `json:"profile"`
+	Problem      string `json:"problem,omitempty"`
 	consoleStackDescription
 	Run *consoleStackRun `json:"run,omitempty"`
 }
@@ -112,7 +123,7 @@ func targetDetail(t consoleStackTarget) string {
 
 func (a *localConsole) stackView(ctx context.Context, f *consoleStackFile, e consoleStackEntry) consoleStackView {
 	v := consoleStackView{Name: e.Name, File: e.File, Line: e.Line, Digest: e.Digest, Release: e.Release, Version: e.Version,
-		Target: e.Target, Profile: e.Profile, Parts: e.Parts, Problem: e.Problem}
+		Target: e.Target, Context: e.Stack.Context, Profile: e.Profile, Problem: e.Problem}
 	if t, ok := f.Targets[e.Target]; ok {
 		v.TargetDetail = targetDetail(t)
 	}
@@ -155,6 +166,9 @@ func (a *localConsole) stacksState(ctx context.Context) consoleStacksState {
 	if f == nil {
 		return st
 	}
+	if b, err := os.ReadFile(f.Root); err == nil {
+		st.Digest = fileDigest(b)
+	}
 	for _, name := range sortedMapKeys(f.Targets) {
 		st.Targets = append(st.Targets, f.Targets[name])
 	}
@@ -171,65 +185,143 @@ type stackChange struct {
 	Value any      `json:"value"`
 }
 
-var (
-	stackVersion   = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$`)
-	stackInputName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{0,63}$`)
-	stackSecretKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
-	stackWindow    = regexp.MustCompile(`^(sun|mon|tue|wed|thu|fri|sat) ([01][0-9]|2[0-3]):[0-5][0-9]$`)
-)
+var stackWindow = regexp.MustCompile(`^(sun|mon|tue|wed|thu|fri|sat) ([01][0-9]|2[0-3]):[0-5][0-9]$`)
 
-const notAReference = "That is not a credential reference. Write where the value is (env:NAME, file:/path or secret:NAME); the setup file never holds the value itself."
+const notAReference = "That is not a credential reference. Write where the value is (env:NAME or file:/path); the setup file never holds the value itself."
 
-// checkStackChange decides whether c may be written and returns the edits:
-// each a path and a value, nil meaning the key is removed. It never puts the
-// refused value into its message.
+// oneLine reports whether v is a line of text short enough to be an answer.
+func oneLine(v any) (string, bool) {
+	s, ok := v.(string)
+	return s, ok && s != "" && len(s) <= 500 && !strings.ContainsAny(s, "\r\n")
+}
+
+// checkStackChange says which keys of the entry c writes: each a path and a
+// value, nil meaning the key is removed. It decides only what this page may
+// touch and that a reference is a reference; whether the entry is then one
+// the setup file's loader and the planner accept is checked on the changed
+// entry itself (stackEntryProblem). It never puts a refused value into its
+// message.
 func checkStackChange(f *consoleStackFile, d consoleStackDescription, c stackChange) ([]stackChange, error) {
-	str, isStr := c.Value.(string)
+	str, isStr := oneLine(c.Value)
 	set := func(v any) []stackChange { return []stackChange{{c.Path, v}} }
+	text := func(what string) ([]stackChange, error) {
+		if c.Value == nil || c.Value == "" {
+			return set(nil), nil
+		}
+		if !isStr {
+			return nil, fmt.Errorf("%s is one line of text", what)
+		}
+		return set(str), nil
+	}
+	reference := func() ([]stackChange, error) {
+		if c.Value == nil {
+			return set(nil), nil
+		}
+		if !isStr || !chart.IsReference(str) || shownReference(str) == "" {
+			return nil, errors.New(notAReference)
+		}
+		return set(str), nil
+	}
 	switch {
 	case len(c.Path) == 1 && c.Path[0] == "profile":
-		for _, p := range d.Profiles {
-			if isStr && p == str {
-				return set(str), nil
-			}
+		if !isStr || !slices.Contains(d.Profiles, str) {
+			return nil, fmt.Errorf("profile is one of %s", strings.Join(d.Profiles, ", "))
 		}
-		return nil, fmt.Errorf("profile is one of %s", strings.Join(d.Profiles, ", "))
+		return set(str), nil
 	case len(c.Path) == 1 && c.Path[0] == "target":
 		if _, ok := f.Targets[str]; !isStr || !ok {
 			return nil, fmt.Errorf("that target is not in the setup file. Add it under targets, or choose one of: %s", strings.Join(sortedMapKeys(f.Targets), ", "))
 		}
 		return set(str), nil
 	case len(c.Path) == 1 && c.Path[0] == "version":
-		if !isStr || !stackVersion.MatchString(str) {
-			return nil, errors.New("version is the release's version, such as 0.18.46")
+		if !isStr || strings.ContainsAny(str, " \t") {
+			return nil, errors.New("version is the chart's version, such as 0.18.46")
 		}
 		return set(str), nil
+	case len(c.Path) == 1 && c.Path[0] == "parts":
+		list, ok := c.Value.([]any)
+		if c.Value != nil && !ok {
+			return nil, errors.New("parts is a list of the chart's optional parts")
+		}
+		var parts []string
+		for _, v := range list {
+			name, ok := v.(string)
+			if !ok || !slices.ContainsFunc(d.Parts, func(p consoleStackPart) bool { return p.Name == name }) {
+				return nil, errors.New("that is not one of the chart's parts")
+			}
+			parts = append(parts, name)
+		}
+		if len(parts) == 0 {
+			return set(nil), nil
+		}
+		return set(parts), nil
 	case len(c.Path) == 2 && c.Path[0] == "inputs":
-		if !stackInputName.MatchString(c.Path[1]) {
-			return nil, errors.New("that is not an input's name")
-		}
-		if c.Value == nil || str == "" {
-			return set(nil), nil
-		}
-		if !isStr || len(str) > 500 || strings.ContainsAny(str, "\r\n") {
-			return nil, errors.New("an input is one line of text")
-		}
-		return set(str), nil
+		return text("an input")
 	case len(c.Path) == 2 && c.Path[0] == "secrets":
-		if !stackSecretKey.MatchString(c.Path[1]) {
-			return nil, errors.New("that is not a Secret key's name")
-		}
-		if c.Value == nil {
-			return set(nil), nil
-		}
-		if !isStr || !credentialReference.MatchString(str) {
-			return nil, errors.New(notAReference)
-		}
-		return set(str), nil
+		return reference()
+	case len(c.Path) == 2 && c.Path[0] == "registry" && (c.Path[1] == "username" || c.Path[1] == "password"):
+		return reference()
+	case len(c.Path) == 2 && c.Path[0] == "registry" && c.Path[1] == "host":
+		return text("the registry's host")
 	case len(c.Path) == 3 && c.Path[0] == "needs":
 		return checkNeedChange(d, c)
 	}
 	return nil, errors.New("that is not a setting this page changes; edit the setup file for it")
+}
+
+// stackProblemLister is an engine that can say why a stack, as it would be
+// written, cannot be deployed: the planner's own reasons.
+type stackProblemLister interface {
+	stackProblems(ctx context.Context, f *consoleStackFile, e consoleStackEntry, s chart.Stack) []string
+}
+
+// stackProblems are the planner's reasons the stack s cannot be deployed,
+// nil when the chart's description cannot be read.
+func (c *chartStackEngine) stackProblems(ctx context.Context, f *consoleStackFile, e consoleStackEntry, s chart.Stack) []string {
+	e.Stack = s
+	r := c.read(ctx, f, e)
+	if r.desc == nil {
+		return nil
+	}
+	problems, _ := stackProblems(r.desc.Plan(e.Name, s), s, r.root)
+	return problems
+}
+
+// stackEntryProblem reads the changed entry the way the setup file's loader
+// does and asks the planner about it. It returns why the change must not be
+// written: the loader refuses the entry, or the planner now objects to the
+// very thing that was set. A problem the stack already had, or one about
+// something else (an input a newly chosen part now asks for), does not stop
+// a change: the page shows it.
+func stackEntryProblem(ctx context.Context, engine consoleStackEngine, f *consoleStackFile, e consoleStackEntry, entry *yaml.Node, edits []stackChange) error {
+	after, err := manifest.DecodeStack(entry, e.File)
+	if err != nil {
+		return err
+	}
+	lister, ok := engine.(stackProblemLister)
+	if !ok {
+		return nil
+	}
+	before := lister.stackProblems(ctx, f, e, e.Stack)
+	for _, p := range lister.stackProblems(ctx, f, e, after) {
+		about, words := problemAbout(p)
+		if about == "" || slices.Contains(before, p) {
+			continue
+		}
+		for _, c := range edits {
+			if c.Value == nil {
+				continue // taking a key out is always allowed
+			}
+			path := strings.Join(c.Path, ".")
+			if c.Path[0] == "needs" && len(c.Path) > 2 {
+				path = strings.Join(c.Path[:2], ".")
+			}
+			if within(about, path) || within(path, about) {
+				return errors.New(words)
+			}
+		}
+	}
+	return nil
 }
 
 func checkNeedChange(d consoleStackDescription, c stackChange) ([]stackChange, error) {
@@ -240,8 +332,11 @@ func checkNeedChange(d consoleStackDescription, c stackChange) ([]stackChange, e
 			need = &d.Needs[i]
 		}
 	}
-	if need == nil && !(key == "existing" && stackInputName.MatchString(role)) {
+	if need == nil {
 		return nil, fmt.Errorf("this stack has no need %q", role)
+	}
+	if need.NoChoice != "" {
+		return nil, errors.New(need.NoChoice)
 	}
 	at := []string{"needs", role}
 	str, isStr := c.Value.(string)
@@ -250,7 +345,7 @@ func checkNeedChange(d consoleStackDescription, c stackChange) ([]stackChange, e
 		if c.Value == nil {
 			return []stackChange{{c.Path, nil}}, nil
 		}
-		if !isStr || !credentialReference.MatchString(str) {
+		if !isStr || !chart.IsReference(str) || shownReference(str) == "" {
 			return nil, errors.New(notAReference)
 		}
 		// One you already run replaces the recipe: no provider and no
@@ -263,8 +358,15 @@ func checkNeedChange(d consoleStackDescription, c stackChange) ([]stackChange, e
 		for _, p := range need.Providers {
 			if isStr && p == str {
 				var v any = str
-				if str == need.ProviderDefault {
-					v = nil // the profile's own choice is not written
+				// The profile's own choice is not written, unless the need
+				// is optional: naming it is what turns it on.
+				if str == need.ProviderDefault && !need.Optional {
+					v = nil
+				}
+				// A container takes no settings; the ones written belong
+				// to the managed one.
+				if str == chart.Container {
+					return []stackChange{{at, nil}, {c.Path, str}}, nil
 				}
 				return []stackChange{{append(at, "existing"), nil}, {c.Path, v}}, nil
 			}
@@ -294,9 +396,9 @@ func checkNeedChange(d consoleStackDescription, c stackChange) ([]stackChange, e
 		}
 	}
 	if len(names) == 0 {
-		return nil, fmt.Errorf("this build does not know the overrides of need %q; edit the setup file for them", role)
+		return nil, fmt.Errorf("the need %q has no settings to change here; edit the setup file for them", role)
 	}
-	return nil, fmt.Errorf("%s is not an override of need %q (overrides: %s)", key, role, strings.Join(names, ", "))
+	return nil, fmt.Errorf("%s is not a setting of need %q (settings: %s)", key, role, strings.Join(names, ", "))
 }
 
 // checkOverride checks v against the override's type and limits.
@@ -334,40 +436,11 @@ func checkOverride(o consoleStackOverride, v any) (any, error) {
 	return nil, fmt.Errorf("this build does not know how to check %s; edit the setup file for it", o.Name)
 }
 
-// reviewStack is the plan for one stack: what the file itself rules out,
-// then what the engine says.
+// reviewStack is the plan for one stack, as the engine says it.
 func (a *localConsole) reviewStack(ctx context.Context, f *consoleStackFile, e consoleStackEntry) (consoleStackPlan, error) {
-	d := a.stacks.eng().Describe(ctx, f, e)
 	var refusals []consoleStackRefusal
-	refuse := func(problem, fix string) { refusals = append(refusals, consoleStackRefusal{problem, fix}) }
-	where := fmt.Sprintf("%s:%d", e.File, e.Line)
 	if e.Problem != "" {
-		refuse("The stack's entry cannot be read.", e.Problem)
-	}
-	if e.Release == "" || e.Version == "" {
-		refuse("The stack does not say which release and version to run.", "Set release and version at "+where+".")
-	}
-	if _, ok := f.Targets[e.Target]; !ok {
-		fix := "Add a target under targets in the setup file, then choose it here."
-		if len(f.Targets) > 0 {
-			fix = "Choose one of the setup file's targets: " + strings.Join(sortedMapKeys(f.Targets), ", ") + "."
-		}
-		refuse(fmt.Sprintf("The stack's target %q is not in the setup file.", e.Target), fix)
-	}
-	for _, in := range d.Inputs {
-		if in.Required && in.Value == "" {
-			refuse("The input "+in.Name+" has no answer.", "Fill it in above. "+in.Help)
-		}
-	}
-	for _, n := range d.Needs {
-		if n.Problem != "" {
-			refuse("The need "+n.Role+" cannot be supplied.", n.Problem)
-		}
-	}
-	for _, s := range d.Secrets {
-		if s.Problem != "" {
-			refuse("The secret "+s.Key+" is not usable.", s.Problem)
-		}
+		refusals = append(refusals, consoleStackRefusal{"The stack's entry cannot be read.", e.Problem})
 	}
 	p, err := a.stacks.eng().Plan(ctx, f, e)
 	if err != nil {
@@ -393,6 +466,50 @@ func (a *localConsole) reviewStack(ctx context.Context, f *consoleStackFile, e c
 	root, _ := os.ReadFile(f.Root)
 	p.ID = fileDigest(append(append(body, e.Digest...), root...))
 	return p, nil
+}
+
+// newStackEntry is a new stack's entry, checked by the same rules the setup
+// file's loader and the planner apply: the name, the chart's address with
+// its version, a target of the file, and references where a credential goes.
+func newStackEntry(f *consoleStackFile, name, release, version, target, description, username, password string) (map[string]any, error) {
+	if problem := manifest.StackNameProblem(name); problem != "" {
+		return nil, fmt.Errorf("the name %s", problem)
+	}
+	for _, v := range []string{release, version, target, description} {
+		if len(v) > 500 || strings.ContainsAny(v, "\r\n") {
+			return nil, errors.New("each answer is one line of text")
+		}
+	}
+	entry := map[string]any{}
+	switch {
+	case release == "":
+		return nil, errors.New("give the chart: an oci:// address, or a chart's folder beside the setup file")
+	case strings.HasPrefix(release, "oci://") && version == "":
+		return nil, errors.New("say which chart version to deploy")
+	}
+	entry["release"] = release
+	if version != "" {
+		entry["version"] = version
+	}
+	if _, ok := f.Targets[target]; !ok {
+		if len(f.Targets) == 0 {
+			return nil, errors.New("the setup file has no targets yet. Add one under targets (the Cloud page writes one), then add the application")
+		}
+		return nil, fmt.Errorf("choose which of the targets runs it: %s", strings.Join(sortedMapKeys(f.Targets), ", "))
+	}
+	entry["target"] = target
+	if description != "" {
+		entry["description"] = description
+	}
+	if username != "" || password != "" {
+		for _, ref := range []string{username, password} {
+			if !chart.IsReference(ref) || strings.HasPrefix(ref, "secret:") || shownReference(ref) == "" {
+				return nil, errors.New("a private registry takes a username and a password, each as a credential reference (env:NAME or file:/path), never the value")
+			}
+		}
+		entry["registry"] = map[string]any{"username": username, "password": password}
+	}
+	return entry, nil
 }
 
 // startRun records a run for the plan's stack, unless one is running.
@@ -513,8 +630,52 @@ func (a *localConsole) stackRoutes(mux *http.ServeMux) {
 					return err
 				}
 			}
-			return nil
+			return stackEntryProblem(r.Context(), a.stacks.eng(), f, e, entry, edits)
 		})
+		if err != nil {
+			code := http.StatusBadRequest
+			if errors.Is(err, errStackFileChanged) {
+				code = http.StatusConflict
+			}
+			refuseJSON(w, code, err.Error())
+			return
+		}
+		writeLocalJSON(w, map[string]any{"written": written, "state": a.stacksState(r.Context())})
+	})
+	// A new application: its chart's address and where it runs, written as
+	// a new entry under stacks. Everything else is asked once the chart's
+	// description has been read.
+	mux.HandleFunc("POST /local/stacks/add", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Name        string `json:"name"`
+			Digest      string `json:"digest"`
+			Release     string `json:"release"`
+			Version     string `json:"version"`
+			Target      string `json:"target"`
+			Description string `json:"description"`
+			Registry    struct {
+				Username string `json:"username"`
+				Password string `json:"password"`
+			} `json:"registry"`
+		}
+		if !decodeLocalBody(w, r, &req) {
+			return
+		}
+		file, f, err := a.openStackFile()
+		if err != nil || file == "" {
+			problem := "no installation is open"
+			if err != nil {
+				problem = err.Error()
+			}
+			refuseJSON(w, http.StatusConflict, problem)
+			return
+		}
+		entry, err := newStackEntry(f, req.Name, req.Release, req.Version, req.Target, req.Description, req.Registry.Username, req.Registry.Password)
+		if err != nil {
+			refuseJSON(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		written, err := addConsoleStack(f.Root, req.Name, req.Digest, entry)
 		if err != nil {
 			code := http.StatusBadRequest
 			if errors.Is(err, errStackFileChanged) {

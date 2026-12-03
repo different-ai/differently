@@ -1,8 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -12,6 +13,9 @@ import (
 	"time"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/different-ai/differently/internal/chart"
+	"github.com/different-ai/differently/internal/manifest"
 )
 
 const stackSetup = `version: 2
@@ -186,8 +190,13 @@ func TestStacksPageShowsTheFileAndWritesEachChoiceToIt(t *testing.T) {
 
 func waitRun(t *testing.T, c *http.Client, base string) consoleStackRun {
 	t.Helper()
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-		_, text := body(t)(c.Get(base + "/local/stacks/run?stack=openwork"))
+	return waitRunOf(t, c, base, "openwork")
+}
+
+func waitRunOf(t *testing.T, c *http.Client, base, stack string) consoleStackRun {
+	t.Helper()
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		_, text := body(t)(c.Get(base + "/local/stacks/run?stack=" + stack))
 		var got struct{ Run *consoleStackRun }
 		if err := json.Unmarshal([]byte(text), &got); err != nil {
 			t.Fatal(err)
@@ -306,24 +315,8 @@ func TestStackRefusalsStateTheFixAndNeverShowAValue(t *testing.T) {
 	}
 }
 
-// A build that does not deploy stacks yet still shows the file and writes
-// choices to it; review says so and what to do.
-func TestStacksPageWithoutAnEngine(t *testing.T) {
-	c, base, file := stackConsole(t, stackSetup, pendingStackEngine{})
-	st, _ := getStacks(t, c, base)
-	s := st.Stacks[0]
-	if s.Note == "" || s.Sample || len(s.Needs) != 1 || s.Needs[0].Role != "database" {
-		t.Fatalf("stack = %+v", s)
-	}
-	if code, text := postStack(t, c, base+"/local/stacks/set", setBody(st, change{"path": []string{"profile"}, "value": "small"}), nil); code != 200 || !strings.Contains(read(t, file), "profile: small") {
-		t.Errorf("set profile: %d %s", code, text)
-	}
-	var p consoleStackPlan
-	if code, _ := postStack(t, c, base+"/local/stacks/plan", change{"stack": "openwork"}, &p); code != 200 || len(p.Refusals) != 1 || p.Refusals[0].Fix == "" {
-		t.Errorf("plan = %d %+v", code, p)
-	}
-
-	// No installation open, and a stack in its own file of a setup folder.
+// A stack in its own file of a setup folder is read and changed in place.
+func TestAStackInASetupFolderIsChangedInItsOwnFile(t *testing.T) {
 	dir := t.TempDir()
 	root := filepath.Join(dir, "differently.yaml")
 	os.WriteFile(root, []byte("version: 2\ntargets:\n  t: {cloud: gcp, account: p, location: us-central1}\n"), 0o600)
@@ -331,7 +324,7 @@ func TestStacksPageWithoutAnEngine(t *testing.T) {
 	own := filepath.Join(dir, "stacks", "openwork.yaml")
 	os.WriteFile(own, []byte("release: oci://example/chart\nversion: 1.0.0\ntarget: t\nprofile: small\n"), 0o600)
 	f, err := readConsoleStacks(root)
-	if err != nil || len(f.Stacks) != 1 || f.Stacks[0].File != own || f.Stacks[0].Target != "t" {
+	if err != nil || len(f.Stacks) != 1 || f.Stacks[0].File != own || f.Stacks[0].Target != "t" || f.Stacks[0].Stack.Profile != "small" {
 		t.Fatalf("setup folder = %+v, %v", f, err)
 	}
 	if _, err := editConsoleStack(root, "openwork", f.Stacks[0].Digest, func(n *yaml.Node) error { return yamlSet(n, []string{"profile"}, "production") }); err != nil || !strings.Contains(read(t, own), "profile: production") {
@@ -339,43 +332,377 @@ func TestStacksPageWithoutAnEngine(t *testing.T) {
 	}
 }
 
-// The default engine names the real recipe behind each need, offline, and
-// previews what it creates; nothing can be applied from the preview.
-func TestStacksPageShowsTheRealRecipes(t *testing.T) {
-	c, base, file := stackConsole(t, stackSetup, nil)
-	st, _ := getStacks(t, c, base)
-	s := st.Stacks[0]
-	if len(s.Needs) != 2 || s.Sample || s.Note == "" {
-		t.Fatalf("stack = %+v", s)
+const notesTargets = "version: 2\ninstallation: acme\ntargets:\n  aws-prod: {cloud: aws, account: \"123456789012\", location: us-east-1}\nstacks:\n  notes:\n    target: aws-prod\n    release: "
+
+func setStack(t *testing.T, c *http.Client, base, stack string, st consoleStacksState, path []string, value any) (int, string, consoleStacksState) {
+	t.Helper()
+	var out struct {
+		Written string
+		State   consoleStacksState
 	}
-	db, cache := s.Needs[0], s.Needs[1]
-	if db.Problem != "" || !strings.Contains(db.Summary, "Amazon RDS for MySQL 8.4") || !strings.Contains(db.Summary, "30 days") || db.Reason == "" || len(db.Fixed) == 0 || db.ProviderDefault != "managed" {
-		t.Errorf("database = %+v", db)
-	}
-	var days consoleStackOverride
-	for _, o := range db.Overrides {
-		if o.Name == "backupDays" {
-			days = o
+	digest := ""
+	for _, s := range st.Stacks {
+		if s.Name == stack {
+			digest = s.Digest
 		}
 	}
-	if !days.Set || days.Type != "integer" || days.Max == 0 || fmt.Sprint(days.Value) != "30" || fmt.Sprint(days.Default) == "30" {
-		t.Errorf("backupDays = %+v", days)
+	code, text := postStack(t, c, base+"/local/stacks/set", change{"stack": stack, "digest": digest, "changes": []change{{"path": path, "value": value}}}, &out)
+	if code != 200 {
+		return code, text, st
 	}
-	if cache.Problem != "" || cache.Summary == "" || len(cache.Overrides) == 0 {
+	return code, text, out.State
+}
+
+func needOf(t *testing.T, s consoleStackView, role string) consoleStackNeedV {
+	t.Helper()
+	for _, n := range s.Needs {
+		if n.Role == role {
+			return n
+		}
+	}
+	t.Fatalf("no need %s in %+v", role, s.Needs)
+	return consoleStackNeedV{}
+}
+
+// The form is the chart's own description, and every answer on it is the
+// planner's: the needs the description declares, the contract's six items,
+// the question it asks with its help, the Secret keys and where each comes
+// from. A change the planner objects to is refused in the planner's words.
+func TestStacksPageIsBuiltFromTheChartsDescription(t *testing.T) {
+	needHelm(t)
+	newFakeCluster(t, "lab")
+	c, base, file := stackConsole(t, notesTargets+notesChart(t)+"\n    profile: production\n", nil)
+	st, text := getStacks(t, c, base)
+	s := st.Stacks[0]
+	if s.Chart == nil || !s.Chart.Met || s.Chart.Name != "notes" || s.Chart.Version != "1.4.2" || len(s.Chart.Items) != 6 || !strings.Contains(s.Chart.Check, "differently chart check ") {
+		t.Fatalf("chart = %+v", s.Chart)
+	}
+	for _, it := range s.Chart.Items {
+		if it.Status != chart.Met || it.Title == "" {
+			t.Errorf("contract item %+v", it)
+		}
+	}
+	if strings.Join(s.Profiles, " ") != "evaluation small production" {
+		t.Errorf("profiles = %v", s.Profiles)
+	}
+	if len(s.Needs) != 1 {
+		t.Fatalf("needs = %+v", s.Needs)
+	}
+	db := s.Needs[0]
+	if db.Role != "database" || db.Type != "mysql" || db.Version != "8.4" || db.State != needProvided || db.How != chart.Managed || db.ProviderDefault != chart.Managed ||
+		!strings.Contains(db.Summary, "Amazon RDS for MySQL 8.4") || len(db.Overrides) == 0 || strings.Join(db.Providers, " ") != "managed container" {
+		t.Errorf("database = %+v", db)
+	}
+	if len(s.Inputs) != 1 || s.Inputs[0].Name != "address" || !s.Inputs[0].Required || s.Inputs[0].Value != "" || !strings.Contains(s.Inputs[0].Help, "address people will open") || s.Inputs[0].Example != "notes.acme.com" {
+		t.Errorf("inputs = %+v", s.Inputs)
+	}
+	from := map[string]string{}
+	for _, k := range s.Secrets {
+		from[k.Key] = k.Source
+	}
+	if len(from) != 3 || from["DATABASE_URL"] != "need" || from["SESSION_SECRET"] != "generated" || from["ENCRYPTION_KEY"] != "generated" {
+		t.Errorf("secret keys = %+v", s.Secrets)
+	}
+	// The container is Differently's own; the chart's bundled copy is off.
+	if strings.Contains(text, "the chart bundles") {
+		t.Errorf("the page calls the container the chart's:\n%s", text)
+	}
+
+	// What the planner objects to is refused in its words, and not written.
+	before := read(t, file)
+	for _, bad := range []struct {
+		path  []string
+		value any
+		want  string
+	}{
+		{[]string{"inputs", "colour"}, "blue", "the chart asks for no such input"},
+		{[]string{"needs", "database", "provider"}, "container", "evaluation profile only"},
+		{[]string{"needs", "database", "existing"}, "secret:notes-db", "never read back"},
+		{[]string{"needs", "database", "existing"}, "mysql://root:hunter2@db:3306/notes", "credential reference"},
+		{[]string{"needs", "cache", "provider"}, "managed", "no need"},
+		{[]string{"secrets", "SMTP_PASS"}, "env:SMTP_PASS", "the chart reads no such key"},
+		{[]string{"profile"}, "huge", "profile is one of"},
+		{[]string{"namespace"}, "other", "not a setting this page changes"},
+	} {
+		code, text, _ := setStack(t, c, base, "notes", st, bad.path, bad.value)
+		if code != 400 || !strings.Contains(text, bad.want) || strings.Contains(text, "hunter2") || read(t, file) != before {
+			t.Errorf("%v = %v: status %d %s", bad.path, bad.value, code, text)
+		}
+	}
+
+	// The evaluation profile runs the database as Differently's container.
+	code, text, st := setStack(t, c, base, "notes", st, []string{"profile"}, "evaluation")
+	if code != 200 {
+		t.Fatalf("set profile: %d %s", code, text)
+	}
+	db = needOf(t, st.Stacks[0], "database")
+	if db.How != chart.Container || db.State != needProvided || db.ProviderDefault != chart.Container || !strings.Contains(db.Summary, "container Differently runs") || !strings.Contains(db.Reason, "bundled copy stays switched off") {
+		t.Errorf("database on evaluation = %+v", db)
+	}
+	// One the person runs, by reference; the answer to the chart's question.
+	if code, text, st = setStack(t, c, base, "notes", st, []string{"needs", "database", "existing"}, "env:NOTES_DATABASE_URL"); code != 200 {
+		t.Fatalf("set existing: %d %s", code, text)
+	}
+	if db = needOf(t, st.Stacks[0], "database"); db.How != chart.Existing || db.State != needProvided || db.Existing != "env:NOTES_DATABASE_URL" {
+		t.Errorf("an existing database = %+v", db)
+	}
+	if code, text, st = setStack(t, c, base, "notes", st, []string{"inputs", "address"}, "notes.acme.com"); code != 200 || st.Stacks[0].Inputs[0].Value != "notes.acme.com" {
+		t.Fatalf("set address: %d %s", code, text)
+	}
+	// What was written is a file the loader takes.
+	if _, err := manifest.Load(file); err != nil {
+		t.Errorf("the file the page wrote does not load: %v\n%s", err, read(t, file))
+	}
+}
+
+// A stack is named by the setup file's own rule, and added by its chart's
+// address; a credential is a reference or it is refused, unseen.
+func TestAStackIsNamedAndAddedByTheLoadersRules(t *testing.T) {
+	needHelm(t)
+	newFakeCluster(t, "lab")
+	dir := notesChart(t)
+	c, base, file := stackConsole(t, strings.Replace(notesTargets, "  notes:", "  Open.Work:", 1)+dir+"\n", nil)
+	st, _ := getStacks(t, c, base)
+	_, loadErr := manifest.Load(file)
+	const rule = "lower-case letters, digits and hyphens, starting with a letter, at most 40 characters"
+	if loadErr == nil || !strings.Contains(loadErr.Error(), rule) || !strings.Contains(st.Stacks[0].Problem, rule) {
+		t.Fatalf("the page says %q, the loader %v", st.Stacks[0].Problem, loadErr)
+	}
+
+	add := func(v change) (int, string) {
+		v["digest"] = st.Digest
+		var out struct{ State consoleStacksState }
+		code, text := postStack(t, c, base+"/local/stacks/add", v, &out)
+		if code == 200 {
+			st = out.State
+		}
+		return code, text
+	}
+	before := read(t, file)
+	for _, bad := range []struct {
+		v    change
+		want string
+	}{
+		{change{"name": "Notes_2", "release": dir, "target": "aws-prod"}, rule},
+		{change{"name": strings.Repeat("n", 41), "release": dir, "target": "aws-prod"}, rule},
+		{change{"name": "notes", "release": "oci://registry.example.com/charts/notes", "target": "aws-prod"}, "which chart version"},
+		{change{"name": "notes", "release": dir, "target": "nowhere"}, "aws-prod"},
+		{change{"name": "notes", "release": dir, "target": "aws-prod", "registry": change{"username": "me", "password": "hunter2"}}, "credential reference"},
+	} {
+		code, text := add(bad.v)
+		if code != 400 || !strings.Contains(text, bad.want) || strings.Contains(text, "hunter2") || read(t, file) != before {
+			t.Errorf("add %v: status %d %s", bad.v, code, text)
+		}
+	}
+	if code, text := add(change{"name": "notes", "release": dir, "target": "aws-prod"}); code != 200 {
+		t.Fatalf("add: %d %s", code, text)
+	}
+	var notes consoleStackView
+	for _, s := range st.Stacks {
+		if s.Name == "notes" {
+			notes = s
+		}
+	}
+	// The new entry is read through its chart at once: the profile is the
+	// one thing the planner still asks for beside the address.
+	if notes.Chart == nil || !notes.Chart.Met || len(notes.Needs) != 1 || len(notes.Problems) != 1 || !strings.Contains(notes.Problems[0], "profile: choose one of evaluation, production, small") {
+		t.Errorf("the added stack = %+v", notes)
+	}
+	if got := read(t, file); !strings.Contains(got, "  notes:\n    release: "+dir+"\n    target: aws-prod\n") {
+		t.Errorf("after adding:\n%s", got)
+	}
+	if code, text := add(change{"name": "notes", "release": dir, "target": "aws-prod"}); code != 400 || !strings.Contains(text, "already has a stack") {
+		t.Errorf("adding it twice: %d %s", code, text)
+	}
+	st.Digest = "stale"
+	if code, _ := add(change{"name": "more", "release": dir, "target": "aws-prod"}); code != http.StatusConflict {
+		t.Errorf("a stale add: status %d", code)
+	}
+}
+
+// consoleReview is the page's review of one stack.
+func consoleReview(t *testing.T, c *http.Client, base, stack string) consoleStackPlan {
+	t.Helper()
+	var p consoleStackPlan
+	if code, text := postStack(t, c, base+"/local/stacks/plan", change{"stack": stack}, &p); code != 200 {
+		t.Fatalf("plan: %d %s", code, text)
+	}
+	return p
+}
+
+// The page's review is what differently diff prints for the stack, made by
+// the same functions; Apply runs that plan, and afterwards both say there
+// is nothing to do. A stack diff blocks is blocked on the page for the same
+// reasons.
+func TestTheConsoleReviewIsWhatDiffPrints(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "lab")
+	c, base, file := stackConsole(t, stackFile(notesChart(t), "    profile: evaluation\n"), nil)
+
+	// Blocked: the chart's question has no answer.
+	diff := mustCLI(t, "diff", "-f", file)
+	p := consoleReview(t, c, base, "notes")
+	if p.Raw == "" || !strings.Contains(diff, p.Raw) || !strings.Contains(p.Raw, "! stack/notes") || len(p.Refusals) == 0 || !strings.Contains(p.Refusals[0].Fix, "inputs.address") {
+		t.Fatalf("a blocked stack: the page says\n%s\n%+v\nand diff\n%s", p.Raw, p.Refusals, diff)
+	}
+	if code, _ := postStack(t, c, base+"/local/stacks/apply", change{"stack": "notes", "plan": p.ID}, nil); code != http.StatusConflict {
+		t.Errorf("applying a blocked stack: status %d", code)
+	}
+
+	st, _ := getStacks(t, c, base)
+	if code, text, _ := setStack(t, c, base, "notes", st, []string{"inputs", "address"}, "notes.acme.com"); code != 200 {
+		t.Fatalf("set address: %d %s", code, text)
+	}
+	diff = mustCLI(t, "diff", "-f", file)
+	p = consoleReview(t, c, base, "notes")
+	if !strings.Contains(diff, p.Raw) || !strings.HasPrefix(p.Raw, "+ stack/notes\n") || len(p.Refusals) != 0 || len(p.New) == 0 {
+		t.Fatalf("a first install: the page says\n%s\nand diff\n%s", p.Raw, diff)
+	}
+	// Each line of the review is a line diff printed.
+	for _, it := range p.New {
+		if !strings.Contains(diff, "    "+it.What+"\n") {
+			t.Errorf("the review has %q, which diff did not print", it.What)
+		}
+	}
+	if len(f.applied) != 0 {
+		t.Fatalf("a review changed the cluster: %v", f.applied)
+	}
+
+	// Apply runs the reviewed plan: the steps differently apply runs.
+	if code, text := postStack(t, c, base+"/local/stacks/apply", change{"stack": "notes", "plan": "another"}, nil); code != http.StatusConflict {
+		t.Errorf("another plan: %d %s", code, text)
+	}
+	if code, text := postStack(t, c, base+"/local/stacks/apply", change{"stack": "notes", "plan": p.ID}, nil); code != 200 {
+		t.Fatalf("apply: %d %s", code, text)
+	}
+	run := waitRunOf(t, c, base, "notes")
+	if run.State != "done" || states(run) != "deploy=done" || f.upgrades != 1 || f.version != "1.4.2" {
+		t.Fatalf("apply: %s %s %+v, helm ran %d times", run.State, states(run), run.Stopped, f.upgrades)
+	}
+	if f.secrets["notes/notes"]["DATABASE_URL"] == "" {
+		t.Errorf("the Secret was not written")
+	}
+	// No secret value reached the page.
+	_, text := getStacks(t, c, base)
+	for _, v := range f.secrets["notes/notes"] {
+		if strings.Contains(text, v) {
+			t.Fatalf("a secret value reached the page")
+		}
+	}
+	if p = consoleReview(t, c, base, "notes"); !p.empty() || p.Raw != "" || strings.Contains(mustCLI(t, "diff", "-f", file), "stack/notes") {
+		t.Errorf("after applying, there is still work: %+v", p)
+	}
+
+	// A failed apply says what Helm said and where it stopped.
+	st, _ = getStacks(t, c, base)
+	if code, text, _ := setStack(t, c, base, "notes", st, []string{"inputs", "address"}, "notes.example.com"); code != 200 {
+		t.Fatalf("set address: %d %s", code, text)
+	}
+	f.helmFail = "Error: UPGRADE FAILED: timed out"
+	p = consoleReview(t, c, base, "notes")
+	if len(p.Changes) == 0 || !strings.Contains(mustCLI(t, "diff", "-f", file), p.Raw) {
+		t.Fatalf("a change: %+v", p)
+	}
+	if code, text := postStack(t, c, base+"/local/stacks/apply", change{"stack": "notes", "plan": p.ID}, nil); code != 200 {
+		t.Fatalf("apply the change: %d %s", code, text)
+	}
+	if run = waitRunOf(t, c, base, "notes"); run.State != "failed" || run.Stopped == nil || !strings.Contains(run.Stopped.Problem, "timed out") || run.Stopped.Fix == "" {
+		t.Errorf("a failed apply = %+v", run)
+	}
+}
+
+// OpenWork's example: the form comes from the description beside the setup
+// file even while the private chart cannot be pulled, each need is as the
+// planner has it, and the review says what differently diff says.
+func TestTheOpenWorkExampleReadsTheSameOnThePageAndInDiff(t *testing.T) {
+	realServer(t)
+	newFakeCluster(t, "lab")
+	// No Helm on this machine: nothing can be pulled or rendered.
+	toolLook = func(name string) (string, error) {
+		if name == "helm" {
+			return "", errors.New("not found")
+		}
+		return "/tool/" + name, nil
+	}
+	runInstallCommand = func(context.Context, []byte, string, ...string) ([]byte, error) {
+		return nil, errors.New("helm: executable file not found")
+	}
+	t.Setenv("OPENWORK_REGISTRY_USERNAME", "octocat")
+	t.Setenv("OPENWORK_REGISTRY_TOKEN", "a-token-for-the-test")
+	dir := t.TempDir()
+	for _, name := range []string{"differently.yaml", "stack.yaml"} {
+		if err := os.WriteFile(filepath.Join(dir, name), mustRead(t, filepath.Join("../../examples/stacks/openwork", name)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file := filepath.Join(dir, "differently.yaml")
+	a, base := startLocalConsole(t, settings{})
+	a.setupFile = file
+	c := signedIn(t, a, base)
+
+	st, text := getStacks(t, c, base)
+	if len(st.Stacks) != 1 || st.Stacks[0].Problem != "" {
+		t.Fatalf("stacks = %+v", st)
+	}
+	s := st.Stacks[0]
+	if strings.Contains(text, "a-token-for-the-test") {
+		t.Fatalf("a credential reached the page")
+	}
+	if s.Chart == nil || s.Chart.Problem == "" || s.Chart.Met {
+		t.Errorf("the chart cannot be pulled here, and the page says %+v", s.Chart)
+	}
+
+	// The same description, planned the way diff plans it.
+	m, err := manifest.Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := chart.Parse(mustRead(t, filepath.Join(dir, "stack.yaml")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dep := d.Plan("openwork", m.Stacks["openwork"])
+	if len(s.Needs) != len(dep.Needs) || len(s.Needs) != 2 {
+		t.Fatalf("the page has %d needs, the planner %d", len(s.Needs), len(dep.Needs))
+	}
+	for _, n := range dep.Needs {
+		if got := needOf(t, s, n.Name); got.How != n.How || got.Type != n.Type {
+			t.Errorf("need %s: the page says %s %s, the planner %s %s", n.Name, got.Type, got.How, n.Type, n.How)
+		}
+	}
+	if db := needOf(t, s, "database"); db.State != needProvided || !strings.Contains(db.Summary, "Cloud SQL for MySQL 8.4") {
+		t.Errorf("database = %+v", db)
+	}
+	if cache := needOf(t, s, "cache"); cache.State != needUnused || !cache.Optional {
 		t.Errorf("cache = %+v", cache)
 	}
-	// An override goes through the recipe's own limits, and the profile's value is not written.
-	if code, text := postStack(t, c, base+"/local/stacks/set", setBody(st, change{"path": []string{"needs", "database", "backupDays"}, "value": 4000}), nil); code != 400 {
-		t.Errorf("out of range: %d %s", code, text)
+	if len(s.Inputs) != 2 || s.Inputs[0].Name != "address" || s.Inputs[1].Name != "adminEmail" || s.Inputs[1].Help == "" {
+		t.Errorf("inputs = %+v", s.Inputs)
 	}
-	if code, text := postStack(t, c, base+"/local/stacks/set", setBody(st, change{"path": []string{"needs", "database", "backupDays"}, "value": days.Default}), nil); code != 200 || strings.Contains(read(t, file), "backupDays") {
-		t.Errorf("back to the profile's value: %d %s\n%s", code, text, read(t, file))
+	if len(s.Parts) != 1 || s.Parts[0].Name != "gateway" || s.Parts[0].On || s.Parts[0].Description == "" {
+		t.Errorf("parts = %+v", s.Parts)
 	}
-	var p consoleStackPlan
-	if code, text := postStack(t, c, base+"/local/stacks/plan", change{"stack": "openwork"}, &p); code != 200 || len(p.New) == 0 || len(p.Refusals) != 1 || !strings.Contains(p.Raw, "aws_db_instance") {
-		t.Fatalf("preview: %d %s", code, text)
+	if len(s.Secrets) != len(dep.Keys) || len(s.Problems) != len(dep.Problems) {
+		t.Errorf("keys %d and %d, problems %v and %v", len(s.Secrets), len(dep.Keys), s.Problems, dep.Problems)
 	}
-	if code, _ := postStack(t, c, base+"/local/stacks/apply", change{"stack": "openwork", "plan": p.ID, "understood": true}, nil); code != http.StatusConflict {
-		t.Errorf("applying a preview: status %d", code)
+
+	// A part adds its keys; an optional need is turned on by naming it.
+	code, text, st := setStack(t, c, base, "openwork", st, []string{"parts"}, []string{"gateway"})
+	if code != 200 || !st.Stacks[0].Parts[0].On || len(st.Stacks[0].Secrets) != len(dep.Keys)+2 {
+		t.Fatalf("turning the gateway on: %d %s", code, text)
+	}
+	if code, text, st = setStack(t, c, base, "openwork", st, []string{"needs", "cache", "existing"}, "env:OPENWORK_REDIS_URL"); code != 200 {
+		t.Fatalf("an existing cache: %d %s", code, text)
+	}
+	if cache := needOf(t, st.Stacks[0], "cache"); cache.State != needProvided || cache.How != chart.Existing {
+		t.Errorf("cache = %+v", cache)
+	}
+
+	// The review is diff's own answer, here that Helm is missing.
+	diff := mustCLI(t, "diff", "-f", file)
+	p := consoleReview(t, c, base, "openwork")
+	if p.Raw == "" || !strings.Contains(diff, p.Raw) || len(p.Refusals) == 0 || !strings.Contains(p.Raw, "helm is not installed") {
+		t.Errorf("the page says\n%s\nand diff\n%s", p.Raw, diff)
 	}
 }

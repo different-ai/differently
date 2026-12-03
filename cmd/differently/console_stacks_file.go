@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/different-ai/differently/internal/chart"
+	"github.com/different-ai/differently/internal/manifest"
 )
 
 // The stacks in the setup file, as the local console reads and changes them.
@@ -21,7 +23,10 @@ import (
 // does not know stay as written and the result can be committed.
 //
 // This reads the YAML directly: the Stacks page must open a setup file whose
-// other sections have a problem, and say so, not refuse it.
+// other sections have a problem, and say so, not refuse it. Each entry is
+// then read by the loader's own code (manifest.DecodeStack) and named by its
+// rule (manifest.StackNameProblem), so an entry the page accepts is one
+// `differently diff` accepts.
 
 // consoleStackEntry is one stack as written.
 type consoleStackEntry struct {
@@ -41,6 +46,9 @@ type consoleStackEntry struct {
 	// Secrets maps a Secret key to what the file says, which should be a
 	// credential reference. It is never sent to the page as written.
 	Secrets map[string]string
+	// Stack is the entry as the setup file's loader reads it: what the
+	// planner is given.
+	Stack chart.Stack
 	// Problem says why the entry could not be read.
 	Problem string
 }
@@ -79,11 +87,6 @@ func (f *consoleStackFile) stack(name string) (consoleStackEntry, bool) {
 }
 
 var errStackFileChanged = errors.New("the setup file changed since this page read it; nothing was written. Look again, then make the change")
-
-var stackName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
-
-// credentialReference matches where a credential is, never its value.
-var credentialReference = regexp.MustCompile(`^(env:[A-Za-z_][A-Za-z0-9_]*|file:/\S+|secret:[A-Za-z0-9][A-Za-z0-9_.-]*)$`)
 
 func fileDigest(b []byte) string {
 	sum := sha256.Sum256(b)
@@ -269,6 +272,19 @@ func decodeStackEntry(name string, n *yaml.Node, d *stackDoc) consoleStackEntry 
 		e.Problem = fmt.Sprintf("%s:%d: %s", d.file, n.Line, strings.TrimPrefix(err.Error(), "yaml: "))
 		return e
 	}
+	// The loader's reading decides whether the entry is one: a key it does
+	// not know, or a name it does not take, is a problem here as it is in
+	// `differently diff`.
+	st, err := manifest.DecodeStack(n, d.file)
+	if err != nil {
+		e.Problem = err.Error()
+		return e
+	}
+	if problem := manifest.StackNameProblem(name); problem != "" {
+		e.Problem = fmt.Sprintf("%s:%d: stack/%s %s", d.file, n.Line, name, problem)
+		return e
+	}
+	e.Stack = st
 	e.Release, e.Version, e.Target, e.Profile, e.Parts = raw.Release, raw.Version, raw.Target, raw.Profile, raw.Parts
 	for k, v := range raw.Inputs {
 		e.Inputs[k] = fmt.Sprint(v)
@@ -297,8 +313,8 @@ func decodeStackEntry(name string, n *yaml.Node, d *stackDoc) consoleStackEntry 
 // file is written only when its bytes are still the ones digest names, and
 // through a temporary file, so a reader never sees half of it.
 func editConsoleStack(root, name, digest string, change func(entry *yaml.Node) error) (string, error) {
-	if !stackName.MatchString(name) {
-		return "", fmt.Errorf("%q is not a stack's name", name)
+	if problem := manifest.StackNameProblem(name); problem != "" {
+		return "", fmt.Errorf("%q %s", name, problem)
 	}
 	var d *stackDoc
 	var entry *yaml.Node
@@ -321,6 +337,37 @@ func editConsoleStack(root, name, digest string, change func(entry *yaml.Node) e
 	if err := change(entry); err != nil {
 		return "", err
 	}
+	return writeStackDoc(d, digest)
+}
+
+// addConsoleStack writes a new entry under `stacks` in the root file.
+func addConsoleStack(root, name, digest string, entry map[string]any) (string, error) {
+	d, err := readStackDoc(root)
+	if err != nil {
+		return "", err
+	}
+	top := d.top()
+	if top == nil {
+		return "", fmt.Errorf("%s: expected a mapping of resources", root)
+	}
+	if fileDigest(d.raw) != digest {
+		return "", errStackFileChanged
+	}
+	if yamlChild(yamlChild(top, "stacks"), name) != nil {
+		return "", fmt.Errorf("%s already has a stack %q", root, name)
+	}
+	if _, err := os.Stat(stackFilePath(root, name)); err == nil {
+		return "", fmt.Errorf("%s already holds a stack %q", stackFilePath(root, name), name)
+	}
+	if err := yamlSet(top, []string{"stacks", name}, entry); err != nil {
+		return "", err
+	}
+	return writeStackDoc(d, digest)
+}
+
+// writeStackDoc writes a changed document over its file, only while the
+// file's bytes are still the ones digest names.
+func writeStackDoc(d *stackDoc, digest string) (string, error) {
 	var buf strings.Builder
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
