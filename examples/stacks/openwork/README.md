@@ -1,14 +1,43 @@
 # OpenWork from its own chart
 
 OpenWork already publishes a Helm chart
-(`oci://ghcr.io/different-ai/charts/openwork-ee`). This example is what it
-would take for Differently to deploy that chart: the description file the
-chart would carry, the three ways a company would ask for OpenWork, and what
+(`oci://ghcr.io/different-ai/charts/openwork-ee`). This example is how a
+company would configure Differently for OpenWork: one
+[setup file](differently.yaml) for the whole installation, the description
+file the chart would carry, the three ways to ask for OpenWork, and what
 `differently chart check` found in the chart as it is today.
 
-Nothing here deploys. `differently apply` does not read `stacks` yet; the
-check is the only part that runs. OpenWork's chart is not copied into this
-repository and was not changed.
+`differently apply` [deploys a chart](../../docs/stacks/deploy.md) like this
+one. **OpenWork itself has not been deployed this way**: its chart and
+images are private, and nobody has run it. OpenWork's chart is not copied
+into this repository and was not changed.
+
+## The whole installation in one file
+
+[differently.yaml](differently.yaml) is everything a company writes.
+OpenWork uses Differently both ways, and the file says both:
+
+| Section | What it sets up | Today |
+|---|---|---|
+| `targets` | The cloud account and region. | Works. |
+| `pools`, `policy` | Where Workbot's computers may run: a private OpenSandbox runtime, with Daytona and Freestyle taking work only when it is full. | Works ([guide](../../docs/guides/openwork.md)). |
+| `templates` | `workbot-computer`: one name, with each pool's copy of the image. | Works. |
+| `organizations` | OpenWork as an organization and Workbot as its project, with the pools it may use. | Works. |
+| `stacks.openwork` | OpenWork from its chart: Helm, the Secret, the migration before each update, on a MySQL you already run. | Built and checked with a test chart; not run with OpenWork. |
+| | A MySQL created on your cloud. | Not built: `apply` refuses. |
+| | The runner's Differently key handed to the chart. | Not built: create it with `differently key create` and give it to the chart yourself. |
+
+To try it on a cluster, with access to OpenWork's registry:
+
+```bash
+export OPENWORK_DATABASE_URL='mysql://user:password@host:3306/openwork'
+differently diff  -f examples/stacks/openwork/differently.yaml
+differently apply -f examples/stacks/openwork/differently.yaml
+```
+
+For a trial with no database of your own, change `profile` to `evaluation`
+and remove `needs`: Differently then runs MySQL in a container in the
+cluster, with no backups.
 
 ## Who writes what
 
@@ -20,8 +49,11 @@ repository and was not changed.
 
 ## Three levels
 
-The same entry, said with as much or as little as a company wants. The local
-console would show the same three levels with the first one filled in.
+The `stacks` entry alone, said with as much or as little as a company
+wants. The local console would show the same three levels with the first
+one filled in. Accept and adjust ask for a database created on the cloud,
+which is not built, so `apply` refuses them today; replace uses a stored
+credential (`secret:`), which `apply` cannot read yet either.
 
 | Level | File | What the company says |
 |---|---|---|
@@ -46,7 +78,8 @@ console would show the same three levels with the first one filled in.
 The description says *MySQL 8.4*. A **recipe** turns that into something
 real on the target, and the profile picks the recipe: `evaluation` runs a
 container in the cluster, `small` and `production` use the cloud's own
-service. The recipes are designed in a separate page and are not built.
+service. The container is built. The cloud recipes are designed in a
+separate page and are not built.
 
 | Need | Google Cloud | AWS | Azure | In the cluster |
 |---|---|---|---|---|
@@ -65,9 +98,10 @@ and does not model the application again.
 | Job | Done by |
 |---|---|
 | Run and update the containers | Helm, with OpenWork's chart |
-| Create the database and the cache on a cloud | Terraform, from files Differently generates for the recipe |
-| Put secrets in the cluster | `differently apply` writes one Kubernetes Secret; External Secrets Operator instead, when a target asks for it |
-| Decide what goes where, show the changes, snapshot before an update | Differently |
+| Create the database and the cache on a cloud | Terraform, from files Differently generates for the recipe (not built) |
+| Put secrets in the cluster | `differently apply` writes one Kubernetes Secret; External Secrets Operator instead, when a target asks for it (not built) |
+| Decide what goes where, show the changes | Differently |
+| Snapshot before an update | Differently (not built) |
 
 ## What the check found in OpenWork's chart
 
@@ -100,6 +134,34 @@ The chart meets the contract.
 With the description from this folder, the chart as OpenWork ships it meets
 all six items. Without one, which is how the chart is today, items 1 and 2
 cannot be checked and item 6 is not met.
+
+### What Differently would do with it
+
+`differently diff` on the same checkout of the chart, with this folder's
+description, the `evaluation` profile and a real (empty) cluster. Run on
+2026-12-02; it only reads.
+
+```text
++ stack/openwork
+    chart PATH/TO/openwork/packaging/helm/openwork-ee 0.2.0 on kubectl context kind-dly-ow, namespace openwork
+    profile evaluation
+    cache: not used
+    database: mysql 8.4 in a container in the cluster, for trying the application out: one pod, no backups
+    Secret openwork: 7 keys (4 generated once and kept, 1 from a need's connection, 2 left empty)
+    values.config.public.apiOrigin = https://api.openwork.acme.com
+    values.config.public.authCallbackUrl = https://openwork.acme.com
+    values.config.public.bootstrapAdminEmails = it@acme.com
+    values.config.public.webOrigin = https://openwork.acme.com
+    values.ingress.api.host = api.openwork.acme.com
+    values.ingress.enabled = true
+    values.ingress.web.host = openwork.acme.com
+    values.secret.create = false
+    values.secret.existingSecret = openwork
+1 to apply.
+```
+
+`differently apply` was not run on it: the chart's images are private, so
+the pods could not start on that cluster.
 
 ### The gaps
 
@@ -143,16 +205,17 @@ first.
 - The note on `gateway.enabled` is the check being careful: the chart reads
   it from an empty `gateway: {}` map, and the gateway did render.
 
-## What would have to be built
+## What is built and what is left
 
-In the order planned, one piece at a time:
-
-1. `differently apply` deploys a conforming chart with Helm onto a cluster
-   it created, with the database given as `existing` or as a container, the
-   Secret written by `apply`, and one update through the migration hook.
+1. **Built.** `differently apply` deploys a conforming chart with Helm, with
+   the database given as `existing` or as a container, the Secret written
+   by `apply`, and updates through the migration hook
+   ([guide](../../docs/stacks/deploy.md)).
 2. The Terraform engine for needs: one managed MySQL recipe on one cloud,
    its plan shown in `differently diff`, its outputs written into the
    Secret.
-3. The other recipes and clouds, External Secrets Operator as a target's
-   choice, and the local console's screens.
-4. OpenWork ships `stack.yaml` in its chart and answers the questions above.
+3. The application's own organization, project and key on the installation,
+   handed to the chart, so Workbot gets its computers with no manual step.
+4. A snapshot before an update, the other recipes and clouds, External
+   Secrets Operator as a target's choice, and the local console's screens.
+5. OpenWork ships `stack.yaml` in its chart and answers the questions above.

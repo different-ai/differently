@@ -320,6 +320,10 @@ func (d *Description) Validate(chartVersion string) []string {
 		}
 	}
 
+	if _, ok := all.Inputs[AddressInput]; len(all.Addresses) > 0 && !ok {
+		add("addresses: every address is built from the input named %s; add it to inputs", AddressInput)
+	}
+
 	source := func(where string, s Source, secret bool) {
 		kind := s.kind()
 		switch kind {

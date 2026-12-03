@@ -83,6 +83,8 @@ helm-lint:
 	sh test/helm/default-storage.sh
 	helm lint examples/stacks/notes
 	go run ./cmd/differently chart check examples/stacks/notes
+	helm lint test/stacks/hello
+	go run ./cmd/differently chart check test/stacks/hello
 
 verify: fmt-check vet vocabulary test test-stores experimental sdk-test helm-lint compose-lint
 
@@ -144,6 +146,15 @@ e2e-down:
 #   make compose-check         with the published image the file names
 #   make compose-check-built   with the server image built from this checkout
 .PHONY: compose-check compose-check-built
+
+# Stacks on a real cluster: test/stacks/check.sh creates a kind cluster,
+# deploys the chart in test/stacks/hello with `differently apply`, changes
+# it, updates it, fails a migration and deletes the cluster.
+#   make stacks-check                       on a kind cluster of its own
+#   KUBE_CONTEXT=name make stacks-check     on a cluster you already have
+.PHONY: stacks-check
+stacks-check:
+	test/stacks/check.sh
 
 # The docs and the screens use the words in docs/vocabulary.md.
 vocabulary:

@@ -1,0 +1,610 @@
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"sigs.k8s.io/yaml"
+
+	"github.com/different-ai/differently/internal/chart"
+	"github.com/different-ai/differently/internal/manifest"
+)
+
+// fakeCluster stands for kubectl and helm against one cluster. It keeps
+// the Secrets and the release it is given, and every command it was run
+// with, so a test can say what reached the cluster and what never did.
+type fakeCluster struct {
+	mu       sync.Mutex
+	contexts []string
+	secrets  map[string]map[string]string // namespace/name → key → value
+	applied  []string                     // Kind namespace/name, in order
+	release  map[string]any               // nil until helm installs
+	version  string
+	upgrades int
+	restarts int
+	ran      []string // every command line, arguments only
+	helmFail string
+	failed   string // the chart version of an update that failed, as Helm keeps it
+	pending  bool   // Helm holds the release in pending-upgrade
+}
+
+func newFakeCluster(t *testing.T, contexts ...string) *fakeCluster {
+	t.Helper()
+	f := &fakeCluster{contexts: contexts, secrets: map[string]map[string]string{}}
+	oldLook, oldRun, oldExec, oldProgress := toolLook, toolRun, runInstallCommand, stackProgress
+	t.Cleanup(func() { toolLook, toolRun, runInstallCommand, stackProgress = oldLook, oldRun, oldExec, oldProgress })
+	stackProgress = io.Discard
+	toolLook = func(name string) (string, error) { return "/tool/" + name, nil }
+	toolRun = func(_ context.Context, name string, args ...string) (string, error) { return f.read(name, args) }
+	runInstallCommand = func(_ context.Context, input []byte, name string, args ...string) ([]byte, error) {
+		return nil, f.change(input, name, args)
+	}
+	return f
+}
+
+func (f *fakeCluster) read(name string, args []string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	command := name + " " + strings.Join(args, " ")
+	f.ran = append(f.ran, command)
+	switch {
+	case command == "kubectl config get-contexts -o name":
+		return strings.Join(f.contexts, "\n"), nil
+	case name == "helm" && args[0] == "list":
+		if slices.Contains(args, "--all") {
+			// Helm 4 dropped the flag; the states are named instead.
+			return "", errors.New("Error: unknown flag: --all")
+		}
+		if f.release == nil && f.failed == "" {
+			return "[]", nil
+		}
+		if f.pending {
+			return fmt.Sprintf(`[{"name":"notes","chart":"notes-%s","status":"pending-upgrade"}]`, f.version), nil
+		}
+		if f.failed != "" {
+			return fmt.Sprintf(`[{"name":"notes","chart":"notes-%s","status":"failed"}]`, f.failed), nil
+		}
+		return fmt.Sprintf(`[{"name":"notes","chart":"notes-%s","status":"deployed"}]`, f.version), nil
+	case name == "helm" && args[0] == "history":
+		// What Helm keeps after an update fails: the revision before it
+		// stays deployed.
+		var revisions []string
+		if f.version != "" {
+			revisions = append(revisions, fmt.Sprintf(`{"chart":"notes-%s","status":"deployed"}`, f.version))
+		}
+		revisions = append(revisions, fmt.Sprintf(`{"chart":"notes-%s","status":"failed"}`, f.failed))
+		return "[" + strings.Join(revisions, ",") + "]", nil
+	case name == "helm" && args[0] == "get":
+		b, _ := json.Marshal(f.release)
+		return string(b), nil
+	case name == "kubectl" && strings.Contains(command, " get secret "):
+		s, ok := f.secrets[flag(args, "--namespace")+"/"+args[len(args)-4]]
+		if !ok {
+			return "", nil
+		}
+		data := map[string]string{}
+		for k, v := range s {
+			data[k] = base64.StdEncoding.EncodeToString([]byte(v))
+		}
+		b, _ := json.Marshal(map[string]any{"data": data})
+		return string(b), nil
+	}
+	return "", fmt.Errorf("the fake cluster does not answer %q", command)
+}
+
+func (f *fakeCluster) change(input []byte, name string, args []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	command := name + " " + strings.Join(args, " ")
+	f.ran = append(f.ran, command)
+	switch {
+	case name == "kubectl" && strings.HasSuffix(command, " apply -f -"):
+		var list struct {
+			Items []struct {
+				Kind     string `json:"kind"`
+				Metadata struct {
+					Name, Namespace string
+				} `json:"metadata"`
+				Data       map[string]string `json:"data"`
+				StringData map[string]string `json:"stringData"`
+			} `json:"items"`
+		}
+		if err := json.Unmarshal(input, &list); err != nil {
+			return err
+		}
+		for _, it := range list.Items {
+			id := it.Metadata.Namespace + "/" + it.Metadata.Name
+			f.applied = append(f.applied, it.Kind+" "+id)
+			if it.Kind != "Secret" {
+				continue
+			}
+			s := map[string]string{}
+			for k, v := range it.Data {
+				b, _ := base64.StdEncoding.DecodeString(v)
+				s[k] = string(b)
+			}
+			for k, v := range it.StringData {
+				s[k] = v
+			}
+			f.secrets[id] = s
+		}
+		return nil
+	case name == "kubectl" && strings.Contains(command, " rollout status "):
+		return nil
+	case name == "kubectl" && strings.Contains(command, " rollout restart "):
+		f.restarts++
+		return nil
+	case name == "helm" && args[0] == "pull":
+		// The chart registry holds the example chart.
+		return copyDir("../../examples/stacks/notes", filepath.Join(flag(args, "--untardir"), "notes"))
+	case name == "helm" && args[0] == "upgrade":
+		values := map[string]any{}
+		for i, a := range args {
+			if a == "--values" {
+				b, err := os.ReadFile(args[i+1])
+				if err != nil {
+					return err
+				}
+				var more map[string]any
+				if err := yaml.Unmarshal(b, &more); err != nil {
+					return err
+				}
+				mergeValues(values, more)
+			}
+		}
+		var meta struct {
+			Version string `json:"version"`
+		}
+		b, err := os.ReadFile(filepath.Join(args[3], "Chart.yaml"))
+		if err != nil {
+			return err
+		}
+		_ = yaml.Unmarshal(b, &meta)
+		f.release = values
+		if f.helmFail != "" {
+			// Helm records the attempt and leaves the old pods alone.
+			f.failed = meta.Version
+			return errors.New(f.helmFail)
+		}
+		f.version, f.failed = meta.Version, ""
+		f.upgrades++
+		return nil
+	}
+	return fmt.Errorf("the fake cluster does not do %q", command)
+}
+
+func copyDir(from, to string) error {
+	return filepath.Walk(from, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(from, path)
+		if info.IsDir() {
+			return os.MkdirAll(filepath.Join(to, rel), 0o755)
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(to, rel), b, 0o644)
+	})
+}
+
+// notesChart copies the example chart so a test can change it.
+func notesChart(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "notes")
+	if err := copyDir("../../examples/stacks/notes", dir); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// newerNotes is the example chart at another version, taking updates from
+// the version given when one is.
+func newerNotes(t *testing.T, version, from string) string {
+	t.Helper()
+	dir := notesChart(t)
+	edit := func(name, old, new string) {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), old) {
+			t.Fatalf("%s has no %q", name, old)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(strings.Replace(string(b), old, new, 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit("Chart.yaml", "version: 1.4.2", "version: "+version)
+	if from != "" {
+		edit("stack.yaml", `from: ">=1.0.0"`, `from: "`+from+`"`)
+	}
+	return dir
+}
+
+func stackFile(chartDir, rest string) string {
+	return "version: 2\ninstallation: acme\nstacks:\n  notes:\n    context: lab\n    release: " + chartDir + "\n" + rest
+}
+
+const evaluation = "    profile: evaluation\n    inputs: {address: notes.acme.com}\n"
+
+func TestApplyDeploysAStackAndApplyingAgainChangesNothing(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "lab")
+	file := setup(t, stackFile(notesChart(t), evaluation))
+
+	out := mustCLI(t, "diff", "-f", file)
+	for _, want := range []string{
+		"+ stack/notes",
+		"1.4.2 on kubectl context lab, namespace notes",
+		"profile evaluation",
+		"database: mysql 8.4 in a container in the cluster, for trying the application out: one pod, no backups",
+		"Secret notes: 3 keys (2 generated once and kept, 1 from a need's connection)",
+		"values.mysql.enabled = false",
+		"values.publicUrl = https://notes.acme.com",
+		"values.secret.existingSecret = notes",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("diff lacks %q:\n%s", want, out)
+		}
+	}
+	if len(f.applied) != 0 || f.upgrades != 0 {
+		t.Fatalf("diff changed the cluster: %v", f.applied)
+	}
+
+	mustCLI(t, "apply", "-f", file)
+	want := []string{"Namespace /notes", "Secret notes/notes-database", "Service notes/notes-database", "StatefulSet notes/notes-database", "Secret notes/notes"}
+	if strings.Join(f.applied, "; ") != strings.Join(want, "; ") {
+		t.Errorf("applied %v, want %v", f.applied, want)
+	}
+	secret := f.secrets["notes/notes"]
+	password := f.secrets["notes/notes-database"]["password"]
+	if password == "" || secret["DATABASE_URL"] != "mysql://notes:"+password+"@notes-database.notes.svc.cluster.local:3306/notes" {
+		t.Errorf("DATABASE_URL does not point at the container")
+	}
+	if len(secret["SESSION_SECRET"]) < 40 || len(secret["ENCRYPTION_KEY"]) < 40 {
+		t.Errorf("the generated keys are missing or short")
+	}
+	if f.upgrades != 1 || f.version != "1.4.2" {
+		t.Fatalf("helm ran %d times, version %q", f.upgrades, f.version)
+	}
+	if got := f.release["publicUrl"]; got != "https://notes.acme.com" {
+		t.Errorf("publicUrl = %v", got)
+	}
+	// No secret value is in a command line or in the values Helm was given.
+	everything, _ := json.Marshal(f.release)
+	for _, value := range []string{password, secret["SESSION_SECRET"], secret["ENCRYPTION_KEY"]} {
+		if strings.Contains(strings.Join(f.ran, "\n"), value) || strings.Contains(string(everything), value) {
+			t.Fatalf("a secret value reached a command line or Helm's values")
+		}
+	}
+
+	// Again: nothing to do, and nothing done.
+	out = mustCLI(t, "diff", "-f", file)
+	if strings.Contains(out, "stack/notes") {
+		t.Errorf("diff after apply still shows the stack:\n%s", out)
+	}
+	before := secret["ENCRYPTION_KEY"]
+	mustCLI(t, "apply", "-f", file)
+	if f.upgrades != 1 || f.secrets["notes/notes"]["ENCRYPTION_KEY"] != before {
+		t.Errorf("applying again ran helm %d times or made the key again", f.upgrades)
+	}
+}
+
+func TestAChangedValueAndANewVersionShowInDiff(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "lab")
+	dir := notesChart(t)
+	file := setup(t, stackFile(dir, evaluation))
+	mustCLI(t, "apply", "-f", file)
+
+	// One chart value, by path.
+	if err := os.WriteFile(file, []byte(stackFile(dir, evaluation+"    values: {replicas: 3}\n")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := mustCLI(t, "diff", "-f", file)
+	if !strings.Contains(out, "~ stack/notes.values.replicas: (unset) → 3") {
+		t.Errorf("diff:\n%s", out)
+	}
+	mustCLI(t, "apply", "-f", file)
+	if f.upgrades != 2 || fmt.Sprint(f.release["replicas"]) != "3" || f.restarts != 0 {
+		t.Errorf("upgrades %d, replicas %v, restarts %d", f.upgrades, f.release["replicas"], f.restarts)
+	}
+
+	// A new chart version: the diff says what the migration means.
+	chartYAML := filepath.Join(dir, "Chart.yaml")
+	b, _ := os.ReadFile(chartYAML)
+	if err := os.WriteFile(chartYAML, []byte(strings.Replace(string(b), "version: 1.4.2", "version: 1.5.0", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out = mustCLI(t, "diff", "-f", file)
+	for _, want := range []string{"version: 1.4.2 → 1.5.0", "migration: runs to completion before the new version starts; it cannot be undone, so going back means restoring a backup"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("diff lacks %q:\n%s", want, out)
+		}
+	}
+	mustCLI(t, "apply", "-f", file)
+	if f.version != "1.5.0" {
+		t.Errorf("version = %s", f.version)
+	}
+}
+
+// An existing database is given by reference: its connection reaches the
+// Secret and nothing else, and nothing is created for it.
+func TestAnExistingDatabaseIsReadFromItsReference(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "lab")
+	t.Setenv("NOTES_DATABASE_URL", "mysql://notes:hunter2@db.acme.internal:3306/notes")
+	file := setup(t, stackFile(notesChart(t), "    profile: production\n    inputs: {address: notes.acme.com}\n    needs:\n      database: {existing: env:NOTES_DATABASE_URL}\n"))
+
+	out := mustCLI(t, "diff", "-f", file)
+	if !strings.Contains(out, "database: your own mysql 8.4, its connection read from env:NOTES_DATABASE_URL; nothing is created") {
+		t.Errorf("diff:\n%s", out)
+	}
+	applied := mustCLI(t, "apply", "-f", file)
+	if got := f.secrets["notes/notes"]["DATABASE_URL"]; got != "mysql://notes:hunter2@db.acme.internal:3306/notes" {
+		t.Errorf("DATABASE_URL = %q", got)
+	}
+	if strings.Join(f.applied, "; ") != "Namespace /notes; Secret notes/notes" {
+		t.Errorf("applied %v", f.applied)
+	}
+	if fmt.Sprint(f.release["replicas"]) != "2" {
+		t.Errorf("the production profile's replicas = %v", f.release["replicas"])
+	}
+	if strings.Contains(out+applied+strings.Join(f.ran, "\n"), "hunter2") {
+		t.Error("the password is in the output or a command line")
+	}
+
+	// The database moved: the Secret changes and the services restart.
+	t.Setenv("NOTES_DATABASE_URL", "mysql://notes:hunter2@db2.acme.internal:3306/notes")
+	if err := os.WriteFile(file, append(mustRead(t, file), []byte("    values: {replicas: 4}\n")...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mustCLI(t, "apply", "-f", file)
+	if f.restarts != 1 || !strings.Contains(f.secrets["notes/notes"]["DATABASE_URL"], "db2.acme.internal") {
+		t.Errorf("restarts %d", f.restarts)
+	}
+}
+
+func mustRead(t *testing.T, path string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestAStackThatCannotBeDeployedBlocksApply(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	for _, tc := range []struct {
+		name, rest string
+		contexts   []string
+		spoil      func(dir string)
+		says       []string
+	}{
+		{"a managed database", "    profile: small\n    inputs: {address: notes.acme.com}\n", []string{"lab"}, nil,
+			[]string{"! stack/notes", "needs.database: creating a managed mysql on the cloud is not built into apply yet"}},
+		{"an input left out", "    profile: evaluation\n", []string{"lab"}, nil,
+			[]string{"inputs.address: The address people will open the notes at"}},
+		{"a stored secret", "    profile: small\n    inputs: {address: notes.acme.com}\n    needs:\n      database: {existing: secret:notes-db}\n", []string{"lab"}, nil,
+			[]string{"needs.database.existing: a stored secret can be written to the server and never read back"}},
+		{"no cluster", evaluation, []string{"elsewhere"}, nil,
+			[]string{"kubectl has no context lab"}},
+		{"a chart with no description", evaluation, []string{"lab"}, func(dir string) { os.Remove(filepath.Join(dir, "stack.yaml")) },
+			[]string{"does not meet the chart contract", "6. The description file says the rest: there is no stack.yaml beside Chart.yaml"}},
+		{"a chart with no readiness probe", evaluation, []string{"lab"}, func(dir string) {
+			path := filepath.Join(dir, "templates", "web.yaml")
+			b, _ := os.ReadFile(path)
+			i, j := strings.Index(string(b), "          readinessProbe:"), strings.Index(string(b), "          livenessProbe:")
+			_ = os.WriteFile(path, []byte(string(b)[:i]+string(b)[j:]), 0o644)
+		}, []string{"4. Every service has a health check: Deployment check-web, container web, has no readinessProbe"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeCluster(t, tc.contexts...)
+			dir := notesChart(t)
+			if tc.spoil != nil {
+				tc.spoil(dir)
+			}
+			file := setup(t, stackFile(dir, tc.rest))
+			out := mustCLI(t, "diff", "-f", file)
+			for _, want := range tc.says {
+				if !strings.Contains(out, want) {
+					t.Errorf("diff lacks %q:\n%s", want, out)
+				}
+			}
+			_, _, err := runCLI(t, "", "apply", "-f", file)
+			if err == nil || !strings.Contains(err.Error(), "cannot be applied; nothing was changed") {
+				t.Errorf("apply: %v", err)
+			}
+			if len(f.applied) != 0 || f.upgrades != 0 {
+				t.Errorf("apply changed the cluster: %v", f.applied)
+			}
+		})
+	}
+}
+
+func TestAnOCIChartIsPulledIntoTheCache(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "lab")
+	file := setup(t, "version: 2\ninstallation: acme\nstacks:\n  notes:\n    context: lab\n    release: oci://registry.example.com/charts/notes\n    version: 1.4.2\n"+evaluation)
+	mustCLI(t, "apply", "-f", file)
+	pulls := 0
+	for _, c := range f.ran {
+		if strings.HasPrefix(c, "helm pull oci://registry.example.com/charts/notes --version 1.4.2 --untar") {
+			pulls++
+		}
+	}
+	// diff inside apply reads the chart once; nothing pulls it again.
+	mustCLI(t, "diff", "-f", file)
+	if pulls != 1 || f.upgrades != 1 {
+		t.Errorf("pulled %d times, helm ran %d times", pulls, f.upgrades)
+	}
+}
+
+func TestAFailedUpgradeSaysWhereToLook(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "lab")
+	f.helmFail = "exit status 1"
+	file := setup(t, stackFile(notesChart(t), evaluation))
+	_, _, err := runCLI(t, "", "apply", "-f", file)
+	if err == nil || !strings.Contains(err.Error(), "Nothing is rolled back: helm status notes --kube-context lab -n notes") {
+		t.Fatalf("err = %v", err)
+	}
+
+	// Helm now lists the attempt. Nothing runs, and applying tries again.
+	out := mustCLI(t, "diff", "-f", file)
+	if !strings.Contains(out, "+ stack/notes") || !strings.Contains(out, "the last install, of 1.4.2, failed: applying tries again") {
+		t.Errorf("diff after a failed install:\n%s", out)
+	}
+	f.helmFail = ""
+	mustCLI(t, "apply", "-f", file)
+	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out, "matches") {
+		t.Errorf("diff after the second try:\n%s", out)
+	}
+}
+
+// After an update fails in its migration, Helm lists the new version as the
+// release although the old one still runs. The file is not matched, the
+// version to compare is the one running, and applying tries again.
+func TestAFailedUpdateIsNotTakenForTheNewVersion(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "lab")
+	file := setup(t, stackFile(notesChart(t), evaluation))
+	mustCLI(t, "apply", "-f", file)
+
+	newer := newerNotes(t, "1.5.0", "")
+	file = setup(t, stackFile(newer, evaluation))
+	f.helmFail = "pre-upgrade hooks failed"
+	if _, _, err := runCLI(t, "", "apply", "-f", file); err == nil {
+		t.Fatal("the update did not fail")
+	}
+	out := mustCLI(t, "diff", "-f", file)
+	for _, want := range []string{"~ stack/notes", "last update: to 1.5.0, failed; 1.4.2 is still running", "version: 1.4.2 → 1.5.0"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("diff lacks %q:\n%s", want, out)
+		}
+	}
+
+	// A chart that takes updates from 1.5.0 on is still refused: 1.4.2 runs.
+	later := newerNotes(t, "2.0.0", ">=1.5.0")
+	out = mustCLI(t, "diff", "-f", setup(t, stackFile(later, evaluation)))
+	if !strings.Contains(out, "version 1.4.2 is installed and this chart takes updates from 1.5.0 on") {
+		t.Errorf("the failed version counted as installed:\n%s", out)
+	}
+
+	f.helmFail = ""
+	mustCLI(t, "apply", "-f", file)
+	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out, "matches") {
+		t.Errorf("diff after the second try:\n%s", out)
+	}
+}
+
+// A release Helm holds in a pending state is left alone.
+func TestAReleaseStillBeingChangedBlocks(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "lab")
+	file := setup(t, stackFile(notesChart(t), evaluation))
+	mustCLI(t, "apply", "-f", file)
+	f.pending = true
+	out := mustCLI(t, "diff", "-f", file)
+	if !strings.Contains(out, "! stack/notes") || !strings.Contains(out, "Helm says the release is pending-upgrade") {
+		t.Errorf("diff:\n%s", out)
+	}
+}
+
+// The OpenWork example is one whole setup file. It must read, and its stack
+// must ask only for what apply can do today.
+func TestTheOpenWorkSetupFileAsksOnlyForWhatIsBuilt(t *testing.T) {
+	m, err := manifest.Load("../../examples/stacks/openwork/differently.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Pools) != 3 || len(m.Templates) != 1 || len(m.Organizations) != 1 {
+		t.Errorf("pools, templates, organizations = %d, %d, %d", len(m.Pools), len(m.Templates), len(m.Organizations))
+	}
+	s, ok := m.Stacks["openwork"]
+	if !ok {
+		t.Fatal("no stacks.openwork")
+	}
+	b, err := os.ReadFile(filepath.Join("../../examples/stacks/openwork", s.Description))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := chart.Parse(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dep := d.Plan("openwork", s)
+	if len(dep.Problems) != 0 {
+		t.Fatalf("problems: %v", dep.Problems)
+	}
+	for _, n := range dep.Needs {
+		if n.How == chart.Managed || n.Type == "sandboxes" {
+			t.Errorf("need %s asks for what is not built: %s %s", n.Name, n.How, n.Type)
+		}
+		if n.How == chart.Existing && !strings.HasPrefix(n.Existing, "env:") && !strings.HasPrefix(n.Existing, "file:") {
+			t.Errorf("need %s names %s, which apply cannot read", n.Name, n.Existing)
+		}
+	}
+}
+
+// A chart that carries no description is deployed with one the setup file
+// names, wherever that file is; a name that leads nowhere is said.
+func TestADescriptionBesideTheSetupFileStandsInForTheCharts(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	newFakeCluster(t, "lab")
+	bare := notesChart(t)
+	b, err := os.ReadFile(filepath.Join(bare, "stack.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(bare, "stack.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	elsewhere := filepath.Join(t.TempDir(), "notes.stack.yaml")
+	if err := os.WriteFile(elsewhere, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	out := mustCLI(t, "diff", "-f", setup(t, stackFile(bare, evaluation)))
+	if !strings.Contains(out, "there is no stack.yaml beside Chart.yaml") {
+		t.Errorf("a chart with no description:\n%s", out)
+	}
+	out = mustCLI(t, "diff", "-f", setup(t, stackFile(bare, evaluation+"    description: "+elsewhere+"\n")))
+	if !strings.Contains(out, "+ stack/notes") {
+		t.Errorf("with a description named by its full path:\n%s", out)
+	}
+	file := setup(t, stackFile(bare, evaluation+"    description: notes.stack.yaml\n"))
+	if err := os.WriteFile(filepath.Join(filepath.Dir(file), "notes.stack.yaml"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out, "+ stack/notes") {
+		t.Errorf("with a description beside the setup file:\n%s", out)
+	}
+	out = mustCLI(t, "diff", "-f", setup(t, stackFile(bare, evaluation+"    description: missing.yaml\n")))
+	if !strings.Contains(out, "! stack/notes") || !strings.Contains(out, "missing.yaml is not there") {
+		t.Errorf("a description that is not there:\n%s", out)
+	}
+}

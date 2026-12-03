@@ -71,6 +71,10 @@ organizations:
   ([organization onboarding](organization-onboarding.md)). See
   [Organizations and projects](#organizations-and-projects).
 
+A file may also hold **`stacks`**: applications to deploy from their Helm
+charts beside the sandboxes
+([deploy an application from its chart](../stacks/deploy.md)).
+
 Credentials are never in the file. A pool names an environment variable or
 a file on the server, or a secret stored in Differently
 (`differently admin secret`, [keys and providers](keys-and-providers.md)).
@@ -202,8 +206,8 @@ applies it after the Helm rollout.
 
 ## What it does not cover yet
 
-API keys, stored secrets and watched stacks are not in the file: use their
-own commands. A key is a secret shown once, so it cannot be written down
+API keys, stored secrets and the stacks Differently only watches for health
+are not in the file: use their own commands. A key is a secret shown once, so it cannot be written down
 here. Nothing here creates infrastructure: a pool's backend has to exist
 already.
 

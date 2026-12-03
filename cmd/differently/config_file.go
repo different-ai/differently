@@ -241,6 +241,7 @@ func desiredFromManifest(path string) (desired, error) {
 	if err := checkOrgs(manifest.RootFile(path), d.Organizations); err != nil {
 		return d, err
 	}
+	d.manifest = m
 	return d, nil
 }
 

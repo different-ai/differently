@@ -14,6 +14,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/config"
 )
 
@@ -209,6 +210,9 @@ func knownKeys() []string {
 
 func slicesClone(s []string) []string { return append([]string(nil), s...) }
 
+// A stack's name is a Helm release, a namespace and a Secret's name.
+var stackName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,38}[a-z0-9]$`)
+
 var resourceName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 
 // folderEntries reads the resource files next to the root file.
@@ -331,6 +335,12 @@ func (m *Manifest) decodeEntry(e entry) error {
 			return err
 		}
 		setMap(&m.Organizations, e.name, o)
+	case "stacks":
+		var st chart.Stack
+		if err := decodeStrict(e.node, file, &st, nil); err != nil {
+			return err
+		}
+		setMap(&m.Stacks, e.name, st)
 	case "pools":
 		var p config.PoolConfig
 		var keys map[string][]byte
@@ -485,6 +495,23 @@ func (m *Manifest) validate() error {
 		t := m.Targets[name]
 		if t.Cloud == "" || t.Account == "" || t.Location == "" {
 			bad("target/"+name, "needs cloud, account and location")
+		}
+	}
+	for _, name := range sortedKeys(m.Stacks) {
+		s := m.Stacks[name]
+		// The name is the Helm release, the namespace and the Secret.
+		if !stackName.MatchString(name) {
+			bad("stack/"+name, "is not a name Kubernetes takes: lower-case letters, digits and hyphens, starting with a letter, at most 40 characters")
+		}
+		switch _, ok := m.Targets[s.Target]; {
+		case s.Release == "":
+			bad("stack/"+name, "needs release: the chart, as an oci:// address or a folder beside this file")
+		case s.Target == "" && s.Context != "":
+			// A cluster Differently did not create, named by its kubectl context.
+		case s.Target == "":
+			bad("stack/"+name, "needs target: which of the targets runs it (%s)", strings.Join(sortedKeys(m.Targets), ", "))
+		case !ok:
+			bad("stack/"+name, "target %s is not one of the targets (%s)", s.Target, strings.Join(sortedKeys(m.Targets), ", "))
 		}
 	}
 	if p := m.Policy; p != nil {

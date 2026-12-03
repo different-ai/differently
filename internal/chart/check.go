@@ -142,6 +142,9 @@ func Check(ctx context.Context, o Options) (*Report, error) {
 	}
 	var d *Description
 	switch b, err := os.ReadFile(path); {
+	case errors.Is(err, os.ErrNotExist) && o.Description != "":
+		// Named and missing is a mistake to report, not a chart without one.
+		return nil, fmt.Errorf("the description file %s is not there", o.Description)
 	case errors.Is(err, os.ErrNotExist):
 		c.problem(6, "", "there is no %s beside Chart.yaml: it says what the application needs, which Secret keys it reads and what an update involves", DescriptionFile)
 	case err != nil:

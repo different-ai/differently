@@ -1,0 +1,89 @@
+# OpenWork on Differently: one setup file for the whole installation.
+#
+# OpenWork is the first application to use Differently both ways. Its Workbot
+# asks Differently for computers (sandboxes), and Differently deploys
+# OpenWork itself from OpenWork's own Helm chart. This file says both.
+#
+#   differently diff  -f differently.yaml     what would change
+#   differently apply -f differently.yaml     make it so
+#
+# What works today and what does not is marked on each section, and listed in
+# README.md beside this file.
+version: 2
+installation: acme
+
+# --- Where it runs -----------------------------------------------------------
+
+targets:
+  gcp-prod: {cloud: gcp, account: acme-prod, location: us-central1}
+
+# --- Sandboxes: where Workbot's computers may run ----------------------------
+# Works today. See docs/guides/openwork.md.
+
+pools:
+  # The private runtime, in your own cluster.
+  opensandbox:
+    adapter: opensandbox
+    trust: private
+    maxConcurrency: 20
+    config:
+      apiURL: http://opensandbox-server:8090/v1
+    credentials: env:DIFFERENTLY_OPENSANDBOX_API_KEY
+  # Outside capacity. Nothing runs here unless the policy below allows it.
+  daytona:
+    adapter: daytona
+    trust: external
+    maxConcurrency: 10
+    credentials: secret:daytona
+  freestyle:
+    adapter: freestyle
+    trust: external
+    maxConcurrency: 10
+    credentials: secret:freestyle
+
+policy:
+  # Outside pools take work only when the private pool is full.
+  external: overflow
+  externalPools: [daytona, freestyle]
+
+templates:
+  # One name for Workbot's computer, with each pool's own copy of the image.
+  workbot-computer:
+    description: Workbot's Linux computer
+    images:
+      opensandbox: registry.acme.com/workbot-computer:1.0.0
+      daytona: workbot-computer
+      freestyle: workbot-desktop-freestyle-0123456789abcdef
+
+organizations:
+  # OpenWork is one organization on this installation, and Workbot one
+  # project in it. The runner's key belongs to that project.
+  openwork:
+    quota: {maxActiveSandboxes: 50}
+    policy:
+      allowedPools: [opensandbox, daytona, freestyle]
+    projects:
+      workbot: {}
+
+# --- The application: OpenWork from its own chart ------------------------------
+# Works today: the chart deployed with Helm, the Secret written by apply, the
+# migration before each update, and a database you already run.
+# Not built: a database created on your cloud (leave `needs.database` out with
+# this profile and apply refuses), and handing the runner its Differently key
+# (create it with `differently key create` and give it to the chart yourself).
+
+stacks:
+  openwork:
+    release: oci://ghcr.io/different-ai/charts/openwork-ee
+    version: 0.18.46
+    # The published chart carries no description yet; this one stands in.
+    description: ./stack.yaml
+    target: gcp-prod
+    profile: small
+    inputs:
+      address: openwork.acme.com
+      adminEmail: it@acme.com
+    needs:
+      # A MySQL 8.4 you created, as mysql://user:password@host:3306/name in
+      # this environment variable. The value never enters this file.
+      database: {existing: env:OPENWORK_DATABASE_URL}

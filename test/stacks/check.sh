@@ -1,0 +1,198 @@
+#!/bin/sh
+# Proves `differently diff` and `differently apply` on a stack against a real
+# Kubernetes cluster: a first install, the same file applied twice, a chart
+# value changed, an update through the migration hook, a migration that
+# fails, a chart too new to update to, and a database that already exists.
+#
+# The chart is test/stacks/hello: public images only (nginx, and a migration
+# that really connects to the MySQL it is given), so it runs anywhere.
+#
+#   test/stacks/check.sh                  on a kind cluster it creates and deletes
+#   KUBE_CONTEXT=name test/stacks/check.sh   on a cluster you already have
+#
+# Needs go, helm, kubectl and, without KUBE_CONTEXT, kind and Docker. With
+# KUBE_CONTEXT it uses your kubeconfig, creates the namespaces
+# stackcheck and stackcheck2 on that cluster and deletes them at the end.
+# PORT chooses where the local control plane listens (default 18931).
+set -eu
+
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+work=$(mktemp -d)
+port=${PORT:-18931}
+cluster=differently-stacks-check
+made_cluster=
+server_pid=
+
+step() { printf '\n== %s\n' "$*"; }
+fail() {
+	printf 'FAIL: %s\n' "$*" >&2
+	exit 1
+}
+has() { printf '%s\n' "$1" | grep -qF -- "$2" || fail "expected \"$2\" in:
+$1"; }
+hasnot() { ! printf '%s\n' "$1" | grep -qF -- "$2" || fail "did not expect \"$2\" in:
+$1"; }
+
+cleanup() {
+	status=$?
+	[ -z "$server_pid" ] || kill "$server_pid" 2>/dev/null || true
+	if [ -n "$made_cluster" ]; then
+		kind delete cluster --name "$cluster" --kubeconfig "$work/kubeconfig" >/dev/null 2>&1 || true
+	elif [ -n "${KUBE_CONTEXT:-}" ]; then
+		kubectl --context "$KUBE_CONTEXT" delete namespace stackcheck stackcheck2 --ignore-not-found --wait=false >/dev/null 2>&1 || true
+	fi
+	if [ $status -ne 0 ] && [ -f "$work/server.log" ]; then
+		printf '\n-- control plane log --\n' >&2
+		tail -20 "$work/server.log" >&2
+	fi
+	rm -rf "$work"
+	exit $status
+}
+trap cleanup EXIT INT TERM
+
+for tool in go helm kubectl; do
+	command -v $tool >/dev/null || fail "$tool is not installed"
+done
+
+step "build the CLI and the control plane from this checkout"
+(cd "$repo" && go build -o "$work/differently" ./cmd/differently && go build -o "$work/differently-server" ./cmd/differently-server)
+cli=$work/differently
+
+if [ -n "${KUBE_CONTEXT:-}" ]; then
+	context=$KUBE_CONTEXT
+	step "using the cluster of kubectl context $context"
+else
+	command -v kind >/dev/null || fail "kind is not installed; or name a cluster with KUBE_CONTEXT"
+	step "create a kind cluster"
+	kind create cluster --name "$cluster" --kubeconfig "$work/kubeconfig" --wait 180s
+	made_cluster=1
+	export KUBECONFIG=$work/kubeconfig
+	context=kind-$cluster
+fi
+k() { kubectl --context "$context" "$@"; }
+
+step "start a local control plane"
+"$work/differently-server" --dev --data-dir "$work/data" --listen "127.0.0.1:$port" >"$work/server.log" 2>&1 &
+server_pid=$!
+i=0
+until [ -s "$work/data/token" ] && curl -fsS -o /dev/null "http://127.0.0.1:$port/healthz" 2>/dev/null; do
+	i=$((i + 1))
+	[ $i -lt 60 ] || fail "the control plane did not start"
+	kill -0 "$server_pid" 2>/dev/null || fail "the control plane stopped"
+	sleep 0.5
+done
+export DIFFERENTLY_URL=http://127.0.0.1:$port
+DIFFERENTLY_API_KEY=$(cat "$work/data/token")
+export DIFFERENTLY_API_KEY
+
+# The chart at other versions, the way a vendor would publish them.
+version() {
+	rm -rf "$work/hello-$1"
+	cp -R "$repo/test/stacks/hello" "$work/hello-$1"
+	sed "s/^version: 1.0.0/version: $1/; s/^appVersion: \"1.0.0\"/appVersion: \"$1\"/" "$repo/test/stacks/hello/Chart.yaml" >"$work/hello-$1/Chart.yaml"
+}
+version 1.1.0
+version 1.2.0
+version 3.0.0
+sed 's/from: ">=1.0.0"/from: ">=2.0.0"/' "$repo/test/stacks/hello/stack.yaml" >"$work/hello-3.0.0/stack.yaml"
+
+file=$work/differently.yaml
+# setup CHART [extra lines of the stack]
+setup() {
+	chart=$1
+	shift
+	{
+		printf 'version: 2\ninstallation: stackcheck\nstacks:\n  stackcheck:\n    context: %s\n    release: %s\n    profile: evaluation\n    inputs: {address: hello.example.com}\n' "$context" "$chart"
+		for line in "$@"; do printf '    %s\n' "$line"; done
+		[ -z "${second:-}" ] || printf '%s\n' "$second"
+	} >"$file"
+}
+migrations() {
+	k -n stackcheck exec stackcheck-database-0 -- sh -c 'mysql -N -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" "$MYSQL_DATABASE" -e "select version from migrations order by version"' 2>/dev/null | tr '\n' ' '
+}
+ready() { k -n "$1" get deployment "$1-web" -o jsonpath='{.status.readyReplicas}'; }
+
+step "diff shows the stack and changes nothing"
+setup "$repo/test/stacks/hello"
+out=$("$cli" diff -f "$file")
+printf '%s\n' "$out"
+has "$out" "+ stack/stackcheck"
+has "$out" "database: mysql 8.4 in a container in the cluster"
+has "$out" "values.secret.existingSecret = stackcheck"
+[ -z "$(k get namespace stackcheck --ignore-not-found -o name)" ] || fail "diff created the namespace"
+
+step "apply installs it: database, Secret, migration, services"
+"$cli" apply -f "$file"
+[ "$(ready stackcheck)" = 1 ] || fail "the service is not ready"
+has "$(migrations)" "1.0.0"
+password=$(k -n stackcheck get secret stackcheck-database -o jsonpath='{.data.password}' | base64 -d)
+[ -n "$password" ] || fail "the database has no password"
+hasnot "$(helm --kube-context "$context" -n stackcheck get values stackcheck -a -o json)" "$password"
+first=$(k -n stackcheck get secret stackcheck -o jsonpath='{.data.APP_SECRET}')
+
+step "applying the same file again changes nothing"
+has "$("$cli" diff -f "$file")" "matches"
+has "$("$cli" apply -f "$file")" "matches"
+[ "$(k -n stackcheck get secret stackcheck -o jsonpath='{.data.APP_SECRET}')" = "$first" ] || fail "the generated key was made again"
+
+step "a chart value changes"
+setup "$repo/test/stacks/hello" "values: {replicas: 2}"
+has "$("$cli" diff -f "$file")" "~ stack/stackcheck.values.replicas: (unset) → 2"
+"$cli" apply -f "$file" >/dev/null
+[ "$(ready stackcheck)" = 2 ] || fail "there are not two pods"
+
+step "an update runs the migration first"
+setup "$work/hello-1.1.0" "values: {replicas: 2}"
+has "$("$cli" diff -f "$file")" "version: 1.0.0 → 1.1.0"
+"$cli" apply -f "$file" >/dev/null
+has "$(migrations)" "1.0.0 1.1.0"
+
+step "a migration that fails stops the update with the old version serving"
+setup "$work/hello-1.2.0" "values: {replicas: 2, failMigration: true}"
+if out=$("$cli" apply -f "$file" 2>&1); then
+	fail "apply succeeded although the migration fails"
+fi
+has "$out" "Nothing is rolled back"
+[ "$(ready stackcheck)" = 2 ] || fail "the old pods are not serving"
+hasnot "$(migrations)" "1.2.0"
+out=$("$cli" diff -f "$file")
+printf '%s\n' "$out"
+has "$out" "last update: to 1.2.0, failed; 1.1.0 is still running"
+
+step "a chart that takes updates from 2.0.0 on is refused while 1.1.0 runs"
+setup "$work/hello-3.0.0" "values: {replicas: 2}"
+out=$("$cli" diff -f "$file")
+has "$out" "! stack/stackcheck"
+has "$out" "version 1.1.0 is installed and this chart takes updates from 2.0.0 on"
+if "$cli" apply -f "$file" >/dev/null 2>&1; then
+	fail "apply went ahead with an update the chart refuses"
+fi
+
+step "going back to the file that worked clears the failed update"
+setup "$work/hello-1.1.0" "values: {replicas: 2}"
+"$cli" apply -f "$file" >/dev/null
+has "$("$cli" diff -f "$file")" "matches"
+
+step "a second stack uses a database that already exists"
+STACKCHECK_DATABASE="mysql://stackcheck:$password@stackcheck-database.stackcheck.svc.cluster.local:3306/stackcheck"
+export STACKCHECK_DATABASE
+second="  stackcheck2:
+    context: $context
+    release: $work/hello-1.1.0
+    profile: production
+    inputs: {address: hello2.example.com}
+    needs:
+      database: {existing: env:STACKCHECK_DATABASE}"
+setup "$work/hello-1.1.0" "values: {replicas: 2}"
+out=$("$cli" diff -f "$file")
+has "$out" "+ stack/stackcheck2"
+has "$out" "its connection read from env:STACKCHECK_DATABASE; nothing is created"
+hasnot "$out" "$password"
+out=$("$cli" apply -f "$file" 2>&1)
+hasnot "$out" "$password"
+[ "$(ready stackcheck2)" = 2 ] || fail "the second stack is not ready"
+[ -z "$(k -n stackcheck2 get statefulset --ignore-not-found -o name)" ] || fail "a database was started for a stack that has its own"
+hasnot "$(helm --kube-context "$context" -n stackcheck2 get values stackcheck2 -a -o json)" "$password"
+has "$("$cli" diff -f "$file")" "matches"
+
+printf '\nPASS: a stack was installed, changed, updated and refused on %s\n' "$context"
