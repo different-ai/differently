@@ -25,7 +25,7 @@ OpenWork uses Differently both ways, and the file says both:
 | `templates` | `workbot-computer`: one name, with each pool's copy of the image. | Works. |
 | `organizations` | OpenWork as an organization and Workbot as its project, with the pools it may use. | Works. |
 | `stacks.openwork` | OpenWork from its chart: Helm, the Secret, the migration before each update, and Cloud SQL for MySQL created with Terraform, with a snapshot before each update. | Built. The cluster part is checked on a real cluster with a test chart; the cloud part against fakes. Not run with OpenWork or on a real account. |
-| | The runner's Differently key handed to the chart. | Not built: create it with `differently key create` and give it to the chart yourself. |
+| `stacks.openwork.parts`, `needs.sandboxes` | The runner, Workbot and Workbot's computers, each with a Secret of its own; the runner's project and key on this installation, written into the Secret it reads the key from. | Built. The description passes the check against the real chart with these parts on. The project and key were tested against an in-process control plane and a fake cluster, and on a real cluster with a test chart. Not run with OpenWork: no Workbot has obtained a sandbox this way. |
 
 To try it, with access to OpenWork's registry, `gcloud` signed in, and
 `tofu` or `terraform` installed:
@@ -100,7 +100,8 @@ and does not model the application again.
 |---|---|
 | Run and update the containers | Helm, with OpenWork's chart |
 | Create the database and the cache on a cloud | Terraform, from files Differently generates for the recipe |
-| Put secrets in the cluster | `differently apply` writes one Kubernetes Secret; External Secrets Operator instead, when a target asks for it (not built) |
+| Put secrets in the cluster | `differently apply` writes the chart's Kubernetes Secrets, one for each the description names; External Secrets Operator instead, when a target asks for it (not built) |
+| Give the runner its project and key | Differently's own admin API, from `differently apply` |
 | Decide what goes where, show the changes | Differently |
 | Snapshot before an update | Differently, with the cloud's CLI |
 
@@ -178,12 +179,20 @@ first.
    `migrations.writersStoppedFor0097` shows at least one migration that
    needs writers stopped first, so `rolling: false` is right for now; a
    rollback plan needs OpenWork's real answer.
-3. **The runner and Workbot are not described.** Each reads a Secret of its
-   own (`headlessRunner.secret.existingSecret`, `workbot.secret.existingSecret`),
-   and the contract's description names one. Either the description learns
-   to name several Secrets, or the chart accepts one for all three. Workbot
-   also needs an organization, a project and a key on Differently itself (a
-   `sandboxes` need), which nothing fills in yet.
+3. **The runner, Workbot and Workbot's computers are described, and not
+   deployed.** Each reads a Secret of its own, and the description now
+   names all four: `secret` (the chart's main one), and under the parts
+   `runner`, `workbot` and `computers` the Secrets taken by
+   `headlessRunner.secret.existingSecret`, `workbot.secret.existingSecret`
+   and `headlessRunner.differently.apiKeySecret`. The check renders the
+   chart with all of them and passes. The `computers` part has a
+   `sandboxes` need: `differently apply` gives the runner a project and a
+   key on the installation that deploys it. What a real run still takes:
+   the runner's model alias and the OpenWork organization's ID exist only
+   once OpenWork is running, so the parts are added in a second apply;
+   Workbot's own Ingress (`workbot.ingress.*`) has a class and a
+   certificate Secret that a description cannot name, so it comes from a
+   values file; and the runner takes an `https` address for Differently.
 4. **Images are named by tag.** The published chart sets every tag to the
    release version, which meets item 5. A digest would make a moved tag
    impossible.

@@ -7,7 +7,9 @@
 #     --description examples/stacks/openwork/stack.yaml
 release: openwork
 
-# The chart reads one Secret. Given its name, it creates none of its own.
+# The chart's main Secret. Given its name, it creates none of its own. The
+# runner and Workbot each read a Secret of their own, described with their
+# parts below: the chart refuses to let them share this one.
 secret:
   value: secret.existingSecret
   keys:
@@ -82,6 +84,92 @@ parts:
     keys:
       INFERENCE_ADMIN_TOKEN: {generate: 32-bytes, rotate: restart}
       INFERENCE_WEBHOOK_SECRET: {generate: 32-bytes, rotate: restart}
+
+  # The headless runner (the chart's headlessRunner companion): it runs
+  # agents for members. It keeps a Secret of its own.
+  runner:
+    description: The headless runner, which runs agents for members.
+    requires: [gateway]
+    inputs:
+      runnerModel:
+        description: The model the runner uses, as the Gateway model alias (gwm_...) shown in the gateway's settings once a model is connected.
+        example: gwm_01j0000000000000000000000a_01j0000000000000000000000b_01j0000000000000000000000c
+      runnerModelProtocol:
+        description: How the runner speaks to that model, one of anthropic, openai or openai-responses.
+        example: anthropic
+    values:
+      headlessRunner.enabled: true
+      # The runner keeps its conversations on a disk; the chart refuses to
+      # run it without one.
+      headlessRunner.persistence.enabled: true
+      headlessRunner.model.alias: {input: runnerModel}
+      headlessRunner.model.protocol: {input: runnerModelProtocol}
+    secrets:
+      # Written as openwork-runner.
+      runner:
+        value: headlessRunner.secret.existingSecret
+        keys:
+          # Den and Workbot call the runner with this.
+          HEADLESS_API_TOKEN: {generate: 32-bytes, rotate: restart}
+          # The runner calls Den back with this.
+          HEADLESS_DEN_CALLBACK_TOKEN: {generate: 32-bytes, rotate: restart}
+          # Encrypts the runner's stored grants. A new value keeps old
+          # conversations from resuming.
+          HEADLESS_GRANT_KEY: {generate: 32-bytes, rotate: never}
+
+  # Workbot (the chart's workbot companion): the assistant members talk to,
+  # which works through the runner. Its own Ingress has a class, annotations
+  # and a certificate Secret of its own (workbot.ingress.*), and a
+  # description names one Ingress only, so that Ingress is not turned on
+  # here: give workbot.ingress in a values file under the stack's `files`.
+  workbot:
+    description: Workbot, the assistant members talk to. It works through the runner.
+    requires: [runner]
+    addresses:
+      workbot: {subdomain: workbot}
+    values:
+      workbot.enabled: true
+      workbot.publicUrl: {address: workbot}
+    secrets:
+      # Written as openwork-workbot.
+      workbot:
+        value: workbot.secret.existingSecret
+        keys:
+          # Encrypts sign-in cookies. A new value signs everyone out.
+          WORKBOT_SESSION_SECRET: {generate: 32-bytes, rotate: restart}
+
+  # Workbot's computers from Differently: the runner asks the installation
+  # that deploys this chart for sandboxes. The names are the ones the runner
+  # reads at cf47f55 (ee/apps/headless-runner/src/config.ts, and the chart's
+  # templates/companions.yaml): HEADLESS_DIFFERENTLY_URL, _API_KEY,
+  # _PROJECT_ID, _ORGANIZATION_ID and _TEMPLATE.
+  computers:
+    description: Workbot's computers, as sandboxes from this Differently installation.
+    requires: [workbot]
+    needs:
+      # A project of OpenWork's own on this installation, and one key that
+      # works in that project alone.
+      sandboxes: {type: sandboxes}
+    inputs:
+      # OpenWork's organization, not Differently's: the runner serves one
+      # OpenWork organization through this connection.
+      openworkOrganization:
+        description: The ID of the OpenWork organization whose Workbot uses these computers (org_...), shown in Den Admin once the organization exists.
+        example: org_01j00000000000000000000000
+    values:
+      config.features.workbotDifferently: "true"
+      # Not secrets. The runner takes an https address only.
+      headlessRunner.differently.url: {need: sandboxes, field: url}
+      headlessRunner.differently.projectId: {need: sandboxes, field: project}
+      headlessRunner.differently.template: {need: sandboxes, field: template}
+      headlessRunner.differently.organizationId: {input: openworkOrganization}
+    secrets:
+      # Written as openwork-computers: the chart takes the name of the
+      # Secret that holds the Differently key in a value of its own.
+      computers:
+        value: headlessRunner.differently.apiKeySecret
+        keys:
+          HEADLESS_DIFFERENTLY_API_KEY: {need: sandboxes, field: key}
 
 update:
   from: ">=0.1.0"

@@ -3,8 +3,10 @@
 # Kubernetes cluster: a first install, the same file applied twice, a chart
 # value changed, an update through the migration hook, a migration that
 # fails, a chart too new to update to, a database that already exists, a
-# generated key that is replaced, and a cache in a container that asks for
-# its password.
+# generated key that is replaced, a cache in a container that asks for its
+# password, and an application that asks this installation for sandboxes:
+# its project and its key, written into a Secret of its own, and a sandbox
+# started with that key on the control plane's development pool.
 #
 # The chart is test/stacks/hello: public images only (nginx, and a migration
 # that really connects to the MySQL it is given), so it runs anywhere.
@@ -262,4 +264,46 @@ k -n stackcheck get networkpolicy stackcheck-cache stackcheck-database >/dev/nul
 [ "$(ready stackcheck)" = 2 ] || fail "the service is not ready after its Secret changed"
 has "$("$cli" diff -f "$file")" "matches"
 
-printf '\nPASS: a stack was installed, changed, updated and refused on %s\n' "$context"
+step "a part with a sandboxes need gets a project and a key in its own Secret"
+# The address is one a pod could use. The worker here is nginx and calls
+# nothing: what is proven is the key apply wrote into the cluster.
+address=http://differently.stackcheck.svc.cluster.local:$port
+setup "$work/hello-1.1.0" "values: {replicas: 2}" "parts: [worker]" "needs:" "  sandboxes: {url: \"$address\"}"
+out=$("$cli" diff -f "$file")
+printf '%s\n' "$out"
+has "$out" "~ stack/stackcheck"
+has "$out" "secret stackcheck-worker: (missing) → 1 keys"
+has "$out" "needs.sandboxes: project applications/stackcheck: (missing) → created"
+out=$("$cli" apply -f "$file" 2>&1)
+key=$(k -n stackcheck get secret stackcheck-worker -o jsonpath='{.data.DIFFERENTLY_API_KEY}' | base64 -d)
+[ -n "$key" ] || fail "the worker's Secret has no key"
+hasnot "$out" "$key"
+hasnot "$(helm --kube-context "$context" -n stackcheck get values stackcheck -a -o json)" "$key"
+[ -z "$(k -n stackcheck get secret stackcheck -o jsonpath='{.data.DIFFERENTLY_API_KEY}')" ] || fail "the web service's Secret holds the worker's key"
+[ "$(k -n stackcheck get deployment stackcheck-worker -o jsonpath='{.status.readyReplicas}')" = 1 ] || fail "the worker is not ready"
+project=$(k -n stackcheck get deployment stackcheck-worker -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="DIFFERENTLY_PROJECT")].value}')
+[ -n "$project" ] || fail "the worker was not given its project"
+[ "$(k -n stackcheck exec deployment/stackcheck-worker -- printenv DIFFERENTLY_API_KEY)" = "$key" ] || fail "the worker's pod does not read the key from its Secret"
+
+step "the key in the Secret starts a sandbox in the application's project, and reaches nothing else"
+out=$(DIFFERENTLY_API_KEY=$key DIFFERENTLY_PROJECT=$project "$cli" run -- echo from-the-stacks-key)
+has "$out" "from-the-stacks-key"
+if DIFFERENTLY_API_KEY=$key "$cli" admin org list >/dev/null 2>&1; then
+	fail "the application's key reads the admin API"
+fi
+
+step "applying again makes no second key"
+has "$("$cli" diff -f "$file")" "matches"
+"$cli" apply -f "$file" >/dev/null
+[ "$(k -n stackcheck get secret stackcheck-worker -o jsonpath='{.data.DIFFERENTLY_API_KEY}' | base64 -d)" = "$key" ] || fail "the key was made again"
+
+step "taking the part away revokes the key"
+setup "$work/hello-1.1.0" "values: {replicas: 2}"
+has "$("$cli" diff -f "$file")" "needs.sandboxes: no longer used: its key"
+"$cli" apply -f "$file" >/dev/null
+if DIFFERENTLY_API_KEY=$key DIFFERENTLY_PROJECT=$project "$cli" run -- echo still-works >/dev/null 2>&1; then
+	fail "the key still starts sandboxes after its need was taken away"
+fi
+has "$("$cli" diff -f "$file")" "matches"
+
+printf '\nPASS: a stack was installed, changed, updated, refused and given sandboxes on %s\n' "$context"

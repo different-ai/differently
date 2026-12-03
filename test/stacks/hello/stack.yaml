@@ -24,6 +24,20 @@ profiles:
   production:
     values:
       replicas: 2
+parts:
+  worker:
+    description: A second service that asks this installation for sandboxes.
+    needs:
+      sandboxes: {type: sandboxes}
+    values:
+      worker.enabled: true
+      worker.differently.url: {need: sandboxes, field: url}
+      worker.differently.project: {need: sandboxes, field: project}
+    secrets:
+      worker:
+        value: worker.existingSecret
+        keys:
+          DIFFERENTLY_API_KEY: {need: sandboxes, field: key}
 update:
   from: ">=1.0.0"
   migration: {rolling: true, reversible: true}

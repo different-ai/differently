@@ -95,15 +95,23 @@ func installBrowserNotice(ctx context.Context, operator *client.Client, project 
 }
 
 func installApplicationProject(ctx context.Context, operator *client.Client) (api.Project, error) {
-	const orgName = "applications"
-	const projectName = "default"
+	_, project, err := applicationProject(ctx, operator, "applications", "default")
+	if err != nil {
+		return api.Project{}, fmt.Errorf("could not create the application project")
+	}
+	return project, nil
+}
+
+// applicationProject finds a project by its organization's name and its own,
+// creating either when it is missing. Neither is ever deleted.
+func applicationProject(ctx context.Context, operator *client.Client, orgName, projectName string) (api.Organization, api.Project, error) {
 	var result struct {
 		Organization api.Organization `json:"organization"`
 		Project      api.Project      `json:"project"`
 	}
 	var orgs api.List[api.Organization]
 	if err := operator.Do(ctx, "GET", "/v1/admin/organizations", nil, &orgs); err != nil {
-		return api.Project{}, fmt.Errorf("could not inspect application projects")
+		return api.Organization{}, api.Project{}, fmt.Errorf("read the organizations: %w", err)
 	}
 	for _, org := range orgs.Items {
 		if org.Name == orgName {
@@ -114,24 +122,24 @@ func installApplicationProject(ctx context.Context, operator *client.Client) (ap
 	if result.Organization.ID == "" {
 		req := map[string]string{"name": orgName, "defaultProject": projectName}
 		if err := operator.Do(ctx, "POST", "/v1/admin/organizations", req, &result); err != nil {
-			return api.Project{}, fmt.Errorf("could not create the application project")
+			return api.Organization{}, api.Project{}, fmt.Errorf("create the organization %s: %w", orgName, err)
 		}
 		if result.Project.ID != "" {
-			return result.Project, nil
+			return result.Organization, result.Project, nil
 		}
 	}
 	var projects api.List[api.Project]
 	if err := operator.Do(ctx, "GET", "/v1/projects?orgId="+url.QueryEscape(result.Organization.ID), nil, &projects); err != nil {
-		return api.Project{}, fmt.Errorf("could not list application projects")
+		return api.Organization{}, api.Project{}, fmt.Errorf("read the projects of %s: %w", orgName, err)
 	}
 	for _, project := range projects.Items {
 		if project.Name == projectName {
-			return project, nil
+			return result.Organization, project, nil
 		}
 	}
 	project := api.Project{}
 	if err := operator.Do(ctx, "POST", "/v1/projects", map[string]string{"name": projectName, "orgId": result.Organization.ID}, &project); err != nil {
-		return project, fmt.Errorf("could not create the application project")
+		return api.Organization{}, api.Project{}, fmt.Errorf("create the project %s: %w", projectName, err)
 	}
-	return project, nil
+	return result.Organization, project, nil
 }

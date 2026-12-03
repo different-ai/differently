@@ -198,7 +198,7 @@ func TestPlanSaysWhatIsWrong(t *testing.T) {
 		{"an unknown profile", "profile: small", "profile: huge", "the chart has no profile huge"},
 		{"an input left out", "  adminEmail: it@acme.com\n", "", "inputs.adminEmail: The email address of the first administrator."},
 		{"an input nobody asked for", "  adminEmail: it@acme.com", "  adminEmail: it@acme.com\n  region: eu", "inputs.region: the chart asks for no such input"},
-		{"an unknown part", "profile: small", "profile: small\nparts: [search]", "parts: the chart has no part search; it has gateway"},
+		{"an unknown part", "profile: small", "profile: small\nparts: [search]", "parts: the chart has no part search; it has computers, gateway, runner, workbot"},
 		{"an unknown need", "profile: small", "profile: small\nneeds: {queue: {provider: managed}}", "needs.queue: the chart has no such need"},
 		{"a connection written out", "profile: small", "profile: small\nneeds: {database: {existing: \"mysql://root:hunter2@db/openwork\"}}", "needs.database.existing: give a credential reference"},
 		{"existing and provider", "profile: small", "profile: small\nneeds: {database: {existing: \"env:DB\", provider: managed}}", "give existing or provider, not both"},

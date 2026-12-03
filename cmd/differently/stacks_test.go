@@ -843,7 +843,13 @@ func TestTheOpenWorkSetupFileAsksOnlyForWhatIsBuilt(t *testing.T) {
 	for _, n := range dep.Needs {
 		switch {
 		case n.Type == "sandboxes":
-			t.Errorf("need %s asks for what is not built", n.Name)
+			// The runner's project is one the same file governs.
+			if _, ok := m.Organizations[n.Settings.Organization].Projects[n.Settings.Project]; !ok || n.How != chart.Provided {
+				t.Errorf("need %s = %+v, want the project the file's organizations name", n.Name, n)
+			}
+			if _, ok := m.Templates[n.Settings.Template]; !ok {
+				t.Errorf("need %s names template %q, which the file does not have", n.Name, n.Settings.Template)
+			}
 		case n.How == chart.Existing && !strings.HasPrefix(n.Existing, "env:") && !strings.HasPrefix(n.Existing, "file:"):
 			t.Errorf("need %s names %s, which apply cannot read", n.Name, n.Existing)
 		case n.How == chart.Managed:

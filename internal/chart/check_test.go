@@ -175,7 +175,7 @@ func TestEachGapFailsItsItem(t *testing.T) {
 		{"keeps its own Secret", fakeChart{keepsOwnSecret: true}, 1, "still renders its own Secret check-secret holding DATABASE_URL, SESSION_SECRET"},
 		{"ignores the name", fakeChart{ignoresName: true}, 1, "no pod reads the Secret named in secret.existingSecret"},
 		{"database as a plain value", fakeChart{plainDatabase: true}, 1, "Job check-migrate sets DATABASE_URL as a plain value"},
-		{"reads an unlisted key", fakeChart{extraRef: true}, 1, "reads LICENSE_KEY from the Secret and the description does not list it"},
+		{"reads an unlisted key", fakeChart{extraRef: true}, 1, "reads LICENSE_KEY from the Secret named in secret.existingSecret and secret.keys does not list it"},
 		{"MySQL cannot be switched off", fakeChart{mysqlAlways: true}, 2, "StatefulSet check-mysql runs MySQL (image mysql:8.4)"},
 		{"the switch is not the switch", fakeChart{switchDoesNot: true}, 2, "turning mysql.enabled on adds no Deployment or StatefulSet"},
 		{"no migration hook", fakeChart{noHook: true}, 3, "no Job carries the annotation helm.sh/hook: pre-upgrade"},
@@ -254,8 +254,8 @@ func TestWithoutADescriptionTheChartAloneIsChecked(t *testing.T) {
 }
 
 func TestADescriptionThatDoesNotReadIsItemSix(t *testing.T) {
-	r := check(t, fakeChart{}, "release: notes\nsecrets: {}\n")
-	if p := strings.Join(r.Items[5].Problems, " "); !strings.Contains(p, `unknown field "secrets"`) {
+	r := check(t, fakeChart{}, "release: notes\nsecretz: {}\n")
+	if p := strings.Join(r.Items[5].Problems, " "); !strings.Contains(p, `unknown field "secretz"`) {
 		t.Errorf("item 6 = %q", p)
 	}
 }
@@ -286,11 +286,15 @@ func TestTheExampleChartMeetsTheContract(t *testing.T) {
 			t.Errorf("item %d %s: %s %v", it.Number, it.Title, it.Status, it.Problems)
 		}
 	}
-	if got := strings.Join(r.Renders, "; "); got != "profile evaluation; profile production; profile small" {
+	if got := strings.Join(r.Renders, "; "); got != "profile evaluation; profile evaluation and parts runner; profile production; profile production and parts runner; profile small; profile small and parts runner" {
 		t.Errorf("renders = %q", got)
 	}
 	if s := r.Items[4].Summary; s != "1 image, all by digest" {
 		t.Errorf("item 5 summary = %q", s)
+	}
+	// The runner's own Secret is checked like the main one.
+	if s := r.Items[0].Summary; s != "5 keys read from 2 Secrets, each named in a chart value" {
+		t.Errorf("item 1 summary = %q", s)
 	}
 }
 

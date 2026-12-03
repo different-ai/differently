@@ -18,6 +18,12 @@ differently chart check examples/stacks/notes
 | 5. Images are pinned | `image.digest` in [values.yaml](values.yaml): each chart version names one build. |
 | 6. The description file | [stack.yaml](stack.yaml). |
 
+The chart also has an optional part, the `runner`, to show two more things a
+description can say: a Secret that one service keeps to itself
+(`secrets.runner`, taken by `runner.existingSecret`), and a `sandboxes`
+need, which the Differently installation that deploys the chart meets with
+a project and a key ([templates/runner.yaml](templates/runner.yaml)).
+
 A plain `helm install` still works on its own: with no values the chart
 makes its Secret and runs its MySQL. Meeting the contract takes nothing away
 from people who use Helm directly.

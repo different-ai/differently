@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net/url"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -111,6 +112,22 @@ type StackNeed struct {
 	HighAvailability   *bool  `json:"highAvailability,omitempty"`
 	DeletionProtection *bool  `json:"deletionProtection,omitempty"`
 	MaintenanceWindow  string `json:"maintenanceWindow,omitempty"`
+
+	// What a sandboxes need takes instead. Organization and Project name
+	// where the application's sandboxes are kept, each found by name and
+	// created when missing; the defaults are "applications" and the
+	// stack's name.
+	Organization string `json:"organization,omitempty"`
+	Project      string `json:"project,omitempty"`
+	// Template is the template the application asks sandboxes from.
+	Template string `json:"template,omitempty"`
+	// URL is the address the application's pods reach this installation
+	// at, when it is not the one the command line uses.
+	URL string `json:"url,omitempty"`
+}
+
+func (n StackNeed) hasSandboxSettings() bool {
+	return n.Organization != "" || n.Project != "" || n.Template != "" || n.URL != ""
 }
 
 func (n StackNeed) hasSettings() bool {
@@ -123,6 +140,9 @@ const (
 	Container = "container" // a container Differently runs in the cluster
 	Existing  = "existing"  // one that is already running, given by reference
 	Unused    = "unused"    // an optional need this stack does without
+	// Provided is a sandboxes need: this installation gives the application
+	// a project of its own and a key for it.
+	Provided = "installation"
 )
 
 // Deployment is what deploying a stack takes, worked out from the chart's
@@ -147,9 +167,12 @@ type Deployment struct {
 	Profile string   `json:"profile,omitempty"`
 	Parts   []string `json:"parts,omitempty"`
 
-	Needs     []NeedUse         `json:"needs,omitempty"`
-	Values    []ValueUse        `json:"values,omitempty"`
-	Keys      []KeyUse          `json:"keys,omitempty"`
+	Needs  []NeedUse  `json:"needs,omitempty"`
+	Values []ValueUse `json:"values,omitempty"`
+	// Keys are the keys of the main Secret.
+	Keys []KeyUse `json:"keys,omitempty"`
+	// Secrets are the chart's other Secrets, sorted by name.
+	Secrets   []SecretUse       `json:"secrets,omitempty"`
 	Addresses map[string]string `json:"addresses,omitempty"`
 	Files     []string          `json:"files,omitempty"`
 
@@ -202,6 +225,20 @@ type KeyUse struct {
 	Ref string `json:"ref,omitempty"`
 	// Value is set for inputs and addresses only.
 	Value string `json:"value,omitempty"`
+}
+
+// SecretUse is one of the chart's other Secrets, written before Helm runs.
+type SecretUse struct {
+	// ID is its name in the description; Name is the Kubernetes Secret.
+	ID   string   `json:"id"`
+	Name string   `json:"name"`
+	Keys []KeyUse `json:"keys,omitempty"`
+}
+
+// AllSecrets is every Secret the stack writes for the chart: the main one
+// first, then the others.
+func (p *Deployment) AllSecrets() []SecretUse {
+	return append([]SecretUse{{Name: p.Secret, Keys: p.Keys}}, p.Secrets...)
 }
 
 // Plan works out what deploying the stack takes. It reads no cluster and no
@@ -300,15 +337,26 @@ func (d *Description) Plan(name string, s Stack) *Deployment {
 		def := eff.Needs[n]
 		ask, asked := s.Needs[n]
 		use := NeedUse{Name: n, Type: def.Type, Version: def.Version, Settings: ask}
+		if def.Type != "sandboxes" && ask.hasSandboxSettings() {
+			bad("needs.%s: organization, project, template and url belong to a sandboxes need; this one is %s", n, def.Type)
+		}
 		switch {
 		case def.Optional && !asked && !required[n]:
 			// Left out, whatever its type: an application that runs
 			// without sandboxes of its own is deployed without them.
 			use.How = Unused
 		case def.Type == "sandboxes":
-			use.How = Managed
+			use.How = Provided
 			if ask.Provider != "" || ask.Existing != "" || ask.hasSettings() {
-				bad("needs.%s: sandboxes come from this installation; there is nothing to choose", n)
+				bad("needs.%s: sandboxes come from this installation: say organization, project, template or url, and nothing else", n)
+			}
+			for field, v := range map[string]string{"organization": ask.Organization, "project": ask.Project} {
+				if v != "" && !tenantName.MatchString(v) {
+					bad("needs.%s.%s: %q is not a name: letters, digits, hyphens, dots and underscores, at most 63", n, field, v)
+				}
+			}
+			if u, err := url.Parse(ask.URL); ask.URL != "" && (err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "") {
+				bad("needs.%s.url: give the address the application's pods reach this installation at, such as https://differently.acme.com", n)
 			}
 		case ask.Existing != "":
 			use.How, use.Existing = Existing, ask.Existing
@@ -388,8 +436,13 @@ func (d *Description) Plan(name string, s Stack) *Deployment {
 		layer("part "+part, d.Parts[part].Values)
 	}
 	own := map[string]string{} // the paths Differently sets itself
-	if d.Secret.Value != "" {
-		own[d.Secret.Value] = "the Secret's name"
+	for _, path := range d.Secret.paths() {
+		own[path] = "the Secret's name"
+	}
+	for _, id := range sortedKeys(eff.Secrets) {
+		for _, path := range eff.Secrets[id].paths() {
+			own[path] = "the name of the Secret " + name + "-" + id
+		}
 	}
 	// How the application is reached: the same on every cluster.
 	ingress := map[string]any{}
@@ -475,8 +528,13 @@ func (d *Description) Plan(name string, s Stack) *Deployment {
 			values[b.Value] = ValueUse{Path: b.Value, Value: false, From: "Differently"}
 		}
 	}
-	if d.Secret.Value != "" {
-		values[d.Secret.Value] = ValueUse{Path: d.Secret.Value, Value: p.Secret, From: "Differently"}
+	for _, path := range d.Secret.paths() {
+		values[path] = ValueUse{Path: path, Value: p.Secret, From: "Differently"}
+	}
+	for _, id := range sortedKeys(eff.Secrets) {
+		for _, path := range eff.Secrets[id].paths() {
+			values[path] = ValueUse{Path: path, Value: name + "-" + id, From: "Differently"}
+		}
 	}
 	for _, path := range sortedKeys(ingress) {
 		values[path] = ValueUse{Path: path, Value: ingress[path], From: "Differently"}
@@ -488,9 +546,16 @@ func (d *Description) Plan(name string, s Stack) *Deployment {
 		p.Values = append(p.Values, values[path])
 	}
 
-	// The Secret's keys.
+	// The Secrets' keys. A key belongs to one Secret, so the setup file
+	// gives a supplied one by its name alone.
+	every := copyMap(eff.Secret.Keys)
+	for _, id := range sortedKeys(eff.Secrets) {
+		for key, src := range eff.Secrets[id].Keys {
+			every[key] = src
+		}
+	}
 	for _, key := range sortedKeys(s.Secrets) {
-		src, ok := eff.Secret.Keys[key]
+		src, ok := every[key]
 		switch {
 		case !ok:
 			bad("secrets.%s: the chart reads no such key", key)
@@ -500,56 +565,69 @@ func (d *Description) Plan(name string, s Stack) *Deployment {
 			bad("secrets.%s: give a credential reference (secret:NAME, env:NAME or file:/path), never the value", key)
 		}
 	}
-	for _, key := range sortedKeys(eff.Secret.Keys) {
-		src := eff.Secret.Keys[key]
-		k := KeyUse{Key: key}
-		switch src.kind() {
-		case "generate":
-			k.From, k.Rotate = Generated, src.Rotate
-			if m := generateForm.FindStringSubmatch(src.Generate); m != nil {
-				k.Bytes, _ = strconv.Atoi(m[1])
-			}
-		case "need":
-			if how[src.Need].How == Unused {
-				k.From = Empty
-				break
-			}
-			k.From, k.Need, k.Field = FromNeed, src.Need, src.Field
-			if k.Field == "" {
-				k.Field = "url"
-			}
-		case "input":
-			k.From, k.Value = FromInput, s.Inputs[src.Input]
-		case "address":
-			host := p.Addresses[src.Address]
-			if host == "" {
-				// No address given: an empty key, not "https://".
-				k.From = Empty
-				break
-			}
-			k.From, k.Value = FromInput, "https://"+host
-			if src.Field == "host" {
-				k.Value = host
-			}
-		default:
-			switch ref := s.Secrets[key]; {
-			case ref != "":
-				k.From, k.Ref = Supplied, ref
-			case src.Optional:
-				k.From = Empty
-			default:
-				k.From = Empty
-				what := src.Description
-				if what == "" {
-					what = "the chart needs it and only you have it"
+	planKeys := func(keys map[string]Source) []KeyUse {
+		var out []KeyUse
+		for _, key := range sortedKeys(keys) {
+			src := keys[key]
+			k := KeyUse{Key: key}
+			switch src.kind() {
+			case "generate":
+				k.From, k.Rotate = Generated, src.Rotate
+				if m := generateForm.FindStringSubmatch(src.Generate); m != nil {
+					k.Bytes, _ = strconv.Atoi(m[1])
 				}
-				bad("secrets.%s: %s Give a credential reference (secret:NAME, env:NAME or file:/path)", key, strings.TrimSuffix(what, ".")+".")
+			case "need":
+				if how[src.Need].How == Unused {
+					// Still named, so a key the need once had can be
+					// taken out of the Secret.
+					k.From, k.Need, k.Field = Empty, src.Need, src.Field
+					break
+				}
+				k.From, k.Need, k.Field = FromNeed, src.Need, src.Field
+				if k.Field == "" {
+					k.Field = "url"
+				}
+			case "input":
+				k.From, k.Value = FromInput, s.Inputs[src.Input]
+			case "address":
+				host := p.Addresses[src.Address]
+				if host == "" {
+					// No address given: an empty key, not "https://".
+					k.From = Empty
+					break
+				}
+				k.From, k.Value = FromInput, "https://"+host
+				if src.Field == "host" {
+					k.Value = host
+				}
+			default:
+				switch ref := s.Secrets[key]; {
+				case ref != "":
+					k.From, k.Ref = Supplied, ref
+				case src.Optional:
+					k.From = Empty
+				default:
+					k.From = Empty
+					what := src.Description
+					if what == "" {
+						what = "the chart needs it and only you have it"
+					}
+					bad("secrets.%s: %s Give a credential reference (secret:NAME, env:NAME or file:/path)", key, strings.TrimSuffix(what, ".")+".")
+				}
 			}
+			out = append(out, k)
 		}
-		p.Keys = append(p.Keys, k)
+		return out
+	}
+	p.Keys = planKeys(eff.Secret.Keys)
+	for _, id := range sortedKeys(eff.Secrets) {
+		p.Secrets = append(p.Secrets, SecretUse{ID: id, Name: name + "-" + id, Keys: planKeys(eff.Secrets[id].Keys)})
 	}
 	return p
 }
+
+// tenantName is what an organization or a project may be called.
+var tenantName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
 
 // AddressInput is the input every address is built from: the name people
 // will open the application at.
@@ -702,11 +780,16 @@ func (p *Deployment) HelmValues(connections map[string]Connection) (map[string]a
 // reference into its value. It returns the data and the keys whose value is
 // new or different, by name only.
 func (p *Deployment) SecretData(existing map[string][]byte, connections map[string]Connection, read func(ref string) (string, error)) (data map[string][]byte, changed []string, err error) {
+	return SecretData(p.Keys, existing, connections, read)
+}
+
+// SecretData is the same for the keys of any one of the chart's Secrets.
+func SecretData(keys []KeyUse, existing map[string][]byte, connections map[string]Connection, read func(ref string) (string, error)) (data map[string][]byte, changed []string, err error) {
 	data = map[string][]byte{}
 	for k, v := range existing {
 		data[k] = v
 	}
-	for _, k := range p.Keys {
+	for _, k := range keys {
 		var value string
 		switch k.From {
 		case Generated:
@@ -751,8 +834,13 @@ func (p *Deployment) SecretData(existing map[string][]byte, connections map[stri
 // Made names the generated keys the Secret holds, sorted: the record kept
 // beside the Secret of what was made here.
 func (p *Deployment) Made(data map[string][]byte) []string {
+	return Made(p.Keys, data)
+}
+
+// Made is the same for the keys of any one of the chart's Secrets.
+func Made(keys []KeyUse, data map[string][]byte) []string {
 	var made []string
-	for _, k := range p.Keys {
+	for _, k := range keys {
 		if _, ok := data[k.Key]; ok && k.From == Generated {
 			made = append(made, k.Key)
 		}
@@ -768,8 +856,13 @@ func (p *Deployment) Made(data map[string][]byte) []string {
 // made before. A never key the record does not hold is one this chart
 // version adds, and is not lost.
 func (p *Deployment) Lost(existing map[string][]byte, made []string) []string {
+	return Lost(p.Keys, existing, made)
+}
+
+// Lost is the same for the keys of any one of the chart's Secrets.
+func Lost(keys []KeyUse, existing map[string][]byte, made []string) []string {
 	var lost []string
-	for _, k := range p.Keys {
+	for _, k := range keys {
 		if k.From != Generated || k.Rotate != "never" {
 			continue
 		}
@@ -790,8 +883,13 @@ func (p *Deployment) Lost(existing map[string][]byte, made []string) []string {
 // listed, and neither is one whose need has no connection in connections
 // yet. It returns names only.
 func (p *Deployment) SecretChanges(existing map[string][]byte, connections map[string]Connection, read func(ref string) (string, error)) ([]string, error) {
+	return SecretChanges(p.Keys, existing, connections, read)
+}
+
+// SecretChanges is the same for the keys of any one of the chart's Secrets.
+func SecretChanges(keys []KeyUse, existing map[string][]byte, connections map[string]Connection, read func(ref string) (string, error)) ([]string, error) {
 	var changed []string
-	for _, k := range p.Keys {
+	for _, k := range keys {
 		old, ok := existing[k.Key]
 		if !ok {
 			continue
