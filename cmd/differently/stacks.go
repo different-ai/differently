@@ -49,6 +49,8 @@ type stackWork struct {
 	files        []string
 	// installed is the chart version running now, "" when there is none.
 	installed string
+	// needs is the stack's managed needs, nil when it has none.
+	needs *stackNeeds
 }
 
 // planStacks compares every stack in the file with its cluster. A stack
@@ -134,8 +136,6 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string) (*s
 		switch {
 		case n.Type == "sandboxes":
 			problems = append(problems, fmt.Sprintf("needs.%s: handing an application its own project and key on this installation is not built yet", n.Name))
-		case n.How == chart.Managed:
-			problems = append(problems, fmt.Sprintf("needs.%s: creating a managed %s on the cloud is not built into apply yet. Give existing: with an env: or file: reference to its connection, or, in the evaluation profile, provider: container", n.Name, n.Type))
 		case n.How == chart.Container && !chart.CanRunInCluster(n.Type):
 			problems = append(problems, fmt.Sprintf("needs.%s: Differently has no container for %s; give existing:", n.Name, n.Type))
 		case n.How == chart.Existing && strings.HasPrefix(n.Existing, "secret:"):
@@ -184,6 +184,15 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string) (*s
 		return nil, nil, fmt.Errorf("kubectl is not connected to the cluster of target %s (no context %s): differently cloud apply creates the cluster and connects kubectl", s.Target, w.kube)
 	}
 
+	// What the cloud's own services would have to create or change.
+	if w.needs, err = readNeeds(ctx, m, file, name, w.chartVersion, w.dep, s); err != nil {
+		return nil, nil, fmt.Errorf("needs: %w", err)
+	}
+	needLines, refused := w.needs.details()
+	if refused != nil {
+		return nil, nil, refused
+	}
+
 	// What is there now.
 	release, err := helmRelease(ctx, w.kube, w.dep.Namespace, name)
 	if err != nil {
@@ -199,7 +208,7 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string) (*s
 	}
 
 	if release == nil {
-		return w, w.describe(where, want, pending), nil
+		return w, append(w.describe(where, want, pending), needLines...), nil
 	}
 	if release.status != "deployed" && release.status != "failed" {
 		return nil, nil, fmt.Errorf("Helm says the release is %s: another install or update of it has not finished. helm status %s --kube-context %s -n %s shows it; if nothing is running, helm rollback %s --kube-context %s -n %s ends it",
@@ -208,7 +217,7 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string) (*s
 	w.installed = release.version
 	if w.installed == "" {
 		// The first install failed: nothing of the application runs.
-		return w, append(w.describe(where, want, pending), fmt.Sprintf("the last install, of %s, failed: applying tries again", release.attempt)), nil
+		return w, append(append(w.describe(where, want, pending), needLines...), fmt.Sprintf("the last install, of %s, failed: applying tries again", release.attempt)), nil
 	}
 	var details []string
 	if release.status == "failed" {
@@ -247,6 +256,7 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string) (*s
 	if len(missing) > 0 {
 		details = append(details, fmt.Sprintf("secret keys: (missing) → %s", strings.Join(missing, ", ")))
 	}
+	details = append(details, needLines...)
 	if len(details) > 0 && w.installed != w.chartVersion {
 		details = append(details, "migration: "+migrationWords(d))
 	}
@@ -274,6 +284,8 @@ func (w *stackWork) describe(where string, values map[string]string, pending map
 			lines = append(lines, fmt.Sprintf("%s: your own %s, its connection read from %s; nothing is created", n.Name, what, n.Existing))
 		case chart.Container:
 			lines = append(lines, fmt.Sprintf("%s: %s in a container in the cluster, for trying the application out: one pod, no backups", n.Name, what))
+		case chart.Managed:
+			lines = append(lines, fmt.Sprintf("%s: %s", n.Name, w.needs.words[n.Name]))
 		case chart.Unused:
 			lines = append(lines, fmt.Sprintf("%s: not used", n.Name))
 		}
@@ -646,6 +658,20 @@ func deployStack(ctx context.Context, w *stackWork) error {
 
 	read := func(ref string) (string, error) { return config.ParseCredentialRef(ref).Resolve() }
 	connections := map[string]chart.Connection{}
+	if w.needs != nil {
+		// The chart asks for a need's certificate bundle by naming the field.
+		wants := map[string]bool{}
+		for _, k := range p.Keys {
+			wants[k.Need] = wants[k.Need] || k.Field == "caCertificate"
+		}
+		managed, err := w.needs.apply(ctx, say, wants)
+		if err != nil {
+			return fmt.Errorf("needs: %w", err)
+		}
+		for role, c := range managed {
+			connections[role] = c
+		}
+	}
 	for _, n := range p.Needs {
 		switch n.How {
 		case chart.Existing:
@@ -715,8 +741,20 @@ func deployStack(ctx context.Context, w *stackWork) error {
 	default:
 		say("Updating %s from %s to %s with Helm; the migration runs first", w.name, w.installed, w.chartVersion)
 	}
+	// A snapshot of each managed database before a migration may change it.
+	// A trial has no data worth one.
+	snapshots := ""
+	if w.needs != nil && w.installed != "" && w.installed != w.chartVersion && p.Profile != "evaluation" {
+		taken, err := w.needs.snapshot(ctx, say)
+		if err != nil {
+			return err
+		}
+		for _, role := range sortedKeysOf(taken) {
+			snapshots += fmt.Sprintf(". The %s as it was before this update is in the snapshot %s", role, taken[role])
+		}
+	}
 	if _, err := installExec(ctx, "helm upgrade --install "+w.name, nil, "helm", args...); err != nil {
-		return fmt.Errorf("%w. Nothing is rolled back: helm status %s --kube-context %s -n %s says where it stopped, and a failed migration Job keeps its log", err, w.name, w.kube, p.Namespace)
+		return fmt.Errorf("%w. Nothing is rolled back: helm status %s --kube-context %s -n %s says where it stopped, and a failed migration Job keeps its log%s", err, w.name, w.kube, p.Namespace, snapshots)
 	}
 
 	// A Secret that changed under a running release restarts nothing by

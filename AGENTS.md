@@ -168,7 +168,10 @@ that covers it, and say in the PR what did not run.
   MySQL or Redis Differently runs for a trial, and `cmd/differently/stacks.go`
   is what `diff` and `apply` do with them: it runs `helm` and `kubectl`
   through `toolRun` and `runInstallCommand`, which the tests replace with a
-  fake cluster (`stacks_test.go`). No secret value may reach a detail line,
+  fake cluster (`stacks_test.go`). `stack_needs.go` asks `internal/needs` for
+  a stack's managed needs (the plan in `diff`, apply, outputs, the password,
+  the snapshot before an update) and reads the cluster's network from the
+  cloud; its tests replace `toolRunner` with a fake tool and cloud. No secret value may reach a detail line,
   a chart value or an error. `make stacks-check` (`test/stacks/check.sh`,
   CI's `a stack on a kind cluster`) runs the same on a real cluster with the
   chart in `test/stacks/hello`; run it after a change to the deploy path,

@@ -10,9 +10,8 @@ six things a Helm chart has to do, checked by `differently chart check`.
 | [openwork](openwork/) | The description file OpenWork's own chart would carry, the three ways a company would ask for OpenWork in its setup file, and what the check found in OpenWork's chart. |
 
 `differently apply` deploys a chart that passes the check, from a `stacks`
-entry in the setup file ([guide](../../docs/stacks/deploy.md)). A database
-created on your cloud is not built, so of these setup files the ones that
-ask for one are refused today; each says so at its top.
+entry in the setup file ([guide](../../docs/stacks/deploy.md)). Each of
+these setup files says at its top what in it is built.
 
 ```bash
 differently chart check examples/stacks/notes

@@ -1,0 +1,335 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/different-ai/differently/internal/chart"
+	"github.com/different-ai/differently/internal/manifest"
+	"github.com/different-ai/differently/internal/needs"
+)
+
+// fakeCloud stands for the Terraform tool and the AWS CLI as the needs
+// engine runs them. It keeps whether the state bucket and the database
+// exist, so a second plan is empty the way a real one is.
+type fakeCloud struct {
+	mu        sync.Mutex
+	bucket    bool
+	applied   bool
+	replace   bool // the next plan replaces the database
+	ran       []string
+	snapshots []string
+	planned   string // the rendered main file the last plan saw
+}
+
+const fakePassword = "s3cret-kept-by-rds"
+
+func newFakeCloud(t *testing.T, f *fakeCluster) *fakeCloud {
+	t.Helper()
+	c := &fakeCloud{}
+	old, oldFetch := toolRunner, fetchCertificate
+	t.Cleanup(func() { toolRunner, fetchCertificate = old, oldFetch })
+	toolRunner = c
+	fetchCertificate = func(context.Context, string) (string, error) { return "-----BEGIN CERTIFICATE-----", nil }
+	// What `aws` says about the cluster's network.
+	f.cloud = func(command string) (string, error) {
+		switch {
+		case strings.Contains(command, "eks describe-cluster"):
+			return `{"vpcId":"vpc-0abc","clusterSecurityGroupId":"sg-0cluster","subnetIds":["subnet-0aaa","subnet-0bbb","subnet-0pub"]}`, nil
+		case strings.Contains(command, "ec2 describe-subnets"):
+			return `["subnet-0bbb","subnet-0aaa"]`, nil
+		}
+		return "", fmt.Errorf("the fake cloud does not answer %q", command)
+	}
+	return c
+}
+
+func (c *fakeCloud) LookPath(name string) (string, error) {
+	if name == "terraform" {
+		return "", errors.New("not found")
+	}
+	return "/tool/" + name, nil
+}
+
+func (c *fakeCloud) Run(_ context.Context, cmd needs.Command) ([]byte, []byte, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	line := cmd.Name + " " + strings.Join(cmd.Args, " ")
+	c.ran = append(c.ran, line)
+	has := func(words string) bool { return strings.Contains(line, words) }
+	switch {
+	case has("tofu version"):
+		return []byte(`{"terraform_version":"1.11.2"}`), nil, nil
+	case has("s3api head-bucket"):
+		if !c.bucket {
+			return nil, []byte("An error occurred (404) when calling the HeadBucket operation: Not Found"), errors.New("exit status 254")
+		}
+		return nil, nil, nil
+	case has("s3api create-bucket"):
+		c.bucket = true
+		return nil, nil, nil
+	case has("s3api "):
+		return nil, nil, nil
+	case has("tofu init"):
+		return nil, nil, nil
+	case has("tofu plan"):
+		b, err := os.ReadFile(filepath.Join(cmd.Dir, "main.tf"))
+		if err != nil {
+			return nil, []byte(err.Error()), err
+		}
+		c.planned = string(b)
+		return nil, nil, os.WriteFile(filepath.Join(cmd.Dir, "needs.tfplan"), []byte("plan"), 0o644)
+	case has("tofu show -json"):
+		switch {
+		case c.replace:
+			return []byte(`{"resource_changes":[{"address":"module.database.aws_db_instance.this[0]","mode":"managed","type":"aws_db_instance","name":"this",
+				"change":{"actions":["delete","create"],"before":{"identifier":"acme-notes-database","engine_version":"8.4"},"after":{"identifier":"acme-notes-database","engine_version":"9.0"}}}]}`), nil, nil
+		case c.applied:
+			return []byte(`{"resource_changes":[]}`), nil, nil
+		}
+		return []byte(`{"resource_changes":[
+			{"address":"module.database.aws_db_instance.this[0]","mode":"managed","type":"aws_db_instance","name":"this","change":{"actions":["create"],"after":{"identifier":"acme-notes-database"}}},
+			{"address":"aws_security_group.database","mode":"managed","type":"aws_security_group","name":"database","change":{"actions":["create"],"after":{"name":"acme-notes-database"}}}]}`), nil, nil
+	case has("tofu apply"):
+		if !c.bucket {
+			return nil, []byte("no state bucket"), errors.New("exit status 1")
+		}
+		c.applied = true
+		return nil, nil, nil
+	case has("tofu output -json"):
+		if !c.applied {
+			return []byte(`{}`), nil, nil
+		}
+		return []byte(`{"differently_tool":{"value":"tofu"},"database":{"value":{"host":"acme-notes-database.abc.eu-west-1.rds.amazonaws.com",
+			"password_secret_arn":"arn:aws:secretsmanager:eu-west-1:123456789012:secret:rds!db-1","database":"notes","username":"notes"}}}`), nil, nil
+	case has("secretsmanager get-secret-value"):
+		return []byte(`{"username":"notes","password":"` + fakePassword + `"}` + "\n"), nil, nil
+	case has("rds create-db-snapshot"):
+		for i, a := range cmd.Args {
+			if a == "--db-snapshot-identifier" {
+				c.snapshots = append(c.snapshots, cmd.Args[i+1])
+			}
+		}
+		return []byte(`{}`), nil, nil
+	case has("rds wait"):
+		return nil, nil, nil
+	}
+	return nil, []byte("the fake cloud does not run " + line), errors.New("exit status 1")
+}
+
+func (c *fakeCloud) did(words string) int {
+	n := 0
+	for _, line := range c.ran {
+		if strings.Contains(line, words) {
+			n++
+		}
+	}
+	return n
+}
+
+func managedFile(chartDir, rest string) string {
+	return "version: 2\ninstallation: acme\ntargets:\n  prod: {cloud: aws, account: \"123456789012\", location: eu-west-1}\n" +
+		"stacks:\n  notes:\n    target: prod\n    release: " + chartDir + "\n    profile: small\n    inputs: {address: notes.acme.com}\n" + rest
+}
+
+// A stack with the small profile gets its database from the cloud's own
+// service. diff shows what the tool would create and creates nothing, not
+// even the state bucket; apply creates it, reads the password from where
+// the cloud keeps it and writes the connection into the Secret; applying
+// again changes nothing.
+func TestAManagedDatabaseIsPlannedByDiffAndCreatedByApply(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "differently-prod")
+	cloud := newFakeCloud(t, f)
+	file := setup(t, managedFile(notesChart(t), ""))
+
+	out := mustCLI(t, "diff", "-f", file)
+	for _, want := range []string{
+		"+ stack/notes",
+		"on target prod (kubectl context differently-prod)",
+		"database: Amazon RDS for MySQL 8.4",
+		"needs.database: + aws_db_instance acme-notes-database",
+		"needs.database: + aws_security_group acme-notes-database",
+		"before you apply: Storage only grows",
+		"state: apply first creates the bucket differently-acme-prod-123456789012-state",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("diff lacks %q:\n%s", want, out)
+		}
+	}
+	if cloud.bucket || cloud.applied || cloud.did("tofu apply") != 0 || len(f.applied) != 0 {
+		t.Fatalf("diff changed something: %v", cloud.ran)
+	}
+	// The cluster's private subnets and its security group reach the files.
+	for _, want := range []string{"subnet-0aaa", "subnet-0bbb", "sg-0cluster", "vpc-0abc"} {
+		if !strings.Contains(cloud.planned, want) {
+			t.Errorf("the rendered files lack %s", want)
+		}
+	}
+	if strings.Contains(cloud.planned, "subnet-0pub") {
+		t.Error("a public subnet reached the database")
+	}
+
+	out, errOut, err := runCLI(t, "", "apply", "-f", file)
+	if err != nil {
+		t.Fatalf("apply: %v\n%s", err, out)
+	}
+	if !cloud.bucket || !cloud.applied {
+		t.Fatal("apply did not create the bucket and the database")
+	}
+	want := "mysql://notes:" + fakePassword + "@acme-notes-database.abc.eu-west-1.rds.amazonaws.com:3306/notes"
+	if got := f.secrets["notes/notes"]["DATABASE_URL"]; got != want {
+		t.Errorf("DATABASE_URL does not point at the managed database")
+	}
+	for _, name := range []string{"notes/notes-database"} {
+		if _, ok := f.secrets[name]; ok {
+			t.Errorf("a container's Secret %s was written for a managed need", name)
+		}
+	}
+	// The password is in the Secret and nowhere else.
+	for _, text := range append([]string{out, errOut, fmt.Sprint(f.release)}, f.ran...) {
+		if strings.Contains(text, fakePassword) {
+			t.Fatalf("the password leaked: %s", text)
+		}
+	}
+
+	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out, "matches") {
+		t.Errorf("diff after apply:\n%s", out)
+	}
+	applies := cloud.did("tofu apply")
+	mustCLI(t, "apply", "-f", file)
+	if cloud.did("tofu apply") != applies {
+		t.Error("applying again ran the tool's apply")
+	}
+}
+
+// An update takes a snapshot of the managed database before Helm runs the
+// migration, and a failed update names it.
+func TestAnUpdateSnapshotsTheManagedDatabaseFirst(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "differently-prod")
+	cloud := newFakeCloud(t, f)
+	mustCLI(t, "apply", "-f", setup(t, managedFile(notesChart(t), "")))
+	if len(cloud.snapshots) != 0 {
+		t.Fatalf("a first install took a snapshot: %v", cloud.snapshots)
+	}
+
+	file := setup(t, managedFile(newerNotes(t, "1.5.0", ""), ""))
+	f.helmFail = "pre-upgrade hooks failed"
+	_, _, err := runCLI(t, "", "apply", "-f", file)
+	if len(cloud.snapshots) != 1 || !strings.Contains(cloud.snapshots[0], "1-5-0") {
+		t.Fatalf("snapshots = %v", cloud.snapshots)
+	}
+	if err == nil || !strings.Contains(err.Error(), "The database as it was before this update is in the snapshot "+cloud.snapshots[0]) {
+		t.Errorf("the failure does not name the snapshot: %v", err)
+	}
+}
+
+// A plan that would put a new, empty database in place of the one with the
+// data is shown and never applied.
+func TestReplacingAManagedDatabaseIsRefused(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "differently-prod")
+	cloud := newFakeCloud(t, f)
+	file := setup(t, managedFile(notesChart(t), ""))
+	mustCLI(t, "apply", "-f", file)
+
+	cloud.replace = true
+	applies := cloud.did("tofu apply")
+	out := mustCLI(t, "diff", "-f", file)
+	if !strings.Contains(out, "! stack/notes") || !strings.Contains(out, "this would delete aws_db_instance acme-notes-database and its data") {
+		t.Errorf("diff:\n%s", out)
+	}
+	if _, _, err := runCLI(t, "", "apply", "-f", file); err == nil {
+		t.Error("apply went ahead")
+	}
+	if cloud.did("tofu apply") != applies {
+		t.Error("the replacement was applied")
+	}
+}
+
+// A managed need is created in a cloud account, so a stack on a bare
+// kubectl context cannot have one; and a missing tool is said with its fix.
+func TestAManagedNeedWantsATargetAndTheTool(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "lab", "differently-prod")
+	newFakeCloud(t, f)
+	out := mustCLI(t, "diff", "-f", setup(t, stackFile(notesChart(t), "    profile: small\n    inputs: {address: notes.acme.com}\n")))
+	if !strings.Contains(out, "! stack/notes") || !strings.Contains(out, "names only a kubectl context") {
+		t.Errorf("a managed need on a context:\n%s", out)
+	}
+
+	toolRunner = noTool{}
+	out = mustCLI(t, "diff", "-f", setup(t, managedFile(notesChart(t), "")))
+	if !strings.Contains(out, "! stack/notes") || !strings.Contains(out, "Neither `tofu` nor `terraform` is installed") {
+		t.Errorf("with no tool:\n%s", out)
+	}
+}
+
+type noTool struct{}
+
+func (noTool) LookPath(string) (string, error) { return "", errors.New("not found") }
+func (noTool) Run(context.Context, needs.Command) ([]byte, []byte, error) {
+	return nil, nil, errors.New("not run")
+}
+
+// The accept and adjust levels of the OpenWork example ask the cloud for
+// their database and cache: each must come to a recipe, with the settings
+// the file gives accepted by it.
+func TestTheOpenWorkLevelsComeToRecipes(t *testing.T) {
+	for level, want := range map[string][]string{
+		"accept": {"database: Cloud SQL for MySQL 8.4"},
+		"adjust": {"cache: Amazon ElastiCache", "database: Amazon RDS for MySQL 8.4"},
+	} {
+		t.Run(level, func(t *testing.T) {
+			m, err := manifest.Load("../../examples/stacks/openwork/install/" + level + "/differently.yaml")
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := m.Stacks["openwork"]
+			b, err := os.ReadFile("../../examples/stacks/openwork/stack.yaml")
+			if err != nil {
+				t.Fatal(err)
+			}
+			d, err := chart.Parse(b)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dep := d.Plan("openwork", s)
+			if len(dep.Problems) != 0 {
+				t.Fatalf("problems: %v", dep.Problems)
+			}
+			target := m.Targets[s.Target]
+			req := needs.Request{Installation: m.Installation, Stack: "openwork", StackVersion: s.Version, Profile: dep.Profile,
+				Target: needs.Target{Name: s.Target, Cloud: target.Cloud, Account: target.Account, Location: target.Location},
+				Needs:  map[string]needs.Need{}}
+			for _, n := range managedNeeds(dep) {
+				req.Needs[n.Name] = needs.Need{Type: n.Type, Version: n.Version, Provider: needs.ProviderManaged, Overrides: overrides(n.Settings)}
+			}
+			res, err := (&needs.Engine{}).Resolve(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, r := range res.Needs {
+				got = append(got, r.Role+": "+r.Summary)
+			}
+			for i, w := range want {
+				if i >= len(got) || !strings.HasPrefix(got[i], w) {
+					t.Errorf("needs = %v, want %v", got, want)
+					break
+				}
+			}
+		})
+	}
+}

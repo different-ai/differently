@@ -18,6 +18,7 @@ import (
 
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/manifest"
+	"github.com/different-ai/differently/internal/needs"
 )
 
 // fakeCluster stands for kubectl and helm against one cluster. It keeps
@@ -36,6 +37,8 @@ type fakeCluster struct {
 	helmFail string
 	failed   string // the chart version of an update that failed, as Helm keeps it
 	pending  bool   // Helm holds the release in pending-upgrade
+	// cloud answers the cloud CLIs that toolRun is asked for; nil answers none.
+	cloud func(command string) (string, error)
 }
 
 func newFakeCluster(t *testing.T, contexts ...string) *fakeCluster {
@@ -98,6 +101,9 @@ func (f *fakeCluster) read(name string, args []string) (string, error) {
 		}
 		b, _ := json.Marshal(map[string]any{"data": data})
 		return string(b), nil
+	}
+	if f.cloud != nil && (name == "aws" || name == "gcloud") {
+		return f.cloud(command)
 	}
 	return "", fmt.Errorf("the fake cluster does not answer %q", command)
 }
@@ -399,8 +405,8 @@ func TestAStackThatCannotBeDeployedBlocksApply(t *testing.T) {
 		spoil      func(dir string)
 		says       []string
 	}{
-		{"a managed database", "    profile: small\n    inputs: {address: notes.acme.com}\n", []string{"lab"}, nil,
-			[]string{"! stack/notes", "needs.database: creating a managed mysql on the cloud is not built into apply yet"}},
+		{"a managed database on a bare context", "    profile: small\n    inputs: {address: notes.acme.com}\n", []string{"lab"}, nil,
+			[]string{"! stack/notes", "needs.database: a managed mysql is created in a target's cloud account, and this stack names only a kubectl context"}},
 		{"an input left out", "    profile: evaluation\n", []string{"lab"}, nil,
 			[]string{"inputs.address: The address people will open the notes at"}},
 		{"a stored secret", "    profile: small\n    inputs: {address: notes.acme.com}\n    needs:\n      database: {existing: secret:notes-db}\n", []string{"lab"}, nil,
@@ -559,13 +565,26 @@ func TestTheOpenWorkSetupFileAsksOnlyForWhatIsBuilt(t *testing.T) {
 	if len(dep.Problems) != 0 {
 		t.Fatalf("problems: %v", dep.Problems)
 	}
+	request := needs.Request{Installation: m.Installation, Stack: "openwork", StackVersion: s.Version, Profile: dep.Profile,
+		Target: needs.Target{Name: s.Target, Cloud: m.Targets[s.Target].Cloud, Account: m.Targets[s.Target].Account, Location: m.Targets[s.Target].Location},
+		Needs:  map[string]needs.Need{}}
 	for _, n := range dep.Needs {
-		if n.How == chart.Managed || n.Type == "sandboxes" {
-			t.Errorf("need %s asks for what is not built: %s %s", n.Name, n.How, n.Type)
-		}
-		if n.How == chart.Existing && !strings.HasPrefix(n.Existing, "env:") && !strings.HasPrefix(n.Existing, "file:") {
+		switch {
+		case n.Type == "sandboxes":
+			t.Errorf("need %s asks for what is not built", n.Name)
+		case n.How == chart.Existing && !strings.HasPrefix(n.Existing, "env:") && !strings.HasPrefix(n.Existing, "file:"):
 			t.Errorf("need %s names %s, which apply cannot read", n.Name, n.Existing)
+		case n.How == chart.Managed:
+			request.Needs[n.Name] = needs.Need{Type: n.Type, Version: n.Version, Provider: needs.ProviderManaged, Overrides: overrides(n.Settings)}
 		}
+	}
+	// The database is the cloud's own, and there is a recipe for it there.
+	res, err := (&needs.Engine{}).Resolve(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Needs) != 1 || !strings.Contains(res.Needs[0].Summary, "Cloud SQL for MySQL 8.4") {
+		t.Errorf("needs resolve to %+v", res.Needs)
 	}
 }
 

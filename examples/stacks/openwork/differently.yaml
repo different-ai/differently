@@ -66,11 +66,14 @@ organizations:
       workbot: {}
 
 # --- The application: OpenWork from its own chart ------------------------------
-# Works today: the chart deployed with Helm, the Secret written by apply, the
-# migration before each update, and a database you already run.
-# Not built: a database created on your cloud (leave `needs.database` out with
-# this profile and apply refuses), and handing the runner its Differently key
-# (create it with `differently key create` and give it to the chart yourself).
+# Built: the chart deployed with Helm, the Secret written by apply, the
+# migration before each update, and the database: with the `small` profile on
+# this target it is Cloud SQL for MySQL, created with Terraform, its password
+# read from Secret Manager into the Secret, and a snapshot taken before each
+# update. Tested against fakes of the tool and the cloud; not yet run on a
+# real account.
+# Not built: handing the runner its Differently key (create it with
+# `differently key create` and give it to the chart yourself).
 
 stacks:
   openwork:
@@ -83,7 +86,10 @@ stacks:
     inputs:
       address: openwork.acme.com
       adminEmail: it@acme.com
-    needs:
-      # A MySQL 8.4 you created, as mysql://user:password@host:3306/name in
-      # this environment variable. The value never enters this file.
-      database: {existing: env:OPENWORK_DATABASE_URL}
+    # Nothing under `needs`: the profile decides, and `differently diff`
+    # shows what would be created before anything is. To use a MySQL 8.4 you
+    # already run instead, as mysql://user:password@host:3306/name in an
+    # environment variable whose value never enters this file:
+    #
+    # needs:
+    #   database: {existing: env:OPENWORK_DATABASE_URL}
