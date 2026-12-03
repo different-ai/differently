@@ -1,0 +1,15 @@
+version: 2
+installation: openwork-evaluation
+stacks:
+  openwork:
+    release: oci://ghcr.io/different-ai/charts/openwork-ee
+    version: 0.18.75
+    description: ./stack.yaml
+    registry:
+      username: env:OPENWORK_REGISTRY_USERNAME
+      password: env:OPENWORK_REGISTRY_TOKEN
+    context: kind-openwork
+    namespace: openwork-eval
+    profile: evaluation
+    inputs:
+      adminEmail: admin@example.test

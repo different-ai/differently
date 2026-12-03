@@ -927,7 +927,8 @@ openWorkForm.addEventListener("submit", (event) => {
   document.getElementById("openwork-summary").textContent =
     "Install OpenWork chart " + fields.version + (fields.imageVersion ? " with images " + fields.imageVersion : "") + " on " + plan.request.context +
     " in namespace " + fields.namespace + ". " + access +
-    " First administrator " + fields.adminEmail + ". Credentials Secret " + fields.secrets + ".";
+    " First administrator " + fields.adminEmail + ". Credentials Secret " + fields.secrets + "." +
+    (fields.imagePullSecret ? " Image pull Secret " + fields.imagePullSecret + "." : "");
   openWorkStatus.textContent = "";
   openWorkForm.hidden = true;
   openWorkReview.hidden = false;

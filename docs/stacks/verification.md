@@ -31,7 +31,7 @@ go build -o /tmp/differently ./cmd/differently
 |---|---|---|---|
 | 1 | Install, repeat, value change, update, failed migration, refused update, existing database, a cache in a container that refuses a client without its password, a generated key replaced, on a real cluster | none | Yes: kind 1.37 and Helm 4.2.3 locally, and in CI on every pull request |
 | 2 | A private registry: chart pull and image pull Secret | none | Partial. Real Helm signed in and pulled from a loopback registry. A pod pulling a private image is still unverified. |
-| 3 | OpenWork's own chart on a local cluster | none | No (`diff` only, before pull secrets existed) |
+| 3 | OpenWork's own chart on a local cluster | none | Yes. Published 0.18.75 Den release and images on kind, including first-admin sign-in and an unchanged second apply |
 | 4 | A cluster on each cloud, with its ingress controller and issuer | about $0.25 to $0.55 an hour | No |
 | 5 | The in-cluster database on a cloud disk; the address and the certificate | the cluster's | No |
 | 6 | A managed database, created by `apply` and reached by the application | about $0.05 to $0.10 an hour more | No |
@@ -109,25 +109,9 @@ Registry TLS and a private pod image pull still need this check. Set
 
 ## 3. OpenWork's chart on a local cluster
 
-The same as step 2, with `examples/stacks/openwork/differently.yaml`
-changed to `context: kind-…` and `profile: evaluation`. The cache need is
-optional there and is left out.
+Follow the [release-specific walkthrough](../../examples/stacks/openwork/install/local/README.md) with a disposable context and an empty MySQL database. The published chart needs its own Differently description. The older full-stack example includes Workbot options that OpenWork added after 0.18.75.
 
-Success: `apply` ends without an error, `kubectl -n openwork get pods` shows
-the web, API and inference pods ready and the migration Job completed, and
-`kubectl -n openwork port-forward` to the web Service serves the sign-in
-page.
-
-Known before running: the published chart carries no `stack.yaml`, so the
-example's `description: ./stack.yaml` stands in; it was written against
-the chart's source at commit `cf47f55`, which is 57 commits after the newest
-release (`0.18.75`, the version the example pins), and no published chart
-was ever pulled, so `diff` may list contract gaps the page does not. The
-`gateway` part turns the gateway on and routes nothing to it: the chart
-creates no Ingress for the `models` address. The chart's images are
-pinned by tag, which the check accepts with a note. Whether OpenWork's
-client turns TLS on for a database that requires it is not known. Nothing in
-the OpenWork repository is changed by this step.
+On December 3, 2026, `differently apply` deployed the official 0.18.75 chart and images. MySQL, Den API and Den Web all became ready. A disposable administrator completed first setup and signed in over loopback. A second diff and apply reported a match at Helm revision 1. The run used an authenticated Helm pull and preloaded images. Pod authentication to GHCR and cloud-managed MySQL with TLS remain unverified.
 
 ## 4. A cluster on each cloud
 
