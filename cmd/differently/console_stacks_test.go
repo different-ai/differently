@@ -379,3 +379,27 @@ func TestStacksPageShowsTheRealRecipes(t *testing.T) {
 		t.Errorf("applying a preview: status %d", code)
 	}
 }
+
+// A stack's name is held to the rule apply holds it to: the page says what
+// is wrong with another and writes nothing under it.
+func TestStacksPageHoldsNamesToApplysRule(t *testing.T) {
+	for _, name := range []string{"Open_Work", "open.work", "a", "x" + strings.Repeat("y", 40), "open-"} {
+		c, base, file := stackConsole(t, strings.Replace(stackSetup, "  openwork:", "  "+name+":", 1), nil)
+		st, _ := getStacks(t, c, base)
+		if len(st.Stacks) != 1 || !strings.Contains(st.Stacks[0].Problem, "is not a stack's name") || !strings.Contains(st.Stacks[0].Problem, "lower-case") {
+			t.Errorf("%s: stack = %+v", name, st.Stacks)
+			continue
+		}
+		before := read(t, file)
+		if code, text := postStack(t, c, base+"/local/stacks/set", setBody(st, change{"path": []string{"profile"}, "value": "small"}), nil); code == 200 || read(t, file) != before {
+			t.Errorf("%s: a change was written: %d %s", name, code, text)
+		}
+		var p consoleStackPlan
+		if code, _ := postStack(t, c, base+"/local/stacks/plan", change{"stack": name}, &p); code != 200 || len(p.Refusals) == 0 || !strings.Contains(p.Refusals[0].Fix, "lower-case") {
+			t.Errorf("%s: plan = %d %+v", name, code, p.Refusals)
+		}
+	}
+	if !stackName.MatchString("openwork-eu2") || !stackName.MatchString("x"+strings.Repeat("y", 39)) {
+		t.Error("a valid name was refused")
+	}
+}
