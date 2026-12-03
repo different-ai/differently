@@ -87,6 +87,10 @@ type recipe struct {
 	// last of which returns when it is complete.
 	snapshot func(c renderContext, name string) [][]string
 	restore  string
+	// registrations are the Azure resource providers the recipe uses. A
+	// subscription that never used one refuses the first create, and the
+	// generated files register none, so an apply registers them first.
+	registrations []string
 }
 
 type providerPin struct{ source, version string }

@@ -65,6 +65,9 @@ type infraTarget struct {
 	ResourceGroup string `json:"resourceGroup,omitempty"`
 	// Profile is the aws CLI profile to use; default: the CLI's own choice.
 	Profile string `json:"profile,omitempty"`
+	// Tenant is the Entra tenant of an Azure target, for people signed in
+	// to several; default: the subscription's own.
+	Tenant string `json:"tenant,omitempty"`
 	// MachineType replaces the size class on this target only.
 	MachineType string `json:"machineType,omitempty"`
 }
@@ -95,6 +98,9 @@ var (
 	infraZone        = regexp.MustCompile(`-[a-z]$`)
 	infraAWSAccount  = regexp.MustCompile(`^[0-9]{12}$`)
 	infraAWSRegion   = regexp.MustCompile(`^[a-z]{2}(-gov|-iso[a-z]?)?-[a-z]+-[0-9]$`)
+	// infraAzureTenant is an Entra tenant's ID, which is what the provider,
+	// the state backend and ARM_TENANT_ID all take.
+	infraAzureTenant = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
 	infraAWSProfile  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.+=@-]{0,63}$`)
 	infraEKSARN      = regexp.MustCompile(`^arn:aws[a-z-]*:eks:[a-z0-9-]+:[0-9]{12}:cluster/[A-Za-z0-9-]+$`)
 )
@@ -167,6 +173,12 @@ func (f *infraFile) normalize() error {
 		if t.Profile != "" && t.Cloud != "aws" {
 			return fmt.Errorf("%s: profile is for AWS targets", where)
 		}
+		if t.Tenant != "" && t.Cloud != "azure" {
+			return fmt.Errorf("%s: tenant is for Azure targets", where)
+		}
+		if t.Tenant != "" && !infraAzureTenant.MatchString(t.Tenant) {
+			return fmt.Errorf("%s: tenant must be an Entra tenant ID, such as 00000000-0000-0000-0000-000000000000 (az account show --query tenantId)", where)
+		}
 		switch t.Cloud {
 		case "gcp":
 			if t.ResourceGroup != "" {
@@ -232,10 +244,10 @@ func (f infraFile) infraContext(t infraTarget) string {
 	switch t.Cloud {
 	case "gcp":
 		return strings.Join([]string{"gke", t.Account, t.Location, f.Cluster.Name}, "_")
-	case "aws":
-		return f.Cluster.Name + "-" + t.Name
 	}
-	return f.Cluster.Name
+	// EKS and AKS contexts are named here, after the cluster and the target,
+	// so two targets in one file never share a context.
+	return f.Cluster.Name + "-" + t.Name
 }
 
 // awsArgs scopes an aws command to the target's region and profile.
@@ -385,9 +397,13 @@ func planInfraTarget(ctx context.Context, f infraFile, t infraTarget) infraTarge
 			shape.CreateGroup = strings.TrimSpace(exists) != "true"
 		}
 		kind := map[string]string{"gcp": "GKE", "azure": "AKS"}[t.Cloud]
+		create := clusterCreateCommands(host, shape)
+		// The sequence ends by connecting kubectl; connect it under the
+		// target's own context name, as every later step expects.
+		create[len(create)-1] = infraConnectCommand(host, f, t, p.Context)
 		p.Actions = append(p.Actions, infraAction{
 			Description: fmt.Sprintf("Create %s cluster %s in %s with %d × %s, then connect kubectl", kind, f.Cluster.Name, t.Location, f.Cluster.Nodes.Count, f.machineType(t)),
-			Commands:    clusterCreateCommands(host, shape),
+			Commands:    create,
 		})
 		if f.Runtime.OpenSandbox {
 			p.Actions = append(p.Actions, infraOpenSandboxAction(p.Context))
@@ -471,7 +487,12 @@ func infraConnectCommand(host installHost, f infraFile, t infraTarget, kubeConte
 	if t.Cloud == "aws" {
 		return awsArgs(t, "aws", "eks", "update-kubeconfig", "--name", f.Cluster.Name, "--alias", kubeContext)
 	}
-	return installConnectCommand(host, f.Cluster.Name, t.Location, t.ResourceGroup)
+	connect := installConnectCommand(host, f.Cluster.Name, t.Location, t.ResourceGroup)
+	if t.Cloud == "azure" {
+		// az names the context after the cluster unless told otherwise.
+		connect = append(connect, "--context", kubeContext)
+	}
+	return connect
 }
 
 // infraAWSAccountProblem checks that the aws CLI is signed in to the
