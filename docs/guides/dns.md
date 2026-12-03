@@ -29,7 +29,9 @@ The last diff should say `matches` once the provider serves the change from its 
 
 An IPv6 address produces an AAAA record. To publish both families, use two entries with the same host and one address each. A subdomain can also point to a load-balancer hostname using CNAME. A wildcard owner such as `"*.apps.example.com"` needs quotes in YAML. At the apex, supply an IP address. An AWS alias, Azure alias, Cloudflare flattened CNAME or Vercel managed apex mapping needs the provider's own configuration.
 
-To read the address of Differently's Traefik LoadBalancer Service, replace `address` with `ingressContext: my-cluster`. Both diff and apply read the current Kubernetes context named in the entry using `kubectl`. A missing address, a NodePort Service, or multiple advertised addresses requires an explicit `address`. A local NodePort also needs an independently reachable front end before pointing public DNS at it. [Ingress and certificates](infrastructure-file.md#ingress-and-certificates).
+To read the address of Differently's Traefik LoadBalancer Service, replace `address` with `ingressContext: my-cluster`. Both diff and apply read the Service using `kubectl` and the named context. A missing address, a NodePort Service, or multiple advertised addresses requires an explicit `address`. A local NodePort also needs an independently reachable front end before pointing public DNS at it. [Ingress and certificates](infrastructure-file.md#ingress-and-certificates).
+
+For outbound connections from Helm workloads, configure the stack’s `egress` policy. For sandbox traffic, configure the pool and request the matching mode. [Application egress](../stacks/deploy.md#control-outbound-traffic-from-application-pods) and [sandbox egress](opensandbox-pools.md#isolation-egress-and-credentials).
 
 ## Provider access
 

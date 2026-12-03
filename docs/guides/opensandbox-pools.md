@@ -368,6 +368,8 @@ Gaps found running Workbot's desktop:
   Differently reads the sandbox's reported policy and verifies its rules.
   A DNS-only mode or a mismatch fails the sandbox. An unreadable policy
   goes through provisioning retries and cannot release an unchecked sandbox.
+  The runtime creates the instance before it can report the policy. Its startup
+  code may already have run. Failed instances are collected by reconciliation.
   Fast Sandbox uses its native per-sandbox policy report. This check runs at
   provisioning, without continuous monitoring of later runtime changes.
   The Docker check observed direct IPv4 access to a local HTTP peer with
