@@ -320,3 +320,28 @@ func TestAStackNamesAChartAndOneOfTheTargets(t *testing.T) {
 		t.Fatalf("resources: %q", got)
 	}
 }
+
+func TestDNSOperatorExampleSurvivesSplitJoin(t *testing.T) {
+	body, err := os.ReadFile("../../examples/network/differently.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	root := write(t, dir, FileName, string(body))
+	before := load(t, root)
+	record := before.DNS["website"]
+	if record.Host != "example.com" || record.Address != "192.0.2.10" {
+		t.Fatal(record)
+	}
+	if _, err := Split(dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "dns", "website.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	same(t, before, load(t, dir))
+	if _, err := Join(dir); err != nil {
+		t.Fatal(err)
+	}
+	same(t, before, load(t, root))
+}

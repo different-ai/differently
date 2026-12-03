@@ -1,0 +1,9 @@
+version: 2
+dns:
+  website:
+    provider: route53
+    profile: dns-operator
+    zoneId: ZEXAMPLE
+    zone: example.com
+    host: example.com
+    address: 192.0.2.10

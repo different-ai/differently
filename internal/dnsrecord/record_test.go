@@ -28,3 +28,19 @@ func TestReviewProtectsExistingRecord(t *testing.T) {
 		t.Fatalf("%+v, %v", p, err)
 	}
 }
+
+func TestApexAddressPreservesOtherRecordTypes(t *testing.T) {
+	s := Spec{Provider: "route53", Zone: "example.com", Host: "example.com", ZoneID: "Z1", Address: "2001:db8::1"}
+	if err := s.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	existing := []Record{{Type: "NS"}, {Type: "SOA"}, {Type: "MX"}, {Type: "TXT"}, {Type: "A", Value: "192.0.2.10"}}
+	p, err := review(s, existing)
+	if err != nil || p.Type != "AAAA" || p.Action != "create" {
+		t.Fatalf("%+v %v", p, err)
+	}
+	s.Address = "lb.example.net"
+	if err := s.Validate(); err == nil || !strings.Contains(err.Error(), "apex") {
+		t.Fatalf("apex CNAME: %v", err)
+	}
+}

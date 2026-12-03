@@ -65,8 +65,8 @@ func address(v string) (kind, value string, err error) {
 func canonical(v string) string { return strings.ToLower(strings.TrimSuffix(v, ".")) }
 
 func (s Spec) Validate() error {
-	if !domain(s.Zone) || !domain(strings.TrimPrefix(s.Host, "*.")) || len(s.Host) > 253 || !strings.HasSuffix(s.Host, "."+s.Zone) {
-		return errors.New("host must be a lowercase subdomain of zone, optionally starting with *.")
+	if !domain(s.Zone) || !domain(strings.TrimPrefix(s.Host, "*.")) || len(s.Host) > 253 || (s.Host != s.Zone && !strings.HasSuffix(s.Host, "."+s.Zone)) {
+		return errors.New("host must be the lowercase zone name or a subdomain, optionally starting with *.")
 	}
 	if (s.Address == "") == (s.IngressContext == "") {
 		return errors.New("give exactly one of address and ingressContext")
@@ -125,6 +125,9 @@ func (s Spec) validateAddress() error {
 	if err != nil {
 		return err
 	}
+	if kind == "CNAME" && s.Host == s.Zone {
+		return errors.New("zone apex needs an IPv4 or IPv6 address; manage alias or CNAME flattening at the provider")
+	}
 	if kind == "CNAME" && value == s.Host {
 		return errors.New("a CNAME cannot point to itself")
 	}
@@ -164,7 +167,7 @@ func review(s Spec, records []Record) (Plan, error) {
 	kind, to, _ := address(s.Address)
 	p = Plan{Spec: s, Type: kind, After: to, TTL: 300, Action: "create"}
 	for _, r := range records {
-		if r.Type == "" || (r.Type != kind && (kind == "CNAME" || r.Type == "CNAME" || r.Type == "NS" || r.Type == "ALIAS" || r.Type == "DNAME")) {
+		if r.Type == "" || (r.Type != kind && (kind == "CNAME" || r.Type == "CNAME" || (r.Type == "NS" && s.Host != s.Zone) || r.Type == "ALIAS" || r.Type == "DNAME")) {
 			return p, fmt.Errorf("%s already has a conflicting %s record", s.Host, r.Type)
 		}
 		if r.Type != kind {

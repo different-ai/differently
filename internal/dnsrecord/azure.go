@@ -10,6 +10,13 @@ import (
 
 const azVersion = "?api-version=2018-05-01"
 
+func azureRelative(s Spec) string {
+	if s.Host == s.Zone {
+		return "@"
+	}
+	return relative(s)
+}
+
 func azureZone(s Spec) string {
 	return "https://management.azure.com/subscriptions/" + s.Subscription + "/resourceGroups/" + s.ResourceGroup + "/providers/Microsoft.Network/dnsZones/" + s.Zone
 }
@@ -42,7 +49,7 @@ func (c *Client) readAzure(ctx context.Context, s Spec) ([]Record, error) {
 			return nil, errors.New("incomplete Azure DNS list")
 		}
 		for _, r := range list.Value {
-			if canonical(r.Name) != relative(s) {
+			if canonical(r.Name) != azureRelative(s) {
 				continue
 			}
 			v := r.Properties
@@ -91,6 +98,6 @@ func (c *Client) writeAzure(ctx context.Context, p Plan) error {
 			props["metadata"] = p.previous.Metadata
 		}
 	}
-	endpoint := azureZone(p.Spec) + "/" + p.Type + "/" + url.PathEscape(relative(p.Spec)) + azVersion
+	endpoint := azureZone(p.Spec) + "/" + p.Type + "/" + url.PathEscape(azureRelative(p.Spec)) + azVersion
 	return c.request(ctx, "PUT", endpoint, map[string]any{"properties": props}, headers, nil)
 }

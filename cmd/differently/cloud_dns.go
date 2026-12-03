@@ -14,7 +14,11 @@ func cloudDNSCmd() *cobra.Command {
 	parent := &cobra.Command{Use: "dns", Short: "Review and apply DNS records from the setup file"}
 	for _, action := range []string{"diff", "apply"} {
 		var approved string
-		cmd := &cobra.Command{Use: action + " NAME", Short: map[string]string{"diff": "Compare one DNS record with its provider", "apply": "Submit the reviewed DNS change to its provider"}[action], Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		short := "Compare one DNS record with its provider"
+		if action == "apply" {
+			short = "Submit the reviewed DNS change to its provider"
+		}
+		cmd := &cobra.Command{Use: action + " NAME", Short: short, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 			file, err := setupFilePath(cmd, "file")
 			if err != nil {
 				return err

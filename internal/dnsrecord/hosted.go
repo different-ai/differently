@@ -81,7 +81,12 @@ func (c *Client) writeCloudflare(ctx context.Context, p Plan) error {
 	return nil
 }
 
-func relative(s Spec) string { return strings.TrimSuffix(s.Host, "."+s.Zone) }
+func relative(s Spec) string {
+	if s.Host == s.Zone {
+		return ""
+	}
+	return strings.TrimSuffix(s.Host, "."+s.Zone)
+}
 func vercelDomain(s Spec, version string) string {
 	return "https://api.vercel.com/" + version + "/domains/" + s.Zone + "/records"
 }

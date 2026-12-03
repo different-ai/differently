@@ -443,6 +443,9 @@ where the DNS names must point:
   Reached at 203.0.113.7: point the DNS of notes.acme.com there
 ```
 
+Use a reviewed DNS entry for the zone to point the stack's host at the ingress.
+[Point a domain at an application](../guides/dns.md).
+
 The certificate is issued once the name resolves there. On a local cluster
 whose controller was installed to listen on node ports (`differently cloud
 ingress --node-ports`), no Ingress gets an address: `apply` says so and does
