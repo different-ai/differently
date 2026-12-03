@@ -206,7 +206,11 @@ where the DNS names must point:
   Reached at 203.0.113.7: point the DNS of notes.acme.com there
 ```
 
-The certificate is issued once the name resolves there.
+The certificate is issued once the name resolves there. On a local cluster
+whose controller was installed to listen on node ports (`differently cloud
+ingress --node-ports`), no Ingress gets an address: `apply` says so and does
+not wait. A cluster's own controller that publishes no address costs the two
+minutes and a line saying none came; it is not an error.
 
 A cluster with its own controller or issuer names them in the stack:
 

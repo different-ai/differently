@@ -894,7 +894,13 @@ func deployStack(ctx context.Context, w *stackWork) error {
 		return fmt.Errorf("%w. Nothing is rolled back: helm status %s --kube-context %s -n %s says where it stopped, and a failed migration Job keeps its log%s", err, w.name, w.kube, p.Namespace, snapshots)
 	}
 
-	if p.IngressClass != "" {
+	switch {
+	case p.IngressClass == "":
+	case p.IngressClass == chart.DefaultIngressClass && ingressOnNodePorts(ctx, w.kube):
+		// A local cluster: the controller listens on the nodes' ports and
+		// gives no Ingress an address, so there is none to wait for.
+		say("The cluster's ingress controller listens on its nodes' ports %d and %d: %s is reached there, with no address of its own", ingressHTTPPort, ingressHTTPSPort, strings.Join(p.Hosts, ", "))
+	default:
 		if address := ingressAddress(ctx, w.kube, p.Namespace); address != "" {
 			say("Reached at %s: point the DNS of %s there", address, strings.Join(p.Hosts, ", "))
 		} else {
@@ -920,6 +926,23 @@ func deployStack(ctx context.Context, w *stackWork) error {
 		}
 	}
 	return nil
+}
+
+// Where `differently cloud ingress` installs the controller, and the node
+// ports it listens on when a cluster has no load balancer to give it.
+const (
+	ingressNamespace = "differently-ingress"
+	ingressService   = "traefik"
+	ingressHTTPPort  = 30080
+	ingressHTTPSPort = 30443
+)
+
+// ingressOnNodePorts reports whether Differently's ingress controller
+// listens on node ports: a local cluster (kind, minikube), where an
+// Ingress never gets an address.
+func ingressOnNodePorts(ctx context.Context, kube string) bool {
+	out, err := toolRun(ctx, "kubectl", "--context", kube, "--namespace", ingressNamespace, "get", "service", ingressService, "--ignore-not-found", "-o", "jsonpath={.spec.type}")
+	return err == nil && strings.TrimSpace(out) == "NodePort"
 }
 
 // How long apply waits for the ingress controller to give the
