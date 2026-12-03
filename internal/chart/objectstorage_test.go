@@ -82,7 +82,7 @@ func TestValidateObjectStorage(t *testing.T) {
 			return s
 		}, "needs.files: nothing takes its bucket; add, for example, S3_BUCKET: {need: files, field: bucket} and a key for each of endpoint, accessKey and secretKey"},
 		{"a type that is not one", swap("type: objectStorage", "type: s3"),
-			`needs.files.type: "s3" is not one of mysql, postgres, redis, objectStorage, sandboxes`},
+			`needs.files.type: "s3" is not one of mysql, postgres, redis, objectStorage, sandboxes, cloudflareWorker, vercelFunction`},
 	} {
 		bad := bucketDescription(t, c.edit).Validate("1.4.2")
 		if !slices.Contains(bad, c.want) {

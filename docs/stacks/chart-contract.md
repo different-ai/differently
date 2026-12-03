@@ -212,7 +212,7 @@ update:
 | `secret.value` | The chart value that takes the name of an existing Secret. |
 | `secret.keys` | Each key the chart reads from that Secret, and where it comes from. |
 | `secrets.<name>` | Another Secret the chart reads, written as `STACK-NAME`: `value` is the chart value that takes its name, `also` lists more chart values that take the same name, and `keys` are its keys, in the same forms as `secret.keys`. The name is lower-case, at most 20 characters, and not `pull`, `tls` or a need's name, which Differently uses itself. |
-| `needs.<name>` | Something the application needs: `type` is `mysql`, `postgres`, `redis`, `objectStorage` or `sandboxes`; `version` is the one it is tested with; `optional: true` when it runs without; `bundled.value` when the chart can run its own. A `sandboxes` need is met by the Differently installation that deploys the chart: [what it gives](#a-sandboxes-need). |
+| `needs.<name>` | Something the application needs: `type` is `mysql`, `postgres`, `redis`, `objectStorage`, `sandboxes`, `cloudflareWorker` or `vercelFunction`; `version` is the one it is tested with; `optional: true` when it runs without; `bundled.value` when the chart can run its own. A `sandboxes` need is met by the Differently installation that deploys the chart: [what it gives](#a-sandboxes-need). |
 | `inputs.<name>` | What the person installing must say, with the `description` they will read. `example` is what the check renders with. |
 | `addresses.<name>` | A public name the application answers on. The first has no `subdomain`. |
 | `values` | Chart values by dotted path, set as written or from one of the forms below. |
@@ -237,6 +237,10 @@ A chart value or a Secret key comes from one of these:
 | `{need: NAME, field: key}` | For a `sandboxes` need: `key` in a Secret's keys only; `url`, `organization`, `project` and `template` in `values` or a Secret. A field is always named. | both |
 | `{generate: 32-bytes, rotate: restart}` | A random value made once. `rotate: restart` means it is safe to replace and the pods restart; `rotate: never` means replacing it loses data, so nothing ever will. `differently apply` acts on it: a `restart` key taken out of the Secret is made again and the pods restart; a `never` key that is gone is not made again, and the stack is refused until it is put back ([replacing a generated value](deploy.md#replacing-a-generated-value)). | `secret.keys` |
 | nothing, or `{optional: true}` | The person installing supplies the key, as a credential reference under their stack's `secrets`; with `optional`, the application runs without it. | `secret.keys` |
+
+### A Worker or Function
+
+A `cloudflareWorker` or `vercelFunction` gives the application one HTTP endpoint. A chart value or a Secret key takes it with `{need: NAME, field: url}`. The setup file names the module to deploy or supplies an endpoint the operator already runs. A Worker can use a Durable Object through its own binding. [Deployment and example](edge-functions.md).
 
 ### A bucket
 

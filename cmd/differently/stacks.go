@@ -60,6 +60,7 @@ type stackWork struct {
 	// sandboxes is the stack's sandboxes needs, nil when it has none and
 	// had none.
 	sandboxes *stackSandboxes
+	edges     map[string]stackEdge
 }
 
 // planStacks compares every stack in the file with its cluster. A stack
@@ -219,6 +220,12 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string, srv
 	if refused != nil {
 		return nil, nil, refused
 	}
+
+	edgeLines, err := w.readEdges(ctx, m.Installation, root)
+	if err != nil {
+		return nil, nil, err
+	}
+	needLines = append(needLines, edgeLines...)
 
 	// The image pull Secret: shown as made or changed, never its content.
 	if name := w.dep.PullSecret; name != "" {
@@ -459,6 +466,10 @@ func (w *stackWork) describe(where string, values map[string]string, pending map
 			lines = append(lines, fmt.Sprintf("%s: %s in a container in the cluster, for trying the application out: one pod, no backups", n.Name, what))
 		case chart.Managed:
 			lines = append(lines, fmt.Sprintf("%s: %s", n.Name, w.needs.words[n.Name]))
+		case "cloudflare", "vercel":
+			if st := w.edges[n.Name].status; st.Change == "" {
+				lines = append(lines, fmt.Sprintf("%s: %s ready at %s", n.Name, st.Target, st.URL))
+			}
 		case chart.Provided:
 			lines = append(lines, fmt.Sprintf("%s: %s", n.Name, w.sandboxes.words(n.Name)))
 		case chart.Unused:
@@ -516,6 +527,10 @@ func (w *stackWork) staticValues() (map[string]string, map[string]bool, error) {
 	pending := map[string]bool{}
 	for _, v := range w.dep.Values {
 		if v.Need != "" {
+			if e, ok := w.edges[v.Need]; ok && e.status.URL != "" {
+				setValue(nested, v.Path, e.status.URL)
+				continue
+			}
 			pending[v.Path] = true
 			continue
 		}
@@ -980,6 +995,12 @@ func deployStack(ctx context.Context, w *stackWork) error {
 	}
 	for _, n := range p.Needs {
 		switch n.How {
+		case "cloudflare", "vercel":
+			c, err := w.applyEdge(ctx, n, say)
+			if err != nil {
+				return err
+			}
+			connections[n.Name] = c
 		case chart.Existing:
 			c, err := existingConnection(n)
 			if err != nil {
@@ -1231,6 +1252,13 @@ func existingConnection(n chart.NeedUse) (chart.Connection, error) {
 	if err != nil {
 		return chart.Connection{}, fmt.Errorf("needs.%s.existing: %w", n.Name, err)
 	}
+	if chart.IsEdgeNeed(n.Type) {
+		c, err := edgeEndpoint(raw)
+		if err != nil {
+			return chart.Connection{}, fmt.Errorf("needs.%s.existing: %w", n.Name, err)
+		}
+		return c, nil
+	}
 	c, err := chart.ParseConnection(raw)
 	if err != nil {
 		return chart.Connection{}, fmt.Errorf("needs.%s.existing (%s): %w", n.Name, n.Existing, err)
@@ -1243,6 +1271,11 @@ func existingConnection(n chart.NeedUse) (chart.Connection, error) {
 // password, and what the cloud runs once nothing of it is left to create.
 func (w *stackWork) knownConnections(ctx context.Context, have map[string]map[string][]byte) (map[string]chart.Connection, error) {
 	known := w.sandboxes.connections()
+	for name, e := range w.edges {
+		if e.status.URL != "" {
+			known[name] = chart.Connection{URL: e.status.URL}
+		}
+	}
 	if w.needs.exists() {
 		managed, err := w.needs.connections(ctx, wantsCertificate(w.dep))
 		if err != nil {

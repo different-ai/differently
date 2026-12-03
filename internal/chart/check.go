@@ -485,7 +485,7 @@ func made(d *Description, s Source) (value any, traced string) {
 			v := "https://" + strings.ToLower(s.Need) + ".check.internal"
 			return v, v
 		case "url":
-			// Only a sandboxes need gives its address as a chart value.
+			// Sandboxes, Workers and Functions can give a public endpoint.
 			v := "https://" + strings.ToLower(s.Need) + ".check.example.com"
 			return v, v
 		case "pathStyle":
