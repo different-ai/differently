@@ -64,7 +64,7 @@ func init() {
 		},
 		fixed: []Fixed{
 			{"Network", "Public access off; a private endpoint in the cluster's virtual network.", "A database with a public address is the commonest way to lose one."},
-			{"Encryption", "At rest with Microsoft's key. TLS 1.2 or 1.3 required.", "Unencrypted connections are refused by the server."},
+			{"Encryption", "At rest with Microsoft's key. TLS required, as the server is by default.", "Unencrypted connections are refused by the server."},
 			{"Administrator", "A generated password, kept in a Key Vault made for it.", "It is never in the setup file, in a plan or in Terraform's state."},
 			{"Version", "MySQL 8.4.", "The version the release was tested on."},
 			{"Storage", "Growing by itself.", "A full disk stops a database."},
@@ -130,11 +130,19 @@ func init() {
 		},
 		snapshot: func(c renderContext, name string) [][]string {
 			return [][]string{
-				{"az", "mysql", "flexible-server", "backup", "create", "--resource-group", c.req.Target.ResourceGroup, "--name", c.name, "--backup-name", name, "--subscription", c.req.Target.Account},
+				{"az", "mysql", "flexible-server", "backup", "create", "--resource-group", c.req.Target.ResourceGroup, "--name", azureServerName(c.req, c.name), "--backup-name", name, "--subscription", c.req.Target.Account},
 			}
 		},
 		restore: "A backup restores into a new server, never this one: `az mysql flexible-server restore --source-server THIS --name NEW --restore-time TIME`. Check the data, then point the stack at it with `existing:`.",
 	})
+}
+
+// azureServerName is the server's name, which is also its DNS name across
+// all of Azure: the shared name plus a few digits of the subscription's
+// hash, so two customers with the same installation name do not collide.
+func azureServerName(req Request, name string) string {
+	sum := sha256.Sum256([]byte(req.Target.Account))
+	return shorten(name, 56) + "-" + hex.EncodeToString(sum[:])[:6]
 }
 
 // azureVaultName is a Key Vault's name: global, at most 24 characters, so it
@@ -197,26 +205,33 @@ func renderMySQLAzure(w *hcl, c renderContext) {
 	w.close()
 	w.blank()
 
-	w.comment("The name the server answers to inside the cluster's network.")
-	w.open(fmt.Sprintf("resource \"azurerm_private_dns_zone\" %q", c.role))
-	w.attr("name", azureMySQLZone)
-	w.attr("resource_group_name", group)
-	w.attr("tags", labels(c.req))
-	w.close()
-	w.blank()
-	w.open(fmt.Sprintf("resource \"azurerm_private_dns_zone_virtual_network_link\" %q", c.role))
-	w.attr("name", c.name)
-	w.attr("resource_group_name", group)
-	w.attr("private_dns_zone_name", expr("azurerm_private_dns_zone."+c.role+".name"))
-	w.attr("virtual_network_id", c.req.Network.ID)
-	w.close()
-	w.blank()
+	// The zone belongs with the target. Without one, the recipe makes it,
+	// which only one stack in a resource group can do.
+	zone := quote(c.req.Network.PrivateDNSZones[azureMySQLZone])
+	if c.req.Network.PrivateDNSZones[azureMySQLZone] == "" {
+		zone = "azurerm_private_dns_zone." + c.role + ".id"
+		w.comment("The name the server answers to inside the cluster's network.")
+		w.open(fmt.Sprintf("resource \"azurerm_private_dns_zone\" %q", c.role))
+		w.attr("name", azureMySQLZone)
+		w.attr("resource_group_name", group)
+		w.attr("tags", labels(c.req))
+		w.close()
+		w.blank()
+		w.open(fmt.Sprintf("resource \"azurerm_private_dns_zone_virtual_network_link\" %q", c.role))
+		w.attr("name", c.name)
+		w.attr("resource_group_name", group)
+		w.attr("private_dns_zone_name", expr("azurerm_private_dns_zone."+c.role+".name"))
+		w.attr("virtual_network_id", c.req.Network.ID)
+		w.close()
+		w.blank()
+	}
+	server := azureServerName(c.req, c.name)
 
 	w.open(fmt.Sprintf("module %q", c.role))
 	w.attr("source", azureMySQLModule)
 	w.attr("version", azureMySQLModuleAt)
 	w.blank()
-	w.attr("name", c.name)
+	w.attr("name", server)
 	w.attr("location", location)
 	w.attr("resource_group_name", group)
 	w.blank()
@@ -233,15 +248,17 @@ func renderMySQLAzure(w *hcl, c renderContext) {
 	} else {
 		w.attr("high_availability", expr("null"))
 	}
-	w.attr("maintenance_window", expr(fmt.Sprintf(`{ day_of_week = %q, start_hour = %d, start_minute = 0 }`, azureDays[window[:3]], hour)))
-	w.attr("storage", expr(fmt.Sprintf(`{ auto_grow_enabled = true, size_gb = %d }`, v.num("storageGiB"))))
+	if strings.HasPrefix(mysqlAzureClasses[v.str("size")], "B_") {
+		// A burstable server takes no window of its own.
+		w.attr("maintenance_window", expr("null"))
+	} else {
+		w.attr("maintenance_window", expr(fmt.Sprintf(`{ day_of_week = %q, start_hour = %d, start_minute = 0 }`, azureDays[window[:3]], hour)))
+	}
+	w.attr("storage", expr(fmt.Sprintf(`{ auto_grow_enabled = true, io_scaling_enabled = false, size_gb = %d }`, v.num("storageGiB"))))
 	w.attr("public_network_access", "Disabled")
 	w.blank()
 	w.raw(w.indent() + "databases = {\n")
 	w.raw(w.indent() + "  main = { name = " + quote(database) + ", charset = \"utf8mb4\", collation = \"utf8mb4_0900_ai_ci\" }\n")
-	w.raw(w.indent() + "}\n")
-	w.raw(w.indent() + "server_configuration = {\n")
-	w.raw(w.indent() + "  tls = { name = \"tls_version\", value = \"TLSv1.2,TLSv1.3\" }\n")
 	w.raw(w.indent() + "}\n")
 	if v.on("deletionProtection") {
 		w.attr("lock", expr(`{ kind = "CanNotDelete" }`))
@@ -250,7 +267,7 @@ func renderMySQLAzure(w *hcl, c renderContext) {
 	w.raw(w.indent() + "private_endpoints = {\n")
 	w.raw(w.indent() + "  cluster = {\n")
 	w.raw(w.indent() + "    subnet_resource_id            = " + quote(c.req.Network.PrivateSubnets[0]) + "\n")
-	w.raw(w.indent() + "    private_dns_zone_resource_ids = [azurerm_private_dns_zone." + c.role + ".id]\n")
+	w.raw(w.indent() + "    private_dns_zone_resource_ids = [" + zone + "]\n")
 	w.raw(w.indent() + "  }\n")
 	w.raw(w.indent() + "}\n")
 	w.attr("enable_telemetry", false)
