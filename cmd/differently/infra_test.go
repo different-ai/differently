@@ -27,8 +27,10 @@ type fakeClouds struct {
 	// ingress is each context's ingress; values are the Traefik values
 	// files helm was given, by context.
 	ingress map[string]ingressState
-	values  map[string]string
-	ran     []string
+	// releases are Helm releases by context/namespace/name: chart and status.
+	releases map[string][2]string
+	values   map[string]string
+	ran      []string
 	// readErr makes reads for an account fail with this text.
 	readErr map[string]string
 	// awsAccount is the account aws sts reports.
@@ -38,7 +40,7 @@ type fakeClouds struct {
 func newFakeClouds(t *testing.T) *fakeClouds {
 	t.Helper()
 	f := &fakeClouds{clusters: map[string]map[string]any{}, groups: map[string]bool{}, contexts: map[string]string{},
-		runtimes: map[string]bool{}, ingress: map[string]ingressState{}, values: map[string]string{}, readErr: map[string]string{}, awsAccount: "123456789012"}
+		runtimes: map[string]bool{}, ingress: map[string]ingressState{}, releases: map[string][2]string{}, values: map[string]string{}, readErr: map[string]string{}, awsAccount: "123456789012"}
 	oldLook, oldRun, oldExec := toolLook, toolRun, runInstallCommand
 	t.Cleanup(func() { toolLook, toolRun, runInstallCommand = oldLook, oldRun, oldExec })
 	toolLook = func(name string) (string, error) { return "/tool/" + name, nil }
@@ -128,6 +130,15 @@ func (f *fakeClouds) read(name string, args []string) (string, error) {
 			return "service/opensandbox-server", nil
 		}
 		return "", errors.New(`Error from server (NotFound): services "opensandbox-server" not found`)
+	case strings.HasPrefix(command, "helm list "):
+		prefix, list := flag(args, "--kube-context")+"/"+flag(args, "--namespace")+"/", []map[string]string{}
+		for key, r := range f.releases {
+			if name, ok := strings.CutPrefix(key, prefix); ok {
+				list = append(list, map[string]string{"name": name, "chart": r[0], "status": r[1]})
+			}
+		}
+		raw, _ := json.Marshal(list)
+		return string(raw), nil
 	case strings.HasPrefix(command, "kubectl --context ") && strings.Contains(command, "get ingressclass "+clusterIngressClass):
 		if f.ingress[args[1]].Class != "" {
 			return "ingressclass.networking.k8s.io/" + clusterIngressClass, nil
@@ -227,8 +238,11 @@ func (f *fakeClouds) change(name string, args []string) error {
 		f.contexts[flag(args, "--name")] = flag(args, "--name") + ".aks.test"
 	case strings.HasPrefix(command, "helm upgrade --install opensandbox-server "):
 		f.runtimes[flag(args, "--kube-context")] = true
+	case strings.HasPrefix(command, "helm upgrade --install cert-manager "):
+		f.releases[flag(args, "--kube-context")+"/"+flag(args, "--namespace")+"/cert-manager"] = [2]string{"cert-manager-" + flag(args, "--version"), "deployed"}
 	case strings.HasPrefix(command, "helm upgrade --install traefik "):
 		kubeContext := flag(args, "--kube-context")
+		f.releases[kubeContext+"/"+flag(args, "--namespace")+"/traefik"] = [2]string{"traefik-" + flag(args, "--version"), "deployed"}
 		raw, err := os.ReadFile(flag(args, "--values"))
 		if err != nil {
 			return err

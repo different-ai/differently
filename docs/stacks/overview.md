@@ -661,7 +661,7 @@ cluster, has ever been run.
 | `stacks` in the setup file: the Secret, a container database, an existing database, Helm with the migration hook, updates and a failed migration | Pull request 260 | A kind cluster in CI, with a test chart of public images |
 | Managed needs from `apply`, and the snapshot before an update | Pull request 263 | Fakes of the Terraform tool and the AWS CLI only |
 | Fixes from the review and the cloud readiness checks: changed secret values noticed, the restart, Azure and Google Cloud network reading | Pull request 267 | Fakes; the Azure and Google Cloud network readers have no test |
-| The same ingress and certificates on every cluster | Merged. Pull request 281 makes a stale or half-failed install a step again. | A kind cluster, by hand. No cloud load balancer, no Let's Encrypt certificate. |
+| The same ingress and certificates on every cluster | Merged | A kind cluster, by hand and in a CI job. No cloud load balancer, no Let's Encrypt certificate. |
 | The `ingress` block in `stack.yaml`: the class, the certificate annotation and the TLS names set on the chart | Pull request 271 | A fake cluster with real `helm template`; and with the cluster's ingress on kind, by hand, 2026-12-02 |
 | A sign-in to a private registry, and a pull Secret for the chart | Pull request 269 | Fakes of Helm's sign-in and the cluster. No real private registry. |
 | The runbook for verifying stacks on real accounts | Pull request 272 | Step 1 of 8 run |

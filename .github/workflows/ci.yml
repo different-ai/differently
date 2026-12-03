@@ -248,6 +248,23 @@ jobs:
           tofu_wrapper: false
       - run: make infra-validate
 
+  # The ingress Differently installs on a cluster (Traefik, cert-manager and
+  # the issuer), on a kind cluster the job creates: `differently cloud
+  # ingress`, then a chart reached over HTTP and HTTPS (test/ingress). It
+  # pulls charts and images from the projects' registries, so the approve job
+  # does not wait for it until it has passed here for a while.
+  ingress:
+    name: ingress on a kind cluster
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: install the ingress on kind and reach a chart through it
+        run: make ingress-check
+
   helm:
     name: helm chart
     runs-on: ubuntu-latest
