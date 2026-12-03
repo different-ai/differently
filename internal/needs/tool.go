@@ -220,6 +220,8 @@ func (e *Engine) Plan(ctx context.Context, req Request, opts PlanOptions) (Plan,
 	return plan, nil
 }
 
+var backendRE = regexp.MustCompile(`backend "[a-z0-9]+" \{\}`)
+
 // previewDir copies the rendered files beside themselves with a local
 // backend in place of the bucket, so a first plan needs no bucket.
 func previewDir(dir string) (string, error) {
@@ -234,7 +236,7 @@ func previewDir(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	main = bytes.Replace(main, []byte(`backend "s3" {}`), []byte(`backend "local" {}`), 1)
+	main = backendRE.ReplaceAll(main, []byte(`backend "local" {}`))
 	return preview, os.WriteFile(filepath.Join(preview, mainFile), main, 0o644)
 }
 
@@ -271,25 +273,59 @@ func (e *Engine) init(ctx context.Context, req Request, tool ToolInfo, dir strin
 // Terraform no longer share a state format, and switching in place can lose
 // what one of them does not understand.
 func (e *Engine) checkStateTool(ctx context.Context, req Request, tool ToolInfo, dir string) error {
-	stdout, stderr, err := e.runner().Run(ctx, Command{Dir: dir, Env: e.env(req), Name: tool.Name, Args: []string{"output", "-json"}})
+	wrote, err := e.stateTool(ctx, req, tool, dir)
 	if err != nil {
-		return toolProblem(req, tool, dir, "output", stderr, err)
-	}
-	var outputs map[string]struct {
-		Value json.RawMessage `json:"value"`
-	}
-	if err := json.Unmarshal(stdout, &outputs); err != nil {
-		return nil // no state yet
-	}
-	var wrote string
-	if o, ok := outputs["differently_tool"]; ok {
-		_ = json.Unmarshal(o.Value, &wrote)
+		return err
 	}
 	if wrote != "" && wrote != tool.Name {
 		return refuse(fmt.Sprintf("Install `%s`, or choose it if both are installed (DIFFERENTLY_TERRAFORM=%s).", wrote, wrote),
 			"The state of stack %s on %s was written by `%s`, and this would run `%s`. The two do not share a state format.", req.Stack, req.Target.Name, wrote, tool.Name)
 	}
 	return nil
+}
+
+// StateTool says which tool wrote the state of the stack's needs on the
+// target: "tofu", "terraform", or "" when there is no state yet. It reads
+// the state and changes nothing.
+func (e *Engine) StateTool(ctx context.Context, req Request) (string, error) {
+	res, err := e.Resolve(req)
+	if err != nil || !res.Managed() {
+		return "", err
+	}
+	tool, err := CheckTool(ctx, e.runner(), e.Tool)
+	if err != nil {
+		return "", err
+	}
+	if exists, err := e.stateBucketExists(ctx, req); err != nil || !exists {
+		return "", err
+	}
+	dir, _, err := e.Render(req)
+	if err != nil {
+		return "", err
+	}
+	if err := e.init(ctx, req, tool, dir, false); err != nil {
+		return "", err
+	}
+	return e.stateTool(ctx, req, tool, dir)
+}
+
+// stateTool reads the tool recorded in the state the folder is set up for.
+func (e *Engine) stateTool(ctx context.Context, req Request, tool ToolInfo, dir string) (string, error) {
+	stdout, stderr, err := e.runner().Run(ctx, Command{Dir: dir, Env: e.env(req), Name: tool.Name, Args: []string{"output", "-json"}})
+	if err != nil {
+		return "", toolProblem(req, tool, dir, "output", stderr, err)
+	}
+	var outputs map[string]struct {
+		Value json.RawMessage `json:"value"`
+	}
+	if err := json.Unmarshal(stdout, &outputs); err != nil {
+		return "", nil // no state yet
+	}
+	var wrote string
+	if o, ok := outputs["differently_tool"]; ok {
+		_ = json.Unmarshal(o.Value, &wrote)
+	}
+	return wrote, nil
 }
 
 // Connection is how an application reaches a need. No field holds a secret:
