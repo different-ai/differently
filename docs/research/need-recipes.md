@@ -658,8 +658,8 @@ ships either one. The licences, as background:
 | OpenTofu | MPL-2.0, a CNCF Sandbox project | 1.13.11. [Verified](https://github.com/opentofu/opentofu/releases/latest) |
 | Terraform | Business Source License 1.1 since 1.6.0, licensor IBM. Use is allowed except offering it to others in competition with IBM's paid versions. | 1.17.3. [Verified](https://github.com/hashicorp/terraform/blob/main/LICENSE) |
 
-Differently redistributes neither, so neither licence's terms on
-distribution apply to it. It requires 1.11 or later of either, the first
+Differently redistributes neither; the person installs and runs their own
+copy. It requires 1.11 or later of either, the first
 with write-only arguments on both ([OpenTofu](https://github.com/opentofu/opentofu/blob/main/website/docs/language/ephemerality/write-only-attributes.mdx)).
 
 - **Detected.** `tofu` or `terraform` on the path. When both are installed,
