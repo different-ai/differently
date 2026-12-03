@@ -23,8 +23,10 @@ var (
 	idRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@+=-]{0,254}$`)
 	// groupRE is an Azure resource group name, without the characters a
 	// command line or a generated file would need quoted.
-	groupRE = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,88}[A-Za-z0-9_-]$|^[A-Za-z0-9_]$`)
-	keyRE   = regexp.MustCompile(`^[a-z0-9][a-z0-9._/-]{0,200}\.tfstate$`)
+	// tenantRE is an Entra tenant's ID.
+	tenantRE = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
+	groupRE  = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,88}[A-Za-z0-9_-]$|^[A-Za-z0-9_]$`)
+	keyRE    = regexp.MustCompile(`^[a-z0-9][a-z0-9._/-]{0,200}\.tfstate$`)
 )
 
 // validate checks everything that reaches a command line or a generated
@@ -57,6 +59,9 @@ func (c Config) validate() error {
 	case "azure":
 		if !groupRE.MatchString(c.Target.ResourceGroup) {
 			return refuse("", "The resource group %q of target %s is not a resource group name.", c.Target.ResourceGroup, c.Target.Name)
+		}
+		if c.Target.Tenant != "" && !tenantRE.MatchString(c.Target.Tenant) {
+			return refuse("", "The tenant %q of target %s is not an Entra tenant.", c.Target.Tenant, c.Target.Name)
 		}
 	default:
 		return refuse("", "There is no state backend for cloud %q.", c.Target.Cloud)
@@ -129,8 +134,12 @@ func Backend(c Config) ([]byte, error) {
 	if c.Target.Cloud == "azure" {
 		// Signed in through Entra, never with the account's key. The blob's
 		// lease is the lock.
-		return fmt.Appendf(nil, "%ssubscription_id      = %q\nresource_group_name  = %q\nstorage_account_name = %q\ncontainer_name       = %q\nkey                  = %q\nuse_azuread_auth     = true\n",
-			generatedHeader, c.Target.Account, c.Target.ResourceGroup, StateBucket(c), AzureStateContainer, c.Key), nil
+		tenant := ""
+		if c.Target.Tenant != "" {
+			tenant = fmt.Sprintf("tenant_id            = %q\n", c.Target.Tenant)
+		}
+		return fmt.Appendf(nil, "%ssubscription_id      = %q\n%sresource_group_name  = %q\nstorage_account_name = %q\ncontainer_name       = %q\nkey                  = %q\nuse_azuread_auth     = true\n",
+			generatedHeader, c.Target.Account, tenant, c.Target.ResourceGroup, StateBucket(c), AzureStateContainer, c.Key), nil
 	}
 	// A lock object beside the state: the one locking setting both OpenTofu
 	// (1.10) and Terraform (1.11) support, with no DynamoDB table.
@@ -198,7 +207,9 @@ func stateBucketSteps(c Config) [][]string {
 			{"az", "storage", "account", "blob-service-properties", "update", "--account-name", bucket, "--resource-group", group, "--enable-versioning", "true"},
 			{"az", "role", "assignment", "create", "--assignee-object-id", azureSignedIn, "--assignee-principal-type", "User",
 				"--role", "Storage Blob Data Contributor", "--scope", azureAccountID},
-			{"az", "storage", "container", "create", "--name", AzureStateContainer, "--account-name", bucket, "--auth-mode", "login"},
+			// Through the management API, which needs no data role: the role
+			// above can take minutes to apply.
+			{"az", "storage", "container-rm", "create", "--storage-account", bucket, "--resource-group", group, "--name", AzureStateContainer},
 		}
 	}
 	if c.Target.Cloud == "gcp" {
@@ -229,9 +240,10 @@ const (
 )
 
 // createAzureState runs the Azure steps, filling in the storage account's ID
-// and the signed-in user. An existing resource group is left as it is. A
-// sign-in that is not a user (a pipeline's service principal) gets no role
-// assignment here: it needs Storage Blob Data Contributor from its own setup.
+// and the signed-in identity. An existing resource group is left as it is.
+// A pipeline's service principal gets the role as a service principal; one
+// that may not read its own directory entry gets no role assignment here and
+// needs Storage Blob Data Contributor from its own setup.
 func (e *Engine) createAzureState(ctx context.Context, c Config) error {
 	run := func(args ...string) (string, error) {
 		stdout, stderr, err := e.cli(ctx, c, "az", args...)
@@ -252,7 +264,15 @@ func (e *Engine) createAzureState(ctx context.Context, c Config) error {
 		if step[1] == "role" {
 			var err error
 			if who, err = run("ad", "signed-in-user", "show", "--query", "id", "--output", "tsv"); err != nil || who == "" {
-				continue
+				// Not a user: a service principal is found by its application ID.
+				app, appErr := run("account", "show", "--query", "user.name", "--output", "tsv")
+				if appErr != nil || app == "" {
+					continue
+				}
+				if who, err = run("ad", "sp", "show", "--id", app, "--query", "id", "--output", "tsv"); err != nil || who == "" {
+					continue
+				}
+				args = slicesReplace(args, "User", "ServicePrincipal")
 			}
 			args = slicesReplace(args, azureSignedIn, who)
 		}
