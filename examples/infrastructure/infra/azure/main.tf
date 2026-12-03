@@ -63,6 +63,21 @@ resource "azurerm_subnet" "endpoints" {
   address_prefixes     = ["10.225.0.0/24"]
 }
 
+# The name a stack's managed MySQL answers to inside this network. A resource
+# group holds one zone of a name, so it belongs to the cluster, not to a stack.
+resource "azurerm_private_dns_zone" "mysql" {
+  name                = "privatelink.mysql.database.azure.com"
+  resource_group_name = local.group
+  tags                = local.tags
+}
+
+resource "azurerm_private_dns_zone_virtual_network_link" "mysql" {
+  name                = "differently"
+  private_dns_zone_id = azurerm_private_dns_zone.mysql.id
+  virtual_network_id  = azurerm_virtual_network.network.id
+  tags                = local.tags
+}
+
 # The cluster acts as its own identity, which may change only this network.
 resource "azurerm_user_assigned_identity" "cluster" {
   name                = "differently-cluster"
@@ -119,11 +134,15 @@ resource "azurerm_kubernetes_cluster" "cluster" {
     dns_service_ip      = "10.0.0.10"
   }
 
+  # Azure moves the cluster to the newest patch of the minor version before the
+  # latest, so it stays on a supported Kubernetes version without an apply.
+  automatic_upgrade_channel = "stable"
+
   tags = local.tags
 
   depends_on = [azurerm_role_assignment.cluster_network]
 
-  # Azure upgrades the Kubernetes version and tunes upgrades itself.
+  # The upgrade channel changes the version, and Azure tunes upgrades itself.
   lifecycle {
     ignore_changes = [kubernetes_version, default_node_pool[0].upgrade_settings]
   }
@@ -135,7 +154,7 @@ output "cluster_id" {
 
 output "connect" {
   description = "Connects kubectl to the cluster."
-  value       = "az aks get-credentials --resource-group differently --name differently --subscription REPLACE_WITH_SUBSCRIPTION_ID --only-show-errors"
+  value       = "az aks get-credentials --resource-group differently --name differently --subscription REPLACE_WITH_SUBSCRIPTION_ID --only-show-errors --context differently-azure"
 }
 
 output "cluster" {
@@ -154,6 +173,10 @@ output "network" {
     network_id                 = azurerm_virtual_network.network.id
     nodes_subnet_id            = azurerm_subnet.nodes.id
     private_endpoint_subnet_id = azurerm_subnet.endpoints.id
+    # Private DNS zones already linked to the network, by zone name.
+    private_dns_zones = {
+      "privatelink.mysql.database.azure.com" = azurerm_private_dns_zone.mysql.id
+    }
   }
 }
 
