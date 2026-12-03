@@ -11,6 +11,7 @@ import (
 
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/config"
+	"github.com/different-ai/differently/internal/dnsrecord"
 	"github.com/different-ai/differently/pkg/api"
 )
 
@@ -39,7 +40,8 @@ type Manifest struct {
 	Organizations   map[string]Organization       `json:"organizations,omitempty"`
 	// Stacks are the applications deployed from a Helm chart beside the
 	// sandboxes, each on one target's cluster.
-	Stacks map[string]chart.Stack `json:"stacks,omitempty"`
+	Stacks map[string]chart.Stack    `json:"stacks,omitempty"`
+	DNS    map[string]dnsrecord.Spec `json:"dns,omitempty"`
 
 	// Sources says where each resource was defined ("pool/daytona" →
 	// pools/daytona.yaml:1).
@@ -161,6 +163,7 @@ var collections = []kind{
 	{"templates", "template", "templates"},
 	{"organizations", "organization", "organizations"},
 	{"stacks", "stack", "stacks"},
+	{"dns", "dnsRecord", "dns"},
 }
 
 var singletons = []kind{{"policy", "policy", "policy.yaml"}}
