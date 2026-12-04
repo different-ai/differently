@@ -3,9 +3,10 @@
 // The server works all of it out (console_project_page.go); this file draws.
 import { button, iconMark, link, mark, planHref, signInButton, status } from "./cards.js";
 import { el, json } from "./local-dom.js";
+import { health } from "./project-health.js";
 import { projectPath } from "./routes.js";
 
-export const projectTabs = [["", "Overview"], ["deployments", "Deployments"], ["costs", "Costs"], ["activity", "Activity & logs"]];
+export const projectTabs = [["", "Overview"], ["deployments", "Deployments"], ["health", "Health"], ["costs", "Costs"], ["activity", "Activity & logs"]];
 
 const groups = [
   ["apps", "Applications and APIs", "app"], ["sandboxes", "Sandboxes and execution pools", "sandboxes"],
@@ -374,7 +375,7 @@ export function projectPanels(page, ctx) {
     if (id === view) tab.setAttribute("aria-current", "page");
     nav.append(tab);
   }
-  const panel = { "": overview, deployments, costs, activity }[view](page, ctx);
+  const panel = { "": overview, deployments, health: (page, ctx) => health(page, ctx, tabHref), costs, activity }[view](page, ctx);
   return [nav, panel];
 }
 

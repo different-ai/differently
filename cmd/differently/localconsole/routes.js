@@ -12,7 +12,7 @@ export const paths = {
 };
 
 // A project's tabs after Overview, which is the project's own path.
-export const projectViews = ["deployments", "costs", "activity"];
+export const projectViews = ["deployments", "health", "costs", "activity"];
 
 // A project, one of its tabs, or its sandboxes when view is "sandboxes".
 export const projectPath = (id, view) => "/projects/" + part(id) + (view ? "/" + view : "");

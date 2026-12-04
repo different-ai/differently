@@ -69,6 +69,7 @@ is a 404 page.
 | `/projects/new` | Project setup for a new project |
 | `/projects/{id}` | One project: **Overview**, what it is for and what deploying creates, reuses and costs |
 | `/projects/{id}/deployments` | The project's releases: the last attempt, the running release and each component's readiness |
+| `/projects/{id}/health` | Whether what runs in the cluster is healthy, under strain or failing, and which component or node is the cause: CPU, memory, restarts and node conditions, read with `kubectl` |
 | `/projects/{id}/costs` | The estimate of what is deployed, of the saved plan, and the difference by component |
 | `/projects/{id}/activity` | The timeline of plan changes and deployments, with recent events and logs. `?revision=N` or `?component=ID` opens one |
 | `/projects/{id}/sandboxes` | The project, with its sandboxes listed |
