@@ -29,7 +29,7 @@
   </defs>
 
   <!-- A brass key stays in the felt-lined box on the owner's desk. -->
-  <symbol id="credentials" viewBox="0 0 400 190">
+  <symbol id="credentials" viewBox="48 0 300 190">
     <g fill="none" stroke-linecap="round" stroke-linejoin="round">
       <path d="M89 142c38-2 73 12 115 20s80 4 109-6m-121 13q37 9 68 4m-158-31 23 2" stroke="#a19e84" opacity=".58"/>
       <path d="m163 84-3-53q0-5 5-6l126 26q5 1 5 6l1 55Z" fill="#628e7d" stroke="#2e493f" stroke-width="1.8"/>
@@ -46,6 +46,7 @@
       <path d="m102 117 126 29m-124-17 125 31m10-19 56-33" stroke="#456451" stroke-width=".9"/>
       <path d="m112 125 33 7m-27-3 11 2m62 13 23 5" stroke="#d9dbb9" stroke-width="1.05"/>
       <path d="m163 126 13 3-1 10-12-3Z" fill="#dfb765" stroke="#554d35" stroke-width="1.2"/>
+      <path d="m163 126 13 3-1 10-12-3Z" fill="url(#brushed)"/>
       <path d="m167 129 4 1v3l-4-1Z" fill="#806a43"/>
       <path d="m164 77 14 3-2 4-14-3Zm95 20 13 3-2 3-12-2Z" fill="#d8b977" stroke="#635c43" stroke-width=".85"/>
       <g transform="translate(159 102) rotate(9) scale(1 .83)">
@@ -60,7 +61,7 @@
   </symbol>
 
   <!-- A folded contour map. The dashed route joins physical pins. -->
-  <symbol id="clouds" viewBox="0 0 400 190">
+  <symbol id="clouds" viewBox="48 0 300 190">
     <path d="m65 78 76-27 75 16 80-24 45 81-83 30-73-17-77 28Z" fill="#7d9790" opacity=".18"/>
     <path d="m68 69 74-29 74 17 77-25 42 83-77 32-73-19-74 29Z" fill="#f1e8ce" stroke="#41564a" stroke-width="1.65" stroke-linejoin="round"/>
     <g clip-path="url(#map-edge)">
@@ -89,14 +90,14 @@
   </symbol>
 
   <!-- An open folio, a dimensioned drawing and a pencil on the desk. -->
-  <symbol id="review" viewBox="0 0 400 190">
+  <symbol id="review" viewBox="48 0 300 190">
     <g stroke-linecap="round" stroke-linejoin="round">
       <path d="M91 153c44 11 94 10 137 5s67-9 92-7m-96 13 39-3" fill="none" stroke="#aba893" opacity=".7"/>
       <path d="m78 55 170-23 51 111-176 29Z" fill="#517b71" stroke="#394d42" stroke-width="1.6"/>
       <path d="m84 53 167-21 46 111-176 23Z" fill="#d9c9a4" stroke="#655e49" stroke-width="1.2"/>
       <path d="m90 49 161-17 42 110-174 20Z" fill="#fcf4dd" stroke="#655e49" stroke-width="1.2"/>
       <path d="m95 52 160-15 37 101-175 19Z" fill="#5e8b85" stroke="#3b554a" stroke-width="1.35"/>
-      <g clip-path="url(#drawing-edge)" transform="translate(0 0)">
+      <g clip-path="url(#drawing-edge)">
         <g transform="matrix(1 -.095 .22 .91 107 56)" fill="none" stroke="#f7edcc" stroke-width="1.1">
           <path d="M5 4h129v95H5Z" opacity=".7"/>
           <path d="M27 78V35l37-16 41 15v44L66 94Z"/>
@@ -120,7 +121,7 @@
   </symbol>
 
   <!-- A small platen press: prepared stock, a workflow on the sheet, one lever. -->
-  <symbol id="deploy" viewBox="0 0 400 190">
+  <symbol id="deploy" viewBox="48 0 300 190">
     <g stroke-linejoin="round" stroke-linecap="round">
       <path d="M92 148c33 0 76 14 112 17 42 4 75-3 105-8m-140 7q39 9 68 6" fill="none" stroke="#aaa28a" opacity=".7"/>
       <path d="m107 130 72-21 108 23-66 29Z" fill="#c2a272" stroke="#454b3d" stroke-width="1.7"/>
