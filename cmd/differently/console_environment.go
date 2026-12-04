@@ -244,6 +244,31 @@ func readOpenWorkChart(dir string) (string, *chart.Description, error) {
 	return meta.Version, d, nil
 }
 
+// publishedOpenWorkChart says the stack deploys a published OpenWork release
+// with the stack.yaml that release carries, rather than one beside the file.
+func publishedOpenWorkChart(s chart.Stack) bool {
+	return s.Release == openWorkChart && s.Description == "" && openWorkVersion.MatchString(s.Version)
+}
+
+// pulledOpenWorkDescription is the description inside a published release
+// that diff or apply has already pulled into the cache; nil before that, or
+// when the pulled chart is not that release or carries no compatible one.
+func pulledOpenWorkDescription(file string, s chart.Stack) *chart.Description {
+	_, into, err := stackChartCache(file, "openwork", s)
+	if err != nil {
+		return nil
+	}
+	dir := pulledChart(into)
+	if dir == "" {
+		return nil
+	}
+	version, d, err := readOpenWorkChart(dir)
+	if err != nil || version != s.Version {
+		return nil
+	}
+	return d
+}
+
 var errEnvironmentExists = errors.New("an installation folder already exists")
 
 // Reserve a new directory exclusively. Publish the root manifest last so a
@@ -350,6 +375,8 @@ func savedEnvironment(file string) *environmentPlan {
 		if err != nil || version != s.Version {
 			return nil
 		}
+		p.Address, p.Computers = s.Inputs["address"], slices.Contains(s.Parts, "computers")
+	case publishedOpenWorkChart(s) && gateway.ValidDomain(s.Inputs["address"]):
 		p.Address, p.Computers = s.Inputs["address"], slices.Contains(s.Parts, "computers")
 	default:
 		return nil
