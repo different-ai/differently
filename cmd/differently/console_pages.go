@@ -25,6 +25,9 @@ var setupStarts = map[string][]string{
 	"sandboxes": {"capacity"},
 	"openwork":  {"provider", "configuration", "review"},
 	"custom":    {"provider", "configuration", "review"},
+	// The sandbox templates: a cluster with the runtime, sized for one kind of sandbox.
+	"android": {"provider", "configuration", "review"},
+	"omarchy": {"provider", "configuration", "review"},
 }
 
 // consolePage names the document that draws a path. Anything else is a file

@@ -91,6 +91,8 @@ type planOutline struct {
 	Preset string `json:"preset"`
 	// Title names what the plan runs: Self-hosted OpenWork, Custom environment.
 	Title string `json:"title"`
+	// Template is the sandbox template the plan was started from, when it was.
+	Template string `json:"template,omitempty"`
 	// Provider is gcp, azure, aws or context.
 	Provider string `json:"provider"`
 	// Where is the provider and location in words.
@@ -186,6 +188,18 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest) *planOutline {
 		sandboxes.Summary = "Installs the OpenSandbox runtime on the new cluster. That is planned capacity, not running sandboxes: nothing is placed there until the runtime is connected to Differently as a pool."
 	}
 
+	if t, ok := sandboxTemplates[p.Template]; ok && p.Preset == "sandboxes" {
+		o.Title, o.Template = t.Title, p.Template
+		sandboxes.Summary = fmt.Sprintf("Installs the OpenSandbox runtime on the new cluster and records the template %s: %s. That is planned capacity, not running sandboxes: nothing is placed there until the runtime is connected to Differently as a pool and the template has an image.",
+			p.Template, t.Runs)
+		sandboxes.Notes = []string{"Each sandbox asks for " + t.size() + ".",
+			"A sandbox starts when something with this project’s key asks Differently for the template " + p.Template + ".",
+			"Idle capacity still costs money: the nodes are billed whether or not a sandbox is running. The runtime adds no charge of its own."}
+		sandboxes.Unknown = t.Missing
+		o.Parts = append(o.Parts, sandboxes, compute)
+		o.Details = append(o.Details, "The setup file records the template by name and what it is for. It maps no image, so nothing can start from it until you add one.")
+		return o
+	}
 	if p.Preset == "custom" {
 		var secrets []string
 		for _, svc := range []struct{ id, kind, how, summary string }{
