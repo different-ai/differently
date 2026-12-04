@@ -54,22 +54,53 @@ the one before; repeating a rung for reassurance adds nothing.
 | Rung | Command | Use it for |
 |---|---|---|
 | Package tests | `go test ./internal/adapters/opensandbox/` (or the package you changed) | Every change, while iterating |
-| CI locally | `make verify` | Before every push: gofmt, vet, tests with `-race`, the acceptance scenarios on the file and SQLite stores (`make test-stores`), the tests again with the experimental adapters (`make experimental`: build, vet and test with `-tags experimental_adapters`), SDK tests, Helm lint |
+| CI locally | `make verify` | Before every push: gofmt, vet, tests with `-race`, the acceptance scenarios on the file and SQLite stores (`make test-stores`), the experimental adapters (`make experimental`: build and vet everything with `-tags experimental_adapters`, and test the packages the tag changes), SDK tests, Helm lint |
 | Postgres store | `make test-postgres` (Docker, or `DIFFERENTLY_TEST_POSTGRES_URL` for a database you already run): the conformance suite and the server acceptance scenarios | Changes in `internal/store`, `internal/server` or `internal/scheduler` |
 | Recorded runtimes | part of `go test` (`TestReplayRecordings`) | Any OpenSandbox adapter change: real responses from the Docker and Kubernetes runtimes, no server |
 | Live adapter | `OPENSANDBOX_URL=… go test -tags live -run TestLiveOpenSandbox ./internal/adapters/opensandbox/`; for the managed providers `DAYTONA_API_KEY=… go test -tags live -run TestLiveDaytona ./internal/adapters/daytona/` and `FREESTYLE_API_KEY=… go test -tags live -run TestLiveFreestyle ./internal/adapters/freestyle/` (a few small sandboxes, all deleted) | A new OpenSandbox call or version; re-recording; any Daytona or Freestyle adapter change |
-| Real stack, local and in CI | `make e2e-prepare e2e-up e2e`; CI's `end-to-end (docker runtime)` job runs the same on every PR | Behaviour across the API, scheduler, store and a real OpenSandbox server on the Docker runtime |
-| The stack as users install it | `make compose-check-built` (the server image from the checkout) or `make compose-check` (the published image the file names); CI's `docker host stack` jobs run both on every PR | A change to `deploy/compose/compose.yaml`, to the server's config or start-up, or to the CLI commands [the guide](deploy/docker.md) uses |
-| The ingress on a cluster | `make ingress-check` (Docker, kind, helm, kubectl): a kind cluster, `differently cloud ingress`, then a chart reached over HTTP and HTTPS. CI's `ingress on a kind cluster` job runs it on every PR; the approve job does not wait for it yet | A change to `cmd/differently/install_ingress.go`, or a new Traefik or cert-manager version |
+| Real stack, local and in CI | `make e2e-prepare e2e-up e2e`; CI's `end-to-end (docker runtime)` job runs the same on every PR that is not [docs, console or SDK only](#what-ci-runs) | Behaviour across the API, scheduler, store and a real OpenSandbox server on the Docker runtime |
+| The stack as users install it | `make compose-check-built` (the server image from the checkout) or `make compose-check` (the published image the file names); CI's `docker host stack` jobs run both on the same PRs | A change to `deploy/compose/compose.yaml`, to the server's config or start-up, or to the CLI commands [the guide](deploy/docker.md) uses |
+| The ingress on a cluster | `make ingress-check` (Docker, kind, helm, kubectl): a kind cluster, `differently cloud ingress`, then a chart reached over HTTP and HTTPS. CI's `ingress on a kind cluster` job runs it on the same PRs; the approve job does not wait for it yet | A change to `cmd/differently/install_ingress.go`, or a new Traefik or cert-manager version |
 | Real stack, a real cluster | the e2e suite pointed at an install ([test/e2e](../test/e2e/README.md#run-against-another-deployment)) | Helm, NetworkPolicy, the Kubernetes and Fast Sandbox runtimes, upgrades |
 
-CI runs the first four on every PR, the real stack on the Docker runtime,
-and the stack as users install it. The live and cluster rungs, and the e2e suite on the Kubernetes and
+CI runs the first four, the real stack on the Docker runtime and the stack
+as users install it, on the PRs that can change them ([what CI runs](#what-ci-runs)). The live and cluster rungs, and the e2e suite on the Kubernetes and
 Fast Sandbox runtimes, need a server and are run by hand; record what ran,
 where and with which versions in
 [test/e2e/README.md](../test/e2e/README.md) and
 [test/opensandbox/README.md](../test/opensandbox/README.md), and say in the
 PR what did not run.
+
+### What CI runs
+
+A pull request into `pre-release` runs the jobs its changed paths need, so a
+PR waits only for what it could break. The `what changed` job reads the
+paths (`.github/scripts/changes.sh`) and the other jobs start from its
+answer:
+
+| The PR changes only | It runs |
+|---|---|
+| `console/` | `console` (typecheck, tests, both builds, the console image), CodeQL for JavaScript |
+| `docs/`, Markdown at the root, `site/` | nothing beyond the always-on jobs (`site.yml` builds the site; `site/` also gets CodeQL for JavaScript) |
+| `sdk/typescript/` or `sdk/python/` | that SDK's job, CodeQL for its language |
+| `cmd/differently/localconsole/`, `docs/guides/setup-file.md` | `go` (the tests) and `go (format, vet and cross-build)`: the local console is embedded in the CLI, and the guide's example is a test input |
+| anything else | everything |
+
+`vocabulary`, `dco sign-off` and, on PRs into `main`, `main accepts releases
+only` always run. A path the script does not name runs everything, so a new
+folder is checked until someone narrows it there. Pushes to `pre-release` and
+`main`, merge queues and PRs into `main` run everything, so the commit a
+merge makes is checked in full: a PR that skipped a job meets it there, before
+any release. CodeQL follows the same rule per language; the weekly run and PRs
+into `main`, whose ruleset requires the results, analyse every language.
+
+The `approve when CI passes` job counts a skipped job as passed, but not a
+failed or skipped `what changed`, which would otherwise skip everything. A
+release PR runs every job, so its approval still means everything passed.
+
+When you add a job, gate it on `needs.changes.outputs.full` unless you know
+which paths it covers, and add it to the approve job's `needs`. When you move
+files, check the script's rules still name them.
 
 On macOS, run Docker stacks from a checkout under your home folder: Colima
 shares only `$HOME` with its VM, so bind mounts from `/tmp` fail.
@@ -198,6 +229,7 @@ Self-hosting checklist for any change an operator will feel:
 | In `console/`, `npm run dev` answers 404 for `/v1/...` | Astro's `trailingSlash: 'always'` rejects paths without a slash before any Vite middleware runs | Leave `trailingSlash` unset in `console/astro.config.mjs` |
 | A PR shows no CI run at all | GitHub runs no `pull_request` workflows while a PR has merge conflicts | Merge `pre-release` in, resolve, push |
 | CodeQL reports `go/allocation-size-overflow` | `make([]byte, n+len(msg))` with an unbounded length | Check the size against a limit before allocating |
+| Most CI jobs on a PR show as skipped | The PR changes only paths `.github/scripts/changes.sh` narrows ([what CI runs](#what-ci-runs)) | Nothing; the push to `pre-release` runs them. A job that should run for those paths belongs in the script's rules |
 | `gh pr merge --auto` on a `pre-release` PR fails with "unstable status" | `pre-release` has no required checks, so there is nothing for auto-merge to wait for | Check the CI run, then merge |
 
 ## Releasing
