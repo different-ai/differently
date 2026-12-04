@@ -37,3 +37,10 @@ export async function runningByProject(read, projectId, pools = []) {
     query.set("cursor", nextCursor);
   }
 }
+
+export function activityLabel(activity, available) {
+  if (!available) return "Sandbox activity unavailable";
+  if (!activity) return "No running sandboxes";
+  const count = activity.count === 1 ? "1 running sandbox" : activity.count + " running sandboxes";
+  return count + " · " + [...activity.providers].sort().join(", ");
+}

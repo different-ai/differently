@@ -91,6 +91,7 @@ func readEnvironmentServices(file string, m *manifest.Manifest) *environmentPlan
 		var found bool
 		for _, t := range infra.Targets {
 			if t.Name == p.Target {
+				p.Location = t.Location
 				p.Context, p.Cloud, p.Account, p.Cluster = infra.infraContext(t), t.Cloud, t.Account, infra.Cluster.Name
 				found = true
 				break

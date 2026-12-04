@@ -26,14 +26,18 @@
 .btn:disabled, .btn-primary:disabled { opacity: .55; cursor: default; }
 :is(.btn, .btn-primary, .project-card, .choice-card):focus-visible, .choice-card:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-/* A status is a shape and words; the tone only adds color. */
-.status { display: inline-flex; align-items: baseline; gap: 6px; color: var(--muted); }
-.status::before { content: "○"; font-size: 12px; line-height: 1; }
+/* A status is a dot and words. Filled means there is something to say:
+   green for connected, amber for attention, red for failed. A hollow gray
+   ring means not available or not checked. The words carry the meaning. */
+.status { display: inline-flex; align-items: baseline; gap: 7px; color: var(--muted); }
+.status::before { content: ""; flex: none; align-self: center; box-sizing: border-box; width: 9px; height: 9px; border: 1.5px solid color-mix(in srgb, var(--muted) 70%, transparent); border-radius: 50%; }
 .status[data-tone=good] { color: var(--fg); }
-.status[data-tone=good]::before { content: "✓"; color: var(--accent); font-weight: 700; }
-.status[data-tone=warn]::before { content: "!"; color: var(--warn); font-weight: 700; }
-.status[data-tone=bad]::before { content: "✕"; color: var(--bad); font-weight: 700; }
-.status[data-tone=wait]::before { content: "…"; }
+.status[data-tone=good]::before { border-color: var(--good, #1a9f53); background: var(--good, #1a9f53); }
+.status[data-tone=warn]::before { border-color: var(--warn); background: var(--warn); }
+.status[data-tone=bad]::before { border-color: var(--bad); background: var(--bad); }
+.status[data-tone=wait]::before { border-style: dashed; animation: status-wait 1.6s linear infinite; }
+@keyframes status-wait { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .status[data-tone=wait]::before { animation: none; } }
 
 .mark { display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
 .mark img { display: block; width: 20px; height: 20px; object-fit: contain; }
@@ -132,7 +136,7 @@
 .choice-card .mark { grid-row: 1 / 3; }
 .choice-card strong { align-self: center; font-weight: 600; }
 .choice-card small { grid-column: 2; color: var(--muted); font-size: 13px; line-height: 1.45; }
-.choice-card .status { grid-column: 2; font-size: 12px; }
+.choice-card .status { grid-column: 2; font-size: 12px; font-weight: 400; }
 .choice-card:has(input:disabled) { opacity: .6; cursor: default; }
 a.choice-card { color: var(--fg); text-decoration: none; }
 

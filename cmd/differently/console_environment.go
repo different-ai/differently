@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -25,8 +26,10 @@ import (
 )
 
 type environmentRequest struct {
-	// Project is the Differently project the saved plan belongs to; optional.
-	Project      string `json:"project,omitempty"`
+	// ProjectID and Installation name the project a saved plan belongs to
+	// and the server it is on; both or neither.
+	ProjectID    string `json:"projectId,omitempty"`
+	Installation string `json:"installation,omitempty"`
 	Preset       string `json:"preset,omitempty"`
 	ChartDir     string `json:"chartDir,omitempty"`
 	Address      string `json:"address,omitempty"`
@@ -49,22 +52,25 @@ type environmentRequest struct {
 type environmentPlan struct {
 	// Outline says what the plan includes, worked out from the generated file.
 	Outline *planOutline `json:"outline,omitempty"`
-	// Project is the project the plan was saved for, once that is recorded.
-	Project   *planOwner `json:"project,omitempty"`
-	Preset    string     `json:"preset,omitempty"`
-	Database  string     `json:"database,omitempty"`
-	Cache     string     `json:"cache,omitempty"`
-	Address   string     `json:"address,omitempty"`
-	Computers bool       `json:"computers,omitempty"`
-	Target    string     `json:"target,omitempty"`
-	Cluster   string     `json:"cluster,omitempty"`
-	File      string     `json:"file"`
-	YAML      string     `json:"yaml,omitempty"`
-	Context   string     `json:"context"`
-	Namespace string     `json:"namespace"`
-	Version   string     `json:"version"`
-	Cloud     string     `json:"cloud,omitempty"`
-	Account   string     `json:"account,omitempty"`
+	// Project is the project recorded beside a saved plan, when it is read back.
+	Project *environmentProject `json:"project,omitempty"`
+	// project is the project a plan is being saved for.
+	project   *environmentProject
+	Location  string `json:"location,omitempty"`
+	Preset    string `json:"preset,omitempty"`
+	Database  string `json:"database,omitempty"`
+	Cache     string `json:"cache,omitempty"`
+	Address   string `json:"address,omitempty"`
+	Computers bool   `json:"computers,omitempty"`
+	Target    string `json:"target,omitempty"`
+	Cluster   string `json:"cluster,omitempty"`
+	File      string `json:"file"`
+	YAML      string `json:"yaml,omitempty"`
+	Context   string `json:"context"`
+	Namespace string `json:"namespace"`
+	Version   string `json:"version"`
+	Cloud     string `json:"cloud,omitempty"`
+	Account   string `json:"account,omitempty"`
 }
 
 func planEnvironment(req environmentRequest) (environmentPlan, error) {
@@ -94,6 +100,7 @@ func planEnvironment(req environmentRequest) (environmentPlan, error) {
 		if err != nil {
 			return p, err
 		}
+		p.Location = req.Location
 		p.Cloud, p.Account, p.Target, p.Cluster = req.Destination, req.Account, req.Destination, req.Name
 		p.Context = infra.infraContext(infra.Targets[0])
 	}
@@ -267,6 +274,16 @@ func (a *localConsole) saveEnvironment(p environmentPlan) error {
 		_ = os.RemoveAll(dir)
 		return err
 	}
+	if p.project != nil {
+		data, err := json.Marshal(p.project)
+		if err == nil {
+			err = os.WriteFile(filepath.Join(dir, environmentProjectFile), data, 0600)
+		}
+		if err != nil {
+			_ = os.RemoveAll(dir)
+			return err
+		}
+	}
 	inst, err := newInstallation(p.File, "init")
 	if err != nil {
 		return err
@@ -303,7 +320,17 @@ func savedEnvironment(file string) *environmentPlan {
 	if !ok {
 		return readEnvironmentServices(file, m)
 	}
-	p := environmentPlan{Preset: "openwork", File: file, Context: s.Context, Namespace: s.Namespace, Version: s.Version, Target: s.Target}
+	supply := func(role string) string {
+		need, ok := s.Needs[role]
+		if !ok {
+			return "off"
+		}
+		if need.Existing != "" {
+			return "existing"
+		}
+		return need.Provider
+	}
+	p := environmentPlan{Preset: "openwork", Database: supply("database"), Cache: supply("cache"), File: file, Context: s.Context, Namespace: s.Namespace, Version: s.Version, Target: s.Target}
 	switch {
 	case s.Description == "./stack.yaml" && s.Release == "oci://ghcr.io/different-ai/charts/openwork-ee":
 		desc, err := os.ReadFile(filepath.Join(filepath.Dir(manifest.RootFile(file)), "stack.yaml"))
@@ -330,7 +357,7 @@ func savedEnvironment(file string) *environmentPlan {
 		for _, t := range f.Targets {
 			if t.Name == s.Target {
 				p.Cluster = f.Cluster.Name
-				p.Cloud = t.Cloud
+				p.Cloud, p.Location = t.Cloud, t.Location
 				p.Account = t.Account
 				p.Context = f.infraContext(t)
 				break
@@ -384,7 +411,12 @@ func (a *localConsole) reviewEnvironmentCloud(w http.ResponseWriter, r *http.Req
 	plan = planInfraFiles(r.Context(), f, plan, infraFilesOptions{Dir: dir, Source: source})
 	var out bytes.Buffer
 	writeInfraPlan(&out, plan)
-	writeLocalJSON(w, map[string]string{"review": out.String()})
+	result := map[string]any{"review": out.String()}
+	if len(plan.Targets) == 1 {
+		result["problem"] = plan.Targets[0].Problem
+		result["actions"] = len(plan.Targets[0].Actions)
+	}
+	writeLocalJSON(w, result)
 }
 
 // A distribution can place a matching unpacked chart beside the CLI. Offer
@@ -402,6 +434,21 @@ func adjacentOpenWorkChart() string {
 }
 
 func (a *localConsole) environmentRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /local/projects/{id}/environments", func(w http.ResponseWriter, r *http.Request) {
+		project, err := a.environmentProject(r.Context(), r.PathValue("id"), r.URL.Query().Get("installation"))
+		if err != nil {
+			refuseJSON(w, 403, err.Error())
+			return
+		}
+		a.applyMu.Lock()
+		defer a.applyMu.Unlock()
+		items, err := projectEnvironments(project)
+		if err != nil {
+			refuseJSON(w, 500, "Could not read saved environment plans.")
+			return
+		}
+		writeLocalJSON(w, items)
+	})
 	mux.HandleFunc("GET /local/provider/setup", func(w http.ResponseWriter, r *http.Request) {
 		provider := r.URL.Query().Get("provider")
 		switch provider {
@@ -461,15 +508,15 @@ func (a *localConsole) environmentRoutes(mux *http.ServeMux) {
 				refuseJSON(w, 400, err.Error())
 				return
 			}
-			if action == "save" {
-				// Ask the server about the project before writing anything.
-				var owner *planOwner
-				if req.Project != "" {
-					if owner, err = a.projectOwner(r.Context(), req.Project); err != nil {
-						refuseJSON(w, 409, err.Error())
-						return
-					}
+			if req.ProjectID != "" || req.Installation != "" {
+				project, err := a.environmentProject(r.Context(), req.ProjectID, req.Installation)
+				if err != nil {
+					refuseJSON(w, 403, err.Error())
+					return
 				}
+				p.project = &project
+			}
+			if action == "save" {
 				a.applyMu.Lock()
 				defer a.applyMu.Unlock()
 				if err := a.saveEnvironment(p); err != nil {
@@ -480,13 +527,7 @@ func (a *localConsole) environmentRoutes(mux *http.ServeMux) {
 					refuseJSON(w, 409, err.Error())
 					return
 				}
-				if owner != nil {
-					if err := writePlanOwner(p.File, *owner); err != nil {
-						refuseJSON(w, 500, "the plan is saved at "+p.File+", but its project could not be recorded. It is listed with the setup files on this machine")
-						return
-					}
-					p.Project = owner
-				}
+				p.Project = p.project
 			}
 			writeLocalJSON(w, p)
 		})

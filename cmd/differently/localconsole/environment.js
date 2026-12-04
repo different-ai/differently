@@ -1,7 +1,7 @@
 // Project setup. New project and Add to project open the same flow: Start,
 // then Provider, Configuration and Review. What a plan includes is always the
 // server's outline of the setup file it would write, never a list kept here.
-import { button, connectionReading, icon, link, mark, outlineView, planCard, planStage, projectHref, providerNames, status } from "./cards.js";
+import { button, connectionReading, icon, link, mark, outlineView, planCard, planHref, planStage, projectHref, providerNames, signInButton, status } from "./cards.js";
 import { el } from "./local-dom.js";
 
 const $ = id => document.getElementById(id);
@@ -57,7 +57,7 @@ function request() {
   const computers = advanced && field("computers").checked;
   const runner = computers ? Object.fromEntries(["model", "protocol", "organization", "sandboxURL", "template"].map(key => [key, value(key)])) : {};
   return {
-    project: project?.id || "", name: value("name"), preset: custom ? "custom" : "openwork", destination, ...runner, computers,
+    ...(project ? { projectId: project.id, installation: server?.installation || "" } : {}), name: value("name"), preset: custom ? "custom" : "openwork", destination, ...runner, computers,
     chartDir: advanced ? value("chartDir") : "", address: advanced ? value("address") : "",
     context: destination === "context" ? value("context") : "",
     account: destination === "context" ? "" : value("account"), location: destination === "context" ? "" : value("location"),
@@ -185,6 +185,8 @@ async function checkAccess() {
     try {
       const { state } = await call("/local/connections/check", { provider: "aws" });
       if (!current()) return;
+      connectionStates = { ...connectionStates, aws: state };
+      showConnections();
       const reading = connectionReading("aws", state);
       box.replaceChildren(status(reading.tone, reading.text));
       if (state !== "verified") box.append(el("p", "You can keep planning. To deploy, sign in with the AWS CLI (for IAM Identity Center, aws sso login), then check again."), again());
@@ -198,6 +200,8 @@ async function checkAccess() {
     $("accounts").replaceChildren(...(host.accounts || []).map(entry => new Option(entry.name || entry.id, entry.id)));
     if (!field("account").value && host.account) { field("account").value = host.account; remember(); }
     box.replaceChildren();
+    connectionStates = { ...connectionStates, [destination]: !host.installed ? "missing" : !host.signedIn || host.signInExpired ? "no-account" : host.ready ? "verified" : "selected" };
+    showConnections();
     if (!host.installed) {
       box.append(status("idle", `CLI not installed (${cli[destination]})`), el("p", "You can keep planning. Deploying needs the CLI on this machine."), link("View setup steps", "/#machine", "btn btn-small"));
       return;
@@ -331,10 +335,10 @@ function showSaved(plan, focus = true) {
   form.hidden = true; $("progress").hidden = true;
   say("");
   plan.name ||= plan.file.split(/[\\/]/).at(-2);
-  const owner = plan.project;
-  project = owner ? { id: owner.id, name: owner.name } : undefined;
+  // The project's name comes from the server now, not from when the plan was saved.
+  const owner = plan.project && project?.id === plan.project.projectId ? project : undefined;
   $("title").textContent = owner ? owner.name : plan.name;
-  $("subtitle").textContent = owner ? "Project" : "Saved on this machine. No project is recorded for this plan.";
+  $("subtitle").textContent = owner ? "Project" : plan.project ? "Saved for a project this console can’t read right now." : "Saved on this machine. No project is recorded for this plan.";
   $("back").textContent = owner ? "← " + owner.name : "← Summary";
   $("back").href = owner ? projectHref(owner.id) : "/#summary";
   document.title = plan.name + " · Differently";
@@ -355,9 +359,16 @@ function showSaved(plan, focus = true) {
       if (stage === "infrastructure") {
         result.replaceChildren(el("p", "Reading this target and preparing the infrastructure plan…"));
         const review = await call("/local/environment/cloud-review", { file: plan.file, target: plan.target });
+        const raw = el("details");
+        raw.append(el("summary", "View the full infrastructure review"), el("pre", review.review));
         const how = el("details");
-        how.append(el("summary", "Apply from your terminal"), el("pre", "differently cloud apply --yes -f " + quote(plan.file)));
-        result.replaceChildren(el("p", "This is what creating the infrastructure would change. Nothing has been created. Your cloud bills for these resources once you apply."), el("pre", review.review), how);
+        how.append(el("summary", "Create it from your terminal"), el("pre", "differently cloud apply --yes -f " + quote(plan.file)));
+        const count = Number.isInteger(review.actions) ? (review.actions === 1 ? "1 change" : review.actions + " changes") + " to review. " : "";
+        const expired = review.problem && /sign in|log ?in|reauth/i.test(review.problem) && ["gcp", "azure"].includes(plan.cloud);
+        result.replaceChildren(el("strong", expired ? `Sign in to ${providerNames[plan.cloud]} to review this cluster.` : review.problem ? "The infrastructure review needs attention" : "Infrastructure review complete"),
+          el("p", review.problem || count + "Nothing has been created. Your cloud bills for these resources once you apply them."));
+        if (expired) result.append(signInButton(plan.cloud, act));
+        result.append(raw, how);
       } else if (!custom) {
         location.assign("/#stacks");
       } else {
@@ -399,7 +410,7 @@ function showSaved(plan, focus = true) {
   }
   if (plan.cloud) {
     const providers = ["azure", "gcp"].includes(plan.cloud)
-      ? link("Connect the runtime as a pool", "/install.html?" + new URLSearchParams({ cloud: plan.cloud, account: plan.account, cluster: plan.cluster }))
+      ? link("Connect the runtime as a pool", "/install.html?" + new URLSearchParams({ cloud: plan.cloud, account: plan.account, cluster: plan.cluster, ...(plan.project ? { project: plan.project.projectId, installation: plan.project.installation } : {}) }))
       : link("Set up Differently on EKS", "https://different-ai.github.io/differently/docs/deploy/aws/#4-install-differently");
     details.append(el("h4", "Sandbox capacity"), el("p", "The new cluster’s runtime takes sandboxes once it is connected to Differently as a pool."), providers);
   }
@@ -466,7 +477,8 @@ form.addEventListener("submit", async event => {
       say("Saving your plan…");
       const plan = await call("/local/environment/save", request());
       try { sessionStorage.removeItem(draftKey()); } catch { /* Already gone. */ }
-      history.replaceState(null, "", "?" + new URLSearchParams({ plan: plan.file }));
+      plan.name = plan.file.split(/[\\/]/).at(-2);
+      history.replaceState(null, "", planHref(plan));
       showSaved(plan);
     }
   } catch (e) {
@@ -480,15 +492,41 @@ form.addEventListener("submit", async event => {
     } else say(e.message);
   } finally { busy = false; if (at !== "saved") controls(); }
 });
+// Enter continues from the step on screen. The form's first submit button
+// belongs to the first step, so the browser's own rule would do nothing.
+form.addEventListener("keydown", event => {
+  if (event.key !== "Enter" || !event.target.matches("input:not([type=checkbox], [type=radio])")) return;
+  event.preventDefault();
+  panels[at]?.querySelector('button[type="submit"]')?.click();
+});
 for (const back of form.querySelectorAll("[data-back]")) {
   back.onclick = () => go(at === "sandboxes" ? "start" : order[order.indexOf(at) - 1]);
 }
 for (const slot of form.querySelectorAll("[data-icon]")) slot.append(icon(slot.dataset.icon));
 
+// A saved plan is named by its file, or by its name within a project.
+async function openPlan(named, id) {
+  let file = named;
+  if (!/[\\/]/.test(named)) {
+    const { plans } = await call("/local/projects/plans");
+    file = plans.find(p => p.name === named && (!id || p.project?.projectId === id))?.file;
+    if (!file) throw new Error("This saved plan is no longer on this machine.");
+  }
+  const plan = await call("/local/projects/plan-open", { file });
+  if (plan.project) {
+    try {
+      const found = await call("/v1/projects/" + encodeURIComponent(plan.project.projectId));
+      const version = await call("/version");
+      if (version.installation === plan.project.installation) project = { id: found.id, name: found.name };
+    } catch { /* Shown without its project. */ }
+  }
+  showSaved(plan, false);
+}
+
 async function open() {
   const planFile = query.get("plan");
   if (planFile) {
-    try { showSaved(await call("/local/projects/plan-open", { file: planFile }), false); }
+    try { await openPlan(planFile, query.get("project")); }
     catch (e) {
       form.hidden = true; $("progress").hidden = true;
       $("title").textContent = "This plan couldn’t be opened";
@@ -506,7 +544,7 @@ async function open() {
   }
   // Returning with nothing chosen resumes the plan that is open, as before.
   if (!id && !query.has("new") && !query.has("destination") && !query.has("start") && local?.saved && !sessionStorage.getItem(draftKey())) {
-    showSaved(local.saved, false);
+    await openPlan(local.saved.file);
     return;
   }
   let resume = restore();

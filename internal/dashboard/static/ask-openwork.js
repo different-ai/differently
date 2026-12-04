@@ -97,6 +97,7 @@ function screenFacts(screen, doc) {
 
 const stepQuestions = {
   Start: "Which way of starting fits what I want to run?",
+  "Saved plan": "How do I review this plan and deploy it when I’m ready?",
   Provider: "Which provider fits what I want to run?",
   Configuration: "What does each choice add to the plan, and which choices does my cloud bill for?",
   Connection: "How can I check my CLI sign-in or continue with a plan?",
@@ -106,6 +107,7 @@ const stepQuestions = {
 };
 
 export function setupStep(doc) {
+  if (doc.querySelector("#saved")?.hidden === false) return "Saved plan";
   const label = doc.querySelector('#install-steps [aria-current="step"], .environment .progress [aria-current="step"]')?.textContent.trim();
   return Object.hasOwn(stepQuestions, label) ? label : undefined;
 }

@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -17,22 +15,12 @@ import (
 
 	"github.com/different-ai/differently/internal/manifest"
 	"github.com/different-ai/differently/pkg/api"
-	"github.com/different-ai/differently/pkg/client"
 )
 
 // A project is an organization's project on the server. A plan is a setup
 // file the console wrote on this machine. The console says a project owns a
-// plan only when it recorded that itself at save time, for a project the
-// server confirmed; every other setup file is listed apart, unowned.
-
-// planOwner is the project a plan was saved for.
-type planOwner struct {
-	// Server is the server's installation ID, or its address when it has none.
-	Server string `json:"server"`
-	ID     string `json:"id"`
-	// Name is the project's name when the plan was saved.
-	Name string `json:"name"`
-}
+// plan only when it recorded that itself at save time, beside the plan, for a
+// project the server confirmed; every other setup file is listed apart.
 
 // savedPlan is one plan on this machine, as the Summary and a project show it.
 type savedPlan struct {
@@ -53,94 +41,29 @@ type planList struct {
 	SetupFiles []string `json:"setupFiles"`
 }
 
-func planOwnerPath(file string) string {
-	sum := sha256.Sum256([]byte(filepath.Clean(file)))
-	return filepath.Join(differentlyHome(), "plan-projects", hex.EncodeToString(sum[:])+".json")
-}
-
-func readPlanOwner(file string) *planOwner {
-	var rec struct {
-		File string `json:"file"`
-		planOwner
-	}
-	data, err := os.ReadFile(planOwnerPath(file))
-	if err != nil || json.Unmarshal(data, &rec) != nil || rec.File != filepath.Clean(file) || rec.ID == "" || rec.Server == "" {
+// planProject reads the project recorded beside a saved plan.
+func planProject(file string) *environmentProject {
+	var owner environmentProject
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(file), environmentProjectFile))
+	if err != nil || json.Unmarshal(data, &owner) != nil || owner.ProjectID == "" || owner.Installation == "" {
 		return nil
 	}
-	return &rec.planOwner
+	return &owner
 }
 
-func writePlanOwner(file string, owner planOwner) error {
-	path := planOwnerPath(file)
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
-	}
-	data, err := json.Marshal(struct {
-		File string `json:"file"`
-		planOwner
-	}{filepath.Clean(file), owner})
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".owner-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err = tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err = tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
-}
-
-// serverIdentity names the server the console talks to, "" when it does not
-// answer. A plan saved for a project on another server is not this one's.
+// serverIdentity is the installation ID of the server the console talks to,
+// "" when it does not answer. A plan saved for a project on another server is
+// not this one's.
 func (a *localConsole) serverIdentity(ctx context.Context) string {
-	upstream := a.connection()
-	if upstream.URL == "" {
-		return ""
-	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	c := client.New(upstream.URL, upstream.APIKey)
+	c := a.client()
 	c.Retries = 0
 	var v api.VersionInfo
 	if err := c.Do(ctx, "GET", "/version", nil, &v); err != nil {
 		return ""
 	}
-	if v.Installation != "" {
-		return v.Installation
-	}
-	return upstream.URL
-}
-
-var projectIDForm = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
-
-// projectOwner asks the server for the project with the CLI's key, so a plan
-// is only ever recorded for a project that key can see.
-func (a *localConsole) projectOwner(ctx context.Context, id string) (*planOwner, error) {
-	missing := errors.New("this project is not visible to the saved key. Return to Projects and choose one")
-	if !projectIDForm.MatchString(id) {
-		return nil, missing
-	}
-	server := a.serverIdentity(ctx)
-	if server == "" {
-		return nil, errors.New("the Differently server does not answer, so the plan cannot be saved to a project. Start the server and try again")
-	}
-	upstream := a.connection()
-	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
-	defer cancel()
-	c := client.New(upstream.URL, upstream.APIKey)
-	c.Retries = 0
-	var p api.Project
-	if err := c.Do(ctx, "GET", "/v1/projects/"+id, nil, &p); err != nil || p.ID != id {
-		return nil, missing
-	}
-	return &planOwner{Server: server, ID: p.ID, Name: p.Name}, nil
+	return v.Installation
 }
 
 // describeSaved reads a plan back from its files: the outline comes from the
@@ -153,7 +76,7 @@ func describeSaved(file string) *environmentPlan {
 	if m, err := manifest.Load(file); err == nil {
 		p.Outline = outlinePlan(*p, m)
 	}
-	p.Project = readPlanOwner(file)
+	p.Project = planProject(file)
 	return p
 }
 
@@ -194,7 +117,7 @@ func (a *localConsole) planList(ctx context.Context) planList {
 		}
 		p.YAML = ""
 		plan := savedPlan{environmentPlan: *p, Name: filepath.Base(filepath.Dir(file)), Open: open != "" && filepath.Clean(open) == file}
-		plan.Owned = p.Project != nil && out.Server != "" && p.Project.Server == out.Server
+		plan.Owned = p.Project != nil && out.Server != "" && p.Project.Installation == out.Server
 		if fi, err := os.Stat(file); err == nil {
 			plan.SavedAt = fi.ModTime()
 		}

@@ -199,9 +199,9 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest) *planOutline {
 		switch n.How {
 		case chart.Container:
 			part.State = "In the cluster"
-			part.Summary = "One password-protected " + product + " run by Differently in the namespace " + dep.Namespace + ", kept in memory."
+			part.Summary = "One password-protected " + product + " deployed by Differently in the namespace " + dep.Namespace + ", kept in memory."
 			if n.Type != "redis" {
-				part.Summary = "One " + product + " pod with a 10 GiB volume, run by Differently in the namespace " + dep.Namespace + ". Sized for evaluation: no backups."
+				part.Summary = "One " + product + " pod with a 10 GiB volume, deployed by Differently in the namespace " + dep.Namespace + ". Sized for evaluation: no backups."
 			}
 			sources[n.Name] = "the password Differently generates for the in-cluster service, kept in that service’s own Secret, openwork-" + n.Name
 		case chart.Managed:
@@ -225,8 +225,11 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest) *planOutline {
 		for _, k := range secret.Keys {
 			switch {
 			case k.From == chart.FromNeed && sources[k.Need] != "":
-				o.Connections = append(o.Connections, planConnection{From: app.Title, To: titles[k.Need],
-					Summary: app.Title + " uses the " + titles[k.Need] + "."})
+				use := "keeps its data there"
+				if strings.HasSuffix(titles[k.Need], "cache") {
+					use = "uses it as its cache"
+				}
+				o.Connections = append(o.Connections, planConnection{From: app.Title, To: titles[k.Need], Summary: use})
 				o.Details = append(o.Details, fmt.Sprintf("%s reads %s from the Kubernetes Secret %s. Differently writes that key from %s. No other workload receives it.",
 					app.Title, k.Key, secret.Name, sources[k.Need]))
 			case k.From == chart.FromNeed || k.From == chart.Empty:
@@ -240,6 +243,16 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest) *planOutline {
 			}
 		}
 	}
+	// The database first, as in the parts above.
+	slices.SortStableFunc(o.Connections, func(a, b planConnection) int {
+		rank := func(c planConnection) int {
+			if strings.HasSuffix(c.To, "cache") {
+				return 1
+			}
+			return 0
+		}
+		return rank(a) - rank(b)
+	})
 	if len(generated) > 0 {
 		o.Details = append(o.Details, fmt.Sprintf("Differently generates %s once and keeps them in the Secret %s. Only the OpenWork release reads that Secret.",
 			strings.Join(generated, ", "), dep.Secret))

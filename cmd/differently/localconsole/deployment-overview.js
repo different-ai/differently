@@ -1,14 +1,16 @@
-import { el, json } from "./local-dom.js";
+import { el, glyph, json } from "./local-dom.js";
 import { componentStatus, deploymentStatus, monthlyEstimate } from "./deployment-readings.js";
 
 function link(text, href) {
   return Object.assign(el("a", text), {href});
 }
 
-function metric(title) {
+function metric(title, mark) {
   const card = el("div", "", "deployment-metric");
   const value = el("dd"), detail = el("dd", "", "metric-detail");
-  card.append(el("dt", title), value, detail);
+  const label = el("dt");
+  label.append(glyph(mark), el("span", title));
+  card.append(label, value, detail);
   return {card, value, detail};
 }
 
@@ -92,21 +94,21 @@ export async function showDeployment(panel) {
   if (!body.isConnected) return;
   const heading = el("div", "", "deployment-heading");
   const title = el("div");
-  title.append(el("h2", inventory.installation || "Deployment overview"));
-  if (inventory.file && inventory.installation) title.append(el("p", "Selected deployment"));
-  heading.append(title, link("Open setup file", "/#installation"));
+  title.append(el("small", "Deployment"), el("h2", inventory.installation || (inventory.components.length ? "Local installation" : "No setup selected")));
+  heading.append(glyph("server"), title, link(inventory.file ? "View setup" : "Open setup", "/#installation"));
   body.replaceChildren(heading);
   body.dataset.components = inventory.components.length;
   body.dataset.priced = "0";
   if (!inventory.components.length) {
-    const msg = inventory.file ? "This setup file has no deployment components." : "Open an existing setup to see its components, status and expected cost.";
+    const msg = inventory.file ? "No components in this setup." : "Open a setup file to see its services here.";
     body.append(el("p", msg));
     return;
   }
   const metrics = el("dl", "", "deployment-metrics");
-  const components = metric("Components"), releases = metric("Deployment status"), cost = metric("Expected monthly cost");
+  const components = metric("Components", "box"), releases = metric("Release status", "pulse"), cost = metric("Monthly estimate", "chart");
   components.value.textContent = inventory.components.length;
-  components.detail.textContent = inventory.file ? "In the selected setup" : "From this installation";
+  const names = inventory.components.map(component => component.name);
+  components.detail.textContent = names.slice(0, 2).join(", ") + (names.length > 2 ? " +" + (names.length - 2) : "");
   metrics.append(components.card, releases.card, cost.card);
   body.append(metrics);
 
@@ -147,11 +149,13 @@ export async function showDeployment(panel) {
       price.textContent = component.estimate ? component.estimate.currency + " " + Number(component.estimate.monthly).toLocaleString(undefined, {minimumFractionDigits:2, maximumFractionDigits:2}) : "Unpriced";
     });
   }
-  body.append(table);
+  const componentsView = el("details", "", "component-details");
+  componentsView.append(el("summary", "Component details"), table);
+  body.append(componentsView);
   function updatePrices() {
     body.dataset.priced = inventory.components.filter(c => c.estimate).length;
     const quote = monthlyEstimate(inventory.components);
-    cost.value.textContent = quote.value;
+    cost.value.textContent = quote.value === "Unpriced" ? "No estimate" : quote.value;
     cost.detail.textContent = quote.detail;
     amounts.forEach(draw => draw());
   }
@@ -161,10 +165,10 @@ export async function showDeployment(panel) {
     targets.append(el("summary", "Cloud targets"));
     for (const target of inventory.targets) targets.append(el("p", target));
     targets.append(link("Inspect cloud resources", "/#cloud"));
-    body.append(targets);
+    componentsView.append(targets);
   }
   if (inventory.estimatesUnavailable) body.append(el("p", "Some saved estimates could not be read. Re-enter them to restore the total."));
-  if (inventory.scope) body.append(estimatesForm(inventory, updatePrices));
+  if (inventory.scope) componentsView.append(estimatesForm(inventory, updatePrices));
 
   function updateReleases() {
     const status = deploymentStatus(checks.values());

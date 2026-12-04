@@ -73,7 +73,8 @@ export function setupHref(project, extra) {
   if (project) query.set("project", project); else query.set("new", "1");
   return "/environment.html?" + query;
 }
-export const planHref = plan => "/environment.html?" + new URLSearchParams({ plan: plan.file });
+// A project's plan is named by the project and the plan; a plan nothing owns, by its file.
+export const planHref = plan => "/environment.html?" + new URLSearchParams(plan.project ? { project: plan.project.projectId, plan: plan.name } : { plan: plan.file });
 
 // What a plan includes, from the outline the server works out of the setup file.
 export function outlineView(outline, { connections = true } = {}) {
@@ -132,7 +133,7 @@ export function planFacts(plan, observation) {
   if (!observation) return facts;
   const unknown = {
     "no-tools": "Couldn’t check: kubectl and helm are needed to read the cluster",
-    "no-context": plan.cloud ? "Not deployed from this machine: the planned cluster has no connection here yet" : "Couldn’t check: kubectl has no context named " + plan.context + " on this machine",
+    "no-context": plan.cloud ? "Not deployed: this machine has no connection to the planned cluster yet" : "Couldn’t check: kubectl has no context named " + plan.context + " on this machine",
     unreachable: observation.signIn ? "Couldn’t check: sign-in needed" : "Couldn’t check: " + where + " did not answer",
   }[observation.reason];
   if (observation.deployment === "unknown") {

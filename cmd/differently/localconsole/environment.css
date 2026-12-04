@@ -23,7 +23,7 @@
 .environment #name-fields { margin-bottom: 20px; }
 .environment #name-fields label:first-child { margin-top: 0; }
 .environment .choice-grid { margin: 0 0 4px; }
-.environment .choice-card { margin: 0; }
+.environment .choice-card { margin: 0; font-weight: 400; }
 .environment .choice-card .mark svg { width: 18px; height: 18px; }
 .choice-card [data-connection] { grid-column: 2; font-size: 12px; }
 .choice-card [data-connection]:empty { display: none; }

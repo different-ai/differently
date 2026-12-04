@@ -165,7 +165,7 @@ export async function readProjects(server) {
   ]);
   const projects = items.sort((a, b) => (activity?.get(b.id)?.count || 0) - (activity?.get(a.id)?.count || 0) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   const known = new Set(projects.map(p => p.id));
-  const owned = plan => plan.owned && known.has(plan.project.id);
+  const owned = plan => plan.owned && known.has(plan.project.projectId);
   return { projects, activity, plans: saved.plans.filter(owned), loose: saved.plans.filter(p => !owned(p)), setupFiles: saved.setupFiles };
 }
 
@@ -173,7 +173,7 @@ export function projectGrid({ projects, activity, plans }) {
   const grid = el("ul", "", "project-grid");
   for (const project of projects) {
     const item = el("li");
-    item.append(projectCard(project, activity, plans.filter(p => p.project.id === project.id)));
+    item.append(projectCard(project, activity, plans.filter(p => p.project.projectId === project.id)));
     grid.append(item);
   }
   return grid;

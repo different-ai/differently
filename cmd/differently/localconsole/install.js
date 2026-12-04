@@ -1225,13 +1225,22 @@ showInstallStep(0, false);
 try {
   const query = new URLSearchParams(location.search);
   const pickedCloud = ["azure", "gcp"].includes(query.get("cloud"));
+  if (query.get("project") && query.get("installation")) {
+    const crumb = document.querySelector(".ask-bar .crumb");
+    const back = document.createElement("a");
+    back.href = "/#projects?" + new URLSearchParams({project:query.get("project")});
+    back.textContent = "Back to project";
+    crumb.replaceChildren(back, " / Set up providers");
+  }
   const fromPlanner = pickedCloud && query.has("cluster");
   const provider = ["opensandbox","daytona","freestyle"].includes(query.get("provider")) ? query.get("provider") : "";
   const saved = provider ? {execution:provider, cloud:provider === "opensandbox" ? "azure" : "existing"} : pickedCloud ? {cloud:query.get("cloud"), account:query.get("account") || ""} :
     query.get("intent") === "sandboxes" ? {} : JSON.parse(localStorage.getItem("dly-install-plan") || "{}");
   if (fromPlanner) {
     plannedCluster = query.get("cluster") || "";
-    document.getElementById("return-environment").hidden = false;
+    const back = document.getElementById("return-environment");
+    back.hidden = false;
+    if (query.get("project")) back.querySelector("a").href = "/environment.html?" + new URLSearchParams({project:query.get("project"), installation:query.get("installation"), plan:plannedCluster});
   }
   for (const [name, value] of Object.entries(saved)) {
     if (name === "cloud" || name === "execution") {

@@ -4,7 +4,7 @@ import { hasScope } from "/dashboard/navigation.js";
 import { button, iconMark, link, planCard, setupHref } from "./cards.js";
 import { canCreate, firstProject, looseFiles, projectGrid, readProjects, serverMessage } from "./home.js";
 import { el, json } from "./local-dom.js";
-import { placementProvider, runningByProject } from "./project-activity.js";
+import { activityLabel, placementProvider, runningByProject } from "./project-activity.js";
 
 // The three ways to start, in the words project setup uses.
 export const starts = [
@@ -12,13 +12,6 @@ export const starts = [
   ["openwork", "Self-host OpenWork", "Start with an editable preset for an OpenWork server and its supporting services.", "app"],
   ["custom", "Custom environment", "Choose individual services, such as a database or cache, for your own application.", "database"],
 ];
-
-function activityLine(activity, known) {
-  if (!known) return "Sandbox activity unavailable";
-  if (!activity) return "No running sandboxes";
-  const count = activity.count === 1 ? "1 running sandbox" : activity.count + " running sandboxes";
-  return count + " · " + [...activity.providers].sort().join(", ");
-}
 
 function sandboxList(project, pools) {
   const poolByName = new Map(pools.map(p => [p.pool, p]));
@@ -111,11 +104,11 @@ async function showProject(root, server, id, view) {
   const running = activity?.get(id);
   const head = el("div", "", "ph-head");
   const title = el("div");
-  title.append(el("h1", project.name), el("p", activityLine(running, activity !== null)));
+  title.append(el("h1", project.name), el("p", activityLabel(running, activity !== null)));
   head.append(title, link("Add to project", setupHref(id), "btn-primary"));
   root.append(head);
 
-  const plans = saved.plans.filter(p => p.owned && p.project.id === id);
+  const plans = saved.plans.filter(p => p.owned && p.project.projectId === id);
   const section = el("section", "", "ph-section");
   section.dataset.section = "plans";
   if (plans.length) {
