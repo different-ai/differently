@@ -1,0 +1,1111 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/different-ai/differently/internal/chart"
+	"github.com/different-ai/differently/internal/manifest"
+	"github.com/different-ai/differently/internal/needs"
+)
+
+// The project page answers, for one project and one of its environments:
+// what it is for, what deploying creates or reuses, whether it is running,
+// what it costs, and what happened. An environment is a plan the console
+// saved for the project. Every answer comes from the setup file, from a
+// read-only look at the cluster, or from the record this file keeps beside
+// the plan. What none of them can say is named, never guessed.
+
+// pageCost is what one component adds to the monthly estimate.
+type pageCost struct {
+	Monthly  string `json:"monthly,omitempty"`
+	Currency string `json:"currency,omitempty"`
+	Quantity string `json:"quantity,omitempty"`
+	Rate     string `json:"rate,omitempty"`
+	Basis    string `json:"basis,omitempty"`
+	// Included says why the component adds no charge of its own.
+	Included string `json:"included,omitempty"`
+	// Missing names the price that is not known.
+	Missing string `json:"missing,omitempty"`
+}
+
+// pageState is an observed state in words, with the tone of its dot.
+type pageState struct {
+	Tone string `json:"tone"`
+	Text string `json:"text"`
+}
+
+type planWorkload struct {
+	Kind    string `json:"kind"`
+	Name    string `json:"name"`
+	Ready   int    `json:"ready"`
+	Desired int    `json:"desired"`
+	// instance and app are the workload's standard labels.
+	instance, app string
+}
+
+type pageComponent struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	// Group is apps, sandboxes, databases, caches or infrastructure.
+	Group string `json:"group"`
+	// Purpose is what the component does for this project.
+	Purpose string `json:"purpose"`
+	// Supply is create, shared or existing; SupplyText says it in words.
+	Supply     string         `json:"supply"`
+	SupplyText string         `json:"supplyText"`
+	Where      string         `json:"where"`
+	State      pageState      `json:"state"`
+	Notes      []string       `json:"notes"`
+	Unknown    []string       `json:"unknown"`
+	Cost       pageCost       `json:"cost"`
+	Workloads  []planWorkload `json:"workloads"`
+}
+
+// pageRevision is one revision of the release, as Helm records it.
+type pageRevision struct {
+	Revision    int       `json:"revision"`
+	Updated     time.Time `json:"updated,omitzero"`
+	Status      string    `json:"status"`
+	Chart       string    `json:"chart,omitempty"`
+	AppVersion  string    `json:"appVersion,omitempty"`
+	Description string    `json:"description,omitempty"`
+}
+
+// lastObservation is the last look at the cluster that got an answer.
+type lastObservation struct {
+	At         time.Time `json:"at"`
+	Deployment string    `json:"deployment"`
+	Ready      int       `json:"ready"`
+	Desired    int       `json:"desired"`
+	Revision   int       `json:"revision,omitempty"`
+}
+
+type pageStatus struct {
+	planObservation
+	Headline pageState `json:"headline"`
+	At       time.Time `json:"at"`
+	// LastSeen is set when this look got no answer and an earlier one did.
+	LastSeen *lastObservation `json:"lastSeen,omitempty"`
+	Release  string           `json:"release"`
+	// Latest is the newest revision; Running is the newest one Helm still
+	// reports deployed, which stays the running release when a later one fails.
+	Latest    *pageRevision  `json:"latest,omitempty"`
+	Running   *pageRevision  `json:"running,omitempty"`
+	Revisions []pageRevision `json:"revisions"`
+	// runtime is installed or absent, when the plan puts a sandbox runtime
+	// on the cluster and the cluster said which.
+	runtime string
+}
+
+type costTotal struct {
+	Monthly  string `json:"monthly"`
+	Currency string `json:"currency"`
+	// Missing names each component with no price: the total is a subtotal.
+	Missing []string `json:"missing"`
+}
+
+type costRow struct {
+	ID       string    `json:"id"`
+	Title    string    `json:"title"`
+	Proposed pageCost  `json:"proposed"`
+	Deployed *pageCost `json:"deployed,omitempty"`
+	// Delta is the signed monthly difference, proposed minus deployed.
+	Delta string `json:"delta,omitempty"`
+	// Change says what changed in the plan for this component.
+	Change string `json:"change,omitempty"`
+}
+
+type costAlternative struct {
+	Cloud   string    `json:"cloud"`
+	Title   string    `json:"title"`
+	Region  string    `json:"region"`
+	Current bool      `json:"current,omitempty"`
+	Total   costTotal `json:"total"`
+	Rows    []costRow `json:"rows"`
+}
+
+type pageCosts struct {
+	Proposed costTotal `json:"proposed"`
+	// Deployed is the estimate of the plan as it was saved when the running
+	// release was first seen deployed. Nil when nothing is running.
+	Deployed     *costTotal        `json:"deployed,omitempty"`
+	DeployedNote string            `json:"deployedNote"`
+	Difference   string            `json:"difference,omitempty"`
+	Rows         []costRow         `json:"rows"`
+	Alternatives []costAlternative `json:"alternatives"`
+	Note         string            `json:"note"`
+}
+
+type pageEnvironment struct {
+	Name     string `json:"name"`
+	Title    string `json:"title"`
+	Where    string `json:"where"`
+	Provider string `json:"provider"`
+	File     string `json:"file"`
+	Next     string `json:"next"`
+}
+
+type projectPage struct {
+	Environments []pageEnvironment `json:"environments"`
+	Environment  *pageEnvironment  `json:"environment,omitempty"`
+	// Summary says what the project is for, from the setup file.
+	Summary    string          `json:"summary,omitempty"`
+	Components []pageComponent `json:"components"`
+	Status     *pageStatus     `json:"status,omitempty"`
+	Costs      *pageCosts      `json:"costs,omitempty"`
+	Activity   []activityEvent `json:"activity"`
+}
+
+// --- What the plan deploys.
+
+var supplyWords = map[string]string{
+	"create":   "Creates it",
+	"shared":   "Runs it on shared infrastructure: the cluster’s nodes",
+	"existing": "Connects to one that already exists",
+}
+
+func partPurpose(preset string, part planPart) string {
+	own := preset == "custom"
+	switch {
+	case part.ID == "app":
+		return "The application people sign in to: the web app and the API behind it."
+	case part.ID == "compute":
+		return "The machines everything in this plan runs on."
+	case part.ID == "sandboxes":
+		return "Runs the sandboxes this project starts for jobs."
+	case part.Group == "caches" && own:
+		return "A cache for your own application."
+	case part.Group == "caches":
+		return "The application’s cache: it speeds requests up and holds nothing that cannot be rebuilt."
+	case own:
+		return "A database for your own application."
+	}
+	return "Stores the application’s data: accounts, workspaces and their history."
+}
+
+// planSummary says what the project is for, from the parts of its plan.
+func planSummary(o *planOutline) string {
+	var app, db, cache *planPart
+	sandboxes := false
+	for i := range o.Parts {
+		part := &o.Parts[i]
+		switch {
+		case part.Off:
+		case part.ID == "app":
+			app = part
+		case part.ID == "sandboxes":
+			sandboxes = true
+		case part.Group == "databases":
+			db = part
+		case part.Group == "caches":
+			cache = part
+		}
+	}
+	product := func(part *planPart) string {
+		return strings.TrimSuffix(strings.TrimSuffix(part.Title, " database"), " cache")
+	}
+	var does []string
+	if sandboxes {
+		does = append(does, "starts sandboxes for jobs")
+	}
+	if db != nil {
+		does = append(does, "stores application data in "+product(db))
+	}
+	if cache != nil {
+		does = append(does, "uses "+product(cache)+" as a cache")
+	}
+	join := func(items []string) string {
+		if len(items) < 2 {
+			return strings.Join(items, "")
+		}
+		return strings.Join(items[:len(items)-1], ", ") + " and " + items[len(items)-1]
+	}
+	if app != nil {
+		first := "This project runs the OpenWork web app and API."
+		if len(does) == 0 {
+			return first
+		}
+		return first + " It " + join(does) + "."
+	}
+	var has []string
+	if db != nil {
+		has = append(has, "a "+db.Title)
+	}
+	if cache != nil {
+		has = append(has, "a "+cache.Title)
+	}
+	if len(has) == 0 {
+		return "This project’s plan includes no services yet."
+	}
+	return "This project runs supporting services for your own application: " + join(has) + "."
+}
+
+// planNeeds are the needs the plan's OpenWork stack asks for, by role.
+func planNeeds(file string, m *manifest.Manifest) map[string]chart.NeedUse {
+	out := map[string]chart.NeedUse{}
+	s, ok := m.Stacks["openwork"]
+	if !ok {
+		return out
+	}
+	if d := planDescription(file, s); d != nil {
+		for _, n := range d.Plan("openwork", s).Needs {
+			out[n.Name] = n
+		}
+	}
+	return out
+}
+
+func costOf(e *cloudEstimate) pageCost {
+	return pageCost{Monthly: e.Monthly, Currency: e.Currency, Quantity: e.Quantity, Rate: e.Rate, Basis: e.Basis}
+}
+
+// partCost is what one part adds to the month on one cloud target. cloud is
+// "" for a cluster the plan did not create.
+func partCost(m *manifest.Manifest, p environmentPlan, part planPart, t infraTarget, infra infraFile, needsByRole map[string]chart.NeedUse) pageCost {
+	switch {
+	case part.ID == "compute" && part.Supply == "create":
+		if e := infra.clusterEstimate(t); e != nil {
+			return costOf(e)
+		}
+		return pageCost{Missing: "the hourly rate of " + infra.machineType(t) + " nodes"}
+	case part.ID == "compute":
+		return pageCost{Included: "Adds nothing: the cluster already exists and this plan creates no nodes."}
+	case part.ID == "app" || part.ID == "sandboxes":
+		return pageCost{Included: "No charge of its own: it runs on the cluster’s nodes, counted once under Compute."}
+	case part.Supply == "existing":
+		return pageCost{Included: "Adds nothing: you already run it. Its bill is outside this plan."}
+	case part.Supply == "shared" && part.Kind == "redis":
+		return pageCost{Included: "No charge of its own: it runs on the cluster’s nodes, counted once under Compute."}
+	case part.Supply == "shared":
+		if e := databaseVolumeEstimate(t.Cloud); e != nil {
+			return costOf(e)
+		}
+		return pageCost{Missing: "the price of a 10 GiB volume on this cluster’s storage class"}
+	}
+	// A managed service.
+	if s, ok := m.Stacks["openwork"]; ok && t.Cloud != "" {
+		n := needsByRole[part.ID]
+		ask, set := s.Needs[part.ID]
+		settings := &ask
+		// Sizes chosen for one cloud do not name a class on another.
+		if !set || m.Targets[s.Target].Cloud != t.Cloud {
+			settings = nil
+		}
+		item, err := resolveManagedOn(m.Installation, "openwork", s, needs.Target{Name: s.Target, Cloud: t.Cloud, Account: t.Account, Location: t.Location},
+			chart.NeedUse{Name: part.ID, Type: n.Type, Version: n.Version}, settings)
+		if err == nil {
+			if e := managedServiceEstimate(t.Cloud, item); e != nil {
+				return costOf(e)
+			}
+		}
+	}
+	return pageCost{Missing: "the rate of the managed " + strings.ToLower(part.Title) + " on " + cloudTitles[t.Cloud]}
+}
+
+// planTarget is the cloud target the plan creates its cluster on, when it
+// creates one.
+func planTarget(m *manifest.Manifest, p environmentPlan) (infraFile, infraTarget) {
+	infra, err := infraFromManifest(m)
+	if err != nil || p.Target == "" {
+		return infra, infraTarget{}
+	}
+	for _, t := range infra.Targets {
+		if t.Name == p.Target {
+			return infra, t
+		}
+	}
+	return infra, infraTarget{}
+}
+
+func total(rows []costRow, pick func(costRow) *pageCost) costTotal {
+	out := costTotal{Currency: "USD", Missing: []string{}}
+	sum := 0.0
+	for _, r := range rows {
+		c := pick(r)
+		if c == nil {
+			continue
+		}
+		if c.Missing != "" {
+			out.Missing = append(out.Missing, r.Title)
+			continue
+		}
+		v, _ := strconv.ParseFloat(c.Monthly, 64)
+		sum += v
+	}
+	out.Monthly = fmt.Sprintf("%.2f", sum)
+	return out
+}
+
+func signed(v float64) string {
+	if v > -0.005 && v < 0.005 {
+		return ""
+	}
+	if v > 0 {
+		return fmt.Sprintf("+%.2f", v)
+	}
+	return fmt.Sprintf("−%.2f", -v)
+}
+
+// --- What the cluster says.
+
+func planRelease(p environmentPlan) (release, stack string) {
+	if p.Preset == "custom" {
+		return "environment-services", p.Namespace
+	}
+	return openWorkRelease, "openwork"
+}
+
+// planWorkloads reads the replicas of the release's workloads and of the
+// services Differently runs beside it. ok is false when none could be read.
+func planWorkloads(ctx context.Context, p environmentPlan) (out []planWorkload, ok bool) {
+	release, stack := planRelease(p)
+	seen := map[string]bool{}
+	for _, sel := range []string{"app.kubernetes.io/instance=" + release, "differently.dev/stack=" + stack} {
+		data, err := toolRun(ctx, "kubectl", "--context", p.Context, "-n", p.Namespace, "get", "deployments,statefulsets", "-l", sel, "-o", "json")
+		var list struct {
+			Items []struct {
+				Kind     string
+				Metadata struct {
+					Name   string
+					Labels map[string]string
+				}
+				Spec   struct{ Replicas *int }
+				Status struct{ ReadyReplicas int }
+			}
+		}
+		if err != nil || json.Unmarshal([]byte(data), &list) != nil || list.Items == nil {
+			continue
+		}
+		ok = true
+		for _, item := range list.Items {
+			if key := item.Kind + "/" + item.Metadata.Name; item.Spec.Replicas != nil && !seen[key] {
+				seen[key] = true
+				out = append(out, planWorkload{Kind: item.Kind, Name: item.Metadata.Name, Desired: *item.Spec.Replicas,
+					Ready:    min(item.Status.ReadyReplicas, *item.Spec.Replicas),
+					instance: item.Metadata.Labels["app.kubernetes.io/instance"], app: item.Metadata.Labels["app.kubernetes.io/name"]})
+			}
+		}
+	}
+	return out, ok
+}
+
+// workloadPart is the part of the plan a workload belongs to: a service
+// Differently runs in the cluster, else the application.
+func workloadPart(w planWorkload, parts []planPart, stack string) string {
+	app := ""
+	for _, part := range parts {
+		if part.ID == "app" {
+			app = "app"
+		}
+		// A service the plan no longer runs in the cluster may still be there.
+		if part.Kind == "" {
+			continue
+		}
+		own := stack + "-" + part.ID
+		if w.instance == own || w.Name == own || w.app == part.Kind || w.Name == part.Kind || strings.HasSuffix(w.Name, "-"+part.Kind) {
+			return part.ID
+		}
+	}
+	return app
+}
+
+func helmHistory(ctx context.Context, p environmentPlan) []pageRevision {
+	release, _ := planRelease(p)
+	data, err := toolRun(ctx, "helm", "history", release, "--kube-context", p.Context, "--namespace", p.Namespace, "--max", "20", "-o", "json")
+	var rows []struct {
+		Revision    int    `json:"revision"`
+		Updated     string `json:"updated"`
+		Status      string `json:"status"`
+		Chart       string `json:"chart"`
+		AppVersion  string `json:"app_version"`
+		Description string `json:"description"`
+	}
+	if err != nil || json.Unmarshal([]byte(data), &rows) != nil {
+		return nil
+	}
+	out := make([]pageRevision, 0, len(rows))
+	for _, r := range rows {
+		at, _ := time.Parse(time.RFC3339Nano, r.Updated)
+		out = append(out, pageRevision{Revision: r.Revision, Updated: at, Status: r.Status, Chart: r.Chart, AppVersion: r.AppVersion, Description: r.Description})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Revision > out[j].Revision })
+	return out
+}
+
+const planObservedFile = ".differently-observed.json"
+
+func readLastObservation(file string) *lastObservation {
+	var last lastObservation
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(file), planObservedFile))
+	if err != nil || json.Unmarshal(data, &last) != nil || last.At.IsZero() {
+		return nil
+	}
+	return &last
+}
+
+func whyUnknown(p environmentPlan, o planObservation) string {
+	where := "The cluster"
+	if p.Cloud != "" {
+		where = cloudTitles[p.Cloud]
+	}
+	switch {
+	case o.Reason == "no-tools":
+		return "Couldn’t check: kubectl and helm are needed on this machine to read the cluster."
+	case o.Reason == "no-context" && p.Cloud != "":
+		return "Not deployed: this machine has no connection to the planned cluster yet."
+	case o.Reason == "no-context":
+		return "Couldn’t check: kubectl has no context named " + p.Context + " on this machine."
+	case o.SignIn != "":
+		return "Couldn’t check: sign in to " + cloudTitles[o.SignIn] + " to read this cluster."
+	}
+	return "Couldn’t check: " + where + " did not answer."
+}
+
+func (a *localConsole) observeProjectPlan(ctx context.Context, p environmentPlan) (pageStatus, []planWorkload) {
+	o, workloads := observePlanDetail(ctx, p)
+	release, _ := planRelease(p)
+	st := pageStatus{planObservation: o, At: time.Now().UTC(), Release: release, Revisions: []pageRevision{}}
+	if o.Deployment == "unknown" {
+		st.LastSeen = readLastObservation(p.File)
+		tone := "warn"
+		if o.Reason == "no-context" && p.Cloud != "" {
+			tone = "idle"
+		}
+		st.Headline = pageState{tone, whyUnknown(p, o)}
+		return st, nil
+	}
+	if o.Deployment != "none" {
+		hctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		defer cancel()
+		if revisions := helmHistory(hctx, p); revisions != nil {
+			st.Revisions = revisions
+		}
+	}
+	if p.Outline != nil && slices.ContainsFunc(p.Outline.Parts, func(part planPart) bool { return part.ID == "sandboxes" && !part.Off }) {
+		// The runtime answers by its Service. A cluster that says no such
+		// Service has none; an error of another kind says nothing.
+		rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		out, err := toolRun(rctx, "kubectl", "--context", p.Context, "-n", openSandboxSystem, "get", "service", "--ignore-not-found", "-o", "name")
+		cancel()
+		switch {
+		case err != nil:
+		case strings.Contains(out, "opensandbox-server"):
+			st.runtime = "installed"
+		default:
+			st.runtime = "absent"
+		}
+	}
+	if len(st.Revisions) > 0 {
+		st.Latest = &st.Revisions[0]
+		for i := range st.Revisions {
+			if st.Revisions[i].Status == "deployed" {
+				st.Running = &st.Revisions[i]
+				break
+			}
+		}
+	}
+	ready := fmt.Sprintf("%d of %d replicas ready", o.Ready, o.Desired)
+	switch {
+	case o.Deployment == "none":
+		st.Headline = pageState{"idle", "Not deployed. Nothing from this plan is running."}
+	case o.Deployment == "failed" && st.Running != nil && st.Latest != nil:
+		st.Headline = pageState{"bad", fmt.Sprintf("Update failed at revision %d. Revision %d is still the running release: %s.", st.Latest.Revision, st.Running.Revision, ready)}
+	case o.Deployment == "failed":
+		st.Headline = pageState{"bad", "Deployment failed: Helm reports a failed release and no earlier one to fall back on."}
+	case o.Deployment == "in-progress":
+		st.Headline = pageState{"wait", "A deployment is in progress."}
+	case !o.Workloads:
+		st.Headline = pageState{"warn", "Deployed, but its services’ replicas could not be read."}
+	case o.Desired == 0:
+		st.Headline = pageState{"idle", "Deployed and scaled to zero."}
+	case o.Ready == o.Desired:
+		st.Headline = pageState{"good", "Running: " + ready + "."}
+	default:
+		st.Headline = pageState{"warn", "Deployed, not fully running: " + ready + "."}
+	}
+	last := lastObservation{At: st.At, Deployment: o.Deployment, Ready: o.Ready, Desired: o.Desired}
+	if st.Latest != nil {
+		last.Revision = st.Latest.Revision
+	}
+	if data, err := json.Marshal(last); err == nil {
+		_ = os.WriteFile(filepath.Join(filepath.Dir(p.File), planObservedFile), data, 0o600)
+	}
+	return st, workloads
+}
+
+// partState is the observed state of one component.
+func partState(p environmentPlan, part planPart, st pageStatus, own []planWorkload) pageState {
+	o := st.planObservation
+	notRead := pageState{"idle", "Not checked: the cluster could not be read"}
+	switch {
+	case part.ID == "compute":
+		switch {
+		case o.Deployment != "unknown":
+			return pageState{"good", "Cluster reachable from this machine"}
+		case o.Reason == "no-context" && part.Supply == "create":
+			return pageState{"idle", "Not created yet"}
+		}
+		return notRead
+	case part.Supply == "existing":
+		return pageState{"idle", "Not observed: it is outside this plan"}
+	case part.Supply == "create" && part.Kind != "" && len(own) > 0:
+		return pageState{"warn", "The in-cluster one is still running. The managed service this plan asks for is not observed"}
+	case part.Supply == "create" && part.Kind != "":
+		return pageState{"idle", "Not observed: this page reads the cluster, not the managed service"}
+	case part.ID == "sandboxes":
+		switch {
+		case o.Deployment == "unknown" && o.Reason == "no-context":
+			return pageState{"idle", "Not installed: the cluster does not exist yet"}
+		case o.Deployment == "unknown":
+			return notRead
+		case st.runtime == "installed":
+			return pageState{"good", "Runtime installed on the cluster"}
+		case st.runtime == "absent":
+			return pageState{"idle", "Runtime not installed on the cluster"}
+		}
+		return pageState{"idle", "Runtime not read"}
+	case o.Deployment == "unknown" && o.Reason == "no-context" && p.Cloud != "":
+		return pageState{"idle", "Not deployed"}
+	case o.Deployment == "unknown":
+		return notRead
+	case o.Deployment == "none":
+		return pageState{"idle", "Not deployed"}
+	case len(own) == 0 && !o.Workloads:
+		return pageState{"warn", "Deployed, replicas not read"}
+	case len(own) == 0:
+		return pageState{"warn", "No workload found in the cluster"}
+	}
+	ready, desired := 0, 0
+	for _, w := range own {
+		ready, desired = ready+w.Ready, desired+w.Desired
+	}
+	text := fmt.Sprintf("%d of %d replicas ready", ready, desired)
+	switch {
+	case desired == 0:
+		return pageState{"idle", "Scaled to zero"}
+	case ready == desired:
+		return pageState{"good", "Running · " + text}
+	}
+	return pageState{"warn", "Not ready · " + text}
+}
+
+// --- The record kept beside the plan.
+
+const planActivityFile = ".differently-activity.jsonl"
+
+type snapshotPart struct {
+	ID    string   `json:"id"`
+	Title string   `json:"title"`
+	State string   `json:"state"`
+	Cost  pageCost `json:"cost"`
+}
+
+type activityChange struct {
+	Title string `json:"title"`
+	From  string `json:"from,omitempty"`
+	To    string `json:"to,omitempty"`
+	// MonthlyFrom and MonthlyTo are the component's monthly estimates.
+	MonthlyFrom string `json:"monthlyFrom,omitempty"`
+	MonthlyTo   string `json:"monthlyTo,omitempty"`
+	Delta       string `json:"delta,omitempty"`
+}
+
+// activityEvent is one line of the timeline. Source says who reported it:
+// the setup file on this machine, or Helm in the cluster.
+type activityEvent struct {
+	At       time.Time        `json:"at"`
+	Kind     string           `json:"kind"` // plan, deployment or removal
+	Source   string           `json:"source"`
+	Title    string           `json:"title"`
+	Detail   string           `json:"detail,omitempty"`
+	Revision int              `json:"revision,omitempty"`
+	Outcome  string           `json:"outcome,omitempty"` // deployed, failed or in-progress
+	Changes  []activityChange `json:"changes,omitempty"`
+	// Parts is the plan as it stood: at a plan event, and when a deployment
+	// was first seen.
+	Parts []snapshotPart `json:"parts,omitempty"`
+}
+
+func readActivity(file string) []activityEvent {
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(file), planActivityFile))
+	if err != nil {
+		return nil
+	}
+	var out []activityEvent
+	for _, line := range strings.Split(string(data), "\n") {
+		var e activityEvent
+		if strings.TrimSpace(line) != "" && json.Unmarshal([]byte(line), &e) == nil && !e.At.IsZero() {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func appendActivity(file string, events []activityEvent) {
+	if len(events) == 0 {
+		return
+	}
+	f, err := os.OpenFile(filepath.Join(filepath.Dir(file), planActivityFile), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	for _, e := range events {
+		if line, err := json.Marshal(e); err == nil {
+			_, _ = f.Write(append(line, '\n'))
+		}
+	}
+}
+
+func planChanges(before, after []snapshotPart) []activityChange {
+	var out []activityChange
+	old := map[string]snapshotPart{}
+	for _, part := range before {
+		old[part.ID] = part
+	}
+	for _, part := range after {
+		was, had := old[part.ID]
+		delete(old, part.ID)
+		if had && was.State == part.State && was.Cost.Monthly == part.Cost.Monthly {
+			continue
+		}
+		c := activityChange{Title: part.Title, From: was.State, To: part.State, MonthlyFrom: was.Cost.Monthly, MonthlyTo: part.Cost.Monthly}
+		if !had {
+			c.From = "Not in the plan"
+		}
+		a, _ := strconv.ParseFloat(was.Cost.Monthly, 64)
+		b, _ := strconv.ParseFloat(part.Cost.Monthly, 64)
+		c.Delta = signed(b - a)
+		out = append(out, c)
+	}
+	for _, part := range before {
+		if was, gone := old[part.ID]; gone {
+			a, _ := strconv.ParseFloat(was.Cost.Monthly, 64)
+			out = append(out, activityChange{Title: was.Title, From: was.State, To: "Removed from the plan", MonthlyFrom: was.Cost.Monthly, Delta: signed(-a)})
+		}
+	}
+	return out
+}
+
+func helmOutcome(status string) string {
+	switch {
+	case status == "deployed" || status == "superseded":
+		return "deployed"
+	case status == "failed":
+		return "failed"
+	case strings.HasPrefix(status, "pending"):
+		return "in-progress"
+	}
+	return ""
+}
+
+// recordActivity adds what is new since the last look: a plan that differs
+// from the one last recorded, revisions Helm has that the record does not,
+// and a release that is gone. It returns the whole record, oldest first.
+func (a *localConsole) recordActivity(p environmentPlan, parts []snapshotPart, st pageStatus) []activityEvent {
+	a.activityMu.Lock()
+	defer a.activityMu.Unlock()
+	events := readActivity(p.File)
+	var add []activityEvent
+	now := time.Now().UTC()
+	// Each event keeps the time its source gives it: the file's for a plan,
+	// Helm's for a revision. The page puts them in that order.
+	at := func(t time.Time) time.Time {
+		if t.IsZero() || t.After(now) {
+			return now
+		}
+		return t.UTC()
+	}
+	saved := now
+	for _, name := range []string{manifest.FileName, "stack.yaml"} {
+		if fi, err := os.Stat(filepath.Join(filepath.Dir(p.File), name)); err == nil && (saved.Equal(now) || fi.ModTime().After(saved)) {
+			saved = fi.ModTime()
+		}
+	}
+	var lastPlan []snapshotPart
+	deployments := map[string]bool{}
+	released := false
+	for _, e := range events {
+		switch e.Kind {
+		case "plan":
+			lastPlan = e.Parts
+		case "deployment":
+			deployments[fmt.Sprintf("%d %s", e.Revision, e.Outcome)] = true
+			released = true
+		case "removal":
+			released = false
+		}
+	}
+	where := ""
+	if p.Outline != nil {
+		where = p.Outline.Title + " · " + p.Outline.Where
+	}
+	switch changes := planChanges(lastPlan, parts); {
+	case lastPlan == nil:
+		add = append(add, activityEvent{At: at(saved), Kind: "plan", Source: "Setup file", Title: "Plan saved", Detail: where, Parts: parts})
+	case len(changes) > 0:
+		add = append(add, activityEvent{At: at(saved), Kind: "plan", Source: "Setup file", Title: "Plan changed", Changes: changes, Parts: parts})
+	}
+	// Oldest first, so the record reads in the order things happened.
+	for i := len(st.Revisions) - 1; i >= 0; i-- {
+		r := st.Revisions[i]
+		outcome := helmOutcome(r.Status)
+		if outcome == "" || deployments[fmt.Sprintf("%d %s", r.Revision, outcome)] {
+			continue
+		}
+		title := map[string]string{"deployed": "Deployed", "failed": "Deployment failed", "in-progress": "Deployment started"}[outcome]
+		if r.Revision > 1 {
+			title = map[string]string{"deployed": "Updated", "failed": "Update failed", "in-progress": "Update started"}[outcome]
+		}
+		add = append(add, activityEvent{At: at(r.Updated), Kind: "deployment", Source: "Helm", Title: fmt.Sprintf("%s · revision %d", title, r.Revision),
+			Detail: r.Description, Revision: r.Revision, Outcome: outcome, Parts: parts})
+		released = true
+	}
+	if released && st.Deployment == "none" {
+		add = append(add, activityEvent{At: now, Kind: "removal", Source: "Helm", Title: "Release removed",
+			Detail: "Helm no longer lists the release " + st.Release + " in the namespace " + p.Namespace + "."})
+	}
+	appendActivity(p.File, add)
+	return append(events, add...)
+}
+
+// byTime puts the record in the order things happened.
+func byTime(events []activityEvent) []activityEvent {
+	out := slices.Clone(events)
+	sort.SliceStable(out, func(i, j int) bool { return out[i].At.Before(out[j].At) })
+	return out
+}
+
+// --- The page.
+
+func (a *localConsole) projectPlans(ctx context.Context, project string) []savedPlan {
+	var out []savedPlan
+	for _, plan := range a.planList(ctx).Plans {
+		if plan.Owned && plan.Project != nil && plan.Project.ProjectID == project {
+			out = append(out, plan)
+		}
+	}
+	return out
+}
+
+func (a *localConsole) projectPage(ctx context.Context, project, environment string) projectPage {
+	page := projectPage{Environments: []pageEnvironment{}, Components: []pageComponent{}, Activity: []activityEvent{}}
+	var selected *savedPlan
+	plans := a.projectPlans(ctx, project)
+	for i, plan := range plans {
+		env := pageEnvironment{Name: plan.Name, File: plan.File}
+		if o := plan.Outline; o != nil {
+			env.Title, env.Where, env.Provider, env.Next = o.Title, o.Where, o.Provider, o.Next
+		}
+		page.Environments = append(page.Environments, env)
+		if plan.Name == environment || selected == nil {
+			selected = &plans[i]
+			page.Environment = &page.Environments[i]
+		}
+	}
+	if selected == nil || selected.Outline == nil {
+		return page
+	}
+	p := selected.environmentPlan
+	m, err := manifest.Load(p.File)
+	if err != nil {
+		return page
+	}
+	// Reallocated above: point at the kept copy.
+	for i := range page.Environments {
+		if page.Environments[i].Name == selected.Name {
+			page.Environment = &page.Environments[i]
+		}
+	}
+	page.Summary = planSummary(p.Outline)
+	infra, target := planTarget(m, p)
+	needsByRole := planNeeds(p.File, m)
+	st, workloads := a.observeProjectPlan(ctx, p)
+	_, stack := planRelease(p)
+	byPart := map[string][]planWorkload{}
+	for _, w := range workloads {
+		if id := workloadPart(w, p.Outline.Parts, stack); id != "" {
+			byPart[id] = append(byPart[id], w)
+		}
+	}
+	var snapshot []snapshotPart
+	var rows []costRow
+	for _, part := range p.Outline.Parts {
+		cost := pageCost{}
+		if !part.Off {
+			cost = partCost(m, p, part, target, infra, needsByRole)
+		}
+		snapshot = append(snapshot, snapshotPart{ID: part.ID, Title: part.Title, State: part.State, Cost: cost})
+		if part.Off {
+			continue
+		}
+		where := p.Outline.Where
+		switch {
+		case part.Supply == "existing" && part.ID != "compute":
+			where = "Outside this plan"
+		case part.Supply == "create" && part.Kind != "":
+			where += " · managed service"
+		case part.ID != "compute" && part.ID != "sandboxes":
+			where += " · namespace " + p.Namespace
+		}
+		own := byPart[part.ID]
+		if own == nil {
+			own = []planWorkload{}
+		}
+		c := pageComponent{ID: part.ID, Title: part.Title, Group: part.Group, Purpose: partPurpose(p.Preset, part),
+			Supply: part.Supply, SupplyText: supplyWords[part.Supply], Where: where, State: partState(p, part, st, own),
+			Notes: append([]string{part.Summary}, part.Notes...), Unknown: part.Unknown, Cost: cost, Workloads: own}
+		if c.Unknown == nil {
+			c.Unknown = []string{}
+		}
+		if part.Supply == "create" && part.Group == "databases" {
+			c.Unknown = append(c.Unknown, "Whether backups are kept: read the managed service’s settings under Configuration.")
+		}
+		page.Components = append(page.Components, c)
+		rows = append(rows, costRow{ID: part.ID, Title: part.Title, Proposed: cost})
+	}
+	events := a.recordActivity(p, snapshot, st)
+	page.Status = &st
+
+	costs := pageCosts{Rows: rows, Alternatives: []costAlternative{},
+		Note: "Estimates use public on-demand reference rates for one reference region per cloud, 730 hours a month. Discounts, tax, network traffic and usage-based charges are not included."}
+	costs.Proposed = total(rows, func(r costRow) *pageCost { return &r.Proposed })
+	costs.DeployedNote = "Nothing from this plan is deployed, so nothing is being billed for it yet."
+	if st.Deployment == "unknown" && !(st.Reason == "no-context" && p.Cloud != "") {
+		costs.DeployedNote = "The cluster could not be read, so what is deployed is not known."
+	}
+	if st.Running != nil {
+		costs.DeployedNote = fmt.Sprintf("Revision %d is running, but this machine has no record of the plan it was deployed from.", st.Running.Revision)
+		for i := len(events) - 1; i >= 0; i-- {
+			e := events[i]
+			if e.Kind != "deployment" || e.Outcome != "deployed" || e.Revision != st.Running.Revision {
+				continue
+			}
+			was := map[string]snapshotPart{}
+			for _, part := range e.Parts {
+				was[part.ID] = part
+			}
+			for j := range costs.Rows {
+				row := &costs.Rows[j]
+				if old, ok := was[row.ID]; ok && old.State != "Off" && old.State != "Not in this plan" {
+					cost := old.Cost
+					row.Deployed = &cost
+					a, _ := strconv.ParseFloat(old.Cost.Monthly, 64)
+					b, _ := strconv.ParseFloat(row.Proposed.Monthly, 64)
+					row.Delta = signed(b - a)
+					for _, part := range p.Outline.Parts {
+						if part.ID == row.ID && part.State != old.State {
+							row.Change = old.State + " → " + part.State
+						}
+					}
+				} else {
+					b, _ := strconv.ParseFloat(row.Proposed.Monthly, 64)
+					row.Delta, row.Change = signed(b), "Added to the plan"
+				}
+			}
+			deployed := total(costs.Rows, func(r costRow) *pageCost { return r.Deployed })
+			costs.Deployed = &deployed
+			a, _ := strconv.ParseFloat(deployed.Monthly, 64)
+			b, _ := strconv.ParseFloat(costs.Proposed.Monthly, 64)
+			costs.Difference = signed(b - a)
+			costs.DeployedNote = fmt.Sprintf("The plan as it was saved when revision %d was first seen deployed, on %s.", e.Revision, e.At.Format("2 Jan 2006"))
+			break
+		}
+	}
+	if target.Cloud != "" {
+		for _, cloud := range []string{"gcp", "azure", "aws"} {
+			t := target
+			if cloud != target.Cloud {
+				t = infraTarget{Name: target.Name, Cloud: cloud, Account: target.Account, Location: referenceClusterRates[cloud].region}
+			}
+			alt := costAlternative{Cloud: cloud, Title: cloudTitles[cloud], Region: t.Location, Current: cloud == target.Cloud, Rows: []costRow{}}
+			for _, part := range p.Outline.Parts {
+				if !part.Off {
+					alt.Rows = append(alt.Rows, costRow{ID: part.ID, Title: part.Title, Proposed: partCost(m, p, part, t, infra, needsByRole)})
+				}
+			}
+			alt.Total = total(alt.Rows, func(r costRow) *pageCost { return &r.Proposed })
+			costs.Alternatives = append(costs.Alternatives, alt)
+		}
+	}
+	page.Costs = &costs
+
+	// Newest first, and without the plan snapshots the record keeps.
+	ordered := byTime(events)
+	for i := len(ordered) - 1; i >= 0 && len(page.Activity) < 100; i-- {
+		e := ordered[i]
+		e.Parts = nil
+		page.Activity = append(page.Activity, e)
+	}
+	return page
+}
+
+// --- Evidence: recent events and logs, read on request and never kept.
+
+type evidenceLine struct {
+	At     time.Time `json:"at,omitzero"`
+	Source string    `json:"source"`
+	Level  string    `json:"level,omitempty"` // Warning or Normal, for an event
+	Text   string    `json:"text"`
+}
+
+type pageEvidence struct {
+	Title string `json:"title"`
+	// Helm is what Helm recorded for the revision asked about.
+	Helm   *pageRevision  `json:"helm,omitempty"`
+	Events []evidenceLine `json:"events"`
+	Logs   []evidenceLine `json:"logs"`
+	// Unavailable says why nothing could be read now.
+	Unavailable string           `json:"unavailable,omitempty"`
+	LastSeen    *lastObservation `json:"lastSeen,omitempty"`
+	// EventsNote and LogsNote say why one of the two is empty.
+	EventsNote string `json:"eventsNote,omitempty"`
+	LogsNote   string `json:"logsNote,omitempty"`
+}
+
+var logStamp = regexp.MustCompile(`^(\d{4}-\d\d-\d\dT[0-9:.]+(?:Z|[+-]\d\d:\d\d)) (.*)$`)
+
+func (a *localConsole) planEvidence(ctx context.Context, p environmentPlan, component string, revision int) pageEvidence {
+	ev := pageEvidence{Events: []evidenceLine{}, Logs: []evidenceLine{}}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	st, workloads := a.observeProjectPlan(ctx, p)
+	if st.Deployment == "unknown" {
+		ev.Unavailable, ev.LastSeen = whyUnknown(p, st.planObservation), st.LastSeen
+		return ev
+	}
+	_, stack := planRelease(p)
+	parts := []planPart{}
+	if p.Outline != nil {
+		parts = p.Outline.Parts
+	}
+	var want []planWorkload
+	if revision > 0 {
+		ev.Title = fmt.Sprintf("Revision %d", revision)
+		for i := range st.Revisions {
+			if st.Revisions[i].Revision == revision {
+				ev.Helm = &st.Revisions[i]
+			}
+		}
+		// A failed revision points at the workloads that are not ready.
+		for _, w := range workloads {
+			if w.Ready < w.Desired {
+				want = append(want, w)
+			}
+		}
+		if len(want) == 0 {
+			want = workloads
+		}
+	} else {
+		for _, part := range parts {
+			if part.ID == component {
+				ev.Title = part.Title
+			}
+		}
+		for _, w := range workloads {
+			if workloadPart(w, parts, stack) == component {
+				want = append(want, w)
+			}
+		}
+	}
+	if len(want) == 0 {
+		ev.EventsNote = "No workload of this component was found in the namespace " + p.Namespace + ", so there are no events to show."
+		ev.LogsNote = "No workload of this component is running, so there are no logs."
+		return ev
+	}
+	data, err := toolRun(ctx, "kubectl", "--context", p.Context, "-n", p.Namespace, "get", "events", "-o", "json")
+	var list struct {
+		Items []struct {
+			Type, Reason, Message string
+			LastTimestamp         time.Time
+			EventTime             time.Time
+			InvolvedObject        struct{ Kind, Name string }
+		}
+	}
+	if err != nil || json.Unmarshal([]byte(data), &list) != nil {
+		ev.EventsNote = "Kubernetes events could not be read from the namespace " + p.Namespace + "."
+	} else {
+		for _, item := range list.Items {
+			mine := false
+			for _, w := range want {
+				mine = mine || item.InvolvedObject.Name == w.Name || strings.HasPrefix(item.InvolvedObject.Name, w.Name+"-")
+			}
+			// A failed revision shows what went wrong, not every routine event.
+			if !mine || revision > 0 && item.Type != "Warning" {
+				continue
+			}
+			at := item.LastTimestamp
+			if at.IsZero() {
+				at = item.EventTime
+			}
+			ev.Events = append(ev.Events, evidenceLine{At: at, Level: item.Type, Text: item.Reason + ": " + item.Message,
+				Source: "Kubernetes event · " + item.InvolvedObject.Kind + "/" + item.InvolvedObject.Name})
+		}
+		sort.SliceStable(ev.Events, func(i, j int) bool { return ev.Events[i].At.After(ev.Events[j].At) })
+		if len(ev.Events) > 25 {
+			ev.Events = ev.Events[:25]
+		}
+		if len(ev.Events) == 0 {
+			ev.EventsNote = "Kubernetes holds no recent events for this. It keeps them for about an hour."
+		}
+	}
+	for i, w := range want {
+		if i == 2 {
+			break
+		}
+		ref := strings.ToLower(w.Kind) + "/" + w.Name
+		out, err := toolRun(ctx, "kubectl", "--context", p.Context, "-n", p.Namespace, "logs", ref, "--tail=30", "--timestamps", "--all-containers=true")
+		if err != nil {
+			ev.LogsNote = "Logs could not be read from " + ref + ": its pods may not have started a container yet."
+			continue
+		}
+		for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
+			if strings.TrimSpace(line) == "" {
+				continue
+			}
+			l := evidenceLine{Source: "Log · " + ref, Text: line}
+			if match := logStamp.FindStringSubmatch(line); match != nil {
+				l.At, _ = time.Parse(time.RFC3339Nano, match[1])
+				l.Text = match[2]
+			}
+			ev.Logs = append(ev.Logs, l)
+		}
+	}
+	if len(ev.Logs) == 0 && ev.LogsNote == "" {
+		ev.LogsNote = "These workloads have written no log lines yet."
+	}
+	return ev
+}
+
+func (a *localConsole) projectPageRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /local/projects/page", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		defer cancel()
+		writeLocalJSON(w, a.projectPage(ctx, q.Get("project"), q.Get("environment")))
+	})
+	// Only an environment the project owns can be read: the page names it,
+	// and the file comes from the server's own list.
+	mux.HandleFunc("GET /local/projects/evidence", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		plans := a.projectPlans(r.Context(), q.Get("project"))
+		at := slices.IndexFunc(plans, func(p savedPlan) bool { return p.Name == q.Get("environment") })
+		if at < 0 {
+			refuseJSON(w, http.StatusNotFound, "this environment is no longer saved for the project. Refresh the project")
+			return
+		}
+		revision, _ := strconv.Atoi(q.Get("revision"))
+		writeLocalJSON(w, a.planEvidence(r.Context(), plans[at].environmentPlan, q.Get("component"), revision))
+	})
+}

@@ -527,3 +527,31 @@ labels, and `--compare` reports drift against a saved copy.
 | Ingress and certificates, local | On 2026-12-02 `make ingress-check` (`test/ingress/check.sh`) passed on a kind cluster (Kubernetes 1.37): `differently cloud ingress --node-ports --certificates self-signed` listed its steps and changed nothing, then with `--yes` installed Traefik, cert-manager and the issuer, and a second run found them and listed no step. A minimal chart given only the class, the issuer annotation, a host and a TLS Secret name was then reached through the ingress over HTTP and over HTTPS, serving the certificate cert-manager issued for the host. Tests against the fakes: both clouds' clusters get the same class and issuer with only the load balancer annotations differing, diff then reports the address, and a changed `certificates`, a failed release and a release at another chart version are each a step again. |
 | Ingress and certificates, real clouds | Not run on GKE, AKS or EKS: no cloud's load balancer has been given an address through this, the AWS and Azure Service annotations are untested, and no Let's Encrypt certificate has been issued (it needs a public DNS name). |
 | Real clouds, apply | Not run: it creates billable clusters. The commands are the install wizard's, whose create step has also not yet run against a real cloud ([verification](install-wizard.md#verification)). |
+
+## Estimate the monthly cost
+
+Run `differently cloud estimate -f differently.yaml` to compare cluster compute
+for every target. Use `--target NAME` for one target or `-o json` for the numbers
+and assumptions. The estimate uses the machine type and node count in the file
+and works offline. A regional GKE plan counts the nodes in all three default
+zones. The default AKS plan uses the Free control plane tier.
+
+A project's **Costs** tab in the local console uses the same reference prices
+and shows each component's share
+([read a project](cloud-environments.md#read-a-project)). Cluster workloads
+share the node cost. The built-in MySQL container adds an estimated 10 GiB disk.
+Managed MySQL and Redis estimates use the provider class selected by the
+recipe, storage for the database and a second server for high availability. A
+machine type or service class with no reference rate is named as unpriced, and
+the total is then a subtotal. An existing cluster or service adds nothing: its
+bill is outside the plan.
+
+Reference prices checked December 4, 2026 assume 730 hours of Linux on-demand
+capacity per month. Machines in other regions use the named reference region
+as a planning estimate. Kubernetes totals cover nodes and cluster management.
+Boot disks, NAT gateways, load balancers, data transfer, backups, variable I/O,
+credits, discounts and taxes can change the bill.
+
+- AWS uses Northern Virginia rates from the [AWS Price List](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/price-changes.html) for EC2, RDS and ElastiCache, plus [EKS standard support](https://aws.amazon.com/eks/pricing/) and [gp3 volume pricing](https://aws.amazon.com/ebs/pricing/).
+- Azure uses East US rates for Linux VMs, MySQL Flexible Server, Azure Managed Redis and Standard SSD from the [Azure Retail Prices API](https://learn.microsoft.com/en-us/rest/api/cost-management/retail-prices/azure-retail-prices) and the [AKS Free tier](https://azure.microsoft.com/en-us/pricing/details/kubernetes-service/).
+- Google Cloud uses Iowa rates from [Compute Engine](https://cloud.google.com/products/compute/pricing/general-purpose), [GKE](https://cloud.google.com/kubernetes-engine/pricing), [Cloud SQL](https://cloud.google.com/sql/pricing), [Memorystore for Valkey](https://cloud.google.com/memorystore/valkey/pricing) and [Persistent Disk](https://cloud.google.com/compute/disks-image-pricing).

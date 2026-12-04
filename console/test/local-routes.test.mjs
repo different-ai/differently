@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fromHash, paths, planPath, projectPath, sandboxPath, screen, setupPath, setupRoute } from '../../cmd/differently/localconsole/routes.js';
+import { fromHash, paths, planPath, projectPath, projectViews, sandboxPath, screen, setupPath, setupRoute } from '../../cmd/differently/localconsole/routes.js';
+import { projectTabs, tabHref } from '../../cmd/differently/localconsole/project-page.js';
 import { navigationGroups } from '../../internal/dashboard/static/navigation.js';
 
 test('every screen of the local console has a path, and the path names the screen', () => {
@@ -10,6 +11,14 @@ test('every screen of the local console has a path, and the path names the scree
   }
   assert.deepEqual(screen(projectPath('prj_1')), { page: 'projects', project: 'prj_1' });
   assert.deepEqual(screen(projectPath('prj_1', 'sandboxes')), { page: 'projects', project: 'prj_1', view: 'sandboxes' });
+  // Overview is the project's own path; each other tab has one of its own.
+  assert.deepEqual(projectTabs.map(([view]) => view), ['', ...projectViews]);
+  for (const view of projectViews) assert.deepEqual(screen(projectPath('prj_1', view)), { page: 'projects', project: 'prj_1', view });
+  assert.equal(screen('/projects/prj_1/costs/more'), undefined);
+  // A tab keeps the chosen environment, and what was asked of it.
+  assert.equal(tabHref('prj_1', '', ''), '/projects/prj_1');
+  assert.equal(tabHref('prj_1', 'costs', 'team eu'), '/projects/prj_1/costs?environment=team+eu');
+  assert.equal(tabHref('prj_1', 'activity', '', { revision: 2 }), '/projects/prj_1/activity?revision=2');
   assert.deepEqual(screen(sandboxPath('prj_1')), { page: 'launch', project: 'prj_1' });
   assert.deepEqual(screen(sandboxPath()), { page: 'launch' });
   assert.deepEqual(screen(projectPath('team a/b')), { page: 'projects', project: 'team a/b' });

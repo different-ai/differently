@@ -29,6 +29,55 @@ type planPart struct {
 	Billable bool `json:"billable,omitempty"`
 	// Off says the plan does without it.
 	Off bool `json:"off,omitempty"`
+	// Group is what the part is for: apps, sandboxes, databases, caches or
+	// infrastructure.
+	Group string `json:"group,omitempty"`
+	// Supply is what deploying does about it: create (this plan makes it),
+	// shared (it runs on compute the plan already has) or existing (the plan
+	// connects to something that is already there).
+	Supply string `json:"supply,omitempty"`
+	// Kind is the service a need asks for: mysql, redis.
+	Kind string `json:"kind,omitempty"`
+	// Notes are the practical consequences of how the part is supplied.
+	// Unknown names each thing neither the plan nor the cluster can say.
+	Notes   []string `json:"notes,omitempty"`
+	Unknown []string `json:"unknown,omitempty"`
+}
+
+// needGroup is the group a need's service belongs to.
+func needGroup(kind string) string {
+	if kind == "redis" {
+		return "caches"
+	}
+	return "databases"
+}
+
+// needNotes are the consequences of supplying a database or cache one way.
+func needNotes(part *planPart, how, cloud string) {
+	cache := part.Kind == "redis"
+	switch how {
+	case chart.Container:
+		part.Supply = "shared"
+		if cache {
+			part.Notes = []string{"Shares the cluster’s compute: it adds no separate charge.", "Kept in memory: a restart empties it."}
+			return
+		}
+		part.Notes = []string{"In the cluster, not a managed service: it runs as one pod on the cluster’s nodes.",
+			"Its data persists on a 10 GiB volume from the cluster’s default storage class.",
+			"No backups are configured. Losing the volume loses the data."}
+	case chart.Managed:
+		part.Supply = "create"
+		if cache {
+			part.Notes = []string{"A managed service: " + cloudTitles[cloud] + " bills it separately from the cluster."}
+		} else {
+			part.Notes = []string{"A managed service: " + cloudTitles[cloud] + " runs it and bills it separately from the cluster.",
+				"Its data persists in the managed service, outside the cluster."}
+		}
+	case chart.Existing:
+		part.Supply = "existing"
+		part.Notes = []string{"Deploying creates nothing: it connects to the one you already run."}
+		part.Unknown = []string{"Where it runs and how it is backed up: it is yours, outside this plan."}
+	}
 }
 
 // planConnection says one service uses another.
@@ -98,7 +147,7 @@ func planDescription(file string, s chart.Stack) *chart.Description {
 func outlinePlan(p environmentPlan, m *manifest.Manifest) *planOutline {
 	o := &planOutline{Preset: p.Preset, Title: "Custom environment", Provider: "context", Next: "services",
 		Parts: []planPart{}, Connections: []planConnection{}, Details: []string{}}
-	compute := planPart{ID: "compute", Title: "Compute"}
+	compute := planPart{ID: "compute", Title: "Compute", Group: "infrastructure", Supply: "existing"}
 	cloud := ""
 	if p.Target != "" {
 		if infra, err := infraFromManifest(m); err == nil {
@@ -116,7 +165,9 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest) *planOutline {
 				}
 				o.Provider, o.Next = t.Cloud, "infrastructure"
 				o.Where = cloudTitles[t.Cloud] + " · " + t.Location
-				compute.State, compute.Billable = "New cluster · "+nodes, true
+				compute.State, compute.Billable, compute.Supply = "New cluster · "+nodes, true, "create"
+				compute.Notes = []string{"Everything in the cluster shares these nodes: the application, the in-cluster services and the sandbox runtime.",
+					"The nodes are billed for every hour they exist, busy or idle."}
 				compute.Summary = fmt.Sprintf("Creates the %s cluster %s in %s with %s of type %s. Your cloud bills for the nodes once they exist.",
 					clusterKinds[t.Cloud], infra.Cluster.Name, t.Location, nodes, infra.machineType(t))
 			}
@@ -126,11 +177,16 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest) *planOutline {
 		o.Where = "Existing cluster · " + p.Context
 		compute.State = "Existing cluster"
 		compute.Summary = "Uses the cluster behind the kubectl context " + p.Context + ". This plan creates no nodes."
+		compute.Notes = []string{"Deploying adds workloads to a cluster you already pay for. It creates no nodes."}
+		compute.Unknown = []string{"The cluster’s own cost: this plan did not create it, so its size and price are not in the setup file."}
 	}
-	sandboxes := planPart{ID: "sandboxes", Title: "Sandboxes", State: "Not in this plan", Off: true,
+	sandboxes := planPart{ID: "sandboxes", Title: "Sandboxes", Group: "sandboxes", State: "Not in this plan", Off: true,
 		Summary: "Adds no sandbox capacity. Sandboxes in this project keep using the pools it can already reach."}
 	if m.Runtime != nil && m.Runtime.OpenSandbox {
-		sandboxes.State, sandboxes.Off = "Planned capacity", false
+		sandboxes.State, sandboxes.Off, sandboxes.Supply = "Planned capacity", false, "shared"
+		sandboxes.Notes = []string{"A sandbox starts when the application, or anything with this project’s key, asks Differently for one.",
+			"They run on the new cluster’s nodes, beside the application.",
+			"Idle capacity still costs money: the nodes are billed whether or not a sandbox is running. The runtime adds no charge of its own."}
 		sandboxes.Summary = "Installs the OpenSandbox runtime on the new cluster. That is planned capacity, not running sandboxes: nothing is placed there until the runtime is connected to Differently as a pool."
 	}
 
@@ -140,9 +196,10 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest) *planOutline {
 			{"database", "mysql", p.Database, "One MySQL 8.4 pod with a 10 GiB volume, private to the namespace " + p.Namespace + ". Sized for evaluation: no backups."},
 			{"cache", "redis", p.Cache, "One password-protected Redis kept in memory, private to the namespace " + p.Namespace + "."},
 		} {
-			part := planPart{ID: svc.id, Title: needTitles[svc.kind], State: "Off", Off: true, Summary: "Not part of this plan."}
+			part := planPart{ID: svc.id, Title: needTitles[svc.kind], State: "Off", Off: true, Summary: "Not part of this plan.", Kind: svc.kind, Group: needGroup(svc.kind)}
 			if svc.how == chart.Container {
 				part.State, part.Off, part.Summary = "In the cluster", false, svc.summary
+				needNotes(&part, svc.how, cloud)
 				secrets = append(secrets, p.Namespace+"-"+svc.id)
 			}
 			o.Parts = append(o.Parts, part)
@@ -156,7 +213,7 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest) *planOutline {
 
 	o.Title = "Self-hosted OpenWork"
 	s := m.Stacks["openwork"]
-	app := planPart{ID: "app", Title: "OpenWork server", State: "Release " + s.Version}
+	app := planPart{ID: "app", Title: "OpenWork server", State: "Release " + s.Version, Group: "apps", Supply: "create"}
 	d := planDescription(p.File, s)
 	if d == nil {
 		app.Summary = "Deploys the OpenWork chart into the namespace " + s.Namespace + "."
@@ -172,9 +229,12 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest) *planOutline {
 		runs += ", with the runner that starts Workbot computers"
 	}
 	reach := "It gets no public address: first sign-in goes through a private port forward from this machine."
+	app.Notes = []string{"No public endpoint. It is reached through a private port forward from a machine that can reach the cluster."}
 	if host := s.Inputs[chart.AddressInput]; host != "" {
 		reach = "It answers at https://" + host + " once DNS and TLS are in place."
+		app.Notes = []string{"Public endpoint: https://" + host + ", once DNS and TLS are in place."}
 	}
+	app.Notes = append(app.Notes, "Runs on the cluster’s nodes: it adds no separate charge.")
 	app.Summary = fmt.Sprintf("Runs %s from chart release %s in the namespace %s. %s", runs, s.Version, dep.Namespace, reach)
 	o.Parts = append(o.Parts, app)
 
@@ -197,7 +257,8 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest) *planOutline {
 				n.Settings.Project, n.Settings.Organization, n.Settings.URL)
 			continue
 		}
-		part := planPart{ID: n.Name, Title: needTitle(n)}
+		part := planPart{ID: n.Name, Title: needTitle(n), Kind: n.Type, Group: needGroup(n.Type)}
+		needNotes(&part, n.How, cloud)
 		titles[n.Name] = part.Title
 		product := needProduct(n)
 		switch n.How {

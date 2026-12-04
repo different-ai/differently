@@ -11,7 +11,10 @@ export const paths = {
   providers: "/providers/setup", demos: "/demos", plans: "/plans",
 };
 
-// A project, or its sandboxes when view is "sandboxes".
+// A project's tabs after Overview, which is the project's own path.
+export const projectViews = ["deployments", "costs", "activity"];
+
+// A project, one of its tabs, or its sandboxes when view is "sandboxes".
 export const projectPath = (id, view) => "/projects/" + part(id) + (view ? "/" + view : "");
 // Create sandbox, in a project when one is named.
 export const sandboxPath = project => project ? projectPath(project, "sandboxes") + "/new" : paths.launch;
@@ -36,7 +39,7 @@ export function screen(pathname) {
   const [root, project, view, action, ...more] = parts(pathname);
   if (root !== "projects" || !project || project === "new" || more.length) return;
   if (view === undefined) return { page: "projects", project };
-  if (view === "sandboxes" && action === undefined) return { page: "projects", project, view };
+  if ((view === "sandboxes" || projectViews.includes(view)) && action === undefined) return { page: "projects", project, view };
   if (view === "sandboxes" && action === "new") return { page: "launch", project };
 }
 

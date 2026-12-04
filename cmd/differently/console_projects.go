@@ -165,23 +165,26 @@ func cloudSignedIn(ctx context.Context, cloud string) bool {
 }
 
 func observePlan(ctx context.Context, p environmentPlan) planObservation {
+	o, _ := observePlanDetail(ctx, p)
+	return o
+}
+
+// observePlanDetail is observePlan with each workload it counted.
+func observePlanDetail(ctx context.Context, p environmentPlan) (planObservation, []planWorkload) {
 	o := planObservation{Deployment: "unknown"}
 	for _, tool := range []string{"kubectl", "helm"} {
 		if _, err := toolLook(tool); err != nil {
 			o.Reason = "no-tools"
-			return o
+			return o, nil
 		}
 	}
 	if !slices.Contains(environmentContexts(ctx), p.Context) {
 		// A planned cloud cluster gets its context when it is created from
 		// here. Without one, nothing was deployed from this machine.
 		o.Reason = "no-context"
-		return o
+		return o, nil
 	}
-	release, stack := openWorkRelease, "openwork"
-	if p.Preset == "custom" {
-		release, stack = "environment-services", p.Namespace
-	}
+	release, _ := planRelease(p)
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	data, err := toolRun(ctx, "helm", "list", "--kube-context", p.Context, "--namespace", p.Namespace, "--filter", "^"+regexp.QuoteMeta(release)+"$", "--deployed", "--failed", "--pending", "--uninstalling", "-o", "json")
@@ -191,7 +194,7 @@ func observePlan(ctx context.Context, p environmentPlan) planObservation {
 		if p.Cloud != "" && !cloudSignedIn(ctx, p.Cloud) {
 			o.SignIn = p.Cloud
 		}
-		return o
+		return o, nil
 	}
 	o.Deployment = "none"
 	for _, r := range releases {
@@ -206,32 +209,15 @@ func observePlan(ctx context.Context, p environmentPlan) planObservation {
 		}
 	}
 	if o.Deployment == "none" {
-		return o
+		return o, nil
 	}
-	seen := map[string]bool{}
-	for _, sel := range []string{"app.kubernetes.io/instance=" + release, "differently.dev/stack=" + stack} {
-		data, err = toolRun(ctx, "kubectl", "--context", p.Context, "-n", p.Namespace, "get", "deployments,statefulsets", "-l", sel, "-o", "json")
-		var list struct {
-			Items []struct {
-				Kind     string
-				Metadata struct{ Name string }
-				Spec     struct{ Replicas *int }
-				Status   struct{ ReadyReplicas int }
-			}
-		}
-		if err != nil || json.Unmarshal([]byte(data), &list) != nil || list.Items == nil {
-			continue
-		}
-		o.Workloads = true
-		for _, item := range list.Items {
-			if key := item.Kind + "/" + item.Metadata.Name; item.Spec.Replicas != nil && !seen[key] {
-				seen[key] = true
-				o.Desired += *item.Spec.Replicas
-				o.Ready += min(item.Status.ReadyReplicas, *item.Spec.Replicas)
-			}
-		}
+	workloads, ok := planWorkloads(ctx, p)
+	o.Workloads = ok
+	for _, w := range workloads {
+		o.Desired += w.Desired
+		o.Ready += w.Ready
 	}
-	return o
+	return o, workloads
 }
 
 // setupStep is one thing a provider needs before the console can use it,
