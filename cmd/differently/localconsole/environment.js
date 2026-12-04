@@ -535,7 +535,9 @@ form.addEventListener("submit", async event => {
   busy = true; controls();
   try {
     if (at === "start") {
-      if (!project && server?.authenticated) {
+      // A project and its environment are made together, when the plan is
+      // saved. Running sandboxes saves no plan, so its project is made now.
+      if (!project && server?.authenticated && field("start").value === "sandboxes") {
         say("Creating the project…");
         await createProject();
       }
@@ -549,6 +551,10 @@ form.addEventListener("submit", async event => {
       busy = false;
       renderReview(); go("review");
     } else if (at === "review") {
+      if (!project && server?.authenticated) {
+        say("Creating the project…");
+        await createProject();
+      }
       say("Saving your plan…");
       const plan = await call("/local/environment/save", request());
       try { sessionStorage.removeItem(draftKey()); } catch { /* Already gone. */ }
@@ -582,7 +588,7 @@ for (const back of form.querySelectorAll("[data-back]")) {
 // allow: a step opened from a link has none of the answers before it.
 async function reach(step) {
   const start = field("start").value;
-  if (!step || step === "start" || !Object.hasOwn(startTitles, start) || (!project && server?.authenticated)) return "start";
+  if (!step || step === "start" || !Object.hasOwn(startTitles, start) || (start === "sandboxes" && !project && server?.authenticated)) return "start";
   if (start === "sandboxes") {
     if (step !== "capacity" || !project) return "start";
     sandboxesStep();

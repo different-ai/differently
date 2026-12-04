@@ -548,7 +548,7 @@ func TestPracticeNeverStartsARealTool(t *testing.T) {
 func TestPracticeBannerOnEveryPage(t *testing.T) {
 	// One path for each document the console serves, the dashboard, and a
 	// path that is no page.
-	pages := []string{"/", "/tour", "/projects", "/projects/new", "/projects/prj_1/plans/a-plan", "/plans", "/stacks",
+	pages := []string{"/", "/tour", "/projects", "/projects/new", "/projects/prj_1/plans/a-plan", "/plans", "/projects/prj_1/configuration",
 		"/sandboxes/new", "/settings/setup-file", "/providers/setup", "/demos", "/dashboard/", "/no-such-page"}
 	for _, page := range pages[:len(pages)-2] {
 		if _, ok := consolePage(page); !ok {

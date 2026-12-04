@@ -10,8 +10,12 @@
 // this page, and none is typed into it: only where a value is.
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
-export function stacksEditor(box) {
+// hooks, all optional: written() after a setting is written, applying() once
+// an apply has started, fixedWhere: words that replace the target's menu
+// where a project's environment says where it runs.
+export function stacksEditor(box, hooks = {}) {
   let state = null;
+  const opened = new Date();
   // What is open on the page, per stack: an editor, a review, a message.
   const ui = new Map();
   const timers = new Map();
@@ -195,6 +199,9 @@ export function stacksEditor(box) {
   function progress(s) {
     const r = s.run;
     if (!r) return "";
+    // In a project, an apply that ended before the page opened is told by
+    // its Deployments and Activity, not here.
+    if (hooks.fixedWhere && r.state !== "running" && new Date(r.finished) < opened) return "";
     const head = r.state === "running" ? "Applying…" : r.state === "done" ? "Applied." : "Stopped.";
     const stop = r.stopped;
     return `<section class="stack-run" aria-label="Apply of ${esc(s.name)}" aria-live="polite"><h3>${head}</h3>
@@ -215,6 +222,7 @@ export function stacksEditor(box) {
     const inputs = (s.inputs || []).map((i) => textRow(i.name, "input:" + i.name, i.value, u, esc(i.help || ""), i.example, !i.required)).join("");
     const where = s.context
       ? `<dt>Cluster</dt><dd>kubectl context <code>${esc(s.context)}</code> <span class="tag">a cluster Differently did not create; change it in the setup file</span></dd>`
+      : hooks.fixedWhere ? `<dt>Target</dt><dd>${esc(s.targetDetail || s.target)} <span class="tag">${esc(hooks.fixedWhere)}</span></dd>`
       : `<dt><label for="target-${esc(s.name)}">Target</label></dt><dd><select id="target-${esc(s.name)}" data-choose="target">${targets.map((t) => `<option value="${esc(t.name)}" ${t.name === s.target ? "selected" : ""}>${esc(t.name || "not set")}</option>`).join("")}</select>
           <span class="tag">${s.targetDetail ? esc(s.targetDetail) : `<span class="warn">not one of this setup file's targets</span>`}</span></dd>`;
     return `<article class="stack" data-stack="${esc(s.name)}">
@@ -298,6 +306,7 @@ export function stacksEditor(box) {
       u.editing = null;
       u.status = `Wrote ${out.written}.`;
       show();
+      hooks.written?.();
       if (done) await done();
     } catch (e) {
       u.status = e.message;
@@ -322,6 +331,8 @@ export function stacksEditor(box) {
   function watch(name) {
     if (timers.has(name)) return;
     timers.set(name, setInterval(async () => {
+      // A page that moved on stops following.
+      if (!box.isConnected) { clearInterval(timers.get(name)); timers.delete(name); return; }
       let run;
       try { run = (await call("/local/stacks/run?stack=" + encodeURIComponent(name))).run; } catch { return; }
       const s = find(name);
@@ -362,6 +373,7 @@ export function stacksEditor(box) {
         find(name).run = await call("/local/stacks/apply", { stack: name, plan: u.plan.id, understood });
         u.plan = null; u.status = "";
         show();
+        hooks.applying?.();
       } catch (err) { u.status = err.message; u.plan = null; show(); }
     }
   });
@@ -435,6 +447,11 @@ export function stacksEditor(box) {
   return {
     async open() {
       try { state = await call("/local/stacks"); show(); } catch (e) { box.innerHTML = `<p class="error">${esc(e.message)}</p>`; }
+    },
+    // review asks for the review of the file's first stack, as Review does.
+    review() {
+      const s = state?.stacks?.find((x) => !x.problem);
+      if (s) doReview(s.name);
     },
   };
 }

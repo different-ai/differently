@@ -96,6 +96,8 @@ type consoleStackRun struct {
 	StillRunning []string             `json:"stillRunning,omitempty"`
 	Started      time.Time            `json:"started"`
 	Finished     time.Time            `json:"finished,omitzero"`
+	// File is the setup file it applies, so a project's page finds its own.
+	File string `json:"-"`
 }
 
 type consoleStackRunStep struct {
@@ -144,6 +146,23 @@ func (s *consoleStacks) run(stack string) *consoleStackRun {
 	c := *r
 	c.Steps = append([]consoleStackRunStep(nil), r.Steps...)
 	return &c
+}
+
+// runFor is the latest apply of a stack in one setup file, nil if none ran
+// since the console started.
+func (s *consoleStacks) runFor(file string) *consoleStackRun {
+	s.mu.Lock()
+	var last *consoleStackRun
+	for _, r := range s.runs {
+		if r.File == file && (last == nil || r.Started.After(last.Started)) {
+			last = r
+		}
+	}
+	s.mu.Unlock()
+	if last == nil {
+		return nil
+	}
+	return s.run(last.Stack)
 }
 
 // openStackFile reads the open setup file's stacks; file is "" when no
@@ -550,13 +569,13 @@ func newStackEntry(f *consoleStackFile, name, release, version, target, descript
 }
 
 // startRun records a run for the plan's stack, unless one is running.
-func (s *consoleStacks) startRun(p consoleStackPlan) (*consoleStackRun, bool) {
+func (s *consoleStacks) startRun(p consoleStackPlan, file string) (*consoleStackRun, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if r := s.runs[p.Stack]; r != nil && r.State == "running" {
 		return nil, false
 	}
-	r := &consoleStackRun{Stack: p.Stack, Plan: p.ID, State: "running", Started: time.Now().UTC()}
+	r := &consoleStackRun{Stack: p.Stack, Plan: p.ID, State: "running", Started: time.Now().UTC(), File: file}
 	for _, st := range p.Steps {
 		step := consoleStackRunStep{ID: st.ID, Title: st.Title, State: "pending"}
 		if st.Skip != "" {
@@ -775,7 +794,8 @@ func (a *localConsole) stackRoutes(mux *http.ServeMux) {
 			refuseJSON(w, http.StatusBadRequest, "Confirm that you have read what cannot be undone, then apply.")
 			return
 		}
-		run, ok := a.stacks.startRun(p)
+		file, _, _ := a.openStackFile()
+		run, ok := a.stacks.startRun(p, file)
 		if !ok {
 			refuseJSON(w, http.StatusConflict, "This stack is being applied. Wait for it to finish.")
 			return

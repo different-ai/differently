@@ -57,9 +57,9 @@ func pageComponentByID(t *testing.T, page projectPage, id string) pageComponent 
 func TestProjectPageExplainsThePlanBeforeDeployment(t *testing.T) {
 	a, p, _ := projectPageFixture(t, "managed")
 	fakeTools(t, []string{"kubectl", "helm"}, map[string]string{"kubectl config get-contexts -o name": "kind-other"})
-	page := a.projectPage(context.Background(), "prj_one", "")
-	if page.Environment == nil || page.Environment.Name != "shop" || len(page.Environments) != 1 {
-		t.Fatalf("the saved plan is the project's one environment: %+v", page.Environments)
+	page := a.projectPage(context.Background(), "prj_one")
+	if page.Environment == nil || page.Environment.Name != "shop" || len(page.Others) != 0 {
+		t.Fatalf("the saved plan is the project's one environment: %+v %+v", page.Environment, page.Others)
 	}
 	if want := "This project runs the OpenWork web app and API. It starts sandboxes for jobs, stores application data in MySQL and uses Redis as a cache."; page.Summary != want {
 		t.Fatalf("summary %q", page.Summary)
@@ -120,7 +120,7 @@ func TestProjectPageExplainsThePlanBeforeDeployment(t *testing.T) {
 	if err := os.WriteFile(p.File, regexp.MustCompile(`(?m)^(\s+)location: us-central1$`).ReplaceAll(file, []byte("${1}location: us-central1\n${1}machineType: c4-highcpu-96")), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	costs = a.projectPage(context.Background(), "prj_one", "").Costs
+	costs = a.projectPage(context.Background(), "prj_one").Costs
 	if costs.Proposed.Monthly != "23.48" || len(costs.Proposed.Missing) != 1 || costs.Proposed.Missing[0] != "Compute" {
 		t.Fatalf("a missing price keeps the known subtotal and names the component: %+v", costs.Proposed)
 	}
@@ -159,7 +159,7 @@ func TestProjectPageFollowsADeploymentAndAFailedUpdate(t *testing.T) {
 		run["release"]: workloads(2), run["services"]: workloads(2), run["runtime"]: "service/opensandbox-server\n",
 	}
 	fakeTools(t, []string{"kubectl", "helm"}, deployed)
-	page := a.projectPage(ctx, "prj_one", "shop")
+	page := a.projectPage(ctx, "prj_one")
 	if st := page.Status; st.Deployment != "deployed" || st.Running == nil || st.Running.Revision != 1 || st.Headline.Tone != "good" || st.Ready != 6 || st.Desired != 6 {
 		t.Fatalf("revision 1 is running with every replica ready: %+v", st)
 	}
@@ -183,7 +183,7 @@ func TestProjectPageFollowsADeploymentAndAFailedUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 	savedAt(10 * time.Minute)
-	page = a.projectPage(ctx, "prj_one", "shop")
+	page = a.projectPage(ctx, "prj_one")
 	c := page.Costs
 	if c.Deployed.Monthly != "661.02" || c.Proposed.Monthly != "683.50" || c.Difference != "+22.48" {
 		t.Fatalf("the change adds the managed cache to the plan, not to what is deployed: %+v", c)
@@ -210,7 +210,7 @@ func TestProjectPageFollowsADeploymentAndAFailedUpdate(t *testing.T) {
 		{"type":"Warning","reason":"FailedMount","message":"another application's pod","lastTimestamp":"` + first + `","involvedObject":{"kind":"Pod","name":"billing-7d9"}}]}`
 	failed[run["logs"]] = first + ` level=error msg="cache unreachable"` + "\n"
 	fakeTools(t, []string{"kubectl", "helm"}, failed)
-	page = a.projectPage(ctx, "prj_one", "shop")
+	page = a.projectPage(ctx, "prj_one")
 	st := page.Status
 	if st.Deployment != "failed" || st.Latest.Revision != 2 || st.Running == nil || st.Running.Revision != 1 || st.Headline.Tone != "bad" || !strings.Contains(st.Headline.Text, "Revision 1 is still the running release") {
 		t.Fatalf("a failed update keeps the last running release in view: %+v", st)
@@ -232,7 +232,7 @@ func TestProjectPageFollowsADeploymentAndAFailedUpdate(t *testing.T) {
 		t.Fatalf("the plan change names the component and what it adds: %+v", change)
 	}
 	// Reading again adds nothing: the record holds each event once.
-	if again := a.projectPage(ctx, "prj_one", "shop"); len(again.Activity) != 4 {
+	if again := a.projectPage(ctx, "prj_one"); len(again.Activity) != 4 {
 		t.Fatalf("a second look recorded %d events", len(again.Activity))
 	}
 	if kept, _ := os.ReadFile(filepath.Join(filepath.Dir(p.File), planActivityFile)); strings.Count(string(kept), "\n") != 4 {
@@ -252,7 +252,7 @@ func TestProjectPageFollowsADeploymentAndAFailedUpdate(t *testing.T) {
 
 	// The cluster stops answering: the page says why and what it last saw.
 	fakeTools(t, []string{"kubectl", "helm"}, map[string]string{run["contexts"]: p.Context})
-	page = a.projectPage(ctx, "prj_one", "shop")
+	page = a.projectPage(ctx, "prj_one")
 	if st := page.Status; st.Deployment != "unknown" || st.LastSeen == nil || st.LastSeen.Deployment != "failed" || st.LastSeen.Revision != 2 || st.LastSeen.Ready != 5 {
 		t.Fatalf("an unreachable cluster shows the last answer: %+v", st)
 	}

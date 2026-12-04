@@ -293,7 +293,7 @@ func (a *localConsole) saveEnvironment(p environmentPlan) error {
 			_ = os.RemoveAll(dir)
 			return err
 		}
-	} else if p.Address == "" {
+	} else if p.Address == "" && p.Preset == "openwork" {
 		if err := os.WriteFile(description, starter.Description, 0600); err != nil {
 			_ = os.Remove(description)
 			_ = os.Remove(dir)
@@ -550,6 +550,12 @@ func (a *localConsole) environmentRoutes(mux *http.ServeMux) {
 					return
 				}
 				p.project = &project
+				// A project has one environment. Another place is another project.
+				if have, err := projectEnvironments(project); err == nil && len(have) > 0 && action == "save" {
+					writeLocalStatus(w, http.StatusConflict, map[string]string{"problem": "This project already has its environment, " + have[0].Name +
+						". A second region or a staging copy is a project of its own: start a new project for it."})
+					return
+				}
 			}
 			if action == "save" {
 				a.applyMu.Lock()
