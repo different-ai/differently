@@ -1011,10 +1011,8 @@ func (p *practice) helm(ctx context.Context, input []byte, args []string) (strin
 			if r.Context != kube || (namespace != "" && r.Namespace != namespace) {
 				continue
 			}
-			if filter != "" {
-				if ok, _ := regexp.MatchString(filter, r.Name); !ok {
-					continue
-				}
+			if filter != "" && !practiceFilter(filter, r.Name) {
+				continue
 			}
 			if slices.Contains(args, "--deployed") && !slices.Contains(args, "--failed") && r.Status != "deployed" {
 				continue
@@ -1077,6 +1075,19 @@ func (p *practice) helm(ctx context.Context, input []byte, args []string) (strin
 	err := p.unanswered("helm", args)
 	p.mu.Lock()
 	return "", err
+}
+
+// practiceFilter is helm list's --filter for the two forms the console
+// sends: a whole name between ^ and $ with its special characters escaped,
+// or a plain part of a name. Helm's filter is a regular expression; the
+// simulation compiles none from what it is given.
+func practiceFilter(filter, name string) bool {
+	whole := strings.HasPrefix(filter, "^") && strings.HasSuffix(filter, "$")
+	want := strings.ReplaceAll(strings.TrimSuffix(strings.TrimPrefix(filter, "^"), "$"), `\`, "")
+	if whole {
+		return name == want
+	}
+	return strings.Contains(name, want)
 }
 
 // helmDeployLocked is helm install and helm upgrade: it records the release,
