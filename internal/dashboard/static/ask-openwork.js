@@ -36,9 +36,9 @@ const questions = {
 };
 
 const tourQuestions = {
-  "Use your own credentials": "How can I use my existing cloud sign-in or secret store with Differently?",
+  "Your cloud keys never reach us": "What can I generate without a cloud login, and how does Azure authentication work when I deploy?",
   "Choose your cloud": "How do I choose a cluster and switch clouds later?",
-  "Preview your plan": "How do I review the generated Terraform or Helm files before applying them?",
+  "Inspect the code and the plan": "Where can I inspect the source code and review the generated Terraform or Helm files before deploying?",
   "Deploy when you’re ready": "How do I choose between deploying from my terminal and using GitHub Actions?",
 };
 
