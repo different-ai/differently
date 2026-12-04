@@ -110,10 +110,10 @@ func TestProjectHasOneEnvironmentAndUpdatesIt(t *testing.T) {
 	tools := map[string]string{
 		"kubectl config get-contexts -o name": p.Context,
 		"helm list --kube-context " + p.Context + " --namespace " + p.Namespace + " --filter ^openwork$ --deployed --failed --pending --uninstalling -o json": `[{"name":"openwork","status":"deployed"}]`,
-		"helm history openwork --kube-context " + p.Context + " --namespace " + p.Namespace + " --max 20 -o json":                                            history(revision(1, "deployed", "openwork-ee-0.18.75")),
-		kubectl + "get deployments,statefulsets -l app.kubernetes.io/instance=openwork -o json": `{"items":[]}`,
-		kubectl + "get deployments,statefulsets -l differently.dev/stack=openwork -o json":         `{"items":[]}`,
-		"kubectl --context " + p.Context + " -n opensandbox-system get service --ignore-not-found -o name": "service/opensandbox-server",
+		"helm history openwork --kube-context " + p.Context + " --namespace " + p.Namespace + " --max 20 -o json":                                             history(revision(1, "deployed", "openwork-ee-0.18.75")),
+		kubectl + "get deployments,statefulsets -l app.kubernetes.io/instance=openwork -o json":                                                               `{"items":[]}`,
+		kubectl + "get deployments,statefulsets -l differently.dev/stack=openwork -o json":                                                                    `{"items":[]}`,
+		"kubectl --context " + p.Context + " -n opensandbox-system get service --ignore-not-found -o name":                                                    "service/opensandbox-server",
 	}
 	fakeTools(t, []string{"kubectl", "helm"}, tools)
 	page = a.projectPage(ctx, "prj_one")
