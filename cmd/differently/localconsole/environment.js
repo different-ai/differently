@@ -23,7 +23,11 @@ async function call(path, body) {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
   const out = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(out.problem || out.message || "The console could not finish the request. Try again.");
+  if (!res.ok) {
+    const error = new Error(out.problem || out.message || "The console could not finish the request. Try again.");
+    error.field = out.field;
+    throw error;
+  }
   return out;
 }
 function element(tag, text) {
@@ -101,10 +105,8 @@ async function readLocal() {
   options("contexts", local.contexts || []);
   $("context-note").textContent = local.contexts?.length ? "Choose a context from this machine or type one you will connect later." :
     "No kubectl contexts were found. You can enter a future context name now, or choose a cloud above to plan a new cluster.";
-  const current = $("current-file");
-  current.hidden = !local.file;
-  const link = element("a", "Open current stacks"); link.href = "/#stacks";
-  current.replaceChildren("Current setup file: ", element("code", local.file), " · ", link);
+  $("current-file").hidden = !local.file;
+  $("current-path").textContent = local.file || "";
 }
 function renderReview() {
   const r = request();
@@ -141,8 +143,13 @@ function renderReview() {
   const toolsLink = element("a", "Check local tools"); toolsLink.href = "/#machine";
   $("requirements").lastElementChild.append(" ", toolsLink);
   $("yaml").textContent = preview.yaml;
-  $("save-note").textContent = local.pinned ? "This console was started with -f. To save a separate environment, start differently console without -f. Your pinned setup is available in Stacks." :
-    "Save a new installation at " + preview.file + ". The console will open this file for review.";
+  $("preview-path").textContent = preview.file;
+  if (local.pinned) {
+    const link = element("a", "Open your pinned installation in Stacks"); link.href = "/#stacks";
+    $("save-note").replaceChildren("To save a new environment, start differently console without -f. ", link, ".");
+  } else {
+    $("save-note").textContent = "Save this plan locally to continue to deployment review.";
+  }
 }
 const quote = word => "'" + word.replaceAll("'", "'\\''") + "'";
 function saved(plan) {
@@ -173,6 +180,10 @@ function saved(plan) {
 }
 form.addEventListener("input", event => {
   interacted = true;
+  if (event.target.name === "name") {
+    $("name-error").hidden = true;
+    field("name").removeAttribute("aria-invalid");
+  }
   if (["destination", "account"].includes(event.target.name)) {
     checkRun++; $("access-result").replaceChildren();
     if (event.target.name === "destination") {
@@ -197,8 +208,16 @@ form.addEventListener("submit", async event => {
       $("status").textContent = "";
       saved(plan);
     }
-  } catch (e) { $("status").textContent = e.message; }
-  finally { busy = false; controls(); }
+  } catch (e) {
+    if (e.field === "name") {
+      busy = false;
+      go(0, false);
+      $("name-error").textContent = "This name is already in use. Choose a new name to keep your service choices.";
+      $("name-error").hidden = false;
+      field("name").setAttribute("aria-invalid", "true");
+      field("name").focus(); field("name").select();
+    } else $("status").textContent = e.message;
+  } finally { busy = false; controls(); }
 });
 for (const btn of form.querySelectorAll("[data-back]")) btn.onclick = () => go(step - 1);
 $("new-plan").onclick = () => {

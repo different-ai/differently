@@ -197,6 +197,8 @@ func readOpenWorkChart(dir string) (string, *chart.Description, error) {
 	return meta.Version, d, nil
 }
 
+var errEnvironmentExists = errors.New("an installation folder already exists")
+
 // Reserve a new directory exclusively. Publish the root manifest last so a
 // reader never opens an installation with its description missing.
 func (a *localConsole) saveEnvironment(p environmentPlan) error {
@@ -209,7 +211,7 @@ func (a *localConsole) saveEnvironment(p environmentPlan) error {
 	dir := filepath.Dir(p.File)
 	if err := os.Mkdir(dir, 0700); err != nil {
 		if errors.Is(err, os.ErrExist) {
-			return fmt.Errorf("an installation folder already exists at %s. Open it in Installation or choose another environment name", dir)
+			return fmt.Errorf("%w at %s. Open it in Installation or choose another environment name", errEnvironmentExists, dir)
 		}
 		return err
 	}
@@ -399,6 +401,10 @@ func (a *localConsole) environmentRoutes(mux *http.ServeMux) {
 				a.applyMu.Lock()
 				defer a.applyMu.Unlock()
 				if err := a.saveEnvironment(p); err != nil {
+					if errors.Is(err, errEnvironmentExists) {
+						writeLocalStatus(w, http.StatusConflict, map[string]string{"problem": err.Error(), "field": "name"})
+						return
+					}
 					refuseJSON(w, 409, err.Error())
 					return
 				}

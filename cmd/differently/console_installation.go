@@ -69,10 +69,7 @@ func (a *localConsole) installationState() installationState {
 }
 
 func refuseJSON(w http.ResponseWriter, code int, problem string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(map[string]string{"problem": problem})
+	writeLocalStatus(w, code, map[string]string{"problem": problem})
 }
 
 // decodeLocalBody reads a small JSON body; anything else is refused, so a

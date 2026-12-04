@@ -53,8 +53,8 @@ func TestEnvironmentPreviewAndSaveUseTheSameInstallation(t *testing.T) {
 	if a.currentInstallation().File != preview.File {
 		t.Fatal("stacks would open another installation")
 	}
-	if code, _ := postStack(t, c, base+"/local/environment/save", req, nil); code != 409 {
-		t.Fatal("overwrote an existing plan", code)
+	if code, message := postStack(t, c, base+"/local/environment/save", req, nil); code != 409 || !strings.Contains(message, `"field":"name"`) {
+		t.Fatal("a collision should return to the environment name", code, message)
 	}
 }
 

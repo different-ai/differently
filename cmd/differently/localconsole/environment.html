@@ -20,12 +20,13 @@
   <div class="environment">
     <h1>Plan an OpenWork environment</h1>
     <p class="intro">Choose where your sandboxes and OpenWork will run. You can save a deployment plan before you have cloud or registry access.</p>
-    <p id="current-file" hidden></p>
+    <details id="current-file" hidden><summary>Current installation</summary><p><code id="current-path"></code> · <a href="/#stacks">Open current stacks</a></p></details>
     <ol class="progress" aria-label="Environment setup"><li aria-current="step">Destination</li><li>Services</li><li>Review</li></ol>
     <form id="environment-form">
       <section id="destination-step" class="panel">
         <h2 tabindex="-1">Where will it run?</h2>
-        <label>Environment name<input name="name" value="openwork-demo" required pattern="[a-z][a-z0-9\-]{0,38}[a-z0-9]" maxlength="40" title="Use 2–40 lowercase letters, digits or hyphens. Start with a letter and end with a letter or digit."></label>
+        <label>Environment name<input name="name" aria-describedby="name-error" value="openwork-demo" required pattern="[a-z][a-z0-9\-]{0,38}[a-z0-9]" maxlength="40" title="Use 2–40 lowercase letters, digits or hyphens. Start with a letter and end with a letter or digit."></label>
+        <p id="name-error" role="alert" hidden></p>
         <label><span id="dest-label">Destination</span><select name="destination" aria-labelledby="dest-label"><option value="context">Existing Kubernetes cluster</option><option value="gcp">Google Cloud · GKE</option><option value="azure">Azure · AKS</option><option value="aws">AWS · EKS</option></select></label>
         <div id="context-fields">
           <label>Kubernetes context<input name="context" list="contexts" placeholder="e.g. kind-openwork" required></label><datalist id="contexts"></datalist>
@@ -78,7 +79,7 @@
         <h2 tabindex="-1">Review your environment</h2>
         <dl class="facts" id="review-facts"></dl>
         <h3>Before deploying</h3><ul id="requirements"></ul>
-        <details><summary>View setup file</summary><pre id="yaml" tabindex="0"></pre></details>
+        <details><summary>View setup file</summary><p><code id="preview-path"></code></p><pre id="yaml" tabindex="0"></pre></details>
         <p id="save-note"></p>
         <p class="cloud-actions"><button type="button" data-back>Back</button><button type="submit" id="save" class="primary">Save environment plan</button></p>
       </section>

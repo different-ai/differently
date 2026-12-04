@@ -179,8 +179,13 @@ func secureHeaders(next http.Handler) http.Handler {
 }
 
 func writeLocalJSON(w http.ResponseWriter, v any) {
+	writeLocalStatus(w, http.StatusOK, v)
+}
+
+func writeLocalStatus(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }
 
