@@ -8,6 +8,10 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A cloud sign-in started from the local console is followed to its end. The page used to say "Finish signing in in the window that opened" until **Check again** was clicked; it now moves on by itself when `gcloud auth login` or `az login` finishes, says why when the CLI fails or times out, and offers the provider's sign-in page (`accounts.google.com`, `login.microsoftonline.com`) when the CLI printed one, for when no window opened. A second click while the window waits starts no second sign-in.
+- Summary reads a signed-out Azure or AWS CLI as **Sign-in needed**, from what the CLI said, where it said **Couldn’t verify access**.
+- Practice mode simulates the AWS sign-in too, from Summary and project setup.
+
 - The project page read the Helm release `openwork-ee`, the install wizard's name, while deploying an OpenWork plan from its stacks entry installs the release `openwork`. It now reads `openwork`, so a deployed plan no longer shows as not deployed.
 - The local console recognises an OpenWork plan that deploys a published release with the `stack.yaml` the chart carries, with no `description` beside the setup file. Once `diff` or `apply` has pulled the chart, the plan's outline is read from that file.
 

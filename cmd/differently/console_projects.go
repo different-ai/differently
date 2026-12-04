@@ -298,14 +298,16 @@ func connectionSteps(ctx context.Context, provider string) ([]setupStep, error) 
 		access.State, access.Detail = "done", g.name+" answered with this sign-in just now."
 		return steps(), nil
 	}
-	account.SignIn = g.signIn
+	// Practice simulates an AWS sign-in too; a normal run leaves it to aws sso login.
+	signIn := g.signIn || (provider == "aws" && practiceRun != nil)
+	account.SignIn = signIn
 	// Tell a missing sign-in from one the cloud did not accept.
 	if out, err := toolRun(ctx, g.tool, g.selected...); err != nil || strings.TrimSpace(out) == "" {
 		account.Detail = "No account is signed in with " + g.tool + " yet."
 		return steps(), nil
 	}
 	account.State, account.Detail, account.Command, account.SignIn = "done", "An account is selected in "+g.tool+".", "", false
-	access.State, access.Command, access.SignIn = "failed", g.login, g.signIn
+	access.State, access.Command, access.SignIn = "failed", g.login, signIn
 	access.Detail = g.name + " did not accept it: the sign-in has expired, was revoked, or this machine could not reach " + g.name + ". Sign in again, then check again."
 	return steps(), nil
 }

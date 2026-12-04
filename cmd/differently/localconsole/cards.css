@@ -23,6 +23,10 @@
 .btn-primary, button.btn-primary { border-color: var(--fg); background: var(--fg); color: var(--bg); }
 .btn-primary:hover { opacity: .88; }
 .btn-small { min-height: 28px; padding: 3px 10px; font-size: 13px; }
+/* A sign-in in progress: what it waits for, then its actions, wrapping on a narrow screen. */
+.sign-in { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.sign-in-why { flex-basis: 100%; color: var(--muted); font-size: 13px; }
+.sign-in-why:empty { display: none; }
 .btn:disabled, .btn-primary:disabled { opacity: .55; cursor: default; }
 :is(.btn, .btn-primary, .project-card, .choice-card):focus-visible, .choice-card:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 

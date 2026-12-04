@@ -245,18 +245,36 @@ func TestPracticeSignInStates(t *testing.T) {
 	if text := check(); strings.Contains(text, `"state":"verified"`) {
 		t.Fatalf("signed in before any sign-in: %s", text)
 	}
+	// Signed out reads as a sign-in to do, not as a check that failed.
+	if text := connections(); !strings.Contains(text, `{"tool":"az","state":"no-account"}`) || !strings.Contains(text, `{"tool":"aws","state":"no-account"}`) {
+		t.Errorf("connections before any sign-in: %s", text)
+	}
 	r.ok("POST", "/local/install/login/gcp", map[string]string{}, nil)
+	// The page follows the sign-in through its own route until the CLI is done.
 	deadline := time.Now().Add(5 * time.Second)
-	for !r.p.view().SignedIn["gcp"] {
-		if time.Now().After(deadline) {
-			t.Fatal("the sign-in never finished")
+	for {
+		var login cloudLogin
+		r.ok("GET", "/local/install/login/gcp", nil, &login)
+		if login.Status == "done" {
+			break
+		}
+		if login.Status != "running" || time.Now().After(deadline) {
+			t.Fatalf("the sign-in reads %+v", login)
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+	if !r.p.view().SignedIn["gcp"] {
+		t.Fatal("the sign-in finished and gcp is not signed in")
+	}
+	var none cloudLogin
+	r.ok("GET", "/local/install/login/azure", nil, &none)
+	if none.Status != "none" {
+		t.Errorf("a cloud with no sign-in started reads %+v", none)
 	}
 	if text := check(); !strings.Contains(text, `"state":"verified"`) {
 		t.Fatalf("after sign-in the check says: %s", text)
 	}
-	if text := connections(); !strings.Contains(text, `{"tool":"gcloud","state":"selected"}`) || !strings.Contains(text, `{"tool":"az","state":"unknown"}`) {
+	if text := connections(); !strings.Contains(text, `{"tool":"gcloud","state":"selected"}`) || !strings.Contains(text, `{"tool":"az","state":"no-account"}`) {
 		t.Errorf("connections after sign-in: %s", text)
 	}
 	if r.p.view().SignedIn["azure"] || r.p.view().SignedIn["aws"] {
@@ -276,6 +294,19 @@ func TestPracticeSignInStates(t *testing.T) {
 	r.ok("POST", "/local/practice/sign-in", map[string]any{"cloud": "gcp"}, nil)
 	if text := check(); !strings.Contains(text, `"state":"verified"`) {
 		t.Errorf("after signing in again: %s", text)
+	}
+	// AWS signs in from the console in practice, as aws sso login would.
+	if text := func() string {
+		_, t := r.call("POST", "/local/connections/check", map[string]string{"provider": "aws"})
+		return t
+	}(); !strings.Contains(text, `"signIn":true`) {
+		t.Errorf("the AWS sign-in step offers no sign-in in practice: %s", text)
+	}
+	r.ok("POST", "/local/install/login/aws", map[string]string{}, nil)
+	for deadline := time.Now().Add(5 * time.Second); !r.p.view().SignedIn["aws"]; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the AWS sign-in never finished")
+		}
 	}
 	if code, _ := r.call("POST", "/local/practice/sign-in", map[string]any{"cloud": "elsewhere"}); code != http.StatusBadRequest {
 		t.Errorf("an unknown cloud: status %d", code)
