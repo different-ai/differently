@@ -58,7 +58,7 @@ data:
 		}
 	}
 	meta := p
-	meta.YAML, meta.File = "", ""
+	meta.YAML, meta.File, meta.Outline = "", "", nil
 	info, err := json.MarshalIndent(meta, "", "  ")
 	if err != nil {
 		return err

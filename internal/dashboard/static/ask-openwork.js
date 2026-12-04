@@ -1,14 +1,14 @@
 // Only these product labels and explicitly selected readings enter the external draft.
 const questions = {
   "Start here": "How do I choose a pool and run my first sandbox?",
-  Summary: "Which deployment components are planned or running, and what does the cost estimate cover?",
-  "Environment planner": "How do I choose a destination and configure my own services or use the OpenWork preset?",
+  Summary: "What am I connected to, which projects do I have, and how do I get something running?",
+  "Project setup": "How do I choose between running sandboxes, the OpenWork preset and my own services, and what will the plan create?",
   "Set up providers": "How do I choose a provider and configure it for this installation?",
   "Review installation": "What should I check in the deployment plan before I apply it?",
   "Deployment ready": "How can I connect a client and verify that the deployment is working?",
   "Try a sandbox": "How do I choose an eligible demo and follow its launch progress?",
   "Create sandbox": "What do I need to choose at this step to launch a sandbox?",
-  Projects: "How do I inspect a deployment, check its components and understand its expected monthly cost?",
+  Projects: "How do I read a project’s saved plans, and what is the difference between saved, deployed and running?",
   Sandboxes: "How do I interpret sandbox states and decide what to check next?",
   Workspaces: "How can I tell which workspace my sandbox can use?",
   Storage: "How do I check which storage is available to my sandboxes?",
@@ -44,7 +44,7 @@ const tourQuestions = {
 };
 
 export function deploymentCounts(screen, doc) {
-  const selector = {Summary:"#summary-body", Projects:"#project-directory"}[screen];
+  const selector = {Summary:"#summary-body"}[screen];
   if (!selector) return;
   const data = doc.querySelector(selector + " .deployment-overview")?.dataset;
   if (data && /^\d{1,8}$/.test(data.components) && /^\d{1,8}$/.test(data.priced) && Number(data.priced) <= Number(data.components)) {
@@ -96,7 +96,9 @@ function screenFacts(screen, doc) {
 }
 
 const stepQuestions = {
+  Start: "Which way of starting fits what I want to run?",
   Provider: "Which provider fits what I want to run?",
+  Configuration: "What does each choice add to the plan, and which choices does my cloud bill for?",
   Connection: "How can I check my CLI sign-in or continue with a plan?",
   Runtime: "Where can I run sandboxes, and which pool should I choose?",
   Services: "Which services does this preset include and what can I change?",
@@ -116,7 +118,7 @@ export function askOpenWorkHref(screen, doc) {
   let prompt = "How do I get started with the Differently console?";
   if (Object.hasOwn(questions, screen)) {
     prompt = `I'm on the ${screen} screen in Differently. ${questions[screen]}`;
-    const step = doc && ["Environment planner", "Set up providers"].includes(screen) && setupStep(doc);
+    const step = doc && ["Project setup", "Set up providers"].includes(screen) && setupStep(doc);
     if (step) {
       prompt = `I'm on the ${step} step in ${screen} in Differently. ${stepQuestions[step]}`;
     } else if (doc && screen === "Start here") {

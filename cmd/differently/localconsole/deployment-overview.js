@@ -100,7 +100,7 @@ export async function showDeployment(panel) {
   body.dataset.priced = "0";
   if (!inventory.components.length) {
     const msg = inventory.file ? "This setup file has no deployment components." : "Open an existing setup to see its components, status and expected cost.";
-    body.append(el("p", msg), link("Plan an environment", "/environment.html"));
+    body.append(el("p", msg));
     return;
   }
   const metrics = el("dl", "", "deployment-metrics");

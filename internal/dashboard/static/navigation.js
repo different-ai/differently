@@ -3,7 +3,7 @@ import { bindAskOpenWork } from "./ask-openwork.js";
 // Both embedded pages use the same destinations when served by the CLI.
 const groups = [
   ["", [["summary", "Summary", "home"], ["projects", "Projects", "folder"]]],
-  ["Environments", [["environment", "Environment planner", "list", "", "/environment.html"], ["install", "Set up providers", "plus", "", "/install.html"], ["pools", "Pools", "server", "admin"], ["stacks", "Stacks", "box"]]],
+  ["Environments", [["install", "Set up providers", "plus", "", "/install.html"], ["pools", "Pools", "server", "admin"], ["stacks", "Stacks", "box"]]],
   ["Resources", [["sandboxes", "Sandboxes", "box", "sandboxes:read"], ["workspaces", "Workspaces", "box", "sandboxes:read"], ["storage", "Storage", "server", "storage:read"], ["cloud", "Cloud resources", "cloud"], ["machine", "This machine", "monitor"]]],
   ["Monitoring", [["activity", "Live activity", "pulse", "sandboxes:read"], ["usage", "Usage", "chart", "usage:read"], ["audit", "Audit log", "list", "audit:read"]]],
   ["Settings", [["installation", "Installation", "list"], ["setup-file", "Setup file", "settings"], ["cloud-secrets", "Cloud secrets", "lock"], ["keys", "API keys", "key", "keys:write"], ["organizations", "Organizations", "users", "admin"], ["trust", "Trust report", "shield", "admin"]]],
@@ -79,7 +79,8 @@ export function createNavigation(local) {
       nav.hidden = toggle.hidden = false;
     },
     select(id) {
-      const current = id === "overview" ? "summary" : id === "launch" && local ? "projects" : id;
+      // Creating a sandbox and setting up a project are done from a project.
+      const current = id === "overview" ? "summary" : (id === "launch" || id === "setup") && local ? "projects" : id;
       for (const link of menu.querySelectorAll("a")) {
         if (link.dataset.page === current) link.setAttribute("aria-current", "page");
         else link.removeAttribute("aria-current");
@@ -90,7 +91,7 @@ export function createNavigation(local) {
         if (group) group.open = true;
         selected = current;
       }
-      const label = local && id === "launch" ? "Create sandbox" : local && current === "start" ? "Start here" : active?.textContent;
+      const label = local && id === "launch" ? "Create sandbox" : local && id === "setup" ? "Project setup" : local && current === "start" ? "Start here" : active?.textContent;
       if (screen !== label || current === "start") {
         screen = label;
         refreshHelp();

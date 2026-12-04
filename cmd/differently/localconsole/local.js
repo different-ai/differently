@@ -1,10 +1,10 @@
-import { mountSummary, withUsage } from "/dashboard/summary.js";
+import { withUsage } from "/dashboard/summary.js";
 import { createNavigation } from "/dashboard/navigation.js";
 import { launchWizard } from "./launch.js";
 import { cloudAdmin } from "./cloud.js";
 import { installationPage } from "./installation.js";
 import { openProjects } from "./projects.js";
-import { localPanels } from "./provider-summary.js";
+import { mountHome } from "./home.js";
 import { mountStartTour, tourDismissed } from "./tour.js";
 import { stacksPage } from "./stacks.js";
 import { registerScreenTools } from "/dashboard/webmcp.js";
@@ -98,8 +98,7 @@ async function applySetup(plan) {
   if (out.setup) showSetup(out.setup, note); else { await setup(); $("#setup").insertAdjacentHTML("afterbegin", note); }
 }
 
-async function snapshot() {
-  const s = await get("/local/server");
+function snapshot(s) {
   navigation.update(s.authenticated ? s.scopes || [] : []);
   navigation.select(page);
   if (!s.reachable) s.problem = `No server answered at ${s.url}. For a local trial, start differently-server --dev and refresh.`;
@@ -109,7 +108,7 @@ async function snapshot() {
 
 const startTour = mountStartTour($("#start"), () => navigation.select("start"));
 const launchTemplate = $("#launch").cloneNode(true);
-let wizard, wizardProject;
+let wizard, wizardProject, home;
 function openLaunch(project, fromProject) {
   if (!wizard || wizardProject !== project) {
     const section = launchTemplate.cloneNode(true);
@@ -147,22 +146,20 @@ function navigate() {
   }
   navigation.select(page);
   if (page === "summary") {
-    mountSummary($("#summary-body"), snapshot, localPanels);
+    if (home) home(); else home = mountHome($("#summary"), snapshot);
   }
   if (previous && previous !== page) {
     const heading = $("#" + page + " h1");
-    heading.tabIndex = -1;
-    heading.focus();
+    if (heading) { heading.tabIndex = -1; heading.focus(); }
   }
   if (page === "setup-file") setup();
   if (page === "installation") installations.open();
   if (page === "stacks") stacks.open();
   if (page === "machine") machine();
-  if (page === "projects") openProjects($("#project-directory"), query);
+  if (page === "projects") openProjects($("#projects"), query);
   if (page === "launch") openLaunch(query.get("project"), previous === "projects");
   if (page === "cloud") cloud.open();
 }
-$("#refresh-projects").addEventListener("click", navigate);
 $("#export-setup").addEventListener("click", async () => {
   const button = $("#export-setup");
   button.disabled = true;

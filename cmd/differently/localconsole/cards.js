@@ -1,0 +1,242 @@
+// The parts Summary, a project and project setup share: provider marks, a
+// status that reads without color, the outline of what a plan includes, and
+// the plan card with its three separate facts.
+import { el, json } from "./local-dom.js";
+
+export const providerNames = {
+  gcp: "Google Cloud", azure: "Microsoft Azure", aws: "AWS", context: "Kubernetes", kubernetes: "Kubernetes",
+  opensandbox: "OpenSandbox", daytona: "Daytona", freestyle: "Freestyle", devhost: "Local runtime",
+};
+const markFiles = { gcp: "gcp", azure: "azure", aws: "aws", context: "kubernetes", kubernetes: "kubernetes", opensandbox: "opensandbox", daytona: "daytona", freestyle: "freestyle" };
+
+const svgPaths = {
+  app: '<rect x="3" y="4" width="18" height="14" rx="3"/><path d="M3 9h18M7 6.5h.1M10 6.5h.1"/>',
+  database: '<ellipse cx="12" cy="5.5" rx="7.5" ry="2.8"/><path d="M4.5 5.5v13c0 3.7 15 3.7 15 0v-13M4.5 12c0 3.7 15 3.7 15 0"/>',
+  cache: '<path d="M13 2.5 5 13.5h6l-1 8 8-11h-6z"/>',
+  compute: '<rect x="3.5" y="4" width="17" height="7" rx="2"/><rect x="3.5" y="13" width="17" height="7" rx="2"/><path d="M7.5 7.5h.1M7.5 16.5h.1"/>',
+  sandboxes: '<path d="M12 2.8 3.5 7.4v9.2l8.5 4.6 8.5-4.6V7.4z"/><path d="m3.5 7.4 8.5 4.7 8.5-4.7M12 12.1v9.1"/>',
+  devhost: '<rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M8.5 20h7M12 16.5V20"/>',
+};
+export function icon(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  for (const [key, value] of Object.entries({ fill: "none", stroke: "currentColor", "stroke-width": "1.6", "stroke-linecap": "round", "stroke-linejoin": "round" })) svg.setAttribute(key, value);
+  svg.innerHTML = svgPaths[name] || svgPaths.sandboxes;
+  return svg;
+}
+
+// A provider's mark is decoration beside its name, so it has no text of its own.
+export function mark(provider, small) {
+  const box = el("span", "", "mark" + (small ? " mark-small" : ""));
+  box.setAttribute("aria-hidden", "true");
+  if (markFiles[provider]) {
+    const img = el("img");
+    img.src = "/" + markFiles[provider] + ".png";
+    img.alt = "";
+    box.append(img);
+  } else box.append(icon(provider === "devhost" ? "devhost" : "sandboxes"));
+  return box;
+}
+
+export function iconMark(name) {
+  const box = el("span", "", "mark");
+  box.setAttribute("aria-hidden", "true");
+  box.append(icon(name));
+  return box;
+}
+
+export function status(tone, text) {
+  const node = el("span", text, "status");
+  node.dataset.tone = tone;
+  return node;
+}
+
+export function link(label, href, cls) {
+  const a = el("a", label, cls);
+  a.href = href;
+  return a;
+}
+
+export function button(label, onclick, cls = "btn") {
+  const b = el("button", label, cls);
+  b.type = "button";
+  b.onclick = onclick;
+  return b;
+}
+
+export const post = (path, body) => json(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+export const projectHref = id => "/#projects?" + new URLSearchParams({ project: id });
+export function setupHref(project, extra) {
+  const query = new URLSearchParams(extra || {});
+  if (project) query.set("project", project); else query.set("new", "1");
+  return "/environment.html?" + query;
+}
+export const planHref = plan => "/environment.html?" + new URLSearchParams({ plan: plan.file });
+
+// What a plan includes, from the outline the server works out of the setup file.
+export function outlineView(outline, { connections = true } = {}) {
+  const box = el("div", "", "outline");
+  const parts = el("ul", "", "outline-parts");
+  for (const part of outline.parts) {
+    const item = el("li", "", "outline-part" + (part.off ? " is-off" : ""));
+    item.dataset.part = part.id;
+    const title = el("div", "", "outline-part-title");
+    title.append(el("strong", part.title), el("span", part.state));
+    if (part.billable) title.append(el("span", "Billable", "tag-billable"));
+    item.append(icon(part.id), title, el("p", part.summary));
+    parts.append(item);
+  }
+  box.append(parts);
+  if (!connections) return box;
+  if (outline.connections.length) {
+    const links = el("ul", "", "outline-links");
+    links.setAttribute("aria-label", "Service connections");
+    for (const c of outline.connections) {
+      const item = el("li");
+      item.append(el("b", c.from), " → ", el("b", c.to), " · " + c.summary);
+      links.append(item);
+    }
+    box.append(el("h3", "Service connections"), links);
+  }
+  if (outline.connectionDetails.length) {
+    const details = el("details");
+    const list = el("ul");
+    for (const line of outline.connectionDetails) list.append(el("li", line));
+    details.append(el("summary", "Connection details"), list);
+    box.append(details);
+  }
+  return box;
+}
+
+// The short list of what a plan includes, for a card.
+export function includedChips(outline) {
+  const list = el("ul", "", "plan-includes");
+  list.setAttribute("aria-label", "Included in this plan");
+  for (const part of outline.parts) {
+    if (part.id === "sandboxes" && part.off) continue;
+    const item = el("li", part.off ? part.title + " off" : part.title + " · " + part.state, part.off ? "is-off" : "");
+    list.append(item);
+  }
+  return list;
+}
+
+export const nextLabel = plan => plan.outline?.next === "infrastructure" ? "Review infrastructure" : "Review services";
+
+// Three facts about a plan, each from its own evidence: the file on this
+// machine, the Helm release on its cluster, and the replicas that are ready.
+export function planFacts(plan, observation) {
+  const where = plan.cloud ? providerNames[plan.cloud] : "the cluster";
+  const facts = { saved: ["good", "Plan saved locally"], deployed: ["wait", "Checking…"], running: ["wait", "Checking…"] };
+  if (!observation) return facts;
+  const unknown = {
+    "no-tools": "Couldn’t check: kubectl and helm are needed to read the cluster",
+    "no-context": plan.cloud ? "Not deployed from this machine: the planned cluster has no connection here yet" : "Couldn’t check: kubectl has no context named " + plan.context + " on this machine",
+    unreachable: observation.signIn ? "Couldn’t check: sign-in needed" : "Couldn’t check: " + where + " did not answer",
+  }[observation.reason];
+  if (observation.deployment === "unknown") {
+    const none = observation.reason === "no-context" && plan.cloud;
+    facts.deployed = [none ? "idle" : "warn", unknown || "Couldn’t check the cluster"];
+    facts.running = ["idle", none ? "Nothing running from this plan" : "Not checked"];
+    return facts;
+  }
+  facts.deployed = {
+    none: ["idle", "Not deployed"], deployed: ["good", "Deployed: Helm reports the release deployed"],
+    failed: ["bad", "Deployment failed: Helm reports a failed release"], "in-progress": ["wait", "Deployment in progress"],
+  }[observation.deployment];
+  if (observation.deployment === "none") facts.running = ["idle", "Nothing running from this plan"];
+  else if (!observation.workloads) facts.running = ["warn", "Couldn’t read the services’ replicas"];
+  else if (!observation.desired) facts.running = ["idle", "Scaled to zero"];
+  else {
+    const all = observation.ready === observation.desired;
+    facts.running = [all ? "good" : "warn", `${observation.ready} of ${observation.desired} replicas ready`];
+  }
+  return facts;
+}
+
+export function signInButton(cloud, after) {
+  if (cloud === "aws") return link("View setup steps", "/#machine", "btn btn-small");
+  const b = button("Sign in", async () => {
+    b.disabled = true;
+    try {
+      await post("/local/install/login/" + cloud, {});
+      b.replaceWith(button("Check again", after, "btn btn-small"));
+    } catch { b.disabled = false; b.textContent = "Retry sign-in"; }
+  }, "btn btn-small");
+  return b;
+}
+
+// A plan as a project shows it: what it is, what it includes, the three facts
+// and one action. The plan's own page passes its actions; a project links to it.
+export function planCard(plan, { heading = "h3", action = true, onObserve } = {}) {
+  const card = el("article", "", "plan-card");
+  card.dataset.plan = plan.name;
+  const head = el("div", "", "plan-head");
+  const title = el("div");
+  title.append(el(heading, plan.name), el("p", [plan.outline?.title, plan.outline?.where].filter(Boolean).join(" · ")));
+  head.append(mark(plan.cloud || "context"), title);
+  card.append(head);
+  if (plan.outline) card.append(includedChips(plan.outline));
+  const alert = el("div");
+  const list = el("dl", "", "plan-facts");
+  const rows = {};
+  for (const [key, label] of [["saved", "Saved"], ["deployed", "Deployed"], ["running", "Running"]]) {
+    rows[key] = el("dd");
+    list.append(el("dt", label), rows[key]);
+  }
+  const actions = el("div", "", "ph-actions");
+  const open = link(nextLabel(plan), planHref(plan), "btn-primary");
+  if (action) actions.append(open);
+  card.append(alert, list, actions);
+  card.actions = actions;
+  function draw(observation) {
+    const facts = planFacts(plan, observation);
+    for (const key of Object.keys(rows)) rows[key].replaceChildren(status(...facts[key]));
+    alert.replaceChildren();
+    if (observation?.signIn) {
+      const note = el("div", "", "plan-alert");
+      note.setAttribute("role", "status");
+      note.append(el("p", `Sign in to ${providerNames[observation.signIn]} to check this cluster.`), signInButton(observation.signIn, observe));
+      alert.append(note);
+    }
+    if (observation) open.textContent = planStage(plan, observation) === "infrastructure" ? "Review infrastructure" : observation.deployment === "unknown" || observation.deployment === "none" ? "Review services" : "Open plan";
+    card.dataset.deployment = observation?.deployment || "checking";
+  }
+  async function observe() {
+    draw();
+    let observation;
+    try { observation = await json("/local/projects/plan-status?" + new URLSearchParams({ file: plan.file })); }
+    catch { observation = { deployment: "unknown" }; }
+    if (card.isConnected) { draw(observation); onObserve?.(observation); }
+    return observation;
+  }
+  draw();
+  card.observe = observe;
+  return card;
+}
+
+// Which review comes next. A planned cloud cluster is reviewed first; once
+// this machine has its context, the services are.
+export function planStage(plan, observation) {
+  if (plan.outline?.next !== "infrastructure") return "services";
+  const connected = observation && (observation.deployment !== "unknown" || observation.reason === "unreachable");
+  return connected ? "services" : "infrastructure";
+}
+
+// How a provider's connection reads, from the evidence the console has. A
+// selected account or context is a local setting: it is not proof of access.
+export function connectionReading(provider, state) {
+  const name = providerNames[provider];
+  const cli = { gcp: "gcloud", azure: "az", aws: "aws", kubernetes: "kubectl" }[provider];
+  switch (state) {
+    case "verified": return { tone: "good", text: "Connected" };
+    case "selected": return { tone: "idle", text: "Account selected, access not checked", action: "check" };
+    case "context": return { tone: "idle", text: "Cluster selected, access not checked", action: "check" };
+    case "no-account": return { tone: "warn", text: "Sign-in needed", action: provider === "aws" ? "steps" : "sign-in" };
+    case "no-context": return { tone: "warn", text: "No cluster selected", action: "steps" };
+    case "missing": return { tone: "idle", text: `CLI not installed (${cli})`, action: "steps" };
+    case "checking": return { tone: "wait", text: "Checking…" };
+    default: return { tone: "warn", text: "Couldn’t verify access", action: provider === "kubernetes" || provider === "aws" ? "check" : "sign-in", name };
+  }
+}

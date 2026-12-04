@@ -26,7 +26,7 @@ test('pool totals distinguish missing slot readings, mixed limits and unknown re
 
 test('the local menu keeps setup available offline and shows the destinations the key can read', () => {
   const offline = links(true, []);
-  assert.deepEqual(offline.sort(), ['/#cloud', '/#cloud-secrets', '/#installation', '/#machine', '/#projects', '/#setup-file', '/#stacks', '/#summary', '/demos.html', '/environment.html', '/install.html']);
+  assert.deepEqual(offline.sort(), ['/#cloud', '/#cloud-secrets', '/#installation', '/#machine', '/#projects', '/#setup-file', '/#stacks', '/#summary', '/demos.html', '/install.html']);
   assert.ok(!links(true, ['admin']).includes('/#launch'));
   assert.ok(!links(false, ['admin']).includes('#launch'));
   assert.ok(!links(true, ['sandboxes:read']).includes('/#launch'));
@@ -231,7 +231,7 @@ test('local Summary keeps sandbox providers and capacity under runtime details',
 
 test('setup help follows the visible step and omits unrecognized text', async () => {
   const {askOpenWorkHref} = await import('../../internal/dashboard/static/ask-openwork.js');
-  for (const [screen,step] of [['Set up providers','Connection'],['Environment planner','Services']]) {
+  for (const [screen,step] of [['Set up providers','Connection'],['Project setup','Configuration']]) {
     const doc = {querySelector(s) { return s.includes('[aria-current="step"]') ? {textContent:step} : null; }};
     const prompt = new URL(askOpenWorkHref(screen,doc)).searchParams.get('prompt');
     assert.ok(prompt.includes(step + ' step in ' + screen));
@@ -300,7 +300,7 @@ test('deployment headline distinguishes a plan, unavailable readings and incompl
 
 test('deployment help shares aggregate coverage for the selected setup', () => {
   const doc = {querySelector: () => ({dataset:{components:'4', priced:'3', filename:'private.yaml'}})};
-  for (const screen of ['Summary', 'Projects']) {
+  for (const screen of ['Summary']) {
     const prompt = promptFor(screen, doc);
     assert.match(prompt, /4 components, 3 with monthly estimates/);
     assert.doesNotMatch(prompt, /private.yaml/);

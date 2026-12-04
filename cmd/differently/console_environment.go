@@ -25,6 +25,8 @@ import (
 )
 
 type environmentRequest struct {
+	// Project is the Differently project the saved plan belongs to; optional.
+	Project      string `json:"project,omitempty"`
 	Preset       string `json:"preset,omitempty"`
 	ChartDir     string `json:"chartDir,omitempty"`
 	Address      string `json:"address,omitempty"`
@@ -45,20 +47,24 @@ type environmentRequest struct {
 }
 
 type environmentPlan struct {
-	Preset    string `json:"preset,omitempty"`
-	Database  string `json:"database,omitempty"`
-	Cache     string `json:"cache,omitempty"`
-	Address   string `json:"address,omitempty"`
-	Computers bool   `json:"computers,omitempty"`
-	Target    string `json:"target,omitempty"`
-	Cluster   string `json:"cluster,omitempty"`
-	File      string `json:"file"`
-	YAML      string `json:"yaml,omitempty"`
-	Context   string `json:"context"`
-	Namespace string `json:"namespace"`
-	Version   string `json:"version"`
-	Cloud     string `json:"cloud,omitempty"`
-	Account   string `json:"account,omitempty"`
+	// Outline says what the plan includes, worked out from the generated file.
+	Outline *planOutline `json:"outline,omitempty"`
+	// Project is the project the plan was saved for, once that is recorded.
+	Project   *planOwner `json:"project,omitempty"`
+	Preset    string     `json:"preset,omitempty"`
+	Database  string     `json:"database,omitempty"`
+	Cache     string     `json:"cache,omitempty"`
+	Address   string     `json:"address,omitempty"`
+	Computers bool       `json:"computers,omitempty"`
+	Target    string     `json:"target,omitempty"`
+	Cluster   string     `json:"cluster,omitempty"`
+	File      string     `json:"file"`
+	YAML      string     `json:"yaml,omitempty"`
+	Context   string     `json:"context"`
+	Namespace string     `json:"namespace"`
+	Version   string     `json:"version"`
+	Cloud     string     `json:"cloud,omitempty"`
+	Account   string     `json:"account,omitempty"`
 }
 
 func planEnvironment(req environmentRequest) (environmentPlan, error) {
@@ -159,6 +165,7 @@ func finishEnvironmentPlan(p environmentPlan, m *manifest.Manifest) (environment
 	}
 	p.File = filepath.Join(managedInstallationsDir(), m.Installation, manifest.FileName)
 	p.YAML = managedNote + string(b)
+	p.Outline = outlinePlan(p, m)
 	return p, nil
 }
 
@@ -433,7 +440,7 @@ func (a *localConsole) environmentRoutes(mux *http.ServeMux) {
 			refs[name] = os.Getenv(name) != ""
 		}
 		file, _ := a.currentSetupFile()
-		writeLocalJSON(w, map[string]any{"contexts": environmentContexts(r.Context()), "tools": tools, "references": refs, "file": file, "pinned": a.setupFile, "saved": savedEnvironment(file), "chartDir": adjacentOpenWorkChart()})
+		writeLocalJSON(w, map[string]any{"contexts": environmentContexts(r.Context()), "tools": tools, "references": refs, "file": file, "pinned": a.setupFile, "saved": describeSaved(file), "chartDir": adjacentOpenWorkChart()})
 	})
 	mux.HandleFunc("GET /local/environment/access", func(w http.ResponseWriter, r *http.Request) {
 		cloud, account := r.URL.Query().Get("cloud"), r.URL.Query().Get("account")
@@ -455,6 +462,14 @@ func (a *localConsole) environmentRoutes(mux *http.ServeMux) {
 				return
 			}
 			if action == "save" {
+				// Ask the server about the project before writing anything.
+				var owner *planOwner
+				if req.Project != "" {
+					if owner, err = a.projectOwner(r.Context(), req.Project); err != nil {
+						refuseJSON(w, 409, err.Error())
+						return
+					}
+				}
 				a.applyMu.Lock()
 				defer a.applyMu.Unlock()
 				if err := a.saveEnvironment(p); err != nil {
@@ -464,6 +479,13 @@ func (a *localConsole) environmentRoutes(mux *http.ServeMux) {
 					}
 					refuseJSON(w, 409, err.Error())
 					return
+				}
+				if owner != nil {
+					if err := writePlanOwner(p.File, *owner); err != nil {
+						refuseJSON(w, 500, "the plan is saved at "+p.File+", but its project could not be recorded. It is listed with the setup files on this machine")
+						return
+					}
+					p.Project = owner
 				}
 			}
 			writeLocalJSON(w, p)

@@ -77,8 +77,8 @@ function currentView(doc, surface) {
   if (description) view.description = description.textContent.trim();
   // Only fixed control labels and panel visibility. Forms, messages, commands
   // and connection panels can contain private data even when they are visible.
-  if (page === "summary" || page === "projects") {
-    const counts = deploymentCounts(page === "summary" ? "Summary" : "Projects", doc);
+  if (page === "summary") {
+    const counts = deploymentCounts("Summary", doc);
     if (counts) view.deployment = counts;
   }
   if (page === "start") {
@@ -91,7 +91,8 @@ function currentView(doc, surface) {
     else if (doc.querySelector("#review-card")?.hidden === false) view.step = "Review installation";
     else view.step = setupStep(doc) || "Set up providers";
   }
-  if (page === "environment") view.step = setupStep(doc);
+  // Project setup is reached from Projects and keeps that place in the menu.
+  if (page === "projects" && setupStep(doc)) view.step = setupStep(doc);
   if (page === "demos") view.step = doc.querySelector("#demo-result")?.hidden === false ? "Demo details" : "Gallery";
   if (page === "sandboxes") view.filter = doc.querySelector('#filter [aria-pressed="true"]')?.textContent.trim();
   return view;

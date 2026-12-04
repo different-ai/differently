@@ -140,10 +140,6 @@ function providerSetup() {
     </div>`).join("")}</div>`;
 }
 
-function localWorkspace() {
-  return `<details class="ds-explanation" data-resource="connections"><summary>CLI connections</summary><div class="deployment-connections" data-connections-panel aria-live="polite">Checking this machine…</div></details>`;
-}
-
 export function resources(s, change, local = false) {
   const result = s.reachable ? "Answering" : "Check failed";
   const services = [service("api", "services", "Differently server", s.version ? `Routes sandbox requests · ${s.version}` : "Routes sandbox requests", result, [
@@ -243,42 +239,58 @@ export async function connectedSummary({version, identity, adminPools, visiblePo
   return withUsage(s, usage);
 }
 
-export function mountSummary(root, load, localPanels) {
-  root.classList.add("deployment-summary");
-  root.innerHTML = `<div class="ds-header"><div><h1>Summary</h1>${localPanels ? "" : "<p>Providers and capacity visible to this key.</p>"}</div>
-    <div class="ds-actions"><button type="button" class="ds-refresh">${icon("refresh")}Refresh</button><span class="ds-read" role="status"></span></div></div>
-    ${localPanels ? '<section data-deployment-panel></section><div data-handoff></div>' : ""}<div class="ds-results"></div>${localPanels ? '<div data-workspace></div>' : ""}`;
-  const button = root.querySelector("button");
-  const read = root.querySelector(".ds-read");
-  const results = root.querySelector(".ds-results");
+// One reading of the server, drawn into results. It keeps the previous
+// reading so a refresh can say what changed.
+function resourceReader(results, load, local) {
   let previous;
-  async function refresh() {
+  return async function read() {
     screenReadings.set(results, {state: "loading"});
-    button.disabled = true;
-    read.textContent = "Checking resources…";
-    const workspace = root.querySelector("[data-workspace]");
-    if (workspace) {
-      localPanels.deployment(root.querySelector("[data-deployment-panel]"));
-      localPanels.handoff(root.querySelector("[data-handoff]"));
-      if (!workspace.firstElementChild) workspace.innerHTML = localWorkspace();
-      localPanels.connections(workspace.querySelector("[data-connections-panel]"));
-    }
     try {
       const s = await load();
       const open = new Set(Array.from(results.querySelectorAll("details[open]"), el => el.dataset.resource).filter(Boolean));
       const at = Date.now();
       const current = observedLoad(s, at);
-      results.innerHTML = resources(s, recentChange(previous, current), Boolean(localPanels));
+      results.innerHTML = resources(s, recentChange(previous, current), local);
       screenReadings.set(results, statusReading(s, at, runningRows(s.usage)));
       if (current) previous = current;
       for (const el of results.querySelectorAll("details")) el.open = open.has(el.dataset.resource);
-      read.textContent = "Last read at " + new Date(at).toLocaleTimeString();
+      return at;
     } catch {
       results.innerHTML = '<p class="ds-message">Could not read the connected server. Check its connection and refresh.</p>';
-      read.textContent = "Check failed";
       screenReadings.set(results, {state: "unavailable"});
-    } finally { button.disabled = false; }
+    }
+  };
+}
+
+export function mountSummary(root, load) {
+  root.classList.add("deployment-summary");
+  root.innerHTML = `<div class="ds-header"><div><h1>Summary</h1><p>Providers and capacity visible to this key.</p></div>
+    <div class="ds-actions"><button type="button" class="ds-refresh">${icon("refresh")}Refresh</button><span class="ds-read" role="status"></span></div></div>
+    <div class="ds-results"></div>`;
+  const button = root.querySelector("button");
+  const read = root.querySelector(".ds-read");
+  const reading = resourceReader(root.querySelector(".ds-results"), load, false);
+  async function refresh() {
+    button.disabled = true;
+    read.textContent = "Checking resources…";
+    const at = await reading();
+    read.textContent = at ? "Last read at " + new Date(at).toLocaleTimeString() : "Check failed";
+    button.disabled = false;
   }
   button.addEventListener("click", refresh);
   return refresh();
+}
+
+// The local console's Summary opens on connections and projects under its own
+// heading. These readings of the server sit below them. It returns the
+// function that reads again.
+export function mountLocalSummary(root, load, panels) {
+  root.classList.add("deployment-summary");
+  root.innerHTML = '<section data-deployment-panel></section><div data-handoff></div><div class="ds-results"></div>';
+  const reading = resourceReader(root.querySelector(".ds-results"), load, true);
+  return function refresh() {
+    panels.deployment(root.querySelector("[data-deployment-panel]"));
+    panels.handoff(root.querySelector("[data-handoff]"));
+    return reading();
+  };
 }

@@ -1,22 +1,21 @@
+// Project setup. New project and Add to project open the same flow: Start,
+// then Provider, Configuration and Review. What a plan includes is always the
+// server's outline of the setup file it would write, never a list kept here.
+import { button, connectionReading, icon, link, mark, outlineView, planCard, planStage, projectHref, providerNames, status } from "./cards.js";
+import { el } from "./local-dom.js";
+
 const $ = id => document.getElementById(id);
-const form = $("environment-form");
+const form = $("setup-form");
 const field = name => form.elements.namedItem(name);
-const steps = [$("destination-step"), $("connection-step"), $("services-step"), $("review-step")];
-const cloudName = { gcp: "Google Cloud", azure: "Azure", aws: "AWS" };
+const panels = { start: $("start-step"), sandboxes: $("sandboxes-step"), provider: $("provider-step"), configuration: $("configuration-step"), review: $("review-step") };
+const order = ["start", "provider", "configuration", "review"];
 const cli = { gcp: "gcloud", azure: "az", aws: "aws" };
-const dbText = {
-  container: "One MySQL pod with a 10 GiB volume. Requires a default StorageClass. Evaluation data has no backups.",
-  managed: "Creates a billed cloud database on the target network. Review its size and backup settings in Stacks.",
-  existing: "Set OPENWORK_DATABASE_URL in the console’s shell to the connection URL of a MySQL database reachable from the cluster.",
-};
-const cacheText = {
-  container: "One password-protected cache in the stack namespace. Den will allow a connection without TLS on this private cluster network.",
-  managed: "Creates a billed Redis service on the target network and supplies its connection to Den.",
-  existing: "Set OPENWORK_REDIS_URL in the console’s shell to a rediss:// connection reachable from the cluster.",
-};
-let step = 0, preview, local, savedPlan, busy = false, interacted = false, checkRun = 0;
-const fields = ["preset", "mysql", "redis", "name", "destination", "context", "account", "location", "adminEmail", "database", "useCache", "cache", "edition", "chartDir", "address", "computers", "model", "protocol", "organization", "sandboxURL", "template"];
-const draftKey = "dly-environment-planner-v1";
+const defaults = { gcp: "us-central1", azure: "eastus", aws: "us-east-1" };
+const startTitles = { sandboxes: "Run sandboxes", openwork: "Self-host OpenWork", custom: "Custom environment" };
+const fields = ["start", "destination", "context", "account", "location", "name", "adminEmail", "database", "cache", "mysql", "redis", "edition", "chartDir", "address", "computers", "model", "protocol", "organization", "sandboxURL", "template"];
+const query = new URLSearchParams(location.search);
+
+let at = "start", busy = false, project, server, local, preview, named = false, accessRun = 0, outlineRun = 0, outlineTimer;
 
 async function call(path, body) {
   const res = await fetch(path, body === undefined ? {} : {
@@ -24,287 +23,207 @@ async function call(path, body) {
   });
   const out = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const error = new Error(out.problem || out.message || "The console could not finish the request. Try again.");
+    const error = new Error(out.problem || out.error?.message || out.message || "The console could not finish the request. Try again.");
     error.field = out.field;
     throw error;
   }
   return out;
 }
-function element(tag, text) {
-  const node = document.createElement(tag);
-  node.textContent = text;
-  return node;
+const say = text => { $("status").textContent = text || ""; };
+const isBox = name => field(name).type === "checkbox";
+const draftKey = () => "dly-project-setup-v1:" + (project?.id || "new");
+function remember() {
+  const values = Object.fromEntries(fields.map(name => [name, isBox(name) ? field(name).checked : field(name).value]));
+  try { sessionStorage.setItem(draftKey(), JSON.stringify({ values, at, named })); } catch { /* A draft is a convenience. */ }
 }
-function options(id, names) {
-  $(id).replaceChildren(...names.map(name => new Option(name, name)));
+function restore() {
+  let draft;
+  try { draft = JSON.parse(sessionStorage.getItem(draftKey()) || "null"); } catch { return; }
+  if (!draft?.values) return;
+  for (const name of fields) {
+    const value = draft.values[name];
+    if (isBox(name)) field(name).checked = value === true;
+    else if (typeof value === "string" && value) field(name).value = value;
+  }
+  named = draft.named === true;
+  return order.includes(draft.at) ? draft.at : "start";
 }
-function remember(savedFile) {
-  const values = Object.fromEntries(fields.map(name => [name, field(name).type === "checkbox" ? field(name).checked : field(name).value]));
-  try { sessionStorage.setItem(draftKey, JSON.stringify({ values, step, savedFile, version:2 })); } catch {}
-}
+
 function request() {
   const value = name => field(name).value.trim();
   const destination = value("destination");
-  const custom = value("preset") === "custom";
+  const custom = value("start") === "custom";
   const advanced = !custom && value("edition") === "runner";
   const computers = advanced && field("computers").checked;
   const runner = computers ? Object.fromEntries(["model", "protocol", "organization", "sandboxURL", "template"].map(key => [key, value(key)])) : {};
-  return { name: value("name"), preset: value("preset"), destination, ...runner, computers,
-    chartDir:advanced ? value("chartDir") : "", address:advanced ? value("address") : "", context: destination === "context" ? value("context") : "",
+  return {
+    project: project?.id || "", name: value("name"), preset: custom ? "custom" : "openwork", destination, ...runner, computers,
+    chartDir: advanced ? value("chartDir") : "", address: advanced ? value("address") : "",
+    context: destination === "context" ? value("context") : "",
     account: destination === "context" ? "" : value("account"), location: destination === "context" ? "" : value("location"),
-    adminEmail: custom ? "" : value("adminEmail"), database: custom ? (field("mysql").checked ? "container" : "off") : value("database"),
-    cache: custom ? (field("redis").checked ? "container" : "off") : (field("useCache").checked ? value("cache") : "off") };
+    adminEmail: custom ? "" : value("adminEmail"),
+    database: custom ? (field("mysql").checked ? "container" : "off") : value("database"),
+    cache: custom ? (field("redis").checked ? "container" : "off") : value("cache"),
+  };
 }
+
+function header() {
+  const start = field("start").value;
+  const back = $("back");
+  if (project) {
+    $("title").textContent = project.name;
+    $("subtitle").textContent = ["Add to project", at !== "start" && startTitles[start]].filter(Boolean).join(" · ");
+    back.textContent = "← " + project.name;
+    back.href = projectHref(project.id);
+  } else if (server?.authenticated) {
+    $("title").textContent = "New project";
+    $("subtitle").textContent = "Name it, then choose how to start.";
+  } else {
+    $("title").textContent = "New plan";
+    $("subtitle").textContent = at === "start" ? "Choose what to plan." : startTitles[start];
+  }
+  document.title = (project?.name || "New project") + " · Project setup · Differently";
+}
+
 function controls() {
   const dest = field("destination").value;
-  const cloud = dest !== "context";
-  const custom = field("preset").value === "custom";
-  $("custom-services").hidden = !custom;
-  $("openwork-services").hidden = custom;
-  $("environment-title").textContent = custom ? "Create a custom environment" : "Self-host OpenWork";
-  $("preset-note").textContent = custom ? "Choose the services for your own application." : "Starts with OpenWork Den and MySQL. You can add Redis or change how services are supplied.";
-  field("mysql").setCustomValidity(custom && !field("mysql").checked && !field("redis").checked ? "Choose at least one service." : "");
-  $("context-fields").hidden = cloud;
+  const cloud = dest && dest !== "context";
+  const start = field("start").value;
+  const custom = start === "custom";
+  const naming = !project && Boolean(server?.authenticated);
+  $("name-fields").hidden = !naming;
+  $("start-legend").textContent = project ? "What do you want to add?" : "How do you want to start?";
+  $("start-next").textContent = naming ? "Create project and continue" : "Continue";
+  $("context-fields").hidden = dest !== "context";
   $("cloud-fields").hidden = !cloud;
-  $("access-actions").hidden = !["azure", "gcp"].includes(dest);
   $("account-label").textContent = { gcp: "Google Cloud project ID", azure: "Azure subscription ID", aws: "AWS account ID" }[dest] || "Account";
   field("account").placeholder = { gcp: "my-project", azure: "Subscription ID", aws: "12-digit account ID" }[dest] || "";
-  field("location").placeholder = { gcp: "us-central1", azure: "eastus", aws: "us-east-1" }[dest] || "";
-  for (const id of ["database", "cache"]) {
-    const managed = field(id).querySelector('[value="managed"]');
-    managed.disabled = !cloud;
-    if (!cloud && field(id).value === "managed") field(id).value = "container";
+  $("openwork-fields").hidden = custom;
+  $("custom-fields").hidden = !custom;
+  field("mysql").setCustomValidity(custom && !field("mysql").checked && !field("redis").checked ? "Choose at least one service." : "");
+  for (const name of ["database", "cache"]) {
+    const managed = form.querySelector(`[name="${name}"][value="managed"]`);
+    managed.dataset.unavailable = cloud ? "" : "true";
+    if (!cloud && field(name).value === "managed") field(name).value = name === "database" ? "container" : "off";
+  }
+  for (const note of form.querySelectorAll("[data-managed-note]")) {
+    const kind = note.closest("fieldset").querySelector("legend").firstChild.textContent.trim().split(" ")[0];
+    note.textContent = cloud ? `${providerNames[dest]} creates and bills a managed ${kind}.` : "Needs a cloud provider. Not available on a cluster you already run.";
   }
   const runner = field("edition").value === "runner";
-  $("edition-note").textContent = runner ? "The chart supplies the settings for Den, the gateway and optional Workbot computers." :
-    "Den Web and Den API run together. First sign-in uses a private connection from this machine.";
-  $("release-limit").hidden = runner;
   $("runner-fields").hidden = !runner;
   $("computers-fields").hidden = !runner || !field("computers").checked;
-  $("cache-fields").hidden = !field("useCache").checked;
-  $("database-note").textContent = dbText[field("database").value];
-  $("cache-note").textContent = cacheText[field("cache").value];
-  $("sandbox-note").textContent = cloud ? "The cloud plan includes OpenSandbox. Connect the runtime to a Differently pool after preparing the cluster." :
-    "Your cluster stays under your management. Use Set up providers to connect sandbox capacity, then create a test sandbox from Sandboxes.";
-  for (const [i, panel] of steps.entries()) {
-    panel.hidden = i !== step;
+  for (const [id, panel] of Object.entries(panels)) {
+    panel.hidden = id !== at;
     for (const input of panel.querySelectorAll("input, select, button")) {
-      input.disabled = i !== step || busy || Boolean(input.closest("[hidden]"));
+      input.disabled = id !== at || busy || Boolean(input.closest("[hidden]")) || input.dataset.unavailable === "true";
     }
   }
-  field("account").required = field("location").required = cloud;
-  field("context").required = !cloud;
-  $("save").disabled ||= Boolean(local?.pinned);
-  for (const [i, li] of document.querySelectorAll(".progress li").entries()) {
-    if (i === step) li.setAttribute("aria-current", "step");
+  if (at === "review" && local?.pinned) $("save").disabled = true;
+  const position = at === "sandboxes" ? 1 : order.indexOf(at);
+  for (const [i, li] of [...$("progress").children].entries()) {
+    li.classList.toggle("is-done", i < position);
+    if (i === position) li.setAttribute("aria-current", "step");
     else li.removeAttribute("aria-current");
   }
+  header();
 }
+
 function go(to, focus = true) {
-  step = to;
-  $("status").textContent = "";
+  at = to;
+  say("");
   controls();
-  if (focus) steps[step].querySelector("h2").focus();
+  if (to === "provider") { showConnections(); checkAccess(); }
+  if (to === "configuration") refreshOutline();
+  if (focus) (panels[to].querySelector("h2") || $("title")).focus();
   remember();
 }
+
+// The first name offered follows the project, so two projects' plans differ.
+function suggestName() {
+  if (named) return;
+  const base = (project?.name || "my").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^[^a-z]+|-+$/g, "") || "my";
+  const suffix = field("start").value === "custom" ? "-services" : "-openwork";
+  field("name").value = base.slice(0, 40 - suffix.length).replace(/-+$/, "") + suffix;
+}
+
 async function readLocal() {
   local = await call("/local/environment");
   if (local.chartDir && !field("chartDir").value) field("chartDir").value = local.chartDir;
-  options("contexts", local.contexts || []);
-  $("context-note").textContent = local.contexts?.length ? "Choose a context from this machine or type one you will connect later." :
-    "No kubectl contexts were found. You can enter a future context name now, or go back to choose a cloud provider.";
-  $("current-file").hidden = !local.file;
-  $("current-path").textContent = local.file || "";
+  $("contexts").replaceChildren(...(local.contexts || []).map(name => new Option(name, name)));
+  $("context-note").textContent = local.contexts?.length ? "Clusters kubectl knows on this machine are suggested. You can also type one you will connect later." :
+    "kubectl knows no cluster on this machine. Type the name of one you will connect before deploying, or choose a cloud provider.";
+  if (local.contexts?.length === 1 && !field("context").value) field("context").value = local.contexts[0];
 }
-function renderReview() {
-  const r = request();
-  const chosen = name => field(name).selectedOptions[0].textContent;
-  const facts = [
-    ["Destination", preview.cloud ? cloudName[preview.cloud] + " · " + r.account + " · " + r.location : "Existing cluster · " + preview.context],
-    ["Sandboxes", preview.cloud ? "OpenSandbox on the planned cluster. Provider connection follows." : "Connect an existing pool or set up a sandbox provider."],
-  ];
-  if (r.preset === "custom") {
-    facts.push(["Preset", "Custom services"], ["MySQL", r.database === "off" ? "Off" : "In cluster · 10 GiB volume"], ["Redis", r.cache === "off" ? "Off" : "In cluster · in memory"]);
-  } else {
-    facts.push(["Application", (preview.computers ? "Den, gateway, runner and Workbot" : preview.address ? "Den and model gateway" : "OpenWork Den") + " · chart " + preview.version],
-      ["Administrator", r.adminEmail], ["MySQL", chosen("database")], ["Redis", r.cache === "off" ? "Off" : chosen("cache")]);
+
+let connectionStates;
+async function showConnections() {
+  if (!connectionStates) {
+    try {
+      const rows = await call("/local/connections");
+      connectionStates = Object.fromEntries(rows.map(r => [{ gcloud: "gcp", az: "azure", aws: "aws", kubectl: "kubernetes" }[r.tool], r.state]));
+    } catch { return; }
   }
-  $("review-facts").replaceChildren(...facts.flatMap(([label, value]) => [element("dt", label), element("dd", value)]));
-  const needs = [];
-  const needTool = name => { if (!local.tools[name]) needs.push("Install " + name + " on this machine."); };
-  needTool("helm"); needTool("kubectl");
-  if (preview.cloud) {
-    needTool(cli[preview.cloud]);
-    if (!local.tools.tofu && !local.tools.terraform) needs.push("Install OpenTofu or Terraform to provision the cloud resources.");
-    needs.push("Review the cluster and runtime in the infrastructure plan before the application. Cloud resources incur charges after apply.");
-  } else if (!local.contexts?.includes(preview.context)) {
-    needs.push("Connect kubectl to " + preview.context + " before running the live review.");
-  }
-  const refs = r.preset === "custom" ? [] : ["OPENWORK_REGISTRY_USERNAME", "OPENWORK_REGISTRY_TOKEN"];
-  if (r.database === "existing") refs.push("OPENWORK_DATABASE_URL");
-  if (r.cache === "existing") refs.push("OPENWORK_REDIS_URL");
-  const missing = refs.filter(key => !local.references[key]);
-  if (missing.length) needs.push("Set " + missing.join(" and ") + " in the shell that starts the console, then restart it. GHCR credentials need read access to the chart and Den images.");
-  if (preview.address) {
-    needs.push("Route " + preview.address + " and api." + preview.address + " to the cluster ingress with TLS. Route the models hostname to the OpenWork gateway Service.");
-    if (!preview.cloud) needs.push("The existing cluster needs the ingress class and certificate issuer expected by this chart.");
-    if (preview.computers) needs.push("Workbot needs its HTTPS route, a usable model and a reachable Differently project with the selected computer template. Check that the chart’s images match its runner configuration.");
-  }
-  if (r.preset === "custom") needs.push("Deploy the exported Helm chart on your chosen cluster. " + (r.database === "container" ? "MySQL needs a default StorageClass." : ""));
-  else needs.push("Stacks checks the chart and cluster when you review. Saving this plan only writes local files.");
-  $("requirements").replaceChildren(...needs.map(note => element("li", note)));
-  const toolsLink = element("a", "Check local tools"); toolsLink.href = "/#machine";
-  $("requirements").lastElementChild.append(" ", toolsLink);
-  $("yaml").textContent = preview.yaml;
-  $("preview-path").textContent = preview.file;
-  if (local.pinned) {
-    const link = element("a", "Open your pinned installation in Stacks"); link.href = "/#stacks";
-    $("save-note").replaceChildren("To save a new environment, start differently console without -f. ", link, ".");
-  } else {
-    $("save-note").textContent = "Save this plan locally to continue to deployment review.";
+  for (const slot of form.querySelectorAll("[data-connection]")) {
+    const reading = connectionReading(slot.dataset.connection, connectionStates[slot.dataset.connection]);
+    slot.replaceChildren(status(reading.tone, reading.text));
   }
 }
-const quote = word => "'" + word.replaceAll("'", "'\\''") + "'";
-function saved(plan, focus = true) {
-  savedPlan = plan;
-  $("cloud-review").replaceChildren();
-  step = 4;
-  controls(); form.hidden = true; $("saved").hidden = false;
-  const custom = plan.preset === "custom";
-  $("saved-file").replaceChildren("Environment saved to ", element("code", plan.file), ".");
-  $("cloud-next").hidden = !plan.cloud;
-  $("cloud-commands").textContent = ["diff", "apply --yes"].map(action => "differently cloud " + action + " -f " + quote(plan.file)).join("\n");
-  $("pool-next").textContent = plan.cloud ? "After the runtime is available, connect Differently to the pool on " + plan.context + ". Then launch a test sandbox to verify placement." :
-    "Choose a runtime if this environment also needs sandboxes.";
-  const providersQuery = new URLSearchParams({cloud:plan.cloud, account:plan.account, cluster:plan.cluster});
-  $("providers").href = ["azure", "gcp"].includes(plan.cloud) ? "/install.html?" + providersQuery : plan.cloud === "aws" ? "https://different-ai.github.io/differently/docs/deploy/aws/#4-install-differently" : "/install.html";
-  $("providers").textContent = plan.cloud === "aws" ? "Set up Differently on EKS" : "Set up sandbox providers";
-  $("openwork-deploy-next").hidden = custom;
-  $("custom-deploy-next").hidden = !custom;
-  $("service-review").replaceChildren();
-  $("review-services").hidden = false;
-  if (custom) {
-    const dir = plan.file.replace(/[^/\\]+$/, "services");
-    $("custom-command").textContent = "helm upgrade --install environment-services " + quote(dir) + " --kube-context " + quote(plan.context) + " --namespace " + quote(plan.namespace) + " --create-namespace --wait";
-  }
-  $("local-signin").hidden = custom || Boolean(plan.address);
-  $("runner-signin").hidden = !plan.address;
-  if (plan.address) {
-    const admin = element("a", "Open administrator setup"); admin.href = "https://" + plan.address + "/setup"; admin.target="_blank"; admin.rel="noreferrer";
-    $("runner-handoff").replaceChildren("Once DNS, TLS and the application are ready, ", admin, ". ",
-      plan.computers ? "Sign in to your OpenWork organization and start a Workbot computer. Verify its placement in Differently." :
-        "Connect a model and find your organization ID. In Stacks, turn on computers, fill in the new inputs and sandbox connection, then review again.");
-  }
-  const forward = "kubectl --context " + quote(plan.context) + " -n " + quote(plan.namespace) + " port-forward --address 127.0.0.1 svc/openwork-den-";
-  $("forward-commands").textContent = forward + "web 18480:3005\n" + forward + "api 18481:8788";
-  if (focus) $("saved").querySelector("h2").focus();
-  remember(plan.file);
-}
-form.addEventListener("input", event => {
-  interacted = true;
-  if (event.target.name === "name") {
-    $("name-error").hidden = true;
-    field("name").removeAttribute("aria-invalid");
-  }
-  if (["destination", "account"].includes(event.target.name)) {
-    checkRun++; $("access-result").replaceChildren();
-    if (event.target.name === "destination") {
-      options("accounts", []); field("account").value = ""; field("location").value = "";
-    }
-  }
-  controls(); remember();
-});
-form.addEventListener("submit", async event => {
-  event.preventDefault();
-  interacted = true;
-  if (busy) return;
-  if (step < 2) { go(step + 1); return; }
-  busy = true; controls(); $("status").textContent = step === 2 ? "Preparing your plan…" : "Saving your plan…";
-  try {
-    if (step === 2) {
-      await readLocal();
-      preview = await call("/local/environment/preview", request());
-      renderReview(); go(3);
-    } else {
-      const plan = await call("/local/environment/save", request());
-      $("status").textContent = "";
-      saved(plan);
-    }
-  } catch (e) {
-    if (e.field === "name") {
-      busy = false;
-      go(0, false);
-      $("name-error").textContent = "This name is already in use. Choose a new name to keep your service choices.";
-      $("name-error").hidden = false;
-      field("name").setAttribute("aria-invalid", "true");
-      field("name").focus(); field("name").select();
-    } else $("status").textContent = e.message;
-  } finally { busy = false; controls(); }
-});
-for (const btn of form.querySelectorAll("[data-back]")) btn.onclick = () => go(step - 1);
-$("new-plan").onclick = () => {
-  $("saved").hidden = true; form.hidden = false; form.reset(); preview = null;
-  $("access-result").replaceChildren(); go(0);
-  readLocal().catch(e => { $("status").textContent = e.message; });
-};
 
-$("review-services").onclick = async () => {
-  const plan = savedPlan, button = $("review-services"), out = $("service-review");
-  button.disabled = true;
-  out.textContent = "Reading the saved chart…";
-  try {
-    const review = await call("/local/environment/review-services", {file:plan.file});
-    if (savedPlan !== plan) return;
-    const deploy = element("button", "Deploy services");
-    deploy.type = "button";
-    deploy.className = "primary";
-    out.replaceChildren(element("p", review.description), deploy);
-    button.hidden = true;
-    deploy.onclick = async () => {
-      deploy.disabled = true;
-      $("new-plan").disabled = true;
-      out.firstChild.textContent = "Deploying to " + plan.context + " and waiting for ready workloads…";
-      try {
-        await call("/local/environment/deploy-services", {file:plan.file, digest:review.digest});
-        location.assign("/#summary");
-      } catch (e) {
-        out.textContent = e.message;
-        button.hidden = false;
-      } finally { $("new-plan").disabled = false; }
-    };
-  } catch (e) { out.textContent = e.message; }
-  finally { button.disabled = false; }
-};
-
-$("review-cloud").onclick = async () => {
-  const plan = savedPlan, button = $("review-cloud"), output = $("cloud-review");
-  button.disabled = true;
-  output.textContent = "Reading this target and preparing the Terraform plan…";
-  try {
-    const result = await call("/local/environment/cloud-review", {file:plan.file, target:plan.target});
-    if (savedPlan === plan) output.replaceChildren(element("pre", result.review));
-  } catch (e) { if (savedPlan === plan) output.textContent = e.message; }
-  finally { button.disabled = false; }
-};
-
+// Reads the signed-in CLI for the chosen cloud, fills in what it knows and
+// offers the sign-in here, so the step is never left.
 async function checkAccess() {
-  const run = ++checkRun, destination = field("destination").value, account = field("account").value.trim();
-  const box = $("access-result"); box.textContent = "Checking your signed-in cloud CLI…";
-  const current = () => run === checkRun;
+  const run = ++accessRun, destination = field("destination").value, account = field("account").value.trim();
+  const box = $("access-result");
+  box.replaceChildren();
+  if (!destination || destination === "context") return;
+  if (!field("location").value) field("location").value = defaults[destination];
+  const current = () => run === accessRun && at === "provider";
+  const again = () => button("Check again", checkAccess, "btn btn-small");
+  if (destination === "aws") {
+    box.append(status("wait", "Checking your AWS sign-in…"));
+    try {
+      const { state } = await call("/local/connections/check", { provider: "aws" });
+      if (!current()) return;
+      const reading = connectionReading("aws", state);
+      box.replaceChildren(status(reading.tone, reading.text));
+      if (state !== "verified") box.append(el("p", "You can keep planning. To deploy, sign in with the AWS CLI (for IAM Identity Center, aws sso login), then check again."), again());
+    } catch { if (current()) box.replaceChildren(status("warn", "Couldn’t verify access"), again()); }
+    return;
+  }
+  box.append(status("wait", `Checking your ${providerNames[destination]} sign-in…`));
   try {
-    const host = await call("/local/environment/access?" + new URLSearchParams({cloud:destination, account}));
+    const host = await call("/local/environment/access?" + new URLSearchParams({ cloud: destination, account }));
     if (!current()) return;
-    options("accounts", (host.accounts || []).map(entry => entry.id));
-    if (!account && host.account) { field("account").value = host.account; remember(); }
-    box.replaceChildren(element("p", [host.identity, host.account, host.message].filter(Boolean).join(" · ")));
-    for (const fix of (host.fixes || []).filter(f => ["enable-api", "register-provider"].includes(f.id))) {
-      const action = element("button", fix.label); action.type = "button";
-      box.append(element("p", fix.detail), action);
-      action.onclick = async () => {
-        action.disabled = true;
-        const progress = element("p", "Starting…"); box.append(progress);
+    $("accounts").replaceChildren(...(host.accounts || []).map(entry => new Option(entry.name || entry.id, entry.id)));
+    if (!field("account").value && host.account) { field("account").value = host.account; remember(); }
+    box.replaceChildren();
+    if (!host.installed) {
+      box.append(status("idle", `CLI not installed (${cli[destination]})`), el("p", "You can keep planning. Deploying needs the CLI on this machine."), link("View setup steps", "/#machine", "btn btn-small"));
+      return;
+    }
+    if (!host.signedIn || host.signInExpired) {
+      box.append(status("warn", host.signInExpired ? "Sign-in expired" : "Sign-in needed"));
+      const signIn = button("Sign in to " + providerNames[destination], async () => {
+        signIn.disabled = true;
         try {
-          await call("/local/install/fix", {cloud: destination, account: host.account, identity: host.identity || "", fix: fix.id});
+          await call("/local/install/login/" + destination, {});
+          if (current()) box.replaceChildren(status("wait", "Finish signing in in the window that opened. Your choices here are kept."), again());
+        } catch (e) { if (current()) { box.append(el("p", e.message)); signIn.disabled = false; } }
+      }, "btn btn-small");
+      const actions = el("p", "", "ph-actions");
+      actions.append(signIn, again());
+      box.append(el("p", "You can keep planning without signing in. Deploying needs it."), actions);
+      return;
+    }
+    box.append(status(host.ready ? "good" : "idle", host.ready ? "Connected" : "Signed in, access to this account not confirmed"),
+      el("p", [host.identity && "Signed in as " + host.identity, host.message].filter(Boolean).join(" · ")));
+    for (const fix of (host.fixes || []).filter(f => ["enable-api", "register-provider"].includes(f.id))) {
+      const action = button(fix.label, async () => {
+        action.disabled = true;
+        const progress = el("p", "Starting…"); box.append(progress);
+        try {
+          await call("/local/install/fix", { cloud: destination, account: host.account, identity: host.identity || "", fix: fix.id });
           while (current()) {
             const job = await call("/local/install/fix");
             if (!current()) return;
@@ -314,52 +233,302 @@ async function checkAccess() {
             await new Promise(resolve => setTimeout(resolve, 1500));
           }
         } catch (e) {
-          if (current()) progress.textContent = e.message + " Check the account’s permission to enable this service, then check cloud access again.";
+          if (current()) progress.textContent = e.message + " Check the account’s permission to enable this service, then check again.";
         }
-      };
+      }, "btn btn-small");
+      box.append(el("p", fix.detail), action);
     }
-    if (host.installed && (!host.signedIn || host.signInExpired)) {
-      const signIn = element("button", "Sign in to " + cloudName[destination]);
-      signIn.type = "button";
-      signIn.onclick = async () => {
-        signIn.disabled = true;
-        try {
-          await call("/local/install/login/" + destination, {});
-          if (current()) box.replaceChildren(element("p", "Finish signing in, then check cloud access again."));
-        } catch (e) { if (current()) { box.append(element("p", e.message)); signIn.disabled = false; } }
-      };
-      box.append(signIn);
-    }
-  } catch (e) { if (current()) box.textContent = e.message + " You can continue planning and check access later."; }
+  } catch (e) { if (current()) box.replaceChildren(status("warn", "Couldn’t verify access"), el("p", e.message + " You can keep planning and check access later."), again()); }
 }
-$("check-access").onclick = checkAccess;
+
+// Included in this plan: asked of the server on every change, from the same
+// request the save sends.
+function refreshOutline() {
+  clearTimeout(outlineTimer);
+  outlineTimer = setTimeout(async () => {
+    const run = ++outlineRun;
+    try {
+      const outline = await call("/local/environment/outline", request());
+      if (run !== outlineRun) return;
+      $("live-where").textContent = outline.where;
+      $("live-outline").replaceChildren(outlineView(outline, { connections: false }));
+    } catch (e) {
+      if (run !== outlineRun) return;
+      $("live-where").textContent = "";
+      $("live-outline").replaceChildren(el("p", "The preview needs one more thing: " + e.message + ".", "outline-problem"));
+    }
+  }, 200);
+}
+
+function renderReview() {
+  const r = request();
+  $("review-title").textContent = "Review " + r.name;
+  $("review-where").textContent = [preview.outline.title, preview.outline.where].join(" · ");
+  $("review-outline").replaceChildren(outlineView(preview.outline));
+  const next = preview.outline.next === "infrastructure"
+    ? "Next you review the infrastructure. The cluster is created, and billed, only when you apply that review."
+    : "Next you review the services against the cluster. They are deployed only when you confirm that review.";
+  $("save-note").replaceChildren(el("strong", "Save plan writes files on this machine. Nothing is created yet. "), next);
+  const needs = [];
+  const needTool = name => { if (!local.tools[name]) needs.push("Install " + name + " on this machine."); };
+  needTool("helm"); needTool("kubectl");
+  if (preview.cloud) {
+    needTool(cli[preview.cloud]);
+    if (!local.tools.tofu && !local.tools.terraform) needs.push("Install OpenTofu or Terraform to create the cloud resources.");
+  } else if (!local.contexts?.includes(preview.context)) {
+    needs.push("Connect kubectl to " + preview.context + " before the services are reviewed.");
+  }
+  const refs = r.preset === "custom" ? [] : ["OPENWORK_REGISTRY_USERNAME", "OPENWORK_REGISTRY_TOKEN"];
+  if (r.database === "existing") refs.push("OPENWORK_DATABASE_URL");
+  if (r.cache === "existing") refs.push("OPENWORK_REDIS_URL");
+  const missing = refs.filter(key => !local.references[key]);
+  if (missing.length) needs.push("Set " + missing.join(" and ") + " in the shell that starts the console, then restart it. The registry sign-in needs read access to the OpenWork chart and images.");
+  if (preview.address) {
+    needs.push("Route " + preview.address + " and api." + preview.address + " to the cluster ingress with TLS, and the models hostname to the OpenWork gateway Service.");
+    if (preview.computers) needs.push("Workbot needs its HTTPS route, a usable model and a reachable Differently project with the selected computer template.");
+  }
+  if (r.preset === "custom" && r.database === "container") needs.push("MySQL needs a default StorageClass on the cluster.");
+  if (!needs.length) needs.push("Nothing is missing on this machine.");
+  $("requirements").replaceChildren(...needs.map(note => el("li", note)));
+  $("yaml").textContent = preview.yaml;
+  $("preview-path").textContent = preview.file;
+  if (local.pinned) $("save-note").replaceChildren("This console was started with -f, so it keeps to that setup file. Start differently console without -f to save a new plan.");
+}
+
+function sandboxesStep() {
+  const body = $("sandboxes-body");
+  const pools = (server?.pools || []).filter(p => p.enabled && !p.draining && p.health === "healthy");
+  const names = [...new Set(pools.map(p => providerNames[p.cloud] || providerNames[p.adapter] || p.adapter))];
+  const setups = el("div", "", "choice-grid");
+  for (const [id, name, detail] of [["gcp", "Google Cloud", "A new GKE cluster"], ["azure", "Microsoft Azure", "A new AKS cluster"], ["opensandbox", "OpenSandbox", "On a cluster you run"], ["daytona", "Daytona", "Hosted sandboxes"], ["freestyle", "Freestyle", "Hosted sandboxes"]]) {
+    const choice = link("", "/local/provider/setup?provider=" + id, "choice-card");
+    choice.append(mark(id), el("strong", name), el("small", detail));
+    setups.append(choice);
+  }
+  if (!server?.authenticated) {
+    $("sandboxes-title").textContent = "Sandboxes need the Differently server";
+    body.replaceChildren(el("p", "Sandboxes are placed by your Differently server, which isn’t answering. Start it and return to this project."));
+  } else if (pools.length) {
+    $("sandboxes-title").textContent = "Capacity is available";
+    const text = `${pools.length === 1 ? "1 pool" : pools.length + " pools"} can take a sandbox now, on ${names.join(", ")}. Next you choose where it runs and its size, then review before it starts.`;
+    const more = el("details");
+    more.append(el("summary", "Set up another provider instead"), setups);
+    const actions = el("p", "", "ph-actions");
+    actions.append(link("Create a sandbox", "/#launch?" + new URLSearchParams({ project: project.id }), "btn-primary"));
+    body.replaceChildren(el("p", text), actions, more);
+  } else {
+    $("sandboxes-title").textContent = "This project needs capacity first";
+    body.replaceChildren(el("p", "No pool on this server can take a sandbox right now. Set up a provider, then return to this project to create a sandbox."), setups);
+  }
+}
+
+const quote = word => "'" + word.replaceAll("'", "'\\''") + "'";
+
+// After saving, the wizard gives way to the plan: what it is, three separate
+// facts about it, and the one action that fits it now.
+function showSaved(plan, focus = true) {
+  at = "saved";
+  form.hidden = true; $("progress").hidden = true;
+  say("");
+  plan.name ||= plan.file.split(/[\\/]/).at(-2);
+  const owner = plan.project;
+  project = owner ? { id: owner.id, name: owner.name } : undefined;
+  $("title").textContent = owner ? owner.name : plan.name;
+  $("subtitle").textContent = owner ? "Project" : "Saved on this machine. No project is recorded for this plan.";
+  $("back").textContent = owner ? "← " + owner.name : "← Summary";
+  $("back").href = owner ? projectHref(owner.id) : "/#summary";
+  document.title = plan.name + " · Differently";
+  const custom = plan.preset === "custom";
+  const result = el("div", "", "plan-result");
+  result.setAttribute("role", "status");
+  const primary = button("", () => act(), "btn-primary");
+  const backLink = link(owner ? "Back to project" : "Back to Summary", $("back").href, "btn");
+  let stage = planStage(plan);
+  const label = () => { primary.textContent = stage === "infrastructure" ? "Review infrastructure" : "Review services"; };
+  const card = planCard(plan, { heading: "h2", action: false, onObserve(observation) { stage = planStage(plan, observation); label(); } });
+  label();
+  card.actions.append(primary, backLink);
+
+  async function act() {
+    primary.disabled = true;
+    try {
+      if (stage === "infrastructure") {
+        result.replaceChildren(el("p", "Reading this target and preparing the infrastructure plan…"));
+        const review = await call("/local/environment/cloud-review", { file: plan.file, target: plan.target });
+        const how = el("details");
+        how.append(el("summary", "Apply from your terminal"), el("pre", "differently cloud apply --yes -f " + quote(plan.file)));
+        result.replaceChildren(el("p", "This is what creating the infrastructure would change. Nothing has been created. Your cloud bills for these resources once you apply."), el("pre", review.review), how);
+      } else if (!custom) {
+        location.assign("/#stacks");
+      } else {
+        result.replaceChildren(el("p", "Reading the saved services…"));
+        const review = await call("/local/environment/review-services", { file: plan.file });
+        const deploy = button("Deploy services", async () => {
+          deploy.disabled = true;
+          result.firstChild.textContent = "Deploying to " + plan.context + " and waiting for the services to be ready…";
+          try {
+            await call("/local/environment/deploy-services", { file: plan.file, digest: review.digest });
+            result.replaceChildren(el("p", "Helm finished the deployment. The facts above are read from the cluster again."));
+            card.observe();
+          } catch (e) { result.replaceChildren(el("p", e.message)); }
+        }, "btn-primary");
+        result.replaceChildren(el("p", review.description), deploy);
+      }
+    } catch (e) { result.replaceChildren(el("p", e.message)); }
+    finally { primary.disabled = false; }
+  }
+
+  const details = el("details", "", "plan-details");
+  details.append(el("summary", "Details"), el("h4", "Files on this machine"), el("p", plan.file));
+  const commands = [];
+  if (plan.cloud) commands.push("differently cloud diff -f " + quote(plan.file), "differently cloud apply --yes -f " + quote(plan.file));
+  if (custom) commands.push("helm upgrade --install environment-services " + quote(plan.file.replace(/[^/\\]+$/, "services")) + " --kube-context " + quote(plan.context) + " --namespace " + quote(plan.namespace) + " --create-namespace --wait");
+  else commands.push("differently diff -f " + quote(plan.file));
+  details.append(el("h4", "The same steps from a terminal"), el("pre", commands.join("\n")));
+  if (!custom && !plan.address) {
+    const forward = "kubectl --context " + quote(plan.context) + " -n " + quote(plan.namespace) + " port-forward --address 127.0.0.1 svc/openwork-den-";
+    const guide = link("First sign-in and verification", "https://different-ai.github.io/differently/docs/guides/openwork/#deploy-den-with-the-product-cli");
+    guide.target = "_blank"; guide.rel = "noreferrer";
+    details.append(el("h4", "First sign-in, after deployment"),
+      el("p", "Run each port forward in its own terminal and keep both open. Then open http://127.0.0.1:18480/setup and use your administrator email with the DEN_INITIAL_ADMIN_BOOTSTRAP_CODE key of the openwork Secret in this namespace."),
+      el("pre", forward + "web 18480:3005\n" + forward + "api 18481:8788"), guide);
+  }
+  if (plan.address) {
+    details.append(el("h4", "Sign-in, after deployment"), el("p", "Once DNS, TLS and the application are ready, open https://" + plan.address + "/setup. " +
+      (plan.computers ? "Sign in to your OpenWork organization and start a Workbot computer, then check its placement in Differently." : "Connect a model and find your organization ID, then turn on computers in Stacks and review again.")));
+  }
+  if (plan.cloud) {
+    const providers = ["azure", "gcp"].includes(plan.cloud)
+      ? link("Connect the runtime as a pool", "/install.html?" + new URLSearchParams({ cloud: plan.cloud, account: plan.account, cluster: plan.cluster }))
+      : link("Set up Differently on EKS", "https://different-ai.github.io/differently/docs/deploy/aws/#4-install-differently");
+    details.append(el("h4", "Sandbox capacity"), el("p", "The new cluster’s runtime takes sandboxes once it is connected to Differently as a pool."), providers);
+  }
+  card.append(result, details);
+  $("saved").replaceChildren(card);
+  $("saved").hidden = false;
+  card.observe();
+  if (focus) $("title").focus();
+}
+
+async function createProject() {
+  const body = { name: field("projectName").value.trim() };
+  if (server.operator) {
+    const { items } = await call("/v1/admin/organizations");
+    body.orgId = items.length > 1 ? field("org").value : items[0]?.id;
+    if (!items.length) body.orgId = (await call("/v1/admin/organizations", { name: "default" })).id;
+  }
+  const created = await call("/v1/projects", body);
+  // The draft moves with the project it now belongs to.
+  try { sessionStorage.removeItem(draftKey()); } catch { /* Nothing to move. */ }
+  project = { id: created.id, name: created.name };
+  history.replaceState(null, "", "?" + new URLSearchParams({ project: project.id }));
+}
+
+form.addEventListener("input", event => {
+  const name = event.target.name;
+  if (name === "name") {
+    named = true;
+    $("name-error").hidden = true;
+    field("name").removeAttribute("aria-invalid");
+  }
+  if (name === "destination") {
+    $("accounts").replaceChildren();
+    field("account").value = ""; field("location").value = "";
+  }
+  controls();
+  if (name === "destination") checkAccess();
+  if (at === "configuration") refreshOutline();
+  remember();
+});
+field("account").addEventListener("change", checkAccess);
+
+form.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (busy) return;
+  if (at === "provider") { suggestName(); go("configuration"); return; }
+  busy = true; controls();
+  try {
+    if (at === "start") {
+      if (!project && server?.authenticated) {
+        say("Creating the project…");
+        await createProject();
+      }
+      busy = false;
+      if (field("start").value === "sandboxes") { sandboxesStep(); go("sandboxes"); }
+      else go("provider");
+    } else if (at === "configuration") {
+      say("Preparing your plan…");
+      await readLocal();
+      preview = await call("/local/environment/preview", request());
+      busy = false;
+      renderReview(); go("review");
+    } else if (at === "review") {
+      say("Saving your plan…");
+      const plan = await call("/local/environment/save", request());
+      try { sessionStorage.removeItem(draftKey()); } catch { /* Already gone. */ }
+      history.replaceState(null, "", "?" + new URLSearchParams({ plan: plan.file }));
+      showSaved(plan);
+    }
+  } catch (e) {
+    busy = false;
+    if (e.field === "name") {
+      go("configuration", false);
+      $("name-error").textContent = "This name is already in use on this machine. Choose another to keep your choices.";
+      $("name-error").hidden = false;
+      field("name").setAttribute("aria-invalid", "true");
+      field("name").focus(); field("name").select();
+    } else say(e.message);
+  } finally { busy = false; if (at !== "saved") controls(); }
+});
+for (const back of form.querySelectorAll("[data-back]")) {
+  back.onclick = () => go(at === "sandboxes" ? "start" : order[order.indexOf(at) - 1]);
+}
+for (const slot of form.querySelectorAll("[data-icon]")) slot.append(icon(slot.dataset.icon));
+
+async function open() {
+  const planFile = query.get("plan");
+  if (planFile) {
+    try { showSaved(await call("/local/projects/plan-open", { file: planFile }), false); }
+    catch (e) {
+      form.hidden = true; $("progress").hidden = true;
+      $("title").textContent = "This plan couldn’t be opened";
+      $("subtitle").textContent = e.message;
+    }
+    return;
+  }
+  [server] = await Promise.all([call("/local/server").catch(() => null), readLocal().catch(e => say(e.message))]);
+  const id = query.get("project");
+  if (id && server?.authenticated) {
+    try {
+      const found = await call("/v1/projects/" + encodeURIComponent(id));
+      project = { id: found.id, name: found.name };
+    } catch { say("This project isn’t visible to your key. Choose one from Projects."); }
+  }
+  // Returning with nothing chosen resumes the plan that is open, as before.
+  if (!id && !query.has("new") && !query.has("destination") && !query.has("start") && local?.saved && !sessionStorage.getItem(draftKey())) {
+    showSaved(local.saved, false);
+    return;
+  }
+  let resume = restore();
+  const start = query.get("start"), destination = query.get("destination");
+  if (Object.hasOwn(startTitles, start)) { field("start").value = start; resume = "start"; }
+  if (["context", "azure", "gcp", "aws"].includes(destination)) { field("destination").value = destination; resume = "start"; }
+  if (!server?.authenticated) {
+    $("no-server").hidden = false;
+    $("no-server").textContent = (server?.reachable ? "This console isn’t signed in to your Differently server" : "Your Differently server isn’t answering") +
+      ", so a project can’t be created now. You can still plan on this machine: the plan is listed under Setup files on this machine until a project owns it.";
+    form.querySelector('[name="start"][value="sandboxes"]').dataset.unavailable = "true";
+  } else if (!project && server.operator) {
+    try {
+      const { items } = await call("/v1/admin/organizations");
+      field("org").replaceChildren(...items.map(o => new Option(o.name, o.id)));
+      $("org-field").hidden = items.length < 2;
+      $("org-note").hidden = items.length > 0;
+    } catch { /* Asked again when the project is created. */ }
+  }
+  if (!project && resume !== "start" && server?.authenticated) resume = "start";
+  if (resume === "review") resume = "configuration";
+  go(resume || "start", false);
+}
 controls();
-try {
-  const query = new URLSearchParams(location.search);
-  const destination = query.get("destination");
-  const preset = query.get("preset");
-  const hasDestination = ["context", "azure", "gcp", "aws"].includes(destination);
-  const hasPreset = ["openwork", "custom"].includes(preset);
-  const picked = hasDestination || hasPreset;
-  const draft = !picked && JSON.parse(sessionStorage.getItem(draftKey) || "null");
-  if (draft?.values) for (const name of fields) {
-    if (!Object.hasOwn(draft.values, name)) continue;
-    if (field(name).type === "checkbox") field(name).checked = draft.values[name] === true;
-    else if (typeof draft.values[name] === "string") field(name).value = draft.values[name];
-  }
-  if (picked) {
-    if (hasDestination) field("destination").value = destination;
-    if (hasPreset) field("preset").value = preset;
-    history.replaceState(null, "", location.pathname);
-    controls(); remember();
-  }
-  const restoredStep = draft?.version === 2 ? draft.step : ({1:2, 2:3}[draft?.step] || 0);
-  await readLocal();
-  if (interacted || picked) { controls(); }
-  else if (local.saved && (!draft || draft.savedFile === local.file)) {
-    saved(local.saved, false);
-  } else if (restoredStep === 3) {
-    preview = await call("/local/environment/preview", request());
-    renderReview(); go(3, false);
-  } else go([1, 2].includes(restoredStep) ? restoredStep : 0, false);
-} catch (e) { controls(); $("status").textContent = e.message; }
+open().catch(e => { controls(); say(e.message); });

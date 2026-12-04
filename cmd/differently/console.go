@@ -150,6 +150,7 @@ func (a *localConsole) handler() http.Handler {
 	localCloudRoutes(mux)
 	a.installationRoutes(mux)
 	a.environmentRoutes(mux)
+	a.projectRoutes(mux)
 	a.stackRoutes(mux)
 	a.installRoutes(mux)
 	a.toolRoutes(mux)
