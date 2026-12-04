@@ -360,7 +360,7 @@ func (s *installWizardSession) manage(ctx context.Context, plan installPlan, par
 		child.setInstallation(*inst)
 	}
 	go func() { _ = serveLocalConsole(s.ctx, listener, child) }()
-	result := installManagement{URL: "http://" + listener.Addr().String() + "/?token=" + child.token, Connection: connection}
+	result := installManagement{URL: child.address("/"), Connection: connection}
 	s.management[plan.ID] = result
 	return result, nil
 }
@@ -510,7 +510,7 @@ func serveInstallWizard(cmd *cobra.Command, noOpen bool) error {
 		}
 	}
 	admin.install = &installWizardSession{ctx: ctx, management: map[string]installManagement{}}
-	address := "http://" + listener.Addr().String() + "/?wizard=install&token=" + admin.token
+	address := admin.address("/providers/setup")
 	fmt.Fprintln(cmd.OutOrStdout(), address)
 	if !noOpen {
 		_ = openBrowser(address)

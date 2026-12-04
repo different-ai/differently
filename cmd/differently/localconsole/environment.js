@@ -3,6 +3,7 @@
 // server's outline of the setup file it would write, never a list kept here.
 import { button, connectionReading, icon, link, mark, outlineView, planCard, planHref, planStage, projectHref, providerNames, signInButton, status } from "./cards.js";
 import { el } from "./local-dom.js";
+import { paths, sandboxPath, setupPath, setupRoute } from "./routes.js";
 
 const $ = id => document.getElementById(id);
 const form = $("setup-form");
@@ -13,7 +14,9 @@ const cli = { gcp: "gcloud", azure: "az", aws: "aws" };
 const defaults = { gcp: "us-central1", azure: "eastus", aws: "us-east-1" };
 const startTitles = { sandboxes: "Run sandboxes", openwork: "Self-host OpenWork", custom: "Custom environment" };
 const fields = ["start", "destination", "context", "account", "location", "name", "adminEmail", "database", "cache", "mysql", "redis", "edition", "chartDir", "address", "computers", "model", "protocol", "organization", "sandboxURL", "template"];
-const query = new URLSearchParams(location.search);
+// The address names the project, the start and the step, or a saved plan.
+const route = setupRoute(location.pathname, location.search) || {};
+const provider = new URLSearchParams(location.search).get("provider");
 
 let at = "start", busy = false, project, server, local, preview, named = false, accessRun = 0, outlineRun = 0, outlineTimer;
 
@@ -129,8 +132,14 @@ function controls() {
   header();
 }
 
-function go(to, focus = true) {
+// Each step has its own address, so Back, Forward and reload keep the place.
+function address() {
+  const start = at === "start" ? "" : field("start").value;
+  return setupPath(project?.id, start, start && (at === "sandboxes" ? "capacity" : at));
+}
+function go(to, focus = true, record = "pushState") {
   at = to;
+  if (record && address() !== location.pathname + location.search) history[record](null, "", address());
   say("");
   controls();
   if (to === "provider") { showConnections(); checkAccess(); }
@@ -203,7 +212,7 @@ async function checkAccess() {
     connectionStates = { ...connectionStates, [destination]: !host.installed ? "missing" : !host.signedIn || host.signInExpired ? "no-account" : host.ready ? "verified" : "selected" };
     showConnections();
     if (!host.installed) {
-      box.append(status("idle", `CLI not installed (${cli[destination]})`), el("p", "You can keep planning. Deploying needs the CLI on this machine."), link("View setup steps", "/#machine", "btn btn-small"));
+      box.append(status("idle", `CLI not installed (${cli[destination]})`), el("p", "You can keep planning. Deploying needs the CLI on this machine."), link("View setup steps", paths.machine, "btn btn-small"));
       return;
     }
     if (!host.signedIn || host.signInExpired) {
@@ -318,7 +327,7 @@ function sandboxesStep() {
     const more = el("details");
     more.append(el("summary", "Set up another provider instead"), setups);
     const actions = el("p", "", "ph-actions");
-    actions.append(link("Create a sandbox", "/#launch?" + new URLSearchParams({ project: project.id }), "btn-primary"));
+    actions.append(link("Create a sandbox", sandboxPath(project.id), "btn-primary"));
     body.replaceChildren(el("p", text), actions, more);
   } else {
     $("sandboxes-title").textContent = "This project needs capacity first";
@@ -340,7 +349,7 @@ function showSaved(plan, focus = true) {
   $("title").textContent = owner ? owner.name : plan.name;
   $("subtitle").textContent = owner ? "Saved plan" : plan.project ? "Saved for a project this console can’t read right now." : "Saved on this machine. No project is recorded for this plan.";
   $("back").textContent = owner ? "← " + owner.name : "← Summary";
-  $("back").href = owner ? projectHref(owner.id) : "/#summary";
+  $("back").href = owner ? projectHref(owner.id) : paths.summary;
   document.title = plan.name + " · Differently";
   const custom = plan.preset === "custom";
   const result = el("div", "", "plan-result");
@@ -370,7 +379,7 @@ function showSaved(plan, focus = true) {
         if (expired) result.append(signInButton(plan.cloud, act));
         result.append(raw, how);
       } else if (!custom) {
-        location.assign("/#stacks");
+        location.assign(paths.stacks);
       } else {
         result.replaceChildren(el("p", "Reading the saved services…"));
         const review = await call("/local/environment/review-services", { file: plan.file });
@@ -410,7 +419,7 @@ function showSaved(plan, focus = true) {
   }
   if (plan.cloud) {
     const providers = ["azure", "gcp"].includes(plan.cloud)
-      ? link("Connect the runtime as a pool", "/install.html?" + new URLSearchParams({ cloud: plan.cloud, account: plan.account, cluster: plan.cluster, ...(plan.project ? { project: plan.project.projectId, installation: plan.project.installation } : {}) }))
+      ? link("Connect the runtime as a pool", paths.providers + "?" + new URLSearchParams({ cloud: plan.cloud, account: plan.account, cluster: plan.cluster, ...(plan.project ? { project: plan.project.projectId, installation: plan.project.installation } : {}) }))
       : link("Set up Differently on EKS", "https://different-ai.github.io/differently/docs/deploy/aws/#4-install-differently");
     details.append(el("h4", "Sandbox capacity"), el("p", "The new cluster’s runtime takes sandboxes once it is connected to Differently as a pool."), providers);
   }
@@ -432,7 +441,7 @@ async function createProject() {
   // The draft moves with the project it now belongs to.
   try { sessionStorage.removeItem(draftKey()); } catch { /* Nothing to move. */ }
   project = { id: created.id, name: created.name };
-  history.replaceState(null, "", "?" + new URLSearchParams({ project: project.id }));
+  history.replaceState(null, "", setupPath(project.id));
 }
 
 form.addEventListener("input", event => {
@@ -502,6 +511,36 @@ form.addEventListener("keydown", event => {
 for (const back of form.querySelectorAll("[data-back]")) {
   back.onclick = () => go(at === "sandboxes" ? "start" : order[order.indexOf(at) - 1]);
 }
+
+// The step an address names, or the nearest earlier one the answers so far
+// allow: a step opened from a link has none of the answers before it.
+async function reach(step) {
+  const start = field("start").value;
+  if (!step || step === "start" || !Object.hasOwn(startTitles, start) || (!project && server?.authenticated)) return "start";
+  if (start === "sandboxes") {
+    if (step !== "capacity" || !project) return "start";
+    sandboxesStep();
+    return "sandboxes";
+  }
+  if (step === "provider" || !order.includes(step) || !field("destination").value) return "provider";
+  if (step === "review") {
+    try {
+      await readLocal();
+      preview = await call("/local/environment/preview", request());
+      renderReview();
+      return "review";
+    } catch { return "configuration"; }
+  }
+  return "configuration";
+}
+// Back and Forward move between the steps. A saved plan, or another project's
+// setup, is a different page: it loads again.
+window.addEventListener("popstate", async () => {
+  const to = setupRoute(location.pathname, location.search);
+  if (at === "saved" || busy || !to || to.plan || to.open || (to.project || "") !== (project?.id || "")) { location.reload(); return; }
+  if (Object.hasOwn(startTitles, to.start)) field("start").value = to.start;
+  go(await reach(to.step), true, "replaceState");
+});
 for (const slot of form.querySelectorAll("[data-icon]")) slot.append(icon(slot.dataset.icon));
 
 // A saved plan is named by its file, or by its name within a project.
@@ -524,9 +563,8 @@ async function openPlan(named, id) {
 }
 
 async function open() {
-  const planFile = query.get("plan");
-  if (planFile) {
-    try { await openPlan(planFile, query.get("project")); }
+  if (route.plan) {
+    try { await openPlan(route.plan, route.project); }
     catch (e) {
       form.hidden = true; $("progress").hidden = true;
       $("title").textContent = "This plan couldn’t be opened";
@@ -535,22 +573,22 @@ async function open() {
     return;
   }
   [server] = await Promise.all([call("/local/server").catch(() => null), readLocal().catch(e => say(e.message))]);
-  const id = query.get("project");
+  const id = route.project;
   if (id && server?.authenticated) {
     try {
       const found = await call("/v1/projects/" + encodeURIComponent(id));
       project = { id: found.id, name: found.name };
     } catch { say("This project isn’t visible to your key. Choose one from Projects."); }
   }
-  // Returning with nothing chosen resumes the plan that is open, as before.
-  if (!id && !query.has("new") && !query.has("destination") && !query.has("start") && local?.saved && !sessionStorage.getItem(draftKey())) {
+  // /plans is the plan that is open; with none, or a draft, it starts a plan.
+  if (route.open && local?.saved && !sessionStorage.getItem(draftKey())) {
     await openPlan(local.saved.file);
     return;
   }
+  // A draft resumes at its step unless the address names a start or a provider.
   let resume = restore();
-  const start = query.get("start"), destination = query.get("destination");
-  if (Object.hasOwn(startTitles, start)) { field("start").value = start; resume = "start"; }
-  if (["context", "azure", "gcp", "aws"].includes(destination)) { field("destination").value = destination; resume = "start"; }
+  if (Object.hasOwn(startTitles, route.start)) { field("start").value = route.start; resume = route.step; }
+  if (["context", "azure", "gcp", "aws"].includes(provider)) { field("destination").value = provider; resume = ""; }
   if (!server?.authenticated) {
     $("no-server").hidden = false;
     $("no-server").textContent = (server?.reachable ? "This console isn’t signed in to your Differently server" : "Your Differently server isn’t answering") +
@@ -564,13 +602,10 @@ async function open() {
       $("org-note").hidden = items.length > 0;
     } catch { /* Asked again when the project is created. */ }
   }
-  // A choice made on the project's page is not asked again.
-  if (project && Object.hasOwn(startTitles, start)) {
-    if (start === "sandboxes") { sandboxesStep(); resume = "sandboxes"; } else resume = "provider";
-  }
-  if (!project && resume !== "start" && server?.authenticated) resume = "start";
-  if (resume === "review") resume = "configuration";
-  go(resume || "start", false);
+  // A choice made on the project's page is not asked again: an address that
+  // names a start and no step opens that start's first step.
+  if (project && Object.hasOwn(startTitles, route.start) && !route.step) resume = route.start === "sandboxes" ? "capacity" : "provider";
+  go(await reach(resume), false, "replaceState");
 }
 controls();
 open().catch(e => { controls(); say(e.message); });

@@ -88,14 +88,14 @@ export async function showDeployment(panel) {
   try {
     inventory = await json("/local/environment/inventory");
   } catch {
-    body.replaceChildren(el("h2", "Deployment overview"), el("p", "Could not read the selected setup file."), link("Open installation settings", "/#installation"));
+    body.replaceChildren(el("h2", "Deployment overview"), el("p", "Could not read the selected setup file."), link("Open installation settings", "/settings/installation"));
     return;
   }
   if (!body.isConnected) return;
   const heading = el("div", "", "deployment-heading");
   const title = el("div");
   title.append(el("small", "Deployment"), el("h2", inventory.installation || (inventory.components.length ? "Local installation" : "No setup selected")));
-  heading.append(glyph("server"), title, link(inventory.file ? "View setup" : "Open setup", "/#installation"));
+  heading.append(glyph("server"), title, link(inventory.file ? "View setup" : "Open setup", "/settings/installation"));
   body.replaceChildren(heading);
   body.dataset.components = inventory.components.length;
   body.dataset.priced = "0";
@@ -164,7 +164,7 @@ export async function showDeployment(panel) {
     const targets = el("details", "", "deployment-targets");
     targets.append(el("summary", "Cloud targets"));
     for (const target of inventory.targets) targets.append(el("p", target));
-    targets.append(link("Inspect cloud resources", "/#cloud"));
+    targets.append(link("Inspect cloud resources", "/cloud"));
     componentsView.append(targets);
   }
   if (inventory.estimatesUnavailable) body.append(el("p", "Some saved estimates could not be read. Re-enter them to restore the total."));

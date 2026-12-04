@@ -87,7 +87,7 @@ nothing to start by hand.
 ```bash
 curl -fsSL https://different-ai.github.io/differently/install.sh | sh   # the CLI and the server, into ~/.local/bin
 differently run -- echo hello                                           # a sandbox, on a local server started for the command
-differently console                                                     # the local console in your browser
+differently console                                                     # the local console in its own window
 ```
 
 With no server configured, `run` and `console` start a local dev server for

@@ -232,6 +232,7 @@ Every page below is Markdown. Add \`index.md\` to a docs page address to read it
 ${link('explainer/', 'what a sandbox is, where it runs and how placement works')}
 ${link('vocabulary/', 'one word for each thing: what every term means, the familiar word it matches and the words that are retired')}
 ${link('guides/quickstart/', 'install the CLI, run a first sandbox and open the local console')}
+${link('guides/local-console/', 'how differently console opens its own window, the session link, and the address of every screen')}
 - [Instructions for agents](${ORIGIN}${BASE}/agents.txt): step-by-step tasks with checks for installing it, calling it from code and deploying it
 - [Install script](${ORIGIN}${BASE}/install.sh): installs the CLI and the server from the newest GitHub release, with a checksum check
 ${link('faq/', 'short answers on snapshots across providers, switching, outages, trust and readiness')}

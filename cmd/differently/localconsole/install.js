@@ -303,7 +303,7 @@ async function loadWorkerZones(host, refresh = false) {
 function refreshOptions() {
   const cloud = selectedCloud();
   const plannerLink = document.getElementById("plan-services");
-  plannerLink.href = ["azure", "gcp"].includes(cloud) ? "/environment.html?destination=" + cloud : "/environment.html";
+  plannerLink.href = ["azure", "gcp"].includes(cloud) ? "/projects/new?provider=" + cloud : "/plans";
   const worker = chosen("cloud") === "cloudflare";
   const execution = chosen("execution");
   const host = discovery?.hosts.find((item) => item.platform === cloud);
@@ -1185,7 +1185,7 @@ async function openInstalled(demos) {
   try {
     const data = await (await api("manage", action())).json();
     const address = new URL(data.url);
-    address.searchParams.set("wizard", demos ? "demos" : "summary");
+    address.pathname = demos ? "/demos" : "/";
     if (tab) {
       tab.opener = null;
       tab.location = address.href;
@@ -1228,7 +1228,7 @@ try {
   if (query.get("project") && query.get("installation")) {
     const crumb = document.querySelector(".ask-bar .crumb");
     const back = document.createElement("a");
-    back.href = "/#projects?" + new URLSearchParams({project:query.get("project")});
+    back.href = "/projects/" + encodeURIComponent(query.get("project"));
     back.textContent = "Back to project";
     crumb.replaceChildren(back, " / Set up providers");
   }
@@ -1240,7 +1240,7 @@ try {
     plannedCluster = query.get("cluster") || "";
     const back = document.getElementById("return-environment");
     back.hidden = false;
-    if (query.get("project")) back.querySelector("a").href = "/environment.html?" + new URLSearchParams({project:query.get("project"), installation:query.get("installation"), plan:plannedCluster});
+    if (query.get("project")) back.querySelector("a").href = "/projects/" + encodeURIComponent(query.get("project")) + "/plans/" + encodeURIComponent(plannedCluster);
   }
   for (const [name, value] of Object.entries(saved)) {
     if (name === "cloud" || name === "execution") {

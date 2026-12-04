@@ -61,8 +61,12 @@ nothing is started.
 differently console
 ```
 
-The local console opens in your browser, with a local server running until you
-stop the command with Ctrl-C. Dev mode keeps its resources in memory.
+The local console opens in a window of its own, with a local server running
+until you stop the command with Ctrl-C. It uses the app mode of Chrome, Edge,
+Brave or Chromium when one is installed, and a tab in your default browser
+otherwise; `--window browser` asks for the tab, and `--no-open` prints the
+link instead ([how it opens, and its addresses](local-console.md)). Dev mode
+keeps its resources in memory.
 
 On your first visit, finish the four-step tour or choose **Skip tour** to open
 **Summary**. It lists the sandbox providers visible to your key. For your first

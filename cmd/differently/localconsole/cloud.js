@@ -1,3 +1,5 @@
+import { paths, visit } from "./routes.js";
+
 const $ = id => document.getElementById(id);
 
 async function read(path, body) {
@@ -41,7 +43,7 @@ export function cloudAdmin({esc, table}) {
     $("secret-vault").value = target.vault || "";
     $("secret-project").value = target.project || "";
     destinations();
-    location.hash = "cloud-secrets";
+    visit(paths["cloud-secrets"]);
     $("secret-name").focus();
   });
   function renderInventory(report) {

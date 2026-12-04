@@ -87,7 +87,7 @@ const views = {
       can("usage:read") ? call("GET", "/v1/usage?groupBy=sandbox").catch(() => null) : null,
     ]);
     const usageByID = new Map((usage?.lines || []).map((line) => [line.key, line]));
-    return `<div class="ds-header"><h1>Sandboxes</h1>${local && can("sandboxes:write") ? '<a class="ask-openwork" href="/#launch">Create sandbox</a>' : ""}</div>
+    return `<div class="ds-header"><h1>Sandboxes</h1>${local && can("sandboxes:write") ? '<a class="ask-openwork" href="/sandboxes/new">Create sandbox</a>' : ""}</div>
       <details class="view-options"><summary>Run a command in a sandbox</summary><form id="exec-form"><input id="exec-id" placeholder="sandbox id" required><input id="exec-cmd" placeholder="command, e.g. uname -a" required><button>Run</button></form><pre id="exec-out" hidden></pre></details>
       ${table(["ID", "Status", "Pool", "Trust", "Workspace", "Size", "Class", "Created", "vCPU hours", "Metadata", ""], sbx.items.map((s) => [
         `<code>${esc(s.id)}</code>`, status(s.status), esc(s.pool), esc(s.trust), `<code>${esc(s.workspaceId)}</code>`,
@@ -348,7 +348,7 @@ window.addEventListener("hashchange", render);
 const local = document.cookie.split("; ").includes("dly_local_" + location.port + "=1");
 const navigation = createNavigation(local);
 // Inside the local console these pages are part of it, and say so.
-if (local) $("#crumb-root").innerHTML = '<a href="/#summary">Local console</a>';
+if (local) $("#crumb-root").innerHTML = '<a href="/">Local console</a>';
 async function boot() {
   if (!key() && !local) { $("#login").hidden = false; return; }
   try { me = await call("GET", "/v1/me"); } catch (e) { $("#login").hidden = false; $("#login-error").textContent = e.message; return; }

@@ -7,6 +7,7 @@ import { button, connectionReading, link, mark, post, projectHref, providerNames
 import { showDeployment } from "./deployment-overview.js";
 import { el, json } from "./local-dom.js";
 import { runningByProject } from "./project-activity.js";
+import { paths, visit } from "./routes.js";
 
 const clouds = [["gcp", "gcloud"], ["azure", "az"], ["aws", "aws"], ["kubernetes", "kubectl"]];
 const runtimes = ["opensandbox", "daytona", "freestyle"];
@@ -46,7 +47,7 @@ function showCloud(row, provider, base, seen) {
   }
   let control;
   if (reading.action === "check") control = button("Check access", check, small);
-  if (reading.action === "steps") control = link("View setup steps", "/#machine", small);
+  if (reading.action === "steps") control = link("View setup steps", paths.machine, small);
   if (reading.action === "sign-in") {
     control = button("Sign in", async () => {
       control.disabled = true;
@@ -204,7 +205,7 @@ export function looseFiles({ loose, setupFiles }) {
       open.disabled = true;
       try {
         await post("/local/installation/open", { dir: file });
-        location.assign("/#installation");
+        visit(paths.installation);
       } catch { open.disabled = false; open.textContent = "Couldn’t open. Retry"; }
     }, "btn btn-small");
     copy.append(el("strong", file.split(/[\\/]/).at(-2) || file), el("small", file));
@@ -224,9 +225,7 @@ async function showHandoff(panel) {
   const open = button("View deployed provider", async () => {
     open.disabled = true;
     try {
-      const url = new URL((await json("/local/install/open-deployment", { method: "POST" })).url);
-      url.searchParams.set("wizard", "summary");
-      location.assign(url.href);
+      location.assign((await json("/local/install/open-deployment", { method: "POST" })).url);
     } catch { row.append(el("p", "Could not connect to the deployment. Open provider setup to retry.")); open.disabled = false; }
   });
   row.append(el("strong", latest.name + " · deployment completed"), open);

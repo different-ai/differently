@@ -44,6 +44,7 @@ export default defineConfig({
           { label: 'Features', link: '/docs/features/' },
           { label: 'One baseline on every provider', link: '/docs/guides/baselines/' },
           { label: 'Deploy anywhere', link: '/docs/deploy/' },
+          { label: 'The local console', link: '/docs/guides/local-console/' },
           { label: 'Admin console', link: '/docs/guides/console/' },
           { label: 'OpenSandbox pools', link: '/docs/guides/opensandbox-pools/' },
           { label: 'Organization onboarding', link: '/docs/guides/organization-onboarding/' },

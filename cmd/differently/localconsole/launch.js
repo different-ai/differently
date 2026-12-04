@@ -1,4 +1,6 @@
 // The CLI supplies the same fields, placement review and handoff as the terminal wizard.
+import { paths, projectPath } from "./routes.js";
+
 function element(tag, text, className) {
   const node = document.createElement(tag);
   if (text !== undefined) node.textContent = text;
@@ -43,8 +45,8 @@ export function launchWizard(root, project) {
   }
   // Save only the reviewed request and its replay key. Provider URLs stay in memory.
   const storageKey = project ? "dly-launch:" + project : "dly-launch";
-  const projectPage = "#projects?" + new URLSearchParams({project});
-  const sandboxPage = project ? projectPage + "&view=sandboxes" : "/dashboard/#sandboxes";
+  const projectPage = project ? projectPath(project) : paths.projects;
+  const sandboxPage = project ? projectPath(project, "sandboxes") : "/dashboard/#sandboxes";
   if (project) {
     const back = root.querySelector("a");
     back.href = projectPage;
@@ -77,7 +79,7 @@ export function launchWizard(root, project) {
         const selected = field?.choices.find(choice => choice.value === project);
         if (!selected) {
           page(0, "Project unavailable");
-          panel.append(anchor("Choose a visible project", "#projects"));
+          panel.append(anchor("Choose a visible project", paths.projects));
           return;
         }
         field.choices = [selected];
@@ -89,7 +91,7 @@ export function launchWizard(root, project) {
     } catch (e) {
       page(0, "Connect an execution pool");
       panel.append(element("p", e.message, "error"), element("p", "Check the CLI connection with differently doctor. For a local trial, start differently-server --dev."),
-        anchor("Summary", "#summary"), document.createTextNode(" · "), anchor("Setup file", "#setup-file"));
+        anchor("Summary", paths.summary), document.createTextNode(" · "), anchor("Setup file", paths["setup-file"]));
       panel.append(button("Check again", start));
     }
   }

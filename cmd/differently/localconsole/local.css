@@ -73,6 +73,8 @@ body.is-touring { display: block; background: var(--rail); }
 .tour-brand { display: none; }
 .is-touring .tour-brand { display: inline-flex; padding: 0; }
 .is-touring .crumb { display: none; }
+/* The tour explains itself: it has no Ask OpenWork link. */
+.is-touring .ask-openwork { display: none; }
 .is-touring .ask-bar { margin-bottom: 1.25rem; }
 #start { width: 100%; margin: auto 0; }
 .start-action { display: inline-flex; align-items: center; padding: 8px 14px; border-radius: 7px; background: var(--accent); color: var(--bg); font-weight: 600; text-decoration: none; }

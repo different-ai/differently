@@ -9,15 +9,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"sync"
 	"time"
 
@@ -95,6 +92,12 @@ type localConsole struct {
 	// token is this run's secret. The address the command prints carries it
 	// once; after that a cookie does.
 	token string
+	// launch opens the session once, for the window the command opens itself.
+	// A browser's command line can be read by other users of the machine and
+	// its window may show the address while it loads, so that address carries
+	// this code, which is spent on first use, and never the token.
+	launchMu sync.Mutex
+	launch   string
 	// port is the listener's. Cookies are shared by every port of a host, so
 	// both cookies carry it: two runs do not clash, and a dashboard served by
 	// a real server on another port does not take itself for this one.
@@ -138,8 +141,7 @@ func (a *localConsole) connection() settings { return a.upstream.current() }
 
 func (a *localConsole) handler() http.Handler {
 	mux := http.NewServeMux()
-	pages, _ := fs.Sub(localConsoleFiles, "localconsole")
-	mux.Handle("/", getOnly(secureHeaders(http.FileServerFS(pages))))
+	mux.Handle("/", getOnly(secureHeaders(consolePages())))
 	mux.Handle("/dashboard/", getOnly(http.StripPrefix("/dashboard/", dashboard.Handler())))
 	mux.HandleFunc("GET /local/connections", func(w http.ResponseWriter, r *http.Request) {
 		writeLocalJSON(w, summaryCLIConnections(r.Context()))
@@ -211,25 +213,22 @@ func (a *localConsole) guard(next http.Handler) http.Handler {
 			http.Error(w, "this address is not the local console's", http.StatusForbidden)
 			return
 		}
-		if t := r.URL.Query().Get("token"); t != "" && r.Method == http.MethodGet && r.URL.Path == "/" {
-			if !a.isToken(t) {
+		// The token opens a page only: it is not a password for the API.
+		if _, page := consolePage(r.URL.Path); page && r.Method == http.MethodGet && r.URL.Query().Has("token") {
+			query := r.URL.Query()
+			if t := query.Get("token"); !a.isToken(t) && !a.spendLaunch(t) {
 				http.Error(w, "that token is not this session's; use the address `differently console` printed", http.StatusForbidden)
 				return
 			}
 			http.SetCookie(w, &http.Cookie{Name: a.sessionCookie(), Value: a.token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
 			http.SetCookie(w, &http.Cookie{Name: a.markerCookie(), Value: "1", Path: "/", SameSite: http.SameSiteStrictMode})
-			// Redirect so the token leaves the address bar and the history.
+			// Redirect to the same page so the token leaves the address bar,
+			// the window title and the history.
 			w.Header().Set("Cache-Control", "no-store")
-			next := "/"
-			switch r.URL.Query().Get("wizard") {
-			case "start":
-				next = "/#start"
-			case "summary":
-				next = "/#summary"
-			case "install":
-				next = "/install.html"
-			case "demos":
-				next = "/demos.html"
+			query.Del("token")
+			next := r.URL.EscapedPath()
+			if rest := query.Encode(); rest != "" {
+				next += "?" + rest
 			}
 			http.Redirect(w, r, next, http.StatusSeeOther)
 			return
@@ -248,6 +247,35 @@ func (a *localConsole) markerCookie() string  { return localMarkerCookie + "_" +
 
 func (a *localConsole) isToken(s string) bool {
 	return subtle.ConstantTimeCompare([]byte(s), []byte(a.token)) == 1
+}
+
+// address is the link to a page that the command prints. It carries the
+// session's token, so it can be opened again for as long as the command runs.
+func (a *localConsole) address(page string) string {
+	return "http://127.0.0.1:" + a.port + page + "?token=" + a.token
+}
+
+// launchAddress is the link the command opens itself. Its code works once.
+func (a *localConsole) launchAddress(page string) (string, error) {
+	b := make([]byte, 24)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	a.launchMu.Lock()
+	a.launch = hex.EncodeToString(b)
+	code := a.launch
+	a.launchMu.Unlock()
+	return "http://127.0.0.1:" + a.port + page + "?token=" + code, nil
+}
+
+func (a *localConsole) spendLaunch(s string) bool {
+	a.launchMu.Lock()
+	defer a.launchMu.Unlock()
+	if a.launch == "" || subtle.ConstantTimeCompare([]byte(s), []byte(a.launch)) != 1 {
+		return false
+	}
+	a.launch = ""
+	return true
 }
 
 // proxy forwards API calls to the server with the CLI's key. Nothing
@@ -367,30 +395,23 @@ func serveLocalConsole(ctx context.Context, ln net.Listener, a *localConsole) er
 	}
 }
 
-// openBrowser is replaced in tests.
-var openBrowser = func(address string) error {
-	switch runtime.GOOS {
-	case "darwin":
-		return exec.Command("open", address).Start()
-	case "windows":
-		return exec.Command("rundll32", "url.dll,FileProtocolHandler", address).Start()
-	default:
-		return exec.Command("xdg-open", address).Start()
-	}
-}
-
 func consoleCmd() *cobra.Command {
 	var port int
 	var noOpen, start, demos bool
-	var file string
+	var file, window string
 	cmd := &cobra.Command{
 		Use:   "console",
-		Short: "Open the local console in your browser",
+		Short: "Open the local console in its own window",
 		Long: `Opens the local console on this machine, using the CLI's connection and key.
 The first visit opens a short, skippable tour. The console then opens on the
 installation summary, where you can launch a sandbox or plan an environment.
 Use --start to replay the tour. With -o json, the command prints one status
 snapshot and exits.
+
+The console opens in a window of its own, with no tabs or address bar, when
+Chrome, Edge, Brave or Chromium is installed. Without one of them, or with
+--window browser, it opens as a tab in your default browser. Every screen has
+its own address, so Back, Forward and reload work in either.
 
 Discovery uses your existing CLI sign-ins and only reads. The Installation
 page previews the Terraform files for your cluster targets. The provider
@@ -399,7 +420,7 @@ require a separate action, such as creating a cluster or deploying a plan.
 
 With no server configured and none running here, the console starts
 differently-server --dev on 127.0.0.1:8080 for as long as it runs (set
-DIFFERENTLY_NO_LOCAL_SERVER=1 to skip that). The browser opens
+DIFFERENTLY_NO_LOCAL_SERVER=1 to skip that). The window opens
 automatically. With --no-open, the CLI starts the console and prints its link
 for you to open on the same machine. Keep the command running while using it.
 The link authorizes this local session. Keep it private.
@@ -409,6 +430,9 @@ For a terminal-only status check, use "differently console -o json".`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if flagOutput == "json" {
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(readDeployment(cmd.Context(), load()))
+			}
+			if window != "app" && window != "browser" {
+				return fmt.Errorf("--window is app or browser, not %q", window)
 			}
 			ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 			if err != nil {
@@ -442,18 +466,22 @@ For a terminal-only status check, use "differently console -o json".`,
 			} else if _, err := os.Stat(p.File); err == nil {
 				a.installation = &p
 			}
-			address := "http://" + ln.Addr().String() + "/?token=" + a.token
+			page := "/"
 			if start {
-				address += "&wizard=start"
+				page = "/tour"
 			} else if demos {
-				address += "&wizard=demos"
+				page = "/demos"
 			}
 			out := cmd.OutOrStdout()
-			fmt.Fprintf(out, "Local console: %s\n", address)
+			fmt.Fprintf(out, "Local console: %s\n", a.address(page))
 			fmt.Fprintf(out, "Keep this command running while using the console. Ctrl-C stops it. Server: %s.\n", a.upstream.URL)
 			if !noOpen {
-				if err := openBrowser(address); err != nil {
-					fmt.Fprintf(cmd.ErrOrStderr(), "could not open a browser (%v); open the address above\n", err)
+				opened, err := a.launchAddress(page)
+				if err == nil {
+					err = openConsoleWindow(window, opened)
+				}
+				if err != nil {
+					fmt.Fprintf(cmd.ErrOrStderr(), "could not open a window (%v); open the address above\n", err)
 				}
 			}
 			if err := serveLocalConsole(run, ln, a); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -463,7 +491,8 @@ For a terminal-only status check, use "differently console -o json".`,
 		},
 	}
 	cmd.Flags().IntVar(&port, "port", 7878, "port on 127.0.0.1 (0 picks a free one)")
-	cmd.Flags().BoolVar(&noOpen, "no-open", false, "print the address without opening a browser")
+	cmd.Flags().BoolVar(&noOpen, "no-open", false, "print the address without opening a window")
+	cmd.Flags().StringVar(&window, "window", "app", "how to open the console: app (its own window, in an installed Chrome, Edge, Brave or Chromium) or browser (a tab in your default browser)")
 	cmd.Flags().BoolVar(&start, "start", false, "open the onboarding tour from the first step")
 	cmd.Flags().BoolVar(&demos, "demos", false, "open the post-install demo launcher")
 	cmd.MarkFlagsMutuallyExclusive("start", "demos")

@@ -112,7 +112,8 @@ server ([vocabulary](../vocabulary.md)).
 ## In the local console
 
 `differently console` opens a tour on the first visit. Finish it or choose
-**Skip tour** to open **Summary**, then select **Settings → Installation**.
+**Skip tour** to open **Summary**, then select **Settings → Installation**
+(`/settings/installation`; every screen has [an address](local-console.md#addresses)).
 Open a `differently.yaml` by typing its path or its folder's (a browser's
 file picker cannot give the console a real path), pick a recent one, or start
 one in a folder or as a managed installation, with the same questions as

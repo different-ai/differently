@@ -88,7 +88,7 @@ function startChoices(project) {
 }
 
 async function showProject(root, server, id, view) {
-  root.append(link("← Projects", "#projects", "ph-back"));
+  root.append(link("← Projects", "/projects", "ph-back"));
   let project, activity, saved;
   const scopes = server.scopes || [];
   try {
@@ -146,7 +146,7 @@ export async function openProjects(section, query) {
   if (!root.isConnected) return;
   if (id) {
     if (!server?.authenticated) {
-      root.append(link("← Projects", "#projects", "ph-back"), serverMessage(server));
+      root.append(link("← Projects", "/projects", "ph-back"), serverMessage(server));
       return;
     }
     await showProject(root, server, id, query.get("view"));

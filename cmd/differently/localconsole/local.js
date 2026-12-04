@@ -7,11 +7,12 @@ import { openProjects } from "./projects.js";
 import { mountHome } from "./home.js";
 import { mountStartTour, tourDismissed } from "./tour.js";
 import { stacksPage } from "./stacks.js";
+import { fromHash, onVisit, paths, screen, visit } from "./routes.js";
 import { registerScreenTools } from "/dashboard/webmcp.js";
 
 registerScreenTools(document, "Local console");
 const navigation = createNavigation(true);
-let page;
+let page, shown;
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
@@ -59,12 +60,12 @@ function showSetup(s, note) {
   const box = $("#setup");
   const file = `<code>${esc(s.file)}</code>`;
   if (!s.file && !s.problem) {
-    box.innerHTML = `<div class="notice"><strong>No installation is open.</strong> <a href="#installation">Open a setup file or start an installation</a> to compare its <code>differently.yaml</code> with the server.</div>`;
+    box.innerHTML = `<div class="notice"><strong>No installation is open.</strong> <a href="/settings/installation">Open a setup file or start an installation</a> to compare its <code>differently.yaml</code> with the server.</div>`;
     return;
   }
   if (!s.exists && !s.problem) {
     box.innerHTML = `<div class="notice"><strong>No setup file here.</strong> ${file} does not exist.</div>
-      <p><a href="#installation">Open or create a setup file</a></p>`;
+      <p><a href="/settings/installation">Open or create a setup file</a></p>`;
     return;
   }
   if (s.problem) {
@@ -106,7 +107,7 @@ function snapshot(s) {
   return withUsage(s, () => get("/v1/usage?groupBy=pool"));
 }
 
-const startTour = mountStartTour($("#start"), () => navigation.select("start"));
+const startTour = mountStartTour($("#start"));
 const launchTemplate = $("#launch").cloneNode(true);
 let wizard, wizardProject, home;
 function openLaunch(project, fromProject) {
@@ -122,13 +123,20 @@ function openLaunch(project, fromProject) {
 const cloud = cloudAdmin({ table, esc });
 const installations = installationPage({ table, esc });
 const stacks = stacksPage({ esc });
+// The window's title names the screen; a project's page adds its own name.
+function title(name) { document.title = name + " · Differently"; }
 function navigate() {
   const pages = { start: "Start here", summary: "Summary", projects: "Projects", launch: "Create sandbox", installation: "Installation", stacks: "Applications", "setup-file": "Setup file", machine: "This machine", cloud: "Cloud resources", "cloud-secrets": "Cloud secrets" };
-  if (!location.hash) history.replaceState(null, "", tourDismissed() ? "#summary" : "#start");
-  const [hash, search] = location.hash.slice(1).split("?");
-  const query = new URLSearchParams(search);
+  // An address from before screens had paths opens its path, once.
+  const old = location.pathname === "/" && location.hash && fromHash(location.hash);
+  if (old) history.replaceState(null, "", old);
+  else if (location.pathname === "/" && !tourDismissed()) history.replaceState(null, "", paths.start);
+  const at = screen(location.pathname) || { page: "summary" };
   const previous = page;
-  page = Object.hasOwn(pages, hash) ? hash : "summary";
+  page = at.page;
+  // Focus follows a move to another screen, not a redraw of this one.
+  const moved = previous && shown !== location.pathname;
+  shown = location.pathname;
   const touring = page === "start";
   document.body.classList.toggle("is-touring", touring);
   $(".rail").hidden = touring;
@@ -136,6 +144,7 @@ function navigate() {
   document.body.classList.remove("console-pending");
   $("#place").dataset.page = page;
   $("#place").textContent = pages[page];
+  title(pages[page]);
   for (const id of Object.keys(pages)) {
     $("#" + id).hidden = id !== page;
   }
@@ -148,16 +157,26 @@ function navigate() {
   if (page === "summary") {
     if (home) home(); else home = mountHome($("#summary"), snapshot);
   }
-  if (previous && previous !== page) {
+  const focusHeading = () => {
     const heading = $("#" + page + " h1");
     if (heading) { heading.tabIndex = -1; heading.focus(); }
-  }
+  };
+  if (moved && page !== "projects") focusHeading();
   if (page === "setup-file") setup();
   if (page === "installation") installations.open();
   if (page === "stacks") stacks.open();
   if (page === "machine") machine();
-  if (page === "projects") openProjects($("#projects"), query);
-  if (page === "launch") openLaunch(query.get("project"), previous === "projects");
+  if (page === "projects") {
+    const address = location.pathname;
+    openProjects($("#projects"), new URLSearchParams(at.project ? { project: at.project, ...(at.view ? { view: at.view } : {}) } : {})).then(() => {
+      if (location.pathname !== address) return;
+      const name = at.project && $("#projects h1")?.textContent;
+      if (name) title(name);
+      // Projects draws its heading once it has read the server.
+      if (moved) focusHeading();
+    });
+  }
+  if (page === "launch") openLaunch(at.project || null, previous === "projects");
   if (page === "cloud") cloud.open();
 }
 $("#export-setup").addEventListener("click", async () => {
@@ -204,7 +223,18 @@ $("#generate-helm").addEventListener("click", async () => {
 $("#refresh-setup").addEventListener("click", setup);
 $("#refresh-machine").addEventListener("click", machine);
 navigation.update([]);
-window.addEventListener("hashchange", navigate);
+// A link to another screen of this document draws it without loading again.
+document.addEventListener("click", event => {
+  if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const link = event.target.closest?.("a[href]");
+  if (!link || link.target || link.hasAttribute("download")) return;
+  const url = new URL(link.href);
+  if (url.origin !== location.origin || !screen(url.pathname)) return;
+  event.preventDefault();
+  visit(url);
+});
+window.addEventListener("popstate", navigate);
+onVisit(navigate);
 navigate();
 if (page !== "summary" && page !== "start") {
   get("/v1/me").then(me => { navigation.update(me.scopes || []); navigation.select(page); }).catch(() => {});

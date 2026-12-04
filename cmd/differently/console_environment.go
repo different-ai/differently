@@ -453,11 +453,11 @@ func (a *localConsole) environmentRoutes(mux *http.ServeMux) {
 		provider := r.URL.Query().Get("provider")
 		switch provider {
 		case "azure", "gcp":
-			http.Redirect(w, r, "/install.html?cloud="+provider, http.StatusSeeOther)
+			http.Redirect(w, r, "/providers/setup?cloud="+provider, http.StatusSeeOther)
 		case "aws", "context":
-			http.Redirect(w, r, "/environment.html?destination="+provider, http.StatusSeeOther)
+			http.Redirect(w, r, "/projects/new?provider="+provider, http.StatusSeeOther)
 		case "opensandbox", "daytona", "freestyle":
-			http.Redirect(w, r, "/install.html?provider="+provider, http.StatusSeeOther)
+			http.Redirect(w, r, "/providers/setup?provider="+provider, http.StatusSeeOther)
 		default:
 			refuseJSON(w, 400, "choose a provider or cluster")
 		}

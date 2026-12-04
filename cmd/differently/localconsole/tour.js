@@ -1,12 +1,14 @@
 // A loopback cookie remembers the choice even when the CLI picks a new port.
 // It contains only the dismissal flag and never enters the installation file.
+import { paths, visit } from "./routes.js";
+
 const dismissed = "dly_console_tour=done";
 
 export function tourDismissed() {
   try { return document.cookie.split(";").some(cookie => cookie.trim() === dismissed); } catch { return false; }
 }
 
-export function mountStartTour(start, onStep) {
+export function mountStartTour(start) {
   const tour = start.querySelector("#start-tour");
   const steps = [...tour.querySelectorAll("[data-tour-step]")];
   const position = tour.querySelector("#tour-position");
@@ -23,13 +25,12 @@ export function mountStartTour(start, onStep) {
     progress.value = index + 1;
     back.hidden = index === 0;
     next.textContent = index === steps.length - 1 ? "Open console" : "Next";
-    onStep();
     if (focus) steps[index].querySelector("h1").focus();
   }
 
   function finish() {
     try { document.cookie = dismissed + "; Path=/; Max-Age=31536000; SameSite=Strict"; } catch {}
-    location.replace("#summary");
+    visit(paths.summary, { replace: true });
   }
 
   tour.querySelector("#tour-skip").addEventListener("click", finish);

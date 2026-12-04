@@ -120,6 +120,7 @@ rest. Prose uses the full word.
 | `admin` | `differently admin`, `/v1/admin/`, the `admin` scope | what an operator's key may do |
 | `config` | `differently config` (show, split, join, generate, migrate) | the setup file |
 | `-f`, `--setup-file`, `DIFFERENTLY_SETUP_FILE` | Every command that reads the setup file | the setup file |
+| `/projects/{id}/add`, `/providers/setup`, `/plans` | [Addresses of the local console](guides/local-console.md#addresses) | project setup (Add to project), Set up providers, a saved plan |
 
 ## Still to simplify
 
