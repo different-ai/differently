@@ -153,8 +153,91 @@ export function planFacts(plan, observation) {
   return facts;
 }
 
+// What a provider still needs, as a list that reads without color: a green
+// check for a step that is done, a hollow circle for one still to do, and a
+// triangle for one that was tried and refused. Each says why in a sentence.
+const stepWords = { done: "Done", todo: "To do", failed: "Needs attention" };
+const stepShapes = {
+  done: '<circle cx="12" cy="12" r="9.5" fill="currentColor" stroke="none"/><path class="step-tick" d="m7.6 12.4 3 3 5.8-6.3"/>',
+  todo: '<circle cx="12" cy="12" r="8.6"/>',
+  failed: '<path d="M12 3.6 21.6 20H2.4z"/><path d="M12 10v4.6M12 17.4h.01"/>',
+};
+function stepIcon(state) {
+  const svg = icon("");
+  svg.setAttribute("class", "step-icon");
+  svg.setAttribute("stroke-width", "1.8");
+  svg.innerHTML = stepShapes[state] || stepShapes.todo;
+  return svg;
+}
+
+// again runs the check once more and redraws the list.
+export function setupSteps(provider, steps, again) {
+  const list = el("ol", "", "steps");
+  list.setAttribute("aria-label", providerNames[provider] + " setup steps");
+  // The first step that is not done is the one to act on. The ones after it wait.
+  const next = steps.find(step => step.state !== "done");
+  for (const step of steps) {
+    const item = el("li", "", "step");
+    item.dataset.state = step.state;
+    const copy = el("div", "", "step-copy");
+    const title = el("strong");
+    title.append(el("span", stepWords[step.state] + ": ", "visually-hidden"), step.title);
+    copy.append(title, el("p", step.detail));
+    if (step === next) {
+      const actions = el("p", "", "step-actions");
+      if (step.signIn) {
+        const signIn = button("Sign in", async () => {
+          signIn.disabled = true;
+          try {
+            await post("/local/install/login/" + provider, {});
+            signIn.replaceWith(el("span", "Finish signing in in the window that opened, then check again."));
+          } catch { signIn.disabled = false; signIn.textContent = "Retry sign-in"; }
+        }, "btn btn-small btn-primary");
+        actions.append(signIn);
+      }
+      if (step.link) {
+        const guide = link("Open the install guide", step.link, "btn btn-small");
+        guide.target = "_blank"; guide.rel = "noreferrer";
+        actions.append(guide);
+      }
+      if (step.command) {
+        const command = el("span", step.signIn ? "or run " : "Run ", "step-command");
+        command.append(el("code", step.command));
+        actions.append(command);
+      }
+      actions.append(button("Check again", again, "btn btn-small"));
+      copy.append(actions);
+    }
+    item.append(stepIcon(step.state), copy);
+    list.append(item);
+  }
+  return list;
+}
+
+// A button that opens a provider's checklist in place, for a page that is not
+// Summary. The check runs when it is first opened.
+export function setupStepsToggle(provider) {
+  const box = el("div", "", "steps-box");
+  const panel = el("div");
+  panel.hidden = true;
+  const toggle = button("View setup steps", async () => {
+    if (!panel.hidden) { panel.hidden = true; toggle.setAttribute("aria-expanded", "false"); return; }
+    panel.hidden = false;
+    toggle.setAttribute("aria-expanded", "true");
+    panel.replaceChildren(status("wait", "Checking…"));
+    try {
+      const { steps } = await post("/local/connections/check", { provider });
+      panel.replaceChildren(setupSteps(provider, steps, () => { panel.hidden = true; toggle.click(); }));
+    } catch { panel.replaceChildren(status("warn", "Couldn’t check this machine. Try again.")); }
+  }, "btn btn-small");
+  toggle.setAttribute("aria-expanded", "false");
+  box.append(toggle, panel);
+  return box;
+}
+
 export function signInButton(cloud, after) {
-  if (cloud === "aws") return link("View setup steps", paths.machine, "btn btn-small");
+  // AWS has no sign-in the console can start: its steps are on Summary.
+  if (cloud === "aws") return link("View setup steps", paths.summary + "?steps=aws", "btn btn-small");
   const b = button("Sign in", async () => {
     b.disabled = true;
     try {

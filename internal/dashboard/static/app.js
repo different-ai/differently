@@ -87,7 +87,7 @@ const views = {
       can("usage:read") ? call("GET", "/v1/usage?groupBy=sandbox").catch(() => null) : null,
     ]);
     const usageByID = new Map((usage?.lines || []).map((line) => [line.key, line]));
-    return `<div class="ds-header"><h1>Sandboxes</h1>${local && can("sandboxes:write") ? '<a class="ask-openwork" href="/sandboxes/new">Create sandbox</a>' : ""}</div>
+    return `<div class="ds-header"><h1>Sandboxes</h1>${local && can("sandboxes:write") ? '<a class="ask-openwork" href="/sandboxes/new">Create sandbox</a>' : ""}</div><p class="tag">Every sandbox this key can see, with where it runs and its state.</p>
       <details class="view-options"><summary>Run a command in a sandbox</summary><form id="exec-form"><input id="exec-id" placeholder="sandbox id" required><input id="exec-cmd" placeholder="command, e.g. uname -a" required><button>Run</button></form><pre id="exec-out" hidden></pre></details>
       ${table(["ID", "Status", "Pool", "Trust", "Workspace", "Size", "Class", "Created", "vCPU hours", "Metadata", ""], sbx.items.map((s) => [
         `<code>${esc(s.id)}</code>`, status(s.status), esc(s.pool), esc(s.trust), `<code>${esc(s.workspaceId)}</code>`,
@@ -101,7 +101,7 @@ const views = {
       <label for="workspace-project">Project ID</label>
       <input id="workspace-project" value="${esc(workspaceProject)}" required><button>Show workspaces</button>
     </form>`;
-    const heading = `<h1>Workspaces</h1>${selector}`;
+    const heading = `<h1>Workspaces</h1><p class="tag">Files a project keeps between sandboxes, and where each is stored.</p>${selector}`;
     if (!project) return heading;
     const query = "?projectId=" + enc(project);
     let list;
@@ -131,7 +131,7 @@ const views = {
   async audit() {
     const ev = await call("GET", "/v1/audit-events?limit=200&order=desc");
     const verify = me.operator ? await call("GET", "/v1/admin/audit/verify") : null;
-    return `<h1>Audit</h1>${verify ? `<p>Hash chain: ${verify.ok ? "<span class='ok'>intact</span>" : `<span class='bad'>broken at ${verify.brokenAt}: ${esc(verify.problem)}</span>`} (${verify.events} events)</p>` : ""}
+    return `<h1>Audit</h1><p class="tag">The record of who did what on this server. Each entry is chained to the one before, so a changed entry shows.</p>${verify ? `<p>Hash chain: ${verify.ok ? "<span class='ok'>intact</span>" : `<span class='bad'>broken at ${verify.brokenAt}: ${esc(verify.problem)}</span>`} (${verify.events} events)</p>` : ""}
       ${table(["#", "Time", "Actor", "Action", "Resource", "Details"], ev.items.map((e) => [e.seq, esc(new Date(e.time).toLocaleString()), esc(e.actor), esc(e.action), `<code>${esc(e.resource)}</code>`, `<code>${esc(JSON.stringify(e.details || {}))}</code>`]))}`;
   },
   async keys() {
@@ -143,7 +143,7 @@ const views = {
       esc(k.projectId) || (k.orgId ? "all projects" : "—"), `<code>${esc(k.scopes.join(" "))}</code>`, when(k.createdAt), k.expiresAt ? when(k.expiresAt) : "never", k.lastUsedAt ? when(k.lastUsedAt) : "never",
       k.revoked ? "<span class='bad'>revoked</span>" : live(k) ? "<span class='ok'>active</span>" : "<span class='bad'>expired</span>",
       live(k) ? `<button data-rotate="${esc(k.id)}">Rotate</button> <button data-revoke="${esc(k.id)}">Revoke</button>` : ""]);
-    return `<h1>API keys</h1>
+    return `<h1>API keys</h1><p class="tag">Keys that let an app or a person call this server, each limited to its scopes.</p>
       <details class="view-options"><summary>Create a key</summary><p class="tag">A key can only hold scopes the signed-in key holds.</p>
       <form id="key-form"><input id="nk-name" placeholder="key name" required>
         ${orgs ? `<select id="nk-org" title="organization"><option value="">no organization (operator key)</option>${orgs.items.map((o) => `<option value="${esc(o.id)}">${esc(o.name)} (${esc(o.id)})</option>`).join("")}</select>` : ""}
@@ -168,12 +168,12 @@ const views = {
   },
   async organizations() {
     const orgs = await call("GET", "/v1/admin/organizations");
-    return `<h1>Organizations</h1><form id="org-form"><input id="org-name" placeholder="organization name" required><button>Create organization</button></form>
+    return `<h1>Organizations</h1><p class="tag">An organization groups projects and their quotas. Each project belongs to one.</p><form id="org-form"><input id="org-name" placeholder="organization name" required><button>Create organization</button></form>
       ${table(["ID", "Name", "Suspended", "Quota"], orgs.items.map((o) => [`<code>${esc(o.id)}</code>`, esc(o.name), o.suspended ? "<span class='bad'>yes</span>" : "no", `<code>${esc(JSON.stringify(o.quota))}</code>`]))}`;
   },
   async trust() {
     const t = await call("GET", "/v1/admin/trust-report");
-    return `<h1>Trust report</h1><p>Telemetry: ${esc(t.telemetry)}. Global external placement: <strong>${esc(t.globalPolicy.external)}</strong>. Audit chain: ${t.auditChain.ok ? "<span class='ok'>intact</span>" : "<span class='bad'>broken</span>"}.</p>
+    return `<h1>Trust report</h1><p class="tag">What this server allows about where work may run, in one place to show a reviewer.</p><p>Telemetry: ${esc(t.telemetry)}. Global external placement: <strong>${esc(t.globalPolicy.external)}</strong>. Audit chain: ${t.auditChain.ok ? "<span class='ok'>intact</span>" : "<span class='bad'>broken</span>"}.</p>
       <h2>Pools and trust boundaries</h2>${table(["Pool", "Adapter", "Trust", "Endpoint", "Credential", "Approved for external work"], t.pools.map((p) => [esc(p.name), esc(p.adapter), esc(p.trust), `<code>${esc(p.endpoint)}</code>`, `<code>${esc(p.credentialRef)}</code>`, p.trust === "external" ? (p.approvedForExternalPlacement ? "<span class='warn'>yes</span>" : "no") : "—"]))}
       <h2>Recent external placements</h2>${table(["Sandbox", "Org", "Pool", "Class", "Created by", "Why"], (t.recentExternalPlacements || []).map((p) => [`<code>${esc(p.sandboxId)}</code>`, esc(p.orgId), esc(p.pool), esc(p.classification), esc(p.createdBy), esc(p.reason)]))}
       <details class="view-options"><summary>Limits of this report</summary><ul>${t.limitations.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></details>`;

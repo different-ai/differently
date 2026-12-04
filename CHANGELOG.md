@@ -11,6 +11,8 @@ All notable changes are recorded here. The format follows
 - `differently console` opens in a window of its own, with no tabs or address bar, using the app mode of an installed Chrome, Edge, Brave or Chromium. It opens a tab in the default browser when there is none or with `--window browser`, and `--no-open` still prints the link. The window is given a code that works once, never the session's token.
 - Every screen and step of the local console has a path, such as `/projects/{id}` and `/projects/{id}/add/openwork/provider`, so it can be linked, reloaded and reached with Back and Forward. The `/#…` and `.html` addresses are gone, and an unknown address is a 404 page. The session link works on any page's address; `?wizard=` is removed.
 
+- **View setup steps** on a provider opens its steps in place, on Summary and in project setup: a green check for a step that is done, a hollow circle for one still to do and a triangle for one that was tried and refused, each with the reason and the next action. **Check access** shows the same steps with what it found. The Installation page lists recent setup files by folder name, and each settings and inventory page opens with one sentence on what it is for.
+
 ## [0.1.0-rc.4] — release candidate
 
 ### Added

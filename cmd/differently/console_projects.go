@@ -234,42 +234,119 @@ func observePlan(ctx context.Context, p environmentPlan) planObservation {
 	return o
 }
 
+// setupStep is one thing a provider needs before the console can use it,
+// with whether it is done. The detail says why, in a sentence, and never
+// carries what a CLI printed or an account's identifier.
+type setupStep struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	// State is "done", "todo" (not started, or waiting on the step before)
+	// or "failed" (tried, and the provider or the machine refused).
+	State  string `json:"state"`
+	Detail string `json:"detail"`
+	// Command is what to run in a terminal, Link where the provider explains
+	// it, and SignIn says the console can start the sign-in itself.
+	Command string `json:"command,omitempty"`
+	Link    string `json:"link,omitempty"`
+	SignIn  bool   `json:"signIn,omitempty"`
+}
+
+// connectionGuides are the three steps of each provider: its CLI, a sign-in
+// or selected cluster, and an answer from the provider itself.
+var connectionGuides = map[string]struct {
+	tool, name, install, login string
+	selected                   []string
+	signIn                     bool
+}{
+	"gcp": {tool: "gcloud", name: "Google Cloud", install: "https://cloud.google.com/sdk/docs/install", login: "gcloud auth login", signIn: true,
+		selected: []string{"auth", "list", "--filter=status:ACTIVE", "--format=value(account)", "--quiet"}},
+	"azure": {tool: "az", name: "Azure", install: "https://learn.microsoft.com/cli/azure/install-azure-cli", login: "az login", signIn: true,
+		selected: []string{"account", "show", "--query", "id", "-o", "tsv", "--only-show-errors"}},
+	"aws": {tool: "aws", name: "AWS", install: "https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html", login: "aws configure sso",
+		selected: []string{"configure", "list-profiles"}},
+	"kubernetes": {tool: "kubectl", name: "Kubernetes", install: "https://kubernetes.io/docs/tasks/tools/"},
+}
+
+// connectionSteps asks the machine and then the provider, in order, and says
+// how far it got. A step after one that is not done is "todo": it was not
+// tried, so nothing is claimed about it.
+func connectionSteps(ctx context.Context, provider string) ([]setupStep, error) {
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	g, ok := connectionGuides[provider]
+	if !ok {
+		return nil, errors.New("choose a provider to check")
+	}
+	kube := provider == "kubernetes"
+	install := setupStep{ID: "cli", Title: "Install the " + g.name + " CLI (" + g.tool + ")", State: "todo", Link: g.install,
+		Detail: "Differently reaches " + g.name + " through your own " + g.tool + " on this machine. It stores no cloud credentials."}
+	account := setupStep{ID: "account", Title: "Sign in to " + g.name, State: "todo", Detail: "After the CLI is installed.", Command: g.login}
+	access := setupStep{ID: "access", Title: g.name + " accepts the sign-in", State: "todo", Detail: "Checked once you are signed in."}
+	if kube {
+		account = setupStep{ID: "account", Title: "Select a cluster", State: "todo", Detail: "After kubectl is installed."}
+		access = setupStep{ID: "access", Title: "The cluster answers", State: "todo", Detail: "Checked once a cluster is selected."}
+	}
+	steps := func() []setupStep { return []setupStep{install, account, access} }
+	if _, err := toolLook(g.tool); err != nil {
+		return steps(), nil
+	}
+	install.State, install.Detail, install.Link = "done", g.tool+" is installed on this machine.", ""
+	if kube {
+		current, err := toolRun(ctx, "kubectl", "config", "view", "-o", "jsonpath={.current-context}")
+		if err != nil || strings.TrimSpace(current) == "" {
+			account.Detail = "kubectl has no current context. Connect a cluster with your cloud’s CLI, or choose one you already have."
+			account.Command = "kubectl config use-context NAME"
+			return steps(), nil
+		}
+		account.State, account.Detail = "done", "kubectl has a current context."
+		if out, err := toolRun(ctx, "kubectl", "get", "--raw=/readyz", "--request-timeout=5s"); err == nil && strings.TrimSpace(out) == "ok" {
+			access.State, access.Detail = "done", "The selected cluster answered just now."
+		} else {
+			access.State = "failed"
+			access.Detail = "The selected cluster did not answer within 5 seconds. Check your network or VPN, or sign in to the cloud that runs it, then check again."
+		}
+		return steps(), nil
+	}
+	if cloudSignedIn(ctx, provider) {
+		account.State, account.Detail, account.Command = "done", "An account is signed in with "+g.tool+".", ""
+		access.State, access.Detail = "done", g.name+" answered with this sign-in just now."
+		return steps(), nil
+	}
+	account.SignIn = g.signIn
+	// Tell a missing sign-in from one the cloud did not accept.
+	if out, err := toolRun(ctx, g.tool, g.selected...); err != nil || strings.TrimSpace(out) == "" {
+		account.Detail = "No account is signed in with " + g.tool + " yet."
+		return steps(), nil
+	}
+	account.State, account.Detail, account.Command, account.SignIn = "done", "An account is selected in "+g.tool+".", "", false
+	access.State, access.Command, access.SignIn = "failed", g.login, g.signIn
+	access.Detail = g.name + " did not accept it: the sign-in has expired, was revoked, or this machine could not reach " + g.name + ". Sign in again, then check again."
+	return steps(), nil
+}
+
+// connectionState is the one word Summary shows for a provider, from its steps.
+func connectionState(provider string, steps []setupStep) string {
+	switch {
+	case steps[0].State != "done":
+		return "missing"
+	case steps[1].State != "done" && provider == "kubernetes":
+		return "no-context"
+	case steps[1].State != "done":
+		return "no-account"
+	case steps[2].State == "done":
+		return "verified"
+	}
+	return "unknown"
+}
+
 // checkConnection verifies one provider's access on request. It returns a
 // state only, never what the CLI printed.
 func checkConnection(ctx context.Context, provider string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
-	defer cancel()
-	tool := map[string]string{"gcp": "gcloud", "azure": "az", "aws": "aws", "kubernetes": "kubectl"}[provider]
-	if tool == "" {
-		return "", errors.New("choose a provider to check")
+	steps, err := connectionSteps(ctx, provider)
+	if err != nil {
+		return "", err
 	}
-	if _, err := toolLook(tool); err != nil {
-		return "missing", nil
-	}
-	if provider == "kubernetes" {
-		current, err := toolRun(ctx, "kubectl", "config", "view", "-o", "jsonpath={.current-context}")
-		if err != nil || strings.TrimSpace(current) == "" {
-			return "no-context", nil
-		}
-		out, err := toolRun(ctx, "kubectl", "get", "--raw=/readyz", "--request-timeout=5s")
-		if err == nil && strings.TrimSpace(out) == "ok" {
-			return "verified", nil
-		}
-		return "unknown", nil
-	}
-	if cloudSignedIn(ctx, provider) {
-		return "verified", nil
-	}
-	// Tell a missing sign-in from one the cloud did not accept.
-	selected := map[string][]string{
-		"gcp":   {"auth", "list", "--filter=status:ACTIVE", "--format=value(account)", "--quiet"},
-		"azure": {"account", "show", "--query", "id", "-o", "tsv", "--only-show-errors"},
-		"aws":   {"configure", "list-profiles"},
-	}[provider]
-	if out, err := toolRun(ctx, tool, selected...); err != nil || strings.TrimSpace(out) == "" {
-		return "no-account", nil
-	}
-	return "unknown", nil
+	return connectionState(provider, steps), nil
 }
 
 func (a *localConsole) projectRoutes(mux *http.ServeMux) {
@@ -332,12 +409,12 @@ func (a *localConsole) projectRoutes(mux *http.ServeMux) {
 		if !decodeLocalBody(w, r, &req) {
 			return
 		}
-		state, err := checkConnection(r.Context(), req.Provider)
+		steps, err := connectionSteps(r.Context(), req.Provider)
 		if err != nil {
 			refuseJSON(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		writeLocalJSON(w, map[string]string{"provider": req.Provider, "state": state})
+		writeLocalJSON(w, map[string]any{"provider": req.Provider, "state": connectionState(req.Provider, steps), "steps": steps})
 	})
 	// The same plan the save would write, for the live preview: only the
 	// administrator's email, which the outline never shows, may be missing.

@@ -3,7 +3,7 @@
 // answer never keeps a project from opening.
 import { hasScope } from "/dashboard/navigation.js";
 import { mountLocalSummary } from "/dashboard/summary.js";
-import { button, connectionReading, link, mark, post, projectHref, providerNames, planHref, setupHref, status } from "./cards.js";
+import { button, connectionReading, link, mark, post, projectHref, providerNames, planHref, setupHref, setupSteps, status } from "./cards.js";
 import { showDeployment } from "./deployment-overview.js";
 import { el, json } from "./local-dom.js";
 import { runningByProject } from "./project-activity.js";
@@ -21,18 +21,24 @@ function connectionRow(provider) {
   const state = el("span");
   copy.append(el("strong", providerNames[provider]), state);
   const action = el("span");
-  row.append(mark(provider), copy, action);
-  row.show = (tone, text, control) => {
+  const panel = el("div", "", "conn-steps");
+  panel.hidden = true;
+  row.append(mark(provider), copy, action, panel);
+  // steps is the checklist under the row, when it is open.
+  row.show = (tone, text, control, steps) => {
     state.replaceChildren(status(tone, text));
     action.replaceChildren(...(control ? [control] : []));
     row.dataset.state = tone;
+    panel.replaceChildren(...(steps ? [steps] : []));
+    panel.hidden = !steps;
+    row.toggleAttribute("data-open", Boolean(steps));
   };
   row.show("wait", "Checking…");
   return row;
 }
 
-// seen is the answer to a check the person asked for; base is what the
-// machine's settings say without asking the provider.
+// seen is the answer to a check the person asked for, with the steps it
+// found; base is what the machine's settings say without asking the provider.
 function showCloud(row, provider, base, seen) {
   const reading = connectionReading(provider, seen ? seen.state : base);
   const small = "btn btn-small";
@@ -40,24 +46,21 @@ function showCloud(row, provider, base, seen) {
     row.show("wait", "Checking access…");
     try {
       const result = await post("/local/connections/check", { provider });
-      const answer = { state: result.state, at: new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) };
+      // The steps stay open after a check: each says what was found.
+      const answer = { state: result.state, steps: result.steps, open: true, at: new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) };
       checked.set(provider, answer);
       showCloud(row, provider, base, answer);
     } catch { row.show("warn", "Couldn’t verify access", button("Check access", check, small)); }
   }
   let control;
-  if (reading.action === "check") control = button("Check access", check, small);
-  if (reading.action === "steps") control = link("View setup steps", paths.machine, small);
-  if (reading.action === "sign-in") {
-    control = button("Sign in", async () => {
-      control.disabled = true;
-      try {
-        await post("/local/install/login/" + provider, {});
-        row.show("wait", "Finish signing in, then check access", button("Check access", check, small));
-      } catch { control.disabled = false; control.textContent = "Retry sign-in"; }
-    }, small);
-  }
-  row.show(reading.tone, reading.text + (seen?.state === "verified" ? " · checked " + seen.at : ""), control);
+  if (seen?.steps) {
+    control = button(seen.open ? "Hide steps" : "View setup steps", () => { seen.open = !seen.open; showCloud(row, provider, base, seen); }, small);
+    control.setAttribute("aria-expanded", String(seen.open));
+  } else if (reading.action === "check") control = button("Check access", check, small);
+  else if (reading.action) control = button("View setup steps", check, small);
+  const text = reading.text + (seen?.state === "verified" ? " · checked " + seen.at : "");
+  row.show(reading.tone, text, control, seen?.steps && seen.open ? setupSteps(provider, seen.steps, check) : undefined);
+  return check;
 }
 
 function showRuntime(row, provider, server) {
@@ -75,6 +78,7 @@ function showRuntime(row, provider, server) {
 }
 
 function connections(server) {
+  let wanted = new URLSearchParams(location.search).get("steps");
   const list = el("ul", "", "conn-list");
   const rows = new Map();
   for (const [provider] of clouds) rows.set(provider, connectionRow(provider));
@@ -83,9 +87,11 @@ function connections(server) {
   json("/local/connections").then(found => {
     for (const [provider, tool] of clouds) {
       const base = found.find(c => c.tool === tool)?.state || "unknown";
-      // A local setting that changed since the check makes the check stale.
-      if (!["selected", "context"].includes(base)) checked.delete(provider);
-      showCloud(rows.get(provider), provider, base, checked.get(provider));
+      // A local setting that changed since a check that found access makes it stale.
+      if (checked.get(provider)?.state === "verified" && !["selected", "context", "verified"].includes(base)) checked.delete(provider);
+      const check = showCloud(rows.get(provider), provider, base, checked.get(provider));
+      // A link from another page asks for one provider's steps.
+      if (wanted === provider && !checked.has(provider)) { wanted = undefined; check(); }
     }
   }).catch(() => {
     for (const [provider] of clouds) rows.get(provider).show("warn", "Couldn’t check this machine’s CLIs");
