@@ -3,8 +3,11 @@ import { bindAskOpenWork } from "./ask-openwork.js";
 // Both embedded pages use the same destinations when served by the CLI.
 const groups = [
   ["", [["summary", "Summary", "home"], ["projects", "Projects", "folder"]]],
-  ["Environments", [["install", "Set up providers", "plus", "", "/install.html"], ["pools", "Pools", "server", "admin"], ["stacks", "Stacks", "box"]]],
-  ["Resources", [["sandboxes", "Sandboxes", "box", "sandboxes:read"], ["workspaces", "Workspaces", "box", "sandboxes:read"], ["storage", "Storage", "server", "storage:read"], ["cloud", "Cloud resources", "cloud"], ["machine", "This machine", "monitor"]]],
+  // Where things run, then what runs. A pool is listed as sandbox capacity and
+  // a stack as an application: the menu uses the plain word, the page explains
+  // the product's.
+  ["Infrastructure", [["install", "Set up providers", "plus", "", "/install.html"], ["pools", "Sandbox capacity", "server", "admin"], ["cloud", "Cloud resources", "cloud"], ["machine", "This machine", "monitor"]]],
+  ["Resources", [["sandboxes", "Sandboxes", "box", "sandboxes:read"], ["stacks", "Applications", "box"], ["workspaces", "Workspaces", "box", "sandboxes:read"], ["storage", "Storage", "server", "storage:read"]]],
   ["Monitoring", [["activity", "Live activity", "pulse", "sandboxes:read"], ["usage", "Usage", "chart", "usage:read"], ["audit", "Audit log", "list", "audit:read"]]],
   ["Settings", [["installation", "Installation", "list"], ["setup-file", "Setup file", "settings"], ["cloud-secrets", "Cloud secrets", "lock"], ["keys", "API keys", "key", "keys:write"], ["organizations", "Organizations", "users", "admin"], ["trust", "Trust report", "shield", "admin"]]],
   ["Help", [["demos", "Try a sandbox", "play", "", "/demos.html"]]],
@@ -54,7 +57,7 @@ export function createNavigation(local) {
   });
   let lastMenu;
   let selected;
-  const icons = {Environments: "server", Resources: "box", Monitoring: "pulse", Settings: "settings", Help: "help"};
+  const icons = {Infrastructure: "server", Resources: "box", Monitoring: "pulse", Settings: "settings", Help: "help"};
   const icon = glyph => `<svg aria-hidden="true" viewBox="0 0 24 24"><use href="${sprite}#${glyph}"></use></svg>`;
   return {
     update(scopes) {

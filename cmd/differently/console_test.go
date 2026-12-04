@@ -173,8 +173,14 @@ func TestLocalConsoleLetsInOnlyItsOwnSession(t *testing.T) {
 	if ck := seen["dly_local_session_"+port]; ck == nil || !ck.HttpOnly || ck.SameSite != http.SameSiteStrictMode || ck.Value != a.token {
 		t.Errorf("session cookie = %+v", ck)
 	}
-	if ck := seen["dly_local"]; ck == nil || ck.HttpOnly || ck.Value != port {
+	// The marker has the port in its name, as the session cookie does: every
+	// port of a host shares its cookies, and a second console must not take
+	// the first one's.
+	if ck := seen["dly_local_"+port]; ck == nil || ck.HttpOnly || ck.Value != "1" {
 		t.Errorf("marker cookie = %+v", ck)
+	}
+	if seen["dly_local"] != nil {
+		t.Error("a marker cookie every console on this machine would share")
 	}
 }
 

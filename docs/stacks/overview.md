@@ -413,7 +413,7 @@ another way to edit `differently.yaml`. In the end state a person pastes a
 chart, sees the contract check, sees each need as provided, missing or
 blocked, answers the inputs, reviews the same change list `diff` prints,
 and applies. Each choice is written to the file, so the file in version
-control is still the whole truth. What is merged today is a Stacks page that
+control is still the whole truth. What is merged today is an Applications page that
 writes each choice to the setup file and shows the recipe behind each need;
 it assumes a MySQL database and a Redis cache instead of reading the
 chart's description, and it does not apply. Pull request 279 replaces it
@@ -667,7 +667,7 @@ cluster, has ever been run.
 | The runbook for verifying stacks on real accounts | Pull request 272 | Step 1 of 8 run |
 | A managed database that leaves the file is never deleted; `apply` applies only the plan `diff` showed | Pull request 273 | Fakes |
 | A context per Azure target and a target's Entra tenant | Pull request 278 | Fakes; rendered files validated |
-| The local console's Stacks page | Merged: writes choices to the file and shows recipes. Does not read the chart's description and does not apply. | Tests, and the page in a browser with sample data |
+| The local console's Applications page | Merged: writes choices to the file and shows recipes. Does not read the chart's description and does not apply. | Tests, and the page in a browser with sample data |
 | The console's page built from the chart's description: add a chart, the contract check, each need's state, review, apply | Pull request 279 | Tests against the example chart; not on a cloud |
 | The `sandboxes` need | Not built: the type is accepted and the stack refused | |
 | The `objectStorage` need: the contract | Pull request 274, where `apply` refuses the stack | `chart check` with real Helm |

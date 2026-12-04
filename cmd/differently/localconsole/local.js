@@ -123,7 +123,7 @@ const cloud = cloudAdmin({ table, esc });
 const installations = installationPage({ table, esc });
 const stacks = stacksPage({ esc });
 function navigate() {
-  const pages = { start: "Start here", summary: "Summary", projects: "Projects", launch: "Create sandbox", installation: "Installation", stacks: "Stacks", "setup-file": "Setup file", machine: "This machine", cloud: "Cloud resources", "cloud-secrets": "Cloud secrets" };
+  const pages = { start: "Start here", summary: "Summary", projects: "Projects", launch: "Create sandbox", installation: "Installation", stacks: "Applications", "setup-file": "Setup file", machine: "This machine", cloud: "Cloud resources", "cloud-secrets": "Cloud secrets" };
   if (!location.hash) history.replaceState(null, "", tourDismissed() ? "#summary" : "#start");
   const [hash, search] = location.hash.slice(1).split("?");
   const query = new URLSearchParams(search);

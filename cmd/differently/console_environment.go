@@ -245,7 +245,7 @@ var errEnvironmentExists = errors.New("an installation folder already exists")
 // reader never opens an installation with its description missing.
 func (a *localConsole) saveEnvironment(p environmentPlan) error {
 	if a.setupFile != "" {
-		return errors.New("this console is pinned to a setup file. Open a console without -f to save a new environment, or continue in Stacks with the pinned file")
+		return errors.New("this console is pinned to a setup file. Open a console without -f to save a new environment, or continue in Applications with the pinned file")
 	}
 	if err := os.MkdirAll(managedInstallationsDir(), 0700); err != nil {
 		return err
