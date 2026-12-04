@@ -48,9 +48,10 @@ Apache-2.0, fully self-hosted, no telemetry. Built by the
 </p>
 
 > **Pre-release ([`v0.1.0-rc.4`](https://github.com/different-ai/differently/releases)).**
-> This candidate includes application stacks, managed storage, and a local
-> console. To try an application deployment, start with the
-> [OpenWork guide](docs/guides/openwork.md).
+> A [portable workspace](docs/guides/workspaces.md) moved from Azure to Google Cloud
+> and back. You can also deploy an application from its Helm chart. The [OpenWork Den walkthrough](docs/guides/openwork.md#deploy-den-with-the-product-cli)
+> verified the web service, API, MySQL migration and first sign-in on a local
+> Kubernetes cluster.
 > See the [release readiness record](docs/release/v0.1.0-readiness.md) for
 > verified configurations and remaining stable release checks.
 
@@ -68,13 +69,15 @@ that layer.
 
 | | |
 |---|---|
-| **One API, any backend** | REST, CLI and SDKs for TypeScript, Python and Go. Applications never name a backend; operators change placement, code doesn't. |
+| **One sandbox API, many backends** | REST, CLI and SDKs for TypeScript, Python and Go. Applications never name a backend; operators change placement, code doesn't. |
 | **Policy decides where work runs** | Private-first placement, data classifications, and external providers that are opt-in and fail-closed. |
 | **Multi-tenant from day one** | Organizations, projects, scoped API keys with rotation, quotas and fair queueing. |
 | **Provable** | A tamper-evident audit chain, a placement explanation for every sandbox, and an operator trust report. |
 | **Keys stay with you** | Provider keys are stored sealed or by reference. Switch where new sandboxes go with one command. |
 | **Capacity that follows use** | Paused microVMs give their pool slot back, resumes queue on a full pool, and preemption and run limits keep pools from filling up. |
 | **Self-hosted, all of it** | API, dashboard and admin console, scheduler, queue, audit and metrics run on your infrastructure. No phone-home. |
+| **Application stacks** | Deploy a chart to Kubernetes with its services, database connections, credential references and migrations. |
+| **Reviewable infrastructure** | Discover existing cloud resources with your signed-in tools and inspect the generated Terraform for a cluster target. |
 
 ## Get started
 
@@ -104,7 +107,8 @@ agent that can run commands:
 
 ```text
 Read https://different-ai.github.io/differently/agents.txt. Install Differently,
-open the local console, and guide me through setup.
+open the local console, and help me try my first sandbox. Then show me what
+else I can do with it.
 ```
 
 **From your code** ([TypeScript](sdk/typescript), [Python](sdk/python),
@@ -209,8 +213,14 @@ pre-releases are tagged `vX.Y.Z-alpha.N` or `-rc.N`, and images are
 
 ## How it works
 
+The CLI reads the setup file and the application chart, checks the target and
+shows a plan. Applying a stack supplies the services its chart declares and
+installs it with Helm. [Application deployment](docs/stacks/deploy.md)
+
+### How a sandbox request reaches its pool
+
 `differently-server` runs as stateless API replicas plus one elected scheduler
-leader, with Postgres as its only dependency. Each request is admitted against
+leader when using the shared Postgres store. Each request is admitted against
 quota, queued fairly, then placed: the scheduler filters every registered pool
 against global, organization and project policy, ranks what is left, and
 records why. Adapters talk to the backends:

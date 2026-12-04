@@ -1,15 +1,15 @@
 # Quickstart
 
-Install Differently, run a first sandbox and open the console. Three
-commands, no account, no cluster, no database, and nothing to start by hand. New to the project?
-[Differently explained](../explainer.md) is the five-minute version of what
-it is.
+Run your first sandbox and see where it landed. The CLI and local console
+work on a fresh machine without a cloud account, cluster or database. From
+there, explore browser demos, execution pools and portable workspaces.
 
 To open the setup interface with a coding agent, paste this prompt.
 
 ```text
 Read https://different-ai.github.io/differently/agents.txt. Install Differently,
-open the local console, and guide me through setup.
+open the local console, and help me try my first sandbox. Then show me what
+else I can do with it.
 ```
 
 ## 1. Install
@@ -62,10 +62,23 @@ differently console
 ```
 
 The local console opens in your browser, with a local server running until you
-stop the command with Ctrl-C. From there you can launch sandboxes, try the
-demos and set up real providers. Dev mode creates one organization
-(`org_default`) with one project (`prj_default`) and keeps everything in
-memory, so stopping the console clears it.
+stop the command with Ctrl-C. Dev mode keeps its resources in memory.
+
+If your CLI lists `--start` in `differently console --help`, a fresh install
+opens on **Start here**. Follow the four-step tour or choose **Skip tour** to
+go straight to setup. Return with `differently console --start` and select
+**Replay tour** to see it again.
+**Launch sandbox** takes you to pool selection and a placement review.
+**Browse demos** shows which examples your installation can run.
+
+**Discover what you can run** reads your existing cloud sign-ins.
+**Create or open a setup file** lets you inspect the generated cluster
+Terraform, and **Set up providers** lets you review and export Helm
+configuration. Provisioning resources is a separate action.
+
+For another use of the same tools, choose **Configure an application** to
+review a Helm chart and its data services. The [OpenWork Den example](openwork.md#deploy-den-with-the-product-cli)
+ran through first sign-in on a local Kubernetes cluster.
 
 To keep a server running on its own, for other terminals, the SDKs or
 `differently run --keep`, start it yourself and leave it running:
@@ -122,7 +135,7 @@ When you move past a trial, `differently init ~/code/my-infra` writes one
 [setup file](installation.md), `differently.yaml`: the clusters and the
 server setup, in one file or split into a folder, with credential references only, so it is safe to
 commit. `differently open PATH` picks up an existing one, and `differently
-console` offers both on its first screen.
+console` offers both under **Installation**.
 
 ## A longer tour
 

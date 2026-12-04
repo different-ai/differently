@@ -96,6 +96,30 @@ Auth plugin, move users to Postgres with a Better Auth database adapter, or
 replace the email allowlist with your own rule. See the
 [Better Auth documentation](https://www.better-auth.com/docs) for the options.
 
+## Browser assistance
+
+Open the screen you want help with and give your browser agent access to that tab.
+For example, on **Usage**, select **Last 7 days** and **Project**, then ask
+“How much runtime is recorded for the projects in this report?” An agent with WebMCP support can
+discover these read-only tools in the local console, built-in dashboard and hosted console.
+
+| Tool | What the agent can read |
+| --- | --- |
+| `differently_current_view` | The current screen and its navigation, including the step on local setup, launch and demo pages. |
+| `differently_status` | The latest Summary reading, including service readiness, visible pools, placement, occupied slots and running sandboxes. Use **Refresh** for a new reading. |
+| `differently_usage` | The Usage screen’s selected period and grouping, total resource-hours and estimated cost, and per-group figures. |
+
+The last two tools read the report already displayed under your current access.
+They return the time of the reading, up to 50 pool or group rows, and the full
+count. The usage total covers all groups. A missing cost or slot reading is
+reported as unknown. Changing the screen or filters changes what the agent sees.
+Tool results omit credential fields, connection addresses, form values and raw
+error messages.
+
+The browser supplies the [WebMCP API](https://webmachinelearning.github.io/webmcp/).
+Use HTTPS or loopback and a browser and agent that support it. If the browser
+does not expose the API, you can still use every screen directly.
+
 ## Reading capacity and usage
 
 The installation summary shows pool health and occupied slots from the latest inventory.
@@ -212,6 +236,21 @@ stacks into one column.
   browser still needs network access to Differently, for example over a VPN.
 
 ## Developing
+
+To check native WebMCP in a browser that exposes it, open Summary on HTTPS or
+loopback. Read the current status in that tab’s DevTools console.
+
+```js
+const context = document.modelContext;
+const tools = await context.getTools();
+const statusTool = tools.find(tool => tool.name === "differently_status");
+JSON.parse(await context.executeTool(statusTool, {}));
+```
+
+The browser performs registration, discovery and invocation. Differently’s
+callback reads the displayed report. Open another screen and repeat the check
+to see the availability change. The Node tests in
+`test/webmcp.test.mjs` exercise the callbacks with a test registry.
 
 ```bash
 npm ci

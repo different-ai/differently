@@ -1,5 +1,6 @@
 // Shared by the CLI, the built-in dashboard and the hosted console.
 import { escape, poolUsageFacts, runningMetrics, runningRows } from "./usage.js";
+import { screenReadings, statusReading } from "./webmcp.js";
 import { hasScope } from "./navigation.js";
 
 const paths = {
@@ -200,6 +201,7 @@ export function mountSummary(root, load) {
   const results = root.querySelector(".ds-results");
   let previous;
   async function refresh() {
+    screenReadings.set(results, {state: "loading"});
     button.disabled = true;
     read.textContent = "Checking resources…";
     try {
@@ -208,12 +210,14 @@ export function mountSummary(root, load) {
       const at = Date.now();
       const current = observedLoad(s, at);
       results.innerHTML = resources(s, recentChange(previous, current));
+      screenReadings.set(results, statusReading(s, at, runningRows(s.usage)));
       if (current) previous = current;
       for (const el of results.querySelectorAll("details")) el.open = open.has(el.dataset.resource);
       read.textContent = "Last read at " + new Date(at).toLocaleTimeString();
     } catch {
       results.innerHTML = '<p class="ds-message">Could not read the summary. Check your connection and refresh.</p>';
       read.textContent = "Check failed";
+      screenReadings.set(results, {state: "unavailable"});
     } finally { button.disabled = false; }
   }
   button.addEventListener("click", refresh);

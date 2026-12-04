@@ -111,23 +111,30 @@ server ([vocabulary](../vocabulary.md)).
 
 ## In the local console
 
-`differently console` opens on **Installation** when no setup file is found.
+`differently console` opens on **Start here** when no setup file is found.
+Finish the tour or select **Skip tour**, then **Create or open a setup file** to open **Installation**. Earlier CLI
+builds open directly on **Installation**.
 Open a `differently.yaml` by typing its path or its folder's (a browser's
 file picker cannot give the console a real path), pick a recent one, or start
 one in a folder or as a managed installation, with the same questions as
-`init`. The page never replaces a file.
+`init`. Select **Suggest targets from my signed-in cloud accounts** to use
+read-only discovery. Leaving it unchecked lets you work offline. Creating
+the file saves your choices locally and leaves cloud resources unchanged.
 
 With an installation open, **Setup file** compares it with the server, and
-**Installation** shows its targets and whether rendered output is stale. A
+**Installation** shows its targets. **Preview Terraform** displays each
+target’s `main.tf` and `backend.hcl` from the same renderer as
+`differently cloud render`. The preview runs in memory and needs no cloud
+sign-in or Terraform executable. To save those files locally, run
+`differently cloud render` from the setup folder. A
 managed installation has **Move to a folder**, which moves its whole setup
 folder. The console reads and writes only inside the setup folder, refuses a
 link to a file in another folder, and listens on 127.0.0.1 only.
 
 ## What it does not cover yet
 
-- Rendering is `differently cloud render`'s; the installation page reports
-  only whether output in the cache is older than the root file, from file
-  times.
+- For previously saved output, the installation page checks freshness by
+  comparing file times with the root setup file.
 - Discovery suggests a Google Cloud target only; Azure targets need the
   subscription ID typed in.
 - The console's **Cloud resources** page scans the clouds on its own; it does

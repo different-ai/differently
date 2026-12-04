@@ -12,7 +12,7 @@ export default defineConfig({
   integrations: [
     starlight({
       title: 'Differently',
-      description: 'Self-hosted orchestration and resource management for sandboxes and microVMs across your own pools and opt-in providers.',
+      description: 'An open-source control plane for sandboxes on your infrastructure. Choose execution pools, govern placement and explore portable workspaces and application stacks.',
       logo: { light: './src/assets/mark-light.svg', dark: './src/assets/mark-dark.svg', alt: 'Differently' },
       favicon: '/favicon.svg',
       social: [{ icon: 'github', label: 'GitHub', href: repo }],

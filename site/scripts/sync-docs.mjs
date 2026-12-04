@@ -215,23 +215,23 @@ function llmsTxt(pages) {
   };
   return `# Differently
 
-> Differently is an open-source, self-hosted control plane for sandboxes. Applications and agents call one API (REST, CLI, and SDKs for TypeScript, Python and Go) to create sandboxes, run commands and move files. Differently checks keys and quotas, decides which backend each sandbox runs on, and keeps an audit trail. By default work goes to an OpenSandbox server on your own infrastructure; managed providers such as Daytona or Freestyle get work only where policy allows it. Apache-2.0, no telemetry, pre-release.
+> Differently is the open-source control plane for sandboxes. Applications and agents use one API. Operators choose where sandboxes run across their own infrastructure and approved hosted providers, with shared quotas, placement policy and audit. Apache-2.0, self-hosted, pre-release.
 
-Install with \`brew install different-ai/tap/differently\` or \`curl -fsSL ${ORIGIN}${BASE}/install.sh | sh\`, then \`differently-server --dev\`, then \`differently run -- echo hello\` in a second terminal. Dev mode runs commands on the local machine with no isolation.
+Install with \`brew install different-ai/tap/differently\` or \`curl -fsSL ${ORIGIN}${BASE}/install.sh | sh\`. Run \`differently console\` to open the local interface. For a quick sandbox trial, \`differently run -- echo hello\` uses a local dev server when no server is configured. Dev mode runs trusted commands on this machine without isolation.
 
 Copy into a coding agent:
 
-> Read ${ORIGIN}${BASE}/agents.txt. Install Differently, open the local console, and guide me through setup.
+> Read ${ORIGIN}${BASE}/agents.txt. Install Differently, open the local console, and help me try my first sandbox. Then show me what else I can do with it.
 
-The agent can complete setup and management in the terminal. Ask it to open \`differently console\` if you want to see the deployment in your own browser.
+The agent can complete setup and management in the terminal. Ask it to open \`differently console\` to review sandbox placement and launch your first sandbox in the browser.
 
 Every page below is Markdown. Add \`index.md\` to a docs page address to read its Markdown version.
 
 ## Start here
 
-${link('explainer/', 'what it is in plain words, the five terms to know, what you need to start and what can wait')}
+${link('explainer/', 'what a sandbox is, where it runs and how placement works')}
 ${link('vocabulary/', 'one word for each thing: what every term means, the familiar word it matches and the words that are retired')}
-${link('guides/quickstart/', 'install, start a local server, run a first sandbox, call it from code, step up to a real backend')}
+${link('guides/quickstart/', 'install the CLI, run a first sandbox and open the local console')}
 - [Instructions for agents](${ORIGIN}${BASE}/agents.txt): step-by-step tasks with checks for installing it, calling it from code and deploying it
 - [Install script](${ORIGIN}${BASE}/install.sh): installs the CLI and the server from the newest GitHub release, with a checksum check
 ${link('faq/', 'short answers on snapshots across providers, switching, outages, trust and readiness')}
@@ -245,6 +245,9 @@ ${link('reference/cli/', 'every differently command and flag, generated from its
 ${link('sdks/typescript/', 'install, quickstart, streaming, errors')}
 ${link('sdks/python/', 'install, quickstart, streaming, errors')}
 ${link('sdks/go/', 'the Go client the CLI is built on')}
+${link('guides/workspaces/', 'checkpoint sandbox files and reopen the workspace on a compatible pool')}
+${link('stacks/deploy/', 'configure an application from its Helm chart and review the changes before applying')}
+${link('guides/openwork/', 'follow the OpenWork Den installation verified through first sign-in on local Kubernetes')}
 ${link('guides/baselines/', 'one template name for each provider\'s own image or snapshot, and what stays on its pool')}
 ${link('guides/organization-onboarding/', 'organizations, projects, quotas, scoped keys and policies')}
 ${link('guides/keys-and-providers/', 'storing provider keys, switching providers, rotating keys')}

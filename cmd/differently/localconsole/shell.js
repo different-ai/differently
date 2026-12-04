@@ -3,6 +3,9 @@
 // named by <body data-page>.
 import { createNavigation } from "/dashboard/navigation.js";
 
+import { registerScreenTools } from "/dashboard/webmcp.js";
+
+registerScreenTools(document, "Local console");
 const navigation = createNavigation(true);
 const page = document.body.dataset.page;
 navigation.update([]);

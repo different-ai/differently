@@ -48,6 +48,8 @@ const base = import.meta.env.BASE_URL;
     </dialog>
     <script>
       import { boot } from '../lib/shell';
+      import { registerScreenTools } from "../../../internal/dashboard/static/webmcp.js";
+      registerScreenTools(document, "Hosted console");
       boot();
     </script>
   </body>

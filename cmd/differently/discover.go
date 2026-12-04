@@ -139,7 +139,7 @@ func discover(ctx context.Context) discovery {
 	x.az()
 	if !dockerUp && len(x.d.Possible) == 0 {
 		x.possible("Try Differently on this machine in dev mode",
-			"nothing here can host sandboxes yet; dev mode needs nothing, and gives no isolation",
+			"you can explore application setup locally or try trusted sandbox commands in dev mode without isolation",
 			"differently console   (starts one; "+docsBase+"guides/quickstart/)")
 	}
 	return x.d
@@ -318,6 +318,9 @@ func (x *discoverer) kubectl(clusters []cloudCluster) {
 			"the cluster answers and has no sandbox runtime Differently knows",
 			docsBase+"deploy/kubernetes/")
 	}
+	x.possible("Plan an application stack on "+current,
+		"kubectl can read this cluster; review a compatible Helm chart and its database, cache or storage needs with differently diff",
+		docsBase+"stacks/deploy/")
 }
 
 func (x *discoverer) helm() {
@@ -430,7 +433,9 @@ setups are possible from here.
 
 It needs no Differently server and changes nothing: every command it runs
 only reads, through each tool's own session, and --show-commands lists them.
-Today it lists GKE clusters in gcloud's current project, EKS clusters in the
+To preview the cluster infrastructure for a setup file, use differently cloud
+render from its folder. This writes local Terraform files without deploying them.
+Discovery lists GKE clusters in gcloud's current project, EKS clusters in the
 AWS CLI's current account and region, kubectl's contexts, the sandbox
 runtimes on the current context and the local Docker daemon.`,
 		Args: cobra.NoArgs,
@@ -467,7 +472,7 @@ func printDiscovery(out io.Writer, d discovery, showCommands bool) {
 
 	fmt.Fprintln(out)
 	if len(d.Found) == 0 {
-		fmt.Fprintln(out, "Found nothing that could host sandboxes.")
+		fmt.Fprintln(out, "These tools reported no cluster, runtime or local Docker host.")
 	} else {
 		rows = nil
 		for _, f := range d.Found {

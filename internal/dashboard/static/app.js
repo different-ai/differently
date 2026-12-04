@@ -4,6 +4,9 @@ import { connectedSummary, mountSummary, readReadiness } from "./summary.js";
 import { mountUsage } from "./usage.js";
 import { createNavigation, hasScope } from "./navigation.js";
 import { createStorageView } from "./storage.js";
+import { registerScreenTools } from "./webmcp.js";
+
+registerScreenTools(document, "Dashboard");
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const enc = encodeURIComponent;

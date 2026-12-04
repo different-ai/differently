@@ -277,13 +277,17 @@ func raw(method, path string, body any) error {
 func newRoot() *cobra.Command {
 	root := &cobra.Command{
 		Use:   "differently",
-		Short: "Differently: your infrastructure, your rules, one API",
-		Long: `Use Differently from the terminal or open the local console in your browser.
+		Short: "Differently: the open-source control plane for sandboxes",
+		Long: `Run sandboxes on your own infrastructure and choose when a hosted provider
+can take work. Use the CLI directly or ask your agent to open the local console.
 
-  differently doctor            Check the server, your credentials and the tools it needs
-  differently console -o json   Read service health and pools in the terminal
-  differently setup --help      Find Helm, provider and storage setup commands
-  differently console           Open the local console to review and manage it
+  differently console --start    Open the guided first run in your browser
+  differently run -- echo hello  Run a command in a short-lived sandbox
+  differently sandbox launch     Choose a pool and review placement
+  differently discover           See what your signed-in cloud tools can reach
+
+To explore further, use differently cloud render to preview cluster Terraform
+or differently diff to review a configured application stack.
 
 End-to-end instructions for you or your agent:
 https://different-ai.github.io/differently/agents.txt`,
