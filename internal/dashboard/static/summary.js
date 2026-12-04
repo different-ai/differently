@@ -141,7 +141,7 @@ function providerSetup() {
 }
 
 function localWorkspace() {
-  return `<details class="ds-explanation" data-resource="connections"><summary>CLI connections</summary><div class="deployment-connections" data-connections-panel aria-live="polite">Checking this machine…</div></details>`;
+  return '<div class="workspace-cards"><section><h2>Projects</h2><div data-projects-panel></div></section><section><h2>CLI connections</h2><div class="deployment-connections" data-connections-panel>Checking this machine…</div></section></div>';
 }
 
 export function resources(s, change, local = false) {
@@ -247,7 +247,7 @@ export function mountSummary(root, load, localPanels) {
   root.classList.add("deployment-summary");
   root.innerHTML = `<div class="ds-header"><div><h1>Summary</h1>${localPanels ? "" : "<p>Providers and capacity visible to this key.</p>"}</div>
     <div class="ds-actions"><button type="button" class="ds-refresh">${icon("refresh")}Refresh</button><span class="ds-read" role="status"></span></div></div>
-    ${localPanels ? '<section data-deployment-panel></section><div data-handoff></div>' : ""}<div class="ds-results"></div>${localPanels ? '<div data-workspace></div>' : ""}`;
+    ${localPanels ? '<div data-workspace></div><section data-deployment-panel></section><div data-handoff></div>' : ""}<div class="ds-results"></div>`;
   const button = root.querySelector("button");
   const read = root.querySelector(".ds-read");
   const results = root.querySelector(".ds-results");
@@ -265,6 +265,7 @@ export function mountSummary(root, load, localPanels) {
     }
     try {
       const s = await load();
+      if (workspace) localPanels.projects(workspace.querySelector("[data-projects-panel]"), s);
       const open = new Set(Array.from(results.querySelectorAll("details[open]"), el => el.dataset.resource).filter(Boolean));
       const at = Date.now();
       const current = observedLoad(s, at);

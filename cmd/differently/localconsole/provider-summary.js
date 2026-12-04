@@ -1,4 +1,6 @@
-import { el, json } from "./local-dom.js";
+import { activityFor } from "./projects.js";
+import { activityLabel } from "./project-activity.js";
+import { el, glyph, json } from "./local-dom.js";
 import { showDeployment } from "./deployment-overview.js";
 
 const cliNames = {az:"Azure CLI", gcloud:"Google Cloud CLI", aws:"AWS CLI", kubectl:"Kubernetes CLI"};
@@ -11,10 +13,13 @@ async function showConnections(panel) {
     const list = el("ul");
     for (const row of installed) {
       const item = el("li");
-      item.append(el("span", cliNames[row.tool]), el("small", cliStates[row.state], row.state === "verified" ? "cli-verified" : ""));
+      const brand = el("img");
+      brand.src = "/" + ({az:"azure", gcloud:"gcp", aws:"aws", kubectl:"kubernetes"}[row.tool]) + ".png";
+      brand.alt = ""; brand.width = brand.height = 20;
+      item.append(brand, el("span", cliNames[row.tool]), el("small", cliStates[row.state], row.state === "verified" ? "cli-verified" : ""));
       list.append(item);
     }
-    panel.replaceChildren(installed.length ? list : el("p", "No supported cloud or Kubernetes CLIs found."));
+    panel.replaceChildren(installed.length ? list : el("p", "No cloud or Kubernetes CLIs detected."));
     const details = el("details");
     details.append(el("summary", "Connection details"));
     const missing = rows.filter(r => r.state === "missing").map(r => cliNames[r.tool]);
@@ -48,7 +53,25 @@ async function showConnections(panel) {
   } catch { panel.replaceChildren(el("p","Could not check local CLIs. Refresh to try again.")); }
 }
 
-export const localPanels = {connections:showConnections, deployment:showDeployment, handoff:showHandoff};
+async function showProjects(panel, status) {
+  const body = el("div", "", "workspace-projects");
+  panel.replaceChildren(body);
+  try {
+    const [{items}, activity] = await Promise.all([json("/v1/projects"), activityFor(status)]);
+    items.sort((a, b) => (activity?.get(b.id)?.count || 0) - (activity?.get(a.id)?.count || 0) || a.name.localeCompare(b.name));
+    const count = el("strong", String(items.length), "workspace-count");
+    body.append(count, el("span", items.length === 1 ? "visible project" : "visible projects"));
+    for (const project of items.slice(0, 3)) {
+      const item = el("a");
+      item.href = "/#projects?" + new URLSearchParams({project:project.id});
+      item.append(glyph("folder"), el("span", project.name));
+      item.append(el("small", activityLabel(activity?.get(project.id), activity !== null)));
+      body.append(item);
+    }
+  } catch { body.append(el("p", "Project list unavailable.")); }
+  const all = el("a", "View projects"); all.href = "/#projects"; body.append(all);
+}
+export const localPanels = {projects:showProjects, connections:showConnections, deployment:showDeployment, handoff:showHandoff};
 
 async function showHandoff(panel) {
   const body = el("div");

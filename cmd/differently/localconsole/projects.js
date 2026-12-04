@@ -1,7 +1,7 @@
 import { hasScope } from "/dashboard/navigation.js";
 import { showDeployment } from "./deployment-overview.js";
-import { el, json } from "./local-dom.js";
-import { placementProvider, runningByProject } from "./project-activity.js";
+import { el, glyph, json } from "./local-dom.js";
+import { activityLabel, placementProvider, runningByProject } from "./project-activity.js";
 
 const projectLink = id => "#projects?" + new URLSearchParams({project:id});
 function link(label, href, cls) {
@@ -11,56 +11,67 @@ function link(label, href, cls) {
 }
 
 function createProject(status) {
-  const details = el("details");
-  const toggle = el("summary", "Create a project");
-  details.append(toggle);
-  let loading = false;
-  details.addEventListener("toggle", async () => {
-    if (!details.open || loading || details.querySelector("form")) return;
-    loading = true;
+  const button = el("button", "New project", "project-primary");
+  button.type = "button";
+  button.onclick = async () => {
+    const dialog = el("dialog", "", "project-dialog");
+    dialog.setAttribute("aria-labelledby", "new-project-title");
+    const title = el("h2", "New project");
+    title.id = "new-project-title";
     const form = el("form");
-    const message = el("p");
-    message.setAttribute("role", "status");
     const input = el("input");
-    input.required = true;
-    input.pattern = ".*\\S.*";
-    input.title = "Enter a project name.";
+    Object.assign(input, {required:true, autofocus:true, pattern:/.*\S.*/.source, title:"Enter a project name."});
     const label = el("label", "Project name");
     label.append(input);
-    let org;
+    const submit = el("button", "Create project", "project-primary");
+    submit.type = "submit";
+    const cancel = el("button", "Cancel");
+    cancel.type = "button";
+    cancel.onclick = () => dialog.close();
+    const actions = el("div", "", "project-toolbar");
+    actions.append(cancel, submit);
+    const message = el("p");
+    message.setAttribute("role", "status");
+    form.append(label, message, actions);
+    dialog.append(title, form);
+    document.body.append(dialog);
+    dialog.addEventListener("close", () => dialog.remove(), {once:true});
+    dialog.showModal();
+    let org, saving = false;
+    dialog.oncancel = event => { if (saving) event.preventDefault(); };
     if (status.operator) {
+      submit.disabled = true;
       try {
         const {items} = await json("/v1/admin/organizations");
+        if (!dialog.open) return;
         if (!items.length) {
-          const link = el("a","Create an organization"); link.href = "/dashboard/#organizations";
-          details.append(el("p","Each project belongs to an organization."), link);
+          message.append("A project needs an organization. ", link("Create an organization", "/dashboard/#organizations"));
           return;
         }
         org = el("select");
         for (const item of items) org.add(new Option(item.name, item.id));
-        const label = el("label","Organization"); label.append(org); form.append(label);
-      } catch {
-        message.textContent = "Could not read organizations. Close and reopen to retry.";
-        details.querySelector('[role="status"]')?.remove();
-        details.append(message); loading = false; return;
-      }
+        if (items.length > 1) {
+          const owner = el("label", "Organization");
+          owner.append(org); label.after(owner);
+        }
+        submit.disabled = false;
+      } catch { message.textContent = "Could not load organizations. Close and reopen to try again."; }
     }
-    const submit = el("button","Create project");
-    submit.type = "submit";
-    form.append(label, submit, message);
-    details.querySelector('[role="status"]')?.remove();
-    details.append(form);
     form.onsubmit = async event => {
       event.preventDefault();
       if (submit.disabled) return;
-      submit.disabled = true;
+      saving = submit.disabled = cancel.disabled = true;
       try {
         const project = await json("/v1/projects", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({name:input.value.trim(), orgId:org?.value})});
+        dialog.close();
         location.hash = projectLink(project.id);
-      } catch { message.textContent = "Could not create the project. Check your connection and organization."; submit.disabled = false; }
+      } catch {
+        message.textContent = "Could not create this project. Check your connection and try again.";
+        saving = submit.disabled = cancel.disabled = false;
+      }
     };
-  });
-  return details;
+  };
+  return button;
 }
 
 function accessMessage(panel, status) {
@@ -72,35 +83,57 @@ function accessMessage(panel, status) {
   }
 }
 
-function activityLabel(activity, available) {
-  if (!available) return "Sandbox activity unavailable";
-  if (!activity) return "No running sandboxes";
-  const count = activity.count === 1 ? "1 running sandbox" : activity.count + " running sandboxes";
-  return count + " · " + [...activity.providers].sort().join(", ");
-}
-
-async function activityFor(status, id) {
+export async function activityFor(status, id) {
   if (!hasScope(status.scopes || [], "sandboxes:read")) return null;
   try { return await runningByProject(json, id, status.pools || []); } catch { return null; }
 }
 
 function projectDirectory(projects, activity) {
-  const table = el("table", "", "project-table");
-  const header = table.createTHead().insertRow();
-  for (const title of ["Project", "Running sandboxes", "Providers in use"]) {
-    const cell = el("th", title); cell.scope = "col"; header.append(cell);
-  }
-  const body = table.createTBody();
+  const list = el("div", "", "project-cards");
   for (const project of projects) {
-    const row = body.insertRow();
-    row.insertCell().append(link(project.name, projectLink(project.id)));
+    const card = link("", projectLink(project.id), "choice-card");
     const running = activity?.get(project.id);
-    const count = row.insertCell();
-    count.textContent = activity ? String(running?.count || 0) : "Unknown";
-    const providers = row.insertCell();
-    providers.textContent = activity ? running ? [...running.providers].sort().join(", ") : "None running" : "Unavailable";
+    card.append(glyph("folder"), el("strong", project.name), el("small", activityLabel(running, activity !== null)));
+    list.append(card);
   }
-  return table;
+  return list;
+}
+
+function projectChoices(status, project) {
+  const block = el("section");
+  const cards = el("div", "", "project-cards");
+  const scope = {project:project.id, installation:status.installation};
+  function choice(icon, label, detail, href) {
+    const card = href ? link("", href, "choice-card") : el("div", "", "choice-card");
+    card.append(glyph(icon), el("strong", label), el("small", detail));
+    cards.append(card);
+  }
+  const canLaunch = ["sandboxes:read","sandboxes:write"].every(scope => hasScope(status.scopes || [], scope));
+  const hasPool = Boolean(status.poolProblem) || !status.pools || status.pools.length > 0;
+  const launch = "#launch?" + new URLSearchParams({project:project.id});
+  choice("box", "Run a sandbox", canLaunch ? (hasPool ? "Choose a pool and launch a sandbox." : "Set up a provider for sandbox capacity.") : "Requires sandbox read and write access.",
+    canLaunch ? (hasPool ? launch : "/install.html?" + new URLSearchParams({...scope, intent:"sandboxes"})) : "");
+  const planner = preset => status.installation ? "/environment.html?" + new URLSearchParams({...scope, preset}) : "";
+  choice("monitor", "Self-host OpenWork", status.installation ? "OpenWork server, MySQL, and Redis." : "Server identity unavailable.", planner("openwork"));
+  choice("server", "Custom environment", status.installation ? "Choose your database and cache." : "Server identity unavailable.", planner("custom"));
+  block.append(el("h3", "What would you like to do?"), cards);
+  return block;
+}
+
+async function showSavedPlans(panel, status, id) {
+  if (!status.installation) return;
+  try {
+    const plans = await json("/local/projects/" + encodeURIComponent(id) + "/environments?" + new URLSearchParams({installation:status.installation}));
+    if (!plans.length) return;
+    const list = el("ul", "", "project-list");
+    for (const plan of plans) {
+      const item = el("li");
+      const query = new URLSearchParams({project:id, installation:status.installation, plan:plan.name});
+      item.append(link(plan.name, "/environment.html?" + query));
+      list.append(item);
+    }
+    panel.append(el("h3", "Saved plans"), list);
+  } catch { panel.append(el("p", "Saved plans unavailable. Refresh to try again.")); }
 }
 
 async function showProjects(panel, status) {
@@ -109,8 +142,10 @@ async function showProjects(panel, status) {
     const [{items}, activity] = await Promise.all([json("/v1/projects"), activityFor(status)]);
     const projects = items.sort((a,b) =>
       (activity?.get(b.id)?.count || 0) - (activity?.get(a.id)?.count || 0) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
-    panel.replaceChildren(projects.length ? projectDirectory(projects, activity) : el("p","No runtime projects visible to this key."));
-    if (!status.projectId && hasScope(status.scopes || [], "projects:write")) panel.append(createProject(status));
+    panel.replaceChildren(projects.length ? projectDirectory(projects, activity) : el("p","No projects to show."));
+    if (panel.isConnected && !status.projectId && hasScope(status.scopes || [], "projects:write")) {
+      document.getElementById("project-actions").replaceChildren(createProject(status));
+    }
   } catch { panel.replaceChildren(el("p","Project list unavailable. Refresh to try again.")); }
 }
 
@@ -173,11 +208,17 @@ function projectUsage(project) {
 }
 
 async function showProject(panel, status, id, view) {
-  panel.append(link("← All projects", "#projects"));
   try {
     const [project, activity] = await Promise.all([json("/v1/projects/" + encodeURIComponent(id)), activityFor(status, id)]);
-    const heading = el("h2", project.name);
-    panel.append(heading, el("p", activityLabel(activity?.get(id), activity !== null)));
+    if (!panel.isConnected) return;
+    const heading = document.getElementById("projects-title");
+    heading.textContent = project.name;
+    if (document.activeElement === document.body) heading.focus();
+    panel.append(el("p", activityLabel(activity?.get(id), activity !== null)));
+    panel.append(projectChoices(status, project));
+    const plans = el("section");
+    panel.append(plans);
+    void showSavedPlans(plans, status, id);
     const scopes = status.scopes || [];
     if (hasScope(scopes, "sandboxes:read")) {
       const sandboxes = projectSandboxes(project, status.pools || []);
@@ -197,7 +238,10 @@ export async function openProjects(panel, query) {
   // Each navigation gets its own panel, including when Back is used mid-read.
   const content = el("div", "Reading projects…", "project-content");
   panel.replaceChildren(content);
+  document.getElementById("project-actions").replaceChildren();
   const id = query.get("project");
+  document.getElementById("all-projects").hidden = !id;
+  document.getElementById("projects-title").textContent = id ? "Project" : "Projects";
   if (id) {
     try {
       const status = await json("/local/server");
@@ -208,9 +252,14 @@ export async function openProjects(panel, query) {
     return;
   }
   content.replaceChildren();
-  const current = el("section");
+  const directory = el("section");
+  content.append(directory);
+  try { await showProjects(directory, await json("/local/server")); }
+  catch { directory.textContent = "Could not load projects. Refresh to try again."; }
+  const current = el("details"), deployment = el("div");
+  current.append(el("summary", "Deployment on this machine"), deployment);
   content.append(current);
-  const overview = showDeployment(current);
+  current.ontoggle = () => { if (current.open && !deployment.hasChildNodes()) void showDeployment(deployment); };
   try {
     const state = await json("/local/installation");
     const opened = state.pinned || state.installation?.installation.file;
@@ -234,14 +283,4 @@ export async function openProjects(panel, query) {
       setups.append(list); content.append(setups);
     }
   } catch { content.append(el("p","Recent deployment setups unavailable.")); }
-  const tenants = el("details"), directory = el("div");
-  tenants.append(el("summary","Runtime projects"), directory);
-  tenants.addEventListener("toggle", async () => {
-    if (!tenants.open || directory.hasChildNodes()) return;
-    directory.append(el("p","Reading runtime projects…"));
-    try { await showProjects(directory, await json("/local/server")); }
-    catch { directory.textContent = "Could not read runtime projects."; }
-  });
-  content.append(tenants);
-  await overview;
 }

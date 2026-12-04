@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -40,6 +42,9 @@ func TestEnvironmentPreviewAndSaveUseTheSameInstallation(t *testing.T) {
 	m, err := manifest.Load(preview.File)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if saved := savedEnvironment(preview.File); saved == nil || saved.Database != "container" || saved.Cache != "container" {
+		t.Fatalf("reopened preset lost its services: %+v", saved)
 	}
 	s := m.Stacks["openwork"]
 	d := descriptionAlone(filepath.Join(filepath.Dir(preview.File), s.Description), s.Version)
@@ -388,5 +393,70 @@ func TestEnvironmentDeploymentHandoffOpensTheConnectedSummary(t *testing.T) {
 	}
 	if code, msg := body(t)(client.Get(target + "/local/server")); code != 200 || !strings.Contains(msg, "inst_1") {
 		t.Fatal(code, msg)
+	}
+}
+
+func TestProjectEnvironmentsStayWithTheirInstallationAndProject(t *testing.T) {
+	isolate(t)
+	t.Setenv(homeEnv, t.TempDir())
+	p, err := planEnvironment(environmentRequest{Name: "team-cache", Preset: "custom", Destination: "context", Context: "local", Database: "off", Cache: "container"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := localConsole{}
+	scope := environmentProject{Installation: "inst_one", ProjectID: "prj_one"}
+	p.project = &scope
+	if err := a.saveEnvironment(p); err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range []struct {
+		scope environmentProject
+		count int
+	}{
+		{scope, 1}, {environmentProject{Installation: "inst_two", ProjectID: "prj_one"}, 0}, {environmentProject{Installation: "inst_one", ProjectID: "prj_other"}, 0},
+	} {
+		items, err := projectEnvironments(check.scope)
+		if err != nil || len(items) != check.count {
+			t.Fatalf("scope %+v: got %v, %v", check.scope, items, err)
+		}
+	}
+}
+
+func TestProjectEnvironmentSaveChecksCurrentConnection(t *testing.T) {
+	isolate(t)
+	t.Setenv(homeEnv, t.TempDir())
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/version":
+			writeLocalJSON(w, change{"installation": "inst_one"})
+		case "/v1/projects/prj_one":
+			writeLocalJSON(w, change{"id": "prj_one"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	a, base := startLocalConsole(t, settings{URL: server.URL, APIKey: "local-test"})
+	c := signedIn(t, a, base)
+	req := change{"name": "project-cache", "preset": "custom", "destination": "context", "context": "test", "database": "off", "cache": "container"}
+	for _, scope := range [][2]string{{"inst_other", "prj_one"}, {"inst_one", "prj_other"}, {"inst_one", ""}} {
+		req["installation"], req["projectId"] = scope[0], scope[1]
+		if code, msg := postStack(t, c, base+"/local/environment/save", req, nil); code != http.StatusForbidden {
+			t.Fatalf("wrong project or installation accepted: %d %s", code, msg)
+		}
+	}
+	req["installation"], req["projectId"] = "inst_one", "prj_one"
+	var plan environmentPlan
+	if code, msg := postStack(t, c, base+"/local/environment/save", req, &plan); code != http.StatusOK {
+		t.Fatalf("save: %d %s", code, msg)
+	}
+	if strings.Contains(plan.YAML, "prj_one") || strings.Contains(plan.YAML, "inst_one") {
+		t.Fatal("local project association leaked into the exported plan")
+	}
+	if code, msg := body(t)(c.Get(base + "/local/projects/prj_one/environments?installation=inst_one")); code != http.StatusOK || !strings.Contains(msg, plan.File) {
+		t.Fatalf("owner could not find saved plan: %d %s", code, msg)
+	}
+	if code, _ := body(t)(c.Get(base + "/local/projects/prj_other/environments?installation=inst_one")); code != http.StatusForbidden {
+		t.Fatalf("unavailable project received %d", code)
 	}
 }

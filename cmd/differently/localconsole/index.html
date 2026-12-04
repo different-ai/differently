@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="/dashboard/summary.css">
 <link rel="stylesheet" href="local.css">
 <link rel="stylesheet" href="stacks.css">
+  <link rel="stylesheet" href="/console-cards.css">
 </head>
 <body class="console-pending">
 <aside class="rail">
@@ -86,7 +87,7 @@
 
   </section>
   <section id="projects" hidden>
-    <div class="ds-header"><h1>Projects</h1><button type="button" id="refresh-projects">Refresh</button></div>
+    <div class="ds-header"><div><a id="all-projects" href="#projects" hidden>← All projects</a><h1 id="projects-title" tabindex="-1">Projects</h1></div><div class="project-toolbar"><button type="button" id="refresh-projects">Refresh</button><span id="project-actions"></span></div></div>
     <div id="project-directory" aria-live="polite"></div>
   </section>
   <section id="launch" hidden>

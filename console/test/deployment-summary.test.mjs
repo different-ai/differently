@@ -306,3 +306,12 @@ test('deployment help shares aggregate coverage for the selected setup', () => {
     assert.doesNotMatch(prompt, /private.yaml/);
   }
 });
+
+test('saved-plan help describes the next action without sharing project or file names', async () => {
+  const {setupStep} = await import('../../internal/dashboard/static/ask-openwork.js');
+  const doc = {querySelector: key => key === '#saved' ? {hidden:false, textContent:'/private/project/file.yaml'} : null, querySelectorAll: () => []};
+  assert.equal(setupStep(doc), 'Saved plan');
+  const prompt = promptFor('Environment planner', doc);
+  assert.match(prompt, /Saved plan.*review this plan/);
+  assert.doesNotMatch(prompt, /file.yaml|private/);
+});

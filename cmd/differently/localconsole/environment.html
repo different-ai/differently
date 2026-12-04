@@ -6,6 +6,7 @@
   <link rel="stylesheet" href="/dashboard/style.css"><link rel="stylesheet" href="/local.css">
   <link rel="stylesheet" href="/environment.css">
   <script type="module" src="/shell.js"></script><script type="module" src="/environment.js"></script>
+  <link rel="stylesheet" href="/console-cards.css">
 </head>
 <body data-page="environment">
 <aside class="rail">
@@ -19,7 +20,7 @@
   </div>
   <div class="environment">
     <h1 id="environment-title">Plan an environment</h1>
-    <p class="intro">Choose a provider, then the services to run there.</p>
+    <div id="preset-services" class="service-cards" aria-label="Services in this plan"></div>
     <details id="current-file" hidden><summary>Current installation</summary><p><code id="current-path"></code> · <a href="/#stacks">Open current stacks</a></p></details>
     <ol class="progress" aria-label="Environment setup"><li aria-current="step">Provider</li><li>Connection</li><li>Services</li><li>Review</li></ol>
     <form id="environment-form">
@@ -55,7 +56,7 @@
       <section id="services-step" class="panel" hidden>
         <h2 tabindex="-1">Choose your services</h2>
         <label>Environment preset<select name="preset"><option value="openwork">OpenWork</option><option value="custom">Custom services</option></select></label>
-        <p id="preset-note"></p>
+
         <div id="custom-services" hidden>
           <label class="toggle"><input type="checkbox" name="mysql" checked> MySQL database</label>
           <p>One MySQL 8.4 instance with a 10 GiB persistent volume.</p>
@@ -83,7 +84,7 @@
         </div>
         <label><span id="database-label">MySQL 8.4 database</span><select name="database" aria-labelledby="database-label"><option value="container">Run MySQL in the cluster</option><option value="managed">Create a managed database</option><option value="existing">Connect an existing database</option></select></label>
         <p id="database-note"></p>
-        <label class="toggle"><input type="checkbox" name="useCache"> Enable Redis caching for Den</label>
+        <label class="toggle"><input type="checkbox" name="useCache" checked> Enable Redis caching for Den</label>
         <div id="cache-fields" hidden>
           <label><span id="cache-label">Redis service</span><select name="cache" aria-labelledby="cache-label"><option value="container">Run Redis in the cluster</option><option value="managed">Create a managed cache</option><option value="existing">Connect an existing cache</option></select></label>
           <p id="cache-note"></p>
@@ -104,21 +105,31 @@
         <p class="cloud-actions"><button type="button" data-back>Back</button><button type="submit" id="save" class="primary">Save environment plan</button></p>
       </section>
     </form>
-    <section id="saved" class="panel" hidden>
-      <h2 tabindex="-1">Your plan is saved</h2><p id="saved-file"></p>
-      <ol class="next-steps">
-        <li id="cloud-next" hidden><strong>Prepare the cloud target</strong><p>Preview the Terraform in <a href="/#installation">Installation</a>. Compare the target with the cloud, then apply the reviewed infrastructure when you are ready for billing.</p><button type="button" id="review-cloud">Review cloud changes</button><div id="cloud-review" role="status"></div><details><summary>Apply from your terminal</summary><pre id="cloud-commands"></pre></details></li>
-        <li><details><summary>Connect sandbox capacity</summary><p id="pool-next"></p><a href="/install.html" id="providers">Set up sandbox providers</a> · <a href="/#launch">Test a sandbox</a></details></li>
-        <li id="openwork-deploy-next"><strong>Deploy OpenWork</strong><p>Open the saved stack and choose Review. The live check shows changes or the prerequisite to fix. Apply runs the reviewed stack on the selected cluster.</p><a class="start-action" href="/#stacks">Review OpenWork in Stacks →</a></li>
+    <section id="saved" class="saved-plan panel" hidden>
+      <div class="saved-heading"><span class="saved-mark" aria-hidden="true">✓</span><div><span class="saved-state">Plan saved locally</span><h1 id="saved-name" tabindex="-1"></h1></div></div>
+      <p id="saved-destination"></p>
+      <div id="saved-services" class="service-cards" aria-label="Services in saved plan"></div>
+      <p id="saved-next"></p>
+      <div id="saved-action">
+        <button type="button" class="primary" id="review-cloud" hidden>Review cloud changes</button>
+        <button type="button" class="primary" id="review-services" hidden>Review services</button>
+        <a class="project-primary" id="openwork-deploy-next" href="/#stacks" hidden>Review OpenWork deployment</a>
+      </div>
+      <div id="cloud-review" role="status"></div>
+      <div id="service-review" role="status"></div>
+      <details id="deployment-options"><summary>Deployment details</summary>
+      <ul class="next-steps">
+        <li id="cloud-next" hidden><strong>Cloud infrastructure</strong><p><a href="/#installation">Open Terraform in Installation</a></p><pre id="cloud-commands" tabindex="0"></pre></li>
+        <li id="after-cloud" hidden><strong>After the cluster is ready</strong></li>
+        <li id="custom-deploy-next" hidden><strong>Deploy services from your terminal</strong><pre id="custom-command" tabindex="0"></pre></li>
+        <li><strong>Sandbox capacity</strong><p id="pool-next"></p><a href="/install.html" id="providers">Set up sandbox providers</a> · <a id="test-sandbox" href="/#launch">Test a sandbox</a></li>
         <li id="local-signin"><details><summary>Open the first administrator sign-in after deployment</summary>
           <p>Run each port forward in its own terminal. Keep both open, then open <a href="http://127.0.0.1:18480/setup" target="_blank" rel="noreferrer">administrator setup</a>. Use your nominated email and the <code>DEN_INITIAL_ADMIN_BOOTSTRAP_CODE</code> key from the <code>openwork</code> Secret in this namespace.</p>
           <pre id="forward-commands"></pre><a href="https://different-ai.github.io/differently/docs/guides/openwork/#deploy-den-with-the-product-cli" target="_blank" rel="noreferrer">First sign-in and verification</a>
         </details></li>
         <li id="runner-signin" hidden><strong>OpenWork sign-in and computers</strong><p id="runner-handoff"></p></li>
-        <li id="custom-deploy-next" hidden><strong>Deploy your services</strong><p>Review the services and target before creating them on your cluster.</p><button type="button" id="review-services">Review services</button><div id="service-review" role="status"></div><details><summary>Deploy from your terminal</summary><pre id="custom-command"></pre></details></li>
-      </ol>
-      <p><a href="/#summary">Return to Summary</a></p>
-      <button type="button" id="new-plan">Plan another environment</button>
+      </ul><p>Setup file</p><code id="saved-file"></code></details>
+      <div class="saved-footer"><a href="/#summary" id="saved-back">Return to Summary</a><button type="button" id="new-plan">Plan another environment</button></div>
     </section>
     <div id="status" role="status" aria-live="polite"></div>
   </div>

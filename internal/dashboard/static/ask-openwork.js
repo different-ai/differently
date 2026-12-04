@@ -8,7 +8,7 @@ const questions = {
   "Deployment ready": "How can I connect a client and verify that the deployment is working?",
   "Try a sandbox": "How do I choose an eligible demo and follow its launch progress?",
   "Create sandbox": "What do I need to choose at this step to launch a sandbox?",
-  Projects: "How do I inspect a deployment, check its components and understand its expected monthly cost?",
+  Projects: "How do I choose a project, run a sandbox, or plan an environment in it?",
   Sandboxes: "How do I interpret sandbox states and decide what to check next?",
   Workspaces: "How can I tell which workspace my sandbox can use?",
   Storage: "How do I check which storage is available to my sandboxes?",
@@ -96,6 +96,7 @@ function screenFacts(screen, doc) {
 }
 
 const stepQuestions = {
+  "Saved plan": "How do I review this plan and deploy it when I’m ready?",
   Provider: "Which provider fits what I want to run?",
   Connection: "How can I check my CLI sign-in or continue with a plan?",
   Runtime: "Where can I run sandboxes, and which pool should I choose?",
@@ -104,6 +105,7 @@ const stepQuestions = {
 };
 
 export function setupStep(doc) {
+  if (doc.querySelector("#saved")?.hidden === false) return "Saved plan";
   const label = doc.querySelector('#install-steps [aria-current="step"], .environment .progress [aria-current="step"]')?.textContent.trim();
   return Object.hasOwn(stepQuestions, label) ? label : undefined;
 }
