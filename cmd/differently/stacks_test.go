@@ -475,6 +475,12 @@ func TestAnExistingDatabaseIsReadFromItsReference(t *testing.T) {
 	if !strings.HasSuffix(restart, " rollout restart deployment/notes-web") {
 		t.Errorf("restarted with %q", restart)
 	}
+	commands := strings.Join(f.ran, "\n")
+	restarted := strings.Index(commands, restart)
+	waited := strings.LastIndex(commands, " rollout status deployment/notes-web")
+	if restarted < 0 || waited <= restarted {
+		t.Error("apply returned before checking the restarted application's rollout")
+	}
 	if out := mustCLI(t, "diff", "-f", file); strings.Contains(out, "stack/notes") {
 		t.Errorf("diff after the restart:\n%s", out)
 	}
