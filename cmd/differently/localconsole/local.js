@@ -3,6 +3,7 @@ import { createNavigation } from "/dashboard/navigation.js";
 import { launchWizard } from "./launch.js";
 import { cloudAdmin } from "./cloud.js";
 import { installationPage } from "./installation.js";
+import { openProjects } from "./projects.js";
 import { localPanels } from "./provider-summary.js";
 import { mountStartTour, tourDismissed } from "./tour.js";
 import { stacksPage } from "./stacks.js";
@@ -107,14 +108,26 @@ async function snapshot() {
 }
 
 const startTour = mountStartTour($("#start"), () => navigation.select("start"));
-const wizard = launchWizard($("#launch"));
+const launchTemplate = $("#launch").cloneNode(true);
+let wizard, wizardProject;
+function openLaunch(project, fromProject) {
+  if (!wizard || wizardProject !== project) {
+    const section = launchTemplate.cloneNode(true);
+    section.hidden = false;
+    $("#launch").replaceWith(section);
+    wizardProject = project;
+    wizard = launchWizard(section, project);
+  }
+  wizard.open(fromProject);
+}
 const cloud = cloudAdmin({ table, esc });
 const installations = installationPage({ table, esc });
 const stacks = stacksPage({ esc });
 function navigate() {
-  const pages = { start: "Start here", summary: "Summary", launch: "Create sandbox", installation: "Installation", stacks: "Stacks", "setup-file": "Setup file", machine: "This machine", cloud: "Cloud resources", "cloud-secrets": "Cloud secrets" };
+  const pages = { start: "Start here", summary: "Summary", projects: "Projects", launch: "Create sandbox", installation: "Installation", stacks: "Stacks", "setup-file": "Setup file", machine: "This machine", cloud: "Cloud resources", "cloud-secrets": "Cloud secrets" };
   if (!location.hash) history.replaceState(null, "", tourDismissed() ? "#summary" : "#start");
-  const hash = location.hash.slice(1);
+  const [hash, search] = location.hash.slice(1).split("?");
+  const query = new URLSearchParams(search);
   const previous = page;
   page = Object.hasOwn(pages, hash) ? hash : "summary";
   const touring = page === "start";
@@ -145,9 +158,11 @@ function navigate() {
   if (page === "installation") installations.open();
   if (page === "stacks") stacks.open();
   if (page === "machine") machine();
-  if (page === "launch") wizard.open();
+  if (page === "projects") openProjects($("#project-directory"), query);
+  if (page === "launch") openLaunch(query.get("project"), previous === "projects");
   if (page === "cloud") cloud.open();
 }
+$("#refresh-projects").addEventListener("click", navigate);
 $("#export-setup").addEventListener("click", async () => {
   const button = $("#export-setup");
   button.disabled = true;

@@ -1,0 +1,39 @@
+// Use the runtime recorded on each sandbox. Pool names and CLI sign-ins do
+// not identify the cloud hosting an OpenSandbox deployment.
+export function providerName(adapter) {
+  const names = {daytona:"Daytona", freestyle:"Freestyle", opensandbox:"OpenSandbox",
+    devhost:"Local runtime", fake:"Test runtime", aws:"AWS", azure:"Microsoft Azure", gcp:"Google Cloud"};
+  return Object.hasOwn(names, adapter) ? names[adapter] : adapter || "Provider unreported";
+}
+
+export function placementProvider(sb, pool) {
+  const cloud = {azure:"Microsoft Azure", gcp:"Google Cloud", aws:"AWS"};
+  if (sb.adapter === "opensandbox" && pool?.adapter === sb.adapter && Object.hasOwn(cloud, pool.cloud)) {
+    return cloud[pool.cloud] + " (OpenSandbox)";
+  }
+  return providerName(sb.adapter);
+}
+
+export async function runningByProject(read, projectId, pools = []) {
+  const query = new URLSearchParams({status:"running", limit:"500"});
+  if (projectId) query.set("projectId", projectId);
+  const poolByName = new Map(pools.map(p => [p.pool, p]));
+  const result = new Map();
+  const seen = new Set();
+  const cursors = new Set();
+  for (;;) {
+    const {items, nextCursor} = await read("/v1/sandboxes?" + query);
+    for (const sb of items) {
+      if (!sb.id || !sb.projectId || sb.status !== "running" || seen.has(sb.id) || (projectId && sb.projectId !== projectId)) continue;
+      seen.add(sb.id);
+      if (!result.has(sb.projectId)) result.set(sb.projectId, {count:0, providers:new Set()});
+      const activity = result.get(sb.projectId);
+      activity.count++;
+      activity.providers.add(placementProvider(sb, poolByName.get(sb.pool)));
+    }
+    if (!nextCursor) return result;
+    if (cursors.has(nextCursor)) throw new Error("Could not finish reading sandbox activity.");
+    cursors.add(nextCursor);
+    query.set("cursor", nextCursor);
+  }
+}

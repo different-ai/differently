@@ -173,3 +173,35 @@ body.is-touring { display: block; background: var(--rail); }
 .release-details [role=status] span { display: block; color: var(--muted); }
 [data-environment-panel] > a { display: inline-block; margin-top: 8px; }
 .deployment-handoff { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
+
+.project-list, .ds-workspace .project-list { list-style:none; margin:0; padding:0; }
+.project-list li, .ds-workspace .project-list li { display:block; padding:0; overflow-wrap:anywhere; }
+.project-list li + li { border-top:1px solid var(--line); }
+.project-list a, .project-sandboxes li { display:grid; gap:4px; padding:10px 0; color:var(--fg); text-decoration:none; }
+.project-list a { grid-template-columns:minmax(0,1fr) auto; }
+.project-list a::after { content:"→"; grid-area:1/2/3/3; align-self:center; color:var(--accent); }
+.project-list a:hover strong { text-decoration:underline; }
+.project-list small { grid-column:1; color:var(--muted); font-size:13px; }
+.project-content { max-width:48rem; padding:18px; border:1px solid var(--line); border-radius:10px; background:var(--card); }
+.project-content > h2 { margin:16px 0 4px; overflow-wrap:anywhere; }
+.project-content > p { color:var(--muted); }
+.project-content details { margin-top:16px; }
+.project-content summary { cursor:pointer; }
+.project-content form { display:grid; gap:10px; justify-items:start; margin-top:14px; }
+.project-content label { display:grid; gap:4px; }
+.project-action { display:inline-block; background:var(--accent); color:var(--bg); text-decoration:none; padding:8px 14px; border-radius:7px; font-weight:600; }
+.project-content .project-action { color:var(--bg); }
+#projects { max-width:60rem; }
+#projects .ds-header { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:18px; }
+#projects .ds-header h1 { margin:0; }
+.project-content { max-width:none; }
+.project-content > details:first-child { margin-top:0; }
+.project-table { width:100%; table-layout:fixed; border-collapse:collapse; margin:12px 0 0; }
+.project-table th, .project-table td { padding:12px 8px; text-align:left; overflow-wrap:anywhere; }
+.project-table th { color:var(--muted); font-size:12px; font-weight:550; }
+.project-table td { border-top:1px solid var(--line); }
+.project-table a { color:var(--accent); font-weight:600; }
+@media(max-width:520px) {
+  .project-table th, .project-table td { padding:10px 4px; }
+  .project-content { padding:14px; }
+}

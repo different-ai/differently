@@ -15,11 +15,11 @@ async function request(path, body, headers = {}) {
   return data;
 }
 
-export function launchWizard(root) {
+export function launchWizard(root, project) {
   const panel = root.querySelector(".launch-panel");
   const steps = [...root.querySelectorAll(".launch-steps li")];
   let catalog, draft = {}, review, attempt, sandboxID;
-  let opened = false;
+  let opened = false, completed = false;
   const button = (label, action, primary = false) => {
     const b = element("button", label, primary ? "primary" : "");
     b.type = "button";
@@ -42,14 +42,22 @@ export function launchWizard(root) {
     if (!root.hidden) heading.focus();
   }
   // Save only the reviewed request and its replay key. Provider URLs stay in memory.
-  const storageKey = "dly-launch";
-  function remember() {
-    try { sessionStorage.setItem(storageKey, JSON.stringify({session: catalog.session, attempt, sandboxID, review, draft})); } catch {}
+  const storageKey = project ? "dly-launch:" + project : "dly-launch";
+  const projectPage = "#projects?" + new URLSearchParams({project});
+  const sandboxPage = project ? projectPage + "&view=sandboxes" : "/dashboard/#sandboxes";
+  if (project) {
+    const back = root.querySelector("a");
+    back.href = projectPage;
+    back.textContent = "← Back to project";
   }
-  function restore() {
+  function remember() {
+    try { sessionStorage.setItem(storageKey, JSON.stringify({session: catalog.session, attempt, sandboxID, review, draft, completed})); } catch {}
+  }
+  function restore(fromProject) {
     let saved;
     try { saved = JSON.parse(sessionStorage.getItem(storageKey)); } catch {}
     if (saved?.session !== catalog.session || !saved.attempt || !saved.review) return false;
+    if (fromProject && saved.completed) return false;
     ({attempt, sandboxID, review, draft} = saved);
     if (sandboxID) connect();
     else {
@@ -58,13 +66,24 @@ export function launchWizard(root) {
     }
     return true;
   }
-  async function start(restoreTab = false) {
-    opened = true;
+  async function start(restoreTab = false, fromProject = false) {
+    opened = true; completed = false;
     draft = {}; review = attempt = sandboxID = undefined;
     page(0, "Reading available environments…");
     try {
       catalog = await request("/local/launch/catalog");
-      if (restoreTab === true && restore()) return;
+      if (project) {
+        const field = catalog.destination.find(f => f.name === "project");
+        const selected = field?.choices.find(choice => choice.value === project);
+        if (!selected) {
+          page(0, "Project unavailable");
+          panel.append(anchor("Choose a visible project", "#projects"));
+          return;
+        }
+        field.choices = [selected];
+        field.default = selected.value;
+      }
+      if (restoreTab === true && restore(fromProject)) return;
       try { sessionStorage.removeItem(storageKey); } catch {}
       edit(0);
     } catch (e) {
@@ -175,9 +194,11 @@ export function launchWizard(root) {
       const deadline = Date.now() + 300000;
       while (true) {
         const r = await request("/local/launch/connect/" + encodeURIComponent(sandboxID), review.ports || []);
+        if (!root.isConnected) return;
         const sb = r.sandbox;
         status.textContent = [sb.status, sb.pool, sb.region, sb.statusReason].filter(Boolean).join(" · ");
         if (sb.status === "running") {
+          completed = true; remember();
           panel.querySelector("h2").textContent = "Sandbox running";
           for (const l of r.links || []) {
             if (l.error) panel.append(element("p", l.label + " · " + l.error, "error"));
@@ -203,6 +224,7 @@ export function launchWizard(root) {
           break;
         }
         if (!["queued", "provisioning"].includes(sb.status)) {
+          completed = true; remember();
           panel.querySelector("h2").textContent = "Sandbox " + sb.status;
           break;
         }
@@ -213,12 +235,15 @@ export function launchWizard(root) {
         await new Promise(resolve => setTimeout(resolve, 1500));
       }
       const actions = element("div", undefined, "launch-actions");
-      actions.append(anchor("View sandboxes", "/dashboard/#sandboxes"), button("Launch another", start));
+      actions.append(anchor("View sandboxes", sandboxPage), button("Launch another", start));
       panel.append(actions);
     } catch (e) {
       status.textContent = e.message;
-      panel.append(button("Reconnect to this sandbox", connect), anchor("View sandboxes", "/dashboard/#sandboxes"));
+      panel.append(button("Reconnect to this sandbox", connect), anchor("View sandboxes", sandboxPage));
     }
   }
-  return {open() { if (!opened) start(true); }};
+  return {open(fromProject) {
+    if (!opened) start(true, fromProject);
+    else if (fromProject && completed) start();
+  }};
 }

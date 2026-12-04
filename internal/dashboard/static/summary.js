@@ -6,6 +6,7 @@ import { hasScope } from "./navigation.js";
 const paths = {
   services: '<rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.1M7 17h.1"/>',
   store: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/>',
+  projects: '<path d="M3 7a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   pools: '<path d="m12 3 8.5 5v9L12 22l-8.5-5V8zM4 8l8 5 8-5m-8 5v9"/>',
   openwork: '<rect x="3" y="4" width="18" height="14" rx="4"/><path d="m7 18-1 3 5-3M8 10h8"/>',
   refresh: '<path d="M20 7v5h-5M4 17v-5h5"/><path d="M6 7a7 7 0 0 1 12-1l2 4M4 14l2 4a7 7 0 0 0 12-1"/>',
@@ -146,15 +147,13 @@ function localWorkspace() {
   </div>`;
 }
 
-function createActions(s) {
-  const launch = s.authenticated && hasScope(s.scopes || [], "sandboxes:write") &&
-    s.pools?.some(p => p.enabled && !p.draining && p.health !== "unavailable");
+function createActions() {
   const actions = [
-    ["pools", "Sandboxes", launch ? "Run a sandbox on a connected pool." : "Set up a pool to run sandboxes.", launch ? "/#launch" : "/install.html?intent=sandboxes"],
+    ["projects", "Projects", "Open a project or create one.", "/#projects"],
     ["openwork", "Self-host OpenWork", "Set up OpenWork on your infrastructure.", "/environment.html?preset=openwork"],
     ["store", "Custom environment", "Choose a database, a cache, or both.", "/environment.html?preset=custom"],
   ];
-  return `<section class="ds-section ds-create"><h2>What do you want to create?</h2><div class="ds-goals">${actions.map(([glyph, title, detail, href]) =>
+  return `<section class="ds-section ds-create"><h2>What would you like to do?</h2><div class="ds-goals">${actions.map(([glyph, title, detail, href]) =>
     `<a href="${href}"><span class="goal-mark">${icon(glyph)}</span><strong>${title}</strong><small>${detail}</small><span aria-hidden="true">→</span></a>`
   ).join("")}</div></section>`;
 }
@@ -210,9 +209,9 @@ export function resources(s, change, local = false) {
   const capacity = idle ? `<details class="ds-explanation" data-resource="capacity"><summary>Capacity and usage</summary>${overview}${help}</details>` : overview + help;
   const showStatusFirst = local && primaryPools.length > 0;
   return `${showStatusFirst ? capacity : ""}
-    ${local && !primaryPools.length ? createActions(s) : ""}
+    ${local && !primaryPools.length ? createActions() : ""}
     <section class="ds-section provider-section">${sectionTitle}${pools}</section>
-    ${local && primaryPools.length ? createActions(s) : ""}
+    ${local && primaryPools.length ? createActions() : ""}
     ${local ? '<section class="ds-section" data-environment-panel></section>' : ""}
     ${showStatusFirst ? "" : capacity}
     <details class="ds-explanation" data-resource="services"><summary>Control plane services</summary><div class="ds-services">${services.join("")}</div></details>`;

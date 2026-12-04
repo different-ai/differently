@@ -67,6 +67,7 @@ type serverStatus struct {
 }
 
 type serverPool struct {
+	Cloud          string            `json:"cloud,omitempty"`
 	Pool           string            `json:"pool"`
 	Trust          string            `json:"trust"`
 	Health         string            `json:"health"`
@@ -323,7 +324,7 @@ func readDeployment(ctx context.Context, upstream settings) serverStatus {
 		}
 		for _, p := range list.Items {
 			row := serverPool{
-				Pool: p.Name, Adapter: p.Adapter, Region: p.Region, Trust: p.Trust,
+				Pool: p.Name, Adapter: p.Adapter, Region: p.Region, Trust: p.Trust, Cloud: p.Labels["cloud"],
 				Enabled: p.Enabled && !p.Draining, Draining: p.Enabled && p.Draining,
 				Active: &p.Active, MaxConcurrency: p.MaxConcurrency,
 				Capacity: p.Capacity, CostModel: &p.CostModel, Health: "unknown",

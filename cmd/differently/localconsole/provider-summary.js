@@ -1,16 +1,5 @@
-import { hasScope } from "/dashboard/navigation.js";
-
-function el(tag, text, cls) {
-  const node = document.createElement(tag);
-  if (text) node.textContent = text;
-  if (cls) node.className = cls;
-  return node;
-}
-async function json(path, options) {
-  const response = await fetch(path, options);
-  if (!response.ok) throw new Error("Could not read this information.");
-  return response.json();
-}
+import { el, json } from "./local-dom.js";
+import { showProjects } from "./projects.js";
 
 function releaseDetails(file, r) {
   const details = el("details", "", "ds-service");
@@ -85,85 +74,6 @@ async function showConnections(panel) {
     details.append(machine);
     panel.append(details);
   } catch { panel.replaceChildren(el("p","Could not check local CLIs. Refresh to try again.")); }
-}
-
-function createProject(panel, status) {
-  const details = el("details");
-  const toggle = el("summary", "Create a project");
-  details.append(toggle);
-  let loading = false;
-  details.addEventListener("toggle", async () => {
-    if (!details.open || loading || details.querySelector("form")) return;
-    loading = true;
-    const form = el("form");
-    const message = el("p");
-    message.setAttribute("role", "status");
-    const input = el("input");
-    input.required = true;
-    input.pattern = ".*\\S.*";
-    input.title = "Enter a project name.";
-    const label = el("label", "Project name");
-    label.append(input);
-    let org;
-    if (status.operator) {
-      try {
-        const {items} = await json("/v1/admin/organizations");
-        if (!items.length) {
-          const link = el("a","Create an organization"); link.href = "/dashboard/#organizations";
-          details.append(el("p","Each project belongs to an organization."), link);
-          return;
-        }
-        org = el("select");
-        for (const item of items) org.add(new Option(item.name, item.id));
-        const label = el("label","Organization"); label.append(org); form.append(label);
-      } catch {
-        message.textContent = "Could not read organizations. Close and reopen to retry.";
-        details.querySelector('[role="status"]')?.remove();
-        details.append(message); loading = false; return;
-      }
-    }
-    const submit = el("button","Create project");
-    submit.type = "submit";
-    form.append(label, submit, message);
-    details.querySelector('[role="status"]')?.remove();
-    details.append(form);
-    form.onsubmit = async event => {
-      event.preventDefault();
-      if (submit.disabled) return;
-      submit.disabled = true;
-      try {
-        await json("/v1/projects", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({name:input.value.trim(), orgId:org?.value})});
-        await showProjects(panel, status);
-      } catch { message.textContent = "Could not create the project. Check your connection and organization."; submit.disabled = false; }
-    };
-  });
-  return details;
-}
-
-async function showProjects(panel, status) {
-  if (!status.authenticated) {
-    panel.replaceChildren(el("p", status.reachable ? "Sign in to your Differently server to see projects." : "Server unavailable. Projects could not be checked."));
-    if (status.reachable) {
-      const help = el("details"); help.append(el("summary","How to sign in"), el("p","Run differently login in your terminal, then restart differently console.")); panel.append(help);
-    }
-    return;
-  }
-  try {
-    const {items} = await json("/v1/projects");
-    const body = el("div");
-    body.append(el("p", items.length ? items.length + (items.length === 1 ? " project" : " projects") + " visible to this key" : "No projects visible to this key."));
-    const names = entries => {
-      const list = el("ul");
-      for (const project of entries) list.append(el("li", project.name));
-      return list;
-    };
-    if (items.length) body.append(names(items.slice(0, 3)));
-    if (items.length > 3) {
-      const more = el("details"); more.append(el("summary", "Show " + (items.length - 3) + " more"), names(items.slice(3))); body.append(more);
-    }
-    if (!status.projectId && hasScope(status.scopes || [], "projects:write")) body.append(createProject(panel, status));
-    panel.replaceChildren(body);
-  } catch { panel.replaceChildren(el("p","Project list unavailable. Refresh to try again.")); }
 }
 
 export const localPanels = {connections:showConnections, projects:showProjects, services:showServices};

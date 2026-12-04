@@ -26,11 +26,11 @@ test('pool totals distinguish missing slot readings, mixed limits and unknown re
 
 test('the local menu keeps setup available offline and shows the destinations the key can read', () => {
   const offline = links(true, []);
-  assert.deepEqual(offline.sort(), ['/#cloud', '/#cloud-secrets', '/#installation', '/#machine', '/#setup-file', '/#stacks', '/#summary', '/demos.html', '/environment.html', '/install.html']);
+  assert.deepEqual(offline.sort(), ['/#cloud', '/#cloud-secrets', '/#installation', '/#machine', '/#projects', '/#setup-file', '/#stacks', '/#summary', '/demos.html', '/environment.html', '/install.html']);
   assert.ok(!links(true, ['admin']).includes('/#launch'));
   assert.ok(!links(false, ['admin']).includes('#launch'));
   assert.ok(!links(true, ['sandboxes:read']).includes('/#launch'));
-  assert.ok(navigationGroups(true, ['sandboxes:write'])[0].items.some(i => i.title === 'Sandboxes' && i.href === '/#launch'));
+  assert.ok(navigationGroups(true, ['sandboxes:write'])[0].items.some(i => i.title === 'Projects' && i.href === '/#projects'));
   const reader = links(true, ['usage:read', 'audit:read']);
   assert.ok(reader.includes('/dashboard/#usage') && reader.includes('/dashboard/#audit'));
   assert.ok(!reader.includes('/dashboard/#pools') && !reader.includes('/dashboard/#keys'));
@@ -44,7 +44,7 @@ test('the local menu keeps setup available offline and shows the destinations th
 
 test('everyday actions stay visible and settings are grouped by intent', () => {
   const groups = navigationGroups(true, ['admin']);
-  assert.deepEqual(groups[0].items.map(i => i.id), ['summary', 'sandboxes']);
+  assert.deepEqual(groups[0].items.map(i => i.id), ['summary', 'projects']);
   assert.ok(groups.find(g => g.label === 'Settings').items.some(i => i.id === 'installation'));
   assert.ok(groups.find(g => g.label === 'Environments').items.some(i => i.id === 'install'));
   assert.equal(groups.flatMap(g => g.items).filter(i => i.id === 'start').length, 0);
@@ -220,13 +220,13 @@ test('each provider choice opens its setup directly and has a local brand mark',
 test('local Summary leads with connections and projects and carries the chosen goal into setup', async () => {
   const {resources} = await import('../../internal/dashboard/static/summary.js');
   const html = resources({reachable:true, operator:true, pools:[]}, null, true);
-  assert.match(html, /What do you want to create[\s\S]*Add a provider/);
-  assert.match(html, /href="\/install.html\?intent=sandboxes"/);
+  assert.match(html, /What would you like to do[\s\S]*Add a provider/);
+  assert.match(html, /href="\/#projects"/);
   for (const preset of ['openwork', 'custom']) assert.ok(html.includes('/environment.html?preset=' + preset));
   const hosted = resources({reachable:true, pools:[]}, null, false);
   assert.doesNotMatch(hosted, /data-connections-panel|intent=sandboxes|environment.html/);
   const running = resources({reachable:true, authenticated:true, scopes:['sandboxes:write'], pools:[{pool:'dev',adapter:'devhost',enabled:true}]}, null, true);
-  assert.match(running, /href="\/#launch"/);
+  assert.match(running, /href="\/#projects"/);
 });
 
 test('setup help follows the visible step and omits unrecognized text', async () => {
@@ -239,4 +239,33 @@ test('setup help follows the visible step and omits unrecognized text', async ()
     doc.querySelectorAll = () => [];
     assert.ok(!new URL(askOpenWorkHref(screen,doc)).searchParams.get('prompt').includes('private account'));
   }
+});
+
+test('project activity follows all running placements and keeps project and provider boundaries', async () => {
+  const {runningByProject} = await import('../../cmd/differently/localconsole/project-activity.js');
+  const pages = [
+    {items:[{id:'s1',projectId:'a',status:'running',adapter:'daytona',pool:'west'}, {id:'s2',projectId:'b',status:'running',adapter:'devhost'}, {id:'s3',projectId:'a',status:'stopped',adapter:'aws'}], nextCursor:'s3'},
+    {items:[{id:'s1',projectId:'a',status:'running',adapter:'daytona'}, {id:'s4',projectId:'a',status:'running',pool:'gcp-prod'}]},
+  ];
+  const paths=[];
+  const byProject = await runningByProject(async path => {paths.push(path); return pages.shift();});
+  assert.equal(byProject.get('a').count,2);
+  assert.deepEqual([...byProject.get('a').providers], ['Daytona', 'Provider unreported']);
+  assert.deepEqual([...byProject.get('b').providers], ['Local runtime']);
+  assert.match(paths[0], /status=running/);
+  assert.match(paths[1], /cursor=s3/);
+  await assert.rejects(runningByProject(async () => ({items:[],nextCursor:'repeat'})));
+});
+
+test('a project shows the configured hosting cloud only for a matching OpenSandbox pool', async () => {
+  const {runningByProject} = await import('../../cmd/differently/localconsole/project-activity.js');
+  const pools = [{pool:'cluster',adapter:'opensandbox',cloud:'azure'}, {pool:'aws-name',adapter:'daytona',cloud:'aws'}];
+  const read = async () => ({items:[
+    {id:'1',projectId:'p',status:'running',adapter:'opensandbox',pool:'cluster'},
+    {id:'2',projectId:'p',status:'running',adapter:'opensandbox',pool:'aws-name'},
+    {id:'3',projectId:'other',status:'running',adapter:'daytona'},
+  ]});
+  const activity = await runningByProject(read, 'p', pools);
+  assert.deepEqual([...activity.get('p').providers], ['Microsoft Azure (OpenSandbox)', 'OpenSandbox']);
+  assert.equal(activity.has('other'),false);
 });
