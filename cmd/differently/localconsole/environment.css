@@ -1,0 +1,27 @@
+.environment { max-width: 720px; }
+.environment h1 { margin: 0; font-size: clamp(24px, 4vw, 32px); letter-spacing: -.035em; }
+.environment .intro { max-width: 60ch; margin: 6px 0 20px; font-size: 16px; color: var(--muted); }
+.environment .progress { display: flex; gap: 7px; margin: 26px 0 18px; padding: 0; list-style: none; counter-reset: step; }
+.progress li { flex: 1; padding: 8px 0; border-top: 3px solid var(--line); color: var(--muted); counter-increment: step; }
+.progress li::before { content: counter(step) ". "; }
+.progress [aria-current] { color: var(--accent); border-color: var(--accent); font-weight: 650; }
+.environment form { display: block; }
+.environment .panel { padding: clamp(16px, 4vw, 28px); border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+.environment h2 { margin: 0 0 14px; font-size: 21px; letter-spacing: -.02em; }
+.environment h3 { font-size: 15px; }
+.environment label { display: grid; gap: 5px; margin: 14px 0 6px; font-weight: 600; }
+.environment label.toggle { display: flex; gap: 8px; align-items: center; margin-top: 20px; }
+.environment input, .environment select { width: 100%; max-width: 30rem; min-width: 0; padding: 9px 10px; font-weight: 400; }
+.environment input[type=checkbox] { width: 17px; height: 17px; accent-color: var(--accent); }
+.environment p { color: var(--muted); }
+.environment .panel button { margin-top: 8px; }
+.environment .primary { background: var(--accent); color: var(--bg); }
+.environment details { margin: 12px 0; }
+.environment pre, .environment code, .environment dd { overflow-wrap: anywhere; }
+.environment .facts { grid-template-columns: auto minmax(0,1fr); gap: 8px 16px; }
+.environment #status { margin-top: 10px; color: var(--bad); }
+.environment .next-steps { padding-left: 1.5em; }
+.next-steps li { padding: 4px 0 12px 3px; }
+.next-steps li p { margin: 3px 0 7px; }
+.next-steps details { margin: 0; }
+.environment #access-result p { margin: 6px 0; }

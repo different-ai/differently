@@ -264,7 +264,7 @@ export function stacksPage({ esc }) {
 
   function show() {
     if (!state.file) {
-      box.innerHTML = `<div class="notice"><strong>Start with a setup file.</strong> <a href="#installation">Create or open an installation</a>, then return to Stacks to add your chart and choose its target. To see a complete example first, <a href="https://different-ai.github.io/differently/docs/guides/openwork/#deploy-den-with-the-product-cli" target="_blank" rel="noreferrer">follow OpenWork Den from chart to first sign-in</a>.</div>`;
+      box.innerHTML = `<div class="notice"><strong>Start with a setup file.</strong> <a href="#installation">Create or open an installation</a>, then return to Stacks to add your chart and choose its target. For OpenWork, <a href="/environment.html">plan the environment here</a>. To see a complete example first, <a href="https://different-ai.github.io/differently/docs/guides/openwork/#deploy-den-with-the-product-cli" target="_blank" rel="noreferrer">follow OpenWork Den from chart to first sign-in</a>.</div>`;
       return;
     }
     if (state.problem) {

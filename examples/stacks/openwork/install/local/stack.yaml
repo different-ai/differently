@@ -7,12 +7,14 @@ secret:
   value: secret.existingSecret
   keys:
     DATABASE_URL: {need: database}
+    DATABASE_REDIS_URL: {need: cache}
     BETTER_AUTH_SECRET: {generate: 32-bytes, rotate: restart}
     DEN_DB_ENCRYPTION_KEY: {generate: 32-bytes, rotate: never}
     DEN_INITIAL_ADMIN_BOOTSTRAP_CODE: {generate: 16-bytes, rotate: never}
     DEN_MAINTENANCE_TOKEN: {generate: 32-bytes, rotate: restart}
 needs:
   database: {type: mysql, version: "8.4"}
+  cache: {type: redis, optional: true}
 inputs:
   adminEmail:
     description: Email allowed to claim the first administrator account.
