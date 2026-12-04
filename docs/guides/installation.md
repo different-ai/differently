@@ -116,7 +116,7 @@ server ([vocabulary](../vocabulary.md)).
 Open a `differently.yaml` by typing its path or its folder's (a browser's
 file picker cannot give the console a real path), pick a recent one, or start
 one in a folder or as a managed installation, with the same questions as
-`init`. Select **Suggest targets from my signed-in cloud accounts** to use
+`init`. Expand **Cloud targets and discovery**, then select **Suggest targets from my signed-in cloud accounts** to use
 read-only discovery. Leaving it unchecked lets you work offline. Creating
 the file saves your choices locally and leaves cloud resources unchanged.
 

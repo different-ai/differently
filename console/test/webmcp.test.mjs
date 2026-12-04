@@ -123,6 +123,18 @@ test('a local deep link identifies the visible wizard even when its menu entry i
   assert.equal(view.step, 'Review');
 });
 
+test('screen tools omit links in a closed group or a hidden sidebar', async () => {
+  const {doc, tools, active} = dashboard();
+  doc.querySelectorAll = () => [
+    active,
+    {...active, textContent: 'Installation', closest: () => ({open: false})},
+    {...active, textContent: 'API keys', getClientRects: () => []},
+  ];
+  await registerScreenTools(doc, 'Local console');
+  const view = await tools.get('differently_current_view').execute({});
+  assert.deepEqual(view.navigation, ['Summary']);
+});
+
 test('the local tour exposes its visible step until the user leaves the tour', async () => {
   const {doc, tools, active, nodes} = dashboard();
   active.dataset.page = 'start';

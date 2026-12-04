@@ -116,7 +116,7 @@ function navigate() {
   const pages = { start: "Start here", summary: "Summary", launch: "Launch sandbox", installation: "Installation", stacks: "Stacks", "setup-file": "Setup file", machine: "This machine", cloud: "Cloud resources", "cloud-secrets": "Cloud secrets" };
   if (!location.hash) history.replaceState(null, "", tourDismissed() ? "#summary" : "#start");
   const hash = location.hash.slice(1);
-  const fromTour = page === "start";
+  const previous = page;
   page = Object.hasOwn(pages, hash) ? hash : "summary";
   const touring = page === "start";
   document.body.classList.toggle("is-touring", touring);
@@ -137,11 +137,11 @@ function navigate() {
   if (page === "summary") {
     mountSummary($("#summary-body"), snapshot);
     $("#summary-body .ds-header").after(summaryActions);
-    if (fromTour) {
-      const heading = $("#summary h1");
-      heading.tabIndex = -1;
-      heading.focus();
-    }
+  }
+  if (previous && previous !== page) {
+    const heading = $("#" + page + " h1");
+    heading.tabIndex = -1;
+    heading.focus();
   }
   if (page === "setup-file") setup();
   if (page === "installation") installations.open();
