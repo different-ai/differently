@@ -15,13 +15,13 @@ type cliConnection struct {
 // resources. Return only a state, never a CLI's output or account identifier.
 func summaryCLIConnections(ctx context.Context) []cliConnection {
 	checks := []struct {
-		tool, success string
-		args          []string
+		tool, success, empty string
+		args                 []string
 	}{
-		{"az", "verified", []string{"account", "get-access-token", "--query", "expiresOn", "-o", "tsv", "--only-show-errors"}},
-		{"gcloud", "selected", []string{"auth", "list", "--filter=status:ACTIVE", "--format=value(account)", "--quiet"}},
-		{"aws", "verified", []string{"sts", "get-caller-identity", "--query", "Account", "--output", "text", "--no-cli-pager"}},
-		{"kubectl", "context", []string{"config", "current-context"}},
+		{"az", "verified", "unknown", []string{"account", "get-access-token", "--query", "expiresOn", "-o", "tsv", "--only-show-errors"}},
+		{"gcloud", "selected", "no-account", []string{"auth", "list", "--filter=status:ACTIVE", "--format=value(account)", "--quiet"}},
+		{"aws", "verified", "unknown", []string{"sts", "get-caller-identity", "--query", "Account", "--output", "text", "--no-cli-pager"}},
+		{"kubectl", "context", "no-context", []string{"config", "view", "-o", "jsonpath={.current-context}"}},
 	}
 	rows := make([]cliConnection, len(checks))
 	var wg sync.WaitGroup
@@ -36,7 +36,7 @@ func summaryCLIConnections(ctx context.Context) []cliConnection {
 				case err != nil:
 					state = "unknown"
 				case strings.TrimSpace(out) == "":
-					state = "no-account"
+					state = check.empty
 				default:
 					state = check.success
 				}

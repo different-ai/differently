@@ -39,4 +39,8 @@ func TestSummaryCLIConnections(t *testing.T) {
 			t.Errorf("%s state = %s, want %s", got[i].Tool, got[i].State, want)
 		}
 	}
+	toolRun = func(_ context.Context, _ string, _ ...string) (string, error) { return "", nil }
+	if state := summaryCLIConnections(context.Background())[3].State; state != "no-context" {
+		t.Fatalf("empty kubectl context reported as %q", state)
+	}
 }

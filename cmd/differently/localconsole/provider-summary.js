@@ -41,7 +41,7 @@ function releaseDetails(file, r) {
 }
 
 const cliNames = {az:"Azure CLI", gcloud:"Google Cloud CLI", aws:"AWS CLI", kubectl:"Kubernetes CLI"};
-const cliStates = {verified:"Connected", selected:"Account selected", context:"Context selected", "no-account":"No account selected", unknown:"Access unverified", missing:"Not installed"};
+const cliStates = {verified:"Connected", selected:"Account selected", context:"Context selected", "no-account":"No account selected", "no-context":"No context selected", unknown:"Access unverified", missing:"Not installed"};
 
 async function showConnections(panel) {
   try {
@@ -60,6 +60,10 @@ async function showConnections(panel) {
     if (missing.length) details.append(el("p", "Not installed: " + missing.join(", ")));
     if (installed.length) details.append(el("p", "Connected means the CLI confirmed access. A selected account or Kubernetes context comes from local settings."));
     for (const {tool, state} of installed) {
+      if (state === "selected" && tool === "gcloud") {
+        const check = el("a","Check Google Cloud access"); check.href = "/install.html?cloud=gcp";
+        const action = el("p"); action.append(check); details.append(action);
+      }
       const platform = {az:"azure", gcloud:"gcp"}[tool];
       if (!["unknown","no-account"].includes(state)) continue;
       if (tool === "aws") {
