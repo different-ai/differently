@@ -6,7 +6,7 @@
   /* Native radios, checkboxes, selects and scrollbars follow the theme. */
   color-scheme: light dark;
 }
-.wizard main > * {
+main.wizard > * {
   max-width: 900px;
 }
 .wizard .ds-header {
@@ -40,7 +40,7 @@
 .wizard ol {
   margin: 8px 0 12px;
 }
-.wizard main a {
+main.wizard a {
   color: var(--accent);
 }
 .wizard code {
