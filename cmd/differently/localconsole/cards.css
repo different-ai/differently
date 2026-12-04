@@ -1,0 +1,151 @@
+/* Summary, projects and project setup share one small set of parts: a row
+   for a connection, a card for a project, a card for a plan, and a status
+   that reads without color. Colors come from the dashboard's tokens, so the
+   dark theme follows. */
+.ph { max-width: 64rem; color: var(--fg); }
+.ph-head { display: flex; align-items: center; justify-content: space-between; gap: 12px 16px; flex-wrap: wrap; margin: 0 0 28px; }
+.ph-head h1 { margin: 0; font-size: clamp(24px, 3vw, 30px); letter-spacing: -.03em; line-height: 1.2; overflow-wrap: anywhere; }
+.ph-head p { margin: 4px 0 0; color: var(--muted); }
+.ph-back { display: inline-block; margin: 0 0 14px; color: var(--muted); text-decoration: none; }
+.ph-back:hover { color: var(--fg); }
+.ph-section { margin: 0 0 40px; }
+.ph-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px; }
+.ph-section-head h2 { margin: 0; font-size: 16px; letter-spacing: -.01em; }
+.ph-note { margin: 0; color: var(--muted); }
+.ph-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+.btn, .btn-primary {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; padding: 6px 13px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--fg);
+  font: inherit; font-weight: 550; text-decoration: none; white-space: nowrap; cursor: pointer;
+}
+.btn:hover { border-color: var(--muted); }
+.btn-primary, button.btn-primary { border-color: var(--fg); background: var(--fg); color: var(--bg); }
+.btn-primary:hover { opacity: .88; }
+.btn-small { min-height: 28px; padding: 3px 10px; font-size: 13px; }
+.btn:disabled, .btn-primary:disabled { opacity: .55; cursor: default; }
+:is(.btn, .btn-primary, .project-card, .choice-card):focus-visible, .choice-card:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* A status is a dot and words. Filled means there is something to say:
+   green for connected, amber for attention, red for failed. A hollow gray
+   ring means not available or not checked. The words carry the meaning. */
+.status { display: inline-flex; align-items: baseline; gap: 7px; color: var(--muted); }
+.status::before { content: ""; flex: none; align-self: center; box-sizing: border-box; width: 9px; height: 9px; border: 1.5px solid color-mix(in srgb, var(--muted) 70%, transparent); border-radius: 50%; }
+.status[data-tone=good] { color: var(--fg); }
+.status[data-tone=good]::before { border-color: var(--good, #1a9f53); background: var(--good, #1a9f53); }
+.status[data-tone=warn]::before { border-color: var(--warn); background: var(--warn); }
+.status[data-tone=bad]::before { border-color: var(--bad); background: var(--bad); }
+.status[data-tone=wait]::before { border-style: dashed; animation: status-wait 1.6s linear infinite; }
+@keyframes status-wait { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .status[data-tone=wait]::before { animation: none; } }
+
+.mark { display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.mark img { display: block; width: 20px; height: 20px; object-fit: contain; }
+.mark svg { width: 18px; height: 18px; color: #1c1917; }
+.mark-small { width: 22px; height: 22px; border-radius: 6px; }
+.mark-small img { width: 14px; height: 14px; }
+.marks { display: inline-flex; gap: 4px; }
+
+/* Connections: one card, a row per provider. */
+/* Each row draws its own hairline, so a cell the last row leaves empty stays plain. */
+.conn-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1px; margin: 0; padding: 0; list-style: none; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+.conn { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 62px; padding: 10px 14px; background: var(--card); box-shadow: 0 0 0 1px var(--line); }
+.conn-copy { display: grid; gap: 1px; flex: 1; min-width: 0; }
+.conn-copy strong { font-weight: 600; }
+.conn-copy .status { font-size: 13px; }
+.conn .btn { flex: none; }
+
+/* Projects. */
+.project-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr)); gap: 14px; margin: 0; padding: 0; list-style: none; }
+.project-card { display: grid; align-content: start; gap: 10px; height: 100%; min-height: 104px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--fg); text-decoration: none; }
+.project-card:hover { border-color: var(--muted); }
+.project-card-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 22px; }
+.project-card h3 { margin: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.project-card ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; color: var(--muted); font-size: 13px; }
+.project-card li { overflow-wrap: anywhere; }
+.project-card li:first-child { color: var(--fg); font-size: 14px; }
+.empty-card { display: grid; justify-items: start; gap: 10px; padding: clamp(20px, 4vw, 34px); border: 1px dashed var(--line); border-radius: 12px; background: var(--card); }
+.empty-card h3 { margin: 0; font-size: 18px; letter-spacing: -.02em; }
+.empty-card p { max-width: 56ch; margin: 0; color: var(--muted); }
+.empty-card ul { display: grid; gap: 6px; margin: 2px 0 6px; padding: 0; list-style: none; }
+.empty-card li strong { font-weight: 600; }
+.empty-card li span { color: var(--muted); }
+
+.file-list { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+.file-list li { display: flex; align-items: center; gap: 12px; padding: 10px 14px; }
+.file-list li + li { border-top: 1px solid var(--line); }
+.file-list div { display: grid; gap: 1px; flex: 1; min-width: 0; }
+.file-list small { color: var(--muted); overflow-wrap: anywhere; }
+.server-details { margin: 0; border-top: 1px solid var(--line); }
+.server-details > summary { padding: 14px 0; color: var(--muted); cursor: pointer; }
+.server-details > summary strong { color: var(--fg); font-weight: 600; }
+
+/* A plan: what it is, what it includes, three facts and one action. */
+.plan-card { display: grid; gap: 16px; padding: clamp(16px, 3vw, 22px); border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+.plan-card + .plan-card { margin-top: 14px; }
+.plan-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.plan-head div { min-width: 0; }
+.plan-head h3 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
+.plan-head p { margin: 1px 0 0; color: var(--muted); }
+.plan-includes { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.plan-includes li { padding: 3px 9px; border: 1px solid var(--line); border-radius: 999px; font-size: 13px; }
+.plan-includes li.is-off { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--line); }
+.plan-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 0; }
+.plan-facts dt { color: var(--muted); }
+.plan-facts dd { margin: 0; }
+.plan-alert { display: flex; align-items: center; justify-content: space-between; gap: 10px 14px; flex-wrap: wrap; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: 8px; }
+.plan-alert p { margin: 0; font-weight: 550; }
+.plan-result:empty { display: none; }
+.plan-result pre { max-height: 22rem; overflow: auto; margin: 0; }
+.plan-result p { margin: 0 0 10px; }
+.plan-details { margin: 0; border-top: 1px solid var(--line); }
+.plan-details > summary { padding: 12px 0 0; color: var(--muted); cursor: pointer; }
+.plan-details h4 { margin: 16px 0 4px; font-size: 13px; }
+.plan-details p, .plan-details li { color: var(--muted); overflow-wrap: anywhere; }
+.plan-details pre { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
+.plan-details ul { margin: 4px 0 0; padding-left: 18px; }
+
+/* Included in this plan. */
+.outline { display: grid; gap: 14px; }
+.outline h3 { margin: 0; font-size: 15px; }
+.outline-where { margin: -8px 0 0; color: var(--muted); }
+.outline-parts { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.outline-part { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 2px 10px; padding: 11px 0; }
+.outline-part + .outline-part { border-top: 1px solid var(--line); }
+.outline-part svg { grid-row: 1 / 3; width: 20px; height: 20px; margin-top: 1px; color: var(--muted); }
+.outline-part-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; }
+.outline-part-title strong { font-weight: 600; }
+.outline-part-title span { color: var(--muted); font-size: 13px; }
+.outline-part p { grid-column: 2; margin: 0; color: var(--muted); font-size: 13px; }
+.outline-part.is-off strong { color: var(--muted); }
+.tag-billable { padding: 0 6px; border: 1px solid var(--warn); border-radius: 999px; color: var(--fg); font-size: 11px; font-weight: 600; }
+.outline-links { margin: 0; padding: 0; list-style: none; color: var(--muted); font-size: 13px; }
+.outline-links li { padding: 2px 0; }
+.outline-links b { color: var(--fg); font-weight: 600; }
+.outline details { margin: 0; }
+.outline details summary { color: var(--muted); cursor: pointer; font-size: 13px; }
+.outline details ul { margin: 8px 0 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
+.outline details li + li { margin-top: 6px; }
+.outline-problem { margin: 0; color: var(--muted); }
+
+/* A choice is a radio that looks like a card. */
+.choice-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13.5rem), 1fr)); gap: 10px; margin: 0; padding: 0; border: 0; }
+.choice-grid legend { padding: 0; margin: 0 0 8px; font-weight: 600; }
+.choice-card { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: start; gap: 4px 10px; margin: 0; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); font-weight: 400; cursor: pointer; }
+.choice-card:hover { border-color: var(--muted); }
+.choice-card:has(input:checked) { border-color: var(--fg); box-shadow: inset 0 0 0 1px var(--fg); }
+.choice-card input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.choice-card .mark { grid-row: 1 / 3; }
+.choice-card strong { align-self: center; font-weight: 600; }
+.choice-card small { grid-column: 2; color: var(--muted); font-size: 13px; line-height: 1.45; }
+.choice-card .status { grid-column: 2; font-size: 12px; font-weight: 400; }
+.choice-card:has(input:disabled) { opacity: .6; cursor: default; }
+a.choice-card { color: var(--fg); text-decoration: none; }
+
+@media (max-width: 560px) {
+  .ph-head { margin-bottom: 22px; }
+  .ph-section { margin-bottom: 32px; }
+  .conn { flex-wrap: wrap; }
+  .plan-facts { grid-template-columns: 1fr; gap: 0; }
+  .plan-facts dd { margin-bottom: 8px; }
+}

@@ -1,16 +1,18 @@
 // Only these product labels and explicitly selected readings enter the external draft.
 const questions = {
   "Start here": "How do I choose a pool and run my first sandbox?",
-  Summary: "What do the pool health, occupied slots and running sandbox counts mean?",
-  "Environment planner": "How do I prepare my cluster, MySQL, Redis and sandbox access for an OpenWork deployment?",
+  Summary: "What am I connected to, which projects do I have, and how do I get something running?",
+  "Project setup": "How do I choose between running sandboxes, the OpenWork preset and my own services, and what will the plan create?",
   "Set up providers": "How do I choose a provider and configure it for this installation?",
   "Review installation": "What should I check in the deployment plan before I apply it?",
   "Deployment ready": "How can I connect a client and verify that the deployment is working?",
   "Try a sandbox": "How do I choose an eligible demo and follow its launch progress?",
-  "Launch sandbox": "What do I need to choose at this step to launch a sandbox?",
+  "Create sandbox": "What do I need to choose at this step to launch a sandbox?",
+  Projects: "How do I read a project’s saved plans, and what is the difference between saved, deployed and running?",
   Sandboxes: "How do I interpret sandbox states and decide what to check next?",
   Workspaces: "How can I tell which workspace my sandbox can use?",
   Storage: "How do I check which storage is available to my sandboxes?",
+  "Sandbox capacity": "How do I interpret pool health, capacity and placement eligibility?",
   Pools: "How do I interpret pool health, capacity and placement eligibility?",
   "Cloud resources": "How do I compare my configuration with the discovered cloud resources?",
   "This machine": "How do I interpret the tools and prerequisites detected on this machine?",
@@ -18,6 +20,7 @@ const questions = {
   Usage: "How should I interpret the runtime and cost estimates for this reporting period?",
   "Audit log": "How can I use the audit log to understand a recent action?",
   Installation: "Where can I see how this installation is configured?",
+  Applications: "How do I check an application’s configuration and deployment status?",
   Stacks: "How do I check a stack’s configuration and deployment status?",
   "Setup file": "How do I review the proposed changes to my setup file?",
   "Cloud secrets": "How do I configure a cloud credential reference for a provider?",
@@ -42,7 +45,18 @@ const tourQuestions = {
   "Deploy when you’re ready": "How do I choose between deploying from my terminal and using GitHub Actions?",
 };
 
+export function deploymentCounts(screen, doc) {
+  const selector = {Summary:"#summary-body"}[screen];
+  if (!selector) return;
+  const data = doc.querySelector(selector + " .deployment-overview")?.dataset;
+  if (data && /^\d{1,8}$/.test(data.components) && /^\d{1,8}$/.test(data.priced) && Number(data.priced) <= Number(data.components)) {
+    return {components:Number(data.components), componentsPriced:Number(data.priced)};
+  }
+}
+
 function screenFacts(screen, doc) {
+  const deployment = deploymentCounts(screen, doc);
+  if (deployment) return ["Selected deployment: " + deployment.components + " components, " + deployment.componentsPriced + " with monthly estimates."];
   if (screen === "Summary") {
     const counts = [];
     for (const stat of doc.querySelectorAll("#summary .ds-stats > div")) {
@@ -68,7 +82,7 @@ function screenFacts(screen, doc) {
     if (["pool", "project", "trust"].includes(group)) facts.push("Grouped by " + group);
     return facts;
   }
-  if (screen === "Launch sandbox" || screen === "Try a sandbox") {
+  if (screen === "Create sandbox" || screen === "Try a sandbox") {
     const step = doc.querySelector('.launch-steps [aria-current="step"], #demo-steps [aria-current="step"]');
     const phase = step?.textContent.trim();
     return !step?.closest("[hidden]") && ["Environment", "Configuration", "Review", "Connect", "Placing", "Starting", "Preparing", "Ready"].includes(phase)
@@ -83,6 +97,23 @@ function screenFacts(screen, doc) {
   return rows.length ? ["Rows shown in the first table: " + rows.length] : [];
 }
 
+const stepQuestions = {
+  Start: "Which way of starting fits what I want to run?",
+  "Saved plan": "How do I review this plan and deploy it when I’m ready?",
+  Provider: "Which provider fits what I want to run?",
+  Configuration: "What does each choice add to the plan, and which choices does my cloud bill for?",
+  Connection: "How can I check my CLI sign-in or continue with a plan?",
+  Runtime: "Where can I run sandboxes, and which pool should I choose?",
+  Services: "Which services does this preset include and what can I change?",
+  Review: "What will be created, and which actions only save or export the plan?",
+};
+
+export function setupStep(doc) {
+  if (doc.querySelector("#saved")?.hidden === false) return "Saved plan";
+  const label = doc.querySelector('#install-steps [aria-current="step"], .environment .progress [aria-current="step"]')?.textContent.trim();
+  return Object.hasOwn(stepQuestions, label) ? label : undefined;
+}
+
 export function askOpenWorkHref(screen, doc) {
   if (doc && screen === "Set up providers") {
     if (doc.querySelector("#connection-ready")?.hidden === false) screen = "Deployment ready";
@@ -91,7 +122,10 @@ export function askOpenWorkHref(screen, doc) {
   let prompt = "How do I get started with the Differently console?";
   if (Object.hasOwn(questions, screen)) {
     prompt = `I'm on the ${screen} screen in Differently. ${questions[screen]}`;
-    if (doc && screen === "Start here") {
+    const step = doc && ["Project setup", "Set up providers"].includes(screen) && setupStep(doc);
+    if (step) {
+      prompt = `I'm on the ${step} step in ${screen} in Differently. ${stepQuestions[step]}`;
+    } else if (doc && screen === "Start here") {
       const step = doc.querySelector("#start-tour:not([hidden]) [data-tour-step]:not([hidden]) h1")?.textContent.trim();
       if (Object.hasOwn(tourQuestions, step)) {
         prompt = `I'm on the ${screen} screen in Differently, at the “${step}” step. ${tourQuestions[step]}`;

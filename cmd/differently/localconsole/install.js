@@ -302,6 +302,8 @@ async function loadWorkerZones(host, refresh = false) {
 
 function refreshOptions() {
   const cloud = selectedCloud();
+  const plannerLink = document.getElementById("plan-services");
+  plannerLink.href = ["azure", "gcp"].includes(cloud) ? "/environment.html?destination=" + cloud : "/environment.html";
   const worker = chosen("cloud") === "cloudflare";
   const execution = chosen("execution");
   const host = discovery?.hosts.find((item) => item.platform === cloud);
@@ -351,6 +353,10 @@ function refreshOptions() {
   document.getElementById("credentials").hidden =
     privatePool && !overflow;
   renderConnection(connection, host);
+  if (existing) connection.textContent = discovery?.existing.authenticated
+    ? "Signed in to the existing Differently server."
+    : discovery ? "Sign in with differently login and restart the console to use the saved key." : "Checking the server…";
+  else if (!host && !worker) connection.textContent = "Checking the provider…";
   const previous = target.value;
   let plannedContext = "";
   target.replaceChildren();
@@ -460,7 +466,7 @@ async function discover() {
     if (run !== discoveryRun) return;
     discovery = status;
     // Helm deploys the chart: offer to install it when it is missing.
-    window.renderToolPrerequisites?.(document.getElementById("prerequisites"), {
+    window.renderToolPrerequisites?.(document.getElementById("tool-prerequisites"), {
       only: ["helm"],
       quiet: true,
       onChange: discover,
@@ -680,6 +686,7 @@ function showPlan() {
       : request.privateRuntime === "fastsandbox"
       ? "Fast Sandbox needs a selected target that advertises KVM. You can export the plan for a suitable target."
       : "Complete the account and Kubernetes prerequisites to deploy.";
+  showInstallStep(3);
   review.hidden = false;
   document.getElementById("review-heading").focus();
 }
@@ -695,6 +702,7 @@ async function pollJob() {
     const job = await (await api("job")).json();
     if (!plan || job.planId !== plan.id) return;
     list("progress", job.steps);
+    editPlan.disabled = job.status === "running";
     if (job.status === "running") {
       jobTimer = setTimeout(pollJob, 800);
       return;
@@ -713,7 +721,7 @@ async function pollJob() {
       const readyPanel = document.getElementById("connection-ready");
       readyPanel.hidden = false;
       showOpenWorkOption();
-      for (const id of ["install-heading", "install-intro", "install-form", "review-card", "refresh"]) {
+      for (const id of ["install-heading", "install-intro", "install-form", "install-steps", "review-card", "refresh"]) {
         document.getElementById(id).hidden = true;
       }
       const readyTest = document.getElementById("ready-test");
@@ -730,16 +738,49 @@ async function pollJob() {
   }
 }
 
+const installPanels = [...form.querySelectorAll("[data-install-step]")];
+let installStep = 0;
+let reviewRevision = 0;
+function showInstallStep(next, focus = true) {
+  reviewRevision++;
+  installStep = next;
+  form.hidden = next === 3;
+  review.hidden = next !== 3;
+  document.getElementById("refresh").hidden = next !== 1;
+  for (const [i, panel] of installPanels.entries()) panel.hidden = i !== next;
+  for (const [i, item] of [...document.querySelectorAll("#install-steps li")].entries()) {
+    if (i === next) item.setAttribute("aria-current","step"); else item.removeAttribute("aria-current");
+  }
+  resetProblem();
+  if (focus && next < 3) installPanels[next].querySelector("h2").focus();
+}
+for (const back of form.querySelectorAll("[data-install-back]")) back.onclick = () => showInstallStep(installStep - 1);
+const editPlan = document.getElementById("edit-plan");
+editPlan.onclick = () => { invalidateReview(); showInstallStep(2); };
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   resetProblem();
+  const panel = installPanels[installStep];
+  if (!panel) return;
+  const invalid = [...panel.querySelectorAll("input, select")].find(input => !input.closest("[hidden]") && !input.validity.valid);
+  if (invalid) {
+    for (let parent = invalid.parentElement; parent && parent !== panel; parent = parent.parentElement) {
+      if (parent.tagName === "DETAILS") parent.open = true;
+    }
+    invalid.reportValidity(); return;
+  }
+  if (installStep < 2) { showInstallStep(installStep + 1); return; }
+  if (document.getElementById("review").disabled) return;
+  const revision = ++reviewRevision;
   try {
-    plan = await (await api("review", { request: asRequest() })).json();
+    const candidate = await (await api("review", { request: asRequest() })).json();
+    if (revision !== reviewRevision) return;
+    plan = candidate;
     const saved = { ...plan.request };
     localStorage.setItem("dly-install-plan", JSON.stringify(saved));
     showPlan();
   } catch (error) {
-    fail(error);
+    if (revision === reviewRevision) fail(error);
   }
 });
 form.addEventListener("input", (event) => {
@@ -776,6 +817,7 @@ form.addEventListener("input", (event) => {
     refreshOptions();
 });
 function invalidateReview() {
+  reviewRevision++;
   plan = undefined;
   clearTimeout(jobTimer);
   review.hidden = true;
@@ -858,14 +900,14 @@ document.getElementById("export").addEventListener("click", async () => {
 document.getElementById("deploy").addEventListener("click", async (event) => {
   resetProblem();
   const button = event.target;
-  button.disabled = true;
+  button.disabled = editPlan.disabled = true;
   try {
     await api("deploy", action(true));
     ready.textContent = "Deployment started.";
     await pollJob();
   } catch (error) {
     fail(error);
-    button.disabled = false;
+    button.disabled = editPlan.disabled = false;
   }
 });
 const openWorkForm = document.getElementById("openwork-form");
@@ -1143,7 +1185,7 @@ async function openInstalled(demos) {
   try {
     const data = await (await api("manage", action())).json();
     const address = new URL(data.url);
-    if (demos) address.searchParams.set("wizard", "demos");
+    address.searchParams.set("wizard", demos ? "demos" : "summary");
     if (tab) {
       tab.opener = null;
       tab.location = address.href;
@@ -1179,14 +1221,26 @@ document.getElementById("test").addEventListener("click", async (event) => {
   }
 });
 let savedInstall;
+showInstallStep(0, false);
 try {
   const query = new URLSearchParams(location.search);
-  const fromPlanner = ["azure", "gcp"].includes(query.get("cloud"));
-  const saved = fromPlanner ? {cloud:query.get("cloud"), account:query.get("account") || ""} :
-    JSON.parse(localStorage.getItem("dly-install-plan") || "{}");
+  const pickedCloud = ["azure", "gcp"].includes(query.get("cloud"));
+  if (query.get("project") && query.get("installation")) {
+    const crumb = document.querySelector(".ask-bar .crumb");
+    const back = document.createElement("a");
+    back.href = "/#projects?" + new URLSearchParams({project:query.get("project")});
+    back.textContent = "Back to project";
+    crumb.replaceChildren(back, " / Set up providers");
+  }
+  const fromPlanner = pickedCloud && query.has("cluster");
+  const provider = ["opensandbox","daytona","freestyle"].includes(query.get("provider")) ? query.get("provider") : "";
+  const saved = provider ? {execution:provider, cloud:provider === "opensandbox" ? "azure" : "existing"} : pickedCloud ? {cloud:query.get("cloud"), account:query.get("account") || ""} :
+    query.get("intent") === "sandboxes" ? {} : JSON.parse(localStorage.getItem("dly-install-plan") || "{}");
   if (fromPlanner) {
     plannedCluster = query.get("cluster") || "";
-    document.getElementById("return-environment").hidden = false;
+    const back = document.getElementById("return-environment");
+    back.hidden = false;
+    if (query.get("project")) back.querySelector("a").href = "/environment.html?" + new URLSearchParams({project:query.get("project"), installation:query.get("installation"), plan:plannedCluster});
   }
   for (const [name, value] of Object.entries(saved)) {
     if (name === "cloud" || name === "execution") {
@@ -1202,7 +1256,8 @@ try {
     setting("workerCloud").value = saved.cloud;
     form.querySelector("[name=cloud][value=cloudflare]").checked = true;
   }
-  if (saved.cloud && !fromPlanner) savedInstall = saved;
+  if (pickedCloud || provider) showInstallStep(1, false);
+  if (saved.cloud && !provider && !pickedCloud) savedInstall = saved;
   if (saved.cloud && (saved.account || saved.cloudIdentity)) {
     selections.set(saved.cloud, { account: saved.account, identity: saved.cloudIdentity });
   }

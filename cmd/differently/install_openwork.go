@@ -253,7 +253,7 @@ func (s *installWizardSession) openWorkRoutes(mux *http.ServeMux) {
 			installReply(w, 409, fmt.Errorf("finish deploying Differently before installing OpenWork"))
 			return
 		}
-		if s.openWork.Status == "running" || s.openWork.Status == "installed" {
+		if s.openWork.Status == "running" || (s.openWork.Status == "installed" && s.openWork.Request.PlanID == plan.ID) {
 			s.mu.Unlock()
 			installReply(w, 409, fmt.Errorf("an OpenWork deployment has already started in this session"))
 			return
@@ -280,6 +280,8 @@ func (s *installWizardSession) openWorkRoutes(mux *http.ServeMux) {
 			}
 			if err != nil {
 				s.openWork.Status, s.openWork.Error = "failed", err.Error()
+			} else if done := s.completedPlans[plan.ID]; done != nil {
+				done.openWorkNamespace = o.Namespace
 			}
 		}()
 		writeLocalJSON(w, map[string]bool{"started": true})

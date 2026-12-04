@@ -1,27 +1,62 @@
-.environment { max-width: 720px; overflow-wrap: anywhere; }
-.environment h1 { margin: 0; font-size: clamp(24px, 4vw, 32px); letter-spacing: -.035em; }
-.environment .intro { max-width: 60ch; margin: 6px 0 20px; font-size: 16px; color: var(--muted); }
-.environment .progress { display: flex; gap: 7px; margin: 26px 0 18px; padding: 0; list-style: none; counter-reset: step; }
+/* Project setup: one flow for a new project and for adding to one. The
+   shared parts are in cards.css. */
+.environment { overflow-wrap: anywhere; }
+.environment .progress { display: flex; gap: 7px; max-width: 46rem; margin: 0 0 18px; padding: 0; list-style: none; counter-reset: step; }
 .progress li { flex: 1; padding: 8px 0; border-top: 3px solid var(--line); color: var(--muted); counter-increment: step; }
 .progress li::before { content: counter(step) ". "; }
-.progress [aria-current] { color: var(--accent); border-color: var(--accent); font-weight: 650; }
+.progress [aria-current] { color: var(--fg); border-color: var(--fg); font-weight: 650; }
+.progress .is-done { border-color: var(--muted); }
 .environment form { display: block; }
-.environment .panel { padding: clamp(16px, 4vw, 28px); border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
-.environment h2 { margin: 0 0 14px; font-size: 21px; letter-spacing: -.02em; }
-.environment h3 { font-size: 15px; }
+.environment .panel { max-width: 46rem; padding: clamp(16px, 4vw, 28px); border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+.environment #configuration-step { max-width: 64rem; }
+.environment h2 { margin: 0 0 14px; font-size: 20px; letter-spacing: -.02em; }
 .environment label { display: grid; gap: 5px; margin: 14px 0 6px; font-weight: 600; }
-.environment label.toggle { display: flex; gap: 8px; align-items: center; margin-top: 20px; }
-.environment input, .environment select { width: 100%; max-width: 30rem; min-width: 0; padding: 9px 10px; font-weight: 400; }
-.environment input[type=checkbox] { width: 17px; height: 17px; accent-color: var(--accent); }
-.environment p { color: var(--muted); }
-.environment .panel button { margin-top: 8px; }
-.environment .primary { background: var(--accent); color: var(--bg); }
-.environment details { margin: 12px 0; }
-.environment pre, .environment code, .environment dd { overflow-wrap: anywhere; }
-.environment .facts { grid-template-columns: auto minmax(0,1fr); gap: 8px 16px; }
-.environment #status { margin-top: 10px; color: var(--bad); }
-.environment .next-steps { padding-left: 1.5em; }
-.next-steps li { padding: 4px 0 12px 3px; }
-.next-steps li p { margin: 3px 0 7px; }
-.next-steps details { margin: 0; }
-.environment #access-result p { margin: 6px 0; }
+.environment label.toggle { display: flex; gap: 8px; align-items: center; margin-top: 18px; }
+.environment input:not([type=radio], [type=checkbox]), .environment select { width: 100%; max-width: 30rem; min-width: 0; padding: 9px 10px; font-weight: 400; }
+.environment input[type=checkbox], .environment .option-list input { width: 17px; height: 17px; margin: 2px 0 0; accent-color: var(--fg); }
+.environment .panel p { color: var(--muted); }
+.environment .panel > .ph-actions, .environment .setup-columns .ph-actions { margin: 22px 0 0; }
+.environment details { margin: 14px 0 0; }
+.environment pre, .environment code { overflow-wrap: anywhere; }
+.environment #status { max-width: 46rem; margin-top: 10px; color: var(--bad); }
+.environment #name-error { color: var(--bad); }
+.environment #name-fields { margin-bottom: 20px; }
+.environment #name-fields label:first-child { margin-top: 0; }
+.environment .choice-grid { margin: 0 0 4px; }
+.environment .choice-card { margin: 0; font-weight: 400; }
+.environment .choice-card .mark svg { width: 18px; height: 18px; }
+.choice-card [data-connection] { grid-column: 2; font-size: 12px; }
+.choice-card [data-connection]:empty { display: none; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.field-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 0 16px; max-width: 38rem; }
+#access-result { display: grid; gap: 8px; margin-top: 10px; }
+#access-result p { margin: 0; }
+#access-result .ph-actions { margin: 0; }
+
+/* A choice among a few options, each with a line saying what it means. */
+.option-list { display: grid; gap: 0; max-width: 34rem; margin: 20px 0 0; padding: 0; border: 0; }
+.option-list legend { padding: 0; margin: 0 0 6px; font-weight: 600; }
+.option-list .optional { margin-left: 6px; color: var(--muted); font-size: 12px; font-weight: 400; }
+.environment .option-list label { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 10px; margin: 0; padding: 9px 12px; border: 1px solid var(--line); border-bottom-width: 0; font-weight: 400; cursor: pointer; }
+.environment .option-list label:first-of-type { border-radius: 9px 9px 0 0; }
+.environment .option-list label:last-of-type { border-bottom-width: 1px; border-radius: 0 0 9px 9px; }
+.option-list label:has(:checked) { background: color-mix(in srgb, var(--fg) 5%, transparent); }
+.option-list label:has(:disabled) { color: var(--muted); cursor: default; }
+.option-list strong { display: block; font-weight: 600; }
+.option-list small { display: block; color: var(--muted); font-size: 13px; }
+
+.setup-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 22rem); gap: 28px 36px; align-items: start; }
+.outline-panel { position: sticky; top: 16px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+.environment .outline-panel h2 { margin: 0 0 12px; font-size: 15px; }
+.environment .outline-where { margin: -8px 0 6px; }
+.environment .save-note { margin: 18px 0 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; color: var(--fg); }
+#saved .plan-card { max-width: 46rem; }
+#saved .plan-head h2 { margin: 0; font-size: 20px; }
+
+@media (max-width: 820px) {
+  .setup-columns { grid-template-columns: 1fr; }
+  .outline-panel { position: static; order: 2; }
+}
+@media (max-width: 520px) {
+  .environment .progress { gap: 3px; font-size: 12px; }
+}

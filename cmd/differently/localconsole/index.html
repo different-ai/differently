@@ -7,17 +7,20 @@
 <link rel="stylesheet" href="/dashboard/style.css">
 <link rel="stylesheet" href="/dashboard/summary.css">
 <link rel="stylesheet" href="local.css">
+<link rel="stylesheet" href="cards.css">
+<link rel="stylesheet" href="console-cards.css">
 <link rel="stylesheet" href="stacks.css">
 </head>
-<body>
+<body class="console-pending">
 <aside class="rail">
   <a class="brand" href="#summary"><span class="brand-mark" aria-hidden="true"></span>Differently</a>
   <button type="button" id="menu-toggle" aria-controls="nav" aria-expanded="false" hidden>Menu</button>
-  <nav id="nav" aria-label="Administration" hidden><div id="menu-links"></div>
+  <nav id="nav" aria-label="Console" hidden><div id="menu-links"></div>
   </nav>
 </aside>
 <main>
   <div class="ask-bar" data-ask-bar>
+    <span class="brand tour-brand"><span class="brand-mark" aria-hidden="true"></span>Differently</span>
     <p class="crumb">Local console <span aria-hidden="true">/</span> <strong id="place">Summary</strong></p>
     <a class="ask-openwork" data-ask-screen="Summary" title="Open a draft question in OpenWork">Ask OpenWork</a>
   </div>
@@ -45,7 +48,7 @@
         </div>
         <div class="tour-copy">
           <h1 tabindex="-1">Choose your cloud</h1>
-          <p>Run sandboxes on your cluster, AWS, Azure, or Google Cloud. To switch, route new sandboxes to the new cloud and move stored data separately.</p>
+          <p>Choose your own cluster or plan one on AWS, Azure, or Google Cloud. When you move a service, plan how its data will move too.</p>
           <div class="tour-resources">
             <a href="https://different-ai.github.io/differently/docs/deploy/day-2/#move-an-installation-to-another-cloud" target="_blank" rel="noreferrer">Cloud migration guide</a>
           </div>
@@ -58,10 +61,6 @@
         <div class="tour-copy">
           <h1 tabindex="-1">Inspect the code and the plan</h1>
           <p>Differently is <a href="https://github.com/different-ai/differently" target="_blank" rel="noreferrer">fully open source</a> under Apache 2.0. You can host it yourself and review the generated Terraform or Helm files before deploying.</p>
-          <div class="tour-resources">
-            <a href="/environment.html">Plan an OpenWork environment</a>
-            <a href="#installation">Open infrastructure setup</a>
-          </div>
         </div>
       </div>
       <div class="tour-step" data-tour-step hidden>
@@ -72,7 +71,6 @@
           <h1 tabindex="-1">Deploy when you’re ready</h1>
           <p>Apply the files yourself, or use the GitHub Actions kit. It checks the Helm plan on pull requests. You start the rollout.</p>
           <div class="tour-resources">
-            <a href="/install.html">Prepare a Helm configuration</a>
             <a href="https://github.com/different-ai/differently/tree/pre-release/deploy/github-actions" target="_blank" rel="noreferrer">GitHub Actions setup</a>
           </div>
         </div>
@@ -84,56 +82,32 @@
         </div>
       </div>
     </div>
-    <div id="start-home">
-      <div class="start-home-heading">
-        <h1 id="start-title" tabindex="-1">Start here</h1>
-        <button type="button" class="tour-link" id="tour-replay">Replay tour</button>
-      </div>
-      <p class="start-intro">One API for your sandboxes. Run them on your own infrastructure and choose when a hosted provider can take work.</p>
-      <div class="start-trial">
-        <h2>Run your first sandbox</h2>
-        <p>Choose an execution pool, review where the sandbox will run, then launch it. On a fresh install, the local dev pool runs trusted commands directly on your machine without isolation.</p>
-        <div class="cloud-actions">
-          <a class="start-action" href="#launch">Launch sandbox <span aria-hidden="true">→</span></a>
-          <a href="/demos.html">Browse demos</a>
-        </div>
-        <p class="start-cli">Try it in the terminal <code>differently run -- echo hello</code></p>
-      </div>
-      <h2>Set up your environment</h2>
-      <ul class="start-options">
-        <li><a href="/environment.html">Plan an OpenWork environment</a><p>Choose a cluster, sandbox runtime, MySQL database and optional Redis cache. Save your plan and review what it takes to deploy.</p></li>
-        <li><a href="#machine">Discover what you can run</a><p>Read the tools, accounts and clusters visible through your existing CLI sign-ins. Discovery makes no cloud changes.</p></li>
-        <li><a href="#installation">Create or open a setup file</a><p>Describe your cluster targets in <code>differently.yaml</code> and preview the generated Terraform. You choose when to apply it.</p></li>
-        <li><a href="/install.html">Set up providers</a><p>Choose where the API lives and where sandboxes run. Review the Helm configuration, then export it or deploy it.</p></li>
-      </ul>
-      <h2>What else can you try?</h2>
-      <ul class="start-options">
-        <li><a href="https://different-ai.github.io/differently/docs/guides/workspaces/" target="_blank" rel="noreferrer">Keep files between sandboxes</a><p>A portable workspace restores a directory on another eligible pool. The workspace trial moved files between Azure and Google Cloud.</p></li>
-        <li><a href="#stacks">Configure an application</a><p>Run an application alongside your sandboxes from its Helm chart. The <a href="https://different-ai.github.io/differently/docs/guides/openwork/#deploy-den-with-the-product-cli" target="_blank" rel="noreferrer">OpenWork Den walkthrough</a> reached first sign-in on local Kubernetes with its web service, API and MySQL database.</p></li>
-      </ul>
-    </div>
   </section>
   <section id="summary" hidden></section>
+  <section id="projects" hidden></section>
   <section id="launch" hidden>
-    <h1>Launch sandbox</h1>
+    <a href="/dashboard/#sandboxes">← Sandboxes</a><h1>Create sandbox</h1>
     <ol class="launch-steps" aria-label="Launch progress"><li>Environment</li><li>Configuration</li><li>Review</li><li>Connect</li></ol>
     <div class="launch-panel"></div>
   </section>
   <section id="installation" hidden>
     <h1>Installation</h1>
-    <p class="tag">One <code>differently.yaml</code> holds everything this installation should be: its applications, cluster targets, execution pools and policies. It holds credential references only, so it is safe to commit. Generated output stays out of it.</p>
+    <p class="tag">Open or create a local setup file to review your infrastructure.</p>
     <div id="installation-body"><p class="tag">Reading…</p></div>
   </section>
   <section id="stacks" hidden>
-    <h1>Stacks</h1>
-    <p class="tag">A stack is an application deployed from a Helm chart. Choose where its services run and how to supply its database, cache, storage or credentials. Saving choices updates your setup file. Review shows the same changes as <code>differently diff</code>.</p>
+    <h1>Applications</h1>
+    <p class="tag">Configure an application, such as OpenWork, and review its Helm changes before deployment. The setup file calls each one a stack.</p>
     <div id="stacks-body"><p class="tag">Reading…</p></div>
   </section>
   <section id="setup-file" hidden>
   <h1>Setup file</h1>
-  <p class="tag">The pools, policies, templates and organizations this installation should have. Compare a local file with the server and choose which plan to apply.</p>
-  <div class="cloud-actions"><button type="button" id="refresh-setup">Look again</button>
-    <button type="button" id="export-setup">Download remote placement settings</button></div>
+  <p class="tag">Compare your local configuration with the server and review changes before applying.</p>
+  <div class="cloud-actions"><button type="button" id="refresh-setup">Refresh comparison</button>
+  </div>
+  <section id="setup"><p class="tag">Reading…</p></section>
+  <details class="setting-options"><summary>Export settings and Helm values</summary>
+  <button type="button" id="export-setup">Download remote placement settings</button>
   <p id="export-status" class="tag" role="status"></p>
   <details>
     <summary>Generate Kubernetes Helm values</summary>
@@ -143,20 +117,19 @@
     <button type="button" id="generate-helm">Download Helm values</button>
     <p id="helm-status" role="status"></p>
   </details>
-  <section id="setup"><p class="tag">Reading…</p></section>
-
+  </details>
   </section>
   <section id="cloud" class="cloud-page" hidden>
     <div class="ds-header"><div><h1>Cloud resources</h1><p>Read-only inventory from your Azure, AWS and Google Cloud CLI sign-ins. Scanning leaves your resources unchanged.</p></div>
       <button type="button" class="ds-refresh" id="cloud-scan">Refresh inventory</button></div>
     <p class="cloud-time" id="cloud-status" role="status"></p>
     <div id="inventory"></div>
-    <section class="ds-section"><h2>Configuration comparison</h2>
+    <details class="setting-options"><summary>Compare or export inventory</summary>
       <p class="ds-caption">Save the identified resources as a definition, or compare a definition with a fresh scan.</p>
       <div class="cloud-actions"><button type="button" id="cloud-export" disabled>Download definition</button>
         <button type="button" id="cloud-compare">Compare a file…</button><input type="file" accept=".json,application/json" id="cloud-file" hidden></div>
       <div id="cloud-diff" role="status"></div>
-    </section>
+    </details>
   </section>
   <section id="cloud-secrets" class="cloud-page" hidden>
     <div class="ds-header"><div><h1>Cloud secrets</h1><p>Publish one value to the environments that use it. Each selected destination receives a new version.</p></div></div>
@@ -188,21 +161,15 @@
   </section>
   <section id="machine" hidden>
   <h1>This machine</h1>
-  <p class="tag">Discovery reads through your existing CLI sign-ins to find tools and possible deployment targets. It does not provision resources.</p>
-  <button type="button" id="refresh-machine">Look again</button>
-  <section id="tools"><p class="tag">Looking at your tools…</p></section>
-
-  <h2>Tools Differently runs</h2>
-  <p class="tag">Differently creates cloud resources with OpenTofu or Terraform and deploys applications with Helm. It uses the ones installed here and never downloads them itself.</p>
-  <section id="prerequisites"></section>
-
-  <h2>Found</h2>
-  <section id="found"></section>
-
-  <h2>Possible from here</h2>
-  <section id="possible"></section>
-
-  <p><a href="#installation">Create or open a setup file</a> to preview Terraform for your cluster targets.</p>
+  <p class="tag">Find deployment targets using the tools already signed in on this machine.</p>
+  <button type="button" id="refresh-machine">Refresh discovery</button>
+  <h2>Available next steps</h2>
+  <section id="possible"><p class="tag">Checking available tools…</p></section>
+  <details class="setting-options"><summary>Discovered resources</summary><div id="found"></div></details>
+  <details class="setting-options"><summary>Installed tools and prerequisites</summary>
+    <section id="tools"></section>
+    <section id="prerequisites"></section>
+  </details>
   <details id="commands-box" hidden><summary class="tag">Commands that were run (all read-only)</summary><pre id="commands"></pre></details>
   </section>
 </main>

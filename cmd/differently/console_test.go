@@ -173,8 +173,14 @@ func TestLocalConsoleLetsInOnlyItsOwnSession(t *testing.T) {
 	if ck := seen["dly_local_session_"+port]; ck == nil || !ck.HttpOnly || ck.SameSite != http.SameSiteStrictMode || ck.Value != a.token {
 		t.Errorf("session cookie = %+v", ck)
 	}
-	if ck := seen["dly_local"]; ck == nil || ck.HttpOnly || ck.Value != port {
+	// The marker has the port in its name, as the session cookie does: every
+	// port of a host shares its cookies, and a second console must not take
+	// the first one's.
+	if ck := seen["dly_local_"+port]; ck == nil || ck.HttpOnly || ck.Value != "1" {
 		t.Errorf("marker cookie = %+v", ck)
+	}
+	if seen["dly_local"] != nil {
+		t.Error("a marker cookie every console on this machine would share")
 	}
 }
 
@@ -295,7 +301,8 @@ func TestLocalConsolePackagesStartTour(t *testing.T) {
 	a, base := startLocalConsole(t, settings{URL: "http://127.0.0.1:1"})
 	c := signedIn(t, a, base)
 	code, page := body(t)(c.Get(base + "/"))
-	if code != http.StatusOK || !strings.Contains(page, "Skip tour") || !strings.Contains(page, "Replay tour") {
+	_, menu := body(t)(c.Get(base + "/dashboard/navigation.js"))
+	if code != http.StatusOK || !strings.Contains(page, "Skip tour") || !strings.Contains(menu, "Replay tour") {
 		t.Fatal("Start here must let users skip and replay the tour")
 	}
 	for _, path := range []string{"/tour.js", "/tour-art.svg", "/local.js", "/local.css", "/install.html"} {
@@ -530,7 +537,7 @@ func TestSummaryCLIReportsResourcesWithoutOpeningABrowser(t *testing.T) {
 		case "/v1/me":
 			io.WriteString(w, `{"operator":true,"keyId":"key_1","scopes":["admin"]}`)
 		case "/v1/admin/pools":
-			io.WriteString(w, `{"items":[{"name":"lab","enabled":true,"draining":true,"active":2,"health":{"status":"healthy"},"config":{"private":"omit-me"},"capacity":{"bounded":true,"totalMemoryMiB":4096,"freeMemoryMiB":1024}}]}`)
+			io.WriteString(w, `{"items":[{"name":"lab","labels":{"cloud":"azure","internal":"omit-me"},"enabled":true,"draining":true,"active":2,"health":{"status":"healthy"},"config":{"private":"omit-me"},"capacity":{"bounded":true,"totalMemoryMiB":4096,"freeMemoryMiB":1024}}]}`)
 		default:
 			t.Errorf("unexpected summary request %s", r.URL.Path)
 			http.NotFound(w, r)
@@ -549,16 +556,16 @@ func TestSummaryCLIReportsResourcesWithoutOpeningABrowser(t *testing.T) {
 	var data struct {
 		Store string
 		Pools []struct {
-			Pool, Health string
-			Draining     bool
-			Active       int
-			Capacity     struct{ FreeMemoryMiB int }
+			Pool, Health, Cloud string
+			Draining            bool
+			Active              int
+			Capacity            struct{ FreeMemoryMiB int }
 		}
 	}
 	if err := json.Unmarshal([]byte(out.String()), &data); err != nil {
 		t.Fatal(err)
 	}
-	if data.Store != "ready" || len(data.Pools) != 1 || data.Pools[0].Pool != "lab" || !data.Pools[0].Draining || data.Pools[0].Health != "healthy" || data.Pools[0].Active != 2 || data.Pools[0].Capacity.FreeMemoryMiB != 1024 || strings.Contains(out.String(), "omit-me") || strings.Contains(out.String(), "server-key") {
+	if data.Store != "ready" || len(data.Pools) != 1 || data.Pools[0].Pool != "lab" || data.Pools[0].Cloud != "azure" || !data.Pools[0].Draining || data.Pools[0].Health != "healthy" || data.Pools[0].Active != 2 || data.Pools[0].Capacity.FreeMemoryMiB != 1024 || strings.Contains(out.String(), "omit-me") || strings.Contains(out.String(), "server-key") {
 		t.Fatalf("unexpected summary: %s", out.String())
 	}
 }

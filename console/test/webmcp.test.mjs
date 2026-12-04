@@ -6,7 +6,7 @@ import { registerScreenTools, screenReadings, statusReading, usageReading } from
 function dashboard() {
   const tools = new Map();
   const summary = {}, usage = {};
-  const active = {dataset: {page: 'summary'}, textContent: 'Summary'};
+  const active = {dataset: {page: 'summary'}, textContent: 'Summary', getClientRects: () => [1], closest: () => null};
   const nodes = new Map([
     ['[aria-current="page"][data-page]', active],
     ['.ds-results', summary], ['.ds-usage-results', usage],
@@ -115,12 +115,24 @@ test('an old usage request cannot replace the reading for the selected filters',
 test('a local deep link identifies the visible wizard even when its menu entry is absent', async () => {
   const {doc, tools, nodes} = dashboard();
   nodes.delete('[aria-current="page"][data-page]');
-  nodes.set('#place[data-page]', {dataset: {page: 'launch'}, textContent: 'Launch sandbox'});
+  nodes.set('#place[data-page]', {dataset: {page: 'launch'}, textContent: 'Create sandbox'});
   nodes.set('.launch-steps [aria-current="step"]', {textContent: 'Review'});
   await registerScreenTools(doc, 'Local console');
   const view = await tools.get('differently_current_view').execute({});
-  assert.equal(view.title, 'Launch sandbox');
+  assert.equal(view.title, 'Create sandbox');
   assert.equal(view.step, 'Review');
+});
+
+test('screen tools omit links in a closed group or a hidden sidebar', async () => {
+  const {doc, tools, active} = dashboard();
+  doc.querySelectorAll = () => [
+    active,
+    {...active, textContent: 'Installation', closest: () => ({open: false})},
+    {...active, textContent: 'API keys', getClientRects: () => []},
+  ];
+  await registerScreenTools(doc, 'Local console');
+  const view = await tools.get('differently_current_view').execute({});
+  assert.deepEqual(view.navigation, ['Summary']);
 });
 
 test('the local tour exposes its visible step until the user leaves the tour', async () => {

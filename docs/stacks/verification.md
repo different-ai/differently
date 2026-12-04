@@ -345,4 +345,4 @@ in the state and stay until deleted in the cloud's console.
   both pass. Its chart has not been changed to carry its own `stack.yaml`.
 - External Secrets Operator, removing a stack
   with `apply`, and changing a stack's ingress or registry sign-in from the
-  console's Stacks page (both are edited in the file).
+  console's Applications page (both are edited in the file).

@@ -3,9 +3,20 @@ import { client, entryPage, hasKey, mode, serverURL, session } from './connectio
 /** Runs on every console page: sends people without a connection or session to sign in, and shows where the console points. */
 export async function boot(): Promise<void> {
   const shell = document.getElementById('shell');
-  document.getElementById('menu-toggle')?.addEventListener('click', () => shell?.classList.toggle('open'));
+  const menu = document.getElementById('menu-toggle');
+  const setMenu = (open: boolean) => {
+    shell?.classList.toggle('open', open);
+    menu?.setAttribute('aria-expanded', String(open));
+  };
+  menu?.addEventListener('click', () => setMenu(!shell?.classList.contains('open')));
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && shell?.classList.contains('open')) {
+      setMenu(false);
+      menu?.focus();
+    }
+  });
   // The dimmed backdrop belongs to .shell itself, so a click on it closes the menu.
-  shell?.addEventListener('click', (e) => { if (e.target === shell) shell.classList.remove('open'); });
+  shell?.addEventListener('click', (e) => { if (e.target === shell) setMenu(false); });
   const chip = document.getElementById('connection');
   const label = chip?.querySelector('span:last-child');
   if (mode === 'server') {

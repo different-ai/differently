@@ -87,8 +87,8 @@ const views = {
       can("usage:read") ? call("GET", "/v1/usage?groupBy=sandbox").catch(() => null) : null,
     ]);
     const usageByID = new Map((usage?.lines || []).map((line) => [line.key, line]));
-    return `<h1>Sandboxes</h1>
-      <form id="exec-form"><input id="exec-id" placeholder="sandbox id" required><input id="exec-cmd" placeholder="command, e.g. uname -a" required><button>Run</button></form><pre id="exec-out" hidden></pre>
+    return `<div class="ds-header"><h1>Sandboxes</h1>${local && can("sandboxes:write") ? '<a class="ask-openwork" href="/#launch">Create sandbox</a>' : ""}</div>
+      <details class="view-options"><summary>Run a command in a sandbox</summary><form id="exec-form"><input id="exec-id" placeholder="sandbox id" required><input id="exec-cmd" placeholder="command, e.g. uname -a" required><button>Run</button></form><pre id="exec-out" hidden></pre></details>
       ${table(["ID", "Status", "Pool", "Trust", "Workspace", "Size", "Class", "Created", "vCPU hours", "Metadata", ""], sbx.items.map((s) => [
         `<code>${esc(s.id)}</code>`, status(s.status), esc(s.pool), esc(s.trust), `<code>${esc(s.workspaceId)}</code>`,
         `${s.resources.cpu} vCPU / ${s.resources.memoryMiB} MiB`, esc(s.classification), when(s.createdAt),
@@ -144,16 +144,16 @@ const views = {
       k.revoked ? "<span class='bad'>revoked</span>" : live(k) ? "<span class='ok'>active</span>" : "<span class='bad'>expired</span>",
       live(k) ? `<button data-rotate="${esc(k.id)}">Rotate</button> <button data-revoke="${esc(k.id)}">Revoke</button>` : ""]);
     return `<h1>API keys</h1>
-      <h2>Create a key</h2><p class="tag">A key can only hold scopes the signed-in key holds.</p>
+      <details class="view-options"><summary>Create a key</summary><p class="tag">A key can only hold scopes the signed-in key holds.</p>
       <form id="key-form"><input id="nk-name" placeholder="key name" required>
         ${orgs ? `<select id="nk-org" title="organization"><option value="">no organization (operator key)</option>${orgs.items.map((o) => `<option value="${esc(o.id)}">${esc(o.name)} (${esc(o.id)})</option>`).join("")}</select>` : ""}
         <input id="nk-project" placeholder="project id (optional)" value="${esc(me.projectId)}"${me.projectId ? " disabled" : ""}><input id="nk-ttl" type="number" min="1" step="1" placeholder="expires after hours (optional)">
-        <div class="checks">${SCOPES.filter(can).map((s) => `<label><input type="checkbox" name="scope" value="${s}"> ${s}</label>`).join("")}</div><button>Create key</button></form>
+        <div class="checks">${SCOPES.filter(can).map((s) => `<label><input type="checkbox" name="scope" value="${s}"> ${s}</label>`).join("")}</div><button>Create key</button></form></details>
       <h2>Keys</h2>${table(["Name", "ID", ...(orgs ? ["Org"] : []), "Project", "Scopes", "Created", "Expires", "Last used", "State", ""], rows)}`;
   },
   async pools() {
     const [pools, secrets] = await Promise.all([call("GET", "/v1/admin/pools"), call("GET", "/v1/admin/secrets")]);
-    return `<h1>Pools</h1>${table(["Pool", "Adapter", "Trust", "Enabled", "Draining", "Active", "Free CPU", "Health", ""], pools.items.map((p) => [esc(p.name), esc(p.adapter), esc(p.trust), p.enabled, p.draining, p.active,
+    return `<h1>Sandbox capacity</h1><p class="tag">Each pool is one configured place sandboxes can run: a provider, an account or cluster, and its limits.</p>${table(["Pool", "Adapter", "Trust", "Enabled", "Draining", "Active", "Free CPU", "Health", ""], pools.items.map((p) => [esc(p.name), esc(p.adapter), esc(p.trust), p.enabled, p.draining, p.active,
         p.capacity && p.capacity.bounded ? `${p.capacity.freeCPU}/${p.capacity.totalCPU}` : "provider", status(p.health && p.health.status),
         `<button data-drain="${esc(p.name)}" data-on="${p.draining}">${p.draining ? "Undrain" : "Drain"}</button>${p.enabled ? ` <button data-use="${esc(p.name)}">Use for new sandboxes</button>` : ""}`]))}
       <h2>Add provider</h2><p class="tag">The API key is sealed on the server as a stored credential and the pool refers to it by name; it is never shown again. Leave the key empty to reuse a stored credential.</p>
@@ -176,7 +176,7 @@ const views = {
     return `<h1>Trust report</h1><p>Telemetry: ${esc(t.telemetry)}. Global external placement: <strong>${esc(t.globalPolicy.external)}</strong>. Audit chain: ${t.auditChain.ok ? "<span class='ok'>intact</span>" : "<span class='bad'>broken</span>"}.</p>
       <h2>Pools and trust boundaries</h2>${table(["Pool", "Adapter", "Trust", "Endpoint", "Credential", "Approved for external work"], t.pools.map((p) => [esc(p.name), esc(p.adapter), esc(p.trust), `<code>${esc(p.endpoint)}</code>`, `<code>${esc(p.credentialRef)}</code>`, p.trust === "external" ? (p.approvedForExternalPlacement ? "<span class='warn'>yes</span>" : "no") : "—"]))}
       <h2>Recent external placements</h2>${table(["Sandbox", "Org", "Pool", "Class", "Created by", "Why"], (t.recentExternalPlacements || []).map((p) => [`<code>${esc(p.sandboxId)}</code>`, esc(p.orgId), esc(p.pool), esc(p.classification), esc(p.createdBy), esc(p.reason)]))}
-      <h2>What Differently cannot prove</h2><ul>${t.limitations.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>`;
+      <details class="view-options"><summary>Limits of this report</summary><ul>${t.limitations.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></details>`;
   },
 };
 
@@ -343,10 +343,12 @@ $("#logout").addEventListener("click", () => { try { sessionStorage.removeItem("
 window.addEventListener("hashchange", render);
 
 // Behind `differently console` the server on this machine adds the key to
-// every call and says so with a cookie naming its port, so there is no key
+// every call and says so with a cookie named for its port, so there is no key
 // to ask for here, no sign-out, and a way back to that server's own page.
-const local = document.cookie.split("; ").includes("dly_local=" + location.port);
+const local = document.cookie.split("; ").includes("dly_local_" + location.port + "=1");
 const navigation = createNavigation(local);
+// Inside the local console these pages are part of it, and say so.
+if (local) $("#crumb-root").innerHTML = '<a href="/#summary">Local console</a>';
 async function boot() {
   if (!key() && !local) { $("#login").hidden = false; return; }
   try { me = await call("GET", "/v1/me"); } catch (e) { $("#login").hidden = false; $("#login-error").textContent = e.message; return; }

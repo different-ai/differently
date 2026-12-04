@@ -24,7 +24,7 @@ const base = import.meta.env.BASE_URL;
       <Sidebar active={active} />
       <div class="main">
         <div class="topbar" data-ask-bar>
-          <button class="btn ghost icon-btn menu-toggle" type="button" id="menu-toggle" aria-label="Open menu"><Icon name="menu" /></button>
+          <button class="btn ghost icon-btn menu-toggle" type="button" id="menu-toggle" aria-label="Navigation menu" aria-controls="sidebar" aria-expanded="false"><Icon name="menu" /></button>
           <span class="crumb">{title}</span>
           <span class="spacer"></span>
           <AskOpenWork screen={title} />

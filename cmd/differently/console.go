@@ -42,8 +42,11 @@ const (
 	// localSessionCookie, with the port added, holds the session token;
 	// scripts cannot read it.
 	localSessionCookie = "dly_local_session"
-	// localMarkerCookie tells the dashboard's script that the server in front
-	// of it adds the key, so it must not ask for one. Its value is the port.
+	// localMarkerCookie, with the port added, tells the dashboard's script
+	// that the server in front of it adds the key, so it must not ask for one.
+	// A name of its own per port: with one shared name, a second console on
+	// this machine replaced the first one's cookie, and the first then asked
+	// for a key.
 	localMarkerCookie = "dly_local"
 )
 
@@ -56,6 +59,8 @@ type serverStatus struct {
 	Installation  string       `json:"installation,omitempty"`
 	HasKey        bool         `json:"hasKey"`
 	Authenticated bool         `json:"authenticated"`
+	Operator      bool         `json:"operator,omitempty"`
+	ProjectID     string       `json:"projectId,omitempty"`
 	KeyID         string       `json:"keyId,omitempty"`
 	Scopes        []string     `json:"scopes,omitempty"`
 	Problem       string       `json:"problem,omitempty"`
@@ -65,6 +70,7 @@ type serverStatus struct {
 }
 
 type serverPool struct {
+	Cloud          string            `json:"cloud,omitempty"`
 	Pool           string            `json:"pool"`
 	Trust          string            `json:"trust"`
 	Health         string            `json:"health"`
@@ -81,9 +87,11 @@ type serverPool struct {
 
 // localConsole serves the local console for one run of `differently console`.
 type localConsole struct {
-	install *installWizardSession
-	run     context.Context
-	applyMu sync.Mutex // serialize review and execution across local browser tabs
+	parentSession *installWizardSession
+	managedPlan   installPlan
+	install       *installWizardSession
+	run           context.Context
+	applyMu       sync.Mutex // serialize review and execution across local browser tabs
 	// token is this run's secret. The address the command prints carries it
 	// once; after that a cookie does.
 	token string
@@ -133,6 +141,9 @@ func (a *localConsole) handler() http.Handler {
 	pages, _ := fs.Sub(localConsoleFiles, "localconsole")
 	mux.Handle("/", getOnly(secureHeaders(http.FileServerFS(pages))))
 	mux.Handle("/dashboard/", getOnly(http.StripPrefix("/dashboard/", dashboard.Handler())))
+	mux.HandleFunc("GET /local/connections", func(w http.ResponseWriter, r *http.Request) {
+		writeLocalJSON(w, summaryCLIConnections(r.Context()))
+	})
 	mux.HandleFunc("GET /local/discover", func(w http.ResponseWriter, r *http.Request) {
 		writeLocalJSON(w, discover(r.Context()))
 	})
@@ -142,6 +153,7 @@ func (a *localConsole) handler() http.Handler {
 	localCloudRoutes(mux)
 	a.installationRoutes(mux)
 	a.environmentRoutes(mux)
+	a.projectRoutes(mux)
 	a.stackRoutes(mux)
 	a.installRoutes(mux)
 	a.toolRoutes(mux)
@@ -205,13 +217,15 @@ func (a *localConsole) guard(next http.Handler) http.Handler {
 				return
 			}
 			http.SetCookie(w, &http.Cookie{Name: a.sessionCookie(), Value: a.token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
-			http.SetCookie(w, &http.Cookie{Name: localMarkerCookie, Value: a.port, Path: "/", SameSite: http.SameSiteStrictMode})
+			http.SetCookie(w, &http.Cookie{Name: a.markerCookie(), Value: "1", Path: "/", SameSite: http.SameSiteStrictMode})
 			// Redirect so the token leaves the address bar and the history.
 			w.Header().Set("Cache-Control", "no-store")
 			next := "/"
 			switch r.URL.Query().Get("wizard") {
 			case "start":
 				next = "/#start"
+			case "summary":
+				next = "/#summary"
 			case "install":
 				next = "/install.html"
 			case "demos":
@@ -230,6 +244,7 @@ func (a *localConsole) guard(next http.Handler) http.Handler {
 }
 
 func (a *localConsole) sessionCookie() string { return localSessionCookie + "_" + a.port }
+func (a *localConsole) markerCookie() string  { return localMarkerCookie + "_" + a.port }
 
 func (a *localConsole) isToken(s string) bool {
 	return subtle.ConstantTimeCompare([]byte(s), []byte(a.token)) == 1
@@ -291,9 +306,10 @@ func readDeployment(ctx context.Context, upstream settings) serverStatus {
 		return st
 	}
 	var me struct {
-		Operator bool     `json:"operator"`
-		KeyID    string   `json:"keyId"`
-		Scopes   []string `json:"scopes"`
+		ProjectID string   `json:"projectId"`
+		Operator  bool     `json:"operator"`
+		KeyID     string   `json:"keyId"`
+		Scopes    []string `json:"scopes"`
 	}
 	if err := c.Do(ctx, "GET", "/v1/me", nil, &me); err != nil {
 		if api.IsCode(err, api.CodeUnauthenticated) {
@@ -303,7 +319,8 @@ func readDeployment(ctx context.Context, upstream settings) serverStatus {
 		}
 		return st
 	}
-	st.Authenticated, st.KeyID, st.Scopes = true, me.KeyID, me.Scopes
+	st.ProjectID = me.ProjectID
+	st.Authenticated, st.KeyID, st.Scopes, st.Operator = true, me.KeyID, me.Scopes, me.Operator
 	if me.Operator {
 		var list api.List[api.Pool]
 		if err := c.Do(ctx, "GET", "/v1/admin/pools", nil, &list); err != nil || list.Items == nil {
@@ -312,7 +329,7 @@ func readDeployment(ctx context.Context, upstream settings) serverStatus {
 		}
 		for _, p := range list.Items {
 			row := serverPool{
-				Pool: p.Name, Adapter: p.Adapter, Region: p.Region, Trust: p.Trust,
+				Pool: p.Name, Adapter: p.Adapter, Region: p.Region, Trust: p.Trust, Cloud: p.Labels["cloud"],
 				Enabled: p.Enabled && !p.Draining, Draining: p.Enabled && p.Draining,
 				Active: &p.Active, MaxConcurrency: p.MaxConcurrency,
 				Capacity: p.Capacity, CostModel: &p.CostModel, Health: "unknown",
@@ -370,12 +387,10 @@ func consoleCmd() *cobra.Command {
 		Use:   "console",
 		Short: "Open the local console in your browser",
 		Long: `Opens the local console on this machine, using the CLI's connection and key.
-With no setup file, Start here lets you launch your first sandbox, explore
-demos and choose where future sandboxes run. You can also discover cluster
-targets, create a differently.yaml or configure an application from its chart.
-Use --start to open that screen again. With a setup file open, the default is
-the installation summary. With -o json, the command prints one status snapshot
-and exits.
+The first visit opens a short, skippable tour. The console then opens on the
+installation summary, where you can launch a sandbox or plan an environment.
+Use --start to replay the tour. With -o json, the command prints one status
+snapshot and exits.
 
 Discovery uses your existing CLI sign-ins and only reads. The Installation
 page previews the Terraform files for your cluster targets. The provider
@@ -449,7 +464,7 @@ For a terminal-only status check, use "differently console -o json".`,
 	}
 	cmd.Flags().IntVar(&port, "port", 7878, "port on 127.0.0.1 (0 picks a free one)")
 	cmd.Flags().BoolVar(&noOpen, "no-open", false, "print the address without opening a browser")
-	cmd.Flags().BoolVar(&start, "start", false, "open Start here to explore sandboxes, cloud discovery and setup")
+	cmd.Flags().BoolVar(&start, "start", false, "open the onboarding tour from the first step")
 	cmd.Flags().BoolVar(&demos, "demos", false, "open the post-install demo launcher")
 	cmd.MarkFlagsMutuallyExclusive("start", "demos")
 	cmd.Flags().StringVarP(&file, "file", "f", defaultApplyFile, "the setup file the page shows and can apply (default: the installation's differently.yaml)")

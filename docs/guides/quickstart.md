@@ -64,21 +64,18 @@ differently console
 The local console opens in your browser, with a local server running until you
 stop the command with Ctrl-C. Dev mode keeps its resources in memory.
 
-If your CLI lists `--start` in `differently console --help`, a fresh install
-opens on **Start here**. Follow the four-step tour or choose **Skip tour** to
-go straight to setup. Return with `differently console --start` and select
-**Replay tour** to see it again.
-**Launch sandbox** takes you to pool selection and a placement review.
-**Browse demos** shows which examples your installation can run.
+On your first visit, finish the four-step tour or choose **Skip tour** to open
+**Summary**. It lists the sandbox providers visible to your key. For your first
+provider, select its card under **Cloud or cluster** or **Sandbox runtime** to open setup.
+After deploying from provider setup, **Open provider summary** connects to the
+deployed server. Choose **Sandboxes → Create sandbox** to select a pool and review placement.
+Under **Help**, **Try a sandbox** shows runnable examples and **Replay tour**
+returns to the first card. You can also run `differently console --start`.
 
-**Discover what you can run** reads your existing cloud sign-ins.
-**Create or open a setup file** lets you inspect the generated cluster
-Terraform, and **Set up providers** lets you review and export Helm
-configuration. Provisioning resources is a separate action.
-
-For another use of the same tools, choose **Configure an application** to
-review a Helm chart and its data services. The [OpenWork Den example](openwork.md#deploy-den-with-the-product-cli)
-ran through first sign-in on a local Kubernetes cluster.
+Under **Infrastructure**, choose **Set up providers** to review and export Helm
+configuration. Under **Resources**, choose **Applications** to configure an application such as [OpenWork Den](openwork.md#deploy-den-with-the-product-cli). Under **Settings**,
+choose **Installation** to open a setup file and preview cluster Terraform.
+**Infrastructure → This machine** discovers targets through your existing CLI sign-ins.
 
 To keep a server running on its own, for other terminals, the SDKs or
 `differently run --keep`, start it yourself and leave it running:
@@ -95,7 +92,7 @@ The server also serves the installation summary at
 ## Launch a sandbox interactively
 
 With the v0.1.0-rc.2 CLI and server, run `differently sandbox launch` in a
-terminal, or run `differently console` and select **Launch sandbox**.
+terminal, or run `differently console` and select **Sandboxes → Create sandbox**.
 
 1. Pick a project and an execution pool. Each pool shows its adapter, trust,
    region when reported, and health. Azure and GCP appear here through pools

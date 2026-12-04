@@ -1,3 +1,5 @@
+import { deploymentCounts, setupStep } from "./ask-openwork.js";
+
 // Keep the reading with the result panel that displayed it. Replacing the panel
 // (navigation or remount) drops its reading, including any late completion.
 export const screenReadings = new WeakMap();
@@ -54,8 +56,8 @@ export function usageReading(report, periodHours, groupBy, at) {
 }
 
 function currentView(doc, surface) {
-  const active = doc.querySelector('[aria-current="page"][data-page]') ||
-    (surface === "Local console" && doc.querySelector("#place[data-page]"));
+  const active = (surface === "Local console" && doc.querySelector("#place[data-page]")) ||
+    doc.querySelector('[aria-current="page"][data-page]');
   const entry = doc.querySelector("[data-webmcp-entry]")?.dataset.webmcpEntry;
   if (entry || doc.querySelector("#login")?.hidden === false) {
     return {surface, state: "signed_out", title: entry || "Sign in"};
@@ -67,12 +69,18 @@ function currentView(doc, surface) {
   const page = active.dataset.page === "home" ? "summary" : active.dataset.page;
   const view = {
     surface, page, title: active.textContent.trim(), state: "ready",
-    navigation: Array.from(doc.querySelectorAll("nav a[data-page], .sidebar-foot a[data-page]"), a => a.textContent.trim()),
+    navigation: Array.from(doc.querySelectorAll("nav a[data-page], .sidebar-foot a[data-page]"))
+      .filter(a => a.getClientRects().length && !a.closest("details:not([open])"))
+      .map(a => a.textContent.trim()),
   };
   const description = doc.querySelector("[data-screen-description]");
   if (description) view.description = description.textContent.trim();
   // Only fixed control labels and panel visibility. Forms, messages, commands
   // and connection panels can contain private data even when they are visible.
+  if (page === "summary") {
+    const counts = deploymentCounts("Summary", doc);
+    if (counts) view.deployment = counts;
+  }
   if (page === "start") {
     const current = doc.querySelector("#start-tour:not([hidden]) [data-tour-step]:not([hidden]) h1");
     if (current) view.step = current.textContent.trim();
@@ -81,8 +89,10 @@ function currentView(doc, surface) {
   if (page === "install") {
     if (doc.querySelector("#connection-ready")?.hidden === false) view.step = "Deployment ready";
     else if (doc.querySelector("#review-card")?.hidden === false) view.step = "Review installation";
-    else view.step = "Set up providers";
+    else view.step = setupStep(doc) || "Set up providers";
   }
+  // Project setup is reached from Projects and keeps that place in the menu.
+  if (page === "projects" && setupStep(doc)) view.step = setupStep(doc);
   if (page === "demos") view.step = doc.querySelector("#demo-result")?.hidden === false ? "Demo details" : "Gallery";
   if (page === "sandboxes") view.filter = doc.querySelector('#filter [aria-pressed="true"]')?.textContent.trim();
   return view;

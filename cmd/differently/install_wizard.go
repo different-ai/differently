@@ -191,7 +191,7 @@ func installCloudHost(ctx context.Context, cloud string, selected installCloudSe
 		if cloud == "gcp" {
 			kubeContext = strings.Join([]string{"gke", host.Account, cluster.Location, cluster.Name}, "_")
 		} else if !slices.Contains(contexts, kubeContext) && slices.Contains(contexts, cluster.Name+"-azure") {
-			// The environment planner's AKS target uses cloud apply's alias.
+			// Project setup's AKS target uses cloud apply's alias.
 			// Verify its endpoint against the subscription below, as for the default name.
 			kubeContext = cluster.Name + "-azure"
 		}

@@ -10,14 +10,15 @@ const href = (h: string) => (h.startsWith('http') ? h : base + h);
 <aside class="sidebar" id="sidebar">
   <a class="brand" href={base}><Fragment set:html={logo} />Differently</a>
   <nav class="nav" aria-label="Console">
-    {nav.map((g) => (
-      <div class={g.label ? 'nav-group' : ''}>
-        {g.label && <div class="nav-label">{g.label}</div>}
+    {nav.map((g) => {
+      const Group = g.label ? 'details' : 'div';
+      return <Group class={g.label ? 'nav-group' : 'nav-primary'} name={g.label ? 'console-menu' : undefined} open={g.label && g.items.some(i => i.id === active)}>
+        {g.label && <summary>{g.label}</summary>}
         {g.items.map((i) => (
           <a data-page={i.id} href={href(i.href)} aria-current={i.id === active ? 'page' : undefined}><Icon name={i.icon} />{i.label}</a>
         ))}
-      </div>
-    ))}
+      </Group>;
+    })}
   </nav>
   <div class="sidebar-foot nav">
     {footerNav.map((i) => (

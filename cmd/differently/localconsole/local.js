@@ -1,15 +1,17 @@
-import { mountSummary, withUsage } from "/dashboard/summary.js";
+import { withUsage } from "/dashboard/summary.js";
 import { createNavigation } from "/dashboard/navigation.js";
 import { launchWizard } from "./launch.js";
 import { cloudAdmin } from "./cloud.js";
 import { installationPage } from "./installation.js";
-import { mountStartTour } from "./tour.js";
+import { openProjects } from "./projects.js";
+import { mountHome } from "./home.js";
+import { mountStartTour, tourDismissed } from "./tour.js";
 import { stacksPage } from "./stacks.js";
 import { registerScreenTools } from "/dashboard/webmcp.js";
 
 registerScreenTools(document, "Local console");
 const navigation = createNavigation(true);
-let page = "summary";
+let page;
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
@@ -62,8 +64,7 @@ function showSetup(s, note) {
   }
   if (!s.exists && !s.problem) {
     box.innerHTML = `<div class="notice"><strong>No setup file here.</strong> ${file} does not exist.</div>
-      <p class="tag">You can inspect <a href="#cloud">Cloud resources</a> without a file. To define what the server should have, create a setup file and select “Look again”. Start <code>differently console</code> in the directory that holds it, or name it with <code>-f</code>.
-      <a href="https://different-ai.github.io/differently/docs/guides/setup-file/" target="_blank" rel="noreferrer">What goes in it</a></p>`;
+      <p><a href="#installation">Open or create a setup file</a></p>`;
     return;
   }
   if (s.problem) {
@@ -97,8 +98,7 @@ async function applySetup(plan) {
   if (out.setup) showSetup(out.setup, note); else { await setup(); $("#setup").insertAdjacentHTML("afterbegin", note); }
 }
 
-async function snapshot() {
-  const s = await get("/local/server");
+function snapshot(s) {
   navigation.update(s.authenticated ? s.scopes || [] : []);
   navigation.select(page);
   if (!s.reachable) s.problem = `No server answered at ${s.url}. For a local trial, start differently-server --dev and refresh.`;
@@ -106,29 +106,59 @@ async function snapshot() {
   return withUsage(s, () => get("/v1/usage?groupBy=pool"));
 }
 
-mountStartTour($("#start"));
-const wizard = launchWizard($("#launch"));
+const startTour = mountStartTour($("#start"), () => navigation.select("start"));
+const launchTemplate = $("#launch").cloneNode(true);
+let wizard, wizardProject, home;
+function openLaunch(project, fromProject) {
+  if (!wizard || wizardProject !== project) {
+    const section = launchTemplate.cloneNode(true);
+    section.hidden = false;
+    $("#launch").replaceWith(section);
+    wizardProject = project;
+    wizard = launchWizard(section, project);
+  }
+  wizard.open(fromProject);
+}
 const cloud = cloudAdmin({ table, esc });
 const installations = installationPage({ table, esc });
 const stacks = stacksPage({ esc });
 function navigate() {
-  const pages = { start: "Start here", summary: "Summary", launch: "Launch sandbox", installation: "Installation", stacks: "Stacks", "setup-file": "Setup file", machine: "This machine", cloud: "Cloud resources", "cloud-secrets": "Cloud secrets" };
-  const hash = location.hash.slice(1);
+  const pages = { start: "Start here", summary: "Summary", projects: "Projects", launch: "Create sandbox", installation: "Installation", stacks: "Applications", "setup-file": "Setup file", machine: "This machine", cloud: "Cloud resources", "cloud-secrets": "Cloud secrets" };
+  if (!location.hash) history.replaceState(null, "", tourDismissed() ? "#summary" : "#start");
+  const [hash, search] = location.hash.slice(1).split("?");
+  const query = new URLSearchParams(search);
+  const previous = page;
   page = Object.hasOwn(pages, hash) ? hash : "summary";
+  const touring = page === "start";
+  document.body.classList.toggle("is-touring", touring);
+  $(".rail").hidden = touring;
+  $("#start-tour").hidden = !touring;
+  document.body.classList.remove("console-pending");
   $("#place").dataset.page = page;
   $("#place").textContent = pages[page];
   for (const id of Object.keys(pages)) {
     $("#" + id).hidden = id !== page;
   }
+  if (page !== "cloud-secrets") cloud.clearValue();
+  if (touring) {
+    startTour();
+    return;
+  }
   navigation.select(page);
-  if (page === "summary") mountSummary($("#summary"), snapshot);
+  if (page === "summary") {
+    if (home) home(); else home = mountHome($("#summary"), snapshot);
+  }
+  if (previous && previous !== page) {
+    const heading = $("#" + page + " h1");
+    if (heading) { heading.tabIndex = -1; heading.focus(); }
+  }
   if (page === "setup-file") setup();
   if (page === "installation") installations.open();
   if (page === "stacks") stacks.open();
   if (page === "machine") machine();
-  if (page === "launch") wizard.open();
+  if (page === "projects") openProjects($("#projects"), query);
+  if (page === "launch") openLaunch(query.get("project"), previous === "projects");
   if (page === "cloud") cloud.open();
-  if (page !== "cloud-secrets") cloud.clearValue();
 }
 $("#export-setup").addEventListener("click", async () => {
   const button = $("#export-setup");
@@ -175,16 +205,7 @@ $("#refresh-setup").addEventListener("click", setup);
 $("#refresh-machine").addEventListener("click", machine);
 navigation.update([]);
 window.addEventListener("hashchange", navigate);
-async function openConsole() {
-  if (!location.hash) {
-    const open = await installations.hasInstallation();
-    // A user may have selected a destination while the file lookup was in flight.
-    if (location.hash) return;
-    if (!open) history.replaceState(null, "", "#start");
-  }
-  navigate();
-  if (page !== "summary") {
-    get("/v1/me").then(me => { navigation.update(me.scopes || []); navigation.select(page); }).catch(() => {});
-  }
+navigate();
+if (page !== "summary" && page !== "start") {
+  get("/v1/me").then(me => { navigation.update(me.scopes || []); navigation.select(page); }).catch(() => {});
 }
-openConsole();

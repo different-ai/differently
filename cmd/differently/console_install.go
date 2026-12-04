@@ -31,7 +31,21 @@ type installJob struct {
 	Error  string   `json:"error,omitempty"`
 }
 
+type deployedProvider struct {
+	Name    string `json:"name"`
+	Host    string `json:"host"`
+	Runtime string `json:"runtime"`
+	Storage string `json:"storage"`
+}
+
+func providerReceipt(plan installPlan) *deployedProvider {
+	return &deployedProvider{plan.Request.Name, plan.Request.Cloud, plan.Runtime, plan.Storage}
+}
+
 type installWizardSession struct {
+	ready          *installPlan
+	completedPlans map[string]*completedInstall
+
 	ctx          context.Context
 	mu           sync.Mutex
 	job          installJob
@@ -40,6 +54,18 @@ type installWizardSession struct {
 	management   map[string]installManagement
 	connections  map[string]installConnection
 	connectionMu sync.Mutex
+}
+
+type completedInstall struct {
+	plan              installPlan
+	installation      *installation
+	openWorkNamespace string
+}
+
+func (s *installWizardSession) completed(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.completedPlans[id] != nil
 }
 
 type installManagement struct {
@@ -88,8 +114,41 @@ func reviewedInstallAction(w http.ResponseWriter, r *http.Request) (installActio
 func (a *localConsole) installRoutes(mux *http.ServeMux) {
 	state := a.install
 	if state == nil {
-		state = &installWizardSession{ctx: context.Background(), management: map[string]installManagement{}}
+		ctx := a.run
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		state = &installWizardSession{ctx: ctx, management: map[string]installManagement{}}
+		a.install = state
 	}
+	mux.HandleFunc("GET /local/install/deployment", func(w http.ResponseWriter, r *http.Request) {
+		var current *deployedProvider
+		if a.parentSession != nil && a.parentSession.completed(a.managedPlan.ID) {
+			current = providerReceipt(a.managedPlan)
+		}
+		state.mu.Lock()
+		defer state.mu.Unlock()
+		var latest *deployedProvider
+		if state.ready != nil {
+			latest = providerReceipt(*state.ready)
+		}
+		writeLocalJSON(w, map[string]any{"current": current, "latest": latest})
+	})
+	mux.HandleFunc("POST /local/install/open-deployment", func(w http.ResponseWriter, r *http.Request) {
+		state.mu.Lock()
+		plan := state.ready
+		state.mu.Unlock()
+		if plan == nil {
+			installReply(w, 409, fmt.Errorf("no successful deployment in this setup session"))
+			return
+		}
+		m, err := state.manage(r.Context(), *plan, a)
+		if err != nil {
+			installReply(w, 409, err)
+			return
+		}
+		writeLocalJSON(w, map[string]string{"url": m.URL})
+	})
 	state.openWorkRoutes(mux)
 	state.fixRoutes(mux)
 	mux.HandleFunc("GET /local/install/status", func(w http.ResponseWriter, r *http.Request) {
@@ -169,6 +228,7 @@ func (a *localConsole) installRoutes(mux *http.ServeMux) {
 			installReply(w, 409, fmt.Errorf("an installation is running"))
 			return
 		}
+		inst := a.currentInstallation()
 		state.job = installJob{PlanID: plan.ID, Status: "running", Steps: []string{"Started reviewed plan"}}
 		state.mu.Unlock()
 		go func() {
@@ -184,6 +244,12 @@ func (a *localConsole) installRoutes(mux *http.ServeMux) {
 			state.job.Status = "ready"
 			if err != nil {
 				state.job.Status, state.job.Error = "failed", err.Error()
+			} else {
+				if state.completedPlans == nil {
+					state.completedPlans = make(map[string]*completedInstall)
+				}
+				state.completedPlans[plan.ID] = &completedInstall{plan: plan, installation: inst}
+				state.ready = &plan
 			}
 		}()
 		writeLocalJSON(w, map[string]bool{"started": true})
@@ -194,7 +260,7 @@ func (a *localConsole) installRoutes(mux *http.ServeMux) {
 			installReply(w, 409, err)
 			return
 		}
-		management, err := state.manage(r.Context(), plan, a.connection())
+		management, err := state.manage(r.Context(), plan, a)
 		if err != nil {
 			installReply(w, 409, err)
 			return
@@ -220,7 +286,7 @@ func (a *localConsole) installRoutes(mux *http.ServeMux) {
 			writeLocalJSON(w, saved)
 			return
 		}
-		management, err := state.manage(r.Context(), plan, a.connection())
+		management, err := state.manage(r.Context(), plan, a)
 		if err != nil {
 			installReply(w, 409, err)
 			return
@@ -242,7 +308,7 @@ func (a *localConsole) installRoutes(mux *http.ServeMux) {
 			installReply(w, 409, err)
 			return
 		}
-		management, err := state.manage(r.Context(), plan, a.connection())
+		management, err := state.manage(r.Context(), plan, a)
 		if err != nil {
 			installReply(w, 409, err)
 			return
@@ -258,13 +324,13 @@ func (a *localConsole) installRoutes(mux *http.ServeMux) {
 	})
 }
 
-func (s *installWizardSession) manage(ctx context.Context, plan installPlan, configured settings) (installManagement, error) {
+func (s *installWizardSession) manage(ctx context.Context, plan installPlan, parent *localConsole) (installManagement, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if existing, ok := s.management[plan.ID]; ok {
 		return existing, nil
 	}
-	connection := configured
+	connection := parent.connection()
 	if plan.Request.Cloud != "existing" {
 		var err error
 		connection, err = forwardInstalled(ctx, s.ctx, plan.Request)
@@ -284,15 +350,19 @@ func (s *installWizardSession) manage(ctx context.Context, plan installPlan, con
 		_ = listener.Close()
 		return installManagement{}, err
 	}
-	child.setupFile = configuredSetupFile()
+	child.setupFile = parent.setupFile
+	child.parentSession, child.managedPlan = s, plan
+	if done := s.completedPlans[plan.ID]; done != nil {
+		if done.installation != nil {
+			child.setInstallation(*done.installation)
+		}
+	} else if inst := parent.currentInstallation(); inst != nil {
+		child.setInstallation(*inst)
+	}
 	go func() { _ = serveLocalConsole(s.ctx, listener, child) }()
 	result := installManagement{URL: "http://" + listener.Addr().String() + "/?token=" + child.token, Connection: connection}
 	s.management[plan.ID] = result
 	return result, nil
-}
-
-func configuredSetupFile() string {
-	return "differently.yaml"
 }
 
 func forwardInstalled(ctx, owner context.Context, p installRequest) (settings, error) {
@@ -434,7 +504,11 @@ func serveInstallWizard(cmd *cobra.Command, noOpen bool) error {
 		_ = listener.Close()
 		return err
 	}
-	admin.setupFile = configuredSetupFile()
+	if inst, err := resolveInstallation(); err == nil {
+		if _, err := os.Stat(inst.File); err == nil {
+			admin.setInstallation(inst)
+		}
+	}
 	admin.install = &installWizardSession{ctx: ctx, management: map[string]installManagement{}}
 	address := "http://" + listener.Addr().String() + "/?wizard=install&token=" + admin.token
 	fmt.Fprintln(cmd.OutOrStdout(), address)

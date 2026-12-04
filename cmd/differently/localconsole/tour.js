@@ -2,9 +2,12 @@
 // It contains only the dismissal flag and never enters the installation file.
 const dismissed = "dly_console_tour=done";
 
-export function mountStartTour(start) {
+export function tourDismissed() {
+  try { return document.cookie.split(";").some(cookie => cookie.trim() === dismissed); } catch { return false; }
+}
+
+export function mountStartTour(start, onStep) {
   const tour = start.querySelector("#start-tour");
-  const home = start.querySelector("#start-home");
   const steps = [...tour.querySelectorAll("[data-tour-step]")];
   const position = tour.querySelector("#tour-position");
   const progress = tour.querySelector("#tour-progress");
@@ -19,21 +22,14 @@ export function mountStartTour(start) {
     progress.max = steps.length;
     progress.value = index + 1;
     back.hidden = index === 0;
-    next.textContent = index === steps.length - 1 ? "Get started" : "Next";
+    next.textContent = index === steps.length - 1 ? "Open console" : "Next";
+    onStep();
     if (focus) steps[index].querySelector("h1").focus();
   }
 
-  function open(focus) {
-    home.hidden = true;
-    tour.hidden = false;
-    showStep(0, focus);
-  }
-
   function finish() {
-    tour.hidden = true;
-    home.hidden = false;
-    home.querySelector("h1").focus();
     try { document.cookie = dismissed + "; Path=/; Max-Age=31536000; SameSite=Strict"; } catch {}
+    location.replace("#summary");
   }
 
   tour.querySelector("#tour-skip").addEventListener("click", finish);
@@ -42,12 +38,9 @@ export function mountStartTour(start) {
     if (index === steps.length - 1) finish();
     else showStep(index + 1);
   });
-  start.querySelector("#tour-replay").addEventListener("click", () => open(true));
   tour.addEventListener("keydown", event => {
     if (event.key === "Escape") finish();
   });
 
-  let seen = false;
-  try { seen = document.cookie.split(";").some(cookie => cookie.trim() === dismissed); } catch {}
-  if (!seen) open(false);
+  return () => showStep(0);
 }
