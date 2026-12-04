@@ -276,14 +276,20 @@ func (a *localConsole) projectRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /local/projects/plans", func(w http.ResponseWriter, r *http.Request) {
 		writeLocalJSON(w, a.planList(r.Context()))
 	})
-	// Only a plan the list above shows can be observed or opened: the page
-	// names a file, and the server checks it is one of its own.
-	known := func(w http.ResponseWriter, file string) *environmentPlan {
-		if file == "" || !slices.Contains(a.knownSetupFiles(), filepath.Clean(file)) {
+	// Only a plan the list above shows can be observed or opened. The page
+	// names a file; what is read is the server's own entry for it, never the
+	// path the page sent.
+	known := func(w http.ResponseWriter, named string) *environmentPlan {
+		files := a.knownSetupFiles()
+		at := -1
+		if named != "" {
+			at = slices.Index(files, filepath.Clean(named))
+		}
+		if at < 0 {
 			refuseJSON(w, http.StatusNotFound, "this plan is no longer on this machine. Refresh the project")
 			return nil
 		}
-		p := describeSaved(filepath.Clean(file))
+		p := describeSaved(files[at])
 		if p == nil {
 			refuseJSON(w, http.StatusNotFound, "this setup file is not a plan the console saved. Open it from Installation")
 		}
