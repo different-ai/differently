@@ -25,6 +25,7 @@ import (
 )
 
 type environmentRequest struct {
+	Preset       string `json:"preset,omitempty"`
 	ChartDir     string `json:"chartDir,omitempty"`
 	Address      string `json:"address,omitempty"`
 	Computers    bool   `json:"computers,omitempty"`
@@ -44,6 +45,9 @@ type environmentRequest struct {
 }
 
 type environmentPlan struct {
+	Preset    string `json:"preset,omitempty"`
+	Database  string `json:"database,omitempty"`
+	Cache     string `json:"cache,omitempty"`
 	Address   string `json:"address,omitempty"`
 	Computers bool   `json:"computers,omitempty"`
 	Target    string `json:"target,omitempty"`
@@ -62,24 +66,19 @@ func planEnvironment(req environmentRequest) (environmentPlan, error) {
 	if !installClusterName.MatchString(req.Name) {
 		return p, errors.New("use 2–40 lowercase letters, digits or hyphens for the environment name, starting with a letter and ending with a letter or digit")
 	}
-	email, err := mail.ParseAddress(req.AdminEmail)
-	if err != nil || email.Address != req.AdminEmail || strings.ContainsAny(req.AdminEmail, ",;") {
-		return p, errors.New("enter the email of the person who will claim the first administrator account")
+	// Omitted by older clients, which only planned the OpenWork starter.
+	if req.Preset == "" {
+		req.Preset = "openwork"
 	}
-	var m manifest.Manifest
-	if err := yaml.UnmarshalStrict(starter.Setup, &m); err != nil {
-		return p, err
+	if req.Preset != "openwork" && req.Preset != "custom" {
+		return p, errors.New("choose an environment preset")
 	}
-	m.Installation = req.Name
-	s := m.Stacks["openwork"]
-	s.Inputs["adminEmail"] = req.AdminEmail
-	s.Namespace = req.Name
-	s.Needs = map[string]chart.StackNeed{}
+	p.Preset, p.Namespace, p.Database, p.Cache = req.Preset, req.Name, req.Database, req.Cache
+	m := manifest.Manifest{Version: manifest.Version, Installation: req.Name}
 	if req.Destination == "context" {
 		if req.Context == "" || strings.HasPrefix(req.Context, "-") || len(strings.Fields(req.Context)) != 1 || strings.TrimSpace(req.Context) != req.Context || strings.ContainsRune(req.Context, 0) {
 			return p, errors.New("choose a kubectl context or enter the name you will connect before deploying")
 		}
-		s.Context = req.Context
 		p.Context = req.Context
 	} else {
 		m.Cluster = &manifest.Cluster{Name: req.Name, Nodes: &manifest.Nodes{Size: "standard", Count: 2}}
@@ -91,8 +90,32 @@ func planEnvironment(req environmentRequest) (environmentPlan, error) {
 		}
 		p.Cloud, p.Account, p.Target, p.Cluster = req.Destination, req.Account, req.Destination, req.Name
 		p.Context = infra.infraContext(infra.Targets[0])
-		s.Context, s.Target = "", req.Destination
 	}
+	if req.Preset == "custom" {
+		if req.ChartDir != "" || req.Computers {
+			return p, errors.New("OpenWork chart options require the OpenWork preset")
+		}
+		if (req.Database != "off" && req.Database != "container") || (req.Cache != "off" && req.Cache != "container") || (req.Cache == "off" && req.Database == "off") {
+			return p, errors.New("choose MySQL, Redis or both for a custom services chart")
+		}
+		return finishEnvironmentPlan(p, &m)
+	}
+	email, err := mail.ParseAddress(req.AdminEmail)
+	if err != nil || email.Address != req.AdminEmail || strings.ContainsAny(req.AdminEmail, ",;") {
+		return p, errors.New("enter the email of the person who will claim the first administrator account")
+	}
+	var starterManifest manifest.Manifest
+	if err := yaml.UnmarshalStrict(starter.Setup, &starterManifest); err != nil {
+		return p, err
+	}
+	m.Stacks = starterManifest.Stacks
+	s := m.Stacks["openwork"]
+	s.Inputs["adminEmail"], s.Namespace, s.Target = req.AdminEmail, req.Name, p.Target
+	s.Context = ""
+	if p.Target == "" {
+		s.Context = p.Context
+	}
+	s.Needs = map[string]chart.StackNeed{}
 	for _, need := range []struct{ role, how, ref string }{{"database", req.Database, "OPENWORK_DATABASE_URL"}, {"cache", req.Cache, "OPENWORK_REDIS_URL"}} {
 		switch need.how {
 		case "off":
@@ -125,12 +148,17 @@ func planEnvironment(req environmentRequest) (environmentPlan, error) {
 		return p, errors.New("choose a compatible OpenWork chart to plan Workbot computers")
 	}
 	m.Stacks["openwork"] = s
-	b, err := manifest.Marshal(&m)
+	p.Version = s.Version
+	return finishEnvironmentPlan(p, &m)
+}
+
+func finishEnvironmentPlan(p environmentPlan, m *manifest.Manifest) (environmentPlan, error) {
+	b, err := manifest.Marshal(m)
 	if err != nil {
 		return p, err
 	}
-	p.File = filepath.Join(managedInstallationsDir(), req.Name, manifest.FileName)
-	p.YAML, p.Version, p.Namespace = managedNote+string(b), s.Version, s.Namespace
+	p.File = filepath.Join(managedInstallationsDir(), m.Installation, manifest.FileName)
+	p.YAML = managedNote + string(b)
 	return p, nil
 }
 
@@ -216,7 +244,12 @@ func (a *localConsole) saveEnvironment(p environmentPlan) error {
 		return err
 	}
 	description := filepath.Join(dir, "stack.yaml")
-	if p.Address == "" {
+	if p.Preset == "custom" {
+		if err := writeEnvironmentServices(dir, p); err != nil {
+			_ = os.RemoveAll(dir)
+			return err
+		}
+	} else if p.Address == "" {
 		if err := os.WriteFile(description, starter.Description, 0600); err != nil {
 			_ = os.Remove(description)
 			_ = os.Remove(dir)
@@ -224,9 +257,7 @@ func (a *localConsole) saveEnvironment(p environmentPlan) error {
 		}
 	}
 	if err := os.WriteFile(p.File, []byte(p.YAML), 0600); err != nil {
-		_ = os.Remove(p.File)
-		_ = os.Remove(description)
-		_ = os.Remove(dir)
+		_ = os.RemoveAll(dir)
 		return err
 	}
 	inst, err := newInstallation(p.File, "init")
@@ -263,9 +294,9 @@ func savedEnvironment(file string) *environmentPlan {
 	}
 	s, ok := m.Stacks["openwork"]
 	if !ok {
-		return nil
+		return readEnvironmentServices(file, m)
 	}
-	p := environmentPlan{File: file, Context: s.Context, Namespace: s.Namespace, Version: s.Version, Target: s.Target}
+	p := environmentPlan{Preset: "openwork", File: file, Context: s.Context, Namespace: s.Namespace, Version: s.Version, Target: s.Target}
 	switch {
 	case s.Description == "./stack.yaml" && s.Release == "oci://ghcr.io/different-ai/charts/openwork-ee":
 		desc, err := os.ReadFile(filepath.Join(filepath.Dir(manifest.RootFile(file)), "stack.yaml"))
@@ -364,6 +395,30 @@ func adjacentOpenWorkChart() string {
 }
 
 func (a *localConsole) environmentRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /local/provider/setup", func(w http.ResponseWriter, r *http.Request) {
+		provider := r.URL.Query().Get("provider")
+		switch provider {
+		case "azure", "gcp":
+			http.Redirect(w, r, "/install.html?cloud="+provider, http.StatusSeeOther)
+		case "aws", "context":
+			http.Redirect(w, r, "/environment.html?destination="+provider, http.StatusSeeOther)
+		case "opensandbox", "daytona", "freestyle":
+			http.Redirect(w, r, "/install.html?provider="+provider, http.StatusSeeOther)
+		default:
+			refuseJSON(w, 400, "choose a provider or cluster")
+		}
+	})
+	mux.HandleFunc("POST /local/environment/review-services", a.reviewOrDeployServices)
+	mux.HandleFunc("POST /local/environment/deploy-services", a.reviewOrDeployServices)
+	mux.HandleFunc("GET /local/environment/inventory", func(w http.ResponseWriter, r *http.Request) {
+		v, err := a.environmentInventory()
+		if err != nil {
+			refuseJSON(w, 409, "The open setup file could not be read.")
+			return
+		}
+		writeLocalJSON(w, v)
+	})
+	mux.HandleFunc("GET /local/environment/service-status", a.serviceStatus)
 	mux.HandleFunc("POST /local/environment/cloud-review", a.reviewEnvironmentCloud)
 	mux.HandleFunc("GET /local/environment", func(w http.ResponseWriter, r *http.Request) {
 		tools := map[string]bool{}

@@ -1,8 +1,12 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -165,5 +169,98 @@ func TestEnvironmentReviewKeepsCloudIdentityAndTarget(t *testing.T) {
 	file, _ := a.currentSetupFile()
 	if code, msg := postStack(t, c, base+"/local/environment/cloud-review", change{"file": file, "target": "aws"}, nil); code != 200 || !strings.Contains(msg, "Install aws and sign in") {
 		t.Fatal(code, msg)
+	}
+}
+
+func TestCustomEnvironmentSavesIndependentServices(t *testing.T) {
+	isolate(t)
+	t.Setenv(homeEnv, t.TempDir())
+	a, base := startLocalConsole(t, settings{})
+	c := signedIn(t, a, base)
+	req := change{"preset": "custom", "name": "team-data", "destination": "context", "context": "kind-team", "database": "container", "cache": "off"}
+	var plan environmentPlan
+	if code, msg := postStack(t, c, base+"/local/environment/preview", req, &plan); code != 200 {
+		t.Fatalf("preview: %d %s", code, msg)
+	}
+	if _, err := os.Stat(filepath.Dir(plan.File)); !os.IsNotExist(err) {
+		t.Fatal("preview wrote files")
+	}
+	if code, msg := postStack(t, c, base+"/local/environment/save", req, &plan); code != 200 {
+		t.Fatalf("save: %d %s", code, msg)
+	}
+	if strings.Contains(plan.YAML, "openwork") || savedEnvironment(plan.File) == nil {
+		t.Fatal("custom plan did not survive reopening")
+	}
+	data := read(t, filepath.Join(filepath.Dir(plan.File), "services", "templates", "workloads.yaml"))
+	if !strings.Contains(data, "mysql:8.4") || strings.Contains(data, "redis:7") {
+		t.Fatal("wrong services generated")
+	}
+}
+
+func TestEnvironmentServiceDeploymentMatchesReviewAndReportsLiveReadings(t *testing.T) {
+	isolate(t)
+	t.Setenv(homeEnv, t.TempDir())
+	a, base := startLocalConsole(t, settings{})
+	c := signedIn(t, a, base)
+	var p environmentPlan
+	if code, msg := postStack(t, c, base+"/local/environment/save", change{"preset": "custom", "name": "team-cache", "destination": "context", "context": "kind-team", "database": "off", "cache": "container"}, &p); code != 200 {
+		t.Fatal(code, msg)
+	}
+	var review struct{ Description, Digest string }
+	if code, msg := postStack(t, c, base+"/local/environment/review-services", change{"file": p.File}, &review); code != 200 || !strings.Contains(review.Description, "Redis") || strings.Contains(review.Description, "MySQL") || review.Digest == "" {
+		t.Fatal(code, msg)
+	}
+	fakeTools(t, nil, nil)
+	statusURL := base + "/local/environment/service-status?" + url.Values{"file": {p.File}, "namespace": {p.Namespace}, "release": {"environment-services"}}.Encode()
+	if code, msg := body(t)(c.Get(statusURL)); code != 200 || !strings.Contains(msg, `"state":"Unknown"`) || !strings.Contains(msg, `"partial":true`) {
+		t.Fatal(code, msg)
+	}
+	toolRun = func(_ context.Context, command string, args ...string) (string, error) {
+		if !slices.Contains(args, "kind-team") || !slices.Contains(args, "team-cache") {
+			t.Errorf("unscoped query %s %v", command, args)
+		}
+		switch command {
+		case "helm":
+			return `[{"name":"environment-services","status":"deployed"}]`, nil
+		case "kubectl":
+			return `{"items":[{"kind":"Deployment","metadata":{"name":"team-cache-cache"},"spec":{"replicas":2},"status":{"readyReplicas":1}}]}`, nil
+		}
+		return "", errors.New("unexpected tool")
+	}
+	if code, msg := body(t)(c.Get(statusURL)); code != 200 || !strings.Contains(msg, `"state":"deployed"`) || !strings.Contains(msg, `"ready":1,"desired":2`) || strings.Count(msg, "Deployment/team-cache-cache") != 1 {
+		t.Fatal(code, msg)
+	}
+	if code, msg := body(t)(c.Get(base + "/local/environment/inventory")); code != 200 || !strings.Contains(msg, "Redis") || strings.Contains(msg, "MySQL") || strings.Contains(msg, "password") {
+		t.Fatal(code, msg)
+	}
+	calls := 0
+	old := runInstallCommand
+	t.Cleanup(func() { runInstallCommand = old })
+	runInstallCommand = func(_ context.Context, _ []byte, command string, args ...string) ([]byte, error) {
+		calls++
+		if command != "helm" || args[0] != "install" || args[1] != "environment-services" || !slices.Contains(args, "kind-team") || !slices.Contains(args, "team-cache") || !slices.Contains(args, "--wait") {
+			t.Errorf("wrong deployment %s %v", command, args)
+		}
+		if !strings.Contains(read(t, filepath.Join(args[2], "templates", "workloads.yaml")), "redis:7") {
+			t.Error("missing chart")
+		}
+		return nil, nil
+	}
+	for _, r := range []change{{"file": "other", "digest": review.Digest}, {"file": p.File, "digest": "stale"}} {
+		if code, _ := postStack(t, c, base+"/local/environment/deploy-services", r, nil); code != 409 {
+			t.Fatal(code)
+		}
+	}
+	if code, msg := postStack(t, c, base+"/local/environment/deploy-services", change{"file": p.File, "digest": review.Digest}, nil); code != 200 {
+		t.Fatal(code, msg)
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(p.File), "services", "values.yaml"), []byte("changed: true"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := postStack(t, c, base+"/local/environment/deploy-services", change{"file": p.File, "digest": review.Digest}, nil); code != 409 {
+		t.Fatal(code)
+	}
+	if calls != 1 {
+		t.Fatal("unexpected number of deployments", calls)
 	}
 }

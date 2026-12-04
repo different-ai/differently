@@ -54,8 +54,8 @@ export function usageReading(report, periodHours, groupBy, at) {
 }
 
 function currentView(doc, surface) {
-  const active = doc.querySelector('[aria-current="page"][data-page]') ||
-    (surface === "Local console" && doc.querySelector("#place[data-page]"));
+  const active = (surface === "Local console" && doc.querySelector("#place[data-page]")) ||
+    doc.querySelector('[aria-current="page"][data-page]');
   const entry = doc.querySelector("[data-webmcp-entry]")?.dataset.webmcpEntry;
   if (entry || doc.querySelector("#login")?.hidden === false) {
     return {surface, state: "signed_out", title: entry || "Sign in"};

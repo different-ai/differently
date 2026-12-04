@@ -39,7 +39,8 @@
           <div class="actions">
             <button type="button" id="ready-test" class="primary">Run a test sandbox</button>
             <button type="button" id="ready-try-demos">Open demo gallery</button>
-            <button type="button" id="ready-manage">View deployment</button>
+            <button type="button" id="ready-manage">Open provider summary</button>
+            <a href="/environment.html">Configure environment services</a>
           </div>
           <p id="ready-test-result" role="status"></p>
         </div>
@@ -487,6 +488,7 @@
             exists. The plan and export contain only Secret references.
           </p>
         </fieldset>
+        <details><summary>Application, database and cache</summary><p><a id="plan-services" href="/environment.html">Choose environment services</a> with the OpenWork preset or a custom configuration.</p></details>
         <button type="submit" class="primary" id="review">
           Review installation
         </button>

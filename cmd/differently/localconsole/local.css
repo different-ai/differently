@@ -75,7 +75,6 @@ body.is-touring { display: block; background: var(--rail); }
 .is-touring .crumb { display: none; }
 .is-touring .ask-bar { margin-bottom: 1.25rem; }
 #start { width: 100%; margin: auto 0; }
-.summary-shortcuts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; margin: 0 0 24px; }
 .start-action { display: inline-flex; align-items: center; padding: 8px 14px; border-radius: 7px; background: var(--accent); color: var(--bg); font-weight: 600; text-decoration: none; }
 #installation, #setup-file, #machine { max-width: 52rem; }
 :is(#installation, #setup-file, #machine, #stacks) > h1 { margin: 0; font-size: clamp(26px, 3vw, 34px); letter-spacing: -.035em; line-height: 1.2; }
@@ -169,3 +168,8 @@ body.is-touring { display: block; background: var(--rail); }
   .tour-review { --paper: #434d47; --edge: #303e3a; }
   .tour-deploy { --paper: #494a3b; --edge: #373c32; }
 }
+.release-details { padding: 0 18px 16px; }
+.release-details p { margin: 0 0 10px; overflow-wrap: anywhere; }
+.release-details [role=status] span { display: block; color: var(--muted); }
+[data-environment-panel] > a { display: inline-block; margin-top: 8px; }
+.deployment-handoff { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 20px; }

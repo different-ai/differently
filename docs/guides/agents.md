@@ -19,7 +19,7 @@ else I can do with it.
 
 The agent installs the CLI and server, then opens the management console on
 your machine. You can explore the console before connecting an installation.
-After finishing or skipping the tour, open **Launch sandbox** to choose a pool, review placement
+After finishing or skipping the tour, open **Sandboxes → Create sandbox** to choose a pool, review placement
 and launch your first sandbox. Browse demos to see what that installation can run. You can also
 inspect cloud resources, preview cluster Terraform and configure application
 stacks. Discovery uses your existing cloud sign-ins and only reads.
@@ -105,7 +105,7 @@ Nothing to ask first. Works on macOS and Linux (on Windows, use WSL).
    open. A session on a remote agent's machine cannot open the person's local
    browser.
 
-3. For a first sandbox, open **Launch sandbox** and point out the selected
+3. For a first sandbox, open **Sandboxes → Create sandbox** and point out the selected
    pool and resource limits before launch. **Help → Try a sandbox** shows runnable
    examples for this installation. **Resources → This machine** uses local
    CLI sessions for a read-only inventory. Open **Settings → Installation** for cluster Terraform or **Set up providers** for Helm configuration.

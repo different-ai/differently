@@ -9,6 +9,14 @@ Run `differently console` from any directory. The summary reads the connected Di
 | What infrastructure belongs to my installation? | **Cloud resources** shows ownership evidence, resource type, location and the state reported by the cloud. **Scan coverage** lists each attempted subscription and project. |
 | What differs from my configuration? | **Setup file** compares server settings. **Cloud resources → Compare a file** compares a cloud inventory definition with a new scan. |
 
+## Inspect providers and environment services
+
+**Summary** lists each visible sandbox pool with its adapter, health and occupied slots. Local development and test runtimes have their own disclosure. Choose **Configure provider** to begin setup, or expand **Add a provider** when you already have one.
+
+**Environment planner** starts with a destination. The **OpenWork** preset includes Den and MySQL, with optional Redis. **Custom services** lets you select MySQL, Redis or both for an existing or planned Kubernetes cluster. Saving writes the setup file and a local Helm chart. In the saved plan, **Review services** lists the target and services. **Deploy services** installs the reviewed chart and waits for readiness. MySQL requests a 10 GiB volume and has no automatic backups. Redis stores data in memory. Use the terminal command to apply a customized chart or upgrade an existing release.
+
+Under **Environment services**, Summary lists releases configured in the open setup file. Expand one to read Helm status and ready replica counts from its Kubernetes context. External and managed database connections appear as configured dependencies. Their provider-side health is outside the Kubernetes reading.
+
 ## Find resources without a repository
 
 Use the cloud account you normally use for operations. Azure discovery uses the enabled subscriptions visible to `az account list`. AWS discovery uses the account of the AWS CLI's current credentials, in every region the account has enabled; run it again with `AWS_PROFILE` set to scan another account. Google discovery uses the active projects visible to `gcloud projects list`. For a new session, sign in to the relevant provider with `az login`, `aws configure` or `aws sso login`, or `gcloud auth login`.

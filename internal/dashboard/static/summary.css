@@ -82,3 +82,11 @@ details[open] > summary > .ds-caret { transform: rotate(135deg); }
 .ds-usage-table thead th { white-space: nowrap; color: var(--ds-muted); background: var(--rail, var(--ds-surface)); }
 .ds-usage-table tr > :first-child { text-align: left; }
 .ds-usage-table tbody tr, .ds-usage-table tfoot { border-top: 1px solid var(--ds-line); }
+
+.provider-section h2 { margin-bottom: 14px; }
+.provider-empty { padding: 20px; background: var(--ds-surface); border: 1px solid var(--ds-line); border-radius: 12px; }
+.provider-empty h3 { font-size: 17px; margin: 0; }
+.provider-picker { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; margin-top: 14px; }
+.provider-picker label { display: grid; gap: 5px; color: var(--ds-muted); font-size: 13px; }
+.provider-picker select { min-width: min(14rem,100%); }
+.provider-picker button { color: var(--bg); background: var(--accent); border-color: var(--accent); }

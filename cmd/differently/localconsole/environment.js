@@ -15,7 +15,7 @@ const cacheText = {
   existing: "Set OPENWORK_REDIS_URL in the console’s shell to a rediss:// connection reachable from the cluster.",
 };
 let step = 0, preview, local, savedPlan, busy = false, interacted = false, checkRun = 0;
-const fields = ["name", "destination", "context", "account", "location", "adminEmail", "database", "useCache", "cache", "edition", "chartDir", "address", "computers", "model", "protocol", "organization", "sandboxURL", "template"];
+const fields = ["preset", "mysql", "redis", "name", "destination", "context", "account", "location", "adminEmail", "database", "useCache", "cache", "edition", "chartDir", "address", "computers", "model", "protocol", "organization", "sandboxURL", "template"];
 const draftKey = "dly-environment-planner-v1";
 
 async function call(path, body) {
@@ -45,17 +45,24 @@ function remember(savedFile) {
 function request() {
   const value = name => field(name).value.trim();
   const destination = value("destination");
-  const advanced = value("edition") === "runner";
+  const custom = value("preset") === "custom";
+  const advanced = !custom && value("edition") === "runner";
   const computers = advanced && field("computers").checked;
   const runner = computers ? Object.fromEntries(["model", "protocol", "organization", "sandboxURL", "template"].map(key => [key, value(key)])) : {};
-  return { name: value("name"), destination, ...runner, computers,
+  return { name: value("name"), preset: value("preset"), destination, ...runner, computers,
     chartDir:advanced ? value("chartDir") : "", address:advanced ? value("address") : "", context: destination === "context" ? value("context") : "",
     account: destination === "context" ? "" : value("account"), location: destination === "context" ? "" : value("location"),
-    adminEmail: value("adminEmail"), database: value("database"), cache: field("useCache").checked ? value("cache") : "off" };
+    adminEmail: custom ? "" : value("adminEmail"), database: custom ? (field("mysql").checked ? "container" : "off") : value("database"),
+    cache: custom ? (field("redis").checked ? "container" : "off") : (field("useCache").checked ? value("cache") : "off") };
 }
 function controls() {
   const dest = field("destination").value;
   const cloud = dest !== "context";
+  const custom = field("preset").value === "custom";
+  $("custom-services").hidden = !custom;
+  $("openwork-services").hidden = custom;
+  $("preset-note").textContent = custom ? "Choose the services for your own application." : "Starts with OpenWork Den and MySQL. You can add Redis or change how services are supplied.";
+  field("mysql").setCustomValidity(custom && !field("mysql").checked && !field("redis").checked ? "Choose at least one service." : "");
   $("context-fields").hidden = cloud;
   $("cloud-fields").hidden = !cloud;
   $("access-actions").hidden = !["azure", "gcp"].includes(dest);
@@ -77,7 +84,7 @@ function controls() {
   $("database-note").textContent = dbText[field("database").value];
   $("cache-note").textContent = cacheText[field("cache").value];
   $("sandbox-note").textContent = cloud ? "The cloud plan includes OpenSandbox. Connect the runtime to a Differently pool after preparing the cluster." :
-    "Your cluster stays under your management. Use Set up providers to connect sandbox capacity, then test it with Launch sandbox.";
+    "Your cluster stays under your management. Use Set up providers to connect sandbox capacity, then create a test sandbox from Sandboxes.";
   for (const [i, panel] of steps.entries()) {
     panel.hidden = i !== step;
     for (const input of panel.querySelectorAll("input, select, button")) {
@@ -114,9 +121,13 @@ function renderReview() {
   const facts = [
     ["Destination", preview.cloud ? cloudName[preview.cloud] + " · " + r.account + " · " + r.location : "Existing cluster · " + preview.context],
     ["Sandboxes", preview.cloud ? "OpenSandbox on the planned cluster. Provider connection follows." : "Connect an existing pool or set up a sandbox provider."],
-    ["Application", (preview.computers ? "Den, gateway, runner and Workbot" : preview.address ? "Den and model gateway" : "OpenWork Den") + " · chart " + preview.version + " · namespace " + preview.namespace],
-    ["Administrator", r.adminEmail], ["MySQL", chosen("database")], ["Redis", r.cache === "off" ? "Off" : chosen("cache")],
   ];
+  if (r.preset === "custom") {
+    facts.push(["Preset", "Custom services"], ["MySQL", r.database === "off" ? "Off" : "In cluster · 10 GiB volume"], ["Redis", r.cache === "off" ? "Off" : "In cluster · in memory"]);
+  } else {
+    facts.push(["Application", (preview.computers ? "Den, gateway, runner and Workbot" : preview.address ? "Den and model gateway" : "OpenWork Den") + " · chart " + preview.version],
+      ["Administrator", r.adminEmail], ["MySQL", chosen("database")], ["Redis", r.cache === "off" ? "Off" : chosen("cache")]);
+  }
   $("review-facts").replaceChildren(...facts.flatMap(([label, value]) => [element("dt", label), element("dd", value)]));
   const needs = [];
   const needTool = name => { if (!local.tools[name]) needs.push("Install " + name + " on this machine."); };
@@ -128,7 +139,7 @@ function renderReview() {
   } else if (!local.contexts?.includes(preview.context)) {
     needs.push("Connect kubectl to " + preview.context + " before running the live review.");
   }
-  const refs = ["OPENWORK_REGISTRY_USERNAME", "OPENWORK_REGISTRY_TOKEN"];
+  const refs = r.preset === "custom" ? [] : ["OPENWORK_REGISTRY_USERNAME", "OPENWORK_REGISTRY_TOKEN"];
   if (r.database === "existing") refs.push("OPENWORK_DATABASE_URL");
   if (r.cache === "existing") refs.push("OPENWORK_REDIS_URL");
   const missing = refs.filter(key => !local.references[key]);
@@ -138,7 +149,8 @@ function renderReview() {
     if (!preview.cloud) needs.push("The existing cluster needs the ingress class and certificate issuer expected by this chart.");
     if (preview.computers) needs.push("Workbot needs its HTTPS route, a usable model and a reachable Differently project with the selected computer template. Check that the chart’s images match its runner configuration.");
   }
-  needs.push("Stacks checks the chart and cluster when you review. Saving this plan only writes local files.");
+  if (r.preset === "custom") needs.push("Deploy the exported Helm chart on your chosen cluster. " + (r.database === "container" ? "MySQL needs a default StorageClass." : ""));
+  else needs.push("Stacks checks the chart and cluster when you review. Saving this plan only writes local files.");
   $("requirements").replaceChildren(...needs.map(note => element("li", note)));
   const toolsLink = element("a", "Check local tools"); toolsLink.href = "/#machine";
   $("requirements").lastElementChild.append(" ", toolsLink);
@@ -157,15 +169,24 @@ function saved(plan) {
   $("cloud-review").replaceChildren();
   step = 3;
   controls(); form.hidden = true; $("saved").hidden = false;
-  $("saved-file").replaceChildren("OpenWork is configured in ", element("code", plan.file), ".");
+  const custom = plan.preset === "custom";
+  $("saved-file").replaceChildren("Environment saved to ", element("code", plan.file), ".");
   $("cloud-next").hidden = !plan.cloud;
   $("cloud-commands").textContent = ["diff", "apply --yes"].map(action => "differently cloud " + action + " -f " + quote(plan.file)).join("\n");
   $("pool-next").textContent = plan.cloud ? "After the runtime is available, connect Differently to the pool on " + plan.context + ". Then launch a test sandbox to verify placement." :
-    "Keep the application on " + plan.context + ". Choose the runtime or existing provider authorized for your sandboxes, then run a test.";
+    "Choose a runtime if this environment also needs sandboxes.";
   const providersQuery = new URLSearchParams({cloud:plan.cloud, account:plan.account, cluster:plan.cluster});
   $("providers").href = ["azure", "gcp"].includes(plan.cloud) ? "/install.html?" + providersQuery : plan.cloud === "aws" ? "https://different-ai.github.io/differently/docs/deploy/aws/#4-install-differently" : "/install.html";
   $("providers").textContent = plan.cloud === "aws" ? "Set up Differently on EKS" : "Set up sandbox providers";
-  $("local-signin").hidden = Boolean(plan.address);
+  $("openwork-deploy-next").hidden = custom;
+  $("custom-deploy-next").hidden = !custom;
+  $("service-review").replaceChildren();
+  $("review-services").hidden = false;
+  if (custom) {
+    const dir = plan.file.replace(/[^/\\]+$/, "services");
+    $("custom-command").textContent = "helm upgrade --install environment-services " + quote(dir) + " --kube-context " + quote(plan.context) + " --namespace " + quote(plan.namespace) + " --create-namespace --wait";
+  }
+  $("local-signin").hidden = custom || Boolean(plan.address);
   $("runner-signin").hidden = !plan.address;
   if (plan.address) {
     const admin = element("a", "Open administrator setup"); admin.href = "https://" + plan.address + "/setup"; admin.target="_blank"; admin.rel="noreferrer";
@@ -226,6 +247,34 @@ $("new-plan").onclick = () => {
   readLocal().catch(e => { $("status").textContent = e.message; });
 };
 
+$("review-services").onclick = async () => {
+  const plan = savedPlan, button = $("review-services"), out = $("service-review");
+  button.disabled = true;
+  out.textContent = "Reading the saved chart…";
+  try {
+    const review = await call("/local/environment/review-services", {file:plan.file});
+    if (savedPlan !== plan) return;
+    const deploy = element("button", "Deploy services");
+    deploy.type = "button";
+    deploy.className = "primary";
+    out.replaceChildren(element("p", review.description), deploy);
+    button.hidden = true;
+    deploy.onclick = async () => {
+      deploy.disabled = true;
+      $("new-plan").disabled = true;
+      out.firstChild.textContent = "Deploying to " + plan.context + " and waiting for ready workloads…";
+      try {
+        await call("/local/environment/deploy-services", {file:plan.file, digest:review.digest});
+        location.assign("/#summary");
+      } catch (e) {
+        out.textContent = e.message;
+        button.hidden = false;
+      } finally { $("new-plan").disabled = false; }
+    };
+  } catch (e) { out.textContent = e.message; }
+  finally { button.disabled = false; }
+};
+
 $("review-cloud").onclick = async () => {
   const plan = savedPlan, button = $("review-cloud"), output = $("cloud-review");
   button.disabled = true;
@@ -277,13 +326,21 @@ async function checkAccess() {
 $("check-access").onclick = checkAccess;
 controls();
 try {
-  const draft = JSON.parse(sessionStorage.getItem(draftKey) || "null");
+  const destination = new URLSearchParams(location.search).get("destination");
+  const picked = ["context", "azure", "gcp", "aws"].includes(destination);
+  const draft = !picked && JSON.parse(sessionStorage.getItem(draftKey) || "null");
   if (draft?.values) for (const name of fields) {
+    if (!Object.hasOwn(draft.values, name)) continue;
     if (field(name).type === "checkbox") field(name).checked = draft.values[name] === true;
     else if (typeof draft.values[name] === "string") field(name).value = draft.values[name];
   }
+  if (picked) {
+    field("destination").value = destination;
+    history.replaceState(null, "", location.pathname);
+    controls(); remember();
+  }
   await readLocal();
-  if (interacted) { controls(); }
+  if (interacted || picked) { controls(); }
   else if (local.saved && (!draft || draft.savedFile === local.file)) {
     saved(local.saved);
   } else if (draft?.step === 2) {

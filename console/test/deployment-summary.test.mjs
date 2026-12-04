@@ -26,8 +26,8 @@ test('pool totals distinguish missing slot readings, mixed limits and unknown re
 
 test('the local menu keeps setup available offline and shows the destinations the key can read', () => {
   const offline = links(true, []);
-  assert.deepEqual(offline.sort(), ['/#cloud', '/#cloud-secrets', '/#installation', '/#launch', '/#machine', '/#setup-file', '/#stacks', '/#summary', '/demos.html', '/environment.html', '/install.html']);
-  assert.ok(links(true, ['admin']).includes('/#launch'));
+  assert.deepEqual(offline.sort(), ['/#cloud', '/#cloud-secrets', '/#installation', '/#machine', '/#setup-file', '/#stacks', '/#summary', '/demos.html', '/environment.html', '/install.html']);
+  assert.ok(!links(true, ['admin']).includes('/#launch'));
   assert.ok(!links(false, ['admin']).includes('#launch'));
   assert.ok(!links(true, ['sandboxes:read']).includes('/#launch'));
   const reader = links(true, ['usage:read', 'audit:read']);
@@ -43,7 +43,7 @@ test('the local menu keeps setup available offline and shows the destinations th
 
 test('everyday actions stay visible and settings are grouped by intent', () => {
   const groups = navigationGroups(true, ['admin']);
-  assert.deepEqual(groups[0].items.map(i => i.id), ['summary', 'launch', 'sandboxes']);
+  assert.deepEqual(groups[0].items.map(i => i.id), ['summary', 'sandboxes']);
   assert.ok(groups.find(g => g.label === 'Settings').items.some(i => i.id === 'installation'));
   assert.ok(groups.find(g => g.label === 'Environments').items.some(i => i.id === 'install'));
   assert.equal(groups.flatMap(g => g.items).filter(i => i.id === 'start').length, 0);
@@ -181,4 +181,17 @@ test('Start here drafts a question for the visible tour step and handles skip', 
   assert.match(home, /first sandbox/);
   title = 'unrecognized-user-input';
   assert.equal(promptFor('Start here', doc), home);
+});
+
+test('Summary offers setup for local development and leads with configured providers', async () => {
+  const {resources} = await import('../../internal/dashboard/static/summary.js');
+  const base = {reachable:true, operator:true, pools:[]};
+  const dev = {pool:'devhost', adapter:'devhost', active:0};
+  assert.match(resources({...base, pools:[dev]}, null, true), /Set up your first provider.*?Local and test runtimes/s);
+  const connected = resources({...base, pools:[dev, {pool:'west',adapter:'daytona',health:'healthy',active:1}]}, null, true);
+  assert.match(connected, /west.*?Healthy.*?Add a provider.*?Local and test runtimes/s);
+  assert.doesNotMatch(connected, /Set up your first/);
+  assert.match(resources({...base, operator:false}, null, true), /visible to this key/);
+  assert.doesNotMatch(resources({...base, poolProblem:'No inventory'}, null, true), /Set up your first/);
+  assert.doesNotMatch(resources(base, null, false), /local\/provider\/setup/);
 });

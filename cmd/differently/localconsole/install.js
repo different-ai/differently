@@ -302,6 +302,8 @@ async function loadWorkerZones(host, refresh = false) {
 
 function refreshOptions() {
   const cloud = selectedCloud();
+  const plannerLink = document.getElementById("plan-services");
+  plannerLink.href = ["azure", "gcp"].includes(cloud) ? "/environment.html?destination=" + cloud : "/environment.html";
   const worker = chosen("cloud") === "cloudflare";
   const execution = chosen("execution");
   const host = discovery?.hosts.find((item) => item.platform === cloud);
@@ -1143,7 +1145,7 @@ async function openInstalled(demos) {
   try {
     const data = await (await api("manage", action())).json();
     const address = new URL(data.url);
-    if (demos) address.searchParams.set("wizard", "demos");
+    address.searchParams.set("wizard", demos ? "demos" : "summary");
     if (tab) {
       tab.opener = null;
       tab.location = address.href;
@@ -1181,8 +1183,10 @@ document.getElementById("test").addEventListener("click", async (event) => {
 let savedInstall;
 try {
   const query = new URLSearchParams(location.search);
-  const fromPlanner = ["azure", "gcp"].includes(query.get("cloud"));
-  const saved = fromPlanner ? {cloud:query.get("cloud"), account:query.get("account") || ""} :
+  const pickedCloud = ["azure", "gcp"].includes(query.get("cloud"));
+  const fromPlanner = pickedCloud && query.has("cluster");
+  const provider = ["opensandbox","daytona","freestyle"].includes(query.get("provider")) ? query.get("provider") : "";
+  const saved = provider ? {execution:provider, cloud:provider === "opensandbox" ? "azure" : "existing"} : pickedCloud ? {cloud:query.get("cloud"), account:query.get("account") || ""} :
     JSON.parse(localStorage.getItem("dly-install-plan") || "{}");
   if (fromPlanner) {
     plannedCluster = query.get("cluster") || "";
@@ -1202,7 +1206,7 @@ try {
     setting("workerCloud").value = saved.cloud;
     form.querySelector("[name=cloud][value=cloudflare]").checked = true;
   }
-  if (saved.cloud && !fromPlanner) savedInstall = saved;
+  if (saved.cloud && !provider && !pickedCloud) savedInstall = saved;
   if (saved.cloud && (saved.account || saved.cloudIdentity)) {
     selections.set(saved.cloud, { account: saved.account, identity: saved.cloudIdentity });
   }

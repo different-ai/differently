@@ -56,6 +56,7 @@ type serverStatus struct {
 	Installation  string       `json:"installation,omitempty"`
 	HasKey        bool         `json:"hasKey"`
 	Authenticated bool         `json:"authenticated"`
+	Operator      bool         `json:"operator,omitempty"`
 	KeyID         string       `json:"keyId,omitempty"`
 	Scopes        []string     `json:"scopes,omitempty"`
 	Problem       string       `json:"problem,omitempty"`
@@ -81,9 +82,10 @@ type serverPool struct {
 
 // localConsole serves the local console for one run of `differently console`.
 type localConsole struct {
-	install *installWizardSession
-	run     context.Context
-	applyMu sync.Mutex // serialize review and execution across local browser tabs
+	deployed *deployedProvider
+	install  *installWizardSession
+	run      context.Context
+	applyMu  sync.Mutex // serialize review and execution across local browser tabs
 	// token is this run's secret. The address the command prints carries it
 	// once; after that a cookie does.
 	token string
@@ -212,6 +214,8 @@ func (a *localConsole) guard(next http.Handler) http.Handler {
 			switch r.URL.Query().Get("wizard") {
 			case "start":
 				next = "/#start"
+			case "summary":
+				next = "/#summary"
 			case "install":
 				next = "/install.html"
 			case "demos":
@@ -303,7 +307,7 @@ func readDeployment(ctx context.Context, upstream settings) serverStatus {
 		}
 		return st
 	}
-	st.Authenticated, st.KeyID, st.Scopes = true, me.KeyID, me.Scopes
+	st.Authenticated, st.KeyID, st.Scopes, st.Operator = true, me.KeyID, me.Scopes, me.Operator
 	if me.Operator {
 		var list api.List[api.Pool]
 		if err := c.Do(ctx, "GET", "/v1/admin/pools", nil, &list); err != nil || list.Items == nil {

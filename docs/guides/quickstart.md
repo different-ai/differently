@@ -65,7 +65,10 @@ The local console opens in your browser, with a local server running until you
 stop the command with Ctrl-C. Dev mode keeps its resources in memory.
 
 On your first visit, finish the four-step tour or choose **Skip tour** to open
-**Summary**. Choose **Launch sandbox** to select a pool and review placement.
+**Summary**. It lists the sandbox providers visible to your key. For your first
+provider, choose a cloud or sandbox provider and select **Configure provider**.
+After deploying from provider setup, **Open provider summary** connects to the
+deployed server. Choose **Sandboxes → Create sandbox** to select a pool and review placement.
 Under **Help**, **Try a sandbox** shows runnable examples and **Replay tour**
 returns to the first card. You can also run `differently console --start`.
 
@@ -89,7 +92,7 @@ The server also serves the installation summary at
 ## Launch a sandbox interactively
 
 With the v0.1.0-rc.2 CLI and server, run `differently sandbox launch` in a
-terminal, or run `differently console` and select **Launch sandbox**.
+terminal, or run `differently console` and select **Sandboxes → Create sandbox**.
 
 1. Pick a project and an execution pool. Each pool shows its adapter, trust,
    region when reported, and health. Azure and GCP appear here through pools

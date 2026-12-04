@@ -31,7 +31,20 @@ type installJob struct {
 	Error  string   `json:"error,omitempty"`
 }
 
+type deployedProvider struct {
+	Name    string `json:"name"`
+	Host    string `json:"host"`
+	Runtime string `json:"runtime"`
+	Storage string `json:"storage"`
+}
+
+func providerReceipt(plan installPlan) *deployedProvider {
+	return &deployedProvider{plan.Request.Name, plan.Request.Cloud, plan.Runtime, plan.Storage}
+}
+
 type installWizardSession struct {
+	ready *installPlan
+
 	ctx          context.Context
 	mu           sync.Mutex
 	job          installJob
@@ -90,6 +103,30 @@ func (a *localConsole) installRoutes(mux *http.ServeMux) {
 	if state == nil {
 		state = &installWizardSession{ctx: context.Background(), management: map[string]installManagement{}}
 	}
+	mux.HandleFunc("GET /local/install/deployment", func(w http.ResponseWriter, r *http.Request) {
+		state.mu.Lock()
+		defer state.mu.Unlock()
+		var latest *deployedProvider
+		if state.ready != nil {
+			latest = providerReceipt(*state.ready)
+		}
+		writeLocalJSON(w, map[string]any{"current": a.deployed, "latest": latest})
+	})
+	mux.HandleFunc("POST /local/install/open-deployment", func(w http.ResponseWriter, r *http.Request) {
+		state.mu.Lock()
+		plan := state.ready
+		state.mu.Unlock()
+		if plan == nil {
+			installReply(w, 409, fmt.Errorf("no successful deployment in this setup session"))
+			return
+		}
+		m, err := state.manage(r.Context(), *plan, a)
+		if err != nil {
+			installReply(w, 409, err)
+			return
+		}
+		writeLocalJSON(w, map[string]string{"url": m.URL})
+	})
 	state.openWorkRoutes(mux)
 	state.fixRoutes(mux)
 	mux.HandleFunc("GET /local/install/status", func(w http.ResponseWriter, r *http.Request) {
@@ -184,6 +221,8 @@ func (a *localConsole) installRoutes(mux *http.ServeMux) {
 			state.job.Status = "ready"
 			if err != nil {
 				state.job.Status, state.job.Error = "failed", err.Error()
+			} else {
+				state.ready = &plan
 			}
 		}()
 		writeLocalJSON(w, map[string]bool{"started": true})
@@ -194,7 +233,7 @@ func (a *localConsole) installRoutes(mux *http.ServeMux) {
 			installReply(w, 409, err)
 			return
 		}
-		management, err := state.manage(r.Context(), plan, a.connection())
+		management, err := state.manage(r.Context(), plan, a)
 		if err != nil {
 			installReply(w, 409, err)
 			return
@@ -220,7 +259,7 @@ func (a *localConsole) installRoutes(mux *http.ServeMux) {
 			writeLocalJSON(w, saved)
 			return
 		}
-		management, err := state.manage(r.Context(), plan, a.connection())
+		management, err := state.manage(r.Context(), plan, a)
 		if err != nil {
 			installReply(w, 409, err)
 			return
@@ -242,7 +281,7 @@ func (a *localConsole) installRoutes(mux *http.ServeMux) {
 			installReply(w, 409, err)
 			return
 		}
-		management, err := state.manage(r.Context(), plan, a.connection())
+		management, err := state.manage(r.Context(), plan, a)
 		if err != nil {
 			installReply(w, 409, err)
 			return
@@ -258,13 +297,13 @@ func (a *localConsole) installRoutes(mux *http.ServeMux) {
 	})
 }
 
-func (s *installWizardSession) manage(ctx context.Context, plan installPlan, configured settings) (installManagement, error) {
+func (s *installWizardSession) manage(ctx context.Context, plan installPlan, parent *localConsole) (installManagement, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if existing, ok := s.management[plan.ID]; ok {
 		return existing, nil
 	}
-	connection := configured
+	connection := parent.connection()
 	if plan.Request.Cloud != "existing" {
 		var err error
 		connection, err = forwardInstalled(ctx, s.ctx, plan.Request)
@@ -284,7 +323,13 @@ func (s *installWizardSession) manage(ctx context.Context, plan installPlan, con
 		_ = listener.Close()
 		return installManagement{}, err
 	}
-	child.setupFile = configuredSetupFile()
+	child.setupFile = parent.setupFile
+	if inst := parent.currentInstallation(); inst != nil {
+		child.setInstallation(*inst)
+	}
+	if s.ready != nil && s.ready.ID == plan.ID {
+		child.deployed = providerReceipt(plan)
+	}
 	go func() { _ = serveLocalConsole(s.ctx, listener, child) }()
 	result := installManagement{URL: "http://" + listener.Addr().String() + "/?token=" + child.token, Connection: connection}
 	s.management[plan.ID] = result

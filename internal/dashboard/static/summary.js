@@ -46,7 +46,7 @@ function poolCard(p, usage) {
     <p>${[p.adapter, p.trust, p.region].filter(Boolean).map(escape).join(" · ")}</p>
     <div class="ds-load"><span class="ds-placement">${placement}</span>${p.active != null ? `<span>${escape(p.active)}${p.maxConcurrency ? " / " + escape(p.maxConcurrency) : ""} slot${(p.maxConcurrency || p.active) === 1 ? "" : "s"} occupied</span>` : ""}</div>
     ${p.maxConcurrency > 0 && p.active != null ? slotMeter(p.active, p.maxConcurrency, `Occupied slots on ${p.pool}`) : ""}
-    <details data-resource="pool/${escape(p.pool)}"><summary><i class="ds-caret"></i>Pool details</summary>${facts(rows)}</details></article>`;
+    <details data-resource="pool/${escape(p.pool)}"><summary><i class="ds-caret"></i>Provider details</summary>${facts(rows)}</details></article>`;
 }
 
 export function poolMetrics(pools) {
@@ -112,7 +112,13 @@ function readingInterval(from, to) {
   return `${new Date(from).toLocaleString()} → ${new Date(to).toLocaleString()} (${elapsed} apart)`;
 }
 
-function resources(s, change) {
+function providerSetup() {
+  return `<form class="provider-picker" action="/local/provider/setup"><label>Provider or destination
+    <select name="provider" required><option value="" selected disabled>Choose a provider</option><optgroup label="Cloud or cluster"><option value="azure">Microsoft Azure</option><option value="gcp">Google Cloud</option><option value="aws">Amazon Web Services</option><option value="context">Existing Kubernetes cluster</option></optgroup><optgroup label="Sandbox provider"><option value="opensandbox">OpenSandbox</option><option value="daytona">Daytona</option><option value="freestyle">Freestyle</option></optgroup></select></label>
+    <button type="submit">Configure provider</button></form>`;
+}
+
+export function resources(s, change, local = false) {
   const result = s.reachable ? "Answering" : "Check failed";
   const services = [service("api", "services", "Differently server", s.version ? `Routes sandbox requests · ${s.version}` : "Routes sandbox requests", result, [
     ["Address", s.url], ["Version", s.version], ["Installation", s.installation], ["Signed in as", s.keyId], ["Access", s.scopes?.join(", ")],
@@ -121,14 +127,25 @@ function resources(s, change) {
     ["Check", s.store === "ready" ? "The server read its installation record." : s.store === "unavailable" ? "The server could not read its installation record." : "No readiness result was available."],
   ]));
   const usageByPool = new Map((s.usage?.lines || []).map(l => [l.key, l]));
+  const all = s.pools || [];
+  const providers = all.filter(p => p.adapter !== "devhost" && p.adapter !== "fake");
+  const localPools = all.filter(p => p.adapter === "devhost" || p.adapter === "fake");
+  const cards = items => `<div class="ds-grid">${items.map(p => poolCard(p, usageByPool.get(p.pool))).join("")}</div>`;
+  const setup = local ? providerSetup() : "";
   let pools;
-  if (s.problem || s.poolProblem) pools = `<p class="ds-message">${escape(s.problem || s.poolProblem)}</p>`;
-  else if (!s.pools.length) pools = '<p class="ds-message">No pools are visible to this key.</p>';
-  else {
-    pools = `<div class="ds-grid">${s.pools.map(p => poolCard(p, usageByPool.get(p.pool))).join("")}</div>`;
+  if (s.problem || s.poolProblem) {
+    pools = `<p class="ds-message">${escape(s.problem || s.poolProblem)}</p>`;
+    if (setup) pools += `<details class="ds-explanation" data-resource="setup"><summary>Set up a provider</summary>${setup}</details>`;
+  } else if (providers.length) {
+    pools = cards(providers);
+    if (setup) pools += `<details class="ds-explanation" data-resource="setup"><summary>Add a provider</summary>${setup}</details>`;
+  } else {
+    const label = s.operator ? "Set up your first provider" : "No sandbox providers visible to this key";
+    pools = `<div class="provider-empty"><h3>${local ? label : "No sandbox providers visible to this key"}</h3>${setup}</div>`;
   }
+  if (localPools.length && !s.problem && !s.poolProblem) pools += `<details class="ds-explanation" data-resource="local-runtime"><summary>Local and test runtimes (${localPools.length})</summary>${cards(localPools)}</details>`;
   const inventoryKnown = !s.problem && !s.poolProblem;
-  const [visible, health, slots, regions] = poolMetrics(s.pools || []);
+  const [visible, health, slots] = poolMetrics(s.pools || []);
   const usage = runningMetrics(s.usage, s.usageProblem || "Usage not reported");
   const metrics = [
     { ...health, value: inventoryKnown ? `${health.value} / ${visible.value}` : "—" },
@@ -145,10 +162,11 @@ function resources(s, change) {
     ${change ? `<h3>Since the previous reading</h3><p>${escape(readingInterval(change.from, change.to))}</p>${facts(change.rows)}`
       : '<p>Refresh to compare two readings on this page.</p>'}
     <p>Pool health and occupied slots use the latest pool inventory. Slots count sandboxes holding a place on a pool. The bar covers only pools reporting both occupancy and a limit. A full bar means those slots are occupied.</p>
-    <p>Running sandboxes and their requested resources come from records visible to this key. The hourly estimate assumes those sandboxes keep running at their current sizes. Pool details show the configured rates. Provider invoices can differ.</p></details>`;
-  const geography = s.pools?.length ? `${visible.detail} · ${regions.detail}` : "";
-  return `${overview}${help}<section class="ds-section"><h2>Services</h2><div class="ds-services">${services.join("")}</div></section>
-    <section class="ds-section"><h2>Pools</h2>${geography ? `<p class="ds-caption">${escape(geography)}</p>` : ""}${pools}</section>`;
+    <p>Running sandboxes and their requested resources come from records visible to this key. The hourly estimate assumes those sandboxes keep running at their current sizes. Provider details show the configured rates. Provider invoices can differ.</p></details>`;
+  return `<section class="ds-section provider-section"><h2>Providers</h2>${pools}</section>
+    ${local ? '<section class="ds-section" data-environment-panel></section>' : ""}
+    ${!providers.length && inventoryKnown && all.every(p => p.active === 0) && usage[0].value === "0" ? `<details class="ds-explanation" data-resource="capacity"><summary>Capacity and usage</summary>${overview}${help}</details>` : overview + help}<details class="ds-explanation" data-resource="services"><summary>Control plane services</summary><div class="ds-services">${services.join("")}</div></details>`;
+
 }
 
 // Readiness is public on the API host. A separately hosted static console
@@ -178,7 +196,7 @@ export async function withUsage(s, readUsage) {
 export async function connectedSummary({version, identity, adminPools, visiblePools, readiness, usage}) {
   const [v, me, store] = await Promise.allSettled([version(), identity(), readiness?.()]);
   const s = {reachable: v.status === "fulfilled", version: v.value?.version, installation: v.value?.installation,
-    keyId: me.value?.keyId, scopes: me.value?.scopes, store: v.status === "rejected" && store.value === "unavailable" ? "unknown" : store.value, pools: []};
+    operator: me.value?.operator, keyId: me.value?.keyId, scopes: me.value?.scopes, store: v.status === "rejected" && store.value === "unavailable" ? "unknown" : store.value, pools: []};
   if (me.status === "rejected") return {...s, problem: "Could not check your access. Check your connection and sign-in."};
   try {
     s.pools = me.value.operator ? (await adminPools()).map(p => ({
@@ -191,9 +209,9 @@ export async function connectedSummary({version, identity, adminPools, visiblePo
   return withUsage(s, usage);
 }
 
-export function mountSummary(root, load) {
+export function mountSummary(root, load, localPanel) {
   root.classList.add("deployment-summary");
-  root.innerHTML = `<div class="ds-header"><div><h1>Installation summary</h1><p>Pool health, capacity and sandbox usage visible to this key.</p></div>
+  root.innerHTML = `<div class="ds-header"><div><h1>Summary</h1><p>Providers and capacity visible to this key.</p></div>
     <div class="ds-actions"><button type="button" class="ds-refresh">${icon("refresh")}Refresh</button><span class="ds-read" role="status"></span></div></div>
     <div class="ds-results"></div>`;
   const button = root.querySelector("button");
@@ -209,10 +227,11 @@ export function mountSummary(root, load) {
       const open = new Set(Array.from(results.querySelectorAll("details[open]"), el => el.dataset.resource));
       const at = Date.now();
       const current = observedLoad(s, at);
-      results.innerHTML = resources(s, recentChange(previous, current));
+      results.innerHTML = resources(s, recentChange(previous, current), Boolean(localPanel));
       screenReadings.set(results, statusReading(s, at, runningRows(s.usage)));
       if (current) previous = current;
       for (const el of results.querySelectorAll("details")) el.open = open.has(el.dataset.resource);
+      if (localPanel) localPanel(results.querySelector("[data-environment-panel]"), s);
       read.textContent = "Last read at " + new Date(at).toLocaleTimeString();
     } catch {
       results.innerHTML = '<p class="ds-message">Could not read the summary. Check your connection and refresh.</p>';
