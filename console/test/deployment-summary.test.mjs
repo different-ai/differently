@@ -199,3 +199,20 @@ test('Summary offers setup for local development and leads with configured provi
   assert.doesNotMatch(resources({...base, poolProblem:'No inventory'}, null, true), /Set up your first/);
   assert.doesNotMatch(resources(base, null, false), /local\/provider\/setup/);
 });
+
+test('each provider choice opens its setup directly and has a local brand mark', async () => {
+  const {resources} = await import('../../internal/dashboard/static/summary.js');
+  const html = resources({reachable:true, operator:true, pools:[]}, null, true);
+  const choices = [...html.matchAll(/<a\b[^>]*href="\/local\/provider\/setup\?provider=([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)];
+  assert.deepEqual(choices.map(([, id]) => id), ['azure', 'gcp', 'aws', 'context', 'opensandbox', 'daytona', 'freestyle']);
+  for (const [, id, content] of choices) {
+    const mark = id === 'context' ? 'kubernetes' : id;
+    assert.ok(content.includes('src="/' + mark + '.png"'));
+    assert.match(content, /alt=""/);
+    assert.match(content, /<strong>[^<]+<\/strong>/);
+  }
+  assert.doesNotMatch(html, /<select/);
+  const offline = resources({reachable:false, problem:'Server unavailable'}, null, true);
+  assert.match(offline, /Server unavailable[\s\S]*class="provider-choice"/);
+  assert.doesNotMatch(offline, /Set up your first provider|<details[^>]*data-resource="setup"/);
+});

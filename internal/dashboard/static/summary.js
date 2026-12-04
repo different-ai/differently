@@ -112,10 +112,30 @@ function readingInterval(from, to) {
   return `${new Date(from).toLocaleString()} → ${new Date(to).toLocaleString()} (${elapsed} apart)`;
 }
 
+const setupGroups = [
+  {label: "Cloud or cluster", choices: [
+    {id: "azure", name: "Microsoft Azure", detail: "AKS cluster"},
+    {id: "gcp", name: "Google Cloud", detail: "GKE cluster"},
+    {id: "aws", name: "AWS", detail: "Plan an EKS cluster"},
+    {id: "context", mark: "kubernetes", name: "Kubernetes", detail: "Existing cluster"},
+  ]},
+  {label: "Sandbox runtime", compact: true, choices: [
+    {id: "opensandbox", name: "OpenSandbox", detail: "On your cluster"},
+    {id: "daytona", name: "Daytona", detail: "Hosted sandboxes"},
+    {id: "freestyle", name: "Freestyle", detail: "Hosted sandboxes"},
+  ]},
+];
+
 function providerSetup() {
-  return `<form class="provider-picker" action="/local/provider/setup"><label>Provider or destination
-    <select name="provider" required><option value="" selected disabled>Choose a provider</option><optgroup label="Cloud or cluster"><option value="azure">Microsoft Azure</option><option value="gcp">Google Cloud</option><option value="aws">Amazon Web Services</option><option value="context">Existing Kubernetes cluster</option></optgroup><optgroup label="Sandbox provider"><option value="opensandbox">OpenSandbox</option><option value="daytona">Daytona</option><option value="freestyle">Freestyle</option></optgroup></select></label>
-    <button type="submit">Configure provider</button></form>`;
+  return `<div class="provider-picker">${setupGroups.map(({label, choices, compact}) => `
+    <div class="provider-group"><p class="provider-group-label">${label}</p>
+      <ul class="provider-choices${compact ? " provider-runtimes" : ""}" aria-label="${label}">${choices.map(({id, mark = id, name, detail}) => `
+        <li><a class="provider-choice" href="/local/provider/setup?provider=${id}">
+          <span class="provider-logo"><img src="/${mark}.png" width="28" height="28" alt=""></span>
+          <span class="provider-copy"><strong>${name}</strong><small>${detail}</small></span>
+          <span class="provider-arrow" aria-hidden="true">→</span>
+        </a></li>`).join("")}</ul>
+    </div>`).join("")}</div>`;
 }
 
 export function resources(s, change, local = false) {
@@ -136,15 +156,17 @@ export function resources(s, change, local = false) {
   const cards = items => `<div class="ds-grid">${items.map(p => poolCard(p, usageByPool.get(p.pool))).join("")}</div>`;
   const setup = local ? providerSetup() : "";
   let pools;
+  let sectionTitle = "<h2>Providers</h2>";
   if (s.problem || s.poolProblem) {
     pools = `<p class="ds-message">${escape(s.problem || s.poolProblem)}</p>`;
-    if (setup) pools += `<details class="ds-explanation" data-resource="setup"><summary>Set up a provider</summary>${setup}</details>`;
+    pools += setup;
   } else if (primaryPools.length) {
     pools = cards(primaryPools);
     if (setup) pools += `<details class="ds-explanation" data-resource="setup"><summary>Add a provider</summary>${setup}</details>`;
   } else {
-    const label = s.operator ? "Set up your first provider" : "No sandbox providers visible to this key";
-    pools = `<div class="provider-empty"><h3>${local ? label : "No sandbox providers visible to this key"}</h3>${setup}</div>`;
+    const label = s.operator && local ? "Set up your first provider" : "No sandbox providers visible to this key";
+    sectionTitle = "";
+    pools = `<div class="provider-empty"><h2>${label}</h2>${local ? "<p>Choose a destination to review its setup before deploying.</p>" : ""}${setup}</div>`;
   }
   if (idleLocal.length && !s.problem && !s.poolProblem) pools += `<details class="ds-explanation" data-resource="local-runtime"><summary>Local and test runtimes (${idleLocal.length})</summary>${cards(idleLocal)}</details>`;
   const inventoryKnown = !s.problem && !s.poolProblem;
@@ -166,7 +188,7 @@ export function resources(s, change, local = false) {
       : '<p>Refresh to compare two readings on this page.</p>'}
     <p>Pool health and occupied slots use the latest pool inventory. Slots count sandboxes holding a place on a pool. The bar covers only pools reporting both occupancy and a limit. A full bar means those slots are occupied.</p>
     <p>Running sandboxes and their requested resources come from records visible to this key. The hourly estimate assumes those sandboxes keep running at their current sizes. Provider details show the configured rates. Provider invoices can differ.</p></details>`;
-  return `<section class="ds-section provider-section"><h2>Providers</h2>${pools}</section>
+  return `<section class="ds-section provider-section">${sectionTitle}${pools}</section>
     ${local ? '<section class="ds-section" data-environment-panel></section>' : ""}
     ${!primaryPools.length && inventoryKnown && all.every(p => p.active === 0) && usage[0].value === "0" ? `<details class="ds-explanation" data-resource="capacity"><summary>Capacity and usage</summary>${overview}${help}</details>` : overview + help}<details class="ds-explanation" data-resource="services"><summary>Control plane services</summary><div class="ds-services">${services.join("")}</div></details>`;
 

@@ -66,7 +66,7 @@ stop the command with Ctrl-C. Dev mode keeps its resources in memory.
 
 On your first visit, finish the four-step tour or choose **Skip tour** to open
 **Summary**. It lists the sandbox providers visible to your key. For your first
-provider, choose a cloud or sandbox provider and select **Configure provider**.
+provider, select its card under **Cloud or cluster** or **Sandbox runtime** to open setup.
 After deploying from provider setup, **Open provider summary** connects to the
 deployed server. Choose **Sandboxes → Create sandbox** to select a pool and review placement.
 Under **Help**, **Try a sandbox** shows runnable examples and **Replay tour**
