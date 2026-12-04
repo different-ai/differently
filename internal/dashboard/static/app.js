@@ -192,6 +192,7 @@ async function render() {
   }
   const note = flash;
   flash = "";
+  $("#view").removeAttribute("data-ask-screen");
   if (name === "overview") {
     $("#view").innerHTML = '<div id="summary"></div>';
     return mountSummary($("#summary"), () => connectedSummary({
@@ -205,6 +206,7 @@ async function render() {
   let html; try { html = await views[name](); } catch (e) { html = `<p class="error">${esc(e.message)}</p>`; }
   if (id !== renderID) return;
   $("#view").innerHTML = (note ? `<div class="notice">${note}</div>` : "") + html;
+  $("#view").dataset.askScreen = label;
   if (name === "usage") return mountUsage($("#usage-report"), (from, groupBy) =>
     call("GET", "/v1/usage?" + new URLSearchParams({from: from.toISOString(), groupBy})));
   if ($("#pk-kind")) pickKind();

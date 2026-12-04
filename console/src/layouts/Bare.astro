@@ -1,5 +1,6 @@
 ---
 import '../styles/console.css';
+import AskOpenWork from '../components/AskOpenWork.astro';
 import { logo } from '../lib/icons';
 interface Props { title: string }
 const { title } = Astro.props;
@@ -22,6 +23,7 @@ const base = import.meta.env.BASE_URL;
       <div class="card">
         <a class="brand" href={base}><Fragment set:html={logo} />Differently</a>
         <slot />
+        <div class="card-help" data-ask-bar><AskOpenWork screen={title} /></div>
       </div>
     </div>
   </body>

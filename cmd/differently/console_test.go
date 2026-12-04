@@ -191,7 +191,7 @@ func TestLocalConsoleServesItsPageDiscoveryAndTheDashboard(t *testing.T) {
 	if code != 200 || !strings.Contains(page, "local console") || !strings.Contains(page, `src="local.js"`) {
 		t.Errorf("page: status %d\n%s", code, page)
 	}
-	for _, path := range []string{"/local.js", "/local.css", "/dashboard/", "/dashboard/app.js", "/dashboard/style.css", "/dashboard/summary.js", "/dashboard/summary.css"} {
+	for _, path := range []string{"/local.js", "/local.css", "/dashboard/", "/dashboard/app.js", "/dashboard/style.css", "/dashboard/summary.js", "/dashboard/summary.css", "/dashboard/ask-openwork.js"} {
 		if code, _ := body(t)(c.Get(base + path)); code != 200 {
 			t.Errorf("GET %s: status %d", path, code)
 		}

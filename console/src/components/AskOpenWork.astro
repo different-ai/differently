@@ -1,0 +1,11 @@
+---
+import { askOpenWorkHref } from '../../../internal/dashboard/static/ask-openwork.js';
+interface Props { screen: string }
+const { screen } = Astro.props;
+---
+<a class="btn small" href={askOpenWorkHref(screen)} data-ask-screen={screen} title="Open a draft question in OpenWork">Ask OpenWork</a>
+<script>
+  import { bindAskOpenWork } from '../../../internal/dashboard/static/ask-openwork.js';
+  const link = document.querySelector<HTMLAnchorElement>('[data-ask-screen]');
+  if (link) bindAskOpenWork(link, () => link.dataset.askScreen);
+</script>

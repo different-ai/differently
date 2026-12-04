@@ -1,5 +1,6 @@
 ---
 import '../styles/console.css';
+import AskOpenWork from '../components/AskOpenWork.astro';
 import Sidebar from '../components/Sidebar.astro';
 import Icon from '../components/Icon.astro';
 interface Props { title: string; active: string }
@@ -22,10 +23,11 @@ const base = import.meta.env.BASE_URL;
     <div class="shell" id="shell">
       <Sidebar active={active} />
       <div class="main">
-        <div class="topbar">
+        <div class="topbar" data-ask-bar>
           <button class="btn ghost icon-btn menu-toggle" type="button" id="menu-toggle" aria-label="Open menu"><Icon name="menu" /></button>
           <span class="crumb">{title}</span>
           <span class="spacer"></span>
+          <AskOpenWork screen={title} />
           <a class="btn small" href="https://different-ai.github.io/differently/docs/" target="_blank" rel="noopener">Docs</a>
         </div>
         <main class="content" id="content">
