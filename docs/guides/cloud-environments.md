@@ -11,7 +11,7 @@ Run `differently console` from any directory. The summary reads the connected Di
 
 ## Inspect providers and environment services
 
-**Summary** lists each visible sandbox pool with its adapter, health and occupied slots. Idle local development and test runtimes have their own disclosure. A local runtime with an occupied slot appears alongside active providers. Choose **Configure provider** to begin setup, or expand **Add a provider** when you already have one.
+**Summary** lists each visible execution pool with its adapter, health and occupied slots. Idle local development and test runtimes have their own disclosure. A local runtime with an occupied slot appears alongside active providers. Choose **Configure provider** to begin setup, or expand **Add a provider** when you already have one.
 
 **Environment planner** starts with a destination. The **OpenWork** preset includes Den and MySQL, with optional Redis. **Custom services** lets you select MySQL, Redis or both for an existing or planned Kubernetes cluster. Saving writes the setup file and a local Helm chart. In the saved plan, **Review services** lists the target and services. **Deploy services** installs the reviewed chart and waits for readiness. MySQL requests a 10 GiB volume and has no automatic backups. Redis stores data in memory. Use the terminal command to apply a customized chart or upgrade an existing release.
 
