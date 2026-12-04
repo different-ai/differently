@@ -440,6 +440,7 @@ async function post(path, body) {
 }
 
 const accountWords = { gcp: "Google Cloud project", aws: "AWS account", azure: "Azure subscription" };
+const cloudWords = { gcp: "Google Cloud", aws: "AWS", azure: "Azure" };
 
 // Where it runs: a form until anything exists there, then a fixed line.
 function wherePanel(page, ctx) {
@@ -455,7 +456,7 @@ function wherePanel(page, ctx) {
     return section;
   }
   section.append(note(env.cloud
-    ? `Until something is created there, the account, region and cluster can change. The cloud stays ${env.title}: for another cloud, start a new project from the same template.`
+    ? `Until something is created there, the account, region and cluster can change. The cloud stays ${cloudWords[env.cloud] || env.cloud}: for another cloud, start a new project from the same template.`
     : "Until something is deployed there, the cluster can change. Once deployed, where it runs is fixed."));
   const form = el("form", "", "pp-where-form");
   const fields = env.cloud
