@@ -68,9 +68,9 @@ function screenFacts(screen, doc) {
   // A scoped count can give context without including names, commands or table contents.
   const view = doc.querySelector("#view");
   if (view && view.dataset.askScreen !== screen) return [];
-  const table = [...doc.querySelectorAll("main table")].find(el => el.checkVisibility() && !el.closest("details:not([open])"));
+  const table = [...doc.querySelectorAll("main table")].find(el => el.getClientRects().length && !el.closest("details:not([open])"));
   if (!table) return [];
-  const rows = [...table.rows].filter(row => row.checkVisibility() && row.querySelector("td:not([colspan])"));
+  const rows = [...table.rows].filter(row => row.getClientRects().length && row.querySelector("td:not([colspan])"));
   return rows.length ? ["Rows shown in the first table: " + rows.length] : [];
 }
 
@@ -81,8 +81,9 @@ export function askOpenWorkHref(screen, doc) {
   }
   let prompt = "How do I get started with the Differently console?";
   if (Object.hasOwn(questions, screen)) {
-    const context = [`I'm on the ${screen} screen in Differently.`, ...(doc ? screenFacts(screen, doc) : [])];
-    prompt = context.join("\n") + "\n\n" + questions[screen];
+    prompt = `I'm on the ${screen} screen in Differently. ${questions[screen]}`;
+    const context = doc ? screenFacts(screen, doc) : [];
+    if (context.length) prompt += "\n\n" + context.join("\n");
   }
   const link = new URL("openwork://chat");
   link.searchParams.set("prompt", prompt);
@@ -107,9 +108,9 @@ export function bindAskOpenWork(link, screen) {
     heading.textContent = "View or copy the OpenWork question";
     const field = document.createElement("textarea");
     field.readOnly = true;
-    field.rows = 5;
     field.setAttribute("aria-label", "Question and screen context");
     field.value = new URL(link.href).searchParams.get("prompt");
+    field.rows = field.value.split("\n").length + 2;
     const copy = document.createElement("button");
     copy.type = "button";
     copy.textContent = "Copy question";
