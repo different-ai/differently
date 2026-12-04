@@ -182,13 +182,17 @@ func practiceFile(name string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
+	// Abs cleans the path, so one that still holds ".." names no real place.
+	if strings.Contains(abs, "..") {
+		return "", false
+	}
 	for _, root := range []string{practiceRun.home, practiceTempDir()} {
 		root, err := filepath.Abs(root)
 		if err != nil {
 			continue
 		}
-		if rel, err := filepath.Rel(root, abs); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
-			return filepath.Join(root, rel), true
+		if strings.HasPrefix(abs, root+string(filepath.Separator)) {
+			return abs, true
 		}
 	}
 	return "", false
