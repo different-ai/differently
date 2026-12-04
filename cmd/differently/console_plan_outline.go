@@ -77,11 +77,15 @@ func needProduct(n chart.NeedUse) string {
 }
 
 // planDescription is the chart description a plan's OpenWork stack deploys
-// with: the pinned one the planner writes beside the setup file, or the one
-// in the operator's own chart folder.
-func planDescription(s chart.Stack) *chart.Description {
+// with: the pinned one the planner writes beside the setup file, the one in
+// the operator's own chart folder, or the one a published release carries
+// once diff or apply has pulled it.
+func planDescription(file string, s chart.Stack) *chart.Description {
 	if s.Description == "./stack.yaml" {
 		return validDescription(starter.Description, s.Version)
+	}
+	if publishedOpenWorkChart(s) {
+		return pulledOpenWorkDescription(file, s)
 	}
 	if filepath.IsAbs(s.Release) {
 		if _, d, err := readOpenWorkChart(s.Release); err == nil {
@@ -153,7 +157,7 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest) *planOutline {
 	o.Title = "Self-hosted OpenWork"
 	s := m.Stacks["openwork"]
 	app := planPart{ID: "app", Title: "OpenWork server", State: "Release " + s.Version}
-	d := planDescription(s)
+	d := planDescription(p.File, s)
 	if d == nil {
 		app.Summary = "Deploys the OpenWork chart into the namespace " + s.Namespace + "."
 		o.Parts = append(o.Parts, app, compute, sandboxes)
