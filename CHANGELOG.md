@@ -13,6 +13,10 @@ All notable changes are recorded here. The format follows
 
 - **View setup steps** on a provider opens its steps in place, on Summary and in project setup: a green check for a step that is done, a hollow circle for one still to do and a triangle for one that was tried and refused, each with the reason and the next action. **Check access** shows the same steps with what it found. The Installation page lists recent setup files by folder name, and each settings and inventory page opens with one sentence on what it is for.
 
+### Added
+
+- `differently console --practice` opens the local console in practice mode: the same pages and plan files against simulated clouds, clusters and tools, with a server and simulated capacity inside the command. Sign in, save a plan, apply its infrastructure, deploy services and start a sandbox with nothing created or billed, and turn on failures from **Practice options**. Its files stay in `~/.differently/practice`, apart from a normal run.
+
 ## [0.1.0-rc.4] — release candidate
 
 ### Added

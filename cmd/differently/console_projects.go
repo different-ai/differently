@@ -178,7 +178,8 @@ func observePlan(ctx context.Context, p environmentPlan) planObservation {
 		o.Reason = "no-context"
 		return o
 	}
-	release, stack := openWorkRelease, "openwork"
+	// Stacks deploys a stack as a Helm release of the stack's own name.
+	release, stack := "openwork", "openwork"
 	if p.Preset == "custom" {
 		release, stack = "environment-services", p.Namespace
 	}

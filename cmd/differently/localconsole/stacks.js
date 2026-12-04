@@ -146,7 +146,7 @@ export function stacksPage({ esc }) {
         ${it.summary ? `<span class="tag">${esc(it.summary)}</span>` : ""}
         ${(it.problems || []).map((x) => `<div class="warn">${esc(x)}</div>`).join("")}
         ${(it.notes || []).map((x) => `<div class="tag">${esc(x)}</div>`).join("")}</li>`).join("");
-    const head = c.name ? `<p><code>${esc(c.name)} ${esc(c.version)}</code> ${c.met ? "meets the chart contract." : `<strong class="warn">does not meet the chart contract</strong>, so it cannot be deployed.`}</p>` : "";
+    const head = c.name ? `<p><code>${esc(c.name)} ${esc(c.version)}</code> ${c.met && (c.items || []).every((it) => it.status === "not checked") ? "was not checked against the chart contract: practice mode renders no chart. A normal run checks it." : c.met ? "meets the chart contract." : `<strong class="warn">does not meet the chart contract</strong>, so it cannot be deployed.`}</p>` : "";
     return `<h3>The chart</h3>${head}
       ${c.problem ? `<div class="notice"><strong>${c.items?.length || c.name ? "Not checked." : "The chart could not be read."}</strong> ${esc(c.problem)}</div>` : ""}
       ${list ? `<details class="stack-more" ${c.met ? "" : "open"}><summary>The six items of the contract</summary><ol class="stack-contract">${list}</ol>

@@ -94,6 +94,14 @@ the earliest step that still needs one. **Create sandbox** and **Set up
 providers** keep their place when reloaded, and have one address for all of
 their steps.
 
+## Practice mode
+
+`differently console --practice` is the same console against simulated
+clouds, clusters and tools, to go through setup and deployment with nothing
+created or billed. Every page carries a banner that says so, and its files
+stay in a practice folder a normal run never reads.
+[What it simulates and what it cannot tell you](quickstart.md#practice-the-setup-without-a-cloud).
+
 ## What it does not cover yet
 
 - The window is opened on macOS in tests and by hand with Chrome. Edge, Brave

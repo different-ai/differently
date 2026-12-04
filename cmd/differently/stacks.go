@@ -36,6 +36,9 @@ import (
 var (
 	// chartRender renders a chart for the contract check.
 	chartRender chart.Renderer = chart.Helm
+	// chartCheck checks a chart against the contract. Practice mode, which
+	// runs no Helm, replaces it.
+	chartCheck = chart.Check
 	// stackProgress is where apply says what it is doing to a cluster.
 	stackProgress io.Writer = os.Stderr
 )
@@ -126,7 +129,7 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string, srv
 	if s.Description != "" {
 		description = beside(root, s.Description)
 	}
-	report, err := chart.Check(ctx, chart.Options{Dir: w.chartDir, Description: description, Render: chartRender})
+	report, err := chartCheck(ctx, chart.Options{Dir: w.chartDir, Description: description, Render: chartRender})
 	if err != nil {
 		return nil, nil, err
 	}

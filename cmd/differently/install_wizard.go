@@ -759,6 +759,9 @@ func writeInstallExport(w io.Writer, plan installPlan) error {
 }
 
 var runInstallCommand = func(ctx context.Context, input []byte, binary string, args ...string) ([]byte, error) {
+	if practiceRun != nil {
+		return nil, errPracticeOnly
+	}
 	cmd := exec.CommandContext(ctx, binary, args...)
 	if input != nil {
 		cmd.Stdin = bytes.NewReader(input)

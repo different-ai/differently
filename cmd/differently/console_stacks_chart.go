@@ -142,7 +142,7 @@ func (c *chartStackEngine) read(ctx context.Context, f *consoleStackFile, e cons
 	r.report = c.checks[key]
 	c.mu.Unlock()
 	if r.report == nil {
-		report, err := chart.Check(ctx, chart.Options{Dir: r.dir, Description: description, Render: chartRender})
+		report, err := chartCheck(ctx, chart.Options{Dir: r.dir, Description: description, Render: chartRender})
 		if err != nil {
 			r.problem = err.Error()
 			return r
@@ -369,6 +369,10 @@ func (c *chartStackEngine) Describe(ctx context.Context, f *consoleStackFile, e 
 		if e.Stack.Description != "" {
 			out.Chart.Check += " --description " + beside(r.root, e.Stack.Description)
 		}
+		if practiceRun != nil {
+			// A terminal runs the real tools: no command is offered in practice.
+			out.Chart.Check = ""
+		}
 	}
 	d := r.desc
 	if d == nil {
@@ -503,6 +507,9 @@ const diffRefused = "differently diff says this stack cannot be applied as writt
 // nothing.
 func (c *chartStackEngine) Plan(ctx context.Context, f *consoleStackFile, e consoleStackEntry) (consoleStackPlan, error) {
 	p := consoleStackPlan{Stack: e.Name, Steps: consoleStackDeploySteps, Command: "differently apply -f " + f.Root}
+	if practiceRun != nil {
+		p.Command = ""
+	}
 	item, printed, err := planOne(ctx, c.client(), f.Root, e.Name)
 	if err != nil {
 		p.Refusals = []consoleStackRefusal{{Problem: "differently diff cannot read the setup file.", Fix: err.Error()}}

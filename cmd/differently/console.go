@@ -169,7 +169,10 @@ func (a *localConsole) handler() http.Handler {
 	mux.Handle("/v1/", proxy)
 	mux.Handle("GET /version", proxy)
 	mux.Handle("GET /readyz", proxy)
-	return a.guard(http.NewCrossOriginProtection().Handler(mux))
+	if practiceRun != nil {
+		practiceRun.routes(mux, a)
+	}
+	return a.guard(http.NewCrossOriginProtection().Handler(practicePages(mux)))
 }
 
 func getOnly(next http.Handler) http.Handler {
@@ -397,7 +400,7 @@ func serveLocalConsole(ctx context.Context, ln net.Listener, a *localConsole) er
 
 func consoleCmd() *cobra.Command {
 	var port int
-	var noOpen, start, demos bool
+	var noOpen, start, demos, practiceMode bool
 	var file, window string
 	cmd := &cobra.Command{
 		Use:   "console",
@@ -425,6 +428,12 @@ automatically. With --no-open, the CLI starts the console and prints its link
 for you to open on the same machine. Keep the command running while using it.
 The link authorizes this local session. Keep it private.
 
+With --practice the console is the same, and every cloud CLI, kubectl, helm
+and the Terraform tool is simulated inside this command, with a Differently
+server of its own. Nothing is created or billed, your sign-ins and clusters
+are not used, and what you save stays in a practice folder a normal run
+never reads.
+
 For a terminal-only status check, use "differently console -o json".`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -433,6 +442,15 @@ For a terminal-only status check, use "differently console -o json".`,
 			}
 			if window != "app" && window != "browser" {
 				return fmt.Errorf("--window is app or browser, not %q", window)
+			}
+			if practiceMode {
+				// Before anything is read: from here every tool is simulated
+				// and every file is in the practice folder.
+				if _, _, err := enablePractice(practiceHome()); err != nil {
+					return fmt.Errorf("could not start practice mode: %w", err)
+				}
+				defer practiceRun.stop()
+				fmt.Fprintf(cmd.ErrOrStderr(), "Practice mode: clouds, clusters and the Differently server are simulated. Nothing is created or billed. Its files are in %s.\n", practiceRun.home)
 			}
 			ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 			if err != nil {
@@ -461,6 +479,8 @@ For a terminal-only status check, use "differently console -o json".`,
 					ln.Close()
 					return err
 				}
+			} else if practiceRun != nil {
+				// A setup file found from the current folder is a real one.
 			} else if p, err := resolveInstallation(); err != nil {
 				fmt.Fprintf(cmd.ErrOrStderr(), "No setup file: %v\n", err)
 			} else if _, err := os.Stat(p.File); err == nil {
@@ -495,7 +515,9 @@ For a terminal-only status check, use "differently console -o json".`,
 	cmd.Flags().StringVar(&window, "window", "app", "how to open the console: app (its own window, in an installed Chrome, Edge, Brave or Chromium) or browser (a tab in your default browser)")
 	cmd.Flags().BoolVar(&start, "start", false, "open the onboarding tour from the first step")
 	cmd.Flags().BoolVar(&demos, "demos", false, "open the post-install demo launcher")
+	cmd.Flags().BoolVar(&practiceMode, "practice", false, "practice mode: go through setup and deployment against simulated clouds and clusters; nothing is created or billed")
 	cmd.MarkFlagsMutuallyExclusive("start", "demos")
 	cmd.Flags().StringVarP(&file, "file", "f", defaultApplyFile, "the setup file the page shows and can apply (default: the installation's differently.yaml)")
+	cmd.MarkFlagsMutuallyExclusive("practice", "file")
 	return cmd
 }
