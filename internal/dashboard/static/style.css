@@ -62,3 +62,11 @@ main { min-width: 0; width: 100%; padding: 26px clamp(22px, 4vw, 64px) 60px; mar
 
 .metadata-details summary { cursor: pointer; white-space: nowrap; }
 .metadata-details pre { max-width: 32rem; max-height: 16rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.ask-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 20px; }
+.ask-bar .crumb { margin: 0; }
+.ask-openwork { display: inline-flex; align-items: center; min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--card); color: var(--fg); font-size: 13px; font-weight: 550; text-decoration: none; }
+.ask-openwork:hover { background: var(--selected); }
+.ask-preview { margin: 0 0 16px; font-size: 13px; }
+.ask-preview summary { cursor: pointer; }
+.ask-preview textarea { display: block; width: min(100%, 48rem); margin: 8px 0; padding: 8px; font: inherit; color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 6px; }

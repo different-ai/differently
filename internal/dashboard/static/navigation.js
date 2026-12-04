@@ -1,3 +1,5 @@
+import { bindAskOpenWork } from "./ask-openwork.js";
+
 // Both embedded pages use the same destinations when served by the CLI.
 const groups = [
   ["", [["summary", "Summary", "home"]]],
@@ -33,6 +35,9 @@ export function createNavigation(local) {
   const menu = document.querySelector("#menu-links");
   const toggle = document.querySelector("#menu-toggle");
   const nav = document.querySelector("#nav");
+  const ask = document.querySelector("[data-ask-screen]");
+  let screen = ask.dataset.askScreen;
+  const refreshHelp = bindAskOpenWork(ask, () => screen);
   function close() {
     toggle.setAttribute("aria-expanded", "false");
   }
@@ -58,7 +63,12 @@ export function createNavigation(local) {
         if (link.dataset.page === current) link.setAttribute("aria-current", "page");
         else link.removeAttribute("aria-current");
       }
-      return menu.querySelector('[aria-current]')?.textContent;
+      const label = menu.querySelector('[aria-current]')?.textContent;
+      if (screen !== label) {
+        screen = label;
+        refreshHelp();
+      }
+      return label;
     },
   };
 }

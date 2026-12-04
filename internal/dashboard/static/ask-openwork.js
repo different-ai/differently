@@ -1,0 +1,146 @@
+// Only these product labels and explicitly selected readings enter the external draft.
+const questions = {
+  "Start here": "How do I choose a pool and run my first sandbox?",
+  Summary: "What do the pool health, occupied slots and running sandbox counts mean?",
+  "Set up providers": "How do I choose a provider and configure it for this installation?",
+  "Review installation": "What should I check in the deployment plan before I apply it?",
+  "Deployment ready": "How can I connect a client and verify that the deployment is working?",
+  "Try a sandbox": "How do I choose an eligible demo and follow its launch progress?",
+  "Launch sandbox": "What do I need to choose at this step to launch a sandbox?",
+  Sandboxes: "How do I interpret sandbox states and decide what to check next?",
+  Workspaces: "How can I tell which workspace my sandbox can use?",
+  Storage: "How do I check which storage is available to my sandboxes?",
+  Pools: "How do I interpret pool health, capacity and placement eligibility?",
+  "Cloud resources": "How do I compare my configuration with the discovered cloud resources?",
+  "This machine": "How do I interpret the tools and prerequisites detected on this machine?",
+  "Live activity": "How do I follow current sandbox activity and investigate a change?",
+  Usage: "How should I interpret the runtime and cost estimates for this reporting period?",
+  "Audit log": "How can I use the audit log to understand a recent action?",
+  Installation: "Where can I see how this installation is configured?",
+  Stacks: "How do I check a stack’s configuration and deployment status?",
+  "Setup file": "How do I review the proposed changes to my setup file?",
+  "Cloud secrets": "How do I configure a cloud credential reference for a provider?",
+  "API keys": "How do I choose the right scopes for a new API key?",
+  Organizations: "How do organizations, projects and quotas fit together?",
+  "Trust report": "What do the reported trust boundaries tell me about sandbox placement?",
+  Snapshots: "How can I tell which snapshot can restore a sandbox?",
+  Policies: "How do placement policies determine where a sandbox can run?",
+  Secrets: "How do I set up a stored credential and reference it from a pool?",
+  Settings: "How can I check this console’s connection settings?",
+  "Live routing": "How should I read the routing diagram and investigate a placement decision?",
+  Providers: "How do I read the pool status and choose a provider for my workload?",
+  Connect: "How do I connect this console to my Differently server?",
+  "Sign in": "How do I sign in to this console?",
+  "Dashboard sign in": "Which API key do I need to sign in to the built-in dashboard?",
+};
+
+const tourQuestions = {
+  "Use your own credentials": "How can I use my existing cloud sign-in or secret store with Differently?",
+  "Choose your cloud": "How do I choose a cluster and switch clouds later?",
+  "Preview your plan": "How do I review the generated Terraform or Helm files before applying them?",
+  "Deploy when you’re ready": "How do I choose between deploying from my terminal and using GitHub Actions?",
+};
+
+function screenFacts(screen, doc) {
+  if (screen === "Summary") {
+    const counts = [];
+    for (const stat of doc.querySelectorAll("#summary .ds-stats > div")) {
+      const label = stat.querySelector("dt")?.textContent;
+      const value = stat.querySelector("dd")?.textContent.trim();
+      if (["Healthy pools", "Occupied slots", "Running sandboxes"].includes(label) &&
+          value && /^[\d.,\s/—]+$/u.test(value) && value.length <= 45) {
+        counts.push(label + ": " + (value === "—" ? "unavailable" : value));
+      }
+    }
+    const slots = doc.querySelector("#summary .ds-stats meter")?.getAttribute("aria-valuetext");
+    if (/^\d{1,15} of \d{1,15} configured slots occupied$/.test(slots)) {
+      counts.push("Pools reporting limits: " + slots);
+    }
+    return counts.length ? ["Visible to the current key:", ...counts] : [];
+  }
+  if (screen === "Usage") {
+    const filters = doc.querySelector("#usage-report .ds-usage-controls");
+    const hours = filters?.querySelector('[name="period"]')?.value;
+    const group = filters?.querySelector('[name="group"]')?.value;
+    const facts = [];
+    if (["24", "168", "720"].includes(hours)) facts.push("Records overlapping the last " + hours + " hours");
+    if (["pool", "project", "trust"].includes(group)) facts.push("Grouped by " + group);
+    return facts;
+  }
+  if (screen === "Launch sandbox" || screen === "Try a sandbox") {
+    const step = doc.querySelector('.launch-steps [aria-current="step"], #demo-steps [aria-current="step"]');
+    const phase = step?.textContent.trim();
+    return !step?.closest("[hidden]") && ["Environment", "Configuration", "Review", "Connect", "Placing", "Starting", "Preparing", "Ready"].includes(phase)
+      ? ["Current step: " + phase] : [];
+  }
+  // A scoped count can give context without including names, commands or table contents.
+  const view = doc.querySelector("#view");
+  if (view && view.dataset.askScreen !== screen) return [];
+  const table = [...doc.querySelectorAll("main table")].find(el => el.getClientRects().length && !el.closest("details:not([open])"));
+  if (!table) return [];
+  const rows = [...table.rows].filter(row => row.getClientRects().length && row.querySelector("td:not([colspan])"));
+  return rows.length ? ["Rows shown in the first table: " + rows.length] : [];
+}
+
+export function askOpenWorkHref(screen, doc) {
+  if (doc && screen === "Set up providers") {
+    if (doc.querySelector("#connection-ready")?.hidden === false) screen = "Deployment ready";
+    else if (doc.querySelector("#review-card")?.hidden === false) screen = "Review installation";
+  }
+  let prompt = "How do I get started with the Differently console?";
+  if (Object.hasOwn(questions, screen)) {
+    prompt = `I'm on the ${screen} screen in Differently. ${questions[screen]}`;
+    if (doc && screen === "Start here") {
+      const step = doc.querySelector("#start-tour:not([hidden]) [data-tour-step]:not([hidden]) h1")?.textContent.trim();
+      if (Object.hasOwn(tourQuestions, step)) {
+        prompt = `I'm on the ${screen} screen in Differently, at the “${step}” step. ${tourQuestions[step]}`;
+      }
+    } else if (doc) {
+      const context = screenFacts(screen, doc);
+      if (context.length) prompt += "\n\n" + context.join("\n");
+    }
+  }
+  const link = new URL("openwork://chat");
+  link.searchParams.set("prompt", prompt);
+  return link.href;
+}
+
+// Keep the first click a native app link. The page also offers the exact draft
+// for browsers without an OpenWork protocol handler or clipboard permission.
+export function bindAskOpenWork(link, screen) {
+  const bar = link.closest("[data-ask-bar]");
+  let preview;
+  function refresh() {
+    link.href = askOpenWorkHref(screen(), document);
+  }
+  for (const event of ["focus", "pointerdown", "contextmenu"]) link.addEventListener(event, refresh);
+  link.addEventListener("click", () => {
+    refresh();
+    preview?.remove();
+    preview = document.createElement("details");
+    preview.className = "ask-preview";
+    const heading = document.createElement("summary");
+    heading.textContent = "View or copy the OpenWork question";
+    const field = document.createElement("textarea");
+    field.readOnly = true;
+    field.setAttribute("aria-label", "Question and screen context");
+    field.value = new URL(link.href).searchParams.get("prompt");
+    field.rows = field.value.split("\n").length + 2;
+    const copy = document.createElement("button");
+    copy.type = "button";
+    copy.textContent = "Copy question";
+    copy.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(field.value);
+        copy.textContent = "Copied";
+      } catch {
+        field.focus();
+        field.select();
+      }
+    });
+    preview.append(heading, field, copy);
+    bar.after(preview);
+  });
+  refresh();
+  return () => { preview?.remove(); refresh(); };
+}

@@ -13,6 +13,7 @@ COPY console/package.json console/package-lock.json console/
 RUN cd console && npm ci --no-audit --no-fund
 COPY internal/dashboard/static/summary.* internal/dashboard/static/usage.js internal/dashboard/static/webmcp.js internal/dashboard/static/navigation.* internal/dashboard/static/
 COPY console console
+COPY internal/dashboard/static/ask-openwork.js internal/dashboard/static/
 RUN cd console && npm run build:server
 
 # Runtime dependencies only, installed for the target platform.
