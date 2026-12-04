@@ -4,9 +4,12 @@
 import { el, json } from "./local-dom.js";
 import { paths, planPath, projectPath, setupPath } from "./routes.js";
 
+// Practice mode marks every page it serves. Cards and reviews say the word too.
+export const practice = Boolean(document.querySelector('meta[name="differently-practice"]'));
+
 export const providerNames = {
   gcp: "Google Cloud", azure: "Microsoft Azure", aws: "AWS", context: "Kubernetes", kubernetes: "Kubernetes",
-  opensandbox: "OpenSandbox", daytona: "Daytona", freestyle: "Freestyle", devhost: "Local runtime",
+  opensandbox: "OpenSandbox", daytona: "Daytona", freestyle: "Freestyle", devhost: "Local runtime", fake: "simulated capacity",
 };
 const markFiles = { gcp: "gcp", azure: "azure", aws: "aws", context: "kubernetes", kubernetes: "kubernetes", opensandbox: "opensandbox", daytona: "daytona", freestyle: "freestyle" };
 
@@ -260,7 +263,9 @@ export function planCard(plan, { heading = "h3", action = true, onObserve } = {}
   card.dataset.plan = plan.name;
   const head = el("div", "", "plan-head");
   const title = el("div");
-  title.append(el(heading, plan.name), el("p", [plan.outline?.title, plan.outline?.where].filter(Boolean).join(" · ")));
+  const name = el(heading, plan.name);
+  if (practice) name.append(el("span", "Practice", "tag-practice"));
+  title.append(name, el("p", [plan.outline?.title, plan.outline?.where].filter(Boolean).join(" · ")));
   head.append(mark(plan.cloud || "context"), title);
   card.append(head);
   if (plan.outline) card.append(includedChips(plan.outline));
@@ -274,6 +279,7 @@ export function planCard(plan, { heading = "h3", action = true, onObserve } = {}
   const actions = el("div", "", "ph-actions");
   const open = link(nextLabel(plan), planHref(plan), "btn-primary");
   if (action) actions.append(open);
+  if (practice) card.append(el("p", "Practice: this plan is a file in the practice folder. Its cloud and its cluster are simulated.", "practice-note"));
   card.append(alert, list, actions);
   card.actions = actions;
   function draw(observation) {
@@ -289,12 +295,19 @@ export function planCard(plan, { heading = "h3", action = true, onObserve } = {}
     if (observation) open.textContent = planStage(plan, observation) === "infrastructure" ? "Review infrastructure" : plan.preset !== "sandboxes" && (observation.deployment === "unknown" || observation.deployment === "none") ? "Review services" : "Open plan";
     card.dataset.deployment = observation?.deployment || "checking";
   }
-  async function observe() {
-    draw();
+  // While a deployment is coming up the facts are read again, so the
+  // replicas are seen to become ready without a reload.
+  let run = 0;
+  async function observe(follow = 0) {
+    const mine = follow ? run : ++run;
+    if (!follow) draw();
     let observation;
     try { observation = await json("/local/projects/plan-status?" + new URLSearchParams({ file: plan.file })); }
     catch { observation = { deployment: "unknown" }; }
-    if (card.isConnected) { draw(observation); onObserve?.(observation); }
+    if (!card.isConnected || mine !== run) return observation;
+    draw(observation); onObserve?.(observation);
+    const coming = observation.deployment === "in-progress" || (observation.deployment === "deployed" && observation.workloads && observation.ready < observation.desired);
+    if (coming && follow < 20) setTimeout(() => { if (mine === run) observe(follow + 1); }, 2000);
     return observation;
   }
   draw();

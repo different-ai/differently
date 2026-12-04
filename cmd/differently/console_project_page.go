@@ -370,7 +370,8 @@ func planRelease(p environmentPlan) (release, stack string) {
 		// A sandbox template deploys no application: there is no release.
 		return "", ""
 	}
-	return openWorkRelease, "openwork"
+	// Stacks deploys a stack as a Helm release of the stack's own name.
+	return "openwork", "openwork"
 }
 
 // planWorkloads reads the replicas of the release's workloads and of the

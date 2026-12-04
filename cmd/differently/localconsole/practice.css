@@ -1,0 +1,33 @@
+/* Practice mode's banner. It reads without color: the words say it, and the
+   bar is the page's own text color on its background, in light and dark. */
+:root { --practice-height: 44px; }
+body { padding-top: var(--practice-height); }
+.rail { top: var(--practice-height); height: calc(100dvh - var(--practice-height)); }
+.practice-banner {
+  position: fixed; inset: 0 0 auto 0; z-index: 1000; visibility: visible;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding: 9px 16px;
+  background: var(--fg, #121c2c); color: var(--bg, #fff); border-bottom: 3px double var(--bg, #fff);
+  font: 13px/1.4 ui-sans-serif, system-ui, sans-serif;
+}
+.practice-banner p { margin: 0; flex: 1 1 320px; }
+.practice-banner strong { text-transform: uppercase; letter-spacing: .06em; margin-right: 8px; padding: 1px 7px; border: 1px solid currentColor; border-radius: 4px; white-space: nowrap; }
+.practice-banner details { position: relative; margin: 0; padding: 0; border: 0; }
+.practice-banner summary { cursor: pointer; padding: 2px 9px; border: 1px solid currentColor; border-radius: 6px; list-style: none; white-space: nowrap; }
+.practice-banner summary::-webkit-details-marker { display: none; }
+.practice-banner summary:focus-visible, .practice-banner button:focus-visible, .practice-banner input:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.practice-panel {
+  position: absolute; right: 0; top: calc(100% + 10px); width: min(360px, calc(100vw - 32px)); padding: 14px 16px;
+  background: var(--bg, #fff); color: var(--fg, #121c2c); border: 1px solid var(--fg, #121c2c); border-radius: 10px; box-shadow: 0 10px 30px rgb(0 0 0 / .25);
+}
+.practice-panel h2 { font-size: 13px; margin: 0 0 6px; }
+.practice-panel h2:not(:first-child) { margin-top: 14px; }
+.practice-panel label { display: flex; gap: 8px; align-items: flex-start; margin: 5px 0; }
+.practice-panel p { flex: none; margin: 4px 0; color: var(--muted, #546174); }
+.practice-panel .practice-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 0; }
+.practice-panel button { font: inherit; padding: 4px 10px; border: 1px solid var(--line, #e3e8ef); border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
+.practice-panel button:hover { background: var(--selected, #e9eef4); }
+.practice-panel code { overflow-wrap: anywhere; }
+.tag-practice { display: inline-block; margin-left: 8px; padding: 0 7px; border: 1px dashed currentColor; border-radius: 4px; font-size: 11px; font-weight: 650; letter-spacing: .05em; text-transform: uppercase; vertical-align: middle; }
+.practice-note { margin: 0 0 10px; padding: 6px 10px; border: 1px dashed var(--line, #e3e8ef); border-radius: 8px; color: var(--muted, #546174); }
+.practice-steps { max-height: 190px; overflow: auto; margin: 8px 0; padding: 8px 10px; border: 1px solid var(--line, #e3e8ef); border-radius: 8px; font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap; }
+@media (max-width: 760px) { .rail { top: 0; height: auto; } }
