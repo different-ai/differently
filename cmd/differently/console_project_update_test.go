@@ -109,9 +109,9 @@ func TestProjectHasOneEnvironmentAndUpdatesIt(t *testing.T) {
 	}
 	tools := map[string]string{
 		"kubectl config get-contexts -o name": p.Context,
-		"helm list --kube-context " + p.Context + " --namespace " + p.Namespace + " --filter ^openwork-ee$ --deployed --failed --pending --uninstalling -o json": `[{"name":"openwork-ee","status":"deployed"}]`,
-		"helm history openwork-ee --kube-context " + p.Context + " --namespace " + p.Namespace + " --max 20 -o json":                                            history(revision(1, "deployed", "openwork-ee-0.18.75")),
-		kubectl + "get deployments,statefulsets -l app.kubernetes.io/instance=openwork-ee -o json": `{"items":[]}`,
+		"helm list --kube-context " + p.Context + " --namespace " + p.Namespace + " --filter ^openwork$ --deployed --failed --pending --uninstalling -o json": `[{"name":"openwork","status":"deployed"}]`,
+		"helm history openwork --kube-context " + p.Context + " --namespace " + p.Namespace + " --max 20 -o json":                                            history(revision(1, "deployed", "openwork-ee-0.18.75")),
+		kubectl + "get deployments,statefulsets -l app.kubernetes.io/instance=openwork -o json": `{"items":[]}`,
 		kubectl + "get deployments,statefulsets -l differently.dev/stack=openwork -o json":         `{"items":[]}`,
 		"kubectl --context " + p.Context + " -n opensandbox-system get service --ignore-not-found -o name": "service/opensandbox-server",
 	}
@@ -145,7 +145,7 @@ func TestProjectHasOneEnvironmentAndUpdatesIt(t *testing.T) {
 	}
 
 	// It is deployed as revision 2: the revision says what it changed.
-	tools["helm history openwork-ee --kube-context "+p.Context+" --namespace "+p.Namespace+" --max 20 -o json"] = history(revision(1, "superseded", "openwork-ee-0.18.75"), revision(2, "deployed", "openwork-ee-0.18.76"))
+	tools["helm history openwork --kube-context "+p.Context+" --namespace "+p.Namespace+" --max 20 -o json"] = history(revision(1, "superseded", "openwork-ee-0.18.75"), revision(2, "deployed", "openwork-ee-0.18.76"))
 	fakeTools(t, []string{"kubectl", "helm"}, tools)
 	page = a.projectPage(ctx, "prj_one")
 	if page.Pending.State != "matches" || page.Pending.Revision != 2 {
@@ -158,8 +158,8 @@ func TestProjectHasOneEnvironmentAndUpdatesIt(t *testing.T) {
 	// The next update fails: revision 2 still runs, and the change is still pending.
 	setVersion("0.18.77")
 	a.projectPage(ctx, "prj_one")
-	tools["helm list --kube-context "+p.Context+" --namespace "+p.Namespace+" --filter ^openwork-ee$ --deployed --failed --pending --uninstalling -o json"] = `[{"name":"openwork-ee","status":"failed"}]`
-	tools["helm history openwork-ee --kube-context "+p.Context+" --namespace "+p.Namespace+" --max 20 -o json"] = history(revision(1, "superseded", "openwork-ee-0.18.75"), revision(2, "deployed", "openwork-ee-0.18.76"), revision(3, "failed", "openwork-ee-0.18.77"))
+	tools["helm list --kube-context "+p.Context+" --namespace "+p.Namespace+" --filter ^openwork$ --deployed --failed --pending --uninstalling -o json"] = `[{"name":"openwork","status":"failed"}]`
+	tools["helm history openwork --kube-context "+p.Context+" --namespace "+p.Namespace+" --max 20 -o json"] = history(revision(1, "superseded", "openwork-ee-0.18.75"), revision(2, "deployed", "openwork-ee-0.18.76"), revision(3, "failed", "openwork-ee-0.18.77"))
 	fakeTools(t, []string{"kubectl", "helm"}, tools)
 	page = a.projectPage(ctx, "prj_one")
 	if pd := page.Pending; pd.State != "changed" || pd.Revision != 2 || pd.Failed != 3 || !hasChange(pd.Changes, "Chart version", "0.18.76", "0.18.77") {
@@ -180,4 +180,18 @@ func hasChange(changes []activityChange, title, from, to string) bool {
 		}
 	}
 	return false
+}
+
+// A project's page shows only an apply of its own setup file.
+func TestAnApplyBelongsToItsSetupFile(t *testing.T) {
+	var s consoleStacks
+	if _, ok := s.startRun(consoleStackPlan{Stack: "openwork", ID: "p1"}, "/a/differently.yaml"); !ok {
+		t.Fatal("the run did not start")
+	}
+	if r := s.runFor("/b/differently.yaml"); r != nil {
+		t.Fatalf("another project's apply is not this one's: %+v", r)
+	}
+	if r := s.runFor("/a/differently.yaml"); r == nil || r.State != "running" || r.Stack != "openwork" {
+		t.Fatalf("its own apply is shown while it runs: %+v", r)
+	}
 }

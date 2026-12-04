@@ -175,6 +175,9 @@ type projectPage struct {
 	// environment. The page does not read them.
 	Others  []pageEnvironment `json:"others"`
 	Pending *pagePending      `json:"pending,omitempty"`
+	// Run is the latest apply of this environment's setup file from this
+	// console, while it runs and after.
+	Run *consoleStackRun `json:"run,omitempty"`
 	// Summary says what the project is for, from the setup file.
 	Summary    string          `json:"summary,omitempty"`
 	Components []pageComponent `json:"components"`
@@ -386,7 +389,9 @@ func planRelease(p environmentPlan) (release, stack string) {
 		// A sandbox template deploys no application: there is no release.
 		return "", ""
 	}
-	return openWorkRelease, "openwork"
+	// Deployed from its stacks entry, the release is named for the entry
+	// (stacks.go), whatever the install wizard calls its own.
+	return "openwork", "openwork"
 }
 
 // planWorkloads reads the replicas of the release's workloads and of the
@@ -976,6 +981,7 @@ func (a *localConsole) projectPage(ctx context.Context, project string) projectP
 	}
 	page.Costs = &costs
 	page.Pending = pendingChanges(st, events, snapshot, settings, costs.Difference)
+	page.Run = a.stacks.runFor(env.File)
 
 	// Newest first, and without the plan snapshots the record keeps.
 	ordered := byTime(events)

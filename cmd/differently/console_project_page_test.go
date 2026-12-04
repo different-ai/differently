@@ -30,9 +30,9 @@ func projectPageFixture(t *testing.T, cache string) (*localConsole, environmentP
 	kubectl := "kubectl --context " + p.Context + " -n " + p.Namespace + " "
 	return a, p, map[string]string{
 		"contexts": "kubectl config get-contexts -o name",
-		"list":     "helm list --kube-context " + p.Context + " --namespace " + p.Namespace + " --filter ^openwork-ee$ --deployed --failed --pending --uninstalling -o json",
-		"history":  "helm history openwork-ee --kube-context " + p.Context + " --namespace " + p.Namespace + " --max 20 -o json",
-		"release":  kubectl + "get deployments,statefulsets -l app.kubernetes.io/instance=openwork-ee -o json",
+		"list":     "helm list --kube-context " + p.Context + " --namespace " + p.Namespace + " --filter ^openwork$ --deployed --failed --pending --uninstalling -o json",
+		"history":  "helm history openwork --kube-context " + p.Context + " --namespace " + p.Namespace + " --max 20 -o json",
+		"release":  kubectl + "get deployments,statefulsets -l app.kubernetes.io/instance=openwork -o json",
 		"services": kubectl + "get deployments,statefulsets -l differently.dev/stack=openwork -o json",
 		"runtime":  "kubectl --context " + p.Context + " -n opensandbox-system get service --ignore-not-found -o name",
 		"events":   kubectl + "get events -o json",
@@ -149,12 +149,12 @@ func TestProjectPageFollowsADeploymentAndAFailedUpdate(t *testing.T) {
 		return string(data)
 	}
 	workloads := func(apiReady int) string {
-		return `{"items":[` + strings.Join([]string{workload("Deployment", "openwork-ee-web", "openwork-ee", "den-web", 2, 2), workload("Deployment", "openwork-ee-api", "openwork-ee", "den-api", 2, apiReady),
+		return `{"items":[` + strings.Join([]string{workload("Deployment", "openwork-ee-web", "openwork", "den-web", 2, 2), workload("Deployment", "openwork-ee-api", "openwork", "den-api", 2, apiReady),
 			workload("StatefulSet", "openwork-database", "openwork-database", "mysql", 1, 1), workload("Deployment", "openwork-cache", "openwork-cache", "redis", 1, 1)}, ",") + `]}`
 	}
 	first := time.Now().Add(-30 * time.Minute).UTC().Format(time.RFC3339)
 	deployed := map[string]string{
-		run["contexts"]: p.Context, run["list"]: `[{"name":"openwork-ee","status":"deployed"}]`,
+		run["contexts"]: p.Context, run["list"]: `[{"name":"openwork","status":"deployed"}]`,
 		run["history"]: `[{"revision":1,"updated":"` + first + `","status":"deployed","chart":"openwork-ee-0.18.75","description":"Install complete"}]`,
 		run["release"]: workloads(2), run["services"]: workloads(2), run["runtime"]: "service/opensandbox-server\n",
 	}
@@ -202,7 +202,7 @@ func TestProjectPageFollowsADeploymentAndAFailedUpdate(t *testing.T) {
 	for k, v := range deployed {
 		failed[k] = v
 	}
-	failed[run["list"]] = `[{"name":"openwork-ee","status":"failed"}]`
+	failed[run["list"]] = `[{"name":"openwork","status":"failed"}]`
 	failed[run["history"]] = `[{"revision":1,"updated":"` + first + `","status":"deployed","description":"Install complete"},{"revision":2,"updated":"` + time.Now().Add(-time.Minute).UTC().Format(time.RFC3339) + `","status":"failed","description":"Upgrade \"openwork-ee\" failed: timed out waiting for the condition"}]`
 	failed[run["release"]], failed[run["services"]] = workloads(1), workloads(1)
 	failed[run["events"]] = `{"items":[{"type":"Warning","reason":"BackOff","message":"Back-off restarting failed container api","lastTimestamp":"` + first + `","involvedObject":{"kind":"Pod","name":"openwork-ee-api-6c9f7d-x2kqp"}},
