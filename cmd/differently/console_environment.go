@@ -380,7 +380,7 @@ func (a *localConsole) reviewEnvironmentCloud(w http.ResponseWriter, r *http.Req
 	}
 	file, _ := a.currentSetupFile()
 	if file == "" || req.File != file {
-		refuseJSON(w, 409, "the open installation changed. Return to the environment planner and select the intended file")
+		refuseJSON(w, 409, "the open installation changed. Return to project setup and select the intended file")
 		return
 	}
 	f, source, err := loadInfra(file, io.Discard)

@@ -71,7 +71,7 @@ is a 404 page.
 | `/projects/{id}/sandboxes` | The project, with its sandboxes listed |
 | `/projects/{id}/sandboxes/new` | **Create sandbox** in the project |
 | `/projects/{id}/add` | Project setup, **Add to project**: the Start step |
-| `/projects/{id}/add/{start}` | The Start step with `sandboxes`, `openwork` or `custom` chosen |
+| `/projects/{id}/add/{start}` | A start chosen on the project's page (`sandboxes`, `openwork` or `custom`): opens that start's first step |
 | `/projects/{id}/add/{start}/{step}` | A later step: `provider`, `configuration` or `review` for `openwork` and `custom`, `capacity` for `sandboxes` |
 | `/projects/{id}/plans/{name}` | A plan saved for the project |
 | `/plans?file=PATH` | A saved plan that no project owns, by its setup file |

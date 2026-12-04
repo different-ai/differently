@@ -347,7 +347,7 @@ function showSaved(plan, focus = true) {
   // The project's name comes from the server now, not from when the plan was saved.
   const owner = plan.project && project?.id === plan.project.projectId ? project : undefined;
   $("title").textContent = owner ? owner.name : plan.name;
-  $("subtitle").textContent = owner ? "Project" : plan.project ? "Saved for a project this console can’t read right now." : "Saved on this machine. No project is recorded for this plan.";
+  $("subtitle").textContent = owner ? "Saved plan" : plan.project ? "Saved for a project this console can’t read right now." : "Saved on this machine. No project is recorded for this plan.";
   $("back").textContent = owner ? "← " + owner.name : "← Summary";
   $("back").href = owner ? projectHref(owner.id) : paths.summary;
   document.title = plan.name + " · Differently";
@@ -602,6 +602,9 @@ async function open() {
       $("org-note").hidden = items.length > 0;
     } catch { /* Asked again when the project is created. */ }
   }
+  // A choice made on the project's page is not asked again: an address that
+  // names a start and no step opens that start's first step.
+  if (project && Object.hasOwn(startTitles, route.start) && !route.step) resume = route.start === "sandboxes" ? "capacity" : "provider";
   go(await reach(resume), false, "replaceState");
 }
 controls();
