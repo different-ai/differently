@@ -25,13 +25,16 @@ var setupStarts = map[string][]string{
 	"sandboxes": {"capacity"},
 	"openwork":  {"provider", "configuration", "review"},
 	"custom":    {"provider", "configuration", "review"},
+	// The sandbox templates: a cluster with the runtime, sized for one kind of sandbox.
+	"android": {"provider", "configuration", "review"},
+	"omarchy": {"provider", "configuration", "review"},
 }
 
 // consolePage names the document that draws a path. Anything else is a file
 // the pages load, or nothing.
 func consolePage(p string) (string, bool) {
 	switch p {
-	case "/", "/tour", "/projects", "/sandboxes/new", "/stacks", "/machine", "/cloud", "/cloud/secrets",
+	case "/", "/tour", "/projects", "/sandboxes/new", "/machine", "/cloud", "/cloud/secrets",
 		"/settings/installation", "/settings/setup-file":
 		return pageMain, true
 	case "/plans":
@@ -55,7 +58,7 @@ func consolePage(p string) (string, bool) {
 		return pageMain, true
 	case rest[0] == "sandboxes" && (len(rest) == 1 || len(rest) == 2 && rest[1] == "new"):
 		return pageMain, true
-	case len(rest) == 1 && slices.Contains([]string{"deployments", "costs", "activity"}, rest[0]):
+	case len(rest) == 1 && slices.Contains([]string{"configuration", "deployments", "costs", "activity"}, rest[0]):
 		// A project's tabs after Overview.
 		return pageMain, true
 	case rest[0] == "plans" && len(rest) == 2:

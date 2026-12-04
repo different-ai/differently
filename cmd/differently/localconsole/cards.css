@@ -150,6 +150,11 @@
 /* A choice is a radio that looks like a card. */
 .choice-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13.5rem), 1fr)); gap: 10px; margin: 0; padding: 0; border: 0; }
 .choice-grid legend { padding: 0; margin: 0 0 8px; font-weight: 600; }
+.choice-group { grid-column: 1 / -1; margin: 8px 0 0; color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: .01em; }
+.choice-group:first-of-type { margin-top: 0; }
+.choice-more { margin: 12px 0 0; color: var(--muted); font-size: 13px; }
+.outline-unknown { margin: 6px 0 0; color: var(--muted); font-size: 13px; }
+.outline-unknown strong { color: var(--fg); font-weight: 600; }
 .choice-card { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: start; gap: 4px 10px; margin: 0; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); font-weight: 400; cursor: pointer; }
 .choice-card:hover { border-color: var(--muted); }
 .choice-card:has(input:checked) { border-color: var(--fg); box-shadow: inset 0 0 0 1px var(--fg); }

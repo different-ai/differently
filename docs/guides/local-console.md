@@ -68,6 +68,7 @@ is a 404 page.
 | `/projects` | **Projects** |
 | `/projects/new` | Project setup for a new project |
 | `/projects/{id}` | One project: **Overview**, what it is for and what deploying creates, reuses and costs |
+| `/projects/{id}/configuration` | What the selected environment is set to, and the editor for its application |
 | `/projects/{id}/deployments` | The project's releases: the last attempt, the running release and each component's readiness |
 | `/projects/{id}/costs` | The estimate of what is deployed, of the saved plan, and the difference by component |
 | `/projects/{id}/activity` | The timeline of plan changes and deployments, with recent events and logs. `?revision=N` or `?component=ID` opens one |
@@ -81,7 +82,6 @@ is a 404 page.
 | `/plans` | The plan of the open installation, or project setup when there is none |
 | `/sandboxes/new` | **Create sandbox** with no project chosen |
 | `/providers/setup` | **Set up providers**, the install wizard's pages (`?cloud=gcp`, `?provider=daytona` choose where it starts) |
-| `/stacks` | **Applications** (the setup file calls each one a stack) |
 | `/cloud`, `/cloud/secrets` | **Cloud resources**, **Cloud secrets** |
 | `/machine` | **This machine** |
 | `/settings/installation`, `/settings/setup-file` | **Installation**, **Setup file** |

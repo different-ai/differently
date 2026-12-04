@@ -25,8 +25,8 @@ func TestConsoleServesEachPathItsPage(t *testing.T) {
 	for path, page := range map[string]string{
 		"/": pageMain, "/tour": pageMain, "/projects": pageMain, "/projects/prj_1": pageMain,
 		"/projects/prj_1/sandboxes": pageMain, "/projects/prj_1/sandboxes/new": pageMain, "/sandboxes/new": pageMain,
-		"/projects/prj_1/deployments": pageMain, "/projects/prj_1/costs": pageMain, "/projects/prj_1/activity?revision=2": pageMain,
-		"/stacks": pageMain, "/machine": pageMain, "/cloud": pageMain, "/cloud/secrets": pageMain,
+		"/projects/prj_1/configuration": pageMain, "/projects/prj_1/deployments": pageMain, "/projects/prj_1/costs": pageMain, "/projects/prj_1/activity?revision=2": pageMain,
+		"/machine": pageMain, "/cloud": pageMain, "/cloud/secrets": pageMain,
 		"/settings/installation": pageMain, "/settings/setup-file": pageMain,
 		"/projects/new": pageSetup, "/projects/new/custom/provider": pageSetup, "/projects/prj_1/add": pageSetup,
 		"/projects/prj_1/add/openwork": pageSetup, "/projects/prj_1/add/openwork/provider": pageSetup,
@@ -60,7 +60,7 @@ func TestConsoleUnknownPathIsNotFound(t *testing.T) {
 	c := signedIn(t, a, base)
 	for _, path := range []string{
 		"/nothing", "/index.html", "/environment.html", "/install.html", "/demos.html", "/not-found.html",
-		"/projects/", "/projects/prj_1/unknown", "/projects/prj_1/costs/more", "/projects/prj_1/add/unknown", "/projects/prj_1/add/openwork/capacity",
+		"/stacks", "/projects/", "/projects/prj_1/unknown", "/projects/prj_1/costs/more", "/projects/prj_1/add/unknown", "/projects/prj_1/add/openwork/capacity",
 		"/projects/prj_1/add/sandboxes/review", "/projects/prj_1/plans", "/projects/new/openwork/provider/more",
 		"/settings", "/cloud/secrets/more", "/missing.js", "/local/nothing",
 	} {

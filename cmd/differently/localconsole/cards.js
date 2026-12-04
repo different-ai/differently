@@ -84,6 +84,11 @@ export function outlineView(outline, { connections = true } = {}) {
     title.append(el("strong", part.title), el("span", part.state));
     if (part.billable) title.append(el("span", "Billable", "tag-billable"));
     item.append(icon(part.id), title, el("p", part.summary));
+    for (const text of part.unknown || []) {
+      const unknown = el("p", "", "outline-unknown");
+      unknown.append(el("strong", "Not known: "), text);
+      item.append(unknown);
+    }
     parts.append(item);
   }
   box.append(parts);
@@ -281,7 +286,7 @@ export function planCard(plan, { heading = "h3", action = true, onObserve } = {}
       note.append(el("p", `Sign in to ${providerNames[observation.signIn]} to check this cluster.`), signInButton(observation.signIn, observe));
       alert.append(note);
     }
-    if (observation) open.textContent = planStage(plan, observation) === "infrastructure" ? "Review infrastructure" : observation.deployment === "unknown" || observation.deployment === "none" ? "Review services" : "Open plan";
+    if (observation) open.textContent = planStage(plan, observation) === "infrastructure" ? "Review infrastructure" : plan.preset !== "sandboxes" && (observation.deployment === "unknown" || observation.deployment === "none") ? "Review services" : "Open plan";
     card.dataset.deployment = observation?.deployment || "checking";
   }
   async function observe() {

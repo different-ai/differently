@@ -164,7 +164,8 @@ an API, a MySQL database and a migration on an existing cluster.
    existing installation. For a new file, use `differently init PATH
    --no-discover` to start offline, or offer read-only discovery to suggest
    targets from the person's cloud CLI sessions.
-2. In **Applications**, choose the chart, version and target. Review the services
+2. Under **Applications in this setup file** on that page, or on a project’s
+   **Configuration** tab, choose the chart, version and target. Review the services
    the chart declares and how their database, cache, storage and secrets
    will be supplied. In the terminal, `differently chart check PATH` checks
    a local chart. The [application deployment guide](../stacks/deploy.md)

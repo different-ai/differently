@@ -6,7 +6,6 @@ import { installationPage } from "./installation.js";
 import { openProjects } from "./projects.js";
 import { mountHome } from "./home.js";
 import { mountStartTour, tourDismissed } from "./tour.js";
-import { stacksPage } from "./stacks.js";
 import { fromHash, onVisit, paths, screen, visit } from "./routes.js";
 import { registerScreenTools } from "/dashboard/webmcp.js";
 
@@ -122,11 +121,10 @@ function openLaunch(project, fromProject) {
 }
 const cloud = cloudAdmin({ table, esc });
 const installations = installationPage({ table, esc });
-const stacks = stacksPage({ esc });
 // The window's title names the screen; a project's page adds its own name.
 function title(name) { document.title = name + " · Differently"; }
 function navigate() {
-  const pages = { start: "Start here", summary: "Summary", projects: "Projects", launch: "Create sandbox", installation: "Installation", stacks: "Applications", "setup-file": "Setup file", machine: "This machine", cloud: "Cloud resources", "cloud-secrets": "Cloud secrets" };
+  const pages = { start: "Start here", summary: "Summary", projects: "Projects", launch: "Create sandbox", installation: "Installation", "setup-file": "Setup file", machine: "This machine", cloud: "Cloud resources", "cloud-secrets": "Cloud secrets" };
   // An address from before screens had paths opens its path, once.
   const old = location.pathname === "/" && location.hash && fromHash(location.hash);
   if (old) history.replaceState(null, "", old);
@@ -164,7 +162,6 @@ function navigate() {
   if (moved && page !== "projects") focusHeading();
   if (page === "setup-file") setup();
   if (page === "installation") installations.open();
-  if (page === "stacks") stacks.open();
   if (page === "machine") machine();
   if (page === "projects") {
     const address = location.pathname;

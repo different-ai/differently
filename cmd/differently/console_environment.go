@@ -55,9 +55,11 @@ type environmentPlan struct {
 	// Project is the project recorded beside a saved plan, when it is read back.
 	Project *environmentProject `json:"project,omitempty"`
 	// project is the project a plan is being saved for.
-	project   *environmentProject
-	Location  string `json:"location,omitempty"`
-	Preset    string `json:"preset,omitempty"`
+	project  *environmentProject
+	Location string `json:"location,omitempty"`
+	Preset   string `json:"preset,omitempty"`
+	// Template is the sandbox template a plan was started from, when it was.
+	Template  string `json:"template,omitempty"`
 	Database  string `json:"database,omitempty"`
 	Cache     string `json:"cache,omitempty"`
 	Address   string `json:"address,omitempty"`
@@ -82,7 +84,7 @@ func planEnvironment(req environmentRequest) (environmentPlan, error) {
 	if req.Preset == "" {
 		req.Preset = "openwork"
 	}
-	if req.Preset != "openwork" && req.Preset != "custom" {
+	if req.Preset != "openwork" && req.Preset != "custom" && req.Preset != "sandboxes" {
 		return p, errors.New("choose an environment preset")
 	}
 	p.Preset, p.Namespace, p.Database, p.Cache = req.Preset, req.Name, req.Database, req.Cache
@@ -103,6 +105,9 @@ func planEnvironment(req environmentRequest) (environmentPlan, error) {
 		p.Location = req.Location
 		p.Cloud, p.Account, p.Target, p.Cluster = req.Destination, req.Account, req.Destination, req.Name
 		p.Context = infra.infraContext(infra.Targets[0])
+	}
+	if req.Preset == "sandboxes" {
+		return planSandboxes(req, p, &m)
 	}
 	if req.Preset == "custom" {
 		if req.ChartDir != "" || req.Computers {
@@ -343,6 +348,9 @@ func savedEnvironment(file string) *environmentPlan {
 	}
 	s, ok := m.Stacks["openwork"]
 	if !ok {
+		if p := readSandboxPlan(file, m); p != nil {
+			return p
+		}
 		return readEnvironmentServices(file, m)
 	}
 	supply := func(role string) string {

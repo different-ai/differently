@@ -31,10 +31,15 @@
         </div>
         <p id="no-server" class="plan-alert" hidden></p>
         <fieldset class="choice-grid" id="start-choices"><legend id="start-legend">How do you want to start?</legend>
-          <label class="choice-card"><input type="radio" name="start" value="sandboxes" required><span class="mark" data-icon="sandboxes" aria-hidden="true"></span><strong>Run sandboxes</strong><small>Run a sandbox on available capacity, or set up a provider if this project needs capacity.</small></label>
-          <label class="choice-card"><input type="radio" name="start" value="openwork"><span class="mark" data-icon="app" aria-hidden="true"></span><strong>Self-host OpenWork</strong><small>Start with an editable preset for an OpenWork server and its supporting services.</small></label>
+          <p class="choice-group">From a template</p>
+          <label class="choice-card"><input type="radio" name="start" value="openwork" required><span class="mark" data-icon="app" aria-hidden="true"></span><strong>Self-host OpenWork</strong><small>The OpenWork web app and API, with a MySQL database, an optional Redis cache and sandboxes for its jobs. Every part can be changed.</small></label>
+          <label class="choice-card"><input type="radio" name="start" value="android"><span class="mark" data-icon="sandboxes" aria-hidden="true"></span><strong>Android sandboxes</strong><small>A cluster with the sandbox runtime, sized for Android emulators that open in the browser.</small></label>
+          <label class="choice-card"><input type="radio" name="start" value="omarchy"><span class="mark" data-icon="sandboxes" aria-hidden="true"></span><strong>Omarchy sandboxes</strong><small>A cluster with the sandbox runtime, sized for Arch Linux desktops with Hyprland.</small></label>
+          <p class="choice-group">Without a template</p>
+          <label class="choice-card"><input type="radio" name="start" value="sandboxes"><span class="mark" data-icon="sandboxes" aria-hidden="true"></span><strong>Run sandboxes</strong><small>Run a sandbox on available capacity, or set up a provider if this project needs capacity.</small></label>
           <label class="choice-card"><input type="radio" name="start" value="custom"><span class="mark" data-icon="database" aria-hidden="true"></span><strong>Custom environment</strong><small>Choose individual services, such as a database or cache, for your own application.</small></label>
         </fieldset>
+        <p class="choice-more">Have a setup file with a stack of your own? <a href="/settings/installation">Open the setup file</a> to configure and deploy it.</p>
         <p class="ph-actions"><button type="submit" class="btn-primary" id="start-next">Continue</button></p>
       </section>
 
@@ -52,6 +57,7 @@
           <label class="choice-card"><input type="radio" name="destination" value="aws"><span class="mark" aria-hidden="true"><img src="/aws.png" alt=""></span><strong>AWS</strong><small>A new EKS cluster</small><span data-connection="aws"></span></label>
           <label class="choice-card"><input type="radio" name="destination" value="context"><span class="mark" aria-hidden="true"><img src="/kubernetes.png" alt=""></span><strong>Kubernetes</strong><small>A cluster you already run</small><span data-connection="kubernetes"></span></label>
         </fieldset>
+        <p id="provider-note" hidden>A sandbox template plans a cluster of its own, so it needs a cloud. To use a cluster you already run, start with Run sandboxes.</p>
         <div id="context-fields" hidden>
           <label>Cluster (kubectl context)<input name="context" list="contexts" placeholder="e.g. kind-team" required autocomplete="off"></label><datalist id="contexts"></datalist>
           <p id="context-note"></p>
@@ -100,6 +106,10 @@
                   </div>
                 </div>
               </details>
+            </div>
+            <div id="sandbox-fields" hidden>
+              <p id="sandbox-note"></p>
+              <p>There is nothing else to choose here. The plan creates the cluster and installs the sandbox runtime; the panel beside this says what it leaves to you.</p>
             </div>
             <fieldset class="option-list" id="custom-fields" hidden><legend>Services</legend>
               <label><input type="checkbox" name="mysql" checked><span><strong>MySQL database</strong><small>One MySQL 8.4 pod with a 10 GiB volume, private to the cluster.</small></span></label>
