@@ -130,8 +130,8 @@ test('the local tour exposes its visible step until the user leaves the tour', a
   await registerScreenTools(doc, 'Local console');
   const read = () => tools.get('differently_current_view').execute({});
   const heading = '#start-tour:not([hidden]) [data-tour-step]:not([hidden]) h1';
-  nodes.set(heading, {textContent: 'Choose how to deploy'});
-  assert.equal((await read()).step, 'Choose how to deploy');
+  nodes.set(heading, {textContent: 'Deploy when you’re ready'});
+  assert.equal((await read()).step, 'Deploy when you’re ready');
   nodes.delete(heading);
   assert.equal((await read()).step, undefined);
 });

@@ -298,7 +298,7 @@ func TestLocalConsolePackagesStartTour(t *testing.T) {
 	if code != http.StatusOK || !strings.Contains(page, "Skip tour") || !strings.Contains(page, "Replay tour") {
 		t.Fatal("Start here must let users skip and replay the tour")
 	}
-	for _, path := range []string{"/tour.js", "/local.js", "/local.css", "/install.html"} {
+	for _, path := range []string{"/tour.js", "/tour-art.svg", "/local.js", "/local.css", "/install.html"} {
 		if code, _ := body(t)(c.Get(base + path)); code != http.StatusOK {
 			t.Errorf("GET %s: status %d", path, code)
 		}

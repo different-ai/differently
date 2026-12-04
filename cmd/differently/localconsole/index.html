@@ -21,37 +21,59 @@
   <section id="start" aria-label="Start here" hidden>
     <div class="start-tour" id="start-tour" hidden>
       <div class="tour-top">
-        <span id="tour-position">Step 1 of 4</span>
+        <div class="tour-position">
+          <span id="tour-position">Step 1 of 4</span>
+          <progress id="tour-progress" value="1" max="4" aria-labelledby="tour-position"></progress>
+        </div>
         <button type="button" class="tour-link" id="tour-skip">Skip tour</button>
       </div>
       <div class="tour-step" data-tour-step>
-        <svg aria-hidden="true" class="tour-icon"><use href="/dashboard/navigation.svg#key"></use></svg>
-        <h1 tabindex="-1">Keep credentials in your environment</h1>
-        <p>Manage sandboxes through one API on infrastructure you control. Use your existing cloud sign-in or reference keys in your own secret store. You can get started without uploading API keys to a Differently-hosted service.</p>
+        <div class="tour-picture tour-credentials" aria-hidden="true">
+          <svg viewBox="0 0 350 184" focusable="false"><use href="/tour-art.svg#credentials"></use></svg>
+        </div>
+        <div class="tour-copy">
+          <h1 tabindex="-1">Use your own credentials</h1>
+          <p>Use your existing cloud sign-in or secret store. You don’t need to upload API keys to Differently.</p>
+        </div>
       </div>
       <div class="tour-step" data-tour-step hidden>
-        <svg aria-hidden="true" class="tour-icon"><use href="/dashboard/navigation.svg#cloud"></use></svg>
-        <h1 tabindex="-1">Choose where sandboxes run</h1>
-        <p>Use an existing Kubernetes cluster or plan one on AWS, Azure, or Google Cloud. To move later, route new sandboxes to the destination and migrate stored data separately.</p>
-        <a href="https://different-ai.github.io/differently/docs/deploy/day-2/#move-an-installation-to-another-cloud" target="_blank" rel="noreferrer">Cloud migration guide</a>
+        <div class="tour-picture tour-clouds" aria-hidden="true">
+          <svg viewBox="0 0 350 184" focusable="false"><use href="/tour-art.svg#clouds"></use></svg>
+        </div>
+        <div class="tour-copy">
+          <h1 tabindex="-1">Choose your cloud</h1>
+          <p>Run sandboxes on your cluster, AWS, Azure, or Google Cloud. To switch clouds, route new sandboxes to the destination and move stored data separately.</p>
+          <div class="tour-resources">
+            <a href="https://different-ai.github.io/differently/docs/deploy/day-2/#move-an-installation-to-another-cloud" target="_blank" rel="noreferrer">Cloud migration guide</a>
+          </div>
+        </div>
       </div>
       <div class="tour-step" data-tour-step hidden>
-        <svg aria-hidden="true" class="tour-icon"><use href="/dashboard/navigation.svg#list"></use></svg>
-        <h1 tabindex="-1">Review the plan before you deploy</h1>
-        <p>Preview Terraform for a cloud cluster or export a Helm configuration for Kubernetes. Review the files locally, then choose when to apply them.</p>
-        <a href="#installation">Open infrastructure setup</a>
+        <div class="tour-picture tour-review" aria-hidden="true">
+          <svg viewBox="0 0 350 184" focusable="false"><use href="/tour-art.svg#review"></use></svg>
+        </div>
+        <div class="tour-copy">
+          <h1 tabindex="-1">Preview your plan</h1>
+          <p>Generate Terraform or export Helm files. Review them on your machine and choose when to deploy.</p>
+          <div class="tour-resources">
+            <a href="#installation">Open infrastructure setup</a>
+          </div>
+        </div>
       </div>
       <div class="tour-step" data-tour-step hidden>
-        <svg aria-hidden="true" class="tour-icon"><use href="/dashboard/navigation.svg#play"></use></svg>
-        <h1 tabindex="-1">Choose how to deploy</h1>
-        <p>Run Terraform or Helm from your terminal. For Kubernetes, you can also use the GitHub Actions workflow to deploy the reviewed Helm configuration when you start a rollout.</p>
-        <div class="tour-resources">
-          <a href="/install.html">Prepare a Helm configuration</a>
-          <a href="https://github.com/different-ai/differently/tree/pre-release/deploy/github-actions" target="_blank" rel="noreferrer">GitHub Actions setup</a>
+        <div class="tour-picture tour-deploy" aria-hidden="true">
+          <svg viewBox="0 0 350 184" focusable="false"><use href="/tour-art.svg#deploy"></use></svg>
+        </div>
+        <div class="tour-copy">
+          <h1 tabindex="-1">Deploy when you’re ready</h1>
+          <p>Run Terraform or Helm from your terminal, or start a Helm rollout from GitHub Actions.</p>
+          <div class="tour-resources">
+            <a href="/install.html">Prepare a Helm configuration</a>
+            <a href="https://github.com/different-ai/differently/tree/pre-release/deploy/github-actions" target="_blank" rel="noreferrer">GitHub Actions setup</a>
+          </div>
         </div>
       </div>
       <div class="tour-bottom">
-        <progress id="tour-progress" value="1" max="4" aria-labelledby="tour-position"></progress>
         <div class="tour-buttons">
           <button type="button" id="tour-back" hidden>Back</button>
           <button type="button" class="tour-primary" id="tour-next">Next</button>
