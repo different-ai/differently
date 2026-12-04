@@ -1,5 +1,6 @@
 // Only these product labels and explicitly selected readings enter the external draft.
 const questions = {
+  "Start here": "How do I choose a pool and run my first sandbox?",
   Summary: "What do the pool health, occupied slots and running sandbox counts mean?",
   "Set up providers": "How do I choose a provider and configure it for this installation?",
   "Review installation": "What should I check in the deployment plan before I apply it?",
@@ -31,6 +32,13 @@ const questions = {
   Connect: "How do I connect this console to my Differently server?",
   "Sign in": "How do I sign in to this console?",
   "Dashboard sign in": "Which API key do I need to sign in to the built-in dashboard?",
+};
+
+const tourQuestions = {
+  "Use your own credentials": "How can I use my existing cloud sign-in or secret store with Differently?",
+  "Choose your cloud": "How do I choose a cluster and switch clouds later?",
+  "Preview your plan": "How do I review the generated Terraform or Helm files before applying them?",
+  "Deploy when you’re ready": "How do I choose between deploying from my terminal and using GitHub Actions?",
 };
 
 function screenFacts(screen, doc) {
@@ -82,8 +90,15 @@ export function askOpenWorkHref(screen, doc) {
   let prompt = "How do I get started with the Differently console?";
   if (Object.hasOwn(questions, screen)) {
     prompt = `I'm on the ${screen} screen in Differently. ${questions[screen]}`;
-    const context = doc ? screenFacts(screen, doc) : [];
-    if (context.length) prompt += "\n\n" + context.join("\n");
+    if (doc && screen === "Start here") {
+      const step = doc.querySelector("#start-tour:not([hidden]) [data-tour-step]:not([hidden]) h1")?.textContent.trim();
+      if (Object.hasOwn(tourQuestions, step)) {
+        prompt = `I'm on the ${screen} screen in Differently, at the “${step}” step. ${tourQuestions[step]}`;
+      }
+    } else if (doc) {
+      const context = screenFacts(screen, doc);
+      if (context.length) prompt += "\n\n" + context.join("\n");
+    }
   }
   const link = new URL("openwork://chat");
   link.searchParams.set("prompt", prompt);
