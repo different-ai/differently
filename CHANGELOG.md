@@ -6,6 +6,10 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+### Fixed
+
+- The local console recognises an OpenWork plan that deploys a published release with the `stack.yaml` the chart carries, with no `description` beside the setup file. Once `diff` or `apply` has pulled the chart, the plan's outline is read from that file.
+
 ### Changed
 
 - `differently console` opens in a window of its own, with no tabs or address bar, using the app mode of an installed Chrome, Edge, Brave or Chromium. It opens a tab in the default browser when there is none or with `--window browser`, and `--no-open` still prints the link. The window is given a code that works once, never the session's token.

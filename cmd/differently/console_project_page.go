@@ -252,13 +252,13 @@ func planSummary(o *planOutline) string {
 }
 
 // planNeeds are the needs the plan's OpenWork stack asks for, by role.
-func planNeeds(m *manifest.Manifest) map[string]chart.NeedUse {
+func planNeeds(file string, m *manifest.Manifest) map[string]chart.NeedUse {
 	out := map[string]chart.NeedUse{}
 	s, ok := m.Stacks["openwork"]
 	if !ok {
 		return out
 	}
-	if d := planDescription(s); d != nil {
+	if d := planDescription(file, s); d != nil {
 		for _, n := range d.Plan("openwork", s).Needs {
 			out[n.Name] = n
 		}
@@ -830,7 +830,7 @@ func (a *localConsole) projectPage(ctx context.Context, project, environment str
 	}
 	page.Summary = planSummary(p.Outline)
 	infra, target := planTarget(m, p)
-	needsByRole := planNeeds(m)
+	needsByRole := planNeeds(p.File, m)
 	st, workloads := a.observeProjectPlan(ctx, p)
 	_, stack := planRelease(p)
 	byPart := map[string][]planWorkload{}
