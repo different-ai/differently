@@ -85,7 +85,7 @@ section:not(.hero) { padding: 96px 0; border-top: 1px solid var(--line); }
 .steps li::before { content: counter(s, decimal-leading-zero); display: block; font: 0.8125rem var(--mono); color: var(--muted); margin-bottom: 8px; }
 .steps b { color: var(--ink); font-weight: 600; }
 
-.tabs { display: flex; gap: 4px; padding: 4px; border: 1px solid var(--line); border-radius: 999px; width: max-content; margin-bottom: 16px; }
+.tabs { display: flex; flex-wrap: wrap; max-width: 100%; gap: 4px; padding: 4px; border: 1px solid var(--line); border-radius: 999px; width: max-content; margin-bottom: 16px; }
 .tabs button { background: none; border: 0; border-radius: 999px; padding: 6px 14px; font: 500 0.875rem var(--sans); color: var(--muted); cursor: pointer; }
 .tabs button[aria-selected='true'] { color: var(--bg); background: var(--ink); }
 .panel { border: 1px solid var(--line); border-radius: 14px; background: var(--code-bg); overflow: hidden; }
@@ -119,6 +119,8 @@ footer a { color: var(--muted); }
 @media (max-width: 900px) { .nav nav a.desk-only { display: none; } }
 @media (max-width: 560px) {
   .nav nav { gap: 14px; }
+  .tabs { border-radius: 16px; }
+  .tabs button { padding-inline: 10px; }
   .nav nav a[href*='api'], .nav nav a[href='#stack'], .nav nav a.wide-only { display: none; }
   .hero { padding-top: 56px; }
   section:not(.hero) { padding: 64px 0; }
