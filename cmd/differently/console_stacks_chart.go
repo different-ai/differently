@@ -183,6 +183,10 @@ func descriptionAlone(path, version string) *chart.Description {
 	if err != nil {
 		return nil
 	}
+	return validDescription(b, version)
+}
+
+func validDescription(b []byte, version string) *chart.Description {
 	d, err := chart.Parse(b)
 	if err != nil || len(d.Validate(version)) > 0 {
 		return nil

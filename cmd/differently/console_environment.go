@@ -143,22 +143,14 @@ func configureRunnerChart(req environmentRequest, s *chart.Stack) error {
 	if err != nil {
 		return err
 	}
-	data, err := os.ReadFile(filepath.Join(dir, "Chart.yaml"))
+	version, d, err := readOpenWorkChart(dir)
 	if err != nil {
-		return errors.New("choose the unpacked OpenWork chart folder containing Chart.yaml and stack.yaml")
-	}
-	var meta struct{ Name, Version string }
-	if yaml.Unmarshal(data, &meta) != nil || meta.Name != "openwork-ee" || !openWorkVersion.MatchString(meta.Version) {
-		return errors.New("choose an openwork-ee chart with an exact release version in Chart.yaml")
-	}
-	d := descriptionAlone(filepath.Join(dir, "stack.yaml"), meta.Version)
-	if d == nil || d.Parts["computers"].Needs["sandboxes"].Type != "sandboxes" {
-		return errors.New("this chart needs a compatible stack.yaml with the computers part and a sandboxes need. Choose a compatible chart or use the published Den release")
+		return err
 	}
 	if !gateway.ValidDomain(req.Address) || net.ParseIP(req.Address) != nil {
 		return errors.New("enter the DNS hostname people will use for OpenWork")
 	}
-	s.Release, s.Version, s.Description, s.Registry.Host = dir, meta.Version, "", "ghcr.io"
+	s.Release, s.Version, s.Description, s.Registry.Host = dir, version, "", "ghcr.io"
 	s.Inputs["address"] = req.Address
 	s.Parts = []string{"gateway"}
 	if req.Computers {
@@ -180,6 +172,29 @@ func configureRunnerChart(req environmentRequest, s *chart.Stack) error {
 		return errors.New(strings.Join(problems, ". "))
 	}
 	return nil
+}
+
+// Read the chart metadata and contract within the directory the operator chose.
+func readOpenWorkChart(dir string) (string, *chart.Description, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return "", nil, errors.New("choose the unpacked OpenWork chart folder containing Chart.yaml and stack.yaml")
+	}
+	defer root.Close()
+	data, err := root.ReadFile("Chart.yaml")
+	if err != nil {
+		return "", nil, errors.New("choose the unpacked OpenWork chart folder containing Chart.yaml and stack.yaml")
+	}
+	var meta struct{ Name, Version string }
+	if yaml.Unmarshal(data, &meta) != nil || meta.Name != "openwork-ee" || !openWorkVersion.MatchString(meta.Version) {
+		return "", nil, errors.New("choose an openwork-ee chart with an exact release version in Chart.yaml")
+	}
+	description, err := root.ReadFile("stack.yaml")
+	d := validDescription(description, meta.Version)
+	if err != nil || d == nil || d.Release != "openwork" || d.Parts["computers"].Needs["sandboxes"].Type != "sandboxes" {
+		return "", nil, errors.New("this chart needs a compatible stack.yaml with the computers part and a sandboxes need. Choose a compatible chart or use the published Den release")
+	}
+	return meta.Version, d, nil
 }
 
 // Reserve a new directory exclusively. Publish the root manifest last so a
@@ -256,8 +271,8 @@ func savedEnvironment(file string) *environmentPlan {
 			return nil
 		}
 	case filepath.IsAbs(s.Release) && s.Description == "" && gateway.ValidDomain(s.Inputs["address"]):
-		d := descriptionAlone(filepath.Join(s.Release, "stack.yaml"), s.Version)
-		if d == nil || d.Release != "openwork" || d.Parts["computers"].Needs["sandboxes"].Type != "sandboxes" {
+		version, _, err := readOpenWorkChart(s.Release)
+		if err != nil || version != s.Version {
 			return nil
 		}
 		p.Address, p.Computers = s.Inputs["address"], slices.Contains(s.Parts, "computers")
