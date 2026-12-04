@@ -14,7 +14,7 @@ const cacheText = {
   managed: "Creates a billed Redis service on the target network and supplies its connection to Den.",
   existing: "Set OPENWORK_REDIS_URL in the console’s shell to a rediss:// connection reachable from the cluster.",
 };
-let step = 0, preview, local, savedPlan, busy = false, checkRun = 0;
+let step = 0, preview, local, savedPlan, busy = false, interacted = false, checkRun = 0;
 const fields = ["name", "destination", "context", "account", "location", "adminEmail", "database", "useCache", "cache", "edition", "chartDir", "address", "computers", "model", "protocol", "organization", "sandboxURL", "template"];
 const draftKey = "dly-environment-planner-v1";
 
@@ -171,6 +171,7 @@ function saved(plan) {
   remember(plan.file);
 }
 form.addEventListener("input", event => {
+  interacted = true;
   if (["destination", "account"].includes(event.target.name)) {
     checkRun++; $("access-result").replaceChildren();
     if (event.target.name === "destination") {
@@ -181,6 +182,7 @@ form.addEventListener("input", event => {
 });
 form.addEventListener("submit", async event => {
   event.preventDefault();
+  interacted = true;
   if (busy) return;
   if (step === 0) { go(1); return; }
   busy = true; controls(); $("status").textContent = step === 1 ? "Preparing your plan…" : "Saving your plan…";
@@ -261,7 +263,8 @@ try {
     else if (typeof draft.values[name] === "string") field(name).value = draft.values[name];
   }
   await readLocal();
-  if (local.saved && (!draft || draft.savedFile === local.file)) {
+  if (interacted) { controls(); }
+  else if (local.saved && (!draft || draft.savedFile === local.file)) {
     saved(local.saved);
   } else if (draft?.step === 2) {
     preview = await call("/local/environment/preview", request());

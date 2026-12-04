@@ -2,6 +2,7 @@
 const questions = {
   "Start here": "How do I choose a pool and run my first sandbox?",
   Summary: "What do the pool health, occupied slots and running sandbox counts mean?",
+  "Environment planner": "How do I prepare my cluster, MySQL, Redis and sandbox access for an OpenWork deployment?",
   "Set up providers": "How do I choose a provider and configure it for this installation?",
   "Review installation": "What should I check in the deployment plan before I apply it?",
   "Deployment ready": "How can I connect a client and verify that the deployment is working?",
