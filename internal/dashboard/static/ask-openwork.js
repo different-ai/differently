@@ -7,7 +7,7 @@ const questions = {
   "Review installation": "What should I check in the deployment plan before I apply it?",
   "Deployment ready": "How can I connect a client and verify that the deployment is working?",
   "Try a sandbox": "How do I choose an eligible demo and follow its launch progress?",
-  "Launch sandbox": "What do I need to choose at this step to launch a sandbox?",
+  "Create sandbox": "What do I need to choose at this step to launch a sandbox?",
   Sandboxes: "How do I interpret sandbox states and decide what to check next?",
   Workspaces: "How can I tell which workspace my sandbox can use?",
   Storage: "How do I check which storage is available to my sandboxes?",
@@ -68,7 +68,7 @@ function screenFacts(screen, doc) {
     if (["pool", "project", "trust"].includes(group)) facts.push("Grouped by " + group);
     return facts;
   }
-  if (screen === "Launch sandbox" || screen === "Try a sandbox") {
+  if (screen === "Create sandbox" || screen === "Try a sandbox") {
     const step = doc.querySelector('.launch-steps [aria-current="step"], #demo-steps [aria-current="step"]');
     const phase = step?.textContent.trim();
     return !step?.closest("[hidden]") && ["Environment", "Configuration", "Review", "Connect", "Placing", "Starting", "Preparing", "Ready"].includes(phase)

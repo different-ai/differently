@@ -98,7 +98,7 @@ isolation**: it is for learning the API, CLI and SDKs, not for code you do
 not trust. To keep a server up on its own, run `differently-server --dev`.
 
 Run `differently sandbox launch` for a guided launch in the
-terminal, or open **Launch sandbox** in `differently console`. Both show the
+terminal, or choose **Sandboxes → Create sandbox** in `differently console`. Both show the
 connected pools, preview placement and give you a prompt to copy for an agent.
 [Guided launch and desktop access](docs/guides/quickstart.md#launch-a-sandbox-interactively)
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/http"
 
@@ -20,16 +21,40 @@ type environmentRelease struct {
 	Context    string   `json:"context"`
 	Namespace  string   `json:"namespace"`
 	Components []string `json:"components"`
+	Source     string   `json:"source,omitempty"`
 	Stack      string   `json:"-"`
 }
 type environmentInventory struct {
 	Installation string               `json:"installation,omitempty"`
 	File         string               `json:"file,omitempty"`
+	Targets      []string             `json:"targets,omitempty"`
 	Releases     []environmentRelease `json:"releases"`
 }
 
 func (a *localConsole) environmentInventory() (environmentInventory, error) {
 	v := environmentInventory{Releases: []environmentRelease{}}
+	// Include releases installed through this wizard even without a setup file.
+	session := a.parentSession
+	if session == nil {
+		session = a.install
+	}
+	if session != nil {
+		session.mu.Lock()
+		id := a.managedPlan.ID
+		if a.parentSession == nil && session.ready != nil {
+			id = session.ready.ID
+		}
+		if done := session.completedPlans[id]; done != nil {
+			p := done.plan.Request
+			if p.Cloud != "existing" && p.Context != "" {
+				v.Releases = append(v.Releases, environmentRelease{Name: p.Name, Context: p.Context, Namespace: p.Name, Source: "deployment", Components: []string{"Differently control plane", done.plan.Storage}})
+				if done.openWorkNamespace != "" {
+					v.Releases = append(v.Releases, environmentRelease{Name: openWorkRelease, Context: p.Context, Namespace: done.openWorkNamespace, Source: "deployment", Components: []string{"OpenWork Den web and API", "Database · existing connection"}})
+				}
+			}
+		}
+		session.mu.Unlock()
+	}
 	file, err := a.currentSetupFile()
 	if err != nil || file == "" {
 		return v, err
@@ -42,6 +67,15 @@ func (a *localConsole) environmentInventory() (environmentInventory, error) {
 		return v, err
 	}
 	v.File, v.Installation = file, m.Installation
+	cloudNames := map[string]string{"aws": "AWS", "azure": "Azure", "gcp": "Google Cloud"}
+	for _, key := range manifest.Names(m.Targets) {
+		target := m.Targets[key]
+		title := cloudNames[target.Cloud]
+		if title == "" {
+			title = target.Cloud
+		}
+		v.Targets = append(v.Targets, fmt.Sprintf("%s · %s · %s", title, key, target.Location))
+	}
 	if p := readEnvironmentServices(file, m); p != nil {
 		r := environmentRelease{Name: "environment-services", Namespace: p.Namespace, Context: p.Context, Stack: p.Namespace}
 		if p.Database == "container" {
@@ -115,12 +149,12 @@ type observedWorkload struct {
 
 func (a *localConsole) serviceStatus(w http.ResponseWriter, r *http.Request) {
 	inventory, err := a.environmentInventory()
-	if err != nil || inventory.File == "" || inventory.File != r.URL.Query().Get("file") {
+	if err != nil || (r.URL.Query().Get("source") != "deployment" && (inventory.File == "" || inventory.File != r.URL.Query().Get("file"))) {
 		refuseJSON(w, 409, "The open environment changed. Refresh Summary.")
 		return
 	}
 	for _, rel := range inventory.Releases {
-		if rel.Name != r.URL.Query().Get("release") || rel.Namespace != r.URL.Query().Get("namespace") {
+		if rel.Source != r.URL.Query().Get("source") || rel.Name != r.URL.Query().Get("release") || rel.Namespace != r.URL.Query().Get("namespace") {
 			continue
 		}
 		if rel.Context == "" {
@@ -146,7 +180,11 @@ func (a *localConsole) serviceStatus(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		seen := map[string]bool{}
-		for _, sel := range []string{"app.kubernetes.io/instance=" + rel.Name, "differently.dev/stack=" + rel.Stack} {
+		selectors := []string{"app.kubernetes.io/instance=" + rel.Name}
+		if rel.Stack != "" {
+			selectors = append(selectors, "differently.dev/stack="+rel.Stack)
+		}
+		for _, sel := range selectors {
 			data, err = toolRun(ctx, "kubectl", "--context", rel.Context, "-n", rel.Namespace, "get", "deployments,statefulsets", "-l", sel, "-o", "json")
 			var list struct {
 				Items []struct {

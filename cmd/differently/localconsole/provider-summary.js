@@ -15,7 +15,7 @@ function releaseDetails(file, r) {
   const title = el("summary");
   title.append(el("i", "", "ds-caret"), el("strong", r.name), el("span", r.namespace, "ds-role"));
   const body = el("div", "", "release-details");
-  body.append(el("p", (r.components || []).join(" · ")));
+  body.append(el("p", (r.components || []).filter(Boolean).join(" · ")));
   const state = el("p");
   state.setAttribute("role", "status");
   const refresh = el("button", "Check cluster status");
@@ -23,7 +23,7 @@ function releaseDetails(file, r) {
     refresh.disabled = true;
     state.textContent = "Checking the cluster…";
     try {
-      const result = await json("/local/environment/service-status?" + new URLSearchParams({file, release:r.name, namespace:r.namespace}));
+      const result = await json("/local/environment/service-status?" + new URLSearchParams({file, release:r.name, namespace:r.namespace, source:r.source || ""}));
       state.textContent = "Helm release · " + result.state;
       for (const w of result.workloads || []) state.append(el("span", w.name + " · " + w.ready + " of " + w.desired + " replicas ready"));
       if (result.partial) state.append(el("span", "Workload status is incomplete."));
@@ -33,7 +33,7 @@ function releaseDetails(file, r) {
   }
   refresh.onclick = check;
   details.addEventListener("toggle", () => { if (details.open && !state.textContent) check(); });
-  body.append(el("p", "Cluster context · " + (r.context || "Unknown")), state, refresh);
+  body.append(el("p", (r.source === "deployment" ? "Installed in this session" : "From the open setup file") + " · " + (r.context || "Unknown context")), state, refresh);
   details.append(title, body);
   return details;
 }
@@ -60,11 +60,16 @@ export async function showEnvironmentSummary(panel) {
     panel.before(row);
   }
   if (current) panel.append(el("h2","Deployment configuration"), el("p", [current.name, current.host, current.runtime, current.storage].filter(Boolean).join(" · ")));
+  const v = inventory.value;
+  if (v?.targets?.length) {
+    panel.append(el("h2","Configured cloud targets"));
+    for (const target of v.targets) panel.append(el("p",target));
+    const inspect = el("a","Inspect cloud resources"); inspect.href = "/#cloud"; panel.append(inspect);
+  }
   panel.append(el("h2", "Environment services"));
   if (inventory.status === "rejected") panel.append(el("p","The open setup file could not be read."));
   else if (inventory.value.releases.length) {
-    const v = inventory.value;
-    panel.append(el("p", "Configured in " + (v.installation || "the open setup file") + ". Open a release to check its cluster.", "ds-caption"));
+    panel.append(el("p", "Open a release to check its cluster.", "ds-caption"));
     const rows = el("div", "", "ds-services");
     rows.append(...v.releases.map(r => releaseDetails(v.file,r)));
     panel.append(rows);

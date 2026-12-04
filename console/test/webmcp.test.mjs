@@ -115,11 +115,11 @@ test('an old usage request cannot replace the reading for the selected filters',
 test('a local deep link identifies the visible wizard even when its menu entry is absent', async () => {
   const {doc, tools, nodes} = dashboard();
   nodes.delete('[aria-current="page"][data-page]');
-  nodes.set('#place[data-page]', {dataset: {page: 'launch'}, textContent: 'Launch sandbox'});
+  nodes.set('#place[data-page]', {dataset: {page: 'launch'}, textContent: 'Create sandbox'});
   nodes.set('.launch-steps [aria-current="step"]', {textContent: 'Review'});
   await registerScreenTools(doc, 'Local console');
   const view = await tools.get('differently_current_view').execute({});
-  assert.equal(view.title, 'Launch sandbox');
+  assert.equal(view.title, 'Create sandbox');
   assert.equal(view.step, 'Review');
 });
 

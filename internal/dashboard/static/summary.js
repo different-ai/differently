@@ -130,20 +130,23 @@ export function resources(s, change, local = false) {
   const all = s.pools || [];
   const providers = all.filter(p => p.adapter !== "devhost" && p.adapter !== "fake");
   const localPools = all.filter(p => p.adapter === "devhost" || p.adapter === "fake");
+  const activeLocal = localPools.filter(p => p.active > 0);
+  const idleLocal = localPools.filter(p => !(p.active > 0));
+  const primaryPools = providers.concat(activeLocal);
   const cards = items => `<div class="ds-grid">${items.map(p => poolCard(p, usageByPool.get(p.pool))).join("")}</div>`;
   const setup = local ? providerSetup() : "";
   let pools;
   if (s.problem || s.poolProblem) {
     pools = `<p class="ds-message">${escape(s.problem || s.poolProblem)}</p>`;
     if (setup) pools += `<details class="ds-explanation" data-resource="setup"><summary>Set up a provider</summary>${setup}</details>`;
-  } else if (providers.length) {
-    pools = cards(providers);
+  } else if (primaryPools.length) {
+    pools = cards(primaryPools);
     if (setup) pools += `<details class="ds-explanation" data-resource="setup"><summary>Add a provider</summary>${setup}</details>`;
   } else {
     const label = s.operator ? "Set up your first provider" : "No sandbox providers visible to this key";
     pools = `<div class="provider-empty"><h3>${local ? label : "No sandbox providers visible to this key"}</h3>${setup}</div>`;
   }
-  if (localPools.length && !s.problem && !s.poolProblem) pools += `<details class="ds-explanation" data-resource="local-runtime"><summary>Local and test runtimes (${localPools.length})</summary>${cards(localPools)}</details>`;
+  if (idleLocal.length && !s.problem && !s.poolProblem) pools += `<details class="ds-explanation" data-resource="local-runtime"><summary>Local and test runtimes (${idleLocal.length})</summary>${cards(idleLocal)}</details>`;
   const inventoryKnown = !s.problem && !s.poolProblem;
   const [visible, health, slots] = poolMetrics(s.pools || []);
   const usage = runningMetrics(s.usage, s.usageProblem || "Usage not reported");
@@ -165,7 +168,7 @@ export function resources(s, change, local = false) {
     <p>Running sandboxes and their requested resources come from records visible to this key. The hourly estimate assumes those sandboxes keep running at their current sizes. Provider details show the configured rates. Provider invoices can differ.</p></details>`;
   return `<section class="ds-section provider-section"><h2>Providers</h2>${pools}</section>
     ${local ? '<section class="ds-section" data-environment-panel></section>' : ""}
-    ${!providers.length && inventoryKnown && all.every(p => p.active === 0) && usage[0].value === "0" ? `<details class="ds-explanation" data-resource="capacity"><summary>Capacity and usage</summary>${overview}${help}</details>` : overview + help}<details class="ds-explanation" data-resource="services"><summary>Control plane services</summary><div class="ds-services">${services.join("")}</div></details>`;
+    ${!primaryPools.length && inventoryKnown && all.every(p => p.active === 0) && usage[0].value === "0" ? `<details class="ds-explanation" data-resource="capacity"><summary>Capacity and usage</summary>${overview}${help}</details>` : overview + help}<details class="ds-explanation" data-resource="services"><summary>Control plane services</summary><div class="ds-services">${services.join("")}</div></details>`;
 
 }
 

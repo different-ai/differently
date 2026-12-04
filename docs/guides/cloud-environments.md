@@ -11,11 +11,11 @@ Run `differently console` from any directory. The summary reads the connected Di
 
 ## Inspect providers and environment services
 
-**Summary** lists each visible sandbox pool with its adapter, health and occupied slots. Local development and test runtimes have their own disclosure. Choose **Configure provider** to begin setup, or expand **Add a provider** when you already have one.
+**Summary** lists each visible sandbox pool with its adapter, health and occupied slots. Idle local development and test runtimes have their own disclosure. A local runtime with an occupied slot appears alongside active providers. Choose **Configure provider** to begin setup, or expand **Add a provider** when you already have one.
 
 **Environment planner** starts with a destination. The **OpenWork** preset includes Den and MySQL, with optional Redis. **Custom services** lets you select MySQL, Redis or both for an existing or planned Kubernetes cluster. Saving writes the setup file and a local Helm chart. In the saved plan, **Review services** lists the target and services. **Deploy services** installs the reviewed chart and waits for readiness. MySQL requests a 10 GiB volume and has no automatic backups. Redis stores data in memory. Use the terminal command to apply a customized chart or upgrade an existing release.
 
-Under **Environment services**, Summary lists releases configured in the open setup file. Expand one to read Helm status and ready replica counts from its Kubernetes context. External and managed database connections appear as configured dependencies. Their provider-side health is outside the Kubernetes reading.
+Under **Environment services**, Summary lists releases configured in the open setup file and releases installed by the active provider setup session. **Configured cloud targets** identifies the destination in a saved setup file. Expand one to read Helm status and ready replica counts from its Kubernetes context. External and managed database connections appear as configured dependencies. Their provider-side health is outside the Kubernetes reading.
 
 ## Find resources without a repository
 

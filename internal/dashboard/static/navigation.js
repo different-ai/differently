@@ -19,6 +19,10 @@ export function navigationGroups(local, scopes) {
     const items = [];
     for (const [id, title, glyph, scope, page] of entries) {
       const localPage = !scope && id !== "summary";
+      if (local && id === "sandboxes" && !hasScope(scopes, scope) && hasScope(scopes, "sandboxes:write")) {
+        items.push({id, title, glyph, href: "/#launch"});
+        continue;
+      }
       if ((localPage && !local) || (scope && !hasScope(scopes, scope))) continue;
       let href = "#" + (id === "summary" ? "overview" : id);
       if (local) href = page || ((localPage || id === "summary") ? "/#" + id : "/dashboard/#" + id);
@@ -86,7 +90,7 @@ export function createNavigation(local) {
         if (group) group.open = true;
         selected = current;
       }
-      const label = local && id === "launch" ? "Launch sandbox" : local && current === "start" ? "Start here" : active?.textContent;
+      const label = local && id === "launch" ? "Create sandbox" : local && current === "start" ? "Start here" : active?.textContent;
       if (screen !== label || current === "start") {
         screen = label;
         refreshHelp();

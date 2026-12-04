@@ -70,7 +70,7 @@ func sandboxLaunchCmd() *cobra.Command {
 		Use:     "launch",
 		Aliases: []string{"wizard"},
 		Short:   "Launch a sandbox with an interactive guide",
-		Long:    "Choose a connected execution pool, configure a sandbox and review placement before starting it. To use the browser wizard, run differently console and select Launch sandbox.",
+		Long:    "Choose a connected execution pool, configure a sandbox and review placement before starting it. To use the browser wizard, run differently console and choose Sandboxes, then Create sandbox.",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			s := load()

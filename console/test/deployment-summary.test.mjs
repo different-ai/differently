@@ -30,6 +30,7 @@ test('the local menu keeps setup available offline and shows the destinations th
   assert.ok(!links(true, ['admin']).includes('/#launch'));
   assert.ok(!links(false, ['admin']).includes('#launch'));
   assert.ok(!links(true, ['sandboxes:read']).includes('/#launch'));
+  assert.ok(navigationGroups(true, ['sandboxes:write'])[0].items.some(i => i.title === 'Sandboxes' && i.href === '/#launch'));
   const reader = links(true, ['usage:read', 'audit:read']);
   assert.ok(reader.includes('/dashboard/#usage') && reader.includes('/dashboard/#audit'));
   assert.ok(!reader.includes('/dashboard/#pools') && !reader.includes('/dashboard/#keys'));
@@ -188,6 +189,9 @@ test('Summary offers setup for local development and leads with configured provi
   const base = {reachable:true, operator:true, pools:[]};
   const dev = {pool:'devhost', adapter:'devhost', active:0};
   assert.match(resources({...base, pools:[dev]}, null, true), /Set up your first provider.*?Local and test runtimes/s);
+  const busyLocal = resources({...base, pools:[{...dev,active:1}]}, null, true);
+  assert.match(busyLocal, /devhost.*?1 slot occupied.*?Add a provider/s);
+  assert.doesNotMatch(busyLocal, /Set up your first/);
   const connected = resources({...base, pools:[dev, {pool:'west',adapter:'daytona',health:'healthy',active:1}]}, null, true);
   assert.match(connected, /west.*?Healthy.*?Add a provider.*?Local and test runtimes/s);
   assert.doesNotMatch(connected, /Set up your first/);

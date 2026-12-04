@@ -264,3 +264,81 @@ func TestEnvironmentServiceDeploymentMatchesReviewAndReportsLiveReadings(t *test
 		t.Fatal("unexpected number of deployments", calls)
 	}
 }
+
+func TestEnvironmentSummaryRecognizesCompletedDeploymentWithoutSetupFile(t *testing.T) {
+	isolate(t)
+	a, base := startLocalConsole(t, settings{})
+	c := signedIn(t, a, base)
+	plan := installPlan{ID: "reviewed", Request: installRequest{Name: "team-host", Cloud: "azure", Context: "team-aks"}, Storage: "persistent volume"}
+	state := a.install
+	state.mu.Lock()
+	state.ready = &plan
+	state.completedPlans = map[string]*completedInstall{plan.ID: {plan: plan, openWorkNamespace: "team-app"}}
+	state.mu.Unlock()
+	code, msg := body(t)(c.Get(base + "/local/environment/inventory"))
+	if code != 200 || !strings.Contains(msg, "OpenWork Den web and API") || !strings.Contains(msg, "team-aks") || !strings.Contains(msg, `"source":"deployment"`) {
+		t.Fatal(code, msg)
+	}
+	code, msg = body(t)(c.Get(base + "/local/install/deployment"))
+	if code != 200 || !strings.Contains(msg, `"latest":{"name":"team-host"`) || !strings.Contains(msg, `"current":null`) {
+		t.Fatal(code, msg)
+	}
+	fakeTools(t, nil, nil)
+	if code, _ := body(t)(c.Get(base + "/local/environment/service-status?source=deployment&release=openwork-ee&namespace=team-app")); code != 200 {
+		t.Fatal(code)
+	}
+	if code, _ := body(t)(c.Get(base + "/local/environment/service-status?source=deployment&release=openwork-ee&namespace=other")); code != 404 {
+		t.Fatal(code)
+	}
+	// An open operator console remains bound to its own completed plan.
+	child := localConsole{parentSession: state, managedPlan: plan}
+	state.mu.Lock()
+	state.ready = &installPlan{ID: "later"}
+	state.mu.Unlock()
+	got, err := child.environmentInventory()
+	if err != nil || len(got.Releases) != 2 || got.Releases[1].Namespace != "team-app" {
+		t.Fatal(got, err)
+	}
+}
+
+func TestEnvironmentDeploymentHandoffOpensTheConnectedSummary(t *testing.T) {
+	isolate(t)
+	upstream := newFakeUpstream(t, "test-operator")
+	a, base := startLocalConsole(t, settings{URL: upstream.URL, APIKey: "test-operator"})
+	client := signedIn(t, a, base)
+	if code, _ := postStack(t, client, base+"/local/install/open-deployment", change{}, nil); code != 409 {
+		t.Fatal(code)
+	}
+	p := installPlan{ID: "connected", Request: installRequest{Cloud: "existing", Name: "team-runtime", Execution: "daytona"}}
+	state := a.install
+	state.mu.Lock()
+	state.ready = &p
+	state.completedPlans = map[string]*completedInstall{p.ID: {plan: p}}
+	state.mu.Unlock()
+	var handoff struct{ URL string }
+	if code, _ := postStack(t, client, base+"/local/install/open-deployment", change{}, &handoff); code != 200 {
+		t.Fatal(code)
+	}
+	u, err := url.Parse(handoff.URL)
+	if err != nil || u.Host == "" || u.Host == strings.TrimPrefix(base, "http://") || u.Query().Get("token") == "" {
+		t.Fatal("did not open a separate local operator console")
+	}
+	q := u.Query()
+	q.Set("wizard", "summary")
+	u.RawQuery = q.Encode()
+	res, err := client.Get(u.String())
+	if err != nil {
+		t.Fatal("operator console unreachable")
+	}
+	res.Body.Close()
+	if res.StatusCode != 200 || res.Request.URL.Fragment != "summary" || res.Request.URL.RawQuery != "" {
+		t.Fatal("operator handoff did not land on Summary")
+	}
+	target := "http://" + u.Host
+	if code, msg := body(t)(client.Get(target + "/local/install/deployment")); code != 200 || !strings.Contains(msg, `"current":{"name":"team-runtime"`) {
+		t.Fatal(code, msg)
+	}
+	if code, msg := body(t)(client.Get(target + "/local/server")); code != 200 || !strings.Contains(msg, "inst_1") {
+		t.Fatal(code, msg)
+	}
+}

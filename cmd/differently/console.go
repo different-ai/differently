@@ -82,10 +82,11 @@ type serverPool struct {
 
 // localConsole serves the local console for one run of `differently console`.
 type localConsole struct {
-	deployed *deployedProvider
-	install  *installWizardSession
-	run      context.Context
-	applyMu  sync.Mutex // serialize review and execution across local browser tabs
+	parentSession *installWizardSession
+	managedPlan   installPlan
+	install       *installWizardSession
+	run           context.Context
+	applyMu       sync.Mutex // serialize review and execution across local browser tabs
 	// token is this run's secret. The address the command prints carries it
 	// once; after that a cookie does.
 	token string
