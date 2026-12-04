@@ -18,7 +18,27 @@
 </aside>
 <main>
   <p class="crumb">Local console <span aria-hidden="true">/</span> <strong id="place">Summary</strong></p>
-  <section id="summary"></section>
+  <section id="start" aria-labelledby="start-title" hidden>
+    <h1 id="start-title">Start here</h1>
+    <p class="start-intro">Deploy applications on infrastructure you control. One setup file describes each application, the services it needs and where it runs.</p>
+    <div class="start-trial">
+      <h2>Plan an application deployment</h2>
+      <p>Start with a Helm chart. Choose a Kubernetes cluster and see what the application needs, from a database or object storage to a sandbox for an agent. Review the changes before applying them.</p>
+      <div class="cloud-actions">
+        <a class="start-action" href="#stacks">Configure an application <span aria-hidden="true">→</span></a>
+        <a href="https://different-ai.github.io/differently/docs/guides/openwork/#deploy-den-with-the-product-cli" target="_blank" rel="noreferrer">See the OpenWork example</a>
+      </div>
+      <p class="start-cli">Review a configured stack in the terminal with <code>differently diff</code></p>
+    </div>
+    <h2>Set up your environment</h2>
+    <ul class="start-options">
+      <li><a href="#machine">Discover what you can run</a><p>Read the tools, accounts and clusters visible through your existing CLI sign-ins. Discovery makes no cloud changes.</p></li>
+      <li><a href="#installation">Create or open a setup file</a><p>Describe your cluster targets in <code>differently.yaml</code> and preview the generated Terraform. You choose when to apply it.</p></li>
+      <li><a href="/install.html">Set up providers</a><p>Choose where the API lives and where sandboxes run. Review the Helm configuration, then export it or deploy it.</p></li>
+      <li><a href="#launch">Launch sandbox</a><p>Try a short-lived execution environment or <a href="/demos.html">browse demos</a>. For a trusted local test, run <code>differently run -- echo hello</code>. The local dev pool runs commands on your machine without isolation.</p></li>
+    </ul>
+  </section>
+  <section id="summary" hidden></section>
   <section id="launch" hidden>
     <h1>Launch sandbox</h1>
     <ol class="launch-steps" aria-label="Launch progress"><li>Environment</li><li>Configuration</li><li>Review</li><li>Connect</li></ol>
@@ -26,12 +46,12 @@
   </section>
   <section id="installation" hidden>
     <h1>Installation</h1>
-    <p class="tag">One <code>differently.yaml</code> holds everything this installation should be: its clusters and the server setup. It holds credential references only, so it is safe to commit. Generated output stays out of it.</p>
+    <p class="tag">One <code>differently.yaml</code> holds everything this installation should be: its applications, cluster targets, execution pools and policies. It holds credential references only, so it is safe to commit. Generated output stays out of it.</p>
     <div id="installation-body"><p class="tag">Reading…</p></div>
   </section>
   <section id="stacks" hidden>
     <h1>Stacks</h1>
-    <p class="tag">The applications this installation deploys from their Helm charts. Each form is built from the chart's own description: what it needs, what it asks and which Secret keys it reads. Each choice is written to the setup file, and Review shows what <code>differently diff</code> prints.</p>
+    <p class="tag">A stack is an application deployed from a Helm chart. Choose where its services run and how to supply its database, cache, storage or credentials. Saving choices updates your setup file. Review shows the same changes as <code>differently diff</code>.</p>
     <div id="stacks-body"><p class="tag">Reading…</p></div>
   </section>
   <section id="setup-file" hidden>
@@ -52,7 +72,7 @@
 
   </section>
   <section id="cloud" class="cloud-page" hidden>
-    <div class="ds-header"><div><h1>Cloud resources</h1><p>Infrastructure visible through your Azure, AWS and Google Cloud sign-ins.</p></div>
+    <div class="ds-header"><div><h1>Cloud resources</h1><p>Read-only inventory from your Azure, AWS and Google Cloud CLI sign-ins. Scanning leaves your resources unchanged.</p></div>
       <button type="button" class="ds-refresh" id="cloud-scan">Refresh inventory</button></div>
     <p class="cloud-time" id="cloud-status" role="status"></p>
     <div id="inventory"></div>
@@ -93,7 +113,7 @@
   </section>
   <section id="machine" hidden>
   <h1>This machine</h1>
-  <p class="tag">What your own cloud tools can reach, read through their sign-ins. Nothing here was changed.</p>
+  <p class="tag">Discovery reads through your existing CLI sign-ins to find tools and possible deployment targets. It does not provision resources.</p>
   <button type="button" id="refresh-machine">Look again</button>
   <section id="tools"><p class="tag">Looking at your tools…</p></section>
 
@@ -107,6 +127,7 @@
   <h2>Possible from here</h2>
   <section id="possible"></section>
 
+  <p><a href="#installation">Create or open a setup file</a> to preview Terraform for your cluster targets.</p>
   <details id="commands-box" hidden><summary class="tag">Commands that were run (all read-only)</summary><pre id="commands"></pre></details>
   </section>
 </main>

@@ -2,7 +2,7 @@
 const groups = [
   ["", [["summary", "Summary", "home"]]],
   // Pages of their own in the local console; the built-in dashboard has neither.
-  ["Get started", [["install", "Set up providers", "plus", "", "/install.html"], ["demos", "Try a sandbox", "play", "", "/demos.html"]]],
+  ["Get started", [["start", "Start here", "home"], ["install", "Set up providers", "plus", "", "/install.html"], ["demos", "Try a sandbox", "play", "", "/demos.html"]]],
   ["Infrastructure", [["launch", "Launch sandbox", "box"], ["sandboxes", "Sandboxes", "box", "sandboxes:read"], ["workspaces", "Workspaces", "box", "sandboxes:read"], ["storage", "Storage", "server", "storage:read"], ["pools", "Pools", "server", "admin"], ["cloud", "Cloud resources", "cloud"], ["machine", "This machine", "monitor"]]],
   ["Monitoring", [["activity", "Live activity", "pulse", "sandboxes:read"], ["usage", "Usage", "chart", "usage:read"], ["audit", "Audit log", "list", "audit:read"]]],
   ["Administration", [["installation", "Installation", "list"], ["stacks", "Stacks", "server"], ["setup-file", "Setup file", "settings"], ["cloud-secrets", "Cloud secrets", "lock"], ["keys", "API keys", "key", "keys:write"], ["organizations", "Organizations", "users", "admin"], ["trust", "Trust report", "shield", "admin"]]],

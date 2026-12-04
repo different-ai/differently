@@ -156,13 +156,14 @@
         <div>
           <h1 id="install-heading">Set up Differently</h1>
           <p id="install-intro">
-            Differently is a lightweight router for sandbox requests. Choose where
-            applications reach its API and where their sandboxes run.
+            Choose where applications reach the Differently API and which execution
+            pools can run their sandboxes. To deploy an application from its Helm chart, open <a href="/#stacks">Stacks</a>.
           </p>
         </div>
-        <button id="refresh" class="ds-refresh" type="button">Refresh connections</button>
+        <button id="refresh" class="ds-refresh" type="button" aria-describedby="connection-note">Refresh connections</button>
       </div>
       <form id="install-form">
+        <p id="connection-note" class="ds-caption">Checking connections reads your signed-in cloud accounts and clusters. Creating resources or installing software requires a separate action.</p>
         <label class="name"
           >Deployment name
           <input

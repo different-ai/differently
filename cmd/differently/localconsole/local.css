@@ -63,3 +63,23 @@ button.primary { border-color: var(--accent); color: var(--accent); font-weight:
 .fix details { margin-top: 6px; }
 .fix-status ol { margin: 0; padding-left: 20px; color: var(--muted); }
 .fix-error { color: var(--bad); }
+
+#start { max-width: 760px; }
+#start h1 { margin-bottom: 6px; }
+.start-intro, .start-trial p, .start-options p { max-width: 68ch; }
+.start-intro { margin: 0 0 24px; color: var(--muted); font-size: 16px; }
+.start-trial { padding: clamp(18px, 3vw, 28px); border: 1px solid var(--line); border-radius: 10px; background: var(--rail); }
+.start-trial h2 { margin: 0; font-size: 20px; }
+.start-trial p { margin: 8px 0 16px; }
+.start-action { display: inline-flex; gap: 10px; align-items: center; padding: 8px 14px; border-radius: 6px; background: var(--accent); color: var(--bg); font-weight: 600; text-decoration: none; }
+.start-trial .start-cli { margin: 12px 0 0; color: var(--muted); font-size: 13px; }
+.start-cli code { display: inline-block; margin-left: 6px; color: var(--fg); }
+.start-options { margin: 0; padding: 0; list-style: none; }
+.start-options li { padding: 13px 0; border-top: 1px solid var(--line); }
+.start-options a { font-weight: 600; }
+.start-options p { margin: 3px 0 0; color: var(--muted); }
+#installation-init { display: grid; max-width: 640px; }
+#installation-init .tag { margin: 0 0 6px; }
+#installation-init label:not(.check) { display: grid; gap: 4px; }
+#terraform-preview details { margin: 8px 0; }
+#terraform-preview pre { max-height: 24rem; overflow: auto; white-space: pre; }

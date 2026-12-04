@@ -203,9 +203,12 @@ func (a *localConsole) guard(next http.Handler) http.Handler {
 			// Redirect so the token leaves the address bar and the history.
 			w.Header().Set("Cache-Control", "no-store")
 			next := "/"
-			if r.URL.Query().Get("wizard") == "install" {
+			switch r.URL.Query().Get("wizard") {
+			case "start":
+				next = "/#start"
+			case "install":
 				next = "/install.html"
-			} else if r.URL.Query().Get("wizard") == "demos" {
+			case "demos":
 				next = "/demos.html"
 			}
 			http.Redirect(w, r, next, http.StatusSeeOther)
@@ -355,27 +358,21 @@ var openBrowser = func(address string) error {
 
 func consoleCmd() *cobra.Command {
 	var port int
-	var noOpen, demos bool
+	var noOpen, start, demos bool
 	var file string
 	cmd := &cobra.Command{
 		Use:   "console",
 		Short: "Open the local console in your browser",
 		Long: `Opens the local console on this machine, using the CLI's connection and key.
-The first screen, the installation summary, shows service health and sandbox
-pools. Refresh reads the latest status. With -o json, the command prints one snapshot and exits.
+With no setup file, Start here lets you configure an application from its Helm
+chart, discover cluster targets, create a differently.yaml or try a sandbox. Use --start to open
+that screen again. With a setup file open, the default is the installation
+summary. With -o json, the command prints one status snapshot and exits.
 
-Open Launch sandbox to choose an execution pool, ingress and desktop access.
-Open Live activity for a running view of sandbox status. This machine lists
-the resources your cloud tools can reach, as "differently discover" does.
-Cloud resources scans Azure, AWS and Google Cloud with your local sign-ins.
-Cloud secrets publishes new versions to the destinations you select.
-With no setup file found (see "differently installation"), the first screen opens a
-differently.yaml by its path, lists recent ones or starts one as
-"differently init" does. Setup file compares the installation's differently.yaml
-(or -f FILE) with the server. Its Apply
-button applies the reviewed changes and preserves resources outside the file.
-Stacks shows the stacks in that file and writes each choice made on the page
-to it. Review a stack to see what would change, then apply that review to its cluster.
+Discovery uses your existing CLI sign-ins and only reads. The Installation
+page previews the Terraform files for your cluster targets. The provider
+install wizard reviews and exports a Helm configuration. Cloud changes
+require a separate action, such as creating a cluster or deploying a plan.
 
 With no server configured and none running here, the console starts
 differently-server --dev on 127.0.0.1:8080 for as long as it runs (set
@@ -423,12 +420,14 @@ For a terminal-only status check, use "differently console -o json".`,
 				a.installation = &p
 			}
 			address := "http://" + ln.Addr().String() + "/?token=" + a.token
-			if demos {
+			if start {
+				address += "&wizard=start"
+			} else if demos {
 				address += "&wizard=demos"
 			}
 			out := cmd.OutOrStdout()
 			fmt.Fprintf(out, "Local console: %s\n", address)
-			fmt.Fprintf(out, "It runs on this machine only and holds nothing. Server: %s. Ctrl-C stops it.\n", a.upstream.URL)
+			fmt.Fprintf(out, "Keep this command running while using the console. Ctrl-C stops it. Server: %s.\n", a.upstream.URL)
 			if !noOpen {
 				if err := openBrowser(address); err != nil {
 					fmt.Fprintf(cmd.ErrOrStderr(), "could not open a browser (%v); open the address above\n", err)
@@ -442,7 +441,9 @@ For a terminal-only status check, use "differently console -o json".`,
 	}
 	cmd.Flags().IntVar(&port, "port", 7878, "port on 127.0.0.1 (0 picks a free one)")
 	cmd.Flags().BoolVar(&noOpen, "no-open", false, "print the address without opening a browser")
+	cmd.Flags().BoolVar(&start, "start", false, "open Start here to explore sandboxes, cloud discovery and setup")
 	cmd.Flags().BoolVar(&demos, "demos", false, "open the post-install demo launcher")
+	cmd.MarkFlagsMutuallyExclusive("start", "demos")
 	cmd.Flags().StringVarP(&file, "file", "f", defaultApplyFile, "the setup file the page shows and can apply (default: the installation's differently.yaml)")
 	return cmd
 }

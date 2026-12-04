@@ -300,6 +300,41 @@ func postJSON(t *testing.T, c *http.Client, url, payload string) (int, map[strin
 	return code, m
 }
 
+func TestConsoleTerraformPreview(t *testing.T) {
+	isolate(t)
+	a, base := startLocalConsole(t, settings{URL: "http://127.0.0.1:1"})
+	c := signedIn(t, a, base)
+	url := base + "/local/installation/terraform"
+	if code, _ := body(t)(c.Get(url)); code != http.StatusConflict {
+		t.Fatalf("preview with no installation returned %d", code)
+	}
+	file, err := filepath.Abs(infraExampleFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, result := postJSON(t, c, base+"/local/installation/open", `{"dir":"`+file+`"}`)
+	if code != 200 {
+		t.Fatal(code, result)
+	}
+	code, out := body(t)(c.Get(url))
+	var preview struct {
+		File  string
+		Files map[string]string
+	}
+	if code != 200 || json.Unmarshal([]byte(out), &preview) != nil || preview.File != file || len(preview.Files) != 6 {
+		t.Fatalf("preview status %d, expected six Terraform files", code)
+	}
+	for name, content := range preview.Files {
+		want, err := os.ReadFile(filepath.Join(filepath.Dir(file), "infra", name))
+		if err != nil || content != string(want) {
+			t.Errorf("%s differs from the CLI output: %v", name, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(a.currentInstallation().Cache, "rendered")); !os.IsNotExist(err) {
+		t.Errorf("preview should not write rendered files, stat returned %v", err)
+	}
+}
+
 func TestConsoleInstallationEndpoints(t *testing.T) {
 	isolate(t)
 	a, base := startLocalConsole(t, settings{URL: "http://127.0.0.1:1"})

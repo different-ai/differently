@@ -215,13 +215,13 @@ function llmsTxt(pages) {
   };
   return `# Differently
 
-> Differently is an open-source, self-hosted control plane for sandboxes. Applications and agents call one API (REST, CLI, and SDKs for TypeScript, Python and Go) to create sandboxes, run commands and move files. Differently checks keys and quotas, decides which backend each sandbox runs on, and keeps an audit trail. By default work goes to an OpenSandbox server on your own infrastructure; managed providers such as Daytona or Freestyle get work only where policy allows it. Apache-2.0, no telemetry, pre-release.
+> Differently deploys applications from Helm charts on infrastructure you control. A setup file describes the target cluster, data services and credential references. The CLI and local console show what will change before you apply it. Applications that run agent code can also use policy-controlled sandboxes. Apache-2.0, self-hosted, pre-release.
 
-Install with \`brew install different-ai/tap/differently\` or \`curl -fsSL ${ORIGIN}${BASE}/install.sh | sh\`, then \`differently-server --dev\`, then \`differently run -- echo hello\` in a second terminal. Dev mode runs commands on the local machine with no isolation.
+Install with \`brew install different-ai/tap/differently\` or \`curl -fsSL ${ORIGIN}${BASE}/install.sh | sh\`. Run \`differently console\` to open the local interface. For a quick sandbox trial, \`differently run -- echo hello\` uses a local dev server when no server is configured. Dev mode runs trusted commands on this machine without isolation.
 
 Copy into a coding agent:
 
-> Read ${ORIGIN}${BASE}/agents.txt. Install Differently, open the local console, and guide me through setup.
+> Read ${ORIGIN}${BASE}/agents.txt. Install Differently, open the local console, and help me plan an application deployment. Show me what would change before we deploy.
 
 The agent can complete setup and management in the terminal. Ask it to open \`differently console\` if you want to see the deployment in your own browser.
 
@@ -229,9 +229,11 @@ Every page below is Markdown. Add \`index.md\` to a docs page address to read it
 
 ## Start here
 
-${link('explainer/', 'what it is in plain words, the five terms to know, what you need to start and what can wait')}
+${link('explainer/', 'how applications deploy from charts and how sandbox placement works')}
 ${link('vocabulary/', 'one word for each thing: what every term means, the familiar word it matches and the words that are retired')}
-${link('guides/quickstart/', 'install, start a local server, run a first sandbox, call it from code, step up to a real backend')}
+${link('stacks/deploy/', 'plan an application from its Helm chart, configure data services and review before applying')}
+${link('guides/openwork/', 'follow an OpenWork Den installation from the setup file through first sign-in')}
+${link('guides/quickstart/', 'install the CLI, open the local console, configure a stack or try a sandbox')}
 - [Instructions for agents](${ORIGIN}${BASE}/agents.txt): step-by-step tasks with checks for installing it, calling it from code and deploying it
 - [Install script](${ORIGIN}${BASE}/install.sh): installs the CLI and the server from the newest GitHub release, with a checksum check
 ${link('faq/', 'short answers on snapshots across providers, switching, outages, trust and readiness')}

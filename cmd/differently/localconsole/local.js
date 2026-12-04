@@ -37,7 +37,7 @@ async function machine() {
     : [`<code>${esc(t.name)}</code>`, "—", "<span class='off'>not installed</span>"]));
   $("#found").innerHTML = d.found.length
     ? table(["Found", "Name", "Detail", "Seen by"], d.found.map((f) => [esc(f.kind), `<code>${esc(f.name)}</code>`, esc(f.detail || "—"), `<code>${esc(f.tool)}</code>`]))
-    : "<p class='tag'>Nothing that could host sandboxes.</p>";
+    : "<p class='tag'>These tools reported no cluster, runtime or local Docker host.</p>";
   $("#possible").innerHTML = `<ol class="possible">${d.possible.map((p) => `<li><strong>${esc(p.what)}</strong><div class="why">${esc(p.why)}</div><div>${nextStep(p.next)}</div></li>`).join("")}</ol>`;
   const commands = d.commands || [];
   $("#commands").textContent = commands.join("\n");
@@ -110,7 +110,7 @@ const cloud = cloudAdmin({ table, esc });
 const installations = installationPage({ table, esc });
 const stacks = stacksPage({ esc });
 function navigate() {
-  const pages = { summary: "Summary", launch: "Launch sandbox", installation: "Installation", stacks: "Stacks", "setup-file": "Setup file", machine: "This machine", cloud: "Cloud resources", "cloud-secrets": "Cloud secrets" };
+  const pages = { start: "Start here", summary: "Summary", launch: "Launch sandbox", installation: "Installation", stacks: "Stacks", "setup-file": "Setup file", machine: "This machine", cloud: "Cloud resources", "cloud-secrets": "Cloud secrets" };
   const hash = location.hash.slice(1);
   page = Object.hasOwn(pages, hash) ? hash : "summary";
   $("#place").dataset.page = page;
@@ -172,13 +172,17 @@ $("#generate-helm").addEventListener("click", async () => {
 $("#refresh-setup").addEventListener("click", setup);
 $("#refresh-machine").addEventListener("click", machine);
 navigation.update([]);
-if (["#launch", "#installation", "#stacks", "#setup-file", "#machine", "#cloud", "#cloud-secrets"].includes(location.hash)) {
-  get("/v1/me").then(me => { navigation.update(me.scopes || []); navigation.select(page); }).catch(() => {});
-}
 window.addEventListener("hashchange", navigate);
-// With no installation open, the first screen is where one is opened or started.
-if (!location.hash) {
-  installations.hasInstallation().then((open) => { if (!open) location.hash = "#installation"; else navigate(); });
-} else {
+async function openConsole() {
+  if (!location.hash) {
+    const open = await installations.hasInstallation();
+    // A user may have selected a destination while the file lookup was in flight.
+    if (location.hash) return;
+    if (!open) history.replaceState(null, "", "#start");
+  }
   navigate();
+  if (page !== "summary") {
+    get("/v1/me").then(me => { navigation.update(me.scopes || []); navigation.select(page); }).catch(() => {});
+  }
 }
+openConsole();

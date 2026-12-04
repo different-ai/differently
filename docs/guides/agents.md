@@ -13,13 +13,16 @@ run commands):
 
 ```text
 Read https://different-ai.github.io/differently/agents.txt. Install Differently,
-open the local console, and guide me through setup.
+open the local console, and help me plan an application deployment. Show me
+what would change before we deploy.
 ```
 
 The agent installs the CLI and server, then opens the management console on
 your machine. You can explore the console before connecting an installation.
-On builds with the install wizard, the agent can open it for a new deployment.
-You choose where to deploy and review any changes before applying them.
+On **Start here**, configure an application from its Helm chart, inspect your
+cloud tools, or try a sandbox. A setup file keeps the application and the
+services it needs together. Discovery reads through the cloud CLIs you already
+use. You can preview cluster Terraform files or export a Helm configuration before deciding to deploy.
 
 Other things you can ask for the same way: "add Differently to this
 project", "deploy Differently on this VM", or "explain what Differently
@@ -28,8 +31,7 @@ answered in [questions people ask](../faq.md).
 
 You can ask the agent to handle setup and management entirely in the
 terminal. For a visual walkthrough, ask it to open the local console with
-`differently console`. It opens in your browser and shows the installation
-and its pools. The [quickstart](quickstart.md) covers the local example.
+`differently console`. It opens in your browser and shows the installation, application stacks and execution pools. The [quickstart](quickstart.md) covers the local example.
 
 For help with a screen already open, give a WebMCP-capable browser agent access
 to that tab and ask “What does this screen show?” On Summary or Usage it can
@@ -87,14 +89,50 @@ Nothing to ask first. Works on macOS and Linux (on Windows, use WSL).
    https://github.com/different-ai/differently && cd differently && make
    build`, then use `./bin/differently` and `./bin/differently-server`.
 
-2. Open the interface on the person's machine and keep the command running.
-   If they are setting up a new deployment and `differently setup --help`
-   lists an `install` subcommand, run `differently setup install` to open the
-   [install wizard](install-wizard.md). Otherwise run `differently console`
-   to open the local console. Check that the command starts a
-   loopback session and that the browser shows the setup or management screen.
-   Explain the first choice shown. Continue to Task C if the person asks to
-   deploy.
+2. On the person's machine, run the following command in a terminal session
+   that will stay open. It picks a free loopback port and opens **Start here**
+   in the browser, including when the CLI already has a setup file.
+
+   ```bash
+   differently console --start --port 0
+   ```
+
+   If the installed version's `differently console --help` lacks `--start`,
+   use `differently console --port 0`. When you control a local browser and the
+   default opener is unavailable, add `--no-open` and load the exact session
+   link printed by that running process in the local browser. Keep the token
+   out of chat. Verify the console page loads before telling the person it is
+   open. A session on a remote agent's machine cannot open the person's local
+   browser.
+
+3. Guide the person to the option they asked for. **Configure an application**
+   opens **Stacks**. To plan an application deployment, follow the steps below.
+   **Launch sandbox** lets them review placement before starting one. **Browse demos** shows which examples
+   their installation can run. **Discover what you can run** reads
+   signed-in CLI contexts and shows possible next steps. **Create or open a
+   setup file** lets them preview cluster Terraform. **Set up providers** opens
+   the [install wizard](install-wizard.md) to review or export Helm configuration.
+   Opening the console or exploring these options does not authorize a deployment.
+
+#### Plan an application deployment
+
+Ask which application or chart the person wants to run and which Kubernetes
+cluster it belongs on. For a concrete example, the [OpenWork Den
+walkthrough](openwork.md#deploy-den-with-the-product-cli) uses a web service,
+an API, a MySQL database and a migration on an existing cluster.
+
+1. Use **Create or open a setup file** or `differently open PATH` for an
+   existing installation. For a new file, use `differently init PATH
+   --no-discover` to start offline, or offer read-only discovery to suggest
+   targets from the person's cloud CLI sessions.
+2. In **Stacks**, choose the chart, version and target. Review the services
+   the chart declares and how their database, cache, storage and secrets
+   will be supplied. In the terminal, `differently chart check PATH` checks
+   a local chart. The [application deployment guide](../stacks/deploy.md)
+   shows the corresponding `stacks` entry.
+3. Use **Review** or `differently diff` from the setup folder and report the
+   target and proposed changes. Stop at the review for a planning request.
+   Apply the reviewed changes only when the person asks to deploy.
 
 #### Optional: run a first sandbox locally
 
@@ -226,7 +264,7 @@ The full contract is the
 serves at `/openapi.yaml`. Every CLI command is in the
 [CLI reference](https://different-ai.github.io/differently/docs/reference/cli/).
 
-### Task C: deploy it for a team
+### Task C: deploy the sandbox service for a team
 
 Help the person choose where Differently receives API requests, where
 sandboxes execute, and how people open exposed sandbox apps. Explain these
