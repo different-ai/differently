@@ -31,7 +31,7 @@ answered in [questions people ask](../faq.md).
 
 You can ask the agent to handle setup and management entirely in the
 terminal. For a visual walkthrough, ask it to open the local console with
-`differently console`. It opens in your browser and shows your sandboxes, execution pools and installation. The [quickstart](quickstart.md) covers the local example.
+`differently console`. It opens in a window of its own, or in your browser, and shows your sandboxes, execution pools and installation. The [quickstart](quickstart.md) covers the local example.
 
 For help with a screen already open, give a WebMCP-capable browser agent access
 to that tab and ask “What does this screen show?” On Summary or Usage it can
@@ -91,7 +91,8 @@ Nothing to ask first. Works on macOS and Linux (on Windows, use WSL).
 
 2. On the person's machine, run the following command in a terminal session
    that will stay open. It picks a free loopback port and opens the onboarding tour
-   in the browser, including when the CLI already has a setup file.
+   in a window of its own (a browser tab when no Chromium-family browser is
+   installed), including when the CLI already has a setup file.
 
    ```bash
    differently console --start --port 0
@@ -414,7 +415,7 @@ to run before pushing, and where each part of the code lives.
 | Health check | `GET /healthz` (no key needed) |
 | Dev token | `~/.differently/dev/token`, an operator key, valid on this machine's server only |
 | Dev organization and project | `org_default`, `prj_default` |
-| Local console | `differently console` opens your browser. `differently console -o json` prints the installation summary in the terminal |
+| Local console | `differently console` opens [its own window, or your browser](local-console.md). `differently console -o json` prints the installation summary in the terminal |
 | Environment variables | `DIFFERENTLY_URL`, `DIFFERENTLY_API_KEY`, `DIFFERENTLY_PROJECT` |
 | Default sandbox size | profile `small`: 1 CPU, 1024 MiB memory, 5 GiB disk |
 | Default placement | private pools only (`external: never`) |

@@ -3,17 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Differently: local console</title>
+<title>Differently</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
 <link rel="stylesheet" href="/dashboard/style.css">
 <link rel="stylesheet" href="/dashboard/summary.css">
-<link rel="stylesheet" href="local.css">
-<link rel="stylesheet" href="cards.css">
-<link rel="stylesheet" href="console-cards.css">
-<link rel="stylesheet" href="stacks.css">
+<link rel="stylesheet" href="/local.css">
+<link rel="stylesheet" href="/cards.css">
+<link rel="stylesheet" href="/console-cards.css">
+<link rel="stylesheet" href="/stacks.css">
 </head>
 <body class="console-pending">
 <aside class="rail">
-  <a class="brand" href="#summary"><span class="brand-mark" aria-hidden="true"></span>Differently</a>
+  <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>Differently</a>
   <button type="button" id="menu-toggle" aria-controls="nav" aria-expanded="false" hidden>Menu</button>
   <nav id="nav" aria-label="Console" hidden><div id="menu-links"></div>
   </nav>
@@ -141,7 +143,7 @@
         <label class="check"><input type="checkbox" id="use-multiline"> Enter a multiline value as visible text</label>
       </fieldset>
       <fieldset><legend>Destinations</legend>
-        <p class="tag">Enter a destination below or select one from <a href="#cloud">Cloud resources</a>.</p>
+        <p class="tag">Enter a destination below or select one from <a href="/cloud">Cloud resources</a>.</p>
         <div class="cloud-target"><label class="check"><input type="checkbox" id="use-azure"> Azure Key Vault</label>
           <div class="cloud-fields" id="azure-fields" hidden>
             <label>Subscription ID<input id="secret-sub" placeholder="Subscription UUID" required disabled></label>
@@ -173,7 +175,7 @@
   <details id="commands-box" hidden><summary class="tag">Commands that were run (all read-only)</summary><pre id="commands"></pre></details>
   </section>
 </main>
-<script src="tools.js"></script>
-<script type="module" src="local.js"></script>
+<script src="/tools.js"></script>
+<script type="module" src="/local.js"></script>
 </body>
 </html>

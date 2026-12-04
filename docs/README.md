@@ -23,6 +23,7 @@ at [Use Differently with a coding agent](guides/agents.md).
 | [Keep the setup in a file](guides/setup-file.md) | `differently diff` and `differently apply`: pools, policies, templates, organizations, projects and quotas in a file in your repository |
 | [Keep the clusters in a file](guides/infrastructure-file.md) | `differently cloud diff` and `differently cloud apply`: one cluster shape for Google Cloud, Azure and AWS targets in `differently.yaml`, deployed as each cloud's native files through the signed-in cloud CLIs |
 | [OpenSandbox pools](guides/opensandbox-pools.md) | The default private runtime: registering an OpenSandbox server you (or someone else) run |
+| [The local console](guides/local-console.md) | How `differently console` opens its own window, the session link, and the address of every screen |
 | [Admin console](../console/README.md) | The separate admin app: static files on any host, or on Node with Better Auth sign-in; CORS and reaching a private Differently |
 | [Provider catalog](providers/README.md) | Every backend Differently can place sandboxes on, with its tested status, capabilities and configuration, and how to add one |
 | [API reference](../api/openapi.yaml) | OpenAPI 3.1 contract (also served at `/openapi.yaml`) |

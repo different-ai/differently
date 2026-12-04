@@ -188,7 +188,7 @@ func TestLocalConsoleServesItsPageDiscoveryAndTheDashboard(t *testing.T) {
 	c := signedIn(t, a, base)
 
 	code, page := body(t)(c.Get(base + "/"))
-	if code != 200 || !strings.Contains(page, "local console") || !strings.Contains(page, `src="local.js"`) {
+	if code != 200 || !strings.Contains(page, "Local console") || !strings.Contains(page, `src="/local.js"`) {
 		t.Errorf("page: status %d\n%s", code, page)
 	}
 	for _, path := range []string{"/local.js", "/local.css", "/dashboard/", "/dashboard/app.js", "/dashboard/style.css", "/dashboard/summary.js", "/dashboard/summary.css", "/dashboard/ask-openwork.js"} {
@@ -299,7 +299,7 @@ func TestLocalConsolePackagesStartTour(t *testing.T) {
 	if code != http.StatusOK || !strings.Contains(page, "Skip tour") || !strings.Contains(menu, "Replay tour") {
 		t.Fatal("Start here must let users skip and replay the tour")
 	}
-	for _, path := range []string{"/tour.js", "/tour-art.svg", "/local.js", "/local.css", "/install.html"} {
+	for _, path := range []string{"/tour", "/tour.js", "/tour-art.svg", "/local.js", "/local.css", "/providers/setup"} {
 		if code, _ := body(t)(c.Get(base + path)); code != http.StatusOK {
 			t.Errorf("GET %s: status %d", path, code)
 		}
@@ -309,12 +309,12 @@ func TestLocalConsolePackagesStartTour(t *testing.T) {
 func TestConsoleStartLink(t *testing.T) {
 	a, base := startLocalConsole(t, settings{URL: "http://127.0.0.1:1"})
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	res, err := client.Get(base + "/?token=" + a.token + "&wizard=start")
+	res, err := client.Get(base + "/tour?token=" + a.token)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer res.Body.Close()
-	if res.StatusCode != http.StatusSeeOther || res.Header.Get("Location") != "/#start" {
+	if res.StatusCode != http.StatusSeeOther || res.Header.Get("Location") != "/tour" {
 		t.Fatalf("start link redirected to %q, status %d", res.Header.Get("Location"), res.StatusCode)
 	}
 }
@@ -346,7 +346,7 @@ func TestConsoleCommandPrintsItsAddressAndStops(t *testing.T) {
 		t.Errorf("address = %q", address)
 	}
 	jar, _ := cookiejar.New(nil)
-	if code, page := body(t)((&http.Client{Jar: jar}).Get(address)); code != 200 || !strings.Contains(page, "local console") {
+	if code, page := body(t)((&http.Client{Jar: jar}).Get(address)); code != 200 || !strings.Contains(page, "Local console") {
 		t.Errorf("the opened address: status %d", code)
 	}
 	cancel()
@@ -358,7 +358,10 @@ func TestConsoleCommandPrintsItsAddressAndStops(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("console did not stop when its context ended")
 	}
-	if !strings.Contains(out.String(), "Local console: "+address) {
+	// The printed link carries the session's token; the opened one a code that
+	// worked once and is printed nowhere.
+	host := strings.SplitN(address, "/?token=", 2)[0]
+	if !strings.Contains(out.String(), "Local console: "+host+"/?token=") || strings.Contains(out.String(), address) {
 		t.Errorf("output = %q", out.String())
 	}
 }

@@ -3,22 +3,23 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Project setup · Differently</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
   <link rel="stylesheet" href="/dashboard/style.css"><link rel="stylesheet" href="/local.css">
   <link rel="stylesheet" href="/cards.css"><link rel="stylesheet" href="/environment.css">
   <script type="module" src="/shell.js"></script><script type="module" src="/environment.js"></script>
 </head>
 <body data-page="setup">
 <aside class="rail">
-  <a class="brand" href="/#summary"><span class="brand-mark" aria-hidden="true"></span>Differently</a>
+  <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>Differently</a>
   <button type="button" id="menu-toggle" aria-controls="nav" aria-expanded="false" hidden>Menu</button>
   <nav id="nav" aria-label="Console" hidden><div id="menu-links"></div></nav>
 </aside>
 <main>
-  <div class="ask-bar" data-ask-bar><p class="crumb"><a href="/#summary">Local console</a> <span aria-hidden="true">/</span> <a href="/#projects">Projects</a> <span aria-hidden="true">/</span> <strong>Project setup</strong></p>
+  <div class="ask-bar" data-ask-bar><p class="crumb"><a href="/">Local console</a> <span aria-hidden="true">/</span> <a href="/projects">Projects</a> <span aria-hidden="true">/</span> <strong>Project setup</strong></p>
     <a class="ask-openwork" data-ask-screen="Project setup" title="Open a draft question in OpenWork">Ask OpenWork</a>
   </div>
   <div class="environment ph">
-    <a class="ph-back" id="back" href="/#projects">← Projects</a>
+    <a class="ph-back" id="back" href="/projects">← Projects</a>
     <div class="ph-head"><div><h1 id="title" tabindex="-1">New project</h1><p id="subtitle">Name it, then choose how to start.</p></div></div>
     <ol class="progress" id="progress" aria-label="Project setup steps"><li aria-current="step">Start</li><li>Provider</li><li>Configuration</li><li>Review</li></ol>
     <form id="setup-form">

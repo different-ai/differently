@@ -58,7 +58,7 @@ export function installationPage({ esc, table }) {
         <p class="tag">Output folder <code>${esc(p.cache)}</code></p>
       </details>
       ${(r.warnings || []).map((w) => `<p class="tag warn">${esc(w)}</p>`).join("")}
-      <p class="cloud-actions"><a href="#stacks">Configure application stacks</a> <a href="#setup-file">Compare server settings</a> <button type="button" id="installation-close">Open another installation</button></p>
+      <p class="cloud-actions"><a href="/stacks">Configure application stacks</a> <a href="/settings/setup-file">Compare server settings</a> <button type="button" id="installation-close">Open another installation</button></p>
       ${move ? `<details class="setting-options"><summary>Move this setup file</summary>${move}</details>` : ""}<p id="installation-status" role="status"></p>`;
     box.querySelector("#installation-close").addEventListener("click", async () => { state = await call("/local/installation/close", {}); show(); });
     const preview = box.querySelector("#preview-terraform");

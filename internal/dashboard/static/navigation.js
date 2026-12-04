@@ -1,13 +1,14 @@
 import { bindAskOpenWork } from "./ask-openwork.js";
 
-// Both embedded pages use the same destinations when served by the CLI.
+// Both embedded pages use the same destinations when served by the CLI. An
+// entry with a path is a page of the local console, at that address.
 const groups = [
-  ["", [["summary", "Summary", "home"], ["projects", "Projects", "folder"]]],
-  ["Environments", [["install", "Set up providers", "plus", "", "/install.html"], ["pools", "Pools", "server", "admin"], ["stacks", "Stacks", "box"]]],
-  ["Resources", [["sandboxes", "Sandboxes", "box", "sandboxes:read"], ["workspaces", "Workspaces", "box", "sandboxes:read"], ["storage", "Storage", "server", "storage:read"], ["cloud", "Cloud resources", "cloud"], ["machine", "This machine", "monitor"]]],
+  ["", [["summary", "Summary", "home", "", "/"], ["projects", "Projects", "folder", "", "/projects"]]],
+  ["Environments", [["install", "Set up providers", "plus", "", "/providers/setup"], ["pools", "Pools", "server", "admin"], ["stacks", "Stacks", "box", "", "/stacks"]]],
+  ["Resources", [["sandboxes", "Sandboxes", "box", "sandboxes:read"], ["workspaces", "Workspaces", "box", "sandboxes:read"], ["storage", "Storage", "server", "storage:read"], ["cloud", "Cloud resources", "cloud", "", "/cloud"], ["machine", "This machine", "monitor", "", "/machine"]]],
   ["Monitoring", [["activity", "Live activity", "pulse", "sandboxes:read"], ["usage", "Usage", "chart", "usage:read"], ["audit", "Audit log", "list", "audit:read"]]],
-  ["Settings", [["installation", "Installation", "list"], ["setup-file", "Setup file", "settings"], ["cloud-secrets", "Cloud secrets", "lock"], ["keys", "API keys", "key", "keys:write"], ["organizations", "Organizations", "users", "admin"], ["trust", "Trust report", "shield", "admin"]]],
-  ["Help", [["demos", "Try a sandbox", "play", "", "/demos.html"]]],
+  ["Settings", [["installation", "Installation", "list", "", "/settings/installation"], ["setup-file", "Setup file", "settings", "", "/settings/setup-file"], ["cloud-secrets", "Cloud secrets", "lock", "", "/cloud/secrets"], ["keys", "API keys", "key", "keys:write"], ["organizations", "Organizations", "users", "admin"], ["trust", "Trust report", "shield", "admin"]]],
+  ["Help", [["demos", "Try a sandbox", "play", "", "/demos"]]],
 ];
 
 export function hasScope(scopes, scope) {
@@ -25,7 +26,7 @@ export function navigationGroups(local, scopes) {
       if (!local && id === "sandboxes") continue;
       if ((localPage && !local) || (scope && !hasScope(scopes, scope))) continue;
       let href = "#" + (id === "summary" ? "overview" : id);
-      if (local) href = page || ((localPage || id === "summary") ? "/#" + id : "/dashboard/#" + id);
+      if (local) href = page || "/dashboard/#" + id;
       items.push({id, title, glyph, href});
     }
     return { label, items };
@@ -65,7 +66,7 @@ export function createNavigation(local) {
           `<a data-page="${id}" href="${href}">${icon(glyph)}${title}</a>`).join("");
         if (!label) return `<div class="nav-primary">${links}</div>`;
         if (label === "Help") {
-          if (local) links += '<a href="/#start">Replay tour</a>';
+          if (local) links += '<a href="/tour">Replay tour</a>';
           links += '<a href="https://different-ai.github.io/differently/docs/guides/console/#browser-assistance" target="_blank" rel="noreferrer">Browser assistance</a>';
         }
         return `<details class="nav-group" name="console-navigation" data-group="${label}"><summary>${icon(icons[label])}${label}</summary><div>${links}</div></details>`;
@@ -82,7 +83,7 @@ export function createNavigation(local) {
       // Creating a sandbox and setting up a project are done from a project.
       const current = id === "overview" ? "summary" : (id === "launch" || id === "setup") && local ? "projects" : id;
       for (const link of menu.querySelectorAll("a")) {
-        if (link.dataset.page === current) link.setAttribute("aria-current", "page");
+        if (current && link.dataset.page === current) link.setAttribute("aria-current", "page");
         else link.removeAttribute("aria-current");
       }
       const active = menu.querySelector('[aria-current]');

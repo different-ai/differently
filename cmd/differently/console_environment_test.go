@@ -376,15 +376,12 @@ func TestEnvironmentDeploymentHandoffOpensTheConnectedSummary(t *testing.T) {
 	if err != nil || u.Host == "" || u.Host == strings.TrimPrefix(base, "http://") || u.Query().Get("token") == "" {
 		t.Fatal("did not open a separate local operator console")
 	}
-	q := u.Query()
-	q.Set("wizard", "summary")
-	u.RawQuery = q.Encode()
 	res, err := client.Get(u.String())
 	if err != nil {
 		t.Fatal("operator console unreachable")
 	}
 	res.Body.Close()
-	if res.StatusCode != 200 || res.Request.URL.Fragment != "summary" || res.Request.URL.RawQuery != "" {
+	if res.StatusCode != 200 || res.Request.URL.Path != "/" || res.Request.URL.RawQuery != "" {
 		t.Fatal("operator handoff did not land on Summary")
 	}
 	target := "http://" + u.Host

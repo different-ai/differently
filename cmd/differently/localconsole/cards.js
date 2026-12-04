@@ -2,6 +2,7 @@
 // status that reads without color, the outline of what a plan includes, and
 // the plan card with its three separate facts.
 import { el, json } from "./local-dom.js";
+import { paths, planPath, projectPath, setupPath } from "./routes.js";
 
 export const providerNames = {
   gcp: "Google Cloud", azure: "Microsoft Azure", aws: "AWS", context: "Kubernetes", kubernetes: "Kubernetes",
@@ -67,14 +68,10 @@ export function button(label, onclick, cls = "btn") {
 
 export const post = (path, body) => json(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
-export const projectHref = id => "/#projects?" + new URLSearchParams({ project: id });
-export function setupHref(project, extra) {
-  const query = new URLSearchParams(extra || {});
-  if (project) query.set("project", project); else query.set("new", "1");
-  return "/environment.html?" + query;
-}
-// A project's plan is named by the project and the plan; a plan nothing owns, by its file.
-export const planHref = plan => "/environment.html?" + new URLSearchParams(plan.project ? { project: plan.project.projectId, plan: plan.name } : { plan: plan.file });
+// The addresses themselves are in routes.js.
+export const projectHref = id => projectPath(id);
+export const setupHref = (project, extra) => setupPath(project, extra?.start);
+export const planHref = planPath;
 
 // What a plan includes, from the outline the server works out of the setup file.
 export function outlineView(outline, { connections = true } = {}) {
@@ -157,7 +154,7 @@ export function planFacts(plan, observation) {
 }
 
 export function signInButton(cloud, after) {
-  if (cloud === "aws") return link("View setup steps", "/#machine", "btn btn-small");
+  if (cloud === "aws") return link("View setup steps", paths.machine, "btn btn-small");
   const b = button("Sign in", async () => {
     b.disabled = true;
     try {

@@ -1,5 +1,7 @@
 // A loopback cookie remembers the choice even when the CLI picks a new port.
 // It contains only the dismissal flag and never enters the installation file.
+import { paths, visit } from "./routes.js";
+
 const dismissed = "dly_console_tour=done";
 
 export function tourDismissed() {
@@ -29,7 +31,7 @@ export function mountStartTour(start, onStep) {
 
   function finish() {
     try { document.cookie = dismissed + "; Path=/; Max-Age=31536000; SameSite=Strict"; } catch {}
-    location.replace("#summary");
+    visit(paths.summary, { replace: true });
   }
 
   tour.querySelector("#tour-skip").addEventListener("click", finish);

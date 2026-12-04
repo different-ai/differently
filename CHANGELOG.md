@@ -6,6 +6,11 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+### Changed
+
+- `differently console` opens in a window of its own, with no tabs or address bar, using the app mode of an installed Chrome, Edge, Brave or Chromium. It opens a tab in the default browser when there is none or with `--window browser`, and `--no-open` still prints the link. The window is given a code that works once, never the session's token.
+- Every screen and step of the local console has a path, such as `/projects/{id}` and `/projects/{id}/add/openwork/provider`, so it can be linked, reloaded and reached with Back and Forward. The `/#…` and `.html` addresses are gone, and an unknown address is a 404 page. The session link works on any page's address; `?wizard=` is removed.
+
 ## [0.1.0-rc.4] — release candidate
 
 ### Added
