@@ -156,9 +156,9 @@ test('Start here drafts a question for the visible tour step and handles skip', 
     return title && {textContent: title};
   }};
   const steps = [
-    ['Use your own credentials', /secret store/],
+    ['Your cloud keys never reach us', /without a cloud login/],
     ['Choose your cloud', /switch clouds/],
-    ['Preview your plan', /Terraform/],
+    ['Inspect the code and the plan', /source code.*Terraform/],
     ['Deploy when you’re ready', /GitHub Actions/],
   ];
   for (const [step, question] of steps) {
