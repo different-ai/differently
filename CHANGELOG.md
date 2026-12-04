@@ -13,6 +13,9 @@ All notable changes are recorded here. The format follows
 
 - **View setup steps** on a provider opens its steps in place, on Summary and in project setup: a green check for a step that is done, a hollow circle for one still to do and a triangle for one that was tried and refused, each with the reason and the next action. **Check access** shows the same steps with what it found. The Installation page lists recent setup files by folder name, and each settings and inventory page opens with one sentence on what it is for.
 
+- A project's page in the local console has four tabs for one environment. **Overview** says what the project is for and groups what the plan deploys by purpose; each component says whether deploying creates it, runs it on shared infrastructure or connects to one that exists, where it runs, its observed state, what it adds to the month and what is not known. **Deployments** shows the last attempt, the running release (kept in view when a later update fails), component readiness and Helm's revisions. **Costs** shows the estimate of what is deployed, of the saved plan and the difference by component, with quantity, rate and basis, the same plan on each cloud, and a named gap where a price is missing. **Activity & logs** keeps a timeline of plan changes and deployments beside the plan and reads a component's or a revision's recent Kubernetes events and logs on request.
+- `differently cloud estimate` prints the monthly cluster compute of each target at public reference rates, offline.
+
 ## [0.1.0-rc.4] — release candidate
 
 ### Added

@@ -55,6 +55,9 @@ func consolePage(p string) (string, bool) {
 		return pageMain, true
 	case rest[0] == "sandboxes" && (len(rest) == 1 || len(rest) == 2 && rest[1] == "new"):
 		return pageMain, true
+	case len(rest) == 1 && slices.Contains([]string{"deployments", "costs", "activity"}, rest[0]):
+		// A project's tabs after Overview.
+		return pageMain, true
 	case rest[0] == "plans" && len(rest) == 2:
 		return pageSetup, true
 	case rest[0] == "add":
