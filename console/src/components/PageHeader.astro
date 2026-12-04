@@ -5,7 +5,7 @@ const { title, description } = Astro.props;
 <header class="page-head">
   <div>
     <h1>{title}</h1>
-    {description && <p>{description}</p>}
+    {description && <p data-screen-description>{description}</p>}
   </div>
   <div class="page-actions"><slot /></div>
 </header>
