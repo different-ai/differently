@@ -1,9 +1,4 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/differently-splash-dark.svg">
-    <img alt="Differently: your apps and agents call one API; differently-server handles tenancy, quotas, policy and audit, and places each sandbox on OpenSandbox or your own backend inside your infrastructure, or on a managed provider such as Daytona or Freestyle only if policy allows" src="docs/assets/differently-splash-light.svg" width="100%">
-  </picture>
-</p>
+# Differently
 
 <p align="center">
   <a href="https://github.com/different-ai/differently/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/different-ai/differently?include_prereleases&sort=semver&label=release&color=111"></a>
@@ -214,8 +209,21 @@ pre-releases are tagged `vX.Y.Z-alpha.N` or `-rc.N`, and images are
 
 ## How it works
 
+The CLI reads the setup file and the application chart, checks the target and
+shows a plan. Applying a stack supplies the services its chart declares and
+installs it with Helm. [Application deployment](docs/stacks/deploy.md)
+
+### How a sandbox request reaches its pool
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/differently-splash-dark.svg">
+    <img alt="Differently: your apps and agents call one API; differently-server handles tenancy, quotas, policy and audit, and places each sandbox on OpenSandbox or your own backend inside your infrastructure, or on a managed provider such as Daytona or Freestyle only if policy allows" src="docs/assets/differently-splash-light.svg" width="100%">
+  </picture>
+</p>
+
 `differently-server` runs as stateless API replicas plus one elected scheduler
-leader, with Postgres as its only dependency. Each request is admitted against
+leader when using the shared Postgres store. Each request is admitted against
 quota, queued fairly, then placed: the scheduler filters every registered pool
 against global, organization and project policy, ranks what is left, and
 records why. Adapters talk to the backends:

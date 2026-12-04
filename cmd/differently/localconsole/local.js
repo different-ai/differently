@@ -34,7 +34,7 @@ async function machine() {
     : [`<code>${esc(t.name)}</code>`, "—", "<span class='off'>not installed</span>"]));
   $("#found").innerHTML = d.found.length
     ? table(["Found", "Name", "Detail", "Seen by"], d.found.map((f) => [esc(f.kind), `<code>${esc(f.name)}</code>`, esc(f.detail || "—"), `<code>${esc(f.tool)}</code>`]))
-    : "<p class='tag'>Nothing that could host sandboxes.</p>";
+    : "<p class='tag'>These tools reported no cluster, runtime or local Docker host.</p>";
   $("#possible").innerHTML = `<ol class="possible">${d.possible.map((p) => `<li><strong>${esc(p.what)}</strong><div class="why">${esc(p.why)}</div><div>${nextStep(p.next)}</div></li>`).join("")}</ol>`;
   const commands = d.commands || [];
   $("#commands").textContent = commands.join("\n");

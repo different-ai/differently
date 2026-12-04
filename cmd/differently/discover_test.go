@@ -115,7 +115,7 @@ func TestDiscoverFindsGKEClusterAndWhatRunsOnIt(t *testing.T) {
 	// command that points kubectl at it. Nothing offers a Helm install on a
 	// cluster that already has a runtime.
 	got := whats(d)
-	if want := "Look inside GKE cluster other | Register agent-sandbox on gke_acme_us-central1_sandboxes as a pool"; got != want {
+	if want := "Look inside GKE cluster other | Register agent-sandbox on gke_acme_us-central1_sandboxes as a pool | Plan an application stack on gke_acme_us-central1_sandboxes"; got != want {
 		t.Errorf("possible = %q, want %q", got, want)
 	}
 	if next := d.Possible[0].Next; !strings.Contains(next, "gcloud container clusters get-credentials other --location europe-west1 --project acme") {
@@ -134,13 +134,13 @@ func TestDiscoverOpenSandboxClusterAndEmptyCluster(t *testing.T) {
 	}
 	base["kubectl --request-timeout=5s get crd -o name"] = "customresourcedefinition.apiextensions.k8s.io/batchsandboxes.sandbox.opensandbox.io\n"
 	fakeTools(t, []string{"kubectl"}, base)
-	if got := whats(discover(context.Background())); got != "Register the OpenSandbox on k3s as a private pool" {
+	if got := whats(discover(context.Background())); got != "Register the OpenSandbox on k3s as a private pool | Plan an application stack on k3s" {
 		t.Errorf("with OpenSandbox: possible = %q", got)
 	}
 
 	base["kubectl --request-timeout=5s get crd -o name"] = "customresourcedefinition.apiextensions.k8s.io/certificates.cert-manager.io\n"
 	fakeTools(t, []string{"kubectl"}, base)
-	if got := whats(discover(context.Background())); got != "Install OpenSandbox and Differently on k3s with Helm" {
+	if got := whats(discover(context.Background())); got != "Install OpenSandbox and Differently on k3s with Helm | Plan an application stack on k3s" {
 		t.Errorf("empty cluster: possible = %q", got)
 	}
 }
@@ -282,7 +282,7 @@ func TestDiscoverFindsEKSClusters(t *testing.T) {
 	if all := strings.Join(found, "\n"); !strings.Contains(all, "EKS cluster=sandboxes (eu-west-1)") || !strings.Contains(all, "EKS cluster=batch (eu-west-1)") {
 		t.Errorf("found:\n%s", all)
 	}
-	if want := "Look inside EKS cluster batch | Register the OpenSandbox on arn:aws:eks:eu-west-1:123456789012:cluster/sandboxes as a private pool"; whats(d) != want {
+	if want := "Look inside EKS cluster batch | Register the OpenSandbox on arn:aws:eks:eu-west-1:123456789012:cluster/sandboxes as a private pool | Plan an application stack on arn:aws:eks:eu-west-1:123456789012:cluster/sandboxes"; whats(d) != want {
 		t.Errorf("possible = %q", whats(d))
 	}
 	if next := d.Possible[0].Next; !strings.HasPrefix(next, "aws eks update-kubeconfig --name batch --region eu-west-1") {

@@ -139,7 +139,7 @@ func discover(ctx context.Context) discovery {
 	x.az()
 	if !dockerUp && len(x.d.Possible) == 0 {
 		x.possible("Try Differently on this machine in dev mode",
-			"nothing here can host sandboxes yet; dev mode needs nothing, and gives no isolation",
+			"you can explore application setup locally or try trusted sandbox commands in dev mode without isolation",
 			"differently console   (starts one; "+docsBase+"guides/quickstart/)")
 	}
 	return x.d
@@ -318,6 +318,9 @@ func (x *discoverer) kubectl(clusters []cloudCluster) {
 			"the cluster answers and has no sandbox runtime Differently knows",
 			docsBase+"deploy/kubernetes/")
 	}
+	x.possible("Plan an application stack on "+current,
+		"kubectl can read this cluster; review a compatible Helm chart and its database, cache or storage needs with differently diff",
+		docsBase+"stacks/deploy/")
 }
 
 func (x *discoverer) helm() {
@@ -469,7 +472,7 @@ func printDiscovery(out io.Writer, d discovery, showCommands bool) {
 
 	fmt.Fprintln(out)
 	if len(d.Found) == 0 {
-		fmt.Fprintln(out, "Found nothing that could host sandboxes.")
+		fmt.Fprintln(out, "These tools reported no cluster, runtime or local Docker host.")
 	} else {
 		rows = nil
 		for _, f := range d.Found {
