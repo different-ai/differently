@@ -109,7 +109,7 @@ button.primary { border-color: var(--accent); color: var(--accent); font-weight:
 .tour-step p { margin: 12px 0; color: var(--muted); font-size: 16px; line-height: 1.55; }
 .tour-step a { color: var(--accent); font-weight: 550; text-underline-offset: 3px; }
 .tour-bottom { padding: 14px var(--tour-inset); border-top: 1px solid var(--line); background: var(--rail); }
-.tour-bottom progress { width: 72px; height: 5px; accent-color: var(--accent); }
+.tour-bottom progress { width: clamp(36px, 10vw, 72px); height: 5px; accent-color: var(--accent); }
 .tour-buttons { gap: 8px; }
 .tour-buttons button { padding: 8px 14px; font-weight: 550; }
 .tour-buttons .tour-primary { background: var(--accent); border-color: var(--accent); color: var(--bg); }

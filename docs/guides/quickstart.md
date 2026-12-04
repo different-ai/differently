@@ -1,16 +1,15 @@
 # Quickstart
 
-Install Differently and open the local console to plan an application deployment,
-explore your infrastructure or try a sandbox. The local walkthrough needs no
-cloud account or cluster. For an application with a web service, API and
-database, see the [OpenWork Den example](openwork.md#deploy-den-with-the-product-cli).
+Run your first sandbox and see where it landed. The CLI and local console
+work on a fresh machine without a cloud account, cluster or database. From
+there, explore browser demos, execution pools and portable workspaces.
 
 To open the setup interface with a coding agent, paste this prompt.
 
 ```text
 Read https://different-ai.github.io/differently/agents.txt. Install Differently,
-open the local console, and help me plan an application deployment. Show me
-what would change before we deploy.
+open the local console, and help me try my first sandbox. Then show me what
+else I can do with it.
 ```
 
 ## 1. Install
@@ -63,25 +62,23 @@ differently console
 ```
 
 The local console opens in your browser, with a local server running until you
-stop the command with Ctrl-C. **Stacks** lets you configure an application’s
-Helm chart and its database, cache or storage. You can also launch sandboxes,
-try demos and set up execution pools. Dev mode creates one organization
-(`org_default`) with one project (`prj_default`) and keeps everything in
-memory, so stopping the console clears it.
+stop the command with Ctrl-C. Dev mode keeps its resources in memory.
 
 If your CLI lists `--start` in `differently console --help`, a fresh install
 opens on **Start here**. Follow the four-step tour or choose **Skip tour** to
-go straight to setup. **Replay tour** is available when you return to **Start
-here** with `differently console --start`.
-**Configure an application** opens Stacks. Create or open a setup file, choose
-the chart and target, then review the changes. The same review is available
-in the terminal with `differently diff`. [Deploy an application from its chart](../stacks/deploy.md).
+go straight to setup. Return with `differently console --start` and select
+**Replay tour** to see it again.
+**Launch sandbox** takes you to pool selection and a placement review.
+**Browse demos** shows which examples your installation can run.
 
-**Launch sandbox** takes you to pool selection
-and a resource review. **Discover what you can run** uses your local cloud
-sign-ins for a read-only inventory. **Create or open a setup file** lets you
-preview cluster Terraform. **Set up providers** lets you review and export a
-Helm configuration. Cloud provisioning is a separate action.
+**Discover what you can run** reads your existing cloud sign-ins.
+**Create or open a setup file** lets you inspect the generated cluster
+Terraform, and **Set up providers** lets you review and export Helm
+configuration. Provisioning resources is a separate action.
+
+For another use of the same tools, choose **Configure an application** to
+review a Helm chart and its data services. The [OpenWork Den example](openwork.md#deploy-den-with-the-product-cli)
+ran through first sign-in on a local Kubernetes cluster.
 
 To keep a server running on its own, for other terminals, the SDKs or
 `differently run --keep`, start it yourself and leave it running:

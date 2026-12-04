@@ -1,27 +1,10 @@
 # Differently explained
 
-Differently helps you deploy an application on Kubernetes in your own cloud
-and supply the services it needs. If that application runs code for users
-or agents, Differently can also manage its sandboxes.
+Differently is the open-source control plane for sandboxes. Your applications
+and agents use one API. You choose where their code can run. To try it on
+your own machine, start with the [quickstart](guides/quickstart.md).
 
-## How an application gets deployed
-
-Take OpenWork Den. Its web service and API need MySQL, and a migration must
-run before the new version starts serving requests. The author ships a Helm
-chart and describes those requirements in `stack.yaml`. The operator picks
-the chart version, target cluster and database in `differently.yaml`.
-
-The CLI and the local console show the proposed changes. When the operator
-applies them, Differently connects or provisions the database, writes the
-Kubernetes Secret the chart expects, and installs or upgrades the application
-with Helm. Cluster Terraform can be previewed locally. The [OpenWork
-walkthrough](guides/openwork.md#deploy-den-with-the-product-cli) follows a
-real installation through its first administrator sign-in.
-
-Start with [application stacks](stacks/deploy.md) to deploy an application,
-or the [local quickstart](guides/quickstart.md) to try the console.
-
-## When an application needs sandboxes
+## The problem
 
 Agents, CI jobs and "run this code" features need somewhere to run code that
 is not your laptop and not production. That place is a **sandbox**: a
@@ -91,6 +74,20 @@ The choice is made once. A sandbox stays on the pool it was created on, and
 so do its snapshots: nothing moves between providers afterwards. What you
 can share across providers is the starting point, by giving each provider's
 own image [one name](guides/baselines.md).
+
+## Run an application alongside your sandboxes
+
+Take OpenWork Den. Its web service and API need MySQL, and a migration must
+run before the new version starts serving requests. The author ships a Helm
+chart and describes those requirements in `stack.yaml`. The operator picks
+the chart version, target cluster and database in `differently.yaml`.
+
+The CLI and the local console show the proposed changes. When the operator
+applies them, Differently connects or provisions the database, writes the
+Kubernetes Secret the chart expects, and installs or upgrades the application
+with Helm. Cluster Terraform can be previewed locally. The [OpenWork
+walkthrough](guides/openwork.md#deploy-den-with-the-product-cli) follows a
+real installation through its first administrator sign-in.
 
 ## What you need
 
