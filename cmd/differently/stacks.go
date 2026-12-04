@@ -653,14 +653,10 @@ func stackChart(ctx context.Context, file, root, name string, s chart.Stack) (st
 	if s.Version == "" {
 		return "", errors.New("version: say which chart version to deploy")
 	}
-	cache, err := manifest.CacheDir(file)
+	base, into, err := stackChartCache(file, name, s)
 	if err != nil {
 		return "", err
 	}
-	// The chart version alone cannot distinguish two registries or vendors.
-	base := filepath.Join(cache, "charts", name)
-	key := sha256.Sum256([]byte(s.Release + "\x00" + s.Version))
-	into := filepath.Join(base, fmt.Sprintf("%x", key))
 	if dir := pulledChart(into); dir != "" {
 		return dir, nil
 	}
@@ -752,6 +748,19 @@ func pullSecret(namespace, name string, s chart.Stack) (map[string]any, []byte, 
 	object := secretObject(namespace, name+"-pull", name, map[string][]byte{".dockerconfigjson": config})
 	object["type"] = "kubernetes.io/dockerconfigjson"
 	return object, config, nil
+}
+
+// stackChartCache is where an oci:// chart is pulled for a stack: base holds
+// every pull of the stack's charts, into this release and version's.
+func stackChartCache(file, name string, s chart.Stack) (base, into string, err error) {
+	cache, err := manifest.CacheDir(file)
+	if err != nil {
+		return "", "", err
+	}
+	// The chart version alone cannot distinguish two registries or vendors.
+	base = filepath.Join(cache, "charts", name)
+	key := sha256.Sum256([]byte(s.Release + "\x00" + s.Version))
+	return base, filepath.Join(base, fmt.Sprintf("%x", key)), nil
 }
 
 // pulledChart finds the chart helm untarred into dir: one folder, named

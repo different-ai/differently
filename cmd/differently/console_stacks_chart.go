@@ -223,23 +223,7 @@ func needsProblem(err error) string {
 // the need; nil is the profile alone.
 func resolveManaged(f *consoleStackFile, e consoleStackEntry, n chart.NeedUse, settings *chart.StackNeed) (needs.ResolvedNeed, error) {
 	t := f.Targets[e.Stack.Target]
-	installation := f.Installation
-	if installation == "" {
-		installation = "installation"
-	}
-	need := needs.Need{Type: n.Type, Version: n.Version, Provider: needs.ProviderManaged}
-	if settings != nil {
-		need.Overrides = overrides(*settings)
-	}
-	res, err := (&needs.Engine{}).Resolve(needs.Request{
-		Installation: installation, Stack: e.Name, StackVersion: e.Stack.Version, Profile: e.Stack.Profile,
-		Target: needs.Target{Name: t.Name, Cloud: t.Cloud, Account: t.Account, Location: t.Location},
-		Needs:  map[string]needs.Need{n.Name: need},
-	})
-	if err != nil || len(res.Needs) != 1 {
-		return needs.ResolvedNeed{Role: n.Name, Type: n.Type}, err
-	}
-	return res.Needs[0], nil
+	return resolveManagedOn(f.Installation, e.Name, e.Stack, needs.Target{Name: t.Name, Cloud: t.Cloud, Account: t.Account, Location: t.Location}, n, settings)
 }
 
 // The states of a need on the page.

@@ -1008,6 +1008,8 @@ create an EKS cluster, which needs the rendered VPC, roles and node group.`,
 			}
 			return applyErr
 		}}
+	estimate := cloudEstimateCmd(load, &target)
+	addFlags(estimate)
 	addFlags(diff)
 	addFlags(apply)
 	apply.Flags().BoolVar(&yes, "yes", false, "run the listed steps")
@@ -1015,5 +1017,5 @@ create an EKS cluster, which needs the rendered VPC, roles and node group.`,
 		c.Flags().BoolVar(&addOnly, "add-only", false, "create what is missing with the cloud CLIs directly instead of deploying the rendered files; never resizes, deletes or rewrites a shared group's tags")
 		c.Flags().StringVar(&dir, "dir", "", "render into this directory (default: ~/.differently/cache/<folder>/rendered)")
 	}
-	return []*cobra.Command{diff, apply, infraRenderCmd(), ingressCmd()}
+	return []*cobra.Command{diff, apply, estimate, infraRenderCmd(), ingressCmd()}
 }

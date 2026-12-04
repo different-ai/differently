@@ -112,7 +112,9 @@ type localConsole struct {
 	// installation is the open installation (console_installation.go); Setup file
 	// reads its differently.yaml unless -f named one.
 	installationMu sync.Mutex
-	installation   *installation
+	// activityMu guards the record kept beside each plan (console_project_page.go).
+	activityMu   sync.Mutex
+	installation *installation
 	// tools is the one install of tofu, terraform or helm the page may be
 	// running (console_tools.go).
 	tools toolJobs
@@ -156,6 +158,7 @@ func (a *localConsole) handler() http.Handler {
 	a.installationRoutes(mux)
 	a.environmentRoutes(mux)
 	a.projectRoutes(mux)
+	a.projectPageRoutes(mux)
 	a.stackRoutes(mux)
 	a.installRoutes(mux)
 	a.toolRoutes(mux)

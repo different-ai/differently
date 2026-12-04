@@ -168,7 +168,7 @@ function navigate() {
   if (page === "machine") machine();
   if (page === "projects") {
     const address = location.pathname;
-    openProjects($("#projects"), new URLSearchParams(at.project ? { project: at.project, ...(at.view ? { view: at.view } : {}) } : {})).then(() => {
+    openProjects($("#projects"), new URLSearchParams(at.project ? { ...Object.fromEntries(new URLSearchParams(location.search)), project: at.project, ...(at.view ? { view: at.view } : {}) } : {})).then(() => {
       if (location.pathname !== address) return;
       const name = at.project && $("#projects h1")?.textContent;
       if (name) title(name);

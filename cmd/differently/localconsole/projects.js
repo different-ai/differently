@@ -5,6 +5,8 @@ import { button, iconMark, link, planCard, setupHref } from "./cards.js";
 import { canCreate, firstProject, looseFiles, projectGrid, readProjects, serverMessage } from "./home.js";
 import { el, json } from "./local-dom.js";
 import { activityLabel, placementProvider, runningByProject } from "./project-activity.js";
+import { environmentPicker, projectPanels, projectTabs } from "./project-page.js";
+import { visit } from "./routes.js";
 
 // The three ways to start, in the words project setup uses.
 export const starts = [
@@ -87,15 +89,17 @@ function startChoices(project) {
   return box;
 }
 
-async function showProject(root, server, id, view) {
+async function showProject(root, server, id, query, redraw) {
   root.append(link("← Projects", "/projects", "ph-back"));
-  let project, activity, saved;
+  let project, activity, saved, page;
   const scopes = server.scopes || [];
+  const view = query.get("view") || "";
   try {
-    [project, activity, saved] = await Promise.all([
+    [project, activity, saved, page] = await Promise.all([
       json("/v1/projects/" + encodeURIComponent(id)),
       hasScope(scopes, "sandboxes:read") ? runningByProject(json, id, server.pools || []).catch(() => null) : null,
       json("/local/projects/plans").catch(() => ({ plans: [] })),
+      json("/local/projects/page?" + new URLSearchParams({ project: id, environment: query.get("environment") || "" })).catch(() => null),
     ]);
   } catch {
     root.append(el("p", "Couldn’t open this project. Check which projects are visible to your key.", "ph-note"));
@@ -105,25 +109,33 @@ async function showProject(root, server, id, view) {
   const head = el("div", "", "ph-head");
   const title = el("div");
   title.append(el("h1", project.name), el("p", activityLabel(running, activity !== null)));
-  head.append(title, link("Add to project", setupHref(id), "btn-primary"));
+  const actions = el("div", "", "ph-actions");
+  head.append(title, actions);
   root.append(head);
 
   const plans = saved.plans.filter(p => p.owned && p.project.projectId === id);
-  const section = el("section", "", "ph-section");
-  section.dataset.section = "plans";
-  if (plans.length) {
-    const sectionHead = el("div", "", "ph-section-head");
-    sectionHead.append(el("h2", plans.length === 1 ? "Saved plan" : "Saved plans"));
-    section.append(sectionHead);
-    for (const plan of plans) {
-      const card = planCard(plan);
+  const plan = page?.environment && plans.find(p => p.name === page.environment.name);
+  if (plan && page.status) {
+    // The environment stays in the address only once one was chosen.
+    const ctx = { project: id, view: projectTabs.some(([tab]) => tab === view) ? view : "", environment: query.get("environment") ? plan.name : "", query, plan, redraw };
+    actions.append(environmentPicker(page, ctx, visit));
+    actions.append(link("Add to project", setupHref(id), "btn"));
+    root.append(el("p", page.summary, "pp-summary"), ...projectPanels(page, ctx));
+    // Sandboxes and the project's own details sit under Overview.
+    if (ctx.view) return;
+  } else {
+    actions.append(link("Add to project", setupHref(id), "btn-primary"));
+    const section = el("section", "", "ph-section");
+    section.dataset.section = "plans";
+    // A plan this page cannot describe still gets its card.
+    for (const other of plans) {
+      const card = planCard(other);
       section.append(card);
       card.observe();
     }
-  } else if (!running) {
-    section.append(startChoices(project));
+    if (!plans.length && !running) section.append(startChoices(project));
+    if (section.hasChildNodes()) root.append(section);
   }
-  if (section.hasChildNodes()) root.append(section);
 
   const more = el("section", "", "ph-section");
   if (hasScope(scopes, "sandboxes:read")) {
@@ -149,7 +161,7 @@ export async function openProjects(section, query) {
       root.append(link("← Projects", "/projects", "ph-back"), serverMessage(server));
       return;
     }
-    await showProject(root, server, id, query.get("view"));
+    await showProject(root, server, id, query, () => openProjects(section, query));
     return;
   }
   const head = el("div", "", "ph-head");
