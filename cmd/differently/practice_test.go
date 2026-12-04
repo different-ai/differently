@@ -761,3 +761,37 @@ func TestPracticeInfrastructureOnAzureAndAWS(t *testing.T) {
 		})
 	}
 }
+
+// A simulated tool reads and writes only inside the practice folder and the
+// temporary folder, whatever path its arguments name.
+func TestPracticeToolsKeepToTheirFolders(t *testing.T) {
+	r := startPractice(t)
+	// The test's home is itself a temporary folder, so narrow what counts as one.
+	old := practiceTempDir
+	practiceTempDir = func() string { return filepath.Join(r.userHome, "tmp") }
+	defer func() { practiceTempDir = old }()
+	outside := filepath.Join(r.userHome, "elsewhere")
+	if err := os.MkdirAll(outside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, err := toolRun(ctx, "helm", "pull", "oci://example.test/charts/app", "--version", "1.0.0", "--untar", "--untardir", outside); err == nil {
+		t.Error("the simulated helm pulled a chart outside the practice folder")
+	}
+	_, _ = toolRun(ctx, "helm", "registry", "login", "example.test", "--registry-config", filepath.Join(outside, "config.json"))
+	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
+		t.Errorf("a simulated tool wrote %d files outside its folders", len(entries))
+	}
+	inside := filepath.Join(r.p.home, "cache", "charts")
+	if _, err := toolRun(ctx, "helm", "pull", "oci://example.test/charts/app", "--version", "1.0.0", "--untar", "--untardir", inside); err != nil {
+		t.Errorf("pulling into the practice folder: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(inside, "app", "Chart.yaml")); err != nil {
+		t.Errorf("the pulled chart: %v", err)
+	}
+	for _, name := range []string{filepath.Join(r.p.home, "..", "x"), "/etc/passwd", ""} {
+		if _, ok := practiceFile(name); ok {
+			t.Errorf("%q counts as inside the practice folders", name)
+		}
+	}
+}

@@ -167,6 +167,33 @@ func (p *practice) lookLocked(name string) (string, error) {
 	return "/practice/bin/" + name, nil
 }
 
+// practiceTempDir is replaced in tests, whose own folders are temporary ones.
+var practiceTempDir = os.TempDir
+
+// practiceFile is a path a simulated tool was given, if it is one the
+// simulation may touch: inside the practice folder or the system's temporary
+// folder, where the console keeps what it hands its tools. A simulated tool
+// reads and writes nothing anywhere else, whatever its arguments say.
+func practiceFile(name string) (string, bool) {
+	if practiceRun == nil || name == "" {
+		return "", false
+	}
+	abs, err := filepath.Abs(name)
+	if err != nil {
+		return "", false
+	}
+	for _, root := range []string{practiceRun.home, practiceTempDir()} {
+		root, err := filepath.Abs(root)
+		if err != nil {
+			continue
+		}
+		if rel, err := filepath.Rel(root, abs); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
+			return filepath.Join(root, rel), true
+		}
+	}
+	return "", false
+}
+
 // toolRun and install are the two seams the console runs tools through.
 func (p *practice) toolRun(ctx context.Context, name string, args ...string) (string, error) {
 	out, err := p.exec(ctx, nil, "", name, args)
@@ -941,7 +968,7 @@ func (p *practice) helm(ctx context.Context, input []byte, args []string) (strin
 	case "version":
 		return "v3.17.3", nil
 	case "registry":
-		if file := flagValue(args, "--registry-config"); file != "" {
+		if file, ok := practiceFile(flagValue(args, "--registry-config")); ok {
 			_ = os.WriteFile(file, []byte(`{"auths":{}}`), 0o600)
 		}
 		return "Login Succeeded", nil
@@ -951,7 +978,10 @@ func (p *practice) helm(ctx context.Context, input []byte, args []string) (strin
 		if len(words) < 2 {
 			return "", toolFails("Error: no chart to pull")
 		}
-		dir := filepath.Join(flagValue(args, "--untardir"), path.Base(words[1]))
+		dir, ok := practiceFile(filepath.Join(flagValue(args, "--untardir"), path.Base(words[1])))
+		if !ok {
+			return "", toolFails("Error: practice mode keeps charts in its own folder, not in %s", flagValue(args, "--untardir"))
+		}
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return "", toolFails("Error: %v", err)
 		}
@@ -1052,8 +1082,10 @@ func (p *practice) helmDeployLocked(ctx context.Context, kube, namespace, verb, 
 	failed := strings.ToUpper(map[string]string{"install": "installation", "upgrade": "upgrade"}[verb]) + " FAILED"
 	chartName, version := path.Base(chartRef), flagValue(args, "--version")
 	var meta struct{ Name, Version string }
-	if b, err := os.ReadFile(filepath.Join(chartRef, "Chart.yaml")); err == nil && yaml.Unmarshal(b, &meta) == nil {
-		chartName, version = meta.Name, meta.Version
+	if file, ok := practiceFile(filepath.Join(chartRef, "Chart.yaml")); ok {
+		if b, err := os.ReadFile(file); err == nil && yaml.Unmarshal(b, &meta) == nil {
+			chartName, version = meta.Name, meta.Version
+		}
 	}
 	old := p.releaseLocked(kube, namespace, name)
 	if verb == "install" && old != nil {
@@ -1063,8 +1095,10 @@ func (p *practice) helmDeployLocked(ctx context.Context, kube, namespace, verb, 
 	for i, a := range args {
 		if (a == "--values" || a == "-f") && i+1 < len(args) {
 			var more map[string]any
-			if b, err := os.ReadFile(args[i+1]); err == nil && yaml.Unmarshal(b, &more) == nil {
-				mergeValues(values, more)
+			if file, ok := practiceFile(args[i+1]); ok {
+				if b, err := os.ReadFile(file); err == nil && yaml.Unmarshal(b, &more) == nil {
+					mergeValues(values, more)
+				}
 			}
 		}
 	}
@@ -1111,7 +1145,7 @@ func (p *practice) helmDeployLocked(ctx context.Context, kube, namespace, verb, 
 		return "", toolFails("Error: %s: context deadline exceeded (simulated: the replicas did not become ready)", failed)
 	}
 	r.Status = "deployed"
-	return "Release \"" + name + "\" has been deployed (practice).", nil
+	return fmt.Sprintf("Release %q has been deployed (practice).", name), nil
 }
 
 // practiceChartWorkloads are the workloads a chart starts. A chart folder
@@ -1119,7 +1153,10 @@ func (p *practice) helmDeployLocked(ctx context.Context, kube, namespace, verb, 
 // name gets that product's workloads; any other gets one Deployment.
 func practiceChartWorkloads(dir, chartName, release string) []practiceWorkload {
 	var out []practiceWorkload
-	files, _ := filepath.Glob(filepath.Join(dir, "templates", "*.yaml"))
+	var files []string
+	if inside, ok := practiceFile(dir); ok {
+		files, _ = filepath.Glob(filepath.Join(inside, "templates", "*.yaml"))
+	}
 	for _, file := range files {
 		b, err := os.ReadFile(file)
 		if err != nil {
@@ -1186,6 +1223,13 @@ func (p *practice) tofu(ctx context.Context, dir string, args []string) (string,
 		practiceReadFiles(dir, &want)
 		p.st.Plans[dir] = want
 		if file := flagValue(args, "-out"); file != "" {
+			if !filepath.IsAbs(file) {
+				file = filepath.Join(dir, file)
+			}
+			file, ok := practiceFile(file)
+			if !ok {
+				return "", toolFails("Error: practice mode writes a plan only inside its own folder")
+			}
 			if err := os.WriteFile(file, []byte(practiceJSON(want)), 0o600); err != nil {
 				return "", toolFails("Error: %v", err)
 			}
@@ -1241,7 +1285,11 @@ var (
 // practiceReadFiles takes from the generated Terraform files what the
 // cluster will look like: its nodes, their size and its ownership labels.
 func practiceReadFiles(dir string, c *practiceCluster) {
-	b, err := os.ReadFile(filepath.Join(dir, tfrun.MainFile))
+	file, ok := practiceFile(filepath.Join(dir, tfrun.MainFile))
+	if !ok {
+		return
+	}
+	b, err := os.ReadFile(file)
 	if err != nil {
 		return
 	}
