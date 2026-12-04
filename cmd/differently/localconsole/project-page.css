@@ -2,6 +2,11 @@
    answer one question each. Status reads without color: every dot has words. */
 .pp-summary { max-width: 70ch; margin: -14px 0 22px; font-size: 16px; line-height: 1.5; }
 .ph-head > .ph-actions { min-width: 0; max-width: 100%; }
+.pp-config-facts { display: grid; grid-template-columns: minmax(8rem, max-content) minmax(0, 1fr); gap: 6px 18px; margin: 0 0 22px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+.pp-config-facts dt { font-weight: 600; }
+.pp-config-facts dd { margin: 0; color: var(--muted); }
+.pp-note code { overflow-wrap: anywhere; }
+@media (max-width: 560px) { .pp-config-facts { grid-template-columns: minmax(0, 1fr); gap: 2px; } .pp-config-facts dd { margin-bottom: 8px; } }
 .pp-environment { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
 .pp-environment select { min-width: 0; max-width: 100%; text-overflow: ellipsis; min-height: 34px; padding: 4px 28px 4px 10px; border: 1px solid var(--line); border-radius: 8px; background-color: var(--card); color: var(--fg); font: inherit; }
 .pp-label { color: var(--muted); font-size: 12px; font-weight: 500; letter-spacing: .01em; }

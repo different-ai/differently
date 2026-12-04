@@ -23,11 +23,11 @@ type sandboxTemplate struct {
 
 var sandboxTemplates = map[string]sandboxTemplate{
 	"gallery-android": {Title: "Android sandboxes", Runs: "Android emulators that open in the browser", CPU: 4, MemoryMiB: 8192, DiskGiB: 20,
-		Missing: []string{"The emulator image: none is published yet. Map your own image to the template gallery-android (pool: image) before a sandbox can start.",
-			"Whether these nodes give a container KVM, which the emulator needs: this plan does not set it and it has not been checked on any cloud."}},
+		Missing: []string{"Which image an Android sandbox starts from. None is published yet: map your own to the template gallery-android (pool: image) before one can start.",
+			"Whether these nodes give a container KVM, which the emulator needs. This plan does not set it, and it has not been checked on any cloud."}},
 	"gallery-omarchy": {Title: "Omarchy sandboxes", Runs: "Arch Linux desktops with Hyprland, streamed to the browser", CPU: 4, MemoryMiB: 8192, DiskGiB: 32,
-		Missing: []string{"The desktop image: no prepared Omarchy guest is published yet. Map your own image to the template gallery-omarchy (pool: image) before a sandbox can start.",
-			"Whether the desktop’s graphics and input work on these nodes: that has not been checked on any cloud."}},
+		Missing: []string{"Which image an Omarchy sandbox starts from. No prepared guest is published yet: map your own to the template gallery-omarchy (pool: image) before one can start.",
+			"Whether the desktop’s graphics and input work on these nodes. That has not been checked on any cloud."}},
 }
 
 func (t sandboxTemplate) size() string {

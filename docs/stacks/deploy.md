@@ -577,8 +577,8 @@ installed, so this is not going back.
 
 ## From the local console
 
-`differently console` has an **Applications** page that edits the same `stacks` entries
-and runs the same code as the two commands, so the page and the commands
+`differently console` edits the same `stacks` entries on a project’s **Configuration**
+tab, and under **Settings**, **Installation** for a setup file no project owns. It runs the same code as the two commands, so the page and the commands
 cannot disagree:
 
 - **Add an application** takes a name, the chart's address (with a version
@@ -629,7 +629,7 @@ cluster.
 | A registry sign-in stored in Differently (`secret:NAME`), or one the cloud gives the nodes (ECR, Artifact Registry, ACR) | `env:` or `file:` only. A cloud's own registry needs no `registry` entry when the nodes may already pull from it. |
 | External Secrets Operator instead of a Secret written by `apply` | Not offered. |
 | `differently diff --offline` | Checks the entry's shape only. |
-| On the local console's Applications page | Removing a stack, `values`, `files`, `namespace`, `ingress` and a kubectl `context` are edited in the file. The page shows no status of a deployed stack beyond what Review prints, and its Apply runs one stack, not the whole file. |
+| In the local console's application editor | Removing a stack, `values`, `files`, `namespace`, `ingress` and a kubectl `context` are edited in the file. The page shows no status of a deployed stack beyond what Review prints, and its Apply runs one stack, not the whole file. |
 | Deleting a managed database | Never done. A managed need that leaves the file blocks the stack until you put it back or delete the database yourself. The note that it exists is kept on the machine that ran `apply`; from another machine, a need removed from the file is not noticed. |
 
 ## How it was checked

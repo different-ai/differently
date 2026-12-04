@@ -12,7 +12,12 @@ const panels = { start: $("start-step"), sandboxes: $("sandboxes-step"), provide
 const order = ["start", "provider", "configuration", "review"];
 const cli = { gcp: "gcloud", azure: "az", aws: "aws" };
 const defaults = { gcp: "us-central1", azure: "eastus", aws: "us-east-1" };
-const startTitles = { sandboxes: "Run sandboxes", openwork: "Self-host OpenWork", custom: "Custom environment" };
+const startTitles = { openwork: "Self-host OpenWork", android: "Android sandboxes", omarchy: "Omarchy sandboxes", sandboxes: "Run sandboxes", custom: "Custom environment" };
+// The starts that are sandbox templates: the Differently template each names, and what one sandbox asks for.
+const sandboxTemplates = {
+  android: ["gallery-android", "Each Android sandbox asks for 4 vCPU, 8 GiB of memory and 20 GiB of disk."],
+  omarchy: ["gallery-omarchy", "Each Omarchy sandbox asks for 4 vCPU, 8 GiB of memory and 32 GiB of disk."],
+};
 const fields = ["start", "destination", "context", "account", "location", "name", "adminEmail", "database", "cache", "mysql", "redis", "edition", "chartDir", "address", "computers", "model", "protocol", "organization", "sandboxURL", "template"];
 // The address names the project, the start and the step, or a saved plan.
 const route = setupRoute(location.pathname, location.search) || {};
@@ -56,6 +61,11 @@ function request() {
   const value = name => field(name).value.trim();
   const destination = value("destination");
   const custom = value("start") === "custom";
+  const template = sandboxTemplates[value("start")]?.[0];
+  if (template) {
+    return { ...(project ? { projectId: project.id, installation: server?.installation || "" } : {}), name: value("name"), preset: "sandboxes", template,
+      destination, account: value("account"), location: value("location") };
+  }
   const advanced = !custom && value("edition") === "runner";
   const computers = advanced && field("computers").checked;
   const runner = computers ? Object.fromEntries(["model", "protocol", "organization", "sandboxURL", "template"].map(key => [key, value(key)])) : {};
@@ -101,8 +111,16 @@ function controls() {
   $("cloud-fields").hidden = !cloud;
   $("account-label").textContent = { gcp: "Google Cloud project ID", azure: "Azure subscription ID", aws: "AWS account ID" }[dest] || "Account";
   field("account").placeholder = { gcp: "my-project", azure: "Subscription ID", aws: "12-digit account ID" }[dest] || "";
-  $("openwork-fields").hidden = custom;
+  const template = sandboxTemplates[start];
+  $("openwork-fields").hidden = custom || Boolean(template);
   $("custom-fields").hidden = !custom;
+  $("sandbox-fields").hidden = !template;
+  $("sandbox-note").textContent = template?.[1] || "";
+  // A sandbox template plans its own cluster.
+  const existing = form.querySelector('[name="destination"][value="context"]');
+  existing.dataset.unavailable = template ? "true" : "";
+  if (template && dest === "context") existing.checked = false;
+  $("provider-note").hidden = !template;
   field("mysql").setCustomValidity(custom && !field("mysql").checked && !field("redis").checked ? "Choose at least one service." : "");
   for (const name of ["database", "cache"]) {
     const managed = form.querySelector(`[name="${name}"][value="managed"]`);
@@ -152,7 +170,7 @@ function go(to, focus = true, record = "pushState") {
 function suggestName() {
   if (named) return;
   const base = (project?.name || "my").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^[^a-z]+|-+$/g, "") || "my";
-  const suffix = field("start").value === "custom" ? "-services" : "-openwork";
+  const suffix = { custom: "-services", android: "-android", omarchy: "-omarchy" }[field("start").value] || "-openwork";
   field("name").value = base.slice(0, 40 - suffix.length).replace(/-+$/, "") + suffix;
 }
 
@@ -291,7 +309,7 @@ function renderReview() {
   } else if (!local.contexts?.includes(preview.context)) {
     needs.push("Connect kubectl to " + preview.context + " before the services are reviewed.");
   }
-  const refs = r.preset === "custom" ? [] : ["OPENWORK_REGISTRY_USERNAME", "OPENWORK_REGISTRY_TOKEN"];
+  const refs = r.preset === "openwork" ? ["OPENWORK_REGISTRY_USERNAME", "OPENWORK_REGISTRY_TOKEN"] : [];
   if (r.database === "existing") refs.push("OPENWORK_DATABASE_URL");
   if (r.cache === "existing") refs.push("OPENWORK_REDIS_URL");
   const missing = refs.filter(key => !local.references[key]);
@@ -352,12 +370,17 @@ function showSaved(plan, focus = true) {
   $("back").href = owner ? projectHref(owner.id) : paths.summary;
   document.title = plan.name + " · Differently";
   const custom = plan.preset === "custom";
+  // A sandbox template has a cluster to create and nothing to deploy on it.
+  const template = plan.preset === "sandboxes";
   const result = el("div", "", "plan-result");
   result.setAttribute("role", "status");
   const primary = button("", () => act(), "btn-primary");
   const backLink = link(owner ? "Back to project" : "Back to Summary", $("back").href, "btn");
   let stage = planStage(plan);
-  const label = () => { primary.textContent = stage === "infrastructure" ? "Review infrastructure" : "Review services"; };
+  const label = () => {
+    primary.textContent = stage === "infrastructure" ? "Review infrastructure" : "Review services";
+    primary.hidden = template && stage !== "infrastructure";
+  };
   const card = planCard(plan, { heading: "h2", action: false, onObserve(observation) { stage = planStage(plan, observation); label(); } });
   label();
   card.actions.append(primary, backLink);
@@ -379,7 +402,8 @@ function showSaved(plan, focus = true) {
         if (expired) result.append(signInButton(plan.cloud, act));
         result.append(raw, how);
       } else if (!custom) {
-        location.assign(paths.stacks);
+        // The application is configured and deployed in its project; a plan no project owns, under Installation.
+        location.assign(owner ? projectHref(owner.id) + "/configuration?" + new URLSearchParams({ environment: plan.name }) : paths.installation);
       } else {
         result.replaceChildren(el("p", "Reading the saved services…"));
         const review = await call("/local/environment/review-services", { file: plan.file });
@@ -405,7 +429,7 @@ function showSaved(plan, focus = true) {
   if (custom) commands.push("helm upgrade --install environment-services " + quote(plan.file.replace(/[^/\\]+$/, "services")) + " --kube-context " + quote(plan.context) + " --namespace " + quote(plan.namespace) + " --create-namespace --wait");
   else commands.push("differently diff -f " + quote(plan.file));
   details.append(el("h4", "The same steps from a terminal"), el("pre", commands.join("\n")));
-  if (!custom && !plan.address) {
+  if (plan.preset === "openwork" && !plan.address) {
     const forward = "kubectl --context " + quote(plan.context) + " -n " + quote(plan.namespace) + " port-forward --address 127.0.0.1 svc/openwork-den-";
     const guide = link("First sign-in and verification", "https://different-ai.github.io/differently/docs/guides/openwork/#deploy-den-with-the-product-cli");
     guide.target = "_blank"; guide.rel = "noreferrer";
@@ -415,7 +439,7 @@ function showSaved(plan, focus = true) {
   }
   if (plan.address) {
     details.append(el("h4", "Sign-in, after deployment"), el("p", "Once DNS, TLS and the application are ready, open https://" + plan.address + "/setup. " +
-      (plan.computers ? "Sign in to your OpenWork organization and start a Workbot computer, then check its placement in Differently." : "Connect a model and find your organization ID, then turn on computers in Applications and review again.")));
+      (plan.computers ? "Sign in to your OpenWork organization and start a Workbot computer, then check its placement in Differently." : "Connect a model and find your organization ID, then turn on computers in the project’s Configuration and review again.")));
   }
   if (plan.cloud) {
     const providers = ["azure", "gcp"].includes(plan.cloud)

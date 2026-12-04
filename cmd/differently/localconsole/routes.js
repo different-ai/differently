@@ -5,14 +5,14 @@
 const part = encodeURIComponent;
 
 export const paths = {
-  summary: "/", start: "/tour", projects: "/projects", launch: "/sandboxes/new", stacks: "/stacks",
+  summary: "/", start: "/tour", projects: "/projects", launch: "/sandboxes/new",
   machine: "/machine", cloud: "/cloud", "cloud-secrets": "/cloud/secrets",
   installation: "/settings/installation", "setup-file": "/settings/setup-file",
   providers: "/providers/setup", demos: "/demos", plans: "/plans",
 };
 
 // A project's tabs after Overview, which is the project's own path.
-export const projectViews = ["deployments", "costs", "activity"];
+export const projectViews = ["configuration", "deployments", "costs", "activity"];
 
 // A project, one of its tabs, or its sandboxes when view is "sandboxes".
 export const projectPath = (id, view) => "/projects/" + part(id) + (view ? "/" + view : "");

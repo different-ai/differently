@@ -51,7 +51,7 @@ func TestProjectStartsFromASandboxTemplate(t *testing.T) {
 		t.Fatalf("sandboxes and compute, nothing else: %+v", page.Components)
 	}
 	s := pageComponentByID(t, page, "sandboxes")
-	if notes := strings.Join(s.Notes, " "); !strings.Contains(notes, "4 vCPU, 8 GiB of memory and 20 GiB of disk") || len(s.Unknown) != 2 || !strings.Contains(s.Unknown[0], "none is published yet") {
+	if notes := strings.Join(s.Notes, " "); !strings.Contains(notes, "4 vCPU, 8 GiB of memory and 20 GiB of disk") || len(s.Unknown) != 2 || !strings.Contains(s.Unknown[0], "None is published yet") {
 		t.Errorf("the sandboxes say their size and exactly what is not set up: %+v", s)
 	}
 	if compute := pageComponentByID(t, page, "compute"); compute.Cost.Monthly != "268.67" || page.Costs.Proposed.Monthly != "268.67" {

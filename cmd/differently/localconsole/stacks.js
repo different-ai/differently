@@ -1,4 +1,6 @@
-// The Stacks page: the applications of the open setup file. The form of each
+// The applications of the open setup file, drawn where they are configured: a
+// project's Configuration tab, and Installation for a setup file no project
+// owns. The form of each
 // is built from its chart's own description (stack.yaml): the needs it
 // declares, the questions it asks, the Secret keys it leaves to the person
 // installing, its profiles and parts. Each need shows what the planner of
@@ -6,8 +8,9 @@
 // setup file by the console, so the file stays the only source. Review shows
 // what `differently diff` prints for the stack; Apply runs that plan. No value of a secret is ever sent to
 // this page, and none is typed into it: only where a value is.
-export function stacksPage({ esc }) {
-  const box = document.querySelector("#stacks-body");
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+export function stacksEditor(box) {
   let state = null;
   // What is open on the page, per stack: an editor, a review, a message.
   const ui = new Map();

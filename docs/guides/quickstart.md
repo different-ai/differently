@@ -77,7 +77,7 @@ Under **Help**, **Try a sandbox** shows runnable examples and **Replay tour**
 returns to the first card. You can also run `differently console --start`.
 
 Under **Infrastructure**, choose **Set up providers** to review and export Helm
-configuration. Under **Resources**, choose **Applications** to configure an application such as [OpenWork Den](openwork.md#deploy-den-with-the-product-cli). Under **Settings**,
+configuration. Open a project and choose **Configuration** to configure its application, such as [OpenWork Den](openwork.md#deploy-den-with-the-product-cli). Under **Settings**,
 choose **Installation** to open a setup file and preview cluster Terraform.
 **Infrastructure → This machine** discovers targets through your existing CLI sign-ins.
 
