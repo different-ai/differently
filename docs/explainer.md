@@ -1,10 +1,27 @@
 # Differently explained
 
-What Differently is, in plain words, and the least you need to know to use
-it. Five minutes, no background assumed. To skip straight to running it, go
-to the [quickstart](guides/quickstart.md).
+Differently helps you deploy an application on Kubernetes in your own cloud
+and supply the services it needs. If that application runs code for users
+or agents, Differently can also manage its sandboxes.
 
-## The problem
+## How an application gets deployed
+
+Take OpenWork Den. Its web service and API need MySQL, and a migration must
+run before the new version starts serving requests. The author ships a Helm
+chart and describes those requirements in `stack.yaml`. The operator picks
+the chart version, target cluster and database in `differently.yaml`.
+
+The CLI and the local console show the proposed changes. When the operator
+applies them, Differently connects or provisions the database, writes the
+Kubernetes Secret the chart expects, and installs or upgrades the application
+with Helm. Cluster Terraform can be previewed locally. The [OpenWork
+walkthrough](guides/openwork.md#deploy-den-with-the-product-cli) follows a
+real installation through its first administrator sign-in.
+
+Start with [application stacks](stacks/deploy.md) to deploy an application,
+or the [local quickstart](guides/quickstart.md) to try the console.
+
+## When an application needs sandboxes
 
 Agents, CI jobs and "run this code" features need somewhere to run code that
 is not your laptop and not production. That place is a **sandbox**: a
@@ -25,7 +42,7 @@ second team or the second backend:
 - Where did this particular sandbox run, and who asked for it?
 - How do we move to another backend without changing every application?
 
-## What Differently does
+## How sandbox placement works
 
 Differently is a server you run on your own infrastructure. Applications and
 agents ask it for a sandbox through one API. It checks who is asking, decides
@@ -82,12 +99,12 @@ account, no cluster, no database. See the [quickstart](guides/quickstart.md).
 This is *dev mode*: commands run directly on your machine with no isolation,
 so it is for learning the API, not for running code you do not trust.
 
-To **use it with a team**, you need three things you run yourself:
+To **run a team sandbox service**, you need:
 
 - a Linux machine or a Kubernetes cluster for Differently;
 - a sandbox runtime for it to place work on, by default an OpenSandbox
   server;
-- Postgres, so state survives a restart.
+- a persistent store for server state, such as SQLite or Postgres.
 
 To see all three working first, [One Docker host](deploy/docker.md) starts
 them from one downloaded file, with sandboxes as containers.

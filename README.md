@@ -24,20 +24,20 @@
   <b><a href="CONTRIBUTING.md">Contribute</a></b>
 </p>
 
-**Differently is the open-source control plane for sandboxes.** Install it on
-infrastructure you already run (any cloud, your own Kubernetes or bare
-metal), and your developers and agents get one sandbox API: create, exec,
-files, snapshots, fork. Differently decides where each sandbox runs and keeps
-account of it:
+**Differently is an open-source tool for deploying applications on infrastructure
+you control.** Bring an application’s Helm chart and describe its target,
+database, cache and storage in `differently.yaml`. Review the changes with
+your agent, in the CLI or in the local console. When you apply, Terraform or
+OpenTofu provisions the managed resources in the plan and Helm installs the
+application on Kubernetes.
 
-- by default on [OpenSandbox](https://github.com/opensandbox-group/OpenSandbox)
-  on your own Docker hosts, Kubernetes clusters or microVM nodes;
-- on Daytona or Freestyle, or a plugin for any other backend, only where
-  your policies allow it;
-- on 14 more [provider adapters](docs/providers/README.md#what-the-server-contains),
-  from E2B and Vercel to the AWS, Azure and Google Cloud sandbox services,
-  which are experimental: tested against fake servers and left out of the
-  published build unless you compile them in.
+OpenWork Den is a working example. Its web service and API share a MySQL
+database. You can inspect the setup file, the migration and the steps through
+first sign-in in the [OpenWork walkthrough](docs/guides/openwork.md#deploy-den-with-the-product-cli).
+
+Applications that execute agent code can also request sandboxes through one
+API. The control plane enforces quotas and routes each request to a private
+runtime or a hosted provider allowed by policy. [Sandbox providers](docs/providers/README.md)
 
 Apache-2.0, fully self-hosted, no telemetry. Built by the
 [OpenWork](https://github.com/different-ai) team.
@@ -56,19 +56,18 @@ Apache-2.0, fully self-hosted, no telemetry. Built by the
 
 ## Why
 
-Teams adopting AI agents and automated code execution already run serious
-infrastructure, with their own IAM, networking and observability. Most sandbox
-products still ask them to add another vendor-run environment: another trust
-boundary, another API, another place where code, credentials and data end up.
-
-Good open-source sandbox *runtimes* exist. Turning them into a multi-tenant
-platform is the hard part: quotas, fair queueing, deciding which runtime or
-provider each sandbox may use, and proving where work ran. Differently is
-that layer.
+Application teams already ship a Helm chart. Their customers still have to
+decide where it runs, which database it uses, how credentials reach the
+services, and what an upgrade will change. A chart with a small
+`stack.yaml` declares those needs once. Operators supply the choices for
+their environment and review the plan before anything is provisioned.
+[How application stacks work](docs/stacks/deploy.md)
 
 | | |
 |---|---|
-| **One API, any backend** | REST, CLI and SDKs for TypeScript, Python and Go. Applications never name a backend; operators change placement, code doesn't. |
+| **Application stacks** | Deploy a chart to Kubernetes with its services, database connections, credential references and migrations. |
+| **Reviewable infrastructure** | Discover existing cloud resources with your signed-in tools and inspect the generated Terraform for a cluster target. |
+| **One sandbox API, many backends** | REST, CLI and SDKs for TypeScript, Python and Go. Applications never name a backend; operators change placement, code doesn't. |
 | **Policy decides where work runs** | Private-first placement, data classifications, and external providers that are opt-in and fail-closed. |
 | **Multi-tenant from day one** | Organizations, projects, scoped API keys with rotation, quotas and fair queueing. |
 | **Provable** | A tamper-evident audit chain, a placement explanation for every sandbox, and an operator trust report. |
@@ -94,6 +93,11 @@ Dev mode keeps state in memory and runs commands **on your machine with no
 isolation**: it is for learning the API, CLI and SDKs, not for code you do
 not trust. To keep a server up on its own, run `differently-server --dev`.
 
+In the console, open **Stacks** to configure an application. Start with a
+setup file, select a chart and target, and review its changes. In a terminal,
+`differently chart check PATH` checks a local chart and `differently diff`
+reviews a configured stack. [Application deployment guide](docs/stacks/deploy.md)
+
 Run `differently sandbox launch` for a guided launch in the
 terminal, or open **Launch sandbox** in `differently console`. Both show the
 connected pools, preview placement and give you a prompt to copy for an agent.
@@ -104,7 +108,8 @@ agent that can run commands:
 
 ```text
 Read https://different-ai.github.io/differently/agents.txt. Install Differently,
-open the local console, and guide me through setup.
+open the local console, and help me plan an application deployment. Show me
+what would change before we deploy.
 ```
 
 **From your code** ([TypeScript](sdk/typescript), [Python](sdk/python),

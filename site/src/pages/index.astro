@@ -2,6 +2,7 @@
 import '../styles/landing.css';
 import '../styles/why.css';
 import { Code } from 'astro:components';
+import openworkSetup from '../../../examples/stacks/openwork/install/local/differently.yaml?raw';
 
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 
@@ -17,6 +18,7 @@ const yc = 'https://www.ycombinator.com/companies/openwork';
 const version = 'v0.1.0-rc.4';
 
 const samples = [
+  { id: 'stack', label: 'Application stack', lang: 'yaml', code: openworkSetup.trimEnd() },
   {
     id: 'ts',
     label: 'TypeScript',
@@ -158,7 +160,8 @@ differently run -- echo hello
 differently console`;
 const brewCmd = 'brew install different-ai/tap/differently';
 const agentPrompt = `Read ${site}/agents.txt. Install Differently,
-open the local console, and guide me through setup.`;
+open the local console, and help me plan an application deployment. Show me
+what would change before we deploy.`;
 
 // Concerns people raise first, answered with where Differently stops. The
 // full list is docs/faq.md; keep these in step with it.
@@ -294,8 +297,8 @@ const compare = [
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Differently · Open-source sandbox orchestration</title>
-    <meta name="description" content="Open-source, self-hosted control plane for sandboxes: one API, quotas, policy-based placement and audit across OpenSandbox, Daytona, Freestyle and plugins." />
+    <title>Differently · Deploy applications in your own cloud</title>
+    <meta name="description" content="Deploy applications from their Helm charts on your infrastructure. Review cluster Terraform, configure databases and storage, and give agents policy-controlled sandboxes." />
     <link rel="icon" href={`${base}/favicon.svg`} type="image/svg+xml" />
     <link rel="alternate" type="text/plain" title="llms.txt" href={`${base}/llms.txt`} />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -339,18 +342,18 @@ const compare = [
         <div class="hero-badges">
           <a class="pill" href={releases}>{version} · pre-release<span class="sr-only">: release notes on GitHub</span></a>
         </div>
-        <p class="eyebrow">Open source · Apache-2.0 · Self-hosted orchestration</p>
-        <h1>Everyone builds sandboxes.<br /><em>We orchestrate them.</em></h1>
+        <p class="eyebrow">Open source · Apache-2.0</p>
+        <h1>Deploy your application<br /><em>in your own cloud.</em></h1>
         <p class="yc-under"><a class="yc" href={yc}><span class="yc-mark" aria-hidden="true">Y</span>Backed by Y Combinator</a></p>
         <p class="lede">
-          Differently is an open-source control plane for sandboxes. It runs on any cloud or on bare metal
-          and places each sandbox on OpenSandbox, Daytona, Freestyle or a plugin,
-          according to placement policy. Applications use one API; quotas, placement decisions and audit live in the control plane.
+          Bring your Helm chart. Choose the cluster, database and storage your application needs in one setup file.
+          Review the changes in the CLI or local console, then deploy when you’re ready.
+          Applications that run agent code can use Differently for sandboxes too.
         </p>
         <div class="ctas">
           <button class="btn primary" type="button" id="copy-start-prompt">Copy prompt to get started</button>
           <a class="btn" href="#start">Run it yourself</a>
-          <a class="btn" href={`${base}/docs/deploy/`}>Deploy it</a>
+          <a class="btn" href={`${base}/docs/guides/openwork/#deploy-den-with-the-product-cli`}>See an application deployment</a>
         </div>
         <div class="start-prompt">
           <pre id="start-prompt">{agentPrompt}</pre>
@@ -362,10 +365,28 @@ const compare = [
         </div>
         <p class="install-note">Installs the CLI and server. <a href="#start">Shell installer and local quickstart</a></p>
         <ul class="pillars">
-          <li><b>One API.</b> Applications request resources and capabilities, not a backend.</li>
-          <li><b>Many backends.</b> Self-hosted runtimes and managed providers behind one adapter contract.</li>
-          <li><b>Policy and audit.</b> Quotas, placement rules and a tamper-evident audit log.</li>
+          <li><b>Application stacks.</b> Helm installs the chart with its service connections and migrations.</li>
+          <li><b>Reviewable infrastructure.</b> Discovery reads your cloud accounts. Preview generated Terraform before applying it.</li>
+          <li><b>Sandbox execution.</b> Give applications scoped access to private runtimes or approved hosted providers.</li>
         </ul>
+      </section>
+
+      <section class="code wrap" id="code">
+        <div class="section-head">
+          <h2>Inside an application setup file</h2>
+          <p>This is the setup file used to install OpenWork Den on a local Kubernetes cluster. It pins the chart, selects an evaluation database and references registry credentials. The other tabs show how an application can use the sandbox API.</p>
+        </div>
+        <div class="tabs" role="tablist">
+          {samples.map((s, i) => (
+            <button role="tab" type="button" aria-selected={i === 0 ? 'true' : 'false'} aria-controls={`panel-${s.id}`} id={`tab-${s.id}`}>{s.label}</button>
+          ))}
+        </div>
+        {samples.map((s, i) => (
+          <div class="panel" role="tabpanel" id={`panel-${s.id}`} aria-labelledby={`tab-${s.id}`} hidden={i !== 0}>
+            <Code code={s.code} lang={s.lang as any} themes={{ light: 'github-light', dark: 'github-dark' }} />
+          </div>
+        ))}
+        <p class="note">Follow the <a href={`${base}/docs/guides/openwork/#deploy-den-with-the-product-cli`}>OpenWork Den walkthrough</a> for the chart description, prerequisites and first sign-in.</p>
       </section>
 
       <section class="simtease wrap" id="simulator">
@@ -535,25 +556,6 @@ const compare = [
         <p class="note">Support per backend: the <a href={`${base}/docs/providers/`}>provider catalog</a>, <a href={`${base}/docs/features/`}>Features</a> and <a href={`${base}/docs/feature-parity/`}>feature parity</a>.</p>
       </section>
 
-      <section class="code wrap" id="code">
-        <div class="section-head">
-          <p class="eyebrow">SDKs and CLI</p>
-          <h2>TypeScript, Python, Go and a CLI</h2>
-          <p>Thin clients of one <a href={`${base}/docs/reference/api/`}>OpenAPI contract</a>: exec, streamed output, files, snapshots, fork and ports, where the placed backend supports them.</p>
-        </div>
-        <div class="tabs" role="tablist">
-          {samples.map((s, i) => (
-            <button role="tab" type="button" aria-selected={i === 0 ? 'true' : 'false'} aria-controls={`panel-${s.id}`} id={`tab-${s.id}`}>{s.label}</button>
-          ))}
-        </div>
-        {samples.map((s, i) => (
-          <div class="panel" role="tabpanel" id={`panel-${s.id}`} aria-labelledby={`tab-${s.id}`} hidden={i !== 0}>
-            <Code code={s.code} lang={s.lang as any} themes={{ light: 'github-light', dark: 'github-dark' }} />
-          </div>
-        ))}
-        <p class="note">To run these locally, see <a href="#start">Get started</a>.</p>
-      </section>
-
       <section class="features wrap" id="features">
         <div class="section-head">
           <p class="eyebrow">Capabilities</p>
@@ -598,8 +600,8 @@ const compare = [
       <section class="start wrap" id="start">
         <div class="section-head">
           <p class="eyebrow">Get started</p>
-          <h2>Three commands to a first sandbox</h2>
-          <p>On macOS or Linux, with no account, no cluster and no database. The first installs the CLI and the server into <code>~/.local/bin</code>, the second starts a local server, the third runs a command in a sandbox and deletes it.</p>
+          <h2>Open the local console</h2>
+          <p>On macOS or Linux, with no account, no cluster and no database. Install the CLI and server, run a trusted local command, then open the console to explore application stacks and plan your setup.</p>
         </div>
         <div class="panel">
           <Code code={tryIt} lang="sh" themes={{ light: 'github-light', dark: 'github-dark' }} />
@@ -615,9 +617,9 @@ const compare = [
             <b>Quickstart →</b>
             <span>The longer tour: files, forks, placement, and calling it from your code.</span>
           </a>
-          <a href={`${base}/docs/deploy/single-vm/`}>
-            <b>Deploy on one Linux VM →</b>
-            <span>k3s, OpenSandbox and Differently on AWS, Google Cloud, Azure or bare metal.</span>
+          <a href={`${base}/docs/stacks/deploy/`}>
+            <b>Configure an application stack →</b>
+            <span>Choose a chart and target, connect its database and review the changes.</span>
           </a>
           <a href={`${base}/docs/deploy/kubernetes/`}>
             <b>Install with Helm →</b>
@@ -645,7 +647,7 @@ const compare = [
       </section>
 
       <section class="cta wrap">
-        <h2>Run sandboxes differently.</h2>
+        <h2>Plan your first application deployment</h2>
         <p>Apache-2.0, developed in the open by the OpenWork team and backed by Y Combinator. Issues and pull requests are welcome.</p>
         <div class="ctas">
           <a class="btn primary" href={`${base}/docs/`}>Browse the docs</a>

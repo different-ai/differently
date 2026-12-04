@@ -1,15 +1,16 @@
 # Quickstart
 
-Install Differently, run a first sandbox and open the console. Three
-commands, no account, no cluster, no database, and nothing to start by hand. New to the project?
-[Differently explained](../explainer.md) is the five-minute version of what
-it is.
+Install Differently and open the local console to plan an application deployment,
+explore your infrastructure or try a sandbox. The local walkthrough needs no
+cloud account or cluster. For an application with a web service, API and
+database, see the [OpenWork Den example](openwork.md#deploy-den-with-the-product-cli).
 
 To open the setup interface with a coding agent, paste this prompt.
 
 ```text
 Read https://different-ai.github.io/differently/agents.txt. Install Differently,
-open the local console, and guide me through setup.
+open the local console, and help me plan an application deployment. Show me
+what would change before we deploy.
 ```
 
 ## 1. Install
@@ -62,13 +63,18 @@ differently console
 ```
 
 The local console opens in your browser, with a local server running until you
-stop the command with Ctrl-C. From there you can launch sandboxes, try the
-demos and set up real providers. Dev mode creates one organization
+stop the command with Ctrl-C. **Stacks** lets you configure an application’s
+Helm chart and its database, cache or storage. You can also launch sandboxes,
+try demos and set up execution pools. Dev mode creates one organization
 (`org_default`) with one project (`prj_default`) and keeps everything in
 memory, so stopping the console clears it.
 
 If your CLI lists `--start` in `differently console --help`, a fresh install
 opens on **Start here**. Use `differently console --start` to revisit it.
+**Configure an application** opens Stacks. Create or open a setup file, choose
+the chart and target, then review the changes. The same review is available
+in the terminal with `differently diff`. [Deploy an application from its chart](../stacks/deploy.md).
+
 **Launch sandbox** takes you to pool selection
 and a resource review. **Discover what you can run** uses your local cloud
 sign-ins for a read-only inventory. **Create or open a setup file** lets you

@@ -364,8 +364,8 @@ func consoleCmd() *cobra.Command {
 		Use:   "console",
 		Short: "Open the local console in your browser",
 		Long: `Opens the local console on this machine, using the CLI's connection and key.
-With no setup file, Start here lets you try a sandbox, inspect your cloud
-tools, set up providers, or create a differently.yaml. Use --start to open
+With no setup file, Start here lets you configure an application from its Helm
+chart, discover cluster targets, create a differently.yaml or try a sandbox. Use --start to open
 that screen again. With a setup file open, the default is the installation
 summary. With -o json, the command prints one status snapshot and exits.
 

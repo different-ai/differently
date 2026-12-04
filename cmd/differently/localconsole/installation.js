@@ -56,7 +56,7 @@ export function installationPage({ esc, table }) {
       ${renderRows(r)}
       <p class="tag">Generated output goes to <code>${esc(p.cache)}</code>, never into the setup folder.</p>
       ${(r.warnings || []).map((w) => `<p class="tag warn">${esc(w)}</p>`).join("")}
-      <p class="cloud-actions"><a href="#setup-file">Setup file</a> <button type="button" id="installation-close">Open another installation</button></p>
+      <p class="cloud-actions"><a href="#stacks">Configure application stacks</a> <a href="#setup-file">Compare server settings</a> <button type="button" id="installation-close">Open another installation</button></p>
       ${move}<p id="installation-status" role="status"></p>`;
     box.querySelector("#installation-close").addEventListener("click", async () => { state = await call("/local/installation/close", {}); show(); });
     const preview = box.querySelector("#preview-terraform");
