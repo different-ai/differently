@@ -1,7 +1,7 @@
 // Project setup. New project and Add to project open the same flow: Start,
 // then Provider, Configuration and Review. What a plan includes is always the
 // server's outline of the setup file it would write, never a list kept here.
-import { button, connectionReading, icon, link, mark, outlineView, planCard, planHref, planStage, projectHref, providerNames, signInButton, status } from "./cards.js";
+import { button, connectionReading, icon, link, mark, outlineView, planCard, planHref, planStage, projectHref, providerNames, setupStepsToggle, signInButton, status } from "./cards.js";
 import { el } from "./local-dom.js";
 import { paths, sandboxPath, setupPath, setupRoute } from "./routes.js";
 
@@ -212,7 +212,7 @@ async function checkAccess() {
     connectionStates = { ...connectionStates, [destination]: !host.installed ? "missing" : !host.signedIn || host.signInExpired ? "no-account" : host.ready ? "verified" : "selected" };
     showConnections();
     if (!host.installed) {
-      box.append(status("idle", `CLI not installed (${cli[destination]})`), el("p", "You can keep planning. Deploying needs the CLI on this machine."), link("View setup steps", paths.machine, "btn btn-small"));
+      box.append(status("idle", `CLI not installed (${cli[destination]})`), el("p", "You can keep planning. Deploying needs the CLI on this machine."), setupStepsToggle(destination));
       return;
     }
     if (!host.signedIn || host.signInExpired) {

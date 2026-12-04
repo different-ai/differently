@@ -49,11 +49,30 @@
 /* Connections: one card, a row per provider. */
 /* Each row draws its own hairline, so a cell the last row leaves empty stays plain. */
 .conn-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1px; margin: 0; padding: 0; list-style: none; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
-.conn { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 62px; padding: 10px 14px; background: var(--card); box-shadow: 0 0 0 1px var(--line); }
+.conn { display: flex; flex-wrap: wrap; align-items: center; align-content: flex-start; gap: 12px; min-width: 0; min-height: 62px; padding: 12px 14px; background: var(--card); box-shadow: 0 0 0 1px var(--line); }
 .conn-copy { display: grid; gap: 1px; flex: 1; min-width: 0; }
 .conn-copy strong { font-weight: 600; }
 .conn-copy .status { font-size: 13px; }
 .conn .btn { flex: none; }
+/* A row's setup steps open under it, across the row's whole width. */
+.conn-steps { flex-basis: 100%; padding: 4px 0 6px 44px; }
+.steps-box { display: grid; justify-items: start; gap: 10px; }
+
+/* Setup steps: a green check when done, a hollow circle when still to do,
+   a triangle when it was tried and refused. The word is there for a screen
+   reader, and the sentence under each title says why. */
+.steps { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.step { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 10px; align-items: start; }
+.step-icon { width: 20px; height: 20px; margin-top: 1px; color: color-mix(in srgb, var(--muted) 70%, transparent); }
+.step[data-state=done] .step-icon { color: var(--good, #1a9f53); }
+.step[data-state=done] .step-tick { stroke: #fff; stroke-width: 2.2; }
+.step[data-state=failed] .step-icon { color: var(--warn); }
+.step-copy strong { font-weight: 600; }
+.step[data-state=todo] .step-copy strong { color: var(--muted); }
+.step-copy p { max-width: 62ch; margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+.step-copy .step-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; color: var(--muted); }
+.step-command code { padding: 2px 6px; border: 1px solid var(--line); border-radius: 6px; color: var(--fg); }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* Projects. */
 .project-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr)); gap: 14px; margin: 0; padding: 0; list-style: none; }

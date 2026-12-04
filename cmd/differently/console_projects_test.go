@@ -317,3 +317,63 @@ func TestConnectionCheckSaysConnectedOnlyWhenTheProviderAnswers(t *testing.T) {
 		t.Fatal("an unknown provider was checked")
 	}
 }
+
+// The setup steps say how far a provider got: a step is done only when the
+// machine or the provider showed it, a step that was tried and refused is
+// failed, and a step waiting on an earlier one is still to do. Nothing a CLI
+// printed (a token, an account) reaches a step.
+func TestSetupStepsSayWhatIsDoneWhatFailedAndWhatIsLeft(t *testing.T) {
+	token := "gcloud auth print-access-token --quiet"
+	accounts := "gcloud auth list --filter=status:ACTIVE --format=value(account) --quiet"
+	current := "kubectl config view -o jsonpath={.current-context}"
+	for name, tc := range map[string]struct {
+		provider string
+		tools    []string
+		answers  map[string]string
+		want     string // the state of each step, in order
+		signIn   string // the step that offers the console's own sign-in
+	}{
+		"not installed":                {"gcp", nil, nil, "todo todo todo", ""},
+		"no account":                   {"gcp", []string{"gcloud"}, map[string]string{token: "ERR:expired", accounts: ""}, "done todo todo", "account"},
+		"an account the cloud refused": {"gcp", []string{"gcloud"}, map[string]string{token: "ERR:expired", accounts: "dev@example.test"}, "done done failed", "access"},
+		"the cloud accepted it":        {"gcp", []string{"gcloud"}, map[string]string{token: "ya29.secret-token"}, "done done done", ""},
+		"aws has no sign-in to start":  {"aws", []string{"aws"}, map[string]string{"aws configure list-profiles": ""}, "done todo todo", ""},
+		"no cluster selected":          {"kubernetes", []string{"kubectl"}, map[string]string{current: ""}, "done todo todo", ""},
+		"the cluster did not answer":   {"kubernetes", []string{"kubectl"}, map[string]string{current: "kind-team"}, "done done failed", ""},
+		"the cluster answered":         {"kubernetes", []string{"kubectl"}, map[string]string{current: "kind-team", "kubectl get --raw=/readyz --request-timeout=5s": "ok"}, "done done done", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fakeTools(t, tc.tools, tc.answers)
+			steps, err := connectionSteps(context.Background(), tc.provider)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var states []string
+			signIn := ""
+			for _, s := range steps {
+				states = append(states, s.State)
+				if s.SignIn {
+					signIn = s.ID
+				}
+				if s.Title == "" || s.Detail == "" {
+					t.Errorf("step %q has no explanation: %+v", s.ID, s)
+				}
+				if s.State == "done" && (s.Command != "" || s.Link != "" || s.SignIn) {
+					t.Errorf("a finished step still asks for something: %+v", s)
+				}
+			}
+			if got := strings.Join(states, " "); got != tc.want {
+				t.Errorf("states %q, want %q", got, tc.want)
+			}
+			if signIn != tc.signIn {
+				t.Errorf("sign-in offered on %q, want %q", signIn, tc.signIn)
+			}
+			said, _ := json.Marshal(steps)
+			for _, private := range []string{"ya29", "dev@example.test", "kind-team"} {
+				if strings.Contains(string(said), private) {
+					t.Errorf("the steps repeat %q from a CLI", private)
+				}
+			}
+		})
+	}
+}

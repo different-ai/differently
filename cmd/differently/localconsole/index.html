@@ -94,7 +94,7 @@
   </section>
   <section id="installation" hidden>
     <h1>Installation</h1>
-    <p class="tag">Open or create a local setup file to review your infrastructure.</p>
+    <p class="tag">A setup file, <code>differently.yaml</code>, is the written record of what you run and where. Open one to check its infrastructure before anything is deployed.</p>
     <div id="installation-body"><p class="tag">Reading…</p></div>
   </section>
   <section id="stacks" hidden>
@@ -104,7 +104,7 @@
   </section>
   <section id="setup-file" hidden>
   <h1>Setup file</h1>
-  <p class="tag">Compare your local configuration with the server and review changes before applying.</p>
+  <p class="tag">See what applying your setup file would change on the running server. Nothing changes until you apply it.</p>
   <div class="cloud-actions"><button type="button" id="refresh-setup">Refresh comparison</button>
   </div>
   <section id="setup"><p class="tag">Reading…</p></section>
@@ -122,7 +122,7 @@
   </details>
   </section>
   <section id="cloud" class="cloud-page" hidden>
-    <div class="ds-header"><div><h1>Cloud resources</h1><p>Read-only inventory from your Azure, AWS and Google Cloud CLI sign-ins. Scanning leaves your resources unchanged.</p></div>
+    <div class="ds-header"><div><h1>Cloud resources</h1><p>What already exists in your cloud accounts, so you can reuse it instead of creating it twice. Scanning only reads.</p></div>
       <button type="button" class="ds-refresh" id="cloud-scan">Refresh inventory</button></div>
     <p class="cloud-time" id="cloud-status" role="status"></p>
     <div id="inventory"></div>
@@ -134,7 +134,7 @@
     </details>
   </section>
   <section id="cloud-secrets" class="cloud-page" hidden>
-    <div class="ds-header"><div><h1>Cloud secrets</h1><p>Publish one value to the environments that use it. Each selected destination receives a new version.</p></div></div>
+    <div class="ds-header"><div><h1>Cloud secrets</h1><p>Put one secret value into every cloud that needs it, without pasting it into each cloud’s console. Each destination gets a new version.</p></div></div>
     <form id="publish-secret" autocomplete="off">
       <fieldset><legend>Secret</legend>
         <label>Name<input id="secret-name" required placeholder="sandbox-api-key" spellcheck="false" autocapitalize="off"></label>
@@ -163,7 +163,7 @@
   </section>
   <section id="machine" hidden>
   <h1>This machine</h1>
-  <p class="tag">Find deployment targets using the tools already signed in on this machine.</p>
+  <p class="tag">What Differently can use from this computer: the CLIs installed here and the accounts they are signed in to. It only reads.</p>
   <button type="button" id="refresh-machine">Refresh discovery</button>
   <h2>Available next steps</h2>
   <section id="possible"><p class="tag">Checking available tools…</p></section>
