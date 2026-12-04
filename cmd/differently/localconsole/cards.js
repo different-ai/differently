@@ -5,7 +5,7 @@ import { el, json } from "./local-dom.js";
 import { paths, planPath, projectPath, setupPath } from "./routes.js";
 
 // Practice mode marks every page it serves. Cards and reviews say the word too.
-// Read once when loaded in a page; Node imports this file in tests, with no document.
+// Read once, in the browser. Tests load this module in Node, which has no page.
 export const practice = typeof document !== "undefined" && Boolean(document.querySelector('meta[name="differently-practice"]'));
 
 export const providerNames = {
