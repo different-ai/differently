@@ -410,6 +410,8 @@ func (a *localConsole) environmentRoutes(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("POST /local/environment/review-services", a.reviewOrDeployServices)
 	mux.HandleFunc("POST /local/environment/deploy-services", a.reviewOrDeployServices)
+	mux.HandleFunc("GET /local/environment/cluster-status", a.clusterStatus)
+	mux.HandleFunc("POST /local/environment/estimate", a.saveComponentEstimate)
 	mux.HandleFunc("GET /local/environment/inventory", func(w http.ResponseWriter, r *http.Request) {
 		v, err := a.environmentInventory()
 		if err != nil {

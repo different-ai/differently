@@ -1,14 +1,14 @@
 // Only these product labels and explicitly selected readings enter the external draft.
 const questions = {
   "Start here": "How do I choose a pool and run my first sandbox?",
-  Summary: "How do I set up a provider or inspect the health, capacity and services shown here?",
+  Summary: "Which deployment components are planned or running, and what does the cost estimate cover?",
   "Environment planner": "How do I choose a destination and configure my own services or use the OpenWork preset?",
   "Set up providers": "How do I choose a provider and configure it for this installation?",
   "Review installation": "What should I check in the deployment plan before I apply it?",
   "Deployment ready": "How can I connect a client and verify that the deployment is working?",
   "Try a sandbox": "How do I choose an eligible demo and follow its launch progress?",
   "Create sandbox": "What do I need to choose at this step to launch a sandbox?",
-  Projects: "How can I see where this project runs sandboxes or start a sandbox in it?",
+  Projects: "How do I inspect a deployment, check its components and understand its expected monthly cost?",
   Sandboxes: "How do I interpret sandbox states and decide what to check next?",
   Workspaces: "How can I tell which workspace my sandbox can use?",
   Storage: "How do I check which storage is available to my sandboxes?",
@@ -43,7 +43,18 @@ const tourQuestions = {
   "Deploy when you’re ready": "How do I choose between deploying from my terminal and using GitHub Actions?",
 };
 
+export function deploymentCounts(screen, doc) {
+  const selector = {Summary:"#summary-body", Projects:"#project-directory"}[screen];
+  if (!selector) return;
+  const data = doc.querySelector(selector + " .deployment-overview")?.dataset;
+  if (data && /^\d{1,8}$/.test(data.components) && /^\d{1,8}$/.test(data.priced) && Number(data.priced) <= Number(data.components)) {
+    return {components:Number(data.components), componentsPriced:Number(data.priced)};
+  }
+}
+
 function screenFacts(screen, doc) {
+  const deployment = deploymentCounts(screen, doc);
+  if (deployment) return ["Selected deployment: " + deployment.components + " components, " + deployment.componentsPriced + " with monthly estimates."];
   if (screen === "Summary") {
     const counts = [];
     for (const stat of doc.querySelectorAll("#summary .ds-stats > div")) {

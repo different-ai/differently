@@ -141,21 +141,7 @@ function providerSetup() {
 }
 
 function localWorkspace() {
-  return `<div class="ds-workspace">
-    <section aria-label="CLI connections"><h2>CLI connections</h2><div data-connections-panel aria-live="polite">Checking this machine…</div></section>
-    <section aria-label="Differently projects"><h2>Differently projects</h2><div data-projects-panel aria-live="polite">Reading projects…</div></section>
-  </div>`;
-}
-
-function createActions() {
-  const actions = [
-    ["projects", "Projects", "Open a project or create one.", "/#projects"],
-    ["openwork", "Self-host OpenWork", "Set up OpenWork on your infrastructure.", "/environment.html?preset=openwork"],
-    ["store", "Custom environment", "Choose a database, a cache, or both.", "/environment.html?preset=custom"],
-  ];
-  return `<section class="ds-section ds-create"><h2>What would you like to do?</h2><div class="ds-goals">${actions.map(([glyph, title, detail, href]) =>
-    `<a href="${href}"><span class="goal-mark">${icon(glyph)}</span><strong>${title}</strong><small>${detail}</small><span aria-hidden="true">→</span></a>`
-  ).join("")}</div></section>`;
+  return `<details class="ds-explanation" data-resource="connections"><summary>CLI connections</summary><div class="deployment-connections" data-connections-panel aria-live="polite">Checking this machine…</div></details>`;
 }
 
 export function resources(s, change, local = false) {
@@ -207,14 +193,13 @@ export function resources(s, change, local = false) {
     <p>Running sandboxes and their requested resources come from records visible to this key. The hourly estimate assumes those sandboxes keep running at their current sizes. Provider details show the configured rates. Provider invoices can differ.</p></details>`;
   const idle = !primaryPools.length && inventoryKnown && all.every(p => p.active === 0) && usage[0].value === "0";
   const capacity = idle ? `<details class="ds-explanation" data-resource="capacity"><summary>Capacity and usage</summary>${overview}${help}</details>` : overview + help;
-  const showStatusFirst = local && primaryPools.length > 0;
-  return `${showStatusFirst ? capacity : ""}
-    ${local && !primaryPools.length ? createActions() : ""}
-    <section class="ds-section provider-section">${sectionTitle}${pools}</section>
-    ${local && primaryPools.length ? createActions() : ""}
-    ${local ? '<section class="ds-section" data-environment-panel></section>' : ""}
-    ${showStatusFirst ? "" : capacity}
-    <details class="ds-explanation" data-resource="services"><summary>Control plane services</summary><div class="ds-services">${services.join("")}</div></details>`;
+  const providersSection = `<section class="ds-section provider-section">${sectionTitle}${pools}</section>`;
+  const status = local ? " · " + (s.reachable ? "API answering" : "API unavailable") + (s.store === "ready" ? ", store ready" : s.store === "unavailable" ? ", store unavailable" : "") : "";
+  const control = `<details class="ds-explanation" data-resource="services"><summary>${local ? "Connected control plane" : "Control plane services"}${status}</summary><div class="ds-services">${services.join("")}</div></details>`;
+  if (!local) return providersSection + capacity + control;
+  const hourly = usage[1].value;
+  const rate = hourly !== "—" && usage[0].value !== "0" ? " · " + escape(hourly) : "";
+  return control + `<details class="ds-explanation" data-resource="compute"><summary>Runtime capacity and hourly cost${rate}</summary>${overview}${help}${providersSection}</details>`;
 
 }
 
@@ -262,7 +247,7 @@ export function mountSummary(root, load, localPanels) {
   root.classList.add("deployment-summary");
   root.innerHTML = `<div class="ds-header"><div><h1>Summary</h1>${localPanels ? "" : "<p>Providers and capacity visible to this key.</p>"}</div>
     <div class="ds-actions"><button type="button" class="ds-refresh">${icon("refresh")}Refresh</button><span class="ds-read" role="status"></span></div></div>
-    ${localPanels ? '<div data-workspace></div>' : ""}<div class="ds-results"></div>`;
+    ${localPanels ? '<section data-deployment-panel></section><div data-handoff></div>' : ""}<div class="ds-results"></div>${localPanels ? '<div data-workspace></div>' : ""}`;
   const button = root.querySelector("button");
   const read = root.querySelector(".ds-read");
   const results = root.querySelector(".ds-results");
@@ -273,7 +258,9 @@ export function mountSummary(root, load, localPanels) {
     read.textContent = "Checking resources…";
     const workspace = root.querySelector("[data-workspace]");
     if (workspace) {
-      workspace.innerHTML = localWorkspace();
+      localPanels.deployment(root.querySelector("[data-deployment-panel]"));
+      localPanels.handoff(root.querySelector("[data-handoff]"));
+      if (!workspace.firstElementChild) workspace.innerHTML = localWorkspace();
       localPanels.connections(workspace.querySelector("[data-connections-panel]"));
     }
     try {
@@ -285,14 +272,9 @@ export function mountSummary(root, load, localPanels) {
       screenReadings.set(results, statusReading(s, at, runningRows(s.usage)));
       if (current) previous = current;
       for (const el of results.querySelectorAll("details")) el.open = open.has(el.dataset.resource);
-      if (localPanels) {
-        localPanels.projects(workspace.querySelector("[data-projects-panel]"), s);
-        localPanels.services(results.querySelector("[data-environment-panel]"));
-      }
       read.textContent = "Last read at " + new Date(at).toLocaleTimeString();
     } catch {
-      if (workspace) workspace.querySelector("[data-projects-panel]").textContent = "Could not read projects from the server.";
-      results.innerHTML = '<p class="ds-message">Could not read the summary. Check your connection and refresh.</p>';
+      results.innerHTML = '<p class="ds-message">Could not read the connected server. Check its connection and refresh.</p>';
       read.textContent = "Check failed";
       screenReadings.set(results, {state: "unavailable"});
     } finally { button.disabled = false; }

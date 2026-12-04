@@ -1,4 +1,4 @@
-import { setupStep } from "./ask-openwork.js";
+import { deploymentCounts, setupStep } from "./ask-openwork.js";
 
 // Keep the reading with the result panel that displayed it. Replacing the panel
 // (navigation or remount) drops its reading, including any late completion.
@@ -77,6 +77,10 @@ function currentView(doc, surface) {
   if (description) view.description = description.textContent.trim();
   // Only fixed control labels and panel visibility. Forms, messages, commands
   // and connection panels can contain private data even when they are visible.
+  if (page === "summary" || page === "projects") {
+    const counts = deploymentCounts(page === "summary" ? "Summary" : "Projects", doc);
+    if (counts) view.deployment = counts;
+  }
   if (page === "start") {
     const current = doc.querySelector("#start-tour:not([hidden]) [data-tour-step]:not([hidden]) h1");
     if (current) view.step = current.textContent.trim();

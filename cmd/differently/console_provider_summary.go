@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
-
+	"path/filepath"
 	"regexp"
 	"time"
 
@@ -15,24 +15,34 @@ import (
 )
 
 // Configuration comes from the selected file. Release state and replica
-// counts come from its cluster only when someone opens the service details.
+// counts come from read-only checks against its cluster.
 type environmentRelease struct {
-	Name       string   `json:"name"`
-	Context    string   `json:"context"`
-	Namespace  string   `json:"namespace"`
-	Components []string `json:"components"`
-	Source     string   `json:"source,omitempty"`
-	Stack      string   `json:"-"`
+	Name         string            `json:"name"`
+	Context      string            `json:"context"`
+	Namespace    string            `json:"namespace"`
+	Components   []string          `json:"components"`
+	Source       string            `json:"source,omitempty"`
+	Stack        string            `json:"-"`
+	Target       string            `json:"target,omitempty"`
+	Workloads    map[string]string `json:"-"`
+	Dependencies map[string]bool   `json:"-"`
 }
 type environmentInventory struct {
-	Installation string               `json:"installation,omitempty"`
-	File         string               `json:"file,omitempty"`
-	Targets      []string             `json:"targets,omitempty"`
-	Releases     []environmentRelease `json:"releases"`
+	EstimatesUnavailable bool                  `json:"estimatesUnavailable,omitempty"`
+	Scope                string                `json:"scope,omitempty"`
+	Components           []deploymentComponent `json:"components"`
+	Installation         string                `json:"installation,omitempty"`
+	File                 string                `json:"file,omitempty"`
+	Targets              []string              `json:"targets,omitempty"`
+	Releases             []environmentRelease  `json:"releases"`
 }
 
-func (a *localConsole) environmentInventory() (environmentInventory, error) {
-	v := environmentInventory{Releases: []environmentRelease{}}
+func (a *localConsole) readEnvironmentInventory() (environmentInventory, error) {
+	v := environmentInventory{Releases: []environmentRelease{}, Components: []deploymentComponent{}}
+	file, err := a.currentSetupFile()
+	if err != nil {
+		return v, err
+	}
 	// Include releases installed through this wizard even without a setup file.
 	session := a.parentSession
 	if session == nil {
@@ -44,7 +54,7 @@ func (a *localConsole) environmentInventory() (environmentInventory, error) {
 		if a.parentSession == nil && session.ready != nil {
 			id = session.ready.ID
 		}
-		if done := session.completedPlans[id]; done != nil {
+		if done := session.completedPlans[id]; done != nil && (file == "" || done.installation != nil && filepath.Clean(file) == filepath.Clean(done.installation.File)) {
 			p := done.plan.Request
 			if p.Cloud != "existing" && p.Context != "" {
 				v.Releases = append(v.Releases, environmentRelease{Name: p.Name, Context: p.Context, Namespace: p.Name, Source: "deployment", Components: []string{"Differently control plane", done.plan.Storage}})
@@ -55,9 +65,8 @@ func (a *localConsole) environmentInventory() (environmentInventory, error) {
 		}
 		session.mu.Unlock()
 	}
-	file, err := a.currentSetupFile()
-	if err != nil || file == "" {
-		return v, err
+	if file == "" {
+		return v, nil
 	}
 	m, err := manifest.Load(file)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -67,6 +76,7 @@ func (a *localConsole) environmentInventory() (environmentInventory, error) {
 		return v, err
 	}
 	v.File, v.Installation = file, m.Installation
+	v.addInfrastructure(m)
 	cloudNames := map[string]string{"aws": "AWS", "azure": "Azure", "gcp": "Google Cloud"}
 	for _, key := range manifest.Names(m.Targets) {
 		target := m.Targets[key]
@@ -77,7 +87,7 @@ func (a *localConsole) environmentInventory() (environmentInventory, error) {
 		v.Targets = append(v.Targets, fmt.Sprintf("%s · %s · %s", title, key, target.Location))
 	}
 	if p := readEnvironmentServices(file, m); p != nil {
-		r := environmentRelease{Name: "environment-services", Namespace: p.Namespace, Context: p.Context, Stack: p.Namespace}
+		r := environmentRelease{Name: "environment-services", Namespace: p.Namespace, Context: p.Context, Stack: p.Namespace, Target: p.Target, Workloads: map[string]string{"MySQL · in cluster": "StatefulSet/" + p.Namespace + "-database", "Redis · in cluster": "Deployment/" + p.Namespace + "-cache"}}
 		if p.Database == "container" {
 			r.Components = append(r.Components, "MySQL · in cluster")
 		}
@@ -88,7 +98,7 @@ func (a *localConsole) environmentInventory() (environmentInventory, error) {
 	}
 	for _, name := range manifest.Names(m.Stacks) {
 		s := m.Stacks[name]
-		r := environmentRelease{Name: name, Context: s.Context, Namespace: s.Namespace, Stack: name}
+		r := environmentRelease{Name: name, Context: s.Context, Namespace: s.Namespace, Stack: name, Target: s.Target}
 		if r.Namespace == "" {
 			r.Namespace = name
 		}
@@ -120,16 +130,22 @@ func (a *localConsole) environmentInventory() (environmentInventory, error) {
 			if how == "container" {
 				how = "in cluster"
 			}
-			if how != "" {
-				label := key
-				if den && key == "database" {
-					label = "MySQL"
-				}
-				if den && key == "cache" {
-					label = "Redis"
-				}
-				r.Components = append(r.Components, label+" · "+how)
+			if how == "" {
+				how = "chart default"
 			}
+			label := key
+			if den && key == "database" {
+				label = "MySQL"
+			}
+			if den && key == "cache" {
+				label = "Redis"
+			}
+			part := label + " · " + how
+			r.Components = append(r.Components, part)
+			if r.Dependencies == nil {
+				r.Dependencies = map[string]bool{}
+			}
+			r.Dependencies[part] = true
 		}
 		v.Releases = append(v.Releases, r)
 	}
@@ -148,13 +164,16 @@ type observedWorkload struct {
 }
 
 func (a *localConsole) serviceStatus(w http.ResponseWriter, r *http.Request) {
-	inventory, err := a.environmentInventory()
+	inventory, err := a.readEnvironmentInventory()
 	if err != nil || (r.URL.Query().Get("source") != "deployment" && (inventory.File == "" || inventory.File != r.URL.Query().Get("file"))) {
 		refuseJSON(w, 409, "The open environment changed. Refresh Summary.")
 		return
 	}
 	for _, rel := range inventory.Releases {
 		if rel.Source != r.URL.Query().Get("source") || rel.Name != r.URL.Query().Get("release") || rel.Namespace != r.URL.Query().Get("namespace") {
+			continue
+		}
+		if context := r.URL.Query().Get("context"); context != "" && rel.Context != context {
 			continue
 		}
 		if rel.Context == "" {

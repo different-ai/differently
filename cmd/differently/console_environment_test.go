@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/url"
 	"os"
@@ -83,6 +84,20 @@ func TestEnvironmentCloudPlanAndInvalidChoices(t *testing.T) {
 	s := m.Stacks["openwork"]
 	if !f.Runtime.OpenSandbox || out.Context != f.infraContext(f.Targets[0]) || s.Needs["cache"].Existing != "env:OPENWORK_REDIS_URL" || s.Needs["database"].Provider != chart.Managed || s.Values["redis.allowInsecureInternal"] != nil || s.Target != "gcp" {
 		t.Fatal(f, s, out)
+	}
+	fakeTools(t, nil, nil)
+	statusPath := base + "/local/environment/cluster-status?" + url.Values{"file": {out.File}, "target": {"gcp"}}.Encode()
+	toolRun = func(_ context.Context, command string, args ...string) (string, error) {
+		if command != "kubectl" || !slices.Equal(args, []string{"--context", out.Context, "get", "--raw=/readyz"}) {
+			t.Fatalf("wrong cluster readiness check: %s %v", command, args)
+		}
+		return "ok", nil
+	}
+	if code, msg := body(t)(c.Get(statusPath)); code != 200 || !strings.Contains(msg, `"reachable":true`) {
+		t.Fatalf("missing cluster reading: %d %s", code, msg)
+	}
+	if code, _ := body(t)(c.Get(statusPath + "-other")); code != 404 {
+		t.Fatal("accepted a different target", code)
 	}
 	req["destination"] = "context"
 	req["context"] = "kind-test"
@@ -232,6 +247,39 @@ func TestEnvironmentServiceDeploymentMatchesReviewAndReportsLiveReadings(t *test
 	}
 	if code, msg := body(t)(c.Get(base + "/local/environment/inventory")); code != 200 || !strings.Contains(msg, "Redis") || strings.Contains(msg, "MySQL") || strings.Contains(msg, "password") {
 		t.Fatal(code, msg)
+	}
+	var inventory struct {
+		Scope      string
+		Components []struct{ ID, Name, Workload string }
+	}
+	_, raw := body(t)(c.Get(base + "/local/environment/inventory"))
+	if err := json.Unmarshal([]byte(raw), &inventory); err != nil {
+		t.Fatal(err)
+	}
+	if inventory.Scope == "" || len(inventory.Components) != 1 || inventory.Components[0].Name != "Redis" || inventory.Components[0].Workload != "Deployment/team-cache-cache" {
+		t.Fatalf("unexpected cost or workload scope: %+v", inventory)
+	}
+	estimate := change{"scope": inventory.Scope, "component": inventory.Components[0].ID, "currency": "USD", "monthly": "12.50"}
+	if code, msg := postStack(t, c, base+"/local/environment/estimate", estimate, nil); code != 200 {
+		t.Fatalf("save estimate %d: %s", code, msg)
+	}
+	if _, msg := body(t)(c.Get(base + "/local/environment/inventory")); !strings.Contains(msg, `"monthly":"12.50"`) {
+		t.Fatal("saved estimate missing")
+	}
+	estimate["currency"] = "?"
+	if code, _ := postStack(t, c, base+"/local/environment/estimate", estimate, nil); code != 400 {
+		t.Fatal("accepted invalid currency", code)
+	}
+	estimate["monthly"] = ""
+	if code, _ := postStack(t, c, base+"/local/environment/estimate", estimate, nil); code != 200 {
+		t.Fatal("could not remove estimate", code)
+	}
+	if _, msg := body(t)(c.Get(base + "/local/environment/inventory")); strings.Contains(msg, `"estimate":`) {
+		t.Fatal("removed estimate still present")
+	}
+	estimate["scope"] = "old-scope"
+	if code, _ := postStack(t, c, base+"/local/environment/estimate", estimate, nil); code != 409 {
+		t.Fatal("accepted stale environment")
 	}
 	calls := 0
 	old := runInstallCommand

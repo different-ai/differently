@@ -205,3 +205,51 @@ body.is-touring { display: block; background: var(--rail); }
   .project-table th, .project-table td { padding:10px 4px; }
   .project-content { padding:14px; }
 }
+
+.deployment-overview { margin: 12px 0 22px; color: var(--fg); }
+.deployment-heading, .deployment-metrics { display: flex; align-items: center; gap: 16px; }
+.deployment-heading { justify-content: space-between; flex-wrap: wrap; margin-bottom: 18px; }
+.deployment-heading h2 { margin: 0; font-size: 21px; overflow-wrap: anywhere; }
+.deployment-heading p, .deployment-overview small, .metric-detail, .deployment-status p, .deployment-edit p { color: var(--muted); }
+.deployment-heading p { margin: 3px 0 0; }
+.deployment-heading a, .deployment-overview > a { font-weight: 550; text-underline-offset: 3px; }
+.deployment-metrics { align-items: stretch; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 0; padding: 18px 0; margin: 0 0 20px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+.deployment-metric { min-width: 0; padding: 0 clamp(12px,2vw,24px); }
+.deployment-metric + .deployment-metric { border-left: 1px solid var(--line); }
+.deployment-metric dt, .component-table th { color: var(--muted); font-size: 13px; font-weight: 550; }
+.deployment-metric dd { margin: 6px 0 0; font-size: clamp(19px,2.4vw,29px); font-weight: 650; line-height: 1.2; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.deployment-metric .metric-detail { font-size: 12px; font-weight: 400; line-height: 1.4; }
+.component-table { width: 100%; border-collapse: collapse; text-align: left; }
+.component-table th, .component-table td { padding: 13px 8px; vertical-align: top; }
+.component-table td { border-top: 1px solid var(--line); }
+.component-table th:last-child, .component-table td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.component-table strong, .component-table small { display: block; overflow-wrap: anywhere; }
+.component-table small { margin-top: 4px; }
+.component-table .deployment-status { margin: 0; }
+.deployment-status summary { cursor: pointer; list-style: none; }
+.deployment-status summary::-webkit-details-marker { display: none; }
+.deployment-status summary::after { content: ""; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1px 1px 0; transform: rotate(45deg); margin: -2px 0 0 7px; }
+.deployment-status[open] summary::after { transform: rotate(225deg); margin-top: 3px; }
+.deployment-status p { margin: 7px 0 0; max-width: 29ch; overflow-wrap: anywhere; font-size: 12px; }
+.deployment-overview .deployment-edit { margin-top: 12px; padding: 12px 8px; border-top: 1px solid var(--line); }
+.deployment-edit > summary { color: var(--accent); cursor: pointer; font-weight: 550; }
+.deployment-edit > summary::before { content: "+"; margin-right: 7px; }
+.deployment-edit[open] > summary::before { content: "−"; }
+.deployment-edit form { display: flex; align-items: end; gap: 10px; flex-wrap: wrap; }
+.deployment-edit label { display: grid; gap: 5px; max-width: 100%; }
+.deployment-edit select, .deployment-edit input { box-sizing: border-box; min-width: 0; max-width: 100%; font: inherit; }
+.deployment-edit [role=status]:empty { display: none; }
+.deployment-connections ul { list-style: none; padding: 0; }
+.deployment-connections li { display: flex; align-items: center; gap: 16px; padding: 4px 0; }
+@media (max-width: 650px) {
+  .deployment-metrics { grid-template-columns: 1fr 1fr; row-gap: 16px; }
+  .deployment-metric:last-child { grid-column: 1/-1; padding-top: 12px; border: 0; border-top: 1px solid var(--line); }
+  .component-table { table-layout: fixed; font-size: 13px; }
+  .component-table th:first-child { width: 40%; }
+  .component-table th:last-child { width: 25%; }
+  .component-table th, .component-table td { padding: 10px 3px; overflow-wrap: anywhere; }
+  .component-table .ds-pill { padding: 3px 6px; }
+}
+.deployment-overview .deployment-targets { margin: 12px 8px 0; }
+.deployment-targets summary { display: list-item; list-style: disclosure-closed inside; color: var(--muted); cursor: pointer; }
+.deployment-targets[open] summary { list-style-type: disclosure-open; }

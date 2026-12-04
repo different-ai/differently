@@ -217,16 +217,16 @@ test('each provider choice opens its setup directly and has a local brand mark',
   assert.doesNotMatch(offline, /No cloud sandbox providers set up/);
 });
 
-test('local Summary leads with connections and projects and carries the chosen goal into setup', async () => {
+test('local Summary keeps sandbox providers and capacity under runtime details', async () => {
   const {resources} = await import('../../internal/dashboard/static/summary.js');
-  const html = resources({reachable:true, operator:true, pools:[]}, null, true);
-  assert.match(html, /What would you like to do[\s\S]*Add a provider/);
-  assert.match(html, /href="\/#projects"/);
-  for (const preset of ['openwork', 'custom']) assert.ok(html.includes('/environment.html?preset=' + preset));
+  for (const pools of [[], [{pool:'dev', adapter:'devhost', enabled:true, active:1}]]) {
+    const html = resources({reachable:true, store:"ready", operator:true, pools}, null, true);
+    assert.match(html, /Connected control plane · API answering, store ready/);
+    assert.match(html, /<details[^>]+data-resource="compute"><summary>Runtime capacity and hourly cost<\/summary>[\s\S]*Sandbox providers/);
+    assert.doesNotMatch(html, /What would you like to do|#launch|Self-host OpenWork/);
+  }
   const hosted = resources({reachable:true, pools:[]}, null, false);
-  assert.doesNotMatch(hosted, /data-connections-panel|intent=sandboxes|environment.html/);
-  const running = resources({reachable:true, authenticated:true, scopes:['sandboxes:write'], pools:[{pool:'dev',adapter:'devhost',enabled:true}]}, null, true);
-  assert.match(running, /href="\/#projects"/);
+  assert.doesNotMatch(hosted, /data-resource="compute"|local\/provider\/setup/);
 });
 
 test('setup help follows the visible step and omits unrecognized text', async () => {
@@ -268,4 +268,41 @@ test('a project shows the configured hosting cloud only for a matching OpenSandb
   const activity = await runningByProject(read, 'p', pools);
   assert.deepEqual([...activity.get('p').providers], ['Microsoft Azure (OpenSandbox)', 'OpenSandbox']);
   assert.equal(activity.has('other'),false);
+});
+
+test('deployment costs need an amount for every component in one currency', async () => {
+  const {monthlyEstimate, componentStatus} = await import('../../cmd/differently/localconsole/deployment-readings.js');
+  const quoted = (amount,currency='USD') => ({estimate:{monthly:amount,currency}});
+  assert.equal(monthlyEstimate([quoted('10.20'),quoted('0.00'),quoted('9.80')]).value, 'USD 20.00');
+  assert.equal(monthlyEstimate([quoted('10.20'),{}]).value,'Incomplete');
+  assert.equal(monthlyEstimate([quoted('10'),quoted('2','EUR')]).value,'Mixed currencies');
+  assert.equal(monthlyEstimate([{}]).value,'Unpriced');
+  const c = {release:'services',workload:'Deployment/app-cache'};
+  assert.equal(componentStatus(c,{state:'deployed',workloads:[{name:c.workload,ready:1,desired:2}]}).label,'1 of 2 ready');
+  assert.equal(componentStatus(c,{state:'failed',workloads:[{name:c.workload,ready:2,desired:2}]}).label,'Release failed');
+  assert.equal(componentStatus(c,{state:'No Helm release found',workloads:[]}).label,'Planned');
+  assert.equal(componentStatus(c,{state:'Unknown',partial:true}).label,'Unverified');
+  assert.equal(componentStatus({...c,external:true},{state:'deployed'}).label,'External connection');
+  assert.equal(componentStatus({dependency:true,release:'openwork'},{state:'deployed'}).label,'Configured');
+});
+
+test('deployment headline distinguishes a plan, unavailable readings and incomplete rollouts', async () => {
+  const {deploymentStatus, componentStatus} = await import('../../cmd/differently/localconsole/deployment-readings.js');
+  assert.equal(deploymentStatus([{state:'No Helm release found'}]).value, 'Planned');
+  assert.equal(deploymentStatus([{state:'deployed', attention:true}]).value, 'Needs attention');
+  assert.equal(deploymentStatus([{state:'failed'}]).value, 'Needs attention');
+  assert.equal(deploymentStatus([{state:'pending-install'}]).value, 'In progress');
+  assert.equal(deploymentStatus([{state:'Unknown'}]).value, 'Unverified');
+  assert.deepEqual(deploymentStatus([{state:'deployed'}, {state:'Unknown'}]), {value:'1 deployed', detail:'1 of 2 Helm releases checked'});
+  assert.equal(componentStatus({clusterTarget:'west'}, {reachable:true}).label, 'API ready');
+  assert.equal(componentStatus({clusterTarget:'west'}, {reachable:false}).label, 'Unverified');
+});
+
+test('deployment help shares aggregate coverage for the selected setup', () => {
+  const doc = {querySelector: () => ({dataset:{components:'4', priced:'3', filename:'private.yaml'}})};
+  for (const screen of ['Summary', 'Projects']) {
+    const prompt = promptFor(screen, doc);
+    assert.match(prompt, /4 components, 3 with monthly estimates/);
+    assert.doesNotMatch(prompt, /private.yaml/);
+  }
 });

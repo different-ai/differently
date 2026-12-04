@@ -1,4 +1,5 @@
 import { hasScope } from "/dashboard/navigation.js";
+import { showDeployment } from "./deployment-overview.js";
 import { el, json } from "./local-dom.js";
 import { placementProvider, runningByProject } from "./project-activity.js";
 
@@ -102,29 +103,14 @@ function projectDirectory(projects, activity) {
   return table;
 }
 
-export async function showProjects(panel, status, compact = true) {
+async function showProjects(panel, status) {
   if (!status.authenticated) return accessMessage(panel, status);
   try {
     const [{items}, activity] = await Promise.all([json("/v1/projects"), activityFor(status)]);
     const projects = items.sort((a,b) =>
       (activity?.get(b.id)?.count || 0) - (activity?.get(a.id)?.count || 0) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
-    panel.replaceChildren();
-    const create = !status.projectId && hasScope(status.scopes || [], "projects:write") ? createProject(status) : null;
-    if (!compact && create) panel.append(create);
-    if (!projects.length) panel.append(el("p", "No projects visible to this key."));
-    else if (!compact) panel.append(projectDirectory(projects, activity));
-    else {
-      const list = el("ul", "", "project-list");
-      for (const project of projects.slice(0,3)) {
-        const row = el("li");
-        const a = link("", projectLink(project.id));
-        a.append(el("strong", project.name), el("small", activityLabel(activity?.get(project.id), activity !== null)));
-        row.append(a); list.append(row);
-      }
-      panel.append(list);
-      if (projects.length > 3) panel.append(link("View all " + projects.length + " projects", "#projects"));
-    }
-    if (compact && create) panel.append(create);
+    panel.replaceChildren(projects.length ? projectDirectory(projects, activity) : el("p","No runtime projects visible to this key."));
+    if (!status.projectId && hasScope(status.scopes || [], "projects:write")) panel.append(createProject(status));
   } catch { panel.replaceChildren(el("p","Project list unavailable. Refresh to try again.")); }
 }
 
@@ -193,11 +179,6 @@ async function showProject(panel, status, id, view) {
     const heading = el("h2", project.name);
     panel.append(heading, el("p", activityLabel(activity?.get(id), activity !== null)));
     const scopes = status.scopes || [];
-    if (hasScope(scopes, "sandboxes:read") && hasScope(scopes, "sandboxes:write")) {
-      const hasPool = status.pools?.some(p => p.enabled && !p.draining && p.health !== "unavailable");
-      if (hasPool || status.poolProblem) panel.append(link("Create sandbox", "#launch?" + new URLSearchParams({project:id}), "project-action"));
-      else panel.append(link("Set up a sandbox provider", "/install.html?intent=sandboxes", "project-action"));
-    }
     if (hasScope(scopes, "sandboxes:read")) {
       const sandboxes = projectSandboxes(project, status.pools || []);
       panel.append(sandboxes);
@@ -216,12 +197,51 @@ export async function openProjects(panel, query) {
   // Each navigation gets its own panel, including when Back is used mid-read.
   const content = el("div", "Reading projects…", "project-content");
   panel.replaceChildren(content);
+  const id = query.get("project");
+  if (id) {
+    try {
+      const status = await json("/local/server");
+      if (!status.authenticated) return accessMessage(content, status);
+      content.replaceChildren();
+      await showProject(content, status, id, query.get("view"));
+    } catch { content.textContent = "Could not read this runtime project."; }
+    return;
+  }
+  content.replaceChildren();
+  const current = el("section");
+  content.append(current);
+  const overview = showDeployment(current);
   try {
-    const status = await json("/local/server");
-    if (!status.authenticated) return accessMessage(content, status);
-    content.replaceChildren();
-    const id = query.get("project");
-    if (id) await showProject(content, status, id, query.get("view"));
-    else await showProjects(content, status, false);
-  } catch { content.replaceChildren(el("p","Could not check the server connection.")); }
+    const state = await json("/local/installation");
+    const opened = state.pinned || state.installation?.installation.file;
+    const recent = (state.recent || []).filter(p => p.file !== opened);
+    if (!state.pinned && recent.length) {
+      const setups = el("details");
+      setups.append(el("summary", "Other deployment setups (" + recent.length + ")"));
+      const list = el("ul", "", "project-list");
+      for (const setup of recent) {
+        const item = el("li");
+        const open = el("button", setup.file);
+        open.onclick = async () => {
+          open.disabled = true;
+          try {
+            await json("/local/installation/open", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({dir:setup.file})});
+            await openProjects(panel, new URLSearchParams());
+          } catch { item.append(el("p","Could not open this setup file.")); open.disabled = false; }
+        };
+        item.append(open); list.append(item);
+      }
+      setups.append(list); content.append(setups);
+    }
+  } catch { content.append(el("p","Recent deployment setups unavailable.")); }
+  const tenants = el("details"), directory = el("div");
+  tenants.append(el("summary","Runtime projects"), directory);
+  tenants.addEventListener("toggle", async () => {
+    if (!tenants.open || directory.hasChildNodes()) return;
+    directory.append(el("p","Reading runtime projects…"));
+    try { await showProjects(directory, await json("/local/server")); }
+    catch { directory.textContent = "Could not read runtime projects."; }
+  });
+  content.append(tenants);
+  await overview;
 }
