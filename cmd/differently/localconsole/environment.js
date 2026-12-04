@@ -165,7 +165,7 @@ function renderReview() {
   }
 }
 const quote = word => "'" + word.replaceAll("'", "'\\''") + "'";
-function saved(plan) {
+function saved(plan, focus = true) {
   savedPlan = plan;
   $("cloud-review").replaceChildren();
   step = 4;
@@ -197,7 +197,7 @@ function saved(plan) {
   }
   const forward = "kubectl --context " + quote(plan.context) + " -n " + quote(plan.namespace) + " port-forward --address 127.0.0.1 svc/openwork-den-";
   $("forward-commands").textContent = forward + "web 18480:3005\n" + forward + "api 18481:8788";
-  $("saved").querySelector("h2").focus();
+  if (focus) $("saved").querySelector("h2").focus();
   remember(plan.file);
 }
 form.addEventListener("input", event => {
@@ -357,7 +357,7 @@ try {
   await readLocal();
   if (interacted || picked) { controls(); }
   else if (local.saved && (!draft || draft.savedFile === local.file)) {
-    saved(local.saved);
+    saved(local.saved, false);
   } else if (restoredStep === 3) {
     preview = await call("/local/environment/preview", request());
     renderReview(); go(3, false);
