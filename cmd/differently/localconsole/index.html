@@ -18,25 +18,69 @@
 </aside>
 <main>
   <p class="crumb">Local console <span aria-hidden="true">/</span> <strong id="place">Summary</strong></p>
-  <section id="start" aria-labelledby="start-title" hidden>
-    <h1 id="start-title">Start here</h1>
-    <p class="start-intro">Deploy applications on infrastructure you control. One setup file describes each application, the services it needs and where it runs.</p>
-    <div class="start-trial">
-      <h2>Plan an application deployment</h2>
-      <p>Start with a Helm chart. Choose a Kubernetes cluster and see what the application needs, from a database or object storage to a sandbox for an agent. Review the changes before applying them.</p>
-      <div class="cloud-actions">
-        <a class="start-action" href="#stacks">Configure an application <span aria-hidden="true">→</span></a>
-        <a href="https://different-ai.github.io/differently/docs/guides/openwork/#deploy-den-with-the-product-cli" target="_blank" rel="noreferrer">See the OpenWork example</a>
+  <section id="start" aria-label="Start here" hidden>
+    <div class="start-tour" id="start-tour" hidden>
+      <div class="tour-top">
+        <span id="tour-position">Step 1 of 4</span>
+        <button type="button" class="tour-link" id="tour-skip">Skip tour</button>
       </div>
-      <p class="start-cli">Review a configured stack in the terminal with <code>differently diff</code></p>
+      <div class="tour-step" data-tour-step>
+        <svg aria-hidden="true" class="tour-icon"><use href="/dashboard/navigation.svg#key"></use></svg>
+        <h1 tabindex="-1">Keep credentials in your environment</h1>
+        <p>Use your existing cloud sign-in. Your setup file references keys in your environment or secret store. You can get started without uploading API keys to a Differently-hosted service.</p>
+      </div>
+      <div class="tour-step" data-tour-step hidden>
+        <svg aria-hidden="true" class="tour-icon"><use href="/dashboard/navigation.svg#cloud"></use></svg>
+        <h1 tabindex="-1">Choose where your applications run</h1>
+        <p>Use an existing Kubernetes cluster or plan one on AWS, Azure, or Google Cloud. To move later, prepare the new cluster and migrate your data before switching traffic.</p>
+        <a href="https://different-ai.github.io/differently/docs/deploy/day-2/#move-an-installation-to-another-cloud" target="_blank" rel="noreferrer">Cloud migration guide</a>
+      </div>
+      <div class="tour-step" data-tour-step hidden>
+        <svg aria-hidden="true" class="tour-icon"><use href="/dashboard/navigation.svg#list"></use></svg>
+        <h1 tabindex="-1">Review the plan before you deploy</h1>
+        <p>Preview Terraform for your cloud infrastructure or export a Helm configuration for Kubernetes. You can review these files locally. Changes to your infrastructure start when you apply them.</p>
+        <a href="#installation">Open infrastructure setup</a>
+      </div>
+      <div class="tour-step" data-tour-step hidden>
+        <svg aria-hidden="true" class="tour-icon"><use href="/dashboard/navigation.svg#play"></use></svg>
+        <h1 tabindex="-1">Choose how to deploy</h1>
+        <p>Run Terraform or Helm from your terminal. For Kubernetes, you can also use the GitHub Actions workflow to deploy the reviewed Helm configuration when you start a rollout.</p>
+        <div class="tour-resources">
+          <a href="/install.html">Prepare a Helm configuration</a>
+          <a href="https://github.com/different-ai/differently/tree/pre-release/deploy/github-actions" target="_blank" rel="noreferrer">GitHub Actions setup</a>
+        </div>
+      </div>
+      <div class="tour-bottom">
+        <progress id="tour-progress" value="1" max="4" aria-labelledby="tour-position"></progress>
+        <div class="tour-buttons">
+          <button type="button" id="tour-back" hidden>Back</button>
+          <button type="button" class="tour-primary" id="tour-next">Next</button>
+        </div>
+      </div>
     </div>
-    <h2>Set up your environment</h2>
-    <ul class="start-options">
-      <li><a href="#machine">Discover what you can run</a><p>Read the tools, accounts and clusters visible through your existing CLI sign-ins. Discovery makes no cloud changes.</p></li>
-      <li><a href="#installation">Create or open a setup file</a><p>Describe your cluster targets in <code>differently.yaml</code> and preview the generated Terraform. You choose when to apply it.</p></li>
-      <li><a href="/install.html">Set up providers</a><p>Choose where the API lives and where sandboxes run. Review the Helm configuration, then export it or deploy it.</p></li>
-      <li><a href="#launch">Launch sandbox</a><p>Try a short-lived execution environment or <a href="/demos.html">browse demos</a>. For a trusted local test, run <code>differently run -- echo hello</code>. The local dev pool runs commands on your machine without isolation.</p></li>
-    </ul>
+    <div id="start-home">
+      <div class="start-home-heading">
+        <h1 id="start-title" tabindex="-1">Start here</h1>
+        <button type="button" class="tour-link" id="tour-replay">Replay tour</button>
+      </div>
+      <p class="start-intro">Deploy applications on infrastructure you control. One setup file describes each application, the services it needs and where it runs.</p>
+      <div class="start-trial">
+        <h2>Plan an application deployment</h2>
+        <p>Start with a Helm chart. Choose a Kubernetes cluster and see what the application needs, from a database or object storage to a sandbox for an agent. Review the changes before applying them.</p>
+        <div class="cloud-actions">
+          <a class="start-action" href="#stacks">Configure an application <span aria-hidden="true">→</span></a>
+          <a href="https://different-ai.github.io/differently/docs/guides/openwork/#deploy-den-with-the-product-cli" target="_blank" rel="noreferrer">See the OpenWork example</a>
+        </div>
+        <p class="start-cli">Review a configured stack in the terminal with <code>differently diff</code></p>
+      </div>
+      <h2>Set up your environment</h2>
+      <ul class="start-options">
+        <li><a href="#machine">Discover what you can run</a><p>Read the tools, accounts and clusters visible through your existing CLI sign-ins. Discovery makes no cloud changes.</p></li>
+        <li><a href="#installation">Create or open a setup file</a><p>Describe your cluster targets in <code>differently.yaml</code> and preview the generated Terraform. You choose when to apply it.</p></li>
+        <li><a href="/install.html">Set up providers</a><p>Choose where the API lives and where sandboxes run. Review the Helm configuration, then export it or deploy it.</p></li>
+        <li><a href="#launch">Launch sandbox</a><p>Try a short-lived execution environment or <a href="/demos.html">browse demos</a>. For a trusted local test, run <code>differently run -- echo hello</code>. The local dev pool runs commands on your machine without isolation.</p></li>
+      </ul>
+    </div>
   </section>
   <section id="summary" hidden></section>
   <section id="launch" hidden>

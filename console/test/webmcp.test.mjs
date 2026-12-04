@@ -122,3 +122,16 @@ test('a local deep link identifies the visible wizard even when its menu entry i
   assert.equal(view.title, 'Launch sandbox');
   assert.equal(view.step, 'Review');
 });
+
+test('the local tour exposes its visible step until the user leaves the tour', async () => {
+  const {doc, tools, active, nodes} = dashboard();
+  active.dataset.page = 'start';
+  active.textContent = 'Start here';
+  await registerScreenTools(doc, 'Local console');
+  const read = () => tools.get('differently_current_view').execute({});
+  const heading = '#start-tour:not([hidden]) [data-tour-step]:not([hidden]) h1';
+  nodes.set(heading, {textContent: 'Choose how to deploy'});
+  assert.equal((await read()).step, 'Choose how to deploy');
+  nodes.delete(heading);
+  assert.equal((await read()).step, undefined);
+});

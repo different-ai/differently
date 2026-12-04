@@ -70,7 +70,9 @@ try demos and set up execution pools. Dev mode creates one organization
 memory, so stopping the console clears it.
 
 If your CLI lists `--start` in `differently console --help`, a fresh install
-opens on **Start here**. Use `differently console --start` to revisit it.
+opens on **Start here**. Follow the four-step tour or choose **Skip tour** to
+go straight to setup. **Replay tour** is available when you return to **Start
+here** with `differently console --start`.
 **Configure an application** opens Stacks. Create or open a setup file, choose
 the chart and target, then review the changes. The same review is available
 in the terminal with `differently diff`. [Deploy an application from its chart](../stacks/deploy.md).
