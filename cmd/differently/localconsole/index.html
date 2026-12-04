@@ -18,29 +18,95 @@
 </aside>
 <main>
   <p class="crumb">Local console <span aria-hidden="true">/</span> <strong id="place">Summary</strong></p>
-  <section id="start" aria-labelledby="start-title" hidden>
-    <h1 id="start-title">Start here</h1>
-    <p class="start-intro">One API for your sandboxes. Run them on your own infrastructure and choose when a hosted provider can take work.</p>
-    <div class="start-trial">
-      <h2>Run your first sandbox</h2>
-      <p>Choose an execution pool, review where the sandbox will run, then launch it. On a fresh install, the local dev pool runs trusted commands directly on your machine without isolation.</p>
-      <div class="cloud-actions">
-        <a class="start-action" href="#launch">Launch sandbox <span aria-hidden="true">→</span></a>
-        <a href="/demos.html">Browse demos</a>
+  <section id="start" aria-label="Start here" hidden>
+    <div class="start-tour" id="start-tour" hidden>
+      <div class="tour-top">
+        <div class="tour-position">
+          <span id="tour-position">Step 1 of 4</span>
+          <progress id="tour-progress" value="1" max="4" aria-labelledby="tour-position"></progress>
+        </div>
+        <button type="button" class="tour-link" id="tour-skip">Skip tour</button>
       </div>
-      <p class="start-cli">Try it in the terminal <code>differently run -- echo hello</code></p>
+      <div class="tour-step" data-tour-step>
+        <div class="tour-picture tour-credentials" aria-hidden="true">
+          <svg viewBox="0 0 350 184" focusable="false"><use href="/tour-art.svg#credentials"></use></svg>
+        </div>
+        <div class="tour-copy">
+          <h1 tabindex="-1">Use your own credentials</h1>
+          <p>Use your existing cloud sign-in or secret store. You don’t need to upload API keys to Differently.</p>
+        </div>
+      </div>
+      <div class="tour-step" data-tour-step hidden>
+        <div class="tour-picture tour-clouds" aria-hidden="true">
+          <svg viewBox="0 0 350 184" focusable="false"><use href="/tour-art.svg#clouds"></use></svg>
+        </div>
+        <div class="tour-copy">
+          <h1 tabindex="-1">Choose your cloud</h1>
+          <p>Run sandboxes on your cluster, AWS, Azure, or Google Cloud. To switch clouds, route new sandboxes to the destination and move stored data separately.</p>
+          <div class="tour-resources">
+            <a href="https://different-ai.github.io/differently/docs/deploy/day-2/#move-an-installation-to-another-cloud" target="_blank" rel="noreferrer">Cloud migration guide</a>
+          </div>
+        </div>
+      </div>
+      <div class="tour-step" data-tour-step hidden>
+        <div class="tour-picture tour-review" aria-hidden="true">
+          <svg viewBox="0 0 350 184" focusable="false"><use href="/tour-art.svg#review"></use></svg>
+        </div>
+        <div class="tour-copy">
+          <h1 tabindex="-1">Preview your plan</h1>
+          <p>Generate Terraform or export Helm files. Review them on your machine and choose when to deploy.</p>
+          <div class="tour-resources">
+            <a href="#installation">Open infrastructure setup</a>
+          </div>
+        </div>
+      </div>
+      <div class="tour-step" data-tour-step hidden>
+        <div class="tour-picture tour-deploy" aria-hidden="true">
+          <svg viewBox="0 0 350 184" focusable="false"><use href="/tour-art.svg#deploy"></use></svg>
+        </div>
+        <div class="tour-copy">
+          <h1 tabindex="-1">Deploy when you’re ready</h1>
+          <p>Run Terraform or Helm from your terminal, or start a Helm rollout from GitHub Actions.</p>
+          <div class="tour-resources">
+            <a href="/install.html">Prepare a Helm configuration</a>
+            <a href="https://github.com/different-ai/differently/tree/pre-release/deploy/github-actions" target="_blank" rel="noreferrer">GitHub Actions setup</a>
+          </div>
+        </div>
+      </div>
+      <div class="tour-bottom">
+        <div class="tour-buttons">
+          <button type="button" id="tour-back" hidden>Back</button>
+          <button type="button" class="tour-primary" id="tour-next">Next</button>
+        </div>
+      </div>
     </div>
-    <h2>Set up your environment</h2>
-    <ul class="start-options">
-      <li><a href="#machine">Discover what you can run</a><p>Read the tools, accounts and clusters visible through your existing CLI sign-ins. Discovery makes no cloud changes.</p></li>
-      <li><a href="#installation">Create or open a setup file</a><p>Describe your cluster targets in <code>differently.yaml</code> and preview the generated Terraform. You choose when to apply it.</p></li>
-      <li><a href="/install.html">Set up providers</a><p>Choose where the API lives and where sandboxes run. Review the Helm configuration, then export it or deploy it.</p></li>
-    </ul>
-    <h2>What else can you try?</h2>
-    <ul class="start-options">
-      <li><a href="https://different-ai.github.io/differently/docs/guides/workspaces/" target="_blank" rel="noreferrer">Keep files between sandboxes</a><p>A portable workspace restores a directory on another eligible pool. The workspace trial moved files between Azure and Google Cloud.</p></li>
-      <li><a href="#stacks">Configure an application</a><p>Run an application alongside your sandboxes from its Helm chart. The <a href="https://different-ai.github.io/differently/docs/guides/openwork/#deploy-den-with-the-product-cli" target="_blank" rel="noreferrer">OpenWork Den walkthrough</a> reached first sign-in on local Kubernetes with its web service, API and MySQL database.</p></li>
-    </ul>
+    <div id="start-home">
+      <div class="start-home-heading">
+        <h1 id="start-title" tabindex="-1">Start here</h1>
+        <button type="button" class="tour-link" id="tour-replay">Replay tour</button>
+      </div>
+      <p class="start-intro">One API for your sandboxes. Run them on your own infrastructure and choose when a hosted provider can take work.</p>
+      <div class="start-trial">
+        <h2>Run your first sandbox</h2>
+        <p>Choose an execution pool, review where the sandbox will run, then launch it. On a fresh install, the local dev pool runs trusted commands directly on your machine without isolation.</p>
+        <div class="cloud-actions">
+          <a class="start-action" href="#launch">Launch sandbox <span aria-hidden="true">→</span></a>
+          <a href="/demos.html">Browse demos</a>
+        </div>
+        <p class="start-cli">Try it in the terminal <code>differently run -- echo hello</code></p>
+      </div>
+      <h2>Set up your environment</h2>
+      <ul class="start-options">
+        <li><a href="#machine">Discover what you can run</a><p>Read the tools, accounts and clusters visible through your existing CLI sign-ins. Discovery makes no cloud changes.</p></li>
+        <li><a href="#installation">Create or open a setup file</a><p>Describe your cluster targets in <code>differently.yaml</code> and preview the generated Terraform. You choose when to apply it.</p></li>
+        <li><a href="/install.html">Set up providers</a><p>Choose where the API lives and where sandboxes run. Review the Helm configuration, then export it or deploy it.</p></li>
+      </ul>
+      <h2>What else can you try?</h2>
+      <ul class="start-options">
+        <li><a href="https://different-ai.github.io/differently/docs/guides/workspaces/" target="_blank" rel="noreferrer">Keep files between sandboxes</a><p>A portable workspace restores a directory on another eligible pool. The workspace trial moved files between Azure and Google Cloud.</p></li>
+        <li><a href="#stacks">Configure an application</a><p>Run an application alongside your sandboxes from its Helm chart. The <a href="https://different-ai.github.io/differently/docs/guides/openwork/#deploy-den-with-the-product-cli" target="_blank" rel="noreferrer">OpenWork Den walkthrough</a> reached first sign-in on local Kubernetes with its web service, API and MySQL database.</p></li>
+      </ul>
+    </div>
   </section>
   <section id="summary" hidden></section>
   <section id="launch" hidden>

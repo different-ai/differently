@@ -65,7 +65,9 @@ The local console opens in your browser, with a local server running until you
 stop the command with Ctrl-C. Dev mode keeps its resources in memory.
 
 If your CLI lists `--start` in `differently console --help`, a fresh install
-opens on **Start here**. Use `differently console --start` to revisit it.
+opens on **Start here**. Follow the four-step tour or choose **Skip tour** to
+go straight to setup. Return with `differently console --start` and select
+**Replay tour** to see it again.
 **Launch sandbox** takes you to pool selection and a placement review.
 **Browse demos** shows which examples your installation can run.
 

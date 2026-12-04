@@ -3,6 +3,7 @@ import { createNavigation } from "/dashboard/navigation.js";
 import { launchWizard } from "./launch.js";
 import { cloudAdmin } from "./cloud.js";
 import { installationPage } from "./installation.js";
+import { mountStartTour } from "./tour.js";
 import { stacksPage } from "./stacks.js";
 import { registerScreenTools } from "/dashboard/webmcp.js";
 
@@ -105,6 +106,7 @@ async function snapshot() {
   return withUsage(s, () => get("/v1/usage?groupBy=pool"));
 }
 
+mountStartTour($("#start"));
 const wizard = launchWizard($("#launch"));
 const cloud = cloudAdmin({ table, esc });
 const installations = installationPage({ table, esc });

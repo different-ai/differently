@@ -73,6 +73,10 @@ function currentView(doc, surface) {
   if (description) view.description = description.textContent.trim();
   // Only fixed control labels and panel visibility. Forms, messages, commands
   // and connection panels can contain private data even when they are visible.
+  if (page === "start") {
+    const current = doc.querySelector("#start-tour:not([hidden]) [data-tour-step]:not([hidden]) h1");
+    if (current) view.step = current.textContent.trim();
+  }
   if (page === "launch") view.step = doc.querySelector('.launch-steps [aria-current="step"]')?.textContent.trim();
   if (page === "install") {
     if (doc.querySelector("#connection-ready")?.hidden === false) view.step = "Deployment ready";

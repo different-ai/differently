@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="mint" x2=".8" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#defff1"/><stop offset="1" stop-color="#91d7b8"/>
+    </linearGradient>
+    <linearGradient id="paper" x2=".8" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#fffef9"/><stop offset="1" stop-color="#f3f4e9"/>
+    </linearGradient>
+    <linearGradient id="brass" x2=".3" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#ffde8d"/><stop offset="1" stop-color="#f1aa53"/>
+    </linearGradient>
+    <radialGradient id="shade">
+      <stop stop-color="#36574f" stop-opacity=".2"/><stop offset="1" stop-color="#36574f" stop-opacity="0"/>
+    </radialGradient>
+    <!-- The same sandbox appears on the computer, beneath a cloud and at rollout. -->
+    <g id="sandbox" stroke="#34574d" stroke-width="1.8" stroke-linejoin="round">
+      <path d="M2 16 30 3 59 16 31 31Z" fill="#ddf6e4"/>
+      <path d="m2 16 29 15v31L2 47Z" fill="url(#mint)"/>
+      <path d="m31 31 28-15v31L31 62Z" fill="#72ba9f"/>
+      <path d="m13 11 28 15 8-4L21 8Z" fill="#fbefc3" stroke-width="1"/>
+      <path d="m41 26 8-4v9l-8 4Z" fill="#e5cf93" stroke-width="1"/>
+      <g fill="#254d40" stroke="none">
+        <ellipse cx="11" cy="34" rx="1.8" ry="2.5"/><ellipse cx="22" cy="39" rx="1.8" ry="2.5"/>
+      </g>
+      <path d="M13 41q3 5 6 3" fill="none" stroke-linecap="round"/>
+    </g>
+    <g id="cloud-shape" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round">
+      <path d="M15 43C-1 42 0 21 15 20c4-20 30-24 39-6 11-6 24 0 25 12 12 1 13 17-1 17Z" fill="#a9c9dc" transform="translate(1 3)"/>
+      <path d="M15 43C-1 42 0 21 15 20c4-20 30-24 39-6 11-6 24 0 25 12 12 1 13 17-1 17Z" fill="#f8fcfc"/>
+      <path d="M21 21q4-10 14-11" stroke="#c8dfe8" stroke-linecap="round" fill="none"/>
+    </g>
+  </defs>
+
+  <symbol id="credentials" viewBox="55 0 350 184">
+    <ellipse cx="232" cy="149" rx="156" ry="20" fill="url(#shade)"/>
+    <g stroke="#304f47" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">
+      <!-- A local terminal with a sandbox on its screen. -->
+      <g transform="matrix(1 -.105 .09 1 132 40)">
+        <rect x="3" y="-3" width="145" height="90" rx="8" fill="#b1c7b7"/>
+        <rect width="145" height="90" rx="7" fill="#daeadc"/>
+        <rect x="6" y="6" width="133" height="75" rx="3" fill="#294e45"/>
+        <path d="m18 23 5 4-5 4m11 0h11" fill="none" stroke="#c1ebcd" stroke-width="2.5"/>
+        <path d="M18 45h36m-36 8h26" stroke="#739d88" stroke-width="3.5"/>
+        <use href="#sandbox" transform="translate(75 14) scale(.82)"/>
+        <path d="m0 87 145 0 30 20q1 3-5 5H30L0 93Z" fill="#8cb39e"/>
+        <path d="m0 87 145 0 30 20H29Z" fill="#e5efe2"/>
+        <path d="m22 91 104 0 11 7H33Z" fill="#a8c6b5" stroke-width="1"/>
+        <path d="m76 100 21 0 6 4H82Z" fill="#c3d9c9" stroke-width=".8"/>
+      </g>
+      <!-- The key is beside the machine, never inside a hosted service. -->
+      <g transform="translate(284 124) rotate(-25)">
+        <path d="M12-7h50l5 5-6 8h-6v-4h-7v6h-7V3H14a18 18 0 1 1-2-10Z" fill="#c28e49" transform="translate(0 4)"/>
+        <path d="M12-7h50l5 5-6 8h-6v-4h-7v6h-7V3H14a18 18 0 1 1-2-10Z" fill="url(#brass)"/>
+        <circle cx="-6" cy="-1" r="5.5" fill="#ddeddf"/>
+        <path d="M18-3h37M-15-9q4-5 9-5" stroke="#fff0c1" stroke-width="2"/>
+      </g>
+      <path d="m329 89 3-7m4 12 7-3" stroke="#739d85" stroke-width="2" fill="none"/>
+    </g>
+  </symbol>
+
+  <symbol id="clouds" viewBox="55 0 350 184">
+    <ellipse cx="230" cy="157" rx="88" ry="14" fill="url(#shade)"/>
+    <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M115 85v12q0 7 8 9l67 20m155-41v12q0 7-8 9l-67 20" stroke="#8aa5b5" stroke-width="1.7" stroke-dasharray="4 5"/>
+      <path d="M231 58v40m-5-6 5 6 5-6" stroke="#38886c" stroke-width="2.7"/>
+    </g>
+    <g color="#647f8e"><use href="#cloud-shape" transform="translate(80 47) scale(.8)"/><use href="#cloud-shape" transform="translate(310 47) scale(.8)"/></g>
+    <g color="#395c50"><use href="#cloud-shape" transform="translate(184 13) scale(1.04)"/></g>
+    <g transform="translate(260 52)">
+      <circle r="12" fill="#4d997a" stroke="#34574d" stroke-width="1.5"/>
+      <path d="m-5 0 3.5 3.5 6.5-7" fill="none" stroke="#f5fff5" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <use href="#sandbox" transform="translate(200 98)"/>
+  </symbol>
+
+  <symbol id="review" viewBox="55 0 350 184">
+    <ellipse cx="232" cy="151" rx="115" ry="17" fill="url(#shade)"/>
+    <g stroke="#514e63" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">
+      <g transform="translate(163 28) rotate(-10 55 60)">
+        <rect x="-9" y="8" width="112" height="122" rx="7" fill="#b4abcd"/>
+        <rect x="-5" y="4" width="112" height="122" rx="7" fill="#d9d3e8"/>
+        <path d="M6 0h80l26 25v90q0 7-7 7H6q-6 0-6-7V7q0-7 6-7Z" fill="url(#paper)"/>
+        <path d="M86 0v19q0 6 6 6h20Z" fill="#e2dbef"/>
+        <path d="m23 21-7 6 7 6m15-12 7 6-7 6" fill="none" stroke="#7d7198" stroke-width="2.7"/>
+        <path d="M17 44h70" stroke="#d0cbd9"/>
+        <rect x="13" y="52" width="81" height="17" rx="3" stroke="none" fill="#dcefe4"/>
+        <path d="M19 61h7m-3.5-3.5v7m10-3.5h44" stroke="#58876f" stroke-width="2"/>
+        <path d="M19 80h7m6 0h32m-45 10h7m6 0h44m-44 11h20" stroke="#b6b1bf" stroke-width="2.2"/>
+      </g>
+      <g transform="translate(279 99) rotate(-9)">
+        <path d="m15 18 26 27q4 4 0 8t-8 0L8 24" fill="#837696"/>
+        <circle cx="0" cy="2" r="28" fill="#bcb4ce"/>
+        <circle r="28" fill="#e4dff0"/>
+        <circle r="21.5" fill="#f8fbef" stroke="#929180" stroke-width="1.3"/>
+        <path d="m-10 0 7 7 13-14" fill="none" stroke="#498768" stroke-width="3.6"/>
+        <path d="M-16-6q2-8 9-11" fill="none" stroke="#fff" stroke-width="3"/>
+      </g>
+    </g>
+  </symbol>
+
+  <symbol id="deploy" viewBox="55 0 350 184">
+    <ellipse cx="230" cy="159" rx="109" ry="14" fill="url(#shade)"/>
+    <g fill="none" stroke="#799582" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M137 92v11q0 8 8 11l41 14m-5-6 5 6-8 2m146-40v13q0 8-8 11l-42 14m6-6-6 6 8 2"/>
+    </g>
+    <g stroke="#4f5347" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">
+      <g transform="translate(92 37) rotate(-7 45 32)">
+        <rect x="2" y="4" width="88" height="56" rx="7" fill="#9ead93"/>
+        <rect width="88" height="56" rx="7" fill="#344f47"/>
+        <path d="M0 13h88" stroke="#708679"/>
+        <g fill="#c3cfad" stroke="none"><circle cx="9" cy="7" r="1.7"/><circle cx="15" cy="7" r="1.7"/><circle cx="21" cy="7" r="1.7"/></g>
+        <path d="m16 25 8 7-8 7m17 0h15" stroke="#cdecce" stroke-width="3" fill="none"/>
+      </g>
+      <g transform="translate(280 35) rotate(7 42 32)">
+        <rect x="2" y="4" width="84" height="58" rx="7" fill="#dab880"/>
+        <rect width="84" height="58" rx="7" fill="#fff3cf"/>
+        <g fill="none" stroke="#9e7d42" stroke-width="2.4">
+          <path d="M20 18v23m2-6c18 0 9-17 22-17h14"/>
+          <circle cx="20" cy="15" r="4.5" fill="#f7ce80"/><circle cx="20" cy="43" r="4.5" fill="#f7ce80"/>
+          <rect x="56" y="12" width="13" height="12" rx="3" fill="#fcdda2"/>
+        </g>
+      </g>
+      <use href="#sandbox" transform="translate(199 93) scale(1.07)"/>
+    </g>
+  </symbol>
+</svg>
