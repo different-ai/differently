@@ -188,7 +188,7 @@ test('Summary offers setup for local development and leads with configured provi
   const {resources} = await import('../../internal/dashboard/static/summary.js');
   const base = {reachable:true, operator:true, pools:[]};
   const dev = {pool:'devhost', adapter:'devhost', active:0};
-  assert.match(resources({...base, pools:[dev]}, null, true), /Set up your first provider.*?Local and test runtimes/s);
+  assert.match(resources({...base, pools:[dev]}, null, true), /No cloud sandbox providers set up.*?Add a provider.*?Local and test runtimes/s);
   const busyLocal = resources({...base, pools:[{...dev,active:1}]}, null, true);
   assert.match(busyLocal, /devhost.*?1 slot occupied.*?Add a provider/s);
   assert.doesNotMatch(busyLocal, /Set up your first/);
@@ -214,5 +214,29 @@ test('each provider choice opens its setup directly and has a local brand mark',
   assert.doesNotMatch(html, /<select/);
   const offline = resources({reachable:false, problem:'Server unavailable'}, null, true);
   assert.match(offline, /Server unavailable[\s\S]*class="provider-choice"/);
-  assert.doesNotMatch(offline, /Set up your first provider|<details[^>]*data-resource="setup"/);
+  assert.doesNotMatch(offline, /No cloud sandbox providers set up/);
+});
+
+test('local Summary leads with connections and projects and carries the chosen goal into setup', async () => {
+  const {resources} = await import('../../internal/dashboard/static/summary.js');
+  const html = resources({reachable:true, operator:true, pools:[]}, null, true);
+  assert.match(html, /What do you want to create[\s\S]*Add a provider/);
+  assert.match(html, /href="\/install.html\?intent=sandboxes"/);
+  for (const preset of ['openwork', 'custom']) assert.ok(html.includes('/environment.html?preset=' + preset));
+  const hosted = resources({reachable:true, pools:[]}, null, false);
+  assert.doesNotMatch(hosted, /data-connections-panel|intent=sandboxes|environment.html/);
+  const running = resources({reachable:true, authenticated:true, scopes:['sandboxes:write'], pools:[{pool:'dev',adapter:'devhost',enabled:true}]}, null, true);
+  assert.match(running, /href="\/#launch"/);
+});
+
+test('setup help follows the visible step and omits unrecognized text', async () => {
+  const {askOpenWorkHref} = await import('../../internal/dashboard/static/ask-openwork.js');
+  for (const [screen,step] of [['Set up providers','Connection'],['Environment planner','Services']]) {
+    const doc = {querySelector(s) { return s.includes('[aria-current="step"]') ? {textContent:step} : null; }};
+    const prompt = new URL(askOpenWorkHref(screen,doc)).searchParams.get('prompt');
+    assert.ok(prompt.includes(step + ' step in ' + screen));
+    doc.querySelector = s => s.includes('[aria-current="step"]') ? {textContent:'private account'} : null;
+    doc.querySelectorAll = () => [];
+    assert.ok(!new URL(askOpenWorkHref(screen,doc)).searchParams.get('prompt').includes('private account'));
+  }
 });

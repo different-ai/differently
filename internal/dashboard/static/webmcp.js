@@ -1,3 +1,5 @@
+import { setupStep } from "./ask-openwork.js";
+
 // Keep the reading with the result panel that displayed it. Replacing the panel
 // (navigation or remount) drops its reading, including any late completion.
 export const screenReadings = new WeakMap();
@@ -83,8 +85,9 @@ function currentView(doc, surface) {
   if (page === "install") {
     if (doc.querySelector("#connection-ready")?.hidden === false) view.step = "Deployment ready";
     else if (doc.querySelector("#review-card")?.hidden === false) view.step = "Review installation";
-    else view.step = "Set up providers";
+    else view.step = setupStep(doc) || "Set up providers";
   }
+  if (page === "environment") view.step = setupStep(doc);
   if (page === "demos") view.step = doc.querySelector("#demo-result")?.hidden === false ? "Demo details" : "Gallery";
   if (page === "sandboxes") view.filter = doc.querySelector('#filter [aria-pressed="true"]')?.textContent.trim();
   return view;

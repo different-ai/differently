@@ -57,6 +57,7 @@ type serverStatus struct {
 	HasKey        bool         `json:"hasKey"`
 	Authenticated bool         `json:"authenticated"`
 	Operator      bool         `json:"operator,omitempty"`
+	ProjectID     string       `json:"projectId,omitempty"`
 	KeyID         string       `json:"keyId,omitempty"`
 	Scopes        []string     `json:"scopes,omitempty"`
 	Problem       string       `json:"problem,omitempty"`
@@ -136,6 +137,9 @@ func (a *localConsole) handler() http.Handler {
 	pages, _ := fs.Sub(localConsoleFiles, "localconsole")
 	mux.Handle("/", getOnly(secureHeaders(http.FileServerFS(pages))))
 	mux.Handle("/dashboard/", getOnly(http.StripPrefix("/dashboard/", dashboard.Handler())))
+	mux.HandleFunc("GET /local/connections", func(w http.ResponseWriter, r *http.Request) {
+		writeLocalJSON(w, summaryCLIConnections(r.Context()))
+	})
 	mux.HandleFunc("GET /local/discover", func(w http.ResponseWriter, r *http.Request) {
 		writeLocalJSON(w, discover(r.Context()))
 	})
@@ -296,9 +300,10 @@ func readDeployment(ctx context.Context, upstream settings) serverStatus {
 		return st
 	}
 	var me struct {
-		Operator bool     `json:"operator"`
-		KeyID    string   `json:"keyId"`
-		Scopes   []string `json:"scopes"`
+		ProjectID string   `json:"projectId"`
+		Operator  bool     `json:"operator"`
+		KeyID     string   `json:"keyId"`
+		Scopes    []string `json:"scopes"`
 	}
 	if err := c.Do(ctx, "GET", "/v1/me", nil, &me); err != nil {
 		if api.IsCode(err, api.CodeUnauthenticated) {
@@ -308,6 +313,7 @@ func readDeployment(ctx context.Context, upstream settings) serverStatus {
 		}
 		return st
 	}
+	st.ProjectID = me.ProjectID
 	st.Authenticated, st.KeyID, st.Scopes, st.Operator = true, me.KeyID, me.Scopes, me.Operator
 	if me.Operator {
 		var list api.List[api.Pool]

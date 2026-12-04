@@ -3,7 +3,7 @@ import { createNavigation } from "/dashboard/navigation.js";
 import { launchWizard } from "./launch.js";
 import { cloudAdmin } from "./cloud.js";
 import { installationPage } from "./installation.js";
-import { showEnvironmentSummary } from "./provider-summary.js";
+import { localPanels } from "./provider-summary.js";
 import { mountStartTour, tourDismissed } from "./tour.js";
 import { stacksPage } from "./stacks.js";
 import { registerScreenTools } from "/dashboard/webmcp.js";
@@ -134,7 +134,7 @@ function navigate() {
   }
   navigation.select(page);
   if (page === "summary") {
-    mountSummary($("#summary-body"), snapshot, showEnvironmentSummary);
+    mountSummary($("#summary-body"), snapshot, localPanels);
   }
   if (previous && previous !== page) {
     const heading = $("#" + page + " h1");

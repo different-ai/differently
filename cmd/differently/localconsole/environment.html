@@ -18,16 +18,25 @@
     <a class="ask-openwork" data-ask-screen="Environment planner" title="Open a draft question in OpenWork">Ask OpenWork</a>
   </div>
   <div class="environment">
-    <h1>Plan an environment</h1>
-    <p class="intro">Choose a destination, then select the services to run there.</p>
+    <h1 id="environment-title">Plan an environment</h1>
+    <p class="intro">Choose a provider and review the services you want to run.</p>
     <details id="current-file" hidden><summary>Current installation</summary><p><code id="current-path"></code> · <a href="/#stacks">Open current stacks</a></p></details>
-    <ol class="progress" aria-label="Environment setup"><li aria-current="step">Destination</li><li>Services</li><li>Review</li></ol>
+    <ol class="progress" aria-label="Environment setup"><li aria-current="step">Provider</li><li>Connection</li><li>Services</li><li>Review</li></ol>
     <form id="environment-form">
       <section id="destination-step" class="panel">
         <h2 tabindex="-1">Where will it run?</h2>
         <label>Environment name<input name="name" aria-describedby="name-error" value="my-environment" required pattern="[a-z][a-z0-9\-]{0,38}[a-z0-9]" maxlength="40" title="Use 2–40 lowercase letters, digits or hyphens. Start with a letter and end with a letter or digit."></label>
         <p id="name-error" role="alert" hidden></p>
-        <label><span id="dest-label">Destination</span><select name="destination" aria-labelledby="dest-label"><option value="context">Existing Kubernetes cluster</option><option value="gcp">Google Cloud · GKE</option><option value="azure">Azure · AKS</option><option value="aws">AWS · EKS</option></select></label>
+        <fieldset class="destinations"><legend>Provider</legend>
+          <label><input type="radio" name="destination" value="gcp" ><img src="/gcp.png" width="26" height="26" alt=""><span>Google Cloud<small>GKE</small></span></label>
+          <label><input type="radio" name="destination" value="azure" ><img src="/azure.png" width="26" height="26" alt=""><span>Microsoft Azure<small>AKS</small></span></label>
+          <label><input type="radio" name="destination" value="aws" ><img src="/aws.png" width="26" height="26" alt=""><span>AWS<small>EKS</small></span></label>
+          <label><input type="radio" name="destination" value="context" checked><img src="/kubernetes.png" width="26" height="26" alt=""><span>Kubernetes<small>Existing cluster</small></span></label>
+        </fieldset>
+        <button type="submit" class="primary">Next</button>
+      </section>
+      <section id="connection-step" class="panel" hidden>
+        <h2 tabindex="-1">Connect your provider</h2>
         <div id="context-fields">
           <label>Kubernetes context<input name="context" list="contexts" placeholder="e.g. kind-team" required></label><datalist id="contexts"></datalist>
           <p id="context-note">Choose a local kubectl context or type the name of the one you plan to connect.</p>
@@ -39,9 +48,9 @@
             <button type="button" id="check-access">Check cloud access</button>
             <div id="access-result" role="status"></div>
           </div>
-          <p>Plans a cluster and the OpenSandbox runtime. Regional GKE uses two nodes per zone. Other targets start with two nodes. Your provider bills for the resources after you create them.</p>
+          <details><summary>Cloud resources and billing</summary><p>Plans a cluster and the OpenSandbox runtime. Regional GKE uses two nodes per zone. Other targets start with two nodes. Your provider bills for the resources after you create them.</p></details>
         </div>
-        <button type="submit" class="primary">Choose services →</button>
+        <p class="cloud-actions"><button type="button" data-back>Back</button><button type="submit" class="primary">Choose services →</button></p>
       </section>
       <section id="services-step" class="panel" hidden>
         <h2 tabindex="-1">Choose your services</h2>

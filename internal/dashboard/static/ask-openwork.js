@@ -83,6 +83,19 @@ function screenFacts(screen, doc) {
   return rows.length ? ["Rows shown in the first table: " + rows.length] : [];
 }
 
+const stepQuestions = {
+  Provider: "Which provider fits what I want to run?",
+  Connection: "How can I check my CLI sign-in or continue with a plan?",
+  Runtime: "Where can I run sandboxes, and which pool should I choose?",
+  Services: "Which services does this preset include and what can I change?",
+  Review: "What will be created, and which actions only save or export the plan?",
+};
+
+export function setupStep(doc) {
+  const label = doc.querySelector('#install-steps [aria-current="step"], .environment .progress [aria-current="step"]')?.textContent.trim();
+  return Object.hasOwn(stepQuestions, label) ? label : undefined;
+}
+
 export function askOpenWorkHref(screen, doc) {
   if (doc && screen === "Set up providers") {
     if (doc.querySelector("#connection-ready")?.hidden === false) screen = "Deployment ready";
@@ -91,7 +104,10 @@ export function askOpenWorkHref(screen, doc) {
   let prompt = "How do I get started with the Differently console?";
   if (Object.hasOwn(questions, screen)) {
     prompt = `I'm on the ${screen} screen in Differently. ${questions[screen]}`;
-    if (doc && screen === "Start here") {
+    const step = doc && ["Environment planner", "Set up providers"].includes(screen) && setupStep(doc);
+    if (step) {
+      prompt = `I'm on the ${step} step in ${screen} in Differently. ${stepQuestions[step]}`;
+    } else if (doc && screen === "Start here") {
       const step = doc.querySelector("#start-tour:not([hidden]) [data-tour-step]:not([hidden]) h1")?.textContent.trim();
       if (Object.hasOwn(tourQuestions, step)) {
         prompt = `I'm on the ${screen} screen in Differently, at the “${step}” step. ${tourQuestions[step]}`;

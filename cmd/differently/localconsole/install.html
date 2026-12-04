@@ -161,24 +161,17 @@
         <div>
           <h1 id="install-heading">Set up Differently</h1>
           <p id="install-intro">
-            Choose an API host and the providers that will run your sandboxes.
+            Choose where to host Differently and where your sandboxes will run.
           </p>
         </div>
         <button id="refresh" class="ds-refresh" type="button" aria-describedby="connection-note">Refresh connections</button>
       </div>
-      <form id="install-form">
-        <p id="connection-note" class="ds-caption">Checks use your existing cloud and cluster sign-ins. You review the plan before deploying.</p>
-        <label class="name"
-          >Deployment name
-          <input
-            name="name"
-            required
-            maxlength="37"
-            value="differently"
-            pattern="[a-z][a-z0-9-]{0,35}[a-z0-9]"
-        /></label>
+      <ol class="install-steps" id="install-steps" aria-label="Provider setup"><li aria-current="step">Provider</li><li>Connection</li><li>Runtime</li><li>Review</li></ol>
+      <form id="install-form" novalidate>
+        <section data-install-step="0" aria-labelledby="choose-host">
+          <h2 id="choose-host" tabindex="-1">Choose an API host</h2>
         <fieldset>
-          <legend>Where should applications reach Differently?</legend>
+          <legend>Provider</legend>
           <details class="field-help">
             <summary>About the API router</summary>
             <p>
@@ -213,16 +206,15 @@
               ><small data-account></small
               ><input type="radio" name="cloud" value="existing" required
             /></label>
-            <div class="card unavailable">
-              <strong>AWS</strong><span>Coming soon</span>
-            </div>
-            <div class="card unavailable">
-              <strong>On-premises</strong><span>Coming soon</span>
-            </div>
           </div>
-          <div id="connection" aria-live="polite"></div>
-          <div id="prerequisites" aria-live="polite"></div>
-        </fieldset>
+          </fieldset>
+          <div class="actions"><button type="submit" class="primary">Next</button></div>
+        </section>
+        <section data-install-step="1" aria-labelledby="check-host" hidden>
+          <h2 id="check-host" tabindex="-1">Check your connection</h2>
+          <p id="connection-note" class="ds-caption">Check your sign-in to deploy now, or continue to export a plan.</p>
+          <div id="connection" aria-live="polite">Checking the provider…</div>
+          <div id="tool-prerequisites" aria-live="polite"></div>
         <fieldset id="worker-fields" hidden>
           <legend>Cloudflare API Worker</legend>
           <div id="worker-connection" aria-live="polite"></div>
@@ -300,6 +292,19 @@
           ></label>
           <p id="runtime-note" role="status" hidden></p>
         </div>
+          <div class="actions"><button type="button" data-install-back>Back</button><button type="submit" class="primary">Choose runtime</button></div>
+        </section>
+        <section data-install-step="2" aria-labelledby="choose-runtime" hidden>
+          <h2 id="choose-runtime" tabindex="-1">Choose a sandbox runtime</h2>
+        <label class="name"
+          >Deployment name
+          <input
+            name="name"
+            required
+            maxlength="37"
+            value="differently"
+            pattern="[a-z][a-z0-9\-]{0,35}[a-z0-9]"
+        /></label>
         <div id="api-domain-field" hidden>
           <label
             ><span id="api-domain-label">API hostname (optional)</span>
@@ -489,9 +494,11 @@
           </p>
         </fieldset>
         <details><summary>Application, database and cache</summary><p><a id="plan-services" href="/environment.html">Choose environment services</a> with the OpenWork preset or a custom configuration.</p></details>
+        <div class="actions"><button type="button" data-install-back>Back</button>
         <button type="submit" class="primary" id="review">
           Review installation
-        </button>
+        </button></div>
+        </section>
       </form>
       <p id="problem" role="alert" hidden></p>
       <section id="review-card" hidden aria-labelledby="review-heading">
@@ -505,6 +512,7 @@
           <pre id="commands"></pre>
         </details>
         <div class="actions">
+          <button type="button" id="edit-plan">Back</button>
           <button type="button" id="deploy" class="primary">Deploy</button>
           <button type="button" id="export">Export Helm configuration</button>
         </div>

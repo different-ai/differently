@@ -1,7 +1,7 @@
 const $ = id => document.getElementById(id);
 const form = $("environment-form");
 const field = name => form.elements.namedItem(name);
-const steps = [$("destination-step"), $("services-step"), $("review-step")];
+const steps = [$("destination-step"), $("connection-step"), $("services-step"), $("review-step")];
 const cloudName = { gcp: "Google Cloud", azure: "Azure", aws: "AWS" };
 const cli = { gcp: "gcloud", azure: "az", aws: "aws" };
 const dbText = {
@@ -40,7 +40,7 @@ function options(id, names) {
 }
 function remember(savedFile) {
   const values = Object.fromEntries(fields.map(name => [name, field(name).type === "checkbox" ? field(name).checked : field(name).value]));
-  try { sessionStorage.setItem(draftKey, JSON.stringify({ values, step, savedFile })); } catch {}
+  try { sessionStorage.setItem(draftKey, JSON.stringify({ values, step, savedFile, version:2 })); } catch {}
 }
 function request() {
   const value = name => field(name).value.trim();
@@ -61,6 +61,7 @@ function controls() {
   const custom = field("preset").value === "custom";
   $("custom-services").hidden = !custom;
   $("openwork-services").hidden = custom;
+  $("environment-title").textContent = custom ? "Create a custom environment" : "Self-host OpenWork";
   $("preset-note").textContent = custom ? "Choose the services for your own application." : "Starts with OpenWork Den and MySQL. You can add Redis or change how services are supplied.";
   field("mysql").setCustomValidity(custom && !field("mysql").checked && !field("redis").checked ? "Choose at least one service." : "");
   $("context-fields").hidden = cloud;
@@ -111,7 +112,7 @@ async function readLocal() {
   if (local.chartDir && !field("chartDir").value) field("chartDir").value = local.chartDir;
   options("contexts", local.contexts || []);
   $("context-note").textContent = local.contexts?.length ? "Choose a context from this machine or type one you will connect later." :
-    "No kubectl contexts were found. You can enter a future context name now, or choose a cloud above to plan a new cluster.";
+    "No kubectl contexts were found. You can enter a future context name now, or go back to choose a cloud provider.";
   $("current-file").hidden = !local.file;
   $("current-path").textContent = local.file || "";
 }
@@ -167,7 +168,7 @@ const quote = word => "'" + word.replaceAll("'", "'\\''") + "'";
 function saved(plan) {
   savedPlan = plan;
   $("cloud-review").replaceChildren();
-  step = 3;
+  step = 4;
   controls(); form.hidden = true; $("saved").hidden = false;
   const custom = plan.preset === "custom";
   $("saved-file").replaceChildren("Environment saved to ", element("code", plan.file), ".");
@@ -217,13 +218,13 @@ form.addEventListener("submit", async event => {
   event.preventDefault();
   interacted = true;
   if (busy) return;
-  if (step === 0) { go(1); return; }
-  busy = true; controls(); $("status").textContent = step === 1 ? "Preparing your plan…" : "Saving your plan…";
+  if (step < 2) { go(step + 1); return; }
+  busy = true; controls(); $("status").textContent = step === 2 ? "Preparing your plan…" : "Saving your plan…";
   try {
-    if (step === 1) {
+    if (step === 2) {
       await readLocal();
       preview = await call("/local/environment/preview", request());
-      renderReview(); go(2);
+      renderReview(); go(3);
     } else {
       const plan = await call("/local/environment/save", request());
       $("status").textContent = "";
@@ -317,17 +318,29 @@ async function checkAccess() {
         }
       };
     }
-    if (!host.signedIn || host.signInExpired || !host.account) {
-      const provider = element("a", "Open provider sign-in and setup"); provider.href = "/install.html?" + new URLSearchParams({cloud:destination, account});
-      box.append(provider);
+    if (host.installed && (!host.signedIn || host.signInExpired)) {
+      const signIn = element("button", "Sign in to " + cloudName[destination]);
+      signIn.type = "button";
+      signIn.onclick = async () => {
+        signIn.disabled = true;
+        try {
+          await call("/local/install/login/" + destination, {});
+          if (current()) box.replaceChildren(element("p", "Finish signing in, then check cloud access again."));
+        } catch (e) { if (current()) { box.append(element("p", e.message)); signIn.disabled = false; } }
+      };
+      box.append(signIn);
     }
   } catch (e) { if (current()) box.textContent = e.message + " You can continue planning and check access later."; }
 }
 $("check-access").onclick = checkAccess;
 controls();
 try {
-  const destination = new URLSearchParams(location.search).get("destination");
-  const picked = ["context", "azure", "gcp", "aws"].includes(destination);
+  const query = new URLSearchParams(location.search);
+  const destination = query.get("destination");
+  const preset = query.get("preset");
+  const hasDestination = ["context", "azure", "gcp", "aws"].includes(destination);
+  const hasPreset = ["openwork", "custom"].includes(preset);
+  const picked = hasDestination || hasPreset;
   const draft = !picked && JSON.parse(sessionStorage.getItem(draftKey) || "null");
   if (draft?.values) for (const name of fields) {
     if (!Object.hasOwn(draft.values, name)) continue;
@@ -335,16 +348,18 @@ try {
     else if (typeof draft.values[name] === "string") field(name).value = draft.values[name];
   }
   if (picked) {
-    field("destination").value = destination;
+    if (hasDestination) field("destination").value = destination;
+    if (hasPreset) field("preset").value = preset;
     history.replaceState(null, "", location.pathname);
     controls(); remember();
   }
+  const restoredStep = draft?.version === 2 ? draft.step : ({1:2, 2:3}[draft?.step] || 0);
   await readLocal();
   if (interacted || picked) { controls(); }
   else if (local.saved && (!draft || draft.savedFile === local.file)) {
     saved(local.saved);
-  } else if (draft?.step === 2) {
+  } else if (restoredStep === 3) {
     preview = await call("/local/environment/preview", request());
-    renderReview(); go(2, false);
-  } else go(draft?.step === 1 ? 1 : 0, false);
+    renderReview(); go(3, false);
+  } else go([1, 2].includes(restoredStep) ? restoredStep : 0, false);
 } catch (e) { controls(); $("status").textContent = e.message; }

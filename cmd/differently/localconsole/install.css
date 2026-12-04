@@ -717,3 +717,11 @@ main.wizard a {
 #runtime-note {
   color: var(--bad);
 }
+
+.wizard .install-steps { display:flex; list-style:none; gap:8px; margin:22px 0; padding:0; counter-reset:step; }
+.install-steps li { flex:1; padding:8px 0; border-top:3px solid var(--line); color:var(--muted); counter-increment:step; }
+.install-steps li::before { content:counter(step) ". "; }
+.install-steps li[aria-current] { border-color:var(--accent); color:var(--accent); font-weight:650; }
+.wizard [data-install-step] { display:grid; gap:18px; padding:clamp(16px,3vw,26px); border:1px solid var(--line); border-radius:12px; background:var(--card); }
+.wizard [hidden] { display:none !important; }
+@media(max-width:520px) { .wizard .install-steps { gap:3px; font-size:12px; } }
