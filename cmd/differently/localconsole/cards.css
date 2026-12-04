@@ -47,8 +47,9 @@
 .marks { display: inline-flex; gap: 4px; }
 
 /* Connections: one card, a row per provider. */
-.conn-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: 1px; margin: 0; padding: 0; list-style: none; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--line); }
-.conn { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 62px; padding: 10px 14px; background: var(--card); }
+/* Each row draws its own hairline, so a cell the last row leaves empty stays plain. */
+.conn-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1px; margin: 0; padding: 0; list-style: none; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+.conn { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 62px; padding: 10px 14px; background: var(--card); box-shadow: 0 0 0 1px var(--line); }
 .conn-copy { display: grid; gap: 1px; flex: 1; min-width: 0; }
 .conn-copy strong { font-weight: 600; }
 .conn-copy .status { font-size: 13px; }
@@ -56,12 +57,13 @@
 
 /* Projects. */
 .project-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr)); gap: 14px; margin: 0; padding: 0; list-style: none; }
-.project-card { display: grid; align-content: start; gap: 10px; height: 100%; min-height: 128px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--fg); text-decoration: none; }
+.project-card { display: grid; align-content: start; gap: 10px; height: 100%; min-height: 104px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--fg); text-decoration: none; }
 .project-card:hover { border-color: var(--muted); }
 .project-card-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 22px; }
 .project-card h3 { margin: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .project-card ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; color: var(--muted); font-size: 13px; }
-.project-card li:first-child { color: var(--fg); }
+.project-card li { overflow-wrap: anywhere; }
+.project-card li:first-child { color: var(--fg); font-size: 14px; }
 .empty-card { display: grid; justify-items: start; gap: 10px; padding: clamp(20px, 4vw, 34px); border: 1px dashed var(--line); border-radius: 12px; background: var(--card); }
 .empty-card h3 { margin: 0; font-size: 18px; letter-spacing: -.02em; }
 .empty-card p { max-width: 56ch; margin: 0; color: var(--muted); }

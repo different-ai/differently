@@ -118,11 +118,16 @@ export function projectCard(project, activity, plans) {
     providers.forEach(name => addMark(providerMark(name)));
     lines.append(el("li", (running.count === 1 ? "1 running sandbox" : running.count + " running sandboxes") + " · " + providers.map(p => p.replace(" (OpenSandbox)", "")).join(", ")));
   }
-  for (const plan of plans) {
-    addMark(plan.cloud || "kubernetes");
-    const kind = plan.preset === "custom" ? "Custom" : "OpenWork";
-    lines.append(el("li", `${kind} plan saved · ${plan.cloud ? providerNames[plan.cloud] + " selected" : "Existing cluster selected"}`));
+  // What the plans take to run, in a line: their services and their compute.
+  const where = plan => plan.cloud ? providerNames[plan.cloud] : "Existing cluster";
+  const needs = [...new Set(plans.flatMap(plan => (plan.outline?.parts || []).filter(p => !p.off && p.id !== "sandboxes").map(p => p.id === "compute" ? p.state : p.title)))];
+  plans.forEach(plan => addMark(plan.cloud || "kubernetes"));
+  if (plans.length === 1) {
+    lines.append(el("li", `${plans[0].preset === "custom" ? "Custom" : "OpenWork"} plan saved · ${where(plans[0])} selected`));
+  } else if (plans.length) {
+    lines.append(el("li", `${plans.length} plans saved · ${[...new Set(plans.map(where))].join(", ")}`));
   }
+  if (needs.length) lines.append(el("li", needs.join(" · ")));
   if (!lines.childElementCount) lines.append(el("li", activity ? "Nothing here yet" : "No saved plans · sandbox activity unavailable"));
   const top = el("div", "", "project-card-top");
   top.append(el("h3", project.name), marks);
@@ -291,6 +296,8 @@ export function mountHome(root, describe) {
         read = await readProjects(s);
         if (current !== run) return;
         projBody.replaceChildren(read.projects.length ? projectGrid(read) : firstProject(s));
+        // The invitation carries the button when there is nothing else to show.
+        if (!read.projects.length) create.hidden = true;
       } catch {
         projBody.replaceChildren(el("p", "Couldn’t read projects. Refresh to try again.", "ph-note"));
       }
