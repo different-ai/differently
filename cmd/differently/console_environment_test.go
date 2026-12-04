@@ -457,3 +457,88 @@ func TestProjectEnvironmentSaveChecksCurrentConnection(t *testing.T) {
 		t.Fatalf("unavailable project received %d", code)
 	}
 }
+
+func TestSavedEnvironmentReadsThePublishedChartsOwnDescription(t *testing.T) {
+	isolate(t)
+	t.Setenv(homeEnv, t.TempDir())
+	file := filepath.Join(t.TempDir(), manifest.FileName)
+	setup := `version: 2
+installation: team-ow
+stacks:
+  openwork:
+    release: oci://ghcr.io/different-ai/charts/openwork-ee
+    version: 0.18.77
+    context: kind-team
+    namespace: team-ow
+    profile: evaluation
+    parts: [gateway, runner, workbot, computers]
+    needs:
+      sandboxes: {organization: openwork, project: workbot, template: workbot-computer, url: https://sandbox.example.test}
+    inputs:
+      address: team.example.test
+      adminEmail: owner@example.test
+      runnerModel: gwm_01j0000000000000000000000a_01j0000000000000000000000b_01j0000000000000000000000c
+      runnerModelProtocol: anthropic
+      openworkOrganization: org_demo
+`
+	if err := os.WriteFile(file, []byte(setup), 0600); err != nil {
+		t.Fatal(err)
+	}
+	app := func() *planPart {
+		p := describeSaved(file)
+		if p == nil || p.Address != "team.example.test" || !p.Computers || p.Context != "kind-team" || p.Version != "0.18.77" {
+			t.Fatalf("not recognised: %+v", p)
+		}
+		for i := range p.Outline.Parts {
+			if p.Outline.Parts[i].ID == "app" {
+				return &p.Outline.Parts[i]
+			}
+		}
+		t.Fatal("no app part")
+		return nil
+	}
+	// Before diff pulls the chart, the plan is recognised and described plainly.
+	if got := app().Summary; strings.Contains(got, "Workbot") {
+		t.Fatal(got)
+	}
+
+	m, err := manifest.Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, into, err := stackChartCache(file, "openwork", m.Stacks["openwork"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	pulled := filepath.Join(into, "openwork-ee")
+	if err := os.MkdirAll(pulled, 0700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(version string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(pulled, "Chart.yaml"), []byte("name: openwork-ee\nversion: "+version+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(pulled, "stack.yaml"), mustRead(t, "../../examples/stacks/openwork/stack.yaml"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// A pulled chart that is another release is not read.
+	write("0.18.76")
+	if got := app().Summary; strings.Contains(got, "Workbot") {
+		t.Fatal(got)
+	}
+	// The release the file names is: its own stack.yaml describes the plan.
+	write("0.18.77")
+	if got := app().Summary; !strings.Contains(got, "the runner that starts Workbot computers") || !strings.Contains(got, "https://team.example.test") {
+		t.Fatal(got)
+	}
+
+	// A description beside the file is not the published chart's.
+	if err := os.WriteFile(file, []byte(strings.Replace(setup, "    version: 0.18.77\n", "    version: 0.18.77\n    description: ./other.yaml\n", 1)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if p := savedEnvironment(file); p != nil {
+		t.Fatalf("recognised a plan with another description: %+v", p)
+	}
+}
