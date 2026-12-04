@@ -26,6 +26,7 @@ export const nav: NavGroup[] = [
 ];
 
 export const footerNav: NavItem[] = [
+  { id: 'browser-help', label: 'Browser assistance', href: 'https://different-ai.github.io/differently/docs/guides/console/#browser-assistance', icon: 'book' },
   { id: 'docs', label: 'Docs', href: 'https://different-ai.github.io/differently/docs/', icon: 'book' },
   { id: 'settings', label: 'Settings', href: 'settings/', icon: 'settings' },
 ];

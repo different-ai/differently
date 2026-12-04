@@ -96,6 +96,30 @@ Auth plugin, move users to Postgres with a Better Auth database adapter, or
 replace the email allowlist with your own rule. See the
 [Better Auth documentation](https://www.better-auth.com/docs) for the options.
 
+## Browser assistance
+
+Open the screen you want help with and give your browser agent access to that tab.
+For example, on **Usage**, ask “Which project used the most CPU-hours over the last seven days?”
+Select **Last 7 days** and **Project** on the page. An agent with WebMCP support can
+discover these read-only tools in the local console, built-in dashboard and hosted console.
+
+| Tool | What the agent can read |
+| --- | --- |
+| `differently_current_view` | The current screen and its navigation, including the step on local setup, launch and demo pages. |
+| `differently_status` | The latest Summary reading, including service readiness, visible pools, placement, occupied slots and running sandboxes. Use **Refresh** for a new reading. |
+| `differently_usage` | The Usage screen’s selected period and grouping, total resource-hours and estimated cost, and per-group figures. |
+
+The last two tools read the report already displayed under your current access.
+They return the time of the reading, up to 50 pool or group rows, and the full
+count. The usage total covers all groups. A missing cost or slot reading is
+reported as unknown. Changing the screen or filters changes what the agent sees.
+Tool results omit credential fields, connection addresses, form values and raw
+error messages.
+
+The browser supplies the [WebMCP API](https://webmachinelearning.github.io/webmcp/).
+Use HTTPS or loopback and a browser and agent that support it. If the browser
+does not expose the API, you can still use every screen directly.
+
 ## Reading capacity and usage
 
 The installation summary shows pool health and occupied slots from the latest inventory.

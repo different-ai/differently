@@ -31,6 +31,10 @@ terminal. For a visual walkthrough, ask it to open the local console with
 `differently console`. It opens in your browser and shows the installation
 and its pools. The [quickstart](quickstart.md) covers the local example.
 
+For help with a screen already open, give a WebMCP-capable browser agent access
+to that tab and ask “What does this screen show?” On Summary or Usage it can
+also explain the current readings. See [Browser assistance](../../console/README.md#browser-assistance).
+
 ## If you are an agent
 
 Do the one task below that matches what you were asked. Run the commands as

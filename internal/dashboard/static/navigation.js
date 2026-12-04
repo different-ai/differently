@@ -49,7 +49,7 @@ export function createNavigation(local) {
       menu.innerHTML = navigationGroups(local, scopes).map(({label, items}) =>
         `<div class="nav-group">${label ? `<div class="nav-label">${label}</div>` : ""}
         ${items.map(({id, title, glyph, href}) => `<a data-page="${id}" href="${href}"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="${sprite}#${glyph}"></use></svg>${title}</a>`).join("")}</div>`
-      ).join("");
+      ).join("") + '<div class="nav-group"><a href="https://different-ai.github.io/differently/docs/guides/console/#browser-assistance" target="_blank" rel="noreferrer">Browser assistance</a></div>';
       nav.hidden = toggle.hidden = false;
     },
     select(id) {

@@ -4,6 +4,9 @@ import { launchWizard } from "./launch.js";
 import { cloudAdmin } from "./cloud.js";
 import { installationPage } from "./installation.js";
 import { stacksPage } from "./stacks.js";
+import { registerScreenTools } from "/dashboard/webmcp.js";
+
+registerScreenTools(document, "Local console");
 const navigation = createNavigation(true);
 let page = "summary";
 const $ = (s) => document.querySelector(s);

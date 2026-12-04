@@ -1,4 +1,6 @@
 // The hosted console and the two packaged consoles read the same usage report.
+import { screenReadings, usageReading } from "./webmcp.js";
+
 export const escape = value => String(value ?? "").replace(/[&<>"']/g, c =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 });
@@ -99,13 +101,20 @@ export function mountUsage(root, getReport, initialHours = 720) {
   let revision = 0;
   async function load() {
     const request = ++revision;
+    const periodHours = Number(period.value);
+    const groupBy = group.value;
+    screenReadings.set(results, {state: "loading", periodHours, groupBy});
     results.textContent = "Reading usage…";
     try {
-      const from = new Date(Date.now() - Number(period.value) * 3600000);
-      const report = await getReport(from, group.value);
-      if (revision === request) results.innerHTML = usageBreakdown(report);
+      const from = new Date(Date.now() - periodHours * 3600000);
+      const report = await getReport(from, groupBy);
+      if (revision !== request) return;
+      results.innerHTML = usageBreakdown(report);
+      screenReadings.set(results, usageReading(report, periodHours, groupBy, Date.now()));
     } catch {
-      if (revision === request) results.textContent = "Could not read usage. Check your connection and usage permission.";
+      if (revision !== request) return;
+      screenReadings.set(results, {state: "unavailable", periodHours, groupBy});
+      results.textContent = "Could not read usage. Check your connection and usage permission.";
     }
   }
   period.addEventListener("change", load);
