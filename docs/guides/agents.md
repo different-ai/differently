@@ -18,8 +18,9 @@ open the local console, and guide me through setup.
 
 The agent installs the CLI and server, then opens the management console on
 your machine. You can explore the console before connecting an installation.
-On builds with the install wizard, the agent can open it for a new deployment.
-You choose where to deploy and review any changes before applying them.
+On **Start here**, try a sandbox, inspect your cloud tools or create a setup
+file. Discovery reads through the cloud CLIs you already use. You can preview
+cluster Terraform files or export a Helm configuration before deciding to deploy.
 
 Other things you can ask for the same way: "add Differently to this
 project", "deploy Differently on this VM", or "explain what Differently
@@ -83,14 +84,28 @@ Nothing to ask first. Works on macOS and Linux (on Windows, use WSL).
    https://github.com/different-ai/differently && cd differently && make
    build`, then use `./bin/differently` and `./bin/differently-server`.
 
-2. Open the interface on the person's machine and keep the command running.
-   If they are setting up a new deployment and `differently setup --help`
-   lists an `install` subcommand, run `differently setup install` to open the
-   [install wizard](install-wizard.md). Otherwise run `differently console`
-   to open the local console. Check that the command starts a
-   loopback session and that the browser shows the setup or management screen.
-   Explain the first choice shown. Continue to Task C if the person asks to
-   deploy.
+2. On the person's machine, run the following command in a terminal session
+   that will stay open. It picks a free loopback port and opens **Start here**
+   in the browser, including when the CLI already has a setup file.
+
+   ```bash
+   differently console --start --port 0
+   ```
+
+   If the installed version's `differently console --help` lacks `--start`,
+   use `differently console --port 0`. When you control a local browser and the
+   default opener is unavailable, add `--no-open` and load the exact session
+   link printed by that running process in the local browser. Keep the token
+   out of chat. Verify the console page loads before telling the person it is
+   open. A session on a remote agent's machine cannot open the person's local
+   browser.
+
+3. Guide the person to the option they asked for. **Try a sandbox** lets them
+   review placement before starting one. **Discover what you can run** reads
+   signed-in CLI contexts and shows possible next steps. **Create or open a
+   setup file** lets them preview cluster Terraform. **Set up providers** opens
+   the [install wizard](install-wizard.md) to review or export Helm configuration.
+   Opening the console or exploring these options does not authorize a deployment.
 
 #### Optional: run a first sandbox locally
 

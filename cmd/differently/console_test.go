@@ -291,6 +291,19 @@ func TestLocalConsoleWithoutAServer(t *testing.T) {
 	}
 }
 
+func TestConsoleStartLink(t *testing.T) {
+	a, base := startLocalConsole(t, settings{URL: "http://127.0.0.1:1"})
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := client.Get(base + "/?token=" + a.token + "&wizard=start")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusSeeOther || res.Header.Get("Location") != "/#start" {
+		t.Fatalf("start link redirected to %q, status %d", res.Header.Get("Location"), res.StatusCode)
+	}
+}
+
 func TestConsoleCommandPrintsItsAddressAndStops(t *testing.T) {
 	fakeTools(t, nil, nil)
 	t.Setenv("DIFFERENTLY_URL", "http://127.0.0.1:1")

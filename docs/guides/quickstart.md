@@ -67,6 +67,13 @@ demos and set up real providers. Dev mode creates one organization
 (`org_default`) with one project (`prj_default`) and keeps everything in
 memory, so stopping the console clears it.
 
+With no setup file, the local console opens on **Start here**. To revisit it,
+use `differently console --start`. **Try a sandbox** takes you to pool selection
+and a resource review. **Discover what you can run** uses your local cloud
+sign-ins for a read-only inventory. **Create or open a setup file** lets you
+preview cluster Terraform. **Set up providers** lets you review and export a
+Helm configuration. Cloud provisioning is a separate action.
+
 To keep a server running on its own, for other terminals, the SDKs or
 `differently run --keep`, start it yourself and leave it running:
 
@@ -122,7 +129,7 @@ When you move past a trial, `differently init ~/code/my-infra` writes one
 [setup file](installation.md), `differently.yaml`: the clusters and the
 server setup, in one file or split into a folder, with credential references only, so it is safe to
 commit. `differently open PATH` picks up an existing one, and `differently
-console` offers both on its first screen.
+console` offers both under **Installation**.
 
 ## A longer tour
 

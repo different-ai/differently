@@ -280,10 +280,13 @@ func newRoot() *cobra.Command {
 		Short: "Differently: your infrastructure, your rules, one API",
 		Long: `Use Differently from the terminal or open the local console in your browser.
 
+  differently console --start   Open the guided setup in your browser
+  differently run -- echo hello  Run a first command in a short-lived sandbox
+  differently discover          See what your signed-in tools can reach (read-only)
   differently doctor            Check the server, your credentials and the tools it needs
   differently console -o json   Read service health and pools in the terminal
+  differently cloud render      Write cluster Terraform files locally for review
   differently setup --help      Find Helm, provider and storage setup commands
-  differently console           Open the local console to review and manage it
 
 End-to-end instructions for you or your agent:
 https://different-ai.github.io/differently/agents.txt`,

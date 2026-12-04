@@ -203,6 +203,29 @@ func (a *localConsole) installationRoutes(mux *http.ServeMux) {
 		a.installationMu.Unlock()
 		writeLocalJSON(w, a.installationState())
 	})
+	// Preview the same text cloud render would write, entirely in memory.
+	mux.HandleFunc("GET /local/installation/terraform", func(w http.ResponseWriter, _ *http.Request) {
+		p := a.currentInstallation()
+		if p == nil {
+			refuseJSON(w, http.StatusConflict, "open an installation to preview its Terraform files")
+			return
+		}
+		f, source, err := loadInfra(p.File, io.Discard)
+		if err != nil {
+			refuseJSON(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		files, _, err := renderInfra(f, source, "")
+		if err != nil {
+			refuseJSON(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		contents := make(map[string]string, len(files))
+		for path, data := range files {
+			contents[filepath.ToSlash(path)] = string(data)
+		}
+		writeLocalJSON(w, map[string]any{"file": p.File, "files": contents})
+	})
 	// The installation's infrastructure section: its targets, or why it cannot be
 	// used. It touches no cloud; differently cloud diff
 	// does that.

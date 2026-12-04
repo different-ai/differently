@@ -698,7 +698,7 @@ and never replaces a file without --force.`,
 			if res.Installation.Managed {
 				fmt.Fprintln(out, "This managed copy is not under version control; differently installation move DIR puts it in a folder of your own.")
 			}
-			fmt.Fprintln(out, "Next: add targets, then differently cloud diff.")
+			fmt.Fprintln(out, "From the setup folder, add or review your targets, then run differently cloud render to inspect the Terraform files. Rendering does not deploy them.")
 			return nil
 		},
 	}

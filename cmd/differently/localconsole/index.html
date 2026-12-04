@@ -18,7 +18,23 @@
 </aside>
 <main>
   <p class="crumb">Local console <span aria-hidden="true">/</span> <strong id="place">Summary</strong></p>
-  <section id="summary"></section>
+  <section id="start" aria-labelledby="start-title" hidden>
+    <h1 id="start-title">Start here</h1>
+    <p class="start-intro">Differently gives your applications one API to run sandboxes on the machines and providers you choose.</p>
+    <div class="start-trial">
+      <h2>Run your first sandbox</h2>
+      <p>Pick an execution pool, review the resources and start a sandbox. On a fresh install, the local dev pool runs trusted commands on your machine without isolation.</p>
+      <a class="start-action" href="#launch">Try a sandbox <span aria-hidden="true">→</span></a>
+      <p class="start-cli">From a terminal <code>differently run -- echo hello</code></p>
+    </div>
+    <h2>Set up your environment</h2>
+    <ul class="start-options">
+      <li><a href="#machine">Discover what you can run</a><p>Read the tools, accounts and clusters visible through your existing CLI sign-ins. Discovery makes no cloud changes.</p></li>
+      <li><a href="#installation">Create or open a setup file</a><p>Describe your cluster targets in <code>differently.yaml</code> and preview the generated Terraform. You choose when to apply it.</p></li>
+      <li><a href="/install.html">Set up providers</a><p>Choose where the API lives and where sandboxes run. Review the Helm configuration, then export it or deploy it.</p></li>
+    </ul>
+  </section>
+  <section id="summary" hidden></section>
   <section id="launch" hidden>
     <h1>Launch sandbox</h1>
     <ol class="launch-steps" aria-label="Launch progress"><li>Environment</li><li>Configuration</li><li>Review</li><li>Connect</li></ol>
@@ -52,7 +68,7 @@
 
   </section>
   <section id="cloud" class="cloud-page" hidden>
-    <div class="ds-header"><div><h1>Cloud resources</h1><p>Infrastructure visible through your Azure, AWS and Google Cloud sign-ins.</p></div>
+    <div class="ds-header"><div><h1>Cloud resources</h1><p>Read-only inventory from your Azure, AWS and Google Cloud CLI sign-ins. Scanning leaves your resources unchanged.</p></div>
       <button type="button" class="ds-refresh" id="cloud-scan">Refresh inventory</button></div>
     <p class="cloud-time" id="cloud-status" role="status"></p>
     <div id="inventory"></div>
@@ -93,7 +109,7 @@
   </section>
   <section id="machine" hidden>
   <h1>This machine</h1>
-  <p class="tag">What your own cloud tools can reach, read through their sign-ins. Nothing here was changed.</p>
+  <p class="tag">Discovery reads through your existing CLI sign-ins to find tools and possible deployment targets. It does not provision resources.</p>
   <button type="button" id="refresh-machine">Look again</button>
   <section id="tools"><p class="tag">Looking at your tools…</p></section>
 
@@ -107,6 +123,7 @@
   <h2>Possible from here</h2>
   <section id="possible"></section>
 
+  <p><a href="#installation">Create or open a setup file</a> to preview Terraform for your cluster targets.</p>
   <details id="commands-box" hidden><summary class="tag">Commands that were run (all read-only)</summary><pre id="commands"></pre></details>
   </section>
 </main>

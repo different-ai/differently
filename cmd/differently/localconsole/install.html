@@ -160,9 +160,10 @@
             applications reach its API and where their sandboxes run.
           </p>
         </div>
-        <button id="refresh" class="ds-refresh" type="button">Refresh connections</button>
+        <button id="refresh" class="ds-refresh" type="button" aria-describedby="connection-note">Refresh connections</button>
       </div>
       <form id="install-form">
+        <p id="connection-note" class="ds-caption">Checking connections reads your signed-in cloud accounts and clusters. Creating resources or installing software requires a separate action.</p>
         <label class="name"
           >Deployment name
           <input

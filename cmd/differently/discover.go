@@ -430,7 +430,9 @@ setups are possible from here.
 
 It needs no Differently server and changes nothing: every command it runs
 only reads, through each tool's own session, and --show-commands lists them.
-Today it lists GKE clusters in gcloud's current project, EKS clusters in the
+To preview the cluster infrastructure for a setup file, use differently cloud
+render from its folder. This writes local Terraform files without deploying them.
+Discovery lists GKE clusters in gcloud's current project, EKS clusters in the
 AWS CLI's current account and region, kubectl's contexts, the sandbox
 runtimes on the current context and the local Docker daemon.`,
 		Args: cobra.NoArgs,

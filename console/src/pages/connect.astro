@@ -11,7 +11,16 @@ import Bare from '../layouts/Bare.astro';
     <div class="notice bad" id="error" hidden></div>
     <button class="btn primary" type="submit">Connect</button>
   </form>
+  <details class="first-setup">
+    <summary>Setting up Differently for the first time?</summary>
+    <p>Run <code>differently console --start</code> on the machine with your cloud tools. The local console walks you through trying a sandbox, discovering resources and reviewing your setup.</p>
+  </details>
 </Bare>
+<style>
+  .first-setup { margin-top: 22px; color: var(--muted); font-size: 14px; }
+  .first-setup summary { cursor: pointer; }
+  .first-setup p { margin: 8px 0 0; }
+</style>
 <script>
   import { base, client, mode, saveConnection, serverURL } from '../lib/connection';
   import { message } from '../lib/ui';
