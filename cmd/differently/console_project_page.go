@@ -147,6 +147,7 @@ type pageCosts struct {
 	Note         string            `json:"note"`
 }
 
+// pageEnvironment is where the project runs: one plan, one place.
 type pageEnvironment struct {
 	Name     string `json:"name"`
 	Title    string `json:"title"`
@@ -154,11 +155,26 @@ type pageEnvironment struct {
 	Provider string `json:"provider"`
 	File     string `json:"file"`
 	Next     string `json:"next"`
+	Preset   string `json:"preset,omitempty"`
+	// Line says where it runs in one line, and whether it is deployed there.
+	Line string `json:"line,omitempty"`
+	// Locked is true once anything exists there: moving it is a new project.
+	Locked    bool   `json:"locked"`
+	LockedWhy string `json:"lockedWhy,omitempty"`
+	Cloud     string `json:"cloud,omitempty"`
+	Account   string `json:"account,omitempty"`
+	Location  string `json:"location,omitempty"`
+	Cluster   string `json:"cluster,omitempty"`
+	Context   string `json:"context,omitempty"`
+	Namespace string `json:"namespace,omitempty"`
 }
 
 type projectPage struct {
-	Environments []pageEnvironment `json:"environments"`
-	Environment  *pageEnvironment  `json:"environment,omitempty"`
+	Environment *pageEnvironment `json:"environment,omitempty"`
+	// Others are plans saved for the project before a project had one
+	// environment. The page does not read them.
+	Others  []pageEnvironment `json:"others"`
+	Pending *pagePending      `json:"pending,omitempty"`
 	// Summary says what the project is for, from the setup file.
 	Summary    string          `json:"summary,omitempty"`
 	Components []pageComponent `json:"components"`
@@ -648,6 +664,8 @@ type activityEvent struct {
 	// Parts is the plan as it stood: at a plan event, and when a deployment
 	// was first seen.
 	Parts []snapshotPart `json:"parts,omitempty"`
+	// Settings are the setup file's settings when the event was recorded.
+	Settings map[string]string `json:"settings,omitempty"`
 }
 
 func readActivity(file string) []activityEvent {
@@ -726,7 +744,7 @@ func helmOutcome(status string) string {
 // recordActivity adds what is new since the last look: a plan that differs
 // from the one last recorded, revisions Helm has that the record does not,
 // and a release that is gone. It returns the whole record, oldest first.
-func (a *localConsole) recordActivity(p environmentPlan, parts []snapshotPart, st pageStatus) []activityEvent {
+func (a *localConsole) recordActivity(p environmentPlan, parts []snapshotPart, settings map[string]string, st pageStatus) []activityEvent {
 	a.activityMu.Lock()
 	defer a.activityMu.Unlock()
 	events := readActivity(p.File)
@@ -746,15 +764,18 @@ func (a *localConsole) recordActivity(p environmentPlan, parts []snapshotPart, s
 			saved = fi.ModTime()
 		}
 	}
-	var lastPlan []snapshotPart
+	var lastPlan, lastDeployed *activityEvent
 	deployments := map[string]bool{}
 	released := false
-	for _, e := range events {
+	for i, e := range events {
 		switch e.Kind {
 		case "plan":
-			lastPlan = e.Parts
+			lastPlan = &events[i]
 		case "deployment":
 			deployments[fmt.Sprintf("%d %s", e.Revision, e.Outcome)] = true
+			if e.Outcome == "deployed" {
+				lastDeployed = &events[i]
+			}
 			released = true
 		case "removal":
 			released = false
@@ -764,11 +785,13 @@ func (a *localConsole) recordActivity(p environmentPlan, parts []snapshotPart, s
 	if p.Outline != nil {
 		where = p.Outline.Title + " · " + p.Outline.Where
 	}
-	switch changes := planChanges(lastPlan, parts); {
+	switch {
 	case lastPlan == nil:
-		add = append(add, activityEvent{At: at(saved), Kind: "plan", Source: "Setup file", Title: "Plan saved", Detail: where, Parts: parts})
-	case len(changes) > 0:
-		add = append(add, activityEvent{At: at(saved), Kind: "plan", Source: "Setup file", Title: "Plan changed", Changes: changes, Parts: parts})
+		add = append(add, activityEvent{At: at(saved), Kind: "plan", Source: "Setup file", Title: "Plan saved", Detail: where, Parts: parts, Settings: settings})
+	default:
+		if changes := updateChanges(lastPlan, parts, settings); len(changes) > 0 {
+			add = append(add, activityEvent{At: at(saved), Kind: "plan", Source: "Setup file", Title: "Plan changed", Changes: changes, Parts: parts, Settings: settings})
+		}
 	}
 	// Oldest first, so the record reads in the order things happened.
 	for i := len(st.Revisions) - 1; i >= 0; i-- {
@@ -781,8 +804,17 @@ func (a *localConsole) recordActivity(p environmentPlan, parts []snapshotPart, s
 		if r.Revision > 1 {
 			title = map[string]string{"deployed": "Updated", "failed": "Update failed", "in-progress": "Update started"}[outcome]
 		}
+		// What this revision changed: the plan as first seen with it, against
+		// the plan of the last revision that deployed.
+		var changes []activityChange
+		if lastDeployed != nil {
+			changes = updateChanges(lastDeployed, parts, settings)
+		}
 		add = append(add, activityEvent{At: at(r.Updated), Kind: "deployment", Source: "Helm", Title: fmt.Sprintf("%s · revision %d", title, r.Revision),
-			Detail: r.Description, Revision: r.Revision, Outcome: outcome, Parts: parts})
+			Detail: r.Description, Revision: r.Revision, Outcome: outcome, Changes: changes, Parts: parts, Settings: settings})
+		if outcome == "deployed" {
+			lastDeployed = &add[len(add)-1]
+		}
 		released = true
 	}
 	if released && st.Deployment == "none" {
@@ -812,34 +844,21 @@ func (a *localConsole) projectPlans(ctx context.Context, project string) []saved
 	return out
 }
 
-func (a *localConsole) projectPage(ctx context.Context, project, environment string) projectPage {
-	page := projectPage{Environments: []pageEnvironment{}, Components: []pageComponent{}, Activity: []activityEvent{}}
-	var selected *savedPlan
-	plans := a.projectPlans(ctx, project)
-	for i, plan := range plans {
-		env := pageEnvironment{Name: plan.Name, File: plan.File}
-		if o := plan.Outline; o != nil {
-			env.Title, env.Where, env.Provider, env.Next = o.Title, o.Where, o.Provider, o.Next
-		}
-		page.Environments = append(page.Environments, env)
-		if plan.Name == environment || selected == nil {
-			selected = &plans[i]
-			page.Environment = &page.Environments[i]
-		}
+func (a *localConsole) projectPage(ctx context.Context, project string) projectPage {
+	page := projectPage{Others: []pageEnvironment{}, Components: []pageComponent{}, Activity: []activityEvent{}}
+	selected, others := a.projectEnvironment(ctx, project)
+	for _, plan := range others {
+		page.Others = append(page.Others, environmentOf(plan))
 	}
 	if selected == nil || selected.Outline == nil {
 		return page
 	}
+	env := environmentOf(*selected)
+	page.Environment = &env
 	p := selected.environmentPlan
 	m, err := manifest.Load(p.File)
 	if err != nil {
 		return page
-	}
-	// Reallocated above: point at the kept copy.
-	for i := range page.Environments {
-		if page.Environments[i].Name == selected.Name {
-			page.Environment = &page.Environments[i]
-		}
 	}
 	page.Summary = planSummary(p.Outline)
 	infra, target := planTarget(m, p)
@@ -888,8 +907,11 @@ func (a *localConsole) projectPage(ctx context.Context, project, environment str
 		page.Components = append(page.Components, c)
 		rows = append(rows, costRow{ID: part.ID, Title: part.Title, Proposed: cost})
 	}
-	events := a.recordActivity(p, snapshot, st)
+	settings := planSettings(m, p)
+	events := a.recordActivity(p, snapshot, settings, st)
 	page.Status = &st
+	env.Locked, env.LockedWhy = environmentLocked(p, st, events)
+	env.Line = environmentLine(env, p, st)
 
 	costs := pageCosts{Rows: rows, Alternatives: []costAlternative{},
 		Note: "Estimates use public on-demand reference rates for one reference region per cloud, 730 hours a month. Discounts, tax, network traffic and usage-based charges are not included."}
@@ -953,6 +975,7 @@ func (a *localConsole) projectPage(ctx context.Context, project, environment str
 		}
 	}
 	page.Costs = &costs
+	page.Pending = pendingChanges(st, events, snapshot, settings, costs.Difference)
 
 	// Newest first, and without the plan snapshots the record keeps.
 	ordered := byTime(events)
@@ -1106,19 +1129,19 @@ func (a *localConsole) projectPageRoutes(mux *http.ServeMux) {
 		q := r.URL.Query()
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
-		writeLocalJSON(w, a.projectPage(ctx, q.Get("project"), q.Get("environment")))
+		writeLocalJSON(w, a.projectPage(ctx, q.Get("project")))
 	})
-	// Only an environment the project owns can be read: the page names it,
-	// and the file comes from the server's own list.
+	// Only the project's own environment can be read: the file comes from
+	// the server's own list.
 	mux.HandleFunc("GET /local/projects/evidence", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		plans := a.projectPlans(r.Context(), q.Get("project"))
-		at := slices.IndexFunc(plans, func(p savedPlan) bool { return p.Name == q.Get("environment") })
-		if at < 0 {
-			refuseJSON(w, http.StatusNotFound, "this environment is no longer saved for the project. Refresh the project")
+		plan, _ := a.projectEnvironment(r.Context(), q.Get("project"))
+		if plan == nil {
+			refuseJSON(w, http.StatusNotFound, "this project has no environment saved on this machine. Refresh the project")
 			return
 		}
 		revision, _ := strconv.Atoi(q.Get("revision"))
-		writeLocalJSON(w, a.planEvidence(r.Context(), plans[at].environmentPlan, q.Get("component"), revision))
+		writeLocalJSON(w, a.planEvidence(r.Context(), plan.environmentPlan, q.Get("component"), revision))
 	})
+	a.projectUpdateRoutes(mux)
 }
