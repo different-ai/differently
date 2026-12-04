@@ -113,6 +113,7 @@ function navigate() {
   const pages = { summary: "Summary", launch: "Launch sandbox", installation: "Installation", stacks: "Stacks", "setup-file": "Setup file", machine: "This machine", cloud: "Cloud resources", "cloud-secrets": "Cloud secrets" };
   const hash = location.hash.slice(1);
   page = Object.hasOwn(pages, hash) ? hash : "summary";
+  $("#place").dataset.page = page;
   $("#place").textContent = pages[page];
   for (const id of Object.keys(pages)) {
     $("#" + id).hidden = id !== page;

@@ -41,10 +41,10 @@ test('one registration follows navigation, sign-in, denied routes and pending re
   assert.equal((await read('usage')).state, 'unavailable');
   nodes.delete('[aria-current="page"][data-page]');
   assert.equal((await read('current_view')).state, 'unavailable');
-  assert.equal((await read('usage')).state, 'off_view');
+  assert.equal((await read('usage')).state, 'unavailable');
   nodes.get('#login').hidden = false;
   assert.equal((await read('current_view')).state, 'signed_out');
-  assert.equal((await read('status')).state, 'off_view');
+  assert.equal((await read('status')).state, 'signed_out');
 });
 
 test('registration tolerates unsupported browsers and rejected registration', async () => {
@@ -110,4 +110,15 @@ test('an old usage request cannot replace the reading for the selected filters',
   await third;
   assert.equal(screenReadings.get(results).total.sandboxes, 0);
   assert.equal(screenReadings.get(results).groupBy, 'project');
+});
+
+test('a local deep link identifies the visible wizard even when its menu entry is absent', async () => {
+  const {doc, tools, nodes} = dashboard();
+  nodes.delete('[aria-current="page"][data-page]');
+  nodes.set('#place[data-page]', {dataset: {page: 'launch'}, textContent: 'Launch sandbox'});
+  nodes.set('.launch-steps [aria-current="step"]', {textContent: 'Review'});
+  await registerScreenTools(doc, 'Local console');
+  const view = await tools.get('differently_current_view').execute({});
+  assert.equal(view.title, 'Launch sandbox');
+  assert.equal(view.step, 'Review');
 });

@@ -54,7 +54,8 @@ export function usageReading(report, periodHours, groupBy, at) {
 }
 
 function currentView(doc, surface) {
-  const active = doc.querySelector('[aria-current="page"][data-page]');
+  const active = doc.querySelector('[aria-current="page"][data-page]') ||
+    (surface === "Local console" && doc.querySelector("#place[data-page]"));
   const entry = doc.querySelector("[data-webmcp-entry]")?.dataset.webmcpEntry;
   if (entry || doc.querySelector("#login")?.hidden === false) {
     return {surface, state: "signed_out", title: entry || "Sign in"};
@@ -90,13 +91,15 @@ export async function registerScreenTools(doc, surface) {
     if (typeof context?.registerTool !== "function") return;
     const view = () => currentView(doc, surface);
     const reading = (page, title, selector) => {
-      if (view().page !== page) return {state: "off_view", open: title};
+      const current = view();
+      if (current.state !== "ready") return {state: current.state};
+      if (current.page !== page) return {state: "off_view", open: title};
       return screenReadings.get(doc.querySelector(selector)) ?? {state: "loading"};
     };
     const tools = [
       ["current_view", "Describe the current Differently screen, wizard step and visible navigation.", view],
-      ["status", "Read the service and pool status last displayed on Summary. Refresh Summary for a new reading.", () => reading("summary", "Summary", ".ds-results")],
-      ["usage", "Read runtime and cost for the period and grouping selected on the Usage screen.", () => reading("usage", "Usage", ".ds-usage-results")],
+      ["status", "Read service status and up to 50 visible pools from the latest Summary reading. Refresh Summary for a new reading.", () => reading("summary", "Summary", ".ds-results")],
+      ["usage", "Read total and per-group usage for records overlapping the selected period on Usage. Figures cover their full recorded runtime. Includes up to 50 groups.", () => reading("usage", "Usage", ".ds-usage-results")],
     ];
     await Promise.all(tools.map(([name, description, execute]) => context.registerTool({
       name: "differently_" + name, description, execute,

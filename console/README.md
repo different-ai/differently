@@ -99,8 +99,8 @@ replace the email allowlist with your own rule. See the
 ## Browser assistance
 
 Open the screen you want help with and give your browser agent access to that tab.
-For example, on **Usage**, ask “Which project used the most CPU-hours over the last seven days?”
-Select **Last 7 days** and **Project** on the page. An agent with WebMCP support can
+For example, on **Usage**, select **Last 7 days** and **Project**, then ask
+“How much runtime is recorded for the projects in this report?” An agent with WebMCP support can
 discover these read-only tools in the local console, built-in dashboard and hosted console.
 
 | Tool | What the agent can read |
@@ -236,6 +236,21 @@ stacks into one column.
   browser still needs network access to Differently, for example over a VPN.
 
 ## Developing
+
+To check native WebMCP in a browser that exposes it, open Summary on HTTPS or
+loopback. Read the current status in that tab’s DevTools console.
+
+```js
+const context = document.modelContext;
+const tools = await context.getTools();
+const statusTool = tools.find(tool => tool.name === "differently_status");
+JSON.parse(await context.executeTool(statusTool, {}));
+```
+
+The browser performs registration, discovery and invocation. Differently’s
+callback reads the displayed report. Open another screen and repeat the check
+to see the availability change. The Node tests in
+`test/webmcp.test.mjs` exercise the callbacks with a test registry.
 
 ```bash
 npm ci
