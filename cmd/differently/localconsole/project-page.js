@@ -5,8 +5,9 @@ import { button, iconMark, link, mark, planHref, signInButton, status } from "./
 import { el, json } from "./local-dom.js";
 import { health } from "./project-health.js";
 import { projectPath } from "./routes.js";
+import { stacksEditor } from "./stacks.js";
 
-export const projectTabs = [["", "Overview"], ["deployments", "Deployments"], ["health", "Health"], ["costs", "Costs"], ["activity", "Activity & logs"]];
+export const projectTabs = [["", "Overview"], ["configuration", "Configuration"], ["deployments", "Deployments"], ["health", "Health"], ["costs", "Costs"], ["activity", "Activity & logs"]];
 
 const groups = [
   ["apps", "Applications and APIs", "app"], ["sandboxes", "Sandboxes and execution pools", "sandboxes"],
@@ -128,8 +129,7 @@ function overview(page, ctx) {
 
   const section = el("section", "", "ph-section");
   const head = el("div", "", "ph-section-head");
-  const next = { infrastructure: "Review infrastructure", services: "Review services" }[env.next] || "Open configuration";
-  head.append(el("h2", "What you’re deploying"), link(st.deployment === "deployed" || st.deployment === "failed" ? "Open configuration" : next, planHref(ctx.plan), "btn-primary"));
+  head.append(el("h2", "What you’re deploying"), nextStep(page, ctx) || link("Open configuration", tabHref(ctx.project, "configuration", ctx.environment), "btn"));
   section.append(head);
   for (const [id, title, glyph] of groups) {
     const members = page.components.filter(c => c.group === id);
@@ -366,6 +366,59 @@ function activity(page, ctx) {
 
 // The page for a project with at least one environment. ctx carries the
 // project's id, the tab, the query and a function that draws the page again.
+// The one step that deploys what the plan still lacks: the cluster first,
+// then what runs on it. Nothing once it is deployed, or when the plan has
+// nothing to put on its cluster.
+function nextStep(page, ctx) {
+  const st = page.status;
+  if (st.deployment === "deployed" || st.deployment === "failed" || st.deployment === "in-progress") return null;
+  const cluster = page.environment.next === "infrastructure" && st.deployment === "unknown" && st.reason === "no-context";
+  if (cluster) return link("Review infrastructure", planHref(ctx.plan), "btn-primary");
+  if (ctx.plan.preset === "sandboxes") return null;
+  if (ctx.plan.preset === "openwork") return link("Review and deploy", tabHref(ctx.project, "configuration", ctx.environment), "btn-primary");
+  return link("Review services", planHref(ctx.plan), "btn-primary");
+}
+
+// Configuration: what this environment is set to, where that is written, and
+// the editor for its application when it has one.
+function configuration(page, ctx) {
+  const panel = el("div", "", "pp-panel");
+  const env = page.environment, plan = ctx.plan;
+  const head = el("div", "", "ph-section-head");
+  head.append(el("h2", "Configuration"));
+  const next = nextStep(page, ctx);
+  if (next && plan.preset !== "openwork") head.append(next);
+  const lead = el("p", "", "pp-note");
+  lead.append("Everything set for this environment is written in one setup file on this machine: ", el("code", env.file), ". Changing a setting changes that file; nothing is deployed until you review and apply it.");
+  panel.append(head, lead);
+
+  const set = el("dl", "", "pp-config-facts");
+  for (const c of page.components) set.append(el("dt", c.title), el("dd", c.supplyText + " · " + c.where));
+  panel.append(set);
+
+  if (plan.preset !== "openwork") {
+    const note = el("div", "", "empty-card");
+    note.append(el("h3", "No application settings"), el("p", plan.preset === "sandboxes"
+      ? "This environment came from a sandbox template: a cluster and the sandbox runtime. There is no application to configure. Its cluster is created from Review infrastructure."
+      : "This environment runs supporting services chosen when its plan was saved. To run something different, add another plan to the project."));
+    panel.append(note);
+    return panel;
+  }
+  const section = el("section", "", "ph-section");
+  const box = el("div", "", "pp-config");
+  box.append(el("p", "Opening this environment’s setup file…", "tag"));
+  section.append(el("h3", "Application settings"), note("The questions come from the application’s own chart. Review shows what Helm would change; Apply deploys it."), box);
+  panel.append(section);
+  // The editor works on the open setup file, so this environment's is opened first.
+  fetch("/local/projects/plan-open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ file: plan.file }) })
+    .then(async response => {
+      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).problem || "Could not open this environment’s setup file.");
+      if (box.isConnected) await stacksEditor(box).open();
+    })
+    .catch(e => { box.replaceChildren(el("p", e.message, "ph-note")); });
+  return panel;
+}
+
 export function projectPanels(page, ctx) {
   const view = projectTabs.some(([id]) => id === ctx.view) ? ctx.view : "";
   const nav = el("nav", "", "pp-tabs");
@@ -375,7 +428,7 @@ export function projectPanels(page, ctx) {
     if (id === view) tab.setAttribute("aria-current", "page");
     nav.append(tab);
   }
-  const panel = { "": overview, deployments, health: (page, ctx) => health(page, ctx, tabHref), costs, activity }[view](page, ctx);
+  const panel = { "": overview, configuration, deployments, health: (page, ctx) => health(page, ctx, tabHref), costs, activity }[view](page, ctx);
   return [nav, panel];
 }
 

@@ -90,7 +90,7 @@ column appears in the docs, on a screen or in the CLI's help
 | **Managed installation** | An installation whose setup file Differently keeps in its own folder because none was chosen. Not under version control until `differently installation move DIR`. | | |
 | **Server config** | What the server reads when it starts. Generated from the setup file. | A daemon's config file. | setup file |
 | **Target** | One cloud account and location that receives a cluster. | A deployment target. | environment |
-| **Stack** | An application running beside the sandboxes, such as an OpenWork installation: a group of services Differently [deploys from a chart](stacks/deploy.md), watches for health, or both. The console’s menu lists stacks under **Applications**. | A Compose or CloudFormation stack. | app, deployment |
+| **Stack** | An application running beside the sandboxes, such as an OpenWork installation: a group of services Differently [deploys from a chart](stacks/deploy.md), watches for health, or both. The local console configures a project’s stack on the project’s **Configuration** tab, and calls it an application. | A Compose or CloudFormation stack. | app, deployment |
 | **Chart** | A Helm chart: how an application for a stack is packaged. The [chart contract](stacks/chart-contract.md) is what a chart must do before Differently can deploy it. | Helm chart. | package, bundle |
 | **Description** | `stack.yaml` beside a chart's `Chart.yaml`: what the application needs, which Secret keys it reads and what an update involves. The only file in a chart that is Differently's own. | | manifest, metadata |
 | **Need** | Something an application needs from outside its own containers: a database, a cache. | A Compose `depends_on`; a service binding. | dependency, add-on |
@@ -105,6 +105,7 @@ column appears in the docs, on a screen or in the CLI's help
 | **Dashboard** | The pages built into the server. | `/dashboard/` on the server | UI |
 | **Local console** | The dashboard run by the CLI on your machine, with extra pages that use your own cloud sign-ins and your setup file. Its first page is the *installation summary*, which `differently console -o json` prints. | `differently console` | local admin, local management console, deployment summary, `differently summary` |
 | **Admin console** | The separate app with sign-in that a team opens at its own address. | `console.url` in the chart | console (alone) |
+| **Practice mode** | The local console with every cloud, cluster and tool answered by a simulation, to go through setup and deployment with nothing created or billed. What it shows is *simulated*; its files are in the *practice folder*. | `differently console --practice` | mock mode, test mode, demo mode, dry run (a dry run reads the real cloud) |
 | **Install wizard** | The guided pages that put Differently on a cloud. | `differently setup install` | setup wizard, installation wizard |
 
 ## Short forms in commands and addresses

@@ -68,6 +68,7 @@ is a 404 page.
 | `/projects` | **Projects** |
 | `/projects/new` | Project setup for a new project |
 | `/projects/{id}` | One project: **Overview**, what it is for and what deploying creates, reuses and costs |
+| `/projects/{id}/configuration` | What the selected environment is set to, and the editor for its application |
 | `/projects/{id}/deployments` | The project's releases: the last attempt, the running release and each component's readiness |
 | `/projects/{id}/health` | Whether what runs in the cluster is healthy, under strain or failing, and which component or node is the cause: CPU, memory, restarts and node conditions, read with `kubectl` |
 | `/projects/{id}/costs` | The estimate of what is deployed, of the saved plan, and the difference by component |
@@ -82,7 +83,6 @@ is a 404 page.
 | `/plans` | The plan of the open installation, or project setup when there is none |
 | `/sandboxes/new` | **Create sandbox** with no project chosen |
 | `/providers/setup` | **Set up providers**, the install wizard's pages (`?cloud=gcp`, `?provider=daytona` choose where it starts) |
-| `/stacks` | **Applications** (the setup file calls each one a stack) |
 | `/cloud`, `/cloud/secrets` | **Cloud resources**, **Cloud secrets** |
 | `/machine` | **This machine** |
 | `/settings/installation`, `/settings/setup-file` | **Installation**, **Setup file** |
@@ -97,6 +97,14 @@ from a link in another tab has none of the answers before it, so it opens at
 the earliest step that still needs one. **Create sandbox** and **Set up
 providers** keep their place when reloaded, and have one address for all of
 their steps.
+
+## Practice mode
+
+`differently console --practice` is the same console against simulated
+clouds, clusters and tools, to go through setup and deployment with nothing
+created or billed. Every page carries a banner that says so, and its files
+stay in a practice folder a normal run never reads.
+[What it simulates and what it cannot tell you](quickstart.md#practice-the-setup-without-a-cloud).
 
 ## What it does not cover yet
 

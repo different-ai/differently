@@ -39,13 +39,13 @@ type healthCluster struct {
 
 func newHealthCluster(t *testing.T, p environmentPlan, run map[string]string) *healthCluster {
 	c := &healthCluster{t: t, p: p, run: run, pods: map[string]map[string]any{}, use: map[string][2]string{},
-		ready: map[string]int{"openwork-ee-web": 2, "openwork-ee-api": 2, "openwork-database": 1, "openwork-cache": 1},
+		ready: map[string]int{"openwork-web": 2, "openwork-api": 2, "openwork-database": 1, "openwork-cache": 1},
 		nodes: map[string]map[string]any{}, nodeUse: map[string][2]string{}, answers: map[string]string{}}
 	limits := map[string]any{"requests": map[string]string{"cpu": "250m", "memory": "256Mi"}, "limits": map[string]string{"cpu": "1", "memory": "512Mi"}}
-	c.pod("openwork-ee-web-5b8d44-mm2xv", "ReplicaSet", "openwork-ee-web-5b8d44", "web", limits, "40m", "180Mi")
-	c.pod("openwork-ee-web-5b8d44-q8rtz", "ReplicaSet", "openwork-ee-web-5b8d44", "web", limits, "35m", "175Mi")
-	c.pod("openwork-ee-api-6c9f7d-x2kqp", "ReplicaSet", "openwork-ee-api-6c9f7d", "api", limits, "120m", "230Mi")
-	c.pod("openwork-ee-api-6c9f7d-y3lrq", "ReplicaSet", "openwork-ee-api-6c9f7d", "api", limits, "110m", "220Mi")
+	c.pod("openwork-web-5b8d44-mm2xv", "ReplicaSet", "openwork-web-5b8d44", "web", limits, "40m", "180Mi")
+	c.pod("openwork-web-5b8d44-q8rtz", "ReplicaSet", "openwork-web-5b8d44", "web", limits, "35m", "175Mi")
+	c.pod("openwork-api-6c9f7d-x2kqp", "ReplicaSet", "openwork-api-6c9f7d", "api", limits, "120m", "230Mi")
+	c.pod("openwork-api-6c9f7d-y3lrq", "ReplicaSet", "openwork-api-6c9f7d", "api", limits, "110m", "220Mi")
 	c.pod("openwork-database-0", "StatefulSet", "openwork-database", "mysql", map[string]any{"requests": map[string]string{"cpu": "500m", "memory": "1Gi"}, "limits": map[string]string{"memory": "2Gi"}}, "90m", "700Mi")
 	// The cache sets neither a request nor a limit.
 	c.pod("openwork-cache-7f5c9b-h4wzn", "ReplicaSet", "openwork-cache-7f5c9b", "redis", map[string]any{}, "8m", "24Mi")
@@ -92,7 +92,7 @@ func (c *healthCluster) install() {
 			"spec": map[string]int{"replicas": replicas}, "status": map[string]int{"readyReplicas": c.ready[name]}})
 		return string(data)
 	}
-	workloads := `{"items":[` + strings.Join([]string{workload("Deployment", "openwork-ee-web", "den-web", 2), workload("Deployment", "openwork-ee-api", "den-api", 2),
+	workloads := `{"items":[` + strings.Join([]string{workload("Deployment", "openwork-web", "den-web", 2), workload("Deployment", "openwork-api", "den-api", 2),
 		workload("StatefulSet", "openwork-database", "mysql", 1), workload("Deployment", "openwork-cache", "redis", 1)}, ",") + `]}`
 	var pods, nodes []any
 	var podUse, nodeUse []string
@@ -112,7 +112,7 @@ func (c *healthCluster) install() {
 	nodesJSON, _ := json.Marshal(map[string]any{"items": nodes})
 	kubectl := "kubectl --context " + c.p.Context + " "
 	answers := map[string]string{
-		c.run["contexts"]: c.p.Context, c.run["list"]: `[{"name":"openwork-ee","status":"deployed"}]`,
+		c.run["contexts"]: c.p.Context, c.run["list"]: `[{"name":"openwork","status":"deployed"}]`,
 		c.run["release"]: workloads, c.run["services"]: workloads,
 		kubectl + "-n " + c.p.Namespace + " get pods -o json":                   string(podsJSON),
 		kubectl + "-n " + c.p.Namespace + " top pods --containers --no-headers": strings.Join(podUse, "\n") + "\n",
@@ -166,7 +166,7 @@ func TestProjectHealthReadsWhatTheClusterReports(t *testing.T) {
 			app.CPU.Used != "0.305 cores" || app.CPU.Limit != "4 cores" || app.CPU.Request != "1 core" || len(app.Containers) != 4 || app.Restarts != 0 || app.Ready != 4 || app.Desired != 4 {
 			t.Fatalf("the application is four containers, added up against what they asked for: %+v", app)
 		}
-		if *app.Memory.Peak != 45 || app.Memory.PeakAt != "container api in pod openwork-ee-api-6c9f7d-x2kqp" {
+		if *app.Memory.Peak != 45 || app.Memory.PeakAt != "container api in pod openwork-api-6c9f7d-x2kqp" {
 			t.Fatalf("the container nearest its limit is named: %+v", app.Memory)
 		}
 		// A missing limit or request is said, never turned into a percentage.
@@ -195,9 +195,9 @@ func TestProjectHealthReadsWhatTheClusterReports(t *testing.T) {
 
 	t.Run("a component near its memory limit", func(t *testing.T) {
 		c := cluster()
-		c.use["openwork-ee-api-6c9f7d-x2kqp api"] = [2]string{"140m", "481Mi"}
+		c.use["openwork-api-6c9f7d-x2kqp api"] = [2]string{"140m", "481Mi"}
 		h := readHealthOf(t, a, c)
-		want := "Under strain: OpenWork server is at 94% of its memory limit: container api in pod openwork-ee-api-6c9f7d-x2kqp uses 481 MiB of 512 MiB."
+		want := "Under strain: OpenWork server is at 94% of its memory limit: container api in pod openwork-api-6c9f7d-x2kqp uses 481 MiB of 512 MiB."
 		if h.Level != "strain" || h.Verdict.Tone != "warn" || h.Verdict.Text != want || h.NextComponent != "app" || !strings.Contains(h.Next, "memory limit") {
 			t.Fatalf("verdict %q, next %q (%s)", h.Verdict.Text, h.Next, h.Level)
 		}
@@ -207,7 +207,7 @@ func TestProjectHealthReadsWhatTheClusterReports(t *testing.T) {
 		}
 		// Just under the threshold is not strain.
 		c = cluster()
-		c.use["openwork-ee-api-6c9f7d-x2kqp api"] = [2]string{"140m", "455Mi"}
+		c.use["openwork-api-6c9f7d-x2kqp api"] = [2]string{"140m", "455Mi"}
 		if h := readHealthOf(t, a, c); h.Level != "healthy" {
 			t.Fatalf("89%% of a limit is under the %d%% threshold: %+v", healthRules.NearLimit, h.Verdict)
 		}
@@ -215,11 +215,11 @@ func TestProjectHealthReadsWhatTheClusterReports(t *testing.T) {
 
 	t.Run("a component restarting after an out-of-memory kill", func(t *testing.T) {
 		c := cluster()
-		c.stopped("openwork-ee-api-6c9f7d-x2kqp", 5, "OOMKilled", 2*time.Minute, "CrashLoopBackOff")
-		delete(c.use, "openwork-ee-api-6c9f7d-x2kqp api")
-		c.ready["openwork-ee-api"] = 1
+		c.stopped("openwork-api-6c9f7d-x2kqp", 5, "OOMKilled", 2*time.Minute, "CrashLoopBackOff")
+		delete(c.use, "openwork-api-6c9f7d-x2kqp api")
+		c.ready["openwork-api"] = 1
 		h := readHealthOf(t, a, c)
-		want := "Failing: OpenWork server keeps restarting: container api in pod openwork-ee-api-6c9f7d-x2kqp has restarted 5 times since its pod started, the last time 2 minutes ago: killed for running out of memory. 1 more finding is listed below."
+		want := "Failing: OpenWork server keeps restarting: container api in pod openwork-api-6c9f7d-x2kqp has restarted 5 times since its pod started, the last time 2 minutes ago: killed for running out of memory. 1 more finding is listed below."
 		if h.Level != "failing" || h.Verdict.Tone != "bad" || h.Verdict.Text != want || h.NextComponent != "app" || !strings.Contains(h.Next, "memory limit") {
 			t.Fatalf("verdict %q, next %q (%s)", h.Verdict.Text, h.Next, h.Level)
 		}
@@ -245,17 +245,17 @@ func TestProjectHealthReadsWhatTheClusterReports(t *testing.T) {
 
 	t.Run("a pod that cannot be scheduled", func(t *testing.T) {
 		c := cluster()
-		pod := c.pods["openwork-ee-api-6c9f7d-y3lrq"]
+		pod := c.pods["openwork-api-6c9f7d-y3lrq"]
 		pod["spec"].(map[string]any)["nodeName"] = ""
 		pod["status"] = map[string]any{"phase": "Pending", "conditions": []map[string]string{{"type": "PodScheduled", "status": "False", "reason": "Unschedulable", "message": "0/2 nodes are available: 2 Insufficient memory."}}}
-		delete(c.use, "openwork-ee-api-6c9f7d-y3lrq api")
-		c.ready["openwork-ee-api"] = 1
+		delete(c.use, "openwork-api-6c9f7d-y3lrq api")
+		c.ready["openwork-api"] = 1
 		h := readHealthOf(t, a, c)
-		if h.Level != "strain" || !strings.Contains(h.Verdict.Text, "OpenWork server has a pod waiting for a node: no node has room for openwork-ee-api-6c9f7d-y3lrq. The scheduler said: 0/2 nodes are available: 2 Insufficient memory.") {
+		if h.Level != "strain" || !strings.Contains(h.Verdict.Text, "OpenWork server has a pod waiting for a node: no node has room for openwork-api-6c9f7d-y3lrq. The scheduler said: 0/2 nodes are available: 2 Insufficient memory.") {
 			t.Fatalf("verdict %q (%s)", h.Verdict.Text, h.Level)
 		}
 		app := healthComponentByID(t, h, "app")
-		if len(app.Pending) != 1 || app.Pending[0].Pod != "openwork-ee-api-6c9f7d-y3lrq" || !strings.Contains(app.Pending[0].Reason, "Insufficient memory") {
+		if len(app.Pending) != 1 || app.Pending[0].Pod != "openwork-api-6c9f7d-y3lrq" || !strings.Contains(app.Pending[0].Reason, "Insufficient memory") {
 			t.Fatalf("the pod and the scheduler's reason: %+v", app.Pending)
 		}
 		// A pod that is not running has no reading, and that is not a gap.
@@ -299,7 +299,7 @@ func TestProjectHealthReadsWhatTheClusterReports(t *testing.T) {
 			t.Fatalf("a node with no reading shows what it can allocate and no use: %+v", n)
 		}
 		// Restarts and node conditions need no metrics source.
-		c.stopped("openwork-ee-api-6c9f7d-x2kqp", 4, "OOMKilled", 5*time.Minute, "")
+		c.stopped("openwork-api-6c9f7d-x2kqp", 4, "OOMKilled", 5*time.Minute, "")
 		c.nodes["gke-shop-pool-1"]["status"].(map[string]any)["conditions"] = []map[string]string{{"type": "DiskPressure", "status": "True"}, {"type": "Ready", "status": "True"}}
 		h = readHealthOf(t, a, c)
 		if h.Level != "failing" || !strings.Contains(h.Verdict.Text, "keeps restarting") || len(h.Findings) != 2 || h.Findings[1].Text != "reports disk pressure: the node is short of disk space" {
@@ -360,8 +360,8 @@ func TestProjectHealthRoute(t *testing.T) {
 	kubectl := "kubectl --context " + p.Context + " -n " + p.Namespace + " "
 	newHealthCluster(t, p, map[string]string{
 		"contexts": "kubectl config get-contexts -o name",
-		"list":     "helm list --kube-context " + p.Context + " --namespace " + p.Namespace + " --filter ^openwork-ee$ --deployed --failed --pending --uninstalling -o json",
-		"release":  kubectl + "get deployments,statefulsets -l app.kubernetes.io/instance=openwork-ee -o json",
+		"list":     "helm list --kube-context " + p.Context + " --namespace " + p.Namespace + " --filter ^openwork$ --deployed --failed --pending --uninstalling -o json",
+		"release":  kubectl + "get deployments,statefulsets -l app.kubernetes.io/instance=openwork -o json",
 		"services": kubectl + "get deployments,statefulsets -l differently.dev/stack=openwork -o json",
 	}).install()
 	get := func(query url.Values) (int, string) {

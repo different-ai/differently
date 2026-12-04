@@ -1,7 +1,7 @@
 // Project setup. New project and Add to project open the same flow: Start,
 // then Provider, Configuration and Review. What a plan includes is always the
 // server's outline of the setup file it would write, never a list kept here.
-import { button, connectionReading, icon, link, mark, outlineView, planCard, planHref, planStage, projectHref, providerNames, setupStepsToggle, signInButton, status } from "./cards.js";
+import { button, connectionReading, icon, link, mark, outlineView, planCard, planHref, planStage, practice, projectHref, providerNames, setupStepsToggle, signInButton, status } from "./cards.js";
 import { el } from "./local-dom.js";
 import { paths, sandboxPath, setupPath, setupRoute } from "./routes.js";
 
@@ -12,7 +12,12 @@ const panels = { start: $("start-step"), sandboxes: $("sandboxes-step"), provide
 const order = ["start", "provider", "configuration", "review"];
 const cli = { gcp: "gcloud", azure: "az", aws: "aws" };
 const defaults = { gcp: "us-central1", azure: "eastus", aws: "us-east-1" };
-const startTitles = { sandboxes: "Run sandboxes", openwork: "Self-host OpenWork", custom: "Custom environment" };
+const startTitles = { openwork: "Self-host OpenWork", android: "Android sandboxes", omarchy: "Omarchy sandboxes", sandboxes: "Run sandboxes", custom: "Custom environment" };
+// The starts that are sandbox templates: the Differently template each names, and what one sandbox asks for.
+const sandboxTemplates = {
+  android: ["gallery-android", "Each Android sandbox asks for 4 vCPU, 8 GiB of memory and 20 GiB of disk."],
+  omarchy: ["gallery-omarchy", "Each Omarchy sandbox asks for 4 vCPU, 8 GiB of memory and 32 GiB of disk."],
+};
 const fields = ["start", "destination", "context", "account", "location", "name", "adminEmail", "database", "cache", "mysql", "redis", "edition", "chartDir", "address", "computers", "model", "protocol", "organization", "sandboxURL", "template"];
 // The address names the project, the start and the step, or a saved plan.
 const route = setupRoute(location.pathname, location.search) || {};
@@ -56,6 +61,11 @@ function request() {
   const value = name => field(name).value.trim();
   const destination = value("destination");
   const custom = value("start") === "custom";
+  const template = sandboxTemplates[value("start")]?.[0];
+  if (template) {
+    return { ...(project ? { projectId: project.id, installation: server?.installation || "" } : {}), name: value("name"), preset: "sandboxes", template,
+      destination, account: value("account"), location: value("location") };
+  }
   const advanced = !custom && value("edition") === "runner";
   const computers = advanced && field("computers").checked;
   const runner = computers ? Object.fromEntries(["model", "protocol", "organization", "sandboxURL", "template"].map(key => [key, value(key)])) : {};
@@ -101,17 +111,28 @@ function controls() {
   $("cloud-fields").hidden = !cloud;
   $("account-label").textContent = { gcp: "Google Cloud project ID", azure: "Azure subscription ID", aws: "AWS account ID" }[dest] || "Account";
   field("account").placeholder = { gcp: "my-project", azure: "Subscription ID", aws: "12-digit account ID" }[dest] || "";
-  $("openwork-fields").hidden = custom;
+  const template = sandboxTemplates[start];
+  $("openwork-fields").hidden = custom || Boolean(template);
   $("custom-fields").hidden = !custom;
+  $("sandbox-fields").hidden = !template;
+  $("sandbox-note").textContent = template?.[1] || "";
+  // A sandbox template plans its own cluster.
+  const existing = form.querySelector('[name="destination"][value="context"]');
+  existing.dataset.unavailable = template ? "true" : "";
+  if (template && dest === "context") existing.checked = false;
+  $("provider-note").hidden = !template;
   field("mysql").setCustomValidity(custom && !field("mysql").checked && !field("redis").checked ? "Choose at least one service." : "");
   for (const name of ["database", "cache"]) {
     const managed = form.querySelector(`[name="${name}"][value="managed"]`);
-    managed.dataset.unavailable = cloud ? "" : "true";
-    if (!cloud && field(name).value === "managed") field(name).value = name === "database" ? "container" : "off";
+    // Practice mode simulates no managed service, so it does not offer one.
+    const offered = cloud && !practice;
+    managed.dataset.unavailable = offered ? "" : "true";
+    if (!offered && field(name).value === "managed") field(name).value = name === "database" ? "container" : "off";
   }
   for (const note of form.querySelectorAll("[data-managed-note]")) {
     const kind = note.closest("fieldset").querySelector("legend").firstChild.textContent.trim().split(" ")[0];
-    note.textContent = cloud ? `${providerNames[dest]} creates and bills a managed ${kind}.` : "Needs a cloud provider. Not available on a cluster you already run.";
+    note.textContent = practice ? "Not simulated in practice mode. A normal run offers it on a cloud provider."
+      : cloud ? `${providerNames[dest]} creates and bills a managed ${kind}.` : "Needs a cloud provider. Not available on a cluster you already run.";
   }
   const runner = field("edition").value === "runner";
   $("runner-fields").hidden = !runner;
@@ -152,7 +173,7 @@ function go(to, focus = true, record = "pushState") {
 function suggestName() {
   if (named) return;
   const base = (project?.name || "my").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^[^a-z]+|-+$/g, "") || "my";
-  const suffix = field("start").value === "custom" ? "-services" : "-openwork";
+  const suffix = { custom: "-services", android: "-android", omarchy: "-omarchy" }[field("start").value] || "-openwork";
   field("name").value = base.slice(0, 40 - suffix.length).replace(/-+$/, "") + suffix;
 }
 
@@ -282,6 +303,7 @@ function renderReview() {
     ? "Next you review the infrastructure. The cluster is created, and billed, only when you apply that review."
     : "Next you review the services against the cluster. They are deployed only when you confirm that review.";
   $("save-note").replaceChildren(el("strong", "Save plan writes files on this machine. Nothing is created yet. "), next);
+  if (practice) $("save-note").append(el("p", "Practice: a normal run saves the same plan. Here it is saved in the practice folder, and the cloud and the cluster it names are simulated.", "practice-note"));
   const needs = [];
   const needTool = name => { if (!local.tools[name]) needs.push("Install " + name + " on this machine."); };
   needTool("helm"); needTool("kubectl");
@@ -291,7 +313,7 @@ function renderReview() {
   } else if (!local.contexts?.includes(preview.context)) {
     needs.push("Connect kubectl to " + preview.context + " before the services are reviewed.");
   }
-  const refs = r.preset === "custom" ? [] : ["OPENWORK_REGISTRY_USERNAME", "OPENWORK_REGISTRY_TOKEN"];
+  const refs = r.preset === "openwork" ? ["OPENWORK_REGISTRY_USERNAME", "OPENWORK_REGISTRY_TOKEN"] : [];
   if (r.database === "existing") refs.push("OPENWORK_DATABASE_URL");
   if (r.cache === "existing") refs.push("OPENWORK_REDIS_URL");
   const missing = refs.filter(key => !local.references[key]);
@@ -352,12 +374,17 @@ function showSaved(plan, focus = true) {
   $("back").href = owner ? projectHref(owner.id) : paths.summary;
   document.title = plan.name + " · Differently";
   const custom = plan.preset === "custom";
+  // A sandbox template has a cluster to create and nothing to deploy on it.
+  const template = plan.preset === "sandboxes";
   const result = el("div", "", "plan-result");
   result.setAttribute("role", "status");
   const primary = button("", () => act(), "btn-primary");
   const backLink = link(owner ? "Back to project" : "Back to Summary", $("back").href, "btn");
   let stage = planStage(plan);
-  const label = () => { primary.textContent = stage === "infrastructure" ? "Review infrastructure" : "Review services"; };
+  const label = () => {
+    primary.textContent = stage === "infrastructure" ? "Review infrastructure" : "Review services";
+    primary.hidden = template && stage !== "infrastructure";
+  };
   const card = planCard(plan, { heading: "h2", action: false, onObserve(observation) { stage = planStage(plan, observation); label(); } });
   label();
   card.actions.append(primary, backLink);
@@ -374,28 +401,67 @@ function showSaved(plan, focus = true) {
         how.append(el("summary", "Create it from your terminal"), el("pre", "differently cloud apply --yes -f " + quote(plan.file)));
         const count = Number.isInteger(review.actions) ? (review.actions === 1 ? "1 change" : review.actions + " changes") + " to review. " : "";
         const expired = review.problem && /sign in|log ?in|reauth/i.test(review.problem) && ["gcp", "azure"].includes(plan.cloud);
-        result.replaceChildren(el("strong", expired ? `Sign in to ${providerNames[plan.cloud]} to review this cluster.` : review.problem ? "The infrastructure review needs attention" : "Infrastructure review complete"),
-          el("p", review.problem || count + "Nothing has been created. Your cloud bills for these resources once you apply them."));
+        result.replaceChildren(el("strong", expired ? `Sign in to ${providerNames[plan.cloud]} to review this cluster.` : review.problem ? "The infrastructure review needs attention" : (practice ? "Practice: " : "") + "Infrastructure review complete"),
+          el("p", review.problem || count + (practice ? "Nothing has been created. In a normal run your cloud bills for these resources once you apply them, from a terminal. Here the apply is simulated and runs from this page."
+            : "Nothing has been created. Your cloud bills for these resources once you apply them.")));
         if (expired) result.append(signInButton(plan.cloud, act));
-        result.append(raw, how);
+        if (practice && !review.problem && review.actions > 0) result.append(practiceApply());
+        result.append(raw);
+        if (!practice) result.append(how);
       } else if (!custom) {
-        location.assign(paths.stacks);
+        // The application is configured and deployed in its project; a plan no project owns, under Installation.
+        location.assign(owner ? projectHref(owner.id) + "/configuration?" + new URLSearchParams({ environment: plan.name }) : paths.installation);
       } else {
         result.replaceChildren(el("p", "Reading the saved services…"));
         const review = await call("/local/environment/review-services", { file: plan.file });
         const deploy = button("Deploy services", async () => {
           deploy.disabled = true;
           result.firstChild.textContent = "Deploying to " + plan.context + " and waiting for the services to be ready…";
+          // The facts are read while Helm waits, so the deployment is seen in progress.
+          const watching = setInterval(() => card.observe(1), 2000);
           try {
             await call("/local/environment/deploy-services", { file: plan.file, digest: review.digest });
-            result.replaceChildren(el("p", "Helm finished the deployment. The facts above are read from the cluster again."));
-            card.observe();
+            result.replaceChildren(el("p", (practice ? "Practice: the simulated Helm" : "Helm") + " finished the deployment. The facts above are read from the cluster again."));
           } catch (e) { result.replaceChildren(el("p", e.message)); }
+          finally { clearInterval(watching); card.observe(); }
         }, "btn-primary");
-        result.replaceChildren(el("p", review.description), deploy);
+        result.replaceChildren(el("p", (practice ? "Practice: nothing is installed on a real cluster. " : "") + review.description), deploy);
       }
     } catch (e) { result.replaceChildren(el("p", e.message)); }
     finally { primary.disabled = false; }
+  }
+
+  // In practice the apply a normal run leaves to the terminal runs here,
+  // against the simulated cloud, and says each step as it goes.
+  function practiceApply() {
+    const box = el("div");
+    const steps = el("div", "", "practice-steps");
+    steps.setAttribute("role", "log");
+    steps.hidden = true;
+    const apply = button("Apply in practice", async () => {
+      apply.disabled = true; primary.disabled = true;
+      steps.hidden = false;
+      try {
+        await call("/local/practice/apply", { file: plan.file, target: plan.target });
+        for (;;) {
+          const job = await call("/local/practice/apply");
+          steps.textContent = job.steps.join("\n");
+          steps.scrollTop = steps.scrollHeight;
+          if (job.status === "failed") throw new Error(job.error);
+          if (job.status === "ready") break;
+          await new Promise(resolve => setTimeout(resolve, 700));
+        }
+        const done = el("div");
+        done.append(el("strong", "Practice: the simulated cluster is ready"), el("p", "Nothing was created or billed. This machine now has the cluster’s kubectl context, in the simulation only. Next, review the services."));
+        result.replaceChildren(done, steps);
+        await card.observe();
+      } catch (e) {
+        box.append(el("p", e.message));
+        apply.disabled = false;
+      } finally { primary.disabled = false; }
+    }, "btn-primary");
+    box.append(apply, steps);
+    return box;
   }
 
   const details = el("details", "", "plan-details");
@@ -405,7 +471,7 @@ function showSaved(plan, focus = true) {
   if (custom) commands.push("helm upgrade --install environment-services " + quote(plan.file.replace(/[^/\\]+$/, "services")) + " --kube-context " + quote(plan.context) + " --namespace " + quote(plan.namespace) + " --create-namespace --wait");
   else commands.push("differently diff -f " + quote(plan.file));
   details.append(el("h4", "The same steps from a terminal"), el("pre", commands.join("\n")));
-  if (!custom && !plan.address) {
+  if (plan.preset === "openwork" && !plan.address) {
     const forward = "kubectl --context " + quote(plan.context) + " -n " + quote(plan.namespace) + " port-forward --address 127.0.0.1 svc/openwork-den-";
     const guide = link("First sign-in and verification", "https://different-ai.github.io/differently/docs/guides/openwork/#deploy-den-with-the-product-cli");
     guide.target = "_blank"; guide.rel = "noreferrer";
@@ -415,7 +481,7 @@ function showSaved(plan, focus = true) {
   }
   if (plan.address) {
     details.append(el("h4", "Sign-in, after deployment"), el("p", "Once DNS, TLS and the application are ready, open https://" + plan.address + "/setup. " +
-      (plan.computers ? "Sign in to your OpenWork organization and start a Workbot computer, then check its placement in Differently." : "Connect a model and find your organization ID, then turn on computers in Applications and review again.")));
+      (plan.computers ? "Sign in to your OpenWork organization and start a Workbot computer, then check its placement in Differently." : "Connect a model and find your organization ID, then turn on computers in the project’s Configuration and review again.")));
   }
   if (plan.cloud) {
     const providers = ["azure", "gcp"].includes(plan.cloud)

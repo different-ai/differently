@@ -66,6 +66,10 @@ var (
 )
 
 func configPath() string {
+	if practiceRun != nil {
+		// Practice mode keeps its own settings and never reads a normal run's.
+		return filepath.Join(practiceRun.home, "config.json")
+	}
 	dir, _ := os.UserConfigDir()
 	return filepath.Join(dir, "differently", "config.json")
 }

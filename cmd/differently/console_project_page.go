@@ -196,6 +196,9 @@ func partPurpose(preset string, part planPart) string {
 
 // planSummary says what the project is for, from the parts of its plan.
 func planSummary(o *planOutline) string {
+	if t, ok := sandboxTemplates[o.Template]; ok {
+		return "This project runs " + t.Runs + ", as sandboxes on a cluster of its own."
+	}
 	var app, db, cache *planPart
 	sandboxes := false
 	for i := range o.Parts {
@@ -360,10 +363,15 @@ func signed(v float64) string {
 // --- What the cluster says.
 
 func planRelease(p environmentPlan) (release, stack string) {
-	if p.Preset == "custom" {
+	switch p.Preset {
+	case "custom":
 		return "environment-services", p.Namespace
+	case "sandboxes":
+		// A sandbox template deploys no application: there is no release.
+		return "", ""
 	}
-	return openWorkRelease, "openwork"
+	// Stacks deploys a stack as a Helm release of the stack's own name.
+	return "openwork", "openwork"
 }
 
 // planWorkloads reads the replicas of the release's workloads and of the
@@ -517,6 +525,12 @@ func (a *localConsole) observeProjectPlan(ctx context.Context, p environmentPlan
 	}
 	ready := fmt.Sprintf("%d of %d replicas ready", o.Ready, o.Desired)
 	switch {
+	case p.Preset == "sandboxes" && st.runtime == "installed":
+		st.Headline = pageState{"good", "The sandbox runtime is installed on the cluster. No sandbox runs there until it is connected to Differently as a pool."}
+	case p.Preset == "sandboxes" && st.runtime == "absent":
+		st.Headline = pageState{"idle", "The cluster is reachable. The sandbox runtime is not installed on it."}
+	case p.Preset == "sandboxes":
+		st.Headline = pageState{"warn", "The cluster is reachable, but the sandbox runtime could not be read."}
 	case o.Deployment == "none":
 		st.Headline = pageState{"idle", "Not deployed. Nothing from this plan is running."}
 	case o.Deployment == "failed" && st.Running != nil && st.Latest != nil:

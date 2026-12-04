@@ -2,6 +2,8 @@
 // pick a recent one, start one as `differently init` does, and, for a
 // managed installation, move it to a folder. The server reads and writes only the
 // setup file.
+import { stacksEditor } from "./stacks.js";
+
 export function installationPage({ esc, table }) {
   const box = document.querySelector("#installation-body");
   let state = null;
@@ -63,8 +65,12 @@ export function installationPage({ esc, table }) {
         <p class="tag">Output folder <code>${esc(p.cache)}</code></p>
       </details>
       ${(r.warnings || []).map((w) => `<p class="tag warn">${esc(w)}</p>`).join("")}
-      <p class="cloud-actions"><a href="/stacks">Configure its applications</a> <a href="/settings/setup-file">Compare it with the server</a></p>
-      ${move ? `<details class="setting-options"><summary>Move this setup file</summary>${move}</details>` : ""}<p id="installation-status" role="status"></p>`;
+      <p class="cloud-actions"><a href="/settings/setup-file">Compare it with the server</a></p>
+      ${move ? `<details class="setting-options"><summary>Move this setup file</summary>${move}</details>` : ""}<p id="installation-status" role="status"></p>
+      <h2>Applications in this setup file</h2>
+      <p class="tag">Configure an application, such as OpenWork, and review its Helm changes before deployment. The setup file calls each one a stack.</p>
+      <div id="stacks-body"><p class="tag">Reading…</p></div>`;
+    stacksEditor(box.querySelector("#stacks-body")).open();
     box.querySelector("#installation-close").addEventListener("click", async () => { state = await call("/local/installation/close", {}); show(); });
     const preview = box.querySelector("#preview-terraform");
     preview?.addEventListener("click", () => previewTerraform(preview, p.file));

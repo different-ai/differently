@@ -34,6 +34,9 @@ var (
 )
 
 func execTool(ctx context.Context, name string, args ...string) (string, error) {
+	if practiceRun != nil {
+		return "", errPracticeOnly
+	}
 	ctx, cancel := context.WithTimeout(ctx, toolTimeout)
 	defer cancel()
 	var out, errOut bytes.Buffer

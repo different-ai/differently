@@ -930,7 +930,8 @@ func nodesHealth(p environmentPlan, r healthReadings, h *projectHealth) (finding
 			}
 			findings = append(findings, healthFinding{Level: level, Subject: "Node " + n.Name, Node: n.Name, Text: text, Next: next})
 		}
-		ready := false
+		// A node that reports no Ready condition says nothing about it.
+		ready := true
 		for _, cond := range item.Status.Conditions {
 			switch words, pressure := nodeConditionWords[cond.Type]; {
 			case cond.Type == "Ready":

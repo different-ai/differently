@@ -111,6 +111,20 @@ func reviewedInstallAction(w http.ResponseWriter, r *http.Request) (installActio
 	return action, plan, err
 }
 
+// startCloudLogin opens a cloud CLI's browser sign-in and returns once it has
+// started. Practice mode replaces it.
+var startCloudLogin = func(ctx context.Context, tool string, args []string) error {
+	login, cancel := context.WithTimeout(ctx, 6*time.Minute)
+	command := exec.CommandContext(login, tool, args...)
+	command.Env = append(os.Environ(), "AZURE_CORE_LOGIN_EXPERIENCE_V2=off")
+	if err := command.Start(); err != nil {
+		cancel()
+		return err
+	}
+	go func() { defer cancel(); _ = command.Wait() }()
+	return nil
+}
+
 func (a *localConsole) installRoutes(mux *http.ServeMux) {
 	state := a.install
 	if state == nil {
@@ -200,15 +214,10 @@ func (a *localConsole) installRoutes(mux *http.ServeMux) {
 			installReply(w, 404, fmt.Errorf("choose Azure or Google Cloud"))
 			return
 		}
-		login, cancel := context.WithTimeout(state.ctx, 6*time.Minute)
-		command := exec.CommandContext(login, tool, args...)
-		command.Env = append(os.Environ(), "AZURE_CORE_LOGIN_EXPERIENCE_V2=off")
-		if err := command.Start(); err != nil {
-			cancel()
+		if err := startCloudLogin(state.ctx, tool, args); err != nil {
 			installReply(w, 409, fmt.Errorf("could not open %s sign-in: %w", tool, err))
 			return
 		}
-		go func() { defer cancel(); _ = command.Wait() }()
 		writeLocalJSON(w, map[string]bool{"started": true})
 	})
 	mux.HandleFunc("GET /local/install/job", func(w http.ResponseWriter, _ *http.Request) {
@@ -220,6 +229,10 @@ func (a *localConsole) installRoutes(mux *http.ServeMux) {
 		action, plan, err := reviewedInstallAction(w, r)
 		if err != nil {
 			installReply(w, 409, err)
+			return
+		}
+		if practiceRun != nil {
+			installReply(w, 409, errors.New("practice mode does not simulate connecting a provider as a pool. The practice server already has simulated capacity: create a sandbox from a project"))
 			return
 		}
 		state.mu.Lock()
@@ -366,6 +379,9 @@ func (s *installWizardSession) manage(ctx context.Context, plan installPlan, par
 }
 
 func forwardInstalled(ctx, owner context.Context, p installRequest) (settings, error) {
+	if practiceRun != nil {
+		return settings{}, errPracticeOnly
+	}
 	host := installCloudHost(ctx, p.Cloud, p.cloudSelection())
 	if !host.matches(p) || !slices.ContainsFunc(host.Targets, func(t installTarget) bool {
 		return t.Context == p.Context && t.Region == p.Region

@@ -16,6 +16,8 @@ test('every screen of the local console has a path, and the path names the scree
   assert.deepEqual(projectTabs.map(([view]) => view), ['', ...projectViews]);
   for (const view of projectViews) assert.deepEqual(screen(projectPath('prj_1', view)), { page: 'projects', project: 'prj_1', view });
   assert.equal(screen('/projects/prj_1/costs/more'), undefined);
+  assert.deepEqual(screen('/projects/prj_1/configuration'), { page: 'projects', project: 'prj_1', view: 'configuration' });
+  assert.equal(screen('/stacks'), undefined);
   // A tab keeps the chosen environment, and what was asked of it.
   assert.equal(tabHref('prj_1', '', ''), '/projects/prj_1');
   assert.equal(tabHref('prj_1', 'costs', 'team eu'), '/projects/prj_1/costs?environment=team+eu');

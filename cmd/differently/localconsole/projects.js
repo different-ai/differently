@@ -8,10 +8,12 @@ import { activityLabel, placementProvider, runningByProject } from "./project-ac
 import { environmentPicker, projectPanels, projectTabs } from "./project-page.js";
 import { visit } from "./routes.js";
 
-// The three ways to start, in the words project setup uses.
+// The ways to start, in the words project setup uses: the templates first.
 export const starts = [
+  ["openwork", "Self-host OpenWork", "The OpenWork web app and API, with a MySQL database, an optional Redis cache and sandboxes for its jobs.", "app"],
+  ["android", "Android sandboxes", "A cluster with the sandbox runtime, sized for Android emulators that open in the browser.", "sandboxes"],
+  ["omarchy", "Omarchy sandboxes", "A cluster with the sandbox runtime, sized for Arch Linux desktops with Hyprland.", "sandboxes"],
   ["sandboxes", "Run sandboxes", "Run a sandbox on available capacity, or set up a provider if this project needs capacity.", "sandboxes"],
-  ["openwork", "Self-host OpenWork", "Start with an editable preset for an OpenWork server and its supporting services.", "app"],
   ["custom", "Custom environment", "Choose individual services, such as a database or cache, for your own application.", "database"],
 ];
 
@@ -75,7 +77,7 @@ function projectDetails(project, scopes) {
   return details;
 }
 
-// The same three choices project setup opens on, for a project with nothing in it.
+// The same choices project setup opens on, for a project with nothing in it.
 function startChoices(project) {
   const box = el("div", "", "empty-card");
   box.append(el("h3", "Nothing in this project yet"), el("p", "Choose how to start. You review everything before anything is created."));
