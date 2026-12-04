@@ -255,7 +255,7 @@ shows as unavailable with a connection timeout.
    self-hostable ones), the adapter config (for example `apiURL`) and the API
    key. The dashboard stores the key as a secret, then registers the
    pool with that secret as its credential.
-2. Check the new pool's health on the Pools page.
+2. Check the new pool's health on the **Sandbox capacity** page.
 3. **Use for new sandboxes** switches new work to it
    ([below](#switch-new-sandboxes-between-providers)).
 

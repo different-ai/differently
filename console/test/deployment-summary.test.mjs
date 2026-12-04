@@ -46,7 +46,7 @@ test('everyday actions stay visible and settings are grouped by intent', () => {
   const groups = navigationGroups(true, ['admin']);
   assert.deepEqual(groups[0].items.map(i => i.id), ['summary', 'projects']);
   assert.ok(groups.find(g => g.label === 'Settings').items.some(i => i.id === 'installation'));
-  assert.ok(groups.find(g => g.label === 'Environments').items.some(i => i.id === 'install'));
+  assert.ok(groups.find(g => g.label === 'Infrastructure').items.some(i => i.id === 'install'));
   assert.equal(groups.flatMap(g => g.items).filter(i => i.id === 'start').length, 0);
 });
 

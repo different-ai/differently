@@ -78,7 +78,7 @@ is a 404 page.
 | `/plans` | The plan of the open installation, or project setup when there is none |
 | `/sandboxes/new` | **Create sandbox** with no project chosen |
 | `/providers/setup` | **Set up providers**, the install wizard's pages (`?cloud=gcp`, `?provider=daytona` choose where it starts) |
-| `/stacks` | **Stacks** |
+| `/stacks` | **Applications** (the setup file calls each one a stack) |
 | `/cloud`, `/cloud/secrets` | **Cloud resources**, **Cloud secrets** |
 | `/machine` | **This machine** |
 | `/settings/installation`, `/settings/setup-file` | **Installation**, **Setup file** |

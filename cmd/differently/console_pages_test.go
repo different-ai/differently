@@ -3,6 +3,8 @@ package main
 import (
 	"io/fs"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -197,5 +199,21 @@ func TestConsoleProducesNoOldAddress(t *testing.T) {
 	}
 	if len(files) < 20 {
 		t.Fatalf("read %d console files", len(files))
+	}
+	// The dashboard's pages keep their own hash addresses; what they must not
+	// do is link into the console by an address it no longer has.
+	old = regexp.MustCompile("[\"'`]/#|/(?:environment|install|demos)\\.html")
+	shared, _ := filepath.Glob("../../internal/dashboard/static/*")
+	for _, name := range shared {
+		if strings.HasSuffix(name, ".js") || strings.HasSuffix(name, ".html") {
+			text, err := os.ReadFile(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check(name, text)
+		}
+	}
+	if len(shared) < 10 {
+		t.Fatalf("read %d dashboard files", len(shared))
 	}
 }

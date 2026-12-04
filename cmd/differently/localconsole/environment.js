@@ -415,7 +415,7 @@ function showSaved(plan, focus = true) {
   }
   if (plan.address) {
     details.append(el("h4", "Sign-in, after deployment"), el("p", "Once DNS, TLS and the application are ready, open https://" + plan.address + "/setup. " +
-      (plan.computers ? "Sign in to your OpenWork organization and start a Workbot computer, then check its placement in Differently." : "Connect a model and find your organization ID, then turn on computers in Stacks and review again.")));
+      (plan.computers ? "Sign in to your OpenWork organization and start a Workbot computer, then check its placement in Differently." : "Connect a model and find your organization ID, then turn on computers in Applications and review again.")));
   }
   if (plan.cloud) {
     const providers = ["azure", "gcp"].includes(plan.cloud)

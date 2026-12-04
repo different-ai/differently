@@ -32,7 +32,7 @@ column appears in the docs, on a screen or in the CLI's help
 | Word | Means | The same idea elsewhere | Not |
 |---|---|---|---|
 | **Sandbox** | An isolated place to run commands and hold files, with a lifecycle: create, run, pause, snapshot, delete. | E2B and Daytona say sandbox too. OpenWork says *computer*, used only when quoting OpenWork. | workload, instance, environment |
-| **Pool** | One configured place sandboxes can run: an adapter, an endpoint or account, a credential and limits. Written *execution pool* when a storage pool is nearby. | A Kubernetes node pool: named capacity you place work on. | compute pool, sandbox pool |
+| **Pool** | One configured place sandboxes can run: an adapter, an endpoint or account, a credential and limits. Written *execution pool* when a storage pool is nearby. The console’s menu lists pools under **Sandbox capacity**. | A Kubernetes node pool: named capacity you place work on. | compute pool, sandbox pool |
 | **Provider** | The company or project whose product runs the sandboxes: OpenSandbox, Daytona, Freestyle. | Cloud provider. | vendor |
 | **Adapter** | Differently's code that speaks one provider's API. One adapter serves many pools. | A driver or plugin. | connector, integration |
 | **Backend** | The running system a pool points at, when no particular provider is meant. | | |
@@ -90,7 +90,7 @@ column appears in the docs, on a screen or in the CLI's help
 | **Managed installation** | An installation whose setup file Differently keeps in its own folder because none was chosen. Not under version control until `differently installation move DIR`. | | |
 | **Server config** | What the server reads when it starts. Generated from the setup file. | A daemon's config file. | setup file |
 | **Target** | One cloud account and location that receives a cluster. | A deployment target. | environment |
-| **Stack** | An application running beside the sandboxes, such as an OpenWork installation: a group of services Differently [deploys from a chart](stacks/deploy.md), watches for health, or both. | A Compose or CloudFormation stack. | app, deployment |
+| **Stack** | An application running beside the sandboxes, such as an OpenWork installation: a group of services Differently [deploys from a chart](stacks/deploy.md), watches for health, or both. The console’s menu lists stacks under **Applications**. | A Compose or CloudFormation stack. | app, deployment |
 | **Chart** | A Helm chart: how an application for a stack is packaged. The [chart contract](stacks/chart-contract.md) is what a chart must do before Differently can deploy it. | Helm chart. | package, bundle |
 | **Description** | `stack.yaml` beside a chart's `Chart.yaml`: what the application needs, which Secret keys it reads and what an update involves. The only file in a chart that is Differently's own. | | manifest, metadata |
 | **Need** | Something an application needs from outside its own containers: a database, a cache. | A Compose `depends_on`; a service binding. | dependency, add-on |

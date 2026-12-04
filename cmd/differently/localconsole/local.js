@@ -126,7 +126,7 @@ const stacks = stacksPage({ esc });
 // The window's title names the screen; a project's page adds its own name.
 function title(name) { document.title = name + " · Differently"; }
 function navigate() {
-  const pages = { start: "Start here", summary: "Summary", projects: "Projects", launch: "Create sandbox", installation: "Installation", stacks: "Stacks", "setup-file": "Setup file", machine: "This machine", cloud: "Cloud resources", "cloud-secrets": "Cloud secrets" };
+  const pages = { start: "Start here", summary: "Summary", projects: "Projects", launch: "Create sandbox", installation: "Installation", stacks: "Applications", "setup-file": "Setup file", machine: "This machine", cloud: "Cloud resources", "cloud-secrets": "Cloud secrets" };
   // An address from before screens had paths opens its path, once.
   const old = location.pathname === "/" && location.hash && fromHash(location.hash);
   if (old) history.replaceState(null, "", old);

@@ -39,8 +39,11 @@ const (
 	// localSessionCookie, with the port added, holds the session token;
 	// scripts cannot read it.
 	localSessionCookie = "dly_local_session"
-	// localMarkerCookie tells the dashboard's script that the server in front
-	// of it adds the key, so it must not ask for one. Its value is the port.
+	// localMarkerCookie, with the port added, tells the dashboard's script
+	// that the server in front of it adds the key, so it must not ask for one.
+	// A name of its own per port: with one shared name, a second console on
+	// this machine replaced the first one's cookie, and the first then asked
+	// for a key.
 	localMarkerCookie = "dly_local"
 )
 
@@ -218,7 +221,7 @@ func (a *localConsole) guard(next http.Handler) http.Handler {
 				return
 			}
 			http.SetCookie(w, &http.Cookie{Name: a.sessionCookie(), Value: a.token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
-			http.SetCookie(w, &http.Cookie{Name: localMarkerCookie, Value: a.port, Path: "/", SameSite: http.SameSiteStrictMode})
+			http.SetCookie(w, &http.Cookie{Name: a.markerCookie(), Value: "1", Path: "/", SameSite: http.SameSiteStrictMode})
 			// Redirect to the same page so the token leaves the address bar,
 			// the window title and the history.
 			w.Header().Set("Cache-Control", "no-store")
@@ -240,6 +243,7 @@ func (a *localConsole) guard(next http.Handler) http.Handler {
 }
 
 func (a *localConsole) sessionCookie() string { return localSessionCookie + "_" + a.port }
+func (a *localConsole) markerCookie() string  { return localMarkerCookie + "_" + a.port }
 
 func (a *localConsole) isToken(s string) bool {
 	return subtle.ConstantTimeCompare([]byte(s), []byte(a.token)) == 1

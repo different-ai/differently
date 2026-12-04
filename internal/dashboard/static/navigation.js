@@ -4,8 +4,11 @@ import { bindAskOpenWork } from "./ask-openwork.js";
 // entry with a path is a page of the local console, at that address.
 const groups = [
   ["", [["summary", "Summary", "home", "", "/"], ["projects", "Projects", "folder", "", "/projects"]]],
-  ["Environments", [["install", "Set up providers", "plus", "", "/providers/setup"], ["pools", "Pools", "server", "admin"], ["stacks", "Stacks", "box", "", "/stacks"]]],
-  ["Resources", [["sandboxes", "Sandboxes", "box", "sandboxes:read"], ["workspaces", "Workspaces", "box", "sandboxes:read"], ["storage", "Storage", "server", "storage:read"], ["cloud", "Cloud resources", "cloud", "", "/cloud"], ["machine", "This machine", "monitor", "", "/machine"]]],
+  // Where things run, then what runs. A pool is listed as sandbox capacity and
+  // a stack as an application: the menu uses the plain word, the page explains
+  // the product's.
+  ["Infrastructure", [["install", "Set up providers", "plus", "", "/providers/setup"], ["pools", "Sandbox capacity", "server", "admin"], ["cloud", "Cloud resources", "cloud", "", "/cloud"], ["machine", "This machine", "monitor", "", "/machine"]]],
+  ["Resources", [["sandboxes", "Sandboxes", "box", "sandboxes:read"], ["stacks", "Applications", "box", "", "/stacks"], ["workspaces", "Workspaces", "box", "sandboxes:read"], ["storage", "Storage", "server", "storage:read"]]],
   ["Monitoring", [["activity", "Live activity", "pulse", "sandboxes:read"], ["usage", "Usage", "chart", "usage:read"], ["audit", "Audit log", "list", "audit:read"]]],
   ["Settings", [["installation", "Installation", "list", "", "/settings/installation"], ["setup-file", "Setup file", "settings", "", "/settings/setup-file"], ["cloud-secrets", "Cloud secrets", "lock", "", "/cloud/secrets"], ["keys", "API keys", "key", "keys:write"], ["organizations", "Organizations", "users", "admin"], ["trust", "Trust report", "shield", "admin"]]],
   ["Help", [["demos", "Try a sandbox", "play", "", "/demos"]]],
@@ -55,7 +58,7 @@ export function createNavigation(local) {
   });
   let lastMenu;
   let selected;
-  const icons = {Environments: "server", Resources: "box", Monitoring: "pulse", Settings: "settings", Help: "help"};
+  const icons = {Infrastructure: "server", Resources: "box", Monitoring: "pulse", Settings: "settings", Help: "help"};
   const icon = glyph => `<svg aria-hidden="true" viewBox="0 0 24 24"><use href="${sprite}#${glyph}"></use></svg>`;
   return {
     update(scopes) {

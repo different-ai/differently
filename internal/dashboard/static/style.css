@@ -60,7 +60,7 @@ body { display: grid; grid-template-columns: 216px minmax(0, 1fr); min-height: 1
 #menu-toggle { display: none; }
 #logout { margin-top: 20px; }
 main { min-width: 0; width: 100%; padding: 26px clamp(22px, 4vw, 64px) 60px; margin: 0 auto; max-width: 1260px; }
-.crumb { margin: 0 0 28px; color: var(--muted); font-size: 13px; } .crumb span { padding: 0 7px; } .crumb strong { font-weight: 550; color: var(--fg); }
+.crumb { margin: 0 0 28px; color: var(--muted); font-size: 13px; } .crumb span { padding: 0 7px; } .crumb #crumb-root { padding: 0; } .crumb strong { font-weight: 550; color: var(--fg); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 /* Route and wizard headings receive focus to announce the new view. */
 :is(h1, h2)[tabindex="-1"]:focus { outline: 0; }

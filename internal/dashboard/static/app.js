@@ -153,7 +153,7 @@ const views = {
   },
   async pools() {
     const [pools, secrets] = await Promise.all([call("GET", "/v1/admin/pools"), call("GET", "/v1/admin/secrets")]);
-    return `<h1>Pools</h1>${table(["Pool", "Adapter", "Trust", "Enabled", "Draining", "Active", "Free CPU", "Health", ""], pools.items.map((p) => [esc(p.name), esc(p.adapter), esc(p.trust), p.enabled, p.draining, p.active,
+    return `<h1>Sandbox capacity</h1><p class="tag">Each pool is one configured place sandboxes can run: a provider, an account or cluster, and its limits.</p>${table(["Pool", "Adapter", "Trust", "Enabled", "Draining", "Active", "Free CPU", "Health", ""], pools.items.map((p) => [esc(p.name), esc(p.adapter), esc(p.trust), p.enabled, p.draining, p.active,
         p.capacity && p.capacity.bounded ? `${p.capacity.freeCPU}/${p.capacity.totalCPU}` : "provider", status(p.health && p.health.status),
         `<button data-drain="${esc(p.name)}" data-on="${p.draining}">${p.draining ? "Undrain" : "Drain"}</button>${p.enabled ? ` <button data-use="${esc(p.name)}">Use for new sandboxes</button>` : ""}`]))}
       <h2>Add provider</h2><p class="tag">The API key is sealed on the server as a stored credential and the pool refers to it by name; it is never shown again. Leave the key empty to reuse a stored credential.</p>
@@ -343,10 +343,12 @@ $("#logout").addEventListener("click", () => { try { sessionStorage.removeItem("
 window.addEventListener("hashchange", render);
 
 // Behind `differently console` the server on this machine adds the key to
-// every call and says so with a cookie naming its port, so there is no key
+// every call and says so with a cookie named for its port, so there is no key
 // to ask for here, no sign-out, and a way back to that server's own page.
-const local = document.cookie.split("; ").includes("dly_local=" + location.port);
+const local = document.cookie.split("; ").includes("dly_local_" + location.port + "=1");
 const navigation = createNavigation(local);
+// Inside the local console these pages are part of it, and say so.
+if (local) $("#crumb-root").innerHTML = '<a href="/">Local console</a>';
 async function boot() {
   if (!key() && !local) { $("#login").hidden = false; return; }
   try { me = await call("GET", "/v1/me"); } catch (e) { $("#login").hidden = false; $("#login-error").textContent = e.message; return; }

@@ -76,10 +76,10 @@ deployed server. Choose **Sandboxes → Create sandbox** to select a pool and re
 Under **Help**, **Try a sandbox** shows runnable examples and **Replay tour**
 returns to the first card. You can also run `differently console --start`.
 
-Under **Environments**, choose **Set up providers** to review and export Helm
-configuration, or **Stacks** to configure an application such as [OpenWork Den](openwork.md#deploy-den-with-the-product-cli). Under **Settings**,
+Under **Infrastructure**, choose **Set up providers** to review and export Helm
+configuration. Under **Resources**, choose **Applications** to configure an application such as [OpenWork Den](openwork.md#deploy-den-with-the-product-cli). Under **Settings**,
 choose **Installation** to open a setup file and preview cluster Terraform.
-**Resources → This machine** discovers targets through your existing CLI sign-ins.
+**Infrastructure → This machine** discovers targets through your existing CLI sign-ins.
 
 To keep a server running on its own, for other terminals, the SDKs or
 `differently run --keep`, start it yourself and leave it running:

@@ -247,7 +247,7 @@ export function stacksPage({ esc }) {
   function addForm() {
     const targets = state.targets || [];
     return `<details class="stack stack-add" ${state.stacks.length || !targets.length ? "" : "open"}><summary>Add an application</summary>
-      ${targets.length ? "" : `<div class="notice">The setup file has no <code>targets</code> yet, and a stack runs on one. Add a cloud target to <code>differently.yaml</code> and reopen Stacks, or open a setup file that already names a target.</div>`}
+      ${targets.length ? "" : `<div class="notice">The setup file has no <code>targets</code> yet, and a stack runs on one. Add a cloud target to <code>differently.yaml</code> and reopen Applications, or open a setup file that already names a target.</div>`}
       <form class="stack-editor" data-form="add">
         <div class="stack-field"><label for="add-name">Name</label><input id="add-name" name="name" required placeholder="openwork" spellcheck="false" autocapitalize="off" autocomplete="off">
           <small>The Helm release, the namespace and the Secret are named for it: lower-case letters, digits and hyphens, at most 40 characters.</small></div>
@@ -271,7 +271,7 @@ export function stacksPage({ esc }) {
 
   function show() {
     if (!state.file) {
-      box.innerHTML = `<div class="notice"><strong>Start with a setup file.</strong> <a href="/settings/installation">Create or open an installation</a>, then return to Stacks to add your chart and choose its target. For OpenWork, <a href="/plans">plan the environment here</a>. To see a complete example first, <a href="https://different-ai.github.io/differently/docs/guides/openwork/#deploy-den-with-the-product-cli" target="_blank" rel="noreferrer">follow OpenWork Den from chart to first sign-in</a>.</div>`;
+      box.innerHTML = `<div class="notice"><strong>Start with a setup file.</strong> <a href="/settings/installation">Create or open an installation</a>, then return to Applications to add your chart and choose its target. For OpenWork, <a href="/plans">plan the environment here</a>. To see a complete example first, <a href="https://different-ai.github.io/differently/docs/guides/openwork/#deploy-den-with-the-product-cli" target="_blank" rel="noreferrer">follow OpenWork Den from chart to first sign-in</a>.</div>`;
       return;
     }
     if (state.problem) {
