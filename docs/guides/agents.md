@@ -19,7 +19,7 @@ else I can do with it.
 
 The agent installs the CLI and server, then opens the management console on
 your machine. You can explore the console before connecting an installation.
-On **Start here**, open **Launch sandbox** to choose a pool, review placement
+After finishing or skipping the tour, open **Launch sandbox** to choose a pool, review placement
 and launch your first sandbox. Browse demos to see what that installation can run. You can also
 inspect cloud resources, preview cluster Terraform and configure application
 stacks. Discovery uses your existing cloud sign-ins and only reads.
@@ -90,7 +90,7 @@ Nothing to ask first. Works on macOS and Linux (on Windows, use WSL).
    build`, then use `./bin/differently` and `./bin/differently-server`.
 
 2. On the person's machine, run the following command in a terminal session
-   that will stay open. It picks a free loopback port and opens **Start here**
+   that will stay open. It picks a free loopback port and opens the onboarding tour
    in the browser, including when the CLI already has a setup file.
 
    ```bash
@@ -106,10 +106,9 @@ Nothing to ask first. Works on macOS and Linux (on Windows, use WSL).
    browser.
 
 3. For a first sandbox, open **Launch sandbox** and point out the selected
-   pool and resource limits before launch. **Browse demos** shows runnable
-   examples for this installation. **Discover what you can run** uses local
-   CLI sessions for a read-only inventory. Open **Create or open a setup
-   file** for cluster Terraform or **Set up providers** for Helm configuration.
+   pool and resource limits before launch. **Help → Try a sandbox** shows runnable
+   examples for this installation. **Resources → This machine** uses local
+   CLI sessions for a read-only inventory. Open **Settings → Installation** for cluster Terraform or **Set up providers** for Helm configuration.
    Offer application stacks when the person wants to deploy a whole application.
 
 #### Optional: run a first sandbox locally

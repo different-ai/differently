@@ -370,12 +370,10 @@ func consoleCmd() *cobra.Command {
 		Use:   "console",
 		Short: "Open the local console in your browser",
 		Long: `Opens the local console on this machine, using the CLI's connection and key.
-With no setup file, Start here lets you launch your first sandbox, explore
-demos and choose where future sandboxes run. You can also discover cluster
-targets, create a differently.yaml or configure an application from its chart.
-Use --start to open that screen again. With a setup file open, the default is
-the installation summary. With -o json, the command prints one status snapshot
-and exits.
+The first visit opens a short, skippable tour. The console then opens on the
+installation summary, where you can launch a sandbox or plan an environment.
+Use --start to replay the tour. With -o json, the command prints one status
+snapshot and exits.
 
 Discovery uses your existing CLI sign-ins and only reads. The Installation
 page previews the Terraform files for your cluster targets. The provider
@@ -449,7 +447,7 @@ For a terminal-only status check, use "differently console -o json".`,
 	}
 	cmd.Flags().IntVar(&port, "port", 7878, "port on 127.0.0.1 (0 picks a free one)")
 	cmd.Flags().BoolVar(&noOpen, "no-open", false, "print the address without opening a browser")
-	cmd.Flags().BoolVar(&start, "start", false, "open Start here to explore sandboxes, cloud discovery and setup")
+	cmd.Flags().BoolVar(&start, "start", false, "open the onboarding tour from the first step")
 	cmd.Flags().BoolVar(&demos, "demos", false, "open the post-install demo launcher")
 	cmd.MarkFlagsMutuallyExclusive("start", "demos")
 	cmd.Flags().StringVarP(&file, "file", "f", defaultApplyFile, "the setup file the page shows and can apply (default: the installation's differently.yaml)")

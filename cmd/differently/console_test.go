@@ -295,7 +295,8 @@ func TestLocalConsolePackagesStartTour(t *testing.T) {
 	a, base := startLocalConsole(t, settings{URL: "http://127.0.0.1:1"})
 	c := signedIn(t, a, base)
 	code, page := body(t)(c.Get(base + "/"))
-	if code != http.StatusOK || !strings.Contains(page, "Skip tour") || !strings.Contains(page, "Replay tour") {
+	_, menu := body(t)(c.Get(base + "/dashboard/navigation.js"))
+	if code != http.StatusOK || !strings.Contains(page, "Skip tour") || !strings.Contains(menu, "Replay tour") {
 		t.Fatal("Start here must let users skip and replay the tour")
 	}
 	for _, path := range []string{"/tour.js", "/tour-art.svg", "/local.js", "/local.css", "/install.html"} {

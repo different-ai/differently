@@ -144,11 +144,11 @@ const views = {
       k.revoked ? "<span class='bad'>revoked</span>" : live(k) ? "<span class='ok'>active</span>" : "<span class='bad'>expired</span>",
       live(k) ? `<button data-rotate="${esc(k.id)}">Rotate</button> <button data-revoke="${esc(k.id)}">Revoke</button>` : ""]);
     return `<h1>API keys</h1>
-      <h2>Create a key</h2><p class="tag">A key can only hold scopes the signed-in key holds.</p>
+      <details class="view-options"><summary>Create a key</summary><p class="tag">A key can only hold scopes the signed-in key holds.</p>
       <form id="key-form"><input id="nk-name" placeholder="key name" required>
         ${orgs ? `<select id="nk-org" title="organization"><option value="">no organization (operator key)</option>${orgs.items.map((o) => `<option value="${esc(o.id)}">${esc(o.name)} (${esc(o.id)})</option>`).join("")}</select>` : ""}
         <input id="nk-project" placeholder="project id (optional)" value="${esc(me.projectId)}"${me.projectId ? " disabled" : ""}><input id="nk-ttl" type="number" min="1" step="1" placeholder="expires after hours (optional)">
-        <div class="checks">${SCOPES.filter(can).map((s) => `<label><input type="checkbox" name="scope" value="${s}"> ${s}</label>`).join("")}</div><button>Create key</button></form>
+        <div class="checks">${SCOPES.filter(can).map((s) => `<label><input type="checkbox" name="scope" value="${s}"> ${s}</label>`).join("")}</div><button>Create key</button></form></details>
       <h2>Keys</h2>${table(["Name", "ID", ...(orgs ? ["Org"] : []), "Project", "Scopes", "Created", "Expires", "Last used", "State", ""], rows)}`;
   },
   async pools() {
@@ -176,7 +176,7 @@ const views = {
     return `<h1>Trust report</h1><p>Telemetry: ${esc(t.telemetry)}. Global external placement: <strong>${esc(t.globalPolicy.external)}</strong>. Audit chain: ${t.auditChain.ok ? "<span class='ok'>intact</span>" : "<span class='bad'>broken</span>"}.</p>
       <h2>Pools and trust boundaries</h2>${table(["Pool", "Adapter", "Trust", "Endpoint", "Credential", "Approved for external work"], t.pools.map((p) => [esc(p.name), esc(p.adapter), esc(p.trust), `<code>${esc(p.endpoint)}</code>`, `<code>${esc(p.credentialRef)}</code>`, p.trust === "external" ? (p.approvedForExternalPlacement ? "<span class='warn'>yes</span>" : "no") : "—"]))}
       <h2>Recent external placements</h2>${table(["Sandbox", "Org", "Pool", "Class", "Created by", "Why"], (t.recentExternalPlacements || []).map((p) => [`<code>${esc(p.sandboxId)}</code>`, esc(p.orgId), esc(p.pool), esc(p.classification), esc(p.createdBy), esc(p.reason)]))}
-      <h2>What Differently cannot prove</h2><ul>${t.limitations.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>`;
+      <details class="view-options"><summary>Limits of this report</summary><ul>${t.limitations.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></details>`;
   },
 };
 

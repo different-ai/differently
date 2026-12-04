@@ -111,9 +111,8 @@ server ([vocabulary](../vocabulary.md)).
 
 ## In the local console
 
-`differently console` opens on **Start here** when no setup file is found.
-Finish the tour or select **Skip tour**, then **Create or open a setup file** to open **Installation**. Earlier CLI
-builds open directly on **Installation**.
+`differently console` opens a tour on the first visit. Finish it or choose
+**Skip tour** to open **Summary**, then select **Settings → Installation**.
 Open a `differently.yaml` by typing its path or its folder's (a browser's
 file picker cannot give the console a real path), pick a recent one, or start
 one in a folder or as a managed installation, with the same questions as

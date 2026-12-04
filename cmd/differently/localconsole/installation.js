@@ -51,13 +51,15 @@ export function installationPage({ esc, table }) {
       ${(r.problems || []).map((w) => `<div class="notice"><strong>Problem.</strong> ${esc(w)}</div>`).join("")}
       ${targets}
       ${r.targets?.length ? `<button type="button" id="preview-terraform">Preview Terraform</button>
-        <p class="tag">Read the files that <code>differently cloud render</code> would write. This preview stays local and does not deploy anything.</p>
+        <p class="tag">Preview the files locally before deploying.</p>
         <div id="terraform-preview"></div>` : ""}
-      ${renderRows(r)}
-      <p class="tag">Generated output goes to <code>${esc(p.cache)}</code>, never into the setup folder.</p>
+      <details class="setting-options"><summary>Generated files and storage</summary>
+        ${renderRows(r)}
+        <p class="tag">Output folder <code>${esc(p.cache)}</code></p>
+      </details>
       ${(r.warnings || []).map((w) => `<p class="tag warn">${esc(w)}</p>`).join("")}
       <p class="cloud-actions"><a href="#stacks">Configure application stacks</a> <a href="#setup-file">Compare server settings</a> <button type="button" id="installation-close">Open another installation</button></p>
-      ${move}<p id="installation-status" role="status"></p>`;
+      ${move ? `<details class="setting-options"><summary>Move this setup file</summary>${move}</details>` : ""}<p id="installation-status" role="status"></p>`;
     box.querySelector("#installation-close").addEventListener("click", async () => { state = await call("/local/installation/close", {}); show(); });
     const preview = box.querySelector("#preview-terraform");
     preview?.addEventListener("click", () => previewTerraform(preview, p.file));
@@ -69,23 +71,24 @@ export function installationPage({ esc, table }) {
     const recent = state.recent.length
       ? `<h2>Recent</h2><ul class="possible">${state.recent.map((p) => `<li><button type="button" class="link" data-dir="${esc(p.file)}"><code>${esc(p.file)}</code></button>${p.managed ? " <span class='tag'>managed</span>" : ""}</li>`).join("")}</ul>`
       : "";
-    box.innerHTML = `<h2>Open an installation</h2>
+    box.innerHTML = `${recent}
+      <details class="settings-choice" name="installation-choice"><summary>Open an existing setup file</summary>
       <form id="installation-open" class="cloud-actions"><label>differently.yaml or its folder<input id="open-dir" required placeholder="~/code/my-infra" spellcheck="false" autocapitalize="off"></label>
         <button class="primary" type="submit">Open</button></form>
-      <p class="tag">Type the full path; the browser cannot hand a path to this page. The console checks the file and reports problems.</p>
-      ${recent}
-      <h2>Start a new installation</h2>
+      <p class="tag">Enter the full path on this machine.</p></details>
+      <details class="settings-choice" name="installation-choice"><summary>Create a setup file</summary>
       <form id="installation-init" autocomplete="off">
         <label class="check"><input type="radio" name="where" value="folder" checked> In a folder</label>
-        <label class="check"><input type="radio" name="where" value="managed"> Let Differently keep it in <code>${esc(state.managed)}</code> (not under version control)</label>
+        <label class="check"><input type="radio" name="where" value="managed"> Use the local Differently folder</label>
         <label id="init-dir-label">Folder<input id="init-dir" placeholder="~/code/my-infra" spellcheck="false" autocapitalize="off"></label>
         <label id="init-name-label" hidden>Name<input id="init-name" placeholder="my-infra" spellcheck="false" autocapitalize="off"></label>
+        <details class="setting-options"><summary>Cloud targets and discovery</summary>
         <label>Targets, one per line (optional)<textarea id="init-targets" rows="2" spellcheck="false" placeholder="gcp=gcp:my-project:us-central1"></textarea></label>
         <label class="check"><input type="checkbox" id="init-discover" aria-describedby="discover-note"> Suggest targets from my signed-in cloud accounts</label>
-        <p id="discover-note" class="tag">Optional, read-only discovery uses your cloud CLIs. You can also enter targets yourself or add them later.</p>
+        <p id="discover-note" class="tag">Reads your signed-in accounts to suggest targets. You can add targets later.</p></details>
         <div class="cloud-actions"><button class="primary" type="submit">Create setup file</button></div>
-        <p class="tag">This writes <code>differently.yaml</code> locally. You can review the generated Terraform before deploying any cluster.</p>
-      </form><p id="installation-status" role="status"></p>`;
+        <p class="tag">Creates <code>differently.yaml</code> locally.</p>
+      </form></details><p id="installation-status" role="status"></p>`;
     box.querySelector("#installation-open").addEventListener("submit", (e) => { e.preventDefault(); act("/local/installation/open", { dir: box.querySelector("#open-dir").value }); });
     for (const b of box.querySelectorAll("[data-dir]")) b.addEventListener("click", () => act("/local/installation/open", { dir: b.dataset.dir }));
     const managed = () => box.querySelector("input[name=where]:checked").value === "managed";
@@ -124,10 +127,6 @@ export function installationPage({ esc, table }) {
   return {
     async open() {
       try { state = await call("/local/installation"); show(); } catch (e) { box.innerHTML = `<p class="error">${esc(e.message)}</p>`; }
-    },
-    // hasInstallation says whether an installation is open, for the first screen.
-    async hasInstallation() {
-      try { state = await call("/local/installation"); return Boolean(state.installation || state.pinned); } catch { return true; }
     },
   };
 }

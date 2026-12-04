@@ -67,7 +67,9 @@ function currentView(doc, surface) {
   const page = active.dataset.page === "home" ? "summary" : active.dataset.page;
   const view = {
     surface, page, title: active.textContent.trim(), state: "ready",
-    navigation: Array.from(doc.querySelectorAll("nav a[data-page], .sidebar-foot a[data-page]"), a => a.textContent.trim()),
+    navigation: Array.from(doc.querySelectorAll("nav a[data-page], .sidebar-foot a[data-page]"))
+      .filter(a => a.getClientRects().length && !a.closest("details:not([open])"))
+      .map(a => a.textContent.trim()),
   };
   const description = doc.querySelector("[data-screen-description]");
   if (description) view.description = description.textContent.trim();

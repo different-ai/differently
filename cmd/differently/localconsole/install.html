@@ -15,7 +15,7 @@
     <aside class="rail">
       <a class="brand" href="/#summary"><span class="brand-mark" aria-hidden="true"></span>Differently</a>
       <button type="button" id="menu-toggle" aria-controls="nav" aria-expanded="false" hidden>Menu</button>
-      <nav id="nav" aria-label="Administration" hidden><div id="menu-links"></div></nav>
+      <nav id="nav" aria-label="Console" hidden><div id="menu-links"></div></nav>
     </aside>
     <main>
       <div class="ask-bar" data-ask-bar>
@@ -160,14 +160,13 @@
         <div>
           <h1 id="install-heading">Set up Differently</h1>
           <p id="install-intro">
-            Choose where applications reach the Differently API and which execution
-            pools can run their sandboxes. To deploy an application from its Helm chart, open <a href="/#stacks">Stacks</a>.
+            Choose an API host and the providers that will run your sandboxes.
           </p>
         </div>
         <button id="refresh" class="ds-refresh" type="button" aria-describedby="connection-note">Refresh connections</button>
       </div>
       <form id="install-form">
-        <p id="connection-note" class="ds-caption">Checking connections reads your signed-in cloud accounts and clusters. Creating resources or installing software requires a separate action.</p>
+        <p id="connection-note" class="ds-caption">Checks use your existing cloud and cluster sign-ins. You review the plan before deploying.</p>
         <label class="name"
           >Deployment name
           <input

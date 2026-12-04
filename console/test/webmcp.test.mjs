@@ -6,7 +6,7 @@ import { registerScreenTools, screenReadings, statusReading, usageReading } from
 function dashboard() {
   const tools = new Map();
   const summary = {}, usage = {};
-  const active = {dataset: {page: 'summary'}, textContent: 'Summary'};
+  const active = {dataset: {page: 'summary'}, textContent: 'Summary', getClientRects: () => [1], closest: () => null};
   const nodes = new Map([
     ['[aria-current="page"][data-page]', active],
     ['.ds-results', summary], ['.ds-usage-results', usage],

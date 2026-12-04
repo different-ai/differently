@@ -64,21 +64,15 @@ differently console
 The local console opens in your browser, with a local server running until you
 stop the command with Ctrl-C. Dev mode keeps its resources in memory.
 
-If your CLI lists `--start` in `differently console --help`, a fresh install
-opens on **Start here**. Follow the four-step tour or choose **Skip tour** to
-go straight to setup. Return with `differently console --start` and select
-**Replay tour** to see it again.
-**Launch sandbox** takes you to pool selection and a placement review.
-**Browse demos** shows which examples your installation can run.
+On your first visit, finish the four-step tour or choose **Skip tour** to open
+**Summary**. Choose **Launch sandbox** to select a pool and review placement.
+Under **Help**, **Try a sandbox** shows runnable examples and **Replay tour**
+returns to the first card. You can also run `differently console --start`.
 
-**Discover what you can run** reads your existing cloud sign-ins.
-**Create or open a setup file** lets you inspect the generated cluster
-Terraform, and **Set up providers** lets you review and export Helm
-configuration. Provisioning resources is a separate action.
-
-For another use of the same tools, choose **Configure an application** to
-review a Helm chart and its data services. The [OpenWork Den example](openwork.md#deploy-den-with-the-product-cli)
-ran through first sign-in on a local Kubernetes cluster.
+Under **Environments**, choose **Set up providers** to review and export Helm
+configuration, or **Stacks** to configure an application. Under **Settings**,
+choose **Installation** to open a setup file and preview cluster Terraform.
+**Resources → This machine** discovers targets through your existing CLI sign-ins.
 
 To keep a server running on its own, for other terminals, the SDKs or
 `differently run --keep`, start it yourself and leave it running:
