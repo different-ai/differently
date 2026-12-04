@@ -36,7 +36,7 @@ func projectPageFixture(t *testing.T, cache string) (*localConsole, environmentP
 		"services": kubectl + "get deployments,statefulsets -l differently.dev/stack=openwork -o json",
 		"runtime":  "kubectl --context " + p.Context + " -n opensandbox-system get service --ignore-not-found -o name",
 		"events":   kubectl + "get events -o json",
-		"logs":     kubectl + "logs deployment/openwork-ee-api --tail=30 --timestamps --all-containers=true",
+		"logs":     kubectl + "logs deployment/openwork-api --tail=30 --timestamps --all-containers=true",
 	}
 }
 
@@ -149,7 +149,7 @@ func TestProjectPageFollowsADeploymentAndAFailedUpdate(t *testing.T) {
 		return string(data)
 	}
 	workloads := func(apiReady int) string {
-		return `{"items":[` + strings.Join([]string{workload("Deployment", "openwork-ee-web", "openwork", "den-web", 2, 2), workload("Deployment", "openwork-ee-api", "openwork", "den-api", 2, apiReady),
+		return `{"items":[` + strings.Join([]string{workload("Deployment", "openwork-web", "openwork", "den-web", 2, 2), workload("Deployment", "openwork-api", "openwork", "den-api", 2, apiReady),
 			workload("StatefulSet", "openwork-database", "openwork-database", "mysql", 1, 1), workload("Deployment", "openwork-cache", "openwork-cache", "redis", 1, 1)}, ",") + `]}`
 	}
 	first := time.Now().Add(-30 * time.Minute).UTC().Format(time.RFC3339)
@@ -203,10 +203,10 @@ func TestProjectPageFollowsADeploymentAndAFailedUpdate(t *testing.T) {
 		failed[k] = v
 	}
 	failed[run["list"]] = `[{"name":"openwork","status":"failed"}]`
-	failed[run["history"]] = `[{"revision":1,"updated":"` + first + `","status":"deployed","description":"Install complete"},{"revision":2,"updated":"` + time.Now().Add(-time.Minute).UTC().Format(time.RFC3339) + `","status":"failed","description":"Upgrade \"openwork-ee\" failed: timed out waiting for the condition"}]`
+	failed[run["history"]] = `[{"revision":1,"updated":"` + first + `","status":"deployed","description":"Install complete"},{"revision":2,"updated":"` + time.Now().Add(-time.Minute).UTC().Format(time.RFC3339) + `","status":"failed","description":"Upgrade \"openwork\" failed: timed out waiting for the condition"}]`
 	failed[run["release"]], failed[run["services"]] = workloads(1), workloads(1)
-	failed[run["events"]] = `{"items":[{"type":"Warning","reason":"BackOff","message":"Back-off restarting failed container api","lastTimestamp":"` + first + `","involvedObject":{"kind":"Pod","name":"openwork-ee-api-6c9f7d-x2kqp"}},
-		{"type":"Normal","reason":"Pulled","message":"Container image already present","lastTimestamp":"` + first + `","involvedObject":{"kind":"Pod","name":"openwork-ee-api-6c9f7d-x2kqp"}},
+	failed[run["events"]] = `{"items":[{"type":"Warning","reason":"BackOff","message":"Back-off restarting failed container api","lastTimestamp":"` + first + `","involvedObject":{"kind":"Pod","name":"openwork-api-6c9f7d-x2kqp"}},
+		{"type":"Normal","reason":"Pulled","message":"Container image already present","lastTimestamp":"` + first + `","involvedObject":{"kind":"Pod","name":"openwork-api-6c9f7d-x2kqp"}},
 		{"type":"Warning","reason":"FailedMount","message":"another application's pod","lastTimestamp":"` + first + `","involvedObject":{"kind":"Pod","name":"billing-7d9"}}]}`
 	failed[run["logs"]] = first + ` level=error msg="cache unreachable"` + "\n"
 	fakeTools(t, []string{"kubectl", "helm"}, failed)
@@ -240,10 +240,10 @@ func TestProjectPageFollowsADeploymentAndAFailedUpdate(t *testing.T) {
 	}
 
 	ev := a.planEvidence(ctx, page2plan(t, a, "prj_one", "shop"), "", 2)
-	if ev.Helm == nil || ev.Helm.Status != "failed" || len(ev.Events) != 1 || !strings.Contains(ev.Events[0].Text, "BackOff") || !strings.Contains(ev.Events[0].Source, "Pod/openwork-ee-api-6c9f7d-x2kqp") || ev.Events[0].At.IsZero() {
+	if ev.Helm == nil || ev.Helm.Status != "failed" || len(ev.Events) != 1 || !strings.Contains(ev.Events[0].Text, "BackOff") || !strings.Contains(ev.Events[0].Source, "Pod/openwork-api-6c9f7d-x2kqp") || ev.Events[0].At.IsZero() {
 		t.Fatalf("a failed revision shows Helm's error and the warnings of its own workloads, with time and source: %+v", ev)
 	}
-	if len(ev.Logs) != 1 || ev.Logs[0].Text != `level=error msg="cache unreachable"` || ev.Logs[0].Source != "Log · deployment/openwork-ee-api" || ev.Logs[0].At.IsZero() {
+	if len(ev.Logs) != 1 || ev.Logs[0].Text != `level=error msg="cache unreachable"` || ev.Logs[0].Source != "Log · deployment/openwork-api" || ev.Logs[0].At.IsZero() {
 		t.Fatalf("and the log of the workload that is not ready: %+v", ev.Logs)
 	}
 	if ev := a.planEvidence(ctx, page2plan(t, a, "prj_one", "shop"), "database", 0); ev.Title != "MySQL database" || ev.LogsNote == "" || ev.EventsNote == "" {

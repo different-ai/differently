@@ -32,6 +32,9 @@ type freestyleToken struct {
 type freestyleCommand func(ctx context.Context, visible io.Writer, args ...string) ([]byte, error)
 
 func newFreestyleCommand() (freestyleCommand, func(), error) {
+	if practiceRun != nil {
+		return nil, nil, errPracticeOnly
+	}
 	npx, err := exec.LookPath("npx")
 	if err != nil {
 		return nil, nil, errors.New("Freestyle browser login requires Node.js with npm and npx; install them from https://nodejs.org/ and rerun, or supply --api-key-stdin")

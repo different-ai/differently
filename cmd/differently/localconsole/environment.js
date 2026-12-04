@@ -1,7 +1,7 @@
 // Project setup. New project and Add to project open the same flow: Start,
 // then Provider, Configuration and Review. What a plan includes is always the
 // server's outline of the setup file it would write, never a list kept here.
-import { button, connectionReading, icon, link, mark, outlineView, planCard, planHref, planStage, projectHref, providerNames, setupStepsToggle, signInButton, status } from "./cards.js";
+import { button, connectionReading, icon, link, mark, outlineView, planCard, planHref, planStage, practice, projectHref, providerNames, setupStepsToggle, signInButton, status } from "./cards.js";
 import { el } from "./local-dom.js";
 import { paths, sandboxPath, setupPath, setupRoute } from "./routes.js";
 
@@ -124,12 +124,15 @@ function controls() {
   field("mysql").setCustomValidity(custom && !field("mysql").checked && !field("redis").checked ? "Choose at least one service." : "");
   for (const name of ["database", "cache"]) {
     const managed = form.querySelector(`[name="${name}"][value="managed"]`);
-    managed.dataset.unavailable = cloud ? "" : "true";
-    if (!cloud && field(name).value === "managed") field(name).value = name === "database" ? "container" : "off";
+    // Practice mode simulates no managed service, so it does not offer one.
+    const offered = cloud && !practice;
+    managed.dataset.unavailable = offered ? "" : "true";
+    if (!offered && field(name).value === "managed") field(name).value = name === "database" ? "container" : "off";
   }
   for (const note of form.querySelectorAll("[data-managed-note]")) {
     const kind = note.closest("fieldset").querySelector("legend").firstChild.textContent.trim().split(" ")[0];
-    note.textContent = cloud ? `${providerNames[dest]} creates and bills a managed ${kind}.` : "Needs a cloud provider. Not available on a cluster you already run.";
+    note.textContent = practice ? "Not simulated in practice mode. A normal run offers it on a cloud provider."
+      : cloud ? `${providerNames[dest]} creates and bills a managed ${kind}.` : "Needs a cloud provider. Not available on a cluster you already run.";
   }
   const runner = field("edition").value === "runner";
   $("runner-fields").hidden = !runner;
@@ -300,6 +303,7 @@ function renderReview() {
     ? "Next you review the infrastructure. The cluster is created, and billed, only when you apply that review."
     : "Next you review the services against the cluster. They are deployed only when you confirm that review.";
   $("save-note").replaceChildren(el("strong", "Save plan writes files on this machine. Nothing is created yet. "), next);
+  if (practice) $("save-note").append(el("p", "Practice: a normal run saves the same plan. Here it is saved in the practice folder, and the cloud and the cluster it names are simulated.", "practice-note"));
   const needs = [];
   const needTool = name => { if (!local.tools[name]) needs.push("Install " + name + " on this machine."); };
   needTool("helm"); needTool("kubectl");
@@ -397,10 +401,13 @@ function showSaved(plan, focus = true) {
         how.append(el("summary", "Create it from your terminal"), el("pre", "differently cloud apply --yes -f " + quote(plan.file)));
         const count = Number.isInteger(review.actions) ? (review.actions === 1 ? "1 change" : review.actions + " changes") + " to review. " : "";
         const expired = review.problem && /sign in|log ?in|reauth/i.test(review.problem) && ["gcp", "azure"].includes(plan.cloud);
-        result.replaceChildren(el("strong", expired ? `Sign in to ${providerNames[plan.cloud]} to review this cluster.` : review.problem ? "The infrastructure review needs attention" : "Infrastructure review complete"),
-          el("p", review.problem || count + "Nothing has been created. Your cloud bills for these resources once you apply them."));
+        result.replaceChildren(el("strong", expired ? `Sign in to ${providerNames[plan.cloud]} to review this cluster.` : review.problem ? "The infrastructure review needs attention" : (practice ? "Practice: " : "") + "Infrastructure review complete"),
+          el("p", review.problem || count + (practice ? "Nothing has been created. In a normal run your cloud bills for these resources once you apply them, from a terminal. Here the apply is simulated and runs from this page."
+            : "Nothing has been created. Your cloud bills for these resources once you apply them.")));
         if (expired) result.append(signInButton(plan.cloud, act));
-        result.append(raw, how);
+        if (practice && !review.problem && review.actions > 0) result.append(practiceApply());
+        result.append(raw);
+        if (!practice) result.append(how);
       } else if (!custom) {
         // The application is configured and deployed in its project; a plan no project owns, under Installation.
         location.assign(owner ? projectHref(owner.id) + "/configuration?" + new URLSearchParams({ environment: plan.name }) : paths.installation);
@@ -410,16 +417,51 @@ function showSaved(plan, focus = true) {
         const deploy = button("Deploy services", async () => {
           deploy.disabled = true;
           result.firstChild.textContent = "Deploying to " + plan.context + " and waiting for the services to be ready…";
+          // The facts are read while Helm waits, so the deployment is seen in progress.
+          const watching = setInterval(() => card.observe(1), 2000);
           try {
             await call("/local/environment/deploy-services", { file: plan.file, digest: review.digest });
-            result.replaceChildren(el("p", "Helm finished the deployment. The facts above are read from the cluster again."));
-            card.observe();
+            result.replaceChildren(el("p", (practice ? "Practice: the simulated Helm" : "Helm") + " finished the deployment. The facts above are read from the cluster again."));
           } catch (e) { result.replaceChildren(el("p", e.message)); }
+          finally { clearInterval(watching); card.observe(); }
         }, "btn-primary");
-        result.replaceChildren(el("p", review.description), deploy);
+        result.replaceChildren(el("p", (practice ? "Practice: nothing is installed on a real cluster. " : "") + review.description), deploy);
       }
     } catch (e) { result.replaceChildren(el("p", e.message)); }
     finally { primary.disabled = false; }
+  }
+
+  // In practice the apply a normal run leaves to the terminal runs here,
+  // against the simulated cloud, and says each step as it goes.
+  function practiceApply() {
+    const box = el("div");
+    const steps = el("div", "", "practice-steps");
+    steps.setAttribute("role", "log");
+    steps.hidden = true;
+    const apply = button("Apply in practice", async () => {
+      apply.disabled = true; primary.disabled = true;
+      steps.hidden = false;
+      try {
+        await call("/local/practice/apply", { file: plan.file, target: plan.target });
+        for (;;) {
+          const job = await call("/local/practice/apply");
+          steps.textContent = job.steps.join("\n");
+          steps.scrollTop = steps.scrollHeight;
+          if (job.status === "failed") throw new Error(job.error);
+          if (job.status === "ready") break;
+          await new Promise(resolve => setTimeout(resolve, 700));
+        }
+        const done = el("div");
+        done.append(el("strong", "Practice: the simulated cluster is ready"), el("p", "Nothing was created or billed. This machine now has the cluster’s kubectl context, in the simulation only. Next, review the services."));
+        result.replaceChildren(done, steps);
+        await card.observe();
+      } catch (e) {
+        box.append(el("p", e.message));
+        apply.disabled = false;
+      } finally { primary.disabled = false; }
+    }, "btn-primary");
+    box.append(apply, steps);
+    return box;
   }
 
   const details = el("details", "", "plan-details");

@@ -13,6 +13,9 @@ import (
 )
 
 func startOpenWorkForwards(ctx, owner context.Context, kubeContext string, request openWorkRequest) (context.CancelFunc, error) {
+	if practiceRun != nil {
+		return nil, errPracticeOnly
+	}
 	run, cancel := context.WithCancel(owner)
 	web, api := request.localPorts()
 	for _, service := range []struct {

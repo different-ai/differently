@@ -389,8 +389,7 @@ func planRelease(p environmentPlan) (release, stack string) {
 		// A sandbox template deploys no application: there is no release.
 		return "", ""
 	}
-	// Deployed from its stacks entry, the release is named for the entry
-	// (stacks.go), whatever the install wizard calls its own.
+	// Stacks deploys a stack as a Helm release of the stack's own name.
 	return "openwork", "openwork"
 }
 

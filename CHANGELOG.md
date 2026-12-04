@@ -26,6 +26,10 @@ All notable changes are recorded here. The format follows
 
 - `differently cloud estimate` prints the monthly cluster compute of each target at public reference rates, offline.
 
+### Added
+
+- `differently console --practice` opens the local console in practice mode: the same pages and plan files against simulated clouds, clusters and tools, with a server and simulated capacity inside the command. Sign in, save a plan, apply its infrastructure, deploy services and start a sandbox with nothing created or billed, and turn on failures from **Practice options**. Its files stay in `~/.differently/practice`, apart from a normal run.
+
 ## [0.1.0-rc.4] — release candidate
 
 ### Added
