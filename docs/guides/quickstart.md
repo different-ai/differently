@@ -67,8 +67,9 @@ demos and set up real providers. Dev mode creates one organization
 (`org_default`) with one project (`prj_default`) and keeps everything in
 memory, so stopping the console clears it.
 
-With no setup file, the local console opens on **Start here**. To revisit it,
-use `differently console --start`. **Try a sandbox** takes you to pool selection
+If your CLI lists `--start` in `differently console --help`, a fresh install
+opens on **Start here**. Use `differently console --start` to revisit it.
+**Launch sandbox** takes you to pool selection
 and a resource review. **Discover what you can run** uses your local cloud
 sign-ins for a read-only inventory. **Create or open a setup file** lets you
 preview cluster Terraform. **Set up providers** lets you review and export a

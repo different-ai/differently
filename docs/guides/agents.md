@@ -100,8 +100,9 @@ Nothing to ask first. Works on macOS and Linux (on Windows, use WSL).
    open. A session on a remote agent's machine cannot open the person's local
    browser.
 
-3. Guide the person to the option they asked for. **Try a sandbox** lets them
-   review placement before starting one. **Discover what you can run** reads
+3. Guide the person to the option they asked for. **Launch sandbox** lets them
+   review placement before starting one. **Browse demos** shows which examples
+   their installation can run. **Discover what you can run** reads
    signed-in CLI contexts and shows possible next steps. **Create or open a
    setup file** lets them preview cluster Terraform. **Set up providers** opens
    the [install wizard](install-wizard.md) to review or export Helm configuration.
