@@ -19,6 +19,7 @@ const signInOpened = new Set();
 const signInMessage = "Complete sign-in in the browser, then refresh connections.";
 let discoveryRun = 0;
 let discovery, plan, jobTimer, fixTimer;
+let plannedCluster = "";
 
 async function api(path, data) {
   const response = await fetch(
@@ -351,6 +352,7 @@ function refreshOptions() {
     privatePool && !overflow;
   renderConnection(connection, host);
   const previous = target.value;
+  let plannedContext = "";
   target.replaceChildren();
   for (const item of host?.targets || []) {
     const option = new Option(item.name + " · " + item.region, item.context);
@@ -359,8 +361,18 @@ function refreshOptions() {
     option.dataset.runtime = item.runtime || "";
     option.dataset.installations = (item.installations || []).join(",");
     target.add(option);
+    if (item.name === plannedCluster) plannedContext = item.context;
   }
-  if ([...target.options].some((o) => o.value === previous))
+  if (plannedCluster) {
+    target.value = plannedContext;
+    if (!plannedContext) {
+      setting("context").value = "";
+      setting("region").value = "";
+      const note = document.createElement("p");
+      note.textContent = "The planned cluster " + plannedCluster + " is not connected in this account yet. Prepare the target in your environment plan, refresh connections, or explicitly choose another cluster.";
+      connection.append(note);
+    }
+  } else if ([...target.options].some((o) => o.value === previous))
     target.value = previous;
   document.getElementById("target-field").hidden = target.options.length === 0;
   refreshAccountFields(host, cloud);
@@ -769,6 +781,7 @@ function invalidateReview() {
   review.hidden = true;
 }
 function selectDestination(selection) {
+  plannedCluster = "";
   selections.set(selectedCloud(), selection);
   for (const name of ["context", "region"]) setting(name).value = "";
   target.replaceChildren();
@@ -793,6 +806,7 @@ document.getElementById("check-account").addEventListener("click", () => {
 });
 for (const radio of form.querySelectorAll("[name=cloud]")) {
   radio.addEventListener("change", () => {
+    plannedCluster = "";
     refreshOptions();
     discover();
   });
@@ -813,6 +827,7 @@ workerZone.addEventListener("change", () => {
 });
 workerSubdomain.addEventListener("input", updateWorkerHostname);
 target.addEventListener("change", () => {
+  plannedCluster = "";
   setting("context").value = target.value;
   setting("region").value = target.selectedOptions[0].dataset.region;
   describeKVM();
@@ -1165,7 +1180,14 @@ document.getElementById("test").addEventListener("click", async (event) => {
 });
 let savedInstall;
 try {
-  const saved = JSON.parse(localStorage.getItem("dly-install-plan") || "{}");
+  const query = new URLSearchParams(location.search);
+  const fromPlanner = ["azure", "gcp"].includes(query.get("cloud"));
+  const saved = fromPlanner ? {cloud:query.get("cloud"), account:query.get("account") || ""} :
+    JSON.parse(localStorage.getItem("dly-install-plan") || "{}");
+  if (fromPlanner) {
+    plannedCluster = query.get("cluster") || "";
+    document.getElementById("return-environment").hidden = false;
+  }
   for (const [name, value] of Object.entries(saved)) {
     if (name === "cloud" || name === "execution") {
       const item = [...form.querySelectorAll("input[type=radio]")].find(
@@ -1180,7 +1202,7 @@ try {
     setting("workerCloud").value = saved.cloud;
     form.querySelector("[name=cloud][value=cloudflare]").checked = true;
   }
-  if (saved.cloud) savedInstall = saved;
+  if (saved.cloud && !fromPlanner) savedInstall = saved;
   if (saved.cloud && (saved.account || saved.cloudIdentity)) {
     selections.set(saved.cloud, { account: saved.account, identity: saved.cloudIdentity });
   }

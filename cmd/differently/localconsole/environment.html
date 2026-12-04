@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Plan an environment · Differently</title>
+  <link rel="stylesheet" href="/dashboard/style.css"><link rel="stylesheet" href="/local.css">
+  <link rel="stylesheet" href="/environment.css">
+  <script type="module" src="/shell.js"></script><script type="module" src="/environment.js"></script>
+</head>
+<body data-page="environment">
+<aside class="rail">
+  <a class="brand" href="/#start"><span class="brand-mark" aria-hidden="true"></span>Differently</a>
+  <button type="button" id="menu-toggle" aria-controls="nav" aria-expanded="false" hidden>Menu</button>
+  <nav id="nav" aria-label="Administration" hidden><div id="menu-links"></div></nav>
+</aside>
+<main>
+  <div class="ask-bar" data-ask-bar><p class="crumb"><a href="/#start">Start here</a> <span aria-hidden="true">/</span> <strong>Environment planner</strong></p>
+    <a class="ask-openwork" data-ask-screen="Environment planner" title="Open a draft question in OpenWork">Ask OpenWork</a>
+  </div>
+  <div class="environment">
+    <h1>Plan an OpenWork environment</h1>
+    <p class="intro">Choose where your sandboxes and OpenWork will run. You can save a deployment plan before you have cloud or registry access.</p>
+    <details id="current-file" hidden><summary>Current installation</summary><p><code id="current-path"></code> · <a href="/#stacks">Open current stacks</a></p></details>
+    <ol class="progress" aria-label="Environment setup"><li aria-current="step">Destination</li><li>Services</li><li>Review</li></ol>
+    <form id="environment-form">
+      <section id="destination-step" class="panel">
+        <h2 tabindex="-1">Where will it run?</h2>
+        <label>Environment name<input name="name" aria-describedby="name-error" value="openwork-demo" required pattern="[a-z][a-z0-9\-]{0,38}[a-z0-9]" maxlength="40" title="Use 2–40 lowercase letters, digits or hyphens. Start with a letter and end with a letter or digit."></label>
+        <p id="name-error" role="alert" hidden></p>
+        <label><span id="dest-label">Destination</span><select name="destination" aria-labelledby="dest-label"><option value="context">Existing Kubernetes cluster</option><option value="gcp">Google Cloud · GKE</option><option value="azure">Azure · AKS</option><option value="aws">AWS · EKS</option></select></label>
+        <div id="context-fields">
+          <label>Kubernetes context<input name="context" list="contexts" placeholder="e.g. kind-openwork" required></label><datalist id="contexts"></datalist>
+          <p id="context-note">Choose a local kubectl context or type the name of the one you plan to connect.</p>
+        </div>
+        <div id="cloud-fields" hidden>
+          <label><span id="account-label">Account</span><input name="account" list="accounts" disabled></label><datalist id="accounts"></datalist>
+          <label><span id="location-label">Region</span><input name="location" disabled></label>
+          <div id="access-actions" hidden>
+            <button type="button" id="check-access">Check cloud access</button>
+            <div id="access-result" role="status"></div>
+          </div>
+          <p>Plans a cluster and the OpenSandbox runtime. Regional GKE uses two nodes per zone. Other targets start with two nodes. Your provider bills for the resources after you create them.</p>
+        </div>
+        <button type="submit" class="primary">Choose services →</button>
+      </section>
+      <section id="services-step" class="panel" hidden>
+        <h2 tabindex="-1">Configure OpenWork</h2>
+        <label><span id="edition-label">OpenWork chart</span><select name="edition" aria-labelledby="edition-label"><option value="den">Den · published release 0.18.75</option><option value="runner">My compatible OpenWork chart · Workbot support</option></select></label>
+        <p id="edition-note"></p>
+        <div id="runner-fields" hidden>
+          <label>Unpacked OpenWork chart folder<input name="chartDir" placeholder="~/charts/openwork-ee" required></label>
+          <label>OpenWork web hostname<input name="address" placeholder="work.example.com" required></label>
+          <p>Use a chart and matching images with the computers part in stack.yaml. Den and the model gateway can be installed before connecting a model.</p>
+          <label class="toggle"><input type="checkbox" name="computers"> Connect Workbot computers now</label>
+          <div id="computers-fields" hidden>
+            <label>OpenWork organization ID<input name="organization" placeholder="org_…" required></label>
+            <label>Gateway model alias<input name="model" placeholder="gwm_…" required></label>
+            <label><span id="protocol-label">Model protocol</span><select name="protocol" aria-labelledby="protocol-label"><option>anthropic</option><option>openai</option><option>openai-responses</option></select></label>
+            <label>Differently API URL reachable by the runner<input name="sandboxURL" type="url" placeholder="https://sandboxes.example.com" required></label>
+            <label>Differently computer template<input name="template" value="workbot-computer" required></label>
+            <p>Apply connects the runner to the workbot project in the openwork organization on Differently. The runner receives its project key through its Kubernetes Secret.</p>
+          </div>
+        </div>
+        <label>First administrator email<input type="email" name="adminEmail" required placeholder="you@company.com"></label>
+        <label><span id="database-label">MySQL 8.4 database</span><select name="database" aria-labelledby="database-label"><option value="container">Run MySQL in the cluster</option><option value="managed">Create a managed database</option><option value="existing">Connect an existing database</option></select></label>
+        <p id="database-note"></p>
+        <label class="toggle"><input type="checkbox" name="useCache"> Enable Redis caching for Den</label>
+        <div id="cache-fields" hidden>
+          <label><span id="cache-label">Redis service</span><select name="cache" aria-labelledby="cache-label"><option value="container">Run Redis in the cluster</option><option value="managed">Create a managed cache</option><option value="existing">Connect an existing cache</option></select></label>
+          <p id="cache-note"></p>
+        </div>
+        <details id="release-limit"><summary>How will sandboxes connect to OpenWork?</summary>
+          <p id="sandbox-note"></p>
+          <p>The pinned OpenWork 0.18.75 chart runs Den. Routing Workbot computers through Differently requires a compatible runner, a model and organization in OpenWork, and a project-scoped Differently key. This release cannot turn on that runner through the chart. <a href="https://different-ai.github.io/differently/docs/guides/openwork/#3-turn-it-on-in-openwork" target="_blank" rel="noreferrer">See the runner connection steps</a>.</p>
+        </details>
+        <p class="cloud-actions"><button type="button" data-back>Back</button><button type="submit" class="primary">Review environment →</button></p>
+      </section>
+      <section id="review-step" class="panel" hidden>
+        <h2 tabindex="-1">Review your environment</h2>
+        <dl class="facts" id="review-facts"></dl>
+        <h3>Before deploying</h3><ul id="requirements"></ul>
+        <details><summary>View setup file</summary><p><code id="preview-path"></code></p><pre id="yaml" tabindex="0"></pre></details>
+        <p id="save-note"></p>
+        <p class="cloud-actions"><button type="button" data-back>Back</button><button type="submit" id="save" class="primary">Save environment plan</button></p>
+      </section>
+    </form>
+    <section id="saved" class="panel" hidden>
+      <h2 tabindex="-1">Your plan is saved</h2><p id="saved-file"></p>
+      <ol class="next-steps">
+        <li id="cloud-next" hidden><strong>Prepare the cloud target</strong><p>Preview the Terraform in <a href="/#installation">Installation</a>. Compare the target with the cloud, then apply the reviewed infrastructure when you are ready for billing.</p><button type="button" id="review-cloud">Review cloud changes</button><div id="cloud-review" role="status"></div><details><summary>Apply from your terminal</summary><pre id="cloud-commands"></pre></details></li>
+        <li><strong>Connect your execution pool</strong><p id="pool-next"></p><a href="/install.html" id="providers">Set up sandbox providers</a> · <a href="/#launch">Test a sandbox</a></li>
+        <li><strong>Deploy OpenWork</strong><p>Open the saved stack and choose Review. The live check shows changes or the prerequisite to fix. Apply runs the reviewed stack on the selected cluster.</p><a class="start-action" href="/#stacks">Review OpenWork in Stacks →</a></li>
+        <li id="local-signin"><details><summary>Open the first administrator sign-in after deployment</summary>
+          <p>Run each port forward in its own terminal. Keep both open, then open <a href="http://127.0.0.1:18480/setup" target="_blank" rel="noreferrer">administrator setup</a>. Use your nominated email and the <code>DEN_INITIAL_ADMIN_BOOTSTRAP_CODE</code> key from the <code>openwork</code> Secret in this namespace.</p>
+          <pre id="forward-commands"></pre><a href="https://different-ai.github.io/differently/docs/guides/openwork/#deploy-den-with-the-product-cli" target="_blank" rel="noreferrer">First sign-in and verification</a>
+        </details></li>
+        <li id="runner-signin" hidden><strong>OpenWork sign-in and computers</strong><p id="runner-handoff"></p></li>
+      </ol>
+      <button type="button" id="new-plan">Plan another environment</button>
+    </section>
+    <div id="status" role="status" aria-live="polite"></div>
+  </div>
+</main>
+</body>
+</html>

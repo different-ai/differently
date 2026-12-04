@@ -1167,6 +1167,13 @@ func deployStack(ctx context.Context, w *stackWork) error {
 		if _, err := installExec(ctx, "restart the services of "+w.name, nil, "kubectl", args...); err != nil {
 			return err
 		}
+		for _, service := range services {
+			say("Waiting for %s to finish restarting", service)
+			if _, err := installExec(ctx, "wait for "+service, nil, "kubectl", "--context", w.kube, "--namespace", p.Namespace,
+				"rollout", "status", service, "--timeout", "5m"); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

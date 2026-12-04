@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"slices"
@@ -325,6 +326,11 @@ func stackEntryProblem(ctx context.Context, engine consoleStackEngine, f *consol
 	return nil
 }
 
+func validSandboxAddress(value string) bool {
+	u, err := url.Parse(value)
+	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Hostname() != "" && u.User == nil && u.RawQuery == "" && u.Fragment == ""
+}
+
 func checkNeedChange(d consoleStackDescription, c stackChange) ([]stackChange, error) {
 	role, key := c.Path[1], c.Path[2]
 	var need *consoleStackNeedV
@@ -335,6 +341,19 @@ func checkNeedChange(d consoleStackDescription, c stackChange) ([]stackChange, e
 	}
 	if need == nil {
 		return nil, fmt.Errorf("this stack has no need %q", role)
+	}
+	if need.Type == "sandboxes" {
+		if !slices.Contains([]string{"url", "organization", "project", "template"}, key) {
+			return nil, errors.New("sandboxes use this installation’s API, organization, project and template")
+		}
+		if c.Value == nil {
+			return []stackChange{c}, nil
+		}
+		value, ok := oneLine(c.Value)
+		if !ok || (key == "url" && !validSandboxAddress(value)) {
+			return nil, errors.New("give a single setting value and a reachable API address without credentials, query or fragment")
+		}
+		return []stackChange{c}, nil
 	}
 	if need.NoChoice != "" {
 		return nil, errors.New(need.NoChoice)

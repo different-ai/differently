@@ -141,6 +141,7 @@ func (a *localConsole) handler() http.Handler {
 	})
 	localCloudRoutes(mux)
 	a.installationRoutes(mux)
+	a.environmentRoutes(mux)
 	a.stackRoutes(mux)
 	a.installRoutes(mux)
 	a.toolRoutes(mux)
@@ -178,8 +179,13 @@ func secureHeaders(next http.Handler) http.Handler {
 }
 
 func writeLocalJSON(w http.ResponseWriter, v any) {
+	writeLocalStatus(w, http.StatusOK, v)
+}
+
+func writeLocalStatus(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }
 

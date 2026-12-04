@@ -1,0 +1,415 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/mail"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/different-ai/differently/examples/stacks/openwork/install/local"
+	"github.com/different-ai/differently/internal/chart"
+	"github.com/different-ai/differently/internal/gateway"
+	"github.com/different-ai/differently/internal/manifest"
+	"github.com/different-ai/differently/internal/tfrun"
+	"sigs.k8s.io/yaml"
+)
+
+type environmentRequest struct {
+	ChartDir     string `json:"chartDir,omitempty"`
+	Address      string `json:"address,omitempty"`
+	Computers    bool   `json:"computers,omitempty"`
+	Model        string `json:"model,omitempty"`
+	Protocol     string `json:"protocol,omitempty"`
+	Organization string `json:"organization,omitempty"`
+	SandboxURL   string `json:"sandboxURL,omitempty"`
+	Template     string `json:"template,omitempty"`
+	Name         string `json:"name"`
+	Destination  string `json:"destination"`
+	Context      string `json:"context"`
+	Account      string `json:"account"`
+	Location     string `json:"location"`
+	AdminEmail   string `json:"adminEmail"`
+	Database     string `json:"database"`
+	Cache        string `json:"cache"`
+}
+
+type environmentPlan struct {
+	Address   string `json:"address,omitempty"`
+	Computers bool   `json:"computers,omitempty"`
+	Target    string `json:"target,omitempty"`
+	Cluster   string `json:"cluster,omitempty"`
+	File      string `json:"file"`
+	YAML      string `json:"yaml,omitempty"`
+	Context   string `json:"context"`
+	Namespace string `json:"namespace"`
+	Version   string `json:"version"`
+	Cloud     string `json:"cloud,omitempty"`
+	Account   string `json:"account,omitempty"`
+}
+
+func planEnvironment(req environmentRequest) (environmentPlan, error) {
+	var p environmentPlan
+	if !installClusterName.MatchString(req.Name) {
+		return p, errors.New("use 2–40 lowercase letters, digits or hyphens for the environment name, starting with a letter and ending with a letter or digit")
+	}
+	email, err := mail.ParseAddress(req.AdminEmail)
+	if err != nil || email.Address != req.AdminEmail || strings.ContainsAny(req.AdminEmail, ",;") {
+		return p, errors.New("enter the email of the person who will claim the first administrator account")
+	}
+	var m manifest.Manifest
+	if err := yaml.UnmarshalStrict(starter.Setup, &m); err != nil {
+		return p, err
+	}
+	m.Installation = req.Name
+	s := m.Stacks["openwork"]
+	s.Inputs["adminEmail"] = req.AdminEmail
+	s.Namespace = req.Name
+	s.Needs = map[string]chart.StackNeed{}
+	if req.Destination == "context" {
+		if req.Context == "" || strings.HasPrefix(req.Context, "-") || len(strings.Fields(req.Context)) != 1 || strings.TrimSpace(req.Context) != req.Context || strings.ContainsRune(req.Context, 0) {
+			return p, errors.New("choose a kubectl context or enter the name you will connect before deploying")
+		}
+		s.Context = req.Context
+		p.Context = req.Context
+	} else {
+		m.Cluster = &manifest.Cluster{Name: req.Name, Nodes: &manifest.Nodes{Size: "standard", Count: 2}}
+		m.Runtime = &manifest.Runtime{OpenSandbox: true}
+		m.Targets = map[string]manifest.Target{req.Destination: {Cloud: req.Destination, Account: req.Account, Location: req.Location}}
+		infra, err := infraFromManifest(&m)
+		if err != nil {
+			return p, err
+		}
+		p.Cloud, p.Account, p.Target, p.Cluster = req.Destination, req.Account, req.Destination, req.Name
+		p.Context = infra.infraContext(infra.Targets[0])
+		s.Context, s.Target = "", req.Destination
+	}
+	for _, need := range []struct{ role, how, ref string }{{"database", req.Database, "OPENWORK_DATABASE_URL"}, {"cache", req.Cache, "OPENWORK_REDIS_URL"}} {
+		switch need.how {
+		case "off":
+			if need.role == "database" {
+				return p, errors.New("OpenWork requires a MySQL database")
+			}
+		case "existing":
+			s.Needs[need.role] = chart.StackNeed{Existing: "env:" + need.ref}
+		case chart.Managed, chart.Container:
+			if need.how == chart.Managed && s.Target == "" {
+				return p, errors.New("a managed service needs a cloud target; choose a cloud, an existing connection or an evaluation container")
+			}
+			s.Needs[need.role] = chart.StackNeed{Provider: need.how}
+		default:
+			return p, fmt.Errorf("choose how to supply the %s", need.role)
+		}
+	}
+	if req.Cache == chart.Container {
+		s.Values = map[string]any{"redis.allowInsecureInternal": true}
+	}
+	if req.ChartDir != "" {
+		if err := configureRunnerChart(req, &s); err != nil {
+			return p, err
+		}
+		p.Address, p.Computers = req.Address, req.Computers
+		if m.Runtime != nil {
+			m.Runtime.Ingress = &manifest.Ingress{Certificates: "letsencrypt", Email: req.AdminEmail}
+		}
+	} else if req.Computers {
+		return p, errors.New("choose a compatible OpenWork chart to plan Workbot computers")
+	}
+	m.Stacks["openwork"] = s
+	b, err := manifest.Marshal(&m)
+	if err != nil {
+		return p, err
+	}
+	p.File = filepath.Join(managedInstallationsDir(), req.Name, manifest.FileName)
+	p.YAML, p.Version, p.Namespace = managedNote+string(b), s.Version, s.Namespace
+	return p, nil
+}
+
+// A local chart supplies its own contract. Read it before offering Workbot
+// and leave cluster access, Helm rendering and live permissions to Review.
+var gatewayModelAlias = regexp.MustCompile(`^gwm_[0-7][0-9a-hjkmnp-tv-z]{25}_[0-7][0-9a-hjkmnp-tv-z]{25}_[0-7][0-9a-hjkmnp-tv-z]{25}$`)
+
+func configureRunnerChart(req environmentRequest, s *chart.Stack) error {
+	dir, err := typedDir(req.ChartDir)
+	if err != nil {
+		return err
+	}
+	version, d, err := readOpenWorkChart(dir)
+	if err != nil {
+		return err
+	}
+	if !gateway.ValidDomain(req.Address) || net.ParseIP(req.Address) != nil {
+		return errors.New("enter the DNS hostname people will use for OpenWork")
+	}
+	s.Release, s.Version, s.Description, s.Registry.Host = dir, version, "", "ghcr.io"
+	s.Inputs["address"] = req.Address
+	s.Parts = []string{"gateway"}
+	if req.Computers {
+		u, err := url.Parse(req.SandboxURL)
+		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			return errors.New("enter the reachable HTTPS Differently API URL without credentials, a query or a fragment")
+		}
+		if !gatewayModelAlias.MatchString(req.Model) || !strings.HasPrefix(req.Organization, "org_") || req.Template == "" {
+			return errors.New("enter the gateway model alias, OpenWork organization ID and Differently template, or add computers after first sign-in")
+		}
+		if !slices.Contains([]string{"anthropic", "openai", "openai-responses"}, req.Protocol) {
+			return errors.New("choose the protocol of the connected gateway model")
+		}
+		s.Parts = []string{"computers"}
+		s.Inputs["runnerModel"], s.Inputs["runnerModelProtocol"], s.Inputs["openworkOrganization"] = req.Model, req.Protocol, req.Organization
+		s.Needs["sandboxes"] = chart.StackNeed{Organization: "openwork", Project: "workbot", Template: req.Template, URL: req.SandboxURL}
+	}
+	if problems := d.Plan("openwork", *s).Problems; len(problems) > 0 {
+		return errors.New(strings.Join(problems, ". "))
+	}
+	return nil
+}
+
+// Read the chart metadata and contract within the directory the operator chose.
+func readOpenWorkChart(dir string) (string, *chart.Description, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return "", nil, errors.New("choose the unpacked OpenWork chart folder containing Chart.yaml and stack.yaml")
+	}
+	defer root.Close()
+	data, err := root.ReadFile("Chart.yaml")
+	if err != nil {
+		return "", nil, errors.New("choose the unpacked OpenWork chart folder containing Chart.yaml and stack.yaml")
+	}
+	var meta struct{ Name, Version string }
+	if yaml.Unmarshal(data, &meta) != nil || meta.Name != "openwork-ee" || !openWorkVersion.MatchString(meta.Version) {
+		return "", nil, errors.New("choose an openwork-ee chart with an exact release version in Chart.yaml")
+	}
+	description, err := root.ReadFile("stack.yaml")
+	d := validDescription(description, meta.Version)
+	if err != nil || d == nil || d.Release != "openwork" || d.Parts["computers"].Needs["sandboxes"].Type != "sandboxes" {
+		return "", nil, errors.New("this chart needs a compatible stack.yaml with the computers part and a sandboxes need. Choose a compatible chart or use the published Den release")
+	}
+	return meta.Version, d, nil
+}
+
+var errEnvironmentExists = errors.New("an installation folder already exists")
+
+// Reserve a new directory exclusively. Publish the root manifest last so a
+// reader never opens an installation with its description missing.
+func (a *localConsole) saveEnvironment(p environmentPlan) error {
+	if a.setupFile != "" {
+		return errors.New("this console is pinned to a setup file. Open a console without -f to save a new environment, or continue in Stacks with the pinned file")
+	}
+	if err := os.MkdirAll(managedInstallationsDir(), 0700); err != nil {
+		return err
+	}
+	dir := filepath.Dir(p.File)
+	if err := os.Mkdir(dir, 0700); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("%w at %s. Open it in Installation or choose another environment name", errEnvironmentExists, dir)
+		}
+		return err
+	}
+	description := filepath.Join(dir, "stack.yaml")
+	if p.Address == "" {
+		if err := os.WriteFile(description, starter.Description, 0600); err != nil {
+			_ = os.Remove(description)
+			_ = os.Remove(dir)
+			return err
+		}
+	}
+	if err := os.WriteFile(p.File, []byte(p.YAML), 0600); err != nil {
+		_ = os.Remove(p.File)
+		_ = os.Remove(description)
+		_ = os.Remove(dir)
+		return err
+	}
+	inst, err := newInstallation(p.File, "init")
+	if err != nil {
+		return err
+	}
+	if err := rememberSetupFile(inst.File, ""); err != nil {
+		return fmt.Errorf("saved %s but could not remember it: %w. Open the file from Installation", p.File, err)
+	}
+	a.setInstallation(inst)
+	return nil
+}
+
+func environmentContexts(ctx context.Context) []string {
+	if _, err := toolLook("kubectl"); err != nil {
+		return nil
+	}
+	names, err := toolRun(ctx, "kubectl", "config", "get-contexts", "-o", "name")
+	if err != nil || strings.TrimSpace(names) == "" {
+		return nil
+	}
+	return strings.Split(strings.TrimSpace(names), "\n")
+}
+
+// Recognize the saved starter even in a fresh browser session. The live file
+// supplies the destination, including edits made after the first save.
+func savedEnvironment(file string) *environmentPlan {
+	if file == "" {
+		return nil
+	}
+	m, err := manifest.Load(file)
+	if err != nil {
+		return nil
+	}
+	s, ok := m.Stacks["openwork"]
+	if !ok {
+		return nil
+	}
+	p := environmentPlan{File: file, Context: s.Context, Namespace: s.Namespace, Version: s.Version, Target: s.Target}
+	switch {
+	case s.Description == "./stack.yaml" && s.Release == "oci://ghcr.io/different-ai/charts/openwork-ee":
+		desc, err := os.ReadFile(filepath.Join(filepath.Dir(manifest.RootFile(file)), "stack.yaml"))
+		if err != nil || !bytes.Equal(desc, starter.Description) {
+			return nil
+		}
+	case filepath.IsAbs(s.Release) && s.Description == "" && gateway.ValidDomain(s.Inputs["address"]):
+		version, _, err := readOpenWorkChart(s.Release)
+		if err != nil || version != s.Version {
+			return nil
+		}
+		p.Address, p.Computers = s.Inputs["address"], slices.Contains(s.Parts, "computers")
+	default:
+		return nil
+	}
+	if p.Namespace == "" {
+		p.Namespace = "openwork"
+	}
+	if s.Target != "" {
+		f, err := infraFromManifest(m)
+		if err != nil {
+			return nil
+		}
+		for _, t := range f.Targets {
+			if t.Name == s.Target {
+				p.Cluster = f.Cluster.Name
+				p.Cloud = t.Cloud
+				p.Account = t.Account
+				p.Context = f.infraContext(t)
+				break
+			}
+		}
+	}
+	if p.Context == "" {
+		return nil
+	}
+	return &p
+}
+
+func (a *localConsole) reviewEnvironmentCloud(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		File   string
+		Target string
+	}
+	if !decodeLocalBody(w, r, &req) {
+		return
+	}
+	file, _ := a.currentSetupFile()
+	if file == "" || req.File != file {
+		refuseJSON(w, 409, "the open installation changed. Return to the environment planner and select the intended file")
+		return
+	}
+	f, source, err := loadInfra(file, io.Discard)
+	if err != nil {
+		refuseJSON(w, 400, err.Error())
+		return
+	}
+	if req.Target == "" {
+		refuseJSON(w, 400, "choose one cloud target")
+		return
+	}
+	plan, err := planInfra(r.Context(), f, req.Target)
+	if err != nil {
+		refuseJSON(w, 400, err.Error())
+		return
+	}
+	dir, err := infraRenderDir(file)
+	if err != nil {
+		refuseJSON(w, 400, err.Error())
+		return
+	}
+	unlock, err := tfrun.LockDir(r.Context(), dir)
+	if err != nil {
+		refuseJSON(w, 409, err.Error())
+		return
+	}
+	defer unlock()
+	plan = planInfraFiles(r.Context(), f, plan, infraFilesOptions{Dir: dir, Source: source})
+	var out bytes.Buffer
+	writeInfraPlan(&out, plan)
+	writeLocalJSON(w, map[string]string{"review": out.String()})
+}
+
+// A distribution can place a matching unpacked chart beside the CLI. Offer
+// it as an editable path only when the operator selects the compatible chart.
+func adjacentOpenWorkChart() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	dir := filepath.Join(filepath.Dir(resolved(exe)), "openwork-ee")
+	if info, err := os.Stat(filepath.Join(dir, "stack.yaml")); err == nil && info.Mode().IsRegular() {
+		return dir
+	}
+	return ""
+}
+
+func (a *localConsole) environmentRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /local/environment/cloud-review", a.reviewEnvironmentCloud)
+	mux.HandleFunc("GET /local/environment", func(w http.ResponseWriter, r *http.Request) {
+		tools := map[string]bool{}
+		for _, name := range []string{"kubectl", "helm", "tofu", "terraform", "az", "aws", "gcloud"} {
+			_, err := toolLook(name)
+			tools[name] = err == nil
+		}
+		refs := map[string]bool{}
+		for _, name := range []string{"OPENWORK_REGISTRY_USERNAME", "OPENWORK_REGISTRY_TOKEN", "OPENWORK_DATABASE_URL", "OPENWORK_REDIS_URL"} {
+			refs[name] = os.Getenv(name) != ""
+		}
+		file, _ := a.currentSetupFile()
+		writeLocalJSON(w, map[string]any{"contexts": environmentContexts(r.Context()), "tools": tools, "references": refs, "file": file, "pinned": a.setupFile, "saved": savedEnvironment(file), "chartDir": adjacentOpenWorkChart()})
+	})
+	mux.HandleFunc("GET /local/environment/access", func(w http.ResponseWriter, r *http.Request) {
+		cloud, account := r.URL.Query().Get("cloud"), r.URL.Query().Get("account")
+		if (cloud != "azure" && cloud != "gcp") || (account != "" && !installNamePart.MatchString(account)) {
+			refuseJSON(w, 400, "choose a Google Cloud project or Azure subscription")
+			return
+		}
+		writeLocalJSON(w, installCloudHost(r.Context(), cloud, installCloudSelection{Platform: cloud, Account: account}))
+	})
+	for _, action := range []string{"preview", "save"} {
+		mux.HandleFunc("POST /local/environment/"+action, func(w http.ResponseWriter, r *http.Request) {
+			var req environmentRequest
+			if !decodeLocalBody(w, r, &req) {
+				return
+			}
+			p, err := planEnvironment(req)
+			if err != nil {
+				refuseJSON(w, 400, err.Error())
+				return
+			}
+			if action == "save" {
+				a.applyMu.Lock()
+				defer a.applyMu.Unlock()
+				if err := a.saveEnvironment(p); err != nil {
+					if errors.Is(err, errEnvironmentExists) {
+						writeLocalStatus(w, http.StatusConflict, map[string]string{"problem": err.Error(), "field": "name"})
+						return
+					}
+					refuseJSON(w, 409, err.Error())
+					return
+				}
+			}
+			writeLocalJSON(w, p)
+		})
+	}
+}

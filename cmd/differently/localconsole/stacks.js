@@ -50,6 +50,13 @@ export function stacksPage({ esc }) {
   // needEditor offers the ways a need can be met: the cloud's own service,
   // a container Differently runs, or one the person already runs.
   function needEditor(s, n) {
+    if (n.sandbox) {
+      const fields = [["url", "Differently API URL", "https://sandboxes.example.com"], ["organization", "Differently organization", "applications"], ["project", "Differently project", s.name], ["template", "Computer template", "workbot-computer"]];
+      return `<form class="stack-editor" data-form="sandbox" data-need="${esc(n.role)}">
+        ${fields.map(([key,label,hint]) => `<label class="stack-field">${esc(label)}<input data-sandbox="${key}" value="${esc(n.sandbox[key] || "")}" placeholder="${esc(hint)}" spellcheck="false"></label>`).join("")}
+        <p class="tag">Use the address the application can reach. Workbot requires HTTPS. Apply supplies a project-scoped key through the chart’s Secret.</p>
+        <div class="cloud-actions"><button type="submit" class="primary">Save connection</button><button type="button" data-act="cancel">Cancel</button></div></form>`;
+    }
     const settable = (n.overrides || []).filter((o) => o.type !== "written");
     const fixed = (n.fixed || []).length
       ? `<details class="stack-more"><summary>Everything else (${n.fixed.length}), fixed by the recipe</summary><dl class="facts">${n.fixed.map((x) => `<dt>${esc(x.setting)}</dt><dd>${esc(x.value)}<div class="tag">${esc(x.why)}</div></dd>`).join("")}</dl></details>` : "";
@@ -264,7 +271,7 @@ export function stacksPage({ esc }) {
 
   function show() {
     if (!state.file) {
-      box.innerHTML = `<div class="notice"><strong>Start with a setup file.</strong> <a href="#installation">Create or open an installation</a>, then return to Stacks to add your chart and choose its target. To see a complete example first, <a href="https://different-ai.github.io/differently/docs/guides/openwork/#deploy-den-with-the-product-cli" target="_blank" rel="noreferrer">follow OpenWork Den from chart to first sign-in</a>.</div>`;
+      box.innerHTML = `<div class="notice"><strong>Start with a setup file.</strong> <a href="#installation">Create or open an installation</a>, then return to Stacks to add your chart and choose its target. For OpenWork, <a href="/environment.html">plan the environment here</a>. To see a complete example first, <a href="https://different-ai.github.io/differently/docs/guides/openwork/#deploy-den-with-the-product-cli" target="_blank" rel="noreferrer">follow OpenWork Den from chart to first sign-in</a>.</div>`;
       return;
     }
     if (state.problem) {
@@ -391,6 +398,13 @@ export function stacksPage({ esc }) {
     }
     const role = form.dataset.need;
     const n = s.needs.find((x) => x.role === role);
+    if (form.dataset.form === "sandbox") {
+      const changes = [...form.querySelectorAll("[data-sandbox]")].filter(input => input.value.trim() !== (n.sandbox[input.dataset.sandbox] || ""))
+        .map(input => ({path:["needs", role, input.dataset.sandbox], value:input.value.trim() || null}));
+      if (changes.length) write(name, changes);
+      else { of(name).editing = null; show(); }
+      return;
+    }
     const how = form.querySelector("input[name=how]:checked").value;
     if (how === "existing") {
       const value = n.type === "objectStorage"
