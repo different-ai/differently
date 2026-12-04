@@ -12,7 +12,7 @@ export default defineConfig({
   integrations: [
     starlight({
       title: 'Differently',
-      description: 'Deploy applications from Helm charts on infrastructure you control. Review cloud resources, manage data services and run sandboxes for agent workloads.',
+      description: 'An open-source control plane for sandboxes on your infrastructure. Choose execution pools, govern placement and explore portable workspaces and application stacks.',
       logo: { light: './src/assets/mark-light.svg', dark: './src/assets/mark-dark.svg', alt: 'Differently' },
       favicon: '/favicon.svg',
       social: [{ icon: 'github', label: 'GitHub', href: repo }],

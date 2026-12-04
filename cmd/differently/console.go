@@ -364,10 +364,12 @@ func consoleCmd() *cobra.Command {
 		Use:   "console",
 		Short: "Open the local console in your browser",
 		Long: `Opens the local console on this machine, using the CLI's connection and key.
-With no setup file, Start here lets you configure an application from its Helm
-chart, discover cluster targets, create a differently.yaml or try a sandbox. Use --start to open
-that screen again. With a setup file open, the default is the installation
-summary. With -o json, the command prints one status snapshot and exits.
+With no setup file, Start here lets you launch your first sandbox, explore
+demos and choose where future sandboxes run. You can also discover cluster
+targets, create a differently.yaml or configure an application from its chart.
+Use --start to open that screen again. With a setup file open, the default is
+the installation summary. With -o json, the command prints one status snapshot
+and exits.
 
 Discovery uses your existing CLI sign-ins and only reads. The Installation
 page previews the Terraform files for your cluster targets. The provider
