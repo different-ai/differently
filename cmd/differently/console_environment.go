@@ -332,6 +332,20 @@ func (a *localConsole) reviewEnvironmentCloud(w http.ResponseWriter, r *http.Req
 	writeLocalJSON(w, map[string]string{"review": out.String()})
 }
 
+// A distribution can place a matching unpacked chart beside the CLI. Offer
+// it as an editable path only when the operator selects the compatible chart.
+func adjacentOpenWorkChart() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	dir := filepath.Join(filepath.Dir(resolved(exe)), "openwork-ee")
+	if info, err := os.Stat(filepath.Join(dir, "stack.yaml")); err == nil && info.Mode().IsRegular() {
+		return dir
+	}
+	return ""
+}
+
 func (a *localConsole) environmentRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /local/environment/cloud-review", a.reviewEnvironmentCloud)
 	mux.HandleFunc("GET /local/environment", func(w http.ResponseWriter, r *http.Request) {
@@ -345,7 +359,7 @@ func (a *localConsole) environmentRoutes(mux *http.ServeMux) {
 			refs[name] = os.Getenv(name) != ""
 		}
 		file, _ := a.currentSetupFile()
-		writeLocalJSON(w, map[string]any{"contexts": environmentContexts(r.Context()), "tools": tools, "references": refs, "file": file, "pinned": a.setupFile, "saved": savedEnvironment(file)})
+		writeLocalJSON(w, map[string]any{"contexts": environmentContexts(r.Context()), "tools": tools, "references": refs, "file": file, "pinned": a.setupFile, "saved": savedEnvironment(file), "chartDir": adjacentOpenWorkChart()})
 	})
 	mux.HandleFunc("GET /local/environment/access", func(w http.ResponseWriter, r *http.Request) {
 		cloud, account := r.URL.Query().Get("cloud"), r.URL.Query().Get("account")

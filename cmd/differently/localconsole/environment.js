@@ -97,6 +97,7 @@ function go(to, focus = true) {
 }
 async function readLocal() {
   local = await call("/local/environment");
+  if (local.chartDir && !field("chartDir").value) field("chartDir").value = local.chartDir;
   options("contexts", local.contexts || []);
   $("context-note").textContent = local.contexts?.length ? "Choose a context from this machine or type one you will connect later." :
     "No kubectl contexts were found. You can enter a future context name now, or choose a cloud above to plan a new cluster.";
