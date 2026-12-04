@@ -252,7 +252,10 @@ func needView(f *consoleStackFile, e consoleStackEntry, d *chart.Description, de
 	v := consoleStackNeedV{Role: n.Name, Type: n.Type, Version: n.Version, How: n.How, Optional: def.Optional, State: needProvided, Problem: strings.Join(problems, " ")}
 	switch n.Type {
 	case "sandboxes":
-		v.NoChoice = "Sandboxes come from this installation: there is nothing to choose."
+		v.Sandbox = map[string]string{"organization": n.Settings.Organization, "project": n.Settings.Project, "template": n.Settings.Template}
+		if validSandboxAddress(n.Settings.URL) {
+			v.Sandbox["url"] = n.Settings.URL
+		}
 	default:
 		v.Providers = []string{chart.Managed}
 		if chart.CanRunInCluster(n.Type) {

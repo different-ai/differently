@@ -699,6 +699,10 @@ func TestTheOpenWorkExampleReadsTheSameOnThePageAndInDiff(t *testing.T) {
 		t.Errorf("keys %d and %d, problems %v and %v", len(s.Secrets), keys, s.Problems, dep.Problems)
 	}
 
+	// The runner connection is editable even while registry access is missing.
+	if code, msg, updated := setStack(t, c, base, "openwork", st, []string{"needs", "sandboxes", "template"}, "team-computers"); code != 200 || needOf(t, updated.Stacks[0], "sandboxes").Sandbox["template"] != "team-computers" {
+		t.Fatalf("editing runner template: %d %s", code, msg)
+	}
 	// Start from the small install to check the gateway can also be enabled
 	// from the page and adds exactly its two keys to the main Secret.
 	small := mustRead(t, "../../examples/stacks/openwork/install/accept/differently.yaml")

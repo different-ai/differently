@@ -14,8 +14,8 @@ const cacheText = {
   managed: "Creates a billed Redis service on the target network and supplies its connection to Den.",
   existing: "Set OPENWORK_REDIS_URL in the console’s shell to a rediss:// connection reachable from the cluster.",
 };
-let step = 0, preview, local, busy = false, checkRun = 0;
-const fields = ["name", "destination", "context", "account", "location", "adminEmail", "database", "useCache", "cache"];
+let step = 0, preview, local, savedPlan, busy = false, checkRun = 0;
+const fields = ["name", "destination", "context", "account", "location", "adminEmail", "database", "useCache", "cache", "edition", "chartDir", "address", "computers", "model", "protocol", "organization", "sandboxURL", "template"];
 const draftKey = "dly-environment-planner-v1";
 
 async function call(path, body) {
@@ -35,13 +35,17 @@ function options(id, names) {
   $(id).replaceChildren(...names.map(name => new Option(name, name)));
 }
 function remember(savedFile) {
-  const values = Object.fromEntries(fields.map(name => [name, name === "useCache" ? field(name).checked : field(name).value]));
+  const values = Object.fromEntries(fields.map(name => [name, field(name).type === "checkbox" ? field(name).checked : field(name).value]));
   try { sessionStorage.setItem(draftKey, JSON.stringify({ values, step, savedFile })); } catch {}
 }
 function request() {
   const value = name => field(name).value.trim();
   const destination = value("destination");
-  return { name: value("name"), destination, context: destination === "context" ? value("context") : "",
+  const advanced = value("edition") === "runner";
+  const computers = advanced && field("computers").checked;
+  const runner = computers ? Object.fromEntries(["model", "protocol", "organization", "sandboxURL", "template"].map(key => [key, value(key)])) : {};
+  return { name: value("name"), destination, ...runner, computers,
+    chartDir:advanced ? value("chartDir") : "", address:advanced ? value("address") : "", context: destination === "context" ? value("context") : "",
     account: destination === "context" ? "" : value("account"), location: destination === "context" ? "" : value("location"),
     adminEmail: value("adminEmail"), database: value("database"), cache: field("useCache").checked ? value("cache") : "off" };
 }
@@ -59,6 +63,12 @@ function controls() {
     managed.disabled = !cloud;
     if (!cloud && field(id).value === "managed") field(id).value = "container";
   }
+  const runner = field("edition").value === "runner";
+  $("edition-note").textContent = runner ? "The chart supplies the settings for Den, the gateway and optional Workbot computers." :
+    "Den Web and Den API run together. First sign-in uses a private connection from this machine.";
+  $("release-limit").hidden = runner;
+  $("runner-fields").hidden = !runner;
+  $("computers-fields").hidden = !runner || !field("computers").checked;
   $("cache-fields").hidden = !field("useCache").checked;
   $("database-note").textContent = dbText[field("database").value];
   $("cache-note").textContent = cacheText[field("cache").value];
@@ -100,8 +110,8 @@ function renderReview() {
   const chosen = name => field(name).selectedOptions[0].textContent;
   const facts = [
     ["Destination", preview.cloud ? cloudName[preview.cloud] + " · " + r.account + " · " + r.location : "Existing cluster · " + preview.context],
-    ["Sandboxes", preview.cloud ? "Two cluster nodes and the OpenSandbox runtime. Provider connection follows." : "Connect an existing pool or set up a sandbox provider."],
-    ["Application", "OpenWork Den " + preview.version + " · namespace " + preview.namespace],
+    ["Sandboxes", preview.cloud ? "OpenSandbox on the planned cluster. Provider connection follows." : "Connect an existing pool or set up a sandbox provider."],
+    ["Application", (preview.computers ? "Den, gateway, runner and Workbot" : preview.address ? "Den and model gateway" : "OpenWork Den") + " · chart " + preview.version + " · namespace " + preview.namespace],
     ["Administrator", r.adminEmail], ["MySQL", chosen("database")], ["Redis", r.cache === "off" ? "Off" : chosen("cache")],
   ];
   $("review-facts").replaceChildren(...facts.flatMap(([label, value]) => [element("dt", label), element("dd", value)]));
@@ -120,6 +130,11 @@ function renderReview() {
   if (r.cache === "existing") refs.push("OPENWORK_REDIS_URL");
   const missing = refs.filter(key => !local.references[key]);
   if (missing.length) needs.push("Set " + missing.join(" and ") + " in the shell that starts the console, then restart it. GHCR credentials need read access to the chart and Den images.");
+  if (preview.address) {
+    needs.push("Route " + preview.address + " and api." + preview.address + " to the cluster ingress with TLS. Route the models hostname to the OpenWork gateway Service.");
+    if (!preview.cloud) needs.push("The existing cluster needs the ingress class and certificate issuer expected by this chart.");
+    if (preview.computers) needs.push("Workbot needs its HTTPS route, a usable model and a reachable Differently project with the selected computer template. Check that the chart’s images match its runner configuration.");
+  }
   needs.push("Stacks checks the chart and cluster when you review. Saving this plan only writes local files.");
   $("requirements").replaceChildren(...needs.map(note => element("li", note)));
   const toolsLink = element("a", "Check local tools"); toolsLink.href = "/#machine";
@@ -130,15 +145,26 @@ function renderReview() {
 }
 const quote = word => "'" + word.replaceAll("'", "'\\''") + "'";
 function saved(plan) {
+  savedPlan = plan;
+  $("cloud-review").replaceChildren();
   step = 3;
   controls(); form.hidden = true; $("saved").hidden = false;
   $("saved-file").replaceChildren("OpenWork is configured in ", element("code", plan.file), ".");
   $("cloud-next").hidden = !plan.cloud;
-  $("cloud-commands").textContent = ["diff", "apply"].map(action => "differently cloud " + action + " -f " + quote(plan.file)).join("\n");
+  $("cloud-commands").textContent = ["diff", "apply --yes"].map(action => "differently cloud " + action + " -f " + quote(plan.file)).join("\n");
   $("pool-next").textContent = plan.cloud ? "After the runtime is available, connect Differently to the pool on " + plan.context + ". Then launch a test sandbox to verify placement." :
     "Keep the application on " + plan.context + ". Choose the runtime or existing provider authorized for your sandboxes, then run a test.";
-  const providersQuery = new URLSearchParams({cloud:plan.cloud, account:plan.account, context:plan.context});
-  $("providers").href = ["azure", "gcp"].includes(plan.cloud) ? "/install.html?" + providersQuery : "/install.html";
+  const providersQuery = new URLSearchParams({cloud:plan.cloud, account:plan.account, cluster:plan.cluster});
+  $("providers").href = ["azure", "gcp"].includes(plan.cloud) ? "/install.html?" + providersQuery : plan.cloud === "aws" ? "https://different-ai.github.io/differently/docs/deploy/aws/#4-install-differently" : "/install.html";
+  $("providers").textContent = plan.cloud === "aws" ? "Set up Differently on EKS" : "Set up sandbox providers";
+  $("local-signin").hidden = Boolean(plan.address);
+  $("runner-signin").hidden = !plan.address;
+  if (plan.address) {
+    const admin = element("a", "Open administrator setup"); admin.href = "https://" + plan.address + "/setup"; admin.target="_blank"; admin.rel="noreferrer";
+    $("runner-handoff").replaceChildren("Once DNS, TLS and the application are ready, ", admin, ". ",
+      plan.computers ? "Sign in to your OpenWork organization and start a Workbot computer. Verify its placement in Differently." :
+        "Connect a model and find your organization ID. In Stacks, turn on computers, fill in the new inputs and sandbox connection, then review again.");
+  }
   const forward = "kubectl --context " + quote(plan.context) + " -n " + quote(plan.namespace) + " port-forward --address 127.0.0.1 svc/openwork-den-";
   $("forward-commands").textContent = forward + "web 18480:3005\n" + forward + "api 18481:8788";
   $("saved").querySelector("h2").focus();
@@ -176,6 +202,17 @@ $("new-plan").onclick = () => {
   $("saved").hidden = true; form.hidden = false; form.reset(); preview = null;
   $("access-result").replaceChildren(); go(0);
   readLocal().catch(e => { $("status").textContent = e.message; });
+};
+
+$("review-cloud").onclick = async () => {
+  const plan = savedPlan, button = $("review-cloud"), output = $("cloud-review");
+  button.disabled = true;
+  output.textContent = "Reading this target and preparing the Terraform plan…";
+  try {
+    const result = await call("/local/environment/cloud-review", {file:plan.file, target:plan.target});
+    if (savedPlan === plan) output.replaceChildren(element("pre", result.review));
+  } catch (e) { if (savedPlan === plan) output.textContent = e.message; }
+  finally { button.disabled = false; }
 };
 
 async function checkAccess() {
@@ -220,12 +257,12 @@ controls();
 try {
   const draft = JSON.parse(sessionStorage.getItem(draftKey) || "null");
   if (draft?.values) for (const name of fields) {
-    if (name === "useCache") field(name).checked = draft.values[name] === true;
+    if (field(name).type === "checkbox") field(name).checked = draft.values[name] === true;
     else if (typeof draft.values[name] === "string") field(name).value = draft.values[name];
   }
   await readLocal();
-  if (draft?.savedFile && local.file === draft.savedFile) {
-    saved(await call("/local/environment/preview", request()));
+  if (local.saved && (!draft || draft.savedFile === local.file)) {
+    saved(local.saved);
   } else if (draft?.step === 2) {
     preview = await call("/local/environment/preview", request());
     renderReview(); go(2, false);

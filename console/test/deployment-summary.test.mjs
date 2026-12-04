@@ -24,7 +24,7 @@ test('pool totals distinguish missing slot readings, mixed limits and unknown re
 
 test('the local menu keeps setup available offline and shows the destinations the key can read', () => {
   const offline = links(true, []);
-  assert.deepEqual(offline.sort(), ['/#cloud', '/#cloud-secrets', '/#installation', '/#launch', '/#machine', '/#setup-file', '/#stacks', '/#start', '/#summary', '/demos.html', '/install.html']);
+  assert.deepEqual(offline.sort(), ['/#cloud', '/#cloud-secrets', '/#installation', '/#launch', '/#machine', '/#setup-file', '/#stacks', '/#start', '/#summary', '/demos.html', '/environment.html', '/install.html']);
   assert.ok(links(true, ['admin']).includes('/#launch'));
   assert.ok(!links(false, ['admin']).includes('#launch'));
   assert.ok(!links(true, ['sandboxes:read']).includes('/#launch'));

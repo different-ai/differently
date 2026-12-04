@@ -96,3 +96,74 @@ func TestEnvironmentCloudPlanAndInvalidChoices(t *testing.T) {
 		t.Fatal("changed pinned installation", code)
 	}
 }
+
+func TestEnvironmentPlansComputersOnlyWithACompatibleChart(t *testing.T) {
+	isolate(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "Chart.yaml"), []byte("name: openwork-ee\nversion: 0.2.0\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a, base := startLocalConsole(t, settings{})
+	c := signedIn(t, a, base)
+	req := change{"name": "team-bots", "destination": "context", "context": "kind-demo", "adminEmail": "owner@example.test", "database": "container", "cache": "container", "chartDir": dir, "address": "team.example.test", "computers": true, "model": "gwm_01j0000000000000000000000a_01j0000000000000000000000b_01j0000000000000000000000c", "protocol": "anthropic", "organization": "org_demo", "sandboxURL": "https://sandbox.example.test", "template": "workbot-computer"}
+	if code, msg := postStack(t, c, base+"/local/environment/preview", req, nil); code != 400 || !strings.Contains(msg, "stack.yaml") {
+		t.Fatal(code, msg)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "stack.yaml"), mustRead(t, "../../examples/stacks/openwork/stack.yaml"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var plan struct {
+		File, Address string
+		Computers     bool
+	}
+	if code, msg := postStack(t, c, base+"/local/environment/save", req, &plan); code != 200 {
+		t.Fatal(code, msg)
+	}
+	m, err := manifest.Load(plan.File)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := m.Stacks["openwork"]
+	d := descriptionAlone(filepath.Join(dir, "stack.yaml"), s.Version)
+	dep := d.Plan("openwork", s)
+	if len(dep.Problems) > 0 || strings.Join(dep.Parts, ",") != "gateway,runner,workbot,computers" || s.Needs["sandboxes"].URL != "https://sandbox.example.test" || s.Registry.Host != "ghcr.io" || !plan.Computers || plan.Address != "team.example.test" {
+		t.Fatal(dep.Problems, dep.Parts, s, plan)
+	}
+	current := savedEnvironment(plan.File)
+	if current == nil || current.Address != plan.Address || !current.Computers {
+		t.Fatal(current)
+	}
+	req["chartDir"] = ""
+	if code, _ := postStack(t, c, base+"/local/environment/preview", req, nil); code != 400 {
+		t.Fatal("accepted Workbot on pinned Den chart", code)
+	}
+}
+
+func TestEnvironmentReviewKeepsCloudIdentityAndTarget(t *testing.T) {
+	isolate(t)
+	clusterFixture(t)
+	a, base := startLocalConsole(t, settings{})
+	c := signedIn(t, a, base)
+	code, msg := body(t)(c.Get(base + "/local/environment/access?cloud=gcp&account=off-project"))
+	if code != 200 || !strings.Contains(msg, "Turn on Kubernetes Engine API") || !strings.Contains(msg, "--project=off-project") {
+		t.Fatal(code, msg)
+	}
+	for _, tc := range []struct{ cloud, account, region string }{{"azure", "fixture-subscription", "eastus"}, {"aws", "123456789012", "us-east-1"}} {
+		req := change{"name": "team-" + tc.cloud, "destination": tc.cloud, "account": tc.account, "location": tc.region, "adminEmail": "owner@example.test", "database": "managed", "cache": "managed"}
+		var plan environmentPlan
+		if code, msg := postStack(t, c, base+"/local/environment/save", req, &plan); code != 200 {
+			t.Fatal(code, msg)
+		}
+		if saved := savedEnvironment(plan.File); saved == nil || saved.Context != plan.Context || saved.Target != tc.cloud || saved.Account != tc.account {
+			t.Fatal(saved)
+		}
+		if code, _ := postStack(t, c, base+"/local/environment/cloud-review", change{"file": "other", "target": tc.cloud}, nil); code != 409 {
+			t.Fatal("reviewed a different file", code)
+		}
+	}
+	fakeTools(t, nil, nil)
+	file, _ := a.currentSetupFile()
+	if code, msg := postStack(t, c, base+"/local/environment/cloud-review", change{"file": file, "target": "aws"}, nil); code != 200 || !strings.Contains(msg, "Install aws and sign in") {
+		t.Fatal(code, msg)
+	}
+}

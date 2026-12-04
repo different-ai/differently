@@ -1,4 +1,4 @@
-.environment { max-width: 720px; }
+.environment { max-width: 720px; overflow-wrap: anywhere; }
 .environment h1 { margin: 0; font-size: clamp(24px, 4vw, 32px); letter-spacing: -.035em; }
 .environment .intro { max-width: 60ch; margin: 6px 0 20px; font-size: 16px; color: var(--muted); }
 .environment .progress { display: flex; gap: 7px; margin: 26px 0 18px; padding: 0; list-style: none; counter-reset: step; }
