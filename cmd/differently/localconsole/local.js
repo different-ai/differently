@@ -107,7 +107,7 @@ function snapshot(s) {
   return withUsage(s, () => get("/v1/usage?groupBy=pool"));
 }
 
-const startTour = mountStartTour($("#start"), () => navigation.select("start"));
+const startTour = mountStartTour($("#start"));
 const launchTemplate = $("#launch").cloneNode(true);
 let wizard, wizardProject, home;
 function openLaunch(project, fromProject) {

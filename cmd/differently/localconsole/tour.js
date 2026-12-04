@@ -8,7 +8,7 @@ export function tourDismissed() {
   try { return document.cookie.split(";").some(cookie => cookie.trim() === dismissed); } catch { return false; }
 }
 
-export function mountStartTour(start, onStep) {
+export function mountStartTour(start) {
   const tour = start.querySelector("#start-tour");
   const steps = [...tour.querySelectorAll("[data-tour-step]")];
   const position = tour.querySelector("#tour-position");
@@ -25,7 +25,6 @@ export function mountStartTour(start, onStep) {
     progress.value = index + 1;
     back.hidden = index === 0;
     next.textContent = index === steps.length - 1 ? "Open console" : "Next";
-    onStep();
     if (focus) steps[index].querySelector("h1").focus();
   }
 

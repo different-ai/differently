@@ -93,7 +93,7 @@ export function createNavigation(local) {
         selected = current;
       }
       const label = local && id === "launch" ? "Create sandbox" : local && id === "setup" ? "Project setup" : local && current === "start" ? "Start here" : active?.textContent;
-      if (screen !== label || current === "start") {
+      if (screen !== label) {
         screen = label;
         refreshHelp();
       }

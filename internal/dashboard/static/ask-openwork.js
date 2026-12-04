@@ -1,6 +1,5 @@
 // Only these product labels and explicitly selected readings enter the external draft.
 const questions = {
-  "Start here": "How do I choose a pool and run my first sandbox?",
   Summary: "What am I connected to, which projects do I have, and how do I get something running?",
   "Project setup": "How do I choose between running sandboxes, the OpenWork preset and my own services, and what will the plan create?",
   "Set up providers": "How do I choose a provider and configure it for this installation?",
@@ -34,13 +33,6 @@ const questions = {
   Connect: "How do I connect this console to my Differently server?",
   "Sign in": "How do I sign in to this console?",
   "Dashboard sign in": "Which API key do I need to sign in to the built-in dashboard?",
-};
-
-const tourQuestions = {
-  "Your cloud keys never reach us": "What can I generate without a cloud login, and how does Azure authentication work when I deploy?",
-  "Choose your cloud": "How do I choose a cluster and switch clouds later?",
-  "Inspect the code and the plan": "Where can I inspect the source code and review the generated Terraform or Helm files before deploying?",
-  "Deploy when you’re ready": "How do I choose between deploying from my terminal and using GitHub Actions?",
 };
 
 export function deploymentCounts(screen, doc) {
@@ -123,11 +115,6 @@ export function askOpenWorkHref(screen, doc) {
     const step = doc && ["Project setup", "Set up providers"].includes(screen) && setupStep(doc);
     if (step) {
       prompt = `I'm on the ${step} step in ${screen} in Differently. ${stepQuestions[step]}`;
-    } else if (doc && screen === "Start here") {
-      const step = doc.querySelector("#start-tour:not([hidden]) [data-tour-step]:not([hidden]) h1")?.textContent.trim();
-      if (Object.hasOwn(tourQuestions, step)) {
-        prompt = `I'm on the ${screen} screen in Differently, at the “${step}” step. ${tourQuestions[step]}`;
-      }
     } else if (doc) {
       const context = screenFacts(screen, doc);
       if (context.length) prompt += "\n\n" + context.join("\n");

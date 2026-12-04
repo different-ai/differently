@@ -158,32 +158,6 @@ test('the install wizard picks its visible stage without copying a plan or conne
   assert.match(promptFor('Set up providers', doc), /Deployment ready screen/);
 });
 
-test('Start here drafts a question for the visible tour step and handles skip', () => {
-  let title;
-  const doc = {querySelector: selector => {
-    assert.equal(selector, '#start-tour:not([hidden]) [data-tour-step]:not([hidden]) h1');
-    return title && {textContent: title};
-  }};
-  const steps = [
-    ['Your cloud keys never reach us', /without a cloud login/],
-    ['Choose your cloud', /switch clouds/],
-    ['Inspect the code and the plan', /source code.*Terraform/],
-    ['Deploy when you’re ready', /GitHub Actions/],
-  ];
-  for (const [step, question] of steps) {
-    title = step;
-    const draft = promptFor('Start here', doc);
-    assert.ok(draft.includes('Start here'));
-    assert.ok(draft.includes(step));
-    assert.match(draft, question);
-  }
-  title = null;
-  const home = promptFor('Start here', doc);
-  assert.match(home, /first sandbox/);
-  title = 'unrecognized-user-input';
-  assert.equal(promptFor('Start here', doc), home);
-});
-
 test('Summary offers setup for local development and leads with configured providers', async () => {
   const {resources} = await import('../../internal/dashboard/static/summary.js');
   const base = {reachable:true, operator:true, pools:[]};
