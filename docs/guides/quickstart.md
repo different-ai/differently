@@ -93,6 +93,49 @@ The CLI and the console then use that server instead of starting one. Set
 The server also serves the installation summary at
 <http://localhost:8080/dashboard/> after sign-in.
 
+## Practice the setup without a cloud
+
+```bash
+differently console --practice
+```
+
+Practice mode opens the same local console, with the same pages and the same
+plan files, and answers every cloud CLI, `kubectl`, `helm` and the Terraform
+tool from a simulation inside the command. It needs no cloud account, no
+cluster and no server: a Differently server runs inside the command with one
+pool of simulated capacity. A banner on every page says so, and each plan
+card is marked **Practice**.
+
+You can go from nothing to running: sign in to a cloud from **Connections**,
+save a plan, review its infrastructure, choose **Apply in practice** (a normal
+run leaves that apply to your terminal), review and deploy the services, watch
+the replicas become ready over a few seconds, and start a sandbox.
+**Practice options** in the banner makes things go wrong on purpose: cloud
+CLIs that are not installed, expired sign-ins, a deployment the cluster
+refuses, and replicas that never become ready. **Start over** there clears the
+plans and what was deployed.
+
+What it keeps apart: plans, generated output, the CLI's settings and the
+practice server's data live in `~/.differently/practice`. A normal run never
+reads that folder, and practice mode never reads your real plans, your cloud
+sign-ins or your kubeconfig. No real `gcloud`, `az`, `aws`, `kubectl`, `helm`,
+`tofu` or `terraform` process starts.
+
+What it cannot tell you:
+
+- whether your real account has the permissions, quota or billing the plan
+  needs, or what it will cost
+- whether a chart meets the [chart contract](../stacks/chart-contract.md):
+  the chart is not downloaded or rendered, so the six items read "not checked"
+- whether your registry token, database or cache address works: practice
+  values stand in for them
+- how long anything takes: a cluster appears in seconds
+- what runs in a sandbox: a sandbox on simulated capacity runs no code
+- anything about a managed database or cache (practice mode does not offer
+  one), DNS, connecting a provider as a pool, or the install wizard's own
+  deploy step: these are not simulated, and the console says so instead of
+  running the real step
+
 ## Launch a sandbox interactively
 
 With the v0.1.0-rc.2 CLI and server, run `differently sandbox launch` in a

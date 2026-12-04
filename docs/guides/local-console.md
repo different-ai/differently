@@ -68,13 +68,13 @@ is a 404 page.
 | `/projects` | **Projects** |
 | `/projects/new` | Project setup for a new project |
 | `/projects/{id}` | One project: **Overview**, what it is for and what deploying creates, reuses and costs |
-| `/projects/{id}/configuration` | What the selected environment is set to, and the editor for its application |
+| `/projects/{id}/configuration` | Where the project runs, what it is set to, and the editor its updates start from. `?review=1` opens the review |
 | `/projects/{id}/deployments` | The project's releases: the last attempt, the running release and each component's readiness |
 | `/projects/{id}/costs` | The estimate of what is deployed, of the saved plan, and the difference by component |
 | `/projects/{id}/activity` | The timeline of plan changes and deployments, with recent events and logs. `?revision=N` or `?component=ID` opens one |
 | `/projects/{id}/sandboxes` | The project, with its sandboxes listed |
 | `/projects/{id}/sandboxes/new` | **Create sandbox** in the project |
-| `/projects/{id}/add` | Project setup, **Add to project**: the Start step |
+| `/projects/{id}/add` | Project setup for a project with no environment yet: the Start step |
 | `/projects/{id}/add/{start}` | A start chosen on the project's page (`sandboxes`, `openwork` or `custom`): opens that start's first step |
 | `/projects/{id}/add/{start}/{step}` | A later step: `provider`, `configuration` or `review` for `openwork` and `custom`, `capacity` for `sandboxes` |
 | `/projects/{id}/plans/{name}` | A plan saved for the project |
@@ -96,6 +96,14 @@ from a link in another tab has none of the answers before it, so it opens at
 the earliest step that still needs one. **Create sandbox** and **Set up
 providers** keep their place when reloaded, and have one address for all of
 their steps.
+
+## Practice mode
+
+`differently console --practice` is the same console against simulated
+clouds, clusters and tools, to go through setup and deployment with nothing
+created or billed. Every page carries a banner that says so, and its files
+stay in a practice folder a normal run never reads.
+[What it simulates and what it cannot tell you](quickstart.md#practice-the-setup-without-a-cloud).
 
 ## What it does not cover yet
 

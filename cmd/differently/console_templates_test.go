@@ -40,7 +40,7 @@ func TestProjectStartsFromASandboxTemplate(t *testing.T) {
 	}
 
 	fakeTools(t, []string{"kubectl", "helm"}, map[string]string{"kubectl config get-contexts -o name": "kind-other"})
-	page := a.projectPage(context.Background(), "prj_one", "")
+	page := a.projectPage(context.Background(), "prj_one")
 	if page.Environment == nil || page.Environment.Title != "Android sandboxes" {
 		t.Fatalf("the plan is read back as the template it started from: %+v", page.Environment)
 	}
@@ -67,7 +67,7 @@ func TestProjectStartsFromASandboxTemplate(t *testing.T) {
 		"helm list --kube-context " + p.Context + " --namespace phones --filter ^$ --deployed --failed --pending --uninstalling -o json": "[]",
 		"kubectl --context " + p.Context + " -n opensandbox-system get service --ignore-not-found -o name":                               "service/opensandbox-server",
 	})
-	page = a.projectPage(context.Background(), "prj_one", "")
+	page = a.projectPage(context.Background(), "prj_one")
 	if st := page.Status; st.Headline.Tone != "good" || !strings.Contains(st.Headline.Text, "runtime is installed") || st.Running != nil {
 		t.Fatalf("installed runtime, no release: %+v", st)
 	}

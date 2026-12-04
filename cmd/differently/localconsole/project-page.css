@@ -1,14 +1,30 @@
 /* One project's page: a summary, tabs, and under each tab plain rows that
    answer one question each. Status reads without color: every dot has words. */
-.pp-summary { max-width: 70ch; margin: -14px 0 22px; font-size: 16px; line-height: 1.5; }
+.pp-summary { max-width: 70ch; margin: 0 0 22px; font-size: 16px; line-height: 1.5; }
+.ph-head + .pp-summary { margin-top: -14px; }
+.pp-others { margin: -6px 0 20px; }
 .ph-head > .ph-actions { min-width: 0; max-width: 100%; }
 .pp-config-facts { display: grid; grid-template-columns: minmax(8rem, max-content) minmax(0, 1fr); gap: 6px 18px; margin: 0 0 22px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
 .pp-config-facts dt { font-weight: 600; }
 .pp-config-facts dd { margin: 0; color: var(--muted); }
 .pp-note code { overflow-wrap: anywhere; }
 @media (max-width: 560px) { .pp-config-facts { grid-template-columns: minmax(0, 1fr); gap: 2px; } .pp-config-facts dd { margin-bottom: 8px; } }
-.pp-environment { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
-.pp-environment select { min-width: 0; max-width: 100%; text-overflow: ellipsis; min-height: 34px; padding: 4px 28px 4px 10px; border: 1px solid var(--line); border-radius: 8px; background-color: var(--card); color: var(--fg); font: inherit; }
+/* Where it runs: one fixed line under the project's name. */
+.pp-where { display: flex; align-items: center; gap: 8px; margin: 4px 0 2px; color: var(--fg); font-weight: 550; overflow-wrap: anywhere; }
+.pp-where .mark { flex: none; width: 22px; height: 22px; border-radius: 6px; }
+.pp-where .mark img, .pp-where .mark svg { width: 14px; height: 14px; }
+.pp-checked { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.pp-where-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: 10px 14px; align-items: end; }
+.pp-where-form .ph-actions { grid-column: 1 / -1; align-items: center; }
+.pp-where-field { display: grid; gap: 4px; min-width: 0; }
+.pp-where-field input { min-width: 0; min-height: 34px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--fg); font: inherit; }
+.pp-where-fixed { margin: 0; font-weight: 550; }
+.pp-update { padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+.pp-update h3, .pp-where-panel h3 { margin: 0; font-size: 14px; }
+.pp-update > p { margin: 0; }
+.pp-pending > div, .pp-others > div { display: grid; gap: 6px; min-width: 0; }
+.pp-changes { font-weight: 400; }
+.pp-others li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .pp-label { color: var(--muted); font-size: 12px; font-weight: 500; letter-spacing: .01em; }
 
 .pp-tabs { display: flex; gap: 4px; margin: 0 0 22px; padding-bottom: 1px; box-shadow: inset 0 -1px var(--line); overflow-x: auto; overflow-y: hidden; }
@@ -91,7 +107,8 @@
 .pp-timeline p { max-width: 72ch; margin: 0; color: var(--muted); font-size: 13px; }
 
 @media (max-width: 640px) {
-  .pp-summary { margin-top: -6px; font-size: 15px; }
+  .pp-summary { font-size: 15px; }
+  .ph-head + .pp-summary { margin-top: -6px; }
   .pp-lines-log li { grid-template-columns: 1fr; }
   .pp-lines-log time { grid-row: auto; }
 }

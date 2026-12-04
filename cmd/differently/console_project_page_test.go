@@ -30,13 +30,13 @@ func projectPageFixture(t *testing.T, cache string) (*localConsole, environmentP
 	kubectl := "kubectl --context " + p.Context + " -n " + p.Namespace + " "
 	return a, p, map[string]string{
 		"contexts": "kubectl config get-contexts -o name",
-		"list":     "helm list --kube-context " + p.Context + " --namespace " + p.Namespace + " --filter ^openwork-ee$ --deployed --failed --pending --uninstalling -o json",
-		"history":  "helm history openwork-ee --kube-context " + p.Context + " --namespace " + p.Namespace + " --max 20 -o json",
-		"release":  kubectl + "get deployments,statefulsets -l app.kubernetes.io/instance=openwork-ee -o json",
+		"list":     "helm list --kube-context " + p.Context + " --namespace " + p.Namespace + " --filter ^openwork$ --deployed --failed --pending --uninstalling -o json",
+		"history":  "helm history openwork --kube-context " + p.Context + " --namespace " + p.Namespace + " --max 20 -o json",
+		"release":  kubectl + "get deployments,statefulsets -l app.kubernetes.io/instance=openwork -o json",
 		"services": kubectl + "get deployments,statefulsets -l differently.dev/stack=openwork -o json",
 		"runtime":  "kubectl --context " + p.Context + " -n opensandbox-system get service --ignore-not-found -o name",
 		"events":   kubectl + "get events -o json",
-		"logs":     kubectl + "logs deployment/openwork-ee-api --tail=30 --timestamps --all-containers=true",
+		"logs":     kubectl + "logs deployment/openwork-api --tail=30 --timestamps --all-containers=true",
 	}
 }
 
@@ -57,9 +57,9 @@ func pageComponentByID(t *testing.T, page projectPage, id string) pageComponent 
 func TestProjectPageExplainsThePlanBeforeDeployment(t *testing.T) {
 	a, p, _ := projectPageFixture(t, "managed")
 	fakeTools(t, []string{"kubectl", "helm"}, map[string]string{"kubectl config get-contexts -o name": "kind-other"})
-	page := a.projectPage(context.Background(), "prj_one", "")
-	if page.Environment == nil || page.Environment.Name != "shop" || len(page.Environments) != 1 {
-		t.Fatalf("the saved plan is the project's one environment: %+v", page.Environments)
+	page := a.projectPage(context.Background(), "prj_one")
+	if page.Environment == nil || page.Environment.Name != "shop" || len(page.Others) != 0 {
+		t.Fatalf("the saved plan is the project's one environment: %+v %+v", page.Environment, page.Others)
 	}
 	if want := "This project runs the OpenWork web app and API. It starts sandboxes for jobs, stores application data in MySQL and uses Redis as a cache."; page.Summary != want {
 		t.Fatalf("summary %q", page.Summary)
@@ -120,7 +120,7 @@ func TestProjectPageExplainsThePlanBeforeDeployment(t *testing.T) {
 	if err := os.WriteFile(p.File, regexp.MustCompile(`(?m)^(\s+)location: us-central1$`).ReplaceAll(file, []byte("${1}location: us-central1\n${1}machineType: c4-highcpu-96")), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	costs = a.projectPage(context.Background(), "prj_one", "").Costs
+	costs = a.projectPage(context.Background(), "prj_one").Costs
 	if costs.Proposed.Monthly != "23.48" || len(costs.Proposed.Missing) != 1 || costs.Proposed.Missing[0] != "Compute" {
 		t.Fatalf("a missing price keeps the known subtotal and names the component: %+v", costs.Proposed)
 	}
@@ -149,17 +149,17 @@ func TestProjectPageFollowsADeploymentAndAFailedUpdate(t *testing.T) {
 		return string(data)
 	}
 	workloads := func(apiReady int) string {
-		return `{"items":[` + strings.Join([]string{workload("Deployment", "openwork-ee-web", "openwork-ee", "den-web", 2, 2), workload("Deployment", "openwork-ee-api", "openwork-ee", "den-api", 2, apiReady),
+		return `{"items":[` + strings.Join([]string{workload("Deployment", "openwork-web", "openwork", "den-web", 2, 2), workload("Deployment", "openwork-api", "openwork", "den-api", 2, apiReady),
 			workload("StatefulSet", "openwork-database", "openwork-database", "mysql", 1, 1), workload("Deployment", "openwork-cache", "openwork-cache", "redis", 1, 1)}, ",") + `]}`
 	}
 	first := time.Now().Add(-30 * time.Minute).UTC().Format(time.RFC3339)
 	deployed := map[string]string{
-		run["contexts"]: p.Context, run["list"]: `[{"name":"openwork-ee","status":"deployed"}]`,
+		run["contexts"]: p.Context, run["list"]: `[{"name":"openwork","status":"deployed"}]`,
 		run["history"]: `[{"revision":1,"updated":"` + first + `","status":"deployed","chart":"openwork-ee-0.18.75","description":"Install complete"}]`,
 		run["release"]: workloads(2), run["services"]: workloads(2), run["runtime"]: "service/opensandbox-server\n",
 	}
 	fakeTools(t, []string{"kubectl", "helm"}, deployed)
-	page := a.projectPage(ctx, "prj_one", "shop")
+	page := a.projectPage(ctx, "prj_one")
 	if st := page.Status; st.Deployment != "deployed" || st.Running == nil || st.Running.Revision != 1 || st.Headline.Tone != "good" || st.Ready != 6 || st.Desired != 6 {
 		t.Fatalf("revision 1 is running with every replica ready: %+v", st)
 	}
@@ -183,7 +183,7 @@ func TestProjectPageFollowsADeploymentAndAFailedUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 	savedAt(10 * time.Minute)
-	page = a.projectPage(ctx, "prj_one", "shop")
+	page = a.projectPage(ctx, "prj_one")
 	c := page.Costs
 	if c.Deployed.Monthly != "661.02" || c.Proposed.Monthly != "683.50" || c.Difference != "+22.48" {
 		t.Fatalf("the change adds the managed cache to the plan, not to what is deployed: %+v", c)
@@ -202,15 +202,15 @@ func TestProjectPageFollowsADeploymentAndAFailedUpdate(t *testing.T) {
 	for k, v := range deployed {
 		failed[k] = v
 	}
-	failed[run["list"]] = `[{"name":"openwork-ee","status":"failed"}]`
-	failed[run["history"]] = `[{"revision":1,"updated":"` + first + `","status":"deployed","description":"Install complete"},{"revision":2,"updated":"` + time.Now().Add(-time.Minute).UTC().Format(time.RFC3339) + `","status":"failed","description":"Upgrade \"openwork-ee\" failed: timed out waiting for the condition"}]`
+	failed[run["list"]] = `[{"name":"openwork","status":"failed"}]`
+	failed[run["history"]] = `[{"revision":1,"updated":"` + first + `","status":"deployed","description":"Install complete"},{"revision":2,"updated":"` + time.Now().Add(-time.Minute).UTC().Format(time.RFC3339) + `","status":"failed","description":"Upgrade \"openwork\" failed: timed out waiting for the condition"}]`
 	failed[run["release"]], failed[run["services"]] = workloads(1), workloads(1)
-	failed[run["events"]] = `{"items":[{"type":"Warning","reason":"BackOff","message":"Back-off restarting failed container api","lastTimestamp":"` + first + `","involvedObject":{"kind":"Pod","name":"openwork-ee-api-6c9f7d-x2kqp"}},
-		{"type":"Normal","reason":"Pulled","message":"Container image already present","lastTimestamp":"` + first + `","involvedObject":{"kind":"Pod","name":"openwork-ee-api-6c9f7d-x2kqp"}},
+	failed[run["events"]] = `{"items":[{"type":"Warning","reason":"BackOff","message":"Back-off restarting failed container api","lastTimestamp":"` + first + `","involvedObject":{"kind":"Pod","name":"openwork-api-6c9f7d-x2kqp"}},
+		{"type":"Normal","reason":"Pulled","message":"Container image already present","lastTimestamp":"` + first + `","involvedObject":{"kind":"Pod","name":"openwork-api-6c9f7d-x2kqp"}},
 		{"type":"Warning","reason":"FailedMount","message":"another application's pod","lastTimestamp":"` + first + `","involvedObject":{"kind":"Pod","name":"billing-7d9"}}]}`
 	failed[run["logs"]] = first + ` level=error msg="cache unreachable"` + "\n"
 	fakeTools(t, []string{"kubectl", "helm"}, failed)
-	page = a.projectPage(ctx, "prj_one", "shop")
+	page = a.projectPage(ctx, "prj_one")
 	st := page.Status
 	if st.Deployment != "failed" || st.Latest.Revision != 2 || st.Running == nil || st.Running.Revision != 1 || st.Headline.Tone != "bad" || !strings.Contains(st.Headline.Text, "Revision 1 is still the running release") {
 		t.Fatalf("a failed update keeps the last running release in view: %+v", st)
@@ -232,7 +232,7 @@ func TestProjectPageFollowsADeploymentAndAFailedUpdate(t *testing.T) {
 		t.Fatalf("the plan change names the component and what it adds: %+v", change)
 	}
 	// Reading again adds nothing: the record holds each event once.
-	if again := a.projectPage(ctx, "prj_one", "shop"); len(again.Activity) != 4 {
+	if again := a.projectPage(ctx, "prj_one"); len(again.Activity) != 4 {
 		t.Fatalf("a second look recorded %d events", len(again.Activity))
 	}
 	if kept, _ := os.ReadFile(filepath.Join(filepath.Dir(p.File), planActivityFile)); strings.Count(string(kept), "\n") != 4 {
@@ -240,10 +240,10 @@ func TestProjectPageFollowsADeploymentAndAFailedUpdate(t *testing.T) {
 	}
 
 	ev := a.planEvidence(ctx, page2plan(t, a, "prj_one", "shop"), "", 2)
-	if ev.Helm == nil || ev.Helm.Status != "failed" || len(ev.Events) != 1 || !strings.Contains(ev.Events[0].Text, "BackOff") || !strings.Contains(ev.Events[0].Source, "Pod/openwork-ee-api-6c9f7d-x2kqp") || ev.Events[0].At.IsZero() {
+	if ev.Helm == nil || ev.Helm.Status != "failed" || len(ev.Events) != 1 || !strings.Contains(ev.Events[0].Text, "BackOff") || !strings.Contains(ev.Events[0].Source, "Pod/openwork-api-6c9f7d-x2kqp") || ev.Events[0].At.IsZero() {
 		t.Fatalf("a failed revision shows Helm's error and the warnings of its own workloads, with time and source: %+v", ev)
 	}
-	if len(ev.Logs) != 1 || ev.Logs[0].Text != `level=error msg="cache unreachable"` || ev.Logs[0].Source != "Log · deployment/openwork-ee-api" || ev.Logs[0].At.IsZero() {
+	if len(ev.Logs) != 1 || ev.Logs[0].Text != `level=error msg="cache unreachable"` || ev.Logs[0].Source != "Log · deployment/openwork-api" || ev.Logs[0].At.IsZero() {
 		t.Fatalf("and the log of the workload that is not ready: %+v", ev.Logs)
 	}
 	if ev := a.planEvidence(ctx, page2plan(t, a, "prj_one", "shop"), "database", 0); ev.Title != "MySQL database" || ev.LogsNote == "" || ev.EventsNote == "" {
@@ -252,7 +252,7 @@ func TestProjectPageFollowsADeploymentAndAFailedUpdate(t *testing.T) {
 
 	// The cluster stops answering: the page says why and what it last saw.
 	fakeTools(t, []string{"kubectl", "helm"}, map[string]string{run["contexts"]: p.Context})
-	page = a.projectPage(ctx, "prj_one", "shop")
+	page = a.projectPage(ctx, "prj_one")
 	if st := page.Status; st.Deployment != "unknown" || st.LastSeen == nil || st.LastSeen.Deployment != "failed" || st.LastSeen.Revision != 2 || st.LastSeen.Ready != 5 {
 		t.Fatalf("an unreachable cluster shows the last answer: %+v", st)
 	}
