@@ -15,8 +15,51 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Which jobs a pull request into pre-release needs, from the paths it
+  # changes (.github/scripts/changes.sh). A path the script does not know runs
+  # everything, and so do pushes, merge queues and pull requests into main:
+  # the push to pre-release after each merge is the run that checks it all.
+  changes:
+    name: what changed
+    runs-on: ubuntu-latest
+    outputs:
+      full: ${{ steps.changes.outputs.full }}
+      go: ${{ steps.changes.outputs.go }}
+      console: ${{ steps.changes.outputs.console }}
+      sdk_typescript: ${{ steps.changes.outputs.sdk_typescript }}
+      sdk_python: ${{ steps.changes.outputs.sdk_python }}
+    steps:
+      # A pull request checks out its merge commit: the first parent is the base.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - id: changes
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "$EVENT" = pull_request ] && [ "$BASE_REF" = pre-release ]; then
+            files=$(git diff --name-only HEAD^1 HEAD)
+            printf '%s\n' "$files"
+            printf '%s\n' "$files" | .github/scripts/changes.sh > changes
+          else
+            .github/scripts/changes.sh --all > changes
+          fi
+          cat changes
+          cat changes >> "$GITHUB_OUTPUT"
+
+  vocabulary:
+    name: vocabulary
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: the docs and the screens use the words in docs/vocabulary.md
+        run: make vocabulary
+
   go:
     name: go
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -25,17 +68,26 @@ jobs:
           go-version-file: go.mod
       # internal/chart renders the example chart with the real Helm.
       - uses: azure/setup-helm@v5
-      - name: vocabulary (the docs and the screens use the words in docs/vocabulary.md)
-        run: make vocabulary
+      - name: test
+        run: go test -race -count=1 ./...
+        env:
+          # A missing helm fails the chart tests, never skips them.
+          DIFFERENTLY_TEST_HELM_REQUIRED: "1"
+
+  go-build:
+    name: go (format, vet and cross-build)
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
       - name: gofmt
         run: make fmt-check
       - name: vet (including the e2e and live test files, which are not run here)
         run: make vet
-      - name: test
-        run: go test -race -count=1 -coverprofile=coverage.out ./...
-        env:
-          # A missing helm fails the chart tests, never skips them.
-          DIFFERENTLY_TEST_HELM_REQUIRED: "1"
       - name: cross-build linux amd64/arm64
         run: make build-linux
 
@@ -43,6 +95,8 @@ jobs:
   # tag) must keep compiling and passing their fake-server tests.
   go-experimental:
     name: go (experimental adapters)
+    needs: changes
+    if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -56,6 +110,8 @@ jobs:
   # against a real Postgres. A missing database fails the run, never skips it.
   postgres:
     name: postgres conformance and acceptance
+    needs: changes
+    if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -76,6 +132,8 @@ jobs:
 
   sdk-typescript:
     name: sdk (typescript)
+    needs: changes
+    if: needs.changes.outputs.sdk_typescript == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -95,6 +153,8 @@ jobs:
 
   console:
     name: console
+    needs: changes
+    if: needs.changes.outputs.console == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -113,9 +173,14 @@ jobs:
         run: npm run build
       - name: server build
         run: npm run build:server
+      - name: console image
+        working-directory: .
+        run: docker build -q -f build/console.Dockerfile -t differently-console:ci .
 
   sdk-python:
     name: sdk (python ${{ matrix.python }})
+    needs: changes
+    if: needs.changes.outputs.sdk_python == 'true'
     # ubuntu-latest moved to Ubuntu 26.04, which has no Python 3.9 build for
     # setup-python. The SDK still declares requires-python >= 3.9, so keep
     # testing it on the last image that provides it.
@@ -140,6 +205,8 @@ jobs:
   # The approve job waits for it: it passed twice in a row before it was added.
   e2e:
     name: end-to-end (docker runtime)
+    needs: changes
+    if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -168,6 +235,8 @@ jobs:
   # exists. test/stacks/check.sh, on a kind cluster the runner creates.
   stacks:
     name: a stack on a kind cluster
+    needs: changes
+    if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -195,6 +264,8 @@ jobs:
   # Any other registry error fails it.
   compose:
     name: docker host stack (${{ matrix.image }} image)
+    needs: changes
+    if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -239,6 +310,8 @@ jobs:
   # providers they pin. Nothing here reaches a cloud.
   infrastructure:
     name: rendered infrastructure modules
+    needs: changes
+    if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -255,6 +328,8 @@ jobs:
   # does not wait for it until it has passed here for a while.
   ingress:
     name: ingress on a kind cluster
+    needs: changes
+    if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -267,6 +342,8 @@ jobs:
 
   helm:
     name: helm chart
+    needs: changes
+    if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -276,29 +353,24 @@ jobs:
       - uses: azure/setup-helm@v5
       - run: make helm-lint
 
+  # The console image is built in the console job.
   images:
-    name: container images
+    name: container image (${{ matrix.image }})
+    needs: changes
+    if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [server, cli]
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v3
-      - name: build server image
+      - name: build the ${{ matrix.image }} image
         uses: docker/build-push-action@v7
         with:
           context: .
-          file: build/server.Dockerfile
-          push: false
-      - name: build cli image
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: build/cli.Dockerfile
-          push: false
-      - name: build console image
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: build/console.Dockerfile
+          file: build/${{ matrix.image }}.Dockerfile
           push: false
 
   dco:
@@ -339,19 +411,22 @@ jobs:
           echo "::error::main only accepts PRs from pre-release or hotfix/* in this repository; target pre-release instead"
           exit 1
 
-  # Approves a pull request from this repository once every job above passed,
-  # so release pull requests into main meet the ruleset's one-approval rule
-  # without waiting for a person. Forks are never approved. The approval comes
+  # Approves a pull request from this repository once every job above passed
+  # or was not needed, so release pull requests into main meet the ruleset's
+  # one-approval rule without waiting for a person. A job `changes` left out
+  # is skipped, and skipped counts as passed; `changes` itself must succeed,
+  # or every job it gates would be skipped. Forks are never approved. The approval comes
   # from github-actions, which never pushes, so it counts as an approval after
   # the last push; a new push dismisses it and the next green run approves
   # again. It approves what CI checked, not what a reviewer read.
   approve:
     name: approve when CI passes
-    needs: [go, go-experimental, postgres, e2e, compose, stacks, sdk-typescript, console, sdk-python, helm, images, dco, release-source]
+    needs: [changes, vocabulary, go, go-build, go-experimental, postgres, e2e, compose, stacks, sdk-typescript, console, sdk-python, helm, images, dco, release-source]
     if: >-
       always() &&
       github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
+      needs.changes.result == 'success' &&
       !contains(needs.*.result, 'failure') &&
       !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-latest

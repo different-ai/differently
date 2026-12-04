@@ -47,19 +47,29 @@ test-stores:
 	done
 
 # The adapter kinds outside the default build must keep compiling and passing
-# their fake-server tests: build, vet and test everything with the tag.
+# their fake-server tests: build and vet everything with the tag, and test the
+# packages whose files the tag changes. The others are the code `test` ran.
+EXPERIMENTAL_FILES := {{.ImportPath}} {{.GoFiles}}{{.TestGoFiles}}{{.XTestGoFiles}}
 experimental:
 	go build -tags $(EXPERIMENTAL_TAG) ./...
 	go vet -tags "$(EXPERIMENTAL_TAG) e2e live" ./...
-	go test -race -count=1 -tags $(EXPERIMENTAL_TAG) ./...
+	@pkgs=$$( { go list -f '$(EXPERIMENTAL_FILES)' ./...; go list -tags $(EXPERIMENTAL_TAG) -f '$(EXPERIMENTAL_FILES)' ./...; } | \
+		sort | uniq -u | cut -d' ' -f1 | sort -u ); \
+	[ -n "$$pkgs" ] || { echo "no package changes with -tags $(EXPERIMENTAL_TAG)"; exit 1; }; \
+	echo go test -race -count=1 -tags $(EXPERIMENTAL_TAG) $$pkgs; \
+	go test -race -count=1 -tags $(EXPERIMENTAL_TAG) $$pkgs
 
 # Runs the store conformance suite and the server acceptance scenarios against
 # Postgres. With DIFFERENTLY_TEST_POSTGRES_URL set it uses that database (each
 # test gets its own schema); otherwise it starts a disposable container.
 # The packages run one after another (-p 1): scheduler leadership is a single
 # advisory lock per database. A missing database fails the run, never skips it.
-PG_TEST := DIFFERENTLY_TEST_POSTGRES_REQUIRED=1 go test -race -count=1 -p 1 ./internal/store/postgres/ ./internal/server/
+# -p 1 also builds one package at a time, so the test binaries are built first,
+# in parallel, with `true` standing in for running them.
+PG_PKGS := ./internal/store/postgres/ ./internal/server/
+PG_TEST := DIFFERENTLY_TEST_POSTGRES_REQUIRED=1 go test -race -count=1 -p 1 $(PG_PKGS)
 test-postgres:
+	go test -race -count=1 -exec true $(PG_PKGS)
 ifdef DIFFERENTLY_TEST_POSTGRES_URL
 	$(PG_TEST)
 else
