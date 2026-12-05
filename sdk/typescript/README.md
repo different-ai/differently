@@ -12,7 +12,7 @@ The SDK is not on npm yet (`npm install @differently/sdk` finds nothing).
 Build it from a checkout of this repository and install that folder:
 
 ```sh
-git clone --depth 1 --branch v0.1.0-rc.4 https://github.com/different-ai/differently.git
+git clone --depth 1 --branch v0.1.0-rc.5 https://github.com/different-ai/differently.git
 (cd differently/sdk/typescript && npm ci && npm run build)
 npm install --install-links ./differently/sdk/typescript
 ```

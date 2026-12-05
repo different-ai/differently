@@ -6,6 +6,8 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+## [0.1.0-rc.5] — release candidate
+
 ### Fixed
 
 - A managed database or cache on Google Cloud plans and applies with the `gcloud` sign-in, as clusters do. `differently diff` used to stop with **Terraform has no Google Cloud sign-in** until `gcloud auth application-default login` was run as well.
