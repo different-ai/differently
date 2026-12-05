@@ -118,8 +118,10 @@ const managedServices = {
 function showManaged(set, kind, cloud, offered) {
   const [product, reason] = managedServices[kind][cloud] || [];
   const markBox = set.querySelector("[data-managed-mark]");
-  if (cloud) {
-    const img = el("img"); img.src = `/${cloud}.png`; img.alt = "";
+  // The logo comes from this table, never from a value on the page.
+  const logo = { gcp: "/gcp.png", azure: "/azure.png", aws: "/aws.png" }[cloud];
+  if (logo) {
+    const img = el("img"); img.src = logo; img.alt = "";
     markBox.replaceChildren(img);
   } else markBox.replaceChildren(icon(kind));
   set.querySelector("[data-managed-title]").textContent = product || "Managed service";
