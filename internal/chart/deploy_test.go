@@ -328,6 +328,10 @@ func TestATLSQueryIsAddedWhenTheDatabaseRequiresTLS(t *testing.T) {
 			if got := string(data["DATABASE_URL"]); got != tc.want {
 				t.Errorf("DATABASE_URL is %s, want %s", got, tc.want)
 			}
+			// What was written is what diff expects: nothing to change.
+			if changed, err := SecretChanges(p.Keys, data, conns, read); err != nil || len(changed) != 0 {
+				t.Errorf("diff after writing: %v, %v", changed, err)
+			}
 		})
 	}
 }

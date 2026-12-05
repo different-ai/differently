@@ -734,6 +734,25 @@ func ParseConnection(raw string) (Connection, error) {
 	return c, nil
 }
 
+// fromNeed is the value a key takes from its need's connection, as it is
+// written into the Secret.
+func (k KeyUse) fromNeed(c Connection) (string, error) {
+	value, err := c.Field(k.Field)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", k.Key, err)
+	}
+	// A need with no certificate authority of its own (a container, or a
+	// cloud whose certificates every trust store holds) gives none: the key
+	// is written empty.
+	if value == "" && k.Field != "caCertificate" {
+		return "", fmt.Errorf("%s: the need %s gives no %s", k.Key, k.Need, k.Field)
+	}
+	if k.Field == "url" && k.TLSQuery != "" && c.TLS {
+		value = withTLSQuery(value, k.TLSQuery)
+	}
+	return value, nil
+}
+
 // withTLSQuery adds a description's tlsQuery to a connection URL, unless
 // the URL already names one of its keys: an existing database given with
 // its own TLS settings keeps them.
@@ -855,17 +874,8 @@ func SecretData(keys []KeyUse, existing map[string][]byte, connections map[strin
 			if !ok {
 				return nil, nil, fmt.Errorf("%s: the need %s has no connection yet", k.Key, k.Need)
 			}
-			if value, err = c.Field(k.Field); err != nil {
-				return nil, nil, fmt.Errorf("%s: %w", k.Key, err)
-			}
-			// A need with no certificate authority of its own (a container,
-			// or a cloud whose certificates every trust store holds) gives
-			// none: the key is written empty.
-			if value == "" && k.Field != "caCertificate" {
-				return nil, nil, fmt.Errorf("%s: the need %s gives no %s", k.Key, k.Need, k.Field)
-			}
-			if k.Field == "url" && k.TLSQuery != "" && c.TLS {
-				value = withTLSQuery(value, k.TLSQuery)
+			if value, err = k.fromNeed(c); err != nil {
+				return nil, nil, err
 			}
 		case FromInput:
 			value = k.Value
@@ -959,8 +969,8 @@ func SecretChanges(keys []KeyUse, existing map[string][]byte, connections map[st
 			if !known {
 				continue
 			}
-			if value, err = c.Field(k.Field); err != nil {
-				return nil, fmt.Errorf("%s: %w", k.Key, err)
+			if value, err = k.fromNeed(c); err != nil {
+				return nil, err
 			}
 		case FromInput:
 			value = k.Value
