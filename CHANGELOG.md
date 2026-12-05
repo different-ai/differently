@@ -8,6 +8,8 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A managed database or cache on Google Cloud plans and applies with the `gcloud` sign-in, as clusters do. `differently diff` used to stop with **Terraform has no Google Cloud sign-in** until `gcloud auth application-default login` was run as well.
+- An apply of a managed database or cache on Google Cloud turns on the APIs it uses first (Cloud SQL Admin and Secret Manager; Memorystore, Network Connectivity and Service Consumer Management), as cluster creation does. On a project where they were off, the first create failed with **accessNotConfigured**.
 - A part added to an installed stack gets its own Secret made. `diff` and `apply` used to refuse it, reading the part's new Secret as one that was gone with a never-replace key in it, so OpenWork's runner (`HEADLESS_GRANT_KEY`) could not be added to a running OpenWork. A part's Secret the release already read and that is gone is still refused.
 - A cloud sign-in started from the local console is followed to its end. The page used to say "Finish signing in in the window that opened" until **Check again** was clicked; it now moves on by itself when `gcloud auth login` or `az login` finishes, says why when the CLI fails or times out, and offers the provider's sign-in page (`accounts.google.com`, `login.microsoftonline.com`) when the CLI printed one, for when no window opened. A second click while the window waits starts no second sign-in.
 - Summary reads a signed-out Azure or AWS CLI as **Sign-in needed**, from what the CLI said, where it said **Couldn’t verify access**.
@@ -35,6 +37,9 @@ All notable changes are recorded here. The format follows
 - `differently cloud estimate` prints the monthly cluster compute of each target at public reference rates, offline.
 
 ### Added
+
+- A description says how its application is told to use TLS: a Secret key `{need: database, tlsQuery: sslaccept=accept_invalid_certs}` gets that query added to the URL when the database requires TLS. OpenWork's description uses it, so OpenWork can reach a managed Cloud SQL for MySQL, which refused its unencrypted connection with **Access denied** in a live rehearsal on GKE.
+- A managed Memorystore for Valkey cache hands the chart its certificate authority, read with `gcloud memorystore instances get-certificate-authority`, to a Secret key `{need: cache, field: caCertificate}`. OpenWork's description mounts it through the chart's `customCa`, so OpenWork trusts the cache instead of refusing it with **self-signed certificate in certificate chain**. A need with no certificate authority of its own writes that key empty.
 
 - `differently console --practice` opens the local console in practice mode: the same pages and plan files against simulated clouds, clusters and tools, with a server and simulated capacity inside the command. Sign in, save a plan, apply its infrastructure, deploy services and start a sandbox with nothing created or billed, and turn on failures from **Practice options**. Its files stay in `~/.differently/practice`, apart from a normal run.
 

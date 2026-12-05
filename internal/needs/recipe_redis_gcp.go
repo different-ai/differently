@@ -72,6 +72,9 @@ func init() {
 			{"Shape", "One primary and at most one replica; no cluster mode.", "Cluster mode needs an application written for it."},
 		},
 		primaryType: "google_memorystore_instance",
+		// The endpoint is made through Private Service Connect, which needs
+		// the last two.
+		services: []string{"memorystore.googleapis.com", "networkconnectivity.googleapis.com", "serviceconsumermanagement.googleapis.com", "compute.googleapis.com"},
 		effects: map[string]Effect{
 			"node_type":               EffectRestart,
 			"engine_version":          EffectRestart,
@@ -120,7 +123,9 @@ func init() {
 				Host: host, Port: redisPort, Username: gcpCacheUser,
 				// The token is read from the instance itself; no secret store holds it.
 				Password: gcpTokenPrefix + instance,
-				Scheme:   "rediss",
+				// The instance's own authority signs its certificate.
+				CACertificateRef: gcpCAPrefix + instance,
+				Scheme:           "rediss",
 				// The certificate is signed by the instance's own authority and the
 				// address is a number, so the connection is encrypted and the
 				// server's name is not checked.

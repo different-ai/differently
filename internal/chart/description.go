@@ -177,6 +177,10 @@ type Source struct {
 	Field    string `json:"field,omitempty"`
 	Generate string `json:"generate,omitempty"`
 	Rotate   string `json:"rotate,omitempty"`
+	// TLSQuery is added to a database need's URL when the connection
+	// requires TLS: how this application's driver is told to use it, such
+	// as sslaccept=accept_invalid_certs. Each driver spells it differently.
+	TLSQuery string `json:"tlsQuery,omitempty"`
 	// Optional marks a Secret key the application runs without.
 	Optional    bool   `json:"optional,omitempty"`
 	Description string `json:"description,omitempty"`
@@ -272,6 +276,9 @@ var (
 	// not one Differently uses for a Secret of its own.
 	secretNameForm  = regexp.MustCompile(`^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$`)
 	reservedSecrets = map[string]bool{"pull": true, "tls": true}
+	// A tlsQuery is name=value pairs joined by &, with nothing that would
+	// need escaping.
+	tlsQueryForm = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]*=[A-Za-z0-9_.-]+(&[A-Za-z][A-Za-z0-9_.-]*=[A-Za-z0-9_.-]+)*$`)
 
 	generateForm = regexp.MustCompile(`^(\d+)-bytes$`)
 	fromForm     = regexp.MustCompile(`^>=\s*(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$`)
@@ -491,6 +498,17 @@ func (d *Description) Validate(chartVersion string) []string {
 		}
 		if kind != "need" && kind != "address" && s.Field != "" {
 			add("%s: field belongs with need or address", where)
+		}
+		if s.TLSQuery != "" {
+			n, ok := all.Needs[s.Need]
+			switch {
+			case kind != "need" || (s.Field != "" && s.Field != "url"):
+				add("%s.tlsQuery: belongs with a need's whole connection URL", where)
+			case ok && !databaseTypes[n.Type]:
+				add("%s.tlsQuery: is for a mysql or postgres need; %s is %s", where, s.Need, n.Type)
+			case !tlsQueryForm.MatchString(s.TLSQuery):
+				add("%s.tlsQuery: write it as a URL query without the ?, such as sslaccept=accept_invalid_certs or sslmode=require", where)
+			}
 		}
 		if !secret && s.Optional {
 			add("%s: optional is for Secret keys", where)

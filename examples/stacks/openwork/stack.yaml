@@ -16,9 +16,21 @@ release: openwork
 # parts below: the chart refuses to let them share this one.
 secret:
   value: secret.existingSecret
+  # The chart's own trust bundle (customCa) is read from this Secret too.
+  also: [customCa.existingSecret]
   keys:
-    DATABASE_URL: {need: database}
+    # A managed database requires TLS; OpenWork's driver uses it when the
+    # URL carries sslaccept (ee/packages/den-db/src/mysql-config.ts). Cloud
+    # SQL's certificate is signed by the instance's own authority and its
+    # address is a number, so the name is not checked.
+    DATABASE_URL: {need: database, tlsQuery: sslaccept=accept_invalid_certs}
     DATABASE_REDIS_URL: {need: cache}
+    # Memorystore's certificate is signed by the instance's own authority,
+    # which no default trust store holds: OpenWork refuses it with
+    # "self-signed certificate in certificate chain" unless it is trusted
+    # here. A cache whose certificate is publicly trusted, or a container,
+    # gives none, and the key is written empty.
+    CA_CERTIFICATE: {need: cache, field: caCertificate}
     BETTER_AUTH_SECRET: {generate: 32-bytes, rotate: restart}
     # Encrypts stored credentials in the database. A new value makes the old
     # rows unreadable.
@@ -71,6 +83,10 @@ values:
   # the first person to sign in does.
   config.tenancy.ownerEmails: {input: adminEmail}
   ingress.enabled: true
+  # Mounted as NODE_EXTRA_CA_CERTS in every OpenWork pod; it adds to the
+  # default trust store and replaces nothing.
+  customCa.enabled: true
+  customCa.key: CA_CERTIFICATE
   ingress.web.host: {address: web, field: host}
   ingress.api.host: {address: api, field: host}
 
