@@ -775,9 +775,29 @@ func installExec(ctx context.Context, step string, input []byte, executable stri
 		if bytes.Contains(input, []byte(`"kind":"Secret"`)) || len(bytes.TrimSpace(data)) == 0 {
 			return nil, fmt.Errorf("%s: %w", step, err)
 		}
-		return nil, fmt.Errorf("%s: %s", step, firstLine(string(data)))
+		return nil, fmt.Errorf("%s: %s", step, commandProblem(string(data)))
 	}
 	return data, nil
+}
+
+// commandProblem is the line of a failed command's output that says why.
+// Helm and kubectl print what they are doing first and their error last
+// ("Release \"x\" does not exist. Installing it now." then "Error: ..."),
+// so the last line that starts with Error is taken, else the last line.
+func commandProblem(out string) string {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if strings.HasPrefix(line, "Error:") || strings.HasPrefix(line, "error:") {
+			return line
+		}
+	}
+	for i := len(lines) - 1; i >= 0; i-- {
+		if line := strings.TrimSpace(lines[i]); line != "" {
+			return line
+		}
+	}
+	return ""
 }
 
 func deployInstall(ctx context.Context, plan installPlan, providerKey string, settings settings, progress func(string)) error {
