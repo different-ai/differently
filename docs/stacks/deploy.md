@@ -397,7 +397,9 @@ query added when the connection requires TLS, or the chart reads the
 need's `tls` field into a chart value and, for the certificate authority,
 `caCertificate` into a Secret key
 ([the forms](chart-contract.md#6-the-description-file-says-the-rest)). A
-managed cache that requires TLS is given as `rediss://`.
+managed cache that requires TLS is given as `rediss://`. Memorystore signs
+its certificate with the instance's own authority, which `caCertificate`
+gives; OpenWork's description mounts it with the chart's `customCa`.
 
 Change it with the entry's `needs.<name>`: `size`, `storageGiB`,
 `backupDays`, `highAvailability`, `deletionProtection`,
