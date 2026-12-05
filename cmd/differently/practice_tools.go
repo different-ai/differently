@@ -740,7 +740,9 @@ func (p *practice) kubectl(ctx context.Context, input []byte, args []string) (st
 		case "deployments,statefulsets":
 			return p.workloadsJSONLocked(kube, namespace, flagValue(args, "-l")), nil
 		case "nodes":
-			return `{"items":[{"status":{"allocatable":{"cpu":"4","memory":"16Gi"}}},{"status":{"allocatable":{"cpu":"4","memory":"16Gi"}}}]}`, nil
+			return practiceNodesJSON, nil
+		case "pods":
+			return p.podsJSONLocked(kube, namespace), nil
 		case "storageclass", "storageclasses":
 			return `{"items":[{"metadata":{"name":"standard","annotations":{"storageclass.kubernetes.io/is-default-class":"true"}}}]}`, nil
 		case "service", "svc", "services":
@@ -775,6 +777,20 @@ func (p *practice) kubectl(ctx context.Context, input []byte, args []string) (st
 			return `{"items":[]}`, nil
 		}
 		return missing()
+	case "top":
+		// What the Metrics Server would report: a light, steady load.
+		switch {
+		case len(words) > 1 && words[1] == "nodes":
+			return "practice-node-1   410m   10%   3120Mi   19%\npractice-node-2   260m   6%   2480Mi   15%\n", nil
+		case len(words) > 1 && words[1] == "pods":
+			var lines []string
+			for _, pod := range p.podsLocked(kube, namespace) {
+				if pod.ready {
+					lines = append(lines, pod.name+"   "+pod.container+"   20m   96Mi")
+				}
+			}
+			return strings.Join(lines, "\n") + "\n", nil
+		}
 	case "apply", "create":
 		if len(words) > 1 && words[1] == "namespace" {
 			return "namespace/" + words[len(words)-1] + " created", nil
@@ -910,6 +926,66 @@ func (p *practice) workloadsJSONLocked(kube, namespace, selector string) string 
 		}
 		items = append(items, map[string]any{"kind": w.Kind, "metadata": map[string]any{"name": w.Name, "namespace": w.Namespace, "labels": w.Labels},
 			"spec": map[string]any{"replicas": w.Replicas}, "status": map[string]any{"readyReplicas": w.ready(p.now(), at)}})
+	}
+	return practiceJSON(map[string]any{"items": items})
+}
+
+// practiceNodesJSON is the practice cluster's two nodes, ready and under no
+// pressure.
+var practiceNodesJSON = practiceJSON(map[string]any{"items": []map[string]any{practiceNode("practice-node-1"), practiceNode("practice-node-2")}})
+
+func practiceNode(name string) map[string]any {
+	conditions := []map[string]string{{"type": "Ready", "status": "True"}}
+	for _, c := range []string{"MemoryPressure", "DiskPressure", "PIDPressure"} {
+		conditions = append(conditions, map[string]string{"type": c, "status": "False"})
+	}
+	return map[string]any{"metadata": map[string]string{"name": name},
+		"status": map[string]any{"allocatable": map[string]string{"cpu": "4", "memory": "16Gi"}, "conditions": conditions}}
+}
+
+type practicePod struct {
+	name, container, owner, ownerKind string
+	ready                             bool
+}
+
+// podsLocked is one pod per replica of the namespace's workloads, ready as
+// the workload's replicas are.
+func (p *practice) podsLocked(kube, namespace string) []practicePod {
+	var out []practicePod
+	order := 0
+	for _, w := range p.st.Workloads {
+		if w.Context != kube || w.Namespace != namespace {
+			continue
+		}
+		ready := w.ready(p.now(), order)
+		order++
+		for i := range w.Replicas {
+			pod := practicePod{name: fmt.Sprintf("%s-%d", w.Name, i), container: w.Name, owner: w.Name, ownerKind: w.Kind, ready: i < ready}
+			if w.Kind == "Deployment" {
+				// A Deployment's pods belong to its ReplicaSet: its name and a hash.
+				pod.owner, pod.ownerKind = w.Name+"-practice", "ReplicaSet"
+				pod.name = fmt.Sprintf("%s-practice-%d", w.Name, i)
+			}
+			out = append(out, pod)
+		}
+	}
+	return out
+}
+
+func (p *practice) podsJSONLocked(kube, namespace string) string {
+	items := []map[string]any{}
+	for _, pod := range p.podsLocked(kube, namespace) {
+		state := map[string]any{"running": map[string]string{}}
+		if !pod.ready {
+			state = map[string]any{"waiting": map[string]string{"reason": "ContainerCreating"}}
+		}
+		items = append(items, map[string]any{
+			"metadata": map[string]any{"name": pod.name, "namespace": namespace, "ownerReferences": []map[string]string{{"kind": pod.ownerKind, "name": pod.owner}}},
+			"spec": map[string]any{"nodeName": "practice-node-1", "containers": []map[string]any{{"name": pod.container,
+				"resources": map[string]any{"requests": map[string]string{"cpu": "100m", "memory": "128Mi"}, "limits": map[string]string{"cpu": "500m", "memory": "512Mi"}}}}},
+			"status": map[string]any{"phase": "Running", "conditions": []map[string]string{{"type": "PodScheduled", "status": "True"}},
+				"containerStatuses": []map[string]any{{"name": pod.container, "restartCount": 0, "state": state}}},
+		})
 	}
 	return practiceJSON(map[string]any{"items": items})
 }

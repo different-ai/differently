@@ -352,6 +352,16 @@ func TestPracticeCustomServicesAndSandbox(t *testing.T) {
 	if s := r.status(file); s.Deployment != "deployed" || s.Desired != 2 || s.Ready != 2 {
 		t.Fatalf("after the deployment: %+v, want deployed with 2 of 2", s)
 	}
+	// The Health tab reads the simulated cluster like a real one.
+	var health struct {
+		Level   string
+		Metrics struct{ Available bool }
+		Nodes   []struct{ Name string }
+	}
+	r.ok("GET", "/local/projects/health?"+url.Values{"project": {project}, "environment": {"acme-services"}}.Encode(), nil, &health)
+	if health.Level != "healthy" || !health.Metrics.Available || len(health.Nodes) != 2 || health.Nodes[0].Name == "" {
+		t.Fatalf("health of the practice cluster: %+v", health)
+	}
 
 	var sandbox struct{ ID, Status string }
 	r.ok("POST", "/v1/sandboxes", map[string]string{"projectId": project, "classification": "public"}, &sandbox)
