@@ -56,7 +56,10 @@ type stackWork struct {
 	kube         string
 	files        []string
 	// installed is the chart version running now, "" when there is none.
-	installed     string
+	installed string
+	// newSecrets are the parts' Secrets the installed release never read:
+	// their keys are made, not lost.
+	newSecrets    map[string]bool
 	sourceChanged bool
 	// needs is the stack's managed needs, nil when it has none.
 	needs *stackNeeds
@@ -290,9 +293,22 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string, srv
 		// The first install failed: nothing of the application runs.
 		return w, append(append(append(w.describe(where, want, pending), needLines...), w.sandboxes.changes(false)...), fmt.Sprintf("the last install, of %s, failed: applying tries again", release.attempt)), nil
 	}
+	now, err := releaseValues(ctx, w.kube, w.dep.Namespace, name)
+	if err != nil {
+		return nil, nil, err
+	}
 	// A key the chart says must never be replaced, and that is gone: a new
 	// value would start the services on data they can no longer read.
-	for _, secret := range w.dep.AllSecrets() {
+	for i, secret := range w.dep.AllSecrets() {
+		if i > 0 && have[secret.Name] == nil && !namedBy(now, w.dep, secret.Name) {
+			// A part's Secret the installed release never read, because the
+			// part is new: its keys are made, not lost.
+			if w.newSecrets == nil {
+				w.newSecrets = map[string]bool{}
+			}
+			w.newSecrets[secret.Name] = true
+			continue
+		}
 		lost := chart.Lost(secret.Keys, have[secret.Name], made[secret.Name])
 		if len(lost) == 0 {
 			continue
@@ -333,10 +349,6 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string, srv
 			return nil, nil, fmt.Errorf("version %s is installed and the file asks for the older %s. The chart says its migration cannot be undone, so the older version would run on a database the newer one changed. Going back means restoring a backup taken before the update, which a person decides; differently apply does not do it", w.installed, w.chartVersion)
 		}
 		details = append(details, fmt.Sprintf("version: %s → %s", w.installed, w.chartVersion))
-	}
-	now, err := releaseValues(ctx, w.kube, w.dep.Namespace, name)
-	if err != nil {
-		return nil, nil, err
 	}
 	for _, path := range sortedUnion(want, now) {
 		a, inNow := now[path]
@@ -858,6 +870,17 @@ func helmRelease(ctx context.Context, kube, namespace, name, chartName string) (
 	return r, nil
 }
 
+// namedBy reports whether the installed release's values give a Secret's
+// name to one of the chart values that take it.
+func namedBy(installed map[string]string, dep *chart.Deployment, secret string) bool {
+	for _, v := range dep.Values {
+		if v.Need == "" && fmt.Sprint(v.Value) == secret && installed[v.Path] == secret {
+			return true
+		}
+	}
+	return false
+}
+
 // releaseValues is the values the release was last given, flattened.
 func releaseValues(ctx context.Context, kube, namespace, name string) (map[string]string, error) {
 	out, err := toolRun(ctx, "helm", "get", "values", name, "--kube-context", kube, "--namespace", namespace, "-o", "json")
@@ -1040,7 +1063,7 @@ func deployStack(ctx context.Context, w *stackWork) error {
 		if err != nil {
 			return err
 		}
-		if lost := chart.Lost(secret.Keys, data, madeKeys(notes)); w.installed != "" && len(lost) > 0 {
+		if lost := chart.Lost(secret.Keys, data, madeKeys(notes)); w.installed != "" && len(lost) > 0 && !(data == nil && w.newSecrets[secret.Name]) {
 			return fmt.Errorf("the Secret %s no longer holds %s, which the chart says must never be replaced (rotate: never). Nothing was changed", secret.Name, strings.Join(lost, ", "))
 		}
 		now[secret.Name] = current{data, notes}

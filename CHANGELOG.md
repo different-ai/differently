@@ -8,6 +8,7 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A part added to an installed stack gets its own Secret made. `diff` and `apply` used to refuse it, reading the part's new Secret as one that was gone with a never-replace key in it, so OpenWork's runner (`HEADLESS_GRANT_KEY`) could not be added to a running OpenWork. A part's Secret the release already read and that is gone is still refused.
 - A cloud sign-in started from the local console is followed to its end. The page used to say "Finish signing in in the window that opened" until **Check again** was clicked; it now moves on by itself when `gcloud auth login` or `az login` finishes, says why when the CLI fails or times out, and offers the provider's sign-in page (`accounts.google.com`, `login.microsoftonline.com`) when the CLI printed one, for when no window opened. A second click while the window waits starts no second sign-in.
 - Summary reads a signed-out Azure or AWS CLI as **Sign-in needed**, from what the CLI said, where it said **Couldn’t verify access**.
 - Practice mode simulates the AWS sign-in too, from Summary and project setup.
