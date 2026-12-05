@@ -15,11 +15,10 @@
   <nav id="nav" aria-label="Console" hidden><div id="menu-links"></div></nav>
 </aside>
 <main>
-  <div class="ask-bar" data-ask-bar><p class="crumb"><a href="/">Local console</a> <span aria-hidden="true">/</span> <a href="/projects">Projects</a> <span aria-hidden="true">/</span> <strong>Project setup</strong></p>
+  <div class="ask-bar" data-ask-bar><p class="crumb"><a href="/">Local console</a> <span aria-hidden="true">/</span> <a href="/projects">Projects</a> <span aria-hidden="true">/</span> <span id="crumb-project" hidden><a id="back" href="/projects">Project</a> <span aria-hidden="true">/</span> </span><strong>Project setup</strong></p>
     <a class="ask-openwork" data-ask-screen="Project setup" title="Open a draft question in OpenWork">Ask OpenWork</a>
   </div>
   <div class="environment ph">
-    <a class="ph-back" id="back" href="/projects">← Projects</a>
     <div class="ph-head"><div><h1 id="title" tabindex="-1">New project</h1><p id="subtitle">Name it, then choose how to start.</p></div></div>
     <ol class="progress" id="progress" aria-label="Project setup steps"><li aria-current="step">Start</li><li>Provider</li><li>Configuration</li><li>Review</li></ol>
     <form id="setup-form">
@@ -76,20 +75,24 @@
         <div class="setup-columns">
           <div>
             <h2 tabindex="-1">Configuration</h2>
-            <label>Environment name<input name="name" aria-describedby="name-error" required pattern="[a-z][a-z0-9\-]{0,38}[a-z0-9]" maxlength="40" autocomplete="off" title="Use 2–40 lowercase letters, digits or hyphens. Start with a letter and end with a letter or digit."></label>
+            <div class="field-row field-row-wide">
+              <label>Environment name<input name="name" aria-describedby="name-error" required pattern="[a-z][a-z0-9\-]{0,38}[a-z0-9]" maxlength="40" autocomplete="off" title="Use 2–40 lowercase letters, digits or hyphens. Start with a letter and end with a letter or digit."></label>
+              <label id="admin-field">First administrator email<input type="email" name="adminEmail" required placeholder="you@company.com"></label>
+            </div>
             <p id="name-error" role="alert" hidden></p>
             <div id="openwork-fields">
-              <label>First administrator email<input type="email" name="adminEmail" required placeholder="you@company.com"></label>
-              <fieldset class="option-list"><legend>MySQL database</legend>
-                <label><input type="radio" name="database" value="container" checked><span><strong>In the cluster</strong><small>One MySQL pod with a 10 GiB volume. Sized for evaluation.</small></span></label>
-                <label><input type="radio" name="database" value="managed"><span><strong>Managed service</strong><small data-managed-note>Your cloud creates and bills a managed MySQL.</small></span></label>
-                <label><input type="radio" name="database" value="existing"><span><strong>Your own database</strong><small>Connects to a MySQL you already run. Nothing is created.</small></span></label>
+              <fieldset class="option-list" data-kind="database"><legend><span class="mark mark-small" data-icon="database" aria-hidden="true"></span>MySQL database <span class="optional">Required</span></legend>
+                <p class="option-why" data-managed-why></p>
+                <label><input type="radio" name="database" value="managed"><span class="mark mark-small" data-managed-mark aria-hidden="true"></span><span><strong><span data-managed-title>Managed service</span> <span class="tag-pick" data-managed-pick hidden>Recommended for production</span></strong><small data-managed-note>Your cloud creates and bills a managed MySQL.</small></span></label>
+                <label><input type="radio" name="database" value="container" checked><span class="mark mark-small" aria-hidden="true"><img src="/kubernetes.png" alt=""></span><span><strong>In the cluster <span class="tag-plain">For trying it out</span></strong><small>One MySQL 8.4 pod with a 10 GiB volume beside OpenWork. Quick to start and costs nothing extra; no backups or failover.</small></span></label>
+                <label><input type="radio" name="database" value="existing"><span class="mark mark-small" data-icon="link" aria-hidden="true"></span><span><strong>Your own database</strong><small>Connects to a MySQL 8 you already run. Nothing is created.</small></span></label>
               </fieldset>
-              <fieldset class="option-list"><legend>Redis cache <span class="optional">Optional</span></legend>
-                <label><input type="radio" name="cache" value="off" checked><span><strong>Off</strong><small>OpenWork runs without a cache.</small></span></label>
-                <label><input type="radio" name="cache" value="container"><span><strong>In the cluster</strong><small>One password-protected Redis, kept in memory.</small></span></label>
-                <label><input type="radio" name="cache" value="managed"><span><strong>Managed service</strong><small data-managed-note>Your cloud creates and bills a managed Redis.</small></span></label>
-                <label><input type="radio" name="cache" value="existing"><span><strong>Your own cache</strong><small>Connects to a Redis you already run. Nothing is created.</small></span></label>
+              <fieldset class="option-list" data-kind="cache"><legend><span class="mark mark-small" data-icon="cache" aria-hidden="true"></span>Redis cache <span class="optional">Optional</span></legend>
+                <p class="option-why">OpenWork runs without one. A cache keeps sessions and queues fast with many people.</p>
+                <label><input type="radio" name="cache" value="off" checked><span class="mark mark-small" data-icon="off" aria-hidden="true"></span><span><strong>Off</strong><small>OpenWork runs without a cache.</small></span></label>
+                <label><input type="radio" name="cache" value="container"><span class="mark mark-small" aria-hidden="true"><img src="/kubernetes.png" alt=""></span><span><strong>In the cluster <span class="tag-plain">For trying it out</span></strong><small>One password-protected Redis kept in memory, beside OpenWork.</small></span></label>
+                <label><input type="radio" name="cache" value="managed"><span class="mark mark-small" data-managed-mark aria-hidden="true"></span><span><strong><span data-managed-title>Managed service</span></strong><small data-managed-note>Your cloud creates and bills a managed Redis.</small></span></label>
+                <label><input type="radio" name="cache" value="existing"><span class="mark mark-small" data-icon="link" aria-hidden="true"></span><span><strong>Your own cache</strong><small>Connects to a Redis you already run. Nothing is created.</small></span></label>
               </fieldset>
               <details id="advanced"><summary>Advanced: your own OpenWork chart and Workbot computers</summary>
                 <label><span id="edition-label">OpenWork chart</span><select name="edition" aria-labelledby="edition-label"><option value="den">Published release 0.18.75</option><option value="runner">My compatible OpenWork chart, with Workbot support</option></select></label>
@@ -112,8 +115,8 @@
               <p>There is nothing else to choose here. The plan creates the cluster and installs the sandbox runtime; the panel beside this says what it leaves to you.</p>
             </div>
             <fieldset class="option-list" id="custom-fields" hidden><legend>Services</legend>
-              <label><input type="checkbox" name="mysql" checked><span><strong>MySQL database</strong><small>One MySQL 8.4 pod with a 10 GiB volume, private to the cluster.</small></span></label>
-              <label><input type="checkbox" name="redis"><span><strong>Redis cache</strong><small>One password-protected Redis kept in memory, private to the cluster.</small></span></label>
+              <label><input type="checkbox" name="mysql" checked><span class="mark mark-small" data-icon="database" aria-hidden="true"></span><span><strong>MySQL database</strong><small>One MySQL 8.4 pod with a 10 GiB volume, private to the cluster.</small></span></label>
+              <label><input type="checkbox" name="redis"><span class="mark mark-small" data-icon="cache" aria-hidden="true"></span><span><strong>Redis cache</strong><small>One password-protected Redis kept in memory, private to the cluster.</small></span></label>
             </fieldset>
             <p class="ph-actions"><button type="button" class="btn" data-back>Back</button><button type="submit" class="btn-primary">Review</button></p>
           </div>

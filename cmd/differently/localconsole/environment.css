@@ -1,14 +1,14 @@
-/* Project setup: one flow for a new project and for adding to one. The
+/* Project setup, for a new project or one with no environment yet. The
    shared parts are in cards.css. */
 .environment { overflow-wrap: anywhere; }
-.environment .progress { display: flex; gap: 7px; max-width: 46rem; margin: 0 0 18px; padding: 0; list-style: none; counter-reset: step; }
-.progress li { flex: 1; padding: 8px 0; border-top: 3px solid var(--line); color: var(--muted); counter-increment: step; }
+.environment .ph-head { margin-bottom: 18px; }
+.environment .progress { display: flex; gap: 7px; max-width: 64rem; margin: 0 0 16px; padding: 0; list-style: none; counter-reset: step; }
+.progress li { flex: 1; padding: 7px 0 0; border-top: 3px solid var(--line); font-size: 14px; color: var(--muted); counter-increment: step; }
 .progress li::before { content: counter(step) ". "; }
 .progress [aria-current] { color: var(--fg); border-color: var(--fg); font-weight: 650; }
 .progress .is-done { border-color: var(--muted); }
 .environment form { display: block; }
-.environment .panel { max-width: 46rem; padding: clamp(16px, 4vw, 28px); border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
-.environment #configuration-step { max-width: 64rem; }
+.environment .panel { max-width: 64rem; padding: clamp(16px, 4vw, 28px); border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
 .environment h2 { margin: 0 0 14px; font-size: 20px; letter-spacing: -.02em; }
 .environment label { display: grid; gap: 5px; margin: 14px 0 6px; font-weight: 600; }
 .environment label.toggle { display: flex; gap: 8px; align-items: center; margin-top: 18px; }
@@ -18,7 +18,7 @@
 .environment .panel > .ph-actions, .environment .setup-columns .ph-actions { margin: 22px 0 0; }
 .environment details { margin: 14px 0 0; }
 .environment pre, .environment code { overflow-wrap: anywhere; }
-.environment #status { max-width: 46rem; margin-top: 10px; color: var(--bad); }
+.environment #status { max-width: 64rem; margin-top: 10px; color: var(--bad); }
 .environment #name-error { color: var(--bad); }
 .environment #name-fields { margin-bottom: 20px; }
 .environment #name-fields label:first-child { margin-top: 0; }
@@ -29,23 +29,35 @@
 .choice-card [data-connection]:empty { display: none; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .field-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 0 16px; max-width: 38rem; }
+.field-row-wide { max-width: none; }
+.field-row-wide label:first-child, .field-row-wide label { margin-top: 0; }
+.field-row-wide input:not([type=radio], [type=checkbox]) { max-width: none; }
+.field-row [hidden] { display: none; }
 #access-result { display: grid; gap: 8px; margin-top: 10px; }
 #access-result p { margin: 0; }
 #access-result .ph-actions { margin: 0; }
 
-/* A choice among a few options, each with a line saying what it means. */
-.option-list { display: grid; gap: 0; max-width: 34rem; margin: 20px 0 0; padding: 0; border: 0; }
-.option-list legend { padding: 0; margin: 0 0 6px; font-weight: 600; }
-.option-list .optional { margin-left: 6px; color: var(--muted); font-size: 12px; font-weight: 400; }
-.environment .option-list label { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 10px; margin: 0; padding: 9px 12px; border: 1px solid var(--line); border-bottom-width: 0; font-weight: 400; cursor: pointer; }
-.environment .option-list label:first-of-type { border-radius: 9px 9px 0 0; }
-.environment .option-list label:last-of-type { border-bottom-width: 1px; border-radius: 0 0 9px 9px; }
-.option-list label:has(:checked) { background: color-mix(in srgb, var(--fg) 5%, transparent); }
+/* A choice among a few options, each with its mark and a line saying what it means. */
+.option-list { display: grid; gap: 0; margin: 24px 0 0; padding: 0; border: 0; min-width: 0; }
+.option-list legend { display: flex; align-items: center; gap: 8px; padding: 0; margin: 0 0 4px; font-weight: 650; font-size: 15px; }
+.option-list legend .mark svg { width: 13px; height: 13px; }
+.option-list .optional { color: var(--muted); font-size: 12px; font-weight: 400; }
+.environment .option-list .option-why { margin: 0 0 10px; font-size: 13px; }
+.environment .option-list label { display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: start; gap: 0 12px; margin: 0; padding: 11px 14px; border: 1px solid var(--line); border-bottom-width: 0; font-weight: 400; cursor: pointer; }
+.environment .option-list label:first-of-type { border-radius: 10px 10px 0 0; }
+.environment .option-list label:last-of-type { border-bottom-width: 1px; border-radius: 0 0 10px 10px; }
+.option-list label .mark { margin-top: -2px; }
+.option-list label .mark svg { width: 13px; height: 13px; }
+.option-list label:has(:checked) { background: color-mix(in srgb, var(--fg) 5%, transparent); box-shadow: inset 3px 0 0 var(--fg); }
 .option-list label:has(:disabled) { color: var(--muted); cursor: default; }
-.option-list strong { display: block; font-weight: 600; }
-.option-list small { display: block; color: var(--muted); font-size: 13px; }
+.option-list label:has(:disabled) .mark { opacity: .55; }
+.option-list strong { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-weight: 600; }
+.option-list small { display: block; margin-top: 2px; color: var(--muted); font-size: 13px; line-height: 1.45; }
+.tag-pick, .tag-plain { padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 18px; white-space: nowrap; }
+.tag-pick { border: 1px solid color-mix(in srgb, var(--good, #1a9f53) 70%, transparent); color: var(--fg); background: color-mix(in srgb, var(--good, #1a9f53) 10%, transparent); }
+.tag-plain { border: 1px solid var(--line); color: var(--muted); font-weight: 500; }
 
-.setup-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 22rem); gap: 28px 36px; align-items: start; }
+.setup-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 21rem); gap: 28px 32px; align-items: start; }
 .outline-panel { position: sticky; top: 16px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
 .environment .outline-panel h2 { margin: 0 0 12px; font-size: 15px; }
 .environment .outline-where { margin: -8px 0 6px; }

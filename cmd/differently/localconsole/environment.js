@@ -1,4 +1,4 @@
-// Project setup. New project and Add to project open the same flow: Start,
+// Project setup, for a new project or one with no environment yet: Start,
 // then Provider, Configuration and Review. What a plan includes is always the
 // server's outline of the setup file it would write, never a list kept here.
 import { button, connectionReading, icon, link, mark, outlineView, planCard, planHref, planStage, practice, projectHref, providerNames, setupStepsToggle, signIn, signInButton, status } from "./cards.js";
@@ -83,10 +83,12 @@ function request() {
 function header() {
   const start = field("start").value;
   const back = $("back");
+  $("crumb-project").hidden = !project;
   if (project) {
     $("title").textContent = project.name;
-    $("subtitle").textContent = ["Add to project", at !== "start" && startTitles[start]].filter(Boolean).join(" · ");
-    back.textContent = "← " + project.name;
+    // A project has one environment: this flow sets it up.
+    $("subtitle").textContent = at !== "start" && startTitles[start] ? startTitles[start] + " · where it runs and what it includes" : "Choose how this project starts.";
+    back.textContent = project.name;
     back.href = projectHref(project.id);
   } else if (server?.authenticated) {
     $("title").textContent = "New project";
@@ -96,6 +98,42 @@ function header() {
     $("subtitle").textContent = at === "start" ? "Choose what to plan." : startTitles[start];
   }
   document.title = (project?.name || "New project") + " · Project setup · Differently";
+}
+
+// Each cloud's own managed service for a need: the product a plan creates,
+// as the recipes in internal/needs name it, and why it is the one chosen.
+const managedServices = {
+  database: {
+    gcp: ["Cloud SQL for MySQL", "Google runs MySQL 8.4 for you, with daily backups, patching and failover."],
+    azure: ["Azure Database for MySQL Flexible Server", "Microsoft runs MySQL 8.4 for you, with backups, patching and failover. It is the MySQL service Azure offers for new servers."],
+    aws: ["Amazon RDS for MySQL", "AWS runs MySQL 8.4 for you, with backups, patching and failover."],
+  },
+  cache: {
+    gcp: ["Memorystore for Valkey", "Google runs Valkey for you. It speaks the Redis protocol OpenWork uses."],
+    azure: ["Azure Managed Redis", "The Redis service Microsoft recommends; Azure Cache for Redis takes no new caches."],
+    aws: ["Amazon ElastiCache for Valkey", "AWS runs Valkey for you. It speaks the Redis protocol OpenWork uses, and costs less than Redis OSS there."],
+  },
+};
+
+function showManaged(set, kind, cloud, offered) {
+  const [product, reason] = managedServices[kind][cloud] || [];
+  const markBox = set.querySelector("[data-managed-mark]");
+  if (cloud) {
+    const img = el("img"); img.src = `/${cloud}.png`; img.alt = "";
+    markBox.replaceChildren(img);
+  } else markBox.replaceChildren(icon(kind));
+  set.querySelector("[data-managed-title]").textContent = product || "Managed service";
+  const pick = set.querySelector("[data-managed-pick]");
+  if (pick) pick.hidden = !offered;
+  const note = set.querySelector("[data-managed-note]");
+  const what = kind === "database" ? "MySQL" : "Redis";
+  note.textContent = !cloud ? `Needs a cloud provider: a cluster you already run has no managed ${what} to create.`
+    : practice ? `Practice mode does not simulate it. In a normal run, ${providerNames[cloud]} creates it and bills your account.`
+    : `${reason} ${providerNames[cloud]} bills it to your account; the review shows the monthly estimate.`;
+  const why = set.querySelector("[data-managed-why]");
+  if (why) why.textContent = cloud && !practice
+    ? `For people relying on it, use ${product}: OpenWork keeps its data there. In the cluster is quicker for trying it out.`
+    : "OpenWork keeps its data here.";
 }
 
 function controls() {
@@ -113,6 +151,7 @@ function controls() {
   field("account").placeholder = { gcp: "my-project", azure: "Subscription ID", aws: "12-digit account ID" }[dest] || "";
   const template = sandboxTemplates[start];
   $("openwork-fields").hidden = custom || Boolean(template);
+  $("admin-field").hidden = custom || Boolean(template);
   $("custom-fields").hidden = !custom;
   $("sandbox-fields").hidden = !template;
   $("sandbox-note").textContent = template?.[1] || "";
@@ -128,11 +167,7 @@ function controls() {
     const offered = cloud && !practice;
     managed.dataset.unavailable = offered ? "" : "true";
     if (!offered && field(name).value === "managed") field(name).value = name === "database" ? "container" : "off";
-  }
-  for (const note of form.querySelectorAll("[data-managed-note]")) {
-    const kind = note.closest("fieldset").querySelector("legend").firstChild.textContent.trim().split(" ")[0];
-    note.textContent = practice ? "Not simulated in practice mode. A normal run offers it on a cloud provider."
-      : cloud ? `${providerNames[dest]} creates and bills a managed ${kind}.` : "Needs a cloud provider. Not available on a cluster you already run.";
+    showManaged(managed.closest("fieldset"), name, cloud ? dest : "", offered);
   }
   const runner = field("edition").value === "runner";
   $("runner-fields").hidden = !runner;
@@ -365,7 +400,8 @@ function showSaved(plan, focus = true) {
   const owner = plan.project && project?.id === plan.project.projectId ? project : undefined;
   $("title").textContent = owner ? owner.name : plan.name;
   $("subtitle").textContent = owner ? "Saved plan" : plan.project ? "Saved for a project this console can’t read right now." : "Saved on this machine. No project is recorded for this plan.";
-  $("back").textContent = owner ? "← " + owner.name : "← Summary";
+  $("crumb-project").hidden = !owner;
+  $("back").textContent = owner ? owner.name : "Summary";
   $("back").href = owner ? projectHref(owner.id) : paths.summary;
   document.title = plan.name + " · Differently";
   const custom = plan.preset === "custom";
