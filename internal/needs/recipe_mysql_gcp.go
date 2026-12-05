@@ -64,6 +64,7 @@ func init() {
 			{"On delete", "A final backup is kept for 30 days, except in the evaluation profile.", "Removing a stack should not remove its data without a copy."},
 		},
 		primaryType: "google_sql_database_instance",
+		services:    []string{"sqladmin.googleapis.com", "secretmanager.googleapis.com", "compute.googleapis.com"},
 		effects: map[string]Effect{
 			"database_version": EffectRestart,
 			"settings":         EffectRestart, // the tier and availability are inside; the plan cannot tell them from the rest

@@ -234,7 +234,7 @@ func (e *Engine) Plan(ctx context.Context, req Request, opts PlanOptions) (Plan,
 	if err != nil {
 		return Plan{}, toolProblem(req, tool, dir, "plan", stderr, err)
 	}
-	stdout, stderr, err := e.runner().Run(ctx, Command{Dir: dir, Env: e.env(req), Name: tool.Name, Args: []string{"show", "-json", planFile}})
+	stdout, stderr, err := e.run(ctx, req, tool, dir, []string{"show", "-json", planFile}, false)
 	if err != nil {
 		return Plan{}, toolProblem(req, tool, dir, "show", stderr, err)
 	}
@@ -286,8 +286,13 @@ func (e *Engine) Apply(ctx context.Context, req Request, plan Plan) error {
 		return err
 	}
 	defer unlock()
-	if req.Target.Cloud == "azure" {
+	switch req.Target.Cloud {
+	case "azure":
 		if err := e.registerAzureProviders(ctx, req); err != nil {
+			return err
+		}
+	case "gcp":
+		if err := e.enableGoogleServices(ctx, req); err != nil {
 			return err
 		}
 	}
@@ -362,7 +367,7 @@ func (e *Engine) StateTool(ctx context.Context, req Request) (string, error) {
 
 // stateTool reads the tool recorded in the state the folder is set up for.
 func (e *Engine) stateTool(ctx context.Context, req Request, tool ToolInfo, dir string) (string, error) {
-	stdout, stderr, err := e.runner().Run(ctx, Command{Dir: dir, Env: e.env(req), Name: tool.Name, Args: []string{"output", "-json"}})
+	stdout, stderr, err := e.run(ctx, req, tool, dir, []string{"output", "-json"}, false)
 	if err != nil {
 		return "", toolProblem(req, tool, dir, "output", stderr, err)
 	}
@@ -533,7 +538,7 @@ func (e *Engine) Outputs(ctx context.Context, req Request) (map[string]Connectio
 	if err := e.init(ctx, req, tool, dir, false); err != nil {
 		return nil, err
 	}
-	stdout, stderr, err := e.runner().Run(ctx, Command{Dir: dir, Env: e.env(req), Name: tool.Name, Args: []string{"output", "-json"}})
+	stdout, stderr, err := e.run(ctx, req, tool, dir, []string{"output", "-json"}, false)
 	if err != nil {
 		return nil, toolProblem(req, tool, dir, "output", stderr, err)
 	}
@@ -629,19 +634,58 @@ func (e *Engine) runner() Runner {
 	return execRunner{}
 }
 
+// googleCredentials are the variables that already give the tool Google
+// credentials, as a pipeline sets them.
+var googleCredentials = []string{"GOOGLE_OAUTH_ACCESS_TOKEN", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CREDENTIALS"}
+
 // env is what the tool runs with: no prompts, no colour, and the target's
-// CLI profile. It adds no credential of its own.
-func (e *Engine) env(req Request) []string {
+// sign-in. On AWS that is the CLI profile; Azure's provider reads the az
+// session itself. On Google Cloud the provider and the state backend cannot
+// read the gcloud sign-in, so they get an access token from it, which lasts
+// an hour and is never written or printed, as clusters get theirs
+// (internal/tfrun). A pipeline that set Google credentials keeps them.
+func (e *Engine) env(ctx context.Context, req Request) ([]string, error) {
 	env := []string{"TF_IN_AUTOMATION=1", "TF_INPUT=0", "NO_COLOR=1", "CHECKPOINT_DISABLE=1"}
-	if req.Target.Cloud == "aws" && req.Target.CLIProfile != "" {
-		env = append(env, "AWS_PROFILE="+req.Target.CLIProfile)
+	switch req.Target.Cloud {
+	case "aws":
+		if req.Target.CLIProfile != "" {
+			env = append(env, "AWS_PROFILE="+req.Target.CLIProfile)
+		}
+	case "gcp":
+		for _, name := range googleCredentials {
+			if os.Getenv(name) != "" {
+				return env, nil
+			}
+		}
+		stdout, stderr, err := e.cli(ctx, req, "gcloud", "auth", "print-access-token")
+		if err != nil {
+			return nil, gcpProblem(req, string(stderr), err)
+		}
+		token := strings.TrimSpace(string(stdout))
+		if token == "" {
+			return nil, refuse("Run `gcloud auth login`, then try again.", "gcloud gave no access token for Google Cloud project %s.", req.Target.Account)
+		}
+		env = append(env, "GOOGLE_OAUTH_ACCESS_TOKEN="+token)
 	}
-	return env
+	return env, nil
+}
+
+// run runs the tool in dir with the target's sign-in.
+func (e *Engine) run(ctx context.Context, req Request, tool ToolInfo, dir string, args []string, progress bool) ([]byte, []byte, error) {
+	env, err := e.env(ctx, req)
+	if err != nil {
+		return nil, nil, err
+	}
+	cmd := Command{Dir: dir, Env: env, Name: tool.Name, Args: args}
+	if progress {
+		cmd.Progress = e.Progress
+	}
+	return e.runner().Run(ctx, cmd)
 }
 
 func (e *Engine) tool(ctx context.Context, req Request, tool ToolInfo, dir string, args ...string) ([]byte, []byte, error) {
 	args = append([]string{args[0], "-no-color"}, args[1:]...)
-	return e.runner().Run(ctx, Command{Dir: dir, Env: e.env(req), Name: tool.Name, Args: args, Progress: e.Progress})
+	return e.run(ctx, req, tool, dir, args, true)
 }
 
 // LockedError is a state another run holds, or one an interrupted run left.
@@ -655,6 +699,10 @@ var lockFieldRE = regexp.MustCompile(`(?m)^\s*(ID|Who|Created|Operation):\s*(.+?
 // toolProblem turns the tool's error output into something a person can act
 // on. What it does not recognise is passed on, cut to its last lines.
 func toolProblem(req Request, tool ToolInfo, dir, step string, stderr []byte, err error) error {
+	// The sign-in failed before the tool ran: that is the problem to say.
+	if refusal := (*Refusal)(nil); errors.As(err, &refusal) && len(stderr) == 0 {
+		return err
+	}
 	text := string(stderr)
 	switch {
 	case strings.Contains(text, "Error acquiring the state lock"):
