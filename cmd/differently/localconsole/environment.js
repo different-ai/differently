@@ -130,10 +130,10 @@ function showManaged(set, kind, cloud, offered) {
   const note = set.querySelector("[data-managed-note]");
   const what = kind === "database" ? "MySQL" : "Redis";
   note.textContent = !cloud ? `Needs a cloud provider: a cluster you already run has no managed ${what} to create.`
-    : practice ? `Practice mode does not simulate it. In a normal run, ${providerNames[cloud]} creates it and bills your account.`
+    : practice ? `${reason} Practice: simulated, so nothing is created or billed. In a normal run ${providerNames[cloud]} bills it to your account.`
     : `${reason} ${providerNames[cloud]} bills it to your account; the review shows the monthly estimate.`;
   const why = set.querySelector("[data-managed-why]");
-  if (why) why.textContent = cloud && !practice
+  if (why) why.textContent = cloud
     ? `For people relying on it, use ${product}: OpenWork keeps its data there. In the cluster is quicker for trying it out.`
     : "OpenWork keeps its data here.";
 }
@@ -165,8 +165,8 @@ function controls() {
   field("mysql").setCustomValidity(custom && !field("mysql").checked && !field("redis").checked ? "Choose at least one service." : "");
   for (const name of ["database", "cache"]) {
     const managed = form.querySelector(`[name="${name}"][value="managed"]`);
-    // Practice mode simulates no managed service, so it does not offer one.
-    const offered = cloud && !practice;
+    // A managed service needs a cloud. Practice mode simulates it.
+    const offered = cloud;
     managed.dataset.unavailable = offered ? "" : "true";
     if (!offered && field(name).value === "managed") field(name).value = name === "database" ? "container" : "off";
     showManaged(managed.closest("fieldset"), name, cloud ? dest : "", offered);
