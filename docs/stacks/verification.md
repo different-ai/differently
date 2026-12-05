@@ -121,7 +121,7 @@ not Differently's.
 | Cloud | Before | Sign-in |
 |---|---|---|
 | AWS | On-Demand Standard vCPU quota of at least 16 in the region (a new account has 5). An identity that may create EKS, VPC, IAM roles, RDS and S3. | `aws sts get-caller-identity` answers with the account. |
-| Google Cloud | Billing linked; the APIs `container`, `compute`, `sqladmin`, `networkconnectivity`, `dns`, `secretmanager`, `serviceusage`, `cloudresourcemanager` enabled; 8 vCPU and 200 GB of SSD quota in the region; `gcloud components install gke-gcloud-auth-plugin`. | `gcloud auth login` and `gcloud auth application-default login`. |
+| Google Cloud | Billing linked; the APIs `container`, `compute`, `sqladmin`, `networkconnectivity`, `dns`, `secretmanager`, `serviceusage`, `cloudresourcemanager` enabled; 8 vCPU and 200 GB of SSD quota in the region; `gcloud components install gke-gcloud-auth-plugin`. | `gcloud auth login`. Terraform gets an access token from it, for clusters and managed needs alike. |
 | Azure | vCPU quota of at least 16 in the region (a new subscription has 10); the providers `Microsoft.ContainerService`, `Microsoft.DBforMySQL`, `Microsoft.KeyVault`, `Microsoft.Network`, `Microsoft.Storage` registered; Owner, or Contributor with User Access Administrator, on the resource group. | `az login`, with multi-factor sign-in where the tenant asks for it; `az account show` names the subscription. |
 
 The full lists are in the three readiness reviews

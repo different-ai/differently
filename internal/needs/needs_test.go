@@ -36,7 +36,11 @@ func fakeTool(dir, name string, args []string) int {
 		return b, err == nil
 	}
 	cwd, _ := os.Getwd()
-	line := fmt.Sprintf("%s %s | dir=%s profile=%s automation=%s\n", name, strings.Join(args, " "), filepath.Base(cwd), os.Getenv("AWS_PROFILE"), os.Getenv("TF_IN_AUTOMATION"))
+	line := fmt.Sprintf("%s %s | dir=%s profile=%s automation=%s", name, strings.Join(args, " "), filepath.Base(cwd), os.Getenv("AWS_PROFILE"), os.Getenv("TF_IN_AUTOMATION"))
+	if token := os.Getenv("GOOGLE_OAUTH_ACCESS_TOKEN"); token != "" {
+		line += " google-token=" + token
+	}
+	line += "\n"
 	f, _ := os.OpenFile(filepath.Join(dir, "log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	f.WriteString(line)
 	f.Close()
@@ -85,6 +89,14 @@ func fakeTool(dir, name string, args []string) int {
 		return 0
 	}
 	if name == "gcloud" {
+		if sub == "auth-print-access-token---project" {
+			if _, ok := read("gcloud-signed-out"); ok {
+				fmt.Fprintln(os.Stderr, "ERROR: (gcloud.auth.print-access-token) You do not currently have an active account selected.")
+				return 1
+			}
+			fmt.Println("ya29.fake-access-token")
+			return 0
+		}
 		if sub == "secrets-versions-access" || strings.Contains(sub, "memorystore-instances") {
 			b, _ := read("secret")
 			fmt.Println(string(b))
@@ -577,6 +589,54 @@ func TestGoogleCloudStateAndSecret(t *testing.T) {
 	name, err := e.Snapshot(context.Background(), req, "database", "2026-12-02")
 	if err != nil || !strings.Contains(calls(t, dir), "gcloud sql backups create --instance acme-gcp-prod-openwork-database --description "+name) {
 		t.Errorf("snapshot %q, %v", name, err)
+	}
+}
+
+// Terraform cannot read the gcloud sign-in: it gets an access token from
+// it, as cluster creation does, so a managed need asks for no second
+// sign-in (gcloud auth application-default login).
+func TestGoogleCloudToolGetsTheGcloudSignIn(t *testing.T) {
+	for _, name := range googleCredentials {
+		t.Setenv(name, "")
+	}
+	dir := fake(t, "tofu", "gcloud")
+	put(t, dir, "plan.json", `{"resource_changes": []}`)
+	req := gcpRequest()
+	e := &Engine{CacheDir: t.TempDir()}
+	if _, err := e.Plan(context.Background(), req, PlanOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	log := calls(t, dir)
+	if !strings.Contains(log, "gcloud auth print-access-token --project acme-prod-1234") {
+		t.Errorf("no access token was asked for:\n%s", log)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(log), "\n") {
+		if strings.HasPrefix(line, "tofu ") && !strings.HasPrefix(line, "tofu version") && !strings.Contains(line, "google-token=ya29.fake-access-token") {
+			t.Errorf("the tool ran without the token: %s", line)
+		}
+	}
+
+	// Signed out: the refusal says to sign in, and the tool does not run.
+	os.Remove(filepath.Join(dir, "log"))
+	put(t, dir, "gcloud-signed-out", "")
+	_, err := e.Plan(context.Background(), req, PlanOptions{})
+	var refusal *Refusal
+	if !errors.As(err, &refusal) || !strings.Contains(refusal.Fix, "gcloud auth login") {
+		t.Fatalf("signed out: %v", err)
+	}
+	if strings.Contains(calls(t, dir), "tofu init") || strings.Contains(calls(t, dir), "tofu plan") {
+		t.Errorf("the tool ran signed out:\n%s", calls(t, dir))
+	}
+
+	// A pipeline's own credentials are kept, and gcloud is not asked.
+	os.Remove(filepath.Join(dir, "log"))
+	os.Remove(filepath.Join(dir, "gcloud-signed-out"))
+	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", "/run/secrets/google.json")
+	if _, err := e.Plan(context.Background(), req, PlanOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(calls(t, dir), "print-access-token") {
+		t.Errorf("a pipeline's credentials were replaced:\n%s", calls(t, dir))
 	}
 }
 
