@@ -335,3 +335,46 @@ func TestANeverKeyInAnotherSecretIsNotMadeAgain(t *testing.T) {
 		t.Error("a second token was made, or Helm ran")
 	}
 }
+
+// A part added to an installed stack brings a Secret the release never
+// read. Its never-replace keys are made, not refused as lost; once it has
+// been written, the same Secret gone is a loss again. Found adding
+// OpenWork's runner (HEADLESS_GRANT_KEY, rotate: never) to a deployed
+// OpenWork in a live rehearsal.
+func TestAPartAddedLaterGetsItsSecretMade(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "lab")
+	dir := notesChart(t)
+	b, err := os.ReadFile(filepath.Join(dir, "stack.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	never := strings.Replace(string(b), "RUNNER_TOKEN: {generate: 32-bytes, rotate: restart}", "RUNNER_TOKEN: {generate: 32-bytes, rotate: never}", 1)
+	if never == string(b) {
+		t.Fatal("the notes description has no RUNNER_TOKEN to change")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "stack.yaml"), []byte(never), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	file := setup(t, stackFile(dir, evaluation))
+	mustCLI(t, "apply", "-f", file)
+
+	if err := os.WriteFile(file, []byte(stackFile(dir, withRunner)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := mustCLI(t, "diff", "-f", file)
+	if strings.Contains(out, "! stack/notes") || strings.Contains(out, "is gone") {
+		t.Fatalf("adding the part was refused:\n%s", out)
+	}
+	mustCLI(t, "apply", "-f", file)
+	token := f.secrets["notes/notes-runner"]["RUNNER_TOKEN"]
+	if token == "" {
+		t.Fatal("the runner's Secret was not written")
+	}
+
+	delete(f.secrets, "notes/notes-runner")
+	if out = mustCLI(t, "diff", "-f", file); !strings.Contains(out, "the Secret notes-runner is gone, and with it RUNNER_TOKEN") {
+		t.Errorf("diff with the runner's Secret gone:\n%s", out)
+	}
+}
