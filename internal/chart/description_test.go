@@ -45,7 +45,7 @@ release: notes
 secret:
   value: secret.existingSecret
   keys:
-    DATABASE_URL: {need: database}
+    DATABASE_URL: {need: database, tlsQuery: sslaccept=accept_invalid_certs}
     REDIS_URL: {need: cache}
     SESSION_SECRET: {generate: 32-bytes, rotate: restart}
     SMTP_PASSWORD: {optional: true}
@@ -97,6 +97,10 @@ update:
 		{"an update path from the future", ">=1.0.0", ">=2.0.0", "2.0.0 is newer than the chart's own version 1.4.2"},
 		{"migration left unsaid", "  migration: {rolling: false, reversible: false}\n", "", "update.migration: the application has a database"},
 		{"reversible left unsaid", "{rolling: false, reversible: false}", "{rolling: false}", "update.migration.reversible: say true"},
+		{"tlsQuery on a cache", "REDIS_URL: {need: cache}", "REDIS_URL: {need: cache, tlsQuery: ssl=true}", "secret.keys.REDIS_URL.tlsQuery: is for a mysql or postgres need; cache is redis"},
+		{"tlsQuery on one field", "database.host: {need: database, field: host}", "database.host: {need: database, field: host, tlsQuery: ssl=true}", "values.database.host.tlsQuery: belongs with a need's whole connection URL"},
+		{"tlsQuery with a ?", "tlsQuery: sslaccept=accept_invalid_certs", "tlsQuery: '?sslaccept=strict'", "write it as a URL query without the ?"},
+		{"tlsQuery that would need escaping", "tlsQuery: sslaccept=accept_invalid_certs", "tlsQuery: 'ssl={\"rejectUnauthorized\":true}'", "write it as a URL query without the ?"},
 		{"a part requiring a missing part", "    values: {search.enabled: true}", "    requires: [index]\n    values: {search.enabled: true}", "parts.search.requires: there is no part index"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

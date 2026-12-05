@@ -6,7 +6,7 @@ pullSecrets:
 secret:
   value: secret.existingSecret
   keys:
-    DATABASE_URL: {need: database}
+    DATABASE_URL: {need: database, tlsQuery: sslaccept=accept_invalid_certs}
     DATABASE_REDIS_URL: {need: cache}
     BETTER_AUTH_SECRET: {generate: 32-bytes, rotate: restart}
     DEN_DB_ENCRYPTION_KEY: {generate: 32-bytes, rotate: never}

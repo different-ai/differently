@@ -17,7 +17,11 @@ release: openwork
 secret:
   value: secret.existingSecret
   keys:
-    DATABASE_URL: {need: database}
+    # A managed database requires TLS; OpenWork's driver uses it when the
+    # URL carries sslaccept (ee/packages/den-db/src/mysql-config.ts). Cloud
+    # SQL's certificate is signed by the instance's own authority and its
+    # address is a number, so the name is not checked.
+    DATABASE_URL: {need: database, tlsQuery: sslaccept=accept_invalid_certs}
     DATABASE_REDIS_URL: {need: cache}
     BETTER_AUTH_SECRET: {generate: 32-bytes, rotate: restart}
     # Encrypts stored credentials in the database. A new value makes the old

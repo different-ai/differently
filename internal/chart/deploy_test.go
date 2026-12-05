@@ -299,6 +299,39 @@ func TestSecretDataKeepsWhatWasGenerated(t *testing.T) {
 	}
 }
 
+// A managed database that requires TLS is given with the description's
+// tlsQuery, which is how OpenWork's driver is told to use TLS: Cloud SQL
+// answers a connection without it with "Access denied". One without TLS,
+// and an existing URL that already says how, are written as they are.
+func TestATLSQueryIsAddedWhenTheDatabaseRequiresTLS(t *testing.T) {
+	d := describe(t, "../../examples/stacks/openwork/stack.yaml")
+	p := d.Plan("openwork", stackFrom(t, openworkAccept))
+	if len(p.Problems) != 0 {
+		t.Fatal(p.Problems)
+	}
+	read := func(ref string) (string, error) { return "", nil }
+	for _, tc := range []struct {
+		name, url, want string
+		tls             bool
+	}{
+		{"managed, TLS required", "mysql://differently:pw@10.42.0.6:3306/openwork", "mysql://differently:pw@10.42.0.6:3306/openwork?sslaccept=accept_invalid_certs", true},
+		{"no TLS", "mysql://openwork:pw@mysql:3306/openwork", "mysql://openwork:pw@mysql:3306/openwork", false},
+		{"existing, already saying how", "mysql://u:pw@db:3306/openwork?sslaccept=strict", "mysql://u:pw@db:3306/openwork?sslaccept=strict", true},
+		{"existing, with another parameter", "mysql://u:pw@db:3306/openwork?charset=utf8mb4", "mysql://u:pw@db:3306/openwork?charset=utf8mb4&sslaccept=accept_invalid_certs", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conns := map[string]Connection{"database": {URL: tc.url, TLS: tc.tls}}
+			data, _, err := p.SecretData(nil, conns, read)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := string(data["DATABASE_URL"]); got != tc.want {
+				t.Errorf("DATABASE_URL is %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestHelmValuesTakeANeedsPlainFields(t *testing.T) {
 	d, err := Parse([]byte(`
 release: app

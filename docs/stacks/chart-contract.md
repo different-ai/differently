@@ -232,6 +232,7 @@ A chart value or a Secret key comes from one of these:
 | `{input: NAME}` | What the person installing entered. | `values`, `secret.keys` |
 | `{address: NAME}` | That address as a URL; with `field: host`, the host name alone. | `values`, `secret.keys` |
 | `{need: NAME}` | The need's whole connection, as a URL. | `secret.keys` |
+| `{need: NAME, tlsQuery: sslaccept=accept_invalid_certs}` | The URL of a `mysql` or `postgres` need, with this query added when the connection requires TLS: how the application's driver is told to use it, since each spells it differently. A URL that already names one of its keys, as an existing database may, is written as it is. | `secret.keys` |
 | `{need: NAME, field: host}` | One part of it: `host`, `port`, `database`, `tls` in `values`; `username`, `password`, `url`, `caCertificate` in `secret.keys` only, because they are or carry a secret. | both |
 | `{need: NAME, field: bucket}` | For an `objectStorage` need, a bucket that speaks the S3 protocol: `endpoint`, `bucket`, `region`, `pathStyle` in `values` or `secret.keys`; `accessKey`, `secretKey` in `secret.keys` only. It has no single URL, so a field is always named. | both |
 | `{need: NAME, field: key}` | For a `sandboxes` need: `key` in a Secret's keys only; `url`, `organization`, `project` and `template` in `values` or a Secret. A field is always named. | both |
