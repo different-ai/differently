@@ -64,15 +64,17 @@ type practiceState struct {
 	Releases  []*practiceRelease          `json:"releases"`
 	Workloads []practiceWorkload          `json:"workloads"`
 	// Plans are the clusters the simulated Terraform tool planned, by folder.
-	Plans  map[string]practiceCluster `json:"plans"`
-	Serial int                        `json:"serial"`
+	Plans map[string]practiceCluster `json:"plans"`
+	// Needs are the stacks' managed databases and caches, by needs folder.
+	Needs  map[string]*practiceNeeds `json:"needs"`
+	Serial int                       `json:"serial"`
 }
 
 // newPracticeState is a machine with one cluster of the person's own
 // connected to kubectl and no cloud sign-in.
 func newPracticeState() practiceState {
 	return practiceState{
-		SignedIn: map[string]bool{}, Expired: map[string]bool{}, Clusters: map[string]*practiceCluster{}, Plans: map[string]practiceCluster{},
+		SignedIn: map[string]bool{}, Expired: map[string]bool{}, Clusters: map[string]*practiceCluster{}, Plans: map[string]practiceCluster{}, Needs: map[string]*practiceNeeds{},
 		Contexts: []practiceContextEntry{{Name: practiceContext, Server: "https://198.51.100.10"}}, Current: practiceContext,
 	}
 }
@@ -125,6 +127,9 @@ func newPractice(home string) *practice {
 	if b, err := os.ReadFile(p.stateFile()); err == nil {
 		st := newPracticeState()
 		if json.Unmarshal(b, &st) == nil && st.SignedIn != nil && st.Expired != nil && st.Clusters != nil && st.Plans != nil {
+			if st.Needs == nil {
+				st.Needs = map[string]*practiceNeeds{}
+			}
 			p.st = st
 		}
 	}
@@ -165,7 +170,10 @@ func enablePractice(home string) (*practice, func(), error) {
 	toolRun, toolLook, runInstallCommand = p.toolRun, p.look, p.install
 	toolRunner, toolInstaller, infraTerraformRunner = practiceRunner{p}, p.installer, tfrun.Runner(practiceTerraformRunner{p})
 	startCloudLogin = p.login
-	oldCheck, oldRender := chartCheck, chartRender
+	oldCheck, oldRender, oldCertificate := chartCheck, chartRender, fetchCertificate
+	// A managed database's certificate bundle is published by the cloud; in
+	// practice none is fetched.
+	fetchCertificate = func(context.Context, string) (string, error) { return practiceCertificate, nil }
 	chartCheck = practiceChartCheck
 	chartRender = func(context.Context, string, map[string]any) ([]byte, error) { return nil, errPracticeOnly }
 	os.Setenv(homeEnv, home)
@@ -189,7 +197,7 @@ func enablePractice(home string) (*practice, func(), error) {
 		}
 		toolRun, toolLook, runInstallCommand, toolRunner, toolInstaller, infraTerraformRunner, startCloudLogin = oldRun, oldLook, oldInstall, oldRunner, oldInstaller, oldTerraform, oldLogin
 		flagURL, flagKey, flagSetupFile, practiceRun = oldURL, oldKey, oldFile, oldPractice
-		chartCheck, chartRender = oldCheck, oldRender
+		chartCheck, chartRender, fetchCertificate = oldCheck, oldRender, oldCertificate
 		if hadHome {
 			os.Setenv(homeEnv, oldHome)
 		} else {
@@ -213,6 +221,9 @@ func enablePractice(home string) (*practice, func(), error) {
 	flagURL, flagKey = p.serverURL, p.serverKey
 	return p, restore, nil
 }
+
+// practiceCertificate stands in for a cloud's published certificate bundle.
+const practiceCertificate = "-----BEGIN CERTIFICATE-----\nUHJhY3RpY2UgbW9kZTogbm90IGEgY2VydGlmaWNhdGU=\n-----END CERTIFICATE-----\n"
 
 // practiceReferences stand in for the credentials a plan names by reference.
 var practiceReferences = map[string]string{

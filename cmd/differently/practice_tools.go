@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -448,6 +449,19 @@ func (p *practice) gcloud(ctx context.Context, args []string) (string, error) {
 		return "", nil
 	case hasArgs(args, "storage", "buckets", "update"), hasArgs(args, "services", "enable"), hasArgs(args, "components", "install"):
 		return "", nil
+	case hasArgs(args, "storage", "objects", "describe"):
+		object := positional(args[3:])[0]
+		if !p.needsStateLocked(object) {
+			return "", toolFails("ERROR: (gcloud.storage.objects.describe) No URLs matched: %s", object)
+		}
+		return object + "\n", nil
+	case hasArgs(args, "secrets", "versions", "access"):
+		return practiceSecretValue(flagValue(args, "--secret")) + "\n", nil
+	case hasArgs(args, "memorystore", "instances", "token-auth-users", "auth-tokens", "describe"):
+		return practiceSecretValue("cache") + "\n", nil
+	case hasArgs(args, "sql", "backups", "create"):
+		practiceSay(ctx, "Creating backup (practice: nothing is copied)")
+		return "", nil
 	}
 	p.mu.Unlock()
 	err := p.unanswered("gcloud", args)
@@ -554,6 +568,15 @@ func (p *practice) az(ctx context.Context, args []string) (string, error) {
 	case hasArgs(args, "storage", "account", "create"):
 		p.st.Buckets = append(p.st.Buckets, name)
 		return "/subscriptions/" + account + "/resourceGroups/" + group + "/providers/Microsoft.Storage/storageAccounts/" + name + "\n", nil
+	case hasArgs(args, "storage", "blob", "exists"):
+		return fmt.Sprint(p.needsStateLocked(name)) + "\n", nil
+	case hasArgs(args, "keyvault", "secret", "show"):
+		return practiceSecretValue(name) + "\n", nil
+	case hasArgs(args, "redisenterprise", "database", "list-keys"):
+		return practiceSecretValue("cache") + "\n", nil
+	case hasArgs(args, "mysql", "flexible-server", "backup", "create"), hasArgs(args, "postgres", "flexible-server", "backup", "create"):
+		practiceSay(ctx, "Creating backup (practice: nothing is copied)")
+		return "", nil
 	case hasArgs(args, "storage"), hasArgs(args, "role", "assignment"), hasArgs(args, "provider", "register"), hasArgs(args, "tag"):
 		return "", nil
 	}
@@ -563,7 +586,7 @@ func (p *practice) az(ctx context.Context, args []string) (string, error) {
 	return "", err
 }
 
-func (p *practice) aws(_ context.Context, args []string) (string, error) {
+func (p *practice) aws(ctx context.Context, args []string) (string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	defer p.saveLocked()
@@ -626,6 +649,18 @@ func (p *practice) aws(_ context.Context, args []string) (string, error) {
 	case hasArgs(args, "s3api", "create-bucket"):
 		p.st.Buckets = append(p.st.Buckets, flagValue(args, "--bucket"))
 		return "", nil
+	case hasArgs(args, "s3api", "head-object"):
+		if !p.needsStateLocked(flagValue(args, "--key")) {
+			return "", toolFails("An error occurred (404) when calling the HeadObject operation: Not Found")
+		}
+		return "{}", nil
+	case hasArgs(args, "secretsmanager", "get-secret-value"):
+		return practiceSecretValue(flagValue(args, "--secret-id")) + "\n", nil
+	case hasArgs(args, "rds", "wait"):
+		return "", nil
+	case hasArgs(args, "rds", "create-db-snapshot"):
+		practiceSay(ctx, "Creating snapshot (practice: nothing is copied)")
+		return practiceJSON(map[string]any{"DBSnapshot": map[string]string{"DBSnapshotIdentifier": flagValue(args, "--db-snapshot-identifier"), "Status": "creating"}}), nil
 	case hasArgs(args, "s3api"), hasArgs(args, "eks", "tag-resource"):
 		return "", nil
 	case hasArgs(args, "ec2", "describe-subnets"):
@@ -1227,6 +1262,9 @@ func (p *practice) tofu(ctx context.Context, dir string, args []string) (string,
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	defer p.saveLocked()
+	if stack := needsStack(dir); stack != "" && words[0] != "version" {
+		return p.tofuNeeds(ctx, dir, stack, words, args)
+	}
 	switch words[0] {
 	case "version":
 		return `{"terraform_version":"1.11.1","platform":"practice"}`, nil
@@ -1260,7 +1298,12 @@ func (p *practice) tofu(ctx context.Context, dir string, args []string) (string,
 	case "output":
 		want, ok := p.st.Plans[dir]
 		c := p.findClusterLocked(want.Cloud, want.Account, want.Name)
-		if !ok || c == nil || !c.Terraform {
+		if !ok {
+			// The state is in the target's bucket, so any folder with the
+			// cluster's files reads it: a stack's needs read the network so.
+			c = p.renderedClusterLocked(dir)
+		}
+		if c == nil || !c.Terraform {
 			return "{}", nil
 		}
 		return practiceOutputs(c), nil
@@ -1320,6 +1363,25 @@ func practiceReadFiles(dir string, c *practiceCluster) {
 	if m := practiceGroup.FindSubmatch(b); m != nil && c.Group == "" {
 		c.Group = string(m[1])
 	}
+}
+
+// renderedClusterLocked is the cluster Terraform created whose files are in
+// dir, nil when there is none.
+func (p *practice) renderedClusterLocked(dir string) *practiceCluster {
+	file, ok := practiceFile(filepath.Join(dir, tfrun.MainFile))
+	if !ok {
+		return nil
+	}
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return nil
+	}
+	for _, c := range p.st.Clusters {
+		if c.Terraform && bytes.Contains(b, []byte(`"`+c.Name+`"`)) && bytes.Contains(b, []byte(c.Account)) {
+			return c
+		}
+	}
+	return nil
 }
 
 func practicePlanJSON(c practiceCluster) string {
