@@ -159,6 +159,7 @@ func (a *localConsole) handler() http.Handler {
 	a.environmentRoutes(mux)
 	a.projectRoutes(mux)
 	a.projectPageRoutes(mux)
+	a.projectHealthRoutes(mux)
 	a.stackRoutes(mux)
 	a.installRoutes(mux)
 	a.toolRoutes(mux)

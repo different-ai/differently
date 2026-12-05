@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { fromHash, paths, planPath, projectPath, projectViews, sandboxPath, screen, setupPath, setupRoute } from '../../cmd/differently/localconsole/routes.js';
 import { projectTabs, tabHref } from '../../cmd/differently/localconsole/project-page.js';
+import { measureLines } from '../../cmd/differently/localconsole/project-health.js';
 import { navigationGroups } from '../../internal/dashboard/static/navigation.js';
 
 test('every screen of the local console has a path, and the path names the screen', () => {
@@ -23,6 +24,8 @@ test('every screen of the local console has a path, and the path names the scree
   assert.equal(tabHref('prj_1', 'costs'), '/projects/prj_1/costs');
   assert.equal(tabHref('prj_1', 'activity', { revision: 2 }), '/projects/prj_1/activity?revision=2');
   assert.equal(tabHref('prj_1', 'configuration', { review: '1' }), '/projects/prj_1/configuration?review=1');
+  assert.equal(tabHref('prj_1', 'health'), '/projects/prj_1/health');
+  assert.ok(projectViews.includes('health'));
   assert.deepEqual(screen(sandboxPath('prj_1')), { page: 'launch', project: 'prj_1' });
   assert.deepEqual(screen(sandboxPath()), { page: 'launch' });
   assert.deepEqual(screen(projectPath('team a/b')), { page: 'projects', project: 'team a/b' });
@@ -64,4 +67,20 @@ test('the menu links to the same paths, and an address from before paths opens i
   assert.equal(fromHash('#launch?project=prj_1'), '/projects/prj_1/sandboxes/new');
   assert.equal(fromHash('#launch'), '/sandboxes/new');
   assert.equal(fromHash('#summary-body'), undefined);
+});
+
+test('a health reading says what is known and names what is not, never a zero', () => {
+  assert.deepEqual(measureLines({ used: '481 MiB', limit: '512 MiB', request: '256 MiB', percent: 94 }),
+    ['481 MiB in use', '94% of its 512 MiB limit', '256 MiB requested']);
+  // No limit: no percentage, and the missing limit is said.
+  assert.deepEqual(measureLines({ used: '24 MiB', unset: 'No memory request or limit set' }), ['24 MiB in use', 'No memory request or limit set']);
+  // No metrics source: the limit is still known, the use is named as not measured.
+  assert.deepEqual(measureLines({ limit: '512 MiB', unmeasured: 'Not measured: the cluster has no metrics source that answered' }),
+    ['Not measured: the cluster has no metrics source that answered', 'Limit 512 MiB']);
+  // Some containers read, some not: the sum that was read, then what is missing.
+  assert.deepEqual(measureLines({ used: '576 MiB', limit: '2 GiB', unmeasured: '1 of 4 containers has no reading yet' }),
+    ['576 MiB in use', 'Limit 2 GiB', '1 of 4 containers has no reading yet']);
+  // A node is read against what it can allocate.
+  assert.deepEqual(measureLines({ used: '5 GiB', limit: '13 GiB', percent: 38 }, 'node'), ['5 GiB in use', '38% of the 13 GiB it can allocate']);
+  assert.deepEqual(measureLines({ limit: '13 GiB', unmeasured: 'No reading yet for this node' }, 'node'), ['No reading yet for this node', 'Can allocate 13 GiB']);
 });
