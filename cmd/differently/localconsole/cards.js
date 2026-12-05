@@ -194,16 +194,7 @@ export function setupSteps(provider, steps, again) {
     copy.append(title, el("p", step.detail));
     if (step === next) {
       const actions = el("p", "", "step-actions");
-      if (step.signIn) {
-        const signIn = button("Sign in", async () => {
-          signIn.disabled = true;
-          try {
-            await post("/local/install/login/" + provider, {});
-            signIn.replaceWith(el("span", "Finish signing in in the window that opened, then check again."));
-          } catch { signIn.disabled = false; signIn.textContent = "Retry sign-in"; }
-        }, "btn btn-small btn-primary");
-        actions.append(signIn);
-      }
+      if (step.signIn) actions.append(signIn(provider, again, { cls: "btn btn-small btn-primary" }));
       if (step.link) {
         const guide = link("Open the install guide", step.link, "btn btn-small");
         guide.target = "_blank"; guide.rel = "noreferrer";
@@ -246,15 +237,57 @@ export function setupStepsToggle(provider) {
 
 export function signInButton(cloud, after) {
   // AWS has no sign-in the console can start: its steps are on Summary.
-  if (cloud === "aws") return link("View setup steps", paths.summary + "?steps=aws", "btn btn-small");
-  const b = button("Sign in", async () => {
-    b.disabled = true;
-    try {
-      await post("/local/install/login/" + cloud, {});
-      b.replaceWith(button("Check again", after, "btn btn-small"));
-    } catch { b.disabled = false; b.textContent = "Retry sign-in"; }
-  }, "btn btn-small");
-  return b;
+  if (cloud === "aws" && !practice) return link("View setup steps", paths.summary + "?steps=aws", "btn btn-small");
+  return signIn(cloud, after, { again: true });
+}
+
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+// A sign-in the console starts with the cloud's own CLI, which opens the
+// browser. The control follows it: while the CLI waits it says so, with the
+// sign-in page's address in case no window opened; when the CLI finishes it
+// calls after, which checks again; when it fails it says why. No reload and
+// no second click.
+export function signIn(cloud, after, { label = "Sign in", cls = "btn btn-small", again = false, alive = () => true } = {}) {
+  const box = el("span", "", "sign-in");
+  const start = button(label, go, cls);
+  box.append(start);
+  const live = () => box.isConnected && alive();
+  const check = () => button("Check again", after, "btn btn-small");
+  function waiting(address) {
+    const parts = [status("wait", "Finish signing in in the window that opened.")];
+    if (address) {
+      const page = link("Open the sign-in page", address, "btn btn-small");
+      page.target = "_blank"; page.rel = "noreferrer";
+      parts.push(page);
+    }
+    if (again) parts.push(check());
+    box.replaceChildren(...parts);
+  }
+  async function go() {
+    start.disabled = true;
+    try { await post("/local/install/login/" + cloud, {}); }
+    catch { start.disabled = false; start.textContent = "Retry sign-in"; return; }
+    waiting();
+    const until = Date.now() + 6.5 * 60_000;
+    let shown;
+    while (Date.now() < until) {
+      await pause(1500);
+      if (!live()) return;
+      let login;
+      try { login = await json("/local/install/login/" + cloud); } catch { continue; }
+      if (!live()) return;
+      if (login.status === "done") { await after(); return; }
+      if (login.status === "failed") {
+        const retry = button("Try again", () => { box.replaceChildren(start); go(); }, "btn btn-small");
+        box.replaceChildren(status("warn", "The sign-in did not finish"), el("span", login.problem || "", "sign-in-why"), retry, check());
+        return;
+      }
+      if (login.address && login.address !== shown) { shown = login.address; waiting(shown); }
+    }
+    if (live()) box.replaceChildren(status("warn", "No sign-in yet"), button("Try again", () => { box.replaceChildren(start); go(); }, "btn btn-small"), check());
+  }
+  return box;
 }
 
 // A plan as a project shows it: what it is, what it includes, the three facts
@@ -333,7 +366,7 @@ export function connectionReading(provider, state) {
     case "verified": return { tone: "good", text: "Connected" };
     case "selected": return { tone: "idle", text: "Account selected, access not checked", action: "check" };
     case "context": return { tone: "idle", text: "Cluster selected, access not checked", action: "check" };
-    case "no-account": return { tone: "warn", text: "Sign-in needed", action: provider === "aws" ? "steps" : "sign-in" };
+    case "no-account": return { tone: "warn", text: "Sign-in needed", action: provider === "aws" && !practice ? "steps" : "sign-in" };
     case "no-context": return { tone: "warn", text: "No cluster selected", action: "steps" };
     case "missing": return { tone: "idle", text: `CLI not installed (${cli})`, action: "steps" };
     case "checking": return { tone: "wait", text: "Checking…" };

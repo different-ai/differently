@@ -33,6 +33,8 @@ func summaryCLIConnections(ctx context.Context) []cliConnection {
 			if _, err := toolLook(check.tool); err == nil {
 				out, err := toolRun(ctx, check.tool, check.args...)
 				switch {
+				case err != nil && signedOut(err):
+					state = "no-account"
 				case err != nil:
 					state = "unknown"
 				case strings.TrimSpace(out) == "":
@@ -46,4 +48,17 @@ func summaryCLIConnections(ctx context.Context) []cliConnection {
 	}
 	wg.Wait()
 	return rows
+}
+
+// signedOut says a CLI refused because no one is signed in, or the sign-in
+// has expired, as opposed to a network or other failure: then Summary asks
+// for a sign-in instead of saying it could not check.
+func signedOut(err error) bool {
+	msg := strings.ToLower(err.Error())
+	for _, said := range []string{"az login", "gcloud auth login", "unable to locate credentials", "aws sso login", "expiredtoken", "token has expired", "sso session", "no active account"} {
+		if strings.Contains(msg, said) {
+			return true
+		}
+	}
+	return false
 }

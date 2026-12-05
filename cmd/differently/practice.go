@@ -315,21 +315,23 @@ func (p *practice) startServer() error {
 
 // login stands in for the browser sign-in a cloud CLI opens: the cloud is
 // signed in a moment later, as when the person finishes in the other window.
-func (p *practice) login(ctx context.Context, tool string, _ []string) error {
+// It finishes as the real CLI does once the browser is done, so the page that
+// waits for it moves on by itself.
+func (p *practice) login(ctx context.Context, tool string, _ []string, _ io.Writer) (func() error, error) {
 	cloud := practiceClouds[tool]
 	if cloud == "" {
-		return errPracticeOnly
+		return nil, errPracticeOnly
 	}
 	if _, err := p.look(tool); err != nil {
-		return err
+		return nil, err
 	}
-	go func() {
-		if p.wait(ctx, 1500*time.Millisecond) != nil {
-			return
+	return func() error {
+		if err := p.wait(ctx, 1500*time.Millisecond); err != nil {
+			return err
 		}
 		p.signIn(cloud)
-	}()
-	return nil
+		return nil
+	}, nil
 }
 
 func (p *practice) signIn(cloud string) {

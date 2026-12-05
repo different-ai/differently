@@ -1,7 +1,7 @@
 // Project setup. New project and Add to project open the same flow: Start,
 // then Provider, Configuration and Review. What a plan includes is always the
 // server's outline of the setup file it would write, never a list kept here.
-import { button, connectionReading, icon, link, mark, outlineView, planCard, planHref, planStage, practice, projectHref, providerNames, setupStepsToggle, signInButton, status } from "./cards.js";
+import { button, connectionReading, icon, link, mark, outlineView, planCard, planHref, planStage, practice, projectHref, providerNames, setupStepsToggle, signIn, signInButton, status } from "./cards.js";
 import { el } from "./local-dom.js";
 import { paths, sandboxPath, setupPath, setupRoute } from "./routes.js";
 
@@ -219,7 +219,8 @@ async function checkAccess() {
       showConnections();
       const reading = connectionReading("aws", state);
       box.replaceChildren(status(reading.tone, reading.text));
-      if (state !== "verified") box.append(el("p", "You can keep planning. To deploy, sign in with the AWS CLI (for IAM Identity Center, aws sso login), then check again."), again());
+      if (state !== "verified" && practice) box.append(el("p", "You can keep planning. Deploying needs a sign-in."), signIn("aws", checkAccess, { label: "Sign in to AWS", again: true, alive: current }));
+      else if (state !== "verified") box.append(el("p", "You can keep planning. To deploy, sign in with the AWS CLI (for IAM Identity Center, aws sso login), then check again."), again());
     } catch { if (current()) box.replaceChildren(status("warn", "Couldn’t verify access"), again()); }
     return;
   }
@@ -238,16 +239,10 @@ async function checkAccess() {
     }
     if (!host.signedIn || host.signInExpired) {
       box.append(status("warn", host.signInExpired ? "Sign-in expired" : "Sign-in needed"));
-      const signIn = button("Sign in to " + providerNames[destination], async () => {
-        signIn.disabled = true;
-        try {
-          await call("/local/install/login/" + destination, {});
-          if (current()) box.replaceChildren(status("wait", "Finish signing in in the window that opened. Your choices here are kept."), again());
-        } catch (e) { if (current()) { box.append(el("p", e.message)); signIn.disabled = false; } }
-      }, "btn btn-small");
+      // The control follows the sign-in and checks again when the CLI is done.
       const actions = el("p", "", "ph-actions");
-      actions.append(signIn, again());
-      box.append(el("p", "You can keep planning without signing in. Deploying needs it."), actions);
+      actions.append(signIn(destination, checkAccess, { label: "Sign in to " + providerNames[destination], again: true, alive: current }));
+      box.append(el("p", "You can keep planning without signing in: your choices here are kept. Deploying needs it."), actions);
       return;
     }
     box.append(status(host.ready ? "good" : "idle", host.ready ? "Connected" : "Signed in, access to this account not confirmed"),

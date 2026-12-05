@@ -54,6 +54,9 @@ type installWizardSession struct {
 	management   map[string]installManagement
 	connections  map[string]installConnection
 	connectionMu sync.Mutex
+	// logins are the cloud sign-ins started from the console, by cloud.
+	logins  map[string]*loginEntry
+	loginMu sync.Mutex
 }
 
 type completedInstall struct {
@@ -112,17 +115,120 @@ func reviewedInstallAction(w http.ResponseWriter, r *http.Request) (installActio
 }
 
 // startCloudLogin opens a cloud CLI's browser sign-in and returns once it has
-// started. Practice mode replaces it.
-var startCloudLogin = func(ctx context.Context, tool string, args []string) error {
-	login, cancel := context.WithTimeout(ctx, 6*time.Minute)
+// started, with what waits for the CLI to finish. What the CLI prints goes to
+// out. Practice mode replaces it.
+var startCloudLogin = func(ctx context.Context, tool string, args []string, out io.Writer) (func() error, error) {
+	login, cancel := context.WithTimeout(ctx, cloudLoginTimeout)
 	command := exec.CommandContext(login, tool, args...)
 	command.Env = append(os.Environ(), "AZURE_CORE_LOGIN_EXPERIENCE_V2=off")
+	command.Stdout, command.Stderr = out, out
 	if err := command.Start(); err != nil {
 		cancel()
-		return err
+		return nil, err
 	}
-	go func() { defer cancel(); _ = command.Wait() }()
-	return nil
+	return func() error {
+		defer cancel()
+		err := command.Wait()
+		if errors.Is(login.Err(), context.DeadlineExceeded) {
+			return errLoginTimeout
+		}
+		return err
+	}, nil
+}
+
+const cloudLoginTimeout = 6 * time.Minute
+
+// cloudLogin is a sign-in the console started: running while the CLI waits
+// for the browser, then done or failed as the CLI exited. Address is the
+// provider's sign-in page when the CLI printed one, for when no window opened.
+type cloudLogin struct {
+	Status  string `json:"status"`
+	Address string `json:"address,omitempty"`
+	Problem string `json:"problem,omitempty"`
+}
+
+// signInHosts are the pages a sign-in address may lead to. Anything else the
+// CLI prints is not offered as a link.
+var signInHosts = []string{"accounts.google.com", "login.microsoftonline.com", "microsoft.com/devicelogin", "dash.cloudflare.com"}
+
+// loginOutput keeps what a sign-in CLI prints, in memory and for this sign-in
+// only: the first sign-in address and the last line, which says why it failed.
+type loginOutput struct {
+	mu      sync.Mutex
+	partial string
+	address string
+	last    string
+}
+
+func (o *loginOutput) Write(b []byte) (int, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	lines := strings.Split(o.partial+string(b), "\n")
+	o.partial = lines[len(lines)-1]
+	if len(o.partial) > 4096 {
+		o.partial = o.partial[:4096]
+	}
+	for _, line := range lines[:len(lines)-1] {
+		o.line(line)
+	}
+	return len(b), nil
+}
+
+func (o *loginOutput) line(line string) {
+	line = strings.TrimSpace(line)
+	if line == "" {
+		return
+	}
+	for _, word := range strings.Fields(line) {
+		word = strings.TrimRight(word, ".,;)")
+		if o.address == "" && strings.HasPrefix(word, "https://") && slices.ContainsFunc(signInHosts, func(h string) bool { return strings.HasPrefix(word, "https://"+h) }) {
+			o.address = word
+		}
+	}
+	if !strings.Contains(line, "https://") {
+		o.last = line
+	}
+}
+
+// loginEntry is one sign-in this console started; the session's loginMu
+// guards status and err.
+type loginEntry struct {
+	status string
+	err    error
+	out    *loginOutput
+}
+
+func (e *loginEntry) view(mu *sync.Mutex) cloudLogin {
+	if e == nil {
+		return cloudLogin{Status: "none"}
+	}
+	mu.Lock()
+	status, err := e.status, e.err
+	mu.Unlock()
+	address, last := e.out.read()
+	login := cloudLogin{Status: status}
+	switch status {
+	case "running":
+		login.Address = address
+	case "failed":
+		login.Problem = last
+		if login.Problem == "" || errors.Is(err, errLoginTimeout) {
+			login.Problem = err.Error()
+		}
+	}
+	return login
+}
+
+var errLoginTimeout = fmt.Errorf("no sign-in within %s", cloudLoginTimeout)
+
+func (o *loginOutput) read() (address, last string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.partial != "" {
+		o.line(o.partial)
+		o.partial = ""
+	}
+	return o.address, o.last
 }
 
 func (a *localConsole) installRoutes(mux *http.ServeMux) {
@@ -203,22 +309,63 @@ func (a *localConsole) installRoutes(mux *http.ServeMux) {
 		_ = writeInstallExport(w, plan)
 	})
 	mux.HandleFunc("POST /local/install/login/{cloud}", func(w http.ResponseWriter, r *http.Request) {
+		cloud := r.PathValue("cloud")
 		tool, args := "gcloud", []string{"auth", "login", "--force", "--quiet"}
-		switch r.PathValue("cloud") {
+		switch cloud {
 		case "azure":
 			tool, args = "az", []string{"login", "--output", "none"}
 		case "cloudflare":
 			tool, args = "wrangler", []string{"login"}
+		case "aws":
+			// An AWS sign-in needs a profile set up with aws configure sso,
+			// so a normal run leaves it to the terminal. Practice simulates it.
+			if practiceRun == nil {
+				installReply(w, 404, fmt.Errorf("sign in to AWS in a terminal with aws sso login, then check again"))
+				return
+			}
+			tool, args = "aws", []string{"sso", "login"}
 		case "gcp":
 		default:
 			installReply(w, 404, fmt.Errorf("choose Azure or Google Cloud"))
 			return
 		}
-		if err := startCloudLogin(state.ctx, tool, args); err != nil {
+		state.loginMu.Lock()
+		if running := state.logins[cloud]; running != nil && running.status == "running" {
+			state.loginMu.Unlock()
+			// The window from the first click is still waiting.
+			writeLocalJSON(w, map[string]bool{"started": true})
+			return
+		}
+		entry := &loginEntry{status: "running", out: &loginOutput{}}
+		wait, err := startCloudLogin(state.ctx, tool, args, entry.out)
+		if err != nil {
+			state.loginMu.Unlock()
 			installReply(w, 409, fmt.Errorf("could not open %s sign-in: %w", tool, err))
 			return
 		}
+		if state.logins == nil {
+			state.logins = map[string]*loginEntry{}
+		}
+		state.logins[cloud] = entry
+		state.loginMu.Unlock()
+		go func() {
+			err := wait()
+			state.loginMu.Lock()
+			defer state.loginMu.Unlock()
+			entry.status = "done"
+			if err != nil {
+				entry.status, entry.err = "failed", err
+			}
+		}()
 		writeLocalJSON(w, map[string]bool{"started": true})
+	})
+	// How the sign-in this console started is going, for the page that waits
+	// for it: it never needs a reload or a second click.
+	mux.HandleFunc("GET /local/install/login/{cloud}", func(w http.ResponseWriter, r *http.Request) {
+		state.loginMu.Lock()
+		entry := state.logins[r.PathValue("cloud")]
+		state.loginMu.Unlock()
+		writeLocalJSON(w, entry.view(&state.loginMu))
 	})
 	mux.HandleFunc("GET /local/install/job", func(w http.ResponseWriter, _ *http.Request) {
 		state.mu.Lock()
