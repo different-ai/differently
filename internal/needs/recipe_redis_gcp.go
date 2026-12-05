@@ -72,6 +72,9 @@ func init() {
 			{"Shape", "One primary and at most one replica; no cluster mode.", "Cluster mode needs an application written for it."},
 		},
 		primaryType: "google_memorystore_instance",
+		// The endpoint is made through Private Service Connect, which needs
+		// the last two.
+		services: []string{"memorystore.googleapis.com", "networkconnectivity.googleapis.com", "serviceconsumermanagement.googleapis.com", "compute.googleapis.com"},
 		effects: map[string]Effect{
 			"node_type":               EffectRestart,
 			"engine_version":          EffectRestart,

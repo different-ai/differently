@@ -286,8 +286,13 @@ func (e *Engine) Apply(ctx context.Context, req Request, plan Plan) error {
 		return err
 	}
 	defer unlock()
-	if req.Target.Cloud == "azure" {
+	switch req.Target.Cloud {
+	case "azure":
 		if err := e.registerAzureProviders(ctx, req); err != nil {
+			return err
+		}
+	case "gcp":
+		if err := e.enableGoogleServices(ctx, req); err != nil {
 			return err
 		}
 	}

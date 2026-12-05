@@ -101,8 +101,18 @@ func TestRedisPlanOutputsAndTokenOnGoogleCloud(t *testing.T) {
 	if len(plan.Changes) != 2 || !plan.Changes[0].Primary || plan.Changes[0].Role != "cache" || plan.Changes[1].Role != "cache" {
 		t.Fatalf("plan %+v", plan.Changes)
 	}
+	if strings.Contains(calls(t, dir), "services enable") {
+		t.Error("a plan turned on an API")
+	}
 	if err := e.Apply(ctx, req, plan); err != nil {
 		t.Fatal(err)
+	}
+	// The APIs are turned on before anything is created: a project where
+	// one is off refuses the first create.
+	log := calls(t, dir)
+	enable := "gcloud services enable memorystore.googleapis.com networkconnectivity.googleapis.com serviceconsumermanagement.googleapis.com compute.googleapis.com --quiet --project acme-prod-1234"
+	if !strings.Contains(log, enable) || strings.Index(log, enable) > strings.Index(log, "tofu apply") {
+		t.Errorf("no %q before the apply in:\n%s", enable, log)
 	}
 	out, err := e.Outputs(ctx, req)
 	if err != nil {
