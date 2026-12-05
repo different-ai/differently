@@ -401,6 +401,9 @@ type Connection struct {
 	TLS string
 	// CACertificateURL is where the certificate authority bundle is published.
 	CACertificateURL string
+	// CACertificateRef names a certificate authority the cloud keeps for
+	// this one instance, read with CACertificate. It is not a secret.
+	CACertificateRef string
 
 	// What an objectStorage need has instead: the bucket, where its S3 API
 	// answers, and the user whose access key is the credential. The key is
@@ -476,6 +479,43 @@ func (e *Engine) Secret(ctx context.Context, req Request, ref string) (string, e
 		return "", fmt.Errorf("the secret %s has no %s", arn, key)
 	}
 	return s, nil
+}
+
+const gcpCAPrefix = "gcp-memorystore-ca:"
+
+// CACertificate reads the certificate authority a Connection's
+// CACertificateRef names: on Google Cloud, the one that signs a Memorystore
+// instance's server certificate, which no default trust store holds.
+func (e *Engine) CACertificate(ctx context.Context, req Request, ref string) (string, error) {
+	name, ok := strings.CutPrefix(ref, gcpCAPrefix)
+	parts := strings.Split(name, "/")
+	if !ok || len(parts) != 6 || parts[2] != "locations" || parts[4] != "instances" {
+		return "", refuse("", "This is not a certificate authority the needs engine can read.")
+	}
+	stdout, stderr, err := e.cli(ctx, req, "gcloud", "memorystore", "instances", "get-certificate-authority", parts[5], "--location", parts[3], "--format", "json")
+	if err != nil {
+		return "", gcpProblem(req, string(stderr), err)
+	}
+	var out struct {
+		ManagedServerCA struct {
+			CACerts []struct {
+				Certificates []string `json:"certificates"`
+			} `json:"caCerts"`
+		} `json:"managedServerCa"`
+	}
+	if err := json.Unmarshal(stdout, &out); err != nil {
+		return "", fmt.Errorf("gcloud gave no certificate authority for the cache %s: %w", parts[5], err)
+	}
+	var pems []string
+	for _, ca := range out.ManagedServerCA.CACerts {
+		for _, c := range ca.Certificates {
+			pems = append(pems, strings.TrimSpace(c))
+		}
+	}
+	if len(pems) == 0 {
+		return "", fmt.Errorf("gcloud gave no certificate authority for the cache %s", parts[5])
+	}
+	return strings.Join(pems, "\n") + "\n", nil
 }
 
 // memorystoreToken reads the first token of a Memorystore instance's default

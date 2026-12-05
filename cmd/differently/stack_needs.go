@@ -303,6 +303,11 @@ func (n *stackNeeds) connections(ctx context.Context, wantsCertificate map[strin
 				return nil, fmt.Errorf("needs.%s: reading the certificate authority bundle: %w", role, err)
 			}
 		}
+		if wantsCertificate[role] && c.CACertificateRef != "" {
+			if conn.CACertificate, err = n.engine.CACertificate(ctx, n.req, c.CACertificateRef); err != nil {
+				return nil, fmt.Errorf("needs.%s: reading its certificate authority: %w", role, err)
+			}
+		}
 		connections[role] = conn
 	}
 	return connections, nil

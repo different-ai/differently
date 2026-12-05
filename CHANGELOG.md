@@ -37,6 +37,9 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- A description says how its application is told to use TLS: a Secret key `{need: database, tlsQuery: sslaccept=accept_invalid_certs}` gets that query added to the URL when the database requires TLS. OpenWork's description uses it, so OpenWork can reach a managed Cloud SQL for MySQL, which refused its unencrypted connection with **Access denied** in a live rehearsal on GKE.
+- A managed Memorystore for Valkey cache hands the chart its certificate authority, read with `gcloud memorystore instances get-certificate-authority`, to a Secret key `{need: cache, field: caCertificate}`. OpenWork's description mounts it through the chart's `customCa`, so OpenWork trusts the cache instead of refusing it with **self-signed certificate in certificate chain**. A need with no certificate authority of its own writes that key empty.
+
 - `differently console --practice` opens the local console in practice mode: the same pages and plan files against simulated clouds, clusters and tools, with a server and simulated capacity inside the command. Sign in, save a plan, apply its infrastructure, deploy services and start a sandbox with nothing created or billed, and turn on failures from **Practice options**. Its files stay in `~/.differently/practice`, apart from a normal run.
 
 ## [0.1.0-rc.4] — release candidate
