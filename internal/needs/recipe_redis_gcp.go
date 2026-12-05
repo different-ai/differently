@@ -120,7 +120,9 @@ func init() {
 				Host: host, Port: redisPort, Username: gcpCacheUser,
 				// The token is read from the instance itself; no secret store holds it.
 				Password: gcpTokenPrefix + instance,
-				Scheme:   "rediss",
+				// The instance's own authority signs its certificate.
+				CACertificateRef: gcpCAPrefix + instance,
+				Scheme:           "rediss",
 				// The certificate is signed by the instance's own authority and the
 				// address is a number, so the connection is encrypted and the
 				// server's name is not checked.

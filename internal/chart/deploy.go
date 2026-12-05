@@ -858,7 +858,10 @@ func SecretData(keys []KeyUse, existing map[string][]byte, connections map[strin
 			if value, err = c.Field(k.Field); err != nil {
 				return nil, nil, fmt.Errorf("%s: %w", k.Key, err)
 			}
-			if value == "" {
+			// A need with no certificate authority of its own (a container,
+			// or a cloud whose certificates every trust store holds) gives
+			// none: the key is written empty.
+			if value == "" && k.Field != "caCertificate" {
 				return nil, nil, fmt.Errorf("%s: the need %s gives no %s", k.Key, k.Need, k.Field)
 			}
 			if k.Field == "url" && k.TLSQuery != "" && c.TLS {

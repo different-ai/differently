@@ -332,6 +332,32 @@ func TestATLSQueryIsAddedWhenTheDatabaseRequiresTLS(t *testing.T) {
 	}
 }
 
+// OpenWork trusts the cache's certificate authority through its chart's
+// customCa, read from the main Secret. A cache with none of its own writes
+// the key empty, and the pods trust the default store alone.
+func TestTheCachesCertificateAuthorityIsTrusted(t *testing.T) {
+	d := describe(t, "../../examples/stacks/openwork/stack.yaml")
+	p := d.Plan("openwork", stackFrom(t, openworkAccept+"needs:\n  cache: {provider: managed}\n"))
+	if len(p.Problems) != 0 {
+		t.Fatal(p.Problems)
+	}
+	if value(p, "customCa.existingSecret") != "openwork" || value(p, "customCa.enabled") != true || value(p, "customCa.key") != "CA_CERTIFICATE" {
+		t.Errorf("customCa = %v %v %v", value(p, "customCa.existingSecret"), value(p, "customCa.enabled"), value(p, "customCa.key"))
+	}
+	read := func(ref string) (string, error) { return "", nil }
+	db := Connection{URL: "mysql://u:pw@db:3306/openwork"}
+	for _, ca := range []string{"-----BEGIN CERTIFICATE-----\nA\n-----END CERTIFICATE-----\n", ""} {
+		conns := map[string]Connection{"database": db, "cache": {URL: "rediss://default:t@10.0.0.7:6379", TLS: true, CACertificate: ca}}
+		data, _, err := p.SecretData(nil, conns, read)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := data["CA_CERTIFICATE"]; !ok || string(got) != ca {
+			t.Errorf("CA_CERTIFICATE is %q, want %q", got, ca)
+		}
+	}
+}
+
 func TestHelmValuesTakeANeedsPlainFields(t *testing.T) {
 	d, err := Parse([]byte(`
 release: app
