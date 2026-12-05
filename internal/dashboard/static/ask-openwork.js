@@ -7,7 +7,7 @@ const questions = {
   "Deployment ready": "How can I connect a client and verify that the deployment is working?",
   "Try a sandbox": "How do I choose an eligible demo and follow its launch progress?",
   "Create sandbox": "What do I need to choose at this step to launch a sandbox?",
-  Projects: "How do I read a project’s saved plans, and what is the difference between saved, deployed and running?",
+  Projects: "How do I update a deployed project, and what is the difference between saved, deployed and running?",
   Sandboxes: "How do I interpret sandbox states and decide what to check next?",
   Workspaces: "How can I tell which workspace my sandbox can use?",
   Storage: "How do I check which storage is available to my sandboxes?",

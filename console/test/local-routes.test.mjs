@@ -19,10 +19,12 @@ test('every screen of the local console has a path, and the path names the scree
   assert.deepEqual(screen('/projects/prj_1/configuration'), { page: 'projects', project: 'prj_1', view: 'configuration' });
   assert.equal(screen('/stacks'), undefined);
   // A tab keeps the chosen environment, and what was asked of it.
-  assert.equal(tabHref('prj_1', '', ''), '/projects/prj_1');
-  assert.equal(tabHref('prj_1', 'costs', 'team eu'), '/projects/prj_1/costs?environment=team+eu');
-  assert.equal(tabHref('prj_1', 'activity', '', { revision: 2 }), '/projects/prj_1/activity?revision=2');
-  assert.equal(tabHref('prj_1', 'health', 'team eu'), '/projects/prj_1/health?environment=team+eu');
+  // A project has one environment, so no address names one.
+  assert.equal(tabHref('prj_1', ''), '/projects/prj_1');
+  assert.equal(tabHref('prj_1', 'costs'), '/projects/prj_1/costs');
+  assert.equal(tabHref('prj_1', 'activity', { revision: 2 }), '/projects/prj_1/activity?revision=2');
+  assert.equal(tabHref('prj_1', 'configuration', { review: '1' }), '/projects/prj_1/configuration?review=1');
+  assert.equal(tabHref('prj_1', 'health'), '/projects/prj_1/health');
   assert.ok(projectViews.includes('health'));
   assert.deepEqual(screen(sandboxPath('prj_1')), { page: 'launch', project: 'prj_1' });
   assert.deepEqual(screen(sandboxPath()), { page: 'launch' });

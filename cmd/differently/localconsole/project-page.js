@@ -1,5 +1,6 @@
-// One project, for one of its environments: what it is for, what deploying
-// creates or reuses, whether it is running, what it costs and what happened.
+// One project and the one environment it runs in: what it is for, what
+// deploying creates or reuses, whether what is saved is what runs, what it
+// costs and what happened.
 // The server works all of it out (console_project_page.go); this file draws.
 import { button, iconMark, link, mark, planHref, signInButton, status } from "./cards.js";
 import { el, json } from "./local-dom.js";
@@ -20,9 +21,9 @@ const outcomeWords = { deployed: "Deployed", superseded: "Replaced by a later re
 const outcomeTone = { deployed: "good", superseded: "idle", failed: "bad", "in-progress": "wait" };
 const revisionOutcome = r => r.status.startsWith("pending") ? "in-progress" : r.status;
 
-// The address of a tab, keeping the environment and anything asked of the tab.
-export function tabHref(project, view, environment, extra) {
-  const query = new URLSearchParams({ ...(environment ? { environment } : {}), ...(extra || {}) });
+// The address of a tab, with anything asked of the tab.
+export function tabHref(project, view, extra) {
+  const query = new URLSearchParams(extra || {});
   return projectPath(project, view) + (query.size ? "?" + query : "");
 }
 
@@ -33,6 +34,62 @@ function fact(label, ...content) {
 }
 
 function note(text, cls = "pp-note") { return el("p", text, cls); }
+
+const clock = at => at ? new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }) : "";
+
+// What an update changes, one line each: settings, parts and the month.
+function changeList(changes) {
+  const list = el("ul", "", "pp-points pp-changes");
+  for (const c of changes) list.append(el("li", `${c.title}: ${c.from || "—"} → ${c.to || "—"}${c.delta ? ` · ${c.delta} / month` : ""}`));
+  return list;
+}
+
+// Whether what is saved is what runs, in words that do not need color.
+const pendingWords = { none: ["idle", "Not deployed yet"], matches: ["good", "Running what is saved"], changed: ["warn", "Changes not deployed"], unknown: ["idle", "Not known"] };
+
+function savedFact(page) {
+  const pd = page.pending;
+  if (page.run?.state === "running") return fact("Saved and running", status("wait", "Deploying the saved changes"), el("small", "The page follows it as it runs."));
+  const [tone, text] = pendingWords[pd?.state] || pendingWords.unknown;
+  return fact("Saved and running", status(tone, text), el("small", pd?.text || "Not known."));
+}
+
+// Changes saved but not deployed: one action, review and deploy them.
+function pendingAlert(page, ctx) {
+  const pd = page.pending;
+  if (pd?.state !== "changed" || page.run?.state === "running") return null;
+  const alert = el("div", "", "plan-alert pp-pending");
+  alert.setAttribute("role", "status");
+  const text = el("div");
+  text.append(el("p", pd.text), changeList(pd.changes));
+  if (pd.difference) text.append(note(`Deploying them changes the estimate by ${pd.difference} / month.`));
+  alert.append(text, link("Review and deploy", tabHref(ctx.project, "configuration", { review: "1" }), "btn-primary"));
+  return alert;
+}
+
+// An update this console is running for the project, step by step; or the
+// last one, when it stopped before Helm recorded anything.
+function runAlert(page, ctx) {
+  const r = page.run, st = page.status;
+  if (!r) return null;
+  if (r.state === "running") {
+    const alert = el("div", "", "plan-alert pp-run");
+    alert.setAttribute("role", "status");
+    const step = r.steps.find(x => x.state === "running");
+    const done = r.steps.filter(x => x.state === "done" || x.state === "skipped").length;
+    const at = step ? r.steps.indexOf(step) + 1 : done;
+    alert.append(el("p", `Deploying the saved changes to ${page.environment.where}: step ${Math.max(at, 1)} of ${r.steps.length}, ${(step || r.steps[0]).title.toLowerCase()}. ${(step?.detail || "")}`.trim()));
+    return alert;
+  }
+  const helmFailed = st.latest && revisionOutcome(st.latest) === "failed";
+  if (r.state !== "failed" || helmFailed || (st.latest && new Date(st.latest.updated) > new Date(r.finished))) return null;
+  const alert = el("div", "", "plan-alert");
+  alert.setAttribute("role", "status");
+  const stop = r.stopped || {};
+  alert.append(el("p", `The last update stopped${stop.title ? " at " + stop.title.toLowerCase() : ""}, before anything was deployed: ${stop.problem || "no reason was given."} ${stop.fix || ""}`.trim()),
+    link("Open configuration", tabHref(ctx.project, "configuration"), "btn btn-small"));
+  return alert;
+}
 
 // What one component costs, in a few words.
 function costText(cost) {
@@ -84,7 +141,7 @@ function componentRow(page, ctx, c) {
   if (c.cost.basis) more.append(el("p", "Price basis: " + c.cost.basis));
   if (c.workloads.length) {
     more.append(el("p", "In the cluster: " + c.workloads.map(w => `${w.kind.toLowerCase()}/${w.name} (${w.ready} of ${w.desired} ready)`).join(", ") + "."));
-    more.append(link("Recent events and logs", tabHref(ctx.project, "activity", ctx.environment, { component: c.id }), "btn btn-small"));
+    more.append(link("Recent events and logs", tabHref(ctx.project, "activity", { component: c.id }), "btn btn-small"));
   }
   row.append(more);
   return row;
@@ -92,7 +149,7 @@ function componentRow(page, ctx, c) {
 
 function overview(page, ctx) {
   const box = el("div", "", "pp-panel");
-  const st = page.status, env = page.environment, costs = page.costs;
+  const st = page.status, costs = page.costs;
   const strip = el("div", "", "pp-strip");
   const seen = el("small", "Checked " + when(st.at));
   if (st.lastSeen) seen.textContent = `Last answer ${when(st.lastSeen.at)}: ${st.lastSeen.deployment === "none" ? "not deployed" : `${st.lastSeen.ready} of ${st.lastSeen.desired} replicas ready`}`;
@@ -101,12 +158,13 @@ function overview(page, ctx) {
     ? [status(outcomeTone[revisionOutcome(st.latest)] || "idle", `Revision ${st.latest.revision} · ${outcomeWords[revisionOutcome(st.latest)] || st.latest.status}`), el("small", when(st.latest.updated))]
     : [status("idle", st.deployment === "unknown" && st.reason !== "no-context" ? "Not known" : "None yet")];
   strip.append(
-    fact("Environment", el("strong", env.name), el("small", [env.title, env.where].filter(Boolean).join(" · "))),
     fact("Status", status(st.headline.tone, st.headline.text), seen),
+    savedFact(page),
     fact("Estimated monthly cost", el("strong", totalText(cost)), el("small", costs.deployed ? "For what is deployed now" : "If this plan is deployed. Nothing is billed for it yet.")),
     fact("Latest deployment", ...latest),
   );
   box.append(strip);
+  for (const alert of [runAlert(page, ctx), pendingAlert(page, ctx)]) if (alert) box.append(alert);
 
   if (st.signIn) {
     const alert = el("div", "", "plan-alert");
@@ -117,19 +175,19 @@ function overview(page, ctx) {
   if (st.latest && revisionOutcome(st.latest) === "failed") {
     const alert = el("div", "", "plan-alert");
     alert.setAttribute("role", "status");
-    alert.append(el("p", `Revision ${st.latest.revision} failed.`), link("See what failed", tabHref(ctx.project, "activity", ctx.environment, { revision: st.latest.revision }), "btn btn-small"));
+    alert.append(el("p", `Revision ${st.latest.revision} failed.`), link("See what failed", tabHref(ctx.project, "activity", { revision: st.latest.revision }), "btn btn-small"));
     box.append(alert);
   }
-  if (costs.deployed && costs.difference) {
+  if (costs.deployed && costs.difference && page.pending?.state !== "changed") {
     const changed = costs.rows.filter(r => r.delta).map(r => `${r.title} (${r.delta})`).join(", ");
     const alert = el("div", "", "plan-alert pp-quiet");
-    alert.append(el("p", `Applying the saved plan changes the estimate by ${costs.difference} / month: ${changed}.`), link("See the difference", tabHref(ctx.project, "costs", ctx.environment), "btn btn-small"));
+    alert.append(el("p", `Applying the saved plan changes the estimate by ${costs.difference} / month: ${changed}.`), link("See the difference", tabHref(ctx.project, "costs"), "btn btn-small"));
     box.append(alert);
   }
 
   const section = el("section", "", "ph-section");
   const head = el("div", "", "ph-section-head");
-  head.append(el("h2", "What you’re deploying"), nextStep(page, ctx) || link("Open configuration", tabHref(ctx.project, "configuration", ctx.environment), "btn"));
+  head.append(el("h2", "What you’re deploying"), nextStep(page, ctx) || link("Open configuration", tabHref(ctx.project, "configuration"), "btn"));
   section.append(head);
   for (const [id, title, glyph] of groups) {
     const members = page.components.filter(c => c.group === id);
@@ -180,17 +238,19 @@ function deployments(page, ctx) {
     ? [status("good", `Revision ${st.running.revision}`), el("small", [st.running.chart, "since " + when(st.running.updated)].filter(Boolean).join(" · "))]
     : [status("idle", st.deployment === "unknown" ? "Not known" : "Nothing running")];
   strip.append(
-    fact("Environment", el("strong", env.name), el("small", env.title)),
-    fact("Cloud and region", el("strong", env.where)),
+    fact("Where it runs", el("strong", env.where), el("small", env.title)),
+    savedFact(page),
     fact("Last attempt", ...attempt),
     fact("Running release", ...running),
   );
   box.append(strip);
+  const run = runAlert(page, ctx);
+  if (run) box.append(run);
   box.append(status(st.headline.tone, st.headline.text));
   if (st.lastSeen) box.append(note(`The last look that got an answer was ${when(st.lastSeen.at)}: ${st.lastSeen.deployment === "none" ? "not deployed" : `${st.lastSeen.deployment}, ${st.lastSeen.ready} of ${st.lastSeen.desired} replicas ready`}${st.lastSeen.revision ? `, revision ${st.lastSeen.revision}` : ""}.`));
   if (st.latest && st.running && st.latest.revision !== st.running.revision && revisionOutcome(st.latest) === "failed") {
     const alert = el("div", "", "plan-alert");
-    alert.append(el("p", `Revision ${st.latest.revision} failed. Revision ${st.running.revision} is still the running release.`), link("See what failed", tabHref(ctx.project, "activity", ctx.environment, { revision: st.latest.revision }), "btn btn-small"));
+    alert.append(el("p", `Revision ${st.latest.revision} failed. Revision ${st.running.revision} is still the running release.`), link("See what failed", tabHref(ctx.project, "activity", { revision: st.latest.revision }), "btn btn-small"));
     box.append(alert);
   }
 
@@ -213,7 +273,7 @@ function deployments(page, ctx) {
       status(outcomeTone[revisionOutcome(r)] || "idle", outcomeWords[revisionOutcome(r)] || r.status),
       r.chart || "—",
       r.description || "—",
-      link(revisionOutcome(r) === "failed" ? "See what failed" : "Events and logs", tabHref(ctx.project, "activity", ctx.environment, { revision: r.revision }), "btn btn-small"),
+      link(revisionOutcome(r) === "failed" ? "See what failed" : "Events and logs", tabHref(ctx.project, "activity", { revision: r.revision }), "btn btn-small"),
     ])));
   } else {
     history.append(note(st.deployment === "unknown" ? "The cluster could not be read, so its revisions are not known." : "Nothing has been deployed from this plan yet."));
@@ -323,7 +383,7 @@ function activity(page, ctx) {
   async function show(what, label) {
     viewer.replaceChildren(el("h2", "Events and logs · " + label), status("wait", "Reading the cluster…"));
     try {
-      const ev = await json("/local/projects/evidence?" + new URLSearchParams({ project: ctx.project, environment: page.environment.name, ...what }));
+      const ev = await json("/local/projects/evidence?" + new URLSearchParams({ project: ctx.project, ...what }));
       viewer.replaceChildren(el("h2", "Events and logs · " + (ev.title || label)), note("Read from the cluster just now. Nothing here is stored."), evidenceView(ev));
     } catch { viewer.replaceChildren(el("h2", "Events and logs · " + label), status("warn", "Couldn’t read this. Try again.")); }
   }
@@ -347,14 +407,7 @@ function activity(page, ctx) {
     head.append(status(tone, e.title), el("time", when(e.at)), el("span", e.source, "pp-source"));
     item.append(head);
     if (e.detail) item.append(el("p", e.detail));
-    if (e.changes?.length) {
-      const changes = el("ul", "", "pp-points");
-      for (const c of e.changes) {
-        const price = c.delta ? ` · ${c.delta} / month` : "";
-        changes.append(el("li", `${c.title}: ${c.from || "—"} → ${c.to || "—"}${price}`));
-      }
-      item.append(changes);
-    }
+    if (e.changes?.length) item.append(changeList(e.changes));
     if (e.kind === "deployment") item.append(button(e.outcome === "failed" ? "See what failed" : "Events and logs", () => { show({ revision: e.revision }, "Revision " + e.revision); viewer.scrollIntoView({ block: "start" }); }, "btn btn-small"));
     list.append(item);
   }
@@ -364,8 +417,9 @@ function activity(page, ctx) {
   return box;
 }
 
-// The page for a project with at least one environment. ctx carries the
-// project's id, the tab, the query and a function that draws the page again.
+// The page for a project with its environment. ctx carries the project's id,
+// the tab, the query, the plan, a function that draws the page again and one
+// that goes to another address.
 // The one step that deploys what the plan still lacks: the cluster first,
 // then what runs on it. Nothing once it is deployed, or when the plan has
 // nothing to put on its cluster.
@@ -375,12 +429,93 @@ function nextStep(page, ctx) {
   const cluster = page.environment.next === "infrastructure" && st.deployment === "unknown" && st.reason === "no-context";
   if (cluster) return link("Review infrastructure", planHref(ctx.plan), "btn-primary");
   if (ctx.plan.preset === "sandboxes") return null;
-  if (ctx.plan.preset === "openwork") return link("Review and deploy", tabHref(ctx.project, "configuration", ctx.environment), "btn-primary");
+  if (ctx.plan.preset === "openwork") return link("Review and deploy", tabHref(ctx.project, "configuration", { review: "1" }), "btn-primary");
   return link("Review services", planHref(ctx.plan), "btn-primary");
 }
 
-// Configuration: what this environment is set to, where that is written, and
-// the editor for its application when it has one.
+async function post(path, body) {
+  const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const out = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(out.problem || out.error || "That did not work. Try again.");
+  return out;
+}
+
+const accountWords = { gcp: "Google Cloud project", aws: "AWS account", azure: "Azure subscription" };
+const cloudWords = { gcp: "Google Cloud", aws: "AWS", azure: "Azure" };
+
+// Where it runs: a form until anything exists there, then a fixed line.
+function wherePanel(page, ctx) {
+  const env = page.environment;
+  const section = el("section", "", "ph-section pp-where-panel");
+  section.append(el("h3", "Where it runs"));
+  if (env.locked) {
+    section.append(el("p", env.line, "pp-where-fixed"), note(env.lockedWhy));
+    return section;
+  }
+  if (!env.cloud && !env.context) {
+    section.append(el("p", env.line), note("This plan names no cluster of its own: where it runs is set in its setup file."));
+    return section;
+  }
+  section.append(note(env.cloud
+    ? `Until something is created there, the account, region and cluster can change. The cloud stays ${cloudWords[env.cloud] || env.cloud}: for another cloud, start a new project from the same template.`
+    : "Until something is deployed there, the cluster can change. Once deployed, where it runs is fixed."));
+  const form = el("form", "", "pp-where-form");
+  const fields = env.cloud
+    ? [["account", accountWords[env.cloud] || "Account", env.account], ["location", "Region", env.location], ["cluster", "Cluster name", env.cluster]]
+    : [["context", "kubectl context", env.context]];
+  for (const [name, label, value] of fields) {
+    const row = el("label", "", "pp-where-field");
+    const input = el("input");
+    Object.assign(input, { name, value: value || "", required: true, spellcheck: false, autocomplete: "off" });
+    input.setAttribute("autocapitalize", "off");
+    row.append(el("span", label, "pp-label"), input);
+    form.append(row);
+  }
+  const save = el("button", "Save where it runs", "btn");
+  save.type = "submit";
+  const said = el("span", "", "tag");
+  said.setAttribute("role", "status");
+  const actions = el("div", "", "ph-actions");
+  actions.append(save, said);
+  form.append(actions);
+  form.onsubmit = async event => {
+    event.preventDefault();
+    save.disabled = true;
+    said.textContent = "Saving…";
+    try {
+      await post("/local/projects/where", { project: ctx.project, ...Object.fromEntries(new FormData(form)) });
+      ctx.redraw();
+    } catch (e) { said.textContent = e.message; save.disabled = false; }
+  };
+  section.append(form);
+  return section;
+}
+
+// What deploying the saved plan would change, kept current as settings are
+// written below it.
+function pendingPanel(page) {
+  const box = el("section", "", "ph-section pp-update");
+  box.setAttribute("aria-live", "polite");
+  const pd = page.pending;
+  if (page.run?.state === "running") {
+    box.append(el("h3", "Deploying"), status("wait", "The saved changes are being deployed. The steps are below; the page follows them."));
+    return box;
+  }
+  if (pd?.state === "changed") {
+    box.append(el("h3", "What this update changes"), el("p", pd.text), changeList(pd.changes));
+    box.append(note(pd.difference ? `Monthly cost: ${pd.difference} / month once deployed.` : "Monthly cost: no change."));
+    box.append(note("Review below shows what Helm would change. Apply deploys it to " + page.environment.where + " as a new revision."));
+    return box;
+  }
+  box.append(el("h3", "Saved and deployed"));
+  const [tone, text] = pendingWords[pd?.state] || pendingWords.unknown;
+  box.append(status(tone, text), note(pd?.text || "Not known."));
+  if (pd?.state === "matches") box.append(note("Change a setting below to start an update. Nothing is deployed until you review and apply it."));
+  return box;
+}
+
+// Configuration: where it runs, what deploying would change, and the editor
+// for its application when it has one.
 function configuration(page, ctx) {
   const panel = el("div", "", "pp-panel");
   const env = page.environment, plan = ctx.plan;
@@ -389,33 +524,54 @@ function configuration(page, ctx) {
   const next = nextStep(page, ctx);
   if (next && plan.preset !== "openwork") head.append(next);
   const lead = el("p", "", "pp-note");
-  lead.append("Everything set for this environment is written in one setup file on this machine: ", el("code", env.file), ". Changing a setting changes that file; nothing is deployed until you review and apply it.");
-  panel.append(head, lead);
+  lead.append("Everything set for this project is written in one setup file on this machine: ", el("code", env.file), ". Changing a setting changes that file; nothing is deployed until you review and apply it.");
+  panel.append(head, lead, wherePanel(page, ctx));
 
   const set = el("dl", "", "pp-config-facts");
   for (const c of page.components) set.append(el("dt", c.title), el("dd", c.supplyText + " · " + c.where));
   panel.append(set);
 
   if (plan.preset !== "openwork") {
-    const note = el("div", "", "empty-card");
-    note.append(el("h3", "No application settings"), el("p", plan.preset === "sandboxes"
-      ? "This environment came from a sandbox template: a cluster and the sandbox runtime. There is no application to configure. Its cluster is created from Review infrastructure."
-      : "This environment runs supporting services chosen when its plan was saved. To run something different, add another plan to the project."));
-    panel.append(note);
+    const empty = el("div", "", "empty-card");
+    empty.append(el("h3", "No application settings"), el("p", plan.preset === "sandboxes"
+      ? "This project came from a sandbox template: a cluster and the sandbox runtime. There is no application to configure. Its cluster is created from Review infrastructure."
+      : "This project runs supporting services chosen when its plan was saved. To run something different, start a new project."));
+    panel.append(empty);
     return panel;
   }
+  let pending = pendingPanel(page);
+  panel.append(pending);
   const section = el("section", "", "ph-section");
   const box = el("div", "", "pp-config");
-  box.append(el("p", "Opening this environment’s setup file…", "tag"));
+  box.append(el("p", "Opening this project’s setup file…", "tag"));
   section.append(el("h3", "Application settings"), note("The questions come from the application’s own chart. Review shows what Helm would change; Apply deploys it."), box);
   panel.append(section);
-  // The editor works on the open setup file, so this environment's is opened first.
-  fetch("/local/projects/plan-open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ file: plan.file }) })
-    .then(async response => {
-      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).problem || "Could not open this environment’s setup file.");
-      if (box.isConnected) await stacksEditor(box).open();
+  // A setting written below changes what the update would do: say so above.
+  function redrawPending(next) {
+    if (!next?.environment || !pending.isConnected) return;
+    const fresh = pendingPanel(next);
+    pending.replaceWith(fresh);
+    pending = fresh;
+  }
+  async function refresh() {
+    redrawPending(await json("/local/projects/page?" + new URLSearchParams({ project: ctx.project })).catch(() => null));
+  }
+  ctx.changed = redrawPending;
+  const hooks = {
+    fixedWhere: "Where this project runs, above.",
+    written: refresh,
+    // Once Apply starts, the project's pages follow the new revision.
+    applying: () => ctx.go(tabHref(ctx.project, "deployments")),
+  };
+  // The editor works on the open setup file, so this project's is opened first.
+  post("/local/projects/plan-open", { file: plan.file })
+    .then(async () => {
+      if (!box.isConnected) return;
+      const editor = stacksEditor(box, hooks);
+      await editor.open();
+      if (ctx.query.get("review")) editor.review();
     })
-    .catch(e => { box.replaceChildren(el("p", e.message, "ph-note")); });
+    .catch(e => { box.replaceChildren(el("p", e.message || "Could not open this project’s setup file.", "ph-note")); });
   return panel;
 }
 
@@ -424,7 +580,7 @@ export function projectPanels(page, ctx) {
   const nav = el("nav", "", "pp-tabs");
   nav.setAttribute("aria-label", "Project");
   for (const [id, label] of projectTabs) {
-    const tab = link(label, tabHref(ctx.project, id, ctx.environment));
+    const tab = link(label, tabHref(ctx.project, id));
     if (id === view) tab.setAttribute("aria-current", "page");
     nav.append(tab);
   }
@@ -432,22 +588,39 @@ export function projectPanels(page, ctx) {
   return [nav, panel];
 }
 
-// The environment selector: one name when there is one, a menu when several.
-export function environmentPicker(page, ctx, go) {
-  const box = el("label", "", "pp-environment");
-  box.append(el("span", "Environment", "pp-label"));
-  if (page.environments.length < 2) {
-    box.append(el("strong", page.environment.name));
-    return box;
+// The fixed line under the project's name: where it runs, and whether it is
+// deployed there.
+export function environmentLine(page) {
+  const line = el("p", "", "pp-where");
+  line.append(mark(page.environment.cloud || page.environment.provider || "cluster"), el("span", page.environment.line || page.environment.where));
+  return line;
+}
+
+// Plans saved for the project before a project had one environment. Each can
+// become a project of its own; the page reads only the project's environment.
+export function othersNotice(page, project, go) {
+  if (!page.others?.length) return null;
+  const box = el("section", "", "plan-alert pp-others");
+  const text = el("div");
+  text.append(el("p", `${page.others.length === 1 ? "Another plan was" : page.others.length + " other plans were"} saved for this project before a project had one environment. This page reads only ${page.environment.name}.`));
+  const list = el("ul", "", "pp-points");
+  for (const other of page.others) {
+    const row = el("li");
+    const said = el("span", "", "tag");
+    said.setAttribute("role", "status");
+    const move = button("Make it its own project", async () => {
+      move.disabled = true;
+      said.textContent = "Creating the project…";
+      try {
+        const created = await post("/v1/projects", { name: other.name, ...(project.orgId ? { orgId: project.orgId } : {}) });
+        await post("/local/projects/plan-move", { file: other.file, projectId: created.id });
+        go(projectPath(created.id));
+      } catch (e) { said.textContent = e.message; move.disabled = false; }
+    }, "btn btn-small");
+    row.append(el("strong", other.name), " · " + (other.line || other.where) + " ", move, said);
+    list.append(row);
   }
-  const select = el("select");
-  for (const env of page.environments) {
-    const option = el("option", `${env.name} · ${env.where}`);
-    option.value = env.name;
-    option.selected = env.name === page.environment.name;
-    select.append(option);
-  }
-  select.onchange = () => go(tabHref(ctx.project, ctx.view, select.value));
-  box.append(select);
+  text.append(list);
+  box.append(text);
   return box;
 }

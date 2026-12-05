@@ -171,6 +171,9 @@ func fake(t *testing.T, tools ...string) string {
 	// Only the fakes: a real tool on this machine must not answer.
 	t.Setenv("PATH", bin)
 	t.Setenv("NEEDS_FAKE_DIR", dir)
+	// Under -race every process sleeps a second at exit to flush reports,
+	// and the fakes run hundreds of times.
+	t.Setenv("GORACE", "atexit_sleep_ms=0")
 	return dir
 }
 

@@ -141,7 +141,7 @@ function draw(h, ctx) {
     verdict.append(next);
   }
   const actions = el("div", "", "ph-actions");
-  if (h.nextComponent) actions.append(link("Open its events and logs", ctx.href(ctx.project, "activity", ctx.environment, { component: h.nextComponent }), "btn-primary"));
+  if (h.nextComponent) actions.append(link("Open its events and logs", ctx.href(ctx.project, "activity", { component: h.nextComponent }), "btn-primary"));
   if (h.signIn) actions.append(signInButton(h.signIn, ctx.again));
   actions.append(button("Check again", ctx.again, "btn btn-small"));
   const read = el("small", `Read from the cluster at ${clock(h.at)}. Nothing here is stored.`, "hp-read");
@@ -215,8 +215,7 @@ function draw(h, ctx) {
   return parts;
 }
 
-// The panel. href is the project page's address of a tab, which keeps the
-// environment in the address.
+// The panel. href is the project page's address of a tab.
 export function health(page, ctx, href) {
   const box = el("div", "", "pp-panel hp-panel");
   box.setAttribute("aria-live", "polite");

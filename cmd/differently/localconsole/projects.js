@@ -5,7 +5,7 @@ import { button, iconMark, link, planCard, setupHref } from "./cards.js";
 import { canCreate, firstProject, looseFiles, projectGrid, readProjects, serverMessage } from "./home.js";
 import { el, json } from "./local-dom.js";
 import { activityLabel, placementProvider, runningByProject } from "./project-activity.js";
-import { environmentPicker, projectPanels, projectTabs } from "./project-page.js";
+import { environmentLine, othersNotice, projectPanels, projectTabs } from "./project-page.js";
 import { visit } from "./routes.js";
 
 // The ways to start, in the words project setup uses: the templates first.
@@ -91,6 +91,35 @@ function startChoices(project) {
   return box;
 }
 
+// The page follows the project while it is open: it asks again every ten
+// seconds, every two while an update runs, and draws again only when
+// something it shows changed.
+const busy = page => page?.run?.state === "running" || page?.status?.deployment === "in-progress";
+const shown = page => JSON.stringify([page.environment?.line, page.environment?.locked, page.status?.headline, page.status?.latest, page.status?.running,
+  page.status?.revisions?.length, page.pending, page.run && [page.run.state, page.run.steps.map(x => x.state)], page.activity?.length, page.components?.map(c => c.state)]);
+
+function follow(root, id, first, ctx, checked) {
+  let last = shown(first), timer = 0;
+  const say = at => { checked.textContent = at ? "Checked " + new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }) : "Couldn’t check just now"; };
+  say(first.status?.at);
+  async function tick() {
+    clearTimeout(timer);
+    if (!root.isConnected) return;
+    const next = await json("/local/projects/page?" + new URLSearchParams({ project: id })).catch(() => null);
+    if (!root.isConnected) return;
+    say(next?.status?.at);
+    if (next?.status && shown(next) !== last) {
+      last = shown(next);
+      // Configuration keeps its editor open: only what the update would do is redrawn.
+      if (ctx.view === "configuration") ctx.changed?.(next);
+      else { ctx.redraw(true); return; }
+    }
+    timer = setTimeout(tick, busy(next) ? 2000 : 10000);
+  }
+  timer = setTimeout(tick, busy(first) ? 2000 : 10000);
+  return tick;
+}
+
 async function showProject(root, server, id, query, redraw) {
   root.append(link("← Projects", "/projects", "ph-back"));
   let project, activity, saved, page;
@@ -101,7 +130,7 @@ async function showProject(root, server, id, query, redraw) {
       json("/v1/projects/" + encodeURIComponent(id)),
       hasScope(scopes, "sandboxes:read") ? runningByProject(json, id, server.pools || []).catch(() => null) : null,
       json("/local/projects/plans").catch(() => ({ plans: [] })),
-      json("/local/projects/page?" + new URLSearchParams({ project: id, environment: query.get("environment") || "" })).catch(() => null),
+      json("/local/projects/page?" + new URLSearchParams({ project: id })).catch(() => null),
     ]);
   } catch {
     root.append(el("p", "Couldn’t open this project. Check which projects are visible to your key.", "ph-note"));
@@ -110,7 +139,9 @@ async function showProject(root, server, id, query, redraw) {
   const running = activity?.get(id);
   const head = el("div", "", "ph-head");
   const title = el("div");
-  title.append(el("h1", project.name), el("p", activityLabel(running, activity !== null)));
+  title.append(el("h1", project.name));
+  if (page?.environment) title.append(environmentLine(page));
+  title.append(el("p", activityLabel(running, activity !== null)));
   const actions = el("div", "", "ph-actions");
   head.append(title, actions);
   root.append(head);
@@ -118,15 +149,18 @@ async function showProject(root, server, id, query, redraw) {
   const plans = saved.plans.filter(p => p.owned && p.project.projectId === id);
   const plan = page?.environment && plans.find(p => p.name === page.environment.name);
   if (plan && page.status) {
-    // The environment stays in the address only once one was chosen.
-    const ctx = { project: id, view: projectTabs.some(([tab]) => tab === view) ? view : "", environment: query.get("environment") ? plan.name : "", query, plan, redraw };
-    actions.append(environmentPicker(page, ctx, visit));
-    actions.append(link("Add to project", setupHref(id), "btn"));
+    const ctx = { project: id, view: projectTabs.some(([tab]) => tab === view) ? view : "", query, plan, redraw, go: visit };
+    const checked = el("small", "", "pp-checked");
+    const check = button("Check now", () => tick(), "btn btn-small");
+    actions.append(checked, check);
+    const others = othersNotice(page, project, visit);
+    if (others) root.append(others);
     root.append(el("p", page.summary, "pp-summary"), ...projectPanels(page, ctx));
+    const tick = follow(root, id, page, ctx, checked);
     // Sandboxes and the project's own details sit under Overview.
     if (ctx.view) return;
   } else {
-    actions.append(link("Add to project", setupHref(id), "btn-primary"));
+    // A project starts with its environment: from a template, or without one.
     const section = el("section", "", "ph-section");
     section.dataset.section = "plans";
     // A plan this page cannot describe still gets its card.
@@ -149,21 +183,33 @@ async function showProject(root, server, id, query, redraw) {
   root.append(more);
 }
 
-export async function openProjects(section, query) {
+// quiet draws a project again in place: what is shown stays until the new
+// page is ready, with the same scroll and the same sections open.
+export async function openProjects(section, query, quiet) {
   // Each navigation gets its own panel, including when Back is used mid-read.
   const root = el("div", "", "ph");
   root.setAttribute("aria-live", "polite");
-  section.replaceChildren(root);
+  const old = quiet && section.firstElementChild;
+  if (!old) section.replaceChildren(root);
   const id = query.get("project");
   let server;
   try { server = await json("/local/server"); } catch { server = null; }
-  if (!root.isConnected) return;
+  if (!(old || root).isConnected) return;
   if (id) {
     if (!server?.authenticated) {
       root.append(link("← Projects", "/projects", "ph-back"), serverMessage(server));
       return;
     }
-    await showProject(root, server, id, query, () => openProjects(section, query));
+    await showProject(root, server, id, query, again => openProjects(section, query, again));
+    if (old) {
+      if (!old.isConnected) return;
+      const open = [...old.querySelectorAll("details")].map(d => d.open);
+      const fresh = [...root.querySelectorAll("details")];
+      if (fresh.length === open.length) fresh.forEach((d, i) => { d.open = open[i]; });
+      const y = window.scrollY;
+      section.replaceChildren(root);
+      window.scrollTo(0, y);
+    }
     return;
   }
   const head = el("div", "", "ph-head");

@@ -19,6 +19,11 @@ try, deploy or call Differently instead, read
   `approve when CI passes` job approves same-repository PRs once every job
   is green; that approval is what `main`'s ruleset needs for release and
   sync PRs ([releasing](docs/maintaining.md#releasing)).
+- CI on a PR into `pre-release` runs only the jobs its changed paths need
+  (`.github/scripts/changes.sh`): a console, docs, site or SDK change waits
+  for a minute or two, not for the clusters, Postgres and images. Skipped
+  jobs count as passed; the push to `pre-release` after the merge runs
+  everything ([what CI runs](docs/maintaining.md#what-ci-runs)).
 - One focused outcome per PR, Conventional Commit title, `git commit -s`.
 
 ## Before you push
@@ -27,8 +32,9 @@ try, deploy or call Differently instead, read
 make verify
 ```
 
-It runs gofmt, go vet, Go tests with `-race`, the same build, vet and tests
-with `-tags experimental_adapters` (`make experimental`), the SDK tests, the
+It runs gofmt, go vet, Go tests with `-race`, the same build and vet with
+`-tags experimental_adapters` and the tests of the packages that tag changes
+(`make experimental`), the SDK tests, the
 Helm lint and the Compose file's static checks (`make compose-lint`),
 including the replay of recorded OpenSandbox runtimes. For changes touching
 `internal/store` or `internal/server`, also run `make test-postgres` (the
