@@ -284,6 +284,37 @@ func (e *Engine) registerAzureProviders(ctx context.Context, req Request) error 
 	return nil
 }
 
+// enableGoogleServices turns on the APIs the stack's recipes use, in one
+// call that returns once they are on. It is what `differently cloud apply`
+// does for the cluster's; turning on one that is on changes nothing.
+func (e *Engine) enableGoogleServices(ctx context.Context, req Request) error {
+	res, err := e.Resolve(req)
+	if err != nil {
+		return err
+	}
+	var services []string
+	seen := map[string]bool{}
+	for _, n := range res.Needs {
+		if n.Provider != ProviderManaged {
+			continue
+		}
+		for _, s := range findRecipe(n.Type, req.Target.Cloud).services {
+			if !seen[s] {
+				seen[s] = true
+				services = append(services, s)
+			}
+		}
+	}
+	if len(services) == 0 {
+		return nil
+	}
+	args := append(append([]string{"services", "enable"}, services...), "--quiet")
+	if _, stderr, err := e.cli(ctx, req, "gcloud", args...); err != nil {
+		return gcpProblem(req, string(stderr), err)
+	}
+	return nil
+}
+
 // createAzureState creates the target's storage account: no public access,
 // no account keys, versioned, labelled, with a container for the state. The
 // person who creates it is given the role that reads and writes its blobs,

@@ -94,6 +94,10 @@ type recipe struct {
 	// subscription that never used one refuses the first create, and the
 	// generated files register none, so an apply registers them first.
 	registrations []string
+	// services are the Google Cloud APIs the recipe uses. A project where
+	// one is off refuses the first create, and the generated files turn none
+	// on, so an apply turns them on first, as cluster creation does.
+	services []string
 }
 
 type providerPin struct{ source, version string }

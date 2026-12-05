@@ -232,6 +232,8 @@ type KeyUse struct {
 	Field  string `json:"field,omitempty"`
 	Bytes  int    `json:"bytes,omitempty"`
 	Rotate string `json:"rotate,omitempty"`
+	// TLSQuery is added to the need's URL when its connection requires TLS.
+	TLSQuery string `json:"tlsQuery,omitempty"`
 	// Ref is the credential reference of a supplied key.
 	Ref string `json:"ref,omitempty"`
 	// Value is set for inputs and addresses only.
@@ -613,7 +615,7 @@ func (d *Description) Plan(name string, s Stack) *Deployment {
 					k.From, k.Need, k.Field = Empty, src.Need, src.Field
 					break
 				}
-				k.From, k.Need, k.Field = FromNeed, src.Need, src.Field
+				k.From, k.Need, k.Field, k.TLSQuery = FromNeed, src.Need, src.Field, src.TLSQuery
 				if k.Field == "" {
 					k.Field = "url"
 				}
@@ -732,6 +734,47 @@ func ParseConnection(raw string) (Connection, error) {
 	return c, nil
 }
 
+// fromNeed is the value a key takes from its need's connection, as it is
+// written into the Secret.
+func (k KeyUse) fromNeed(c Connection) (string, error) {
+	value, err := c.Field(k.Field)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", k.Key, err)
+	}
+	// A need with no certificate authority of its own (a container, or a
+	// cloud whose certificates every trust store holds) gives none: the key
+	// is written empty.
+	if value == "" && k.Field != "caCertificate" {
+		return "", fmt.Errorf("%s: the need %s gives no %s", k.Key, k.Need, k.Field)
+	}
+	if k.Field == "url" && k.TLSQuery != "" && c.TLS {
+		value = withTLSQuery(value, k.TLSQuery)
+	}
+	return value, nil
+}
+
+// withTLSQuery adds a description's tlsQuery to a connection URL, unless
+// the URL already names one of its keys: an existing database given with
+// its own TLS settings keeps them.
+func withTLSQuery(raw, query string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return raw
+	}
+	have := u.Query()
+	add, _ := url.ParseQuery(query)
+	for key := range add {
+		if have.Has(key) {
+			return raw
+		}
+	}
+	if u.RawQuery != "" {
+		u.RawQuery += "&"
+	}
+	u.RawQuery += query
+	return u.String()
+}
+
 // Field returns one part of the connection, by the name a description uses.
 func (c Connection) Field(name string) (string, error) {
 	switch name {
@@ -831,11 +874,8 @@ func SecretData(keys []KeyUse, existing map[string][]byte, connections map[strin
 			if !ok {
 				return nil, nil, fmt.Errorf("%s: the need %s has no connection yet", k.Key, k.Need)
 			}
-			if value, err = c.Field(k.Field); err != nil {
-				return nil, nil, fmt.Errorf("%s: %w", k.Key, err)
-			}
-			if value == "" {
-				return nil, nil, fmt.Errorf("%s: the need %s gives no %s", k.Key, k.Need, k.Field)
+			if value, err = k.fromNeed(c); err != nil {
+				return nil, nil, err
 			}
 		case FromInput:
 			value = k.Value
@@ -929,8 +969,8 @@ func SecretChanges(keys []KeyUse, existing map[string][]byte, connections map[st
 			if !known {
 				continue
 			}
-			if value, err = c.Field(k.Field); err != nil {
-				return nil, fmt.Errorf("%s: %w", k.Key, err)
+			if value, err = k.fromNeed(c); err != nil {
+				return nil, err
 			}
 		case FromInput:
 			value = k.Value

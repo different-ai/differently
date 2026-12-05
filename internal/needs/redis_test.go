@@ -101,8 +101,18 @@ func TestRedisPlanOutputsAndTokenOnGoogleCloud(t *testing.T) {
 	if len(plan.Changes) != 2 || !plan.Changes[0].Primary || plan.Changes[0].Role != "cache" || plan.Changes[1].Role != "cache" {
 		t.Fatalf("plan %+v", plan.Changes)
 	}
+	if strings.Contains(calls(t, dir), "services enable") {
+		t.Error("a plan turned on an API")
+	}
 	if err := e.Apply(ctx, req, plan); err != nil {
 		t.Fatal(err)
+	}
+	// The APIs are turned on before anything is created: a project where
+	// one is off refuses the first create.
+	log := calls(t, dir)
+	enable := "gcloud services enable memorystore.googleapis.com networkconnectivity.googleapis.com serviceconsumermanagement.googleapis.com compute.googleapis.com --quiet --project acme-prod-1234"
+	if !strings.Contains(log, enable) || strings.Index(log, enable) > strings.Index(log, "tofu apply") {
+		t.Errorf("no %q before the apply in:\n%s", enable, log)
 	}
 	out, err := e.Outputs(ctx, req)
 	if err != nil {
@@ -135,6 +145,23 @@ func TestRedisPlanOutputsAndTokenOnGoogleCloud(t *testing.T) {
 	}
 	if _, err := e.Secret(ctx, req, "gcp-memorystore-token:not-an-instance"); err == nil {
 		t.Error("a malformed reference was accepted")
+	}
+	// Its certificate authority, which no trust store holds, is read from
+	// the instance.
+	if c.CACertificateRef != "gcp-memorystore-ca:projects/acme-prod-1234/locations/europe-west1/instances/acme-gcp-prod-openwork-cache" {
+		t.Errorf("certificate authority %q", c.CACertificateRef)
+	}
+	put(t, dir, "secret", `{"managedServerCa": {"caCerts": [{"certificates": ["-----BEGIN CERTIFICATE-----\nA\n-----END CERTIFICATE-----\n", "-----BEGIN CERTIFICATE-----\nB\n-----END CERTIFICATE-----"]}]}}`)
+	ca, err := e.CACertificate(ctx, req, c.CACertificateRef)
+	if err != nil || ca != "-----BEGIN CERTIFICATE-----\nA\n-----END CERTIFICATE-----\n-----BEGIN CERTIFICATE-----\nB\n-----END CERTIFICATE-----\n" {
+		t.Errorf("certificate authority %q, %v", ca, err)
+	}
+	if !strings.Contains(calls(t, dir), "gcloud memorystore instances get-certificate-authority acme-gcp-prod-openwork-cache --location europe-west1 --format json --project acme-prod-1234") {
+		t.Errorf("calls:\n%s", calls(t, dir))
+	}
+	put(t, dir, "secret", `{"managedServerCa": {}}`)
+	if _, err := e.CACertificate(ctx, req, c.CACertificateRef); err == nil {
+		t.Error("no certificate authority was accepted")
 	}
 	// A cache has no snapshot before an update.
 	_, err = e.Snapshot(ctx, req, "cache", "2026-12-02")

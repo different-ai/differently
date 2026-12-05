@@ -41,7 +41,7 @@ the record of why.
 
 | Finding | Now |
 | --- | --- |
-| A1, the sign-in | Fixed for clusters: the tool is given an access token from the `gcloud` sign-in, unless the environment already holds Google credentials ([PR 266](https://github.com/different-ai/differently/pull/266)). For needs, the missing-credentials error names `gcloud auth application-default login` ([PR 262](https://github.com/different-ai/differently/pull/262)); whether needs also take the token was not traced. |
+| A1, the sign-in | Fixed for clusters: the tool is given an access token from the `gcloud` sign-in, unless the environment already holds Google credentials ([PR 266](https://github.com/different-ai/differently/pull/266)). Fixed for needs too: a managed database or cache plans and applies with the same token, found missing in a live rehearsal on GKE when `differently diff` asked for `gcloud auth application-default login` after `cloud apply` had worked without it. |
 | A2, the GKE auth plugin | Fixed: `cloud apply` offers the install as a step. |
 | A3, the backend's settings | Fixed: `bucket` and `prefix`, and the preview replaces whichever backend the cloud uses (PR 262). |
 | A4, the bundled MySQL | Fixed on the stacks branch (`subPath: mysql`); not on `pre-release` yet. |
