@@ -47,7 +47,7 @@ Apache-2.0, fully self-hosted, no telemetry. Built by the
   <br><sub>▶ <a href="https://different-ai.github.io/differently/media/differently-intro.mp4">Watch the 36-second intro</a></sub>
 </p>
 
-> **Pre-release ([`v0.1.0-rc.4`](https://github.com/different-ai/differently/releases)).**
+> **Pre-release ([`v0.1.0-rc.5`](https://github.com/different-ai/differently/releases)).**
 > A [portable workspace](docs/guides/workspaces.md) moved from Azure to Google Cloud
 > and back. You can also deploy an application from its Helm chart. The [OpenWork Den walkthrough](docs/guides/openwork.md#deploy-den-with-the-product-cli)
 > verified the web service, API, MySQL migration and first sign-in on a local
