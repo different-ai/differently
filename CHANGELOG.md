@@ -17,6 +17,8 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- Project setup's Configuration step names each cloud's own managed service, with its logo and why it is the one chosen: **Cloud SQL for MySQL** and **Memorystore for Valkey** on Google Cloud, **Azure Database for MySQL Flexible Server** and **Azure Managed Redis** on Azure, **Amazon RDS for MySQL** and **Amazon ElastiCache for Valkey** on AWS. The managed database is marked **Recommended for production** and the in-cluster one **For trying it out**. The breadcrumb names the project, so the separate back link is gone, and the steps use the page's width.
+
 - `differently console` opens in a window of its own, with no tabs or address bar, using the app mode of an installed Chrome, Edge, Brave or Chromium. It opens a tab in the default browser when there is none or with `--window browser`, and `--no-open` still prints the link. The window is given a code that works once, never the session's token.
 - Every screen and step of the local console has a path, such as `/projects/{id}` and `/projects/{id}/add/openwork/provider`, so it can be linked, reloaded and reached with Back and Forward. The `/#…` and `.html` addresses are gone, and an unknown address is a 404 page. The session link works on any page's address; `?wizard=` is removed.
 
