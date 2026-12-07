@@ -1,0 +1,99 @@
+# What helm template might print for a chart that only a cluster can run.
+# Each object or value below keeps it off one or more container services;
+# portable_test.go reads it in the namespace check.
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: widgets.example.com
+spec:
+  group: example.com
+  names: {kind: Widget, plural: widgets}
+  scope: Namespaced
+  versions:
+    - name: v1
+      served: true
+      storage: true
+---
+apiVersion: example.com/v1
+kind: Widget
+metadata:
+  name: check-widget
+spec:
+  size: 3
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: check-db
+spec:
+  serviceName: check-db
+  replicas: 1
+  selector:
+    matchLabels: {app: db}
+  template:
+    metadata:
+      labels: {app: db}
+    spec:
+      containers:
+        - name: db
+          image: postgres:16.4
+          ports:
+            - containerPort: 5432
+          readinessProbe:
+            exec: {command: [pg_isready]}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: check-db
+spec:
+  clusterIP: None
+  selector: {app: db}
+  ports:
+    - port: 5432
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: check-app
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: app}
+  template:
+    metadata:
+      labels: {app: app}
+    spec:
+      containers:
+        - name: app
+          image: registry.example.com/app:2.0.1
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            # A host and port with no scheme: Cloud Run cannot rewrite it.
+            - name: DATABASE_HOST
+              value: check-db:5432
+            # Rewritten: a URL with the Service's short name and a port.
+            - name: SELF_URL
+              value: http://check-app:8080/
+            # Rewritten: the long form, with no scheme, becomes a host.
+            - name: APP_HOST
+              value: check-app.check.svc.cluster.local
+            # A list: the Service is in it, and the value is not one address.
+            - name: PEERS
+              value: http://check-app:8080,http://check-db:5432
+          readinessProbe:
+            httpGet: {path: /ready, port: http}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: check-app
+spec:
+  selector: {app: app}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

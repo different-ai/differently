@@ -25,6 +25,7 @@ stacks:
 ```text
 $ differently diff
 + stack/notes
+    runs on: cluster (rule 4 would choose cloud-run, Google Cloud Run, which is not built yet: the target's cluster, as before)
     chart oci://registry.example.com/charts/notes 1.4.2 on kubectl context gke_acme-prod_us-central1_differently, namespace notes
     profile evaluation
     database: mysql 8.4 in a container in the cluster, for trying the application out: one pod, no backups
@@ -128,6 +129,7 @@ you: taking the key out is the act.
 | `version` | The chart version, for an `oci://` chart, or a range such as `^1.4.0` ([automatic updates](updates.md)). A folder's version is its `Chart.yaml`'s. |
 | `updates` | Whether and when the stack updates itself within its range, and who runs the updater. See [automatic updates](updates.md). |
 | `target` | One of the file's `targets`: the stack runs on that target's cluster. |
+| `runsOn` | The [platform](platforms.md): `cluster`, `ecs`, `cloud-run` or `container-apps`, a container service of the target's own cloud. Left out, [the rules](platforms.md#what-the-customer-writes) choose it, and `diff` prints the choice and the rule as `runs on: cluster (rule 1: …)`. Only `cluster` is built: the rules never choose a container service yet, and a stack that names one is refused as not built. |
 | `context` | A kubectl context to use instead of a target, for a cluster Differently did not create. Give one or the other: with both, the chart and a managed need could land on different clusters. |
 | `namespace` | The Kubernetes namespace. The stack's name when left out. |
 | `profile` | `evaluation`, `small` or `production`: the sizes the chart describes. |
@@ -633,6 +635,7 @@ cluster.
 | Templates declared by the chart | The description cannot say which templates the application uses, their images or where each was verified to run. The person installing names one existing template. |
 | Rotating an application's key on a schedule | The key has no expiry. Revoke it on the server and apply: a new one is made. |
 | A snapshot of a database you run or a container | None is taken. |
+| A stack on a container service (`runsOn: ecs`, `cloud-run`, `container-apps`) | Refused as not built yet. [Where a stack runs](platforms.md#status) says how each is being built. |
 | Removing a stack | Taking a stack out of the file removes nothing. `helm uninstall` it yourself; the namespace, the Secret, an in-cluster database's disk and whatever was created on the cloud stay until you delete them. |
 | A credential stored in Differently (`secret:NAME`) for `existing:` and `secrets:` | Refused: the CLI cannot read a stored value back. Use `env:` or `file:`. |
 | An Ingress of a part's own | The description names one Ingress (`ingress.class`). A part with its own Ingress takes its class and certificate from a values file under `files`. |

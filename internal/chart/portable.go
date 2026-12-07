@@ -1,0 +1,939 @@
+package chart
+
+import (
+	"fmt"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/different-ai/differently/internal/platform"
+)
+
+// The portable form of a chart (docs/stacks/platforms.md, "What a chart may
+// contain"): what each rendered object is to a stack, in terms no runtime
+// owns, and whether each platform can run it. A cluster runs whatever Helm
+// renders. A container service runs the objects the design's table lists
+// and refuses the rest, naming the object: nothing is dropped.
+
+// Roles of a rendered object.
+const (
+	// RoleService is a Deployment: an ECS service, a Cloud Run service, a
+	// container app.
+	RoleService = "service"
+	// RoleAddress is a ClusterIP Service: the name the others reach a
+	// service by.
+	RoleAddress = "address"
+	// RoleIngress is an Ingress: the way in from outside.
+	RoleIngress = "ingress"
+	// RoleMigration is the Job a pre-upgrade hook runs: a one-off job run
+	// and waited for before the services change.
+	RoleMigration = "migration"
+	// RoleSchedule is a CronJob.
+	RoleSchedule = "schedule"
+	// RoleConfig is a ConfigMap.
+	RoleConfig = "config"
+	// RoleSecret is a Secret the chart reads: one Differently writes, or one
+	// the chart renders.
+	RoleSecret = "secret"
+	// RolePullSecret is an image pull Secret.
+	RolePullSecret = "pull secret"
+	// RoleVolume is a PersistentVolumeClaim.
+	RoleVolume = "volume"
+	// RoleIdentity is a ServiceAccount: the identity the tasks run as.
+	RoleIdentity = "identity"
+	// RoleTest is a helm test hook, which only `helm test` runs.
+	RoleTest = "test"
+	// RoleClusterOnly is an object only Kubernetes runs.
+	RoleClusterOnly = "cluster only"
+)
+
+// Fit is whether one platform can run an object.
+type Fit struct {
+	Runs bool `json:"runs"`
+	// Why says why it cannot.
+	Why string `json:"why,omitempty"`
+}
+
+// Portable is one render of a chart in portable form.
+type Portable struct {
+	// Namespace is the namespace the chart was rendered for, which its
+	// Services' long addresses carry.
+	Namespace string           `json:"namespace"`
+	Objects   []PortableObject `json:"objects"`
+	// Rewrites are the values that name one of the chart's Services, with
+	// what Cloud Run's address rewrite makes of each. A value with no To
+	// cannot be rewritten, and keeps the chart off Cloud Run.
+	Rewrites []Rewrite `json:"rewrites,omitempty"`
+	// Platforms say, in platform.All's order, whether the whole chart runs
+	// on each.
+	Platforms []PlatformFit `json:"platforms"`
+}
+
+// PlatformFit is whether a chart can run on one platform, and why not.
+type PlatformFit struct {
+	Platform platform.Name `json:"platform"`
+	Runs     bool          `json:"runs"`
+	// Reasons name each object or value the platform cannot run.
+	Reasons []string `json:"reasons,omitempty"`
+	// Notes are worth knowing and do not keep the chart off the platform.
+	Notes []string `json:"notes,omitempty"`
+}
+
+// Fit is the chart's fit on one platform.
+func (p *Portable) Fit(n platform.Name) PlatformFit {
+	for _, f := range p.Platforms {
+		if f.Platform == n {
+			return f
+		}
+	}
+	return PlatformFit{Platform: n}
+}
+
+// PortableObject is one rendered object.
+type PortableObject struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+	Role string `json:"role"`
+	// One of these says what the object holds, by its role.
+	Workload *PortableWorkload `json:"workload,omitempty"`
+	Address  *PortableAddress  `json:"address,omitempty"`
+	Route    *PortableRoute    `json:"route,omitempty"`
+	Data     *PortableData     `json:"data,omitempty"`
+	Volume   *PortableVolume   `json:"volume,omitempty"`
+	// On says whether each platform runs it.
+	On map[platform.Name]Fit `json:"on"`
+}
+
+func (o PortableObject) String() string { return o.Kind + " " + o.Name }
+
+// PortableWorkload is what runs: a service, the migration, a schedule.
+type PortableWorkload struct {
+	// Replicas is the chart's count, nil when it leaves it out.
+	Replicas   *int                `json:"replicas,omitempty"`
+	Hook       string              `json:"hook,omitempty"`
+	Schedule   string              `json:"schedule,omitempty"`
+	Identity   string              `json:"identity,omitempty"`
+	Containers []PortableContainer `json:"containers"`
+	// Init are the containers that run to their end before the others.
+	Init        []PortableContainer `json:"init,omitempty"`
+	PullSecrets []string            `json:"pullSecrets,omitempty"`
+}
+
+// PortableContainer is one container of a workload.
+type PortableContainer struct {
+	Name    string        `json:"name"`
+	Image   string        `json:"image"`
+	Command []string      `json:"command,omitempty"`
+	Args    []string      `json:"args,omitempty"`
+	Ports   []int         `json:"ports,omitempty"`
+	Env     []PortableEnv `json:"env,omitempty"`
+	// EnvFrom are the Secrets and ConfigMaps whose every key becomes a
+	// variable, as "Secret NAME" and "ConfigMap NAME".
+	EnvFrom []string `json:"envFrom,omitempty"`
+	Probes  []string `json:"probes,omitempty"`
+	// CPU and Memory are the requests, as the chart writes them.
+	CPU    string          `json:"cpu,omitempty"`
+	Memory string          `json:"memory,omitempty"`
+	Mounts []PortableMount `json:"mounts,omitempty"`
+}
+
+// PortableEnv is one variable: a value, or one key of a Secret or a
+// ConfigMap, or a field of the pod.
+type PortableEnv struct {
+	Name      string `json:"name"`
+	Value     string `json:"value,omitempty"`
+	Secret    string `json:"secret,omitempty"`
+	ConfigMap string `json:"configMap,omitempty"`
+	Key       string `json:"key,omitempty"`
+	Field     string `json:"field,omitempty"`
+}
+
+// PortableMount is a volume a container mounts.
+type PortableMount struct {
+	Path string `json:"path"`
+	// Source is "PersistentVolumeClaim NAME", "ConfigMap NAME", "Secret
+	// NAME", "emptyDir", "hostPath /path" and the like.
+	Source string `json:"source"`
+}
+
+// PortableAddress is a Service.
+type PortableAddress struct {
+	Type  string         `json:"type"`
+	Ports []PortablePort `json:"ports"`
+	// Workloads are the chart's workloads it sends to.
+	Workloads []string `json:"workloads,omitempty"`
+}
+
+// PortablePort is one port of a Service and the container port it sends
+// to.
+type PortablePort struct {
+	Name   string `json:"name,omitempty"`
+	Port   int    `json:"port"`
+	Target string `json:"target,omitempty"`
+}
+
+// PortableRoute is an Ingress.
+type PortableRoute struct {
+	Paths []PortablePath `json:"paths"`
+	TLS   bool           `json:"tls,omitempty"`
+}
+
+// PortablePath is one rule of an Ingress.
+type PortablePath struct {
+	Host    string `json:"host,omitempty"`
+	Path    string `json:"path,omitempty"`
+	Service string `json:"service"`
+	Port    string `json:"port,omitempty"`
+}
+
+// PortableData is a ConfigMap or a Secret. A Secret's values are never
+// here, only its keys.
+type PortableData struct {
+	Keys []string `json:"keys,omitempty"`
+	// Values are a ConfigMap's.
+	Values map[string]string `json:"values,omitempty"`
+	// Given says Differently writes it: the chart reads it and does not
+	// render it.
+	Given bool `json:"given,omitempty"`
+	// ReadBy are the workloads that read it and how: "Deployment web, as
+	// variables", "Deployment web, as files".
+	ReadBy []string `json:"readBy,omitempty"`
+}
+
+// PortableVolume is a PersistentVolumeClaim.
+type PortableVolume struct {
+	AccessModes []string `json:"accessModes,omitempty"`
+	Size        string   `json:"size,omitempty"`
+	// Block says it is a block device, not a file system.
+	Block  bool     `json:"block,omitempty"`
+	UsedBy []string `json:"usedBy,omitempty"`
+}
+
+// Rewrite is one value that names a Service of the chart.
+type Rewrite struct {
+	// Where is the value's place: "Deployment web, container web, env
+	// API_URL".
+	Where string `json:"where"`
+	Value string `json:"value"`
+	// Service is the Service it names.
+	Service string `json:"service"`
+	// To is the value on Cloud Run, in which {NAME} stands for the host of
+	// that Cloud Run service's internal HTTPS address. "" when the value
+	// names the Service in a form Cloud Run cannot rewrite.
+	To string `json:"to,omitempty"`
+}
+
+// PortableOf reads what `helm template` printed, rendered for namespace,
+// into its portable form.
+func PortableOf(manifests []byte, namespace string) (*Portable, error) {
+	objects, err := parseManifests(manifests)
+	if err != nil {
+		return nil, err
+	}
+	return portable(objects, namespace), nil
+}
+
+// containerPlatforms are the platforms that are not a cluster.
+func containerPlatforms() []platform.Name {
+	var out []platform.Name
+	for _, n := range platform.All {
+		if n != platform.Cluster {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// The API groups Kubernetes itself serves. An object of any other group is
+// a custom resource, which only an operator in a cluster acts on.
+var builtinGroups = map[string]bool{
+	"": true, "apps": true, "batch": true, "networking.k8s.io": true, "policy": true, "autoscaling": true,
+	"rbac.authorization.k8s.io": true, "storage.k8s.io": true, "scheduling.k8s.io": true, "coordination.k8s.io": true,
+	"apiextensions.k8s.io": true, "admissionregistration.k8s.io": true, "discovery.k8s.io": true, "node.k8s.io": true,
+	"certificates.k8s.io": true, "events.k8s.io": true, "flowcontrol.apiserver.k8s.io": true,
+}
+
+func group(apiVersion string) string {
+	g, _, ok := strings.Cut(apiVersion, "/")
+	if !ok {
+		return ""
+	}
+	return g
+}
+
+// builder makes one portable form.
+type builder struct {
+	p         *Portable
+	namespace string
+	objects   []object
+	ws        map[string]*workload // "Kind Name"
+	rendered  map[string]bool      // "Kind Name"
+	// public are the Services an Ingress routes to.
+	public map[string]bool
+	// servedBy are the workloads each Service sends to.
+	servedBy map[string][]string
+}
+
+func portable(objects []object, namespace string) *Portable {
+	b := &builder{p: &Portable{Namespace: namespace, Objects: []PortableObject{}}, namespace: namespace, objects: objects,
+		ws: map[string]*workload{}, rendered: map[string]bool{}, public: map[string]bool{}, servedBy: map[string][]string{}}
+	for _, w := range workloads(objects) {
+		w := w
+		b.ws[w.String()] = &w
+	}
+	for _, o := range objects {
+		b.rendered[o.Kind+" "+o.Name] = true
+	}
+	for _, o := range objects {
+		switch o.Kind {
+		case "Service":
+			b.servedBy[o.Name] = b.selected(asMap(asMap(o.raw["spec"])["selector"]))
+		case "Ingress":
+			for _, path := range routes(o) {
+				b.public[path.Service] = true
+			}
+		}
+	}
+	for _, o := range objects {
+		b.p.Objects = append(b.p.Objects, b.object(o))
+	}
+	b.given()
+	sort.SliceStable(b.p.Objects, func(i, j int) bool {
+		a, c := b.p.Objects[i], b.p.Objects[j]
+		if a.Kind != c.Kind {
+			return a.Kind < c.Kind
+		}
+		return a.Name < c.Name
+	})
+	b.rewrites()
+	b.fits()
+	return b.p
+}
+
+// selected are the chart's workloads whose pods a selector matches.
+func (b *builder) selected(selector map[string]any) []string {
+	if len(selector) == 0 {
+		return nil
+	}
+	var out []string
+	for key, w := range b.ws {
+		if w.Hook != "" || w.Kind == "CronJob" || w.Kind == "Job" {
+			continue
+		}
+		match := true
+		for k, v := range selector {
+			match = match && w.Labels[k] == asString(v)
+		}
+		if match {
+			out = append(out, key)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// runs is an object every platform runs.
+func runs() map[platform.Name]Fit {
+	on := map[platform.Name]Fit{}
+	for _, n := range platform.All {
+		on[n] = Fit{Runs: true}
+	}
+	return on
+}
+
+// only is an object a cluster runs and no container service does.
+func only(why string) map[platform.Name]Fit {
+	on := runs()
+	for _, n := range containerPlatforms() {
+		on[n] = Fit{Why: why}
+	}
+	return on
+}
+
+func (b *builder) object(o object) PortableObject {
+	po := PortableObject{Kind: o.Kind, Name: o.Name}
+	spec := asMap(o.raw["spec"])
+	w := b.ws[o.Kind+" "+o.Name]
+	if w != nil {
+		po.Workload = b.workload(w)
+	}
+	hook := o.Annotations["helm.sh/hook"]
+	switch o.Kind {
+	case "Deployment":
+		po.Role = RoleService
+		if hook != "" {
+			po.Role, po.On = RoleClusterOnly, only("a Deployment run as a Helm hook ("+hook+"), which a container service has no step for")
+			return po
+		}
+		po.On = b.workloadFit(w)
+	case "Job":
+		switch {
+		case hasHook(hook, "test"):
+			po.Role, po.On = RoleTest, runs()
+		case hasHook(hook, "pre-upgrade"):
+			po.Role, po.On = RoleMigration, b.workloadFit(w)
+		case hook != "":
+			po.Role, po.On = RoleClusterOnly, only("a Job run by the Helm hook "+hook+": a container service runs a one-off job only as the migration, before an update (helm.sh/hook: pre-install,pre-upgrade)")
+		default:
+			po.Role, po.On = RoleClusterOnly, only("a Job that is not the migration hook: a container service runs a one-off job only as the migration, before an update (helm.sh/hook: pre-install,pre-upgrade)")
+		}
+	case "Pod":
+		if hasHook(hook, "test") {
+			po.Role, po.On = RoleTest, runs()
+		} else {
+			po.Role, po.On = RoleClusterOnly, only("a bare Pod, which nothing restarts; a container service runs a Deployment's pods")
+		}
+	case "CronJob":
+		po.Role, po.On = RoleSchedule, b.workloadFit(w)
+	case "StatefulSet":
+		po.Role, po.On = RoleClusterOnly, only("a StatefulSet gives each pod a name and a disk of its own, which only Kubernetes does")
+	case "DaemonSet":
+		po.Role, po.On = RoleClusterOnly, only("a DaemonSet runs a pod on every node, and a container service has no nodes")
+	case "Service":
+		po.Role = RoleAddress
+		po.Address = b.address(o)
+		switch {
+		case po.Address.Type != "ClusterIP":
+			po.Role, po.On = RoleClusterOnly, only(fmt.Sprintf("a Service of type %s; on a container service the way in is an Ingress, and a Service is a ClusterIP name", po.Address.Type))
+		case asString(spec["clusterIP"]) == "None":
+			po.Role, po.On = RoleClusterOnly, only("a headless Service (clusterIP: None) names each pod, which only Kubernetes does")
+		default:
+			po.On = b.addressFit(o.Name, po.Address)
+		}
+	case "Ingress":
+		po.Role = RoleIngress
+		po.Route = &PortableRoute{Paths: routes(o), TLS: len(asList(spec["tls"])) > 0}
+		po.On = runs()
+		for _, path := range po.Route.Paths {
+			if path.Service == "" || !b.rendered["Service "+path.Service] {
+				what := "a backend that is not a Service"
+				if path.Service != "" {
+					what = "Service " + path.Service + ", which the chart does not render"
+				}
+				po.On = only(fmt.Sprintf("routes %s to %s; a container service routes only to the chart's own Services", orSlash(path.Host+path.Path), what))
+				break
+			}
+		}
+	case "ConfigMap":
+		po.Role = RoleConfig
+		data := &PortableData{Values: map[string]string{}}
+		for k, v := range asMap(o.raw["data"]) {
+			data.Values[k] = asString(v)
+		}
+		data.Keys = sortedKeys(data.Values)
+		if len(data.Values) == 0 {
+			data.Values = nil
+		}
+		for k := range asMap(o.raw["binaryData"]) {
+			data.Keys = append(data.Keys, k)
+		}
+		data.ReadBy = b.readers("configMap", o.Name)
+		po.Data, po.On = data, b.dataFit(data)
+	case "Secret":
+		po.Role = RoleSecret
+		switch asString(o.raw["type"]) {
+		case "kubernetes.io/dockerconfigjson", "kubernetes.io/dockercfg":
+			po.Role = RolePullSecret
+		case "kubernetes.io/service-account-token":
+			po.Role, po.Data, po.On = RoleClusterOnly, &PortableData{Keys: secretKeys(o)}, only("a service account token, for calling the Kubernetes API")
+			return po
+		}
+		data := &PortableData{Keys: secretKeys(o), ReadBy: b.readers("secret", o.Name)}
+		po.Data, po.On = data, b.dataFit(data)
+	case "PersistentVolumeClaim":
+		po.Role = RoleVolume
+		v := &PortableVolume{AccessModes: asStrings(spec["accessModes"]), Size: asString(asMap(asMap(spec["resources"])["requests"])["storage"]),
+			Block: asString(spec["volumeMode"]) == "Block", UsedBy: b.claimUsers(o.Name)}
+		po.Volume, po.On = v, b.volumeFit(v)
+	case "ServiceAccount":
+		po.Role, po.On = RoleIdentity, runs()
+	case "CustomResourceDefinition":
+		po.Role, po.On = RoleClusterOnly, only("a CustomResourceDefinition adds a kind to the Kubernetes API")
+	case "NetworkPolicy":
+		po.Role, po.On = RoleClusterOnly, only("a NetworkPolicy the chart ships itself; a stack's outbound rules are its egress, set in the setup file")
+	case "Role", "ClusterRole", "RoleBinding", "ClusterRoleBinding":
+		po.Role, po.On = RoleClusterOnly, only(fmt.Sprintf("a %s lets the application call the Kubernetes API", o.Kind))
+	default:
+		po.Role = RoleClusterOnly
+		if g := group(o.APIVersion); !builtinGroups[g] {
+			po.On = only(fmt.Sprintf("a custom resource (%s), which only an operator in a cluster acts on", o.APIVersion))
+		} else {
+			po.On = only(fmt.Sprintf("Differently has no translation of %s for a container service", o.Kind))
+		}
+	}
+	return po
+}
+
+func orSlash(s string) string {
+	if s == "" {
+		return "/"
+	}
+	return s
+}
+
+// given are the Secrets and ConfigMaps the workloads read and the chart does
+// not render: the stack's own Secrets, which Differently writes.
+func (b *builder) given() {
+	seen := map[string]bool{}
+	for _, key := range sortedKeys(b.ws) {
+		w := b.ws[key]
+		for _, name := range w.secrets() {
+			if !b.rendered["Secret "+name] && !seen[name] {
+				seen[name] = true
+				data := &PortableData{Given: true, ReadBy: b.readers("secret", name)}
+				for _, other := range b.ws {
+					for _, c := range other.all() {
+						for _, r := range c.Refs {
+							if r.Secret == name && !contains(data.Keys, r.Key) {
+								data.Keys = append(data.Keys, r.Key)
+							}
+						}
+					}
+				}
+				sort.Strings(data.Keys)
+				b.p.Objects = append(b.p.Objects, PortableObject{Kind: "Secret", Name: name, Role: RoleSecret, Data: data, On: b.dataFit(data)})
+			}
+		}
+		for _, name := range w.PullSecrets {
+			if !b.rendered["Secret "+name] && !seen[name] {
+				seen[name] = true
+				b.p.Objects = append(b.p.Objects, PortableObject{Kind: "Secret", Name: name, Role: RolePullSecret, Data: &PortableData{Given: true, ReadBy: b.readers("pull", name)}, On: runs()})
+			}
+		}
+	}
+}
+
+// readers are the workloads that read a Secret, a ConfigMap or an image
+// pull Secret, and how.
+func (b *builder) readers(kind, name string) []string {
+	var out []string
+	for _, key := range sortedKeys(b.ws) {
+		w := b.ws[key]
+		vars, files := false, false
+		for _, c := range w.all() {
+			switch kind {
+			case "secret":
+				vars = vars || contains(c.EnvFrom, name) || slices.ContainsFunc(c.Refs, func(r secretRef) bool { return r.Secret == name })
+			case "configMap":
+				vars = vars || contains(c.ConfigFrom, name) || slices.ContainsFunc(c.Env, func(e envVar) bool { return e.ConfigMap == name })
+			}
+		}
+		for _, v := range w.PodVolumes {
+			files = files || (v.Kind == kind && v.Ref == name) || contains(v.Sources, kind+" "+name)
+		}
+		if kind == "pull" && contains(w.PullSecrets, name) {
+			out = append(out, key+", to pull its images")
+		}
+		if vars {
+			out = append(out, key+", as variables")
+		}
+		if files {
+			out = append(out, key+", as files")
+		}
+	}
+	return out
+}
+
+func (b *builder) claimUsers(claim string) []string {
+	var out []string
+	for _, key := range sortedKeys(b.ws) {
+		for _, v := range b.ws[key].PodVolumes {
+			if v.Kind == "persistentVolumeClaim" && v.Ref == claim {
+				out = append(out, key)
+				break
+			}
+		}
+	}
+	return out
+}
+
+func (b *builder) workload(w *workload) *PortableWorkload {
+	pw := &PortableWorkload{Replicas: w.Replicas, Hook: w.Hook, Schedule: w.Schedule, Identity: w.Identity, PullSecrets: w.PullSecrets}
+	sources := map[string]string{}
+	for _, v := range w.PodVolumes {
+		switch v.Kind {
+		case "secret":
+			sources[v.Name] = "Secret " + v.Ref
+		case "configMap":
+			sources[v.Name] = "ConfigMap " + v.Ref
+		case "persistentVolumeClaim":
+			sources[v.Name] = "PersistentVolumeClaim " + v.Ref
+		case "hostPath":
+			sources[v.Name] = "hostPath " + v.Ref
+		case "projected":
+			what := append([]string{}, v.Sources...)
+			if v.Token {
+				what = append(what, "serviceAccountToken")
+			}
+			sources[v.Name] = "projected " + strings.Join(what, ", ")
+		default:
+			sources[v.Name] = v.Kind
+		}
+	}
+	convert := func(cs []container) []PortableContainer {
+		var out []PortableContainer
+		for _, c := range cs {
+			pc := PortableContainer{Name: c.Name, Image: c.Image, Command: c.Command, Args: c.Args, Probes: c.Probes, CPU: c.CPU, Memory: c.Memory}
+			for _, p := range c.Ports {
+				pc.Ports = append(pc.Ports, p.Port)
+			}
+			for _, e := range c.Env {
+				pc.Env = append(pc.Env, PortableEnv{Name: e.Name, Value: e.Value, Secret: e.Secret, ConfigMap: e.ConfigMap, Key: e.Key, Field: e.Field})
+			}
+			for _, s := range c.EnvFrom {
+				pc.EnvFrom = append(pc.EnvFrom, "Secret "+s)
+			}
+			for _, s := range c.ConfigFrom {
+				pc.EnvFrom = append(pc.EnvFrom, "ConfigMap "+s)
+			}
+			for _, m := range c.Mounts {
+				pc.Mounts = append(pc.Mounts, PortableMount{Path: m.Path, Source: sources[m.Volume]})
+			}
+			out = append(out, pc)
+		}
+		return out
+	}
+	pw.Containers, pw.Init = convert(w.Containers), convert(w.Init)
+	if pw.Containers == nil {
+		pw.Containers = []PortableContainer{}
+	}
+	return pw
+}
+
+// workloadFit is what keeps a Deployment, the migration or a CronJob off a
+// container service.
+func (b *builder) workloadFit(w *workload) map[platform.Name]Fit {
+	on := runs()
+	if w == nil {
+		return on
+	}
+	refuse := func(why string, platforms ...platform.Name) {
+		if len(platforms) == 0 {
+			platforms = containerPlatforms()
+		}
+		for _, n := range platforms {
+			if on[n].Runs {
+				on[n] = Fit{Why: why}
+			}
+		}
+	}
+	if len(w.Host) > 0 {
+		refuse(fmt.Sprintf("shares the node's %s, and a container service has no node to share", strings.Join(w.Host, ", ")))
+	}
+	for _, c := range w.all() {
+		if c.Privileged {
+			refuse(fmt.Sprintf("container %s asks for the node's privileges", c.Name))
+		}
+		for _, e := range c.Env {
+			if e.Field != "" {
+				refuse(fmt.Sprintf("container %s takes %s from the pod's own field %s, which a container service does not have", c.Name, e.Name, e.Field))
+			}
+		}
+	}
+	for _, v := range w.PodVolumes {
+		switch v.Kind {
+		case "hostPath":
+			refuse(fmt.Sprintf("mounts the node's path %s", v.Ref))
+		case "configMap":
+			refuse(fmt.Sprintf("mounts ConfigMap %s as files, which a container service does not take for now: give its keys as variables", v.Ref))
+		case "secret":
+			refuse(fmt.Sprintf("mounts Secret %s as files, which a container service does not take for now: give its keys as variables", v.Ref))
+		case "projected":
+			if v.Token {
+				refuse("mounts a service account token, for calling the Kubernetes API")
+			} else {
+				refuse(fmt.Sprintf("mounts %s as files, which a container service does not take for now: give its keys as variables", strings.Join(v.Sources, ", ")))
+			}
+		case "persistentVolumeClaim", "emptyDir":
+		default:
+			refuse(fmt.Sprintf("mounts a %s volume, which Differently has no translation of", v.Kind))
+		}
+	}
+	if len(w.Init) > 0 {
+		var names []string
+		for _, c := range w.Init {
+			names = append(names, c.Name)
+		}
+		refuse(fmt.Sprintf("has init containers (%s) that must finish before the others start, and Cloud Run cannot order containers that way", strings.Join(names, ", ")), platform.CloudRun)
+	}
+	if w.Kind == "Deployment" {
+		var listening []string
+		for _, c := range w.Containers {
+			if len(c.Ports) > 0 {
+				listening = append(listening, c.Name)
+			}
+		}
+		if len(listening) > 1 {
+			why := fmt.Sprintf("has %d containers that listen (%s), and %%s sends requests to one container of each service", len(listening), strings.Join(listening, ", "))
+			refuse(fmt.Sprintf(why, "Cloud Run"), platform.CloudRun)
+			refuse(fmt.Sprintf(why, "Container Apps"), platform.ContainerApps)
+		}
+	}
+	return on
+}
+
+func (b *builder) address(o object) *PortableAddress {
+	spec := asMap(o.raw["spec"])
+	a := &PortableAddress{Type: asString(spec["type"]), Workloads: b.servedBy[o.Name]}
+	if a.Type == "" {
+		a.Type = "ClusterIP"
+	}
+	for _, p := range asList(spec["ports"]) {
+		pm := asMap(p)
+		n, _ := asInt(pm["port"])
+		a.Ports = append(a.Ports, PortablePort{Name: asString(pm["name"]), Port: n, Target: asString(pm["targetPort"])})
+	}
+	return a
+}
+
+func (b *builder) addressFit(name string, a *PortableAddress) map[platform.Name]Fit {
+	on := runs()
+	if len(a.Ports) > 1 {
+		on[platform.CloudRun] = Fit{Why: fmt.Sprintf("has %d ports, and a Cloud Run service takes requests on one", len(a.Ports))}
+	}
+	return on
+}
+
+func (b *builder) dataFit(d *PortableData) map[platform.Name]Fit {
+	for _, r := range d.ReadBy {
+		if strings.HasSuffix(r, ", as files") {
+			return only(fmt.Sprintf("%s reads it as files, which a container service does not take for now: give its keys as variables", strings.TrimSuffix(r, ", as files")))
+		}
+	}
+	return runs()
+}
+
+func (b *builder) volumeFit(v *PortableVolume) map[platform.Name]Fit {
+	if v.Block {
+		return only("a block device (volumeMode: Block); a container service mounts file systems only")
+	}
+	if contains(v.AccessModes, "ReadWriteMany") {
+		return runs()
+	}
+	pods := 0
+	for _, user := range v.UsedBy {
+		w := b.ws[user]
+		switch {
+		case w == nil:
+		case w.Replicas != nil:
+			pods += *w.Replicas
+		default:
+			pods++
+		}
+	}
+	if len(v.UsedBy) > 1 || pods > 1 {
+		return only(fmt.Sprintf("is %s and used by %s; on a container service a volume is shared by every task, so it must be ReadWriteMany or used by one pod", strings.Join(v.AccessModes, ", "), strings.Join(v.UsedBy, ", ")))
+	}
+	return runs()
+}
+
+// routes are an Ingress's rules.
+func routes(o object) []PortablePath {
+	spec := asMap(o.raw["spec"])
+	var out []PortablePath
+	if d := asMap(spec["defaultBackend"]); d != nil {
+		s := asMap(d["service"])
+		out = append(out, PortablePath{Service: asString(s["name"]), Port: portName(asMap(s["port"]))})
+	}
+	for _, r := range asList(spec["rules"]) {
+		rule := asMap(r)
+		host := asString(rule["host"])
+		for _, p := range asList(asMap(rule["http"])["paths"]) {
+			pm := asMap(p)
+			s := asMap(asMap(pm["backend"])["service"])
+			out = append(out, PortablePath{Host: host, Path: asString(pm["path"]), Service: asString(s["name"]), Port: portName(asMap(s["port"]))})
+		}
+	}
+	return out
+}
+
+func portName(p map[string]any) string {
+	if n := asString(p["name"]); n != "" {
+		return n
+	}
+	return asString(p["number"])
+}
+
+// --- Cloud Run's address rewrite.
+//
+// Cloud Run has no names between services: each has an internal HTTPS
+// address of its own. A value that is an address of one of the chart's
+// Services, as scheme://NAME:PORT, NAME.NAMESPACE or
+// NAME.NAMESPACE.svc.cluster.local, becomes that service's address with
+// the port dropped. A value that mentions a Service any other way keeps the
+// chart off Cloud Run, and the value is named.
+
+// hostToken finds the host names in a value.
+var hostToken = regexp.MustCompile(`[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*`)
+
+// urlForm is a value that is one URL: scheme, host, optional port and path.
+var urlForm = regexp.MustCompile(`^([a-z][a-z0-9+.-]*)://([A-Za-z0-9.-]+)(?::([0-9]+))?(/.*)?$`)
+
+// hostForm is a value that is one host, with an optional port.
+var hostForm = regexp.MustCompile(`^([A-Za-z0-9.-]+)(?::([0-9]+))?$`)
+
+// portNext is a port right after a host.
+var portNext = regexp.MustCompile(`^:[0-9]`)
+
+// rewriteSchemes are the schemes Cloud Run serves, and what each becomes.
+var rewriteSchemes = map[string]string{"http": "https", "https": "https", "ws": "wss", "wss": "wss"}
+
+// serviceOf says which Service a host names, and whether the host is one
+// of the long forms: NAME.NAMESPACE, NAME.NAMESPACE.svc or
+// NAME.NAMESPACE.svc.cluster.local.
+func (b *builder) serviceOf(host string, services map[string]bool) (name string, long bool) {
+	h := strings.ToLower(host)
+	if services[h] {
+		return h, false
+	}
+	for _, suffix := range []string{".svc.cluster.local", ".svc", ""} {
+		if rest, ok := strings.CutSuffix(h, "."+b.namespace+suffix); ok && services[rest] {
+			return rest, true
+		}
+	}
+	return "", false
+}
+
+// mentions are the Services a value names as a host: a long form anywhere,
+// or the short name after a scheme or an @, before a port, or as the whole
+// value.
+func (b *builder) mentions(value string, services map[string]bool) []string {
+	var out []string
+	for _, loc := range hostToken.FindAllStringIndex(value, -1) {
+		host := value[loc[0]:loc[1]]
+		name, long := b.serviceOf(host, services)
+		if name == "" {
+			continue
+		}
+		before, after := value[:loc[0]], value[loc[1]:]
+		short := strings.HasSuffix(before, "//") || strings.HasSuffix(before, "@") || portNext.MatchString(after) || (before == "" && after == "")
+		if (long || short) && !contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// rewrite is what Cloud Run makes of a value that names service: the new
+// value, or "" when it cannot be rewritten.
+func (b *builder) rewrite(value, service string, services map[string]bool) string {
+	if m := urlForm.FindStringSubmatch(value); m != nil {
+		scheme, ok := rewriteSchemes[strings.ToLower(m[1])]
+		if name, _ := b.serviceOf(m[2], services); ok && name == service {
+			return scheme + "://{" + service + "}" + m[4]
+		}
+		return ""
+	}
+	if m := hostForm.FindStringSubmatch(value); m != nil {
+		if name, long := b.serviceOf(m[1], services); long && name == service {
+			return "{" + service + "}"
+		}
+	}
+	return ""
+}
+
+// values are every value of the chart a Service's address may be in, with
+// where each is.
+func (b *builder) values() [][2]string {
+	var out [][2]string
+	for _, o := range b.objects {
+		switch o.Kind {
+		case "ConfigMap":
+			data := asMap(o.raw["data"])
+			for _, k := range sortedKeys(data) {
+				out = append(out, [2]string{fmt.Sprintf("ConfigMap %s, key %s", o.Name, k), asString(data[k])})
+			}
+		}
+		w := b.ws[o.Kind+" "+o.Name]
+		if w == nil {
+			continue
+		}
+		for _, c := range w.all() {
+			at := fmt.Sprintf("%s, container %s", w, c.Name)
+			for _, e := range c.Env {
+				if e.Value != "" {
+					out = append(out, [2]string{at + ", env " + e.Name, e.Value})
+				}
+			}
+			for i, a := range c.Command {
+				out = append(out, [2]string{fmt.Sprintf("%s, command[%d]", at, i), a})
+			}
+			for i, a := range c.Args {
+				out = append(out, [2]string{fmt.Sprintf("%s, args[%d]", at, i), a})
+			}
+		}
+	}
+	return out
+}
+
+func (b *builder) rewrites() {
+	services := map[string]bool{}
+	for _, o := range b.p.Objects {
+		if o.Kind == "Service" {
+			services[strings.ToLower(o.Name)] = true
+		}
+	}
+	if len(services) == 0 {
+		return
+	}
+	for _, v := range b.values() {
+		for _, name := range b.mentions(v[1], services) {
+			b.p.Rewrites = append(b.p.Rewrites, Rewrite{Where: v[0], Value: v[1], Service: name, To: b.rewrite(v[1], name, services)})
+		}
+	}
+	sort.SliceStable(b.p.Rewrites, func(i, j int) bool { return b.p.Rewrites[i].Where < b.p.Rewrites[j].Where })
+}
+
+// fits sums each platform up: every object it cannot run, and for Cloud
+// Run every value it cannot rewrite.
+func (b *builder) fits() {
+	for _, n := range platform.All {
+		f := PlatformFit{Platform: n, Runs: true}
+		for _, o := range b.p.Objects {
+			if fit := o.On[n]; !fit.Runs {
+				f.Reasons = append(f.Reasons, o.String()+": "+fit.Why)
+			}
+		}
+		if n == platform.CloudRun {
+			for _, r := range b.p.Rewrites {
+				if r.To == "" {
+					f.Reasons = append(f.Reasons, fmt.Sprintf("%s: %q names Service %s in a form Cloud Run cannot rewrite; write it as scheme://%s:PORT or %s.%s.svc.cluster.local", r.Where, r.Value, r.Service, r.Service, r.Service, b.namespace))
+				}
+			}
+		}
+		if n == platform.ECS {
+			f.Notes = b.ecsNotes()
+		}
+		f.Runs = len(f.Reasons) == 0
+		b.p.Platforms = append(b.p.Platforms, f)
+	}
+}
+
+// ecsNotes: on ECS a service no load balancer reaches is checked by a
+// container health check, which runs a program in the image. An HTTP probe
+// has none to run, so its readiness falls back to the task staying up.
+func (b *builder) ecsNotes() []string {
+	var notes []string
+	for _, key := range sortedKeys(b.ws) {
+		w := b.ws[key]
+		if w.Kind != "Deployment" || w.Hook != "" {
+			continue
+		}
+		public := false
+		for service, served := range b.servedBy {
+			public = public || (b.public[service] && contains(served, key))
+		}
+		if public {
+			continue
+		}
+		for _, c := range w.Containers {
+			for _, p := range c.Probes {
+				if strings.HasPrefix(p, "readiness http ") {
+					notes = append(notes, fmt.Sprintf("%s, container %s: no Ingress reaches it, so on ECS its HTTP readiness probe becomes a container health check, which needs a program in the image to run; the chart gives none, so readiness falls back to the task staying up", key, c.Name))
+				}
+			}
+		}
+	}
+	return notes
+}

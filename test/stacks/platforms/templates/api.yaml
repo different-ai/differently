@@ -1,0 +1,53 @@
+{{/* The API: public, reads the database, and calls the worker. */}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-api
+  labels:
+    {{- include "platforms.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: api
+  template:
+    metadata:
+      labels:
+        {{- include "platforms.labels" . | nindent 8 }}
+        app.kubernetes.io/component: api
+    spec:
+      {{- include "platforms.pullSecrets" . | nindent 6 }}
+      containers:
+        - name: api
+          image: {{ include "platforms.image" . | quote }}
+          args: [api]
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: PUBLIC_URL
+              value: {{ .Values.apiPublicUrl | quote }}
+            - name: WORKER_URL
+              value: "http://{{ .Release.Name }}-worker:9000"
+            {{- include "platforms.secretEnv" (list . "DATABASE_URL") | nindent 12 }}
+          resources:
+            requests: {cpu: 500m, memory: 512Mi}
+          readinessProbe:
+            httpGet: {path: /ready, port: http}
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            failureThreshold: 30
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-api
+spec:
+  selector:
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: api
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

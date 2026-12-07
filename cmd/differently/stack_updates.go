@@ -246,18 +246,18 @@ func registryVersions(ctx context.Context, s chart.Stack) ([]string, error) {
 // change never brings a new version with it, or else the newest the range
 // allows. The digest is the signed feed's for that version, "" when no
 // feed is trusted.
-func resolveStackRange(ctx context.Context, m *manifest.Manifest, name string, s chart.Stack) (version, digest, line string, err error) {
+func resolveStackRange(ctx context.Context, m *manifest.Manifest, name string, s chart.Stack, p stackPlatform, locate func() (stackPlace, error)) (version, digest, line string, err error) {
 	r, err := chart.ParseRange(s.Version)
 	if err != nil {
 		return "", "", "", fmt.Errorf("version: %w", err)
 	}
-	kube, _, err := stackKube(ctx, m, s)
+	at, err := locate()
 	if err != nil {
 		return "", "", "", err
 	}
-	ns := stackNamespace(name, s)
+	kube, ns := at.Kube, at.Namespace
 	installed := ""
-	if rel, err := helmRelease(ctx, kube, ns, name, ""); err != nil {
+	if rel, err := p.Installed(ctx, at, ""); err != nil {
 		return "", "", "", err
 	} else if rel != nil {
 		installed = rel.version
