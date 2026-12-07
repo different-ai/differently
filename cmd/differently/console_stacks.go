@@ -18,6 +18,7 @@ import (
 
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/manifest"
+	"github.com/different-ai/differently/internal/platform"
 )
 
 // Stacks in the local console. The page shows the stacks of the open setup
@@ -322,7 +323,7 @@ func (c *chartStackEngine) stackProblems(ctx context.Context, f *consoleStackFil
 	if r.desc == nil {
 		return nil
 	}
-	problems, _ := stackProblems(r.desc.Plan(e.Name, s), s, r.root)
+	problems, _ := stackProblems(r.desc.Plan(e.Name, s, platform.Cluster), s, r.root)
 	return problems
 }
 

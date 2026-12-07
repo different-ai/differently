@@ -451,5 +451,6 @@ func moreValidateCases() map[string]Request {
 		}
 	}
 	cases["mysql azure in a delegated subnet"] = azureDelegated()
+	cases["mysql and redis on ecs"] = onECS()
 	return cases
 }

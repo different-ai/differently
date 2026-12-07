@@ -372,7 +372,7 @@ func (c *gcsBucketCloud) Run(ctx context.Context, cmd needs.Command) ([]byte, []
 		return []byte(`{"resource_changes":[
 			{"address":"google_storage_bucket.files","mode":"managed","type":"google_storage_bucket","name":"files","change":{"actions":["create"],"after":{"name":"acme-prod-notes-files-acme-prod-1234"}}},
 			{"address":"google_service_account.differently_application","mode":"managed","type":"google_service_account","name":"differently_application","change":{"actions":["create"],"after":{"account_id":"dfy-app-0a1b2c3d4e5f"}}}]}`), nil, nil
-	case has("tofu output -json") && applied && !strings.Contains(cmd.Dir, "differently-cluster-outputs-"):
+	case has("tofu output -json") && applied && !strings.Contains(cmd.Dir, "differently-target-outputs-"):
 		note()
 		return []byte(`{"differently_tool":{"value":"tofu"},"files":{"value":{"bucket":"acme-prod-notes-files-acme-prod-1234","region":"europe-west1","endpoint":"https://storage.googleapis.com","user":"` + gcsAccount + `"}}}`), nil, nil
 	case has("storage hmac list"):

@@ -12,6 +12,7 @@ import (
 
 	"github.com/different-ai/differently/internal/auth"
 	"github.com/different-ai/differently/internal/chart"
+	"github.com/different-ai/differently/internal/platform"
 	"github.com/different-ai/differently/pkg/api"
 	"github.com/different-ai/differently/pkg/client"
 )
@@ -41,8 +42,9 @@ const applicationsOrg = "applications"
 type stackServer struct {
 	c *client.Client
 	// pools and templates are the ones the setup file names: apply makes
-	// them before it deploys a stack.
-	pools, templates map[string]bool
+	// them before it deploys a stack. pools gives each one's adapter.
+	pools     map[string]string
+	templates map[string]bool
 }
 
 // sandboxNeed is one sandboxes need and what the server has for it.
@@ -66,6 +68,9 @@ type stackSandboxes struct {
 	recorded map[string]string
 	// revoke are the needs the stack no longer has, with the key each left.
 	revoke map[string]string
+	// pools are the installation's pools as diff names them, "name
+	// (adapter)": where the installation's policy may place the sandboxes.
+	pools []string
 }
 
 func sandboxKeyName(stack, need string) string { return "stack-" + stack + "-" + need }
@@ -142,15 +147,40 @@ func readSandboxes(ctx context.Context, srv *stackServer, w *stackWork, secrets 
 
 	var problems []string
 	bad := func(format string, a ...any) { problems = append(problems, fmt.Sprintf(format, a...)) }
-	if len(pools.Items) == 0 && len(srv.pools) == 0 {
+	// Where the stack runs says what can serve its sandboxes: off a
+	// cluster, OpenSandbox has nowhere beside it to run.
+	runsOn := platform.Cluster
+	if w.platform != nil {
+		runsOn = w.platform.Name()
+	}
+	seen := map[string]bool{}
+	for _, p := range pools.Items {
+		seen[p.Name] = true
+		sb.pools = append(sb.pools, fmt.Sprintf("%s (%s)", p.Name, p.Adapter))
+	}
+	for _, name := range sortedKeysOf(srv.pools) {
+		if !seen[name] {
+			sb.pools = append(sb.pools, fmt.Sprintf("%s (%s, registered by this apply)", name, srv.pools[name]))
+		}
+	}
+	sort.Strings(sb.pools)
+	switch {
+	case len(sb.pools) > 0:
+	case runsOn == platform.Cluster:
 		bad("needs.%s: this installation has no pool, so the application could not be given a sandbox. Add one first: `differently cloud apply` installs OpenSandbox on a target's cluster and registers it, and `pools` in this file registers one that is already running", sb.needs[0].name)
+	default:
+		bad("needs.%s: this installation has no pool, so the application could not be given a sandbox. The stack runs on %s, with no cluster beside it for OpenSandbox: register a pool under `pools` that runs elsewhere (a Daytona or Freestyle account, a machine of your own with devhost, or another installation with remote), or give a target a cluster with runtime.openSandbox", sb.needs[0].name, runsOn.Title())
 	}
 	for _, need := range sb.needs {
 		if need.url == "" {
 			need.url = strings.TrimRight(c.BaseURL, "/")
 		}
 		if isLoopbackURL(need.url) {
-			bad("needs.%s.url: this installation is reached at %s from here, which a pod in the cluster cannot open. Say the address the application's pods use, such as https://differently.acme.com", need.name, need.url)
+			reader := "a pod in the cluster"
+			if runsOn != platform.Cluster {
+				reader = "the application on " + runsOn.Title()
+			}
+			bad("needs.%s.url: this installation is reached at %s from here, which %s cannot open. Say the address the application uses, such as https://differently.acme.com", need.name, need.url, reader)
 		}
 		wantsTemplate := false
 		for _, v := range w.dep.Values {
@@ -240,7 +270,11 @@ func (sb *stackSandboxes) words(name string) string {
 	if n.template != "" {
 		template = ", template " + n.template
 	}
-	return fmt.Sprintf("sandboxes from this installation at %s: %s; a key for that project alone (%s), made once and kept in the Secret%s", n.url, project, n.keyName, template)
+	pools := ""
+	if len(sb.pools) > 0 {
+		pools = "; placed by the installation's policy in one of its pools: " + strings.Join(sb.pools, ", ")
+	}
+	return fmt.Sprintf("sandboxes from this installation at %s: %s; a key for that project alone (%s), made once and kept in the Secret%s%s", n.url, project, n.keyName, template, pools)
 }
 
 // changes are what apply would do for the needs of a stack that is

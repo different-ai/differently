@@ -17,6 +17,7 @@ import (
 
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/manifest"
+	"github.com/different-ai/differently/internal/platform"
 	"github.com/different-ai/differently/internal/store/lockfile"
 )
 
@@ -664,7 +665,7 @@ func TestTheOpenWorkExampleReadsTheSameOnThePageAndInDiff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep := d.Plan("openwork", m.Stacks["openwork"])
+	dep := d.Plan("openwork", m.Stacks["openwork"], platform.Cluster)
 	if len(s.Needs) != len(dep.Needs) || len(s.Needs) != 3 {
 		t.Fatalf("the page has %d needs, the planner %d", len(s.Needs), len(dep.Needs))
 	}

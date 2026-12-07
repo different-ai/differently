@@ -1002,7 +1002,7 @@ func (e *Engine) Fingerprint(req Request) (string, error) {
 		return "", nil
 	}
 	if res.Managed() {
-		if err := checkNetwork(req); err != nil {
+		if err := checkNetwork(req, res); err != nil {
 			return "", err
 		}
 	}

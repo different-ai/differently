@@ -624,9 +624,15 @@ the cloud keeps it (Secrets Manager, Secret Manager), and writes the
 connection into the stack's Secret. The password is never in the setup
 file, the generated files, a chart value or the output.
 
-The database joins the cluster's own network, so the target's cluster must
-exist first (`differently cloud apply`). `diff` reads that network from the
-cloud:
+The database joins the target's network, which `differently cloud apply`
+creates and records in the target's state, with a cluster or without one,
+so the target is applied first. `diff` reads it from that state: on AWS
+the VPC, its private subnets and, on a cluster, the nodes' security
+groups, each let in on the database's port; on ECS a security group the
+needs make for the stack instead, which ECS gives to every task
+([the network](platforms.md#the-network)). A target without a cluster
+that has not been applied is refused, saying to apply it. A cluster that
+`cloud apply` did not make is read from the cloud:
 
 | Cloud | What is read | With |
 |---|---|---|

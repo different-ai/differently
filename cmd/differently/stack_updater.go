@@ -320,10 +320,10 @@ func workloadFacts(ctx context.Context, n *stackNeeds, namespace, serviceAccount
 	switch t.Cloud {
 	case "aws":
 		u.Cluster = cluster
-		if out != nil && out.EKS != nil {
+		if out != nil && out.AWS != nil {
 			// differently cloud apply installs the Pod Identity agent.
-			if out.EKS.Cluster.Name != "" {
-				u.Cluster = out.EKS.Cluster.Name
+			if out.AWS.Cluster.Name != "" {
+				u.Cluster = out.AWS.Cluster.Name
 			}
 			return u, "", nil
 		}
@@ -338,8 +338,8 @@ func workloadFacts(ctx context.Context, n *stackNeeds, namespace, serviceAccount
 			return nil, fmt.Sprintf("the eks-pod-identity-agent add-on of the EKS cluster %s is %s, not ACTIVE", cluster, status), nil
 		}
 	case "gcp":
-		if out != nil && out.GKE != nil && out.GKE.Cluster.WorkloadPool != "" {
-			u.Pool = out.GKE.Cluster.WorkloadPool
+		if out != nil && out.GCP != nil && out.GCP.Cluster.WorkloadPool != "" {
+			u.Pool = out.GCP.Cluster.WorkloadPool
 			return u, "", nil
 		}
 		raw, err := toolRun(ctx, "gcloud", "container", "clusters", "describe", cluster, "--location="+t.Location, "--project="+t.Account, "--format=value(workloadIdentityConfig.workloadPool)")
@@ -350,8 +350,8 @@ func workloadFacts(ctx context.Context, n *stackNeeds, namespace, serviceAccount
 			return nil, fmt.Sprintf("the GKE cluster %s has Workload Identity Federation for GKE off; turn it on with gcloud container clusters update %s --location=%s --workload-pool=%s.svc.id.goog, and its node pools' GKE metadata server with --workload-metadata=GKE_METADATA", cluster, cluster, t.Location, t.Account), nil
 		}
 	case "azure":
-		if out != nil && out.AKS != nil && out.AKS.Cluster.OIDCIssuerURL != "" {
-			u.Issuer = out.AKS.Cluster.OIDCIssuerURL
+		if out != nil && out.Azure != nil && out.Azure.Cluster.OIDCIssuerURL != "" {
+			u.Issuer = out.Azure.Cluster.OIDCIssuerURL
 			return u, "", nil
 		}
 		raw, err := toolRun(ctx, "az", "aks", "show", "--name", cluster, "--resource-group", t.ResourceGroup, "--subscription", t.Account,

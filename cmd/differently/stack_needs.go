@@ -50,10 +50,11 @@ type stackNeeds struct {
 	// the stack identity, "" when it does or there is none to take: a
 	// cluster with the cloud's workload identity off.
 	unfederated string
-	// What the cluster's own state said about it, nil when it was not made
-	// by differently cloud apply; and the target and cluster as the file
-	// names them. The updater's identity is made from them.
-	clusterOut  *infraClusterOutputs
+	// What the target's state said about its cluster, nil when it has none
+	// or it was not made by differently cloud apply; and the target and
+	// cluster as the file names them. The updater's identity is made from
+	// them.
+	clusterOut  *infraTargetOutputs
 	target      infraTarget
 	clusterName string
 }
@@ -164,8 +165,24 @@ func readNeeds(ctx context.Context, m *manifest.Manifest, file, name, version st
 	}
 	// The stack identity alone joins no network.
 	if len(managed) > 0 {
-		if n.req.Network, n.clusterOut, err = clusterNetwork(ctx, f, *target, file); err != nil {
+		// A stack on the cluster has one by the rules; one on a container
+		// service asks the cloud, as choosing the platform did (kept).
+		has := true
+		if attached {
+			has, _ = targetHasCluster(ctx, m, target.Name)
+		}
+		network, out, err := targetNetwork(ctx, f, *target, file, has)
+		if err != nil {
 			return nil, err
+		}
+		n.req.Network = network
+		if out != nil && out.HasCluster {
+			n.clusterOut = out
+		}
+		if attached {
+			// A container service has no nodes: its tasks carry the
+			// security group the needs make for the stack (AWS).
+			n.req.Network.ClientSecurityGroups = nil
 		}
 	}
 	// On a cluster the application's service account takes the stack
@@ -205,6 +222,30 @@ func (n *stackNeeds) attachedIdentity(ctx context.Context) (needs.AttachedIdenti
 		return needs.AttachedIdentity{}, errors.New("the stack has no needs read, so no stack identity to attach")
 	}
 	return n.engine.AttachedIdentity(ctx, n.req)
+}
+
+// stackClients is the security group a container service gives to every
+// task of the stack, which its databases and caches let in alone, read
+// from the needs' state once apply made it. ok is false when the needs
+// make none: on a cluster, off AWS, or with no need that joins the network.
+func (n *stackNeeds) stackClients(ctx context.Context) (group string, ok bool, err error) {
+	if n == nil {
+		return "", false, nil
+	}
+	return n.engine.StackClients(ctx, n.req)
+}
+
+// clientsLines are what diff says about the stack's own security group,
+// when the plan makes it.
+func (n *stackNeeds) clientsLines() []string {
+	if n == nil {
+		return nil
+	}
+	name := n.plan.MakesStackClients(n.req)
+	if name == "" {
+		return nil
+	}
+	return []string{fmt.Sprintf("security group %s: made for the stack; %s gives it to every task, and the stack's databases and caches let in this group alone", name, n.req.Platform.Title())}
 }
 
 // identityLines are what diff says about the stack identity a container
@@ -397,6 +438,7 @@ func (n *stackNeeds) details() (lines []string, refused error) {
 		}
 	}
 	lines = append(lines, n.identityLines()...)
+	lines = append(lines, n.clientsLines()...)
 	for _, line := range n.plan.Irreversible {
 		lines = append(lines, "before you apply: "+line)
 	}
@@ -626,30 +668,34 @@ func (n *stackNeeds) snapshot(ctx context.Context, say func(string, ...any)) (ma
 	return taken, nil
 }
 
-// stackNetwork reads the network of a target's cluster from its cloud, for
-// a managed need to join: reachable from the cluster and from nowhere else.
-// clusterNetwork is the network a target's cluster runs in, for a managed
-// need that joins it. A cluster `differently cloud apply` created says so in
-// its own state's outputs, which also name what a need must share with the
-// other stacks on it (on Azure, the private DNS zones). A cluster created
-// some other way, or not yet, is asked of the cloud's CLI.
+// targetNetwork is the network of a stack's target, for a managed need to
+// join. `differently cloud apply` records it in the target's state, with or
+// without a cluster, with what a need must share with the other stacks on
+// it: on Azure the private DNS zones the target linked, and the subnet it
+// delegates to MySQL. A cluster made some other way is asked of the cloud's
+// CLI. A target without a cluster that cloud apply has not applied has no
+// network yet, and the needs refuse, saying to run it: nothing here guesses
+// one from the file.
 //
-// The cluster's outputs are returned too, nil for a cluster made some other
-// way: the updater's identity is made from them.
-func clusterNetwork(ctx context.Context, f infraFile, t infraTarget, file string) (needs.Network, *infraClusterOutputs, error) {
-	dir, err := os.MkdirTemp("", "differently-cluster-outputs-")
+// The target's outputs are returned too, nil when its state holds none.
+func targetNetwork(ctx context.Context, f infraFile, t infraTarget, file string, hasCluster bool) (needs.Network, *infraTargetOutputs, error) {
+	t.clusterless = !hasCluster
+	dir, err := os.MkdirTemp("", "differently-target-outputs-")
 	if err != nil {
 		return needs.Network{}, nil, err
 	}
 	defer os.RemoveAll(dir)
-	out, ok, err := readInfraClusterOutputs(ctx, f, t, file, dir)
+	out, ok, err := readInfraTargetOutputs(ctx, f, t, file, dir)
 	if err != nil {
-		return needs.Network{}, nil, fmt.Errorf("target %s: could not read what differently cloud apply recorded about the cluster: %w", t.Name, err)
+		return needs.Network{}, nil, fmt.Errorf("target %s: could not read what differently cloud apply recorded about its network: %w", t.Name, err)
 	}
 	if ok {
 		if n, ok := networkFromOutputs(out); ok {
 			return n, &out, nil
 		}
+	}
+	if !hasCluster {
+		return needs.Network{}, nil, nil
 	}
 	n, err := stackNetwork(ctx, f.Cluster.Name, t)
 	return n, nil, err
@@ -657,24 +703,28 @@ func clusterNetwork(ctx context.Context, f infraFile, t infraTarget, file string
 
 // networkFromOutputs is the network as the cluster's outputs give it, and
 // false when they leave out what a need joins.
-func networkFromOutputs(out infraClusterOutputs) (needs.Network, bool) {
+func networkFromOutputs(out infraTargetOutputs) (needs.Network, bool) {
 	switch {
-	case out.EKS != nil:
-		n := out.EKS.Network
+	case out.AWS != nil:
+		n := out.AWS.Network
 		groups := slices.Clone(n.NodeSecurityGroups)
 		slices.Sort(groups)
 		subnets := slices.Clone(n.PrivateSubnets)
 		slices.Sort(subnets)
 		return needs.Network{ID: n.VPCID, PrivateSubnets: subnets, ClientSecurityGroups: slices.Compact(groups)}, n.VPCID != "" && len(subnets) > 0
-	case out.GKE != nil:
-		n := out.GKE.Network
+	case out.GCP != nil:
+		n := out.GCP.Network
 		return needs.Network{ID: n.Network, PrivateSubnets: []string{n.Subnetwork}}, n.Network != "" && n.Subnetwork != ""
-	case out.AKS != nil:
-		// A private endpoint goes in the subnet the cluster keeps for them,
-		// and its DNS record in the zone the cluster already linked.
-		n := out.AKS.Network
-		return needs.Network{ID: n.NetworkID, PrivateSubnets: []string{n.PrivateEndpointSubnetID}, PrivateDNSZones: n.PrivateDNSZones},
-			n.NetworkID != "" && n.PrivateEndpointSubnetID != ""
+	case out.Azure != nil:
+		// A private endpoint goes in the subnet the target keeps for them,
+		// and its DNS record in the zone the target already linked; a MySQL
+		// server in the subnet delegated to it, when there is one.
+		n := out.Azure.Network
+		network := needs.Network{ID: n.NetworkID, PrivateSubnets: []string{n.PrivateEndpointSubnetID}, PrivateDNSZones: n.PrivateDNSZones}
+		if n.MySQLSubnetID != "" {
+			network.DelegatedSubnets = map[string]string{mysqlDelegation: n.MySQLSubnetID}
+		}
+		return network, n.NetworkID != "" && n.PrivateEndpointSubnetID != ""
 	}
 	return needs.Network{}, false
 }
@@ -769,7 +819,11 @@ func stackNetwork(ctx context.Context, cluster string, t infraTarget) (needs.Net
 		subnet := strings.TrimSpace(raw)
 		if n := t.Network; n != nil {
 			if network, nodes, endpoints := aksNetworkIDs(t.Account, t.ResourceGroup, n); strings.EqualFold(subnet, nodes) {
-				return needs.Network{ID: network, PrivateSubnets: []string{endpoints}}, nil
+				found := needs.Network{ID: network, PrivateSubnets: []string{endpoints}}
+				if mysql := mysqlSubnetID(t.Account, t.ResourceGroup, n); mysql != "" {
+					found.DelegatedSubnets = map[string]string{mysqlDelegation: mysql}
+				}
+				return found, nil
 			}
 		}
 		network, _, found := strings.Cut(subnet, "/subnets/")

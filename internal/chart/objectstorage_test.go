@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"sigs.k8s.io/yaml"
+
+	"github.com/different-ai/differently/internal/platform"
 )
 
 // A description with a bucket: the keys in the Secret, the rest in values.
@@ -108,7 +110,7 @@ needs:
 
 func TestPlanTakesABucketYouAlreadyHave(t *testing.T) {
 	d := bucketDescription(t, nil)
-	p := d.Plan("notes", stackFrom(t, bucketStack))
+	p := d.Plan("notes", stackFrom(t, bucketStack), platform.Cluster)
 	if len(p.Problems) != 0 {
 		t.Fatalf("problems: %v", p.Problems)
 	}
@@ -190,7 +192,7 @@ func TestPlanSaysWhatIsWrongWithABucket(t *testing.T) {
 		{"a container outside evaluation", "files: {provider: container}",
 			"needs.files: a objectStorage container is for the evaluation profile only: it has no backups and its data lives on one node. Use provider: managed, or existing"},
 	} {
-		p := d.Plan("notes", stackFrom(t, "release: ./notes\ntarget: aws-prod\nprofile: production\nneeds:\n  "+c.needs+"\n"))
+		p := d.Plan("notes", stackFrom(t, "release: ./notes\ntarget: aws-prod\nprofile: production\nneeds:\n  "+c.needs+"\n"), platform.Cluster)
 		if !slices.Contains(p.Problems, c.want) {
 			t.Errorf("%s: want %q in\n%s", c.name, c.want, strings.Join(p.Problems, "\n"))
 		}
@@ -200,10 +202,10 @@ func TestPlanSaysWhatIsWrongWithABucket(t *testing.T) {
 	}
 
 	// With nothing said: a container to try it out, the cloud's own otherwise.
-	if how := need(d.Plan("notes", stackFrom(t, "release: ./notes\ntarget: t\nprofile: evaluation\n")), "files").How; how != Container {
+	if how := need(d.Plan("notes", stackFrom(t, "release: ./notes\ntarget: t\nprofile: evaluation\n"), platform.Cluster), "files").How; how != Container {
 		t.Errorf("evaluation: %s", how)
 	}
-	if how := need(d.Plan("notes", stackFrom(t, "release: ./notes\ntarget: t\nprofile: production\n")), "files").How; how != Managed {
+	if how := need(d.Plan("notes", stackFrom(t, "release: ./notes\ntarget: t\nprofile: production\n"), platform.Cluster), "files").How; how != Managed {
 		t.Errorf("production: %s", how)
 	}
 }
@@ -280,7 +282,7 @@ func TestTheApplicationsServiceAccountIsOptional(t *testing.T) {
 		t.Fatalf("a description with a service account: %v", bad)
 	}
 	for profile, how := range map[string]string{"evaluation": Container, "production": Managed} {
-		p := d.Plan("notes", stackFrom(t, "release: ./notes\ntarget: t\nprofile: "+profile+"\n"))
+		p := d.Plan("notes", stackFrom(t, "release: ./notes\ntarget: t\nprofile: "+profile+"\n"), platform.Cluster)
 		if len(p.Problems) != 0 {
 			t.Fatalf("%s: %v", profile, p.Problems)
 		}
@@ -300,11 +302,11 @@ func TestTheApplicationsServiceAccountIsOptional(t *testing.T) {
 			t.Errorf("%s: values %v", profile, set)
 		}
 	}
-	p := d.Plan("notes", stackFrom(t, "release: ./notes\ntarget: t\nprofile: production\nvalues:\n  serviceAccount.name: mine\n"))
+	p := d.Plan("notes", stackFrom(t, "release: ./notes\ntarget: t\nprofile: production\nvalues:\n  serviceAccount.name: mine\n"), platform.Cluster)
 	if got := strings.Join(p.Problems, "\n"); !strings.Contains(got, "values.serviceAccount.name: Differently sets this (the application's service account)") {
 		t.Errorf("a stack that sets the service account's name:\n%s", got)
 	}
-	if p := bucketDescription(t, nil).Plan("notes", stackFrom(t, "release: ./notes\ntarget: t\nprofile: production\n")); p.ServiceAccount != "" {
+	if p := bucketDescription(t, nil).Plan("notes", stackFrom(t, "release: ./notes\ntarget: t\nprofile: production\n"), platform.Cluster); p.ServiceAccount != "" {
 		t.Errorf("a service account with none described: %q", p.ServiceAccount)
 	}
 

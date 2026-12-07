@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"sigs.k8s.io/yaml"
+
+	"github.com/different-ai/differently/internal/platform"
 )
 
 func describe(t *testing.T, path string) *Description {
@@ -81,7 +83,7 @@ inputs:
 
 func TestPlanAcceptsTheDefaults(t *testing.T) {
 	d := describe(t, "../../examples/stacks/openwork/stack.yaml")
-	p := d.Plan("openwork", stackFrom(t, openworkAccept))
+	p := d.Plan("openwork", stackFrom(t, openworkAccept), platform.Cluster)
 	if len(p.Problems) != 0 {
 		t.Fatalf("problems: %v", p.Problems)
 	}
@@ -157,7 +159,8 @@ values:
 secrets:
   SMTP_PASS: env:SMTP_PASSWORD
 files: [./openwork.values.yaml]
-`))
+`), platform.Cluster)
+
 	if len(p.Problems) != 0 {
 		t.Fatalf("problems: %v", p.Problems)
 	}
@@ -211,7 +214,7 @@ files: [./openwork.values.yaml]
 func TestPlanLeavesTheBundledCopyOff(t *testing.T) {
 	d := describe(t, "../../examples/stacks/notes/stack.yaml")
 	for profile, want := range map[string]string{"evaluation": Container, "small": Managed} {
-		p := d.Plan("notes", Stack{Release: "./notes", Target: "lab", Profile: profile, Inputs: map[string]string{"address": "notes.acme.com"}})
+		p := d.Plan("notes", Stack{Release: "./notes", Target: "lab", Profile: profile, Inputs: map[string]string{"address": "notes.acme.com"}}, platform.Cluster)
 		if len(p.Problems) != 0 {
 			t.Fatalf("%s: %v", profile, p.Problems)
 		}
@@ -249,7 +252,7 @@ func TestPlanSaysWhatIsWrong(t *testing.T) {
 			if !strings.Contains(openworkAccept, tc.from) {
 				t.Fatalf("nothing to change: %q", tc.from)
 			}
-			p := d.Plan("openwork", stackFrom(t, strings.Replace(openworkAccept, tc.from, tc.to, 1)))
+			p := d.Plan("openwork", stackFrom(t, strings.Replace(openworkAccept, tc.from, tc.to, 1)), platform.Cluster)
 			got := strings.Join(p.Problems, "\n")
 			if !strings.Contains(got, tc.says) {
 				t.Errorf("want a problem saying %q, got:\n%s", tc.says, got)
@@ -263,7 +266,7 @@ func TestPlanSaysWhatIsWrong(t *testing.T) {
 
 func TestSecretDataKeepsWhatWasGenerated(t *testing.T) {
 	d := describe(t, "../../examples/stacks/openwork/stack.yaml")
-	p := d.Plan("openwork", stackFrom(t, openworkAccept+"  mailHost: smtp.acme.com\n  mailPort: \"587\"\n  mailUser: openwork\n  mailFrom: openwork@acme.com\nparts: [mail]\nsecrets: {SMTP_PASS: env:SMTP_PASSWORD}\n"))
+	p := d.Plan("openwork", stackFrom(t, openworkAccept+"  mailHost: smtp.acme.com\n  mailPort: \"587\"\n  mailUser: openwork\n  mailFrom: openwork@acme.com\nparts: [mail]\nsecrets: {SMTP_PASS: env:SMTP_PASSWORD}\n"), platform.Cluster)
 	if len(p.Problems) != 0 {
 		t.Fatal(p.Problems)
 	}
@@ -314,7 +317,7 @@ func TestSecretDataKeepsWhatWasGenerated(t *testing.T) {
 // that already says how, are written as they are.
 func TestAManagedDatabasesURLRequiresVerifiedTLS(t *testing.T) {
 	d := describe(t, "../../examples/stacks/openwork/stack.yaml")
-	p := d.Plan("openwork", stackFrom(t, openworkAccept))
+	p := d.Plan("openwork", stackFrom(t, openworkAccept), platform.Cluster)
 	if len(p.Problems) != 0 {
 		t.Fatal(p.Problems)
 	}
@@ -366,7 +369,7 @@ func TestAManagedDatabasesURLRequiresVerifiedTLS(t *testing.T) {
 // none the key is written empty.
 func TestTheNeedsCertificateAuthoritiesAreOneBundle(t *testing.T) {
 	d := describe(t, "../../examples/stacks/openwork/stack.yaml")
-	p := d.Plan("openwork", stackFrom(t, openworkAccept+"needs:\n  cache: {provider: managed}\n"))
+	p := d.Plan("openwork", stackFrom(t, openworkAccept+"needs:\n  cache: {provider: managed}\n"), platform.Cluster)
 	if len(p.Problems) != 0 {
 		t.Fatal(p.Problems)
 	}
@@ -400,7 +403,7 @@ func TestTheNeedsCertificateAuthoritiesAreOneBundle(t *testing.T) {
 		}
 	}
 	// A stack without the cache: the bundle is the database's alone.
-	p = d.Plan("openwork", stackFrom(t, openworkAccept))
+	p = d.Plan("openwork", stackFrom(t, openworkAccept), platform.Cluster)
 	if files := p.NeedFiles(); len(files) != 1 || !reflect.DeepEqual(files[0].Needs, []string{"database"}) {
 		t.Errorf("need files without the cache %+v", files)
 	}
@@ -439,7 +442,7 @@ update: {from: ">=1.0.0", migration: {rolling: true, reversible: true}}
 	if bad := d.Validate("1.0.0"); len(bad) != 0 {
 		t.Fatal(bad)
 	}
-	p := d.Plan("app", Stack{Release: "./app", Target: "lab", Needs: map[string]StackNeed{"database": {Existing: "env:DB"}}})
+	p := d.Plan("app", Stack{Release: "./app", Target: "lab", Needs: map[string]StackNeed{"database": {Existing: "env:DB"}}}, platform.Cluster)
 	if len(p.Problems) != 0 {
 		t.Fatal(p.Problems)
 	}
@@ -547,7 +550,7 @@ update:
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := d.Plan("notes", Stack{Release: "./notes", Context: "lab"})
+	p := d.Plan("notes", Stack{Release: "./notes", Context: "lab"}, platform.Cluster)
 	if len(p.Problems) != 0 {
 		t.Fatalf("problems: %v", p.Problems)
 	}
@@ -573,7 +576,7 @@ func TestAnObjectStorageNeedIsDescribed(t *testing.T) {
 	if bad := d.Validate("1.0.0"); len(bad) != 0 {
 		t.Fatalf("a described bucket: %v", bad)
 	}
-	p := d.Plan("notes", Stack{Release: "./notes", Context: "lab"})
+	p := d.Plan("notes", Stack{Release: "./notes", Context: "lab"}, platform.Cluster)
 	if len(p.Needs) != 1 || p.Needs[0].Type != "objectStorage" || p.Needs[0].How == Unused {
 		t.Errorf("needs: %+v", p.Needs)
 	}
@@ -606,14 +609,14 @@ func TestAKeyFromAnAddressNobodyGaveIsEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := d.Plan("notes", stackFrom(t, "release: ./notes\ncontext: lab\nprofile: evaluation\n"))
+	p := d.Plan("notes", stackFrom(t, "release: ./notes\ncontext: lab\nprofile: evaluation\n"), platform.Cluster)
 	if k := key(p, "PUBLIC_URL"); k.From != Empty || k.Value != "" {
 		t.Errorf("PUBLIC_URL = %+v, want it empty", k)
 	}
 	if len(p.Problems) == 0 {
 		t.Error("the missing address is not a problem")
 	}
-	p = d.Plan("notes", stackFrom(t, "release: ./notes\ncontext: lab\nprofile: evaluation\ninputs: {address: notes.acme.com}\n"))
+	p = d.Plan("notes", stackFrom(t, "release: ./notes\ncontext: lab\nprofile: evaluation\ninputs: {address: notes.acme.com}\n"), platform.Cluster)
 	if k := key(p, "PUBLIC_URL"); k.From != FromInput || k.Value != "https://notes.acme.com" {
 		t.Errorf("PUBLIC_URL = %+v", k)
 	}
@@ -624,7 +627,7 @@ func TestAKeyFromAnAddressNobodyGaveIsEmpty(t *testing.T) {
 // for it.
 func TestLostKeys(t *testing.T) {
 	d := describe(t, "../../examples/stacks/notes/stack.yaml")
-	p := d.Plan("notes", stackFrom(t, "release: ./notes\ncontext: lab\nprofile: evaluation\ninputs: {address: notes.acme.com}\n"))
+	p := d.Plan("notes", stackFrom(t, "release: ./notes\ncontext: lab\nprofile: evaluation\ninputs: {address: notes.acme.com}\n"), platform.Cluster)
 	full := map[string][]byte{"DATABASE_URL": []byte("u"), "SESSION_SECRET": []byte("s"), "ENCRYPTION_KEY": []byte("e")}
 	if got := p.Made(full); strings.Join(got, ",") != "ENCRYPTION_KEY,SESSION_SECRET" {
 		t.Errorf("made = %v", got)
@@ -644,5 +647,35 @@ func TestLostKeys(t *testing.T) {
 		if got := strings.Join(p.Lost(c.existing, c.made), ","); got != c.want {
 			t.Errorf("%s: lost %q, want %q", c.name, got, c.want)
 		}
+	}
+}
+
+// A container service runs nothing beside the application: a trial there
+// takes managed needs, which the recipes size at their smallest tier for
+// the evaluation profile, and a container is refused with the reason. On a
+// cluster a trial keeps its containers.
+func TestATrialOnAContainerServiceTakesManagedNeeds(t *testing.T) {
+	d := describe(t, "../../examples/stacks/notes/stack.yaml")
+	trial := "release: ./notes\ntarget: prod\nprofile: evaluation\ninputs: {address: notes.acme.com}\n"
+	if how := need(d.Plan("notes", stackFrom(t, trial), platform.Cluster), "database").How; how != Container {
+		t.Errorf("a trial on a cluster: %s", how)
+	}
+	for _, on := range []platform.Name{platform.ECS, platform.CloudRun, platform.ContainerApps} {
+		p := d.Plan("notes", stackFrom(t, trial), on)
+		if how := need(p, "database").How; how != Managed || len(p.Problems) > 0 {
+			t.Errorf("a trial on %s: %s %v", on, how, p.Problems)
+		}
+		p = d.Plan("notes", stackFrom(t, trial+"needs:\n  database: {provider: container}\n"), on)
+		problems := strings.Join(p.Problems, "\n")
+		for _, want := range []string{"needs.database: provider: container runs the mysql beside the application on its Kubernetes cluster", "this stack runs on " + on.Title(), "smallest tier", "runsOn: cluster"} {
+			if !strings.Contains(problems, want) {
+				t.Errorf("on %s, problems lack %q:\n%s", on, want, problems)
+			}
+		}
+	}
+	// Other profiles were managed already, everywhere.
+	small := "release: ./notes\ntarget: prod\nprofile: small\ninputs: {address: notes.acme.com}\n"
+	if how := need(d.Plan("notes", stackFrom(t, small), platform.ECS), "database").How; how != Managed {
+		t.Errorf("small on ECS: %s", how)
 	}
 }

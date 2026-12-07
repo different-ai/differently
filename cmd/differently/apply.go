@@ -752,9 +752,9 @@ func loadPlan(ctx context.Context, c *client.Client, file string, prune bool) ([
 		items = plan(d, s, prune)
 	}
 	if stacks {
-		srv := &stackServer{c: c, pools: map[string]bool{}, templates: map[string]bool{}}
-		for name := range d.manifest.Pools {
-			srv.pools[name] = true
+		srv := &stackServer{c: c, pools: map[string]string{}, templates: map[string]bool{}}
+		for name, p := range d.manifest.Pools {
+			srv.pools[name] = p.Adapter
 		}
 		for name := range d.manifest.Templates {
 			srv.templates[name] = true

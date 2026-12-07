@@ -15,6 +15,7 @@ import (
 
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/manifest"
+	"github.com/different-ai/differently/internal/platform"
 )
 
 func TestEnvironmentPreviewAndSaveUseTheSameInstallation(t *testing.T) {
@@ -51,7 +52,7 @@ func TestEnvironmentPreviewAndSaveUseTheSameInstallation(t *testing.T) {
 	if d == nil {
 		t.Fatal("saved description cannot be read")
 	}
-	p := d.Plan("openwork", s)
+	p := d.Plan("openwork", s, platform.Cluster)
 	if len(p.Problems) != 0 || len(p.Needs) != 2 || s.Context != preview.Context || s.Values["redis.allowInsecureInternal"] != true {
 		t.Fatalf("invalid deployment: %+v", p)
 	}
@@ -149,7 +150,7 @@ func TestEnvironmentPlansComputersOnlyWithACompatibleChart(t *testing.T) {
 	}
 	s := m.Stacks["openwork"]
 	d := descriptionAlone(filepath.Join(dir, "stack.yaml"), s.Version)
-	dep := d.Plan("openwork", s)
+	dep := d.Plan("openwork", s, platform.Cluster)
 	if len(dep.Problems) > 0 || strings.Join(dep.Parts, ",") != "gateway,runner,workbot,computers" || s.Needs["sandboxes"].URL != "https://sandbox.example.test" || s.Registry.Host != "ghcr.io" || !plan.Computers || plan.Address != "team.example.test" {
 		t.Fatal(dep.Problems, dep.Parts, s, plan)
 	}

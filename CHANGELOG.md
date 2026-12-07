@@ -181,6 +181,22 @@ All notable changes are recorded here. The format follows
   cluster, an HTTPS listener and its rule priorities, a Container Apps
   environment), which diff reads back before anything is created and
   Differently never changes.
+- Managed needs on a target without a cluster
+  ([the network](docs/stacks/platforms.md#the-network)). A stack's
+  database, cache or bucket joins the network `differently cloud apply`
+  recorded in the target's state, with a cluster or without one, and a
+  target without a cluster that has not been applied is refused, saying to
+  apply it. On ECS the needs make the stack a security group of its own,
+  which ECS gives to every task, and let in that group alone (output
+  `stack_clients`). On Azure a MySQL server goes in the subnet the target
+  delegates to it (`network.mysqlSubnet`). A trial (`profile: evaluation`)
+  on a container service takes managed needs at each recipe's smallest
+  tier, and `provider: container` is refused there with the reason. The
+  `sandboxes` need names the pools that serve the stack, and an
+  installation with none is refused with what serves a stack without a
+  cluster. Tested against fake clouds, a fake Terraform tool and fake
+  container services; the needs' files pass `validate`, and nothing ran
+  on a cloud.
 
 ### Changed
 

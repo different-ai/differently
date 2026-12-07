@@ -88,7 +88,7 @@ cannot run on, or a rollout that cannot keep it serving) waits for a person:
 			}
 			o := updateOptions{due: due, check: check, retry: retry, runner: runner, out: cmd.OutOrStdout(),
 				acceptDowntime: acceptDowntime, ask: func(q string) (bool, bool) { return askAtTerminal(cmd, q) }}
-			srv := &stackServer{c: cli(), pools: map[string]bool{}, templates: map[string]bool{}}
+			srv := &stackServer{c: cli(), pools: map[string]string{}, templates: map[string]bool{}}
 			return runUpdates(ctx(), d.manifest, file, stack, srv, o)
 		},
 	}

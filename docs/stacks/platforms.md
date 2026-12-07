@@ -287,8 +287,26 @@ A stack on a container service, and its needs, share one network:
   cloud apply` at the addresses a cluster's network has, so a cluster added
   later joins it.
 
-The needs read the network from the target's configuration outputs, as
-they read the cluster's today.
+The needs read the network from the `network` output of the target's
+state, which `differently cloud apply` writes with a cluster or without
+one, for the customer's network as for its own. A target without a
+cluster that cloud apply has not applied has no network yet, and the
+needs refuse with `run differently cloud apply for the target first: it
+creates the target's network`; nothing guesses one from the file. A
+cluster made some other way is still asked of the cloud's CLI. On each
+cloud a need joins the network as follows:
+
+- **AWS** lets a database or cache in by security group. On a cluster
+  those are the nodes' groups. ECS has no nodes, so the needs make one
+  security group for the stack (`<installation>-<target>-<stack>-clients`,
+  holding no rule of its own) and let in that group alone; ECS gives it to
+  every task beside its own groups. It is read back like the stack
+  identity, from the needs' output `stack_clients`, so it exists before the
+  tasks start and `diff` shows it with the needs' plan.
+- **Google Cloud and Azure** reach a need through its endpoint in the
+  network, which the whole network reaches, so nothing is added for Cloud
+  Run or Container Apps. On Azure a MySQL server goes in the subnet the
+  target delegates to it (`network.mysqlSubnet`) when there is one.
 
 ## Public addresses and certificates
 
@@ -376,9 +394,13 @@ in-cluster runner's name changes to fit both.
 A trial (`profile: evaluation`) on a cluster runs its database and cache as
 containers with a small disk. A container service is no place for a
 database: instances come and go, and disks do not stay. On a container
-service a trial's needs use the smallest tier of each managed recipe
-instead. A need with `provider: container` on a container service is
-refused with that reason.
+service a trial's needs are managed instead, at the size each recipe
+gives the evaluation profile: its smallest class (for example
+`db.t4g.medium` and `cache.t4g.small` on AWS), the smallest disk, one
+day of backups, one zone and no deletion protection. A need with
+`provider: container` on a container service is refused with that reason,
+and the refusal names the three ways on: leave `provider` out, give
+`existing`, or set `runsOn: cluster`.
 
 ## Sandboxes
 
@@ -386,8 +408,12 @@ The `sandboxes` need is a project and a key on this installation, and
 works on every platform. Where the sandboxes run is the installation's
 pools, not the stack's platform. OpenSandbox, the private sandbox runtime,
 runs on a cluster. With no cluster, the installation's other pools serve
-the stack: Daytona, Freestyle, or a VM or Docker host pool. The console
-says plainly when none of them is in the customer's own cloud.
+the stack: Daytona, Freestyle, or a VM or Docker host pool. `diff` names
+the pools the installation's policy places the sandboxes in, and an
+installation with none is refused before anything is made: on a container
+service the refusal names those pools and `runtime.openSandbox` on a
+target with a cluster, not OpenSandbox beside the stack. The console says
+plainly when none of them is in the customer's own cloud.
 
 ## Outbound traffic
 
@@ -534,7 +560,7 @@ Making a target without a cluster first-class settled these:
 | ECS on Fargate | ECS | Not built |
 | Cloud Run | Cloud Run | Not built |
 | Container Apps | Container Apps | Not built |
-| Needs on a container service's network, trials on managed tiers | Needs | Not built |
+| Needs on a container service's network, trials on managed tiers | Target network | Built: the needs join the target's recorded network with a cluster or without, ECS's tasks get the stack's own security group, an Azure MySQL server takes the delegated subnet, a trial on a container service is managed at the smallest tier and `provider: container` is refused there, and the sandboxes need names its pools. Checked in the tests with fake cloud CLIs, a fake Terraform tool and fake container services, and the needs' files with `validate`; no platform attaches the security group yet, and nothing ran on a cloud |
 | A bucket on Google Cloud, S3 credentials on every cloud, one stack identity | Buckets | Built against fakes, on a cluster: a Cloud Storage bucket granted to the stack identity, reached over S3 with its HMAC key, as Amazon S3 is with an IAM user's key; the stack identity is federated to the application's service account on EKS and GKE ([a bucket](deploy.md#a-bucket)) |
 | The stack identity on a container service: made for every stack, with the platform's trust and the output `stack_identity` | Identity | Built against fakes, and its files pass `validate` with OpenTofu and Terraform; no platform attaches it yet ([the stack identity](#the-stack-identity)) |
 | A bucket on Azure: a storage account and a container behind Versity Gateway | Buckets on Azure | Not built; the next change |
