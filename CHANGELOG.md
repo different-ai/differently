@@ -36,6 +36,26 @@ All notable changes are recorded here. The format follows
   never takes downtime: such a version waits for a person, who runs
   `differently update` or `update --accept-downtime`
   ([guide](docs/stacks/deploy.md#downtime)).
+- A bootstrap for a target without a cluster. An Azure target that gets no
+  cluster, whose stacks run on Container Apps, has its own Deploy to Azure
+  template (`deploy/bootstrap/azure-container-apps.json`): the setup also
+  carries the target's stacks, and the runner is a Container Apps job that
+  runs `differently cloud apply` for the target's network and state, then
+  `differently apply` for the stacks. Its identity,
+  `differently-<target>-runner`, is apart from every stack's and may assign
+  no role: a custom role in the target's resource group with the resource
+  providers of Container Apps and of every Azure recipe and the locks a
+  protected need's recipe adds (read and write, never delete), Key Vault
+  Secrets Officer there, and the state account's blob role, declared in
+  `deploy/bootstrap/rights.json` like the cluster runner's. The Azure
+  database recipes give it no role on their vaults
+  (`needs.Request.SecretsRoleHeld`). A stack is carried only when the
+  runner needs nothing beside its entry (an `oci://` chart with a version;
+  no files, secrets, registry credentials, updates or egress). Dormant
+  until targets without a cluster and the Container Apps platform merge:
+  every target gets a cluster in this build. Tested against fakes; not
+  deployed, and no ARM validator ran
+  ([design](docs/architecture/install-from-a-browser.md#a-target-without-a-cluster)).
 - Re-approval when rights grow. Each release declares what a bootstrap's
   runner and a stack's updater may do on a cloud, as data
   (`deploy/bootstrap/rights.json`, and each recipe's grants for the

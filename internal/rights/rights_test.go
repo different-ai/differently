@@ -92,14 +92,17 @@ func TestARecordIsReadExactlyOrNotAtAll(t *testing.T) {
 		t.Fatalf("round trip: %v", err)
 	}
 	for name, raw := range map[string]string{
-		"another format":   `{"format":2,"holder":"runner","cloud":"azure","grants":[]}`,
-		"an unknown field": `{"format":1,"holder":"runner","cloud":"azure","grants":[],"admin":true}`,
-		"a wildcard":       `{"format":1,"holder":"runner","cloud":"azure","grants":[{"scope":"subscription","actions":["Microsoft.Authorization/*"]}]}`,
-		"a wildcard role":  `{"format":1,"holder":"runner","cloud":"azure","grants":[{"scope":"resourceGroup","role":"Role Based Access Control Administrator","assigns":["*"]}]}`,
-		"an empty grant":   `{"format":1,"holder":"runner","cloud":"azure","grants":[{"scope":"resourceGroup"}]}`,
-		"no scope":         `{"format":1,"holder":"runner","cloud":"azure","grants":[{"role":"Contributor"}]}`,
-		"another holder":   `{"format":1,"holder":"admin","cloud":"azure","grants":[]}`,
-		"not json":         `rights`,
+		"another format":    `{"format":2,"holder":"runner","cloud":"azure","grants":[]}`,
+		"an unknown field":  `{"format":1,"holder":"runner","cloud":"azure","grants":[],"admin":true}`,
+		"a wildcard":        `{"format":1,"holder":"runner","cloud":"azure","grants":[{"scope":"subscription","actions":["Microsoft.Authorization/*"]}]}`,
+		"a wildcard role":   `{"format":1,"holder":"runner","cloud":"azure","grants":[{"scope":"resourceGroup","role":"Role Based Access Control Administrator","assigns":["*"]}]}`,
+		"every provider":    `{"format":1,"holder":"runner","cloud":"azure","grants":[{"scope":"resourceGroup","actions":["*"]}]}`,
+		"a wildcard inside": `{"format":1,"holder":"runner","cloud":"azure","grants":[{"scope":"resourceGroup","actions":["Microsoft.*/read"]}]}`,
+		"role assignments":  `{"format":1,"holder":"runner","cloud":"azure","grants":[{"scope":"resourceGroup","actions":["Microsoft.Authorization/roleAssignments/*"]}]}`,
+		"an empty grant":    `{"format":1,"holder":"runner","cloud":"azure","grants":[{"scope":"resourceGroup"}]}`,
+		"no scope":          `{"format":1,"holder":"runner","cloud":"azure","grants":[{"role":"Contributor"}]}`,
+		"another holder":    `{"format":1,"holder":"admin","cloud":"azure","grants":[]}`,
+		"not json":          `rights`,
 	} {
 		if _, err := Parse([]byte(raw)); err == nil {
 			t.Errorf("%s was read", name)
@@ -120,5 +123,23 @@ func TestTheEncodingIsCanonical(t *testing.T) {
 	withRelease.Release = "v0.1.0-rc.7"
 	if withRelease.Digest() != a.Digest() {
 		t.Fatal("the release that declared a set is not part of its digest")
+	}
+}
+
+// A whole resource provider's actions may be declared, and cover only
+// themselves: an approval of one action does not cover the provider, and
+// the provider does not cover another provider.
+func TestAWholeProviderIsDeclaredWordForWord(t *testing.T) {
+	apps := Grant{Scope: "resourceGroup", Actions: []string{"Microsoft.App/*", "Microsoft.KeyVault/*"}}
+	needed := Set{Format: Format, Holder: Runner, Cloud: "azure", Grants: []Grant{apps}}
+	if err := needed.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if d := Compare(needed, needed); d.Widens() {
+		t.Fatalf("a provider covers itself: %v", d.Lines())
+	}
+	one := Set{Format: Format, Holder: Runner, Cloud: "azure", Grants: []Grant{{Scope: "resourceGroup", Actions: []string{"Microsoft.App/jobs/write", "Microsoft.KeyVault/*"}}}}
+	if d := Compare(needed, one); !d.Widens() || !strings.Contains(strings.Join(d.Lines(), "\n"), "Microsoft.App/*") {
+		t.Fatalf("one action covered the provider: %v", d.Lines())
 	}
 }

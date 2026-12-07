@@ -619,6 +619,29 @@ Deploy to Azure link to that release's template and the same setup. Whoever
 may assign roles opens it, reviews the new role assignments and selects
 **Create**. The runner never gives itself a right
 ([design](../architecture/install-from-a-browser.md#when-a-release-needs-more-rights)).
+Azure deploys templates incrementally, so approving again never deletes a
+role assignment a newer release dropped; the runner says so, and a person
+removes it in **Access control (IAM)**.
+
+**A target without a cluster**, whose stacks run on Container Apps, gets
+its own template (`deploy/bootstrap/azure-container-apps.json`), and the
+setup also carries the target's stacks. The template creates identity
+`differently-TARGET-runner`, which may assign no role (a custom role in
+the resource group with the resource providers of Container Apps and the
+Azure recipes, and reading and writing locks but never deleting one, so it
+can protect a need and never unprotect it; Key Vault Secrets Officer
+there; Storage Blob Data Contributor on the state account; and the
+providers' registration), a
+Container Apps job that runs as it, and a Log Analytics workspace that
+keeps the job's log. The deployment script checks the approval, starts the
+job and waits; the job runs `differently cloud apply` for the target's
+network and state, then `differently apply` for its stacks. A stack is
+carried only when the runner needs nothing beside its entry: an `oci://`
+chart with a version, and no files, secrets, registry credentials, updates
+or egress rules. This build gives every target a cluster, so the command
+makes the cluster's link until
+[targets without a cluster](../stacks/platforms.md) land
+([design](../architecture/install-from-a-browser.md#a-target-without-a-cluster)).
 
 The state is the same object `cloud apply` writes, so a machine with rights
 can take over: `differently cloud diff` reads the cluster as if it had

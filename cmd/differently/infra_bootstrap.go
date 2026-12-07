@@ -7,16 +7,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/tfrun"
 	"github.com/different-ai/differently/internal/version"
 )
@@ -37,13 +40,28 @@ const (
 	// bootstrapRepository holds the releases the runner downloads and the
 	// template the approval link opens.
 	bootstrapRepository = "different-ai/differently"
-	// bootstrapAzureFile is the template, at the same path in every release.
-	bootstrapAzureFile = "deploy/bootstrap/azure.json"
+	// bootstrapAzureFile is the template of a target with a cluster, at the
+	// same path in every release; bootstrapAzureAppsFile is the template of
+	// a target whose stacks run on Container Apps.
+	bootstrapAzureFile     = "deploy/bootstrap/azure.json"
+	bootstrapAzureAppsFile = "deploy/bootstrap/azure-container-apps.json"
 	// bootstrapSetupVersion is the shape of the setup value.
-	bootstrapSetupVersion = 1
-	// bootstrapAzureCLI is the Azure CLI image the deployment script runs in.
-	bootstrapAzureCLI = "2.92.0"
+	bootstrapSetupVersion = 2
+	// bootstrapAzureCLI is the Azure CLI image the deployment script runs
+	// in, and bootstrapAzureCLIImage the same release, by its digest, that
+	// a Container Apps runner job runs in.
+	bootstrapAzureCLI      = "2.92.0"
+	bootstrapAzureCLIImage = "mcr.microsoft.com/azure-cli:" + bootstrapAzureCLI + "@sha256:a4e2660b4099b76f02001a9316a0eb0dc56e330b5f7d1d1312c932200645bf26"
 )
+
+// bootstrapAzureTemplateFile is a kind's template, as committed and as
+// every release's tag holds it.
+func bootstrapAzureTemplateFile(kind string) string {
+	if kind == runnerContainerApps {
+		return bootstrapAzureAppsFile
+	}
+	return bootstrapAzureFile
+}
 
 // bootstrapTool is a program the runner downloads and checks before
 // running cloud apply.
@@ -88,6 +106,12 @@ type bootstrapSetup struct {
 	StateAccount string `json:"stateAccount"`
 	// File is the setup file with only this target, as the runner reads it.
 	File infraFile `json:"file"`
+	// Kind is what the runner deploys on the target: cluster, or
+	// container-apps for a target with no cluster.
+	Kind string `json:"kind"`
+	// Stacks are the target's stacks, carried only for container-apps,
+	// where the runner deploys them with differently apply.
+	Stacks map[string]chart.Stack `json:"stacks,omitempty"`
 }
 
 // bootstrapPlan is a target's bootstrap: what the CLI prints and the
@@ -99,11 +123,13 @@ type bootstrapPlan struct {
 	Tenant        string `json:"tenant,omitempty"`
 	ResourceGroup string `json:"resourceGroup,omitempty"`
 	Location      string `json:"location"`
-	Cluster       string `json:"cluster"`
+	Cluster       string `json:"cluster,omitempty"`
 	Release       string `json:"release"`
-	Template      string `json:"template"`
-	Link          string `json:"link"`
-	Setup         string `json:"setup"`
+	// Kind is what the runner deploys: cluster or container-apps.
+	Kind     string `json:"kind"`
+	Template string `json:"template"`
+	Link     string `json:"link"`
+	Setup    string `json:"setup"`
 	// Rights are what the approval gives the runner's identity, as this
 	// release declares them (deploy/bootstrap/rights.json).
 	Rights []string `json:"rights"`
@@ -112,7 +138,7 @@ type bootstrapPlan struct {
 
 // makeBootstrapSetup takes target t out of f, with everything the runner
 // needs to apply it, and checks that the runner can read it back.
-func makeBootstrapSetup(f infraFile, t infraTarget, release, sum string) (bootstrapSetup, error) {
+func makeBootstrapSetup(f infraFile, t infraTarget, work bootstrapWork, release, sum string) (bootstrapSetup, error) {
 	if !bootstrapReleaseRE.MatchString(release) {
 		return bootstrapSetup{}, fmt.Errorf("%q is not a release such as v0.1.0-rc.7", release)
 	}
@@ -135,10 +161,15 @@ func makeBootstrapSetup(f infraFile, t infraTarget, release, sum string) (bootst
 	if err := back.normalize(); err != nil {
 		return bootstrapSetup{}, fmt.Errorf("target %s cannot be carried by a bootstrap: %w", t.Name, err)
 	}
-	return bootstrapSetup{
+	s := bootstrapSetup{
 		Version: bootstrapSetupVersion, Release: release, SHA256: sum,
 		StateAccount: tfrun.StateBucket(infraTerraformConfig(one, t, ".")), File: one,
-	}, nil
+		Kind: work.Kind, Stacks: work.Stacks,
+	}
+	if err := s.checkWork(); err != nil {
+		return bootstrapSetup{}, err
+	}
+	return s, nil
 }
 
 func strictJSON(b []byte, v any) error {
@@ -153,33 +184,33 @@ func (s bootstrapSetup) encode() string {
 	return string(b)
 }
 
-// bootstrapTemplateURL is the template at the release's tag, which the
+// bootstrapTemplateURL is a kind's template at the release's tag, which the
 // portal reads from the browser.
-func bootstrapTemplateURL(release string) string {
-	return "https://raw.githubusercontent.com/" + bootstrapRepository + "/" + release + "/" + bootstrapAzureFile
+func bootstrapTemplateURL(release, kind string) string {
+	return "https://raw.githubusercontent.com/" + bootstrapRepository + "/" + release + "/" + bootstrapAzureTemplateFile(kind)
 }
 
 // azureBootstrapLink is the Deploy to Azure link. With the target's tenant,
 // the portal opens in that Entra directory, which is how a person who signs
 // in through Entra ID lands in the right one.
-func azureBootstrapLink(tenant, release string) string {
+func azureBootstrapLink(tenant, release, kind string) string {
 	at := ""
 	if tenant != "" {
 		at = "@" + tenant + "/"
 	}
-	return "https://portal.azure.com/#" + at + "create/Microsoft.Template/uri/" + url.QueryEscape(bootstrapTemplateURL(release))
+	return "https://portal.azure.com/#" + at + "create/Microsoft.Template/uri/" + url.QueryEscape(bootstrapTemplateURL(release, kind))
 }
 
 // makeBootstrapPlan is target t's bootstrap with the release that runs.
-func makeBootstrapPlan(f infraFile, t infraTarget, release, sum string) (bootstrapPlan, error) {
+func makeBootstrapPlan(f infraFile, t infraTarget, work bootstrapWork, release, sum string) (bootstrapPlan, error) {
 	if err := bootstrapBuilt(t); err != nil {
 		return bootstrapPlan{}, err
 	}
-	setup, err := makeBootstrapSetup(f, t, release, sum)
+	setup, err := makeBootstrapSetup(f, t, work, release, sum)
 	if err != nil {
 		return bootstrapPlan{}, err
 	}
-	declared, err := runnerRightsFor(t)
+	declared, err := runnerRightsFor(t, work.Kind)
 	if err != nil {
 		return bootstrapPlan{}, err
 	}
@@ -187,10 +218,10 @@ func makeBootstrapPlan(f infraFile, t infraTarget, release, sum string) (bootstr
 	if t.Tenant != "" {
 		directory = "the Azure portal, in directory " + t.Tenant
 	}
-	return bootstrapPlan{
+	plan := bootstrapPlan{
 		Target: t.Name, Cloud: t.Cloud, Account: t.Account, Tenant: t.Tenant, ResourceGroup: t.ResourceGroup,
-		Location: t.Location, Cluster: f.Cluster.Name, Release: release,
-		Template: bootstrapTemplateURL(release), Link: azureBootstrapLink(t.Tenant, release), Setup: setup.encode(),
+		Location: t.Location, Cluster: f.Cluster.Name, Release: release, Kind: work.Kind,
+		Template: bootstrapTemplateURL(release, work.Kind), Link: azureBootstrapLink(t.Tenant, release, work.Kind), Setup: setup.encode(),
 		Rights: rightsLines(declared),
 		Steps: []string{
 			"Sign in: open the link, which opens " + directory + ", as someone who may assign roles in subscription " + t.Account + ".",
@@ -200,7 +231,20 @@ func makeBootstrapPlan(f infraFile, t infraTarget, release, sum string) (bootstr
 			"Approve: select Review + create, then Create. The deployment runs differently cloud apply for target " + t.Name +
 				" (" + f.Cluster.Name + ", " + fmt.Sprint(f.Cluster.Nodes.Count) + " nodes) in 15–30 minutes and shows its log; deploying it again runs it again.",
 		},
-	}, nil
+	}
+	if work.Kind == runnerContainerApps {
+		plan.Cluster = ""
+		plan.Steps = []string{
+			plan.Steps[0],
+			"Review: choose subscription " + t.Account + " and region " + t.Location + ", and paste the setup into Setup. " +
+				"It creates resource group " + t.ResourceGroup + " with the state account " + setup.StateAccount + ", the identity " +
+				azureAppsRunnerIdentity(t.Name) + " limited to that group with no right to assign roles, and the Container Apps job that runs Differently " + release + ".",
+			"Approve: select Review + create, then Create. The job runs differently cloud apply for target " + t.Name +
+				"'s network and state, then differently apply for its stacks (" + strings.Join(slices.Sorted(maps.Keys(work.Stacks)), ", ") +
+				"), and the deployment waits for it; deploying it again runs it again.",
+		}
+	}
+	return plan, nil
 }
 
 // bootstrapBuilt says whether target t's cloud has a bootstrap yet.
@@ -311,6 +355,12 @@ release's declaration (deploy/bootstrap/rights.json), which it prints. A
 later release that needs more stops before it changes anything and prints
 a new approval link: the runner never widens its own rights.
 
+A target that gets no cluster, whose stacks run on Container Apps, has its
+own template (deploy/bootstrap/azure-container-apps.json): the setup also
+carries the target's stacks, and the runner is a Container Apps job, as an
+identity that may assign no role, that runs differently cloud apply for the
+target's network and state and then differently apply for the stacks.
+
 The release is this CLI's own, or --release. Its SHA-256 comes from the
 release's checksums.txt, or --sha256. The files go to the setup folder's
 cache (bootstrap/<target>) unless --dir names a folder.`,
@@ -341,7 +391,11 @@ cache (bootstrap/<target>) unless --dir names a folder.`,
 					return fmt.Errorf("%w; give it with --sha256 (the line for differently_%s_linux_amd64.tar.gz in the release's checksums.txt)", err, release)
 				}
 			}
-			plan, err := makeBootstrapPlan(f, t, release, sum)
+			work, err := bootstrapWorkFor(file, t)
+			if err != nil {
+				return err
+			}
+			plan, err := makeBootstrapPlan(f, t, work, release, sum)
 			if err != nil {
 				return err
 			}
@@ -356,7 +410,8 @@ cache (bootstrap/<target>) unless --dir names a folder.`,
 			if err := os.MkdirAll(dir, 0o755); err != nil {
 				return err
 			}
-			if err := os.WriteFile(filepath.Join(dir, "azure.json"), azureBootstrapTemplate(), 0o644); err != nil {
+			template := filepath.Base(bootstrapAzureTemplateFile(work.Kind))
+			if err := os.WriteFile(filepath.Join(dir, template), azureBootstrapTemplate(work.Kind), 0o644); err != nil {
 				return err
 			}
 			if err := os.WriteFile(filepath.Join(dir, "setup.json"), []byte(plan.Setup+"\n"), 0o644); err != nil {
@@ -368,7 +423,7 @@ cache (bootstrap/<target>) unless --dir names a folder.`,
 				enc.SetIndent("", "  ")
 				return enc.Encode(plan)
 			}
-			fmt.Fprintf(out, "Wrote %s and setup.json.\n", filepath.Join(dir, "azure.json"))
+			fmt.Fprintf(out, "Wrote %s and setup.json.\n", filepath.Join(dir, template))
 			if release != "v"+strings.TrimPrefix(version.Version, "v") {
 				fmt.Fprintf(out, "The link opens the template of %s; the file written here is this CLI's (%s).\n", release, version.Version)
 			}

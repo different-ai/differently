@@ -112,6 +112,11 @@ type Request struct {
 	// Updater is the stack's updater in its cluster, when it gets a cloud
 	// identity (PlanUpdater). It is no part of the needs' own files.
 	Updater *Workload
+	// SecretsRoleHeld says whoever applies holds Key Vault Secrets Officer
+	// on the target's resource group already: a bootstrap's runner, whose
+	// approval gives it that role and no right to assign one. The Azure
+	// recipes then give the applier no role on the vaults they create.
+	SecretsRoleHeld bool
 }
 
 // Engine renders, plans and applies the needs of a stack. The zero value
