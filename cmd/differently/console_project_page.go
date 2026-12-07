@@ -179,7 +179,10 @@ type projectPage struct {
 	// console, while it runs and after.
 	Run *consoleStackRun `json:"run,omitempty"`
 	// Summary says what the project is for, from the setup file.
-	Summary    string          `json:"summary,omitempty"`
+	Summary string `json:"summary,omitempty"`
+	// RunsOn is where the project's stack runs and why, in plain words.
+	// Nil for a plan with no stack in its setup file.
+	RunsOn     *pageRunsOn     `json:"runsOn,omitempty"`
 	Components []pageComponent `json:"components"`
 	Status     *pageStatus     `json:"status,omitempty"`
 	Costs      *pageCosts      `json:"costs,omitempty"`
@@ -865,10 +868,13 @@ func (a *localConsole) projectPage(ctx context.Context, project string) projectP
 		return page
 	}
 	page.Summary = planSummary(p.Outline)
+	_, stack := planRelease(p)
+	page.RunsOn = runsOnFact(ctx, m, p.File, stack)
+	// Kubernetes words (namespace, cluster) only when it runs on one.
+	onCluster := page.RunsOn == nil || page.RunsOn.Kubernetes
 	infra, target := planTarget(m, p)
 	needsByRole := planNeeds(p.File, m)
 	st, workloads := a.observeProjectPlan(ctx, p)
-	_, stack := planRelease(p)
 	byPart := map[string][]planWorkload{}
 	for _, w := range workloads {
 		if id := workloadPart(w, p.Outline.Parts, stack); id != "" {
@@ -892,7 +898,7 @@ func (a *localConsole) projectPage(ctx context.Context, project string) projectP
 			where = "Outside this plan"
 		case part.Supply == "create" && part.Kind != "":
 			where += " · managed service"
-		case part.ID != "compute" && part.ID != "sandboxes":
+		case part.ID != "compute" && part.ID != "sandboxes" && onCluster:
 			where += " · namespace " + p.Namespace
 		}
 		own := byPart[part.ID]

@@ -8,6 +8,10 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- Where a project runs, in the local console. Under the project's name a
+  line says what runs its stack (its Kubernetes cluster, or the cloud's
+  container service) and why, in plain words, from the same rules
+  `differently diff` prints. Off a cluster the page uses no Kubernetes words.
 - Stacks deploy by image digest. `differently diff`, `apply` and `update`
   render each stack's chart with its own values and resolve every image it
   runs, containers, init containers and jobs, to a digest through the
