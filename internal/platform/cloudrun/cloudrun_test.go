@@ -3,14 +3,18 @@ package cloudrun
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"flag"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/different-ai/differently/internal/chart"
+	"github.com/different-ai/differently/internal/registry"
 )
 
 // go test ./internal/platform/cloudrun -update writes the goldens again.
@@ -36,6 +40,27 @@ func settings(stack string) Settings {
 		Identity: "dfy-app-0123456789ab@differently-example.iam.gserviceaccount.com",
 		Chart:    stack, Version: "1.0.0", BackupDays: DefaultBackupDays,
 	}
+}
+
+// pinned is s with a made-up digest for every image p runs, as
+// cmd/differently gives Translate the digests the registry resolved.
+func pinned(t *testing.T, p *chart.Portable, s Settings) Settings {
+	t.Helper()
+	s.Images = map[string]string{}
+	for _, o := range p.Objects {
+		if o.Workload == nil {
+			continue
+		}
+		for _, c := range append(slices.Clone(o.Workload.Containers), o.Workload.Init...) {
+			ref, err := registry.Parse(c.Image)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sum := sha256.Sum256([]byte(c.Image))
+			s.Images[c.Image] = ref.Pinned("sha256:" + hex.EncodeToString(sum[:]))
+		}
+	}
+	return s
 }
 
 // portable renders a chart the way the check renders it, every part on.
@@ -94,7 +119,8 @@ func TestRecipeGoldens(t *testing.T) {
 				s.Registry = &Registry{Host: "registry.example.com", Username: "deploy"}
 				s.SecretVersions = map[string]string{RegistrySecret("check"): "2"}
 			}
-			r, err := Translate(portable(t, dir), s)
+			form := portable(t, dir)
+			r, err := Translate(form, pinned(t, form, s))
 			if err != nil {
 				t.Fatal(err)
 			}

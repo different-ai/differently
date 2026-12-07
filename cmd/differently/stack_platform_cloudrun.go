@@ -467,8 +467,23 @@ func cloudRunRecipe(ctx context.Context, w *stackWork, connections map[string]ch
 	if err != nil {
 		return nil, cloudrun.Settings{}, nil, err
 	}
+	// Every image by the digest the registry gave when the stack was read
+	// (#345): an image not resolved then stops here.
+	images := map[string]string{}
+	for _, o := range form.Objects {
+		if o.Workload == nil {
+			continue
+		}
+		for _, ct := range append(slices.Clone(o.Workload.Containers), o.Workload.Init...) {
+			ref, err := w.pinnedImage(ct.Image)
+			if err != nil {
+				return nil, cloudrun.Settings{}, nil, err
+			}
+			images[ct.Image] = ref
+		}
+	}
 	c := w.at.Cloud
-	s := cloudrun.Settings{Installation: c.Installation, Target: c.Target.Name, Stack: w.name, Project: c.Target.Account, ProjectNumber: c.Number,
+	s := cloudrun.Settings{Images: images, Installation: c.Installation, Target: c.Target.Name, Stack: w.name, Project: c.Target.Account, ProjectNumber: c.Number,
 		Region: c.Region, Zone: c.Zone, Chart: w.chartName, Version: w.chartVersion, BackupDays: cloudrun.DefaultBackupDays,
 		SecretKeys: map[string][]string{}, SecretVersions: map[string]string{}}
 	if strings.HasPrefix(w.stack.Release, "oci://") {
@@ -535,12 +550,8 @@ func writeTFFiles(cfg tfrun.Config, main []byte) error {
 // each need's as far as it can be read without changing anything, and a
 // stand-in, never a secret, for one that does not exist yet.
 func cloudRunConnections(ctx context.Context, w *stackWork) (map[string]chart.Connection, error) {
-	out := map[string]chart.Connection{}
+	out := standInConnections(w.dep)
 	for _, n := range w.dep.Needs {
-		host := strings.ToLower(n.Name) + ".differently.invalid"
-		word := "differently-" + strings.ToLower(n.Name)
-		out[n.Name] = chart.Connection{URL: "https://" + host, Host: host, Port: 443, Database: word, Username: word, TLS: true,
-			Key: word, Organization: word, Project: word, Template: word, Endpoint: "https://" + host, Bucket: word, Region: "differently-region", PathStyle: true}
 		if n.How == chart.Existing {
 			c, err := existingConnection(n)
 			if err != nil {

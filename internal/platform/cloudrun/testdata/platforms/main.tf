@@ -204,7 +204,7 @@ resource "google_cloud_run_v2_service" "check_api" {
 
     containers {
       name  = "api"
-      image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-e5a5/platforms@sha256:9c3e1f0a2b4d6e8f0a1c3e5f7a9b1d3f5e7a9c1e3f5a7b9d1f3e5a7c9e1b3d5f"
+      image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-e5a5/platforms@sha256:69f5c031dccff0cedc17c037e9f7ac41f5d0314df815768397c1cfb3998f2f11"
       args  = ["api"]
 
       ports {
@@ -304,7 +304,7 @@ resource "google_cloud_run_v2_service" "check_gateway" {
 
     containers {
       name  = "gateway"
-      image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-e5a5/platforms@sha256:9c3e1f0a2b4d6e8f0a1c3e5f7a9b1d3f5e7a9c1e3f5a7b9d1f3e5a7c9e1b3d5f"
+      image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-e5a5/platforms@sha256:69f5c031dccff0cedc17c037e9f7ac41f5d0314df815768397c1cfb3998f2f11"
       args  = ["gateway"]
 
       ports {
@@ -383,7 +383,7 @@ resource "google_cloud_run_v2_service" "check_router" {
 
     containers {
       name  = "router"
-      image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-e5a5/platforms@sha256:9c3e1f0a2b4d6e8f0a1c3e5f7a9b1d3f5e7a9c1e3f5a7b9d1f3e5a7c9e1b3d5f"
+      image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-e5a5/platforms@sha256:69f5c031dccff0cedc17c037e9f7ac41f5d0314df815768397c1cfb3998f2f11"
       args  = ["router"]
 
       ports {
@@ -466,7 +466,7 @@ resource "google_cloud_run_v2_service" "check_web" {
 
     containers {
       name  = "web"
-      image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-e5a5/platforms@sha256:9c3e1f0a2b4d6e8f0a1c3e5f7a9b1d3f5e7a9c1e3f5a7b9d1f3e5a7c9e1b3d5f"
+      image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-e5a5/platforms@sha256:69f5c031dccff0cedc17c037e9f7ac41f5d0314df815768397c1cfb3998f2f11"
       args  = ["web"]
 
       ports {
@@ -592,7 +592,7 @@ resource "google_cloud_run_v2_service" "check_worker" {
 
     containers {
       name  = "worker"
-      image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-e5a5/platforms@sha256:9c3e1f0a2b4d6e8f0a1c3e5f7a9b1d3f5e7a9c1e3f5a7b9d1f3e5a7c9e1b3d5f"
+      image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-e5a5/platforms@sha256:69f5c031dccff0cedc17c037e9f7ac41f5d0314df815768397c1cfb3998f2f11"
       args  = ["worker"]
 
       ports {
@@ -695,7 +695,7 @@ resource "google_cloud_run_v2_job" "check_audit" {
 
       containers {
         name  = "audit"
-        image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-e5a5/platforms@sha256:9c3e1f0a2b4d6e8f0a1c3e5f7a9b1d3f5e7a9c1e3f5a7b9d1f3e5a7c9e1b3d5f"
+        image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-e5a5/platforms@sha256:69f5c031dccff0cedc17c037e9f7ac41f5d0314df815768397c1cfb3998f2f11"
         args  = ["audit"]
 
         resources {
@@ -782,7 +782,7 @@ resource "google_cloud_run_v2_job" "check_prune" {
 
       containers {
         name  = "prune"
-        image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-e5a5/platforms@sha256:9c3e1f0a2b4d6e8f0a1c3e5f7a9b1d3f5e7a9c1e3f5a7b9d1f3e5a7c9e1b3d5f"
+        image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-e5a5/platforms@sha256:69f5c031dccff0cedc17c037e9f7ac41f5d0314df815768397c1cfb3998f2f11"
         args  = ["prune"]
 
         resources {
@@ -869,7 +869,7 @@ resource "google_cloud_run_v2_job" "check_sync" {
 
       containers {
         name  = "sync"
-        image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-e5a5/platforms@sha256:9c3e1f0a2b4d6e8f0a1c3e5f7a9b1d3f5e7a9c1e3f5a7b9d1f3e5a7c9e1b3d5f"
+        image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-e5a5/platforms@sha256:69f5c031dccff0cedc17c037e9f7ac41f5d0314df815768397c1cfb3998f2f11"
         args  = ["sync"]
 
         resources {
@@ -963,7 +963,7 @@ resource "google_cloud_run_v2_job" "check_migrate" {
 
       containers {
         name  = "migrate"
-        image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-e5a5/platforms@sha256:9c3e1f0a2b4d6e8f0a1c3e5f7a9b1d3f5e7a9c1e3f5a7b9d1f3e5a7c9e1b3d5f"
+        image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-e5a5/platforms@sha256:69f5c031dccff0cedc17c037e9f7ac41f5d0314df815768397c1cfb3998f2f11"
         args  = ["migrate"]
 
         resources {

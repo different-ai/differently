@@ -97,7 +97,7 @@ resource "google_cloud_run_v2_service" "check_web" {
 
     containers {
       name  = "web"
-      image = "nginx:1.27.3-alpine"
+      image = "nginx@sha256:867bd5eb4631e03ffb9f3b6b0cc775559b1fe7a24886e2d4a772c77f43ab4c9a"
 
       ports {
         container_port = 80
@@ -224,7 +224,7 @@ resource "google_cloud_run_v2_service" "check_worker" {
 
     containers {
       name  = "worker"
-      image = "nginx:1.27.3-alpine"
+      image = "nginx@sha256:867bd5eb4631e03ffb9f3b6b0cc775559b1fe7a24886e2d4a772c77f43ab4c9a"
 
       ports {
         container_port = 80
@@ -318,7 +318,7 @@ resource "google_cloud_run_v2_job" "check_migrate" {
 
       containers {
         name    = "migrate"
-        image   = "mysql:8.4"
+        image   = "mysql@sha256:40f05685652a904874116905fd5b23fbc87a42592754a85530ce8670fafbafc5"
         command = ["sh", "-ec", "rest=$${DATABASE_URL#mysql://}\ncreds=$${rest%%@*}; where=$${rest#*@}\nuser=$${creds%%:*}; pass=$${creds#*:}\nhostport=$${where%%/*}; db=$${where#*/}\nhost=$${hostport%%:*}; port=$${hostport#*:}\nmysql -h \"$host\" -P \"$port\" -u \"$user\" -p\"$pass\" \"$db\" -e \"\n  CREATE TABLE IF NOT EXISTS migrations (version VARCHAR(32) PRIMARY KEY, at TIMESTAMP DEFAULT CURRENT_TIMESTAMP);\n  INSERT IGNORE INTO migrations (version) VALUES ('1.0.0');\n  SELECT version FROM migrations ORDER BY at;\"\n"]
 
         resources {

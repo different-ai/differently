@@ -87,6 +87,10 @@ type Settings struct {
 	// read, by its ID. A secret with none reads "latest", which only a
 	// preview made before anything was written does.
 	SecretVersions map[string]string
+	// Images are the reference each image of the chart is deployed as,
+	// name@sha256:…, by the reference the chart renders. Cloud Run runs an
+	// image by its digest only: one missing here is refused.
+	Images map[string]string
 	// BackupDays is how long each Filestore share's daily backups are kept;
 	// 0 keeps none.
 	BackupDays int
@@ -241,6 +245,8 @@ type translation struct {
 	rewrites map[[2]string]string
 	// secretIDs are the secrets, by Secret and key.
 	secretIDs map[[2]string]string
+	// unpinned are the images with no digest, each refused once.
+	unpinned map[string]bool
 	// repos are the remote repositories, by registry host.
 	repos map[string]string
 	// volumes are the claims' volumes, by claim.
@@ -266,7 +272,7 @@ func Translate(p *chart.Portable, s Settings) (*Recipe, error) {
 		return nil, errors.New(strings.Join(append([]string{"the chart cannot run on Cloud Run:"}, fit.Reasons...), "\n"))
 	}
 	t := &translation{p: p, s: s, r: &Recipe{Repositories: map[string]string{}}, objects: map[string]*chart.PortableObject{},
-		runName: map[string]string{}, behind: map[string]string{}, rewrites: map[[2]string]string{}, secretIDs: map[[2]string]string{},
+		runName: map[string]string{}, behind: map[string]string{}, rewrites: map[[2]string]string{}, secretIDs: map[[2]string]string{}, unpinned: map[string]bool{},
 		repos: map[string]string{}, volumes: map[string]*Volume{}, apis: map[string]bool{"run.googleapis.com": true, "compute.googleapis.com": true}}
 	for i := range p.Objects {
 		o := &p.Objects[i]
@@ -550,7 +556,15 @@ func (t *translation) hosts() {
 // image is where Cloud Run pulls an image from: as written from Artifact
 // Registry, Container Registry or Docker Hub, and through a remote
 // repository in front of any other registry.
-func (t *translation) image(ref string) string {
+func (t *translation) image(rendered string) string {
+	ref, ok := t.s.Images[rendered]
+	if !ok {
+		if !t.unpinned[rendered] {
+			t.unpinned[rendered] = true
+			t.problem("image %s has no digest: Cloud Run runs an image by its digest, never by a tag that can move", rendered)
+		}
+		ref = rendered
+	}
 	host, rest, ok := strings.Cut(ref, "/")
 	if !ok || !(strings.ContainsAny(host, ".:") || host == "localhost") {
 		return ref // Docker Hub

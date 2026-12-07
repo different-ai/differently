@@ -82,7 +82,7 @@ func TestOpenWorkPublishedChart(t *testing.T) {
 		t.Skipf("openwork-ee %s, whose Ingresses name %v, cannot run on Cloud Run: %s", version, hosts, strings.Join(fit.Reasons, "; "))
 	}
 
-	res, err := Translate(p, settings("openwork"))
+	res, err := Translate(p, pinned(t, p, settings("openwork")))
 	if err != nil {
 		t.Fatalf("%s: %v", label, err)
 	}

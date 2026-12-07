@@ -44,9 +44,9 @@ type fakeGoogle struct {
 	// service report it is not ready.
 	failMigration, notReady bool
 	// apiOff makes Cloud Run answer that its API is off in the project.
-	apiOff bool
-	lastRun                 string // "succeeded" or "failed"
-	now                     time.Time
+	apiOff  bool
+	lastRun string // "succeeded" or "failed"
+	now     time.Time
 }
 
 type fakeRunService struct{ serving, latest string }
@@ -456,6 +456,15 @@ func TestCloudRunRollsOutInOrder(t *testing.T) {
 		if m != 0o600 {
 			t.Errorf("a value was handed over in a file of mode %o", m)
 		}
+	}
+	// Every image runs by the digest resolved when the stack was read.
+	for _, line := range strings.Split(g.applied, "\n") {
+		if strings.Contains(line, "image ") && strings.Contains(line, "=") && !strings.Contains(line, "@sha256:") {
+			t.Errorf("an image is deployed by its tag: %s", strings.TrimSpace(line))
+		}
+	}
+	if !strings.Contains(g.applied, "@sha256:") {
+		t.Error("the applied recipe deploys no image by digest")
 	}
 	if v := g.secrets["notes-notes-DATABASE_URL"]; len(v) != 1 || !strings.Contains(v[0], "hunter2-secret") {
 		t.Errorf("the database URL's secret holds %q", v)

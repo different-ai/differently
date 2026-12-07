@@ -93,7 +93,8 @@ func podClaim(name string) string {
 
 func translate(t *testing.T, manifests string) *Recipe {
 	t.Helper()
-	r, err := Translate(fromYAML(t, manifests), settings("app"))
+	p := fromYAML(t, manifests)
+	r, err := Translate(p, pinned(t, p, settings("app")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +103,8 @@ func translate(t *testing.T, manifests string) *Recipe {
 
 func refused(t *testing.T, manifests string, want ...string) string {
 	t.Helper()
-	_, err := Translate(fromYAML(t, manifests), settings("app"))
+	p := fromYAML(t, manifests)
+	_, err := Translate(p, pinned(t, p, settings("app")))
 	if err == nil {
 		t.Fatal("translated, want a refusal")
 	}
@@ -183,7 +185,8 @@ func TestSettingsAreChecked(t *testing.T) {
 	s.Identity = "someone@example.com"
 	s.Network = ""
 	s.BackupDays = 120
-	_, err := Translate(fromYAML(t, deployment("web", "", "")), s)
+	p := fromYAML(t, deployment("web", "", ""))
+	_, err := Translate(p, pinned(t, p, s))
 	if err == nil {
 		t.Fatal("translated with settings Google Cloud does not take")
 	}
@@ -223,7 +226,8 @@ func TestClaimsBecomeFilestoreOrABucket(t *testing.T) {
 
 	s := settings("app")
 	s.BackupDays = 0
-	none, err := Translate(fromYAML(t, claim("files", "ReadWriteOnce", "5Gi")+deployment("worker", mountData, podClaim("files"))), s)
+	noneForm := fromYAML(t, claim("files", "ReadWriteOnce", "5Gi")+deployment("worker", mountData, podClaim("files")))
+	none, err := Translate(noneForm, pinned(t, noneForm, s))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -404,7 +408,7 @@ stringData: {url: "mysql://root:hunter2-do-not-leak@db/app"}
 `, ""))
 	s := settings("app")
 	s.SecretVersions = map[string]string{"app-db-url": "4"}
-	r, err := Translate(p, s)
+	r, err := Translate(p, pinned(t, p, s))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -435,16 +439,25 @@ func TestImagesComeThroughARemoteRepository(t *testing.T) {
 	s := settings("app")
 	s.Registry = &Registry{Host: "ghcr.io", Username: "deploy"}
 	s.SecretVersions = map[string]string{RegistrySecret("app"): "1"}
-	r, err := Translate(p, s)
+	r, err := Translate(p, pinned(t, p, s))
 	if err != nil {
 		t.Fatal(err)
 	}
 	main := string(r.Main)
-	if r.Repositories["ghcr.io"] == "" || !strings.Contains(main, `image = "us-central1-docker.pkg.dev/differently-example/`+r.Repositories["ghcr.io"]+`/example/api:1.0.0"`) {
+	if r.Repositories["ghcr.io"] == "" || !strings.Contains(main, `image = "us-central1-docker.pkg.dev/differently-example/`+r.Repositories["ghcr.io"]+`/example/api@sha256:`) {
 		t.Errorf("repositories %v:\n%s", r.Repositories, main)
 	}
 	if !strings.Contains(main, `uri = "https://ghcr.io"`) || !strings.Contains(main, `username                = "deploy"`) || !strings.Contains(main, `/versions/1"`) {
 		t.Error("the remote repository does not sign in with the stack's registry secret")
+	}
+}
+
+// Cloud Run runs an image by its digest: one the registry did not resolve
+// is refused, never deployed by its tag.
+func TestAnImageWithoutADigestIsRefused(t *testing.T) {
+	p := fromYAML(t, deployment("api", "", ""))
+	if _, err := Translate(p, settings("app")); err == nil || !strings.Contains(err.Error(), "image ghcr.io/example/api:1.0.0 has no digest") {
+		t.Fatalf("translated an image by its tag: %v", err)
 	}
 }
 

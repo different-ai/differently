@@ -118,7 +118,7 @@ resource "google_cloud_run_v2_service" "check_runner" {
 
     containers {
       name  = "runner"
-      image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-e5a5/notes@sha256:4f2a8c1d9e3b7a6055c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2"
+      image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-e5a5/notes@sha256:0395c7865288e017027908ca2071e15176b4ba1d8ff0586608ceec3b3e0dc6e7"
       args  = ["runner"]
 
       ports {
@@ -234,7 +234,7 @@ resource "google_cloud_run_v2_service" "check_web" {
 
     containers {
       name  = "web"
-      image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-e5a5/notes@sha256:4f2a8c1d9e3b7a6055c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2"
+      image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-e5a5/notes@sha256:0395c7865288e017027908ca2071e15176b4ba1d8ff0586608ceec3b3e0dc6e7"
 
       ports {
         container_port = 8080
@@ -357,7 +357,7 @@ resource "google_cloud_run_v2_job" "check_migrate" {
 
       containers {
         name  = "migrate"
-        image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-e5a5/notes@sha256:4f2a8c1d9e3b7a6055c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2"
+        image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-e5a5/notes@sha256:0395c7865288e017027908ca2071e15176b4ba1d8ff0586608ceec3b3e0dc6e7"
         args  = ["migrate"]
 
         resources {
