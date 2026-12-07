@@ -68,7 +68,7 @@ func init() {
 			"Storage only grows: it can be raised later, never lowered.",
 			"Encryption at rest is set when the database is created.",
 			"RDS rotates the administrator's password once a year; run `differently apply` afterwards so the stack reads the new one.",
-			"Removing the stack deletes the database. A final snapshot is kept, except in the evaluation profile.",
+			"Differently never deletes the database, and while deletionProtection is on RDS refuses to. Deleting it by hand keeps a final snapshot, except in the evaluation profile.",
 		},
 		summary: func(v values, version string) string {
 			return databaseSummary("Amazon RDS for PostgreSQL "+version, postgresAWSClasses[v.str("size")], v)
@@ -90,18 +90,19 @@ func init() {
 		connection: func(out map[string]any) (Connection, error) {
 			host, _ := out["host"].(string)
 			arn, _ := out["password_secret_arn"].(string)
+			region, _ := out["region"].(string)
 			database, _ := out["database"].(string)
 			username, _ := out["username"].(string)
-			if host == "" || arn == "" {
-				return Connection{}, fmt.Errorf("the database's address or its secret is missing from the outputs")
+			if host == "" || arn == "" || region == "" {
+				return Connection{}, fmt.Errorf("the database's address, region or secret is missing from the outputs")
 			}
 			return Connection{
 				Host: host, Port: postgresPort, Database: database, Username: username,
 				// The secret RDS keeps is JSON with a `password` key.
-				Password:         awsSecretPrefix + arn + "#password",
-				Scheme:           "postgres",
-				TLS:              "verify-full",
-				CACertificateURL: awsRDSCABundle,
+				Password:          awsSecretPrefix + arn + "#password",
+				Scheme:            "postgres",
+				TLS:               "verify-full",
+				CACertificateURLs: awsRDSBundle(region),
 			}, nil
 		},
 		snapshot: func(c renderContext, name string) [][]string {
@@ -112,7 +113,8 @@ func init() {
 				{"aws", "rds", "wait", "db-snapshot-available", "--db-snapshot-identifier", name, "--region", c.req.Target.Location},
 			}
 		},
-		restore: "A snapshot restores into a new database, never this one: `aws rds restore-db-instance-from-db-snapshot --db-snapshot-identifier NAME --db-instance-identifier NEW --db-subnet-group-name GROUP --vpc-security-group-ids SG --db-parameter-group-name PARAMETERS --no-publicly-accessible`, with the subnet group, security group and parameter group of this database: without them the copy lands in the default network. Check the data, then point the stack at it with `existing:`.",
+		restore:    "A snapshot restores into a new database, never this one: `aws rds restore-db-instance-from-db-snapshot --db-snapshot-identifier NAME --db-instance-identifier NEW --db-subnet-group-name GROUP --vpc-security-group-ids SG --db-parameter-group-name PARAMETERS --no-publicly-accessible`, with the subnet group, security group and parameter group of this database: without them the copy lands in the default network. Check the data, then point the stack at it with `existing:`.",
+		protection: "RDS deletion protection",
 	})
 }
 
@@ -220,6 +222,7 @@ func renderPostgresAWS(w *hcl, c renderContext) {
 	w.raw(w.indent() + "  database            = " + quote(database) + "\n")
 	w.raw(w.indent() + "  username            = " + quote(mysqlAdminUser) + "\n")
 	w.raw(w.indent() + "  password_secret_arn = module." + c.role + ".db_instance_master_user_secret_arn\n")
+	w.raw(w.indent() + "  region              = " + quote(c.req.Target.Location) + "\n")
 	w.raw(w.indent() + "}\n")
 	w.close()
 }

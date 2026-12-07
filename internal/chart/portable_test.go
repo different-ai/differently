@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -337,6 +338,53 @@ func TestWhatStaysOnACluster(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A Secret mounted as files says which key lands at which path, so a
+// platform without Kubernetes can put the file there: the certificate
+// authority a need hands out is mounted this way.
+func TestAMountedSecretSaysWhichFileIsWhere(t *testing.T) {
+	p, err := PortableOf([]byte(`apiVersion: apps/v1
+kind: Deployment
+metadata: {name: app}
+spec:
+  selector: {matchLabels: {app: app}}
+  template:
+    metadata: {labels: {app: app}}
+    spec:
+      containers:
+        - name: app
+          image: example/app:1
+          env: [{name: NODE_EXTRA_CA_CERTS, value: /etc/app/ca/ca-bundle.pem}]
+          volumeMounts:
+            - {name: ca, mountPath: /etc/app/ca, readOnly: true}
+            - {name: all, mountPath: /etc/app/all}
+            - {name: one, mountPath: /etc/app/root.pem, subPath: root.pem}
+      volumes:
+        - name: ca
+          secret: {secretName: app, items: [{key: CA_CERTIFICATE, path: ca-bundle.pem}]}
+        - name: all
+          configMap: {name: app-config}
+        - name: one
+          configMap: {name: app-roots, items: [{key: ROOT, path: root.pem}]}
+`), "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mounts []PortableMount
+	for _, o := range p.Objects {
+		if o.Workload != nil {
+			mounts = o.Workload.Containers[0].Mounts
+		}
+	}
+	want := []PortableMount{
+		{Path: "/etc/app/ca", Source: "Secret app", Files: []PortableFile{{Key: "CA_CERTIFICATE", Path: "/etc/app/ca/ca-bundle.pem"}}},
+		{Path: "/etc/app/all", Source: "ConfigMap app-config"},
+		{Path: "/etc/app/root.pem", Source: "ConfigMap app-roots", Files: []PortableFile{{Key: "ROOT", Path: "/etc/app/root.pem"}}},
+	}
+	if !reflect.DeepEqual(mounts, want) {
+		t.Errorf("mounts\n%+v\nwant\n%+v", mounts, want)
 	}
 }
 

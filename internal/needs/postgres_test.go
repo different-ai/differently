@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -143,11 +144,11 @@ func TestRenderPostgresOnAWS(t *testing.T) {
 
 	c, err := findRecipe("postgres", "aws").connection(map[string]any{
 		"host": "db.abc.eu-west-1.rds.amazonaws.com", "database": "openwork", "username": "differently",
-		"password_secret_arn": "arn:aws:secretsmanager:eu-west-1:123456789012:secret:rds!db-1"})
+		"password_secret_arn": "arn:aws:secretsmanager:eu-west-1:123456789012:secret:rds!db-1", "region": "eu-west-1"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Port != 5432 || c.TLS != "verify-full" || c.CACertificateURL == "" || c.Password != "aws-secretsmanager:arn:aws:secretsmanager:eu-west-1:123456789012:secret:rds!db-1#password" {
+	if c.Port != 5432 || c.TLS != "verify-full" || len(c.CACertificateURLs) != 1 || c.CACertificateURLs[0] != "https://truststore.pki.rds.amazonaws.com/eu-west-1/eu-west-1-bundle.pem" || c.Password != "aws-secretsmanager:arn:aws:secretsmanager:eu-west-1:123456789012:secret:rds!db-1#password" {
 		t.Errorf("connection %+v", c)
 	}
 	if got := c.URL("p@ss"); got != "postgres://differently:p%40ss@db.abc.eu-west-1.rds.amazonaws.com:5432/openwork" {
@@ -171,7 +172,7 @@ func TestPostgresPlanApplyOutputsOnAWS(t *testing.T) {
 	put(t, dir, "outputs-after-apply.json", `{
  "differently_tool": {"value": "tofu"},
  "database": {"value": {"host": "acme-prod-openwork-database.abc.eu-west-1.rds.amazonaws.com", "database": "openwork", "username": "differently",
-   "password_secret_arn": "arn:aws:secretsmanager:eu-west-1:123456789012:secret:rds!db-1234"}}
+   "password_secret_arn": "arn:aws:secretsmanager:eu-west-1:123456789012:secret:rds!db-1234", "region": "eu-west-1"}}
 }`)
 	var progress bytes.Buffer
 	e := &Engine{CacheDir: t.TempDir(), Progress: &progress}
@@ -272,12 +273,12 @@ func TestRenderPostgresOnGoogleCloud(t *testing.T) {
 		}
 	}
 
-	c, err := findRecipe("postgres", "gcp").connection(map[string]any{"host": "10.0.0.5", "database": "openwork", "username": "differently",
-		"password_secret": "projects/acme-prod-1234/secrets/acme-gcp-prod-openwork-database-password"})
-	if err != nil || c.Port != 5432 || c.TLS != "required" || c.Password != "gcp-secretmanager:projects/acme-prod-1234/secrets/acme-gcp-prod-openwork-database-password" {
+	c, err := findRecipe("postgres", "gcp").connection(map[string]any{"host": "a1b2c3d4e5f6.abcdef123456.us-central1.sql.goog", "database": "openwork", "username": "differently",
+		"password_secret": "projects/acme-prod-1234/secrets/acme-gcp-prod-openwork-database-password", "region": "us-central1"})
+	if err != nil || c.Port != 5432 || c.TLS != "verify-full" || !slices.Equal(c.CACertificateURLs, []string{"https://storage.googleapis.com/cloudsql-ca-bundles/us-central1.pem"}) || c.Password != "gcp-secretmanager:projects/acme-prod-1234/secrets/acme-gcp-prod-openwork-database-password" {
 		t.Errorf("connection %+v, %v", c, err)
 	}
-	if got := c.URL("s3cret"); got != "postgres://differently:s3cret@10.0.0.5:5432/openwork" {
+	if got := c.URL("s3cret"); got != "postgres://differently:s3cret@a1b2c3d4e5f6.abcdef123456.us-central1.sql.goog:5432/openwork" {
 		t.Errorf("url %q", got)
 	}
 }
@@ -449,5 +450,6 @@ func moreValidateCases() map[string]Request {
 			}
 		}
 	}
+	cases["mysql azure in a delegated subnet"] = azureDelegated()
 	return cases
 }

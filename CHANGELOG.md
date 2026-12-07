@@ -136,6 +136,35 @@ All notable changes are recorded here. The format follows
   The portable form also gives each container's named ports and its probes
   field by field (`namedPorts`, `checks`), for the platforms to map.
 
+### Changed
+
+- Every managed database and cache is reached with its server's certificate
+  and name checked, never with encryption alone. A PostgreSQL URL carries
+  `sslmode=verify-full`, a MySQL URL `sslaccept=strict`, a cache's `rediss://`
+  is checked by its client, and a recipe whose connection does not check the
+  server is refused before the stack is deployed. A description's `tlsQuery`
+  must be a form that checks: `diff` refuses `sslaccept=accept_invalid_certs`,
+  `sslmode=require`, `verify-ca` and the like. `apply` reads each service's
+  certificate authorities from the place its documentation names, and only
+  there (the RDS bundle of the region, Amazon Trust Services' roots for
+  ElastiCache, the Cloud SQL bundle of the region, the Memorystore instance's
+  own, the Azure roots), and writes them into a Secret key the chart mounts;
+  `{needs: [database, cache], field: caCertificate}` gives one bundle of
+  several. Cloud SQL is reached by the instance's DNS name, in a private zone
+  of the cluster's network, with Google's shared certificate authority.
+  OpenWork's description asks for both. Not yet run against a real account
+  ([verified connections](docs/stacks/deploy.md#a-database-on-your-cloud)).
+
+### Added
+
+- Managed caches are protected against deletion where the cloud offers it,
+  as the databases are: Memorystore's own flag and a `CanNotDelete` lock on
+  Azure Managed Redis, on in the `small` and `production` profiles. `diff`
+  says on each need's line whether it is protected and by what (ElastiCache
+  offers nothing, and `diff` says so), says when a change lifts the
+  protection, and a refusal to delete says how a person lifts it first.
+  Differently still never deletes a database or cache.
+
 ## [0.1.0-rc.6] — release candidate
 
 ### Added

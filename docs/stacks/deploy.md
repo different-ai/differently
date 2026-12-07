@@ -604,7 +604,7 @@ tested with local tools and fakes. Live account verification is still open.
 + stack/notes
     chart ./charts/notes 1.4.2 on target prod (kubectl context differently-prod), namespace notes
     profile small
-    database: Amazon RDS for MySQL 8.4, db.t4g.medium, 20 GiB, one zone, backups kept 7 days
+    database: Amazon RDS for MySQL 8.4, db.t4g.medium, 20 GiB, one zone, backups kept 7 days; protected against deletion by RDS deletion protection
     Secret notes: 3 keys (2 generated once and kept, 1 from a need's connection)
     …
     needs.database: + aws_db_instance acme-notes-database
@@ -634,18 +634,79 @@ cloud:
 On Google Cloud, kubectl and Helm reach the cluster through
 `gke-gcloud-auth-plugin`; `diff` says how to install it when it is missing.
 
-**Encrypted connections.** A managed database may require TLS, and Cloud
-SQL answers a connection without it with "Access denied". The connection
-URL carries no TLS parameter of its own, because each driver spells it
-differently. The description says how its application is told: a Secret
-key `{need: database, tlsQuery: sslaccept=accept_invalid_certs}` gets that
-query added when the connection requires TLS, or the chart reads the
-need's `tls` field into a chart value and, for the certificate authority,
-`caCertificate` into a Secret key
-([the forms](chart-contract.md#6-the-description-file-says-the-rest)). A
-managed cache that requires TLS is given as `rediss://`. Memorystore signs
-its certificate with the instance's own authority, which `caCertificate`
-gives; OpenWork's description mounts it with the chart's `customCa`.
+**Verified connections.** Every managed database and cache requires TLS,
+and the connection `apply` hands the application checks the server's
+certificate against the authority that signed it and the server's name
+against the address. Encryption without that check is never handed out: a
+recipe whose connection does not check the server is refused before the
+stack is deployed.
+
+| Need | The URL in the Secret |
+|---|---|
+| PostgreSQL | `postgres://…/DB?sslmode=verify-full`, which libpq and the drivers that read its URLs (pgx, psycopg, node-postgres, JDBC) check. |
+| MySQL | `mysql://…/DB?sslaccept=strict`, Prisma's form, which OpenWork's MySQL client also reads. MySQL drivers share no URL form. |
+| Redis | `rediss://…`. The client checks the certificate and the name unless it is told not to. |
+
+A Secret key's `tlsQuery` replaces that query with the form the
+application's driver reads, such as `ssl-mode=VERIFY_IDENTITY` or
+`sslmode=verify-full&sslrootcert=/etc/app/ca.pem`. `diff` refuses one that
+encrypts without checking (`sslaccept=accept_invalid_certs`,
+`sslmode=require`, `verify-ca`, `ssl=true`) or that names no TLS mode.
+Prisma on PostgreSQL reads `verify-full` as `prefer`, so its form is
+`sslmode=require&sslaccept=strict`
+([the forms](chart-contract.md#6-the-description-file-says-the-rest)).
+
+**The certificate authorities** are a file the application reads. A Secret
+key `{need: database, field: caCertificate}` holds one need's authorities;
+`{needs: [database, cache], field: caCertificate}` holds every named need's,
+in one bundle, for an application that takes one file (Node's
+`NODE_EXTRA_CA_CERTS`). The chart mounts the key as a file and points the
+application or its driver at it; OpenWork's chart does that with
+`customCa`. `apply` reads the authorities each time it writes the Secret,
+from these places only:
+
+| Service | Authorities | Read from |
+|---|---|---|
+| Amazon RDS | The bundle of the database's region | `truststore.pki.rds.amazonaws.com/REGION/REGION-bundle.pem` ([AWS](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.SSL.html)) |
+| Amazon ElastiCache | Amazon Trust Services' roots, which AWS Certificate Manager's certificates chain to | `www.amazontrust.com/repository/` ([AWS](https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/in-transit-encryption.html)) |
+| Cloud SQL | The shared authority of the instance's region (`GOOGLE_MANAGED_CAS_CA`) | `storage.googleapis.com/cloudsql-ca-bundles/REGION.pem` ([Google](https://cloud.google.com/sql/docs/mysql/authorize-ssl)) |
+| Memorystore for Valkey | The instance's own authority | `gcloud memorystore instances get-certificate-authority` ([Google](https://cloud.google.com/memorystore/docs/valkey/manage-in-transit-encryption)) |
+| Azure Database for MySQL and PostgreSQL | DigiCert Global Root G2, Microsoft RSA Root Certificate Authority 2017, DigiCert Global Root CA | `cacerts.digicert.com`, `www.microsoft.com/pkiops/certs/` ([Microsoft](https://learn.microsoft.com/en-us/azure/mysql/flexible-server/how-to-connect-tls-ssl)) |
+| Azure Managed Redis | The same three roots | The same ([Microsoft](https://learn.microsoft.com/en-us/security/fundamentals/azure-certificate-authority-details)) |
+
+A fetched file must hold certificate authorities and nothing else; an
+expired one is left out. Cloud SQL is reached by the instance's DNS name,
+which its certificate carries: the recipe puts that name in a private DNS
+zone of the cluster's network, pointing at the Private Service Connect
+endpoint. The Cloud SQL Auth Proxy would also verify the server, but it is a
+sidecar on a cluster and a different process on each container service,
+where a name and a file work everywhere.
+
+**Protection against deletion.** In the `small` and `production` profiles
+every managed database is protected against deletion, and so is every
+cache where the cloud offers it. `diff` says so on the need's line.
+
+| Service | What protects it |
+|---|---|
+| Amazon RDS | `deletion_protection` |
+| Cloud SQL | `deletion_protection_enabled` (the API's) and `deletion_protection` (Terraform's) |
+| Azure Database, Azure Managed Redis | A `CanNotDelete` lock, which also refuses to delete the resource group |
+| Memorystore for Valkey | `deletion_protection_enabled` |
+| Amazon ElastiCache | Nothing: ElastiCache has no deletion protection. `diff` says so. |
+
+Differently never deletes a managed database or cache, protected or not.
+To delete one, lift the protection first: set
+`deletionProtection: false` in the entry's `needs.<name>` and apply. `diff`
+says that the change lifts the protection, and the cloud then lets you
+delete it with its own tools. A lock or flag does not stop a person with
+access to the data from emptying it with SQL.
+
+None of this has run against a real account. Two things the clouds do not
+document are open until it does: whether a Memorystore certificate names
+the address the application connects to, and which root signs Azure
+Managed Redis's certificate. If either is not as assumed, the connection
+fails the check and the application cannot connect: it fails closed, never
+open ([verifying stacks](verification.md)).
 
 Change it with the entry's `needs.<name>`: `size`, `storageGiB`,
 `backupDays`, `highAvailability`, `deletionProtection`,
@@ -890,7 +951,8 @@ cluster.
 | External Secrets Operator instead of a Secret written by `apply` | Not offered. |
 | `differently diff --offline` | Checks the entry's shape only. |
 | In the local console's application editor | Removing a stack, `values`, `files`, `namespace`, `ingress` and a kubectl `context` are edited in the file. The page shows no status of a deployed stack beyond what Review prints, and its Apply runs one stack, not the whole file. |
-| Deleting a managed database | Never done. A managed need that leaves the file blocks the stack until you put it back or delete the database yourself. The note that it exists is kept on the machine that ran `apply`; from another machine, a need removed from the file is not noticed. |
+| An Azure MySQL server in a subnet delegated to `Microsoft.DBforMySQL/flexibleServers` | The recipe renders one, with a private DNS zone of its own, when the target's network gives the subnet; no target field names it yet. It comes with targets without a cluster. Until then the server has a private endpoint. |
+| Deleting a managed database or cache | Never done. A managed need that leaves the file blocks the stack until you put it back or delete it yourself, after lifting its protection against deletion. The note that it exists is kept on the machine that ran `apply`; from another machine, a need removed from the file is not noticed. |
 
 ## How it was checked
 

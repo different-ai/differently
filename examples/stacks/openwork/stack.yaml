@@ -19,18 +19,20 @@ secret:
   # The chart's own trust bundle (customCa) is read from this Secret too.
   also: [customCa.existingSecret]
   keys:
-    # A managed database requires TLS; OpenWork's driver uses it when the
-    # URL carries sslaccept (ee/packages/den-db/src/mysql-config.ts). Cloud
-    # SQL's certificate is signed by the instance's own authority and its
-    # address is a number, so the name is not checked.
-    DATABASE_URL: {need: database, tlsQuery: sslaccept=accept_invalid_certs}
+    # A managed database is reached with its certificate and host name
+    # verified. OpenWork's MySQL client does that when the URL carries
+    # sslaccept=strict (ee/packages/den-db/src/mysql-config.ts), the form a
+    # managed MySQL's URL carries anyway: it is written here so a reader
+    # sees it. The bundled database in the cluster has no TLS and gets none.
+    DATABASE_URL: {need: database, tlsQuery: sslaccept=strict}
     DATABASE_REDIS_URL: {need: cache}
-    # Memorystore's certificate is signed by the instance's own authority,
-    # which no default trust store holds: OpenWork refuses it with
-    # "self-signed certificate in certificate chain" unless it is trusted
-    # here. A cache whose certificate is publicly trusted, or a container,
-    # gives none, and the key is written empty.
-    CA_CERTIFICATE: {need: cache, field: caCertificate}
+    # The authorities that sign the database's and the cache's certificates,
+    # as one file the chart mounts with customCa (NODE_EXTRA_CA_CERTS).
+    # Amazon RDS, Cloud SQL and Memorystore use their own, which no default
+    # trust store holds, and OpenWork refuses them with "self-signed
+    # certificate in certificate chain" unless they are trusted here. A
+    # container adds nothing; with only containers the key is written empty.
+    CA_CERTIFICATE: {needs: [database, cache], field: caCertificate}
     BETTER_AUTH_SECRET: {generate: 32-bytes, rotate: restart}
     # Encrypts stored credentials in the database. A new value makes the old
     # rows unreadable.

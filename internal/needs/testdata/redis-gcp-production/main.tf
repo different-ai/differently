@@ -70,7 +70,7 @@ resource "google_memorystore_instance" "cache" {
   # Google generates the token. It is read with gcloud, never through Terraform.
   authorization_mode          = "TOKEN_AUTH"
   transit_encryption_mode     = "SERVER_AUTHENTICATION"
-  deletion_protection_enabled = false
+  deletion_protection_enabled = true
   labels = {
     "differently-installation" = "acme"
     "differently-stack"        = "openwork"

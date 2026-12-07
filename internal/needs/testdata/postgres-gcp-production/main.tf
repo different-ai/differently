@@ -72,6 +72,7 @@ module "database" {
     psc_enabled                   = true
     psc_allowed_consumer_projects = ["acme-prod-1234"]
     ssl_mode                      = "ENCRYPTED_ONLY"
+    server_ca_mode                = "GOOGLE_MANAGED_CAS_CA"
   }
 
   # The hour before maintenance. Write-ahead logs are kept for restoring to a moment.
@@ -118,6 +119,33 @@ resource "google_compute_forwarding_rule" "database" {
   load_balancing_scheme = ""
 }
 
+# The instance's name, which its certificate carries, at the endpoint's address.
+resource "google_dns_managed_zone" "database" {
+  name        = "acme-gcp-prod-openwork-database"
+  dns_name    = module.database.dns_name
+  description = "The Cloud SQL instance acme-gcp-prod-openwork-database in the cluster's network"
+  visibility  = "private"
+  labels = {
+    "differently-installation" = "acme"
+    "differently-stack"        = "openwork"
+    "managed-by"               = "differently"
+  }
+
+  private_visibility_config {
+    networks {
+      network_url = "projects/acme-prod-1234/global/networks/differently"
+    }
+  }
+}
+
+resource "google_dns_record_set" "database" {
+  managed_zone = google_dns_managed_zone.database.name
+  name         = module.database.dns_name
+  type         = "A"
+  ttl          = 300
+  rrdatas      = [google_compute_address.database.address]
+}
+
 # Generated on each run and kept nowhere by Terraform. It is written only when a version below changes.
 ephemeral "random_password" "database" {
   length  = 32
@@ -149,7 +177,8 @@ resource "google_sql_user" "database" {
 
 output "database" {
   value = {
-    host            = google_compute_address.database.address
+    host            = trimsuffix(google_dns_record_set.database.name, ".")
+    region          = "europe-west1"
     database        = "openwork"
     username        = "differently"
     password_secret = google_secret_manager_secret.database.id

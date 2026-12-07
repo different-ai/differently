@@ -113,6 +113,14 @@ resource "azurerm_private_endpoint" "cache" {
   depends_on = [azapi_resource.cache_database]
 }
 
+# Azure refuses to delete the cache, or its resource group, while the lock is there.
+resource "azurerm_management_lock" "cache" {
+  name       = "acme-azure-prod-openwork-cache-12b937-protection"
+  scope      = azapi_resource.cache.id
+  lock_level = "CanNotDelete"
+  notes      = "Turn off deletionProtection in the stack's needs to lift it."
+}
+
 output "cache" {
   value = {
     host           = azapi_resource.cache.output.properties.hostName
