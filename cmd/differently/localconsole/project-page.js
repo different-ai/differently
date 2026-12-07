@@ -256,7 +256,7 @@ function deployments(page, ctx) {
 
   const ready = el("section", "", "ph-section");
   ready.append(el("h2", "Component readiness"));
-  ready.append(table(["Component", "In the cluster", "State"], page.components.map(c => [
+  ready.append(table(["Component", page.runsOn && !page.runsOn.kubernetes ? "Running" : "In the cluster", "State"], page.components.map(c => [
     c.title,
     c.workloads.length ? c.workloads.map(w => `${w.kind.toLowerCase()}/${w.name}`).join(", ") : "—",
     status(c.state.tone, c.state.text),
@@ -593,7 +593,22 @@ export function projectPanels(page, ctx) {
 export function environmentLine(page) {
   const line = el("p", "", "pp-where");
   line.append(mark(page.environment.cloud || page.environment.provider || "cluster"), el("span", page.environment.line || page.environment.where));
-  return line;
+  if (!page.runsOn) return line;
+  const wrap = el("div", "", "pp-where-wrap");
+  wrap.append(line, runsOnLine(page.runsOn));
+  return wrap;
+}
+
+// Where the stack runs and why, in one line. The rule's own words, as diff
+// prints them, stay under details.
+export function runsOnLine(r) {
+  const box = el("div", "", "pp-runs-on");
+  const head = el("p", "");
+  head.append(el("span", "Runs on ", "pp-runs-on-label"), el("strong", r.title), el("span", " · " + r.why));
+  const more = el("details", "");
+  more.append(el("summary", "As differently diff says it"), el("code", r.line));
+  box.append(head, more);
+  return box;
 }
 
 // Plans saved for the project before a project had one environment. Each can

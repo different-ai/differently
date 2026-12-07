@@ -112,3 +112,11 @@
   .pp-lines-log li { grid-template-columns: 1fr; }
   .pp-lines-log time { grid-row: auto; }
 }
+
+/* Where the stack runs, and why: one line under the environment. */
+.pp-runs-on { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
+.pp-runs-on p { margin: 0; }
+.pp-runs-on strong { color: var(--text); font-weight: 600; }
+.pp-runs-on details { margin-top: 2px; }
+.pp-runs-on summary { cursor: pointer; font-size: 12px; }
+.pp-runs-on code { display: block; margin-top: 4px; font-size: 12px; }

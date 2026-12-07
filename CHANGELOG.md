@@ -8,6 +8,10 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- Where a project runs, in the local console. Under the project's name a
+  line says what runs its stack (its Kubernetes cluster, or the cloud's
+  container service) and why, in plain words, from the same rules
+  `differently diff` prints. Off a cluster the page uses no Kubernetes words.
 - A cluster in a network you already have, on every cloud. A target's
   `network` in `differently.yaml` names an AWS VPC and its private and public
   subnets, a Google Cloud network and subnetwork with its Pod and Service
