@@ -727,16 +727,26 @@ form shows:
 | --- | --- |
 | The target's resource group | Tagged `managed-by` and `differently-installation`. An existing group's tags are replaced by these |
 | The state account `cloud apply` would use | Versioning on, no shared keys, no public blobs, TLS 1.2, container `tfstate` |
-| Identity `CLUSTER-runner` | Contributor on the resource group; Role Based Access Control Administrator there, conditioned to assign only Network Contributor to service principals; Storage Blob Data Contributor on the state account; a custom role on the subscription that only registers the resource providers the cluster needs |
+| Identity `CLUSTER-runner` | The rights this release declares in [`deploy/bootstrap/rights.json`](../../deploy/bootstrap/rights.json), which the command prints: Contributor on the resource group; Role Based Access Control Administrator there, conditioned to assign only Network Contributor to service principals other than the runner itself; Storage Blob Data Contributor on the state account; a custom role on the subscription that only registers the resource providers the cluster needs |
 | A deployment script | Runs as that identity in the Azure CLI image, for up to two hours, and keeps its log in the portal |
 
 The script checks it is in the target's subscription, downloads the
 Differently release the setup names and stops unless its SHA-256 matches the
 one in the setup (read from the release's `checksums.txt`, or `--sha256`),
 downloads OpenTofu, kubectl and Helm checked against SHA-256 values written
-into the template, and runs `differently cloud apply --target NAME --yes`.
-The deployment's outputs are the cluster, the command that connects kubectl
-and where the state is. Deploying it again runs it again.
+into the template, and runs the release's `differently cloud bootstrap run`.
+That reads the rights the approval recorded, and runs `differently cloud
+apply --target NAME --yes` only if they cover everything the release
+declares. The deployment's outputs are the cluster, the command that
+connects kubectl, where the state is and the rights it gave. Deploying it
+again runs it again.
+
+**When a later release needs more rights**, the runner stops before it
+changes anything: the deployment fails with the rights it lacks, the
+Deploy to Azure link to that release's template and the same setup. Whoever
+may assign roles opens it, reviews the new role assignments and selects
+**Create**. The runner never gives itself a right
+([design](../architecture/install-from-a-browser.md#when-a-release-needs-more-rights)).
 
 The state is the same object `cloud apply` writes, so a machine with rights
 can take over: `differently cloud diff` reads the cluster as if it had

@@ -1,0 +1,43 @@
+{
+  "runner": {
+    "azure": {
+      "cluster": {
+        "format": 1,
+        "holder": "runner",
+        "cloud": "azure",
+        "grants": [
+          {
+            "scope": "resourceGroup",
+            "role": "Contributor",
+            "why": "creates the cluster, its network and its identity in the target's resource group"
+          },
+          {
+            "scope": "resourceGroup",
+            "role": "Role Based Access Control Administrator",
+            "assigns": [
+              "Network Contributor"
+            ],
+            "why": "gives the cluster's identity Network Contributor on its network"
+          },
+          {
+            "scope": "stateAccount",
+            "role": "Storage Blob Data Contributor",
+            "why": "keeps cloud apply's state"
+          },
+          {
+            "scope": "subscription",
+            "actions": [
+              "Microsoft.Compute/register/action",
+              "Microsoft.ContainerService/register/action",
+              "Microsoft.ManagedIdentity/register/action",
+              "Microsoft.Network/register/action",
+              "Microsoft.Resources/subscriptions/providers/read",
+              "Microsoft.Storage/register/action"
+            ],
+            "why": "registers the resource providers the cluster needs"
+          }
+        ]
+      }
+    }
+  }
+}

@@ -142,62 +142,27 @@ func ListTags(ctx context.Context, client *http.Client, ref, user, password stri
 }
 
 // ImageDigest is the digest a registry gives an image's tag now, such as
-// sha256:… for ghcr.io/different-ai/differently-updater:0.1.0. It asks for
-// an anonymous token as ListTags does, and refuses an answer that is not a
-// sha256 digest.
+// sha256:… for ghcr.io/different-ai/differently-updater:0.1.0: the same
+// resolver that pins a stack's images, signing in anonymously. The image
+// must name its registry, and one already fixed by digest is refused.
 func ImageDigest(ctx context.Context, client *http.Client, image string) (string, error) {
-	if strings.Contains(image, "@") {
+	ref, err := registry.Parse(image)
+	if err != nil {
+		return "", err
+	}
+	if ref.Digest != "" {
 		return "", fmt.Errorf("%s is already fixed by digest", image)
 	}
-	name, tag := image, "latest"
-	if i := strings.LastIndex(image, ":"); i > strings.LastIndex(image, "/") {
-		name, tag = image[:i], image[i+1:]
-	}
-	host, repo, ok := strings.Cut(name, "/")
-	if !ok || !strings.ContainsAny(host, ".:") && host != "localhost" {
+	if host, _, ok := strings.Cut(image, "/"); !ok || !strings.ContainsAny(host, ".:") && host != "localhost" {
 		return "", fmt.Errorf("%s does not name its registry, such as ghcr.io/owner/image:tag", image)
-	}
-	if client == nil {
-		client = http.DefaultClient
 	}
 	ctx, cancel := context.WithTimeout(ctx, FetchTimeout)
 	defer cancel()
-	scheme := "https"
-	if registry.Loopback(host) {
-		scheme = "http"
+	got, err := (&registry.Resolver{Client: client}).Resolve(ctx, image, nil)
+	if err != nil {
+		return "", err
 	}
-	address := fmt.Sprintf("%s://%s/v2/%s/manifests/%s", scheme, host, repo, tag)
-	auth := ""
-	for try := 0; try < 2; try++ {
-		req, err := http.NewRequestWithContext(ctx, http.MethodHead, address, nil)
-		if err != nil {
-			return "", err
-		}
-		req.Header.Set("Accept", strings.Join(registry.ManifestTypes, ", "))
-		if auth != "" {
-			req.Header.Set("Authorization", auth)
-		}
-		resp, err := client.Do(req)
-		if err != nil {
-			return "", fmt.Errorf("could not reach the registry %s: %w", host, err)
-		}
-		resp.Body.Close()
-		if resp.StatusCode == http.StatusUnauthorized && auth == "" {
-			if auth, err = registry.SignIn(ctx, client, resp.Header.Get("WWW-Authenticate"), "", "", ""); err != nil {
-				return "", fmt.Errorf("%s: %w", host, err)
-			}
-			continue
-		}
-		if resp.StatusCode != http.StatusOK {
-			return "", fmt.Errorf("the registry %s answered %s for %s", host, resp.Status, image)
-		}
-		d := resp.Header.Get("Docker-Content-Digest")
-		if !registry.ValidDigest(d) {
-			return "", fmt.Errorf("the registry %s gave no sha256 digest for %s", host, image)
-		}
-		return d, nil
-	}
-	return "", fmt.Errorf("the registry %s refused its own token for %s", host, image)
+	return got.Digest, nil
 }
 
 func get(ctx context.Context, client *http.Client, address, auth string) (*http.Response, error) {

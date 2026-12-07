@@ -198,9 +198,19 @@ func TestAzureBootstrapIdentityIsLimitedToTheInstallation(t *testing.T) {
 	// The only role that may assign roles may assign Network Contributor,
 	// to service principals, and nothing else.
 	admin := roles[azureRoleAccessAdmin]["assignment"].(map[string]any)["properties"].(map[string]any)
-	condition, _ := admin["condition"].(string)
+	expression, _ := admin["condition"].(string)
+	const runner = "99999999-9999-4999-8999-999999999999"
+	condition := armConcat(t, expression, map[string]string{
+		"reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identity')), '2023-01-31').principalId": runner,
+	})
 	if admin["conditionVersion"] != "2.0" || !strings.Contains(condition, "roleAssignments/write") || !strings.Contains(condition, "roleAssignments/delete") {
 		t.Fatalf("unconditioned role administrator: %v", admin)
+	}
+	// Never to itself, for adding or removing.
+	if strings.Count(condition, "ForAnyOfAllValues:GuidNotEquals {"+runner+"}") != 2 ||
+		!strings.Contains(condition, "@Request[Microsoft.Authorization/roleAssignments:PrincipalId] ForAnyOfAllValues:GuidNotEquals") ||
+		!strings.Contains(condition, "@Resource[Microsoft.Authorization/roleAssignments:PrincipalId] ForAnyOfAllValues:GuidNotEquals") {
+		t.Fatalf("the runner may give itself a role: %s", condition)
 	}
 	guids := regexp.MustCompile(`GuidEquals \{([^}]*)\}`).FindAllStringSubmatch(condition, -1)
 	if len(guids) != 2 {
@@ -271,7 +281,7 @@ func TestAzureRunnerScriptChecksBeforeItRuns(t *testing.T) {
 	}
 	check := strings.Index(script, `[ "$here" = "$DIFFERENTLY_SUBSCRIPTION" ]`)
 	firstFetch := strings.Index(script, "\nfetch ")
-	apply := strings.Index(script, "differently cloud apply -f infrastructure.yaml")
+	apply := strings.Index(script, "differently cloud bootstrap run --setup setup.json")
 	if check < 0 || firstFetch < check || apply < firstFetch {
 		t.Fatalf("where it runs is checked first, downloads before cloud apply: %d %d %d", check, firstFetch, apply)
 	}
@@ -335,7 +345,7 @@ func TestAzureRunnerScriptAgainstFakes(t *testing.T) {
 	release := "v9.9.9"
 	name := "differently_" + release + "_linux_amd64"
 	releaseSum := archive(name+".tar.gz", name+"/differently",
-		"#!/bin/sh\necho \"differently $*\" >>"+record+"\ncp infrastructure.yaml "+filepath.Join(root, "seen.yaml")+"\n")
+		"#!/bin/sh\necho \"differently $*\" >>"+record+"\ncp setup.json "+filepath.Join(root, "seen.json")+"\n")
 	tools := []bootstrapTool{
 		{Name: "tofu", Member: "tofu", URL: "https://example.test/tofu.tar.gz", SHA256: archive("tofu.tar.gz", "tofu", "#!/bin/sh\n")},
 		{Name: "helm", Member: "linux-amd64/helm", URL: "https://example.test/helm.tar.gz", SHA256: archive("helm.tar.gz", "linux-amd64/helm", "#!/bin/sh\n")},
@@ -365,7 +375,7 @@ case "$1 $2" in
 esac
 `, 0o755)
 
-	setup := `{"version":1,"installation":"demo"}`
+	setup := `{"version":1,"release":"v9.9.9"}`
 	run := func(subscription, digest string) (string, error) {
 		_ = os.Remove(record)
 		cmd := exec.Command("bash", "-c", script)
@@ -375,7 +385,6 @@ esac
 			"DIFFERENTLY_SUBSCRIPTION=sub-1",
 			"DIFFERENTLY_SETUP_VERSION=1",
 			"DIFFERENTLY_SETUP="+setup,
-			"DIFFERENTLY_TARGET=azure",
 			"DIFFERENTLY_CLUSTER=differently",
 			"DIFFERENTLY_RELEASE="+release,
 			"DIFFERENTLY_RELEASE_SHA256="+digest,
@@ -391,10 +400,10 @@ esac
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if !strings.Contains(out, "differently cloud apply -f infrastructure.yaml --target azure --yes") {
-		t.Fatalf("cloud apply did not run:\n%s", out)
+	if !strings.Contains(out, "differently cloud bootstrap run --setup setup.json") {
+		t.Fatalf("the release's runner did not run:\n%s", out)
 	}
-	if seen, _ := os.ReadFile(filepath.Join(root, "seen.yaml")); string(seen) != setup {
+	if seen, _ := os.ReadFile(filepath.Join(root, "seen.json")); string(seen) != setup {
 		t.Fatalf("the runner read %q", seen)
 	}
 	if outputs, _ := os.ReadFile(filepath.Join(root, "outputs.json")); !strings.Contains(string(outputs), "managedClusters/differently") {
@@ -402,7 +411,7 @@ esac
 	}
 
 	out, err = run("sub-1", strings.Repeat("0", 64))
-	if err == nil || strings.Contains(out, "cloud apply") || !strings.Contains(out, "does not match its SHA-256") {
+	if err == nil || strings.Contains(out, "bootstrap run") || !strings.Contains(out, "does not match its SHA-256") {
 		t.Fatalf("a changed release ran:\n%s", out)
 	}
 	out, err = run("sub-2", releaseSum)
@@ -544,7 +553,9 @@ func TestBootstrapCommandWritesTheTemplateAndPrintsTheLink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if asked != "v0.1.0-rc.7" || !strings.Contains(out, "https://portal.azure.com/#create/Microsoft.Template/uri/") || !strings.Contains(out, `"sha256":"`+exampleSum+`"`) {
+	if asked != "v0.1.0-rc.7" || !strings.Contains(out, "https://portal.azure.com/#create/Microsoft.Template/uri/") || !strings.Contains(out, `"sha256":"`+exampleSum+`"`) ||
+		!strings.Contains(out, "The runner's identity gets, and nothing more (deploy/bootstrap/rights.json):") ||
+		!strings.Contains(out, "Role Based Access Control Administrator; may give others Network Contributor on resourceGroup") {
 		t.Fatalf("output:\n%s", out)
 	}
 	written, err := os.ReadFile(filepath.Join(dir, "azure", "azure.json"))
@@ -569,4 +580,48 @@ func TestBootstrapCommandWritesTheTemplateAndPrintsTheLink(t *testing.T) {
 	if _, err := run("-f", infraExampleFile, "--target", "azure", "--dir", dir); err == nil || !strings.Contains(err.Error(), "--sha256") {
 		t.Fatalf("offline: %v", err)
 	}
+}
+
+// armConcat evaluates an ARM expression "[concat(...)]" whose arguments are
+// string literals and the expressions in values, as Azure would.
+func armConcat(t *testing.T, expression string, values map[string]string) string {
+	t.Helper()
+	if !strings.HasPrefix(expression, "[concat(") || !strings.HasSuffix(expression, ")]") {
+		t.Fatalf("not a concat: %s", expression)
+	}
+	body := strings.TrimSuffix(strings.TrimPrefix(expression, "[concat("), ")]")
+	var out strings.Builder
+	for len(body) > 0 {
+		body = strings.TrimLeft(body, ", ")
+		if strings.HasPrefix(body, "'") {
+			// A literal: '' is one quote.
+			i := 1
+			for ; i < len(body); i++ {
+				if body[i] == '\'' {
+					if i+1 < len(body) && body[i+1] == '\'' {
+						out.WriteByte('\'')
+						i++
+						continue
+					}
+					break
+				}
+				out.WriteByte(body[i])
+			}
+			body = body[i+1:]
+			continue
+		}
+		matched := false
+		for expr, value := range values {
+			if strings.HasPrefix(body, expr) {
+				out.WriteString(value)
+				body = body[len(expr):]
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			t.Fatalf("an argument that is neither a literal nor known: %.80s", body)
+		}
+	}
+	return out.String()
 }

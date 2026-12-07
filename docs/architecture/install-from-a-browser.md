@@ -26,8 +26,10 @@ One approach on every cloud, written in each cloud's own deployment format.
    bucket, a **runner identity** limited to that target, and a runner that
    acts as it.
 3. The runner downloads the Differently release named in the bootstrap,
-   refuses it unless its SHA-256 matches, and runs
-   `differently cloud apply --target NAME --yes` inside the account. The
+   refuses it unless its SHA-256 matches, checks that the approval gave it
+   every right that release [declares](#when-a-release-needs-more-rights),
+   and runs `differently cloud apply --target NAME --yes` inside the
+   account. The
    rendered Terraform, the guards and the state are those of `cloud apply`,
    because it is `cloud apply`.
 
@@ -50,7 +52,10 @@ runner is the cloud's own job service, and the result stays in the account.
 No runner identity holds Owner, AdministratorAccess, `roles/owner`,
 `roles/editor` or User Access Administrator. The one role that can grant
 roles (Azure's, Google's `setIamPolicy`) is conditioned to the single role
-the rendered cluster grants, so the runner cannot widen its own rights.
+the rendered cluster grants, and on Azure to principals other than the
+runner itself, so the runner cannot widen its own rights. What each
+release's runner may do is [declared as data](#when-a-release-needs-more-rights),
+and a later release that needs more asks a person again.
 
 **Google Cloud: Cloud Build, not Infrastructure Manager.** Infrastructure
 Manager is Google's managed Terraform, but it keeps the state itself instead
@@ -69,6 +74,56 @@ and Helm at versions written into the bootstrap and checks each against a
 SHA-256 written beside it. Nothing is piped to a shell. The template itself
 is the release's file at its tag, reviewed by the approver in the console.
 Checking the checksums file's cosign signature in the CLI is a follow-up.
+
+## When a release needs more rights
+
+The runner runs the release the setup names, and a later setup, or a later
+release of the same setup's template, may need rights the first approval did
+not give: a resource provider a new recipe uses, one more role it gives a
+cluster's identity. The runner never gives them to itself. It stops before
+it changes anything and hands a person a new approval.
+
+- **Declared.** Each release declares what its runner needs, per cloud and
+  kind of target, as data versioned with the code:
+  [`deploy/bootstrap/rights.json`](../../deploy/bootstrap/rights.json). The
+  template a person approves is generated from the same declaration, and a
+  test fails when they differ, so a release that widens the runner's rights
+  shows it in that file's diff. Each grant is a scope (the resource group,
+  the state account, the subscription), a role or a list of actions, and the
+  roles the runner may give others.
+- **Recorded where the approval left it.** On Azure the template records the
+  rights it granted as the outputs of its nested deployment
+  `differently-<target>-state` in the target's resource group. Nothing but
+  an approval writes that record.
+- **Checked before anything changes.** The deployment script runs the
+  release's `differently cloud bootstrap run`, which reads the record,
+  compares it with what the release declares (internal/rights: a grant is
+  covered only by an approved grant at the same scope, with the same role
+  and condition, whose actions and assignable roles include it), and stops
+  when anything is missing. No record, a record for another holder or cloud,
+  and a record that cannot be read exactly all approve nothing.
+- **A new approval link.** The refusal names the missing rights and gives
+  the approval link of the release's own template with the same setup, in
+  the deployment's log and error. The approver reviews the new role
+  assignments in the portal and creates the deployment again, which grants
+  them and runs the runner again. Rights the record holds that the release
+  no longer uses are printed as notes. A new approval records the narrower
+  set and narrows the custom role, but Azure deploys templates
+  incrementally, so it never deletes a role assignment the release dropped:
+  a person removes that in Access control (IAM). The runner never does.
+
+The same check stops [an updater](../stacks/updates.md#when-the-updater-needs-more-rights)
+whose release needs more than the person's apply gave its identity.
+
+| | AWS (designed) | Google Cloud (designed) | Azure (built) |
+|---|---|---|---|
+| The record | The bootstrap stack's `Rights` output, read with `aws cloudformation describe-stacks` | `bootstrap/rights.json` in the state bucket, written by the Cloud Shell command as the person who runs it | The outputs of the deployment `differently-<target>-state` |
+| The new approval | An update of the bootstrap stack to the release's template with `CAPABILITY_NAMED_IAM`: a change set the approver reviews and executes in the CloudFormation console (from the quick-create bucket, or a CloudShell command if [decision 2](#decisions-for-the-owner) goes that way) | The release's Cloud Shell link and the one command, run again: it updates the custom role and the conditioned bindings, then writes the record | Deploy to Azure with the release's template and the same setup |
+| What the approver sees | The change set's IAM changes | The command's flags, and the role diff it prints before it binds | The role assignments and their conditions on the review page |
+
+AWS and Google Cloud wait on the owner's decisions below; their forms slot
+into the same check (`approvalForm` in `cmd/differently/bootstrap_rights.go`)
+without changing the declared data or the comparison.
 
 ## How the CLI and local console learn the result
 
@@ -176,10 +231,16 @@ set the approver reviews and runs in the CloudFormation console.
 
 Built in this slice: `differently cloud bootstrap` for Azure targets
 ([guide](../guides/infrastructure-file.md#install-a-target-from-a-browser)),
-the template at `deploy/bootstrap/azure.json` (generated, checked by tests:
-its parameter, the identity's scope, no Owner or administrator role), and the
-wizard's **Create from the Azure portal** step. Nothing has been created in a
-real Azure subscription.
+the template at `deploy/bootstrap/azure.json` (generated from the declared
+rights, checked by tests: its parameter, the identity's scope, no Owner or
+administrator role, nothing the runner may give itself), the
+[re-approval](#when-a-release-needs-more-rights) when a release needs more,
+and the wizard's **Create from the Azure portal** step. Nothing has been
+created in a real Azure subscription. What only a live approval can prove:
+that Azure accepts the `PrincipalId ... GuidNotEquals` clause in the
+assign-only condition (consistent with Microsoft's documented condition
+format, though no documented example uses it), and that deploying a newer
+template updates the condition of an existing role assignment in place.
 
 ## Decisions for the owner
 

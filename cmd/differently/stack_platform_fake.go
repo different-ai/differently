@@ -35,6 +35,9 @@ type fakePlatform struct {
 	// deployed are the image references the last rollout deployed, as a
 	// container service deploys them: by digest.
 	deployed []string
+	// forgetsInstalled makes Diff leave w.installed unset, as a platform
+	// with that fault would.
+	forgetsInstalled bool
 }
 
 type fakeStack struct {
@@ -84,7 +87,9 @@ func (f *fakePlatform) Diff(ctx context.Context, w *stackWork) ([]string, error)
 		}
 		return lines, nil
 	}
-	w.installed = rel.version
+	if !f.forgetsInstalled {
+		w.installed = rel.version
+	}
 	if rel.version == w.chartVersion {
 		return nil, nil
 	}
