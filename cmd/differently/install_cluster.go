@@ -35,6 +35,11 @@ type installFix struct {
 	// Defaults prefill the create form: cluster name, location and, on
 	// Azure, the resource group.
 	Defaults map[string]string `json:"defaults,omitempty"`
+	// Link, Setup and Steps are an approval step's (fixBootstrap): the
+	// cloud console's link, the value to paste there, and what to do.
+	Link  string   `json:"link,omitempty"`
+	Setup string   `json:"setup,omitempty"`
+	Steps []string `json:"steps,omitempty"`
 }
 
 const (
@@ -208,6 +213,9 @@ func installCreateFix(host installHost) installFix {
 // resolveInstallFix checks a request against what discovery offers now for
 // the same account and returns the commands to run.
 func resolveInstallFix(ctx context.Context, req installFixRequest) (installFix, [][]string, error) {
+	if req.Fix == fixBootstrap {
+		return installFix{}, nil, fmt.Errorf("this step happens in the cloud's console, not here: open its link and approve it there")
+	}
 	if req.Cloud != "gcp" && req.Cloud != "azure" {
 		return installFix{}, nil, fmt.Errorf("choose Azure or Google Cloud")
 	}

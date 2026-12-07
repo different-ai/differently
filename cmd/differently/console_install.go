@@ -273,9 +273,15 @@ func (a *localConsole) installRoutes(mux *http.ServeMux) {
 	state.fixRoutes(mux)
 	mux.HandleFunc("GET /local/install/status", func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
-		writeLocalJSON(w, installCloudDiscovery(r.Context(), a.connection(), installCloudSelection{
+		discovery := installCloudDiscovery(r.Context(), a.connection(), installCloudSelection{
 			Platform: query.Get("cloud"), Account: query.Get("account"), Identity: query.Get("identity"),
-		}))
+		})
+		// A target of the setup file can be installed from the cloud's
+		// console, with no cloud CLI here.
+		if file, err := a.currentSetupFile(); err == nil {
+			installBootstrapFixes(r.Context(), &discovery, file)
+		}
+		writeLocalJSON(w, discovery)
 	})
 	mux.HandleFunc("GET /local/install/cloudflare-zones", func(w http.ResponseWriter, r *http.Request) {
 		zones, err := installCloudflareZones(r.Context(), r.URL.Query().Get("account"))

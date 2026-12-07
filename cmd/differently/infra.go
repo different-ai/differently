@@ -1017,5 +1017,5 @@ create an EKS cluster, which needs the rendered VPC, roles and node group.`,
 		c.Flags().BoolVar(&addOnly, "add-only", false, "create what is missing with the cloud CLIs directly instead of deploying the rendered files; never resizes, deletes or rewrites a shared group's tags")
 		c.Flags().StringVar(&dir, "dir", "", "render into this directory (default: ~/.differently/cache/<folder>/rendered)")
 	}
-	return []*cobra.Command{diff, apply, estimate, infraRenderCmd(), ingressCmd()}
+	return []*cobra.Command{diff, apply, estimate, infraRenderCmd(), bootstrapCmd(), ingressCmd()}
 }

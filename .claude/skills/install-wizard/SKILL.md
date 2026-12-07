@@ -16,6 +16,7 @@ do: billing, permissions someone else grants, an expired sign-in.
 | --- | --- |
 | Discovery per cloud (`installCloudHost`), plan, deploy | `cmd/differently/install_wizard.go` |
 | Readiness steps (`installFix`), failure classification, `prepare` CLI, `/local/install/fix` routes | `cmd/differently/install_cluster.go` |
+| Approval step (`fixBootstrap`): a setup file target installed from the cloud's console, offered without a cloud CLI and never run by the server | `cmd/differently/install_bootstrap.go`, the template and link in `infra_bootstrap*.go` (`renderApproval` on the page) |
 | Install OpenSandbox (`openSandboxSteps`, pinned images, values) | `cmd/differently/install_opensandbox.go`, charts vendored in `deploy/opensandbox` |
 | Other routes (status, review, deploy, login, job) | `cmd/differently/console_install.go` |
 | Page | `cmd/differently/localconsole/install.{html,js,css}` (`renderFixes`, `pollFix`) |

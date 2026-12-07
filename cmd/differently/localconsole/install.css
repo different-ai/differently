@@ -708,6 +708,42 @@ main.wizard a {
   gap: 0.5rem;
   margin-bottom: 0.6rem;
 }
+.approval ol {
+  margin: 0 0 0.6rem;
+  padding-left: 1.25rem;
+}
+.approval ol li + li {
+  margin-top: 0.35rem;
+}
+.approval-setup {
+  display: grid;
+  gap: 0.25rem;
+  margin-bottom: 0.6rem;
+}
+.approval-setup input {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.8rem;
+  min-width: 0;
+}
+.approval-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+/* The portal link looks like the wizard's primary button. */
+.wizard a.button.primary {
+  display: inline-block;
+  padding: 7px 13px;
+  border: 1px solid var(--accent);
+  border-radius: 7px;
+  background: var(--accent);
+  color: var(--bg);
+  font-weight: 600;
+  text-decoration: none;
+}
+.wizard a.button.primary:hover {
+  background: color-mix(in srgb, var(--accent) 88%, var(--fg));
+}
 .fix-status ol {
   margin: 0;
   padding-left: 1.25rem;
