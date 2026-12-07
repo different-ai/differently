@@ -246,11 +246,67 @@ export function stacksEditor(box, hooks = {}) {
       ${s.needs?.length ? `<ul class="stack-needs">${s.needs.map((n) => needRow(s, n, u)).join("")}</ul>` : `<p class="tag">${s.chart && !s.chart.problem ? "The chart declares none: it needs nothing from outside its own containers." : "Shown once the chart's description can be read."}</p>`}
       <h3>Secret keys</h3>
       ${secrets(s, u)}
+      ${updatesSection(s)}
       <p class="cloud-actions"><button type="button" class="primary" data-act="review" ${busy ? "disabled" : ""}>Review</button>
         <span class="tag" role="status" data-status>${esc(u.status || "")}</span></p>
       ${review(s, u)}${progress(s)}
       <p class="tag">Written in <code>${esc(s.file)}:${esc(s.line)}</code>. Commit it to keep these choices.</p>
     </article>`;
+  }
+
+  // updatesSection is the switch that keeps a stack up to date, and the
+  // window updates may start in. It writes the stack's updates block.
+  const weekDays = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+  const dayNames = { mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu", fri: "Fri", sat: "Sat", sun: "Sun" };
+  function updatesSection(s) {
+    const up = s.updates;
+    if (!up) return "";
+    const signed = up.feed
+      ? `Its author publishes a signed update feed${up.pinned ? ", checked against the keys in the setup file" : ""}. Each new version is checked against that signature, and against the chart's sha256, before anything is installed.`
+      : "Its chart publishes no signed update feed, so it cannot update without a person. Ask its author for one; until then, change the version above and review.";
+    const exact = String(s.version || "").replace(/^v/, "");
+    const upTo = exact.startsWith("0.") ? `${exact.split(".").slice(0, 2).join(".")}.x` : `${exact.split(".")[0]}.x`;
+    const off = up.ranged
+      ? `The version <code>${esc(s.version)}</code> is a range. A newer version in it waits for you: <code>differently update</code> takes it, through the same review.`
+      : exact ? `Turning this on writes the version as <code>^${esc(exact)}</code>: newer ${esc(upTo)} releases are taken, never the next major version.` : "";
+    if (!up.auto) {
+      return `<section class="stack-updates"><h3>Updates</h3>
+        <label class="check"><input type="checkbox" data-updates="auto" ${up.feed ? "" : "disabled"}> Keep it up to date</label>
+        <p class="tag">${esc(signed)}</p><p class="tag">${off}</p></section>`;
+    }
+    const hours = [1, 2, 3, 4, 6, 8, 12, 24];
+    const channels = ["stable", "beta"].includes(up.channel) ? ["stable", "beta"] : ["stable", "beta", up.channel];
+    return `<section class="stack-updates"><h3>Updates</h3>
+      <label class="check"><input type="checkbox" data-updates="auto" checked> Keep it up to date</label>
+      <p>New versions in <code>${esc(s.version)}</code> are installed in this window: <strong>${esc(up.window)}</strong>.${up.next ? ` It next opens ${esc(up.next)}.` : ""}</p>
+      ${up.breaking ? `<div class="notice">The range <code>${esc(s.version)}</code> also takes <code>${esc(up.breaking)}</code> and later. A <code>^</code> range stops before <code>${esc(up.breaking)}</code> because it may change how the application works; this one installs it without you whenever its chart allows the update.
+        ${s.chart?.version ? `<button type="button" data-act="updates-caret" data-version="^${esc(s.chart.version)}">Keep to ^${esc(s.chart.version)}</button>` : ""}</div>` : ""}
+      <p class="tag">${esc(signed)}</p>
+      <div class="stack-field"><span>Days</span><span class="stack-updates-days">${weekDays.map((d) => `<label class="check"><input type="checkbox" data-updates-day="${d}" ${(up.days || []).includes(d) ? "checked" : ""}> ${dayNames[d]}</label>`).join("")}</span></div>
+      <div class="stack-field"><label for="updates-start-${esc(s.name)}">Starts at</label><span class="stack-updates-inline"><input id="updates-start-${esc(s.name)}" type="time" step="900" data-updates="window.start" value="${esc(up.start)}">
+        <label for="updates-hours-${esc(s.name)}">for</label><select id="updates-hours-${esc(s.name)}" data-updates="window.hours">${hours.map((h) => `<option value="${h}" ${h === up.hours ? "selected" : ""}>${h} ${h === 1 ? "hour" : "hours"}</option>`).join("")}</select></span></div>
+      <div class="stack-field"><label for="updates-zone-${esc(s.name)}">Time zone</label><span class="stack-updates-inline"><input id="updates-zone-${esc(s.name)}" data-updates="window.timeZone" value="${esc(up.timeZone)}" spellcheck="false" autocomplete="off">
+        ${localZone() !== up.timeZone ? `<button type="button" data-act="updates-local-zone">Use ${esc(localZone())}</button>` : ""}</span></div>
+      <div class="stack-field"><label for="updates-channel-${esc(s.name)}">Channel</label><select id="updates-channel-${esc(s.name)}" data-updates="channel">${channels.map((c) => `<option value="${esc(c)}" ${c === up.channel ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>
+        <small>Beta also takes stable releases.</small></div>
+      <div class="stack-field"><span>Runs</span><span role="radiogroup" aria-label="Who runs updates" class="cloud-actions">
+        <label class="check"><input type="radio" name="updates-runner-${esc(s.name)}" data-updates="runner" value="cluster" ${up.runner === "cluster" ? "checked" : ""}> In the cluster</label>
+        <label class="check"><input type="radio" name="updates-runner-${esc(s.name)}" data-updates="runner" value="external" ${up.runner === "external" ? "checked" : ""}> On a machine of yours</label></span>
+        <small>${up.runner === "external"
+          ? "Run <code>differently update --due</code> on a schedule (cron or CI) where this setup file and the cluster are reachable. It acts only inside the window."
+          : "Applying installs a small CronJob beside the application, limited to its namespace, that checks the feed when the window opens."}</small></div>
+      <details class="stack-more"><summary>What an update does</summary><ol class="tag">
+        <li>Reads the feed and checks its signature, that it is current, and that it is for this chart.</li>
+        <li>Takes the newest version in the range and the channel, and checks the chart's sha256.</li>
+        <li>Waits for you if the new version asks for something new: a need, a Secret key, an input.</li>
+        <li>Runs the same steps as Apply: the database snapshot, the migration, the rolling restart.</li>
+        <li>Watches the services, and rolls back if they do not stay ready and the migration can be undone. Otherwise it stops there and waits for you.</li>
+      </ol></details>
+      <p class="tag">Changes here are written to the setup file; Review and Apply install or change the updater.</p></section>`;
+  }
+
+  function localZone() {
+    try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch { return "UTC"; }
   }
 
   // addForm adds an application by its chart's address. Everything else is
@@ -359,6 +415,8 @@ export function stacksEditor(box, hooks = {}) {
     if (act === "cancel") { u.editing = null; show(); }
     if (act === "review") doReview(name);
     if (act === "update") write(name, [{ path: ["version"], value: b.dataset.version }], () => doReview(name));
+    if (act === "updates-local-zone") write(name, [{ path: ["updates", "window", "timeZone"], value: localZone() }]);
+    if (act === "updates-caret") write(name, [{ path: ["version"], value: b.dataset.version }]);
     if (act === "need-defaults") {
       const role = b.dataset.need;
       const n = find(name).needs.find((x) => x.role === role);
@@ -384,6 +442,21 @@ export function stacksEditor(box, hooks = {}) {
     if (!article) return;
     const name = article.dataset.stack;
     if (t.dataset.choose) write(name, [{ path: [t.dataset.choose], value: t.value }]);
+    if (t.dataset.updates === "auto") {
+      const s = find(name);
+      const changes = [{ path: ["updates", "auto"], value: t.checked ? true : null }];
+      // Updates move within a range: an exact version becomes ^ of itself.
+      if (t.checked && !s.updates.ranged && s.version) changes.unshift({ path: ["version"], value: "^" + String(s.version).replace(/^v/, "") });
+      write(name, changes);
+    } else if (t.dataset.updates) {
+      const value = t.dataset.updates === "window.hours" ? Number(t.value) : t.value.trim();
+      write(name, [{ path: ["updates", ...t.dataset.updates.split(".")], value }]);
+    }
+    if (t.dataset.updatesDay) {
+      const days = [...article.querySelectorAll("[data-updates-day]")].filter((x) => x.checked).map((x) => x.dataset.updatesDay);
+      if (!days.length) { t.checked = true; return; }
+      write(name, [{ path: ["updates", "window", "days"], value: days }]);
+    }
     if (t.dataset.part) {
       const written = find(name).parts.filter((p) => p.written).map((p) => p.name).filter((p) => p !== t.dataset.part);
       if (t.checked) written.push(t.dataset.part);

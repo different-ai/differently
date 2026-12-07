@@ -37,3 +37,8 @@
   .stack-need-line { grid-template-columns: 1fr auto; } .stack-need-line > strong { grid-column: 1 / -1; }
   .stack-editor { margin-left: 0; } .stack-field { grid-template-columns: 1fr; } .stack-field small { grid-column: 1; }
 }
+.stack-updates { margin-top: 18px; }
+.stack-updates .stack-field { margin: 8px 0; grid-template-columns: 150px minmax(0, 1fr); }
+.stack-updates-days, .stack-updates-inline { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; font-weight: 400; }
+.stack-updates-inline label { font-weight: 400; }
+.stack-updates ol { margin: 6px 0 0; padding-left: 20px; }

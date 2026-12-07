@@ -1,0 +1,416 @@
+# Automatic updates
+
+| | |
+|---|---|
+| Status | Built: version ranges, the signed update feed, `differently update`, `differently feed` for chart authors, the updater that runs in the cluster, and the switch in the local console. [What is not built](#what-is-not-built). |
+| Checked on | Unit tests for ranges, signatures, every refusal and the choice of a version; the update, the rollback, the held version and the updater's objects against a fake cluster with real Helm; the console switch in a browser. Not yet on a real cluster: [how it was checked](#how-it-was-checked). |
+
+An application installed in a customer's own cloud is hard to keep current.
+Nobody is watching the vendor's releases, an update is a migration someone
+has to plan, and a skipped month turns into a skipped year. Desktop software
+solved this long ago: Electron, Sparkle and Chrome check a feed the publisher
+signs, download what it names, prove it is what was signed, install it at a
+quiet moment and back off if it breaks.
+
+Differently does the same for a stack.
+
+1. **The chart's author** publishes each chart version as usual, and a
+   **signed update feed** that lists them, with each chart's sha256.
+2. **You** write a **version range** (which versions you accept) and an
+   **update window** (when they may be installed), and turn on `auto`.
+3. **The updater** wakes up in the window, reads the feed, checks its
+   signature and the chart's sha256, and moves the stack to the newest
+   version the range allows, through the same steps as `differently apply`:
+   the snapshot, the migration, the rolling restart. It watches the
+   application afterwards, rolls back when that is safe, and records what
+   it did.
+
+Anything new the version asks of you, and anything that fails, stops the
+updater and waits for a person.
+
+## Turn it on
+
+### From the local console
+
+Open the application on the setup file's page and turn on **Keep it up to
+date**. That is all most people do.
+
+- The version becomes a range of its own major version: `0.18.75` becomes
+  `^0.18.75`, which takes 0.18.76 and later 0.18 releases and never 0.19.
+- Choose the window: the days, the start, how many hours, the time zone
+  (**Use** puts in this computer's). The page says when it next opens.
+- **Channel** is `stable` unless the author publishes others, such as
+  `beta`.
+- **Runs** is **In the cluster** unless the application needs something
+  only your own machine can reach ([who runs it](#who-runs-the-updater)).
+- **Review** shows what will change and **Apply** installs the updater, as
+  for any other change.
+
+The switch is off, with the reason, when the chart publishes no signed
+feed: nothing can update without a person then.
+
+### In the setup file
+
+```yaml
+stacks:
+  openwork:
+    release: oci://ghcr.io/different-ai/charts/openwork
+    version: "^0.18.0"
+    updates:
+      auto: true
+      window: {days: [sat, sun], start: "02:00", hours: 3, timeZone: Europe/Paris}
+```
+
+Everything else has a default.
+
+| Field | Default | Says |
+|---|---|---|
+| `version` | | An exact version, or a range: see [choose a range](#choose-a-range). |
+| `updates.auto` | `false` | Update without a person. Needs a range and a signed feed. |
+| `updates.window` | every day, 02:00 for 3 hours, UTC | When an update may start. `days` (`mon` … `sun`), `start` (`HH:MM`), `hours` (1 to 24) and `timeZone` (an IANA name such as `Europe/Paris`). |
+| `updates.channel` | `stable` | The feed's channel to follow. Any other channel, such as `beta`, also takes `stable` releases. |
+| `updates.watch` | `5m` | How long the application must stay ready after an update, from 1m to 2h. |
+| `updates.runner` | `cluster` | Who runs the updater: `cluster` or `external`. |
+| `updates.cluster` | | How the in-cluster updater runs: `image`, `serviceAccount.annotations`, `resources`, `nodeSelector`, `tolerations`. |
+| `updates.feed` | the chart's | Another address for the feed, such as a mirror inside your network. |
+| `updates.keys` | the chart's | The keys to trust instead of the chart's: see [trust](#what-is-trusted). |
+
+## Choose a range
+
+A range is which version numbers you accept, written as npm writes them.
+The author's semantic versions say what each number means: a patch fixes,
+a minor adds, a major may change how the application works. From 1.4.2
+installed:
+
+| Range | Takes | Not | When to use it |
+|---|---|---|---|
+| `1.4.2` | Nothing new. | | A pin. `auto` refuses an exact version. |
+| `~1.4.2` | Patch releases: 1.4.3, 1.4.9. | 1.5.0 | The most cautious automatic updates. |
+| `^1.4.2` | Minor and patch releases: 1.5.0, 1.9.3. | 2.0.0 | **The default.** What the console writes. |
+| `1.x`, `1.4.x` | Like `^1.0.0` and `~1.4.0`. | 2.0.0 | The same, written as a wildcard. |
+| `^1.4.0 \|\| ^2.0.0` | 1.x and 2.x. | 3.0.0 | A major version you have already tried. |
+| `>=1.4.0`, `*`, `x` | Everything newer, new major versions included. | | Only when the author's [`update.from`](chart-contract.md) and the [check for new asks](#when-an-update-waits-for-you) are enough for you. |
+
+Two things npm does that matter here:
+
+- **Below 1.0.0, `^` stops at the minor.** `^0.18.75` takes 0.18.80 and not
+  0.19.0, because a 0.x minor is allowed to break things. Most applications
+  in their first years, OpenWork among them, are 0.x.
+- **A prerelease is taken only when the range names one** of the same
+  version. `^1.5.0-rc.1` takes 1.5.0-rc.2 and then 1.5.x; `^1.4.0` never
+  takes 1.5.0-rc.1. To follow the author's betas, use `channel: beta`
+  instead: the channel says which releases, the range which numbers.
+
+A range that takes new major versions is not refused, and says so:
+`differently update --check` prints that the range also takes 2.0.0 and
+later, and the console shows a warning with a button that narrows it to
+`^` of the version it shows. To move to a new major version yourself,
+write its range (`^2.0.0`), run `differently update --check` to read what
+it will do, and `differently update`.
+
+**A range never surprises an apply.** `differently apply` keeps the version
+that is installed while it is in the range, so editing something else in
+the file never brings a new version with it. The installed version is
+Helm's record, so the cluster is the lock file. When something else about
+the stack changes, `diff` adds the line:
+
+```text
+~ stack/openwork
+    version: ^0.18.0 is 0.18.75 (installed); 0.18.80 is the newest it allows, from the signed feed: differently update takes it
+```
+
+A range without `auto` is useful on its own: `differently update` then takes
+the newest version when a person runs it, from the feed when there is one,
+or else from the registry's tags.
+
+## Pin exactly what runs
+
+Four things decide what code runs. Each can be pinned.
+
+| What | How it is pinned |
+|---|---|
+| **The chart version** | An exact `version`. With a range, the version installed now stays until an update moves it, and a version that failed is [held](#when-an-update-waits-for-you). |
+| **The chart's bytes** | Every version an update takes is checked against the sha256 the feed lists for it before Helm sees it, and Helm installs that checked copy; the tag is never pulled a second time. An exact version is pulled as Helm pulls it. |
+| **The images the chart runs** | Written in the chart. The [chart contract](chart-contract.md#5-images-are-pinned) accepts an image by digest, or by a version tag with a note. The feed's signature fixes the chart, and the chart fixes an image by tag only as long as the registry does not move the tag, so `differently update --check` says when a chart's images are by tag. Authors of charts that update without a person should write images by digest: `image: ghcr.io/acme/notes:1.5.0@sha256:…`. |
+| **The updater's own image** | `apply` asks the registry for the digest of `ghcr.io/different-ai/differently-updater:<this CLI's version>` and writes the CronJob with it, so every pod runs the same bytes. If the tag is later moved, the next `diff` shows the updater as changed rather than a node quietly pulling other code. For a copy in your own registry, write it by digest: `updates.cluster.image: registry.acme.com/differently-updater:0.1.0@sha256:…`. An image written by tag is used as written, with a note. |
+
+## When an update waits for you
+
+`differently update --check` says what the updater would do now, what the
+last update did, and why it skips each newer version. The same lines are in
+the updater's job log and in the ConfigMap `<stack>-updates`.
+
+| What it says | Why | What to do |
+|---|---|---|
+| `outside its window` | | Nothing. |
+| `1.5.0 asks for key SMTP_PASSWORD …` (or a need, an input, a part) | The new version needs something the installed one did not, which only a person can decide. | Give it in the setup file when it needs a value, read `differently update --check`, then run `differently update`. The range and the switch stay as they are. |
+| `1.5.0: held, an earlier update to it failed` | An update to it failed or did not stay ready. The `last:` line says how. | Find out why (the job log, the application's logs). When it is fixed, or the author says it is safe, `differently update --retry`. Otherwise wait for the next release: newer versions are still tried. |
+| `1.5.0: takes updates from 1.4.5 on` | The author requires a version in between. | Nothing: the updater tries the older versions first, so a stack far behind moves through them. |
+| `1.5.0: rolling out to 25% of installations, and not yet to this one` | A staged rollout, which a person's `differently update` keeps to as well. | Nothing: it arrives as the author raises the percentage. To take it now, write `version: 1.5.0` with `auto` off and apply. |
+| `the installed 1.4.3 was yanked by its author` | The author withdrew it. | Nothing: the updater takes the next version the range allows. |
+| `there is no record of what the installed version asks` | The stack was installed before updates were recorded. | `differently apply` once. |
+| A feed error: expired, signed by no trusted key, an older sequence, another chart | The feed cannot be trusted, so nothing is installed. | Tell the author. Check `updates.feed` if you set one. |
+
+To stop updates, turn the switch off (or remove `auto: true`) and apply:
+the CronJob goes and the record stays. To stop at one version, write it
+exactly.
+
+## What one update does
+
+1. **Reads the feed** and checks it: its signature, the chart it is for,
+   that it has not expired, and that its `sequence` is not lower than the
+   last one this stack accepted.
+2. **Chooses a version**: the newest one in the stack's channel that is in
+   the range, newer than the installed one, not yanked, not held, and inside
+   its staged rollout.
+3. **Pulls that chart and checks its sha256** against the feed. A chart that
+   differs by one byte is refused.
+4. **Checks the update is allowed** as `apply` does: the chart's
+   `update.from`. When the newest version does not take updates from the
+   installed one, the updater tries the next older one.
+5. **Waits for a person** if the new version asks for anything the
+   installed one did not: a need, an input, a Secret key you supply, or a
+   part that is gone.
+6. **Applies it**, through the same steps as `differently apply`: the
+   database snapshot, the needs, the Secret, `helm upgrade --install --wait`
+   with the migration first.
+7. **Watches** every Deployment and StatefulSet of the release for
+   `updates.watch`, every ten seconds. Three readings in a row with one of
+   them not ready count as a failure.
+8. **Rolls back when it is safe.** If the application does not stay ready
+   and the chart says its migration can be undone (or it has none), the
+   updater runs `helm rollback`. If it cannot be undone, the new version
+   stays, because the old code would run on a changed database. Either way
+   the version is held.
+9. **Records** the result, the versions held and the reasons in the
+   ConfigMap `<stack>-updates`.
+
+## The window
+
+The window is when an update may *start*. In the cluster it is the CronJob's
+schedule and time zone: a job that cannot start within half the window (at
+least five minutes) is skipped, and a job still running an hour after the
+window closes is stopped. `differently update --due` refuses to start
+outside the window, so an external runner may run the command as often as it
+likes.
+
+## Who runs the updater
+
+### In the cluster
+
+With `runner: cluster` (the default once `auto` is on), `differently apply`
+installs, in the stack's namespace:
+
+| Object | Name | Holds |
+|---|---|---|
+| ServiceAccount | `<stack>-updater` | Annotations from `updates.cluster.serviceAccount`, for a cloud's workload identity. |
+| Role and RoleBinding | `<stack>-updater` | Everything in the stack's namespace, which is what Helm needs to upgrade a release there. Nothing outside it. |
+| ClusterRole and binding | `differently-updater-<namespace>-<stack>` | Read and patch that one namespace, and read ingress classes and storage classes. |
+| ConfigMap | `<stack>-updater` | A setup file holding this one stack, with its credential references pointing at the Secret below. |
+| Secret | `<stack>-updater` | The credentials that stack's entry references, such as the registry sign-in. |
+| CronJob | `<stack>-updater` | Runs `differently update --due` in the window, one at a time, with no retries, from the [updater's image by digest](#pin-exactly-what-runs). |
+
+The pod runs as a user that is not root, on a read-only root filesystem,
+with nothing but its own service account. The image holds the CLI, Helm and
+kubectl, each checked against its publisher's sha256 when it is built.
+Turning `auto` off, or changing `runner` to `external`, removes these
+objects at the next apply.
+
+The in-cluster updater has no cloud credentials. It refuses a stack whose
+database, cache or bucket the cloud runs (`provider: managed`), a stack with
+a `sandboxes` need, a need deployed to Cloudflare or Vercel, or a bucket of
+your own (`existing`), because each of those asks a cloud or this
+installation for something during an update. `differently diff` says so and
+names the fix: `runner: external`.
+
+A development build of the CLI has no published updater image, so it needs
+`updates.cluster.image` or `DIFFERENTLY_UPDATER_IMAGE`.
+
+### On a machine of yours
+
+`differently update --due` is the updater. Anything that runs a command on
+a schedule can run it, with the same setup file and the same access as
+`apply`:
+
+```bash
+*/15 * * * *  cd /srv/acme && differently update --due
+```
+
+```yaml
+# .github/workflows/updates.yml
+on:
+  schedule: [{cron: "*/15 * * * *"}]
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: differently update --due
+```
+
+It acts only on stacks with `auto: true` and `runner: external`, only inside
+their windows, and only from a signed feed.
+
+## What is trusted
+
+An update that runs without a person is code from somewhere else running in
+your cluster. These are the ways that could go wrong, and what stops each.
+
+| What could happen | What stops it |
+|---|---|
+| Someone serves a forged feed or chart: a hijacked server, DNS or mirror. | The feed must be signed by a key the stack already trusts, in a [DSSE envelope](https://github.com/secure-systems-lab/dsse) (the format of in-toto and Sigstore) with Ed25519. The chart's sha256 must equal the feed's, and its `Chart.yaml` version the release's. |
+| An old feed, validly signed, is served to hold the stack on a vulnerable version. | `expires` must be in the future, and `sequence` may never go down. Only versions newer than the installed one are candidates. |
+| A feed signed for another application is served. | Its `chart` must be the stack's `release`. |
+| A new chart version brings its author's keys, and with them control of later updates. | A version cannot vouch for itself: it is checked with the keys already trusted, and its own keys are trusted only once it is installed. `updates.keys` in the setup file wins over any chart's keys. |
+| A tag is moved in a registry after signing. | The chart is fixed by its sha256. Images are fixed by digest when the chart writes them so, and the updater's own image always is ([pin exactly what runs](#pin-exactly-what-runs)). |
+| A release breaks the application. | Staged rollouts, the health watch, the rollback when the migration can be undone, and the hold. |
+| A release quietly needs new secrets, inputs or cloud resources. | The [check for new asks](#when-an-update-waits-for-you). |
+| The feed is redirected to plain HTTP, or is huge or slow. | HTTPS only, redirects included (a file or this machine's own address is allowed for a mirror or a test); at most 1 MiB; 30 seconds. |
+| The updater itself is turned against the cluster. | A Role in one namespace, no cloud credentials, not root, a read-only filesystem, an image by digest. |
+
+**Where the keys come from.** The first install is a person's: when they
+apply a chart, the keys in its `stack.yaml` are recorded in
+`<stack>-updates` and trusted from then on, as an app's own updater key
+arrives with the app. To decide the keys before the first install, write
+them in `updates.keys`.
+
+**Without a feed**, a range is resolved from the registry's list of tags.
+That is fine for a person running `apply` or `update`, who reads `diff`
+first. The updater never does it: nothing proves who published a tag.
+
+**What it does not protect against.** The signature proves who published a
+release, not that the release is good: a compromised build at the author's
+end is signed like any other. Staged rollouts, the watch and the hold limit
+the damage. A leaked signing key lets its holder publish versions inside
+your range until a release with new keys is installed. Keep the private key
+in the release job's secret store, pin `updates.keys` if you want a key
+change to need you, and keep the range narrow.
+
+## What the chart's author ships
+
+Two fields in `stack.yaml`, beside the existing `update` block:
+
+```yaml
+update:
+  from: ">=0.1.0"
+  migration: {rolling: false, reversible: false}
+  feed: https://updates.example.com/charts/notes/feed.json
+  keys:
+    - ed25519:8r0q3l4Jp0nWfQb0f7lq2wQyC9rD3n1i4uVxkTzW0aY=
+```
+
+And the feed, published at that address on every release. The signed
+content is:
+
+```json
+{
+  "feed": "differently.update-feed.v1",
+  "chart": "oci://registry.example.com/charts/notes",
+  "sequence": 12,
+  "expires": "2027-01-05T00:00:00Z",
+  "releases": [
+    {
+      "version": "1.5.0",
+      "channel": "stable",
+      "digest": "sha256:6f1c…",
+      "published": "2026-12-05T09:00:00Z",
+      "rollout": 25,
+      "notes": "https://example.com/notes/releases/1.5.0"
+    },
+    {"version": "1.4.3", "channel": "stable", "digest": "sha256:94ab…", "yanked": true}
+  ]
+}
+```
+
+| Field | Says |
+|---|---|
+| `feed` | Always `differently.update-feed.v1`. |
+| `chart` | The `oci://` address the releases are pulled from, without a version. |
+| `sequence` | Goes up by one each time the feed is changed. |
+| `expires` | When the feed stops being trusted. Sign it again before then, even with no new release. |
+| `releases[].version` | The chart version. |
+| `releases[].channel` | `stable`, or another name such as `beta`. |
+| `releases[].digest` | `sha256:` of the chart archive that `helm package` made and `helm push` pushed. |
+| `releases[].rollout` | The percentage of installations that may take it, from 1 to 100 (default 100). Each installation is in a fixed place on that scale for each version, so raising the number adds installations and never removes one. |
+| `releases[].yanked` | Never installed; an installation already on it is told. |
+| `releases[].notes` | Where people read what changed. |
+
+`differently feed` keeps and signs it. Once, to make the key:
+
+```bash
+differently feed keygen --out feed-key.pem
+```
+
+`keygen` prints the `ed25519:` line for `stack.yaml` and writes the private
+key readable by its owner only. Then, in the release job, after `helm push`:
+
+```bash
+differently feed add feed.json notes-1.5.0.tgz --chart oci://registry.example.com/charts/notes --channel stable --rollout 25
+```
+
+```bash
+differently feed sign feed.json --key env:FEED_KEY --expires 30d --out feed.signed.json
+```
+
+Publish `feed.signed.json` at the feed's address, anywhere that serves a
+file over HTTPS, and keep `feed.json` where the next release finds it.
+`add` reads the archive for its version and digest and raises `sequence`;
+`sign` takes the key as a credential reference (`env:NAME` or
+`file:/path`). Check what installations will see with:
+
+```bash
+differently feed verify https://updates.example.com/charts/notes/feed.json --key ed25519:8r0q3l4Jp0nWfQb0f7lq2wQyC9rD3n1i4uVxkTzW0aY=
+```
+
+**A good release job also**:
+
+- writes every image in the chart by digest, so the signature covers what
+  runs;
+- signs again on a schedule shorter than `--expires` (weekly for 30 days),
+  so installations never see an expired feed;
+- starts a release with a small `rollout` and raises it by running
+  `feed add` again for the same archive with a larger `--rollout`, then
+  `sign`;
+- withdraws a bad release with `differently feed yank feed.json 1.5.0` and
+  `sign`.
+
+**Rotating a key.** Make the new key with `keygen`. Ship a release whose
+`stack.yaml` lists both keys, and sign the feed with both
+(`--key env:OLD --key env:NEW`): installations not yet on that release
+trust the old key, the others both. Once every installation you care about
+has taken it, ship a release that lists only the new key, and sign with the
+new key alone.
+
+## What is not built
+
+| Not built | What happens today |
+|---|---|
+| The in-cluster updater for a stack with a managed need, a `sandboxes` need, a Worker or Function, or a bucket of your own | Refused by `diff`; use `runner: external`. |
+| A chart in a folder | Updates need an `oci://` release; a folder's version is whatever is in the folder. |
+| An exact version checked against the feed | An exact version is pulled as Helm pulls it; the sha256 check applies to versions taken from a range. |
+| More than one signature required (a threshold) | One trusted key's signature is enough. |
+| Notifications | The result is in `<stack>-updates`, `differently update --check` and the job's log. Nothing is sent. |
+| The last result on the console page | The page shows the switch and the window, not what the last update did. |
+| A newer version in `diff` when nothing else changed | `diff` shows the line only beside another change; `differently update --check` always shows it. |
+| Pod restarts in the watch | The watch reads readiness only: a pod that restarts and comes back ready passes. |
+| Updating Differently itself | Covers stacks only. |
+
+## How it was checked
+
+Unit tests cover ranges, signatures and every reason a feed is refused, the
+choice of a version, and the window. Against a fake cluster, with charts
+packaged by real Helm, tests run:
+
+- an update from a signed feed;
+- `--due` inside and outside its window;
+- no `--due` without a feed;
+- a rollback when the migration can be undone, a hold when it cannot, and
+  `--retry`;
+- a version that asks for more, waiting for the updater and taken by a
+  person;
+- the updater's objects, its image by digest, and its removal;
+- the `feed` commands, with a rotation;
+- the console switch writing each key.
+
+The updater image was built from `build/updater.Dockerfile`. The in-cluster
+CronJob has not yet run on a real cluster.

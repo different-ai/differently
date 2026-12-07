@@ -63,6 +63,9 @@ type consoleStackDescription struct {
 	// written that belong to no need, input or key above.
 	Problems []string            `json:"problems,omitempty"`
 	Update   *consoleStackUpdate `json:"update,omitempty"`
+	// Feed is the signed update feed the chart's description names, ""
+	// when it names none.
+	Feed string `json:"-"`
 }
 
 // consoleStackChart is the chart a stack deploys and the six items of the

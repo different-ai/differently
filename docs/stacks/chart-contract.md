@@ -223,6 +223,8 @@ update:
 | `update.from` | The oldest installed version that may update to this chart, as `">=1.0.0"`. |
 | `update.migration.rolling` | `true` when the previous version's code works on the migrated schema, so old and new pods may serve side by side. |
 | `update.migration.reversible` | `true` when the migration can be undone without restoring a snapshot. |
+| `update.feed` | Optional: the HTTPS address of the chart's signed update feed, which lets an installation update without a person ([automatic updates](updates.md#what-the-charts-author-ships)). |
+| `update.keys` | The keys that sign that feed, each written `ed25519:` and the public key in base64. Required with `update.feed`. |
 
 A chart value or a Secret key comes from one of these:
 
@@ -324,8 +326,9 @@ policies decide it. A stack never widens where work may run.
 **How it is checked.** The file must read, with no field it does not know.
 Every reference must name something the file declares, a need must have a
 key that takes its connection (for a `sandboxes` need, its `key`), an application with a database must say
-`rolling` and `reversible`, and `update.from` must not be newer than the
-chart. Then each input and address is set to a made-up value, and the check
+`rolling` and `reversible`, `update.from` must not be newer than the
+chart, and `update.feed` and `update.keys` come together, with an HTTPS
+address and keys that read. Then each input and address is set to a made-up value, and the check
 fails for a chart value that changes nothing in the render: a misspelt path
 is silent in Helm.
 

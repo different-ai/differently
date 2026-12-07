@@ -94,6 +94,10 @@ column appears in the docs, on a screen or in the CLI's help
 | **Chart** | A Helm chart: how an application for a stack is packaged. The [chart contract](stacks/chart-contract.md) is what a chart must do before Differently can deploy it. | Helm chart. | package, bundle |
 | **Description** | `stack.yaml` beside a chart's `Chart.yaml`: what the application needs, which Secret keys it reads and what an update involves. The only file in a chart that is Differently's own. | | manifest, metadata |
 | **Need** | Something an application needs from outside its own containers: a database, a cache. | A Compose `depends_on`; a service binding. | dependency, add-on |
+| **Version range** | A stack's `version` written as npm writes one, such as `^0.18.0`: the versions it may run. | npm and Cargo ranges. | constraint, version pin |
+| **Update feed** | The signed list of a chart's releases, published by its author, that [automatic updates](stacks/updates.md) follow. Always signed; *feed* alone when the subject is clear. | Sparkle's appcast, Electron's update server. | manifest, catalog, appcast |
+| **Update window** | When an automatic update may start: days, a start time, a length and a time zone. *Window* alone when the subject is clear. | A maintenance window. | schedule, slot |
+| **Updater** | What moves a stack within its range: a CronJob in the cluster or `differently update --due` run elsewhere (the *runner*). | Electron's autoUpdater. | agent, bot |
 | **Stored secret** | A provider credential sealed inside Differently and named `secret:NAME`. | | key |
 | **Credential reference** | `env:NAME`, `file:/path` or `secret:NAME`: where a credential is, never its value. | | |
 | **Browser gateway** | The optional service that gives a sandbox's port a shareable link. Always two words. | | gateway |

@@ -52,11 +52,24 @@ type fakeCluster struct {
 	noStorageClass bool
 	// cloud answers the cloud CLIs that toolRun is asked for; nil answers none.
 	cloud func(command string) (string, error)
+	// objects are the ConfigMaps and CronJobs applied, as JSON:
+	// "Kind namespace/name" → the object.
+	objects map[string]string
+	// archives are the chart archives helm pull --destination writes, by
+	// version; a version not here is the example chart packaged.
+	archives map[string][]byte
+	// notReady makes the release's workloads report no ready pod.
+	notReady  bool
+	rollbacks int
+	// previous is the version before the last upgrade, which a rollback
+	// brings back.
+	previous string
 }
 
 func newFakeCluster(t *testing.T, contexts ...string) *fakeCluster {
 	t.Helper()
 	f := &fakeCluster{contexts: contexts, secrets: map[string]map[string]string{}, notes: map[string]map[string]string{}, ingressClasses: []string{"differently"},
+		objects: map[string]string{}, archives: map[string][]byte{},
 		// The chart labels nothing the way a selector would hope for.
 		manifest: "---\napiVersion: v1\nkind: Service\nmetadata:\n  name: notes\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: notes-web\n"}
 	oldLook, oldRun, oldExec, oldProgress := toolLook, toolRun, runInstallCommand, stackProgress
@@ -138,6 +151,18 @@ func (f *fakeCluster) read(name string, args []string) (string, error) {
 		}
 		b, _ := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": f.notes[flag(args, "--namespace")+"/"+args[len(args)-4]]}, "data": data})
 		return string(b), nil
+	case name == "kubectl" && strings.Contains(command, " get configmap "):
+		return f.objects["ConfigMap "+flag(args, "--namespace")+"/"+args[len(args)-4]], nil
+	case name == "kubectl" && strings.Contains(command, " get cronjob "):
+		return f.objects["CronJob "+flag(args, "--namespace")+"/"+args[len(args)-4]], nil
+	case name == "kubectl" && strings.Contains(command, " get namespace "):
+		return "6f1d0c1e-namespace-uid", nil
+	case name == "kubectl" && strings.Contains(command, " get deployment/"):
+		ready := 1
+		if f.notReady {
+			ready = 0
+		}
+		return fmt.Sprintf(`{"kind":"Deployment","metadata":{"name":"notes-web"},"spec":{"replicas":1},"status":{"readyReplicas":%d}}`, ready), nil
 	}
 	if f.cloud != nil && (name == "aws" || name == "gcloud" || name == "az") {
 		return f.cloud(command)
@@ -166,9 +191,16 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 		if err := json.Unmarshal(input, &list); err != nil {
 			return err
 		}
-		for _, it := range list.Items {
+		var raw struct {
+			Items []json.RawMessage `json:"items"`
+		}
+		_ = json.Unmarshal(input, &raw)
+		for i, it := range list.Items {
 			id := it.Metadata.Namespace + "/" + it.Metadata.Name
 			f.applied = append(f.applied, it.Kind+" "+id)
+			if it.Kind == "ConfigMap" || it.Kind == "CronJob" {
+				f.objects[it.Kind+" "+id] = string(raw.Items[i])
+			}
 			if it.Kind != "Secret" {
 				continue
 			}
@@ -195,6 +227,30 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 			return errors.New("Error: unauthorized: " + string(input))
 		}
 		return os.WriteFile(flag(args, "--registry-config"), []byte(`{"auths":{}}`), 0o600)
+	case name == "helm" && args[0] == "pull" && flag(args, "--destination") != "":
+		if f.private && flag(args, "--registry-config") == "" {
+			return errors.New("Error: unauthorized")
+		}
+		v := flag(args, "--version")
+		archive := f.archives[v]
+		if archive == nil {
+			var err error
+			if archive, err = packageChart("../../examples/stacks/notes", v); err != nil {
+				return err
+			}
+		}
+		return os.WriteFile(filepath.Join(flag(args, "--destination"), "notes-"+v+".tgz"), archive, 0o644)
+	case name == "helm" && args[0] == "rollback":
+		f.rollbacks++
+		f.version = f.previous
+		return nil
+	case name == "kubectl" && strings.Contains(command, " delete "):
+		for k := range f.objects {
+			if strings.HasSuffix(k, "/"+args[len(args)-2]) {
+				delete(f.objects, k)
+			}
+		}
+		return nil
 	case name == "helm" && args[0] == "pull":
 		if f.private && flag(args, "--registry-config") == "" {
 			return errors.New("Error: unauthorized")
@@ -231,6 +287,7 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 			return errors.New(f.helmFail)
 		}
 		f.description = flag(args, "--description")
+		f.previous = f.version
 		f.version, f.failed = meta.Version, ""
 		f.upgrades++
 		return nil

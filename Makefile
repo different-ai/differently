@@ -125,6 +125,7 @@ images:
 	docker build -f build/server.Dockerfile --build-arg GO_TAGS=$(GO_TAGS) -t ghcr.io/different-ai/differently-server:$(VERSION) .
 	docker build -f build/cli.Dockerfile -t ghcr.io/different-ai/differently-cli:$(VERSION) .
 	docker build -f build/console.Dockerfile -t ghcr.io/different-ai/differently-console:$(VERSION) .
+	docker build -f build/updater.Dockerfile -t ghcr.io/different-ai/differently-updater:$(VERSION) .
 
 clean:
 	rm -rf bin dist

@@ -543,6 +543,9 @@ func (m *Manifest) validate() error {
 		case !ok:
 			bad("stack/"+name, "target %s is not one of the targets (%s)", s.Target, strings.Join(sortedKeys(m.Targets), ", "))
 		}
+		for _, p := range StackUpdateProblems(s) {
+			bad("stack/"+name, "%s", p)
+		}
 	}
 	if p := m.Policy; p != nil {
 		if p.Scope != "" && p.Scope != "global" {
