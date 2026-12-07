@@ -82,8 +82,10 @@ needs.
 
 `differently diff` says which platform each stack runs on and which rule
 chose it. Changing the platform of a deployed stack is a new deployment,
-shown as such: the old one is removed only after the new one is healthy,
-and its data stays in the managed needs, which do not move.
+shown as such: `diff` says it needs [downtime](deploy.md#downtime), and
+`apply` takes it only once a person accepts it. The old one is removed only
+after the new one is healthy, and its data stays in the managed needs,
+which do not move.
 
 `differently discover` says, for each signed-in account, which of the
 container services it may use: the API is on, and the identity may call
@@ -244,6 +246,25 @@ OpenWork's images are on ghcr.io and private.
   credentials, and rewrites the image addresses to it. Images stay pinned
   by digest.
 
+**Every platform deploys by digest.** `diff` resolves every image of the
+rendered chart to the manifest built for linux and the architecture the
+platform's tasks run on, amd64 unless the platform says arm64, and refuses
+an image without one ([images by digest](deploy.md#images-by-digest)). A
+container service deploys that digest, never the tag, with no `latest`
+fallback. For a platform's pull request:
+
+- `stackPlace.Arch`, set by `Locate`, is `arm64` for tasks on ARM, empty for
+  amd64.
+- `w.form` is the chart rendered with the stack's values in portable form
+  (as the release `check`, with a stand-in for each need's connection);
+  each container's `Digest` is set. `w.pinnedImage(image)` gives
+  `name@sha256:…` for any image of the chart, and an error for one that was
+  not resolved: deploy what it gives.
+- A platform's `Diff` reports what only it knows with `w.addDowntime`: a
+  rollout that cannot keep the old version serving (`downtimeRollout`), or
+  a service that starts scaling to zero (`downtimeScaleToZero`). `apply`
+  and the updater then wait for a person.
+
 ## Health, rollback and status
 
 - **Readiness** comes from the chart's probes. On ECS a service without a
@@ -396,6 +417,7 @@ above:
 | Container Apps | Container Apps | Not built |
 | Needs on a container service's network, trials on managed tiers, buckets on Google Cloud and Azure | Needs | Not built |
 | The console: where a project runs, estimates, health, practice mode | Console | Not built |
+| Images resolved to a digest for the platform's architecture, and downtime shown before apply | Safe updates | Built for every platform: the cluster shows the digests and still pulls by tag; each container service deploys `w.pinnedImage` and reports its own downtime when it is built. Tested against a fake registry and the fake platform |
 | The updater as the platform's scheduled job | Updater | Not built |
 | A run on a real account | Verification | Not run on any cloud |
 

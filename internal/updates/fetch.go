@@ -3,16 +3,15 @@ package updates
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
-	"regexp"
 	"strings"
 	"time"
+
+	"github.com/different-ai/differently/internal/registry"
 )
 
 // MaxFeed is the largest feed read.
@@ -20,21 +19,6 @@ const MaxFeed = 1 << 20
 
 // FetchTimeout bounds one fetch of a feed or a tag list.
 const FetchTimeout = 30 * time.Second
-
-// loopback says whether a host is this machine, where plain HTTP is
-// allowed for a local registry or a test.
-func loopback(host string) bool {
-	h := host
-	if hh, _, err := net.SplitHostPort(host); err == nil {
-		h = hh
-	}
-	h = strings.Trim(h, "[]")
-	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
-		return true
-	}
-	ip := net.ParseIP(h)
-	return ip != nil && ip.IsLoopback()
-}
 
 // Fetch reads a signed feed from an https:// address, or from file:/path
 // for a mirror on disk. Plain http:// is refused except on this machine.
@@ -52,7 +36,7 @@ func Fetch(ctx context.Context, client *http.Client, address string) ([]byte, er
 	if err != nil || u.Host == "" {
 		return nil, fmt.Errorf("the feed address %q is not a URL", address)
 	}
-	if u.Scheme != "https" && !(u.Scheme == "http" && loopback(u.Host)) {
+	if u.Scheme != "https" && !(u.Scheme == "http" && registry.Loopback(u.Host)) {
 		return nil, fmt.Errorf("the feed %s is not served over https", address)
 	}
 	if client == nil {
@@ -62,7 +46,7 @@ func Fetch(ctx context.Context, client *http.Client, address string) ([]byte, er
 	// to be served.
 	c := *client
 	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		if req.URL.Scheme != "https" && !(req.URL.Scheme == "http" && loopback(req.URL.Host)) {
+		if req.URL.Scheme != "https" && !(req.URL.Scheme == "http" && registry.Loopback(req.URL.Host)) {
 			return fmt.Errorf("the feed %s redirects to %s, which is not https", address, req.URL.Redacted())
 		}
 		if len(via) >= 5 {
@@ -118,7 +102,7 @@ func ListTags(ctx context.Context, client *http.Client, ref, user, password stri
 	ctx, cancel := context.WithTimeout(ctx, FetchTimeout)
 	defer cancel()
 	scheme := "https"
-	if loopback(host) {
+	if registry.Loopback(host) {
 		scheme = "http"
 	}
 	next := fmt.Sprintf("%s://%s/v2/%s/tags/list?n=1000", scheme, host, repo)
@@ -132,7 +116,7 @@ func ListTags(ctx context.Context, client *http.Client, ref, user, password stri
 		if resp.StatusCode == http.StatusUnauthorized && auth == "" {
 			challenge := resp.Header.Get("WWW-Authenticate")
 			resp.Body.Close()
-			if auth, err = signIn(ctx, client, challenge, user, password); err != nil {
+			if auth, err = registry.SignIn(ctx, client, challenge, "", user, password); err != nil {
 				return nil, fmt.Errorf("%s: %w", host, err)
 			}
 			page--
@@ -157,17 +141,6 @@ func ListTags(ctx context.Context, client *http.Client, ref, user, password stri
 	return tags, nil
 }
 
-// manifestTypes are the image manifests and indexes a registry may answer
-// with, as the distribution API asks clients to list them.
-var manifestTypes = []string{
-	"application/vnd.oci.image.index.v1+json",
-	"application/vnd.oci.image.manifest.v1+json",
-	"application/vnd.docker.distribution.manifest.list.v2+json",
-	"application/vnd.docker.distribution.manifest.v2+json",
-}
-
-var digestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
-
 // ImageDigest is the digest a registry gives an image's tag now, such as
 // sha256:… for ghcr.io/different-ai/differently-updater:0.1.0. It asks for
 // an anonymous token as ListTags does, and refuses an answer that is not a
@@ -190,7 +163,7 @@ func ImageDigest(ctx context.Context, client *http.Client, image string) (string
 	ctx, cancel := context.WithTimeout(ctx, FetchTimeout)
 	defer cancel()
 	scheme := "https"
-	if loopback(host) {
+	if registry.Loopback(host) {
 		scheme = "http"
 	}
 	address := fmt.Sprintf("%s://%s/v2/%s/manifests/%s", scheme, host, repo, tag)
@@ -200,7 +173,7 @@ func ImageDigest(ctx context.Context, client *http.Client, image string) (string
 		if err != nil {
 			return "", err
 		}
-		req.Header.Set("Accept", strings.Join(manifestTypes, ", "))
+		req.Header.Set("Accept", strings.Join(registry.ManifestTypes, ", "))
 		if auth != "" {
 			req.Header.Set("Authorization", auth)
 		}
@@ -210,7 +183,7 @@ func ImageDigest(ctx context.Context, client *http.Client, image string) (string
 		}
 		resp.Body.Close()
 		if resp.StatusCode == http.StatusUnauthorized && auth == "" {
-			if auth, err = signIn(ctx, client, resp.Header.Get("WWW-Authenticate"), "", ""); err != nil {
+			if auth, err = registry.SignIn(ctx, client, resp.Header.Get("WWW-Authenticate"), "", "", ""); err != nil {
 				return "", fmt.Errorf("%s: %w", host, err)
 			}
 			continue
@@ -219,7 +192,7 @@ func ImageDigest(ctx context.Context, client *http.Client, image string) (string
 			return "", fmt.Errorf("the registry %s answered %s for %s", host, resp.Status, image)
 		}
 		d := resp.Header.Get("Docker-Content-Digest")
-		if !digestPattern.MatchString(d) {
+		if !registry.ValidDigest(d) {
 			return "", fmt.Errorf("the registry %s gave no sha256 digest for %s", host, image)
 		}
 		return d, nil
@@ -240,74 +213,6 @@ func get(ctx context.Context, client *http.Client, address, auth string) (*http.
 		return nil, fmt.Errorf("could not reach the registry: %w", err)
 	}
 	return resp, nil
-}
-
-var challengeParam = regexp.MustCompile(`(\w+)="([^"]*)"`)
-
-// signIn answers a registry's WWW-Authenticate challenge with the
-// Authorization header to send.
-func signIn(ctx context.Context, client *http.Client, challenge, user, password string) (string, error) {
-	scheme, params, _ := strings.Cut(challenge, " ")
-	switch strings.ToLower(scheme) {
-	case "basic":
-		if user == "" {
-			return "", errors.New("the registry asks for a sign-in: give the stack's registry.username and registry.password")
-		}
-		req, _ := http.NewRequest(http.MethodGet, "http://unused", nil)
-		req.SetBasicAuth(user, password)
-		return req.Header.Get("Authorization"), nil
-	case "bearer":
-	default:
-		return "", fmt.Errorf("the registry asks for a sign-in Differently does not know (%q)", scheme)
-	}
-	p := map[string]string{}
-	for _, m := range challengeParam.FindAllStringSubmatch(params, -1) {
-		p[m[1]] = m[2]
-	}
-	realm, err := url.Parse(p["realm"])
-	if err != nil || realm.Host == "" || (realm.Scheme != "https" && !loopback(realm.Host)) {
-		return "", fmt.Errorf("the registry's token service %q is not an https address", p["realm"])
-	}
-	q := realm.Query()
-	for _, k := range []string{"service", "scope"} {
-		if p[k] != "" {
-			q.Set(k, p[k])
-		}
-	}
-	realm.RawQuery = q.Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, realm.String(), nil)
-	if err != nil {
-		return "", err
-	}
-	if user != "" {
-		req.SetBasicAuth(user, password)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("could not reach the registry's token service: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		if user != "" {
-			return "", fmt.Errorf("the registry refused registry.username and registry.password (%s)", resp.Status)
-		}
-		return "", fmt.Errorf("the registry gives no anonymous access (%s): give the stack's registry sign-in", resp.Status)
-	}
-	var tok struct {
-		Token       string `json:"token"`
-		AccessToken string `json:"access_token"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&tok); err != nil {
-		return "", errors.New("the registry's token service sent no token")
-	}
-	t := tok.Token
-	if t == "" {
-		t = tok.AccessToken
-	}
-	if t == "" {
-		return "", errors.New("the registry's token service sent no token")
-	}
-	return "Bearer " + t, nil
 }
 
 // nextPage reads a Link header's rel="next" address.

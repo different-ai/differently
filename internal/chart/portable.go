@@ -122,8 +122,13 @@ type PortableWorkload struct {
 
 // PortableContainer is one container of a workload.
 type PortableContainer struct {
-	Name    string        `json:"name"`
-	Image   string        `json:"image"`
+	Name  string `json:"name"`
+	Image string `json:"image"`
+	// Digest is the sha256 the image resolves to for the platform that
+	// runs it, set when diff, apply and update read the stack: what a
+	// container service deploys, never the tag. "" in the contract
+	// check's forms, which no registry is asked about.
+	Digest  string        `json:"digest,omitempty"`
 	Command []string      `json:"command,omitempty"`
 	Args    []string      `json:"args,omitempty"`
 	Ports   []int         `json:"ports,omitempty"`

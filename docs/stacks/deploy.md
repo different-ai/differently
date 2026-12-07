@@ -33,11 +33,12 @@ $ differently diff
     values.mysql.enabled = false
     values.publicUrl = https://notes.acme.com
     values.secret.existingSecret = notes
+    image registry.example.com/notes@sha256:4f2a8c1d9e3b7a6055c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2: fixed by digest in the chart, and in the registry
 1 to apply.
 ```
 
-`diff` reads the chart, the cluster and the Secret's key names. It changes
-nothing and prints no secret value.
+`diff` reads the chart, the cluster, the Secret's key names and each image's
+digest from its registry. It changes nothing and prints no secret value.
 
 A file that only has `stacks` (and the targets they run on) is planned and
 applied with no Differently server at all: the server is read only when the
@@ -55,6 +56,8 @@ For each stack, in this order:
 
 1. **Checks the chart** against the [contract](chart-contract.md). A chart
    that does not meet it is not deployed, and `diff` lists what is missing.
+   Then it **resolves every image** the chart runs to a digest
+   ([images by digest](#images-by-digest)).
 2. **Checks the update is allowed.** A chart says the oldest version it
    takes updates from (`update.from`). An older installation is refused,
    with the version to go through first. Going back to an older version is
@@ -79,6 +82,91 @@ For each stack, in this order:
 
 Applying the same file again changes nothing: a generated value is made once
 and kept, so the Secret is the same and Helm is not run.
+
+Before step 3, `apply` resolves every image again, and stops if one is no
+longer the digest the plan was made with. A change that needs
+[downtime](#downtime) is made only once a person accepts it.
+
+### Images by digest
+
+`diff`, `apply` and `update` render the chart with the stack's own values
+and resolve every image it runs (each container, init container and job)
+to a digest, through the registry's API:
+
+```text
+    image ghcr.io/acme/notes:1.4.2 is sha256:9c1e… today; the cluster pulls it by tag
+```
+
+- **A tag** is resolved to what it points at now. On a cluster that is
+  shown and nothing else changes: Helm deploys the chart as it is, and the
+  nodes pull the tag. On ECS, Cloud Run and Container Apps the stack is
+  deployed by that digest, never by the tag, and there is no `latest`
+  fallback ([where a stack runs](platforms.md)).
+- **A multi-platform image** (an index) resolves to the image built for
+  where the tasks run: `linux/amd64`, or `linux/arm64` when the platform
+  runs on ARM. An image that has no build for it is refused, with the
+  platforms it has. A cluster's nodes each pull their own, so on a cluster
+  the digest shown is the index's.
+- **An image the chart fixes by digest** is checked, never resolved again:
+  the registry must have that digest, with content that hashes to it.
+- **The sign-in** is the stack's [`registry`](#a-private-registry), the
+  same one its image pull Secret holds, and goes to that registry alone.
+  Other images are read anonymously. Nothing of the sign-in is printed.
+
+An image that is not in its registry, a registry that cannot be reached or
+that refuses the sign-in, or a tag that moved between the plan and the
+change stops the stack before anything changes, naming the image:
+
+```text
+! stack/notes
+    images: nothing is deployed until every image of the chart can be pulled:
+    image ghcr.io/acme/notes:1.5.0 (Deployment check-web, container web): it is not in its registry: ghcr.io has no tag 1.5.0 in acme/notes
+```
+
+`diff -o json` lists each stack's `images`: the reference the chart
+renders, the `digest`, the `platform` it was checked for and the `ref` to
+deploy (`name@sha256:…`). On a cluster the window between `apply`'s check
+and the nodes' pull is not covered: a tag moved in it is pulled as moved.
+A container service deploys the digest, so it is.
+
+### Downtime
+
+Some changes stop the application for a while. `diff` says so, on a
+`downtime:` line with the reason, and in its summary:
+
+```text
+~ stack/notes
+    version: 1.4.2 → 1.5.0
+    migration: runs to completion before the new version starts; the old version's code does not work on the new schema
+    downtime: the chart says its migration is not rolling (update.migration.rolling: false): 1.4.2's code does not work on the schema 1.5.0 migrates to, so the application is down from the migration until 1.5.0 is ready
+1 to apply, stack/notes needs downtime, which apply asks a person to accept (--accept-downtime).
+```
+
+The reasons:
+
+- **A migration that is not rolling.** The chart's description says
+  `update.migration.rolling: false`: the old version's code cannot run on
+  the migrated schema.
+- **A move between platforms.** A stack that runs on its target's cluster
+  and is deployed on a container service, or the other way round, is a new
+  deployment, not an update in place.
+- **A platform's own rollout** that cannot keep the old version serving
+  until the new one is ready, or a service that starts scaling to zero.
+  Each platform reports these from its own plan; the cluster reports none,
+  because Helm keeps the old pods until the new ones are ready.
+
+`apply` makes such a change only when a person accepts it. At a terminal
+it shows the plan and asks. With no terminal, as in CI, it refuses and
+changes nothing unless it is given `--accept-downtime`:
+
+```bash
+differently apply --accept-downtime
+```
+
+`diff -o json` carries each stack's `downtime`, a list of `kind`
+(`migration`, `platform`, `scale-to-zero`, `rollout`) and `why`. The local
+console shows the downtime and leaves it to `apply` from a terminal. The
+updater never takes downtime on its own ([updates](updates.md#downtime)).
 
 A value that changes where it comes from is noticed without a change to the
 file: a password the cloud rotated, a database you moved, the variable
@@ -640,6 +728,8 @@ cluster.
 | A credential stored in Differently (`secret:NAME`) for `existing:` and `secrets:` | Refused: the CLI cannot read a stored value back. Use `env:` or `file:`. |
 | An Ingress of a part's own | The description names one Ingress (`ingress.class`). A part with its own Ingress takes its class and certificate from a values file under `files`. |
 | Images in more than one private registry | One `registry` sign-in, for one host. |
+| A cluster deploying by digest | `diff` shows the digest each tag gives and `apply` checks it again before it changes anything, but Helm deploys the chart as it is and the nodes pull the tag. |
+| Accepting downtime in the local console | The console shows it and refuses to apply; `differently apply` from a terminal, or with `--accept-downtime`, takes it. |
 | A registry sign-in stored in Differently (`secret:NAME`), or one the cloud gives the nodes (ECR, Artifact Registry, ACR) | `env:` or `file:` only. A cloud's own registry needs no `registry` entry when the nodes may already pull from it. |
 | External Secrets Operator instead of a Secret written by `apply` | Not offered. |
 | `differently diff --offline` | Checks the entry's shape only. |

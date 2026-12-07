@@ -25,8 +25,8 @@ Differently does the same for a stack.
    application afterwards, rolls back when that is safe, and records what
    it did.
 
-Anything new the version asks of you, and anything that fails, stops the
-updater and waits for a person.
+Anything new the version asks of you, any downtime it needs, and anything
+that fails, stops the updater and waits for a person.
 
 ## Turn it on
 
@@ -131,7 +131,7 @@ Four things decide what code runs. Each can be pinned.
 |---|---|
 | **The chart version** | An exact `version`. With a range, the version installed now stays until an update moves it, and a version that failed is [held](#when-an-update-waits-for-you). |
 | **The chart's bytes** | Every version an update takes is checked against the sha256 the feed lists for it before Helm sees it, and Helm installs that checked copy; the tag is never pulled a second time. An exact version is pulled as Helm pulls it. |
-| **The images the chart runs** | Written in the chart. The [chart contract](chart-contract.md#5-images-are-pinned) accepts an image by digest, or by a version tag with a note. The feed's signature fixes the chart, and the chart fixes an image by tag only as long as the registry does not move the tag, so `differently update --check` says when a chart's images are by tag. Authors of charts that update without a person should write images by digest: `image: ghcr.io/acme/notes:1.5.0@sha256:…`. |
+| **The images the chart runs** | Written in the chart. The [chart contract](chart-contract.md#5-images-are-pinned) accepts an image by digest, or by a version tag with a note. The feed's signature fixes the chart, and the chart fixes an image by tag only as long as the registry does not move the tag, so `differently update --check` says when a chart's images are by tag. Each update [resolves every image](deploy.md#images-by-digest) to a digest when it reads the version, and again before it changes anything: a tag that moved in between stops the update, and holds nothing. One rule covers both: a digest someone wrote (in a chart the feed signs) is checked and never replaced, and a tag is resolved once and the digest found is what is checked and, on a container service, deployed. Authors of charts that update without a person should write images by digest: `image: ghcr.io/acme/notes:1.5.0@sha256:…`. |
 | **The updater's own image** | `apply` asks the registry for the digest of `ghcr.io/different-ai/differently-updater:<this CLI's version>` (for a stack with managed needs, the image that also holds the cloud's CLI: `<version>-aws`, `-gcp` or `-azure`) and writes the CronJob with it, so every pod runs the same bytes. If the tag is later moved, the next `diff` shows the updater as changed rather than a node quietly pulling other code. For a copy in your own registry, write it by digest: `updates.cluster.image: registry.acme.com/differently-updater:0.1.0@sha256:…`. An image written by tag is used as written, with a note. |
 
 ## When an update waits for you
@@ -144,6 +144,7 @@ the updater's job log and in the ConfigMap `<stack>-updates`.
 |---|---|---|
 | `outside its window` | | Nothing. |
 | `1.5.0 asks for key SMTP_PASSWORD …` (or a need, an input, a part) | The new version needs something the installed one did not, which only a person can decide. | Give it in the setup file when it needs a value, read `differently update --check`, then run `differently update`. The range and the switch stay as they are. |
+| `1.5.0 needs downtime (…), which a person decides` | The new version stops the application for a while: its migration is not rolling, or the platform's rollout cannot keep the old version serving ([downtime](#downtime)). | Read `differently update --check`, then `differently update`, which asks at a terminal, or `differently update --accept-downtime`. |
 | `1.5.0: held, an earlier update to it failed` | An update to it failed or did not stay ready. The `last:` line says how. | Find out why (the job log, the application's logs). When it is fixed, or the author says it is safe, `differently update --retry`. Otherwise wait for the next release: newer versions are still tried. |
 | `1.5.0: takes updates from 1.4.5 on` | The author requires a version in between. | Nothing: the updater tries the older versions first, so a stack far behind moves through them. |
 | `1.5.0: rolling out to 25% of installations, and not yet to this one` | A staged rollout, which a person's `differently update` keeps to as well. | Nothing: it arrives as the author raises the percentage. To take it now, write `version: 1.5.0` with `auto` off and apply. |
@@ -154,6 +155,18 @@ the updater's job log and in the ConfigMap `<stack>-updates`.
 To stop updates, turn the switch off (or remove `auto: true`) and apply:
 the CronJob goes and the record stays. To stop at one version, write it
 exactly.
+
+### Downtime
+
+A version whose update stops the application for a while waits for a
+person, as `diff` and `apply` treat it ([downtime](deploy.md#downtime)):
+its chart says the migration is not rolling (`update.migration.rolling:
+false`), or the platform reports a rollout that cannot keep the old version
+serving. The updater (`--due`) never takes it, and says why; it still tries
+older versions in the range that need none. `differently update --check`
+shows the `downtime:` lines. A person runs `differently update`, which asks
+at a terminal, or `differently update --accept-downtime` where there is
+none. `--due --accept-downtime` is refused.
 
 ## What one update does
 
@@ -170,20 +183,22 @@ exactly.
    installed one, the updater tries the next older one.
 5. **Waits for a person** if the new version asks for anything the
    installed one did not: a need, an input, a Secret key you supply, or a
-   part that is gone.
-6. **Applies it**, through the same steps as `differently apply`: the
+   part that is gone; or if it [needs downtime](#downtime).
+6. **Resolves every image again**, and stops, holding nothing, if one is
+   missing or its tag moved since the version was read.
+7. **Applies it**, through the same steps as `differently apply`: the
    database snapshot, the needs, the Secret, `helm upgrade --install --wait`
    with the migration first.
-7. **Watches** every Deployment and StatefulSet of the release for
+8. **Watches** every Deployment and StatefulSet of the release for
    `updates.watch`, every ten seconds. Three readings in a row with one of
    them not ready count as a failure.
-8. **Rolls back when it is safe.** If the application does not stay ready
+9. **Rolls back when it is safe.** If the application does not stay ready
    and the chart says its migration can be undone (or it has none), the
    updater runs `helm rollback`. If it cannot be undone, the new version
    stays, because the old code would run on a changed database. Either way
    the version is held.
-9. **Records** the result, the versions held and the reasons in the
-   ConfigMap `<stack>-updates`.
+10. **Records** the result, the versions held and the reasons in the
+    ConfigMap `<stack>-updates`.
 
 ## The window
 
@@ -305,7 +320,7 @@ your cluster. These are the ways that could go wrong, and what stops each.
 | An old feed, validly signed, is served to hold the stack on a vulnerable version. | `expires` must be in the future, and `sequence` may never go down. Only versions newer than the installed one are candidates. |
 | A feed signed for another application is served. | Its `chart` must be the stack's `release`. |
 | A new chart version brings its author's keys, and with them control of later updates. | A version cannot vouch for itself: it is checked with the keys already trusted, and its own keys are trusted only once it is installed. `updates.keys` in the setup file wins over any chart's keys. |
-| A tag is moved in a registry after signing. | The chart is fixed by its sha256. Images are fixed by digest when the chart writes them so, and the updater's own image always is ([pin exactly what runs](#pin-exactly-what-runs)). |
+| A tag is moved in a registry after signing. | The chart is fixed by its sha256. Images are fixed by digest when the chart writes them so, and the updater's own image always is ([pin exactly what runs](#pin-exactly-what-runs)). An image by tag is resolved when the version is read and again before the update starts, and a tag moved in between stops it. |
 | A release breaks the application. | Staged rollouts, the health watch, the rollback when the migration can be undone, and the hold. |
 | A release quietly needs new secrets, inputs or cloud resources. | The [check for new asks](#when-an-update-waits-for-you). |
 | The feed is redirected to plain HTTP, or is huge or slow. | HTTPS only, redirects included (a file or this machine's own address is allowed for a mirror or a test); at most 1 MiB; 30 seconds. |
@@ -455,6 +470,8 @@ packaged by real Helm, tests run:
   `--retry`;
 - a version that asks for more, waiting for the updater and taken by a
   person;
+- a version that needs downtime, left by the updater, shown by `--check`,
+  refused without a terminal and taken with `--accept-downtime`;
 - the updater's objects, its image by digest, and its removal;
 - the updater identity on AWS, Google Cloud and Azure against fake cloud
   CLIs and a fake Terraform: the plan `diff` shows, the order `apply`

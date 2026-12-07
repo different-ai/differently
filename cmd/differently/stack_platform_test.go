@@ -102,8 +102,15 @@ func TestABuiltContainerServiceIsChosenByRule4(t *testing.T) {
 	if got := strings.Join(ecs.steps, "; "); got != "resources notes 1.4.2; migration notes 1.4.2; services notes 1.4.2" {
 		t.Errorf("rollout steps: %s", got)
 	}
-	if len(f.ran) != 0 {
-		t.Errorf("a stack on ECS ran kubectl or helm: %v", f.ran)
+	// It reads whether the stack runs on the cluster (a move would be
+	// downtime), and changes nothing there.
+	for _, command := range f.ran {
+		if !strings.HasPrefix(command, "kubectl config get-contexts") && !strings.HasPrefix(command, "helm list ") {
+			t.Errorf("a stack on ECS ran %s", command)
+		}
+	}
+	if f.upgrades != 0 || len(f.applied) != 0 {
+		t.Errorf("a stack on ECS changed the cluster: %v", f.applied)
 	}
 	if out := mustCLI(t, "diff", "-f", file); strings.Contains(out, "stack/notes") {
 		t.Errorf("diff after apply still shows the stack:\n%s", out)

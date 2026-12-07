@@ -182,6 +182,9 @@ func enablePractice(home string) (*practice, func(), error) {
 	fetchCertificate = func(context.Context, string) (string, error) { return practiceCertificate, nil }
 	chartCheck = practiceChartCheck
 	chartRender = func(context.Context, string, map[string]any) ([]byte, error) { return nil, errPracticeOnly }
+	// No chart is rendered, so no image is read from a registry.
+	oldImages := readStackImages
+	readStackImages = func(context.Context, *stackWork) error { return nil }
 	os.Setenv(homeEnv, home)
 	os.Unsetenv(setupFileEnv)
 	// The references a plan reads from the environment get practice values,
@@ -204,6 +207,7 @@ func enablePractice(home string) (*practice, func(), error) {
 		toolRun, toolLook, runInstallCommand, toolRunner, toolInstaller, infraTerraformRunner, startCloudLogin = oldRun, oldLook, oldInstall, oldRunner, oldInstaller, oldTerraform, oldLogin
 		flagURL, flagKey, flagSetupFile, practiceRun = oldURL, oldKey, oldFile, oldPractice
 		chartCheck, chartRender, fetchCertificate = oldCheck, oldRender, oldCertificate
+		readStackImages = oldImages
 		if hadHome {
 			os.Setenv(homeEnv, oldHome)
 		} else {

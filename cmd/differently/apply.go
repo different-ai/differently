@@ -164,7 +164,18 @@ type planned struct {
 	Details []string `json:"details,omitempty"`
 	// RunsOn is the platform a stack runs on and the rule that chose it.
 	RunsOn *platform.Choice `json:"runsOn,omitempty"`
-	steps  []step
+	// Images are a stack's images, each resolved to the digest it is
+	// deployed as (or, on a cluster, the digest its tag gives today).
+	Images []stackImage `json:"images,omitempty"`
+	// Downtime is why applying a stack stops it serving. apply takes it
+	// only when a person accepts it.
+	Downtime []downtimeReason `json:"downtime,omitempty"`
+	steps    []step
+	// checks run before any step of any item, and stop the apply before
+	// anything changes: each stack's images resolved again.
+	checks []func(context.Context) error
+	// downtimeAccepted says a person accepted the item's downtime.
+	downtimeAccepted bool
 	// prunable marks something not in the file that --prune would delete.
 	// Organizations and projects are never deleted by this command.
 	prunable bool
@@ -662,6 +673,7 @@ func printPlan(out io.Writer, items []planned) {
 				if it.RunsOn != nil {
 					fmt.Fprintf(out, "    %s\n", it.RunsOn.Line())
 				}
+				printStackLines(out, it)
 				continue
 			}
 		}
@@ -673,6 +685,22 @@ func printPlan(out io.Writer, items []planned) {
 		for _, d := range it.Details {
 			fmt.Fprintf(out, "    %s\n", d)
 		}
+		printStackLines(out, it)
+	}
+}
+
+// printStackLines says a stack's images and its downtime, after its other
+// lines.
+func printStackLines(out io.Writer, it planned) {
+	if it.Action == actBlocked {
+		return
+	}
+	p := platform.Cluster
+	if it.RunsOn != nil {
+		p = it.RunsOn.Platform
+	}
+	for _, line := range append(imageLines(it.Images, p), downtimeLines(it.Downtime)...) {
+		fmt.Fprintf(out, "    %s\n", line)
 	}
 }
 
@@ -691,6 +719,9 @@ func summary(items []planned, file string, prune bool) string {
 			note += "; --prune deletes the pools and templates among them"
 		}
 		parts = append(parts, fmt.Sprintf("%d on the server that the file does not name (%s)", extra, note))
+	}
+	if down := withDowntime(items); len(down) > 0 {
+		parts = append(parts, fmt.Sprintf("%s %s downtime, which apply asks a person to accept (--accept-downtime)", strings.Join(down, ", "), map[bool]string{true: "needs", false: "need"}[len(down) == 1]))
 	}
 	if todo == 0 && blocked == 0 {
 		if extra == 0 {
@@ -744,6 +775,9 @@ func (d desired) namesServer() bool {
 // returns how many items were applied in full.
 func runPlan(ctx context.Context, c *client.Client, items []planned, started func(planned)) (done int, err error) {
 	todo, _, _ := pending(items)
+	if err := readyToRun(ctx, items); err != nil {
+		return 0, err
+	}
 	// ids holds what this run creates, for the steps that need it.
 	ids := map[string]string{}
 	for _, it := range items {
@@ -874,7 +908,7 @@ func checkApplyFile(out io.Writer, path string) error {
 
 func applyCmd() *cobra.Command {
 	var file string
-	var prune bool
+	var prune, acceptDowntime bool
 	cmd := &cobra.Command{
 		Use:   "apply",
 		Short: "Make the server match a setup file",
@@ -916,7 +950,15 @@ policy, pools, templates, organizations and their projects, then deletions. They
 one transaction: if one fails, the ones before it stay, and applying again
 goes on from there. Credentials are never in the file: a pool names an
 environment variable, a file or a stored secret
-(differently admin secret).`,
+(differently admin secret).
+
+Every image a stack's chart runs is resolved to a digest when the plan is
+made, and resolved again before anything changes: a missing image, a
+registry that cannot be reached, or a tag that moved stops apply with the
+image named. A stack change that stops the application for a while (diff
+says "downtime:" and why) is applied only when a person accepts it: apply
+asks at a terminal, and elsewhere, such as in CI, it needs
+--accept-downtime.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli()
@@ -940,6 +982,21 @@ environment variable, a file or a stored secret
 				fmt.Fprintln(out, summary(items, file, prune))
 				return nil
 			}
+			if down := withDowntime(items); len(down) > 0 {
+				if !acceptDowntime {
+					printPlan(out, items)
+					question := fmt.Sprintf("%s %s downtime, for the reasons above. Apply anyway? [y/N] ", strings.Join(down, ", "), map[bool]string{true: "needs", false: "need"}[len(down) == 1])
+					switch asked, yes := askAtTerminal(cmd, question); {
+					case !asked:
+						return fmt.Errorf("%s %s downtime, and there is no terminal to ask at: nothing was changed. differently apply --accept-downtime takes it", strings.Join(down, ", "), map[bool]string{true: "needs", false: "need"}[len(down) == 1])
+					case !yes:
+						return errors.New("the downtime was not accepted: nothing was changed")
+					}
+				}
+				for i := range items {
+					items[i].downtimeAccepted = true
+				}
+			}
 			done, err := runPlan(ctx(), c, items, func(it planned) { printPlan(out, []planned{it}) })
 			if err != nil {
 				return err
@@ -961,5 +1018,20 @@ environment variable, a file or a stored secret
 	}
 	cmd.Flags().StringVarP(&file, "file", "f", defaultApplyFile, "the setup file (default: the installation's differently.yaml)")
 	cmd.Flags().BoolVar(&prune, "prune", false, "also delete pools and templates set through the API that the file does not name")
+	cmd.Flags().BoolVar(&acceptDowntime, "accept-downtime", false, "apply a stack change that needs downtime without asking (diff says when one does, and why); without a terminal it is required")
 	return cmd
+}
+
+// askAtTerminal asks a yes-or-no question when a person is at a terminal:
+// asked is false when there is none to ask at. The tests replace it.
+var askAtTerminal = func(cmd *cobra.Command, question string) (asked, yes bool) {
+	in, out := cmd.InOrStdin(), cmd.ErrOrStderr()
+	if !isTerminal(in) || !isTerminal(out) {
+		return false, false
+	}
+	fmt.Fprint(out, question)
+	var answer string
+	_, _ = fmt.Fscanln(in, &answer)
+	a := strings.ToLower(strings.TrimSpace(answer))
+	return true, a == "y" || a == "yes"
 }

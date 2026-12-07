@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/different-ai/differently/internal/registry"
 )
 
 const fakeServerEnv = "DIFFERENTLY_TEST_FAKE_SERVER"
@@ -23,6 +25,9 @@ func TestMain(m *testing.M) {
 		return
 	}
 	os.Setenv(noLocalServerEnv, "1")
+	// No test reaches a real registry: images resolve to digests made from
+	// their names, unless a test points the resolver at a fake registry.
+	newImageResolver = func(registry.Credentials) imageResolver { return madeUpImages{} }
 	os.Exit(m.Run())
 }
 

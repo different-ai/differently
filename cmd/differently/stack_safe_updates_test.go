@@ -1,0 +1,444 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/spf13/cobra"
+
+	"github.com/different-ai/differently/internal/platform"
+	"github.com/different-ai/differently/internal/registry"
+	"github.com/different-ai/differently/internal/registry/registrytest"
+)
+
+// withRegistry points image resolution at a registry in memory for the
+// test: the real resolver, talking to a fake registry.
+func withRegistry(t *testing.T) *registrytest.Registry {
+	t.Helper()
+	reg := registrytest.New(t)
+	old := newImageResolver
+	t.Cleanup(func() { newImageResolver = old })
+	newImageResolver = func(c registry.Credentials) imageResolver {
+		return &registry.Resolver{Client: reg.Client(), Credentials: c}
+	}
+	return reg
+}
+
+// editChart replaces old with new in one file of a chart folder.
+func editChart(t *testing.T, dir, name, old, new string) {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(b, []byte(old)) {
+		t.Fatalf("%s has no %q", name, old)
+	}
+	if err := os.WriteFile(path, bytes.Replace(b, []byte(old), []byte(new), 1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// taggedNotes is the example chart with its image named by tag.
+func taggedNotes(t *testing.T) string {
+	t.Helper()
+	dir := notesChart(t)
+	editChart(t, dir, "templates/_helpers.tpl", "{{ .Values.image.repository }}@{{ .Values.image.digest }}", "{{ .Values.image.repository }}:{{ .Values.image.tag }}")
+	editChart(t, dir, "values.yaml", "  repository: registry.example.com/notes\n", "  repository: registry.example.com/notes\n  tag: \"1.0\"\n")
+	return dir
+}
+
+// imageValues are the stack's values that point the chart at an image.
+func imageValues(repository, tag string) string {
+	return "    values: {image.repository: \"" + repository + "\", image.tag: \"" + tag + "\"}\n"
+}
+
+// answer makes askAtTerminal answer as a person at a terminal would.
+func answer(t *testing.T, yes bool) *[]string {
+	t.Helper()
+	var asked []string
+	old := askAtTerminal
+	t.Cleanup(func() { askAtTerminal = old })
+	askAtTerminal = func(_ *cobra.Command, q string) (bool, bool) {
+		asked = append(asked, q)
+		return true, yes
+	}
+	return &asked
+}
+
+func TestDiffResolvesEveryImageToADigest(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "lab")
+	reg := withRegistry(t)
+	d := reg.Image("notes", "1.0", "linux/amd64")
+	image := reg.Host() + "/notes:1.0"
+	file := setup(t, stackFile(taggedNotes(t), evaluation+imageValues(reg.Host()+"/notes", "1.0")))
+
+	out := mustCLI(t, "diff", "-f", file)
+	if !strings.Contains(out, "    image "+image+" is "+d+" today; the cluster pulls it by tag\n") {
+		t.Errorf("diff does not say the digest the tag gives:\n%s", out)
+	}
+	out = mustCLI(t, "diff", "-f", file, "-o", "json")
+	for _, want := range []string{`"images": [`, `"image": "` + image + `"`, `"digest": "` + d + `"`, `"ref": "` + reg.Host() + `/notes@` + d + `"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("diff -o json lacks %s:\n%s", want, out)
+		}
+	}
+	mustCLI(t, "apply", "-f", file)
+	if f.upgrades != 1 {
+		t.Errorf("apply ran helm %d times", f.upgrades)
+	}
+}
+
+func TestAnImageThatCannotBePulledStopsApply(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "lab")
+	reg := withRegistry(t)
+	reg.Image("notes", "1.0", "linux/amd64")
+
+	// A tag the registry does not have.
+	image := reg.Host() + "/notes:9.9"
+	file := setup(t, stackFile(taggedNotes(t), evaluation+imageValues(reg.Host()+"/notes", "9.9")))
+	out, _, err := runCLI(t, "", "apply", "-f", file)
+	if err == nil {
+		t.Fatalf("apply deployed a missing image:\n%s", out)
+	}
+	for _, want := range []string{"! stack/notes", "images: nothing is deployed until every image of the chart can be pulled:", "image " + image + " (", "it is not in its registry: " + reg.Host() + " has no tag 9.9 in notes"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the refusal lacks %q:\n%s", want, out)
+		}
+	}
+	if f.upgrades != 0 || len(f.applied) != 0 {
+		t.Errorf("a missing image changed the cluster: %v", f.applied)
+	}
+
+	// A registry that cannot be reached.
+	file = setup(t, stackFile(taggedNotes(t), evaluation+imageValues("127.0.0.1:1/notes", "1.0")))
+	out, _, err = runCLI(t, "", "apply", "-f", file)
+	if err == nil || !strings.Contains(out, "image 127.0.0.1:1/notes:1.0 (") || !strings.Contains(out, "could not reach the registry 127.0.0.1:1") {
+		t.Errorf("an unreachable registry: %v\n%s", err, out)
+	}
+
+	// A registry that refuses the stack's sign-in: the password is never
+	// shown, and it is sent to that registry alone.
+	reg.User, reg.Password = "robot", "right-password"
+	t.Setenv("REG_USER", "robot")
+	t.Setenv("REG_PASSWORD", "wrong-password")
+	signIn := "    registry: {host: \"" + reg.Host() + "\", username: env:REG_USER, password: env:REG_PASSWORD}\n"
+	file = setup(t, stackFile(taggedNotes(t), evaluation+imageValues(reg.Host()+"/notes", "1.0")+signIn))
+	out, stderr, err := runCLI(t, "", "apply", "-f", file)
+	if err == nil || !strings.Contains(out, "refused registry.username and registry.password") || strings.Contains(out+stderr, "wrong-password") {
+		t.Errorf("a refused sign-in: %v\n%s", err, out)
+	}
+	if f.upgrades != 0 {
+		t.Error("a refused sign-in deployed")
+	}
+	t.Setenv("REG_PASSWORD", "right-password")
+	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out, "image "+reg.Host()+"/notes:1.0 is sha256:") {
+		t.Errorf("with the right sign-in:\n%s", out)
+	}
+}
+
+// moveAfter moves a tag once n images have been resolved: between the
+// plan and the change.
+type moveAfter struct {
+	inner imageResolver
+	mu    sync.Mutex
+	n     int
+	move  func()
+}
+
+func (m *moveAfter) Resolve(ctx context.Context, image string, want *registry.Platform) (registry.Resolved, error) {
+	m.mu.Lock()
+	if m.n == 0 && m.move != nil {
+		m.move()
+		m.move = nil
+	}
+	m.n--
+	m.mu.Unlock()
+	return m.inner.Resolve(ctx, image, want)
+}
+
+func TestATagThatMovedAfterThePlanStopsApply(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "lab")
+	reg := withRegistry(t)
+	first := reg.Image("notes", "1.0", "linux/amd64")
+	var moved string
+	real := newImageResolver
+	m := &moveAfter{n: 1, move: func() { moved = reg.Image("notes", "1.0", "linux/amd64") }}
+	newImageResolver = func(c registry.Credentials) imageResolver {
+		m.inner = real(c)
+		return m
+	}
+	file := setup(t, stackFile(taggedNotes(t), evaluation+imageValues(reg.Host()+"/notes", "1.0")))
+	out, _, err := runCLI(t, "", "apply", "-f", file)
+	if err == nil {
+		t.Fatalf("apply went on after the tag moved:\n%s", out)
+	}
+	want := "image " + reg.Host() + "/notes:1.0 was " + first + " when the plan was made and is " + moved + " now: its tag moved"
+	if !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "Nothing of it was changed") {
+		t.Errorf("apply's error = %v, want %q", err, want)
+	}
+	if f.upgrades != 0 || len(f.applied) != 0 {
+		t.Errorf("a moved tag changed the cluster: %v", f.applied)
+	}
+}
+
+func TestAnImagePinnedByDigestIsCheckedNotResolvedAgain(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	newFakeCluster(t, "lab")
+	reg := withRegistry(t)
+	d := reg.Image("notes", "1.0", "linux/amd64")
+	reg.Image("notes", "1.0", "linux/amd64") // the tag moves on; the chart keeps its digest
+	values := "    values: {image.repository: \"" + reg.Host() + "/notes\", image.digest: \"" + d + "\"}\n"
+	file := setup(t, stackFile(notesChart(t), evaluation+values))
+	out := mustCLI(t, "diff", "-f", file)
+	if !strings.Contains(out, "image "+reg.Host()+"/notes@"+d+": fixed by digest in the chart, and in the registry") {
+		t.Errorf("a pinned image:\n%s", out)
+	}
+	for _, p := range reg.Requests() {
+		if strings.HasSuffix(p, "/manifests/1.0") {
+			t.Errorf("the tag of a pinned image was read: %s", p)
+		}
+	}
+	// A digest the registry does not have is refused.
+	missing := "sha256:" + strings.Repeat("0", 64)
+	values = "    values: {image.repository: \"" + reg.Host() + "/notes\", image.digest: \"" + missing + "\"}\n"
+	out, _, _ = runCLI(t, "", "diff", "-f", setup(t, stackFile(notesChart(t), evaluation+values)))
+	if !strings.Contains(out, "! stack/notes") || !strings.Contains(out, "has no digest "+missing) {
+		t.Errorf("a pinned digest the registry lacks:\n%s", out)
+	}
+}
+
+func TestAContainerServiceDeploysTheDigestForItsPlatform(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	newFakeCluster(t, "differently-prod")
+	reg := withRegistry(t)
+	_, per := reg.Index("notes", "1.0", "linux/amd64", "linux/arm64")
+	ecs := newFakePlatform(platform.ECS)
+	withPlatform(t, ecs)
+	file := setup(t, awsStack(taggedNotes(t), imageValues(reg.Host()+"/notes", "1.0")))
+
+	out := mustCLI(t, "diff", "-f", file)
+	if !strings.Contains(out, "image "+reg.Host()+"/notes:1.0 is deployed as "+per["linux/amd64"]+" (linux/amd64)") {
+		t.Errorf("diff on ECS:\n%s", out)
+	}
+	mustCLI(t, "apply", "-f", file)
+	if len(ecs.deployed) == 0 {
+		t.Fatal("the platform deployed no image")
+	}
+	for _, ref := range ecs.deployed {
+		if ref != reg.Host()+"/notes@"+per["linux/amd64"] {
+			t.Errorf("deployed %s, not the amd64 digest", ref)
+		}
+	}
+
+	// Tasks on arm64 get the arm64 image of the same index.
+	ecs.arch = "arm64"
+	delete(ecs.stacks, "notes")
+	mustCLI(t, "apply", "-f", file)
+	for _, ref := range ecs.deployed {
+		if ref != reg.Host()+"/notes@"+per["linux/arm64"] {
+			t.Errorf("deployed %s on arm64", ref)
+		}
+	}
+
+	// An index without the platform the tasks run on is refused, named.
+	ecs.arch = ""
+	delete(ecs.stacks, "notes")
+	reg.Index("notes", "1.0", "linux/arm64")
+	out, _, err := runCLI(t, "", "apply", "-f", file)
+	if err == nil || !strings.Contains(out, "image "+reg.Host()+"/notes:1.0 (") || !strings.Contains(out, "it has no linux/amd64 image: it is built for linux/arm64") {
+		t.Errorf("an index without amd64: %v\n%s", err, out)
+	}
+
+	// A platform never deploys an image it was not given a digest for.
+	w := &stackWork{images: map[string]*stackImage{}}
+	if _, err := w.pinnedImage("ghcr.io/acme/web:1.0"); err == nil || !strings.Contains(err.Error(), "was not resolved to a digest") {
+		t.Errorf("pinnedImage of an unresolved image = %v", err)
+	}
+}
+
+// notRolling is a newer notes chart whose migration the old version's code
+// cannot run on.
+func notRolling(t *testing.T, version string) string {
+	t.Helper()
+	dir := newerNotes(t, version, "")
+	editChart(t, dir, "stack.yaml", "rolling: true", "rolling: false")
+	return dir
+}
+
+func TestDowntimeIsShownAndApplyAsksForIt(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "lab")
+	mustCLI(t, "apply", "-f", setup(t, stackFile(notesChart(t), evaluation)))
+
+	// An update whose migration is rolling takes no downtime.
+	if out := mustCLI(t, "diff", "-f", setup(t, stackFile(newerNotes(t, "1.5.0", ""), evaluation))); strings.Contains(out, "downtime") {
+		t.Errorf("a rolling migration shows downtime:\n%s", out)
+	}
+
+	file := setup(t, stackFile(notRolling(t, "1.5.0"), evaluation))
+	out := mustCLI(t, "diff", "-f", file)
+	for _, want := range []string{
+		"    downtime: the chart says its migration is not rolling (update.migration.rolling: false): 1.4.2's code does not work on the schema 1.5.0 migrates to, so the application is down from the migration until 1.5.0 is ready\n",
+		"stack/notes needs downtime, which apply asks a person to accept (--accept-downtime)",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("diff lacks %q:\n%s", want, out)
+		}
+	}
+	out = mustCLI(t, "diff", "-f", file, "-o", "json")
+	if !strings.Contains(out, `"downtime": [`) || !strings.Contains(out, `"kind": "migration"`) {
+		t.Errorf("diff -o json lacks the downtime:\n%s", out)
+	}
+
+	// In CI there is no terminal to ask at: the flag is required.
+	out, _, err := runCLI(t, "", "apply", "-f", file)
+	if err == nil || !strings.Contains(err.Error(), "stack/notes needs downtime, and there is no terminal to ask at: nothing was changed. differently apply --accept-downtime takes it") {
+		t.Fatalf("apply without the flag: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "downtime: the chart says its migration is not rolling") || f.version != "1.4.2" || f.upgrades != 1 {
+		t.Errorf("apply refused, and showed the plan, at %s after %d upgrades:\n%s", f.version, f.upgrades, out)
+	}
+	// A person who says no.
+	asked := answer(t, false)
+	if _, _, err := runCLI(t, "", "apply", "-f", file); err == nil || !strings.Contains(err.Error(), "the downtime was not accepted") || f.version != "1.4.2" {
+		t.Fatalf("a person said no: %v, at %s", err, f.version)
+	}
+	if len(*asked) != 1 || !strings.Contains((*asked)[0], "stack/notes needs downtime, for the reasons above. Apply anyway? [y/N]") {
+		t.Errorf("asked %q", *asked)
+	}
+	// A person who says yes.
+	answer(t, true)
+	mustCLI(t, "apply", "-f", file)
+	if f.version != "1.5.0" {
+		t.Fatalf("a person said yes, and %s runs", f.version)
+	}
+	// Once applied, nothing is left, and no downtime either.
+	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out, "matches") {
+		t.Errorf("diff after apply:\n%s", out)
+	}
+
+	// The flag takes it without asking.
+	askAtTerminal = func(*cobra.Command, string) (bool, bool) {
+		t.Fatal("asked with --accept-downtime")
+		return false, false
+	}
+	file = setup(t, stackFile(notRolling(t, "1.6.0"), evaluation))
+	mustCLI(t, "apply", "-f", file, "--accept-downtime")
+	if f.version != "1.6.0" {
+		t.Errorf("--accept-downtime, and %s runs", f.version)
+	}
+}
+
+func TestAMoveBetweenPlatformsIsDowntime(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "differently-prod")
+	ecs := newFakePlatform(platform.ECS)
+	withPlatform(t, ecs)
+	ecs.stacks["notes"] = &fakeStack{version: "1.4.2", down: map[string]bool{}}
+	file := setup(t, awsStack(notesChart(t), "    runsOn: cluster\n"))
+	out := mustCLI(t, "diff", "-f", file)
+	if !strings.Contains(out, "downtime: version 1.4.2 runs on Amazon ECS on AWS Fargate and this deploys the stack anew on the target's Kubernetes cluster: moving between platforms is a new deployment") {
+		t.Errorf("a move to the cluster:\n%s", out)
+	}
+	if _, _, err := runCLI(t, "", "apply", "-f", file); err == nil || f.upgrades != 0 {
+		t.Errorf("a move was applied without accepting its downtime: %v", err)
+	}
+	mustCLI(t, "apply", "-f", file, "--accept-downtime")
+	if f.upgrades != 1 {
+		t.Errorf("accepted, and helm ran %d times", f.upgrades)
+	}
+}
+
+func TestAPlatformReportsARolloutThatCannotKeepTheOldVersion(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	newFakeCluster(t, "differently-prod")
+	ecs := newFakePlatform(platform.ECS)
+	withPlatform(t, ecs)
+	mustCLI(t, "apply", "-f", setup(t, awsStack(notesChart(t), "")))
+	ecs.rollout = "the services' tasks are all replaced at once"
+	file := setup(t, awsStack(newerNotes(t, "1.5.0", ""), ""))
+	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out, "    downtime: the services' tasks are all replaced at once\n") {
+		t.Errorf("the platform's downtime:\n%s", out)
+	}
+	ecs.steps = nil
+	if _, _, err := runCLI(t, "", "apply", "-f", file); err == nil || len(ecs.steps) != 0 {
+		t.Errorf("applied without accepting: %v %v", err, ecs.steps)
+	}
+	mustCLI(t, "apply", "-f", file, "--accept-downtime")
+	if rel, _ := ecs.Installed(t.Context(), stackPlace{Stack: "notes"}, ""); rel == nil || rel.version != "1.5.0" {
+		t.Errorf("after accepting: %+v", rel)
+	}
+}
+
+func TestTheUpdaterLeavesDowntimeToAPerson(t *testing.T) {
+	needHelm(t)
+	t.Setenv("DIFFERENTLY_HOME", t.TempDir())
+	f := newFakeCluster(t, "lab")
+	p := newPublisher(t, f, testRef)
+	p.release("1.4.2", nil)
+	file := setup(t, rangedStack("^1.4.0", p.updatesBlock("      auto: true\n      runner: external\n")))
+	mustCLI(t, "apply", "-f", file)
+	archive, _ := packageChart("../../examples/stacks/notes", "1.5.0", func(name string, b []byte) []byte {
+		if name == "stack.yaml" {
+			return bytes.Replace(b, []byte("rolling: true"), []byte("rolling: false"), 1)
+		}
+		return b
+	})
+	p.release("1.5.0", archive)
+
+	out := mustCLI(t, "update", "-f", file, "--due")
+	if f.version != "1.4.2" || !strings.Contains(out, "1.5.0 needs downtime (the chart says its migration is not rolling") || !strings.Contains(out, "which a person decides: differently update --accept-downtime takes it") {
+		t.Fatalf("the updater took downtime, or did not say why it waits, at %s:\n%s", f.version, out)
+	}
+	if _, _, err := runCLI(t, "", "update", "-f", file, "--due", "--accept-downtime"); err == nil {
+		t.Error("the updater must not take --accept-downtime")
+	}
+	out = mustCLI(t, "update", "-f", file, "--check")
+	if !strings.Contains(out, "would update 1.4.2 → 1.5.0") || !strings.Contains(out, "  downtime: the chart says its migration is not rolling") || !strings.Contains(out, "the updater leaves it for a person") {
+		t.Errorf("check:\n%s", out)
+	}
+	// A person without a terminal gives the flag.
+	if out, _, err := runCLI(t, "", "update", "-f", file); err == nil || !strings.Contains(out, "1.5.0 needs downtime (the chart says its migration is not rolling") || !strings.Contains(out, "no terminal to ask at: nothing was changed. differently update --accept-downtime takes it") || f.version != "1.4.2" {
+		t.Fatalf("update without the flag: %v, at %s:\n%s", err, f.version, out)
+	}
+	if out := mustCLI(t, "update", "-f", file, "--accept-downtime"); f.version != "1.5.0" {
+		t.Fatalf("a person takes it:\n%s", out)
+	}
+}
+
+func TestNothingRunsWithDowntimeNotAccepted(t *testing.T) {
+	ran := false
+	items := []planned{{Kind: "stack", Name: "app", Action: actChange,
+		Downtime: []downtimeReason{{Kind: downtimeRollout, Why: "the tasks are replaced at once"}},
+		steps:    []step{{run: func(context.Context) error { ran = true; return nil }}}}}
+	if err := readyToRun(t.Context(), items); err == nil || !strings.Contains(err.Error(), "stack/app needs downtime (the tasks are replaced at once)") {
+		t.Errorf("readyToRun = %v", err)
+	}
+	if _, err := runPlan(t.Context(), nil, items, nil); err == nil || ran {
+		t.Errorf("runPlan ran a step with downtime not accepted: %v", err)
+	}
+	items[0].downtimeAccepted = true
+	checked := false
+	items[0].checks = []func(context.Context) error{func(context.Context) error { checked = true; return nil }}
+	if _, err := runPlan(t.Context(), nil, items, nil); err != nil || !ran || !checked {
+		t.Errorf("accepted: %v, ran %v, checked %v", err, ran, checked)
+	}
+}

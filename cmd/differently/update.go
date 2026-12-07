@@ -24,7 +24,7 @@ import (
 
 func updateCmd() *cobra.Command {
 	var file, stack string
-	var due, check, retry, inCluster bool
+	var due, check, retry, inCluster, acceptDowntime bool
 	cmd := &cobra.Command{
 		Use:   "update",
 		Short: "Move stacks to the newest version their range and signed feed allow",
@@ -48,6 +48,11 @@ run it for stacks with updates.runner: external.
 --check says what would be updated, and what the last update did, and changes
 nothing. --retry tries again a version an earlier update failed on, which is
 otherwise held.
+
+A version that needs downtime (a migration the chart says the old version
+cannot run on, or a rollout that cannot keep it serving) waits for a person:
+--due leaves it, and a person accepts it at a terminal or with
+--accept-downtime.
 
 ` + docsBase + `stacks/updates/`,
 		Args: cobra.NoArgs,
@@ -78,7 +83,11 @@ otherwise held.
 			if retry && due {
 				return errors.New("--retry is for a person: the updater never tries a held version again")
 			}
-			o := updateOptions{due: due, check: check, retry: retry, runner: runner, out: cmd.OutOrStdout()}
+			if acceptDowntime && due {
+				return errors.New("--accept-downtime is for a person: the updater never takes downtime on its own")
+			}
+			o := updateOptions{due: due, check: check, retry: retry, runner: runner, out: cmd.OutOrStdout(),
+				acceptDowntime: acceptDowntime, ask: func(q string) (bool, bool) { return askAtTerminal(cmd, q) }}
 			srv := &stackServer{c: cli(), pools: map[string]bool{}, templates: map[string]bool{}}
 			return runUpdates(ctx(), d.manifest, file, stack, srv, o)
 		},
@@ -88,6 +97,7 @@ otherwise held.
 	cmd.Flags().BoolVar(&due, "due", false, "act as the updater: only stacks with updates.auto, inside their window, from a signed feed")
 	cmd.Flags().BoolVar(&check, "check", false, "say what would be updated, and change nothing")
 	cmd.Flags().BoolVar(&retry, "retry", false, "try again a version an earlier update failed on")
+	cmd.Flags().BoolVar(&acceptDowntime, "accept-downtime", false, "take a version that needs downtime without asking; without a terminal it is required (never with --due)")
 	cmd.Flags().BoolVar(&inCluster, "in-cluster", false, "reach the cluster with the pod's own service account (the updater's CronJob passes it)")
 	_ = cmd.Flags().MarkHidden("in-cluster")
 	return cmd
@@ -101,6 +111,11 @@ type updateOptions struct {
 	// external anywhere else.
 	runner string
 	out    io.Writer
+	// acceptDowntime takes a version that needs downtime; ask asks a
+	// person at a terminal instead, and says asked false when there is
+	// none. The updater (--due) takes neither.
+	acceptDowntime bool
+	ask            func(question string) (asked, yes bool)
 }
 
 // runUpdates updates every stack it is asked to, and fails when one failed.
@@ -320,6 +335,31 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 		case len(extra) > 0 && st.Asks != nil:
 			lines = append(lines, fmt.Sprintf("%s asks for %s, which the installed version did not", c.version, strings.Join(extra, "; ")))
 		}
+		// Downtime is a person's to accept: such a version waits for one.
+		if len(w.downtime) > 0 && !o.check {
+			why := make([]string, len(w.downtime))
+			for i, r := range w.downtime {
+				why[i] = r.Why
+			}
+			needs := fmt.Sprintf("%s needs downtime (%s)", c.version, strings.Join(why, "; "))
+			switch {
+			case o.due:
+				notes = append(notes, needs+", which a person decides: differently update --accept-downtime takes it")
+				continue
+			case o.acceptDowntime:
+			default:
+				asked, yes := false, false
+				if o.ask != nil {
+					asked, yes = o.ask(needs + ". Update anyway? [y/N] ")
+				}
+				if !asked {
+					return append(lines, notes...), fmt.Errorf("%s, and there is no terminal to ask at: nothing was changed. differently update --accept-downtime takes it", needs)
+				}
+				if !yes {
+					return append(lines, notes...), errors.New("the downtime was not accepted: nothing was changed")
+				}
+			}
+		}
 
 		if o.check {
 			lines = append(lines, fmt.Sprintf("would update %s → %s", installed, c.version))
@@ -327,11 +367,24 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 				lines = append(lines, "  "+d)
 			}
 			if w.taggedImages != "" && c.digest != "" {
-				lines = append(lines, "  images: "+w.taggedImages+". The feed's signature fixes the chart, and the chart fixes these only by tag")
+				lines = append(lines, "  images: "+w.taggedImages+". The feed's signature fixes the chart, and the chart fixes these only by tag; each is resolved to a digest when the update is read, and checked again before it starts")
+			}
+			for _, l := range append(imageLines(w.imageList(), w.platform.Name()), downtimeLines(w.downtime)...) {
+				lines = append(lines, "  "+l)
+			}
+			if len(w.downtime) > 0 {
+				lines = append(lines, "  the updater leaves it for a person: differently update --accept-downtime takes it")
 			}
 			return append(lines, notes...), nil
 		}
 
+		// The images must still be the ones read: a tag that moved stops
+		// the update before anything changes, and holds nothing.
+		if err := w.checkImages(ctx); err != nil {
+			st.Notes = notes
+			_ = save()
+			return lines, fmt.Errorf("to %s: %w", c.version, err)
+		}
 		fmt.Fprintf(stackProgress, "Updating %s from %s to %s\n", name, installed, c.version)
 		if err := w.platform.Apply(ctx, w); err != nil {
 			st.Held = appendNew(st.Held, c.version)
