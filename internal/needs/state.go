@@ -53,12 +53,18 @@ func gcsPrefixFor(req Request, part string) string { return "stacks/" + req.Stac
 func renderBackend(req Request) ([]byte, error) { return renderBackendFor(req, "needs") }
 
 func renderBackendFor(req Request, part string) ([]byte, error) {
+	return renderBackendAt(req, stateKeyFor(req, part), gcsPrefixFor(req, part))
+}
+
+// renderBackendAt is the backend settings of the state at key in the
+// target's bucket, or at gcsPrefix on Google Cloud.
+func renderBackendAt(req Request, key, gcsPrefix string) ([]byte, error) {
 	switch req.Target.Cloud {
 	case "aws":
 		w := &hcl{}
 		w.raw(generatedHeader)
 		w.attr("bucket", StateBucket(req))
-		w.attr("key", stateKeyFor(req, part))
+		w.attr("key", key)
 		w.attr("region", req.Target.Location)
 		w.attr("encrypt", true)
 		// A lock object beside the state: the one locking setting both
@@ -72,7 +78,7 @@ func renderBackendFor(req Request, part string) ([]byte, error) {
 		// know is an error at init.
 		w.attr("storage_account_name", StateBucket(req))
 		w.attr("container_name", azureStateContainer)
-		w.attr("key", stateKeyFor(req, part))
+		w.attr("key", key)
 		// Signed in through Entra, never with the account's key.
 		w.attr("use_azuread_auth", true)
 		if req.Target.Tenant != "" {
@@ -84,7 +90,7 @@ func renderBackendFor(req Request, part string) ([]byte, error) {
 		w.raw(generatedHeader)
 		w.attr("bucket", StateBucket(req))
 		// The object is <prefix>/default.tfstate; the backend locks by itself.
-		w.attr("prefix", gcsPrefixFor(req, part))
+		w.attr("prefix", gcsPrefix)
 		return []byte(w.String()), nil
 	}
 	return nil, refuse("", "There is no state backend yet for cloud %q.", req.Target.Cloud)

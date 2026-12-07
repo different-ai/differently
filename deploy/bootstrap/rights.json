@@ -52,6 +52,7 @@
               "Microsoft.Cache/*",
               "Microsoft.DBforMySQL/*",
               "Microsoft.DBforPostgreSQL/*",
+              "Microsoft.Insights/diagnosticSettings/*",
               "Microsoft.KeyVault/*",
               "Microsoft.ManagedIdentity/userAssignedIdentities/assign/action",
               "Microsoft.ManagedIdentity/userAssignedIdentities/delete",
@@ -59,17 +60,29 @@
               "Microsoft.ManagedIdentity/userAssignedIdentities/write",
               "Microsoft.Network/*",
               "Microsoft.OperationalInsights/*",
+              "Microsoft.RecoveryServices/*",
               "Microsoft.Resources/deployments/read",
               "Microsoft.Resources/subscriptions/resourceGroups/read",
               "Microsoft.Resources/subscriptions/resourceGroups/resources/read",
-              "Microsoft.Storage/storageAccounts/read"
+              "Microsoft.Storage/storageAccounts/fileServices/*",
+              "Microsoft.Storage/storageAccounts/listKeys/action",
+              "Microsoft.Storage/storageAccounts/read",
+              "Microsoft.Storage/storageAccounts/write"
             ],
-            "why": "creates the stacks' Container Apps, their identities and logs, and what the needs' recipes create, in the target's resource group"
+            "why": "creates the stacks' Container Apps, their identities, logs, file shares and backups, and what the needs' recipes create, in the target's resource group"
           },
           {
             "scope": "resourceGroup",
             "role": "Key Vault Secrets Officer",
             "why": "writes the passwords the needs' recipes generate into the Key Vaults they create there"
+          },
+          {
+            "scope": "resourceGroup",
+            "role": "Role Based Access Control Administrator",
+            "assigns": [
+              "Key Vault Secrets User"
+            ],
+            "why": "gives Key Vault Secrets User on the vaults in the target's group; the recipe assigns it to each stack's identity on its own vault"
           },
           {
             "scope": "stateAccount",
@@ -83,10 +96,12 @@
               "Microsoft.Cache/register/action",
               "Microsoft.DBforMySQL/register/action",
               "Microsoft.DBforPostgreSQL/register/action",
+              "Microsoft.Insights/register/action",
               "Microsoft.KeyVault/register/action",
               "Microsoft.ManagedIdentity/register/action",
               "Microsoft.Network/register/action",
               "Microsoft.OperationalInsights/register/action",
+              "Microsoft.RecoveryServices/register/action",
               "Microsoft.Resources/subscriptions/providers/read",
               "Microsoft.Storage/register/action"
             ],

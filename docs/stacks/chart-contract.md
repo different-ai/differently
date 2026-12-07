@@ -328,8 +328,8 @@ know which it was given, and a description that lists `azure-blob` must
 take `api`, `accountURL` and `container`. On an Azure cluster the
 application is given S3 through the gateway for now: its own pods would
 need the label `azure.workload.identity/use`, and Differently does not yet
-check the chart's pods for it. Container Apps is not built yet, so today
-a chart that lists `azure-blob` is given S3 everywhere.
+check the chart's pods for it. On Container Apps, which attaches the
+stack identity to every app, it is given the storage account.
 
 ### The application's service account
 
@@ -458,9 +458,10 @@ A chart runs on a cluster whenever it renders. On a container service:
   volume; a ConfigMap or projected volume read as files; a
   service-account token; a ReadWriteOnce claim used by more than one pod,
   counting an autoscaled Deployment at its maximum.
-- **Cloud Run and Container Apps:** a Secret read as files is refused
-  until they mount it; ECS writes the files into a task volume before the
-  containers start ([how](platforms.md#settled-by-ecs)).
+- **Cloud Run only, for now:** a Secret read as files is refused until it
+  mounts it. ECS writes the files into a task volume before the containers
+  start ([how](platforms.md#settled-by-ecs)); Container Apps mounts them as
+  a secret volume ([how](platforms.md#settled-by-container-apps)).
 - **Cloud Run only:** an init container, more than one listening
   container in a pod (Container Apps too), and a Service with more than
   one port are refused. Every value that addresses one of the chart's

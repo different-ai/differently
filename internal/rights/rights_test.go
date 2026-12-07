@@ -126,9 +126,9 @@ func TestTheEncodingIsCanonical(t *testing.T) {
 	}
 }
 
-// A whole resource provider's actions may be declared, and cover only
-// themselves: an approval of one action does not cover the provider, and
-// the provider does not cover another provider.
+// A resource provider's or a resource type's actions may be declared, and
+// cover only themselves: an approval of one action does not cover the
+// provider, and the provider does not cover another provider.
 func TestAWholeProviderIsDeclaredWordForWord(t *testing.T) {
 	apps := Grant{Scope: "resourceGroup", Actions: []string{"Microsoft.App/*", "Microsoft.KeyVault/*"}}
 	needed := Set{Format: Format, Holder: Runner, Cloud: "azure", Grants: []Grant{apps}}

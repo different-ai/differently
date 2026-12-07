@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -26,17 +27,26 @@ func carried() chart.Stack {
 		Needs: map[string]chart.StackNeed{"database": {Provider: "managed"}}}
 }
 
-// The runner of a target without a cluster may assign no role, to itself
-// or anyone: no role that assigns roles, nothing of Microsoft.Authorization,
-// no federated credential on an identity. It may create what every Azure
-// recipe creates, and register their providers.
-func TestTheContainerAppsRunnerMayAssignNoRole(t *testing.T) {
+// The runner of a target without a cluster may assign one role, Key Vault
+// Secrets User, to service principals other than itself, and no other:
+// one conditioned role that assigns roles, nothing else of
+// Microsoft.Authorization but locks, no federated credential on an
+// identity. It may create what every Azure recipe creates, and register
+// their providers.
+func TestTheContainerAppsRunnerMayAssignOnlyKeyVaultSecretsUser(t *testing.T) {
 	declared := runnerRights("azure", runnerContainerApps)
 	if err := declared.Validate(); err != nil {
 		t.Fatal(err)
 	}
 	var group, subscription []string
+	assigns := 0
 	for _, g := range declared.Grants {
+		// The one role it may assign: Key Vault Secrets User, which each
+		// stack's identity takes on its own vault.
+		if g.Role == "Role Based Access Control Administrator" && g.Scope == scopeResourceGroup && slices.Equal(g.Assigns, []string{"Key Vault Secrets User"}) {
+			assigns++
+			continue
+		}
 		if len(g.Assigns) > 0 {
 			t.Errorf("the runner may assign %v", g.Assigns)
 		}
@@ -58,6 +68,9 @@ func TestTheContainerAppsRunnerMayAssignNoRole(t *testing.T) {
 			subscription = append(subscription, g.Actions...)
 		}
 	}
+	if assigns != 1 {
+		t.Errorf("the runner may assign Key Vault Secrets User through %d grants, want 1", assigns)
+	}
 	for _, namespace := range needs.AzureRunnerRegistrations() {
 		if !slices.Contains(group, namespace+"/*") {
 			t.Errorf("a recipe the runner applies creates in %s, which the runner may not use", namespace)
@@ -68,11 +81,23 @@ func TestTheContainerAppsRunnerMayAssignNoRole(t *testing.T) {
 			t.Errorf("a recipe creates in %s, which the runner may not register", namespace)
 		}
 	}
-	// A managed bucket gives the stack identity a role, which the runner
-	// may not, so it is refused there and the runner gets nothing of
-	// Microsoft.Storage beyond reading the state account.
-	if slices.Contains(group, "Microsoft.Storage/*") {
-		t.Error("the runner may do anything with storage accounts, the state's among them")
+	for _, namespace := range containerAppsProviders {
+		if !slices.Contains(subscription, namespace+"/register/action") {
+			t.Errorf("a stack's recipe uses %s, which the runner may not register", namespace)
+		}
+	}
+	// A stack's file share and its backups, and the environment's logs; never
+	// deleting a storage account, so the state account is never deleted. A
+	// managed bucket gives the stack identity a role, which the runner may
+	// not, so it is refused there and the runner gets nothing more of
+	// Microsoft.Storage.
+	for _, a := range []string{"Microsoft.Insights/diagnosticSettings/*", "Microsoft.RecoveryServices/*", "Microsoft.Storage/storageAccounts/write", "Microsoft.Storage/storageAccounts/listKeys/action", "Microsoft.Storage/storageAccounts/fileServices/*"} {
+		if !slices.Contains(group, a) {
+			t.Errorf("the runner may not %s, which a stack's recipe needs", a)
+		}
+	}
+	if slices.Contains(group, "Microsoft.Storage/storageAccounts/delete") || slices.Contains(group, "Microsoft.Storage/*") {
+		t.Error("the runner may delete the state account")
 	}
 	if !slices.Contains(group, "Microsoft.Resources/deployments/read") {
 		t.Error("the runner cannot read its own approval")
@@ -84,18 +109,36 @@ func TestTheContainerAppsRunnerMayAssignNoRole(t *testing.T) {
 	}
 
 	raw := azureBootstrapTemplate(runnerContainerApps)
-	for _, admin := range []string{azureRoleAccessAdmin, azureRoleContributor, "8e3af657-a8ff-443c-a75c-2fe8c4bcb635", "18d7d88d-d35e-4fb5-a5c3-7773c20a72d9"} {
+	for _, admin := range []string{azureRoleContributor, "8e3af657-a8ff-443c-a75c-2fe8c4bcb635", "18d7d88d-d35e-4fb5-a5c3-7773c20a72d9"} {
 		if bytes.Contains(raw, []byte(admin)) {
 			t.Errorf("the template names role %s", admin)
 		}
 	}
+	// One assignment assigns roles: Role Based Access Control Administrator,
+	// conditioned to Key Vault Secrets User, for service principals other
+	// than the runner.
+	conditioned := 0
 	armWalk(t, readAzureTemplate(t, runnerContainerApps), nil, func(r, _ map[string]any) {
-		if r["type"] == "Microsoft.Authorization/roleAssignments" {
-			if _, ok := r["properties"].(map[string]any)["condition"]; ok {
-				t.Errorf("an assignment that assigns roles: %v", r["name"])
+		if r["type"] != "Microsoft.Authorization/roleAssignments" {
+			return
+		}
+		props := r["properties"].(map[string]any)
+		condition, ok := props["condition"].(string)
+		if !ok {
+			if strings.Contains(fmt.Sprint(props["roleDefinitionId"]), azureRoleAccessAdmin) {
+				t.Errorf("an unconditioned assignment of Role Based Access Control Administrator: %v", r["name"])
 			}
+			return
+		}
+		conditioned++
+		if !strings.Contains(fmt.Sprint(props["roleDefinitionId"]), azureRoleAccessAdmin) || !strings.Contains(condition, azureRoleSecretsUser) ||
+			strings.Contains(condition, azureRoleSecretsOfficer) || !strings.Contains(condition, "GuidNotEquals") || !strings.Contains(condition, "'ServicePrincipal'") {
+			t.Errorf("assignment %v assigns more than Key Vault Secrets User to other service principals: %v", r["name"], condition)
 		}
 	})
+	if conditioned != 1 {
+		t.Errorf("%d assignments assign roles, want 1", conditioned)
+	}
 	// Its identity is its own: neither the cluster's runner's nor a stack's.
 	vars := readAzureTemplate(t, runnerContainerApps)["variables"].(map[string]any)
 	if vars["identity"] != "[format('differently-{0}-runner', take(variables('target').name, 40))]" {
@@ -405,8 +448,12 @@ func TestABootstrapCarriesStacksOnlyToATargetWithoutACluster(t *testing.T) {
 	old := bootstrapTargetGetsCluster
 	t.Cleanup(func() { bootstrapTargetGetsCluster = old })
 	bootstrapTargetGetsCluster = func(context.Context, *manifest.Manifest, string, infraTarget) bool { return false }
-	if _, err := bootstrapWorkFor(context.Background(), file, target); err == nil || !strings.Contains(err.Error(), "cannot deploy yet") {
-		t.Fatalf("Container Apps is not built: %v", err)
+	built := stackPlatforms[platform.ContainerApps]
+	delete(stackPlatforms, platform.ContainerApps)
+	_, refused := bootstrapWorkFor(context.Background(), file, target)
+	stackPlatforms[platform.ContainerApps] = built
+	if refused == nil || !strings.Contains(refused.Error(), "cannot deploy yet") {
+		t.Fatalf("a build without Container Apps: %v", refused)
 	}
 	withPlatform(t, newFakePlatform(platform.ContainerApps))
 	work, err := bootstrapWorkFor(context.Background(), file, target)
@@ -418,11 +465,11 @@ func TestABootstrapCarriesStacksOnlyToATargetWithoutACluster(t *testing.T) {
 		t.Fatal(err)
 	}
 	if plan.Kind != runnerContainerApps || !strings.Contains(plan.Link, "azure-container-apps.json") || plan.Cluster != "" ||
-		!strings.Contains(plan.Steps[1], "differently-azure-runner") || !strings.Contains(plan.Steps[1], "no right to assign roles") || !strings.Contains(plan.Steps[2], "(notes)") {
+		!strings.Contains(plan.Steps[1], "differently-azure-runner") || !strings.Contains(plan.Steps[1], "may assign only Key Vault Secrets User") || !strings.Contains(plan.Steps[2], "(notes)") {
 		t.Fatalf("plan: %+v", plan)
 	}
 	for _, line := range plan.Rights {
-		if strings.Contains(line, "Access Control Administrator") || strings.Contains(line, "Contributor on resourceGroup") {
+		if (strings.Contains(line, "Access Control Administrator") && !strings.Contains(line, "may give others Key Vault Secrets User on resourceGroup")) || strings.Contains(line, "Contributor on resourceGroup") {
 			t.Errorf("the plan gives the runner %s", line)
 		}
 	}

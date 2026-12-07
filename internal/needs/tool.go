@@ -208,7 +208,7 @@ func (e *Engine) Plan(ctx context.Context, req Request, opts PlanOptions) (Plan,
 // planDir plans the configuration written in dir against its state in the
 // target's bucket, or against no state when the bucket is missing and opts
 // does not let the plan create it.
-func (e *Engine) planDir(ctx context.Context, req Request, tool ToolInfo, dir string, opts PlanOptions, res Resolution) (Plan, error) {
+func (e *Engine) planDir(ctx context.Context, req Request, tool ToolInfo, dir string, opts PlanOptions, res Resolution, extra ...string) (Plan, error) {
 	exists, err := e.stateBucketExists(ctx, req)
 	if err != nil {
 		return Plan{}, err
@@ -241,7 +241,8 @@ func (e *Engine) planDir(ctx context.Context, req Request, tool ToolInfo, dir st
 		return Plan{}, err
 	}
 	defer cleanup()
-	_, stderr, err := e.tool(ctx, req, tool, dir, "plan", "-input=false", "-lock-timeout=20s", "-out="+planFile, "-var", "differently_tool="+tool.Name)
+	args := append([]string{"plan", "-input=false", "-lock-timeout=20s", "-out=" + planFile, "-var", "differently_tool=" + tool.Name}, extra...)
+	_, stderr, err := e.tool(ctx, req, tool, dir, args...)
 	if err != nil {
 		return Plan{}, toolProblem(req, tool, dir, "plan", stderr, err)
 	}

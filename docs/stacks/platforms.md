@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Status | **A design; its foundation is built, and ECS is built and turned on.** Written on 2026-12-07 to settle how an application deployed from its chart runs without Kubernetes. Built: `runsOn` and the rules, `runs on:` in `diff`, where a chart can run in `chart check`, the container services in `discover`, and the platform every stack's diff, apply and update now go through, with the cluster and ECS turned on. ECS on Fargate is tested against fakes and has not run on an AWS account ([what ECS settled](#settled-by-ecs)). A stack runs on ECS when its target is on AWS and has no cluster, or when its `runsOn` says `ecs`; every other stack runs on a cluster. [The status table](#status) is kept current as the rest merges; [what the foundation settled](#settled-by-the-foundation) records where it differs from what follows. |
-| Checked on | Nothing on a cloud. The Terraform ECS writes passes `validate` with OpenTofu and Terraform; its rollout ran against a fake AWS CLI and a fake OpenTofu. The translations below come from each cloud's documentation and from OpenWork's own modules for ECS, Cloud Run and Container Apps (its `dev` branch, read on 2026-12-07). |
+| Status | **A design; its foundation is built, and ECS and Container Apps are built and turned on.** Written on 2026-12-07 to settle how an application deployed from its chart runs without Kubernetes. Built: `runsOn` and the rules, `runs on:` in `diff`, where a chart can run in `chart check`, the container services in `discover`, and the platform every stack's diff, apply and update now go through, with the cluster, ECS and Container Apps turned on. ECS on Fargate is tested against fakes and has not run on an AWS account ([what ECS settled](#settled-by-ecs)); Container Apps is tested against fakes and has not run on Azure ([what Container Apps settled](#settled-by-container-apps)). A stack runs on ECS when its target is on AWS and has no cluster, on Container Apps when its target is on Azure and has no cluster, or where its `runsOn` says; every other stack runs on a cluster. [The status table](#status) is kept current as the rest merges; [what the foundation settled](#settled-by-the-foundation) records where it differs from what follows. |
+| Checked on | Nothing on a cloud. The Terraform ECS and Container Apps write passes `validate` with OpenTofu and Terraform; their rollouts ran against fake AWS and Azure CLIs and a fake OpenTofu. The translations below come from each cloud's documentation and from OpenWork's own modules for ECS, Cloud Run and Container Apps (its `dev` branch, read on 2026-12-07). |
 
 Until now a stack ran on a Kubernetes cluster, and only there. That made
 one chart the whole description of an application, but it also meant a
@@ -179,13 +179,33 @@ Charts name each other by their Service, such as
   name, which is why OpenWork's ECS module reaches its runner through
   Service Connect.
 - **Container Apps:** apps in one environment reach each other by name
-  over the environment's internal network. Differently names each app
-  after its Service, and uses the Service's target port. One thing is left
-  for the Container Apps pull request to settle: Container Apps redirects
-  plain HTTP to HTTPS unless an app's ingress allows it, and OpenWork's
-  module avoids the question by calling the other app's public default
-  address. The answer must keep the chart's address unchanged and the
-  public address HTTPS-only.
+  over the environment's internal network
+  ([apps calling each other](https://learn.microsoft.com/en-us/azure/container-apps/connect-apps)).
+  Differently names each app after the Service that sends to it, so
+  `http://den-api:8788` keeps working, short name included; a longer form
+  (`NAME.NAMESPACE`, `NAME.NAMESPACE.svc.cluster.local`) is rewritten to the
+  short one, which is the only one the environment answers. Container Apps
+  redirects plain HTTP to HTTPS unless the app's ingress sets
+  `allowInsecure`
+  ([ingress](https://learn.microsoft.com/en-us/azure/container-apps/ingress-overview#http)),
+  so:
+  - an app no Ingress routes to gets internal ingress with `allowInsecure`:
+    plain HTTP by name works, and nothing outside the environment reaches
+    it;
+  - an app an Ingress routes to gets external ingress, HTTPS only;
+  - a Service port other than 80 is also exposed inside the environment
+    as an additional TCP port under its own number
+    ([additional TCP ports](https://learn.microsoft.com/en-us/azure/container-apps/ingress-overview#additional-tcp-ports)),
+    so `NAME:PORT` reaches the same container. TCP is passed through, with
+    no redirect.
+  - A value that calls a public app over plain HTTP on port 80 would be
+    redirected, so Differently rewrites it to the container's port, which
+    it exposes the same way: `http://web` becomes `http://web:3000`. A
+    container that itself listens on 80 is refused, named, because no port
+    is left that answers plain HTTP.
+
+  OpenWork's module calls the other app's public default address instead;
+  this keeps the chart's address and the public address HTTPS-only.
 - **Cloud Run** has no names between services: each service has an address
   of its own. Differently rewrites every value in the rendered chart that is
   an address of one of its Services (`scheme://NAME:PORT`,
@@ -204,12 +224,15 @@ The stack's Secret and each part's Secret keep their keys. Where they live:
 |---|---|---|
 | ECS | One Secrets Manager secret per Kubernetes Secret, its keys in a JSON object | `valueFrom` with the secret's ARN and the key |
 | Cloud Run | One Secret Manager secret per key, named `STACK-SECRET-KEY` | A variable that refers to the version Differently wrote |
-| Container Apps | The app's own secrets, or Key Vault references when the target names a vault | A variable from the app's secret |
+| Container Apps | One Key Vault secret per key, in a vault of the stack's own | A Key Vault reference on the app, read with the stack identity, as a variable |
 
 A value reaches the store without passing through Terraform state or a
 command's arguments: through the cloud's CLI on its standard input, or
 through a write-only Terraform argument, which is how OpenWork's modules
-write theirs. Each platform's pull request says which it uses.
+write theirs. Each platform's pull request says which it uses. Container
+Apps writes each value with `az keyvault secret set --file`, from a file
+only the user running `apply` can read, removed at once: the Azure CLI
+reads no value from its standard input.
 Generated values, such as a database password, are made by Differently and
 written to the store, as they are written to a Kubernetes Secret today.
 A generated value that is lost is reported, never quietly made again.
@@ -230,12 +253,15 @@ A container service gets the same file from the same chart:
 - `Deployment.NeedFiles()` says which keys hold a need's authorities. Their
   content is public, so a platform may write it where any file goes; the
   other keys of the Secret are secrets.
-- Each platform mounts it by its own means: Cloud Run and Container Apps
-  mount a secret as a file; Fargate cannot, so ECS writes it into a task
-  volume before the application's container starts
-  ([settled by ECS](#settled-by-ecs)). Cloud Run's and Container Apps'
-  pull requests say how they do it. Until then the portable form refuses a
-  Secret mounted as files on them, and such a chart does not run there.
+- Each platform mounts it by its own means. Container Apps mounts the keys
+  as a secret volume on the app, each from the stack's vault at the path the
+  chart gives ([settled by Container Apps](#settled-by-container-apps)).
+  Fargate mounts no secret as a file, so ECS writes it into a task volume
+  before the application's container starts
+  ([settled by ECS](#settled-by-ecs)). Cloud Run can mount a secret as a
+  file, and its pull request says how it does it. Until then the portable
+  form refuses a Secret mounted as files on Cloud Run, and such a chart
+  does not run there.
 
 ## The stack identity
 
@@ -317,6 +343,18 @@ Google-managed certificate, a Container Apps managed certificate. Each needs
 the name to point at the load balancer or the app, and some need a
 validation record first. Differently does not create DNS records: it
 prints the records to create and waits for the certificate.
+
+On Container Apps each Ingress host is a custom domain on the app the
+Ingress routes to, with a free managed certificate
+([custom domains and managed certificates](https://learn.microsoft.com/en-us/azure/container-apps/custom-domains-managed-certificates)).
+Azure checks two records before it issues one: a CNAME from the host to the
+app's address, or an A record to the environment's address for an apex
+name, and a TXT record `asuid.HOST` with the app's verification ID.
+`differently apply` prints both once the app exists. `diff` looks the
+records up; when both are there, apply adds the host and then binds the
+certificate, the two steps Azure documents. A host still waiting for its
+records changes nothing and keeps nothing waiting: the app is served at
+its own address meanwhile.
 
 ## Private images
 
@@ -486,8 +524,9 @@ above:
 - **A ServiceAccount** the pods run as becomes the platform's identity for
   them; it does not keep a chart on a cluster.
 - **A Secret read as files** runs on ECS, which writes the files before the
-  containers start ([settled by ECS](#settled-by-ecs)). Cloud Run and
-  Container Apps refuse it until they mount it. A ConfigMap read as files
+  containers start ([settled by ECS](#settled-by-ecs)), and on Container
+  Apps, as a secret volume. Cloud Run refuses it until it mounts it. A
+  ConfigMap read as files
   is refused on every container service.
 - **An init container** keeps a chart off Cloud Run only: ECS orders
   containers with dependencies and Container Apps runs init containers.
@@ -702,6 +741,125 @@ Building ECS on Fargate (`internal/platform/ecs` for the Terraform,
   `listenerPriorities`); the stacks join them and Differently changes
   neither.
 
+## Settled by Container Apps
+
+Building the Container Apps platform settled these:
+
+- **The environment.** A target's stacks share one Container Apps
+  environment, made by Differently in the target's resource group
+  (`differently-TARGET`, workload profiles, the Consumption profile, its
+  logs in a Log Analytics workspace) in the target network's Container Apps
+  subnet, in a state of its own in the target's bucket
+  (`shared/container-apps-environment.tfstate`). A target that names its
+  own environment (`existing.containerAppsEnvironment`, from the targets
+  pull request) has its environment read back first, with `az containerapp
+  env show`: it must have succeeded, be in the target's region and have
+  the Consumption profile. Differently adds the stacks' apps to it and
+  never changes it: its Terraform reads it with a data source. Removing a
+  stack never touches either.
+- **A stack's own state** is `stacks/STACK/container-apps.tfstate`, beside
+  the needs', with a record (`container-apps.json`) of the version, the
+  chart values given and each app's serving revision, which `diff`, health
+  and rollback read. Neither holds a secret value.
+- **The rollout.** Each app runs in multiple revision mode. Step 5
+  applies, with `-target`, the vault, the file share and its mount and the
+  migration's job, never the apps. Step 7 applies the apps and the
+  scheduled jobs, with each public app's traffic held on the revision serving
+  (`revisionName`), waits for every new revision to be healthy, then moves
+  the traffic to the latest revision and deactivates the old ones, which
+  Azure keeps (ten at most) for a rollback
+  ([revisions](https://learn.microsoft.com/en-us/azure/container-apps/revisions),
+  [traffic splitting](https://learn.microsoft.com/en-us/azure/container-apps/traffic-splitting)).
+  A new revision that does not become healthy within ten minutes stops the
+  update with the traffic where it was, and the record says the update
+  failed.
+- **Rollback** is `az containerapp revision activate` of each app's
+  previous revision, the traffic set back to it and the current one
+  deactivated, only when the chart says its migration can be undone and
+  every previous revision is still there. Terraform is not run.
+- **The migration** is started with `az containerapp job start` and read
+  with `az containerapp job execution show` until it ends, for 35 minutes
+  at most; the job's own timeout is 30. Scheduled jobs change with the
+  apps, after the migration, so no scheduled run of the new image starts
+  on the old schema. Container Apps starts a scheduled run even while the
+  last one runs, so a CronJob's `concurrencyPolicy` is noted, not kept.
+- **The volume.** The one PersistentVolumeClaim is an Azure file share
+  (SMB, the claim's size, in a storage account of the stack's own: TLS 1.2,
+  HTTPS only, no public blob access), backed up
+  every day at 03:00 UTC by Azure Backup, kept 7 days by default
+  (`storage.backupDays` in the stack's entry, 0 to 90, 0 for none)
+  ([Azure Files mounts](https://learn.microsoft.com/en-us/azure/container-apps/storage-mounts),
+  [file share backup](https://learn.microsoft.com/en-us/azure/backup/azure-file-share-backup-overview)).
+  The environment's storage mount carries the account's key, so it is
+  written with `az rest` from a file only the user can read, never through
+  Terraform, and removed with the stack.
+- **Autoscaling.** A Deployment's replicas are the app's minimum and
+  maximum. An autoscaler's minimum and maximum, and a CPU scale rule at its
+  target, replace them
+  ([scaling](https://learn.microsoft.com/en-us/azure/container-apps/scale-app)).
+  An autoscaler's minimum of 0 is raised to 1, noted, because a CPU rule
+  cannot wake an app that runs no replica. A Deployment of 0 replicas is
+  refused: Container Apps would start one at the first request.
+- **Sizes.** CPU and memory requests are rounded up to the nearest pair the
+  Consumption profile allows (0.25 vCPU and 0.5 GiB up to 4 vCPU and
+  8 GiB); more than 4 vCPU is refused.
+- **Probes.** HTTP and TCP probes carry over; an exec or gRPC probe is
+  refused, named, because Container Apps has neither. A failure threshold
+  above 10, the most Container Apps allows, becomes 10 with a longer
+  period, so the probe waits as long as the chart says. An initial delay
+  above 60 seconds becomes 60, noted.
+- **What is refused**, each named: an Ingress rule for any host, a host
+  routed to two apps, or a host with no route for `/` (a host whose every
+  path goes to one Service, `/` among them, is that app's custom domain,
+  because Container Apps sends every path of a host to one app); a Secret the chart reads
+  that Differently does not write; an image pull Secret without a
+  `registry` sign-in; a mysql, postgres or redis in a container; a second
+  migration Job; more than five Service ports besides 80; and more than
+  1000 replicas.
+- **Secret files.** A Secret the chart mounts as files, such as the
+  certificate authority a need hands out, becomes a secret volume on the
+  app (`storageType: Secret`): each key Differently writes, from the
+  stack's vault, at the path the chart gives, or one file at the mount's
+  path when the chart uses `subPath`
+  ([secrets](https://learn.microsoft.com/en-us/azure/container-apps/manage-secrets)).
+  A key Differently does not write, a `subPath` that is no key's file, or
+  a path outside the mount's folder, is refused.
+- **A secret's new value.** Each app reads its secrets from the stack's
+  vault by a reference that names the version `apply` wrote, never the
+  latest: Container Apps reads an unversioned reference again only within
+  30 minutes. A changed value is a new version, so the reference changes,
+  but a revision is made from the app's template, which a secret is not
+  part of. When nothing else changed, `apply` restarts each app's revision
+  serving (`az containerapp revision restart`) and waits for it to be
+  healthy before the record, so the app runs on the new value before the
+  old one is retired. An `apply` with no new value writes and restarts
+  nothing.
+- **Rights.** The only role the recipe assigns is Key Vault Secrets User,
+  to the stack identity, on the stack's own vault. Whoever runs `apply`
+  writes the secrets, so they need Key Vault Secrets Officer on the
+  target's resource group, which Owner alone does not give. The recipe
+  never grants it to them: a runner that applies cannot grant itself a
+  right. `diff` says so on a first install, and a refused write names the
+  missing right.
+- **The S3 gateway** of a managed bucket, for a chart that speaks S3
+  only, is one more container app of the stack with internal ingress in
+  the environment, reached by its name like the chart's own Services and
+  signed in to the storage account as the stack identity, which Container
+  Apps attaches; its access key is kept in the stack's vault. Container
+  Apps cannot run it as a user other than the image's or on a read-only
+  file system, and its internal ingress lets in every app of the target's
+  environment, so the key is what keeps the target's other stacks out. A
+  chart that lists `azure-blob` gets the storage account itself and no
+  gateway ([a bucket](deploy.md#a-bucket)).
+- **`diff`** shows what the recipe makes on a first install (the
+  environment, the vault, each app and job) and, after that, what the
+  shared half compares, but does not run Terraform's plan for the stack:
+  its recipe reads the environment, which a first install has not made.
+  `apply` plans each step and says how many changes each made.
+- **Not run on Azure.** Every step above is tested against a fake `az` and
+  `tofu`, and the recipe's files pass `validate` with OpenTofu and
+  Terraform. No subscription was used.
+
 ## Status
 
 | Piece | Pull request | State |
@@ -711,13 +869,13 @@ Building ECS on Fargate (`internal/platform/ecs` for the Terraform,
 | A target without a cluster: rule 3 sees a cluster, `cloud apply` gives the network alone and never removes a cluster, the network's fields per placement, existing pieces | Targets without a cluster | Built. Checked in the tests with fake cloud CLIs, a fake Terraform tool and fake container services; not run on any cloud |
 | ECS on Fargate | ECS | Built and turned on: rule 4 chooses it for an AWS target with no cluster, and `runsOn: ecs` moves a stack there. Checked with goldens that pass `validate` with OpenTofu and Terraform, and with a fake AWS CLI and OpenTofu for the rollout order, a failed migration, the secret, the circuit breaker, autoscaling, the backup, health, rollback and remove ([what ECS settled](#settled-by-ecs)). Not run on any AWS account |
 | Cloud Run | Cloud Run | Not built |
-| Container Apps | Container Apps | Not built |
+| Container Apps | Container Apps | Built and turned on: rule 4 chooses it for an Azure target with no cluster, and `runsOn: container-apps` moves a stack there. Built against fakes: the platform, its recipe and its environment, on Differently's environment or one the target names; checked with a fake `az` and `tofu`, the real Helm, and `validate` with OpenTofu and Terraform ([settled](#settled-by-container-apps)). Not run on Azure |
 | Needs on a container service's network, trials on managed tiers | Target network | Built: the needs join the target's recorded network with a cluster or without, ECS's tasks get the stack's own security group, an Azure MySQL server takes the delegated subnet, a trial on a container service is managed at the smallest tier and `provider: container` is refused there, and the sandboxes need names its pools. Checked in the tests with fake cloud CLIs, a fake Terraform tool and fake container services, and the needs' files with `validate`; no platform attaches the security group yet, and nothing ran on a cloud |
 | A bucket on Google Cloud, S3 credentials on every cloud, one stack identity | Buckets | Built against fakes, on a cluster: a Cloud Storage bucket granted to the stack identity, reached over S3 with its HMAC key, as Amazon S3 is with an IAM user's key; the stack identity is federated to the application's service account on EKS and GKE ([a bucket](deploy.md#a-bucket)) |
-| The stack identity on a container service: made for every stack, with the platform's trust and the output `stack_identity` | Identity | Built against fakes, and its files pass `validate` with OpenTofu and Terraform; no platform attaches it yet ([the stack identity](#the-stack-identity)) |
-| A bucket on Azure: a storage account and a container behind Versity Gateway | Buckets on Azure | Built on a cluster, against fakes: a storage account that takes no key, behind a private endpoint, with Storage Blob Data Contributor on its container for the stack identity, which the gateway's Kubernetes service account takes; the gateway runs as a Deployment ([a bucket](deploy.md#a-bucket)). Its files pass `validate`, and the gateway runs against Azurite (`make bucket-gateway-check`); not run on a real account. On Container Apps the needs give the gateway's spec (`needs.Gateway`), or the account itself to a chart that lists `azure-blob`; that platform runs neither yet |
-| Verified TLS to every managed database and cache, and their protection against deletion | Managed databases | Built for every platform's needs: strict TLS and the certificate authority file, protection on by default in small and production, an Azure MySQL server in a delegated subnet. The file reaches the application on a cluster; on a container service it waits for that platform ([certificate authority files](#certificate-authority-files)). Checked with fakes, goldens and `validate`; not run on a real account |
-| The console: where a project runs, estimates, health, practice mode | Console | Partly built: the project page and the application editor say where a stack runs and why, in the rules' words; on ECS they plan its needs as ECS does, say the IAM role every task runs as, and name the ECS cluster and load balancer the target gives (`existing`). Checked in the tests with the real Helm, a fake AWS CLI and fake container services, and in practice mode with `runsOn: ecs` written in the file. Not built: the estimate and health of a stack on a container service, and the project page's plan cards, which still describe a cluster's nodes. Practice mode renders no chart, so its check never fits a container service and rule 4 never chooses one there |
+| The stack identity on a container service: made for every stack, with the platform's trust and the output `stack_identity` | Identity | Built against fakes, and its files pass `validate` with OpenTofu and Terraform; ECS and Container Apps attach it, Cloud Run not yet ([the stack identity](#the-stack-identity)) |
+| A bucket on Azure: a storage account and a container behind Versity Gateway | Buckets on Azure | Built on a cluster, against fakes: a storage account that takes no key, behind a private endpoint, with Storage Blob Data Contributor on its container for the stack identity, which the gateway's Kubernetes service account takes; the gateway runs as a Deployment ([a bucket](deploy.md#a-bucket)). Its files pass `validate`, and the gateway runs against Azurite (`make bucket-gateway-check`); not run on a real account. On Container Apps the gateway is one more app of the stack, or a chart that lists `azure-blob` is given the account itself; tested against fakes |
+| Verified TLS to every managed database and cache, and their protection against deletion | Managed databases | Built for every platform's needs: strict TLS and the certificate authority file, protection on by default in small and production, an Azure MySQL server in a delegated subnet. The file reaches the application on a cluster, on ECS through a task volume written before the containers start, and on Container Apps as a secret volume; on Cloud Run it waits for that platform ([certificate authority files](#certificate-authority-files)). Checked with fakes, goldens and `validate`; not run on a real account |
+| The console: where a project runs, estimates, health, practice mode | Console | Partly built: the project page and the application editor say where a stack runs and why, in the rules' words; on ECS they plan its needs as ECS does, say the IAM role every task runs as, and name the ECS cluster and load balancer the target gives (`existing`). Checked in the tests with the real Helm, a fake AWS CLI and fake container services, and in practice mode with `runsOn: ecs` written in the file. On Container Apps the same lines use its words, the managed identity every app and job carries and the environment the target gives, checked in a unit test only. Not built: the estimate and health of a stack on a container service, and the project page's plan cards, which still describe a cluster's nodes. Practice mode renders no chart, so its check never fits a container service and rule 4 never chooses one there |
 | Images resolved to a digest for the platform's architecture, and downtime shown before apply | Safe updates | Built for every platform: the cluster shows the digests and still pulls by tag; each container service deploys `w.pinnedImage` and reports its own downtime when it is built. Tested against a fake registry and the fake platform |
 | The updater as the platform's scheduled job | Updater | Not built |
 | A run on a real account | Verification | Not run on any cloud |
@@ -738,4 +896,9 @@ Building ECS on Fargate (`internal/platform/ecs` for the Terraform,
   [jobs](https://learn.microsoft.com/en-us/azure/container-apps/jobs),
   [health probes](https://learn.microsoft.com/en-us/azure/container-apps/health-probes),
   [secrets](https://learn.microsoft.com/en-us/azure/container-apps/manage-secrets),
-  [virtual networks](https://learn.microsoft.com/en-us/azure/container-apps/custom-virtual-networks).
+  [virtual networks](https://learn.microsoft.com/en-us/azure/container-apps/custom-virtual-networks),
+  [ingress](https://learn.microsoft.com/en-us/azure/container-apps/ingress-overview),
+  [revisions](https://learn.microsoft.com/en-us/azure/container-apps/revisions),
+  [custom domains and managed certificates](https://learn.microsoft.com/en-us/azure/container-apps/custom-domains-managed-certificates),
+  [Azure Files mounts](https://learn.microsoft.com/en-us/azure/container-apps/storage-mounts),
+  [managed identities](https://learn.microsoft.com/en-us/azure/container-apps/managed-identity).
