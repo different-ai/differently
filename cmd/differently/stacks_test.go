@@ -153,6 +153,8 @@ func (f *fakeCluster) read(name string, args []string) (string, error) {
 		return string(b), nil
 	case name == "kubectl" && strings.Contains(command, " get configmap "):
 		return f.objects["ConfigMap "+flag(args, "--namespace")+"/"+args[len(args)-4]], nil
+	case name == "kubectl" && strings.Contains(command, " get serviceaccount "):
+		return f.objects["ServiceAccount "+flag(args, "--namespace")+"/"+args[len(args)-4]], nil
 	case name == "kubectl" && strings.Contains(command, " get cronjob "):
 		return f.objects["CronJob "+flag(args, "--namespace")+"/"+args[len(args)-4]], nil
 	case name == "kubectl" && strings.Contains(command, " get namespace "):

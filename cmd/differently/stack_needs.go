@@ -161,15 +161,54 @@ func readNeeds(ctx context.Context, m *manifest.Manifest, file, name, version st
 	if n.req.Network, n.clusterOut, err = clusterNetwork(ctx, f, *target, file); err != nil {
 		return nil, err
 	}
+	if n.res.ByIdentity() {
+		if n.req.Application, err = n.applicationFacts(ctx, dep); err != nil {
+			return nil, err
+		}
+	}
 	if n.plan, err = n.engine.Plan(ctx, n.req, needs.PlanOptions{}); err != nil {
 		return nil, err
 	}
 	return n, nil
 }
 
+// applicationFacts names the application's Kubernetes service account, for
+// a stack whose buckets are reached with identity, with what the cluster's
+// workload identity needs. A cluster with it off refuses the stack, with the
+// step that turns it on.
+func (n *stackNeeds) applicationFacts(ctx context.Context, dep *chart.Deployment) (*needs.Workload, error) {
+	role := ""
+	for _, r := range n.res.Needs {
+		if r.Access == needs.AccessIdentity && role == "" {
+			role = r.Role
+		}
+	}
+	product := needs.IdentityProduct(n.target.Cloud)
+	if dep.ServiceAccount == "" {
+		return nil, fmt.Errorf("needs.%s: the application reaches this bucket as its service account through %s, and the chart's description names no chart value for that service account (serviceAccount.value)", role, product)
+	}
+	facts, why, err := workloadFacts(ctx, n, dep.Namespace, dep.ServiceAccount)
+	if err != nil {
+		return nil, err
+	}
+	if why != "" {
+		return nil, fmt.Errorf("needs.%s: the application reaches this bucket as its service account through %s, and %s", role, product, why)
+	}
+	return facts, nil
+}
+
+// applicationIdentity is what the application's service account carries to
+// take the identity its buckets are granted to; ok is false with none.
+func (n *stackNeeds) applicationIdentity() (needs.Identity, bool, error) {
+	if n == nil {
+		return needs.Identity{}, false, nil
+	}
+	return n.engine.ApplicationIdentity(n.req)
+}
+
 func addManaged(n *stackNeeds, managed []chart.NeedUse) {
 	for _, need := range managed {
-		n.req.Needs[need.Name] = needs.Need{Type: need.Type, Version: need.Version, Provider: needs.ProviderManaged, Overrides: overrides(need.Settings)}
+		n.req.Needs[need.Name] = needs.Need{Type: need.Type, Version: need.Version, Provider: needs.ProviderManaged, Access: need.Access, Overrides: overrides(need.Settings)}
 	}
 }
 
@@ -189,9 +228,12 @@ func (n *stackNeeds) resolve() (err error) {
 // needs again from it and changes nothing in the cloud: different files
 // wait for a person.
 type pinnedNeeds struct {
-	Target      needs.Target  `json:"target"`
-	Network     needs.Network `json:"network"`
-	Fingerprint string        `json:"fingerprint"`
+	Target  needs.Target  `json:"target"`
+	Network needs.Network `json:"network"`
+	// Application is the application's service account, which the needs'
+	// files grant its buckets to.
+	Application *needs.Workload `json:"application,omitempty"`
+	Fingerprint string          `json:"fingerprint"`
 	// Needs are what each need came to, as diff says it.
 	Needs map[string]string `json:"needs"`
 }
@@ -207,7 +249,7 @@ func (n *stackNeeds) pin() (pinnedNeeds, error) {
 	}
 	t := n.req.Target
 	t.CLIProfile = "" // this machine's, never the cluster's
-	return pinnedNeeds{Target: t, Network: n.req.Network, Fingerprint: fp, Needs: n.words}, nil
+	return pinnedNeeds{Target: t, Network: n.req.Network, Application: n.req.Application, Fingerprint: fp, Needs: n.words}, nil
 }
 
 // readPinnedNeeds is readNeeds in the updater's pod: the target and network
@@ -231,7 +273,7 @@ func readPinnedNeeds(m *manifest.Manifest, file, name, version string, dep *char
 		engine: &needs.Engine{CacheDir: cache, Run: toolRunner, Progress: stackProgress, InCluster: true},
 		req: needs.Request{
 			Installation: m.Installation, Stack: name, StackVersion: version, Profile: dep.Profile,
-			Target: p.Target, Network: p.Network, Needs: map[string]needs.Need{},
+			Target: p.Target, Network: p.Network, Application: p.Application, Needs: map[string]needs.Need{},
 		},
 		words: map[string]string{},
 	}
@@ -392,7 +434,7 @@ func (n *stackNeeds) connections(ctx context.Context, wantsCertificate map[strin
 	}
 	connections := map[string]chart.Connection{}
 	for role, c := range outputs {
-		if c.AccessKeyUser != "" {
+		if c.API != "" {
 			connections[role] = n.bucket(role, c)
 			continue
 		}

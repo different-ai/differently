@@ -33,7 +33,7 @@ func notesWithFiles(t *testing.T) string {
 	}
 	edit("stack.yaml", "    DATABASE_URL: {need: database}\n",
 		"    DATABASE_URL: {need: database}\n    S3_ACCESS_KEY_ID: {need: files, field: accessKey}\n    S3_SECRET_ACCESS_KEY: {need: files, field: secretKey}\n")
-	edit("stack.yaml", "needs:\n", "needs:\n  files: {type: objectStorage}\n")
+	edit("stack.yaml", "needs:\n", "needs:\n  files: {type: objectStorage, access: keys}\n")
 	edit("stack.yaml", "  publicUrl: {address: web}\n",
 		"  publicUrl: {address: web}\n  storage.endpoint: {need: files, field: endpoint}\n  storage.bucket: {need: files, field: bucket}\n  storage.region: {need: files, field: region}\n  storage.pathStyle: {need: files, field: pathStyle}\n")
 	edit("templates/_helpers.tpl", `"DATABASE_URL" "SESSION_SECRET" "ENCRYPTION_KEY"`, `"DATABASE_URL" "SESSION_SECRET" "ENCRYPTION_KEY" "S3_ACCESS_KEY_ID" "S3_SECRET_ACCESS_KEY"`)
@@ -306,5 +306,144 @@ func TestABucketThatCannotBeProvidedIsSaidPlainly(t *testing.T) {
 	out = mustCLI(t, "diff", "-f", setup(t, managedFile(dir, needsDB)))
 	if !strings.Contains(out, "needs.files: a managed bucket's access key is kept in the stack's Secret, and the chart's description gives no Secret key its accessKey and its secretKey") {
 		t.Errorf("a description with nowhere to keep the key:\n%s", out)
+	}
+}
+
+// notesWithIdentityBucket is the example chart with attachments in a bucket
+// it reaches with the cloud's identity: the description names the chart
+// value of the pods' service account, and the chart is given the bucket's
+// name and nothing to sign with.
+func notesWithIdentityBucket(t *testing.T) string {
+	t.Helper()
+	dir := notesChart(t)
+	edit := func(name, old, new string) {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), old) {
+			t.Fatalf("%s has no %q", name, old)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(strings.Replace(string(b), old, new, 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit("stack.yaml", "needs:\n", "serviceAccount:\n  value: serviceAccount.name\n\nneeds:\n  files: {type: objectStorage}\n")
+	edit("stack.yaml", "  publicUrl: {address: web}\n", "  publicUrl: {address: web}\n  storage.bucket: {need: files, field: bucket}\n")
+	edit("templates/web.yaml", "    spec:\n      {{- with .Values.imagePullSecrets }}",
+		"    spec:\n      serviceAccountName: {{ .Values.serviceAccount.name | default \"default\" }}\n      {{- with .Values.imagePullSecrets }}")
+	edit("templates/web.yaml", "              value: {{ .Values.publicUrl | quote }}\n",
+		"              value: {{ .Values.publicUrl | quote }}\n            - name: GCS_BUCKET\n              value: {{ .Values.storage.bucket | quote }}\n")
+	edit("values.yaml", "secret:\n", "serviceAccount:\n  name: \"\"\n\nstorage:\n  bucket: \"\"\n\nsecret:\n")
+	return dir
+}
+
+// identityBucketCloud is the fake cloud on Google Cloud with a bucket the
+// application reaches with identity: what the tool plans and outputs.
+type identityBucketCloud struct{ *fakeCloud }
+
+func (c *identityBucketCloud) Run(ctx context.Context, cmd needs.Command) ([]byte, []byte, error) {
+	line := cmd.Name + " " + strings.Join(cmd.Args, " ")
+	has := func(words string) bool { return strings.Contains(line, words) }
+	c.mu.Lock()
+	applied := c.applied
+	inUpdater := strings.Contains(cmd.Dir, string(filepath.Separator)+"updaters"+string(filepath.Separator))
+	if !inUpdater && (has("tofu show -json") && !applied || has("tofu output -json") && applied && !strings.Contains(cmd.Dir, "differently-cluster-outputs-")) {
+		c.ran = append(c.ran, line)
+		c.mu.Unlock()
+		if has("tofu show -json") {
+			return []byte(`{"resource_changes":[
+				{"address":"google_storage_bucket.files","mode":"managed","type":"google_storage_bucket","name":"files","change":{"actions":["create"],"after":{"name":"acme-prod-notes-files-acme-prod-1234"}}},
+				{"address":"google_service_account.differently_application","mode":"managed","type":"google_service_account","name":"differently_application","change":{"actions":["create"],"after":{"account_id":"dfy-app-0a1b2c3d4e5f"}}}]}`), nil, nil
+		}
+		return []byte(`{"differently_tool":{"value":"tofu"},"files":{"value":{"bucket":"acme-prod-notes-files-acme-prod-1234","region":"europe-west1","endpoint":"https://storage.googleapis.com"}}}`), nil, nil
+	}
+	c.mu.Unlock()
+	return c.fakeCloud.Run(ctx, cmd)
+}
+
+// A bucket the application reaches with the cloud's identity: diff shows
+// the bucket and the service account the application's pods run as, apply
+// makes them, annotates the Kubernetes service account so it acts as the
+// stack's Google service account, and makes no key anywhere.
+func TestABucketReachedWithIdentityIsGrantedToTheApplicationsServiceAccount(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "differently-prod", "gke_acme-prod-1234_europe-west1_differently")
+	cloud := &identityBucketCloud{fakeCloud: newFakeCloud(t, f)}
+	cloud.cloud, cloud.bucket = "gcp", true
+	cloud.cluster = identityCases()[1].cluster
+	toolRunner = cloud
+	t.Setenv("NOTES_DATABASE_URL", "mysql://notes:hunter2@db.acme.internal:3306/notes")
+	gcp := `prod: {cloud: gcp, account: acme-prod-1234, location: europe-west1}`
+	file := setup(t, strings.Replace(managedFile(notesWithIdentityBucket(t), "    needs:\n      database: {existing: env:NOTES_DATABASE_URL}\n"),
+		`prod: {cloud: aws, account: "123456789012", location: eu-west-1}`, gcp, 1))
+
+	out := mustCLI(t, "diff", "-f", file)
+	for _, want := range []string{
+		"files: Cloud Storage bucket, private, encrypted, deleted objects kept 7 days, reached as the stack's service account with no key",
+		"needs.files: + google_storage_bucket acme-prod-notes-files-acme-prod-1234",
+		"needs.shared: + google_service_account dfy-app-0a1b2c3d4e5f",
+		"service account notes: made for the application, acting as dfy-app-",
+		"@acme-prod-1234.iam.gserviceaccount.com through Workload Identity Federation for GKE",
+		"values.serviceAccount.name = notes",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("diff lacks %q:\n%s", want, out)
+		}
+	}
+	if cloud.applied || len(f.applied) != 0 {
+		t.Fatalf("diff changed something: %v", cloud.ran)
+	}
+	planned := strings.Join(strings.Fields(cloud.planned), " ")
+	for _, want := range []string{
+		`member = "serviceAccount:acme-prod-1234.svc.id.goog[notes/notes]"`,
+		`role = "roles/iam.workloadIdentityUser"`,
+		`member = google_service_account.differently_application.member`,
+	} {
+		if !strings.Contains(planned, want) {
+			t.Errorf("the rendered files lack %s:\n%s", want, cloud.planned)
+		}
+	}
+	if strings.Contains(cloud.planned, "hmac") {
+		t.Error("an identity bucket's files name an HMAC key")
+	}
+
+	out, errOut, err := runCLI(t, "", "apply", "-f", file)
+	if err != nil {
+		t.Fatalf("apply: %v\n%s%s", err, out, errOut)
+	}
+	sa := f.objects["ServiceAccount notes/notes"]
+	if !strings.Contains(sa, `"iam.gke.io/gcp-service-account":"dfy-app-`) || !strings.Contains(sa, `@acme-prod-1234.iam.gserviceaccount.com"`) {
+		t.Errorf("the service account does not act as the stack's Google service account: %s", sa)
+	}
+	if sa := f.release["serviceAccount"]; fmt.Sprint(sa) != "map[name:notes]" {
+		t.Errorf("values.serviceAccount = %v", sa)
+	}
+	if storage, _ := f.release["storage"].(map[string]any); storage["bucket"] != "acme-prod-notes-files-acme-prod-1234" {
+		t.Errorf("values.storage = %v", storage)
+	}
+	if cloud.did("hmac") != 0 {
+		t.Errorf("a key was made for a bucket reached with identity: %v", cloud.ran)
+	}
+	for k := range f.secrets["notes/notes"] {
+		if strings.HasPrefix(k, "S3_") {
+			t.Errorf("the Secret holds %s", k)
+		}
+	}
+	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out, "matches") {
+		t.Errorf("diff after apply:\n%s", out)
+	}
+
+	// The annotation was removed by hand: diff says so, and apply puts it
+	// back.
+	f.objects["ServiceAccount notes/notes"] = `{"kind":"ServiceAccount","metadata":{"name":"notes","namespace":"notes"}}`
+	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out, "service account notes: takes an identity, acting as dfy-app-") {
+		t.Errorf("diff after the annotation was removed:\n%s", out)
+	}
+	mustCLI(t, "apply", "-f", file)
+	if !strings.Contains(f.objects["ServiceAccount notes/notes"], "iam.gke.io/gcp-service-account") {
+		t.Error("apply did not put the annotation back")
 	}
 }

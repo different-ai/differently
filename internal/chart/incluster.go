@@ -198,7 +198,7 @@ func RunInCluster(stack, need, needType, namespace, password string) (InCluster,
 				}},
 			},
 			Connection: Connection{
-				Endpoint: fmt.Sprintf("http://%s:%d", host, objectStoragePort), Bucket: name, Region: DefaultRegion, PathStyle: true,
+				API: APIS3, Endpoint: fmt.Sprintf("http://%s:%d", host, objectStoragePort), Bucket: name, Region: DefaultRegion, PathStyle: true,
 				AccessKey: name, SecretKey: password,
 			},
 		}, nil

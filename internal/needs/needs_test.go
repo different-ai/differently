@@ -937,18 +937,27 @@ func validateWith(t *testing.T, tool ToolInfo) {
 		req := request()
 		req.Profile = profile
 		req.Needs["cache"] = Need{Type: "redis"}
-		req.Needs["files"] = Need{Type: ObjectStorage}
+		req.Needs["files"] = Need{Type: ObjectStorage, Access: AccessKeys}
 		cases["aws "+profile] = req
 	}
+	app := &Workload{Namespace: "openwork", ServiceAccount: "openwork", Pool: "acme-prod-1234.svc.id.goog"}
 	for _, profile := range []string{ProfileEvaluation, ProfileSmall, ProfileProduction} {
 		req := gcpRequest()
 		req.Profile = profile
-		req.Needs = map[string]Need{"files": {Type: ObjectStorage, Provider: ProviderManaged}}
+		req.Needs = map[string]Need{"files": {Type: ObjectStorage}}
+		req.Application = app
 		cases["gcp objectstorage "+profile] = req
+		keys := gcpRequest()
+		keys.Profile = profile
+		keys.Needs = map[string]Need{"files": {Type: ObjectStorage, Access: AccessKeys, Provider: ProviderManaged}}
+		cases["gcp objectstorage keys "+profile] = keys
 	}
-	// A bucket beside a database: one configuration, both providers.
+	// Buckets beside a database: one configuration, both providers, one
+	// bucket by identity and one with a key.
 	both := gcpRequest()
 	both.Needs["files"] = Need{Type: ObjectStorage}
+	both.Needs["exports"] = Need{Type: ObjectStorage, Access: AccessKeys}
+	both.Application = app
 	cases["gcp mysql and objectstorage"] = both
 	// DIFFERENTLY_VALIDATE_ONLY=redis runs the cases whose name contains it.
 	only := os.Getenv("DIFFERENTLY_VALIDATE_ONLY")
@@ -971,11 +980,14 @@ func validateWith(t *testing.T, tool ToolInfo) {
 	// grant, and the configuration that removes it.
 	aws := withUpdater(request())
 	aws.Needs["cache"] = Need{Type: "redis"}
-	aws.Needs["files"] = Need{Type: ObjectStorage}
+	aws.Needs["files"] = Need{Type: ObjectStorage, Access: AccessKeys}
+	gcp := withUpdater(gcpRequest())
+	gcp.Needs["files"] = Need{Type: ObjectStorage}
+	gcp.Application = app
 	azure := withUpdater(azureRequest())
 	azure.Needs["cache"] = Need{Type: "redis"}
 	removed := request()
-	for name, req := range map[string]Request{"aws updater": aws, "gcp updater": withUpdater(gcpRequest()), "azure updater": azure, "aws updater removed": removed} {
+	for name, req := range map[string]Request{"aws updater": aws, "gcp updater": gcp, "azure updater": azure, "aws updater removed": removed} {
 		if !strings.Contains(name, only) {
 			continue
 		}

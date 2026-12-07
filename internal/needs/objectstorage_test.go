@@ -12,7 +12,7 @@ import (
 
 func bucketRequest() Request {
 	req := request()
-	req.Needs = map[string]Need{"files": {Type: ObjectStorage}}
+	req.Needs = map[string]Need{"files": {Type: ObjectStorage, Access: AccessKeys}}
 	return req
 }
 
@@ -82,7 +82,7 @@ func TestRenderObjectStorageOnAWS(t *testing.T) {
 
 	// A trial keeps no old versions and may be deleted with what it holds.
 	req.Profile = ProfileEvaluation
-	req.Needs["files"] = Need{Type: ObjectStorage, Provider: ProviderManaged}
+	req.Needs["files"] = Need{Type: ObjectStorage, Access: AccessKeys, Provider: ProviderManaged}
 	_, files, err = e.Render(req)
 	if err != nil {
 		t.Fatal(err)
@@ -104,54 +104,209 @@ func TestRenderObjectStorageOnAWS(t *testing.T) {
 func TestObjectStorageOverridesAndOtherClouds(t *testing.T) {
 	e := &Engine{CacheDir: t.TempDir()}
 	req := bucketRequest()
-	req.Needs["files"] = Need{Type: ObjectStorage, Overrides: map[string]any{"backupDays": 0, "deletionProtection": false}}
+	req.Needs["files"] = Need{Type: ObjectStorage, Access: AccessKeys, Overrides: map[string]any{"backupDays": 0, "deletionProtection": false}}
 	res, err := e.Resolve(req)
 	if err != nil || !strings.Contains(res.Needs[0].Summary, "no old versions") {
 		t.Fatalf("resolve: %v %+v", err, res)
 	}
-	req.Needs["files"] = Need{Type: ObjectStorage, Overrides: map[string]any{"size": "small"}}
+	req.Needs["files"] = Need{Type: ObjectStorage, Access: AccessKeys, Overrides: map[string]any{"size": "small"}}
 	if _, err := e.Resolve(req); err == nil || !strings.Contains(err.Error(), "not an override of objectStorage on aws (overrides: backupDays, deletionProtection)") {
 		t.Errorf("an override a bucket has not: %v", err)
 	}
+	req.Needs["files"] = Need{Type: ObjectStorage, Access: "hmac"}
+	if _, err := e.Resolve(req); err == nil || !strings.Contains(err.Error(), `a bucket is reached with identity or keys, not "hmac"`) {
+		t.Errorf("an access that is not one: %v", err)
+	}
+	req.Needs["database"] = Need{Type: "mysql", Version: "8.4", Access: AccessKeys}
+	if _, err := e.Resolve(req); err == nil || !strings.Contains(err.Error(), "only a bucket is reached with identity or keys") {
+		t.Errorf("access on a database: %v", err)
+	}
 }
 
-// Azure documents no S3 endpoint for Blob Storage: the need is refused, not
-// "not yet", and the refusal says what to use instead. The evaluation
-// profile's container and a bucket you have are unaffected.
+// On AWS Differently does not yet grant a bucket to the application's
+// identity: the default is refused, with what the chart can say instead.
+func TestObjectStorageOnAWSWithIdentityIsNotBuiltYet(t *testing.T) {
+	e := &Engine{CacheDir: t.TempDir()}
+	req := request()
+	req.Needs = map[string]Need{"files": {Type: ObjectStorage}}
+	_, err := e.Resolve(req)
+	r := refusal(t, err, "does not yet grant an Amazon S3 bucket to the application's identity on AWS (EKS Pod Identity)")
+	if !strings.Contains(r.Fix, "`access: keys`") {
+		t.Errorf("fix %q", r.Fix)
+	}
+	// A bucket reached with identity is the cloud's in every profile: the
+	// one in the cluster has no identity to grant.
+	req.Profile = ProfileEvaluation
+	if _, err := e.Resolve(req); err == nil || !strings.Contains(err.Error(), "EKS Pod Identity") {
+		t.Errorf("evaluation: %v", err)
+	}
+	req.Needs["files"] = Need{Type: ObjectStorage, Provider: ProviderContainer}
+	refusal(t, func() error { _, err := e.Resolve(req); return err }(), "the bucket in the cluster is reached with a key over S3")
+}
+
+// Azure documents no S3 endpoint for Blob Storage: a bucket reached with a
+// key is refused, not "not yet", and the refusal says what to use instead.
+// The evaluation profile's container and a bucket you have are unaffected.
+// One reached with identity is not built yet, which says so.
 func TestObjectStorageOnAzureIsRefusedWithWhatToDo(t *testing.T) {
 	e := &Engine{CacheDir: t.TempDir()}
 	req := azureRequest()
 	req.Needs = map[string]Need{"files": {Type: ObjectStorage}}
+	r := refusal(t, func() error { _, err := e.Resolve(req); return err }(), "does not yet grant a Blob Storage container to the application's identity on Azure (Microsoft Entra Workload ID)")
+	if !strings.Contains(r.Fix, "Google Cloud") || !strings.Contains(r.Fix, "`access: keys`") {
+		t.Errorf("identity fix %q", r.Fix)
+	}
+
+	req.Needs = map[string]Need{"files": {Type: ObjectStorage, Access: AccessKeys}}
 	_, err := e.Resolve(req)
-	r := refusal(t, err, "does not speak the S3 protocol")
+	r = refusal(t, err, "does not speak the S3 protocol")
 	if !strings.HasPrefix(r.Message, "stacks.openwork.needs.files: Azure Blob Storage does not speak the S3 protocol") ||
 		strings.Contains(r.Message, "no recipe yet") || !strings.Contains(r.Fix, "Use `existing:` with an S3-compatible service") {
 		t.Errorf("refusal %q, fix %q", r.Message, r.Fix)
 	}
-	req.Needs["files"] = Need{Type: ObjectStorage, Provider: ProviderManaged, Overrides: map[string]any{"backupDays": 7}}
+	req.Needs["files"] = Need{Type: ObjectStorage, Access: AccessKeys, Provider: ProviderManaged, Overrides: map[string]any{"backupDays": 7}}
 	if _, err := e.Resolve(req); err == nil || !strings.Contains(err.Error(), "does not speak the S3 protocol") {
 		t.Errorf("with overrides: %v", err)
 	}
 	req.Profile = ProfileEvaluation
-	req.Needs["files"] = Need{Type: ObjectStorage}
+	req.Needs["files"] = Need{Type: ObjectStorage, Access: AccessKeys}
 	if res, err := e.Resolve(req); err != nil || res.Needs[0].Provider != ProviderContainer {
 		t.Errorf("evaluation on Azure: %v %+v", err, res)
 	}
 	req.Profile = ProfileProduction
-	req.Needs["files"] = Need{Type: ObjectStorage, Existing: "env:FILES"}
+	req.Needs["files"] = Need{Type: ObjectStorage, Access: AccessKeys, Existing: "env:FILES"}
 	if _, err := e.Resolve(req); err != nil {
 		t.Errorf("existing on Azure: %v", err)
 	}
 }
 
+// gcsBucketRequest is a bucket the application reaches with identity, the
+// default, as the Kubernetes service account openwork/openwork.
 func gcsBucketRequest() Request {
 	req := gcpRequest()
 	req.Needs = map[string]Need{"files": {Type: ObjectStorage}}
+	req.Application = &Workload{Namespace: "openwork", ServiceAccount: "openwork", Pool: "acme-prod-1234.svc.id.goog"}
 	return req
 }
 
+// gcsKeysRequest is a bucket the application reaches with an HMAC key.
+func gcsKeysRequest() Request {
+	req := gcpRequest()
+	req.Needs = map[string]Need{"files": {Type: ObjectStorage, Access: AccessKeys}}
+	return req
+}
+
+func checkNeedsGolden(t *testing.T, example string, files map[string][]byte) {
+	t.Helper()
+	golden := filepath.Join("testdata", example, mainFile)
+	if os.Getenv("DIFFERENTLY_UPDATE_GOLDEN") != "" {
+		os.MkdirAll(filepath.Dir(golden), 0o755)
+		os.WriteFile(golden, files[mainFile], 0o644)
+		os.WriteFile(filepath.Join(filepath.Dir(golden), backendFile), files[backendFile], 0o644)
+	}
+	if want, _ := os.ReadFile(golden); !bytes.Equal(files[mainFile], want) {
+		t.Errorf("main.tf differs from %s; refresh with DIFFERENTLY_UPDATE_GOLDEN=1", golden)
+	}
+}
+
+// By default the bucket is granted to the stack's one Google service
+// account, which only the application's Kubernetes service account may act
+// as: no key, no HMAC, and the application is told the API to use.
 func TestRenderObjectStorageOnGoogleCloud(t *testing.T) {
 	req := gcsBucketRequest()
+	e := &Engine{CacheDir: t.TempDir()}
+	res, err := e.Resolve(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := res.Needs[0]
+	if n.Product != "Cloud Storage" || n.Access != AccessIdentity || n.Summary != "Cloud Storage bucket, private, encrypted, deleted objects kept 30 days, reached as the stack's service account with no key" {
+		t.Errorf("product %q, access %q, summary %q", n.Product, n.Access, n.Summary)
+	}
+	if len(n.Creates) != 3 || n.Creates[0].Name != "acme-gcp-prod-openwork-files-acme-prod-1234" || n.Creates[2].Type != "google_service_account" || n.Creates[2].Name != gcpApplicationAccount(req) {
+		t.Errorf("creates %+v", n.Creates)
+	}
+	if id := gcpApplicationAccount(req); len(id) < 6 || len(id) > 30 || !regexp.MustCompile(`^[a-z][-a-z0-9]{4,28}[a-z0-9]$`).MatchString(id) {
+		t.Errorf("the service account ID %q is not one", id)
+	}
+	other := gcsBucketRequest()
+	other.Target.Name = "staging"
+	if gcpApplicationAccount(other) == gcpApplicationAccount(req) {
+		t.Error("two targets share the application's service account")
+	}
+
+	_, files, err := e.Render(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkNeedsGolden(t, "objectstorage-gcp-production", files)
+	main := regexp.MustCompile(` +=`).ReplaceAllString(string(files[mainFile]), " =")
+	for _, want := range []string{
+		`name = "acme-gcp-prod-openwork-files-acme-prod-1234"`,
+		`uniform_bucket_level_access = true`,
+		`public_access_prevention = "enforced"`,
+		`retention_duration_seconds = 2592000`,
+		`for_each = toset(["roles/storage.legacyBucketReader", "roles/storage.objectUser"])`,
+		`member = google_service_account.differently_application.member`,
+		`account_id = "` + gcpApplicationAccount(req) + `"`,
+		`role = "roles/iam.workloadIdentityUser"`,
+		`member = "serviceAccount:acme-prod-1234.svc.id.goog[openwork/openwork]"`,
+		`endpoint = "https://storage.googleapis.com"`,
+	} {
+		if !strings.Contains(main, want) {
+			t.Errorf("main.tf lacks %s", want)
+		}
+	}
+	// No key of any kind, and nothing beyond this bucket.
+	for _, never := range []string{`google_storage_hmac_key`, `google_service_account_key`, `user =`, `google_project_iam`, `roles/storage.admin`, `allUsers`, `allAuthenticatedUsers`, `google_org_policy`} {
+		if strings.Contains(main, never) {
+			t.Errorf("main.tf has %s", never)
+		}
+	}
+	// Two buckets share the one account.
+	two := gcsBucketRequest()
+	two.Needs["media"] = Need{Type: ObjectStorage}
+	_, files, err = e.Render(two)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if main := string(files[mainFile]); strings.Count(main, `resource "google_service_account"`) != 1 || strings.Count(main, `resource "google_storage_bucket_iam_member"`) != 2 || strings.Count(main, "= google_service_account.differently_application.member") != 3 {
+		t.Errorf("two buckets:\n%s", main)
+	}
+
+	// The application's Kubernetes service account carries the annotation
+	// that lets it act as the account; with no bucket by identity, nothing.
+	id, ok, err := e.ApplicationIdentity(req)
+	if err != nil || !ok || id.Annotations["iam.gke.io/gcp-service-account"] != gcpApplicationEmail(req) || id.Product != "Workload Identity Federation for GKE" {
+		t.Errorf("identity %+v, %v, %v", id, ok, err)
+	}
+	if _, ok, err := e.ApplicationIdentity(gcsKeysRequest()); ok || err != nil {
+		t.Errorf("a bucket reached with keys gave an identity: %v", err)
+	}
+	// The service account must be named exactly before anything is rendered.
+	for name, a := range map[string]*Workload{
+		"none":       nil,
+		"no pool":    {Namespace: "openwork", ServiceAccount: "openwork"},
+		"a bad name": {Namespace: "openwork", ServiceAccount: "Open Work", Pool: "acme-prod-1234.svc.id.goog"},
+		"a bad pool": {Namespace: "openwork", ServiceAccount: "openwork", Pool: "acme-prod-1234.example.com"},
+	} {
+		bad := gcsBucketRequest()
+		bad.Application = a
+		if _, _, err := e.Render(bad); err == nil {
+			t.Errorf("%s: rendered", name)
+		}
+	}
+
+	c, err := findRecipeFor(ObjectStorage, "gcp", AccessIdentity).connection(map[string]any{"bucket": "b", "region": "europe-west1", "endpoint": "https://storage.googleapis.com"})
+	if err != nil || c.API != APIGCS || c.Bucket != "b" || c.AccessKeyUser != "" {
+		t.Errorf("connection %+v, %v", c, err)
+	}
+}
+
+// With keys, the bucket has a service account of its own, whose HMAC key
+// apply makes.
+func TestRenderObjectStorageOnGoogleCloudWithKeys(t *testing.T) {
+	req := gcsKeysRequest()
 	e := &Engine{CacheDir: t.TempDir()}
 	res, err := e.Resolve(req)
 	if err != nil {
@@ -166,12 +321,12 @@ func TestRenderObjectStorageOnGoogleCloud(t *testing.T) {
 	if len(n.Creates) != 3 || n.Creates[0].Name != "acme-gcp-prod-openwork-files-acme-prod-1234" || n.Creates[1].Name != n.Creates[0].Name || n.Creates[2].Name != "acme-gcp-prod-openwork-files" {
 		t.Errorf("creates %+v", n.Creates)
 	}
-	other := gcsBucketRequest()
+	other := gcsKeysRequest()
 	other.Target.Name = "staging"
 	if gcsBucketName(other, "files") == gcsBucketName(req, "files") || gcpServiceAccountID(other, "files") == gcpServiceAccountID(req, "files") {
 		t.Error("two targets share a bucket or a service account")
 	}
-	long := gcsBucketRequest()
+	long := gcsKeysRequest()
 	long.Stack = "a" + strings.Repeat("b", 38)
 	saID := regexp.MustCompile(`^[a-z]([-a-z0-9]{4,28})[a-z0-9]$`)
 	if got := gcsBucketName(long, "files"); len(got) > 63 {
@@ -187,15 +342,7 @@ func TestRenderObjectStorageOnGoogleCloud(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	golden := filepath.Join("testdata", "objectstorage-gcp-production", mainFile)
-	if os.Getenv("DIFFERENTLY_UPDATE_GOLDEN") != "" {
-		os.MkdirAll(filepath.Dir(golden), 0o755)
-		os.WriteFile(golden, files[mainFile], 0o644)
-		os.WriteFile(filepath.Join(filepath.Dir(golden), backendFile), files[backendFile], 0o644)
-	}
-	if want, _ := os.ReadFile(golden); !bytes.Equal(files[mainFile], want) {
-		t.Errorf("main.tf differs from %s; refresh with DIFFERENTLY_UPDATE_GOLDEN=1", golden)
-	}
+	checkNeedsGolden(t, "objectstorage-gcp-keys", files)
 	main := regexp.MustCompile(` +=`).ReplaceAllString(string(files[mainFile]), " =")
 	for _, want := range []string{
 		`name = "acme-gcp-prod-openwork-files-acme-prod-1234"`,
@@ -229,7 +376,7 @@ func TestRenderObjectStorageOnGoogleCloud(t *testing.T) {
 
 	// A trial keeps nothing it deletes and may be deleted with what it holds.
 	req.Profile = ProfileEvaluation
-	req.Needs["files"] = Need{Type: ObjectStorage, Provider: ProviderManaged}
+	req.Needs["files"] = Need{Type: ObjectStorage, Access: AccessKeys, Provider: ProviderManaged}
 	_, files, err = e.Render(req)
 	if err != nil {
 		t.Fatal(err)
@@ -239,11 +386,11 @@ func TestRenderObjectStorageOnGoogleCloud(t *testing.T) {
 		t.Errorf("the evaluation bucket:\n%s", main)
 	}
 
-	c, err := findRecipe(ObjectStorage, "gcp").connection(map[string]any{"bucket": "b", "region": "europe-west1", "endpoint": "https://storage.googleapis.com", "user": "u@p.iam.gserviceaccount.com"})
-	if err != nil || c.Bucket != "b" || c.Region != "europe-west1" || c.AccessKeyUser != "u@p.iam.gserviceaccount.com" || c.Password != "" {
+	c, err := findRecipeFor(ObjectStorage, "gcp", AccessKeys).connection(map[string]any{"bucket": "b", "region": "europe-west1", "endpoint": "https://storage.googleapis.com", "user": "u@p.iam.gserviceaccount.com"})
+	if err != nil || c.API != APIS3 || c.Bucket != "b" || c.Region != "europe-west1" || c.AccessKeyUser != "u@p.iam.gserviceaccount.com" || c.Password != "" {
 		t.Errorf("connection %+v, %v", c, err)
 	}
-	if _, err := findRecipe(ObjectStorage, "gcp").connection(map[string]any{"bucket": "b", "region": "europe-west1"}); err == nil {
+	if _, err := findRecipeFor(ObjectStorage, "gcp", AccessKeys).connection(map[string]any{"bucket": "b", "region": "europe-west1"}); err == nil {
 		t.Error("outputs without a service account should be refused")
 	}
 }
@@ -305,7 +452,7 @@ func TestObjectStoragePlanApplyAndOutputsOnGoogleCloud(t *testing.T) {
 	put(t, dir, "outputs-after-apply.json", `{"differently_tool": {"value": "tofu"},
  "files": {"value": {"bucket": "acme-gcp-prod-openwork-files-acme-prod-1234", "region": "europe-west1", "endpoint": "https://storage.googleapis.com",
   "user": "acme-gcp-prod-openwork-files@acme-prod-1234.iam.gserviceaccount.com"}}}`)
-	req := gcsBucketRequest()
+	req := gcsKeysRequest()
 	e := &Engine{CacheDir: t.TempDir()}
 	ctx := t.Context()
 
@@ -339,7 +486,46 @@ func TestObjectStoragePlanApplyAndOutputsOnGoogleCloud(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c := out["files"]; c.Endpoint != "https://storage.googleapis.com" || c.Region != "europe-west1" || c.AccessKeyUser != "acme-gcp-prod-openwork-files@acme-prod-1234.iam.gserviceaccount.com" {
+	if c := out["files"]; c.API != APIS3 || c.Endpoint != "https://storage.googleapis.com" || c.Region != "europe-west1" || c.AccessKeyUser != "acme-gcp-prod-openwork-files@acme-prod-1234.iam.gserviceaccount.com" {
+		t.Errorf("connection %+v", c)
+	}
+}
+
+// With identity, the stack's service account is no one need's: it is shown
+// apart from the bucket, and the outputs name no user and no key.
+func TestObjectStoragePlanAndOutputsOnGoogleCloudWithIdentity(t *testing.T) {
+	dir := fake(t, "tofu", "gcloud")
+	put(t, dir, "plan.json", `{"resource_changes": [
+ {"address": "google_storage_bucket.files", "mode": "managed", "type": "google_storage_bucket", "name": "files",
+  "change": {"actions": ["create"], "before": null, "after": {"name": "acme-gcp-prod-openwork-files-acme-prod-1234"}}},
+ {"address": "google_storage_bucket_iam_member.files[\"roles/storage.objectUser\"]", "mode": "managed", "type": "google_storage_bucket_iam_member", "name": "files",
+  "change": {"actions": ["create"], "before": null, "after": {"bucket": "acme-gcp-prod-openwork-files-acme-prod-1234"}}},
+ {"address": "google_service_account.differently_application", "mode": "managed", "type": "google_service_account", "name": "differently_application",
+  "change": {"actions": ["create"], "before": null, "after": {"account_id": "dfy-app-3ab268b2e4a7"}}}
+]}`)
+	put(t, dir, "outputs-after-apply.json", `{"differently_tool": {"value": "tofu"},
+ "files": {"value": {"bucket": "acme-gcp-prod-openwork-files-acme-prod-1234", "region": "europe-west1", "endpoint": "https://storage.googleapis.com"}}}`)
+	req := gcsBucketRequest()
+	e := &Engine{CacheDir: t.TempDir()}
+	plan, err := e.Plan(t.Context(), req, PlanOptions{CreateState: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	roles := map[string]string{}
+	for _, c := range plan.Changes {
+		roles[c.Address] = c.Role
+	}
+	if roles["google_storage_bucket.files"] != "files" || roles["google_service_account.differently_application"] != "" {
+		t.Errorf("roles %v", roles)
+	}
+	if err := e.Apply(t.Context(), req, plan); err != nil {
+		t.Fatal(err)
+	}
+	out, err := e.Outputs(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := out["files"]; c.API != APIGCS || c.Bucket != "acme-gcp-prod-openwork-files-acme-prod-1234" || c.AccessKeyUser != "" {
 		t.Errorf("connection %+v", c)
 	}
 }
@@ -447,13 +633,28 @@ func TestTheUpdaterInTheClusterMakesNoBucketKey(t *testing.T) {
 		}
 	}
 
-	req := withUpdater(gcsBucketRequest())
+	req := withUpdater(gcsKeysRequest())
 	e := &Engine{CacheDir: t.TempDir()}
 	if why := e.UpdaterRefusal(req); !strings.Contains(why, "needs.files is Cloud Storage") || !strings.Contains(why, "storage.hmacKeys.list on the whole project") {
-		t.Errorf("a Cloud Storage bucket: %q", why)
+		t.Errorf("a Cloud Storage bucket reached with keys: %q", why)
 	}
 	if _, _, err := e.RenderUpdater(req); err == nil {
-		t.Error("an updater identity was rendered for a Cloud Storage bucket")
+		t.Error("an updater identity was rendered for a Cloud Storage bucket reached with keys")
+	}
+
+	// With identity there is no key to check, and the updater is given
+	// nothing for the bucket beyond reading the needs' state.
+	req = withUpdater(gcsBucketRequest())
+	if why := e.UpdaterRefusal(req); why != "" {
+		t.Errorf("a Cloud Storage bucket reached with identity: %q", why)
+	}
+	_, files, err := e.RenderUpdater(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	main := string(files[mainFile])
+	if strings.Contains(main, "google_project_iam_custom_role") || strings.Contains(main, "storage.hmacKeys") || !strings.Contains(main, "files: nothing, the application reaches it as its own service account") {
+		t.Errorf("the updater's identity for a bucket reached with identity:\n%s", main)
 	}
 }
 

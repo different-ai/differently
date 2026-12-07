@@ -29,9 +29,17 @@ const (
 )
 
 func init() {
+	declines = append(declines, decline{
+		need:   ObjectStorage,
+		cloud:  "aws",
+		access: AccessIdentity,
+		why:    "Differently does not yet grant an Amazon S3 bucket to the application's identity on AWS (EKS Pod Identity), so it makes no bucket there for an application that reaches it with identity.",
+		fix:    "Deploy the stack to a target on Google Cloud for now. An application that also signs with a key over S3 can say `access: keys` for this need in its chart's stack.yaml: Differently then makes the bucket and an access key kept in the stack's Secret.",
+	})
 	register(&recipe{
-		need:  ObjectStorage,
-		cloud: "aws",
+		access: AccessKeys,
+		need:   ObjectStorage,
+		cloud:  "aws",
 		// A bucket has no version; a description names none.
 		versions: []string{""},
 		product:  "Amazon S3",
@@ -92,7 +100,7 @@ func init() {
 			if bucket == "" || region == "" || endpoint == "" || user == "" {
 				return Connection{}, fmt.Errorf("the bucket's name, region, endpoint or user is missing from the outputs")
 			}
-			return Connection{Bucket: bucket, Region: region, Endpoint: endpoint, AccessKeyUser: user}, nil
+			return Connection{API: APIS3, Bucket: bucket, Region: region, Endpoint: endpoint, AccessKeyUser: user}, nil
 		},
 		restore: "With old versions kept, a deleted or overwritten object is recovered from its earlier version: `aws s3api list-object-versions --bucket NAME --prefix KEY`, then copy the version back or remove the delete marker.",
 	})

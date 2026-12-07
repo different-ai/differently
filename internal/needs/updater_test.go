@@ -10,7 +10,7 @@ import (
 )
 
 func withUpdater(req Request) Request {
-	u := &Updater{Namespace: "openwork", ServiceAccount: "openwork-updater"}
+	u := &Workload{Namespace: "openwork", ServiceAccount: "openwork-updater"}
 	switch req.Target.Cloud {
 	case "aws":
 		u.Cluster = "differently"
@@ -50,7 +50,7 @@ func checkGolden(t *testing.T, example string, files map[string][]byte) {
 func TestUpdaterIdentityOnAWS(t *testing.T) {
 	req := withUpdater(request())
 	req.Needs["cache"] = Need{Type: "redis"}
-	req.Needs["files"] = Need{Type: ObjectStorage}
+	req.Needs["files"] = Need{Type: ObjectStorage, Access: AccessKeys}
 	e := &Engine{CacheDir: t.TempDir()}
 	dir, files, err := e.RenderUpdater(req)
 	if err != nil {
@@ -331,7 +331,7 @@ func TestStatementIDs(t *testing.T) {
 func TestUpdaterScope(t *testing.T) {
 	e := &Engine{}
 	aws := request()
-	aws.Needs["files"] = Need{Type: ObjectStorage}
+	aws.Needs["files"] = Need{Type: ObjectStorage, Access: AccessKeys}
 	s, err := e.UpdaterScope(aws)
 	if err != nil {
 		t.Fatal(err)

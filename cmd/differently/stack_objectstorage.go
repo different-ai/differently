@@ -9,22 +9,25 @@ import (
 	"github.com/different-ai/differently/internal/needs"
 )
 
-// A stack's managed bucket. The recipe creates the bucket and an identity
-// that reaches only it (an IAM user on AWS, a service account on Google
-// Cloud); its access key is made here, when the stack is applied, and kept
-// in the stack's Kubernetes Secret and nowhere else: not in Terraform's
-// state, not in the cache, not in the cloud's secret store. The cloud shows
-// a secret once, so a key the Secret no longer holds is replaced by a new
-// one.
+// A stack's managed bucket. Reached with identity, it is granted to the
+// application's own service account and has no key at all. Reached with
+// keys, the recipe creates the bucket and an identity that reaches only it
+// (an IAM user on AWS, a service account on Google Cloud); its access key
+// is made here, when the stack is applied, and kept in the stack's
+// Kubernetes Secret and nowhere else: not in Terraform's state, not in the
+// cache, not in the cloud's secret store. The cloud shows a secret once, so
+// a key the Secret no longer holds is replaced by a new one.
 
 // bucket is a managed bucket's connection without its key, which bucketKeys
-// fills in.
+// fills in for one reached with keys.
 func (n *stackNeeds) bucket(role string, c needs.Connection) chart.Connection {
-	if n.keyUsers == nil {
-		n.keyUsers = map[string]string{}
+	if c.AccessKeyUser != "" {
+		if n.keyUsers == nil {
+			n.keyUsers = map[string]string{}
+		}
+		n.keyUsers[role] = c.AccessKeyUser
 	}
-	n.keyUsers[role] = c.AccessKeyUser
-	return chart.Connection{Endpoint: c.Endpoint, Bucket: c.Bucket, Region: c.Region}
+	return chart.Connection{API: c.API, Endpoint: c.Endpoint, Bucket: c.Bucket, Region: c.Region}
 }
 
 // bucketProblems says why a managed bucket's key would have nowhere to be
@@ -32,7 +35,7 @@ func (n *stackNeeds) bucket(role string, c needs.Connection) chart.Connection {
 func bucketProblems(dep *chart.Deployment) []string {
 	var problems []string
 	for _, n := range dep.Needs {
-		if n.Type != chart.ObjectStorage || n.How != chart.Managed {
+		if n.Type != chart.ObjectStorage || n.How != chart.Managed || n.Access != chart.AccessKeys {
 			continue
 		}
 		if id, secret := keptKeyNames(dep, n.Name); id.key == "" || secret.key == "" {

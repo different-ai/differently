@@ -89,6 +89,22 @@ whatever the policy says. Every sandbox keeps a record of which pools were
 considered and why it landed where it did. See
 [placement policy](scheduling/placement-policy.md).
 
+### Does an application deployed from its chart get a key to its bucket?
+
+Not by default. A bucket an application declares in its chart is granted
+to the application's own identity on the cloud, and the application
+reaches it with the cloud's client library and short-lived credentials, so
+no key exists to leak or rotate. On Google Cloud that is a service account
+for the stack, which only the application's Kubernetes service account can
+act as (Workload Identity Federation for GKE). An application that can
+only sign with a key over S3 says `access: keys` in its chart, and then the
+key is made when the stack is applied and kept only in the stack's
+Kubernetes Secret, never in Terraform state or a plan. Where it stops: the
+identity way is built on Google Cloud only, against fakes. On AWS it is not
+built yet, so a bucket there needs `access: keys`; on Azure neither is,
+because Blob Storage has no S3 protocol and the identity way is not built.
+See [a bucket](stacks/deploy.md#a-bucket).
+
 ### Is Differently another vendor in the path?
 
 No. It is software you run: Apache-2.0, self-hosted, no telemetry, nothing

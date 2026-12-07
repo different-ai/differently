@@ -35,10 +35,11 @@ import (
 // stacks/<stack>/updater.tfstate, which a person's apply writes and which
 // the updater never reads.
 
-// Updater is the stack's updater in its cluster, which the identity is for.
-type Updater struct {
+// Workload is a Kubernetes service account in the stack's cluster that
+// takes an identity on the cloud: the updater's, or the application's.
+type Workload struct {
 	Namespace      string // the stack's namespace
-	ServiceAccount string // the updater's Kubernetes service account
+	ServiceAccount string // the Kubernetes service account
 	// Cluster is the EKS cluster's name on AWS: the Pod Identity association
 	// is made in it, and the role trusts only it.
 	Cluster string
@@ -243,7 +244,7 @@ func (e *Engine) UpdaterRefusal(req Request) string {
 		if n.Provider != ProviderManaged {
 			continue
 		}
-		r := findRecipe(n.Type, req.Target.Cloud)
+		r := recipeOf(n, req.Target.Cloud)
 		if r.updater == nil {
 			return fmt.Sprintf("needs.%s is %s, and %s", n.Role, r.product, r.noUpdater)
 		}
@@ -258,7 +259,7 @@ func updaterGrants(req Request, res Resolution) (map[string]*grant, error) {
 		if n.Provider != ProviderManaged {
 			continue
 		}
-		r := findRecipe(n.Type, req.Target.Cloud)
+		r := recipeOf(n, req.Target.Cloud)
 		if r.updater == nil {
 			return nil, refuse("Run the updater on a machine of yours instead: `updates.runner: external`.", "needs.%s is %s, and %s.", n.Role, r.product, r.noUpdater)
 		}

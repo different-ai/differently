@@ -29,6 +29,8 @@ type workload struct {
 	Volumes map[string][]string
 	// PullSecrets are the image pull Secrets the pod names.
 	PullSecrets []string
+	// ServiceAccount is the Kubernetes service account the pod runs as.
+	ServiceAccount string
 }
 
 // service reports whether the workload is one people or other services
@@ -144,6 +146,7 @@ func workloads(objects []object) []workload {
 				w.PullSecrets = append(w.PullSecrets, name)
 			}
 		}
+		w.ServiceAccount = asString(spec["serviceAccountName"])
 		out = append(out, w)
 	}
 	return out

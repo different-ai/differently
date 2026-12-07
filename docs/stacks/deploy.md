@@ -253,14 +253,25 @@ like any other; its keys are then written empty and no server is asked.
 
 ## A bucket
 
-A need of type `objectStorage` is a bucket reached over the S3 protocol
-([the contract](chart-contract.md#a-bucket)). The same three ways meet it.
+A need of type `objectStorage` is a bucket
+([the contract](chart-contract.md#a-bucket)). The chart says how the
+application reaches it: with the cloud's own identity, which is the
+default, or with `access: keys`, signing with a key over the S3 protocol.
+That decides how the need can be met:
 
-| How | In the entry | What happens |
+| How | In the entry | Reached with identity | Reached with keys |
+|---|---|---|---|
+| The cloud's own service | `provider: managed`, or nothing with `small` and `production` | Always, in every profile, `evaluation` included: the only way | Below, by cloud |
+| A container in the cluster | `provider: container`, or nothing with the `evaluation` profile | Refused: the container is reached with a key | Differently runs [Versity Gateway](https://github.com/versity/versitygw) 1.11.0 in the stack's namespace: one pod that serves the S3 API over a 10 GiB disk, with one bucket named `<stack>-<need>`. Every request must be signed with its one access key, whose secret half is generated once and kept in the Secret `<stack>-<need>`; a NetworkPolicy lets in pods of the stack's namespace only, on a cluster whose network enforces policies. No backups, no TLS inside the cluster. Refused outside `evaluation`. |
+| One you already have | `existing:` as a mapping, below | Refused: Differently grants its identity only on a bucket it creates | Nothing is created. The two keys are read from your references and written into the Secret. |
+
+What the cloud's own service is:
+
+| Cloud | Reached with identity | Reached with keys |
 |---|---|---|
-| A container in the cluster | `provider: container`, or nothing with the `evaluation` profile | Differently runs [Versity Gateway](https://github.com/versity/versitygw) 1.11.0 in the stack's namespace: one pod that serves the S3 API over a 10 GiB disk, with one bucket named `<stack>-<need>`. Every request must be signed with its one access key, whose secret half is generated once and kept in the Secret `<stack>-<need>`; a NetworkPolicy lets in pods of the stack's namespace only, on a cluster whose network enforces policies. No backups, no TLS inside the cluster. Refused outside `evaluation`. |
-| One you already have | `existing:` as a mapping, below | Nothing is created. The two keys are read from your references and written into the Secret. |
-| The cloud's own service | `provider: managed`, or nothing with `small` and `production` | On AWS, an Amazon S3 bucket and a user that reaches only it. On Google Cloud, a Cloud Storage bucket and a service account that reaches only it, over S3 with an HMAC key. Both below. On Azure `diff` refuses it and says what to use instead. |
+| Google Cloud | A Cloud Storage bucket granted to the stack's Google service account, which the application's Kubernetes service account acts as through Workload Identity Federation for GKE. No key. | A Cloud Storage bucket and a service account that reaches only it, over S3 with an HMAC key. |
+| AWS | Not built yet (EKS Pod Identity): `diff` refuses it and says what to use instead. | An Amazon S3 bucket and an IAM user that reaches only it, with an access key. |
+| Azure | Not built yet (Microsoft Entra Workload ID and a Blob Storage role): `diff` refuses it. | Refused: Azure Blob Storage does not speak S3. |
 
 A bucket you already have is five settings, so `existing` is a mapping here
 and not one reference:
@@ -286,6 +297,45 @@ bucket, the endpoint and the two references. A key you replace where it is
 kept shows in `diff` by the Secret key's name, and `apply` writes it and
 restarts the services.
 
+**On Google Cloud, with identity,** the bucket is the one described below
+for keys, without the service account of its own and without a key. Each
+stack has one Google service account, `dfy-app-` and twelve characters of a
+hash of the installation, the target and the stack, and every bucket the
+stack reaches with identity is granted to it, with the same two roles on
+that bucket only. That service account can be acted as by one member: the
+stack's Kubernetes service account, through the
+`roles/iam.workloadIdentityUser` binding for
+`serviceAccount:PROJECT.svc.id.goog[NAMESPACE/STACK]`. Before Helm runs,
+`apply` makes that Kubernetes service account, named after the stack, with
+the annotation `iam.gke.io/gcp-service-account` naming the Google service
+account, and sets the chart value the description names
+(`serviceAccount.value`) to it. `diff` shows it:
+
+```text
+service account notes: made for the application, acting as dfy-app-0a1b2c3d4e5f@acme-prod.iam.gserviceaccount.com through Workload Identity Federation for GKE; the buckets reached with identity are granted to it, and it holds no key
+```
+
+The chart is given the bucket's name, its region, `api: gcs` and the
+endpoint `https://storage.googleapis.com`. The application reaches the
+bucket with Google's client libraries and Application Default Credentials,
+which the GKE metadata server answers with short-lived tokens, so no key is
+made, written or kept anywhere, and none can leak or need replacing. The
+Google service account may also sign as itself (Service Account Token
+Creator on itself only), so the application can give out signed URLs for
+its buckets through the IAM Credentials API without a key; a signed URL
+reaches only what the service account can. Google recommends granting the
+Kubernetes service account to the bucket directly, as an IAM principal,
+over linking it to a Google service account, and Differently links it
+because such a principal cannot make signed URLs in Cloud Storage. The
+cluster must have Workload Identity Federation for GKE on, as a cluster
+`differently cloud apply` makes does: `diff` reads the cluster's workload
+pool, and for a cluster without one it refuses the stack with the
+`gcloud container clusters update` command that turns it on. The person
+applying needs to create service accounts and set their IAM policy (Service
+Account Admin) besides what Terraform needs for the bucket and its roles.
+The [updater in the cluster](updates.md#a-stack-with-managed-needs) needs
+nothing of such a bucket, so a stack with one updates in the cluster.
+
 **On AWS** the managed bucket is private (public access blocked, ACLs
 disabled), encrypted at rest with S3 managed keys, and refuses a request
 that is not over TLS. Its name carries the installation, the stack, the
@@ -307,7 +357,7 @@ no longer holds the key, or the key was deleted in AWS, `diff` says so and
 The person applying needs `iam:ListAccessKeys`, `iam:CreateAccessKey` and
 `iam:DeleteAccessKey` on that user, besides what Terraform needs.
 
-**On Google Cloud** the managed bucket is a Cloud Storage bucket in the
+**On Google Cloud, with keys,** the managed bucket is a Cloud Storage bucket in the
 target's region, Standard class, with uniform bucket-level access and
 public access prevention enforced, encrypted at rest with Google's key.
 Its name carries the installation, the target, the stack, the need and the
@@ -375,8 +425,13 @@ refuses a stack with a Cloud Storage bucket: seeing whether the key in the
 Secret is still the account's takes `storage.hmacKeys.list`, which Google
 grants on the whole project only, so use `updates.runner: external`.
 
-**On Azure** a managed bucket is refused. Azure Blob Storage does not speak
-the S3 protocol: Microsoft documents its own REST API (and the SDKs and CLI
+**On Azure** a managed bucket is refused either way. Reached with
+identity, it would be a Blob Storage container granted to a managed
+identity that the application's Kubernetes service account acts as through
+Microsoft Entra Workload ID, the pattern the
+[updater](updates.md#a-stack-with-managed-needs) already uses on Azure; it
+is not built yet. Reached with keys, it cannot be built: Azure Blob Storage
+does not speak the S3 protocol: Microsoft documents its own REST API (and the SDKs and CLI
 over it), SFTP and NFS 3.0, authorized with Entra ID, a shared key or a
 SAS, and no S3 endpoint or S3 gateway, generally available or in preview.
 For S3 workloads its documentation describes moving the data (Storage
@@ -387,11 +442,11 @@ gateway decided on 2026-12-02. `diff` says:
 
 ```text
 ! stack/notes
-    needs: stacks.notes.needs.files: Azure Blob Storage does not speak the S3 protocol, and Azure documents no S3 endpoint or gateway for it, so Differently makes no objectStorage bucket on Azure. Use `existing:` with an S3-compatible service you already have: its endpoint, bucket and two key references (Amazon S3, Cloud Storage with an HMAC key, or one you run). To try the application out, the evaluation profile runs one in the cluster (`provider: container`).
+    needs: stacks.notes.needs.files: Azure Blob Storage does not speak the S3 protocol, and Azure documents no S3 endpoint or gateway for it, so Differently makes no bucket on Azure that is reached with a key over S3. Use `existing:` with an S3-compatible service you already have: its endpoint, bucket and two key references (Amazon S3, Cloud Storage with an HMAC key, or one you run). To try the application out, the evaluation profile runs one in the cluster (`provider: container`).
 ```
 
-An application that speaks Azure Blob itself would be better served by a
-storage account directly; the contract has no word for that yet.
+An application that speaks Azure Blob itself will be served by the
+identity recipe on Azure once it is built.
 
 **Differently's own storage.** Differently has storage pools and
 per-project [storage allocations](../guides/storage-allocations.md) of its
@@ -414,8 +469,9 @@ and write the pool's `store` from it (bucket, region, and the key as one
 stored credential), leaving the endpoint out so the pool keeps Amazon's
 own addressing. On Google Cloud the two buckets are alike too (uniform
 access, public access prevention, soft delete), and differ the same way:
-the pool's server signs with its own service account, the recipe's
-application with an HMAC key.
+the pool's server signs with its own service account; the recipe's
+application acts as the stack's service account with identity, or signs
+with an HMAC key with keys.
 
 What the two already share is in `internal/buckets`: the seven days of
 soft delete or old versions a bucket gets when nobody chose, the seven

@@ -123,7 +123,7 @@ func renderFiles(req Request, res Resolution) (map[string][]byte, error) {
 		if n.Provider != ProviderManaged {
 			continue
 		}
-		r := findRecipe(n.Type, req.Target.Cloud)
+		r := recipeOf(n, req.Target.Cloud)
 		for name, pin := range r.providers {
 			providers[name] = pin
 		}
@@ -214,6 +214,14 @@ func renderFiles(req Request, res Resolution) (map[string][]byte, error) {
 		w.blank()
 		w.raw(fmt.Sprintf("# %s: %s\n", c.role, c.need.Summary))
 		c.recipe.render(w, c)
+	}
+	if res.ByIdentity() {
+		if err := checkApplication(req); err != nil {
+			return nil, err
+		}
+		if req.Target.Cloud == "gcp" {
+			renderGCPApplication(w, req)
+		}
 	}
 
 	backend, err := renderBackend(req)

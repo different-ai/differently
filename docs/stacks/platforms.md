@@ -29,6 +29,9 @@ renders into the platform's own resources. The author ships nothing new.
 - **Needs.** MySQL, PostgreSQL, Redis, a bucket, `existing`, `sandboxes`,
   and Cloudflare or Vercel functions are met the same way on every
   platform. They are cloud services or keys, not Kubernetes features.
+  A bucket is granted to the application's own identity on the cloud,
+  which each platform gives in its own way (below); no key is made unless
+  the chart says `access: keys`.
 - **How cloud resources are made.** Terraform or OpenTofu, from a recipe
   Differently ships, with the state in the target's own bucket and the plan
   shown by `differently diff`. A platform's resources are one more recipe
@@ -111,6 +114,7 @@ Job, a ConfigMap, the stack's Secret and one PersistentVolumeClaim.
 | `replicas` | The service's desired count | Minimum instances | Minimum replicas |
 | One PersistentVolumeClaim, ReadWriteMany or used by one pod | EFS | Cloud Storage through its volume mount, or Filestore over NFS | Azure Files |
 | Image pull Secret | Registry credentials in Secrets Manager | An Artifact Registry remote repository in front of the registry | Registry credentials on the app |
+| The application's service account (`serviceAccount.value`) | The task role, which a bucket reached with identity is granted to | The services' runtime service account, which a bucket reached with identity is granted to | A user-assigned managed identity on the apps, with a Blob Storage role on the bucket |
 
 **What stays on a cluster.** Anything else makes the chart cluster-only,
 and `chart check` names the object: StatefulSet, DaemonSet, a custom
@@ -347,7 +351,8 @@ breaker's rollback off when a migration cannot be undone.
 | Cloud Run | Cloud Run | Not built |
 | Container Apps | Container Apps | Not built |
 | Needs on a container service's network, trials on managed tiers | Needs | Not built |
-| A bucket on Google Cloud; on Azure, a refusal | Buckets | Built against fakes: Cloud Storage reached over S3 with an HMAC key. Azure Blob Storage has no S3 protocol, so a managed bucket is refused there ([a bucket](deploy.md#a-bucket)) |
+| A bucket reached with the cloud's identity on Google Cloud, keys as the opt-in | Buckets | Built against fakes, on a GKE cluster: a Cloud Storage bucket granted to the stack's Google service account, which the application's Kubernetes service account acts as through Workload Identity Federation for GKE, with no key. With `access: keys`, Cloud Storage over S3 with an HMAC key. On AWS a bucket reached with identity is refused until it is built; keys work. On Azure both are refused: identity is not built, and Blob Storage has no S3 protocol ([a bucket](deploy.md#a-bucket)) |
+| A bucket reached with identity on AWS (EKS Pod Identity) and Azure (Microsoft Entra Workload ID and a Blob Storage role) | Buckets on AWS and Azure | Not built |
 | The console: where a project runs, estimates, health, practice mode | Console | Not built |
 | The updater as the platform's scheduled job | Updater | Not built |
 | A run on a real account | Verification | Not run on any cloud |

@@ -234,6 +234,9 @@ type Deployment struct {
 	// PullSecret is the name of the image pull Secret written for a stack
 	// with a registry sign-in, "" when it has none.
 	PullSecret string `json:"pullSecret,omitempty"`
+	// ServiceAccount is the name of the Kubernetes service account written
+	// before Helm runs, "" when the description names none.
+	ServiceAccount string `json:"serviceAccount,omitempty"`
 	// IngressClass is the IngressClass the application's Ingress names,
 	// "" when the chart describes no ingress or the stack has no address.
 	// The cluster must have it.
@@ -262,6 +265,8 @@ type NeedUse struct {
 	Type    string `json:"type"`
 	Version string `json:"version,omitempty"`
 	How     string `json:"how"`
+	// Access is how the application reaches a bucket: identity or keys.
+	Access string `json:"access,omitempty"`
 	// Existing is the credential reference when How is existing.
 	Existing string `json:"existing,omitempty"`
 	// Bucket is the customer's own bucket when How is existing and the need
@@ -417,7 +422,7 @@ func (d *Description) Plan(name string, s Stack) *Deployment {
 	for _, n := range sortedKeys(eff.Needs) {
 		def := eff.Needs[n]
 		ask, asked := s.Needs[n]
-		use := NeedUse{Name: n, Type: def.Type, Version: def.Version, Settings: ask}
+		use := NeedUse{Name: n, Type: def.Type, Version: def.Version, Access: def.AccessOf(), Settings: ask}
 		if !IsEdgeNeed(def.Type) && (ask.Cloudflare != nil || ask.Vercel != nil) {
 			bad("needs.%s: cloudflare and vercel settings belong to an edge need", n)
 		}
@@ -449,6 +454,9 @@ func (d *Description) Plan(name string, s Stack) *Deployment {
 			if u, err := url.Parse(ask.URL); ask.URL != "" && (err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "") {
 				bad("needs.%s.url: give the address the application's pods reach this installation at, such as https://differently.acme.com", n)
 			}
+		case use.Access == AccessIdentity && (ask.Existing != "" || ask.Bucket != nil):
+			use.How = Existing
+			bad("needs.%s: the application reaches this bucket with the cloud's identity, and Differently grants that only on a bucket it creates; an existing bucket is reached with a key over S3, which the chart's description does not take (access: keys). Leave existing out for a managed bucket", n)
 		case ask.Existing != "" || ask.Bucket != nil:
 			use.How, use.Existing, use.Bucket = Existing, ask.Existing, ask.Bucket
 			if ask.Provider != "" {
@@ -473,13 +481,19 @@ func (d *Description) Plan(name string, s Stack) *Deployment {
 			use.How = ask.Provider
 			if use.How == "" {
 				use.How = Managed
-				if s.Profile == "evaluation" {
+				// A bucket reached with the cloud's identity is the cloud's
+				// own in every profile: the one in the cluster has no identity
+				// to grant, and an idle bucket costs next to nothing.
+				if s.Profile == "evaluation" && use.Access != AccessIdentity {
 					use.How = Container
 				}
 			}
 			switch use.How {
 			case Managed:
 			case Container:
+				if use.Access == AccessIdentity {
+					bad("needs.%s: the application reaches this bucket with the cloud's identity, and the bucket in the cluster is reached with a key over S3, which the chart's description does not take (access: keys). Use provider: managed", n)
+				}
 				if (databaseTypes[def.Type] || def.Type == ObjectStorage) && s.Profile != "evaluation" {
 					bad("needs.%s: a %s container is for the evaluation profile only: it has no backups and its data lives on one node. Use provider: managed, or existing", n, def.Type)
 				}
@@ -543,6 +557,12 @@ func (d *Description) Plan(name string, s Stack) *Deployment {
 		for _, path := range eff.Secrets[id].paths() {
 			own[path] = "the name of the Secret " + name + "-" + id
 		}
+	}
+	if d.ServiceAccount != nil {
+		p.ServiceAccount = name
+	}
+	for _, path := range d.ServiceAccount.paths() {
+		own[path] = "the application's service account"
 	}
 	// How the application is reached: the same on every cluster.
 	ingress := map[string]any{}
@@ -635,6 +655,9 @@ func (d *Description) Plan(name string, s Stack) *Deployment {
 		for _, path := range eff.Secrets[id].paths() {
 			values[path] = ValueUse{Path: path, Value: name + "-" + id, From: "Differently"}
 		}
+	}
+	for _, path := range d.ServiceAccount.paths() {
+		values[path] = ValueUse{Path: path, Value: p.ServiceAccount, From: "Differently"}
 	}
 	for _, path := range sortedKeys(ingress) {
 		values[path] = ValueUse{Path: path, Value: ingress[path], From: "Differently"}
@@ -774,11 +797,12 @@ type Connection struct {
 	// What a sandboxes need hands out instead.
 	Key, Organization, Project, Template string
 
-	// What an objectStorage need hands out instead: where the S3 API
-	// answers, the bucket, and the two keys of a credential for it.
-	Endpoint, Bucket, Region string
-	PathStyle                bool
-	AccessKey, SecretKey     string
+	// What an objectStorage need hands out instead: the API it is reached
+	// with, where that answers, the bucket, and for one reached with a key
+	// the two halves of it.
+	API, Endpoint, Bucket, Region string
+	PathStyle                     bool
+	AccessKey, SecretKey          string
 }
 
 // ParseConnection reads a connection URL such as

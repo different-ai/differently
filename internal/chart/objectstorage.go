@@ -10,16 +10,50 @@ import (
 	"strings"
 )
 
-// ObjectStorage is the need type for a bucket reached over the S3 protocol:
-// Amazon S3 itself, or anything that speaks it.
+// ObjectStorage is the need type for a bucket. The application reaches it
+// with the cloud's own API and identity, or over the S3 protocol with a key
+// (Need.Access).
 const ObjectStorage = "objectStorage"
 
-// What an objectStorage need hands out. It has no single URL: an S3 client
-// is configured with these, one by one. The two keys are the credential and
-// go in the Secret only.
-var objectStorageFields = map[string]bool{"endpoint": true, "bucket": true, "region": true, "pathStyle": true, "accessKey": true, "secretKey": true}
+// How the application reaches a bucket.
+const (
+	// AccessIdentity: with the cloud's own API, as the application's
+	// Kubernetes service account, which the cloud grants the bucket to.
+	// No key exists. The default.
+	AccessIdentity = "identity"
+	// AccessKeys: over S3, signing with an access key Differently makes or
+	// the person installing gives.
+	AccessKeys = "keys"
+)
 
-const objectStorageFieldNames = "endpoint, bucket, region, pathStyle, accessKey or secretKey"
+// AccessOf is how the application reaches the need: identity unless the
+// description says keys, and "" for a need that is not a bucket.
+func (n Need) AccessOf() string {
+	switch {
+	case n.Type != ObjectStorage:
+		return ""
+	case n.Access == "":
+		return AccessIdentity
+	}
+	return n.Access
+}
+
+// The APIs a bucket is reached with, as its connection's api field gives
+// them, so that an application that knows several picks the right client.
+const (
+	APIS3  = "s3"  // the S3 protocol: Amazon S3, or a service that speaks it
+	APIGCS = "gcs" // Cloud Storage's own JSON API, with Google's client libraries
+)
+
+// What an objectStorage need hands out. It has no single URL: a client is
+// configured with these, one by one. The two keys are the credential and go
+// in the Secret only.
+var objectStorageFields = map[string]bool{"api": true, "endpoint": true, "bucket": true, "region": true, "pathStyle": true, "accessKey": true, "secretKey": true}
+
+// keyFields are what only a bucket reached with a key gives.
+var keyFields = map[string]bool{"pathStyle": true, "accessKey": true, "secretKey": true}
+
+const objectStorageFieldNames = "api, endpoint, bucket, region, pathStyle, accessKey or secretKey"
 
 // DefaultRegion is the region given when a bucket has none of its own: an
 // S3 client signs with some region, and a server that has none accepts this.
@@ -101,7 +135,7 @@ func (b Bucket) References() map[string]string {
 // Connection reads the two keys and returns what the application is handed.
 // An error names the field and the reference, never a value.
 func (b Bucket) Connection(read func(ref string) (string, error)) (Connection, error) {
-	c := Connection{Endpoint: strings.TrimRight(b.Endpoint, "/"), Bucket: b.Bucket, Region: b.Region, PathStyle: b.PathStyle}
+	c := Connection{API: APIS3, Endpoint: strings.TrimRight(b.Endpoint, "/"), Bucket: b.Bucket, Region: b.Region, PathStyle: b.PathStyle}
 	if c.Region == "" {
 		c.Region = DefaultRegion
 	}
@@ -124,6 +158,8 @@ func (b Bucket) Connection(read func(ref string) (string, error)) (Connection, e
 // objectStorageField returns one part of a bucket's connection.
 func (c Connection) objectStorageField(name string) (string, bool) {
 	switch name {
+	case "api":
+		return c.API, true
 	case "endpoint":
 		return c.Endpoint, true
 	case "bucket":

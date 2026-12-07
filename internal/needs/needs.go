@@ -85,6 +85,9 @@ type Need struct {
 	Provider string // managed, container, or "" for the profile's default
 	Existing string // a credential reference; excludes Provider and Overrides
 	Database string // the database to create (mysql); default: the stack's name
+	// Access is how the application reaches a bucket: AccessIdentity (the
+	// default) or AccessKeys. "" for a need that is not a bucket.
+	Access string
 	// Overrides are the recipe's named overrides, as read from YAML.
 	Overrides map[string]any
 }
@@ -98,9 +101,13 @@ type Request struct {
 	Target       Target
 	Network      Network
 	Needs        map[string]Need // keyed by role: database, cache
+	// Application is the application's Kubernetes service account in its
+	// cluster, which a bucket reached with identity is granted to. It is
+	// part of the needs' own files.
+	Application *Workload
 	// Updater is the stack's updater in its cluster, when it gets a cloud
 	// identity (PlanUpdater). It is no part of the needs' own files.
-	Updater *Updater
+	Updater *Workload
 }
 
 // Engine renders, plans and applies the needs of a stack. The zero value
@@ -164,6 +171,7 @@ type ResolvedNeed struct {
 	Version  string
 	Provider string // managed, container or existing
 	Existing string // the reference, when Provider is existing
+	Access   string // for a bucket: identity or keys
 
 	// The rest is set for managed needs.
 	Product      string

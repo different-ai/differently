@@ -402,6 +402,9 @@ func checkNeedChange(d consoleStackDescription, c stackChange) ([]stackChange, e
 		if c.Value == nil {
 			return []stackChange{{c.Path, nil}}, nil
 		}
+		if need.Access == chart.AccessIdentity {
+			return nil, errors.New("The application reaches this bucket with the cloud's identity, which Differently grants only on a bucket it creates")
+		}
 		if need.Type == chart.ObjectStorage {
 			// The stack decoder accepts exactly the same mapping in the file.
 			raw, err := json.Marshal(map[string]any{"existing": c.Value})

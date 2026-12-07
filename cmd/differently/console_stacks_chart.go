@@ -255,7 +255,9 @@ func needView(f *consoleStackFile, e consoleStackEntry, d *chart.Description, de
 		}
 	default:
 		v.Providers = []string{chart.Managed}
-		if chart.CanRunInCluster(n.Type) {
+		// A bucket reached with the cloud's identity is one Differently
+		// creates and grants: no container, and none already run.
+		if v.Access = def.AccessOf(); chart.CanRunInCluster(n.Type) && v.Access != chart.AccessIdentity {
 			v.Providers = append(v.Providers, chart.Container)
 		}
 		// The profile's own choice: what the planner answers for this need

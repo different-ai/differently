@@ -43,29 +43,48 @@ All notable changes are recorded here. The format follows
   the updater image with the cloud's CLI (`<version>-aws`, `-gcp`,
   `-azure`). A Memorystore cache on Google Cloud is still refused
   ([guide](docs/stacks/updates.md#a-stack-with-managed-needs)).
-- A managed bucket on Google Cloud. An `objectStorage` need on a Google Cloud
-  target, with the `small` or `production` profile or `provider: managed`, is
+- A bucket on Google Cloud that the application reaches with its own
+  identity, and no key. An `objectStorage` need on a Google Cloud target is
   a private Cloud Storage bucket (uniform bucket-level access, public access
-  prevention) and a service account that reaches only it. Applications reach
-  it over S3 at `https://storage.googleapis.com`, signing with the bucket's
-  region. `apply` makes the service account's HMAC key with `gcloud storage
-  hmac create` and keeps it in the stack's Secret only, never in Terraform's
-  state. `backupDays` is Cloud Storage's soft delete (0, or 7 to 90 days),
-  which also keeps a deleted bucket; `deletionProtection` keeps a bucket that
-  holds objects. The updater in the cluster refuses such a stack, because
-  listing a service account's HMAC keys is a permission on the whole
-  project; `runner: external` updates it. Tested against fakes; the files
-  pass `validate` with OpenTofu and Terraform, and no bucket was created
+  prevention) granted to the stack's Google service account, which only the
+  application's Kubernetes service account may act as, through Workload
+  Identity Federation for GKE. `apply` makes that Kubernetes service
+  account, named after the stack, with the `iam.gke.io/gcp-service-account`
+  annotation, and gives the chart the bucket's name. The service account may
+  sign as itself, so the application can give out signed URLs without a
+  key. `diff` reads the cluster's workload pool and says how to turn it on
+  when it is off. The updater in the cluster needs nothing of such a bucket.
+  With `access: keys`, the bucket has a service account of its own and is
+  reached over S3 at `https://storage.googleapis.com` with an HMAC key that
+  `apply` makes with `gcloud storage hmac create` and keeps in the stack's
+  Secret only, never in Terraform's state; the updater in the cluster
+  refuses that one, because listing HMAC keys is a permission on the whole
+  project. `backupDays` is Cloud Storage's soft delete (0, or 7 to 90 days),
+  which also keeps a deleted bucket; `deletionProtection` keeps a bucket
+  that holds objects. Tested against fakes; the files pass `validate` with
+  OpenTofu and Terraform, and no bucket was created
   ([guide](docs/stacks/deploy.md#a-bucket)).
+- `serviceAccount.value` in a chart's `stack.yaml` names the chart value of
+  the Kubernetes service account the application's pods run as; `chart
+  check` asks that some pod run as it.
 
 ### Changed
 
-- A managed bucket on Azure is refused, with what to do instead. Azure Blob
-  Storage does not speak the S3 protocol and Azure documents no S3 endpoint
-  for it, so `differently diff` says to use `existing:` with an S3-compatible
-  service, or the evaluation profile's container. It used to say there was no
-  recipe yet, and the docs planned an S3 gateway in the cluster, which is no
-  longer planned.
+- An application reaches its bucket with the cloud's identity by default.
+  An `objectStorage` need is now granted to the application's identity, and
+  its description must name `serviceAccount.value`; an application that can
+  only sign with a key over S3 says `access: keys`, and only then is given
+  `pathStyle`, `accessKey` and `secretKey`. A bucket reached with identity
+  is always one Differently creates, in every profile. Every bucket
+  connection also gives `api` (`gcs` or `s3`). On AWS, a bucket reached with
+  identity (EKS Pod Identity) is refused until it is built; `access: keys`
+  gives the S3 bucket and its user as before.
+- A managed bucket on Azure is refused, with what to do instead. Reached
+  with keys, Azure Blob Storage does not speak the S3 protocol and Azure
+  documents no S3 endpoint for it, so `differently diff` says to use
+  `existing:` with an S3-compatible service, or the evaluation profile's
+  container; the docs no longer plan an S3 gateway in the cluster. Reached
+  with identity (Microsoft Entra Workload ID), it is not built yet.
 - A stack's bucket and the server's workspace storage read the same rules from
   one place: seven days of soft delete or old versions when nobody chose,
   unfinished uploads removed after seven days, Cloud Storage's soft delete

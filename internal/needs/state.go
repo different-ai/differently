@@ -253,7 +253,7 @@ func (e *Engine) registerAzureProviders(ctx context.Context, req Request) error 
 		if n.Provider != ProviderManaged {
 			continue
 		}
-		for _, namespace := range findRecipe(n.Type, req.Target.Cloud).registrations {
+		for _, namespace := range recipeOf(n, req.Target.Cloud).registrations {
 			if seen[namespace] {
 				continue
 			}
@@ -280,7 +280,7 @@ func (e *Engine) enableGoogleServices(ctx context.Context, req Request) error {
 		if n.Provider != ProviderManaged {
 			continue
 		}
-		for _, s := range findRecipe(n.Type, req.Target.Cloud).services {
+		for _, s := range recipeOf(n, req.Target.Cloud).services {
 			if !seen[s] {
 				seen[s] = true
 				services = append(services, s)

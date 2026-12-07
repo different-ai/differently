@@ -212,7 +212,7 @@ update:
 | `secret.value` | The chart value that takes the name of an existing Secret. |
 | `secret.keys` | Each key the chart reads from that Secret, and where it comes from. |
 | `secrets.<name>` | Another Secret the chart reads, written as `STACK-NAME`: `value` is the chart value that takes its name, `also` lists more chart values that take the same name, and `keys` are its keys, in the same forms as `secret.keys`. The name is lower-case, at most 20 characters, and not `pull`, `tls` or a need's name, which Differently uses itself. |
-| `needs.<name>` | Something the application needs: `type` is `mysql`, `postgres`, `redis`, `objectStorage`, `sandboxes`, `cloudflareWorker` or `vercelFunction`; `version` is the one it is tested with; `optional: true` when it runs without; `bundled.value` when the chart can run its own. A `sandboxes` need is met by the Differently installation that deploys the chart: [what it gives](#a-sandboxes-need). |
+| `needs.<name>` | Something the application needs: `type` is `mysql`, `postgres`, `redis`, `objectStorage`, `sandboxes`, `cloudflareWorker` or `vercelFunction`; `version` is the one it is tested with; `optional: true` when it runs without; `bundled.value` when the chart can run its own. An `objectStorage` need says `access: keys` when the application signs with a key over S3; it is reached with the cloud's identity otherwise ([a bucket](#a-bucket)). A `sandboxes` need is met by the Differently installation that deploys the chart: [what it gives](#a-sandboxes-need). |
 | `inputs.<name>` | What the person installing must say, with the `description` they will read. `example` is what the check renders with. |
 | `addresses.<name>` | A public name the application answers on. The first has no `subdomain`. |
 | `values` | Chart values by dotted path, set as written or from one of the forms below. |
@@ -220,6 +220,7 @@ update:
 | `parts.<name>` | An optional piece: its own `values`, `keys` (added to the main Secret), `secrets`, `needs`, `inputs` and `addresses`, and the parts it `requires`. |
 | `ingress.class` | The chart value that takes the IngressClass name. With `ingress.annotations` (a map) and `ingress.tls` (the Ingress's `tls` list), it lets Differently give every application the cluster's own way in and a certificate. Left out by a chart nobody reaches from outside. |
 | `pullSecrets.value` | The chart value that takes the image pull Secrets, as Kubernetes writes the list: `[{name: NAME}]`. Left out by a chart whose images are public. |
+| `serviceAccount.value` | The chart value that takes the name of the Kubernetes service account the application's pods run as; `also` lists more chart values that take the same name. Differently makes that service account, named after the stack, and gives it the cloud identity a bucket is granted to ([a bucket](#a-bucket)). Required by a bucket reached with identity; left out otherwise. |
 | `update.from` | The oldest installed version that may update to this chart, as `">=1.0.0"`. |
 | `update.migration.rolling` | `true` when the previous version's code works on the migrated schema, so old and new pods may serve side by side. |
 | `update.migration.reversible` | `true` when the migration can be undone without restoring a snapshot. |
@@ -236,7 +237,7 @@ A chart value or a Secret key comes from one of these:
 | `{need: NAME}` | The need's whole connection, as a URL. | `secret.keys` |
 | `{need: NAME, tlsQuery: sslaccept=accept_invalid_certs}` | The URL of a `mysql` or `postgres` need, with this query added when the connection requires TLS: how the application's driver is told to use it, since each spells it differently. A URL that already names one of its keys, as an existing database may, is written as it is. | `secret.keys` |
 | `{need: NAME, field: host}` | One part of it: `host`, `port`, `database`, `tls` in `values`; `username`, `password`, `url`, `caCertificate` in `secret.keys` only, because they are or carry a secret. `caCertificate` is the authority that signs the server's certificate when no default trust store holds it (Amazon RDS, Memorystore); a need with none of its own writes the key empty. | both |
-| `{need: NAME, field: bucket}` | For an `objectStorage` need, a bucket that speaks the S3 protocol: `endpoint`, `bucket`, `region`, `pathStyle` in `values` or `secret.keys`; `accessKey`, `secretKey` in `secret.keys` only. It has no single URL, so a field is always named. | both |
+| `{need: NAME, field: bucket}` | For an `objectStorage` need: `api`, `endpoint`, `bucket`, `region` in `values` or `secret.keys`; with `access: keys`, also `pathStyle`, and `accessKey`, `secretKey` in `secret.keys` only. It has no single URL, so a field is always named. | both |
 | `{need: NAME, field: key}` | For a `sandboxes` need: `key` in a Secret's keys only; `url`, `organization`, `project` and `template` in `values` or a Secret. A field is always named. | both |
 | `{generate: 32-bytes, rotate: restart}` | A random value made once. `rotate: restart` means it is safe to replace and the pods restart; `rotate: never` means replacing it loses data, so nothing ever will. `differently apply` acts on it: a `restart` key taken out of the Secret is made again and the pods restart; a `never` key that is gone is not made again, and the stack is refused until it is put back ([replacing a generated value](deploy.md#replacing-a-generated-value)). | `secret.keys` |
 | nothing, or `{optional: true}` | The person installing supplies the key, as a credential reference under their stack's `secrets`; with `optional`, the application runs without it. | `secret.keys` |
@@ -247,14 +248,44 @@ A `cloudflareWorker` or `vercelFunction` gives the application one HTTP endpoint
 
 ### A bucket
 
-An application that keeps files in S3-compatible storage declares a need of
-type `objectStorage`. An S3 client is configured with several settings and
-not with one URL, so this need has no `{need: NAME}` form: each setting is a
-field.
+An application that keeps files in a bucket declares a need of type
+`objectStorage`. By default it reaches the bucket with the cloud's own
+identity: Differently creates the bucket, grants it to the application's
+Kubernetes service account, and gives the chart the bucket's name. No key
+exists anywhere. The application uses the cloud's client library, which
+takes short-lived credentials from the cluster, so the description names the
+chart value of that service account:
+
+```yaml
+serviceAccount:
+  value: serviceAccount.name
+
+needs:
+  files: {type: objectStorage}
+
+values:
+  storage.bucket: {need: files, field: bucket}
+```
+
+Some pod of the chart must run as that service account (`serviceAccountName`
+set from the value), or none could reach the bucket. Differently makes the
+service account itself, named after the stack, so the chart must not make
+one of the same name. On Google Cloud the service account acts as the
+stack's own Google service account through Workload Identity Federation for
+GKE, and the application reaches Cloud Storage with Google's client
+libraries ([on Google Cloud](deploy.md#a-bucket)). A bucket reached this way
+is always one Differently creates, in every profile: a bucket you already
+have, or the container for trying the application out, gives no identity to
+grant.
+
+An application that can only sign with a key over the S3 protocol says so
+with `access: keys`, and takes the endpoint, the addressing style and the
+key as well. An S3 client is configured with several settings and not with
+one URL, so each setting is a field:
 
 ```yaml
 needs:
-  files: {type: objectStorage}
+  files: {type: objectStorage, access: keys}
 
 secret:
   keys:
@@ -270,22 +301,27 @@ values:
 
 | Field | Gives | Where |
 |---|---|---|
-| `endpoint` | Where the S3 API answers, such as `https://s3.eu-west-1.amazonaws.com`, or `https://storage.googleapis.com` for Cloud Storage. | both |
+| `api` | How the bucket is reached: `gcs` for Cloud Storage's own API with the cloud's identity, `s3` for the S3 protocol. | both |
+| `endpoint` | Where that API answers, such as `https://s3.eu-west-1.amazonaws.com`, or `https://storage.googleapis.com` for Cloud Storage. | both |
 | `bucket` | The bucket's name. | both |
-| `region` | The region to sign requests with: the bucket's own on Amazon S3 and Cloud Storage, `us-east-1` for a service that has none. | both |
-| `pathStyle` | `true` when the bucket is addressed as `endpoint/bucket` and not as `bucket.endpoint`: most services that are not Amazon S3, and the container Differently runs. | both |
-| `accessKey`, `secretKey` | The credential for that bucket. | `secret.keys` only |
+| `region` | The bucket's region; with keys, the region to sign requests with: the bucket's own on Amazon S3 and Cloud Storage, `us-east-1` for a service that has none. | both |
+| `pathStyle` | With keys: `true` when the bucket is addressed as `endpoint/bucket` and not as `bucket.endpoint`: most services that are not Amazon S3, and the container Differently runs. | both |
+| `accessKey`, `secretKey` | With keys: the credential for that bucket. | `secret.keys` only |
 
-The application must take all of them from its configuration: an endpoint
-other than Amazon's, and path-style addressing, are what make it work with
-an S3-compatible service as well as with Amazon S3. A need that the cloud's
-own service meets (Amazon S3 on AWS, Cloud Storage over its S3-compatible
-XML API on Google Cloud) keeps its key in the Secret, so both `accessKey`
-and `secretKey` must go to Secret keys. The contract is the S3 protocol.
-Azure Blob Storage does not speak it, so on Azure the need is met by a
-bucket you already have or, for trying the application out, the container;
-an application that speaks only Azure Blob Storage's own protocol cannot
-declare its storage this way ([on Azure](deploy.md#a-bucket)).
+With keys, the application must take all of them from its configuration: an
+endpoint other than Amazon's, and path-style addressing, are what make it
+work with an S3-compatible service as well as with Amazon S3. A bucket the
+cloud's own service gives (Amazon S3 on AWS, Cloud Storage over its
+S3-compatible XML API on Google Cloud) keeps its key in the Secret, so both
+`accessKey` and `secretKey` must go to Secret keys. Azure Blob Storage does
+not speak the S3 protocol, so on Azure a bucket reached with keys is one you
+already have or, for trying the application out, the container
+([on Azure](deploy.md#a-bucket)).
+
+Which clouds give which today: on Google Cloud, both. On AWS, keys; a bucket
+reached with identity (EKS Pod Identity) is not built yet. On Azure, neither
+from Azure's own storage yet: identity (Microsoft Entra Workload ID and a
+Blob Storage role) is not built, and keys need a bucket you already have.
 
 ### A sandboxes need
 
@@ -328,7 +364,7 @@ policies decide it. A stack never widens where work may run.
 
 **How it is checked.** The file must read, with no field it does not know.
 Every reference must name something the file declares, a need must have a
-key that takes its connection (for a `sandboxes` need, its `key`), an application with a database must say
+key that takes its connection (for a `sandboxes` need, its `key`; for a bucket, its `bucket`), a bucket reached with identity needs `serviceAccount.value` and takes no key, an application with a database must say
 `rolling` and `reversible`, `update.from` must not be newer than the
 chart, and `update.feed` and `update.keys` come together, with an HTTPS
 address and keys that read. Then each input and address is set to a made-up value, and the check
@@ -346,6 +382,13 @@ When the file names `pullSecrets.value`, the chart is rendered with a
 made-up image pull Secret and **every pod must carry it**, the migration
 Job and any other hook or test included. A pod without it cannot pull from
 a private registry, and the install stops at that pod.
+
+When the file names `serviceAccount.value`, the chart is rendered with a
+made-up service account name, and **some pod must run as it**. The check
+cannot see which pod reaches the bucket, so it does not ask that every pod
+run as it, nor that the one that does is the one that reads the files; and
+it cannot see whether the application uses the cloud's client library,
+which is what takes the identity.
 
 Both `rolling` and `reversible` must be stated because the careful answer
 differs by application and a wrong guess loses data. When you do not know,

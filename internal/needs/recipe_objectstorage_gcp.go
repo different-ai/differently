@@ -2,6 +2,8 @@ package needs
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -10,21 +12,33 @@ import (
 	"github.com/different-ai/differently/internal/buckets"
 )
 
-// Object storage on Google Cloud: one Cloud Storage bucket and one service
-// account that can reach that bucket and nothing else. S3 clients reach it
-// through Cloud Storage's XML API, which answers the S3 protocol for a
-// service account's HMAC key at https://storage.googleapis.com.
+// Object storage on Google Cloud: one Cloud Storage bucket, in one of two
+// recipes by how the application reaches it.
+//
+// With identity (the default), the bucket is granted to the stack's one
+// Google service account, and Workload Identity Federation for GKE lets the
+// application's Kubernetes service account, and no other, act as it. The
+// application reaches the bucket with Google's client libraries and
+// Application Default Credentials, which the GKE metadata server answers
+// with short-lived tokens: no key exists anywhere. The Kubernetes service
+// account carries the iam.gke.io/gcp-service-account annotation, which the
+// caller writes (ApplicationIdentity).
+//
+// With keys, the bucket has a service account of its own and S3 clients
+// reach it through Cloud Storage's XML API, which answers the S3 protocol
+// for that account's HMAC key at https://storage.googleapis.com. The HMAC
+// key is not a Terraform resource: `google_storage_hmac_key` keeps the
+// secret in state, and so in every later plan file. The key is made by
+// `gcloud storage hmac create` when the stack is applied
+// (Engine.NewAccessKey) and handed straight to the caller, who puts it in
+// the stack's Kubernetes Secret: that is the only place it is kept.
 //
 // Reviewed 2026-12-07 against the Cloud Storage documentation (HMAC keys,
 // simple migration from Amazon S3, request endpoints, soft delete, Object
-// Versioning, bucket naming, IAM roles and the XML API's permissions) and
-// hashicorp/google 7.x. Not applied on a real account.
-//
-// The HMAC key is not a Terraform resource: `google_storage_hmac_key` keeps
-// the secret in state, and so in every later plan file. The key is made by
-// `gcloud storage hmac create` when the stack is applied (Engine.NewAccessKey)
-// and handed straight to the caller, who puts it in the stack's Kubernetes
-// Secret: that is the only place it is kept.
+// Versioning, bucket naming, IAM roles and the XML API's permissions), the
+// GKE documentation on Workload Identity Federation (linking a Kubernetes
+// service account to a Google service account) and hashicorp/google 7.x.
+// Not applied on a real account.
 //
 // The AWS recipe's settings mean, here:
 //   - backupDays is soft delete, which Google recommends over Object
@@ -38,8 +52,9 @@ import (
 //
 // Cloud Storage has no setting on one bucket that refuses plain HTTP: only
 // the organization policy constraints/storage.secureHttpTransport does, for
-// every bucket of a project, folder or organization. The recipe hands out
-// the HTTPS endpoint and sets no policy, which is not one stack's to change.
+// every bucket of a project, folder or organization. Google's client
+// libraries use HTTPS; the S3 endpoint handed out is HTTPS; the recipe sets
+// no policy, which is not one stack's to change.
 //
 // Unverified, each needing a first real run: the JSON `gcloud storage hmac
 // create --format=json` prints (read as the API's HmacKey resource, `secret`
@@ -48,7 +63,7 @@ import (
 // policy forbids HMAC keys.
 
 const (
-	// gcsEndpoint is where Cloud Storage's XML API answers.
+	// gcsEndpoint is where Cloud Storage's XML and JSON APIs answer.
 	gcsEndpoint = "https://storage.googleapis.com"
 
 	gcsBucketNameLimit = 63
@@ -56,18 +71,23 @@ const (
 	gcpServiceAccountLimit = 30
 
 	// gcsBucketReaderRole adds storage.buckets.get: S3 clients send HEAD
-	// Bucket and GET Bucket ?location before they start, which
-	// GCSObjectRole does not allow. It grants nothing else that writes.
+	// Bucket and GET Bucket ?location before they start, and a client
+	// library's bucket.exists() reads it too, which GCSObjectRole does not
+	// allow. It grants nothing else that writes.
 	gcsBucketReaderRole = "roles/storage.legacyBucketReader"
+
+	// gcpApplicationResource is the Terraform name of the stack's service
+	// account, which every bucket reached with identity is granted to.
+	gcpApplicationResource = "differently_application"
 )
 
-func init() {
-	register(&recipe{
+// gcsRecipe is what the two recipes share: the bucket and its settings.
+func gcsRecipe() *recipe {
+	return &recipe{
 		need:     ObjectStorage,
 		cloud:    "gcp",
 		versions: []string{""},
 		product:  "Cloud Storage",
-		reason:   "Cloud Storage answers the S3 protocol itself, through its XML API, for a service account's HMAC key: an application that speaks S3 works with it once given the endpoint.",
 		profiles: map[string]map[string]any{
 			ProfileEvaluation: {"backupDays": 0, "deletionProtection": false},
 			ProfileSmall:      {"backupDays": buckets.DefaultRecoveryDays, "deletionProtection": true},
@@ -83,15 +103,6 @@ func init() {
 			}
 			return nil
 		},
-		fixed: []Fixed{
-			{"Public access", "Prevented (public access prevention enforced); uniform bucket-level access, so no object ACLs.", "An application's files are reached with its key, never by address alone."},
-			{"Encryption", "At rest with Google's key. The endpoint handed out is HTTPS; Cloud Storage also answers plain HTTP, which only the organization policy constraints/storage.secureHttpTransport refuses.", "No setting on one bucket refuses HTTP, and that policy covers every bucket of the project, so it is not one stack's to set."},
-			{"Access", "One service account with two roles on this bucket only: Storage Object User (list, read, write and delete its objects and multipart uploads) and Storage Legacy Bucket Reader (read the bucket's own settings, which S3 clients ask for).", "A key that leaks reaches one bucket."},
-			{"Access key", "An HMAC key, made when the stack is applied and kept in the stack's Kubernetes Secret only.", "Terraform would keep its secret in its state and in every plan file."},
-			{"Old versions", "Object Versioning off; soft delete (backupDays) keeps what is deleted or overwritten.", "Google recommends soft delete over versioning for recovery, and with versioning off an overwritten object is soft-deleted too."},
-			{"Uploads", "Unfinished multipart uploads are removed after 7 days.", "They are billed and never listed."},
-			{"Location", "One region, the target's; Standard storage class.", "Beside the cluster that reads it."},
-		},
 		primaryType: "google_storage_bucket",
 		effects:     map[string]Effect{"force_destroy": EffectOnline, "soft_delete_policy": EffectOnline},
 		services:    []string{"storage.googleapis.com", "iam.googleapis.com"},
@@ -99,43 +110,106 @@ func init() {
 			"A bucket's name is taken worldwide and cannot be changed; a new name is a new, empty bucket. Its region is set when it is created.",
 			"Removing the stack deletes the bucket and every object in it, once deletionProtection is off. With backupDays above 0, both can be restored for that many days.",
 		},
-		summary: func(v values, _ string) string {
-			parts := []string{"Cloud Storage bucket, private, encrypted"}
-			if days := v.num("backupDays"); days > 0 {
-				parts = append(parts, fmt.Sprintf("deleted objects kept %d days", days))
-			} else {
-				parts = append(parts, "no soft delete")
-			}
-			return strings.Join(parts, ", ") + ", one HMAC key for this bucket only"
-		},
 		// The service account's ID. resolveNeed gives the bucket resources
 		// the name with the project in it, because bucket names are global.
-		name: func(req Request, role string) string { return gcpServiceAccountID(req, role) },
-		creates: func(name string) []Resource {
-			return []Resource{
-				{Type: "google_storage_bucket", Name: name, Billed: true},
-				{Type: "google_storage_bucket_iam_member", Name: name},
-				{Type: "google_service_account", Name: name},
-			}
-		},
+		name:      func(req Request, role string) string { return gcpServiceAccountID(req, role) },
 		providers: map[string]providerPin{"google": {"hashicorp/google", googleProvider}},
-		render:    renderObjectStorageGCP,
-		// The updater would list the service account's HMAC keys, which takes
-		// storage.hmacKeys.list on the whole project: no condition narrows it to
-		// one account's keys, and the updater is given no role it cannot name.
-		noUpdater: "listing its service account's HMAC keys takes storage.hmacKeys.list on the whole project, which no IAM condition narrows to one service account, so the updater in the cluster is given no role for it",
-		connection: func(out map[string]any) (Connection, error) {
-			bucket, _ := out["bucket"].(string)
-			region, _ := out["region"].(string)
-			endpoint, _ := out["endpoint"].(string)
-			user, _ := out["user"].(string)
-			if bucket == "" || region == "" || endpoint == "" || user == "" {
-				return Connection{}, fmt.Errorf("the bucket's name, region, endpoint or service account is missing from the outputs")
-			}
-			return Connection{Bucket: bucket, Region: region, Endpoint: endpoint, AccessKeyUser: user}, nil
-		},
-		restore: "With backupDays above 0, a deleted or overwritten object is restored from soft delete: `gcloud storage ls gs://BUCKET/** --soft-deleted` lists them, `gcloud storage restore gs://BUCKET/KEY#GENERATION` brings one back. A deleted bucket comes back with `gcloud storage restore gs://BUCKET#GENERATION`, and its objects separately.",
-	})
+		restore:   "With backupDays above 0, a deleted or overwritten object is restored from soft delete: `gcloud storage ls gs://BUCKET/** --soft-deleted` lists them, `gcloud storage restore gs://BUCKET/KEY#GENERATION` brings one back. A deleted bucket comes back with `gcloud storage restore gs://BUCKET#GENERATION`, and its objects separately.",
+	}
+}
+
+// gcsSummary is the start the two recipes' summaries share.
+func gcsSummary(v values) string {
+	parts := []string{"Cloud Storage bucket, private, encrypted"}
+	if days := v.num("backupDays"); days > 0 {
+		parts = append(parts, fmt.Sprintf("deleted objects kept %d days", days))
+	} else {
+		parts = append(parts, "no soft delete")
+	}
+	return strings.Join(parts, ", ")
+}
+
+// The settings the two recipes share.
+var (
+	gcsPublicAccess = Fixed{"Public access", "Prevented (public access prevention enforced); uniform bucket-level access, so no object ACLs.", "An application's files are reached by its own identity, never by address alone."}
+	gcsOldVersions  = Fixed{"Old versions", "Object Versioning off; soft delete (backupDays) keeps what is deleted or overwritten.", "Google recommends soft delete over versioning for recovery, and with versioning off an overwritten object is soft-deleted too."}
+	gcsLocation     = Fixed{"Location", "One region, the target's; Standard storage class.", "Beside the cluster that reads it."}
+)
+
+func init() {
+	keys := gcsRecipe()
+	keys.access = AccessKeys
+	keys.reason = "Cloud Storage answers the S3 protocol itself, through its XML API, for a service account's HMAC key: an application that speaks only S3 works with it once given the endpoint."
+	keys.fixed = []Fixed{
+		gcsPublicAccess,
+		{"Encryption", "At rest with Google's key. The endpoint handed out is HTTPS; Cloud Storage also answers plain HTTP, which only the organization policy constraints/storage.secureHttpTransport refuses.", "No setting on one bucket refuses HTTP, and that policy covers every bucket of the project, so it is not one stack's to set."},
+		{"Access", "One service account with two roles on this bucket only: Storage Object User (list, read, write and delete its objects and multipart uploads) and Storage Legacy Bucket Reader (read the bucket's own settings, which S3 clients ask for).", "A key that leaks reaches one bucket."},
+		{"Access key", "An HMAC key, made when the stack is applied and kept in the stack's Kubernetes Secret only.", "Terraform would keep its secret in its state and in every plan file."},
+		gcsOldVersions,
+		{"Uploads", "Unfinished multipart uploads are removed after 7 days.", "They are billed and never listed."},
+		gcsLocation,
+	}
+	keys.summary = func(v values, _ string) string { return gcsSummary(v) + ", one HMAC key for this bucket only" }
+	keys.creates = func(name string) []Resource {
+		return []Resource{
+			{Type: "google_storage_bucket", Name: name, Billed: true},
+			{Type: "google_storage_bucket_iam_member", Name: name},
+			{Type: "google_service_account", Name: name},
+		}
+	}
+	keys.render = renderObjectStorageGCPKeys
+	// The updater would list the service account's HMAC keys, which takes
+	// storage.hmacKeys.list on the whole project: no condition narrows it to
+	// one account's keys, and the updater is given no role it cannot name.
+	keys.noUpdater = "listing its service account's HMAC keys takes storage.hmacKeys.list on the whole project, which no IAM condition narrows to one service account, so the updater in the cluster is given no role for it"
+	keys.connection = func(out map[string]any) (Connection, error) {
+		bucket, _ := out["bucket"].(string)
+		region, _ := out["region"].(string)
+		endpoint, _ := out["endpoint"].(string)
+		user, _ := out["user"].(string)
+		if bucket == "" || region == "" || endpoint == "" || user == "" {
+			return Connection{}, fmt.Errorf("the bucket's name, region, endpoint or service account is missing from the outputs")
+		}
+		return Connection{API: APIS3, Bucket: bucket, Region: region, Endpoint: endpoint, AccessKeyUser: user}, nil
+	}
+	register(keys)
+
+	id := gcsRecipe()
+	id.access = AccessIdentity
+	id.reason = "Cloud Storage grants a bucket to a service account in IAM, and Workload Identity Federation for GKE lets the application's Kubernetes service account act as that account: the application reaches its bucket with Google's client libraries and holds no key."
+	id.fixed = []Fixed{
+		gcsPublicAccess,
+		{"Encryption", "At rest with Google's key; Google's client libraries reach the bucket over HTTPS.", "No setting on one bucket refuses HTTP, and the organization policy that does covers every bucket of the project, so it is not one stack's to set."},
+		{"Access", "The stack's one Google service account, which only the application's Kubernetes service account can act as (Workload Identity Federation for GKE), with two roles on this bucket only: Storage Object User (list, read, write and delete its objects) and Storage Legacy Bucket Reader (read the bucket's own settings).", "The bucket is reached by the pods that run as that Kubernetes service account, and by nothing else."},
+		{"Key", "None. Google's client libraries take short-lived tokens from the GKE metadata server, and the service account may sign as itself, so the application can give out signed URLs without a key.", "No key exists to leak, rotate or keep; a signed URL reaches only what the service account can."},
+		gcsOldVersions,
+		{"Uploads", "Unfinished XML API multipart uploads are removed after 7 days; the JSON API's resumable uploads expire by themselves after a week.", "They are billed and never listed."},
+		gcsLocation,
+	}
+	id.summary = func(v values, _ string) string {
+		return gcsSummary(v) + ", reached as the stack's service account with no key"
+	}
+	id.creates = func(name string) []Resource {
+		return []Resource{
+			{Type: "google_storage_bucket", Name: name, Billed: true},
+			{Type: "google_storage_bucket_iam_member", Name: name},
+		}
+	}
+	id.render = renderObjectStorageGCPIdentity
+	// No key, so nothing to check: the updater needs nothing of the bucket.
+	id.updater = func(renderContext) *grant {
+		return &grant{does: "nothing, the application reaches it as its own service account", gcp: &gcpGrant{}}
+	}
+	id.connection = func(out map[string]any) (Connection, error) {
+		bucket, _ := out["bucket"].(string)
+		region, _ := out["region"].(string)
+		endpoint, _ := out["endpoint"].(string)
+		if bucket == "" || region == "" || endpoint == "" {
+			return Connection{}, fmt.Errorf("the bucket's name, region or endpoint is missing from the outputs")
+		}
+		return Connection{API: APIGCS, Bucket: bucket, Region: region, Endpoint: endpoint}, nil
+	}
+	register(id)
 }
 
 // gcsBucketName is the bucket of a role: the name every recipe gives a
@@ -146,17 +220,27 @@ func gcsBucketName(req Request, role string) string {
 	return shorten(resourceName(req, role)+"-"+req.Target.Account, gcsBucketNameLimit)
 }
 
-// gcpServiceAccountID is the service account of a role. IDs are per project,
-// and the shared name already carries the target.
+// gcpServiceAccountID is the service account of a role reached with keys.
+// IDs are per project, and the shared name already carries the target.
 func gcpServiceAccountID(req Request, role string) string {
 	return shorten(resourceName(req, role), gcpServiceAccountLimit)
 }
 
-func renderObjectStorageGCP(w *hcl, c renderContext) {
-	v := values(c.need.Values)
-	bucket := "google_storage_bucket." + c.role
-	account := "google_service_account." + c.role
+// gcpApplicationAccount is the stack's Google service account ID, which
+// every bucket reached with identity is granted to: 6 to 30 characters, and
+// no need's name can make another one's.
+func gcpApplicationAccount(req Request) string {
+	sum := sha256.Sum256([]byte(req.Installation + "/" + req.Target.Name + "/" + req.Stack))
+	return "dfy-app-" + hex.EncodeToString(sum[:])[:12]
+}
 
+func gcpApplicationEmail(req Request) string {
+	return gcpApplicationAccount(req) + "@" + req.Target.Account + ".iam.gserviceaccount.com"
+}
+
+// renderGCSBucket writes the bucket the two recipes share.
+func renderGCSBucket(w *hcl, c renderContext) {
+	v := values(c.need.Values)
 	w.open(fmt.Sprintf("resource \"google_storage_bucket\" %q", c.role))
 	w.attr("name", gcsBucketName(c.req, c.role))
 	w.attr("location", strings.ToUpper(gcpRegion(c.req.Target.Location)))
@@ -187,8 +271,26 @@ func renderObjectStorageGCP(w *hcl, c renderContext) {
 	w.close()
 	w.close()
 	w.blank()
+}
 
-	w.comment("The application's identity. Its HMAC key is made at apply and is not in this file or in state.")
+// renderGCSGrant gives a member the bucket's two roles.
+func renderGCSGrant(w *hcl, c renderContext, member string) {
+	w.open(fmt.Sprintf("resource \"google_storage_bucket_iam_member\" %q", c.role))
+	w.attr("for_each", expr("toset("+w.value([]string{gcsBucketReaderRole, buckets.GCSObjectRole})+")"))
+	w.blank()
+	w.attr("bucket", expr("google_storage_bucket."+c.role+".name"))
+	w.attr("role", expr("each.value"))
+	w.attr("member", expr(member))
+	w.close()
+	w.blank()
+}
+
+func renderObjectStorageGCPKeys(w *hcl, c renderContext) {
+	bucket := "google_storage_bucket." + c.role
+	account := "google_service_account." + c.role
+	renderGCSBucket(w, c)
+
+	w.comment("The bucket's own identity. Its HMAC key is made at apply and is not in this file or in state.")
 	w.open(fmt.Sprintf("resource \"google_service_account\" %q", c.role))
 	w.attr("account_id", c.name)
 	w.attr("display_name", "Bucket "+c.role+" of stack "+c.req.Stack)
@@ -196,14 +298,7 @@ func renderObjectStorageGCP(w *hcl, c renderContext) {
 	w.close()
 	w.blank()
 	w.comment("This bucket only: its objects, and the bucket's own settings that S3 clients read.")
-	w.open(fmt.Sprintf("resource \"google_storage_bucket_iam_member\" %q", c.role))
-	w.attr("for_each", expr("toset("+w.value([]string{gcsBucketReaderRole, buckets.GCSObjectRole})+")"))
-	w.blank()
-	w.attr("bucket", expr(bucket+".name"))
-	w.attr("role", expr("each.value"))
-	w.attr("member", expr(account+".member"))
-	w.close()
-	w.blank()
+	renderGCSGrant(w, c, account+".member")
 
 	w.comment("S3 clients sign with a region; Google recommends the bucket's own.")
 	w.open(fmt.Sprintf("output %q", c.role))
@@ -213,6 +308,49 @@ func renderObjectStorageGCP(w *hcl, c renderContext) {
 	w.raw(w.indent() + "  endpoint = " + quote(gcsEndpoint) + "\n")
 	w.raw(w.indent() + "  user     = " + account + ".email\n")
 	w.raw(w.indent() + "}\n")
+	w.close()
+}
+
+func renderObjectStorageGCPIdentity(w *hcl, c renderContext) {
+	bucket := "google_storage_bucket." + c.role
+	renderGCSBucket(w, c)
+	w.comment("This bucket only, to the stack's service account, which the application's pods act as.")
+	renderGCSGrant(w, c, "google_service_account."+gcpApplicationResource+".member")
+	w.open(fmt.Sprintf("output %q", c.role))
+	w.raw(w.indent() + "value = {\n")
+	w.raw(w.indent() + "  bucket   = " + bucket + ".name\n")
+	w.raw(w.indent() + "  region   = lower(" + bucket + ".location)\n")
+	w.raw(w.indent() + "  endpoint = " + quote(gcsEndpoint) + "\n")
+	w.raw(w.indent() + "}\n")
+	w.close()
+}
+
+// renderGCPApplication writes the stack's one Google service account, which
+// every bucket reached with identity is granted to, and lets the
+// application's Kubernetes service account, and no other, act as it.
+func renderGCPApplication(w *hcl, req Request) {
+	a := req.Application
+	w.blank()
+	w.raw("# The application's identity: the buckets above are granted to it, and only\n")
+	w.raw("# the application's Kubernetes service account can act as it.\n")
+	w.open(fmt.Sprintf("resource \"google_service_account\" %q", gcpApplicationResource))
+	w.attr("account_id", gcpApplicationAccount(req))
+	w.attr("display_name", shorten("Differently application of "+req.Stack, 100))
+	w.attr("description", shorten("The application of stack "+req.Stack+" on "+req.Target.Name+", as the Kubernetes service account "+a.Namespace+"/"+a.ServiceAccount+". Managed by differently.", 256))
+	w.close()
+	w.blank()
+	w.open(fmt.Sprintf("resource \"google_service_account_iam_member\" %q", gcpApplicationResource))
+	w.attr("service_account_id", expr("google_service_account."+gcpApplicationResource+".name"))
+	w.attr("role", "roles/iam.workloadIdentityUser")
+	w.attr("member", "serviceAccount:"+a.Pool+"["+a.Namespace+"/"+a.ServiceAccount+"]")
+	w.close()
+	w.blank()
+	w.comment("Signing as itself (the IAM Credentials API) gives out signed URLs with no key.")
+	w.comment("A signed URL reaches only what the signer can.")
+	w.open(fmt.Sprintf("resource \"google_service_account_iam_member\" %q", gcpApplicationResource+"_signs"))
+	w.attr("service_account_id", expr("google_service_account."+gcpApplicationResource+".name"))
+	w.attr("role", "roles/iam.serviceAccountTokenCreator")
+	w.attr("member", expr("google_service_account."+gcpApplicationResource+".member"))
 	w.close()
 }
 

@@ -21,6 +21,7 @@ import (
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/config"
 	"github.com/different-ai/differently/internal/manifest"
+	"github.com/different-ai/differently/internal/needs"
 )
 
 // A stack is an application deployed from its Helm chart onto a target's
@@ -309,6 +310,29 @@ func readStackAt(ctx context.Context, m *manifest.Manifest, file, name string, s
 			needLines = append([]string{fmt.Sprintf("image pull Secret %s: made for %s from registry.username and registry.password", name, s.RegistryHost())}, needLines...)
 		case !bytes.Equal(there[".dockerconfigjson"], config):
 			needLines = append([]string{fmt.Sprintf("image pull Secret %s: the sign-in to %s changed", name, s.RegistryHost())}, needLines...)
+		}
+	}
+
+	// The application's service account, and the identity it takes: shown
+	// when it is made or takes another one.
+	if sa := w.dep.ServiceAccount; sa != "" {
+		_, id, err := w.serviceAccount()
+		if err != nil {
+			return nil, nil, err
+		}
+		there, found, err := readServiceAccount(ctx, w.kube, w.dep.Namespace, sa)
+		if err != nil {
+			return nil, nil, err
+		}
+		acts := ""
+		if id != nil {
+			acts = fmt.Sprintf(", acting as %s through %s; the buckets reached with identity are granted to it, and it holds no key", id.Name, id.Product)
+		}
+		switch {
+		case !found:
+			needLines = append(needLines, "service account "+sa+": made for the application"+acts)
+		case id != nil && !holds(there, id.Annotations):
+			needLines = append(needLines, "service account "+sa+": takes an identity"+acts)
 		}
 	}
 
@@ -1036,6 +1060,58 @@ func secretObject(namespace, name, stack string, data map[string][]byte, made ..
 	return map[string]any{"apiVersion": "v1", "kind": "Secret", "type": "Opaque", "metadata": meta, "data": encoded}
 }
 
+// readServiceAccount is the annotations of a service account in the
+// cluster, and whether it is there.
+func readServiceAccount(ctx context.Context, kube, namespace, name string) (map[string]string, bool, error) {
+	out, err := toolRun(ctx, "kubectl", "--context", kube, "--namespace", namespace, "get", "serviceaccount", name, "--ignore-not-found", "-o", "json")
+	if err != nil {
+		return nil, false, fmt.Errorf("kubectl could not read the cluster: %w", err)
+	}
+	if strings.TrimSpace(out) == "" {
+		return nil, false, nil
+	}
+	var sa struct {
+		Metadata struct {
+			Annotations map[string]string `json:"annotations"`
+		} `json:"metadata"`
+	}
+	if err := json.Unmarshal([]byte(out), &sa); err != nil {
+		return nil, false, fmt.Errorf("kubectl gave the service account %s as something other than JSON: %w", name, err)
+	}
+	return sa.Metadata.Annotations, true, nil
+}
+
+// holds says whether every one of want is in have, with the same value.
+func holds(have, want map[string]string) bool {
+	for k, v := range want {
+		if have[k] != v {
+			return false
+		}
+	}
+	return true
+}
+
+// serviceAccount is the application's Kubernetes service account, with the
+// annotation that lets it take the identity on the cloud its buckets are
+// granted to, and that identity; nil when no bucket is reached with one.
+func (w *stackWork) serviceAccount() (map[string]any, *needs.Identity, error) {
+	meta := map[string]any{"name": w.dep.ServiceAccount, "namespace": w.dep.Namespace, "labels": map[string]any{
+		"app.kubernetes.io/managed-by": "differently", "differently.dev/stack": w.name}}
+	object := map[string]any{"apiVersion": "v1", "kind": "ServiceAccount", "metadata": meta}
+	id, ok, err := w.needs.applicationIdentity()
+	if err != nil || !ok {
+		return object, nil, err
+	}
+	if len(id.Annotations) > 0 {
+		ann := map[string]any{}
+		for k, v := range id.Annotations {
+			ann[k] = v
+		}
+		meta["annotations"] = ann
+	}
+	return object, &id, nil
+}
+
 // deployStack makes the cluster match one stack: the namespace, the needs
 // that run as containers, the Secret, then Helm.
 func deployStack(ctx context.Context, w *stackWork) error {
@@ -1061,6 +1137,21 @@ func deployStack(ctx context.Context, w *stackWork) error {
 			if err := kubectlApply(ctx, "write the image pull Secret "+p.PullSecret, w.kube, object); err != nil {
 				return err
 			}
+		}
+	}
+
+	// The application's service account, which the chart's pods run as and
+	// the cloud grants a bucket reached with identity to.
+	if p.ServiceAccount != "" {
+		object, id, err := w.serviceAccount()
+		if err != nil {
+			return err
+		}
+		if id != nil {
+			say("Service account %s acts as %s through %s", p.ServiceAccount, id.Name, id.Product)
+		}
+		if err := kubectlApply(ctx, "write the service account "+p.ServiceAccount, w.kube, object); err != nil {
+			return err
 		}
 	}
 

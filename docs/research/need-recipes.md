@@ -35,7 +35,7 @@ the engine's tests plan and read outputs against a stand-in for the tool.
 | `mysql` 8.4 | Validated | Validated | Validated |
 | `postgres` 17, 18, 16 | Validated | Validated | Validated |
 | `redis` 7.2 | Validated | Validated | Validated |
-| `objectStorage` | Validated | Validated | Refused: no S3 protocol ([why](#object-storage)) |
+| `objectStorage` | Validated with keys; identity not built | Validated, with identity and with keys | Refused: identity not built, no S3 protocol for keys ([why](#object-storage)) |
 
 Legend: **Verified** = read in the provider's current documentation on
 2026-12-02, with the link beside it; **Unverified** = not found, or the page
@@ -259,12 +259,48 @@ from the tables above (read again on 2026-12-02):
 
 ### Object storage
 
-The application asks for a bucket it reaches over the S3 protocol, with an
-endpoint, a region, a bucket and one key ([the contract](../stacks/chart-contract.md#a-bucket)).
-Unlike a database, a bucket is reached at the cloud's public endpoint with
-its key, not from the cluster's network: that is what S3 clients expect,
-and the key reaches one bucket. Read on 2026-12-07; "Verified" below means
+The application asks for a bucket ([the contract](../stacks/chart-contract.md#a-bucket)).
+By default it reaches the bucket with the cloud's own identity: the bucket
+is granted to the application's Kubernetes service account through the
+cloud's workload identity, and the application uses the cloud's client
+library. With `access: keys` it reaches it over the S3 protocol, with an
+endpoint, a region, a bucket and one key. Unlike a database, a bucket is
+reached at the cloud's public endpoint, not from the cluster's network:
+that is what the client libraries and S3 clients expect, and the identity
+or the key reaches one bucket. Read on 2026-12-07; "Verified" below means
 read on that day.
+
+**With identity, on Google Cloud.** The stack has one Google service
+account, granted Storage Object User and Storage Legacy Bucket Reader on
+each of its buckets, and the application's Kubernetes service account may
+act as it: `roles/iam.workloadIdentityUser` for
+`serviceAccount:PROJECT_ID.svc.id.goog[NAMESPACE/KSA_NAME]`, and the
+annotation `iam.gke.io/gcp-service-account` on the Kubernetes service
+account; Google requires both
+([Verified](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/workload-identity)).
+The cluster needs the workload pool `PROJECT_ID.svc.id.goog` and node pools
+on the GKE metadata server (`--workload-metadata=GKE_METADATA`), which
+`differently cloud apply` turns on. Google now recommends granting the
+Kubernetes service account directly, as an IAM principal
+(`principal://iam.googleapis.com/projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/PROJECT_ID.svc.id.goog/subject/ns/NAMESPACE/sa/KSA_NAME`),
+and links to a Google service account only where a product's limits
+require it. Cloud Storage accepts such a principal on a bucket with uniform
+access, but such a workload "cannot generate signed URLs"
+([Verified](https://docs.cloud.google.com/iam/docs/federated-identity-supported-services)),
+which applications that serve files commonly do. So the recipe links, and
+lets the service account sign as itself (Service Account Token Creator on
+itself), as Differently's own workspace storage does. The updater's
+identity on Google Cloud uses the same link.
+
+**With identity, on AWS and Azure: not built.** The same pattern is EKS Pod
+Identity (an IAM role for the pod, with a policy on the bucket) and
+Microsoft Entra Workload ID (a managed identity with Storage Blob Data
+Contributor on one container), both of which the updater's identity
+already uses. Until they are built, `diff` refuses a bucket reached with
+identity on those clouds and says so.
+
+The rest of this section is the bucket itself, shared by both ways, and the
+recipes reached with keys:
 
 | | AWS | Google Cloud | Azure |
 | --- | --- | --- | --- |
@@ -279,7 +315,7 @@ read on that day.
 | **Unfinished uploads** | Removed after 7 days | Removed after 7 days (`AbortIncompleteMultipartUpload`, condition `age`); the XML API's multipart uploads are compatible with S3's. [Verified](https://docs.cloud.google.com/storage/docs/lifecycle), [multipart](https://docs.cloud.google.com/storage/docs/multipart-uploads) | — |
 | **Name** | Installation, target, stack, need and account; 63 characters | Installation, target, stack, need and project; 63 characters. A name may not contain `google`, which a project ID never does. [Verified](https://docs.cloud.google.com/storage/docs/bucket-naming) | — |
 
-**Why Azure is refused.** Microsoft's guide for AWS users maps S3 to Blob
+**Why keys are refused on Azure.** Microsoft's guide for AWS users maps S3 to Blob
 Storage by purpose, not by protocol, and its pages on S3 workloads move the
 data (Storage Mover, AzCopy, Data Factory) to be used through Azure's own
 API ([Verified](https://learn.microsoft.com/en-us/azure/architecture/aws-professional/storage),
@@ -287,12 +323,17 @@ API ([Verified](https://learn.microsoft.com/en-us/azure/architecture/aws-profess
 [Storage Mover](https://learn.microsoft.com/en-us/azure/storage-mover/service-overview)).
 No page read documents an S3 endpoint or a first-party S3 gateway,
 generally available or in preview. A gateway Differently ran in front of a
-storage account would have no standard to hold it to, so the need is
-refused on Azure, with `existing:` as the way to use an S3-compatible
-service. The Azure updates page and the Azure Storage blog could not be
+storage account would have no standard to hold it to, so a bucket reached
+with keys is refused on Azure, with `existing:` as the way to use an
+S3-compatible service. Blob Storage does authorize with Entra ID, which is
+what the identity recipe on Azure will use. The Azure updates page and the Azure Storage blog could not be
 searched from here, so an announcement there is **unchecked**.
 
-**As built.** Both recipes keep the key out of Terraform: neither
+**As built.** The identity recipe on Google Cloud is the bucket,
+`google_storage_bucket_iam_member` for the stack's service account,
+`google_service_account` and two `google_service_account_iam_member`
+(Workload Identity User for the Kubernetes service account, Token Creator
+for itself); it has no key. The two recipes with keys keep the key out of Terraform: neither
 `aws_iam_access_key` nor `google_storage_hmac_key` is declared, because both
 keep the secret in state. The Google Cloud recipe is the provider's own
 resources (`google_storage_bucket`, `google_service_account`,
@@ -846,7 +887,7 @@ Terraform has no documented equivalent, so it is not relied on.
 | The application's database user | Generated by the one-time job in the cluster. Terraform never sees it. |
 | ElastiCache user | `passwords_wo`; the plain `passwords` argument is stored in state. [Verified](https://github.com/hashicorp/terraform-provider-aws/blob/main/website/docs/r/elasticache_user.html.markdown) |
 | Azure Managed Redis keys, Memorystore token | Generated by the cloud. Read after apply with the cloud's CLI, not declared as outputs. The commands are **unverified**. |
-| A bucket's access key or HMAC key | Made at apply with the cloud's CLI (`aws iam create-access-key`, `gcloud storage hmac create`) and written into the stack's Secret only; never a Terraform resource. [Object storage](#object-storage) |
+| A bucket's access key or HMAC key, with `access: keys` | Made at apply with the cloud's CLI (`aws iam create-access-key`, `gcloud storage hmac create`) and written into the stack's Secret only; never a Terraform resource. A bucket reached with identity has no key. [Object storage](#object-storage) |
 
 A test fails any recipe whose plan or state holds a value marked secret.
 
