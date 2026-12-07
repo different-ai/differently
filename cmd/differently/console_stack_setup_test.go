@@ -40,6 +40,7 @@ func placeOf(t *testing.T, s consoleStackView, value string) consoleSetupPlace {
 func TestStackSetupSaysHowItRunsAndWhy(t *testing.T) {
 	needHelm(t)
 	newFakeCluster(t, "lab")
+	withoutPlatform(t, platform.ECS)
 	c, base, _ := stackConsole(t, notesTargets+notesChart(t)+"\n    profile: production\n", nil)
 	st, _ := getStacks(t, c, base)
 	s := st.Stacks[0]
@@ -96,11 +97,32 @@ func TestStackSetupSaysHowItRunsAndWhy(t *testing.T) {
 	}
 }
 
+// With ECS built, the page offers it as a place, and lists neither it nor
+// its backups as coming. A target whose cluster cannot be read keeps the
+// stack on it (rule 3), and the reason says so.
+func TestStackSetupOffersECSOnceItIsBuilt(t *testing.T) {
+	needHelm(t)
+	newFakeCluster(t, "lab")
+	c, base, _ := stackConsole(t, notesTargets+notesChart(t)+"\n    profile: production\n", nil)
+	st, _ := getStacks(t, c, base)
+	s := st.Stacks[0]
+	if p := placeOf(t, s, "ecs"); p.Coming || p.Off != "" {
+		t.Errorf("ECS is not offered once it is built: %+v", p)
+	}
+	if coming := strings.Join(s.Setup.Coming, " "); strings.Contains(coming, "Running it on Amazon ECS") || strings.Contains(coming, "on disk, on Amazon ECS") {
+		t.Errorf("ECS is still coming: %v", s.Setup.Coming)
+	}
+	if runs := setupLine(t, s, "runs"); !strings.HasPrefix(runs.Detail, "runs on: cluster (rule 3: target aws-prod may have a cluster, which Differently could not read") || runs.Problem {
+		t.Errorf("runs = %+v", runs)
+	}
+}
+
 // runsOn is written only where this build can run the stack: a platform
 // that is not built, a container service of another cloud, or a name that
 // is no platform is refused and nothing is written. Leaving it to the rules
 // takes the key out.
 func TestRunsOnIsWrittenOnlyWhereThisBuildCanRunIt(t *testing.T) {
+	withoutPlatform(t, platform.ECS)
 	c, base, file := stackConsole(t, stackSetup, &sampleStackEngine{})
 	st, _ := getStacks(t, c, base)
 	before := read(t, file)
@@ -219,6 +241,7 @@ func TestStackIdentityFactsFollowTheNeeds(t *testing.T) {
 // two never word one rule differently, and shows a runsOn this build cannot
 // deploy as refused, never as where the stack runs.
 func TestRunsLineGivesTheProjectPagesReason(t *testing.T) {
+	withoutPlatform(t, platform.ECS)
 	m := &manifest.Manifest{
 		Targets: map[string]manifest.Target{"prod": {Cloud: "aws", Account: "123456789012", Location: "us-east-1"}},
 		Stacks:  map[string]chart.Stack{"app": {Target: "prod"}, "pinned": {Target: "prod", RunsOn: platform.ECS}},

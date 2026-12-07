@@ -76,6 +76,8 @@ type stackPlace struct {
 	// manifest built for linux and it; an image without one is refused.
 	// A cluster leaves it empty, and its nodes each pull their own.
 	Arch string
+	// ECS is where the stack runs on Amazon ECS, nil elsewhere.
+	ECS *ecsPlace
 }
 
 // stackHealth is how a stack's services are doing.
@@ -142,6 +144,7 @@ func (r stackRollout) run(ctx context.Context) error {
 // is refused.
 var stackPlatforms = map[platform.Name]stackPlatform{
 	platform.Cluster: clusterPlatform{},
+	platform.ECS:     ecsPlatform{},
 }
 
 func platformBuilt(n platform.Name) bool {

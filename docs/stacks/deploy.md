@@ -228,7 +228,8 @@ you: taking the key out is the act.
 | `version` | The chart version, for an `oci://` chart, or a range such as `^1.4.0` ([automatic updates](updates.md)). A folder's version is its `Chart.yaml`'s. |
 | `updates` | Whether and when the stack updates itself within its range, and who runs the updater. See [automatic updates](updates.md). |
 | `target` | One of the file's `targets`: the stack runs on that target's cluster. |
-| `runsOn` | The [platform](platforms.md): `cluster`, `ecs`, `cloud-run` or `container-apps`, a container service of the target's own cloud. Left out, [the rules](platforms.md#what-the-customer-writes) choose it, and `diff` prints the choice and the rule as `runs on: cluster (rule 1: …)`. Only `cluster` is built: the rules never choose a container service yet, and a stack that names one is refused as not built. |
+| `runsOn` | The [platform](platforms.md): `cluster`, `ecs`, `cloud-run` or `container-apps`, a container service of the target's own cloud. Left out, [the rules](platforms.md#what-the-customer-writes) choose it, and `diff` prints the choice and the rule as `runs on: cluster (rule 1: …)`. `cluster` and `ecs` are turned on: on an AWS target with no cluster the rules choose ECS ([on Amazon ECS](#on-amazon-ecs)). A stack that names `cloud-run` or `container-apps` is refused as not built yet. |
+| `storage.backupDays` | Off a cluster, how many days the daily backups of each claim's share are kept: 0 to 90, 7 when left out, 0 for none. On ECS the share is EFS, backed up by AWS Backup ([on Amazon ECS](#on-amazon-ecs)). |
 | `context` | A kubectl context to use instead of a target, for a cluster Differently did not create. Give one or the other: with both, the chart and a managed need could land on different clusters. |
 | `namespace` | The Kubernetes namespace. The stack's name when left out. |
 | `profile` | `evaluation`, `small` or `production`: the sizes the chart describes. |
@@ -998,6 +999,112 @@ The page writes only to the setup file. Set
 `DIFFERENTLY_STACKS_ENGINE=sample` to try it with made-up answers and no
 cluster.
 
+## On Amazon ECS
+
+> Built, turned on and tested against fakes. Nothing here has run on an
+> AWS account. [Where a stack runs](platforms.md#settled-by-ecs) has the
+> design and what building it settled.
+
+A stack on an AWS target can run on ECS on Fargate instead of a cluster,
+from the same chart:
+
+```yaml
+targets:
+  aws-prod:
+    cloud: aws
+    account: "123456789012"
+    location: eu-west-1
+    network:                     # optional: Differently's network otherwise
+      vpc: vpc-0123456789abcdef0
+      privateSubnets: [subnet-0aaaaaaaaaaaaaaa1, subnet-0bbbbbbbbbbbbbbb2]
+      publicSubnets: [subnet-0ccccccccccccccc3, subnet-0ddddddddddddddd4]
+    existing:                    # optional: an ECS cluster and HTTPS listener you run
+      ecsCluster: acme-prod
+      listener: arn:aws:elasticloadbalancing:eu-west-1:123456789012:listener/app/web/50dc6c495c0c9188/f2f7dc8efc522ab2
+      listenerPriorities: 1000-1099
+
+stacks:
+  notes:
+    release: oci://registry.example.com/charts/notes
+    version: 1.4.2
+    target: aws-prod
+    runsOn: ecs                  # left out, rule 4 chooses ECS on a target with no cluster
+    profile: small
+    inputs: {address: notes.acme.com}
+    needs:
+      database: {existing: env:NOTES_DATABASE_URL}
+    storage: {backupDays: 14}    # only for a chart with a volume; 0 for no backups
+```
+
+You need `aws` signed in to the target's account and `tofu` or `terraform`
+installed; `helm` renders the chart, and no `kubectl` is needed.
+
+```text
+$ differently diff
++ stack/notes
+    runs on: ecs (runsOn)
+    chart oci://registry.example.com/charts/notes 1.4.2 on target aws-prod (ECS cluster acme-aws-prod in eu-west-1), namespace notes
+    …
+    ECS cluster acme-aws-prod: (none) → created, for the target's stacks
+    host notes.acme.com: a certificate is requested from ACM, issued once its DNS record is in place
+    ECS service acme-aws-prod-notes-web: 0.25 vCPU, 512 MiB, 1 task(s)
+    migration: a task of 0.25 vCPU and 512 MiB, run once before the services move
+    hosts notes.acme.com: on a load balancer of the stack's own
+1 to apply.
+```
+
+`apply` then, in order:
+
+1. Creates the target's ECS cluster, `INSTALLATION-TARGET`, if it is not
+   there yet. A cluster the target names is used as it is.
+2. Applies the stack's base: the security group its tasks carry and an ACM
+   certificate for each host. It prints each certificate's DNS validation
+   record and waits, up to 40 minutes, until ACM issues it. Create the
+   records in your DNS; Differently makes none.
+3. Snapshots each managed database before an update, then creates or
+   updates the needs: a managed database or cache with a security group of
+   the stack's own, the only one it lets in, which every task also
+   carries; and the stack identity, the IAM role every task runs as.
+4. Registers the new task definitions with every service still on the
+   version it runs, and writes the secret's values to Secrets Manager.
+5. Runs the migration as a one-off task and waits for it. If it fails,
+   nothing moves: every service keeps the version before, and `diff` says
+   the last update failed.
+6. Moves each service to its new task definition and waits until every one
+   is stable, then records the version in the target's state bucket. A
+   service that keeps its task definition while the secret's values
+   changed is restarted, because a task reads them when it starts. It
+   prints the load balancer's address: point each host at it.
+7. Deletes a managed bucket's old access keys, now that every service runs
+   with the new one. A rollout that failed deletes none.
+
+Images run by the digest `diff` showed, never by tag. The application's
+logs are in the CloudWatch log group `/differently/INSTALLATION/TARGET/STACK`,
+kept 30 days.
+
+**Going back.** A service whose new version does not become healthy is
+stopped by ECS's circuit breaker, which also rolls it back on its own when
+the chart says its migration can be undone (`update.migration.reversible:
+true`). Otherwise ECS stops the new deployment while the tasks of the
+version before keep serving, and apply reports it. When `differently
+update` watches a new version stop being ready and its migration can be
+undone, it puts each service and schedule back on the task definition it
+ran before. That works from any machine that can read the target's state
+bucket, because the record there holds the configuration to apply again.
+
+**Removing.** No command removes a stack yet ([what is not built](#what-is-not-built)).
+The ECS platform's remove, which that command will run, takes away the
+stack's services, schedules, load balancer, roles and Service Connect
+namespace. Its data stays: the secret, the volume with its backups, and
+the logs. So do its needs, its security group, the cluster and anything
+the target names.
+
+**What the chart may hold** is in [where a stack runs](platforms.md#what-a-chart-may-contain),
+and `differently chart check` says whether a chart runs on ECS and why
+not. One rule is ECS's own: a Job or CronJob that calls one of the chart's
+Services by name cannot run there, because a one-off task cannot reach
+Service Connect names; give it the application's public address instead.
+
 ## What is not built
 
 | Not built | What happens today |
@@ -1006,12 +1113,12 @@ cluster.
 | Native Azure Blob on a cluster | A chart that lists `azure-blob` still gets the S3 gateway on AKS: Differently does not yet check that the chart's pods carry `azure.workload.identity/use`, which the application's own sign-in needs ([on Azure](#a-bucket)). |
 | A managed bucket on Azure from a bootstrap's runner | Refused: the runner may assign no role, and the bucket gives the stack identity one. Apply it as a person. |
 | A managed bucket created on a real account | The AWS, Google Cloud and Azure recipes are tested against fakes and their files pass `validate`; none has created a bucket. Azure's S3 gateway runs against Azurite, and its sign-in as the stack identity has not run on Azure. |
-| The stack identity without a cluster | Made for a stack on ECS, Cloud Run or Container Apps, with the platform's trust and its output, and tested against fakes; attaching it comes with each platform, and none is built yet. |
+| The stack identity without a cluster | Made for a stack on ECS, Cloud Run or Container Apps, with the platform's trust and its output, and tested against fakes. ECS names it as every task definition's task role; attaching it on Cloud Run and Container Apps comes with those platforms, which are not built yet. |
 | Installing a runtime for an application's sandboxes | A stack with a `sandboxes` need on an installation with no pool is refused, with the command to run. |
 | Templates declared by the chart | The description cannot say which templates the application uses, their images or where each was verified to run. The person installing names one existing template. |
 | Rotating an application's key on a schedule | The key has no expiry. Revoke it on the server and apply: a new one is made. |
 | A snapshot of a database you run or a container | None is taken. |
-| A stack on a container service (`runsOn: ecs`, `cloud-run`, `container-apps`) | Refused as not built yet. [Where a stack runs](platforms.md#status) says how each is being built. |
+| A stack on Cloud Run or Container Apps (`runsOn: cloud-run`, `container-apps`) | Refused as not built yet; both are being built. ECS is built ([on Amazon ECS](#on-amazon-ecs)). [Where a stack runs](platforms.md#status) says how each stands. |
 | Removing a stack | Taking a stack out of the file removes nothing. `helm uninstall` it yourself; the namespace, the Secret, an in-cluster database's disk and whatever was created on the cloud stay until you delete them. |
 | A credential stored in Differently (`secret:NAME`) for `existing:` and `secrets:` | Refused: the CLI cannot read a stored value back. Use `env:` or `file:`. |
 | An Ingress of a part's own | The description names one Ingress (`ingress.class`). A part with its own Ingress takes its class and certificate from a values file under `files`. |

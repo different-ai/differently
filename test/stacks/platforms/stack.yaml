@@ -26,14 +26,18 @@ inputs:
 
 addresses:
   web: {}
+  chat: {subdomain: chat}
   api: {subdomain: api}
+  models: {subdomain: models}
 
 values:
   publicUrl: {address: web}
   apiPublicUrl: {address: api}
   ingress.enabled: true
   ingress.web.host: {address: web, field: host}
+  ingress.chat.host: {address: chat, field: host}
   ingress.api.host: {address: api, field: host}
+  ingress.gateway.host: {address: models, field: host}
 
 profiles:
   evaluation: {}

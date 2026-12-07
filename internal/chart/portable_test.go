@@ -379,9 +379,9 @@ spec:
 		}
 	}
 	want := []PortableMount{
-		{Path: "/etc/app/ca", Source: "Secret app", Files: []PortableFile{{Key: "CA_CERTIFICATE", Path: "/etc/app/ca/ca-bundle.pem"}}},
-		{Path: "/etc/app/all", Source: "ConfigMap app-config"},
-		{Path: "/etc/app/root.pem", Source: "ConfigMap app-roots", Files: []PortableFile{{Key: "ROOT", Path: "/etc/app/root.pem"}}},
+		{Path: "/etc/app/ca", Volume: "ca", Source: "Secret app", Files: []PortableFile{{Key: "CA_CERTIFICATE", Path: "/etc/app/ca/ca-bundle.pem"}}},
+		{Path: "/etc/app/all", Volume: "all", Source: "ConfigMap app-config"},
+		{Path: "/etc/app/root.pem", Volume: "one", Source: "ConfigMap app-roots", Files: []PortableFile{{Key: "ROOT", Path: "/etc/app/root.pem"}}},
 	}
 	if !reflect.DeepEqual(mounts, want) {
 		t.Errorf("mounts\n%+v\nwant\n%+v", mounts, want)

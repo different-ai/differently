@@ -121,9 +121,11 @@ type PortableWorkload struct {
 	// Autoscale is the HorizontalPodAutoscaler that scales a Deployment,
 	// nil when none does. With it the count follows the CPU between its
 	// minimum and maximum, and Replicas is only where it starts.
-	Autoscale  *PortableAutoscale  `json:"autoscale,omitempty"`
-	Hook       string              `json:"hook,omitempty"`
-	Schedule   string              `json:"schedule,omitempty"`
+	Autoscale *PortableAutoscale `json:"autoscale,omitempty"`
+	Hook      string             `json:"hook,omitempty"`
+	Schedule  string             `json:"schedule,omitempty"`
+	// TimeZone is the zone a CronJob's schedule is read in, "" for UTC.
+	TimeZone   string              `json:"timeZone,omitempty"`
 	Identity   string              `json:"identity,omitempty"`
 	Containers []PortableContainer `json:"containers"`
 	// Init are the containers that run to their end before the others.
@@ -195,6 +197,9 @@ type PortableEnv struct {
 // PortableMount is a volume a container mounts.
 type PortableMount struct {
 	Path string `json:"path"`
+	// Volume is the pod's name for the volume, which tells two mounts of
+	// one emptyDir from mounts of two.
+	Volume string `json:"volume,omitempty"`
 	// Source is "PersistentVolumeClaim NAME", "ConfigMap NAME", "Secret
 	// NAME", "emptyDir", "hostPath /path" and the like.
 	Source string `json:"source"`
@@ -653,7 +658,7 @@ func (b *builder) claimUsers(claim string) []string {
 }
 
 func (b *builder) workload(w *workload) *PortableWorkload {
-	pw := &PortableWorkload{Replicas: w.Replicas, Autoscale: b.scales[w.String()], Hook: w.Hook, Schedule: w.Schedule, Identity: w.Identity, PullSecrets: w.PullSecrets}
+	pw := &PortableWorkload{Replicas: w.Replicas, Autoscale: b.scales[w.String()], Hook: w.Hook, Schedule: w.Schedule, TimeZone: w.TimeZone, Identity: w.Identity, PullSecrets: w.PullSecrets}
 	sources := map[string]string{}
 	items := map[string][]volumeItem{}
 	for _, v := range w.PodVolumes {
@@ -710,7 +715,7 @@ func (b *builder) workload(w *workload) *PortableWorkload {
 				pc.EnvFrom = append(pc.EnvFrom, "ConfigMap "+s)
 			}
 			for _, m := range c.Mounts {
-				pc.Mounts = append(pc.Mounts, PortableMount{Path: m.Path, Source: sources[m.Volume], Files: mountFiles(m, items[m.Volume])})
+				pc.Mounts = append(pc.Mounts, PortableMount{Path: m.Path, Volume: m.Volume, Source: sources[m.Volume], Files: mountFiles(m, items[m.Volume])})
 			}
 			out = append(out, pc)
 		}
@@ -1098,8 +1103,9 @@ func (b *builder) rewrites() {
 	sort.SliceStable(b.p.Rewrites, func(i, j int) bool { return b.p.Rewrites[i].Where < b.p.Rewrites[j].Where })
 }
 
-// fits sums each platform up: every object it cannot run, and for Cloud
-// Run every value it cannot rewrite.
+// fits sums each platform up: every object it cannot run, for Cloud Run
+// every value it cannot rewrite, and for ECS every Job that calls a
+// Service.
 func (b *builder) fits() {
 	for _, n := range platform.All {
 		f := PlatformFit{Platform: n, Runs: true}
@@ -1117,6 +1123,13 @@ func (b *builder) fits() {
 		}
 		if n == platform.ECS {
 			f.Notes = b.ecsNotes()
+			// Service Connect gives names to ECS services only: a task run
+			// once, as the migration or a schedule is, has no name to call.
+			for _, r := range b.p.Rewrites {
+				if strings.HasPrefix(r.Where, "Job ") || strings.HasPrefix(r.Where, "CronJob ") {
+					f.Reasons = append(f.Reasons, fmt.Sprintf("%s: %q calls Service %s, and on ECS a task that runs once reaches no service by its name: Service Connect names reach only from services. Call its public address, or keep the stack on a cluster", r.Where, r.Value, r.Service))
+				}
+			}
 		}
 		if n != platform.Cluster {
 			f.Notes = append(f.Notes, b.notes...)
