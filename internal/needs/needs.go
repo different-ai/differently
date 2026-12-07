@@ -77,6 +77,12 @@ type Network struct {
 	// class, so they belong with the target. For a class that is not listed
 	// the recipe creates the policy, which only one stack on a network can do.
 	ServiceConnectionPolicies []string
+	// DelegatedSubnets are the target's subnets delegated to one service, by
+	// the delegation's service name ("Microsoft.DBforMySQL/flexibleServers")
+	// to the subnet's resource ID, on Azure. With one for MySQL, a managed
+	// MySQL server joins the virtual network in that subnet, with a private
+	// DNS zone of its own linked to the network, and has no private endpoint.
+	DelegatedSubnets map[string]string
 }
 
 // Need is one `needs` entry of a stack, merged with what the release declares.
@@ -183,6 +189,9 @@ type ResolvedNeed struct {
 	Fixed        []Fixed        // settings that are not offered, with why
 	Creates      []Resource     // what will exist, with Terraform's type names
 	Irreversible []string       // what cannot be undone
+	// Protection says whether the cloud refuses to delete it, and how:
+	// "protected against deletion by RDS deletion protection".
+	Protection string
 }
 
 // Resolve applies profile, recipe and overrides to each need. It runs no
@@ -240,6 +249,15 @@ func (r Request) validate() error {
 	ids = append(ids, r.Network.ServiceConnectionPolicies...)
 	for name, id := range r.Network.PrivateDNSZones {
 		ids = append(ids, name, id)
+	}
+	for service, id := range r.Network.DelegatedSubnets {
+		if service != azureMySQLDelegation {
+			return refuse("", "Target %s has a subnet delegated to %s, which no managed need joins.", r.Target.Name, service)
+		}
+		if id == "" {
+			return refuse("", "Target %s names no subnet for %s.", r.Target.Name, service)
+		}
+		ids = append(ids, id)
 	}
 	for _, id := range ids {
 		if id == "" {

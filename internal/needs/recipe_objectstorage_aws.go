@@ -100,7 +100,8 @@ func init() {
 			}
 			return Connection{Bucket: bucket, Region: region, Endpoint: endpoint, AccessKeyUser: user}, nil
 		},
-		restore: "With old versions kept, a deleted or overwritten object is recovered from its earlier version: `aws s3api list-object-versions --bucket NAME --prefix KEY`, then copy the version back or remove the delete marker.",
+		restore:    "With old versions kept, a deleted or overwritten object is recovered from its earlier version: `aws s3api list-object-versions --bucket NAME --prefix KEY`, then copy the version back or remove the delete marker.",
+		protection: "S3, which refuses to delete a bucket that still holds objects",
 	})
 }
 

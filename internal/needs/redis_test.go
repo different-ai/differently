@@ -70,7 +70,7 @@ func TestRenderRedisOnGoogleCloud(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Password != "gcp-memorystore-token:projects/acme-prod-1234/locations/europe-west1/instances/acme-gcp-prod-openwork-cache" || c.TLS != "required" {
+	if c.Password != "gcp-memorystore-token:projects/acme-prod-1234/locations/europe-west1/instances/acme-gcp-prod-openwork-cache" || c.TLS != "verify-full" {
 		t.Errorf("connection %+v", c)
 	}
 	if got := c.URL("t0ken"); got != "rediss://default:t0ken@10.0.0.7:6379" {

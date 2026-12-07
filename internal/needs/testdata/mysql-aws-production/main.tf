@@ -103,5 +103,6 @@ output "database" {
     database            = "openwork"
     username            = "differently"
     password_secret_arn = module.database.db_instance_master_user_secret_arn
+    region              = "eu-west-1"
   }
 }

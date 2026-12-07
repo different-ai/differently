@@ -56,15 +56,15 @@ func init() {
 			{Name: "maintenanceWindow", Kind: KindWindow, Help: "The weekly hour, in UTC, when patches may be applied.", Change: EffectOnline},
 		},
 		fixed: []Fixed{
-			{"Network", "No public address; a Private Service Connect endpoint in the cluster's network.", "A database with a public address is the commonest way to lose one."},
-			{"Encryption", "At rest with Google's key. Connections must be encrypted.", "Unencrypted connections are refused by the server."},
+			{"Network", "No public address; a Private Service Connect endpoint in the cluster's network, reached by the instance's DNS name in a private zone of that network.", "A database with a public address is the commonest way to lose one."},
+			{"Encryption", "At rest with Google's key. Connections must be encrypted, and the application checks the server's certificate and name against the region's shared certificate authority.", "Unencrypted connections are refused by the server; an unchecked one could be answered by anything at the address."},
 			{"Access", "One user with a generated password, kept in Secret Manager.", "It is never in the setup file, in a plan or in Terraform's state."},
 			{"Version", "MySQL 8.4, Enterprise edition, on the stable maintenance track.", "The stable track receives an update a week after the canary track."},
 			{"Storage", "SSD, growing by itself.", "A full disk stops a database."},
 			{"On delete", "A final backup is kept for 30 days, except in the evaluation profile.", "Removing a stack should not remove its data without a copy."},
 		},
 		primaryType: "google_sql_database_instance",
-		services:    []string{"sqladmin.googleapis.com", "secretmanager.googleapis.com", "compute.googleapis.com"},
+		services:    []string{"sqladmin.googleapis.com", "secretmanager.googleapis.com", "compute.googleapis.com", "dns.googleapis.com"},
 		effects: map[string]Effect{
 			"database_version": EffectRestart,
 			"settings":         EffectRestart, // the tier and availability are inside; the plan cannot tell them from the rest
@@ -72,7 +72,7 @@ func init() {
 		irreversible: []string{
 			"Storage only grows: it can be raised later, never lowered.",
 			"The name of a deleted Cloud SQL instance cannot be used again for a week.",
-			"Removing the stack deletes the database. A final backup is kept for 30 days, except in the evaluation profile.",
+			"Differently never deletes the database, and while deletionProtection is on Cloud SQL refuses to. Deleting it by hand keeps a final backup for 30 days, except in the evaluation profile.",
 		},
 		summary: func(v values, version string) string {
 			parts := []string{
@@ -95,6 +95,8 @@ func init() {
 				{Type: "google_sql_user", Name: mysqlAdminUser},
 				{Type: "google_compute_address", Name: name},
 				{Type: "google_compute_forwarding_rule", Name: name, Billed: true},
+				{Type: "google_dns_managed_zone", Name: name, Billed: true},
+				{Type: "google_dns_record_set", Name: "the instance's name, at the endpoint"},
 				{Type: "google_secret_manager_secret", Name: name, Billed: true},
 			}
 		},
@@ -108,18 +110,20 @@ func init() {
 		connection: func(out map[string]any) (Connection, error) {
 			host, _ := out["host"].(string)
 			secret, _ := out["password_secret"].(string)
+			region, _ := out["region"].(string)
 			database, _ := out["database"].(string)
 			username, _ := out["username"].(string)
-			if host == "" || secret == "" {
-				return Connection{}, fmt.Errorf("the database's address or its secret is missing from the outputs")
+			if host == "" || secret == "" || region == "" {
+				return Connection{}, fmt.Errorf("the database's address, region or secret is missing from the outputs")
 			}
 			return Connection{
 				Host: host, Port: mysqlPort, Database: database, Username: username,
 				Password: gcpSecretPrefix + secret,
 				Scheme:   "mysql",
-				// The endpoint is an address in the cluster's network, so the
-				// connection is encrypted and the server's name is not checked.
-				TLS: "required",
+				// The instance's name is in its certificate, which the shared
+				// authority of its region signs.
+				TLS:               "verify-full",
+				CACertificateURLs: gcpCloudSQLBundle(region),
 			}, nil
 		},
 		snapshot: func(c renderContext, name string) [][]string {
@@ -127,8 +131,40 @@ func init() {
 				{"gcloud", "sql", "backups", "create", "--instance", c.name, "--description", name, "--project", c.req.Target.Account, "--quiet"},
 			}
 		},
-		restore: "A backup restores over this instance or into another: `gcloud sql backups restore BACKUP_ID --restore-instance NEW --backup-instance THIS`. Restore into a new instance, check the data, then point the stack at it with `existing:`.",
+		restore:    "A backup restores over this instance or into another: `gcloud sql backups restore BACKUP_ID --restore-instance NEW --backup-instance THIS`. Restore into a new instance, check the data, then point the stack at it with `existing:`.",
+		protection: "Cloud SQL's deletion protection, in its API and in Terraform",
 	})
+}
+
+// renderCloudSQLName points the instance's DNS name at its endpoint, in a
+// private zone of that one name seen only from the cluster's network. The
+// name is in the server's certificate, so the application checks it; the
+// address is not. A zone of the one name, not the region's sql.goog zone,
+// lets two stacks share a network.
+func renderCloudSQLName(w *hcl, c renderContext, dnsName string) {
+	w.comment("The instance's name, which its certificate carries, at the endpoint's address.")
+	w.open(fmt.Sprintf("resource \"google_dns_managed_zone\" %q", c.role))
+	w.attr("name", c.name)
+	w.attr("dns_name", expr(dnsName))
+	w.attr("description", "The Cloud SQL instance "+c.name+" in the cluster's network")
+	w.attr("visibility", "private")
+	w.attr("labels", labels(c.req))
+	w.blank()
+	w.open("private_visibility_config")
+	w.open("networks")
+	w.attr("network_url", c.req.Network.ID)
+	w.close()
+	w.close()
+	w.close()
+	w.blank()
+	w.open(fmt.Sprintf("resource \"google_dns_record_set\" %q", c.role))
+	w.attr("managed_zone", expr("google_dns_managed_zone."+c.role+".name"))
+	w.attr("name", expr(dnsName))
+	w.attr("type", "A")
+	w.attr("ttl", 300)
+	w.attr("rrdatas", []expr{expr("google_compute_address." + c.role + ".address")})
+	w.close()
+	w.blank()
 }
 
 // gcpDays is Cloud SQL's numbering of the days of the week.
@@ -180,6 +216,7 @@ func renderMySQLGCP(w *hcl, c renderContext) {
 	w.raw(w.indent() + "  psc_enabled                   = true\n")
 	w.raw(w.indent() + "  psc_allowed_consumer_projects = [" + quote(c.req.Target.Account) + "]\n")
 	w.raw(w.indent() + "  ssl_mode                      = \"ENCRYPTED_ONLY\"\n")
+	w.raw(w.indent() + "  server_ca_mode                = \"GOOGLE_MANAGED_CAS_CA\"\n")
 	w.raw(w.indent() + "}\n")
 	w.blank()
 	w.comment("The hour before maintenance. One more backup than days of logs, as the module requires.")
@@ -225,6 +262,12 @@ func renderMySQLGCP(w *hcl, c renderContext) {
 	w.attr("load_balancing_scheme", "")
 	w.close()
 	w.blank()
+	w.comment("The module returns no DNS name for a MySQL instance; the instance does.")
+	w.open(fmt.Sprintf("data \"google_sql_database_instance\" %q", c.role))
+	w.attr("name", expr("module."+c.role+".instance_name"))
+	w.close()
+	w.blank()
+	renderCloudSQLName(w, c, "data.google_sql_database_instance."+c.role+".dns_name")
 
 	w.comment("Generated on each run and kept nowhere by Terraform. It is written only when a version below changes.")
 	w.open(fmt.Sprintf("ephemeral \"random_password\" %q", c.role))
@@ -257,7 +300,8 @@ func renderMySQLGCP(w *hcl, c renderContext) {
 
 	w.open(fmt.Sprintf("output %q", c.role))
 	w.raw(w.indent() + "value = {\n")
-	w.raw(w.indent() + "  host            = google_compute_address." + c.role + ".address\n")
+	w.raw(w.indent() + "  host            = trimsuffix(google_dns_record_set." + c.role + ".name, \".\")\n")
+	w.raw(w.indent() + "  region          = " + quote(region) + "\n")
 	w.raw(w.indent() + "  database        = " + quote(database) + "\n")
 	w.raw(w.indent() + "  username        = " + quote(mysqlAdminUser) + "\n")
 	w.raw(w.indent() + "  password_secret = google_secret_manager_secret." + c.role + ".id\n")

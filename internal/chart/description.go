@@ -205,15 +205,21 @@ type Source struct {
 	Literal any  `json:"-"`
 	Plain   bool `json:"-"`
 
-	Input    string `json:"input,omitempty"`
-	Address  string `json:"address,omitempty"`
-	Need     string `json:"need,omitempty"`
-	Field    string `json:"field,omitempty"`
-	Generate string `json:"generate,omitempty"`
-	Rotate   string `json:"rotate,omitempty"`
+	Input   string `json:"input,omitempty"`
+	Address string `json:"address,omitempty"`
+	Need    string `json:"need,omitempty"`
+	// Needs are several needs whose certificate authorities make one
+	// bundle, with field: caCertificate: one file the application trusts
+	// for all of them, such as the one NODE_EXTRA_CA_CERTS names.
+	Needs    []string `json:"needs,omitempty"`
+	Field    string   `json:"field,omitempty"`
+	Generate string   `json:"generate,omitempty"`
+	Rotate   string   `json:"rotate,omitempty"`
 	// TLSQuery is added to a database need's URL when the connection
-	// requires TLS: how this application's driver is told to use it, such
-	// as sslaccept=accept_invalid_certs. Each driver spells it differently.
+	// requires TLS: how this application's driver is told to verify the
+	// server, such as sslaccept=strict. Each driver spells it differently,
+	// and only a form that verifies the certificate and its host name is
+	// taken (strictTLS).
 	TLSQuery string `json:"tlsQuery,omitempty"`
 	// Optional marks a Secret key the application runs without.
 	Optional    bool   `json:"optional,omitempty"`
@@ -266,7 +272,7 @@ func (s Source) kind() string {
 	if s.Address != "" {
 		kinds = append(kinds, "address")
 	}
-	if s.Need != "" {
+	if s.Need != "" || len(s.Needs) > 0 {
 		kinds = append(kinds, "need")
 	}
 	if s.Generate != "" {
@@ -311,8 +317,9 @@ var (
 	secretNameForm  = regexp.MustCompile(`^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$`)
 	reservedSecrets = map[string]bool{"pull": true, "tls": true}
 	// A tlsQuery is name=value pairs joined by &, with nothing that would
-	// need escaping.
-	tlsQueryForm = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]*=[A-Za-z0-9_.-]+(&[A-Za-z][A-Za-z0-9_.-]*=[A-Za-z0-9_.-]+)*$`)
+	// need escaping. A value may be an absolute path, for the file where
+	// the chart mounts a certificate authority (sslrootcert=/etc/...).
+	tlsQueryForm = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]*=[A-Za-z0-9_./-]+(&[A-Za-z][A-Za-z0-9_.-]*=[A-Za-z0-9_./-]+)*$`)
 
 	generateForm = regexp.MustCompile(`^(\d+)-bytes$`)
 	fromForm     = regexp.MustCompile(`^>=\s*(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$`)
@@ -474,6 +481,12 @@ func (d *Description) Validate(chartVersion string) []string {
 				add("%s: an address gives url or host, not %s", where, s.Field)
 			}
 		case "need":
+			if len(s.Needs) > 0 {
+				if problem := bundleSource(all, s, secret); problem != "" {
+					add("%s: %s", where, problem)
+				}
+				break
+			}
 			n, ok := all.Needs[s.Need]
 			if !ok {
 				add("%s: there is no need %s", where, s.Need)
@@ -551,7 +564,11 @@ func (d *Description) Validate(chartVersion string) []string {
 			case ok && !databaseTypes[n.Type]:
 				add("%s.tlsQuery: is for a mysql or postgres need; %s is %s", where, s.Need, n.Type)
 			case !tlsQueryForm.MatchString(s.TLSQuery):
-				add("%s.tlsQuery: write it as a URL query without the ?, such as sslaccept=accept_invalid_certs or sslmode=require", where)
+				add("%s.tlsQuery: write it as a URL query without the ?, such as sslaccept=strict or sslmode=verify-full", where)
+			default:
+				if problem := strictTLS(s.TLSQuery); problem != "" {
+					add("%s.tlsQuery: %s", where, problem)
+				}
 			}
 		}
 		if !secret && s.Optional {

@@ -26,9 +26,12 @@ const (
 	azurermProvider    = "~> 4.55"
 	azureMySQLModule   = "Azure/avm-res-dbformysql-flexibleserver/azurerm"
 	azureMySQLModuleAt = "0.1.9"
-	azureMySQLZone     = "privatelink.mysql.database.azure.com"
-	azureSecretPrefix  = "azure-keyvault:"
-	timeProvider       = "~> 0.11"
+	// azureMySQLDelegation is the service a subnet is delegated to for
+	// flexible servers that join the virtual network.
+	azureMySQLDelegation = "Microsoft.DBforMySQL/flexibleServers"
+	azureMySQLZone       = "privatelink.mysql.database.azure.com"
+	azureSecretPrefix    = "azure-keyvault:"
+	timeProvider         = "~> 0.11"
 )
 
 var mysqlAzureClasses = map[string]string{
@@ -81,7 +84,7 @@ func init() {
 		},
 		irreversible: []string{
 			"Storage only grows: it can be raised later, never lowered.",
-			"Removing the stack deletes the database and its backups. Azure keeps no final backup: take one first.",
+			"Differently never deletes the database, and while deletionProtection is on its lock refuses to. Deleting it by hand deletes its backups too: Azure keeps no final backup, so take one first.",
 		},
 		summary: func(v values, version string) string {
 			parts := []string{
@@ -129,7 +132,8 @@ func init() {
 				Password: azureSecretPrefix + vault + "/" + secret,
 				Scheme:   "mysql",
 				// The server's certificate chains to DigiCert's public roots.
-				TLS: "verify-full",
+				TLS:               "verify-full",
+				CACertificateURLs: azureRoots,
 			}, nil
 		},
 		snapshot: func(c renderContext, name string) [][]string {
@@ -137,7 +141,8 @@ func init() {
 				{"az", "mysql", "flexible-server", "backup", "create", "--resource-group", c.req.Target.ResourceGroup, "--name", azureServerName(c.req, c.name), "--backup-name", name, "--subscription", c.req.Target.Account},
 			}
 		},
-		restore: "A backup restores into a new server, never this one: `az mysql flexible-server restore --source-server THIS --name NEW --restore-time TIME`. Check the data, then point the stack at it with `existing:`.",
+		restore:    "A backup restores into a new server, never this one: `az mysql flexible-server restore --source-server THIS --name NEW --restore-time TIME`. Check the data, then point the stack at it with `existing:`.",
+		protection: "a CanNotDelete lock",
 	})
 }
 
@@ -216,10 +221,31 @@ func renderMySQLAzure(w *hcl, c renderContext) {
 	w.close()
 	w.blank()
 
-	// The zone belongs with the target. Without one, the recipe makes it,
-	// which only one stack in a resource group can do.
+	server := azureServerName(c.req, c.name)
+	delegated := c.req.Network.DelegatedSubnets[azureMySQLDelegation]
 	zone := quote(c.req.Network.PrivateDNSZones[azureMySQLZone])
-	if c.req.Network.PrivateDNSZones[azureMySQLZone] == "" {
+	if delegated != "" {
+		// In a delegated subnet the server takes a private DNS zone whose name
+		// ends in mysql.database.azure.com. One of its own, named after it,
+		// is what the portal makes, and two stacks never share it.
+		zone = "azurerm_private_dns_zone." + c.role + ".id"
+		w.comment("The name the server answers to inside the virtual network, in a zone of its own.")
+		w.open(fmt.Sprintf("resource \"azurerm_private_dns_zone\" %q", c.role))
+		w.attr("name", server+".private.mysql.database.azure.com")
+		w.attr("resource_group_name", group)
+		w.attr("tags", labels(c.req))
+		w.close()
+		w.blank()
+		w.open(fmt.Sprintf("resource \"azurerm_private_dns_zone_virtual_network_link\" %q", c.role))
+		w.attr("name", c.name)
+		w.attr("resource_group_name", group)
+		w.attr("private_dns_zone_name", expr("azurerm_private_dns_zone."+c.role+".name"))
+		w.attr("virtual_network_id", c.req.Network.ID)
+		w.close()
+		w.blank()
+	} else if c.req.Network.PrivateDNSZones[azureMySQLZone] == "" {
+		// The zone belongs with the target. Without one, the recipe makes it,
+		// which only one stack in a resource group can do.
 		zone = "azurerm_private_dns_zone." + c.role + ".id"
 		w.comment("The name the server answers to inside the cluster's network.")
 		w.open(fmt.Sprintf("resource \"azurerm_private_dns_zone\" %q", c.role))
@@ -236,7 +262,6 @@ func renderMySQLAzure(w *hcl, c renderContext) {
 		w.close()
 		w.blank()
 	}
-	server := azureServerName(c.req, c.name)
 
 	w.open(fmt.Sprintf("module %q", c.role))
 	w.attr("source", azureMySQLModule)
@@ -275,17 +300,28 @@ func renderMySQLAzure(w *hcl, c renderContext) {
 		w.attr("lock", expr(`{ kind = "CanNotDelete" }`))
 	}
 	w.blank()
-	w.raw(w.indent() + "private_endpoints = {\n")
-	w.raw(w.indent() + "  cluster = {\n")
-	w.raw(w.indent() + "    subnet_resource_id            = " + quote(c.req.Network.PrivateSubnets[0]) + "\n")
-	w.raw(w.indent() + "    private_dns_zone_resource_ids = [" + zone + "]\n")
-	w.raw(w.indent() + "  }\n")
-	w.raw(w.indent() + "}\n")
+	if delegated != "" {
+		w.comment("In the delegated subnet, with no public address and no private endpoint.")
+		w.attr("delegated_subnet_id", delegated)
+		w.attr("private_dns_zone_id", expr(zone))
+	} else {
+		w.raw(w.indent() + "private_endpoints = {\n")
+		w.raw(w.indent() + "  cluster = {\n")
+		w.raw(w.indent() + "    subnet_resource_id            = " + quote(c.req.Network.PrivateSubnets[0]) + "\n")
+		w.raw(w.indent() + "    private_dns_zone_resource_ids = [" + zone + "]\n")
+		w.raw(w.indent() + "  }\n")
+		w.raw(w.indent() + "}\n")
+	}
 	w.attr("enable_telemetry", false)
 	w.attr("tags", labels(c.req))
 	w.blank()
 	w.comment("The password is in the vault before a server takes it: a refused write leaves no server with a password nobody holds.")
-	w.attr("depends_on", []expr{expr("azurerm_key_vault_secret." + c.role)})
+	if delegated != "" {
+		w.comment("The zone is linked to the network before the server takes it, as Azure requires.")
+		w.attr("depends_on", []expr{expr("azurerm_key_vault_secret." + c.role), expr("azurerm_private_dns_zone_virtual_network_link." + c.role)})
+	} else {
+		w.attr("depends_on", []expr{expr("azurerm_key_vault_secret." + c.role)})
+	}
 	w.close()
 	w.blank()
 

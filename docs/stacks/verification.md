@@ -306,10 +306,21 @@ Checks that still need a real cloud account include the following.
   Local tests cover reading the recorded GKE and AKS network outputs.
 - On AWS, that every node security group is found by the tag
   `kubernetes.io/cluster/<name>` on the instances.
-- Whether the application's database client asks for TLS when the database
-  requires it, for applications other than OpenWork. The URL carries no TLS
-  parameter of its own: a description adds its driver's with `tlsQuery`, or
-  a chart reads the need's `tls` and `caCertificate` fields.
+- Verified TLS end to end, on each cloud: the application connects with the
+  URL's `sslmode=verify-full` or `sslaccept=strict` and the authorities
+  `apply` fetched, and is refused with a wrong name (connect to the private
+  address in place of the name). Cloud SQL by its DNS name in the private
+  zone the recipe makes, with `GOOGLE_MANAGED_CAS_CA`; Memorystore, whose
+  certificate is not documented to name the address the application uses;
+  Azure Managed Redis, whose root is not named in its documentation. The run
+  of December 4 predates verified TLS: it encrypted without checking.
+- Protection against deletion: deleting the database from the cloud's
+  console or CLI is refused in the small profile (RDS, Cloud SQL, the Azure
+  lock, Memorystore, the Azure Managed Redis lock), and allowed after
+  `deletionProtection: false` and an apply, which `diff` says lifts it.
+- On Azure, a MySQL server in a subnet delegated to
+  `Microsoft.DBforMySQL/flexibleServers`, with its own private DNS zone.
+  Only the rendered files are validated.
 - On Azure, a first apply right after the role assignments may answer 403;
   run it again. Two stacks with a database in one resource group share the
   cluster's private DNS zone only when `differently cloud apply` created the

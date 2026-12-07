@@ -1372,8 +1372,14 @@ func wantsCertificate(p *chart.Deployment) map[string]bool {
 	wants := map[string]bool{}
 	for _, secret := range p.AllSecrets() {
 		for _, k := range secret.Keys {
-			if k.From == chart.FromNeed && k.Field == "caCertificate" {
+			if k.From != chart.FromNeed || k.Field != "caCertificate" {
+				continue
+			}
+			if k.Need != "" {
 				wants[k.Need] = true
+			}
+			for _, need := range k.Needs {
+				wants[need] = true
 			}
 		}
 	}

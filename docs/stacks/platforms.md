@@ -208,6 +208,28 @@ Generated values, such as a database password, are made by Differently and
 written to the store, as they are written to a Kubernetes Secret today.
 A generated value that is lost is reported, never quietly made again.
 
+### Certificate authority files
+
+A managed database or cache is reached only with its certificate checked,
+so the application needs a file: the authorities that sign it
+([verified connections](deploy.md#a-database-on-your-cloud)). On a cluster
+it is a key of the stack's Secret, written by `apply`, that the chart mounts
+as a file, with a Secret volume, and points the application at.
+
+A container service gets the same file from the same chart:
+
+- The chart's portable form lists each mounted Secret key and its path in
+  the container (`PortableMount.Files`, from the volume's `items` or the
+  mount's `subPath`).
+- `Deployment.NeedFiles()` says which keys hold a need's authorities. Their
+  content is public, so a platform may write it where any file goes; the
+  other keys of the Secret are secrets.
+- Each platform mounts it by its own means: Cloud Run and Container Apps
+  mount a secret as a file; Fargate cannot, so ECS writes it into a task
+  volume before the application's container starts. Each platform's pull
+  request says which. Until it does, the portable form refuses a Secret
+  mounted as files, and such a chart does not run there.
+
 ## The network
 
 A stack on a container service, and its needs, share one network:
@@ -421,6 +443,7 @@ above:
 | Needs on a container service's network, trials on managed tiers | Needs | Not built |
 | A bucket on Google Cloud, S3 credentials on every cloud, one stack identity | Buckets | Built against fakes, on a cluster: a Cloud Storage bucket granted to the stack identity, reached over S3 with its HMAC key, as Amazon S3 is with an IAM user's key; the stack identity is federated to the application's service account on EKS and GKE ([a bucket](deploy.md#a-bucket)) |
 | A bucket on Azure: a storage account and a container behind Versity Gateway | Buckets on Azure | Not built; the next change |
+| Verified TLS to every managed database and cache, and their protection against deletion | Managed databases | Built for every platform's needs: strict TLS and the certificate authority file, protection on by default in small and production, an Azure MySQL server in a delegated subnet. The file reaches the application on a cluster; on a container service it waits for that platform ([certificate authority files](#certificate-authority-files)). Checked with fakes, goldens and `validate`; not run on a real account |
 | The console: where a project runs, estimates, health, practice mode | Console | Not built |
 | The updater as the platform's scheduled job | Updater | Not built |
 | A run on a real account | Verification | Not run on any cloud |
