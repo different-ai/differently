@@ -16,7 +16,7 @@ func TestRunsOnWhy(t *testing.T) {
 		s    platform.Stack
 		want string
 	}{
-		{platform.Choice{Platform: platform.ECS, Rule: 0}, aws, "Chosen under Customize (runsOn: ecs)."},
+		{platform.Choice{Platform: platform.ECS, Rule: 0}, aws, "Chosen in the setup file (runsOn: ecs)."},
 		{platform.Choice{Platform: platform.ECS, Rule: 4}, aws, "Nothing here needs a cluster, so AWS's managed container service runs it"},
 		{platform.Choice{Platform: platform.Cluster, Rule: 4}, aws, "Amazon ECS on AWS Fargate is not available in this build yet"},
 		{platform.Choice{Platform: platform.Cluster, Rule: 3, Why: "rule 3: this stack can only run on Kubernetes: a DaemonSet"}, aws, "This stack can only run on Kubernetes: a DaemonSet."},
@@ -29,5 +29,22 @@ func TestRunsOnWhy(t *testing.T) {
 		if tc.c.Platform != platform.Cluster && strings.Contains(strings.ToLower(got), "kube") {
 			t.Errorf("%q names Kubernetes off a cluster", got)
 		}
+	}
+}
+
+// A runsOn this build cannot deploy is shown as refused, with the next
+// step, never as where the stack runs.
+func TestRunsOnRefused(t *testing.T) {
+	s := platform.Stack{Target: "prod", Cloud: "aws", RunsOn: platform.ECS}
+	onlyCluster := func(n platform.Name) bool { return n == platform.Cluster }
+	r := runsOnOf(platform.Choice{Platform: platform.ECS, Rule: 0, Why: "runsOn"}, s, onlyCluster)
+	if !r.Refused || r.Refusal == "" || r.Kubernetes {
+		t.Fatalf("not refused: %+v", r)
+	}
+	if strings.Contains(r.Title, "ECS") || !strings.Contains(r.Why, "Remove runsOn") {
+		t.Errorf("title %q, why %q", r.Title, r.Why)
+	}
+	if ok := runsOnOf(platform.Choice{Platform: platform.Cluster, Rule: 4}, platform.Stack{Target: "prod", Cloud: "aws"}, onlyCluster); ok.Refused {
+		t.Errorf("cluster refused: %+v", ok)
 	}
 }

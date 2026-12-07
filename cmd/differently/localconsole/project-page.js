@@ -604,9 +604,14 @@ export function environmentLine(page) {
 export function runsOnLine(r) {
   const box = el("div", "", "pp-runs-on");
   const head = el("p", "");
-  head.append(el("span", "Runs on ", "pp-runs-on-label"), el("strong", r.title), el("span", " · " + r.why));
+  if (r.refused) {
+    box.classList.add("pp-runs-on-refused");
+    head.append(el("strong", r.title), el("span", " · " + r.why));
+  } else {
+    head.append(el("span", "Runs on ", "pp-runs-on-label"), el("strong", r.title), el("span", " · " + r.why));
+  }
   const more = el("details", "");
-  more.append(el("summary", "As differently diff says it"), el("code", r.line));
+  more.append(el("summary", r.refused ? "As differently apply says it" : "As differently diff says it"), el("code", r.refused ? r.refusal : r.line));
   box.append(head, more);
   return box;
 }

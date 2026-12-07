@@ -120,3 +120,4 @@
 .pp-runs-on details { margin-top: 2px; }
 .pp-runs-on summary { cursor: pointer; font-size: 12px; }
 .pp-runs-on code { display: block; margin-top: 4px; font-size: 12px; }
+.pp-runs-on-refused strong { color: var(--bad); }

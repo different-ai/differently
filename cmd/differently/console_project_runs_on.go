@@ -31,6 +31,12 @@ type pageRunsOn struct {
 	Kubernetes bool `json:"kubernetes"`
 	// Line is the choice as differently diff prints it, for details.
 	Line string `json:"line"`
+	// Refused is true when this build cannot deploy the stack there: Why
+	// then says so and what to do, and the page never shows the platform
+	// as where it runs.
+	Refused bool `json:"refused,omitempty"`
+	// Refusal is the refusal as apply prints it, for details.
+	Refusal string `json:"refusal,omitempty"`
 }
 
 // runsOnFact applies the platform rules to the project's stack. Nil when
@@ -43,8 +49,21 @@ func runsOnFact(ctx context.Context, m *manifest.Manifest, file, stack string) *
 	c := chooseStackPlatform(m, stack, func(name string) (*stackWork, error) {
 		return readStackChart(ctx, m, file, name, nil, nil, nil)
 	})
-	return &pageRunsOn{Platform: string(c.Platform), Title: runsOnTitle(c.Platform), Why: runsOnWhy(c, manifest.PlatformStack(m, s)),
+	return runsOnOf(c, manifest.PlatformStack(m, s), platformBuilt)
+}
+
+// runsOnOf says a choice for the page, asking the same refusal apply asks
+// (stackPlatformFor), so the page never shows a place apply would refuse.
+func runsOnOf(c platform.Choice, s platform.Stack, built func(platform.Name) bool) *pageRunsOn {
+	r := &pageRunsOn{Platform: string(c.Platform), Title: runsOnTitle(c.Platform), Why: runsOnWhy(c, s),
 		Rule: c.Rule, Chosen: string(s.RunsOn), Kubernetes: c.Platform == platform.Cluster, Line: c.Line()}
+	if why := platform.Refusal(c, built); why != "" {
+		r.Refused, r.Refusal, r.Kubernetes = true, why, false
+		r.Title = "Cannot deploy yet"
+		r.Why = fmt.Sprintf("The setup file asks for %s (runsOn: %s), which this version of Differently cannot deploy to yet. Remove runsOn from the setup file to let Differently choose, or wait for a release with %s.",
+			c.Platform.Title(), c.Platform, c.Platform.Title())
+	}
+	return r
 }
 
 func runsOnTitle(n platform.Name) string {
@@ -59,7 +78,7 @@ func runsOnWhy(c platform.Choice, s platform.Stack) string {
 	cloud := platform.CloudTitle(s.Cloud)
 	switch c.Rule {
 	case 0:
-		return fmt.Sprintf("Chosen under Customize (runsOn: %s).", c.Platform)
+		return fmt.Sprintf("Chosen in the setup file (runsOn: %s).", c.Platform)
 	case 1:
 		return "It names the kubectl context " + s.Context + ", so it runs on that cluster."
 	case 2:
