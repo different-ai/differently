@@ -8,6 +8,16 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- A stack in the local console opens on the choices Differently made for
+  it, each with one reason: where it runs, the services it uses (the
+  profile's), its network and its cloud identity. What is still missing
+  comes next, under "What it needs from you". One Customize click shows the
+  same settings as the stack's entry in `differently.yaml` and writes each
+  change there: Run it on (`runsOn`), offered only where this build can
+  deploy the stack, the profile, inputs, services, keys and updates.
+  Scaling is shown as the chart sets it. Settings this build does not have
+  yet, such as an ECS cluster or Container Apps environment of yours, are
+  listed as coming, never offered. Paths and file lines stay under details.
 - The console's stack review, on a project's Configuration tab and the
   setup-file page, lists each image the stack deploys with the digest diff
   resolved it to, and says where the stack runs. Practice mode gives a

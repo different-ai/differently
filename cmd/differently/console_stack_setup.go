@@ -1,0 +1,521 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/different-ai/differently/internal/chart"
+	"github.com/different-ai/differently/internal/manifest"
+	"github.com/different-ai/differently/internal/needs"
+	"github.com/different-ai/differently/internal/platform"
+)
+
+// How a stack runs, in the local console, for a person who need not know
+// Kubernetes. The page leads with four choices made for them: where the
+// stack runs, the services it uses, its network and its cloud identity,
+// each worked out by the code `differently diff` runs, each with a one-line
+// reason. Behind one Customize click are the same fields as the stack's
+// entry in differently.yaml, and only those this build can honor: a
+// platform that is not built is named as coming, never offered.
+
+// consoleStackSetup is how one stack runs, and what Customize offers.
+type consoleStackSetup struct {
+	// Lines are the choices made for the person, in order: where it runs,
+	// the services, the network, the identity.
+	Lines []consoleSetupLine `json:"lines"`
+	// Cluster says the stack runs on a Kubernetes cluster, so the page may
+	// name Kubernetes things for it.
+	Cluster bool `json:"cluster"`
+	// RunsOn is the entry's runsOn, "" when the rules choose.
+	RunsOn string `json:"runsOn"`
+	// Places are what runsOn can be, the first leaving it to the rules.
+	Places []consoleSetupPlace `json:"places"`
+	// Network is the target's network in words, with where it is set.
+	Network *consoleSetupLine `json:"network,omitempty"`
+	// Scaling says how the chart scales each service, and ScalingNote what
+	// sets it.
+	Scaling     []string `json:"scaling"`
+	ScalingNote string   `json:"scalingNote"`
+	// Coming are the settings this build does not have yet.
+	Coming []string `json:"coming"`
+}
+
+// consoleSetupLine is one choice: the answer, and why in one line.
+type consoleSetupLine struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Text  string `json:"text"`
+	Why   string `json:"why"`
+	// Detail is the mechanism, kept under details: what `differently diff`
+	// prints, or the setup file's key.
+	Detail string `json:"detail,omitempty"`
+	// Unknown says the answer is not known; Text says which detail.
+	Unknown bool `json:"unknown,omitempty"`
+	// Problem says the stack cannot be deployed as this line stands.
+	Problem bool `json:"problem,omitempty"`
+}
+
+// consoleSetupPlace is one value runsOn can take.
+type consoleSetupPlace struct {
+	Value string `json:"value"`
+	Title string `json:"title"`
+	Note  string `json:"note,omitempty"`
+	// Off says why it cannot be chosen; Coming that this build has not got
+	// it yet.
+	Off    string `json:"off,omitempty"`
+	Coming bool   `json:"coming,omitempty"`
+}
+
+// stackSetupFacts is what the setup lines read of the chart, from the
+// engine that read it. The page is not sent it as it is.
+type stackSetupFacts struct {
+	// read says the chart's description was read and planned.
+	read bool
+	// profile is the profile the planner used.
+	profile string
+	// serviceAccount is the Kubernetes service account the chart's pods
+	// run as, "" when the description names none.
+	serviceAccount string
+	// grants says a managed need grants to the stack identity; identity
+	// that one is made on a cluster. identityProblem is why the managed
+	// needs could not be resolved together.
+	grants, identity bool
+	identityProblem  string
+	// report is the chart's check, nil when it was not checked.
+	report *chart.Report
+	parts  []string
+}
+
+var needWords = map[string]string{"mysql": "MySQL", "postgres": "PostgreSQL", "redis": "Redis", "objectStorage": "object storage", "sandboxes": "sandboxes"}
+
+// identityWords is the stack identity on each cloud, in words.
+var identityWords = map[string]string{"aws": "IAM role", "gcp": "Google service account", "azure": "managed identity"}
+
+// stackSetupOf works out how a stack runs. m is the setup file as its
+// loader reads it; when it does not load, loadErr says why and where the
+// stack runs is not known.
+func stackSetupOf(ctx context.Context, m *manifest.Manifest, loadErr error, file string, e consoleStackEntry, d consoleStackDescription) *consoleStackSetup {
+	s := e.Stack
+	out := &consoleStackSetup{RunsOn: string(s.RunsOn), Scaling: []string{}, Coming: []string{}}
+	cloud := ""
+	if m != nil {
+		cloud = m.Targets[s.Target].Cloud
+	}
+	runs := consoleSetupLine{ID: "runs", Title: "Where it runs"}
+	switch {
+	case m == nil:
+		runs.Unknown, runs.Problem = true, true
+		runs.Text = "Not known: the setup file does not load"
+		runs.Why = firstLine(loadErr.Error())
+	default:
+		c := chooseStackPlatform(ctx, m, e.Name, func(stack string) (*stackWork, error) {
+			return readStackChart(ctx, m, file, stack, nil, nil, nil)
+		})
+		runs = runsLine(m, e.Name, c)
+		out.Cluster = c.Platform == platform.Cluster && !runs.Problem
+	}
+	out.Lines = append(out.Lines, runs)
+	if line := servicesLine(d, out.Cluster); line != nil {
+		out.Lines = append(out.Lines, *line)
+	}
+	if m != nil {
+		if line := networkLine(m, s); line != nil {
+			out.Network = line
+			out.Lines = append(out.Lines, *line)
+		}
+	}
+	if line := identityLine(d.setup, s, cloud, out.Cluster); line != nil {
+		out.Lines = append(out.Lines, *line)
+	}
+	out.Places = setupPlaces(m, e.Name, s, cloud, d.setup.report)
+	var scales bool
+	out.Scaling, scales = scalingWords(d.setup)
+	out.ScalingNote = "Set by the chart's own values."
+	if scales && out.Cluster {
+		out.ScalingNote = "Set by the chart's own values, through its HorizontalPodAutoscaler."
+	}
+	out.Coming = comingSettings(s, cloud, d)
+	return out
+}
+
+// checkRunsOnChange says what writing runsOn does. No value leaves the
+// platform to the rules. A platform is written only when this build can run
+// the stack there, so the console never sends a stack somewhere apply would
+// refuse: a platform not built, a container service of another cloud, or
+// one for a stack that asks what only a cluster keeps or whose chart cannot
+// run there is refused, and nothing is written.
+func checkRunsOnChange(f *consoleStackFile, e consoleStackEntry, d consoleStackDescription, v any) ([]stackChange, error) {
+	path := []string{"runsOn"}
+	if v == nil || v == "" {
+		return []stackChange{{path, nil}}, nil
+	}
+	str, ok := oneLine(v)
+	if !ok {
+		return nil, errors.New("runsOn is the name of a platform, such as cluster")
+	}
+	n, err := platform.Parse(str)
+	if err != nil {
+		return nil, fmt.Errorf("runsOn: %w", err)
+	}
+	s := platform.Stack{Target: e.Stack.Target, Cloud: f.Targets[e.Stack.Target].Cloud, Context: e.Stack.Context, RunsOn: n}
+	if why := platform.Problem(s); why != "" {
+		return nil, errors.New(why)
+	}
+	if why := platform.Refusal(platform.Choice{Platform: n}, platformBuilt); why != "" {
+		return nil, errors.New(why)
+	}
+	if n != platform.Cluster {
+		if why := onlyOnACluster(e.Stack); why != "" {
+			return nil, fmt.Errorf("runsOn: %s cannot run this stack: %s", n, why)
+		}
+		if r := d.setup.report; r != nil && !r.Fit(n).Runs {
+			return nil, fmt.Errorf("runsOn: the chart cannot run on %s: %s", n.Title(), strings.Join(r.Fit(n).Reasons, "; "))
+		}
+	}
+	return []stackChange{{path, string(n)}}, nil
+}
+
+// runsLine says where the stack runs and why, in words; the rule as
+// `differently diff` prints it goes under details.
+func runsLine(m *manifest.Manifest, name string, c platform.Choice) consoleSetupLine {
+	s := m.Stacks[name]
+	t := m.Targets[s.Target]
+	line := consoleSetupLine{ID: "runs", Title: "Where it runs"}
+	ps := manifest.PlatformStack(m, s)
+	if why := platform.Problem(ps); why != "" {
+		line.Problem, line.Text, line.Why = true, "Cannot run as written", why
+		return line
+	}
+	// The reason is the project page's (runsOnOf), so the two never word
+	// one rule differently, and a refusal is apply's.
+	r := runsOnOf(c, ps, platformBuilt)
+	line.Why, line.Detail = r.Why, r.Line
+	if r.Refused {
+		line.Problem, line.Text, line.Detail = true, r.Title, r.Refusal
+		return line
+	}
+	if c.Platform == platform.Cluster {
+		switch {
+		case s.Context != "":
+			line.Text = "On the cluster of kubectl context " + s.Context
+		default:
+			infra, _ := infraFromManifest(m)
+			kind := infraKinds[t.Cloud].Kind
+			line.Text = strings.TrimSpace(fmt.Sprintf("On the Kubernetes cluster %s (%s) in %s, in target %s", infra.Cluster.Name, kind, t.Location, s.Target))
+			line.Text = strings.ReplaceAll(line.Text, " () ", " ")
+		}
+	} else {
+		line.Text = fmt.Sprintf("On %s in %s, in target %s", c.Platform.Title(), t.Location, s.Target)
+	}
+	return line
+}
+
+// servicesLine says how the stack's needs are met, in one line, and why:
+// its profile, and anything changed under Customize.
+func servicesLine(d consoleStackDescription, cluster bool) *consoleSetupLine {
+	line := &consoleSetupLine{ID: "services", Title: "Services it uses"}
+	if len(d.Needs) == 0 {
+		if !d.setup.read {
+			line.Unknown = true
+			line.Text = "Not known: the chart's description has not been read"
+			line.Why = "Its needs are read from the stack.yaml the chart carries."
+			return line
+		}
+		line.Text = "None outside its own containers"
+		line.Why = "Its chart declares nothing it needs from outside."
+		return line
+	}
+	by := map[string][]string{}
+	var blocked, changed []string
+	for _, n := range d.Needs {
+		what := needWords[n.Type]
+		if what == "" {
+			what = n.Type
+		}
+		if n.Version != "" && n.Type != "sandboxes" {
+			what += " " + n.Version
+		}
+		switch {
+		case n.State == needBlocked || n.State == needMissing:
+			blocked = append(blocked, fmt.Sprintf("%s (%s): %s", n.Role, what, n.Problem))
+			continue
+		case n.How == chart.Unused:
+			continue
+		}
+		by[n.How] = append(by[n.How], what)
+		if n.Type != "sandboxes" && (n.Existing != "" || n.Bucket != nil || (n.ProviderDefault != "" && n.How != n.ProviderDefault) || slices.ContainsFunc(n.Overrides, func(o consoleStackOverride) bool { return o.Set })) {
+			changed = append(changed, n.Role)
+		}
+	}
+	var parts []string
+	if list := by[chart.Managed]; len(list) > 0 {
+		parts = append(parts, "the cloud's own "+andList(list)+", made for this stack")
+	}
+	if list := by[chart.Container]; len(list) > 0 {
+		where := "beside it"
+		if cluster {
+			where = "in its cluster"
+		}
+		parts = append(parts, andList(list)+" in containers "+where+", for trying it out: no backups")
+	}
+	if list := by[chart.Existing]; len(list) > 0 {
+		parts = append(parts, "your own "+andList(list))
+	}
+	if list := by[chart.Provided]; len(list) > 0 {
+		parts = append(parts, "sandboxes from this installation")
+	}
+	if len(parts) == 0 && len(blocked) == 0 {
+		line.Text = "None: every service it can use is optional and left out"
+	} else if len(parts) > 0 {
+		line.Text = strings.ToUpper(parts[0][:1]) + parts[0][1:]
+		if len(parts) > 1 {
+			line.Text += "; " + strings.Join(parts[1:], "; ")
+		}
+	}
+	if len(blocked) > 0 {
+		line.Problem = true
+		if line.Text == "" {
+			line.Text = "Not ready"
+		}
+		line.Why = "Not ready: " + strings.Join(blocked, " ")
+		return line
+	}
+	profile := d.setup.profile
+	switch {
+	case profile == "":
+		line.Why = "What the chart asks for."
+	case profile == "evaluation":
+		line.Why = "The evaluation profile's choice, for trying the application out cheaply."
+	default:
+		line.Why = "The " + profile + " profile's choice."
+	}
+	if len(changed) > 0 {
+		line.Why = strings.TrimSuffix(line.Why, ".") + ", with your changes to " + andList(changed) + "."
+	}
+	return line
+}
+
+// networkLine is the network the target's resources join.
+func networkLine(m *manifest.Manifest, s chart.Stack) *consoleSetupLine {
+	line := &consoleSetupLine{ID: "network", Title: "Network"}
+	if s.Context != "" {
+		line.Text = "The network of that cluster"
+		line.Why = "Differently did not make that cluster, so it leaves its network alone."
+		return line
+	}
+	t, ok := m.Targets[s.Target]
+	if !ok {
+		return nil
+	}
+	line.Detail = fmt.Sprintf("targets.%s.network in the setup file", s.Target)
+	n := t.Network
+	if n == nil {
+		line.Text = "A network of its own, made by Differently for target " + s.Target
+		line.Why = "The target names no network of yours, so Differently makes one with the target's infrastructure."
+		return line
+	}
+	switch t.Cloud {
+	case "aws":
+		line.Text = "Your VPC " + n.VPC
+		if len(n.PrivateSubnets) > 0 {
+			line.Text += fmt.Sprintf(", %d private subnets", len(n.PrivateSubnets))
+		}
+	case "gcp":
+		line.Text = "Your VPC network " + n.Network
+		if n.Subnetwork != "" {
+			line.Text += ", subnetwork " + n.Subnetwork
+		}
+		if n.HostProject != "" {
+			line.Text += " in project " + n.HostProject
+		}
+	case "azure":
+		line.Text = "Your virtual network " + n.VirtualNetwork
+		if n.ResourceGroup != "" {
+			line.Text += " in resource group " + n.ResourceGroup
+		}
+	default:
+		line.Text = "A network of yours"
+	}
+	line.Why = "The target names it, so Differently adds to it and never changes it."
+	return line
+}
+
+// identityLine is the stack's cloud identity: one per stack, which each
+// managed need grants on its own resource to.
+func identityLine(f stackSetupFacts, s chart.Stack, cloud string, cluster bool) *consoleSetupLine {
+	line := &consoleSetupLine{ID: "identity", Title: "Cloud identity", Detail: "One identity per stack: each managed service grants on its own resource to it."}
+	switch {
+	case s.Target == "" || cloud == "" || !cluster:
+		return nil
+	case !f.read:
+		line.Unknown = true
+		line.Text = "Not known: the chart's description has not been read"
+		line.Why = "Whether it gets one depends on the services it uses."
+		return line
+	case f.identityProblem != "":
+		line.Unknown = true
+		line.Text = "Not known: its managed services are not ready"
+		line.Why = "Whether it gets one depends on the services it uses."
+		line.Detail = f.identityProblem
+		return line
+	case !f.grants:
+		line.Text = "None needed"
+		line.Why = "Nothing it uses is reached through a cloud identity."
+		return line
+	case !f.identity:
+		line.Text = "None: it reaches its bucket with S3 keys"
+		line.Why = "The chart names no service account for an identity to be linked to."
+		return line
+	}
+	line.Text = "Its own " + identityWords[cloud]
+	switch {
+	case f.serviceAccount != "":
+		line.Why = fmt.Sprintf("What it uses grants access to it, and its pods take it through the chart's service account %s.", f.serviceAccount)
+		line.Detail += " Whether the cluster lets the service account take it is read when you review."
+	default:
+		line.Why = "It holds the key its bucket hands out as S3 credentials; the chart names no service account to link it to."
+	}
+	return line
+}
+
+// setupPlaces are what runsOn can say for this stack: the rules, the
+// cluster, and its target's cloud's container service, which is offered
+// only once this build can run it.
+func setupPlaces(m *manifest.Manifest, name string, s chart.Stack, cloud string, report *chart.Report) []consoleSetupPlace {
+	places := []consoleSetupPlace{{Value: "", Title: "Let Differently choose", Note: "Recommended. A cluster when the target needs one, otherwise the cloud's container service, once it is built."}}
+	cluster := consoleSetupPlace{Value: string(platform.Cluster), Title: "The target's Kubernetes cluster", Note: "The cluster Differently creates and keeps for the target."}
+	if s.Context != "" {
+		cluster.Title, cluster.Note = "Its kubectl context's cluster", "The cluster of kubectl context "+s.Context+"."
+	}
+	service := platform.Service(cloud)
+	if service != "" && platformBuilt(service) && m != nil {
+		for other, o := range m.Stacks {
+			if other != name && o.Target == s.Target && s.Target != "" {
+				cluster.Note += " Every other stack on target " + s.Target + " then runs on it too."
+				break
+			}
+		}
+	}
+	places = append(places, cluster)
+	if service == "" || s.Context != "" {
+		return places
+	}
+	p := consoleSetupPlace{Value: string(service), Title: service.Title(), Note: "No cluster to create, run or pay for."}
+	switch {
+	case !platformBuilt(service):
+		p.Off, p.Coming = "Coming in a later version of Differently.", true
+	case onlyOnACluster(s) != "":
+		p.Off = "Not for this stack: " + onlyOnACluster(s) + "."
+	case report != nil && !report.Fit(service).Runs:
+		p.Off = "Its chart cannot run there: " + strings.Join(report.Fit(service).Reasons, "; ") + "."
+	}
+	return append(places, p)
+}
+
+// scalingWords say how the chart scales its services, as its check read
+// them, and whether any is added to and removed by an autoscaler. Each is
+// named without the release the check renders as, which is not the one
+// apply installs.
+func scalingWords(f stackSetupFacts) ([]string, bool) {
+	out, scales := []string{}, false
+	if f.report == nil {
+		return out, false
+	}
+	labels := []string{"profile " + f.profile, "default values"}
+	if len(f.parts) > 0 {
+		labels = append([]string{"profile " + f.profile + " and parts " + strings.Join(f.parts, ", ")}, labels...)
+	}
+	for _, label := range labels {
+		form := f.report.Portable[label]
+		if form == nil {
+			continue
+		}
+		for _, o := range form.Objects {
+			if o.Workload == nil || o.Workload.Hook != "" || o.Workload.Schedule != "" {
+				continue
+			}
+			name := strings.TrimPrefix(o.Name, form.Namespace+"-")
+			switch a := o.Workload.Autoscale; {
+			case a != nil:
+				scales = true
+				out = append(out, fmt.Sprintf("%s: %d to %d copies, added and removed to keep CPU near %d%%", name, a.Min, a.Max, a.CPU))
+			case o.Workload.Replicas != nil:
+				out = append(out, fmt.Sprintf("%s: %s, fixed", name, plural(*o.Workload.Replicas, "copy", "copies")))
+			}
+		}
+		return out, scales
+	}
+	return out, scales
+}
+
+// comingSettings are the settings of this stack this build has not got
+// yet. Each goes once its pull request lands, and becomes a control.
+func comingSettings(s chart.Stack, cloud string, d consoleStackDescription) []string {
+	out := []string{}
+	service := platform.Service(cloud)
+	if service == "" || s.Context != "" {
+		return out
+	}
+	if !platformBuilt(service) {
+		out = append(out, "Running it on "+service.Title()+", with no cluster.")
+	}
+	switch cloud {
+	case "aws":
+		out = append(out, "Reusing an ECS cluster or an Application Load Balancer you already run.")
+	case "azure":
+		out = append(out, "Reusing a Container Apps environment you already run.")
+	}
+	for _, n := range d.Needs {
+		if n.Type == chart.ObjectStorage {
+			out = append(out, "Choosing how the app reaches its object storage: S3, or S3 and Azure Blob.")
+			break
+		}
+	}
+	if !platformBuilt(service) {
+		out = append(out, "Daily backups of files the app keeps on disk, on "+service.Title()+".")
+	}
+	return out
+}
+
+func andList(items []string) string {
+	switch len(items) {
+	case 0:
+		return ""
+	case 1:
+		return items[0]
+	}
+	return strings.Join(items[:len(items)-1], ", ") + " and " + items[len(items)-1]
+}
+
+// stackIdentityFacts resolves the stack's managed needs together, as diff
+// does, and says whether one grants to the stack identity and whether it is
+// made on a cluster. It runs no tool and reads no cloud. problem is why the
+// needs could not be resolved.
+func stackIdentityFacts(f *consoleStackFile, e consoleStackEntry, dep *chart.Deployment) (grants, made bool, problem string) {
+	t, ok := f.Targets[e.Stack.Target]
+	if !ok || t.Cloud == "" {
+		return false, false, ""
+	}
+	installation := f.Installation
+	if installation == "" {
+		installation = "installation"
+	}
+	req := needs.Request{Installation: installation, Stack: e.Name, StackVersion: e.Stack.Version, Profile: dep.Profile,
+		Target: needs.Target{Name: t.Name, Cloud: t.Cloud, Account: t.Account, Location: t.Location}, Needs: map[string]needs.Need{}}
+	for _, n := range dep.Needs {
+		if n.How == chart.Managed {
+			req.Needs[n.Name] = needs.Need{Type: n.Type, Version: n.Version, Provider: needs.ProviderManaged, Overrides: overrides(n.Settings)}
+		}
+	}
+	if len(req.Needs) == 0 {
+		return false, false, ""
+	}
+	res, err := (&needs.Engine{}).Resolve(req)
+	if err != nil {
+		return false, false, needsProblem(err)
+	}
+	return res.GrantsToStack(t.Cloud), res.StackIdentityOnCluster(t.Cloud, dep.ServiceAccount != ""), ""
+}
