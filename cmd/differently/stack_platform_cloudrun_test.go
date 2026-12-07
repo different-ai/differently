@@ -43,6 +43,8 @@ type fakeGoogle struct {
 	// failMigration makes the next migration fail; notReady makes every
 	// service report it is not ready.
 	failMigration, notReady bool
+	// apiOff makes Cloud Run answer that its API is off in the project.
+	apiOff bool
 	lastRun                 string // "succeeded" or "failed"
 	now                     time.Time
 }
@@ -110,6 +112,8 @@ func (g *fakeGoogle) read(name string, args []string) (string, error) {
 	case strings.HasPrefix(command, "gcloud secrets versions describe latest"):
 		id := arg(args, "--secret=")
 		return fmt.Sprintf("projects/123456789012/secrets/%s/versions/%d\n", id, len(g.secrets[id])), nil
+	case strings.HasPrefix(command, "gcloud run services list") && g.apiOff:
+		return "", errors.New("ERROR: (gcloud.run.services.list) PERMISSION_DENIED: Cloud Run Admin API has not been used in project 123456789012 before or it is disabled. This command is authenticated as deploy@acme-prod.iam.gserviceaccount.com. [SERVICE_DISABLED]")
 	case strings.HasPrefix(command, "gcloud run services list"):
 		return g.listServices(), nil
 	case strings.HasPrefix(command, "gcloud run revisions list"):
@@ -607,5 +611,16 @@ func TestCloudRunBackupDaysReachTheRecipe(t *testing.T) {
 	out := mustCLI(t, "diff", "-f", file)
 	if !strings.Contains(out, "storage.backupDays is 91: keep backups 0 to 90 days") || !strings.Contains(out, "cannot be applied") {
 		t.Fatalf("diff with backupDays 91:\n%s", out)
+	}
+}
+
+// A project with Cloud Run's API off has nothing on Cloud Run: a stack on a
+// cluster asks before its first install, and must not fail on it.
+func TestCloudRunWithItsAPIOffHasNothingInstalled(t *testing.T) {
+	g := newFakeGoogle(t)
+	g.apiOff = true
+	rel, err := cloudRunPlatform{}.Installed(context.Background(), cloudRunPlaceForTest(), "notes")
+	if err != nil || rel != nil {
+		t.Fatalf("installed with the API off: %+v, %v", rel, err)
 	}
 }

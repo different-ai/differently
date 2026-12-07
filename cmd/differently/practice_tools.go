@@ -30,11 +30,13 @@ import (
 // No process is started and nothing outside the practice folder is read.
 
 const (
-	practiceIdentity     = "you@practice.example"
-	practiceProject      = "practice-project"
-	practiceSubscription = "00000000-0000-4000-8000-000000000001"
-	practiceAWSAccount   = "000000000000"
-	practiceContext      = "practice-cluster"
+	practiceIdentity = "you@practice.example"
+	practiceProject  = "practice-project"
+	// practiceProjectNumber is the practice project's number.
+	practiceProjectNumber = "000000000000"
+	practiceSubscription  = "00000000-0000-4000-8000-000000000001"
+	practiceAWSAccount    = "000000000000"
+	practiceContext       = "practice-cluster"
 )
 
 var practiceClouds = map[string]string{"gcloud": "gcp", "az": "azure", "aws": "aws"}
@@ -457,6 +459,12 @@ func (p *practice) gcloud(ctx context.Context, args []string) (string, error) {
 		return object + "\n", nil
 	case hasArgs(args, "secrets", "versions", "access"):
 		return practiceSecretValue(flagValue(args, "--secret")) + "\n", nil
+	case hasArgs(args, "projects", "describe"):
+		return practiceProjectNumber + "\n", nil
+	case hasArgs(args, "run", "services", "list"), hasArgs(args, "run", "revisions", "list"), hasArgs(args, "run", "jobs", "list"):
+		// Practice deploys nothing to Cloud Run: a stack on a cluster asks
+		// whether it runs there before its first install.
+		return "[]", nil
 	case hasArgs(args, "memorystore", "instances", "token-auth-users", "auth-tokens", "describe"):
 		return practiceSecretValue("cache") + "\n", nil
 	case hasArgs(args, "sql", "backups", "create"):

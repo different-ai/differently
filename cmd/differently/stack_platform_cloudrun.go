@@ -201,6 +201,13 @@ func privateFile(b []byte) (string, func(), error) {
 
 // googleNotFound says a gcloud error is Google Cloud saying the thing is not
 // there.
+// googleAPIOff says gcloud refused because the project has the API turned
+// off, in any of the ways gcloud words it.
+func googleAPIOff(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "SERVICE_DISABLED") || strings.Contains(msg, "has not been used in project") || strings.Contains(msg, "not enabled on project")
+}
+
 func googleNotFound(err error) bool {
 	msg := err.Error()
 	return strings.Contains(msg, "NOT_FOUND") || strings.Contains(msg, "not found") || strings.Contains(msg, "No URLs matched") || strings.Contains(msg, "404")
@@ -260,6 +267,11 @@ func (o cloudRunObject) serving() string {
 // cloudRunList lists the stack's services, revisions or jobs.
 func cloudRunList(ctx context.Context, at stackPlace, what string) ([]cloudRunObject, error) {
 	out, err := toolRun(ctx, "gcloud", at.Cloud.run(what, "list", "--filter=metadata.labels."+cloudrun.StackLabel+"="+at.Stack, "--format=json")...)
+	if err != nil && googleAPIOff(err) {
+		// Nothing runs on Cloud Run in a project where its API is off: a
+		// stack on a cluster asks before its first install.
+		return nil, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("gcloud could not list the %s of stack %s: %w", what, at.Stack, err)
 	}

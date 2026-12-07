@@ -415,7 +415,8 @@ func TestABucketOnGoogleCloudIsTheStackIdentitysOverS3(t *testing.T) {
 	toolRunner = cloud
 	t.Setenv("NOTES_DATABASE_URL", "mysql://notes:hunter2@db.acme.internal:3306/notes")
 	gcp := `prod: {cloud: gcp, account: acme-prod-1234, location: europe-west1}`
-	file := setup(t, strings.Replace(managedFile(notesWithFilesAndServiceAccount(t), "    needs:\n      database: {existing: env:NOTES_DATABASE_URL}\n"),
+	// The stack names the cluster: its chart could run on Cloud Run too.
+	file := setup(t, strings.Replace(managedFile(notesWithFilesAndServiceAccount(t), "    runsOn: cluster\n    needs:\n      database: {existing: env:NOTES_DATABASE_URL}\n"),
 		`prod: {cloud: aws, account: "123456789012", location: eu-west-1}`, gcp, 1))
 
 	out := mustCLI(t, "diff", "-f", file)
