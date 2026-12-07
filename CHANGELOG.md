@@ -95,6 +95,17 @@ All notable changes are recorded here. The format follows
   unfinished uploads removed after seven days, Cloud Storage's soft delete
   range and the role that reaches one bucket's objects. Workspace storage
   behaves as before.
+- A chart's HorizontalPodAutoscaler no longer keeps it on a cluster.
+  `differently chart check` reads it onto the Deployment it scales, with its
+  minimum, maximum and CPU target (`autoscaling/v1`, `v2` and `v2beta1`),
+  and shows it in `-o json`'s portable form for each container service to
+  map. One that scales on memory or another metric, scales something other
+  than one of the chart's Deployments, or shares its Deployment with a
+  second one is still named as keeping the chart on a cluster; its
+  `behavior` is noted and not carried over
+  ([where a stack runs](docs/stacks/platforms.md#settled-by-the-foundation)).
+  The portable form also gives each container's named ports and its probes
+  field by field (`namedPorts`, `checks`), for the platforms to map.
 
 ## [0.1.0-rc.6] — release candidate
 

@@ -14,6 +14,9 @@
             "ports": [
               80
             ],
+            "namedPorts": {
+              "http": 80
+            },
             "env": [
               {
                 "name": "PUBLIC_URL",
@@ -42,6 +45,19 @@
             ],
             "probes": [
               "readiness http / on http"
+            ],
+            "checks": [
+              {
+                "kind": "readiness",
+                "how": "http",
+                "path": "/",
+                "scheme": "HTTP",
+                "port": 80,
+                "initialDelaySeconds": 0,
+                "periodSeconds": 2,
+                "timeoutSeconds": 1,
+                "failureThreshold": 3
+              }
             ]
           }
         ]
@@ -74,6 +90,9 @@
             "ports": [
               80
             ],
+            "namedPorts": {
+              "http": 80
+            },
             "env": [
               {
                 "name": "DIFFERENTLY_URL",
@@ -91,6 +110,19 @@
             ],
             "probes": [
               "readiness http / on http"
+            ],
+            "checks": [
+              {
+                "kind": "readiness",
+                "how": "http",
+                "path": "/",
+                "scheme": "HTTP",
+                "port": 80,
+                "initialDelaySeconds": 0,
+                "periodSeconds": 2,
+                "timeoutSeconds": 1,
+                "failureThreshold": 3
+              }
             ]
           }
         ]

@@ -409,17 +409,23 @@ A chart runs on a cluster whenever it renders. On a container service:
   ConfigMaps and Secrets read as variables, the image pull Secret, one
   PersistentVolumeClaim (ReadWriteMany, or used by one pod), the
   ServiceAccount the pods run as (it becomes the platform's identity for
-  them) and `helm test` hooks, which a deployment does not run.
+  them), a HorizontalPodAutoscaler on one of the chart's Deployments that
+  follows the CPU (its minimum, maximum and CPU target; its `behavior` is
+  noted and not carried over) and `helm test` hooks, which a deployment
+  does not run.
 - **Kept on a cluster, with the object named:** a StatefulSet,
   DaemonSet or bare Pod; a Job that is not the migration hook; a Deployment run as a
   hook; a Service that is not ClusterIP or is headless; a
   CustomResourceDefinition or any custom resource; a NetworkPolicy the
-  chart ships; a Role, ClusterRole or binding; any other kind, such as a
-  HorizontalPodAutoscaler, that Differently has no translation for; a pod
+  chart ships; a Role, ClusterRole or binding; a HorizontalPodAutoscaler
+  that scales something else, on memory or another metric, or shares its
+  Deployment with a second one; any other kind, such as a
+  PodDisruptionBudget, that Differently has no translation for; a pod
   on the host's network, PID or IPC; a privileged container; a variable
   from `fieldRef` or `resourceFieldRef`; a `hostPath`, block or unknown
   volume; a ConfigMap, Secret or projected volume read as files; a
-  service-account token; a ReadWriteOnce claim used by more than one pod.
+  service-account token; a ReadWriteOnce claim used by more than one pod,
+  counting an autoscaled Deployment at its maximum.
 - **Cloud Run only:** an init container, more than one listening
   container in a pod (Container Apps too), and a Service with more than
   one port are refused. Every value that addresses one of the chart's
