@@ -263,7 +263,7 @@ and nothing else:
 | The needs' state | `s3:GetObject` on `stacks/<stack>/needs.tfstate` alone. | Object Viewer on the state bucket, with a condition on `stacks/<stack>/needs/default.tfstate`. | Storage Blob Data Reader on the state container, with a condition on the stack's blob. |
 | A MySQL or PostgreSQL database | `rds:DescribeDBInstances` and `rds:CreateDBSnapshot` on that instance, snapshots named after it, and `secretsmanager:GetSecretValue` on the secret RDS tags with the instance's ARN. | A custom role with `cloudsql.backupRuns.create`, `cloudsql.backupRuns.get` and `cloudsql.instances.get`, granted with a condition on the instance's name: Cloud SQL has no IAM policy of its own, so the grant is on the project. Secret Accessor on the password's secret. | A custom role that reads the server and reads and writes its backups, assigned on that server. Key Vault Secrets User on the database's vault. |
 | A cache | ElastiCache: `secretsmanager:GetSecretValue` on its secret, by its tags. | Memorystore: refused (below). | Managed Redis: a custom role that lists that cache's keys, assigned on it. |
-| A bucket | `iam:ListAccessKeys` on its user, to see the key in the Secret is still the cloud's. | | |
+| A bucket | `iam:ListAccessKeys` on its user, to see the key in the Secret is still the cloud's. | Nothing, and no `storage.hmacKeys` permission, which Google grants on the whole project only: it signs a request to the bucket with the HMAC key in the Secret to see that it still works. When the key is missing or refused, the update stops and a person replaces it with `differently apply`. | No managed bucket on Azure until its gateway is built ([why](deploy.md#a-bucket)). |
 
 The updater runs no Terraform, and the identity cannot change a need. A
 person's `apply` leaves `needs.json` in the updater's ConfigMap; the pod
@@ -446,6 +446,7 @@ new key alone.
 |---|---|
 | The in-cluster updater for a stack with a `sandboxes` need, a Worker or Function, or a bucket of your own | Refused by `diff`; use `runner: external`. |
 | The in-cluster updater for a Memorystore cache on Google Cloud | Refused by `diff`: the IAM permission of the call that reads its token is not yet verified, so the identity is given no role for it. Use `runner: external`. |
+| A new bucket key from the cluster | The updater makes no key on any cloud. When the key in the Secret is gone, the update stops and a person runs `differently apply`, which makes a new one. |
 | A change to a managed need from the cluster | The updater never changes a need: a version whose needs would differ waits for a person. |
 | An updater identity left when the needs are removed by hand | The identity goes with the updater (`auto` off or `runner: external`). A stack whose needs were deleted by hand while its updater ran keeps its identity until it is removed the same way. |
 | A chart in a folder | Updates need an `oci://` release; a folder's version is whatever is in the folder. |

@@ -3,8 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -27,22 +25,6 @@ func withRegistry(t *testing.T) *registrytest.Registry {
 		return &registry.Resolver{Client: reg.Client(), Credentials: c}
 	}
 	return reg
-}
-
-// editChart replaces old with new in one file of a chart folder.
-func editChart(t *testing.T, dir, name, old, new string) {
-	t.Helper()
-	path := filepath.Join(dir, name)
-	b, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Contains(b, []byte(old)) {
-		t.Fatalf("%s has no %q", name, old)
-	}
-	if err := os.WriteFile(path, bytes.Replace(b, []byte(old), []byte(new), 1), 0o644); err != nil {
-		t.Fatal(err)
-	}
 }
 
 // taggedNotes is the example chart with its image named by tag.

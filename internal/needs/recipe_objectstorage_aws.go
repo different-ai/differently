@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/different-ai/differently/internal/buckets"
 )
 
 // Object storage on AWS: one Amazon S3 bucket and one IAM user that can
@@ -20,26 +22,29 @@ import (
 // cache. The key is made by `aws iam create-access-key` when the stack is
 // applied (Engine.NewAccessKey) and handed straight to the caller, who puts
 // it in the stack's Kubernetes Secret: that is the only place it is kept.
+//
+// When the chart names a service account, the bucket is also granted to the
+// stack identity (identity.go), an IAM role the application's pods take
+// through EKS Pod Identity, so the application may use the AWS SDK's own
+// credentials instead of the key.
 
 const (
-	// ObjectStorage is the need type for a bucket reached over S3.
-	ObjectStorage = "objectStorage"
-
 	s3BucketNameLimit = 63
 	iamUserNameLimit  = 64
 )
 
 func init() {
 	register(&recipe{
-		need:  ObjectStorage,
-		cloud: "aws",
+		need:        ObjectStorage,
+		cloud:       "aws",
+		grantsStack: true,
 		// A bucket has no version; a description names none.
 		versions: []string{""},
 		product:  "Amazon S3",
 		reason:   "S3 is the service the S3 protocol comes from: every application that speaks it works with it unchanged.",
 		profiles: map[string]map[string]any{
 			ProfileEvaluation: {"backupDays": 0, "deletionProtection": false},
-			ProfileSmall:      {"backupDays": 7, "deletionProtection": true},
+			ProfileSmall:      {"backupDays": buckets.DefaultRecoveryDays, "deletionProtection": true},
 			ProfileProduction: {"backupDays": 30, "deletionProtection": true},
 		},
 		overrides: []Override{
@@ -49,7 +54,7 @@ func init() {
 		fixed: []Fixed{
 			{"Public access", "Blocked, all four settings; ACLs disabled.", "An application's files are reached with its key, never by address alone."},
 			{"Encryption", "At rest with S3 managed keys (SSE-S3). Requests without TLS are refused by the bucket's policy.", "Both cost nothing and nothing is gained by leaving them off."},
-			{"Access", "One IAM user whose only permission is this bucket: list it, and read, write and delete its objects.", "A key that leaks reaches one bucket."},
+			{"Access", "One IAM user whose only permission is this bucket: list it, and read, write and delete its objects. When the chart names a service account, the stack identity (an IAM role its pods take through EKS Pod Identity) has the same permission.", "A key that leaks reaches one bucket."},
 			{"Access key", "Made when the stack is applied and kept in the stack's Kubernetes Secret only.", "Terraform would keep it in its state and in every plan file."},
 			{"Uploads", "Unfinished multipart uploads are removed after 7 days.", "They are billed and never listed."},
 		},
@@ -174,7 +179,7 @@ func renderObjectStorageAWS(w *hcl, c renderContext) {
 	w.raw(w.indent() + "filter {}\n")
 	w.blank()
 	w.open("abort_incomplete_multipart_upload")
-	w.attr("days_after_initiation", 7)
+	w.attr("days_after_initiation", buckets.UnfinishedUploadDays)
 	w.close()
 	w.close()
 	if days > 0 {
@@ -216,7 +221,7 @@ func renderObjectStorageAWS(w *hcl, c renderContext) {
 	w.close()
 	w.blank()
 
-	w.comment("The application's identity. Its access key is made at apply and is not in this file or in state.")
+	w.comment("The user the S3 access key belongs to. Its key is made at apply and is not in this file or in state.")
 	w.open(fmt.Sprintf("resource \"aws_iam_user\" %q", c.role))
 	w.attr("name", user)
 	w.comment("Removing the user removes its access key, which Terraform did not make.")
@@ -226,6 +231,32 @@ func renderObjectStorageAWS(w *hcl, c renderContext) {
 	w.open(fmt.Sprintf("resource \"aws_iam_user_policy\" %q", c.role))
 	w.attr("name", "bucket")
 	w.attr("user", expr("aws_iam_user."+c.role+".name"))
+	s3BucketPolicy(w, arn, objects)
+	w.close()
+	w.blank()
+	if id, ok := stackIdentity(c.req); ok {
+		w.comment("The same, to the stack identity.")
+		w.open(fmt.Sprintf("resource \"aws_iam_role_policy\" %q", c.role))
+		w.attr("name", shorten("bucket-"+c.role, 128))
+		w.attr("role", expr(id.principal()))
+		s3BucketPolicy(w, arn, objects)
+		w.close()
+		w.blank()
+	}
+
+	w.open(fmt.Sprintf("output %q", c.role))
+	w.raw(w.indent() + "value = {\n")
+	w.raw(w.indent() + "  bucket   = aws_s3_bucket." + c.role + ".bucket\n")
+	w.raw(w.indent() + "  region   = aws_s3_bucket." + c.role + ".region\n")
+	w.raw(w.indent() + "  endpoint = \"https://s3.${aws_s3_bucket." + c.role + ".region}.${data.aws_partition." + c.role + ".dns_suffix}\"\n")
+	w.raw(w.indent() + "  user     = aws_iam_user." + c.role + ".name\n")
+	w.raw(w.indent() + "}\n")
+	w.close()
+}
+
+// s3BucketPolicy writes a policy that reaches one bucket: list it, and
+// read, write and delete its objects and multipart uploads.
+func s3BucketPolicy(w *hcl, arn, objects string) {
 	w.raw(w.indent() + "policy = jsonencode({\n")
 	w.raw(w.indent() + "  Version = \"2012-10-17\"\n")
 	w.raw(w.indent() + "  Statement = [\n")
@@ -241,22 +272,11 @@ func renderObjectStorageAWS(w *hcl, c renderContext) {
 	w.raw(w.indent() + "    },\n")
 	w.raw(w.indent() + "  ]\n")
 	w.raw(w.indent() + "})\n")
-	w.close()
-	w.blank()
-
-	w.open(fmt.Sprintf("output %q", c.role))
-	w.raw(w.indent() + "value = {\n")
-	w.raw(w.indent() + "  bucket   = aws_s3_bucket." + c.role + ".bucket\n")
-	w.raw(w.indent() + "  region   = aws_s3_bucket." + c.role + ".region\n")
-	w.raw(w.indent() + "  endpoint = \"https://s3.${aws_s3_bucket." + c.role + ".region}.${data.aws_partition." + c.role + ".dns_suffix}\"\n")
-	w.raw(w.indent() + "  user     = aws_iam_user." + c.role + ".name\n")
-	w.raw(w.indent() + "}\n")
-	w.close()
 }
 
-// AccessKeys lists the active access keys of a managed bucket's user, by ID.
-// It changes nothing.
-func (e *Engine) AccessKeys(ctx context.Context, req Request, user string) ([]string, error) {
+// awsAccessKeys lists the active access keys of a managed bucket's user, by
+// ID. It changes nothing.
+func (e *Engine) awsAccessKeys(ctx context.Context, req Request, user string) ([]string, error) {
 	stdout, stderr, err := e.cli(ctx, req, "aws", "iam", "list-access-keys", "--user-name", user, "--output", "json")
 	if err != nil {
 		return nil, awsProblem(req, string(stderr), err)
@@ -276,16 +296,13 @@ func (e *Engine) AccessKeys(ctx context.Context, req Request, user string) ([]st
 	return ids, nil
 }
 
-// NewAccessKey makes the access key of a managed bucket's user and returns
-// it. AWS shows a secret key once, so the caller must keep it; a user holds
+// newAWSAccessKey makes the access key of a managed bucket's user and
+// returns it. AWS shows a secret key once, so the caller must keep it; a user holds
 // two keys at most, so the ones it had are deleted first: the user is this
 // stack's alone, and a key the caller no longer holds is of no use. The
 // secret key is returned and nothing else: it is in no argument, and not
 // written to the cache, to Progress or into an error.
-func (e *Engine) NewAccessKey(ctx context.Context, req Request, user string) (id, secret string, err error) {
-	if e.InCluster {
-		return "", "", refuse("Run `differently apply`: it makes a new one.", "The access key of %s is not in the stack's Secret, and the updater in the cluster makes none.", user)
-	}
+func (e *Engine) newAWSAccessKey(ctx context.Context, req Request, user string) (id, secret string, err error) {
 	stdout, stderr, err := e.cli(ctx, req, "aws", "iam", "list-access-keys", "--user-name", user, "--output", "json")
 	if err != nil {
 		return "", "", awsProblem(req, string(stderr), err)

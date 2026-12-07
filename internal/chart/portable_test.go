@@ -95,6 +95,13 @@ func TestTheSyntheticChartHasTheShapeItStandsFor(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := r.Portable[r.Renders[0]]
+	for _, o := range p.Objects {
+		if o.Kind == "Deployment" && strings.HasSuffix(o.Name, "-api") {
+			if a := o.Workload.Autoscale; a == nil || *a != (PortableAutoscale{Target: "Deployment check-api", Min: 1, Max: 4, CPU: 70}) {
+				t.Errorf("the API's autoscale: %+v", a)
+			}
+		}
+	}
 	count := map[string]int{}
 	for _, o := range p.Objects {
 		count[o.Kind+"/"+o.Role]++
@@ -102,6 +109,7 @@ func TestTheSyntheticChartHasTheShapeItStandsFor(t *testing.T) {
 	for what, n := range map[string]int{
 		"Deployment/" + RoleService: 4, "Service/" + RoleAddress: 4, "Ingress/" + RoleIngress: 2, "CronJob/" + RoleSchedule: 3,
 		"Job/" + RoleMigration: 1, "ConfigMap/" + RoleConfig: 1, "Secret/" + RoleSecret: 1, "PersistentVolumeClaim/" + RoleVolume: 1,
+		"HorizontalPodAutoscaler/" + RoleAutoscale: 1,
 	} {
 		if count[what] != n {
 			t.Errorf("%s: %d, want %d (all: %v)", what, count[what], n, count)
@@ -179,6 +187,64 @@ func TestPortableNegativeCases(t *testing.T) {
 	}
 }
 
+// A HorizontalPodAutoscaler of autoscaling/v1, v2 or v2beta1 lands on the
+// Deployment it scales: its minimum, maximum and CPU target, with
+// Kubernetes's defaults where the chart leaves them out.
+func TestAnAutoscalerLandsOnItsDeployment(t *testing.T) {
+	deployment := "kind: Deployment\napiVersion: apps/v1\nmetadata: {name: web}\nspec:\n  selector: {matchLabels: {app: w}}\n  template:\n    metadata: {labels: {app: w}}\n    spec:\n      containers: [{name: web, image: x:1.0, resources: {requests: {cpu: 250m}}}]\n---\n"
+	for _, tc := range []struct {
+		name, hpa string
+		want      PortableAutoscale
+		note      bool
+	}{
+		{"v2", "apiVersion: autoscaling/v2\nspec:\n  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: web}\n  minReplicas: 2\n  maxReplicas: 6\n  metrics: [{type: Resource, resource: {name: cpu, target: {type: Utilization, averageUtilization: 65}}}]\n",
+			PortableAutoscale{Target: "Deployment web", Min: 2, Max: 6, CPU: 65}, false},
+		{"v2 defaults", "apiVersion: autoscaling/v2\nspec: {scaleTargetRef: {kind: Deployment, name: web}, maxReplicas: 3}\n",
+			PortableAutoscale{Target: "Deployment web", Min: 1, Max: 3, CPU: 80}, false},
+		{"v1", "apiVersion: autoscaling/v1\nspec: {scaleTargetRef: {kind: Deployment, name: web}, minReplicas: 1, maxReplicas: 4, targetCPUUtilizationPercentage: 50}\n",
+			PortableAutoscale{Target: "Deployment web", Min: 1, Max: 4, CPU: 50}, false},
+		{"v2beta1", "apiVersion: autoscaling/v2beta1\nspec:\n  scaleTargetRef: {kind: Deployment, name: web}\n  maxReplicas: 5\n  metrics: [{type: Resource, resource: {name: cpu, targetAverageUtilization: 75}}]\n",
+			PortableAutoscale{Target: "Deployment web", Min: 1, Max: 5, CPU: 75}, false},
+		{"behavior", "apiVersion: autoscaling/v2\nspec:\n  scaleTargetRef: {kind: Deployment, name: web}\n  maxReplicas: 3\n  behavior: {scaleDown: {stabilizationWindowSeconds: 60}}\n",
+			PortableAutoscale{Target: "Deployment web", Min: 1, Max: 3, CPU: 80}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := PortableOf([]byte(deployment+"kind: HorizontalPodAutoscaler\nmetadata: {name: web}\n"+tc.hpa), "check")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var scaled, hpa *PortableObject
+			for i := range p.Objects {
+				switch p.Objects[i].Kind {
+				case "Deployment":
+					scaled = &p.Objects[i]
+				case "HorizontalPodAutoscaler":
+					hpa = &p.Objects[i]
+				}
+			}
+			if scaled == nil || hpa == nil {
+				t.Fatalf("objects: %+v", p.Objects)
+			}
+			if a := scaled.Workload.Autoscale; a == nil || *a != tc.want {
+				t.Errorf("the Deployment's autoscale: %+v, want %+v", a, tc.want)
+			}
+			if hpa.Role != RoleAutoscale || hpa.Autoscale == nil || *hpa.Autoscale != tc.want {
+				t.Errorf("the autoscaler: role %q, %+v", hpa.Role, hpa.Autoscale)
+			}
+			for _, n := range platform.All {
+				f := p.Fit(n)
+				if !f.Runs {
+					t.Errorf("%s: %v", n, f.Reasons)
+				}
+				noted := strings.Contains(strings.Join(f.Notes, "\n"), "its behavior (how fast it scales up and down) is not carried over")
+				if want := tc.note && n != platform.Cluster; noted != want {
+					t.Errorf("%s: noted the behavior: %v, want %v (%v)", n, noted, want, f.Notes)
+				}
+			}
+		})
+	}
+}
+
 // What counts as naming a Service, and what Cloud Run makes of it.
 func TestCloudRunRewritesOnlyAddresses(t *testing.T) {
 	b := &builder{namespace: "shop"}
@@ -236,7 +302,12 @@ func TestWhatStaysOnACluster(t *testing.T) {
 		{"load balancer", "kind: Service\nmetadata: {name: lb}\nspec: {type: LoadBalancer, ports: [{port: 80}]}\n", "a Service of type LoadBalancer", nil},
 		{"post-install hook", "kind: Job\napiVersion: batch/v1\nmetadata: {name: p, annotations: {helm.sh/hook: post-install}}\n" + pod(container), "a Job run by the Helm hook post-install", nil},
 		{"plain job", "kind: Job\napiVersion: batch/v1\nmetadata: {name: j}\n" + pod(container), "a Job that is not the migration hook", nil},
-		{"autoscaler", "kind: HorizontalPodAutoscaler\napiVersion: autoscaling/v2\nmetadata: {name: a}\n", "Differently has no translation of HorizontalPodAutoscaler", nil},
+		{"autoscaler of nothing", "kind: HorizontalPodAutoscaler\napiVersion: autoscaling/v2\nmetadata: {name: a}\n", "names nothing to scale", nil},
+		{"autoscaler of another chart", "kind: HorizontalPodAutoscaler\napiVersion: autoscaling/v2\nmetadata: {name: a}\nspec: {scaleTargetRef: {kind: Deployment, name: elsewhere}, maxReplicas: 3}\n", "scales Deployment elsewhere, which is not one of the chart's Deployments", nil},
+		{"autoscaler on memory", "kind: Deployment\nmetadata: {name: m}\n" + pod(container) + "---\nkind: HorizontalPodAutoscaler\napiVersion: autoscaling/v2\nmetadata: {name: a}\nspec:\n  scaleTargetRef: {kind: Deployment, name: m}\n  maxReplicas: 3\n  metrics: [{type: Resource, resource: {name: memory, target: {type: Utilization, averageUtilization: 70}}}]\n", "scales on memory as Utilization, and a container service follows only the CPU", nil},
+		{"autoscaler on a custom metric", "kind: Deployment\nmetadata: {name: m}\n" + pod(container) + "---\nkind: HorizontalPodAutoscaler\napiVersion: autoscaling/v2\nmetadata: {name: a}\nspec:\n  scaleTargetRef: {kind: Deployment, name: m}\n  maxReplicas: 3\n  metrics: [{type: Pods, pods: {metric: {name: queue}, target: {type: AverageValue, averageValue: 5}}}]\n", "scales on pods metric", nil},
+		{"two autoscalers", "kind: Deployment\nmetadata: {name: m}\n" + pod(container) + "---\nkind: HorizontalPodAutoscaler\napiVersion: autoscaling/v1\nmetadata: {name: a}\nspec: {scaleTargetRef: {kind: Deployment, name: m}, maxReplicas: 3}\n---\nkind: HorizontalPodAutoscaler\napiVersion: autoscaling/v1\nmetadata: {name: b}\nspec: {scaleTargetRef: {kind: Deployment, name: m}, maxReplicas: 5}\n", "Deployment m is scaled by 2 HorizontalPodAutoscalers (a, b)", nil},
+		{"autoscaled volume", "kind: PersistentVolumeClaim\nmetadata: {name: data}\nspec: {accessModes: [ReadWriteOnce]}\n---\nkind: Deployment\nmetadata: {name: one}\nspec:\n  selector: {matchLabels: {app: m}}\n  template:\n    metadata: {labels: {app: m}}\n    spec:\n      volumes: [{name: d, persistentVolumeClaim: {claimName: data}}]\n" + container + "---\nkind: HorizontalPodAutoscaler\napiVersion: autoscaling/v2\nmetadata: {name: a}\nspec: {scaleTargetRef: {kind: Deployment, name: one}, maxReplicas: 2}\n", "is ReadWriteOnce and used by Deployment one", nil},
 		{"pod field", "kind: Deployment\nmetadata: {name: e}\n" + pod("      containers:\n        - name: x\n          image: x:1.0\n          env: [{name: POD_IP, valueFrom: {fieldRef: {fieldPath: status.podIP}}}]\n"), "takes POD_IP from the pod's own field status.podIP", nil},
 		{"init container", "kind: Deployment\nmetadata: {name: i}\n" + pod("      initContainers: [{name: wait, image: x:1.0}]\n"+container), "has init containers (wait)", []platform.Name{platform.CloudRun}},
 		{"two listeners", "kind: Deployment\nmetadata: {name: s}\n" + pod("      containers:\n        - {name: a, image: x:1.0, ports: [{containerPort: 80}]}\n        - {name: b, image: x:1.0, ports: [{containerPort: 81}]}\n"), "has 2 containers that listen (a, b)", []platform.Name{platform.CloudRun, platform.ContainerApps}},
@@ -266,5 +337,44 @@ func TestWhatStaysOnACluster(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Probes and ports are read field by field, for a platform to map: a named
+// port resolved to its number, an exec probe's command, and Kubernetes's
+// defaults for the timings the chart leaves out.
+func TestProbesAreReadFieldByField(t *testing.T) {
+	p, err := PortableOf([]byte(`kind: Deployment
+apiVersion: apps/v1
+metadata: {name: web}
+spec:
+  selector: {matchLabels: {app: w}}
+  template:
+    metadata: {labels: {app: w}}
+    spec:
+      containers:
+        - name: web
+          image: x:1.0
+          ports: [{name: http, containerPort: 3000}, {containerPort: 9090}]
+          readinessProbe: {httpGet: {path: /ready, port: http, scheme: HTTPS}, periodSeconds: 5}
+          livenessProbe: {exec: {command: [/bin/check, --quick]}, failureThreshold: 6, timeoutSeconds: 2}
+          startupProbe: {tcpSocket: {port: 9090}, initialDelaySeconds: 15}
+`), "check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := p.Objects[0].Workload.Containers[0]
+	if len(c.NamedPorts) != 1 || c.NamedPorts["http"] != 3000 {
+		t.Errorf("named ports: %v", c.NamedPorts)
+	}
+	want := []PortableProbe{
+		{Kind: "readiness", How: "http", Path: "/ready", Scheme: "HTTPS", Port: 3000, PeriodSeconds: 5, TimeoutSeconds: 1, FailureThreshold: 3},
+		{Kind: "liveness", How: "exec", Command: []string{"/bin/check", "--quick"}, PeriodSeconds: 10, TimeoutSeconds: 2, FailureThreshold: 6},
+		{Kind: "startup", How: "tcp", Port: 9090, InitialDelaySeconds: 15, PeriodSeconds: 10, TimeoutSeconds: 1, FailureThreshold: 3},
+	}
+	got, _ := json.Marshal(c.Checks)
+	wanted, _ := json.Marshal(want)
+	if string(got) != string(wanted) {
+		t.Errorf("checks:\n%s\nwant\n%s", got, wanted)
 	}
 }

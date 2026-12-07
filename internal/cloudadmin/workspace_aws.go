@@ -9,6 +9,8 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+
+	"github.com/different-ai/differently/internal/buckets"
 )
 
 var (
@@ -18,10 +20,11 @@ var (
 )
 
 // awsLifecycle keeps replaced and deleted objects for seven days, the
-// counterpart of the soft delete a new GCS bucket gets.
-const awsLifecycle = `{"Rules":[{"ID":"differently-recovery-window","Status":"Enabled","Filter":{},` +
-	`"NoncurrentVersionExpiration":{"NoncurrentDays":7},"Expiration":{"ExpiredObjectDeleteMarker":true},` +
-	`"AbortIncompleteMultipartUpload":{"DaysAfterInitiation":7}}]}`
+// counterpart of the soft delete a new GCS bucket gets, and removes
+// unfinished uploads as a stack's bucket does.
+var awsLifecycle = fmt.Sprintf(`{"Rules":[{"ID":"differently-recovery-window","Status":"Enabled","Filter":{},`+
+	`"NoncurrentVersionExpiration":{"NoncurrentDays":%d},"Expiration":{"ExpiredObjectDeleteMarker":true},`+
+	`"AbortIncompleteMultipartUpload":{"DaysAfterInitiation":%d}}]}`, buckets.DefaultRecoveryDays, buckets.UnfinishedUploadDays)
 
 // awsCode reports whether a failed aws command named one of the error codes.
 func awsCode(err error, codes ...string) bool {

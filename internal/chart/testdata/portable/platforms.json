@@ -167,7 +167,12 @@
       "name": "check-api",
       "role": "service",
       "workload": {
-        "replicas": 1,
+        "autoscale": {
+          "target": "Deployment check-api",
+          "min": 1,
+          "max": 4,
+          "cpu": 70
+        },
         "containers": [
           {
             "name": "api",
@@ -178,6 +183,9 @@
             "ports": [
               8080
             ],
+            "namedPorts": {
+              "http": 8080
+            },
             "env": [
               {
                 "name": "PUBLIC_URL",
@@ -196,6 +204,30 @@
             "probes": [
               "readiness http /ready on http",
               "startup http /health on http"
+            ],
+            "checks": [
+              {
+                "kind": "readiness",
+                "how": "http",
+                "path": "/ready",
+                "scheme": "HTTP",
+                "port": 8080,
+                "initialDelaySeconds": 0,
+                "periodSeconds": 10,
+                "timeoutSeconds": 1,
+                "failureThreshold": 3
+              },
+              {
+                "kind": "startup",
+                "how": "http",
+                "path": "/health",
+                "scheme": "HTTP",
+                "port": 8080,
+                "initialDelaySeconds": 0,
+                "periodSeconds": 10,
+                "timeoutSeconds": 1,
+                "failureThreshold": 30
+              }
             ],
             "cpu": "500m",
             "memory": "512Mi"
@@ -236,6 +268,9 @@
             "ports": [
               8000
             ],
+            "namedPorts": {
+              "http": 8000
+            },
             "env": [
               {
                 "name": "UPSTREAM",
@@ -244,6 +279,17 @@
             ],
             "probes": [
               "readiness tcp on http"
+            ],
+            "checks": [
+              {
+                "kind": "readiness",
+                "how": "tcp",
+                "port": 8000,
+                "initialDelaySeconds": 0,
+                "periodSeconds": 10,
+                "timeoutSeconds": 1,
+                "failureThreshold": 3
+              }
             ],
             "cpu": "100m",
             "memory": "128Mi"
@@ -284,6 +330,9 @@
             "ports": [
               3000
             ],
+            "namedPorts": {
+              "http": 3000
+            },
             "env": [
               {
                 "name": "PUBLIC_URL",
@@ -305,6 +354,30 @@
             "probes": [
               "readiness http /ready on http",
               "liveness http /health on http"
+            ],
+            "checks": [
+              {
+                "kind": "readiness",
+                "how": "http",
+                "path": "/ready",
+                "scheme": "HTTP",
+                "port": 3000,
+                "initialDelaySeconds": 0,
+                "periodSeconds": 10,
+                "timeoutSeconds": 1,
+                "failureThreshold": 3
+              },
+              {
+                "kind": "liveness",
+                "how": "http",
+                "path": "/health",
+                "scheme": "HTTP",
+                "port": 3000,
+                "initialDelaySeconds": 0,
+                "periodSeconds": 10,
+                "timeoutSeconds": 1,
+                "failureThreshold": 3
+              }
             ],
             "cpu": "250m",
             "memory": "256Mi"
@@ -345,6 +418,9 @@
             "ports": [
               9000
             ],
+            "namedPorts": {
+              "http": 9000
+            },
             "env": [
               {
                 "name": "API_URL",
@@ -359,6 +435,19 @@
             "probes": [
               "readiness http /ready on http"
             ],
+            "checks": [
+              {
+                "kind": "readiness",
+                "how": "http",
+                "path": "/ready",
+                "scheme": "HTTP",
+                "port": 9000,
+                "initialDelaySeconds": 0,
+                "periodSeconds": 10,
+                "timeoutSeconds": 1,
+                "failureThreshold": 3
+              }
+            ],
             "cpu": "250m",
             "memory": "512Mi",
             "mounts": [
@@ -372,6 +461,31 @@
         "pullSecrets": [
           "differently-check-pull"
         ]
+      },
+      "on": {
+        "cloud-run": {
+          "runs": true
+        },
+        "cluster": {
+          "runs": true
+        },
+        "container-apps": {
+          "runs": true
+        },
+        "ecs": {
+          "runs": true
+        }
+      }
+    },
+    {
+      "kind": "HorizontalPodAutoscaler",
+      "name": "check-api",
+      "role": "autoscale",
+      "autoscale": {
+        "target": "Deployment check-api",
+        "min": 1,
+        "max": 4,
+        "cpu": 70
       },
       "on": {
         "cloud-run": {

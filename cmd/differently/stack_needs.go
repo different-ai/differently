@@ -61,6 +61,10 @@ type stackNeeds struct {
 	// keysGone are the buckets whose key in the Secret the cloud no longer
 	// has, found while reading for `diff`.
 	keysGone []string
+	// unfederated says why the application's service account does not take
+	// the stack identity, "" when it does or there is none to take: a
+	// cluster with the cloud's workload identity off.
+	unfederated string
 	// What the cluster's own state said about it, nil when it was not made
 	// by differently cloud apply; and the target and cluster as the file
 	// names them. The updater's identity is made from them.
@@ -161,10 +165,29 @@ func readNeeds(ctx context.Context, m *manifest.Manifest, file, name, version st
 	if n.req.Network, n.clusterOut, err = clusterNetwork(ctx, f, *target, file); err != nil {
 		return nil, err
 	}
+	if dep.ServiceAccount != "" && n.res.GrantsToStack(target.Cloud) {
+		facts, why, err := workloadFacts(ctx, n, dep.Namespace, dep.ServiceAccount)
+		if err != nil {
+			return nil, err
+		}
+		n.req.Application, n.unfederated = facts, why
+		if why != "" {
+			n.req.Application = nil
+		}
+	}
 	if n.plan, err = n.engine.Plan(ctx, n.req, needs.PlanOptions{}); err != nil {
 		return nil, err
 	}
 	return n, nil
+}
+
+// stackIdentity is what the application's service account carries to take
+// the stack identity its needs grant to; ok is false with none to take.
+func (n *stackNeeds) stackIdentity() (needs.Identity, bool, error) {
+	if n == nil {
+		return needs.Identity{}, false, nil
+	}
+	return n.engine.StackIdentity(n.req)
 }
 
 func addManaged(n *stackNeeds, managed []chart.NeedUse) {
@@ -189,9 +212,12 @@ func (n *stackNeeds) resolve() (err error) {
 // needs again from it and changes nothing in the cloud: different files
 // wait for a person.
 type pinnedNeeds struct {
-	Target      needs.Target  `json:"target"`
-	Network     needs.Network `json:"network"`
-	Fingerprint string        `json:"fingerprint"`
+	Target  needs.Target  `json:"target"`
+	Network needs.Network `json:"network"`
+	// Application is the application's service account, which the needs'
+	// files federate the stack identity to.
+	Application *needs.Workload `json:"application,omitempty"`
+	Fingerprint string          `json:"fingerprint"`
 	// Needs are what each need came to, as diff says it.
 	Needs map[string]string `json:"needs"`
 }
@@ -207,7 +233,7 @@ func (n *stackNeeds) pin() (pinnedNeeds, error) {
 	}
 	t := n.req.Target
 	t.CLIProfile = "" // this machine's, never the cluster's
-	return pinnedNeeds{Target: t, Network: n.req.Network, Fingerprint: fp, Needs: n.words}, nil
+	return pinnedNeeds{Target: t, Network: n.req.Network, Application: n.req.Application, Fingerprint: fp, Needs: n.words}, nil
 }
 
 // readPinnedNeeds is readNeeds in the updater's pod: the target and network
@@ -231,7 +257,7 @@ func readPinnedNeeds(m *manifest.Manifest, file, name, version string, dep *char
 		engine: &needs.Engine{CacheDir: cache, Run: toolRunner, Progress: stackProgress, InCluster: true},
 		req: needs.Request{
 			Installation: m.Installation, Stack: name, StackVersion: version, Profile: dep.Profile,
-			Target: p.Target, Network: p.Network, Needs: map[string]needs.Need{},
+			Target: p.Target, Network: p.Network, Application: p.Application, Needs: map[string]needs.Need{},
 		},
 		words: map[string]string{},
 	}

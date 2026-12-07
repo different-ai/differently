@@ -35,10 +35,11 @@ import (
 // stacks/<stack>/updater.tfstate, which a person's apply writes and which
 // the updater never reads.
 
-// Updater is the stack's updater in its cluster, which the identity is for.
-type Updater struct {
+// Workload is a Kubernetes service account in the stack's cluster that
+// takes an identity on the cloud: the updater's, or the application's.
+type Workload struct {
 	Namespace      string // the stack's namespace
-	ServiceAccount string // the updater's Kubernetes service account
+	ServiceAccount string // the Kubernetes service account
 	// Cluster is the EKS cluster's name on AWS: the Pod Identity association
 	// is made in it, and the role trusts only it.
 	Cluster string
@@ -133,6 +134,11 @@ func awsPartition(region string) string {
 // awsARN builds an ARN in the target's partition, region and account.
 func awsARN(req Request, service, resource string) string {
 	return fmt.Sprintf("arn:%s:%s:%s:%s:%s", awsPartition(req.Target.Location), service, req.Target.Location, req.Target.Account, resource)
+}
+
+// awsRoleARN is an IAM role's ARN, which has no region: IAM is global.
+func awsRoleARN(req Request, name string) string {
+	return fmt.Sprintf("arn:%s:iam::%s:role/%s", awsPartition(req.Target.Location), req.Target.Account, name)
 }
 
 // snapshotPrefix is how the name of every snapshot Snapshot takes of a
@@ -267,26 +273,29 @@ func updaterGrants(req Request, res Resolution) (map[string]*grant, error) {
 	return out, nil
 }
 
-func checkUpdater(req Request) error {
-	u := req.Updater
+func checkUpdater(req Request) error { return checkWorkload(req, req.Updater, "updater") }
+
+// checkWorkload refuses a Kubernetes service account, and what its cluster's
+// workload identity needs, that the files could not name exactly.
+func checkWorkload(req Request, u *Workload, who string) error {
 	if !kubeNameRE.MatchString(u.Namespace) || !kubeNameRE.MatchString(u.ServiceAccount) {
-		return refuse("", "The updater's namespace %q and service account %q must be Kubernetes names.", u.Namespace, u.ServiceAccount)
+		return refuse("", "The %s's namespace %q and service account %q must be Kubernetes names.", who, u.Namespace, u.ServiceAccount)
 	}
 	switch req.Target.Cloud {
 	case "aws":
 		if u.Cluster == "" || !idRE.MatchString(u.Cluster) {
-			return refuse("", "Target %s names no EKS cluster for the updater's Pod Identity association.", req.Target.Name)
+			return refuse("", "Target %s names no EKS cluster for the %s's Pod Identity association.", req.Target.Name, who)
 		}
 	case "gcp":
 		if !poolRE.MatchString(u.Pool) {
-			return refuse("", "Target %s names no workload identity pool for the updater.", req.Target.Name)
+			return refuse("", "Target %s names no workload identity pool for the %s.", req.Target.Name, who)
 		}
 	case "azure":
 		if !issuerRE.MatchString(u.Issuer) {
-			return refuse("", "Target %s names no OIDC issuer for the updater's federated credential.", req.Target.Name)
+			return refuse("", "Target %s names no OIDC issuer for the %s's federated credential.", req.Target.Name, who)
 		}
 		if req.Target.ResourceGroup == "" {
-			return refuse("", "Target %s names no resourceGroup for the updater's managed identity.", req.Target.Name)
+			return refuse("", "Target %s names no resourceGroup for the %s's managed identity.", req.Target.Name, who)
 		}
 	}
 	return nil
@@ -365,14 +374,7 @@ func renderUpdaterFiles(req Request, res Resolution) (map[string][]byte, error) 
 	w.close()
 	if req.Updater != nil {
 		w.blank()
-		switch req.Target.Cloud {
-		case "aws":
-			renderUpdaterAWS(w, req, scope)
-		case "gcp":
-			renderUpdaterGCP(w, req, scope)
-		case "azure":
-			renderUpdaterAzure(w, req, scope)
-		}
+		renderUpdater(w, req, scope)
 	}
 	backend, err := renderBackendFor(req, updaterKey)
 	if err != nil {
@@ -624,45 +626,47 @@ func sortedGrantRoles(grants map[string]*grant) []string {
 // The layer on top: the identity a Kubernetes service account takes
 // through the cloud's workload identity, and the scope given to it.
 
-func renderUpdaterAWS(w *hcl, req Request, scope UpdaterScope) {
-	u := req.Updater
-	cluster := awsARN(req, "eks", "cluster/"+u.Cluster)
-	trust := map[string]any{
-		"Version": "2012-10-17",
-		"Statement": []any{map[string]any{
-			"Sid":       "OnlyTheUpdatersServiceAccount",
-			"Effect":    "Allow",
-			"Principal": map[string]any{"Service": "pods.eks.amazonaws.com"},
-			"Action":    []string{"sts:AssumeRole", "sts:TagSession"},
-			"Condition": map[string]any{
-				"StringEquals": map[string]string{
-					"aws:SourceAccount":                         req.Target.Account,
-					"aws:RequestTag/kubernetes-namespace":       u.Namespace,
-					"aws:RequestTag/kubernetes-service-account": u.ServiceAccount,
-				},
-				"ArnEquals": map[string]string{"aws:SourceArn": cluster},
-			},
-		}},
+// updaterIdentity is the updater's identity on the target's cloud.
+func updaterIdentity(req Request, scope UpdaterScope) cloudIdentity {
+	id := cloudIdentity{cloud: req.Target.Cloud, resource: "differently_updater", kind: identityKind[req.Target.Cloud], who: "updater",
+		description: updaterDescription(req, scope), workload: req.Updater}
+	switch req.Target.Cloud {
+	case "aws":
+		id.name = updaterName(req, 64)
+	case "gcp":
+		id.name = gcpAccount(req)
+	case "azure":
+		id.name = updaterName(req, 60)
 	}
-	w.comment("Taken through EKS Pod Identity by the updater's service account in this cluster only.")
-	w.open(`resource "aws_iam_role" "differently_updater"`)
-	w.attr("name", updaterName(req, 64))
-	w.attr("description", shorten(updaterDescription(req, scope), 1000))
-	heredoc(w, "assume_role_policy", jsonText(trust))
-	w.close()
+	return id
+}
+
+// renderUpdater writes the updater's identity, its federation to the
+// updater's service account, the scope given to it, and what the caller
+// reads back.
+func renderUpdater(w *hcl, req Request, scope UpdaterScope) {
+	id := updaterIdentity(req, scope)
+	renderIdentity(w, req, id)
+	renderFederation(w, req, id)
 	w.blank()
-	renderScope(w, req, scope, "differently_updater", "aws_iam_role.differently_updater.id", "")
-	w.blank()
-	w.open(`resource "aws_eks_pod_identity_association" "differently_updater"`)
-	w.attr("cluster_name", u.Cluster)
-	w.attr("namespace", u.Namespace)
-	w.attr("service_account", u.ServiceAccount)
-	w.attr("role_arn", expr("aws_iam_role.differently_updater.arn"))
-	w.close()
+	name := ""
+	if id.cloud == "azure" {
+		name = id.name
+	}
+	renderScope(w, req, scope, id.resource, id.principal(), name)
 	w.blank()
 	w.open(`output "identity"`)
 	w.raw(w.indent() + "value = {\n")
-	w.raw(w.indent() + "  role = aws_iam_role.differently_updater.arn\n")
+	switch id.cloud {
+	case "aws":
+		w.raw(w.indent() + "  role = aws_iam_role.differently_updater.arn\n")
+	case "gcp":
+		w.raw(w.indent() + "  email = google_service_account.differently_updater.email\n")
+	case "azure":
+		w.raw(w.indent() + "  name      = azurerm_user_assigned_identity.differently_updater.name\n")
+		w.raw(w.indent() + "  client_id = azurerm_user_assigned_identity.differently_updater.client_id\n")
+		w.raw(w.indent() + "  tenant_id = azurerm_user_assigned_identity.differently_updater.tenant_id\n")
+	}
 	w.raw(w.indent() + "}\n")
 	w.close()
 }
@@ -675,30 +679,6 @@ func gcpAccount(req Request) string {
 
 func gcpAccountEmail(req Request) string {
 	return gcpAccount(req) + "@" + req.Target.Account + ".iam.gserviceaccount.com"
-}
-
-func renderUpdaterGCP(w *hcl, req Request, scope UpdaterScope) {
-	u := req.Updater
-	w.comment("Taken through Workload Identity Federation for GKE by the updater's service account only.")
-	w.open(`resource "google_service_account" "differently_updater"`)
-	w.attr("account_id", gcpAccount(req))
-	w.attr("display_name", shorten("Differently updater of "+req.Stack, 100))
-	w.attr("description", shorten(updaterDescription(req, scope), 256))
-	w.close()
-	w.blank()
-	w.open(`resource "google_service_account_iam_member" "differently_updater"`)
-	w.attr("service_account_id", expr("google_service_account.differently_updater.name"))
-	w.attr("role", "roles/iam.workloadIdentityUser")
-	w.attr("member", "serviceAccount:"+u.Pool+"["+u.Namespace+"/"+u.ServiceAccount+"]")
-	w.close()
-	w.blank()
-	renderScope(w, req, scope, "differently_updater", "google_service_account.differently_updater.member", "")
-	w.blank()
-	w.open(`output "identity"`)
-	w.raw(w.indent() + "value = {\n")
-	w.raw(w.indent() + "  email = google_service_account.differently_updater.email\n")
-	w.raw(w.indent() + "}\n")
-	w.close()
 }
 
 // azureBlobCondition limits a blob role to one blob: any other read of a
@@ -715,37 +695,6 @@ func azureBlobCondition(path string) string {
 		" )",
 		")",
 	}, "\n")
-}
-
-func renderUpdaterAzure(w *hcl, req Request, scope UpdaterScope) {
-	u := req.Updater
-	name := updaterName(req, 60)
-	w.comment("Taken through Microsoft Entra Workload ID by the updater's service account only.")
-	w.open(`resource "azurerm_user_assigned_identity" "differently_updater"`)
-	w.attr("name", name)
-	w.attr("resource_group_name", req.Target.ResourceGroup)
-	w.attr("location", req.Target.Location)
-	w.attr("tags", labels(req))
-	w.close()
-	w.blank()
-	w.open(`resource "azurerm_federated_identity_credential" "differently_updater"`)
-	w.attr("name", "kubernetes")
-	w.attr("resource_group_name", req.Target.ResourceGroup)
-	w.attr("parent_id", expr("azurerm_user_assigned_identity.differently_updater.id"))
-	w.attr("audience", []string{"api://AzureADTokenExchange"})
-	w.attr("issuer", u.Issuer)
-	w.attr("subject", "system:serviceaccount:"+u.Namespace+":"+u.ServiceAccount)
-	w.close()
-	w.blank()
-	renderScope(w, req, scope, "differently_updater", "azurerm_user_assigned_identity.differently_updater.principal_id", name)
-	w.blank()
-	w.open(`output "identity"`)
-	w.raw(w.indent() + "value = {\n")
-	w.raw(w.indent() + "  name      = azurerm_user_assigned_identity.differently_updater.name\n")
-	w.raw(w.indent() + "  client_id = azurerm_user_assigned_identity.differently_updater.client_id\n")
-	w.raw(w.indent() + "  tenant_id = azurerm_user_assigned_identity.differently_updater.tenant_id\n")
-	w.raw(w.indent() + "}\n")
-	w.close()
 }
 
 // RenderUpdater writes the identity's Terraform into the cache and returns
@@ -862,7 +811,7 @@ func (e *Engine) UpdaterIdentity(ctx context.Context, req Request) (Identity, er
 	switch req.Target.Cloud {
 	case "aws":
 		// The association names the role; the service account carries nothing.
-		id.Name = fmt.Sprintf("arn:%s:iam::%s:role/%s", awsPartition(req.Target.Location), req.Target.Account, updaterName(req, 64))
+		id.Name = awsRoleARN(req, updaterName(req, 64))
 		id.Made = true
 		return id, nil
 	case "gcp":

@@ -60,7 +60,10 @@ func downtimeLines(reasons []downtimeReason) []string {
 }
 
 // neutralDowntime adds the reasons that do not depend on the platform,
-// once the platform's Diff has said what is installed.
+// once the platform's Diff has said what is installed: diffInstalled sets
+// w.installed and w.sourceChanged, and readStackAt calls this right after
+// every platform's Diff, so a platform that compares in its own way is
+// held to the same reasons.
 func (w *stackWork) neutralDowntime(ctx context.Context) error {
 	if w.installed != "" {
 		if m := w.desc.Update.Migration; m != nil && m.Rolling != nil && !*m.Rolling && (w.installed != w.chartVersion || w.sourceChanged) {
