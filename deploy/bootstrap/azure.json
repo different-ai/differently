@@ -13,6 +13,10 @@
       "type": "string",
       "value": "[format('az aks get-credentials --resource-group {0} --name {1} --subscription {2}', variables('group'), variables('setup').file.cluster.name, variables('account'))]"
     },
+    "rights": {
+      "type": "object",
+      "value": "[variables('rights')]"
+    },
     "state": {
       "type": "string",
       "value": "[format('https://{0}.blob.core.windows.net/tfstate/cluster/cluster.tfstate', variables('setup').stateAccount)]"
@@ -97,12 +101,12 @@
                 "permissions": [
                   {
                     "actions": [
-                      "Microsoft.ContainerService/register/action",
-                      "Microsoft.Network/register/action",
                       "Microsoft.Compute/register/action",
+                      "Microsoft.ContainerService/register/action",
                       "Microsoft.ManagedIdentity/register/action",
-                      "Microsoft.Storage/register/action",
-                      "Microsoft.Resources/subscriptions/providers/read"
+                      "Microsoft.Network/register/action",
+                      "Microsoft.Resources/subscriptions/providers/read",
+                      "Microsoft.Storage/register/action"
                     ],
                     "notActions": []
                   }
@@ -136,6 +140,9 @@
           "location": {
             "value": "[variables('location')]"
           },
+          "rights": {
+            "value": "[variables('rights')]"
+          },
           "stateAccount": {
             "value": "[variables('setup').stateAccount]"
           },
@@ -158,6 +165,10 @@
             "principalId": {
               "type": "string",
               "value": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identity')), '2023-01-31').principalId]"
+            },
+            "rights": {
+              "type": "object",
+              "value": "[parameters('rights')]"
             }
           },
           "parameters": {
@@ -172,6 +183,12 @@
                 "description": "The target's region."
               },
               "type": "string"
+            },
+            "rights": {
+              "metadata": {
+                "description": "The rights this template gives the runner, as its release declares them."
+              },
+              "type": "object"
             },
             "stateAccount": {
               "metadata": {
@@ -240,6 +257,7 @@
               ],
               "name": "[guid(resourceGroup().id, parameters('identity'), 'contributor')]",
               "properties": {
+                "description": "Differently's runner: creates the cluster, its network and its identity in the target's resource group.",
                 "principalId": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identity')), '2023-01-31').principalId]",
                 "principalType": "ServicePrincipal",
                 "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'b24988ac-6180-42a0-ab88-20f7382dd24c')]"
@@ -251,11 +269,11 @@
               "dependsOn": [
                 "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identity'))]"
               ],
-              "name": "[guid(resourceGroup().id, parameters('identity'), 'network-contributor-only')]",
+              "name": "[guid(resourceGroup().id, parameters('identity'), 'role-based-access-control-administrator')]",
               "properties": {
-                "condition": "((!(ActionMatches{'Microsoft.Authorization/roleAssignments/write'})) OR (@Request[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {4d97b98b-1d4f-4787-a291-c67834d212e7} AND @Request[Microsoft.Authorization/roleAssignments:PrincipalType] ForAnyOfAnyValues:StringEqualsIgnoreCase {'ServicePrincipal'})) AND ((!(ActionMatches{'Microsoft.Authorization/roleAssignments/delete'})) OR (@Resource[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {4d97b98b-1d4f-4787-a291-c67834d212e7} AND @Resource[Microsoft.Authorization/roleAssignments:PrincipalType] ForAnyOfAnyValues:StringEqualsIgnoreCase {'ServicePrincipal'}))",
+                "condition": "[concat('((!(ActionMatches{''Microsoft.Authorization/roleAssignments/write''})) OR (@Request[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {4d97b98b-1d4f-4787-a291-c67834d212e7} AND @Request[Microsoft.Authorization/roleAssignments:PrincipalType] ForAnyOfAnyValues:StringEqualsIgnoreCase {''ServicePrincipal''} AND @Request[Microsoft.Authorization/roleAssignments:PrincipalId] ForAnyOfAllValues:GuidNotEquals {', reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identity')), '2023-01-31').principalId, '})) AND ((!(ActionMatches{''Microsoft.Authorization/roleAssignments/delete''})) OR (@Resource[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {4d97b98b-1d4f-4787-a291-c67834d212e7} AND @Resource[Microsoft.Authorization/roleAssignments:PrincipalType] ForAnyOfAnyValues:StringEqualsIgnoreCase {''ServicePrincipal''} AND @Resource[Microsoft.Authorization/roleAssignments:PrincipalId] ForAnyOfAllValues:GuidNotEquals {', reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identity')), '2023-01-31').principalId, '}))')]",
                 "conditionVersion": "2.0",
-                "description": "Differently's runner may assign only Network Contributor, to service principals: the cluster's identity on its network.",
+                "description": "Differently's runner may assign only Network Contributor, to service principals other than itself: it gives the cluster's identity Network Contributor on its network.",
                 "principalId": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identity')), '2023-01-31').principalId]",
                 "principalType": "ServicePrincipal",
                 "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'f58310d9-a9f6-439a-9e8d-f62e7b41a168')]"
@@ -268,8 +286,9 @@
                 "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identity'))]",
                 "[resourceId('Microsoft.Storage/storageAccounts', parameters('stateAccount'))]"
               ],
-              "name": "[guid(resourceId('Microsoft.Storage/storageAccounts', parameters('stateAccount')), parameters('identity'), 'state')]",
+              "name": "[guid(resourceId('Microsoft.Storage/storageAccounts', parameters('stateAccount')), parameters('identity'), 'storage-blob-data-contributor')]",
               "properties": {
+                "description": "Differently's runner: keeps cloud apply's state.",
                 "principalId": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identity')), '2023-01-31').principalId]",
                 "principalType": "ServicePrincipal",
                 "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'ba92f5b4-2d11-453d-a403-e96b0029c9fe')]"
@@ -363,7 +382,7 @@
             "value": "[format('differently-{0}', take(variables('target').name, 40))]"
           },
           "setup": {
-            "value": "[string(variables('setup').file)]"
+            "value": "[parameters('setup')]"
           },
           "setupVersion": {
             "value": "[string(variables('setup').version)]"
@@ -373,9 +392,6 @@
           },
           "tags": {
             "value": "[variables('tags')]"
-          },
-          "target": {
-            "value": "[variables('target').name]"
           }
         },
         "template": {
@@ -432,7 +448,7 @@
             },
             "setup": {
               "metadata": {
-                "description": "The setup file with this target."
+                "description": "The setup, as it was pasted."
               },
               "type": "string"
             },
@@ -453,12 +469,6 @@
                 "description": "Ownership tags."
               },
               "type": "object"
-            },
-            "target": {
-              "metadata": {
-                "description": "The target."
-              },
-              "type": "string"
             }
           },
           "resources": [
@@ -484,10 +494,6 @@
                   {
                     "name": "DIFFERENTLY_SETUP_VERSION",
                     "value": "[parameters('setupVersion')]"
-                  },
-                  {
-                    "name": "DIFFERENTLY_TARGET",
-                    "value": "[parameters('target')]"
                   },
                   {
                     "name": "DIFFERENTLY_CLUSTER",
@@ -520,7 +526,7 @@
                 ],
                 "forceUpdateTag": "[parameters('run')]",
                 "retentionInterval": "PT1H",
-                "scriptContent": "#!/bin/bash\n# Differently's runner: checks where it is and what it downloads, then runs\n# differently cloud apply for one target, as this deployment's identity.\nset -euo pipefail\numask 077\nfail() { echo \"differently: $*\" >&2; exit 1; }\n\nhere=$(az account show --query id --output tsv)\n[ \"$here\" = \"$DIFFERENTLY_SUBSCRIPTION\" ] ||\n  fail \"this runs in subscription $here, not $DIFFERENTLY_SUBSCRIPTION from the setup; nothing was downloaded or created\"\n[ \"$DIFFERENTLY_SETUP_VERSION\" = \"1\" ] ||\n  fail \"this template reads setup version 1; copy the setup again from differently cloud bootstrap\"\ncase \"$DIFFERENTLY_RELEASE\" in\n  v[0-9]*.[0-9]*.[0-9]*) ;;\n  *) fail \"$DIFFERENTLY_RELEASE is not a release\" ;;\nesac\ncase \"$DIFFERENTLY_RELEASE$DIFFERENTLY_RELEASE_SHA256\" in\n  *[!A-Za-z0-9.-]*) fail \"the release or its SHA-256 has characters neither may have\" ;;\nesac\n\n# New role assignments take a few minutes to reach every region.\nfor _ in $(seq 1 30); do\n  az aks list --resource-group \"$DIFFERENTLY_RESOURCE_GROUP\" --output none 2>/dev/null && break\n  sleep 20\ndone\n\nwork=$(mktemp -d)\nbin=\"$work/bin\"\nmkdir -p \"$bin\" \"$work/home\"\nexport PATH=\"$bin:$PATH\" HOME=\"$work/home\"\nfetch() {\n  curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --retry 3 --output \"$3\" \"$1\"\n  got=$(sha256sum \"$3\" | cut -d ' ' -f 1)\n  [ \"$got\" = \"$2\" ] || fail \"$1 does not match its SHA-256 (expected $2, got $got); nothing was run\"\n}\n\nname=\"differently_${DIFFERENTLY_RELEASE}_linux_amd64\"\nfetch \"https://github.com/different-ai/differently/releases/download/$DIFFERENTLY_RELEASE/$name.tar.gz\" \"$DIFFERENTLY_RELEASE_SHA256\" \"$work/differently.tar.gz\"\ntar -xzf \"$work/differently.tar.gz\" -C \"$work\" \"$name/differently\"\ninstall -m 0755 \"$work/$name/differently\" \"$bin/differently\"\nfetch https://github.com/opentofu/opentofu/releases/download/v1.13.11/tofu_1.13.11_linux_amd64.tar.gz a1a6709a90d0e83a8ad8108df9a1aeec7e9d33127670e5a4ccbe244125a79e44 \"$work/tofu.tar.gz\"\ntar -xzf \"$work/tofu.tar.gz\" -C \"$work\" tofu\ninstall -m 0755 \"$work/tofu\" \"$bin/tofu\"\nfetch https://dl.k8s.io/release/v1.35.11/bin/linux/amd64/kubectl eeddea383a302f9a633a292af1d886054c7cf152fb407f827f12bfe286dc46d6 \"$bin/kubectl\"\nchmod 0755 \"$bin/kubectl\"\nfetch https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656 \"$work/helm.tar.gz\"\ntar -xzf \"$work/helm.tar.gz\" -C \"$work\" linux-amd64/helm\ninstall -m 0755 \"$work/linux-amd64/helm\" \"$bin/helm\"\n\n# The setup file with this one target, read as cloud apply reads one.\nprintf '%s' \"$DIFFERENTLY_SETUP\" >\"$work/infrastructure.yaml\"\ncd \"$work\"\ndifferently cloud apply -f infrastructure.yaml --target \"$DIFFERENTLY_TARGET\" --yes\n\naz aks show --resource-group \"$DIFFERENTLY_RESOURCE_GROUP\" --name \"$DIFFERENTLY_CLUSTER\" \\\n  --query \"{cluster: id, fqdn: fqdn, kubernetesVersion: currentKubernetesVersion}\" --output json >\"$AZ_SCRIPTS_OUTPUT_PATH\"\n",
+                "scriptContent": "#!/bin/bash\n# Differently's runner: checks where it is and what it downloads, then runs\n# the release's runner for one target, as this deployment's identity.\nset -euo pipefail\numask 077\nfail() { echo \"differently: $*\" >&2; exit 1; }\n\nhere=$(az account show --query id --output tsv)\n[ \"$here\" = \"$DIFFERENTLY_SUBSCRIPTION\" ] ||\n  fail \"this runs in subscription $here, not $DIFFERENTLY_SUBSCRIPTION from the setup; nothing was downloaded or created\"\n[ \"$DIFFERENTLY_SETUP_VERSION\" = \"1\" ] ||\n  fail \"this template reads setup version 1; copy the setup again from differently cloud bootstrap\"\ncase \"$DIFFERENTLY_RELEASE\" in\n  v[0-9]*.[0-9]*.[0-9]*) ;;\n  *) fail \"$DIFFERENTLY_RELEASE is not a release\" ;;\nesac\ncase \"$DIFFERENTLY_RELEASE$DIFFERENTLY_RELEASE_SHA256\" in\n  *[!A-Za-z0-9.-]*) fail \"the release or its SHA-256 has characters neither may have\" ;;\nesac\n\n# New role assignments take a few minutes to reach every region.\nfor _ in $(seq 1 30); do\n  az aks list --resource-group \"$DIFFERENTLY_RESOURCE_GROUP\" --output none 2>/dev/null && break\n  sleep 20\ndone\n\nwork=$(mktemp -d)\nbin=\"$work/bin\"\nmkdir -p \"$bin\" \"$work/home\"\nexport PATH=\"$bin:$PATH\" HOME=\"$work/home\"\nfetch() {\n  curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --retry 3 --output \"$3\" \"$1\"\n  got=$(sha256sum \"$3\" | cut -d ' ' -f 1)\n  [ \"$got\" = \"$2\" ] || fail \"$1 does not match its SHA-256 (expected $2, got $got); nothing was run\"\n}\n\nname=\"differently_${DIFFERENTLY_RELEASE}_linux_amd64\"\nfetch \"https://github.com/different-ai/differently/releases/download/$DIFFERENTLY_RELEASE/$name.tar.gz\" \"$DIFFERENTLY_RELEASE_SHA256\" \"$work/differently.tar.gz\"\ntar -xzf \"$work/differently.tar.gz\" -C \"$work\" \"$name/differently\"\ninstall -m 0755 \"$work/$name/differently\" \"$bin/differently\"\nfetch https://github.com/opentofu/opentofu/releases/download/v1.13.11/tofu_1.13.11_linux_amd64.tar.gz a1a6709a90d0e83a8ad8108df9a1aeec7e9d33127670e5a4ccbe244125a79e44 \"$work/tofu.tar.gz\"\ntar -xzf \"$work/tofu.tar.gz\" -C \"$work\" tofu\ninstall -m 0755 \"$work/tofu\" \"$bin/tofu\"\nfetch https://dl.k8s.io/release/v1.35.11/bin/linux/amd64/kubectl eeddea383a302f9a633a292af1d886054c7cf152fb407f827f12bfe286dc46d6 \"$bin/kubectl\"\nchmod 0755 \"$bin/kubectl\"\nfetch https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656 \"$work/helm.tar.gz\"\ntar -xzf \"$work/helm.tar.gz\" -C \"$work\" linux-amd64/helm\ninstall -m 0755 \"$work/linux-amd64/helm\" \"$bin/helm\"\n\n# The release decides what its runner does: it checks that the approval\n# gave it every right it needs, and stops with a new approval link if not,\n# before it changes anything; then it runs cloud apply for the one target.\nprintf '%s' \"$DIFFERENTLY_SETUP\" >\"$work/setup.json\"\ncd \"$work\"\ndifferently cloud bootstrap run --setup setup.json\n\naz aks show --resource-group \"$DIFFERENTLY_RESOURCE_GROUP\" --name \"$DIFFERENTLY_CLUSTER\" \\\n  --query \"{cluster: id, fqdn: fqdn, kubernetesVersion: currentKubernetesVersion}\" --output json >\"$AZ_SCRIPTS_OUTPUT_PATH\"\n",
                 "timeout": "PT2H"
               },
               "tags": "[parameters('tags')]",
@@ -539,6 +545,43 @@
     "group": "[variables('target').resourceGroup]",
     "identity": "[format('{0}-runner', variables('setup').file.cluster.name)]",
     "location": "[variables('target').location]",
+    "rights": {
+      "cloud": "azure",
+      "format": 1,
+      "grants": [
+        {
+          "role": "Contributor",
+          "scope": "resourceGroup",
+          "why": "creates the cluster, its network and its identity in the target's resource group"
+        },
+        {
+          "assigns": [
+            "Network Contributor"
+          ],
+          "role": "Role Based Access Control Administrator",
+          "scope": "resourceGroup",
+          "why": "gives the cluster's identity Network Contributor on its network"
+        },
+        {
+          "role": "Storage Blob Data Contributor",
+          "scope": "stateAccount",
+          "why": "keeps cloud apply's state"
+        },
+        {
+          "actions": [
+            "Microsoft.Compute/register/action",
+            "Microsoft.ContainerService/register/action",
+            "Microsoft.ManagedIdentity/register/action",
+            "Microsoft.Network/register/action",
+            "Microsoft.Resources/subscriptions/providers/read",
+            "Microsoft.Storage/register/action"
+          ],
+          "scope": "subscription",
+          "why": "registers the resource providers the cluster needs"
+        }
+      ],
+      "holder": "runner"
+    },
     "setup": "[json(parameters('setup'))]",
     "tags": {
       "differently-installation": "[variables('setup').file.installation]",

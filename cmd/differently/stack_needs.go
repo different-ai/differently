@@ -16,6 +16,8 @@ import (
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/manifest"
 	"github.com/different-ai/differently/internal/needs"
+	"github.com/different-ai/differently/internal/rights"
+	"github.com/different-ai/differently/internal/version"
 )
 
 // A stack's managed needs: the database or cache the cloud's own service
@@ -194,6 +196,10 @@ type pinnedNeeds struct {
 	Fingerprint string        `json:"fingerprint"`
 	// Needs are what each need came to, as diff says it.
 	Needs map[string]string `json:"needs"`
+	// Approved are the rights the person's apply gave the updater's
+	// identity, as this release declared them. The pod acts only within
+	// them (checkUpdaterRights).
+	Approved rights.Set `json:"approved"`
 }
 
 // updaterNeedsFile is the pinned needs' file beside the updater's setup file.
@@ -205,9 +211,15 @@ func (n *stackNeeds) pin() (pinnedNeeds, error) {
 	if err != nil {
 		return pinnedNeeds{}, err
 	}
+	scope, err := n.engine.UpdaterScope(n.req)
+	if err != nil {
+		return pinnedNeeds{}, err
+	}
+	approved := scope.Rights()
+	approved.Release = version.Version
 	t := n.req.Target
 	t.CLIProfile = "" // this machine's, never the cluster's
-	return pinnedNeeds{Target: t, Network: n.req.Network, Fingerprint: fp, Needs: n.words}, nil
+	return pinnedNeeds{Target: t, Network: n.req.Network, Fingerprint: fp, Needs: n.words, Approved: approved}, nil
 }
 
 // readPinnedNeeds is readNeeds in the updater's pod: the target and network
@@ -258,7 +270,42 @@ func readPinnedNeeds(m *manifest.Manifest, file, name, version string, dep *char
 		}
 		return nil, fmt.Errorf("this version changes what the cloud runs for the stack (%s), which the updater in the cluster never does: a person runs differently update", strings.Join(changed, "; "))
 	}
+	if err := checkUpdaterRights(n, p.Approved); err != nil {
+		return nil, err
+	}
 	return n, nil
+}
+
+// checkUpdaterRights stops the updater in the cluster before it changes
+// anything when this release needs rights the person's apply did not give
+// its identity: an updater image of a newer release than the CLI that
+// applied, say, whose recipes snapshot a database with one more call. The
+// updater never widens its own identity (it runs no Terraform); a person's
+// differently apply shows the new grants on updater: lines and gives them.
+func checkUpdaterRights(n *stackNeeds, approved rights.Set) error {
+	scope, err := n.engine.UpdaterScope(n.req)
+	if err != nil {
+		return err
+	}
+	needed := scope.Rights()
+	needed.Release = version.Version
+	d := rights.Compare(needed, approved)
+	if !d.Widens() {
+		return nil
+	}
+	was := "no rights recorded"
+	if approved.Holder != "" {
+		was = "the rights differently apply " + orUnknown(approved.Release) + " gave it"
+	}
+	return fmt.Errorf("this release (%s) needs rights the updater's identity on %s was not given (%s): %s. Nothing was changed. The updater never widens its own rights: a person approves them by running differently apply, which shows them on updater: lines",
+		version.Version, n.req.Target.Name, was, strings.Join(d.Lines(), "; "))
+}
+
+func orUnknown(s string) string {
+	if s == "" {
+		return "of an unknown release"
+	}
+	return s
 }
 
 // details are the lines `diff` shows for what the tool would change, and

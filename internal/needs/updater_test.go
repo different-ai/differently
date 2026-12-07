@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/different-ai/differently/internal/rights"
 )
 
 func withUpdater(req Request) Request {
@@ -374,5 +376,49 @@ func TestUpdaterScope(t *testing.T) {
 	memorystore.Needs["cache"] = Need{Type: "redis"}
 	if _, err := e.UpdaterScope(memorystore); err == nil || !strings.Contains(err.Error(), "updates.runner: external") {
 		t.Errorf("memorystore: %v", err)
+	}
+}
+
+// The scope is also the rights the release declares for the updater, which a
+// person's apply records and the pod compares before it acts: a stack whose
+// needs grow needs more than was approved.
+func TestUpdaterScopeAsDeclaredRights(t *testing.T) {
+	e := &Engine{}
+	for _, req := range []Request{request(), gcpRequest(), azureRequest()} {
+		t.Run(req.Target.Cloud, func(t *testing.T) {
+			s, err := e.UpdaterScope(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			set := s.Rights()
+			if err := set.Validate(); err != nil {
+				t.Fatal(err)
+			}
+			if set.Holder != rights.Updater || set.Cloud != req.Target.Cloud || len(set.Grants) < 2 {
+				t.Fatalf("rights: %+v", set)
+			}
+			again, _ := e.UpdaterScope(req)
+			if again.Rights().Digest() != set.Digest() {
+				t.Fatal("the same request declares the same rights")
+			}
+			if d := rights.Compare(set, set); d.Widens() {
+				t.Fatalf("an approval covers itself: %v", d.Lines())
+			}
+			// A second database is a grant on a resource nobody approved.
+			more := req
+			more.Needs = map[string]Need{}
+			for role, n := range req.Needs {
+				more.Needs[role] = n
+			}
+			more.Needs["reports"] = Need{Type: "postgres"}
+			bigger, err := e.UpdaterScope(more)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := rights.Compare(bigger.Rights(), set)
+			if !d.Widens() || !strings.Contains(strings.Join(d.Lines(), "\n"), "reports") {
+				t.Fatalf("a new need's grants are missing from the approval: %v", d.Lines())
+			}
+		})
 	}
 }

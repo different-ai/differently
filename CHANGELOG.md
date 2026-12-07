@@ -8,6 +8,21 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- Re-approval when rights grow. Each release declares what a bootstrap's
+  runner and a stack's updater may do on a cloud, as data
+  (`deploy/bootstrap/rights.json`, and each recipe's grants for the
+  updater), and the Azure template is generated from that declaration and
+  records it in its deployment's outputs. Before acting, the runner
+  (`differently cloud bootstrap run`) and the in-cluster updater compare what
+  their release needs with what the approval recorded, and stop before
+  changing anything when it needs more: the runner with a new Deploy to
+  Azure link to its release's template and the same setup, the updater with
+  the grants a person's `differently apply` gives. Neither ever grants
+  itself a right; the runner's one role that assigns roles excludes the
+  runner itself. AWS and Google Cloud approval forms are designed, not
+  built. Tested against fakes only
+  ([design](docs/architecture/install-from-a-browser.md#when-a-release-needs-more-rights),
+  [updater](docs/stacks/updates.md#when-the-updater-needs-more-rights)).
 - A cluster in a network you already have, on every cloud. A target's
   `network` in `differently.yaml` names an AWS VPC and its private and public
   subnets, a Google Cloud network and subnetwork with its Pod and Service

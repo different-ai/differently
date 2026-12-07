@@ -150,6 +150,7 @@ the updater's job log and in the ConfigMap `<stack>-updates`.
 | `the installed 1.4.3 was yanked by its author` | The author withdrew it. | Nothing: the updater takes the next version the range allows. |
 | `there is no record of what the installed version asks` | The stack was installed before updates were recorded. | `differently apply` once. |
 | A feed error: expired, signed by no trusted key, an older sequence, another chart | The feed cannot be trusted, so nothing is installed. | Tell the author. Check `updates.feed` if you set one. |
+| `this release (…) needs rights the updater's identity on … was not given` | The updater's own release needs more on the cloud than the person's apply gave its identity ([below](#when-the-updater-needs-more-rights)). | `differently apply`, which shows the new grants on `updater:` lines and gives them. |
 
 To stop updates, turn the switch off (or remove `auto: true`) and apply:
 the CronJob goes and the record stays. To stop at one version, write it
@@ -260,6 +261,26 @@ larger database, make that version wait for a person: `this version changes
 what the cloud runs for the stack (…): a person runs differently update`. A
 bucket whose key is gone waits too: the updater never makes a key.
 
+##### When the updater needs more rights
+
+Each release declares what the updater's identity may do: the grants above,
+which each need's recipe writes. A person's `apply` gives the identity
+exactly that, and records it in `needs.json` as `approved`, with the release
+that declared it. Before the pod snapshots or changes anything, it works out
+what its own release needs for the stack and compares it with the record
+(the comparison of [declared rights](../architecture/install-from-a-browser.md#when-a-release-needs-more-rights)).
+When it needs more, for instance because `updates.cluster.image` names an
+updater of a newer release whose recipes snapshot a database with one more
+call, it stops with the grants it lacks:
+
+```text
+this release (v0.2.0) needs rights the updater's identity on prod was not given (the rights differently apply v0.1.0 gave it): rds:DescribeDBSnapshots on arn:aws:rds:…. Nothing was changed. The updater never widens its own rights: a person approves them by running differently apply, which shows them on updater: lines
+```
+
+The updater runs no Terraform, so it cannot widen its identity in any path;
+`differently apply` is the approval. A `needs.json` without a record
+approves nothing.
+
 The identity is kept in its own state in the target's bucket,
 `stacks/<stack>/updater.tfstate`, which the pod never reads. `diff` shows its
 plan on `updater:` lines; `apply` applies exactly that plan, after the needs
@@ -310,6 +331,7 @@ your cluster. These are the ways that could go wrong, and what stops each.
 | A release quietly needs new secrets, inputs or cloud resources. | The [check for new asks](#when-an-update-waits-for-you). |
 | The feed is redirected to plain HTTP, or is huge or slow. | HTTPS only, redirects included (a file or this machine's own address is allowed for a mirror or a test); at most 1 MiB; 30 seconds. |
 | The updater itself is turned against the cluster. | A Role in one namespace, not root, a read-only filesystem, an image by digest. No cloud access unless the stack has managed needs. |
+| A newer updater needs more on the cloud than was approved. | The pod compares what its release declares with the rights the person's apply recorded, and stops before changing anything; only `differently apply` gives more ([above](#when-the-updater-needs-more-rights)). |
 | The updater's identity is taken by another pod, or used against the cloud. | The cloud lets only `<stack>-updater` in that namespace on that cluster take it: Pod Identity's conditions on the cluster's ARN, the namespace and the service account; the one member `PROJECT.svc.id.goog[namespace/<stack>-updater]`; the federated credential's issuer and subject. Its grants name this stack's resources, with no wildcard and no administrator role: it can read the needs' state, snapshot the databases and read their passwords, and change nothing they are. |
 
 **Where the keys come from.** The first install is a person's: when they
@@ -459,9 +481,11 @@ packaged by real Helm, tests run:
 - the updater identity on AWS, Google Cloud and Azure against fake cloud
   CLIs and a fake Terraform: the plan `diff` shows, the order `apply`
   follows, the service account's annotations and the pod's label, the
-  pinned needs, an update from the pod with no Terraform and no CLI
-  profile, a version whose needs differ waiting, the removal, and the
-  refusal when the cluster has no workload identity;
+  pinned needs and the rights recorded beside them, an update from the pod
+  with no Terraform and no CLI profile, a version whose needs differ
+  waiting, an approval narrower than the release needs stopping the pod
+  before it snapshots anything, the removal, and the refusal when the
+  cluster has no workload identity;
 - the identity's Terraform for each cloud, against committed files;
 - the `feed` commands, with a rotation;
 - the console switch writing each key.

@@ -93,18 +93,21 @@ type bootstrapSetup struct {
 // bootstrapPlan is a target's bootstrap: what the CLI prints and the
 // wizard's step shows.
 type bootstrapPlan struct {
-	Target        string   `json:"target"`
-	Cloud         string   `json:"cloud"`
-	Account       string   `json:"account"`
-	Tenant        string   `json:"tenant,omitempty"`
-	ResourceGroup string   `json:"resourceGroup,omitempty"`
-	Location      string   `json:"location"`
-	Cluster       string   `json:"cluster"`
-	Release       string   `json:"release"`
-	Template      string   `json:"template"`
-	Link          string   `json:"link"`
-	Setup         string   `json:"setup"`
-	Steps         []string `json:"steps"`
+	Target        string `json:"target"`
+	Cloud         string `json:"cloud"`
+	Account       string `json:"account"`
+	Tenant        string `json:"tenant,omitempty"`
+	ResourceGroup string `json:"resourceGroup,omitempty"`
+	Location      string `json:"location"`
+	Cluster       string `json:"cluster"`
+	Release       string `json:"release"`
+	Template      string `json:"template"`
+	Link          string `json:"link"`
+	Setup         string `json:"setup"`
+	// Rights are what the approval gives the runner's identity, as this
+	// release declares them (deploy/bootstrap/rights.json).
+	Rights []string `json:"rights"`
+	Steps  []string `json:"steps"`
 }
 
 // makeBootstrapSetup takes target t out of f, with everything the runner
@@ -176,6 +179,10 @@ func makeBootstrapPlan(f infraFile, t infraTarget, release, sum string) (bootstr
 	if err != nil {
 		return bootstrapPlan{}, err
 	}
+	declared, err := runnerRightsFor(t)
+	if err != nil {
+		return bootstrapPlan{}, err
+	}
 	directory := "the Azure portal"
 	if t.Tenant != "" {
 		directory = "the Azure portal, in directory " + t.Tenant
@@ -184,6 +191,7 @@ func makeBootstrapPlan(f infraFile, t infraTarget, release, sum string) (bootstr
 		Target: t.Name, Cloud: t.Cloud, Account: t.Account, Tenant: t.Tenant, ResourceGroup: t.ResourceGroup,
 		Location: t.Location, Cluster: f.Cluster.Name, Release: release,
 		Template: bootstrapTemplateURL(release), Link: azureBootstrapLink(t.Tenant, release), Setup: setup.encode(),
+		Rights: rightsLines(declared),
 		Steps: []string{
 			"Sign in: open the link, which opens " + directory + ", as someone who may assign roles in subscription " + t.Account + ".",
 			"Review: choose subscription " + t.Account + " and region " + t.Location + ", and paste the setup into Setup. " +
@@ -298,7 +306,10 @@ deploy/bootstrap/azure.json of the release, in the target's Entra directory
 when it names a tenant. The portal fills in no parameters, so paste the
 setup value it prints into Setup. The person who approves needs to assign
 roles in the subscription; the runner gets Contributor on the target's
-resource group and nothing that could widen it.
+resource group and nothing that could widen it. The rights it gets are this
+release's declaration (deploy/bootstrap/rights.json), which it prints. A
+later release that needs more stops before it changes anything and prints
+a new approval link: the runner never widens its own rights.
 
 The release is this CLI's own, or --release. Its SHA-256 comes from the
 release's checksums.txt, or --sha256. The files go to the setup folder's
@@ -362,12 +373,18 @@ cache (bootstrap/<target>) unless --dir names a folder.`,
 				fmt.Fprintf(out, "The link opens the template of %s; the file written here is this CLI's (%s).\n", release, version.Version)
 			}
 			fmt.Fprintf(out, "\nApproval link (Deploy to Azure):\n  %s\n\nSetup, to paste into the portal:\n  %s\n\n", plan.Link, plan.Setup)
+			fmt.Fprintf(out, "The runner's identity gets, and nothing more (%s):\n", bootstrapRightsFile)
+			for _, line := range plan.Rights {
+				fmt.Fprintf(out, "  - %s\n", line)
+			}
+			fmt.Fprintln(out)
 			for i, step := range plan.Steps {
 				fmt.Fprintf(out, "%d. %s\n", i+1, step)
 			}
 			return nil
 		},
 	}
+	cmd.AddCommand(bootstrapRunCmd())
 	cmd.Flags().StringVarP(&file, "file", "f", "", "differently.yaml version 2 (a file or a setup folder), or an older infrastructure.yaml (default: whichever is here)")
 	cmd.Flags().StringVar(&target, "target", "", "the target (default: the only one)")
 	cmd.Flags().StringVar(&release, "release", "", "the Differently release the runner downloads (default: this CLI's)")
