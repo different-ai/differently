@@ -51,7 +51,7 @@ func installBootstrapFix(ctx context.Context, f infraFile, t infraTarget) instal
 	}
 	var plan bootstrapPlan
 	if err == nil {
-		plan, err = makeBootstrapPlan(f, t, release, sum)
+		plan, err = makeBootstrapPlan(f, t, bootstrapWork{Kind: runnerCluster}, release, sum)
 	}
 	if err != nil {
 		fix.Detail = "Target " + t.Name + " of the setup file can be installed from the Azure portal with nothing installed here, but " + err.Error() + "."

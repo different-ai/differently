@@ -66,11 +66,15 @@ func templateGrants(t *testing.T, template map[string]any) rights.Set {
 	const runner = "99999999-9999-4999-8999-999999999999"
 	principal := "reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identity')), '2023-01-31').principalId"
 	set := rights.Set{Format: rights.Format, Holder: rights.Runner, Cloud: "azure"}
-	var custom []string
+	var custom, group []string
 	armWalk(t, template, nil, func(r, holder map[string]any) {
 		switch r["type"] {
 		case "Microsoft.Authorization/roleDefinitions":
 			for _, a := range r["properties"].(map[string]any)["permissions"].([]any)[0].(map[string]any)["actions"].([]any) {
+				if strings.Contains(r["name"].(string), "'differently-runner-container-apps'") {
+					group = append(group, a.(string))
+					continue
+				}
 				custom = append(custom, a.(string))
 			}
 		case "Microsoft.Authorization/roleAssignments":
@@ -100,19 +104,28 @@ func templateGrants(t *testing.T, template map[string]any) rights.Set {
 			set.Grants = append(set.Grants, g)
 		}
 	})
-	return rights.Set{Format: set.Format, Holder: set.Holder, Cloud: set.Cloud,
-		Grants: append(set.Grants, rights.Grant{Scope: scopeSubscription, Actions: custom})}.Canonical()
+	set.Grants = append(set.Grants, rights.Grant{Scope: scopeSubscription, Actions: custom})
+	if group != nil {
+		set.Grants = append(set.Grants, rights.Grant{Scope: scopeResourceGroup, Actions: group})
+	}
+	return rights.Set{Format: set.Format, Holder: set.Holder, Cloud: set.Cloud, Grants: set.Grants}.Canonical()
 }
 
 // The template grants exactly what the release declares, records it as
 // the approval, and the declaration names no wildcard and no
 // administrator.
 func TestTheTemplateGrantsWhatTheReleaseDeclares(t *testing.T) {
-	declared := runnerRights("azure", runnerCluster)
+	for _, kind := range runnerKinds {
+		t.Run(kind, func(t *testing.T) { templateGrantsWhatTheReleaseDeclares(t, kind) })
+	}
+}
+
+func templateGrantsWhatTheReleaseDeclares(t *testing.T, kind string) {
+	declared := runnerRights("azure", kind)
 	if err := declared.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	template := readAzureTemplate(t)
+	template := readAzureTemplate(t, kind)
 	if got := templateGrants(t, template); got.Digest() != declared.Digest() {
 		t.Fatalf("the template grants\n%s\nand the release declares\n%s", got.JSON(), declared.JSON())
 	}
@@ -179,7 +192,7 @@ func runnerSetup(t *testing.T, release string) (string, bootstrapSetup) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := makeBootstrapSetup(f, target, release, exampleSum)
+	s, err := makeBootstrapSetup(f, target, bootstrapWork{Kind: runnerCluster}, release, exampleSum)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +266,7 @@ func TestTheRunnerStopsWhenItNeedsMoreThanWasApproved(t *testing.T) {
 			}
 			msg := err.Error()
 			for _, want := range []string{tc.want, "Nothing was changed", "never widens its own rights",
-				azureBootstrapLink(s.File.Targets[0].Tenant, "v0.1.0-rc.8"), s.encode(), "Review + create"} {
+				azureBootstrapLink(s.File.Targets[0].Tenant, "v0.1.0-rc.8", runnerCluster), s.encode(), "Review + create"} {
 				if !strings.Contains(msg, want) {
 					t.Errorf("the refusal lacks %q:\n%s", want, msg)
 				}

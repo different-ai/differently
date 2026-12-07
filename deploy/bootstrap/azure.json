@@ -26,7 +26,7 @@
     "run": {
       "defaultValue": "[utcNow()]",
       "metadata": {
-        "description": "Leave as it is: it changes on every deployment, so deploying again runs cloud apply again."
+        "description": "Leave as it is: it changes on every deployment, so deploying again runs the runner again."
       },
       "type": "string"
     },
@@ -369,6 +369,9 @@
           "identityId": {
             "value": "[reference(resourceId(variables('account'), variables('group'), 'Microsoft.Resources/deployments', format('differently-{0}-state', take(variables('target').name, 40))), '2022-09-01').outputs.identityId.value]"
           },
+          "kind": {
+            "value": "[variables('setup').kind]"
+          },
           "location": {
             "value": "[variables('location')]"
           },
@@ -419,6 +422,12 @@
             "identityId": {
               "metadata": {
                 "description": "The runner's identity."
+              },
+              "type": "string"
+            },
+            "kind": {
+              "metadata": {
+                "description": "What the runner deploys."
               },
               "type": "string"
             },
@@ -496,8 +505,8 @@
                     "value": "[parameters('setupVersion')]"
                   },
                   {
-                    "name": "DIFFERENTLY_CLUSTER",
-                    "value": "[parameters('cluster')]"
+                    "name": "DIFFERENTLY_KIND",
+                    "value": "[parameters('kind')]"
                   },
                   {
                     "name": "DIFFERENTLY_RELEASE",
@@ -516,6 +525,10 @@
                     "value": "[resourceGroup().name]"
                   },
                   {
+                    "name": "DIFFERENTLY_CLUSTER",
+                    "value": "[parameters('cluster')]"
+                  },
+                  {
                     "name": "ARM_USE_MSI",
                     "value": "true"
                   },
@@ -526,7 +539,7 @@
                 ],
                 "forceUpdateTag": "[parameters('run')]",
                 "retentionInterval": "PT1H",
-                "scriptContent": "#!/bin/bash\n# Differently's runner: checks where it is and what it downloads, then runs\n# the release's runner for one target, as this deployment's identity.\nset -euo pipefail\numask 077\nfail() { echo \"differently: $*\" >&2; exit 1; }\n\nhere=$(az account show --query id --output tsv)\n[ \"$here\" = \"$DIFFERENTLY_SUBSCRIPTION\" ] ||\n  fail \"this runs in subscription $here, not $DIFFERENTLY_SUBSCRIPTION from the setup; nothing was downloaded or created\"\n[ \"$DIFFERENTLY_SETUP_VERSION\" = \"1\" ] ||\n  fail \"this template reads setup version 1; copy the setup again from differently cloud bootstrap\"\ncase \"$DIFFERENTLY_RELEASE\" in\n  v[0-9]*.[0-9]*.[0-9]*) ;;\n  *) fail \"$DIFFERENTLY_RELEASE is not a release\" ;;\nesac\ncase \"$DIFFERENTLY_RELEASE$DIFFERENTLY_RELEASE_SHA256\" in\n  *[!A-Za-z0-9.-]*) fail \"the release or its SHA-256 has characters neither may have\" ;;\nesac\n\n# New role assignments take a few minutes to reach every region.\nfor _ in $(seq 1 30); do\n  az aks list --resource-group \"$DIFFERENTLY_RESOURCE_GROUP\" --output none 2>/dev/null && break\n  sleep 20\ndone\n\nwork=$(mktemp -d)\nbin=\"$work/bin\"\nmkdir -p \"$bin\" \"$work/home\"\nexport PATH=\"$bin:$PATH\" HOME=\"$work/home\"\nfetch() {\n  curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --retry 3 --output \"$3\" \"$1\"\n  got=$(sha256sum \"$3\" | cut -d ' ' -f 1)\n  [ \"$got\" = \"$2\" ] || fail \"$1 does not match its SHA-256 (expected $2, got $got); nothing was run\"\n}\n\nname=\"differently_${DIFFERENTLY_RELEASE}_linux_amd64\"\nfetch \"https://github.com/different-ai/differently/releases/download/$DIFFERENTLY_RELEASE/$name.tar.gz\" \"$DIFFERENTLY_RELEASE_SHA256\" \"$work/differently.tar.gz\"\ntar -xzf \"$work/differently.tar.gz\" -C \"$work\" \"$name/differently\"\ninstall -m 0755 \"$work/$name/differently\" \"$bin/differently\"\nfetch https://github.com/opentofu/opentofu/releases/download/v1.13.11/tofu_1.13.11_linux_amd64.tar.gz a1a6709a90d0e83a8ad8108df9a1aeec7e9d33127670e5a4ccbe244125a79e44 \"$work/tofu.tar.gz\"\ntar -xzf \"$work/tofu.tar.gz\" -C \"$work\" tofu\ninstall -m 0755 \"$work/tofu\" \"$bin/tofu\"\nfetch https://dl.k8s.io/release/v1.35.11/bin/linux/amd64/kubectl eeddea383a302f9a633a292af1d886054c7cf152fb407f827f12bfe286dc46d6 \"$bin/kubectl\"\nchmod 0755 \"$bin/kubectl\"\nfetch https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656 \"$work/helm.tar.gz\"\ntar -xzf \"$work/helm.tar.gz\" -C \"$work\" linux-amd64/helm\ninstall -m 0755 \"$work/linux-amd64/helm\" \"$bin/helm\"\n\n# The release decides what its runner does: it checks that the approval\n# gave it every right it needs, and stops with a new approval link if not,\n# before it changes anything; then it runs cloud apply for the one target.\nprintf '%s' \"$DIFFERENTLY_SETUP\" >\"$work/setup.json\"\ncd \"$work\"\ndifferently cloud bootstrap run --setup setup.json\n\naz aks show --resource-group \"$DIFFERENTLY_RESOURCE_GROUP\" --name \"$DIFFERENTLY_CLUSTER\" \\\n  --query \"{cluster: id, fqdn: fqdn, kubernetesVersion: currentKubernetesVersion}\" --output json >\"$AZ_SCRIPTS_OUTPUT_PATH\"\n",
+                "scriptContent": "#!/bin/bash\n# Differently's runner: checks where it is and what it downloads, then runs\n# the release's runner for one target, as this deployment's identity.\nset -euo pipefail\numask 077\nfail() { echo \"differently: $*\" >&2; exit 1; }\n\nhere=$(az account show --query id --output tsv)\n[ \"$here\" = \"$DIFFERENTLY_SUBSCRIPTION\" ] ||\n  fail \"this runs in subscription $here, not $DIFFERENTLY_SUBSCRIPTION from the setup; nothing was downloaded or created\"\n[ \"$DIFFERENTLY_SETUP_VERSION\" = \"2\" ] ||\n  fail \"this template reads setup version 2; copy the setup again from differently cloud bootstrap\"\n[ \"$DIFFERENTLY_KIND\" = \"cluster\" ] ||\n  fail \"this template deploys a target of kind cluster, and the setup is for $DIFFERENTLY_KIND: open the link differently cloud bootstrap gives with it\"\ncase \"$DIFFERENTLY_RELEASE\" in\n  v[0-9]*.[0-9]*.[0-9]*) ;;\n  *) fail \"$DIFFERENTLY_RELEASE is not a release\" ;;\nesac\ncase \"$DIFFERENTLY_RELEASE$DIFFERENTLY_RELEASE_SHA256\" in\n  *[!A-Za-z0-9.-]*) fail \"the release or its SHA-256 has characters neither may have\" ;;\nesac\n\n# New role assignments take a few minutes to reach every region.\nfor _ in $(seq 1 30); do\n  az aks list --resource-group \"$DIFFERENTLY_RESOURCE_GROUP\" --output none 2>/dev/null && break\n  sleep 20\ndone\n\nwork=$(mktemp -d)\nbin=\"$work/bin\"\nmkdir -p \"$bin\" \"$work/home\"\nexport PATH=\"$bin:$PATH\" HOME=\"$work/home\"\nfetch() {\n  curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --retry 3 --output \"$3\" \"$1\"\n  got=$(sha256sum \"$3\" | cut -d ' ' -f 1)\n  [ \"$got\" = \"$2\" ] || fail \"$1 does not match its SHA-256 (expected $2, got $got); nothing was run\"\n}\n\nname=\"differently_${DIFFERENTLY_RELEASE}_linux_amd64\"\nfetch \"https://github.com/different-ai/differently/releases/download/$DIFFERENTLY_RELEASE/$name.tar.gz\" \"$DIFFERENTLY_RELEASE_SHA256\" \"$work/differently.tar.gz\"\ntar -xzf \"$work/differently.tar.gz\" -C \"$work\" \"$name/differently\"\ninstall -m 0755 \"$work/$name/differently\" \"$bin/differently\"\nfetch https://github.com/opentofu/opentofu/releases/download/v1.13.11/tofu_1.13.11_linux_amd64.tar.gz a1a6709a90d0e83a8ad8108df9a1aeec7e9d33127670e5a4ccbe244125a79e44 \"$work/tofu.tar.gz\"\ntar -xzf \"$work/tofu.tar.gz\" -C \"$work\" tofu\ninstall -m 0755 \"$work/tofu\" \"$bin/tofu\"\nfetch https://dl.k8s.io/release/v1.35.11/bin/linux/amd64/kubectl eeddea383a302f9a633a292af1d886054c7cf152fb407f827f12bfe286dc46d6 \"$bin/kubectl\"\nchmod 0755 \"$bin/kubectl\"\nfetch https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656 \"$work/helm.tar.gz\"\ntar -xzf \"$work/helm.tar.gz\" -C \"$work\" linux-amd64/helm\ninstall -m 0755 \"$work/linux-amd64/helm\" \"$bin/helm\"\n\n# The release decides what its runner does: it checks that the approval\n# gave it every right it needs, and stops with a new approval link if not,\n# before it changes anything; then it runs cloud apply for the one target.\nprintf '%s' \"$DIFFERENTLY_SETUP\" >\"$work/setup.json\"\ncd \"$work\"\ndifferently cloud bootstrap run --setup setup.json\n\naz aks show --resource-group \"$DIFFERENTLY_RESOURCE_GROUP\" --name \"$DIFFERENTLY_CLUSTER\" \\\n  --query \"{cluster: id, fqdn: fqdn, kubernetesVersion: currentKubernetesVersion}\" --output json >\"$AZ_SCRIPTS_OUTPUT_PATH\"\n",
                 "timeout": "PT2H"
               },
               "tags": "[parameters('tags')]",
