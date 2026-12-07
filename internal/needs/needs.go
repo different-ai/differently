@@ -20,6 +20,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/different-ai/differently/internal/platform"
 )
 
 // Profiles a stack may choose. A recipe gives every override a value in each
@@ -109,6 +111,12 @@ type Request struct {
 	// cluster, which the stack identity is federated to; nil for none. It
 	// is part of the needs' own files.
 	Application *Workload
+	// Platform is where the stack runs, as runsOn writes it. On a container
+	// service (ecs, cloud-run, container-apps) the platform attaches the
+	// stack identity to every task, service and job, so it is made whether
+	// or not a need grants to it, and it is federated to nothing. "" and
+	// cluster are the cluster, where Application says who takes it.
+	Platform platform.Name
 	// Updater is the stack's updater in its cluster, when it gets a cloud
 	// identity (PlanUpdater). It is no part of the needs' own files.
 	Updater *Workload
@@ -243,6 +251,15 @@ func (r Request) validate() error {
 	} {
 		if v.value != "" && !idRE.MatchString(v.value) {
 			return refuse("", "The %s %q of target %s is not an identifier.", v.name, v.value, r.Target.Name)
+		}
+	}
+	if err := r.validatePlatform(); err != nil {
+		return err
+	}
+	for role := range r.Needs {
+		// A need's output is named after it, beside these two.
+		if role == attachedOutput || role == "differently_tool" {
+			return refuse("Give the need another name.", "Stack %s: %q is a name Differently keeps for itself, not one a need may have.", r.Stack, role)
 		}
 	}
 	ids := append(append([]string{r.Target.Tenant}, r.Network.PrivateSubnets...), r.Network.ClientSecurityGroups...)

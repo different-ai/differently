@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/different-ai/differently/internal/platform"
 	"github.com/different-ai/differently/internal/store/lockfile"
 )
 
@@ -965,6 +966,19 @@ func validateWith(t *testing.T, tool ToolInfo) {
 	both.Needs["exports"] = Need{Type: ObjectStorage}
 	both.Application = app
 	cases["gcp mysql and objectstorage"] = both
+	// On a container service the stack identity is made alone, with the
+	// platform's trust and no federation, and a bucket grants to it.
+	for name, base := range map[string]Request{"ecs": request(), "cloud-run": gcpRequest(), "container-apps": azureRequest()} {
+		p := platform.Name(name)
+		req := base
+		req.Platform, req.Needs = p, map[string]Need{}
+		cases[name+" identity alone"] = req
+		if p != platform.ContainerApps {
+			bucket := base
+			bucket.Platform, bucket.Needs = p, map[string]Need{"files": {Type: ObjectStorage}}
+			cases[name+" objectstorage"] = bucket
+		}
+	}
 	// DIFFERENTLY_VALIDATE_ONLY=redis runs the cases whose name contains it.
 	only := os.Getenv("DIFFERENTLY_VALIDATE_ONLY")
 	for profile, req := range cases {

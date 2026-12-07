@@ -425,10 +425,13 @@ service account notes: made for the application, taking the stack identity dfy-a
 
 On a cluster with the cloud's workload identity off, the service account
 and the bucket are made all the same, the identity is federated to nothing,
-and `diff` says why after "not taking the stack identity". Where a stack
-runs without a cluster, the container service is to attach the same
-identity, as the task role, the service's service account or the app's
-managed identity ([platforms](platforms.md)); that is not built yet.
+and `diff` says why after "not taking the stack identity". On a container
+service the identity is made for every stack, with or without a managed
+need, and attached rather than federated: the task role on ECS, the service
+account Cloud Run runs the services as, a user-assigned managed identity on
+Container Apps ([the stack identity](platforms.md#the-stack-identity)).
+`diff` says so, with the right whoever deploys the stack needs on it. The
+platforms that attach it are not built yet.
 
 **On AWS** the managed bucket is private (public access blocked, ACLs
 disabled), encrypted at rest with S3 managed keys, and refuses a request
@@ -935,7 +938,7 @@ cluster.
 | A second stack with a managed MySQL in one Azure resource group, on a cluster Differently did not create | The zone comes from a cluster `differently cloud apply` created. On another cluster each stack creates the private DNS zone itself, and a resource group holds one, so the second `apply` fails at the zone. |
 | A managed bucket on Azure | Refused until the S3 gateway decided on 2026-12-02 is built; it is the next change. Use `existing:` with an S3-compatible service ([a bucket](#a-bucket)). |
 | A managed bucket created on a real account | The AWS and Google Cloud recipes are tested against fakes and their files pass `validate`; neither has created a bucket. |
-| The stack identity without a cluster | Federated on EKS and GKE only. The task role on ECS, the service's service account on Cloud Run and the app's managed identity on Container Apps come with those platforms. |
+| The stack identity without a cluster | Made for a stack on ECS, Cloud Run or Container Apps, with the platform's trust and its output, and tested against fakes; attaching it comes with each platform, and none is built yet. |
 | Installing a runtime for an application's sandboxes | A stack with a `sandboxes` need on an installation with no pool is refused, with the command to run. |
 | Templates declared by the chart | The description cannot say which templates the application uses, their images or where each was verified to run. The person installing names one existing template. |
 | Rotating an application's key on a schedule | The key has no expiry. Revoke it on the server and apply: a new one is made. |

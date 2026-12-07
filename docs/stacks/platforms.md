@@ -143,8 +143,9 @@ are in bold:
    cloud's CLI on its standard input. Terraform creates each secret's
    container but never holds a value.
 5. **Plan and apply the platform's recipe**: the network if it is
-   Differently's, the load balancer or environment, an identity for the
-   tasks, the job definitions with the new images, and the scheduled jobs.
+   Differently's, the load balancer or environment, the job definitions
+   with the new images and [the stack identity](#the-stack-identity)
+   attached to them, and the scheduled jobs.
    Services keep their current version.
 6. **Run the migration** as the platform's one-off job and wait for it.
    If it fails, stop: the services still run the old version, which is
@@ -231,6 +232,36 @@ A container service gets the same file from the same chart:
   volume before the application's container starts. Each platform's pull
   request says which. Until it does, the portable form refuses a Secret
   mounted as files, and such a chart does not run there.
+
+## The stack identity
+
+Every stack on a container service has the stack identity, whether or not
+it has a managed need: the platform attaches it to every task, service and
+job, so the application reaches its needs and its cloud with the cloud's own
+credentials and no key. It is made in step 3, with the needs and in their
+state in the target's bucket, and federated to nothing. A need grants on its
+own resource to it, as on a cluster.
+
+| | ECS | Cloud Run | Container Apps |
+|---|---|---|---|
+| What it is | An IAM role: every task's task role | A Google service account: every service's and job's service identity | A user-assigned managed identity on every app and job |
+| Who may take it | ECS tasks of the target's account and region (`ecs-tasks.amazonaws.com`, with `aws:SourceAccount` and `aws:SourceArn`) | The services and jobs deployed to run as it | The apps and jobs it is attached to |
+| What deploying needs on it | `iam:PassRole` | `iam.serviceAccounts.actAs` (`roles/iam.serviceAccountUser`) | `Microsoft.ManagedIdentity/userAssignedIdentities/assign/action` (Managed Identity Operator) |
+| The needs' output `stack_identity` | `arn` | `email` | `id`, `client_id`, `principal_id` |
+
+The third row is the cloud's own check on who may hand the identity to a
+workload, and `diff` names it when it makes the identity:
+
+```text
+needs.shared: + google_service_account dfy-app-0a1b2c3d4e5f
+stack identity dfy-app-0a1b2c3d4e5f@acme-prod.iam.gserviceaccount.com: made for the stack; Google Cloud Run gives it to every task, service and job as the Cloud Run service identity, and the stack's needs are granted to it
+before you apply: whoever deploys the stack needs iam.serviceAccounts.actAs on it (roles/iam.serviceAccountUser), to deploy services and jobs that run as it
+```
+
+Nothing in the output is a secret. The platform reads it after the needs are
+applied and before its own recipe runs. Moving a stack with no managed need
+from a container service to a cluster leaves the identity in place:
+Differently deletes nothing on the way.
 
 ## The network
 
@@ -466,6 +497,7 @@ above:
 | Container Apps | Container Apps | Not built |
 | Needs on a container service's network, trials on managed tiers | Needs | Not built |
 | A bucket on Google Cloud, S3 credentials on every cloud, one stack identity | Buckets | Built against fakes, on a cluster: a Cloud Storage bucket granted to the stack identity, reached over S3 with its HMAC key, as Amazon S3 is with an IAM user's key; the stack identity is federated to the application's service account on EKS and GKE ([a bucket](deploy.md#a-bucket)) |
+| The stack identity on a container service: made for every stack, with the platform's trust and the output `stack_identity` | Identity | Built against fakes, and its files pass `validate` with OpenTofu and Terraform; no platform attaches it yet ([the stack identity](#the-stack-identity)) |
 | A bucket on Azure: a storage account and a container behind Versity Gateway | Buckets on Azure | Not built; the next change |
 | Verified TLS to every managed database and cache, and their protection against deletion | Managed databases | Built for every platform's needs: strict TLS and the certificate authority file, protection on by default in small and production, an Azure MySQL server in a delegated subnet. The file reaches the application on a cluster; on a container service it waits for that platform ([certificate authority files](#certificate-authority-files)). Checked with fakes, goldens and `validate`; not run on a real account |
 | The console: where a project runs, estimates, health, practice mode | Console | Not built |

@@ -36,6 +36,18 @@ All notable changes are recorded here. The format follows
   never takes downtime: such a version waits for a person, who runs
   `differently update` or `update --accept-downtime`
   ([guide](docs/stacks/deploy.md#downtime)).
+- The stack identity on a container service. A stack that runs on ECS,
+  Cloud Run or Container Apps gets the stack identity even with no managed
+  need, in its needs' state: an IAM role that ECS tasks of the target's
+  account and region may take, a Google service account, or a user-assigned
+  managed identity, federated to nothing. A bucket grants to it as on a
+  cluster. The state's output `stack_identity` holds what the platform
+  attaches (the role's ARN, the service account's email, or the managed
+  identity's resource ID, client ID and principal ID), and `diff` names the
+  right whoever deploys needs on it: `iam:PassRole`,
+  `iam.serviceAccounts.actAs` or the identity's assign action. The cluster
+  is unchanged. Tested against fakes and with `validate`; no platform
+  attaches it yet ([the stack identity](docs/stacks/platforms.md#the-stack-identity)).
 
 - A cluster in a network you already have, on every cloud. A target's
   `network` in `differently.yaml` names an AWS VPC and its private and public

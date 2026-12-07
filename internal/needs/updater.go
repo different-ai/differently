@@ -57,7 +57,8 @@ type Identity struct {
 	// Product is the cloud's name for the mechanism.
 	Product string
 	// Name is the role's ARN, the service account's email or the managed
-	// identity's name.
+	// identity's name; for the identity a container service attaches, the
+	// managed identity's resource ID.
 	Name string
 	// Annotations go on the Kubernetes service account.
 	Annotations map[string]string
@@ -66,6 +67,11 @@ type Identity struct {
 	// Made is false until an apply made it. On Azure the client ID is only
 	// known then, and the annotations wait for it.
 	Made bool
+	// DeployerNeeds is, on a container service, the right on the identity
+	// that whoever deploys the stack needs to hand it to the tasks:
+	// iam:PassRole, iam.serviceAccounts.actAs or the managed identity's
+	// assign action.
+	DeployerNeeds string
 }
 
 // Products by cloud.
@@ -991,11 +997,13 @@ func (e *Engine) Fingerprint(req Request) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !res.Managed() {
+	if !planned(req, res) {
 		return "", nil
 	}
-	if err := checkNetwork(req); err != nil {
-		return "", err
+	if res.Managed() {
+		if err := checkNetwork(req); err != nil {
+			return "", err
+		}
 	}
 	files, err := renderFiles(req, res)
 	if err != nil {
