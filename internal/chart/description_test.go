@@ -45,8 +45,9 @@ release: notes
 secret:
   value: secret.existingSecret
   keys:
-    DATABASE_URL: {need: database, tlsQuery: sslaccept=accept_invalid_certs}
+    DATABASE_URL: {need: database, tlsQuery: sslaccept=strict&sslcert=/etc/notes/ca.pem}
     REDIS_URL: {need: cache}
+    CA_BUNDLE: {needs: [database, cache], field: caCertificate}
     SESSION_SECRET: {generate: 32-bytes, rotate: restart}
     SMTP_PASSWORD: {optional: true}
 needs:
@@ -77,6 +78,18 @@ update:
 	if bad := d.Validate("1.4.2"); len(bad) != 0 {
 		t.Fatalf("a good description has problems: %v", bad)
 	}
+	// The other verifying forms: libpq's, MySQL's own, and Prisma's for
+	// PostgreSQL, where sslmode=require turns TLS on and sslaccept=strict
+	// checks the certificate.
+	for _, query := range []string{"sslmode=verify-full&sslrootcert=/etc/notes/ca.pem", "ssl-mode=VERIFY_IDENTITY", "sslmode=require&sslaccept=strict&sslcert=/etc/notes/ca.pem"} {
+		d, err := Parse([]byte(strings.Replace(good, "tlsQuery: sslaccept=strict&sslcert=/etc/notes/ca.pem", "tlsQuery: "+query, 1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bad := d.Validate("1.4.2"); len(bad) != 0 {
+			t.Errorf("tlsQuery %s: %v", query, bad)
+		}
+	}
 
 	for _, tc := range []struct{ name, from, to, says string }{
 		{"no Secret value", "  value: secret.existingSecret\n", "", "secret.value: name the chart value"},
@@ -99,8 +112,20 @@ update:
 		{"reversible left unsaid", "{rolling: false, reversible: false}", "{rolling: false}", "update.migration.reversible: say true"},
 		{"tlsQuery on a cache", "REDIS_URL: {need: cache}", "REDIS_URL: {need: cache, tlsQuery: ssl=true}", "secret.keys.REDIS_URL.tlsQuery: is for a mysql or postgres need; cache is redis"},
 		{"tlsQuery on one field", "database.host: {need: database, field: host}", "database.host: {need: database, field: host, tlsQuery: ssl=true}", "values.database.host.tlsQuery: belongs with a need's whole connection URL"},
-		{"tlsQuery with a ?", "tlsQuery: sslaccept=accept_invalid_certs", "tlsQuery: '?sslaccept=strict'", "write it as a URL query without the ?"},
-		{"tlsQuery that would need escaping", "tlsQuery: sslaccept=accept_invalid_certs", "tlsQuery: 'ssl={\"rejectUnauthorized\":true}'", "write it as a URL query without the ?"},
+		{"tlsQuery with a ?", "tlsQuery: sslaccept=strict&sslcert=/etc/notes/ca.pem", "tlsQuery: '?sslaccept=strict'", "write it as a URL query without the ?"},
+		{"tlsQuery that would need escaping", "tlsQuery: sslaccept=strict&sslcert=/etc/notes/ca.pem", "tlsQuery: 'ssl={\"rejectUnauthorized\":true}'", "write it as a URL query without the ?"},
+		// Encryption without the check is refused: a managed database is
+		// reached only with its certificate and name verified.
+		{"tlsQuery that accepts any certificate", "sslaccept=strict&", "sslaccept=accept_invalid_certs&", "sslaccept=accept_invalid_certs does not check the server's certificate"},
+		{"tlsQuery that checks no name", "sslaccept=strict&", "sslmode=verify-ca&", "sslmode=verify-ca does not check"},
+		{"tlsQuery that encrypts only", "sslaccept=strict&", "sslmode=require&", "sslmode=require does not check"},
+		{"tlsQuery that only turns TLS on", "sslaccept=strict&", "ssl=true&", "ssl=true does not check"},
+		{"tlsQuery that weakens a strict one", "sslaccept=strict&", "sslaccept=strict&sslmode=prefer&", "sslmode=prefer does not check"},
+		{"tlsQuery with no TLS mode", "tlsQuery: sslaccept=strict&sslcert=/etc/notes/ca.pem", "tlsQuery: charset=utf8mb4", "it names no TLS mode"},
+		{"a bundle with a single need", "{needs: [database, cache], field: caCertificate}", "{needs: [database], need: cache, field: caCertificate}", "use need or needs, not both"},
+		{"a bundle without its field", "{needs: [database, cache], field: caCertificate}", "{needs: [database, cache], field: host}", "takes field: caCertificate"},
+		{"a bundle of a missing need", "{needs: [database, cache], field: caCertificate}", "{needs: [database, queue], field: caCertificate}", "there is no need queue"},
+		{"a bundle in a chart value", "  database.host: {need: database, field: host}\n", "  database.host: {need: database, field: host}\n  ca: {needs: [database], field: caCertificate}\n", "belongs in a Secret's keys"},
 		{"a part requiring a missing part", "    values: {search.enabled: true}", "    requires: [index]\n    values: {search.enabled: true}", "parts.search.requires: there is no part index"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -231,7 +231,7 @@ func TestPlanUpdaterWithNothingToDo(t *testing.T) {
 const stateWithOutputs = `{"version":4,"terraform_version":"1.13.0","outputs":{
  "differently_tool":{"value":"tofu","type":"string"},
  "database":{"value":{"host":"db.internal","database":"openwork","username":"differently","password_secret":"acme-gcp-prod-openwork-database-password",
-   "password_secret_arn":"arn:aws:secretsmanager:eu-west-1:123456789012:secret:rds!db-1234","vault":"dfy-0123","secret":"password"},"type":["object",{}]}
+   "password_secret_arn":"arn:aws:secretsmanager:eu-west-1:123456789012:secret:rds!db-1234","vault":"dfy-0123","secret":"password","region":"eu-west-1"},"type":["object",{}]}
 },"resources":[]}`
 
 // The updater in the cluster reads the connections from the state object

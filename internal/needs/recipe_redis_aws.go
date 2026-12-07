@@ -74,7 +74,7 @@ func init() {
 		},
 		irreversible: []string{
 			"Encryption at rest and in transit are set when the cache is created.",
-			"Removing the stack deletes the cache and what is in it.",
+			"Differently never deletes the cache. Deleting it by hand loses what is in it.",
 		},
 		summary: func(v values, version string) string {
 			parts := []string{"Amazon ElastiCache for Valkey " + valkeyVersion, redisAWSClasses[v.str("size")]}
@@ -121,11 +121,14 @@ func init() {
 				// The secret holds the password and nothing else.
 				Password: awsSecretPrefix + arn,
 				Scheme:   "rediss",
-				// ElastiCache's certificates chain to Amazon's public roots.
-				TLS: "verify-full",
+				// ElastiCache's certificates come from AWS Certificate
+				// Manager and chain to the Amazon Trust Services roots.
+				TLS:               "verify-full",
+				CACertificateURLs: amazonTrustRoots,
 			}, nil
 		},
-		restore: "A cache holds nothing that cannot be refilled. With snapshots kept, one restores into a new cache: `aws elasticache create-replication-group --snapshot-name NAME …`.",
+		restore:    "A cache holds nothing that cannot be refilled. With snapshots kept, one restores into a new cache: `aws elasticache create-replication-group --snapshot-name NAME …`.",
+		protection: "not protected against deletion: ElastiCache offers no deletion protection",
 	})
 }
 

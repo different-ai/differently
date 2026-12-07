@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -26,25 +24,9 @@ import (
 // `differently diff`, and turns what it created into the connection that
 // `differently apply` writes into the stack's Secret.
 
-// fetchCertificate reads a certificate authority bundle a cloud publishes.
-var fetchCertificate = func(ctx context.Context, url string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return "", err
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("%s answered %s", url, resp.Status)
-	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	return string(b), err
-}
+// fetchCertificate reads a certificate authority bundle a cloud publishes,
+// from a place internal/needs pins.
+var fetchCertificate = needs.FetchPublished
 
 // stackNeeds is one stack's managed needs and what the tool says about them.
 type stackNeeds struct {
@@ -204,6 +186,9 @@ func (n *stackNeeds) resolve() (err error) {
 	}
 	for _, r := range n.res.Needs {
 		n.words[r.Role] = r.Summary
+		if r.Protection != "" {
+			n.words[r.Role] += "; " + r.Protection
+		}
 	}
 	return nil
 }
@@ -349,13 +334,13 @@ func (n *stackNeeds) details() (lines []string, refused error) {
 		}
 		lines = append(lines, fmt.Sprintf("needs.%s: %s", role, c.Text()))
 		if c.Removed {
-			lost = append(lost, fmt.Sprintf("needs.%s: the file no longer asks for it as a managed need, and applying would delete %s %s and its data. differently apply does not do that: put the need back, or delete it yourself once its data is somewhere else",
-				role, c.Type, c.Name))
+			lost = append(lost, fmt.Sprintf("needs.%s: the file no longer asks for it as a managed need, and applying would delete %s %s and its data. differently apply does not do that: put the need back, or delete it yourself once its data is somewhere else%s",
+				role, c.Type, c.Name, liftFirst))
 			continue
 		}
 		if c.Primary && (c.Action == needs.ActionReplace || c.Action == needs.ActionDestroy) {
-			lost = append(lost, fmt.Sprintf("needs.%s: this would delete %s %s and its data (%s). differently apply does not do that: change the setting back, or move the data and remove the old one yourself",
-				role, c.Type, c.Name, strings.Join(c.Changed, ", ")))
+			lost = append(lost, fmt.Sprintf("needs.%s: this would delete %s %s and its data (%s). differently apply does not do that: change the setting back, or move the data and remove the old one yourself%s",
+				role, c.Type, c.Name, strings.Join(c.Changed, ", "), n.protectedNote(role)))
 		}
 	}
 	for _, line := range n.plan.Irreversible {
@@ -368,6 +353,21 @@ func (n *stackNeeds) details() (lines []string, refused error) {
 		return lines, errors.New(strings.Join(append(lost, lines...), "\n"))
 	}
 	return lines, nil
+}
+
+// liftFirst says how to delete a need the cloud protects: a person turns the
+// protection off, applies, and deletes it with the cloud's own tools.
+const liftFirst = ". While its deletion protection is on, the cloud refuses to delete it too: set deletionProtection: false in the need's settings and apply first"
+
+// protectedNote is liftFirst for a need that is protected, and nothing for
+// one that is not.
+func (n *stackNeeds) protectedNote(role string) string {
+	for _, r := range n.res.Needs {
+		if r.Role == role && strings.HasPrefix(r.Protection, "protected") {
+			return liftFirst
+		}
+	}
+	return ""
 }
 
 // apply creates or changes what the needs ask for, and returns each need's
@@ -469,26 +469,58 @@ func (n *stackNeeds) connections(ctx context.Context, wantsCertificate map[strin
 			connections[role] = n.bucket(role, c)
 			continue
 		}
+		// Fail closed: a database or cache whose connection would not check
+		// the server's certificate is not handed to the application.
+		if err := c.CheckVerified(); err != nil {
+			return nil, fmt.Errorf("needs.%s: %w, so the stack is not deployed with it", role, err)
+		}
 		password := ""
 		if c.Password != "" {
 			if password, err = n.engine.Secret(ctx, n.req, c.Password); err != nil {
 				return nil, fmt.Errorf("needs.%s: reading its password: %w", role, err)
 			}
 		}
-		conn := chart.Connection{URL: c.URL(password), Host: c.Host, Port: c.Port, Database: c.Database, Username: c.Username, Password: password, TLS: c.TLS != "" && c.TLS != "off"}
-		if wantsCertificate[role] && c.CACertificateURL != "" {
-			if conn.CACertificate, err = fetchCertificate(ctx, c.CACertificateURL); err != nil {
-				return nil, fmt.Errorf("needs.%s: reading the certificate authority bundle: %w", role, err)
-			}
-		}
-		if wantsCertificate[role] && c.CACertificateRef != "" {
-			if conn.CACertificate, err = n.engine.CACertificate(ctx, n.req, c.CACertificateRef); err != nil {
-				return nil, fmt.Errorf("needs.%s: reading its certificate authority: %w", role, err)
+		conn := chart.Connection{URL: c.URL(password), Host: c.Host, Port: c.Port, Database: c.Database, Username: c.Username, Password: password, TLS: true,
+			TLSQuery: chart.VerifiedTLSQuery(n.typeOf(role))}
+		if wantsCertificate[role] {
+			if conn.CACertificate, err = n.certificateAuthorities(ctx, c); err != nil {
+				return nil, fmt.Errorf("needs.%s: reading its certificate authorities: %w", role, err)
 			}
 		}
 		connections[role] = conn
 	}
 	return connections, nil
+}
+
+// typeOf is a managed need's type: mysql, postgres, redis.
+func (n *stackNeeds) typeOf(role string) string {
+	for _, r := range n.res.Needs {
+		if r.Role == role {
+			return r.Type
+		}
+	}
+	return ""
+}
+
+// certificateAuthorities reads the authorities that sign a need's server
+// certificate, from where its recipe says they are, as one PEM bundle.
+func (n *stackNeeds) certificateAuthorities(ctx context.Context, c needs.Connection) (string, error) {
+	var pems []string
+	for _, u := range c.CACertificateURLs {
+		pem, err := fetchCertificate(ctx, u)
+		if err != nil {
+			return "", err
+		}
+		pems = append(pems, strings.TrimSpace(pem))
+	}
+	if c.CACertificateRef != "" {
+		pem, err := n.engine.CACertificate(ctx, n.req, c.CACertificateRef)
+		if err != nil {
+			return "", err
+		}
+		pems = append(pems, strings.TrimSpace(pem))
+	}
+	return strings.Join(pems, "\n") + "\n", nil
 }
 
 // exists reports whether the managed needs are created and as the file

@@ -91,7 +91,7 @@ func init() {
 		irreversible: []string{
 			"Storage only grows: it can be raised later, never lowered.",
 			"The small size takes no on-demand backup, so an update of the stack is not preceded by a snapshot; restoring to a moment within the backup days still works.",
-			"Removing the stack deletes the database and its backups. Azure keeps no final backup: take one first.",
+			"Differently never deletes the database, and while deletionProtection is on its lock refuses to. Deleting it by hand deletes its backups too: Azure keeps no final backup, so take one first.",
 		},
 		summary: func(v values, version string) string {
 			return databaseSummary("Azure Database for PostgreSQL "+version, postgresAzureClasses[v.str("size")], v)
@@ -131,7 +131,8 @@ func init() {
 				Scheme:   "postgres",
 				// The server's certificate chains to DigiCert Global Root G2 and
 				// Microsoft RSA Root CA 2017, both public roots.
-				TLS: "verify-full",
+				TLS:               "verify-full",
+				CACertificateURLs: azureRoots,
 			}, nil
 		},
 		snapshot: func(c renderContext, name string) [][]string {
@@ -142,7 +143,8 @@ func init() {
 				{"az", "postgres", "flexible-server", "backup", "create", "--resource-group", c.req.Target.ResourceGroup, "--server-name", azureServerName(c.req, c.name), "--name", name, "--subscription", c.req.Target.Account},
 			}
 		},
-		restore: "A restore makes a new server, never this one: `az postgres flexible-server restore --resource-group GROUP --source-server THIS --name NEW --restore-time TIME`. Check the data, then point the stack at it with `existing:`.",
+		restore:    "A restore makes a new server, never this one: `az postgres flexible-server restore --resource-group GROUP --source-server THIS --name NEW --restore-time TIME`. Check the data, then point the stack at it with `existing:`.",
+		protection: "a CanNotDelete lock",
 	})
 }
 

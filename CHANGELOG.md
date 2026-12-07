@@ -8,6 +8,34 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- Stacks deploy by image digest. `differently diff`, `apply` and `update`
+  render each stack's chart with its own values and resolve every image it
+  runs, containers, init containers and jobs, to a digest through the
+  registry's API, signing in with the stack's `registry` references and
+  sending them to that registry alone. A multi-platform image resolves to
+  the build for where the tasks run (linux/amd64, or arm64 when the
+  platform asks), and one without it is refused. An image the chart fixes
+  by digest is checked, never resolved again. A missing image, an
+  unreachable registry or a refused sign-in blocks the stack, naming the
+  image, and `apply` and `update` resolve every image again before they
+  change anything, stopping when a tag moved. On a cluster `diff` says
+  which digest each tag gives today and Helm still deploys by tag; ECS,
+  Cloud Run and Container Apps deploy the digest. `diff -o json` lists each
+  stack's `images` ([guide](docs/stacks/deploy.md#images-by-digest)).
+  This changes cluster stacks too: every `diff`, `apply` and `update` now
+  reaches each image's registry from where it runs, including the
+  in-cluster updater's pod, whose egress must allow it. A registry that
+  cannot be reached blocks the stack, and the error names the image and the
+  registry.
+- Downtime is shown before apply. `diff` says, on a `downtime:` line and in
+  `-o json`, when a stack's change stops the application for a while: a
+  migration the chart marks `rolling: false`, a move between platforms, or
+  a platform's rollout that cannot keep the old version serving. `apply`
+  asks at a terminal and, without one, refuses unless given
+  `--accept-downtime`; the local console shows it and refuses. The updater
+  never takes downtime: such a version waits for a person, who runs
+  `differently update` or `update --accept-downtime`
+  ([guide](docs/stacks/deploy.md#downtime)).
 - Re-approval when rights grow. Each release declares what a bootstrap's
   runner and a stack's updater may do on a cloud, as data
   (`deploy/bootstrap/rights.json`, and each recipe's grants for the
@@ -121,6 +149,35 @@ All notable changes are recorded here. The format follows
   ([where a stack runs](docs/stacks/platforms.md#settled-by-the-foundation)).
   The portable form also gives each container's named ports and its probes
   field by field (`namedPorts`, `checks`), for the platforms to map.
+
+### Changed
+
+- Every managed database and cache is reached with its server's certificate
+  and name checked, never with encryption alone. A PostgreSQL URL carries
+  `sslmode=verify-full`, a MySQL URL `sslaccept=strict`, a cache's `rediss://`
+  is checked by its client, and a recipe whose connection does not check the
+  server is refused before the stack is deployed. A description's `tlsQuery`
+  must be a form that checks: `diff` refuses `sslaccept=accept_invalid_certs`,
+  `sslmode=require`, `verify-ca` and the like. `apply` reads each service's
+  certificate authorities from the place its documentation names, and only
+  there (the RDS bundle of the region, Amazon Trust Services' roots for
+  ElastiCache, the Cloud SQL bundle of the region, the Memorystore instance's
+  own, the Azure roots), and writes them into a Secret key the chart mounts;
+  `{needs: [database, cache], field: caCertificate}` gives one bundle of
+  several. Cloud SQL is reached by the instance's DNS name, in a private zone
+  of the cluster's network, with Google's shared certificate authority.
+  OpenWork's description asks for both. Not yet run against a real account
+  ([verified connections](docs/stacks/deploy.md#a-database-on-your-cloud)).
+
+### Added
+
+- Managed caches are protected against deletion where the cloud offers it,
+  as the databases are: Memorystore's own flag and a `CanNotDelete` lock on
+  Azure Managed Redis, on in the `small` and `production` profiles. `diff`
+  says on each need's line whether it is protected and by what (ElastiCache
+  offers nothing, and `diff` says so), says when a change lifts the
+  protection, and a refusal to delete says how a person lifts it first.
+  Differently still never deletes a database or cache.
 
 ## [0.1.0-rc.6] — release candidate
 

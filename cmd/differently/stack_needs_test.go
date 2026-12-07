@@ -57,12 +57,12 @@ func (c *fakeCloud) outputs() string {
 	}
 	switch c.cloudName() {
 	case "gcp":
-		return `{"differently_tool":{"value":"tofu"},"database":{"value":{"host":"10.20.0.5","password_secret":"acme-prod-notes-database-password","database":"notes","username":"notes"}}}`
+		return `{"differently_tool":{"value":"tofu"},"database":{"value":{"host":"10.20.0.5","password_secret":"acme-prod-notes-database-password","database":"notes","username":"notes","region":"europe-west1"}}}`
 	case "azure":
 		return `{"differently_tool":{"value":"tofu"},"database":{"value":{"host":"acme-notes-database-1234.mysql.database.azure.com","vault":"dfy-0123","secret":"database-password","database":"notes","username":"notes"}}}`
 	}
 	return `{"differently_tool":{"value":"tofu"},"database":{"value":{"host":"acme-notes-database.abc.eu-west-1.rds.amazonaws.com",
-			"password_secret_arn":"arn:aws:secretsmanager:eu-west-1:123456789012:secret:rds!db-1","database":"notes","username":"notes"}}}`
+			"password_secret_arn":"arn:aws:secretsmanager:eu-west-1:123456789012:secret:rds!db-1","database":"notes","username":"notes","region":"eu-west-1"}}}`
 }
 
 // identityChanges are the plan of the updater's identity: created when its
@@ -346,6 +346,7 @@ func TestAManagedDatabaseIsPlannedByDiffAndCreatedByApply(t *testing.T) {
 		"+ stack/notes",
 		"on target prod (kubectl context differently-prod)",
 		"database: Amazon RDS for MySQL 8.4",
+		"; protected against deletion by RDS deletion protection",
 		"needs.database: + aws_db_instance acme-notes-database",
 		"needs.database: + aws_security_group acme-notes-database",
 		"before you apply: Storage only grows",
@@ -375,9 +376,10 @@ func TestAManagedDatabaseIsPlannedByDiffAndCreatedByApply(t *testing.T) {
 	if !cloud.bucket || !cloud.applied {
 		t.Fatal("apply did not create the bucket and the database")
 	}
-	want := "mysql://notes:" + fakePassword + "@acme-notes-database.abc.eu-west-1.rds.amazonaws.com:3306/notes"
+	// The URL asks the driver to check the server's certificate and name.
+	want := "mysql://notes:" + fakePassword + "@acme-notes-database.abc.eu-west-1.rds.amazonaws.com:3306/notes?sslaccept=strict"
 	if got := f.secrets["notes/notes"]["DATABASE_URL"]; got != want {
-		t.Errorf("DATABASE_URL does not point at the managed database")
+		t.Errorf("DATABASE_URL does not point at the managed database with verified TLS")
 	}
 	for _, name := range []string{"notes/notes-database"} {
 		if _, ok := f.secrets[name]; ok {
@@ -423,6 +425,61 @@ func TestAManagedDatabaseIsPlannedByDiffAndCreatedByApply(t *testing.T) {
 	}
 	if cloud.did("tofu apply") != applies {
 		t.Error("a rotation ran the tool's apply")
+	}
+}
+
+// The certificate authorities of a managed database reach the stack's
+// Secret on a cluster, read from the bundle of the database's region, and
+// the chart mounts that key as a file. Nothing else is fetched.
+func TestTheDatabasesCertificateAuthoritiesReachTheSecret(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "differently-prod")
+	newFakeCloud(t, f)
+	var fetched []string
+	fetchCertificate = func(_ context.Context, u string) (string, error) {
+		fetched = append(fetched, u)
+		return "-----BEGIN CERTIFICATE-----\nUkRTIGV1LXdlc3QtMQ==\n-----END CERTIFICATE-----\n", nil
+	}
+	dir := notesChart(t)
+	description := filepath.Join(dir, "stack.yaml")
+	b, err := os.ReadFile(description)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b = []byte(strings.Replace(string(b), "    DATABASE_URL: {need: database}\n", "    DATABASE_URL: {need: database}\n    DATABASE_CA: {need: database, field: caCertificate}\n", 1))
+	if err := os.WriteFile(description, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// The chart mounts the key as a file, as the chart contract asks.
+	web := filepath.Join(dir, "templates", "web.yaml")
+	if b, err = os.ReadFile(web); err != nil {
+		t.Fatal(err)
+	}
+	b = []byte(strings.Replace(string(b), "            initialDelaySeconds: 20\n---", `            initialDelaySeconds: 20
+          volumeMounts:
+            - name: database-ca
+              mountPath: /etc/notes/ca
+              readOnly: true
+      volumes:
+        - name: database-ca
+          secret:
+            secretName: {{ include "notes.secret" . }}
+            items:
+              - key: DATABASE_CA
+                path: ca.pem
+---`, 1))
+	if err := os.WriteFile(web, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, errOut, err := runCLI(t, "", "apply", "-f", setup(t, managedFile(dir, ""))); err != nil {
+		t.Fatalf("apply: %v\n%s%s", err, out, errOut)
+	}
+	if !slices.Equal(fetched, []string{"https://truststore.pki.rds.amazonaws.com/eu-west-1/eu-west-1-bundle.pem"}) {
+		t.Errorf("fetched %v", fetched)
+	}
+	if got := f.secrets["notes/notes"]["DATABASE_CA"]; !strings.Contains(got, "UkRTIGV1LXdlc3QtMQ==") {
+		t.Errorf("DATABASE_CA is %q", got)
 	}
 }
 
@@ -577,6 +634,11 @@ func TestReplacingAManagedDatabaseIsRefused(t *testing.T) {
 	out := mustCLI(t, "diff", "-f", file)
 	if !strings.Contains(out, "! stack/notes") || !strings.Contains(out, "this would delete aws_db_instance acme-notes-database and its data") {
 		t.Errorf("diff:\n%s", out)
+	}
+	// The small profile protects the database, and the refusal says how a
+	// person lifts that before deleting it by hand.
+	if !strings.Contains(out, "While its deletion protection is on, the cloud refuses to delete it too: set deletionProtection: false in the need's settings and apply first") {
+		t.Errorf("the refusal does not say how to lift the protection:\n%s", out)
 	}
 	if _, _, err := runCLI(t, "", "apply", "-f", file); err == nil {
 		t.Error("apply went ahead")

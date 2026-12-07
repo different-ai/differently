@@ -71,6 +71,11 @@ type stackPlace struct {
 	// Where is how diff names it: "kubectl context lab", "target prod
 	// (kubectl context prod)".
 	Where string
+	// Arch is the CPU architecture a container service's tasks run on:
+	// "arm64", or "" for amd64. The stack's images are resolved to the
+	// manifest built for linux and it; an image without one is refused.
+	// A cluster leaves it empty, and its nodes each pull their own.
+	Arch string
 }
 
 // stackHealth is how a stack's services are doing.

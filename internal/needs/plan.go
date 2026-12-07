@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -80,6 +81,9 @@ func parsePlan(raw []byte, req Request, res Resolution) (Plan, error) {
 					}
 				}
 			}
+			if liftsProtection(c, n) {
+				plan.Irreversible = append(plan.Irreversible, fmt.Sprintf("This lifts the protection against deletion of the %s of stack %s (deletionProtection is off): Differently still never deletes it, but the cloud no longer refuses to.", c.Role, req.Stack))
+			}
 		}
 		// A removed need can still hold data in the state, even when the
 		// file reuses its role for a different kind of managed resource.
@@ -108,6 +112,28 @@ func parsePlan(raw []byte, req Request, res Resolution) (Plan, error) {
 		return a.Address < b.Address
 	})
 	return plan, nil
+}
+
+// protectionAttributes are the attributes of a need's own resource that
+// hold its protection against deletion.
+var protectionAttributes = []string{"deletion_protection", "deletion_protection_enabled", "force_destroy"}
+
+// liftsProtection reports whether a change takes a need's protection
+// against deletion away: the need's own flag turned off, or its lock
+// deleted, while the file has deletionProtection off.
+func liftsProtection(c Change, n ResolvedNeed) bool {
+	if on, offered := n.Values["deletionProtection"].(bool); !offered || on {
+		return false
+	}
+	if c.Type == "azurerm_management_lock" {
+		return c.Action == ActionDestroy || c.Action == ActionReplace
+	}
+	for _, attr := range c.Changed {
+		if slices.Contains(protectionAttributes, attr) {
+			return true
+		}
+	}
+	return false
 }
 
 // holdsData reports whether a resource type is some recipe's own need on

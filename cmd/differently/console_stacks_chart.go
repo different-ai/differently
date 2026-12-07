@@ -530,6 +530,14 @@ func (c *chartStackEngine) Plan(ctx context.Context, f *consoleStackFile, e cons
 			p.Changes = append(p.Changes, consoleStackItem{What: line})
 		}
 	}
+	// Downtime is accepted by a person at a terminal, or with
+	// --accept-downtime; the console does not take it yet.
+	for _, r := range item.Downtime {
+		if item.Action != actBlocked {
+			p.Refusals = append(p.Refusals, consoleStackRefusal{Problem: "This change needs downtime: " + r.Why + ".",
+				Fix: "Apply it from a terminal, where differently apply asks you to accept the downtime, or with differently apply --accept-downtime."})
+		}
+	}
 	if item.Action != actBlocked {
 		p.item = item
 	}
@@ -548,6 +556,11 @@ func (c *chartStackEngine) Apply(ctx context.Context, _ *consoleStackFile, _ con
 		return &consoleStackFailure{Problem: "Another stack is being applied.", Fix: "Wait for it to finish, then review and apply again."}
 	}
 	defer c.applying.Unlock()
+	// No downtime is taken here, and the images must still be the ones
+	// reviewed.
+	if err := readyToRun(ctx, []planned{*item}); err != nil {
+		return &consoleStackFailure{Problem: err.Error(), Fix: "Review again, then apply."}
+	}
 	const step = "deploy"
 	report(step, "running", "")
 	if c.progress != nil {

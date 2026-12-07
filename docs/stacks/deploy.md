@@ -33,11 +33,12 @@ $ differently diff
     values.mysql.enabled = false
     values.publicUrl = https://notes.acme.com
     values.secret.existingSecret = notes
+    image registry.example.com/notes@sha256:4f2a8c1d9e3b7a6055c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2: fixed by digest in the chart, and in the registry
 1 to apply.
 ```
 
-`diff` reads the chart, the cluster and the Secret's key names. It changes
-nothing and prints no secret value.
+`diff` reads the chart, the cluster, the Secret's key names and each image's
+digest from its registry. It changes nothing and prints no secret value.
 
 A file that only has `stacks` (and the targets they run on) is planned and
 applied with no Differently server at all: the server is read only when the
@@ -55,6 +56,8 @@ For each stack, in this order:
 
 1. **Checks the chart** against the [contract](chart-contract.md). A chart
    that does not meet it is not deployed, and `diff` lists what is missing.
+   Then it **resolves every image** the chart runs to a digest
+   ([images by digest](#images-by-digest)).
 2. **Checks the update is allowed.** A chart says the oldest version it
    takes updates from (`update.from`). An older installation is refused,
    with the version to go through first. Going back to an older version is
@@ -79,6 +82,102 @@ For each stack, in this order:
 
 Applying the same file again changes nothing: a generated value is made once
 and kept, so the Secret is the same and Helm is not run.
+
+Before step 3, `apply` resolves every image again, and stops if one is no
+longer the digest the plan was made with. A change that needs
+[downtime](#downtime) is made only once a person accepts it.
+
+### Images by digest
+
+`diff`, `apply` and `update` render the chart with the stack's own values
+and resolve every image it runs (each container, init container and job)
+to a digest, through the registry's API:
+
+```text
+    image ghcr.io/acme/notes:1.4.2 is sha256:9c1e… today; the cluster pulls it by tag
+```
+
+- **A tag** is resolved to what it points at now. On a cluster that is
+  shown and nothing else changes: Helm deploys the chart as it is, and the
+  nodes pull the tag. On ECS, Cloud Run and Container Apps the stack is
+  deployed by that digest, never by the tag, and there is no `latest`
+  fallback ([where a stack runs](platforms.md)).
+- **A multi-platform image** (an index) resolves to the image built for
+  where the tasks run: `linux/amd64`, or `linux/arm64` when the platform
+  runs on ARM. An image that has no build for it is refused, with the
+  platforms it has. A cluster's nodes each pull their own, so on a cluster
+  the digest shown is the index's.
+- **An image the chart fixes by digest** is checked, never resolved again:
+  the registry must have that digest, with content that hashes to it.
+- **The sign-in** is the stack's [`registry`](#a-private-registry), the
+  same one its image pull Secret holds, and goes to that registry alone.
+  Other images are read anonymously. Nothing of the sign-in is printed.
+
+An image that is not in its registry, a registry that cannot be reached or
+that refuses the sign-in, or a tag that moved between the plan and the
+change stops the stack before anything changes, naming the image:
+
+```text
+! stack/notes
+    images: nothing is deployed until every image of the chart can be pulled:
+    image ghcr.io/acme/notes:1.5.0 (Deployment check-web, container web): it is not in its registry: ghcr.io has no tag 1.5.0 in acme/notes
+```
+
+This holds on a cluster too, although Helm still deploys by tag there:
+every `diff`, `apply` and `update` asks each image's registry, so every
+registry the chart pulls from must be reachable from where the command
+runs. That is your machine or CI, and for the
+[in-cluster updater](updates.md#in-the-cluster) its pod: a cluster that
+limits egress must let the updater's pod reach those registries, or each
+update stops at this check. A registry that cannot be reached blocks the
+stack with an error that names the image and the registry
+(`could not reach the registry ghcr.io: …`), and nothing of the stack is
+changed until it can be reached.
+
+`diff -o json` lists each stack's `images`: the reference the chart
+renders, the `digest`, the `platform` it was checked for and the `ref` to
+deploy (`name@sha256:…`). On a cluster the window between `apply`'s check
+and the nodes' pull is not covered: a tag moved in it is pulled as moved.
+A container service deploys the digest, so it is.
+
+### Downtime
+
+Some changes stop the application for a while. `diff` says so, on a
+`downtime:` line with the reason, and in its summary:
+
+```text
+~ stack/notes
+    version: 1.4.2 → 1.5.0
+    migration: runs to completion before the new version starts; the old version's code does not work on the new schema
+    downtime: the chart says its migration is not rolling (update.migration.rolling: false): 1.4.2's code does not work on the schema 1.5.0 migrates to, so the application is down from the migration until 1.5.0 is ready
+1 to apply, stack/notes needs downtime, which apply asks a person to accept (--accept-downtime).
+```
+
+The reasons:
+
+- **A migration that is not rolling.** The chart's description says
+  `update.migration.rolling: false`: the old version's code cannot run on
+  the migrated schema.
+- **A move between platforms.** A stack that runs on its target's cluster
+  and is deployed on a container service, or the other way round, is a new
+  deployment, not an update in place.
+- **A platform's own rollout** that cannot keep the old version serving
+  until the new one is ready, or a service that starts scaling to zero.
+  Each platform reports these from its own plan; the cluster reports none,
+  because Helm keeps the old pods until the new ones are ready.
+
+`apply` makes such a change only when a person accepts it. At a terminal
+it shows the plan and asks. With no terminal, as in CI, it refuses and
+changes nothing unless it is given `--accept-downtime`:
+
+```bash
+differently apply --accept-downtime
+```
+
+`diff -o json` carries each stack's `downtime`, a list of `kind`
+(`migration`, `platform`, `scale-to-zero`, `rollout`) and `why`. The local
+console shows the downtime and leaves it to `apply` from a terminal. The
+updater never takes downtime on its own ([updates](updates.md#downtime)).
 
 A value that changes where it comes from is noticed without a change to the
 file: a password the cloud rotated, a database you moved, the variable
@@ -505,7 +604,7 @@ tested with local tools and fakes. Live account verification is still open.
 + stack/notes
     chart ./charts/notes 1.4.2 on target prod (kubectl context differently-prod), namespace notes
     profile small
-    database: Amazon RDS for MySQL 8.4, db.t4g.medium, 20 GiB, one zone, backups kept 7 days
+    database: Amazon RDS for MySQL 8.4, db.t4g.medium, 20 GiB, one zone, backups kept 7 days; protected against deletion by RDS deletion protection
     Secret notes: 3 keys (2 generated once and kept, 1 from a need's connection)
     …
     needs.database: + aws_db_instance acme-notes-database
@@ -535,18 +634,79 @@ cloud:
 On Google Cloud, kubectl and Helm reach the cluster through
 `gke-gcloud-auth-plugin`; `diff` says how to install it when it is missing.
 
-**Encrypted connections.** A managed database may require TLS, and Cloud
-SQL answers a connection without it with "Access denied". The connection
-URL carries no TLS parameter of its own, because each driver spells it
-differently. The description says how its application is told: a Secret
-key `{need: database, tlsQuery: sslaccept=accept_invalid_certs}` gets that
-query added when the connection requires TLS, or the chart reads the
-need's `tls` field into a chart value and, for the certificate authority,
-`caCertificate` into a Secret key
-([the forms](chart-contract.md#6-the-description-file-says-the-rest)). A
-managed cache that requires TLS is given as `rediss://`. Memorystore signs
-its certificate with the instance's own authority, which `caCertificate`
-gives; OpenWork's description mounts it with the chart's `customCa`.
+**Verified connections.** Every managed database and cache requires TLS,
+and the connection `apply` hands the application checks the server's
+certificate against the authority that signed it and the server's name
+against the address. Encryption without that check is never handed out: a
+recipe whose connection does not check the server is refused before the
+stack is deployed.
+
+| Need | The URL in the Secret |
+|---|---|
+| PostgreSQL | `postgres://…/DB?sslmode=verify-full`, which libpq and the drivers that read its URLs (pgx, psycopg, node-postgres, JDBC) check. |
+| MySQL | `mysql://…/DB?sslaccept=strict`, Prisma's form, which OpenWork's MySQL client also reads. MySQL drivers share no URL form. |
+| Redis | `rediss://…`. The client checks the certificate and the name unless it is told not to. |
+
+A Secret key's `tlsQuery` replaces that query with the form the
+application's driver reads, such as `ssl-mode=VERIFY_IDENTITY` or
+`sslmode=verify-full&sslrootcert=/etc/app/ca.pem`. `diff` refuses one that
+encrypts without checking (`sslaccept=accept_invalid_certs`,
+`sslmode=require`, `verify-ca`, `ssl=true`) or that names no TLS mode.
+Prisma on PostgreSQL reads `verify-full` as `prefer`, so its form is
+`sslmode=require&sslaccept=strict`
+([the forms](chart-contract.md#6-the-description-file-says-the-rest)).
+
+**The certificate authorities** are a file the application reads. A Secret
+key `{need: database, field: caCertificate}` holds one need's authorities;
+`{needs: [database, cache], field: caCertificate}` holds every named need's,
+in one bundle, for an application that takes one file (Node's
+`NODE_EXTRA_CA_CERTS`). The chart mounts the key as a file and points the
+application or its driver at it; OpenWork's chart does that with
+`customCa`. `apply` reads the authorities each time it writes the Secret,
+from these places only:
+
+| Service | Authorities | Read from |
+|---|---|---|
+| Amazon RDS | The bundle of the database's region | `truststore.pki.rds.amazonaws.com/REGION/REGION-bundle.pem` ([AWS](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.SSL.html)) |
+| Amazon ElastiCache | Amazon Trust Services' roots, which AWS Certificate Manager's certificates chain to | `www.amazontrust.com/repository/` ([AWS](https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/in-transit-encryption.html)) |
+| Cloud SQL | The shared authority of the instance's region (`GOOGLE_MANAGED_CAS_CA`) | `storage.googleapis.com/cloudsql-ca-bundles/REGION.pem` ([Google](https://cloud.google.com/sql/docs/mysql/authorize-ssl)) |
+| Memorystore for Valkey | The instance's own authority | `gcloud memorystore instances get-certificate-authority` ([Google](https://cloud.google.com/memorystore/docs/valkey/manage-in-transit-encryption)) |
+| Azure Database for MySQL and PostgreSQL | DigiCert Global Root G2, Microsoft RSA Root Certificate Authority 2017, DigiCert Global Root CA | `cacerts.digicert.com`, `www.microsoft.com/pkiops/certs/` ([Microsoft](https://learn.microsoft.com/en-us/azure/mysql/flexible-server/how-to-connect-tls-ssl)) |
+| Azure Managed Redis | The same three roots | The same ([Microsoft](https://learn.microsoft.com/en-us/security/fundamentals/azure-certificate-authority-details)) |
+
+A fetched file must hold certificate authorities and nothing else; an
+expired one is left out. Cloud SQL is reached by the instance's DNS name,
+which its certificate carries: the recipe puts that name in a private DNS
+zone of the cluster's network, pointing at the Private Service Connect
+endpoint. The Cloud SQL Auth Proxy would also verify the server, but it is a
+sidecar on a cluster and a different process on each container service,
+where a name and a file work everywhere.
+
+**Protection against deletion.** In the `small` and `production` profiles
+every managed database is protected against deletion, and so is every
+cache where the cloud offers it. `diff` says so on the need's line.
+
+| Service | What protects it |
+|---|---|
+| Amazon RDS | `deletion_protection` |
+| Cloud SQL | `deletion_protection_enabled` (the API's) and `deletion_protection` (Terraform's) |
+| Azure Database, Azure Managed Redis | A `CanNotDelete` lock, which also refuses to delete the resource group |
+| Memorystore for Valkey | `deletion_protection_enabled` |
+| Amazon ElastiCache | Nothing: ElastiCache has no deletion protection. `diff` says so. |
+
+Differently never deletes a managed database or cache, protected or not.
+To delete one, lift the protection first: set
+`deletionProtection: false` in the entry's `needs.<name>` and apply. `diff`
+says that the change lifts the protection, and the cloud then lets you
+delete it with its own tools. A lock or flag does not stop a person with
+access to the data from emptying it with SQL.
+
+None of this has run against a real account. Two things the clouds do not
+document are open until it does: whether a Memorystore certificate names
+the address the application connects to, and which root signs Azure
+Managed Redis's certificate. If either is not as assumed, the connection
+fails the check and the application cannot connect: it fails closed, never
+open ([verifying stacks](verification.md)).
 
 Change it with the entry's `needs.<name>`: `size`, `storageGiB`,
 `backupDays`, `highAvailability`, `deletionProtection`,
@@ -785,11 +945,14 @@ cluster.
 | A credential stored in Differently (`secret:NAME`) for `existing:` and `secrets:` | Refused: the CLI cannot read a stored value back. Use `env:` or `file:`. |
 | An Ingress of a part's own | The description names one Ingress (`ingress.class`). A part with its own Ingress takes its class and certificate from a values file under `files`. |
 | Images in more than one private registry | One `registry` sign-in, for one host. |
+| A cluster deploying by digest | `diff` shows the digest each tag gives and `apply` checks it again before it changes anything, but Helm deploys the chart as it is and the nodes pull the tag. |
+| Accepting downtime in the local console | The console shows it and refuses to apply; `differently apply` from a terminal, or with `--accept-downtime`, takes it. |
 | A registry sign-in stored in Differently (`secret:NAME`), or one the cloud gives the nodes (ECR, Artifact Registry, ACR) | `env:` or `file:` only. A cloud's own registry needs no `registry` entry when the nodes may already pull from it. |
 | External Secrets Operator instead of a Secret written by `apply` | Not offered. |
 | `differently diff --offline` | Checks the entry's shape only. |
 | In the local console's application editor | Removing a stack, `values`, `files`, `namespace`, `ingress` and a kubectl `context` are edited in the file. The page shows no status of a deployed stack beyond what Review prints, and its Apply runs one stack, not the whole file. |
-| Deleting a managed database | Never done. A managed need that leaves the file blocks the stack until you put it back or delete the database yourself. The note that it exists is kept on the machine that ran `apply`; from another machine, a need removed from the file is not noticed. |
+| An Azure MySQL server in a subnet delegated to `Microsoft.DBforMySQL/flexibleServers` | The recipe renders one, with a private DNS zone of its own, when the target's network gives the subnet; no target field names it yet. It comes with targets without a cluster. Until then the server has a private endpoint. |
+| Deleting a managed database or cache | Never done. A managed need that leaves the file blocks the stack until you put it back or delete it yourself, after lifting its protection against deletion. The note that it exists is kept on the machine that ran `apply`; from another machine, a need removed from the file is not noticed. |
 
 ## How it was checked
 

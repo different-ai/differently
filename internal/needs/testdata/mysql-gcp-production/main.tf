@@ -71,6 +71,7 @@ module "database" {
     psc_enabled                   = true
     psc_allowed_consumer_projects = ["acme-prod-1234"]
     ssl_mode                      = "ENCRYPTED_ONLY"
+    server_ca_mode                = "GOOGLE_MANAGED_CAS_CA"
   }
 
   # The hour before maintenance. One more backup than days of logs, as the module requires.
@@ -117,6 +118,38 @@ resource "google_compute_forwarding_rule" "database" {
   load_balancing_scheme = ""
 }
 
+# The module returns no DNS name for a MySQL instance; the instance does.
+data "google_sql_database_instance" "database" {
+  name = module.database.instance_name
+}
+
+# The instance's name, which its certificate carries, at the endpoint's address.
+resource "google_dns_managed_zone" "database" {
+  name        = "acme-gcp-prod-openwork-database"
+  dns_name    = data.google_sql_database_instance.database.dns_name
+  description = "The Cloud SQL instance acme-gcp-prod-openwork-database in the cluster's network"
+  visibility  = "private"
+  labels = {
+    "differently-installation" = "acme"
+    "differently-stack"        = "openwork"
+    "managed-by"               = "differently"
+  }
+
+  private_visibility_config {
+    networks {
+      network_url = "projects/acme-prod-1234/global/networks/differently"
+    }
+  }
+}
+
+resource "google_dns_record_set" "database" {
+  managed_zone = google_dns_managed_zone.database.name
+  name         = data.google_sql_database_instance.database.dns_name
+  type         = "A"
+  ttl          = 300
+  rrdatas      = [google_compute_address.database.address]
+}
+
 # Generated on each run and kept nowhere by Terraform. It is written only when a version below changes.
 ephemeral "random_password" "database" {
   length  = 32
@@ -147,7 +180,8 @@ resource "google_secret_manager_secret_version" "database" {
 
 output "database" {
   value = {
-    host            = google_compute_address.database.address
+    host            = trimsuffix(google_dns_record_set.database.name, ".")
+    region          = "europe-west1"
     database        = "openwork"
     username        = "differently"
     password_secret = google_secret_manager_secret.database.id

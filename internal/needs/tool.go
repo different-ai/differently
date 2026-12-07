@@ -410,10 +410,12 @@ type Connection struct {
 	Password string
 	// Scheme is the URL scheme the application's driver expects: mysql, rediss.
 	Scheme string
-	// TLS is verify-full, required or off.
+	// TLS is verify-full for every database and cache: the application
+	// checks the server's certificate and its name (CheckVerified).
 	TLS string
-	// CACertificateURL is where the certificate authority bundle is published.
-	CACertificateURL string
+	// CACertificateURLs are where the authorities that sign the server's
+	// certificate are published, each on a host FetchPublished allows.
+	CACertificateURLs []string
 	// CACertificateRef names a certificate authority the cloud keeps for
 	// this one instance, read with CACertificate. It is not a secret.
 	CACertificateRef string

@@ -57,13 +57,14 @@ func init() {
 		product:  "Azure Managed Redis",
 		reason:   "The Redis service Microsoft recommends: Azure Cache for Redis is being retired and accepts no new caches.",
 		profiles: map[string]map[string]any{
-			ProfileEvaluation: {"size": "small", "highAvailability": false},
-			ProfileSmall:      {"size": "small", "highAvailability": false},
-			ProfileProduction: {"size": "medium", "highAvailability": true},
+			ProfileEvaluation: {"size": "small", "highAvailability": false, "deletionProtection": false},
+			ProfileSmall:      {"size": "small", "highAvailability": false, "deletionProtection": true},
+			ProfileProduction: {"size": "medium", "highAvailability": true, "deletionProtection": true},
 		},
 		overrides: []Override{
 			{Name: "size", Kind: KindEnum, Values: []string{"small", "medium", "large"}, Classes: redisAzureClasses, Help: "Memory of the cache server.", Change: EffectRestart},
 			{Name: "highAvailability", Kind: KindBoolean, Help: "A second node, in another zone where the region has them, that takes over when the first fails. Twice the price. It can be turned on later and never off.", Change: EffectOnline},
+			{Name: "deletionProtection", Kind: KindBoolean, Help: "A lock that refuses to delete the cache until this is turned off.", Change: EffectOnline},
 		},
 		fixed: []Fixed{
 			{"Network", "Public access off; a private endpoint in the cluster's virtual network, port 10000.", "A cache with a public address can be reached by anyone who learns its key."},
@@ -82,7 +83,7 @@ func init() {
 		irreversible: []string{
 			"The shape without clustering is set when the cache is created.",
 			"High availability can be turned on later and not off: turning it off replaces the cache with a new, empty one.",
-			"Removing the stack deletes the cache and what is in it.",
+			"Differently never deletes the cache. Deleting it by hand loses what is in it.",
 		},
 		summary: func(v values, version string) string {
 			parts := []string{"Azure Managed Redis", redisAzureClasses[v.str("size")]}
@@ -106,6 +107,7 @@ func init() {
 				{Type: "azapi_resource", Name: name + "/default"},
 				{Type: "azurerm_private_endpoint", Name: name, Billed: true},
 				{Type: "azurerm_private_dns_zone", Name: azureRedisZone, Billed: true},
+				{Type: "azurerm_management_lock", Name: "a lock against deletion, with deletionProtection"},
 			}
 		},
 		providers: map[string]providerPin{
@@ -127,10 +129,14 @@ func init() {
 				Host: host, Port: azureRedisPort,
 				Password: azureRedisKeyPrefix + group + "/" + name,
 				Scheme:   "rediss",
-				TLS:      "verify-full",
+				// Azure's documentation for the cache names no root; these are
+				// the roots of Azure's own list of authorities.
+				TLS:               "verify-full",
+				CACertificateURLs: azureRoots,
 			}, nil
 		},
-		restore: "A cache holds nothing that cannot be refilled. Azure Managed Redis has no scheduled backup; `az redisenterprise database export` writes one to blob storage by hand.",
+		restore:    "A cache holds nothing that cannot be refilled. Azure Managed Redis has no scheduled backup; `az redisenterprise database export` writes one to blob storage by hand.",
+		protection: "a CanNotDelete lock",
 	})
 }
 
@@ -203,6 +209,17 @@ func renderRedisAzure(w *hcl, c renderContext) {
 	w.attr("depends_on", []expr{expr("azapi_resource." + database)})
 	w.close()
 	w.blank()
+
+	if v.on("deletionProtection") {
+		w.comment("Azure refuses to delete the cache, or its resource group, while the lock is there.")
+		w.open(fmt.Sprintf("resource \"azurerm_management_lock\" %q", c.role))
+		w.attr("name", c.name+"-protection")
+		w.attr("scope", expr("azapi_resource."+c.role+".id"))
+		w.attr("lock_level", "CanNotDelete")
+		w.attr("notes", "Turn off deletionProtection in the stack's needs to lift it.")
+		w.close()
+		w.blank()
+	}
 
 	w.open(fmt.Sprintf("output %q", c.role))
 	w.raw(w.indent() + "value = {\n")
