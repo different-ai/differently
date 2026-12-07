@@ -143,3 +143,18 @@ func TestAWholeProviderIsDeclaredWordForWord(t *testing.T) {
 		t.Fatalf("one action covered the provider: %v", d.Lines())
 	}
 }
+
+// A whole provider is allowed in a resource group only, and the refusal
+// names the scope.
+func TestAWholeProviderIsAllowedOnlyInAResourceGroup(t *testing.T) {
+	for _, scope := range []string{"subscription", "stateAccount", "arn:aws:s3:::state"} {
+		s := Set{Format: Format, Holder: Runner, Cloud: "azure", Grants: []Grant{{Scope: scope, Actions: []string{"Microsoft.Network/*"}}}}
+		if err := s.Validate(); err == nil || !strings.Contains(err.Error(), "on "+scope) || !strings.Contains(err.Error(), "at resource-group scope") {
+			t.Errorf("%s: %v", scope, err)
+		}
+	}
+	s := Set{Format: Format, Holder: Runner, Cloud: "azure", Grants: []Grant{{Scope: ResourceGroup, Actions: []string{"Microsoft.Network/*"}}}}
+	if err := s.Validate(); err != nil {
+		t.Errorf("a provider in the resource group: %v", err)
+	}
+}

@@ -37,7 +37,7 @@ const bootstrapRightsFile = "deploy/bootstrap/rights.json"
 // Scopes the declared sets name, which each cloud's template resolves.
 const (
 	// scopeResourceGroup is the target's resource group (Azure).
-	scopeResourceGroup = "resourceGroup"
+	scopeResourceGroup = rights.ResourceGroup
 	// scopeStateAccount is the target's state storage account (Azure).
 	scopeStateAccount = "stateAccount"
 	// scopeSubscription is the target's subscription (Azure).
