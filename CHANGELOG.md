@@ -22,6 +22,17 @@ All notable changes are recorded here. The format follows
   range sizes, Private Google Access and the Shared VPC roles on Google Cloud;
   subnet room, delegations and overlapping ranges on Azure. Differently never
   changes the network ([guide](docs/guides/infrastructure-file.md#an-existing-network)).
+- Install an Azure target from a browser. `differently cloud bootstrap`
+  prints a Deploy to Azure link and one line of setup for a target in
+  `differently.yaml`; whoever approves it in the portal creates the target's
+  state account, an identity limited to its resource group and a deployment
+  script that checks the Differently release by its SHA-256 and runs
+  `differently cloud apply` inside the subscription. No cloud CLI, OpenTofu,
+  kubectl or Helm is needed on the machine. The install wizard offers it as
+  **Create CLUSTER from the Azure portal**. Tested against fakes only; AWS and
+  Google Cloud follow the same design
+  ([guide](docs/guides/infrastructure-file.md#install-a-target-from-a-browser),
+  [design](docs/architecture/install-from-a-browser.md)).
 
 ## [0.1.0-rc.6] — release candidate
 

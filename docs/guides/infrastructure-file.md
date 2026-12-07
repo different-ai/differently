@@ -573,6 +573,53 @@ serve both tools.
 **The files own what they create.** Applying them again updates resources
 to match, which `apply --add-only` never does. Review the plan.
 
+## Install a target from a browser
+
+For people who sign in to Azure through a portal and have no `az`, OpenTofu,
+kubectl or Helm on their machine, or who need someone else to approve. The
+design, and what AWS and Google Cloud will get, is in
+[Install from a browser](../architecture/install-from-a-browser.md).
+
+```bash
+differently cloud bootstrap --target azure
+```
+
+It prints a **Deploy to Azure** link and one line of setup, and writes the
+template and the setup into the setup folder's cache (`--dir` to choose). The
+person who approves opens the link (in the target's Entra directory when the
+target names a `tenant`), chooses the subscription and region the target
+names, pastes the setup, reviews and selects **Create**. They need to assign
+roles and create a role definition in the subscription: Owner, or
+Contributor with User Access Administrator. Nothing on this machine runs.
+
+The deployment creates, in the target's subscription whatever the portal
+form shows:
+
+| What | Settings |
+| --- | --- |
+| The target's resource group | Tagged `managed-by` and `differently-installation`. An existing group's tags are replaced by these |
+| The state account `cloud apply` would use | Versioning on, no shared keys, no public blobs, TLS 1.2, container `tfstate` |
+| Identity `CLUSTER-runner` | Contributor on the resource group; Role Based Access Control Administrator there, conditioned to assign only Network Contributor to service principals; Storage Blob Data Contributor on the state account; a custom role on the subscription that only registers the resource providers the cluster needs |
+| A deployment script | Runs as that identity in the Azure CLI image, for up to two hours, and keeps its log in the portal |
+
+The script checks it is in the target's subscription, downloads the
+Differently release the setup names and stops unless its SHA-256 matches the
+one in the setup (read from the release's `checksums.txt`, or `--sha256`),
+downloads OpenTofu, kubectl and Helm checked against SHA-256 values written
+into the template, and runs `differently cloud apply --target NAME --yes`.
+The deployment's outputs are the cluster, the command that connects kubectl
+and where the state is. Deploying it again runs it again.
+
+The state is the same object `cloud apply` writes, so a machine with rights
+can take over: `differently cloud diff` reads the cluster as if it had
+applied it. The release is this CLI's own (`--release` names another); a
+development build must name one. The template is read from the release's tag,
+so releases up to v0.1.0-rc.6 have none.
+
+The install wizard shows the same link as **Create CLUSTER from the Azure
+portal** for each Azure target of the setup file whose cluster it does not
+find, with or without `az`.
+
 ## Where it fits
 
 | File | Owns | Commands |
@@ -639,6 +686,7 @@ labels, and `--compare` reports drift against a saved copy.
 | Ingress and certificates, local | On 2026-12-02 `make ingress-check` (`test/ingress/check.sh`) passed on a kind cluster (Kubernetes 1.37): `differently cloud ingress --node-ports --certificates self-signed` listed its steps and changed nothing, then with `--yes` installed Traefik, cert-manager and the issuer, and a second run found them and listed no step. A minimal chart given only the class, the issuer annotation, a host and a TLS Secret name was then reached through the ingress over HTTP and over HTTPS, serving the certificate cert-manager issued for the host. Tests against the fakes: both clouds' clusters get the same class and issuer with only the load balancer annotations differing, diff then reports the address, and a changed `certificates`, a failed release and a release at another chart version are each a step again. |
 | Ingress and certificates, real clouds | Not run on GKE, AKS or EKS: no cloud's load balancer has been given an address through this, the AWS and Azure Service annotations are untested, and no Let's Encrypt certificate has been issued (it needs a public DNS name). |
 | Existing networks | Tests against fakes of `aws ec2`, `gcloud compute` and `az network` that describe each cloud's network: the setup file's fields load with file:line errors in one file and in the folder layout, and an older `infrastructure.yaml` takes the same block; the rendered files for all three clouds create no network and name the file's IDs (the GKE paths in the host project, the AKS subnet IDs in the network's resource group, the role on the node subnet); a cluster read back from them is present with no drift, and one in another network is drift that creates nothing; `--add-only` creates GKE and AKS clusters with the network's flags and finds them in it afterwards; each requirement in the table above, broken alone, refuses the target with its fix and deploys nothing; an unreadable IAM policy and missing firewall rights are notes; the checks run only reads; stack needs take the file's subnets. On 2026-12-07 the rendered example (`examples/infrastructure/existing-network/infra`) passed `tofu fmt -check`, `init -backend=false` and `validate` on OpenTofu (`make infra-validate`). Not run against any real account: nothing was read from or created in a real VPC, network or virtual network. |
+| Install from a browser (Azure) | Tests: the committed template is what the CLI generates; it takes one `setup` parameter and deploys every resource into the subscription and resource group the setup names; the runner identity's roles are Contributor and the conditioned role administrator on the resource group, the blob role on the state account and the providers-only custom role, and never Owner or User Access Administrator; the condition allows only Network Contributor to service principals. The runner script ran against fake `az` and `curl` with the real `tar` and `sha256sum`: it ran `cloud apply` with the setup, and stopped before running anything on a changed digest or in another subscription. The setup is read back by the same loader as `cloud apply`'s. **Not run against Azure**: no template validation, what-if or deployment in a real subscription. |
 | Real clouds, apply | Not run: it creates billable clusters. The commands are the install wizard's, whose create step has also not yet run against a real cloud ([verification](install-wizard.md#verification)). |
 
 ## Estimate the monthly cost

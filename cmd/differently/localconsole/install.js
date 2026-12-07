@@ -72,7 +72,11 @@ function renderConnection(element, host) {
       ? "CLI account " + host.identity + ". " + host.message
       : host.message;
   element.append(description);
-  if (!host.installed) return;
+  if (!host.installed) {
+    // A target of the setup file can still be approved in the cloud's console.
+    renderFixes(element, host);
+    return;
+  }
   const signIn = document.createElement("button");
   signIn.type = "button";
   const names = { azure: "Azure", gcp: "Google Cloud", cloudflare: "Cloudflare" };
@@ -101,12 +105,18 @@ function renderConnection(element, host) {
 
 // renderFixes offers the setup steps discovery found: turn on an API,
 // register AKS, install the GKE auth plugin, connect kubectl to a cluster
-// or create one. The server rebuilds and rechecks every command.
+// or create one. The server rebuilds and rechecks every command. An
+// approval step needs no cloud CLI here, so it shows when signed out too.
 function renderFixes(element, host) {
-  if (!host.fixes?.length || !host.signedIn) return;
+  const fixes = (host.fixes || []).filter((fix) => host.signedIn || fix.id === "bootstrap");
+  if (!fixes.length) return;
   const box = document.createElement("div");
   box.className = "fixes";
-  for (const fix of host.fixes) {
+  for (const fix of fixes) {
+    if (fix.id === "bootstrap") {
+      box.append(renderApproval(fix));
+      continue;
+    }
     const item = document.createElement("section");
     item.className = "fix";
     const title = document.createElement("strong");
@@ -172,6 +182,61 @@ function renderFixes(element, host) {
   box.append(status);
   element.append(box);
   if (fixTimer) pollFix(element);
+}
+
+// renderApproval shows a step that happens in the cloud's console: sign in
+// to the named account, paste the setup, review and approve. Nothing runs
+// here; Check again looks for the new cluster once the cloud is done.
+function renderApproval(fix) {
+  const item = document.createElement("section");
+  item.className = "fix approval";
+  const title = document.createElement("strong");
+  title.textContent = fix.label;
+  const detail = document.createElement("p");
+  detail.textContent = fix.detail;
+  item.append(title, detail);
+  if (!fix.link) return item;
+  const steps = document.createElement("ol");
+  for (const step of fix.steps || []) {
+    const row = document.createElement("li");
+    row.textContent = step;
+    steps.append(row);
+  }
+  const label = document.createElement("label");
+  label.className = "approval-setup";
+  label.textContent = "Setup";
+  const setup = document.createElement("input");
+  setup.readOnly = true;
+  setup.value = fix.setup;
+  setup.spellcheck = false;
+  setup.addEventListener("focus", () => setup.select());
+  label.append(setup);
+  const copy = document.createElement("button");
+  copy.type = "button";
+  copy.textContent = "Copy setup";
+  copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(fix.setup);
+      copy.textContent = "Copied";
+    } catch {
+      setup.focus();
+    }
+  });
+  const open = document.createElement("a");
+  open.className = "button primary";
+  open.href = fix.link;
+  open.target = "_blank";
+  open.rel = "noopener noreferrer";
+  open.textContent = "Open the Azure portal";
+  const again = document.createElement("button");
+  again.type = "button";
+  again.textContent = "Check again";
+  again.addEventListener("click", () => discover());
+  const actions = document.createElement("div");
+  actions.className = "approval-actions";
+  actions.append(open, copy, again);
+  item.append(steps, label, actions);
+  return item;
 }
 
 async function startFix(request, element) {
