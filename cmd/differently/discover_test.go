@@ -331,8 +331,9 @@ func TestDiscoverAWSWithoutClustersOrSignIn(t *testing.T) {
 
 func TestDiscoverSaysWhichContainerServicesCanBeUsed(t *testing.T) {
 	gcloud := map[string]string{
-		"gcloud config list --format=json":                                                                                  `{"core": {"account": "dev@example.com", "project": "acme"}}`,
-		"gcloud container clusters list --project acme --format=json":                                                       `[]`,
+		"gcloud config list --format=json":                            `{"core": {"account": "dev@example.com", "project": "acme"}}`,
+		"gcloud container clusters list --project acme --format=json": `[]`,
+
 		"gcloud services list --enabled --project acme --filter=config.name=run.googleapis.com --format=value(config.name)": "run.googleapis.com\n",
 		"gcloud run services list --project acme --limit=1 --format=value(metadata.name) --quiet":                           "",
 	}
