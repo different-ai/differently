@@ -4,7 +4,7 @@
 |---|---|
 | Status | Proposal, 2026-12-07. The first slice, Azure, is built; AWS and Google Cloud wait for the owner's answer |
 | Scope | `differently cloud bootstrap`, the install wizard's approval step, and what runs in the cloud account |
-| Related | [Keep the clusters in a file](../guides/infrastructure-file.md) · [Install wizard](../guides/install-wizard.md) · [Vocabulary](../vocabulary.md) |
+| Related | [Keep the clusters in a file](../guides/infrastructure-file.md) · [Install wizard](../guides/install-wizard.md) · [Where a stack runs](../stacks/platforms.md) · [Vocabulary](../vocabulary.md) |
 
 Today `differently cloud apply` needs a machine with the cloud CLI, OpenTofu
 or Terraform, kubectl and Helm, signed in with rights to create a cluster.
@@ -115,11 +115,49 @@ the tools come from (pinned downloads), and on AWS one more input to the
 rendered EKS configuration, the permissions boundary, which a laptop's
 `cloud apply` leaves empty.
 
-The runner, its identity and the state bucket are per target, not per
-cluster kind. A target that deploys to a container service instead of a
-cluster (ECS, Cloud Run, Container Apps, as
-[where a stack runs](../stacks/platforms.md) designs) would keep the same
-bootstrap with the rights its own rendered configuration needs.
+## A target without a cluster
+
+[Where a stack runs](../stacks/platforms.md) lets a target have no cluster.
+Its stacks run on ECS with Fargate, Cloud Run or Container Apps. On such a
+target, `cloud apply` makes only two things:
+- the state bucket;
+- a network, unless the target names its own.
+
+Each stack's platform resources come from a recipe that `differently apply`
+plans and applies.
+
+This does not change the recommendation. The bootstrap, the release check
+and the state stay as they are. Three things differ.
+
+- **The runner runs `differently apply` too.** On a target without a
+  cluster, nothing a person can use exists until the stacks' recipes have
+  run. So after `cloud apply`, the runner runs `differently apply` for that
+  target's stacks, which the setup then carries as well. That is the second
+  phase (decision 4): a target without a cluster cannot use a bootstrap
+  until it is built.
+- **The runner identity gets the platform's rights instead of the
+  cluster's.** It is still limited to the installation: resources named
+  after it or tagged `differently-installation`, and on Azure only in the
+  target's resource group.
+
+  | | Creates | May grant |
+  |---|---|---|
+  | AWS | ECS clusters, services and task definitions; a load balancer; ACM certificates; Secrets Manager secrets; EventBridge Scheduler schedules; EFS file systems | `iam:PassRole` only on the task roles it creates, each under the permissions boundary the bootstrap makes |
+  | Google Cloud | Cloud Run services and jobs; Cloud Scheduler jobs; an external load balancer with a Google-managed certificate; Secret Manager secrets; an Artifact Registry remote repository | Only the roles the recipe gives a stack's service account (reading its own secrets and repository), named in the IAM condition |
+  | Azure | A Container Apps environment, apps and jobs, and a Key Vault, in the target's resource group (Contributor there already covers them) | Key Vault Secrets User to the apps' identities, added to the assign-only condition. The runner itself gets Key Vault Secrets Officer in the resource group, because it writes each secret through the Azure CLI |
+
+- **The template keeps its parameters.** The setup carries the target as
+  `differently.yaml` describes it, with a cluster or without one. So the
+  link and its one pasted value stay the same. The template picks the
+  identity's rights from the setup: an ARM `condition` on Azure, a
+  CloudFormation `Condition` on AWS, the Cloud Shell command's flags on
+  Google Cloud. Today the Azure template names the runner identity and its
+  outputs after the cluster; without a cluster, it would name them after
+  the target.
+
+The first slice is cluster-only. Every target in `differently.yaml` has a
+cluster today, and the Azure template's runner identity holds only the
+cluster's rights.
 
 ## First slice: Azure
 
@@ -150,7 +188,10 @@ real Azure subscription.
    each release uploads its template to (billable, small), or the
    CloudShell fallback only.
 3. The order after Azure: AWS, then Google Cloud.
-4. The second phase: the runner also deploys the Differently server, so the
-   result is an API address and a key, and no CLI is needed at all.
+4. The second phase: the runner also runs `differently apply`. It deploys
+   the Differently server, so the result is an API address and a key, and
+   no CLI is needed at all. It also deploys the stacks of a
+   [target without a cluster](#a-target-without-a-cluster), which needs
+   this phase.
 5. A live approval in a test subscription, which bills two AKS nodes while
    it runs.
