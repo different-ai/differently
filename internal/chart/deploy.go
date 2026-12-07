@@ -240,6 +240,9 @@ type Deployment struct {
 	// PullSecret is the name of the image pull Secret written for a stack
 	// with a registry sign-in, "" when it has none.
 	PullSecret string `json:"pullSecret,omitempty"`
+	// ServiceAccount is the name of the Kubernetes service account written
+	// before Helm runs, "" when the description names none.
+	ServiceAccount string `json:"serviceAccount,omitempty"`
 	// IngressClass is the IngressClass the application's Ingress names,
 	// "" when the chart describes no ingress or the stack has no address.
 	// The cluster must have it.
@@ -550,6 +553,12 @@ func (d *Description) Plan(name string, s Stack) *Deployment {
 			own[path] = "the name of the Secret " + name + "-" + id
 		}
 	}
+	if d.ServiceAccount != nil {
+		p.ServiceAccount = name
+	}
+	for _, path := range d.ServiceAccount.paths() {
+		own[path] = "the application's service account"
+	}
 	// How the application is reached: the same on every cluster.
 	ingress := map[string]any{}
 	for _, a := range sortedKeys(p.Addresses) {
@@ -641,6 +650,9 @@ func (d *Description) Plan(name string, s Stack) *Deployment {
 		for _, path := range eff.Secrets[id].paths() {
 			values[path] = ValueUse{Path: path, Value: name + "-" + id, From: "Differently"}
 		}
+	}
+	for _, path := range d.ServiceAccount.paths() {
+		values[path] = ValueUse{Path: path, Value: p.ServiceAccount, From: "Differently"}
 	}
 	for _, path := range sortedKeys(ingress) {
 		values[path] = ValueUse{Path: path, Value: ingress[path], From: "Differently"}

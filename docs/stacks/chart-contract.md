@@ -231,6 +231,7 @@ update:
 | `parts.<name>` | An optional piece: its own `values`, `keys` (added to the main Secret), `secrets`, `needs`, `inputs` and `addresses`, and the parts it `requires`. |
 | `ingress.class` | The chart value that takes the IngressClass name. With `ingress.annotations` (a map) and `ingress.tls` (the Ingress's `tls` list), it lets Differently give every application the cluster's own way in and a certificate. Left out by a chart nobody reaches from outside. |
 | `pullSecrets.value` | The chart value that takes the image pull Secrets, as Kubernetes writes the list: `[{name: NAME}]`. Left out by a chart whose images are public. |
+| `serviceAccount.value` | The chart value that takes the name of the Kubernetes service account the application's pods run as; `also` lists more chart values that take the same name. Differently makes that service account, named after the stack, and federates the stack identity to it ([the application's service account](#the-applications-service-account)). Optional. |
 | `update.from` | The oldest installed version that may update to this chart, as `">=1.0.0"`. |
 | `update.migration.rolling` | `true` when the previous version's code works on the migrated schema, so old and new pods may serve side by side. |
 | `update.migration.reversible` | `true` when the migration can be undone without restoring a snapshot. |
@@ -291,9 +292,35 @@ The application must take all of them from its configuration: an endpoint
 other than Amazon's, and path-style addressing, are what make it work with
 an S3-compatible service as well as with Amazon S3. A need that the cloud's
 own service meets keeps its key in the Secret, so both `accessKey` and
-`secretKey` must go to Secret keys. The contract is the S3 protocol; an
-application that speaks only Azure Blob Storage's own protocol cannot
-declare its storage this way ([on Azure](deploy.md#a-bucket)).
+`secretKey` must go to Secret keys. The contract is the S3 protocol, and
+the fields are the same on every cloud: Amazon S3 on AWS, Cloud Storage's
+S3-compatible XML API on Google Cloud, and on Azure an S3 gateway in front
+of a storage account, once it is built
+([what each gives](deploy.md#a-bucket)). An application that speaks only
+Azure Blob Storage's own protocol cannot declare its storage this way yet.
+
+### The application's service account
+
+A chart may name the chart value that takes the name of the Kubernetes
+service account its pods run as:
+
+```yaml
+serviceAccount:
+  value: serviceAccount.name
+  also: [worker.serviceAccount.name]
+```
+
+Differently makes that service account in the stack's namespace before
+Helm runs, named after the stack, and sets every value named here to it, so
+the chart must not make one of the same name. On a cluster it federates the
+**stack identity** to it and to no other: the one identity on the cloud
+that each managed need grants on its own resource (an IAM role through EKS
+Pod Identity on AWS, a Google service account through Workload Identity
+Federation for GKE on Google Cloud). A pod that runs as it can then reach
+the stack's buckets with the cloud's own SDK and default credentials,
+besides the key it is handed ([the stack identity](deploy.md#a-bucket)).
+It is optional: a chart that leaves it out is handed what its needs give,
+and nothing else changes.
 
 ### A sandboxes need
 
@@ -354,6 +381,11 @@ When the file names `pullSecrets.value`, the chart is rendered with a
 made-up image pull Secret and **every pod must carry it**, the migration
 Job and any other hook or test included. A pod without it cannot pull from
 a private registry, and the install stops at that pod.
+
+When the file names `serviceAccount.value`, the chart is rendered with a
+made-up service account name, and **some pod must run as it**. The check
+cannot see which pod uses the cloud's identity, so it does not ask that
+every pod run as it, nor that the one that does is the one that needs it.
 
 Both `rolling` and `reversible` must be stated because the careful answer
 differs by application and a wrong guess loses data. When you do not know,

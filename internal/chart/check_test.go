@@ -333,6 +333,56 @@ func TestEveryPodCarriesThePullSecrets(t *testing.T) {
 	}
 }
 
+// A chart that names a value for the application's service account must
+// run some pod as it: the stack identity is federated to that account
+// alone.
+func TestSomePodRunsAsTheServiceAccount(t *testing.T) {
+	if _, err := exec.LookPath("helm"); err != nil {
+		if os.Getenv("DIFFERENTLY_TEST_HELM_REQUIRED") != "" {
+			t.Fatal("helm is required and not installed")
+		}
+		t.Skip("helm is not installed")
+	}
+	dir := filepath.Join(t.TempDir(), "notes")
+	if err := os.CopyFS(dir, os.DirFS("../../examples/stacks/notes")); err != nil {
+		t.Fatal(err)
+	}
+	description := filepath.Join(dir, DescriptionFile)
+	b, err := os.ReadFile(description)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(description, append(b, "serviceAccount:\n  value: serviceAccount.name\n"...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r, err := Check(context.Background(), Options{Dir: dir, Render: Helm})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(r.Items[5].Problems, "\n"); r.Met || !strings.Contains(got, "serviceAccount: no pod runs as the service account the chart value serviceAccount.name names") {
+		t.Errorf("met %v, item 6: %s", r.Met, got)
+	}
+
+	web := filepath.Join(dir, "templates", "web.yaml")
+	b, err = os.ReadFile(web)
+	if err != nil {
+		t.Fatal(err)
+	}
+	with := strings.Replace(string(b), "    spec:\n      {{- with .Values.imagePullSecrets }}", "    spec:\n      serviceAccountName: {{ .Values.serviceAccount.name | default \"default\" }}\n      {{- with .Values.imagePullSecrets }}", 1)
+	if with == string(b) {
+		t.Fatal("the example's web pod has no spec to add a service account to")
+	}
+	if err := os.WriteFile(web, []byte(with), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if r, err = Check(context.Background(), Options{Dir: dir, Render: Helm}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(r.Items[5].Problems, "\n"); strings.Contains(got, "serviceAccount") {
+		t.Errorf("the web pod runs as it: %s", got)
+	}
+}
+
 // A chart that names its Ingress's values must use them, and must not open
 // a second way in with a load balancer of its own.
 func TestTheIngressTakesTheClustersClassAndCertificate(t *testing.T) {

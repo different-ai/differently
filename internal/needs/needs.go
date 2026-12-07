@@ -16,6 +16,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
 	"regexp"
 	"sort"
 	"strings"
@@ -98,9 +99,13 @@ type Request struct {
 	Target       Target
 	Network      Network
 	Needs        map[string]Need // keyed by role: database, cache
+	// Application is the application's Kubernetes service account in its
+	// cluster, which the stack identity is federated to; nil for none. It
+	// is part of the needs' own files.
+	Application *Workload
 	// Updater is the stack's updater in its cluster, when it gets a cloud
 	// identity (PlanUpdater). It is no part of the needs' own files.
-	Updater *Updater
+	Updater *Workload
 }
 
 // Engine renders, plans and applies the needs of a stack. The zero value
@@ -121,6 +126,9 @@ type Engine struct {
 	// creates nothing, reads the needs' outputs from their state object with
 	// the cloud's CLI, and takes the cluster's workload identity (updater.go).
 	InCluster bool
+	// HTTP asks a bucket's endpoint whether it accepts a key
+	// (CheckAccessKey). Default: a client with a timeout.
+	HTTP *http.Client
 }
 
 // Refusal is an error a person can act on: what was refused and the one

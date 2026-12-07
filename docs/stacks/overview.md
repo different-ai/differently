@@ -342,12 +342,16 @@ never learns which cloud it is on.
   refuses a stack that requires one.
 - **`objectStorage`** is a bucket that speaks the S3 protocol. A bucket has
   no single connection URL, so the description always names a field:
-  `endpoint`, `bucket` and `region` to chart values or Secret keys,
-  `accessKey` and `secretKey` to Secret keys only. The contract is in pull
-  request 274, where `apply` still refuses the stack. Pull request 280
-  provides it three ways: a bucket you already have, a container for
-  `evaluation`, and an S3 bucket on AWS with a user limited to it. There is
-  no recipe for Google Cloud or Azure. None of it has run against a real
+  `endpoint`, `bucket`, `region` and `pathStyle` to chart values or Secret
+  keys, `accessKey` and `secretKey` to Secret keys only. Pull request 274
+  wrote the contract and pull request 280 provided it three ways: a bucket
+  you already have, a container for `evaluation`, and an S3 bucket on AWS
+  with a user limited to it. The buckets change adds a Cloud Storage bucket
+  on Google Cloud, reached over S3 with an HMAC key, and the stack
+  identity: one identity on the cloud that each bucket is granted to,
+  federated to the application's service account when the description
+  names one (`serviceAccount.value`). On Azure the managed bucket waits for
+  its S3 gateway, the next change. None of it has run against a real
   account.
 
 ## What Differently takes over
@@ -364,7 +368,7 @@ is in the application's chart or in a module the author maintains.
 | Secrets in the cluster | A values file, or a Secret made by hand | One Secret written by apply from references | Pull request 260, checked on kind |
 | Ingress and certificates | A values file per cloud naming that cloud's load balancer and certificate | Traefik as IngressClass `differently` and cert-manager with ClusterIssuer `differently`, the same on every cluster | The cluster side is merged. The chart side, an `ingress` block in `stack.yaml`, is pull request 271. The two were run together on kind on 2026-12-02, by hand, and a certificate was issued and served. **No cloud load balancer and no Let's Encrypt certificate yet.** DNS records stay the customer's. |
 | Pulling a private chart and private images | A pull secret made by hand in each namespace | A registry credential reference in the setup file | Pull request 269: one sign-in for one registry host, as `env:` or `file:` references. Tested against fakes of Helm's sign-in and the cluster; not run against a real private registry. |
-| A bucket | Differs by cloud, and Azure has no S3 protocol | An `objectStorage` need | The contract is pull request 274; a bucket on AWS, a container and an existing bucket are pull request 280. Against fakes. |
+| A bucket | Differs by cloud, and Azure has no S3 protocol | An `objectStorage` need, handed out over S3 on every cloud | The contract is pull request 274; a bucket on AWS, a container and an existing bucket are pull request 280; Cloud Storage and the stack identity are the buckets change. Against fakes. |
 | Sizes | Replica counts and instance types per cloud | `profile`, and size classes that map to each cloud's machine types | Cluster sizes merged; stack profiles in pull request 260 |
 | The update order | A runbook | Snapshot, migration hook, then services | Pull requests 260 and 263; the snapshot against fakes only |
 
@@ -680,7 +684,9 @@ cluster, has ever been run.
 | The console's page built from the chart's description: add a chart, the contract check, each need's state, review, apply | Pull request 279 | Tests against the example chart; not on a cloud |
 | The `sandboxes` need | Not built: the type is accepted and the stack refused | |
 | The `objectStorage` need: the contract | Pull request 274, where `apply` refuses the stack | `chart check` with real Helm |
-| The `objectStorage` need: an existing bucket, a container, an S3 bucket on AWS | Pull request 280 | Fakes; the rendered files validated. No bucket created. Not on Google Cloud or Azure. |
+| The `objectStorage` need: an existing bucket, a container, an S3 bucket on AWS | Pull request 280 | Fakes; the rendered files validated. No bucket created. |
+| The `objectStorage` need: a Cloud Storage bucket on Google Cloud over S3, the stack identity | The buckets change | Fakes, and `chart check` with real Helm; the rendered files validated. No bucket created. |
+| The `objectStorage` need on Azure: Versity Gateway in front of a storage account | Not built; the next change | |
 | PostgreSQL recipes on AWS, Google Cloud and Azure | Pull request 275 | A fake tool; the rendered files validated. Nothing created. |
 | Redis on Google Cloud and Azure | Not built | |
 | Several Secrets for one chart | Not built. OpenWork's runner and Workbot each read their own. | |
@@ -713,15 +719,18 @@ decision is recorded. None is part of the plan above.
    runs Crossplane, in place of Terraform.
 6. **Object storage on Azure.** Azure Blob Storage has no S3 protocol.
    Pull request 280 records a decision: a storage account behind an S3
-   gateway that runs as pods in the cluster. It is not built, and whether
-   the gateway can reach the storage account with workload identity and no
-   account key is not established.
+   gateway, Versity Gateway, that Differently runs beside the stack. It is
+   now the next change. Still to establish: that the gateway reaches the
+   storage account with the stack identity and no account key, and how
+   faithful it is to S3.
 7. **`objectStorage` and Differently's own storage.** Pull request 280 found
    that a project's [storage allocation](../guides/storage-allocations.md)
    cannot meet the need as it is: its data is reached through Differently's
    file API, and nothing hands out S3 credentials. It records the direction
    as the reverse, Differently's own storage pools made by the same bucket
-   recipe, which is not built.
+   recipe, which is not built. The two now read the same rules from
+   `internal/buckets` (default soft delete, unfinished uploads, Cloud
+   Storage's soft delete range and object role).
 8. **Several Secrets, or one.** Whether the description learns to name
    several Secrets, or the contract asks a chart to read one.
 9. **What OpenWork's migrations allow.** Its description says `rolling:

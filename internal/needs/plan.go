@@ -48,7 +48,8 @@ func parsePlan(raw []byte, req Request, res Resolution) (Plan, error) {
 			continue
 		}
 		c := Change{Action: action, Type: rc.Type, Address: rc.Address, Role: roleOf(rc.Address, rc.Name, managed)}
-		for _, key := range []string{"identifier", "replication_group_id", "bucket", "name", "id"} {
+		// A new service account has its account_id; its name is known after.
+		for _, key := range []string{"identifier", "replication_group_id", "bucket", "account_id", "name", "id"} {
 			if s, ok := rc.Change.After[key].(string); ok && s != "" {
 				c.Name = s
 				break

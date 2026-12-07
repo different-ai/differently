@@ -215,6 +215,9 @@ func renderFiles(req Request, res Resolution) (map[string][]byte, error) {
 		w.raw(fmt.Sprintf("# %s: %s\n", c.role, c.need.Summary))
 		c.recipe.render(w, c)
 	}
+	if err := renderStackIdentity(w, req, res); err != nil {
+		return nil, err
+	}
 
 	backend, err := renderBackend(req)
 	if err != nil {
