@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +25,7 @@ import (
 	"github.com/different-ai/differently/internal/config"
 	"github.com/different-ai/differently/internal/platform"
 	"github.com/different-ai/differently/internal/pools"
+	"github.com/different-ai/differently/internal/registry"
 	"github.com/different-ai/differently/internal/scheduler"
 	"github.com/different-ai/differently/internal/server"
 	"github.com/different-ai/differently/internal/store"
@@ -182,9 +185,12 @@ func enablePractice(home string) (*practice, func(), error) {
 	fetchCertificate = func(context.Context, string) (string, error) { return practiceCertificate, nil }
 	chartCheck = practiceChartCheck
 	chartRender = func(context.Context, string, map[string]any) ([]byte, error) { return nil, errPracticeOnly }
-	// No chart is rendered, so no image is read from a registry.
-	oldImages := readStackImages
-	readStackImages = func(context.Context, *stackWork) error { return nil }
+	// No chart is rendered, so no image is read from a registry: the stack
+	// gets one simulated image with a made-up digest, so the review shows
+	// what a real one would.
+	oldImages, oldResolver := readStackImages, newImageResolver
+	readStackImages = practiceStackImages
+	newImageResolver = func(registry.Credentials) imageResolver { return practiceResolver{} }
 	os.Setenv(homeEnv, home)
 	os.Unsetenv(setupFileEnv)
 	// The references a plan reads from the environment get practice values,
@@ -207,7 +213,7 @@ func enablePractice(home string) (*practice, func(), error) {
 		toolRun, toolLook, runInstallCommand, toolRunner, toolInstaller, infraTerraformRunner, startCloudLogin = oldRun, oldLook, oldInstall, oldRunner, oldInstaller, oldTerraform, oldLogin
 		flagURL, flagKey, flagSetupFile, practiceRun = oldURL, oldKey, oldFile, oldPractice
 		chartCheck, chartRender, fetchCertificate = oldCheck, oldRender, oldCertificate
-		readStackImages = oldImages
+		readStackImages, newImageResolver = oldImages, oldResolver
 		if hadHome {
 			os.Setenv(homeEnv, oldHome)
 		} else {
@@ -644,3 +650,32 @@ type practicePage struct {
 func (p *practicePage) Header() http.Header         { return p.header }
 func (p *practicePage) WriteHeader(status int)      { p.status = status }
 func (p *practicePage) Write(b []byte) (int, error) { return p.body.Write(b) }
+
+// practiceStackImages gives the stack one simulated image, named for its
+// chart and version, with a digest made from that name: stable from one
+// review to the next, and from no registry.
+func practiceStackImages(_ context.Context, w *stackWork) error {
+	name := w.chartName
+	if name == "" {
+		name = w.name
+	}
+	ref := fmt.Sprintf("practice.invalid/%s:%s", name, w.chartVersion)
+	digest := practiceDigest(ref)
+	w.images = map[string]*stackImage{ref: {Image: ref, Digest: digest, Ref: strings.SplitN(ref, ":", 2)[0] + "@" + digest,
+		Where: []string{"Deployment " + w.name + ", container app"}}}
+	return nil
+}
+
+func practiceDigest(ref string) string {
+	sum := sha256.Sum256([]byte(ref))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// practiceResolver answers for practice images, from no registry, with the
+// digest practiceStackImages gave: apply's check right before deploying
+// finds them unchanged.
+type practiceResolver struct{}
+
+func (practiceResolver) Resolve(_ context.Context, image string, _ *registry.Platform) (registry.Resolved, error) {
+	return registry.Resolved{Image: image, Digest: practiceDigest(image)}, nil
+}
