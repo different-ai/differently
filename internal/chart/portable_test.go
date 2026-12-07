@@ -339,3 +339,42 @@ func TestWhatStaysOnACluster(t *testing.T) {
 		})
 	}
 }
+
+// Probes and ports are read field by field, for a platform to map: a named
+// port resolved to its number, an exec probe's command, and Kubernetes's
+// defaults for the timings the chart leaves out.
+func TestProbesAreReadFieldByField(t *testing.T) {
+	p, err := PortableOf([]byte(`kind: Deployment
+apiVersion: apps/v1
+metadata: {name: web}
+spec:
+  selector: {matchLabels: {app: w}}
+  template:
+    metadata: {labels: {app: w}}
+    spec:
+      containers:
+        - name: web
+          image: x:1.0
+          ports: [{name: http, containerPort: 3000}, {containerPort: 9090}]
+          readinessProbe: {httpGet: {path: /ready, port: http, scheme: HTTPS}, periodSeconds: 5}
+          livenessProbe: {exec: {command: [/bin/check, --quick]}, failureThreshold: 6, timeoutSeconds: 2}
+          startupProbe: {tcpSocket: {port: 9090}, initialDelaySeconds: 15}
+`), "check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := p.Objects[0].Workload.Containers[0]
+	if len(c.NamedPorts) != 1 || c.NamedPorts["http"] != 3000 {
+		t.Errorf("named ports: %v", c.NamedPorts)
+	}
+	want := []PortableProbe{
+		{Kind: "readiness", How: "http", Path: "/ready", Scheme: "HTTPS", Port: 3000, PeriodSeconds: 5, TimeoutSeconds: 1, FailureThreshold: 3},
+		{Kind: "liveness", How: "exec", Command: []string{"/bin/check", "--quick"}, PeriodSeconds: 10, TimeoutSeconds: 2, FailureThreshold: 6},
+		{Kind: "startup", How: "tcp", Port: 9090, InitialDelaySeconds: 15, PeriodSeconds: 10, TimeoutSeconds: 1, FailureThreshold: 3},
+	}
+	got, _ := json.Marshal(c.Checks)
+	wanted, _ := json.Marshal(want)
+	if string(got) != string(wanted) {
+		t.Errorf("checks:\n%s\nwant\n%s", got, wanted)
+	}
+}

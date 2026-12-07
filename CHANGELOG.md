@@ -64,6 +64,8 @@ All notable changes are recorded here. The format follows
   second one is still named as keeping the chart on a cluster; its
   `behavior` is noted and not carried over
   ([where a stack runs](docs/stacks/platforms.md#settled-by-the-foundation)).
+  The portable form also gives each container's named ports and its probes
+  field by field (`namedPorts`, `checks`), for the platforms to map.
 
 ## [0.1.0-rc.6] — release candidate
 

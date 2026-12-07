@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/different-ai/differently/internal/platform"
@@ -132,20 +133,47 @@ type PortableWorkload struct {
 
 // PortableContainer is one container of a workload.
 type PortableContainer struct {
-	Name    string        `json:"name"`
-	Image   string        `json:"image"`
-	Command []string      `json:"command,omitempty"`
-	Args    []string      `json:"args,omitempty"`
-	Ports   []int         `json:"ports,omitempty"`
-	Env     []PortableEnv `json:"env,omitempty"`
+	Name    string   `json:"name"`
+	Image   string   `json:"image"`
+	Command []string `json:"command,omitempty"`
+	Args    []string `json:"args,omitempty"`
+	Ports   []int    `json:"ports,omitempty"`
+	// NamedPorts are the ports the container names, by name: what a
+	// Service's targetPort or a probe's port may say instead of a number.
+	NamedPorts map[string]int `json:"namedPorts,omitempty"`
+	Env        []PortableEnv  `json:"env,omitempty"`
 	// EnvFrom are the Secrets and ConfigMaps whose every key becomes a
 	// variable, as "Secret NAME" and "ConfigMap NAME".
 	EnvFrom []string `json:"envFrom,omitempty"`
 	Probes  []string `json:"probes,omitempty"`
+	// Checks are the same probes, field by field, for a platform to map.
+	Checks []PortableProbe `json:"checks,omitempty"`
 	// CPU and Memory are the requests, as the chart writes them.
 	CPU    string          `json:"cpu,omitempty"`
 	Memory string          `json:"memory,omitempty"`
 	Mounts []PortableMount `json:"mounts,omitempty"`
+}
+
+// PortableProbe is one probe of a container, with Kubernetes's defaults
+// for the timings the chart leaves out.
+type PortableProbe struct {
+	// Kind is readiness, liveness or startup.
+	Kind string `json:"kind"`
+	// How is http, tcp, grpc or exec; "" for a kind Differently does not
+	// know.
+	How string `json:"how"`
+	// Path and Scheme (HTTP or HTTPS) are an http probe's.
+	Path   string `json:"path,omitempty"`
+	Scheme string `json:"scheme,omitempty"`
+	// Port is the container port asked, a name resolved to its number; 0
+	// when the probe names a port the container does not have.
+	Port int `json:"port,omitempty"`
+	// Command is an exec probe's.
+	Command             []string `json:"command,omitempty"`
+	InitialDelaySeconds int      `json:"initialDelaySeconds"`
+	PeriodSeconds       int      `json:"periodSeconds"`
+	TimeoutSeconds      int      `json:"timeoutSeconds"`
+	FailureThreshold    int      `json:"failureThreshold"`
 }
 
 // PortableEnv is one variable: a value, or one key of a Secret or a
@@ -635,6 +663,20 @@ func (b *builder) workload(w *workload) *PortableWorkload {
 			pc := PortableContainer{Name: c.Name, Image: c.Image, Command: c.Command, Args: c.Args, Probes: c.Probes, CPU: c.CPU, Memory: c.Memory}
 			for _, p := range c.Ports {
 				pc.Ports = append(pc.Ports, p.Port)
+				if p.Name != "" {
+					if pc.NamedPorts == nil {
+						pc.NamedPorts = map[string]int{}
+					}
+					pc.NamedPorts[p.Name] = p.Port
+				}
+			}
+			for _, p := range c.Checks {
+				port, err := strconv.Atoi(p.Port)
+				if err != nil {
+					port = pc.NamedPorts[p.Port]
+				}
+				pc.Checks = append(pc.Checks, PortableProbe{Kind: p.Kind, How: p.How, Path: p.Path, Scheme: p.Scheme, Port: port, Command: p.Command,
+					InitialDelaySeconds: p.InitialDelay, PeriodSeconds: p.Period, TimeoutSeconds: p.Timeout, FailureThreshold: p.Failures})
 			}
 			for _, e := range c.Env {
 				pc.Env = append(pc.Env, PortableEnv{Name: e.Name, Value: e.Value, Secret: e.Secret, ConfigMap: e.ConfigMap, Key: e.Key, Field: e.Field})
