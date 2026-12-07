@@ -345,3 +345,39 @@ func TestDNSOperatorExampleSurvivesSplitJoin(t *testing.T) {
 	}
 	same(t, before, load(t, root))
 }
+
+// runsOn names one of the four platforms, a container service of the
+// target's own cloud, and never one for a stack on a kubectl context. Each
+// error names the line of runsOn, in the root file and in a stack's own.
+func TestRunsOnErrorsNameFileAndLine(t *testing.T) {
+	head := "version: 2\ntargets:\n  prod: {cloud: aws, account: \"123456789012\", location: us-east-1}\n  g: {cloud: gcp, account: acme, location: us-central1-a}\nstacks:\n"
+	for name, c := range map[string]struct{ body, want string }{
+		"unknown":       {"  app:\n    release: ./chart\n    target: prod\n    runsOn: lambda\n", "differently.yaml:9: stack/app: runsOn: \"lambda\" is not a platform: cluster, ecs, cloud-run, container-apps"},
+		"another cloud": {"  app:\n    release: ./chart\n    target: prod\n    profile: small\n    runsOn: cloud-run\n", "differently.yaml:10: stack/app: runsOn: cloud-run is Google Cloud's container service and target prod is on AWS: cluster or ecs"},
+		"a context":     {"  app:\n    release: ./chart\n    context: kind-lab\n    runsOn: ecs\n", "differently.yaml:9: stack/app: runsOn: ecs is AWS's container service, and the stack names no target"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			write(t, dir, FileName, head+c.body)
+			_, err := Load(dir)
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("got %v, want %q", err, c.want)
+			}
+		})
+	}
+	// The folder layout: the stack's own file and line.
+	dir := t.TempDir()
+	write(t, dir, FileName, head)
+	write(t, dir, "stacks/app.yaml", "release: ./chart\ntarget: g\n\nrunsOn: container-apps\n")
+	if _, err := Load(dir); err == nil || !strings.Contains(err.Error(), filepath.Join(dir, "stacks", "app.yaml")+":4: stack/app: runsOn: container-apps is Azure's container service") {
+		t.Fatalf("folder layout: %v", err)
+	}
+	// Each platform of the target's cloud loads, and so does none.
+	for _, ok := range []string{"runsOn: cluster\n", "runsOn: ecs\n", ""} {
+		dir := t.TempDir()
+		write(t, dir, FileName, head+"  app:\n    release: ./chart\n    target: prod\n    "+ok)
+		if m, err := Load(dir); err != nil || string(m.Stacks["app"].RunsOn) != strings.TrimSpace(strings.TrimPrefix(ok, "runsOn: ")) {
+			t.Errorf("%q: %v", ok, err)
+		}
+	}
+}

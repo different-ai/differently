@@ -21,6 +21,7 @@ import (
 	"github.com/different-ai/differently/internal/auditlog"
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/config"
+	"github.com/different-ai/differently/internal/platform"
 	"github.com/different-ai/differently/internal/pools"
 	"github.com/different-ai/differently/internal/scheduler"
 	"github.com/different-ai/differently/internal/server"
@@ -111,6 +112,11 @@ type practice struct {
 
 	serverURL, serverKey string
 	stop                 func()
+
+	// platforms are the container services' platforms, held in memory
+	// (stack_platform_fake.go). No rule chooses them and no screen shows
+	// them yet.
+	platforms map[platform.Name]stackPlatform
 }
 
 func practiceSleep(ctx context.Context, d time.Duration) error {
@@ -123,7 +129,7 @@ func practiceSleep(ctx context.Context, d time.Duration) error {
 }
 
 func newPractice(home string) *practice {
-	p := &practice{home: home, st: newPracticeState(), secrets: map[string]practiceSecret{}, now: time.Now, wait: practiceSleep}
+	p := &practice{home: home, st: newPracticeState(), secrets: map[string]practiceSecret{}, now: time.Now, wait: practiceSleep, platforms: practicePlatforms()}
 	if b, err := os.ReadFile(p.stateFile()); err == nil {
 		st := newPracticeState()
 		if json.Unmarshal(b, &st) == nil && st.SignedIn != nil && st.Expired != nil && st.Clusters != nil && st.Plans != nil {

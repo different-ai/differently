@@ -1,0 +1,55 @@
+{{/* The web front end: public, and it calls the API by its short name. */}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-web
+  labels:
+    {{- include "platforms.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: web
+  template:
+    metadata:
+      labels:
+        {{- include "platforms.labels" . | nindent 8 }}
+        app.kubernetes.io/component: web
+    spec:
+      {{- include "platforms.pullSecrets" . | nindent 6 }}
+      containers:
+        - name: web
+          image: {{ include "platforms.image" . | quote }}
+          args: [web]
+          ports:
+            - name: http
+              containerPort: 3000
+          envFrom:
+            - configMapRef:
+                name: {{ .Release.Name }}-settings
+          env:
+            - name: PUBLIC_URL
+              value: {{ .Values.publicUrl | quote }}
+            - name: API_URL
+              value: "http://{{ .Release.Name }}-api:8080"
+            {{- include "platforms.secretEnv" (list . "SESSION_SECRET") | nindent 12 }}
+          resources:
+            requests: {cpu: 250m, memory: 256Mi}
+          readinessProbe:
+            httpGet: {path: /ready, port: http}
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-web
+spec:
+  selector:
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: web
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

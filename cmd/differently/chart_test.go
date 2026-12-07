@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -88,6 +89,100 @@ func TestChartCheckFailsWhenAnItemIsNotMet(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
+	}
+}
+
+// The example runs on every platform, and the runner, which no Ingress
+// reaches, gets the note about readiness on ECS.
+func TestChartCheckSaysTheExampleRunsEverywhere(t *testing.T) {
+	needHelm(t)
+	out, err := runChartCheck(t, "../../examples/stacks/notes")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, want := range []string{
+		"The chart meets the contract.\n\nWhere it can run (https://different-ai.github.io/differently/docs/stacks/platforms/):",
+		"  cluster          can run",
+		"  ecs              can run\n     note: Deployment check-runner, container runner: no Ingress reaches it",
+		"  cloud-run        can run",
+		"  container-apps   can run",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+// A chart only a cluster can run meets the contract all the same, and the
+// report names what keeps it off each container service, in the text and
+// in the JSON.
+func TestChartCheckSaysWhereTheChartCanRun(t *testing.T) {
+	needHelm(t)
+	dir := filepath.Join(t.TempDir(), "notes")
+	if err := os.CopyFS(dir, os.DirFS("../../examples/stacks/notes")); err != nil {
+		t.Fatal(err)
+	}
+	web := filepath.Join(dir, "templates", "web.yaml")
+	b, err := os.ReadFile(web)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The web service calls itself by a host and port with no scheme.
+	changed := strings.Replace(string(b), "            - name: PUBLIC_URL\n", "            - name: SELF\n              value: {{ include \"notes.name\" . }}-web:80\n            - name: PUBLIC_URL\n", 1)
+	if changed == string(b) {
+		t.Fatal("the example's web service has no PUBLIC_URL to put a value before")
+	}
+	if err := os.WriteFile(web, []byte(changed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// And the chart ships a NetworkPolicy of its own.
+	policy := "apiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: {{ .Release.Name }}-deny\nspec:\n  podSelector: {}\n"
+	if err := os.WriteFile(filepath.Join(dir, "templates", "policy.yaml"), []byte(policy), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runChartCheck(t, dir)
+	if err != nil {
+		t.Fatalf("a chart only a cluster can run still meets the contract: %v\n%s", err, out)
+	}
+	for _, want := range []string{
+		"  cluster          can run",
+		"  ecs              cannot run\n     - NetworkPolicy check-deny: a NetworkPolicy the chart ships itself",
+		"  cloud-run        cannot run\n",
+		`     - Deployment check-web, container web, env SELF: "check-web:80" names Service check-web in a form Cloud Run cannot rewrite`,
+		"  container-apps   cannot run\n     - NetworkPolicy check-deny",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+
+	old := flagOutput
+	t.Cleanup(func() { flagOutput = old })
+	var buf bytes.Buffer
+	cmd := chartCmd()
+	cmd.SetOut(&buf)
+	cmd.SetArgs([]string{"check", dir})
+	flagOutput = "json"
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	var report struct {
+		Met       bool `json:"met"`
+		Platforms []struct {
+			Platform string   `json:"platform"`
+			Runs     bool     `json:"runs"`
+			Reasons  []string `json:"reasons"`
+		} `json:"platforms"`
+	}
+	if err := json.Unmarshal(buf.Bytes(), &report); err != nil {
+		t.Fatalf("%v\n%s", err, buf.String())
+	}
+	runs := map[string]bool{}
+	for _, p := range report.Platforms {
+		runs[p.Platform] = p.Runs
+	}
+	if !report.Met || len(report.Platforms) != 4 || !runs["cluster"] || runs["ecs"] || runs["cloud-run"] || runs["container-apps"] {
+		t.Errorf("json: met %v, platforms %+v", report.Met, report.Platforms)
 	}
 }
 

@@ -43,6 +43,18 @@ All notable changes are recorded here. The format follows
   the updater image with the cloud's CLI (`<version>-aws`, `-gcp`,
   `-azure`). A Memorystore cache on Google Cloud is still refused
   ([guide](docs/stacks/updates.md#a-stack-with-managed-needs)).
+- Where a stack runs, its foundation ([where a stack runs](docs/stacks/platforms.md)).
+  A stack's `runsOn` names its platform, `cluster`, `ecs`, `cloud-run` or
+  `container-apps`, checked against its target's cloud, with the file and
+  line of a mistake. Left out, the rules choose it, and `differently diff`
+  prints `runs on:` and the rule that chose. Only the cluster is built: the
+  rules never choose a container service yet, and a stack that names one is
+  refused as not built yet. `differently chart check` says where the chart
+  can run, in text and as `platforms` in `-o json`, naming each object that
+  keeps it on a cluster and each Service address Cloud Run could not
+  rewrite. `differently discover` says whether each signed-in account can
+  use ECS, Cloud Run or Container Apps: the API is on and the account may
+  call it.
 
 ## [0.1.0-rc.6] — release candidate
 

@@ -1,0 +1,274 @@
+{
+  "namespace": "check",
+  "objects": [
+    {
+      "kind": "CustomResourceDefinition",
+      "name": "widgets.example.com",
+      "role": "cluster only",
+      "on": {
+        "cloud-run": {
+          "runs": false,
+          "why": "a CustomResourceDefinition adds a kind to the Kubernetes API"
+        },
+        "cluster": {
+          "runs": true
+        },
+        "container-apps": {
+          "runs": false,
+          "why": "a CustomResourceDefinition adds a kind to the Kubernetes API"
+        },
+        "ecs": {
+          "runs": false,
+          "why": "a CustomResourceDefinition adds a kind to the Kubernetes API"
+        }
+      }
+    },
+    {
+      "kind": "Deployment",
+      "name": "check-app",
+      "role": "service",
+      "workload": {
+        "replicas": 1,
+        "containers": [
+          {
+            "name": "app",
+            "image": "registry.example.com/app:2.0.1",
+            "ports": [
+              8080
+            ],
+            "env": [
+              {
+                "name": "DATABASE_HOST",
+                "value": "check-db:5432"
+              },
+              {
+                "name": "SELF_URL",
+                "value": "http://check-app:8080/"
+              },
+              {
+                "name": "APP_HOST",
+                "value": "check-app.check.svc.cluster.local"
+              },
+              {
+                "name": "PEERS",
+                "value": "http://check-app:8080,http://check-db:5432"
+              }
+            ],
+            "probes": [
+              "readiness http /ready on http"
+            ]
+          }
+        ]
+      },
+      "on": {
+        "cloud-run": {
+          "runs": true
+        },
+        "cluster": {
+          "runs": true
+        },
+        "container-apps": {
+          "runs": true
+        },
+        "ecs": {
+          "runs": true
+        }
+      }
+    },
+    {
+      "kind": "Service",
+      "name": "check-app",
+      "role": "address",
+      "address": {
+        "type": "ClusterIP",
+        "ports": [
+          {
+            "name": "http",
+            "port": 8080,
+            "target": "http"
+          }
+        ],
+        "workloads": [
+          "Deployment check-app"
+        ]
+      },
+      "on": {
+        "cloud-run": {
+          "runs": true
+        },
+        "cluster": {
+          "runs": true
+        },
+        "container-apps": {
+          "runs": true
+        },
+        "ecs": {
+          "runs": true
+        }
+      }
+    },
+    {
+      "kind": "Service",
+      "name": "check-db",
+      "role": "cluster only",
+      "address": {
+        "type": "ClusterIP",
+        "ports": [
+          {
+            "port": 5432
+          }
+        ],
+        "workloads": [
+          "StatefulSet check-db"
+        ]
+      },
+      "on": {
+        "cloud-run": {
+          "runs": false,
+          "why": "a headless Service (clusterIP: None) names each pod, which only Kubernetes does"
+        },
+        "cluster": {
+          "runs": true
+        },
+        "container-apps": {
+          "runs": false,
+          "why": "a headless Service (clusterIP: None) names each pod, which only Kubernetes does"
+        },
+        "ecs": {
+          "runs": false,
+          "why": "a headless Service (clusterIP: None) names each pod, which only Kubernetes does"
+        }
+      }
+    },
+    {
+      "kind": "StatefulSet",
+      "name": "check-db",
+      "role": "cluster only",
+      "workload": {
+        "replicas": 1,
+        "containers": [
+          {
+            "name": "db",
+            "image": "postgres:16.4",
+            "ports": [
+              5432
+            ],
+            "probes": [
+              "readiness exec"
+            ]
+          }
+        ]
+      },
+      "on": {
+        "cloud-run": {
+          "runs": false,
+          "why": "a StatefulSet gives each pod a name and a disk of its own, which only Kubernetes does"
+        },
+        "cluster": {
+          "runs": true
+        },
+        "container-apps": {
+          "runs": false,
+          "why": "a StatefulSet gives each pod a name and a disk of its own, which only Kubernetes does"
+        },
+        "ecs": {
+          "runs": false,
+          "why": "a StatefulSet gives each pod a name and a disk of its own, which only Kubernetes does"
+        }
+      }
+    },
+    {
+      "kind": "Widget",
+      "name": "check-widget",
+      "role": "cluster only",
+      "on": {
+        "cloud-run": {
+          "runs": false,
+          "why": "a custom resource (example.com/v1), which only an operator in a cluster acts on"
+        },
+        "cluster": {
+          "runs": true
+        },
+        "container-apps": {
+          "runs": false,
+          "why": "a custom resource (example.com/v1), which only an operator in a cluster acts on"
+        },
+        "ecs": {
+          "runs": false,
+          "why": "a custom resource (example.com/v1), which only an operator in a cluster acts on"
+        }
+      }
+    }
+  ],
+  "rewrites": [
+    {
+      "where": "Deployment check-app, container app, env APP_HOST",
+      "value": "check-app.check.svc.cluster.local",
+      "service": "check-app",
+      "to": "{check-app}"
+    },
+    {
+      "where": "Deployment check-app, container app, env DATABASE_HOST",
+      "value": "check-db:5432",
+      "service": "check-db"
+    },
+    {
+      "where": "Deployment check-app, container app, env PEERS",
+      "value": "http://check-app:8080,http://check-db:5432",
+      "service": "check-app"
+    },
+    {
+      "where": "Deployment check-app, container app, env PEERS",
+      "value": "http://check-app:8080,http://check-db:5432",
+      "service": "check-db"
+    },
+    {
+      "where": "Deployment check-app, container app, env SELF_URL",
+      "value": "http://check-app:8080/",
+      "service": "check-app",
+      "to": "https://{check-app}/"
+    }
+  ],
+  "platforms": [
+    {
+      "platform": "cluster",
+      "runs": true
+    },
+    {
+      "platform": "ecs",
+      "runs": false,
+      "reasons": [
+        "CustomResourceDefinition widgets.example.com: a CustomResourceDefinition adds a kind to the Kubernetes API",
+        "Service check-db: a headless Service (clusterIP: None) names each pod, which only Kubernetes does",
+        "StatefulSet check-db: a StatefulSet gives each pod a name and a disk of its own, which only Kubernetes does",
+        "Widget check-widget: a custom resource (example.com/v1), which only an operator in a cluster acts on"
+      ],
+      "notes": [
+        "Deployment check-app, container app: no Ingress reaches it, so on ECS its HTTP readiness probe becomes a container health check, which needs a program in the image to run; the chart gives none, so readiness falls back to the task staying up"
+      ]
+    },
+    {
+      "platform": "cloud-run",
+      "runs": false,
+      "reasons": [
+        "CustomResourceDefinition widgets.example.com: a CustomResourceDefinition adds a kind to the Kubernetes API",
+        "Service check-db: a headless Service (clusterIP: None) names each pod, which only Kubernetes does",
+        "StatefulSet check-db: a StatefulSet gives each pod a name and a disk of its own, which only Kubernetes does",
+        "Widget check-widget: a custom resource (example.com/v1), which only an operator in a cluster acts on",
+        "Deployment check-app, container app, env DATABASE_HOST: \"check-db:5432\" names Service check-db in a form Cloud Run cannot rewrite; write it as scheme://check-db:PORT or check-db.check.svc.cluster.local",
+        "Deployment check-app, container app, env PEERS: \"http://check-app:8080,http://check-db:5432\" names Service check-app in a form Cloud Run cannot rewrite; write it as scheme://check-app:PORT or check-app.check.svc.cluster.local",
+        "Deployment check-app, container app, env PEERS: \"http://check-app:8080,http://check-db:5432\" names Service check-db in a form Cloud Run cannot rewrite; write it as scheme://check-db:PORT or check-db.check.svc.cluster.local"
+      ]
+    },
+    {
+      "platform": "container-apps",
+      "runs": false,
+      "reasons": [
+        "CustomResourceDefinition widgets.example.com: a CustomResourceDefinition adds a kind to the Kubernetes API",
+        "Service check-db: a headless Service (clusterIP: None) names each pod, which only Kubernetes does",
+        "StatefulSet check-db: a StatefulSet gives each pod a name and a disk of its own, which only Kubernetes does",
+        "Widget check-widget: a custom resource (example.com/v1), which only an operator in a cluster acts on"
+      ]
+    }
+  ]
+}

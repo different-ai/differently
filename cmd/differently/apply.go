@@ -17,6 +17,7 @@ import (
 
 	"github.com/different-ai/differently/internal/config"
 	"github.com/different-ai/differently/internal/manifest"
+	"github.com/different-ai/differently/internal/platform"
 	"github.com/different-ai/differently/pkg/api"
 	"github.com/different-ai/differently/pkg/client"
 )
@@ -161,7 +162,9 @@ type planned struct {
 	Name    string   `json:"name"`
 	Action  string   `json:"action"`
 	Details []string `json:"details,omitempty"`
-	steps   []step
+	// RunsOn is the platform a stack runs on and the rule that chose it.
+	RunsOn *platform.Choice `json:"runsOn,omitempty"`
+	steps  []step
 	// prunable marks something not in the file that --prune would delete.
 	// Organizations and projects are never deleted by this command.
 	prunable bool
@@ -656,11 +659,17 @@ func printPlan(out io.Writer, items []planned) {
 				for _, d := range it.Details {
 					fmt.Fprintf(out, "~ %s.%s\n", id, d)
 				}
+				if it.RunsOn != nil {
+					fmt.Fprintf(out, "    %s\n", it.RunsOn.Line())
+				}
 				continue
 			}
 		}
 		mark := map[string]string{actCreate: "+", actChange: "~", actDelete: "-", actBlocked: "!"}[it.Action]
 		fmt.Fprintf(out, "%s %s\n", mark, id)
+		if it.RunsOn != nil {
+			fmt.Fprintf(out, "    %s\n", it.RunsOn.Line())
+		}
 		for _, d := range it.Details {
 			fmt.Fprintf(out, "    %s\n", d)
 		}
