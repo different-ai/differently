@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/different-ai/differently/internal/buckets"
 )
 
 func (m *WorkspaceStorage) gcsWorkspace(ctx context.Context, r WorkspaceStorageRequest, p *WorkspaceStoragePlan) error {
@@ -17,7 +19,7 @@ func (m *WorkspaceStorage) gcsWorkspace(ctx context.Context, r WorkspaceStorageR
 		return errors.New("Google Cloud identity must be adc or gke")
 	}
 	softDelete := r.softDeleteDays()
-	if softDelete != 0 && (softDelete < 7 || softDelete > 90) {
+	if !buckets.GCSSoftDeleteAllowed(softDelete) {
 		return errors.New("GCS soft delete must be 0 (off) or 7 to 90 days")
 	}
 	var project struct{ ProjectID, ProjectNumber string }
@@ -44,7 +46,7 @@ func (m *WorkspaceStorage) gcsWorkspace(ctx context.Context, r WorkspaceStorageR
 	p.Target = "gs://" + p.Storage.Bucket
 	bucketProject := "--project=" + project.ProjectID
 
-	var buckets []struct {
+	var listed []struct {
 		Name, Location        string
 		DefaultEventBasedHold bool
 		IAMConfiguration      struct {
@@ -53,11 +55,11 @@ func (m *WorkspaceStorage) gcsWorkspace(ctx context.Context, r WorkspaceStorageR
 		}
 		RetentionPolicy, SoftDeletePolicy, Lifecycle, Versioning json.RawMessage
 	}
-	if err := m.read(ctx, &buckets, "gcloud", "storage", "buckets", "list", "--raw", bucketProject); err != nil {
+	if err := m.read(ctx, &listed, "gcloud", "storage", "buckets", "list", "--raw", bucketProject); err != nil {
 		return fmt.Errorf("list buckets in the selected Google Cloud project: %w", err)
 	}
 	exists := false
-	for _, b := range buckets {
+	for _, b := range listed {
 		if b.Name != p.Storage.Bucket {
 			continue
 		}
@@ -131,7 +133,7 @@ func (m *WorkspaceStorage) gcsWorkspace(ctx context.Context, r WorkspaceStorageR
 			p.Storage.Signer, signingProject, "--member="+member, "--role="+role, "--condition=None")
 	}
 
-	role = "roles/storage.objectUser"
+	role = buckets.GCSObjectRole
 	if exists {
 		hasRole, err = m.gcsHasRole(ctx, member, role, []string{"storage", "buckets", "get-iam-policy", p.Target, bucketProject})
 		if err != nil {

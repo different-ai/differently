@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/different-ai/differently/internal/buckets"
 	"github.com/different-ai/differently/internal/config"
 )
 
@@ -35,7 +36,7 @@ type WorkspaceStorageRequest struct {
 	SoftDeleteDays *int
 }
 
-const defaultSoftDeleteDays = 7
+const defaultSoftDeleteDays = buckets.DefaultRecoveryDays
 
 func (r WorkspaceStorageRequest) softDeleteDays() int {
 	if r.SoftDeleteDays == nil {

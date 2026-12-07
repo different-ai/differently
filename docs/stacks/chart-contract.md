@@ -270,18 +270,21 @@ values:
 
 | Field | Gives | Where |
 |---|---|---|
-| `endpoint` | Where the S3 API answers, such as `https://s3.eu-west-1.amazonaws.com`. | both |
+| `endpoint` | Where the S3 API answers, such as `https://s3.eu-west-1.amazonaws.com`, or `https://storage.googleapis.com` for Cloud Storage. | both |
 | `bucket` | The bucket's name. | both |
-| `region` | The region to sign requests with. `us-east-1` for a service that has none. | both |
+| `region` | The region to sign requests with: the bucket's own on Amazon S3 and Cloud Storage, `us-east-1` for a service that has none. | both |
 | `pathStyle` | `true` when the bucket is addressed as `endpoint/bucket` and not as `bucket.endpoint`: most services that are not Amazon S3, and the container Differently runs. | both |
 | `accessKey`, `secretKey` | The credential for that bucket. | `secret.keys` only |
 
 The application must take all of them from its configuration: an endpoint
 other than Amazon's, and path-style addressing, are what make it work with
 an S3-compatible service as well as with Amazon S3. A need that the cloud's
-own service meets keeps its key in the Secret, so both `accessKey` and
-`secretKey` must go to Secret keys. The contract is the S3 protocol; an
-application that speaks only Azure Blob Storage's own protocol cannot
+own service meets (Amazon S3 on AWS, Cloud Storage over its S3-compatible
+XML API on Google Cloud) keeps its key in the Secret, so both `accessKey`
+and `secretKey` must go to Secret keys. The contract is the S3 protocol.
+Azure Blob Storage does not speak it, so on Azure the need is met by a
+bucket you already have or, for trying the application out, the container;
+an application that speaks only Azure Blob Storage's own protocol cannot
 declare its storage this way ([on Azure](deploy.md#a-bucket)).
 
 ### A sandboxes need

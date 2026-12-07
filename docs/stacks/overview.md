@@ -346,9 +346,10 @@ never learns which cloud it is on.
   `accessKey` and `secretKey` to Secret keys only. The contract is in pull
   request 274, where `apply` still refuses the stack. Pull request 280
   provides it three ways: a bucket you already have, a container for
-  `evaluation`, and an S3 bucket on AWS with a user limited to it. There is
-  no recipe for Google Cloud or Azure. None of it has run against a real
-  account.
+  `evaluation`, and an S3 bucket on AWS with a user limited to it. A later
+  change adds a Cloud Storage bucket on Google Cloud, reached over S3 with
+  an HMAC key, and refuses a managed bucket on Azure, whose Blob Storage
+  does not speak S3. None of it has run against a real account.
 
 ## What Differently takes over
 
@@ -680,7 +681,8 @@ cluster, has ever been run.
 | The console's page built from the chart's description: add a chart, the contract check, each need's state, review, apply | Pull request 279 | Tests against the example chart; not on a cloud |
 | The `sandboxes` need | Not built: the type is accepted and the stack refused | |
 | The `objectStorage` need: the contract | Pull request 274, where `apply` refuses the stack | `chart check` with real Helm |
-| The `objectStorage` need: an existing bucket, a container, an S3 bucket on AWS | Pull request 280 | Fakes; the rendered files validated. No bucket created. Not on Google Cloud or Azure. |
+| The `objectStorage` need: an existing bucket, a container, an S3 bucket on AWS | Pull request 280 | Fakes; the rendered files validated. No bucket created. |
+| The `objectStorage` need: a Cloud Storage bucket on Google Cloud, a refusal on Azure | The buckets change | Fakes; the rendered files validated. No bucket created. |
 | PostgreSQL recipes on AWS, Google Cloud and Azure | Pull request 275 | A fake tool; the rendered files validated. Nothing created. |
 | Redis on Google Cloud and Azure | Not built | |
 | Several Secrets for one chart | Not built. OpenWork's runner and Workbot each read their own. | |
@@ -711,17 +713,20 @@ decision is recorded. None is part of the plan above.
    would still need the author's answers about migrations.
 5. **Providing a need with a Crossplane resource** where a customer already
    runs Crossplane, in place of Terraform.
-6. **Object storage on Azure.** Azure Blob Storage has no S3 protocol.
-   Pull request 280 records a decision: a storage account behind an S3
-   gateway that runs as pods in the cluster. It is not built, and whether
-   the gateway can reach the storage account with workload identity and no
-   account key is not established.
+6. **Object storage on Azure.** Azure Blob Storage has no S3 protocol, and
+   Azure documents no S3 endpoint or gateway for it. The gateway that pull
+   request 280 recorded is dropped: a managed bucket on Azure is refused,
+   with `existing:` as the way to use an S3-compatible service. Open: a
+   contract word for an application that speaks Azure Blob itself, which a
+   storage account would serve directly.
 7. **`objectStorage` and Differently's own storage.** Pull request 280 found
    that a project's [storage allocation](../guides/storage-allocations.md)
    cannot meet the need as it is: its data is reached through Differently's
    file API, and nothing hands out S3 credentials. It records the direction
    as the reverse, Differently's own storage pools made by the same bucket
-   recipe, which is not built.
+   recipe, which is not built. The two now read the same rules from
+   `internal/buckets` (default soft delete, unfinished uploads, Cloud
+   Storage's soft delete range and object role).
 8. **Several Secrets, or one.** Whether the description learns to name
    several Secrets, or the contract asks a chart to read one.
 9. **What OpenWork's migrations allow.** Its description says `rolling:

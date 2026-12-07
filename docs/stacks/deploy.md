@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Built: `differently diff` and `differently apply` deploy a stack from a chart that meets [the chart contract](chart-contract.md), with its database in a container in the cluster, one you already run, or one the cloud's own service runs (MySQL, PostgreSQL and Redis on AWS, Google Cloud and Azure), with a snapshot before each update. An application that starts sandboxes gets a project of its own on this installation and one key for it, and a chart may read more than one Secret. The stack may use an existing bucket, an in-cluster S3 gateway or a managed AWS bucket. Removing a stack remains manual. [The list](#what-is-not-built). |
+| Status | Built: `differently diff` and `differently apply` deploy a stack from a chart that meets [the chart contract](chart-contract.md), with its database in a container in the cluster, one you already run, or one the cloud's own service runs (MySQL, PostgreSQL and Redis on AWS, Google Cloud and Azure), with a snapshot before each update. An application that starts sandboxes gets a project of its own on this installation and one key for it, and a chart may read more than one Secret. The stack may use an existing bucket, an in-cluster S3 gateway, or a managed bucket on AWS or Google Cloud; on Azure, whose Blob Storage does not speak S3, a managed bucket is refused. Removing a stack remains manual. [The list](#what-is-not-built). |
 | Checked on | On December 3, 2026, a kind 1.37 cluster and Helm 4.2.3 passed stack installation, updates, failed migration recovery, credential rotation and revocation, HTTP routing and self-signed TLS. The packaged RC.3 console deployed nginx and agreed with CLI diff before and after apply. A local registry served authenticated chart pulls. Provider schemas were validated offline. The [official OpenWork Den 0.18.75 release](../guides/openwork.md#deploy-den-with-the-product-cli) ran on kind, including migration and first-admin sign-in. Cloud database provisioning, backups, public DNS and publicly trusted certificates remain unverified. [Verification details](verification.md). |
 
 A **stack** is an application that runs beside the sandboxes: its services,
@@ -260,7 +260,7 @@ A need of type `objectStorage` is a bucket reached over the S3 protocol
 |---|---|---|
 | A container in the cluster | `provider: container`, or nothing with the `evaluation` profile | Differently runs [Versity Gateway](https://github.com/versity/versitygw) 1.11.0 in the stack's namespace: one pod that serves the S3 API over a 10 GiB disk, with one bucket named `<stack>-<need>`. Every request must be signed with its one access key, whose secret half is generated once and kept in the Secret `<stack>-<need>`; a NetworkPolicy lets in pods of the stack's namespace only, on a cluster whose network enforces policies. No backups, no TLS inside the cluster. Refused outside `evaluation`. |
 | One you already have | `existing:` as a mapping, below | Nothing is created. The two keys are read from your references and written into the Secret. |
-| The cloud's own service | `provider: managed`, or nothing with `small` and `production` | On an AWS target: an Amazon S3 bucket and a user that reaches only it, below. On Google Cloud and Azure `diff` says there is no recipe yet. |
+| The cloud's own service | `provider: managed`, or nothing with `small` and `production` | On AWS, an Amazon S3 bucket and a user that reaches only it. On Google Cloud, a Cloud Storage bucket and a service account that reaches only it, over S3 with an HMAC key. Both below. On Azure `diff` refuses it and says what to use instead. |
 
 A bucket you already have is five settings, so `existing` is a mapping here
 and not one reference:
@@ -307,24 +307,88 @@ no longer holds the key, or the key was deleted in AWS, `diff` says so and
 The person applying needs `iam:ListAccessKeys`, `iam:CreateAccessKey` and
 `iam:DeleteAccessKey` on that user, besides what Terraform needs.
 
-**On Azure**, decided on 2026-12-02 and not built: Azure Blob Storage does
-not speak the S3 protocol, so the managed bucket there will be a storage
-account and a container, with an S3 gateway that Differently runs as pods
-in the cluster: S3 towards the application, Azure Blob towards the storage
-account, an address inside the cluster only, and no data of its own. The
-candidate is Versity Gateway, the server the `evaluation` container already
-is, which has an Azure Blob backend. Still to establish before it is
-built: that it reaches the storage account with the cluster's workload
-identity and not an account key, and how faithful it is for multipart
-uploads, conditional writes, signed URLs and listing, which takes a run
-against a real storage account. An application that speaks Azure Blob
-itself would be better served by the storage account directly; the
-contract has no word for that yet.
+**On Google Cloud** the managed bucket is a Cloud Storage bucket in the
+target's region, Standard class, with uniform bucket-level access and
+public access prevention enforced, encrypted at rest with Google's key.
+Its name carries the installation, the target, the stack, the need and the
+project. The application's identity is a service account with two roles on
+that bucket only: Storage Object User (list, read, write and delete its
+objects and multipart uploads) and Storage Legacy Bucket Reader, which lets
+it read the bucket's own settings: S3 clients send `HEAD` on the bucket and
+ask its location before they start, and Storage Object User allows
+neither. S3 clients reach the bucket through Cloud Storage's XML API:
 
-**On Google Cloud**, not built: Cloud Storage answers the S3 protocol
-itself at `https://storage.googleapis.com` for a service account's HMAC
-key, so its recipe would be a bucket, a service account with rights on
-that bucket only, and an HMAC key made at apply the way the AWS key is.
+| Field | Value |
+|---|---|
+| `endpoint` | `https://storage.googleapis.com` |
+| `region` | The bucket's location, such as `europe-west1`: Cloud Storage accepts any region in a signature and recommends the bucket's. |
+| `pathStyle` | `false`. Cloud Storage answers both forms. |
+
+The settings are the AWS bucket's, in Cloud Storage's own terms:
+
+| Setting | `evaluation` | `small` | `production` | Says |
+|---|---|---|---|---|
+| `backupDays` | 0 | 7 | 30 | Days a deleted or overwritten object, and the bucket itself, can still be restored: Cloud Storage's soft delete. 0, or 7 to 90. |
+| `deletionProtection` | false | true | true | Refuse to delete the bucket while it holds objects. |
+
+Where the meaning differs from AWS:
+
+- **`backupDays` is soft delete, not old versions.** Google recommends soft
+  delete over Object Versioning for recovering what was deleted, and with
+  versioning off an overwritten object is soft-deleted too, so versioning
+  stays off. An S3 client does not see soft-deleted objects: there is no
+  `ListObjectVersions` to read them back through. `gcloud storage ls
+  gs://BUCKET/** --soft-deleted` lists them and `gcloud storage restore`
+  brings one back. Cloud Storage takes 0 or 7 to 90 days, where S3 takes
+  up to 365, so 1 to 6 and anything above 90 are refused when the file is
+  read. Soft-deleted objects are billed until they expire, like old
+  versions.
+- **A deleted bucket can come back.** Soft delete also keeps a deleted
+  bucket for `backupDays` days (`gcloud storage restore gs://BUCKET#GENERATION`,
+  then its objects separately). S3 has no such thing.
+- **`deletionProtection` means the same:** Cloud Storage itself refuses to
+  delete a bucket that holds objects; off, Terraform deletes the objects
+  first (`force_destroy`). Bucket Lock is not used: a locked retention
+  policy can never be removed and blocks replacing young objects.
+- **Plain HTTP is not refused by the bucket.** The endpoint handed out is
+  HTTPS. Cloud Storage's XML API also answers HTTP, and no setting on one
+  bucket and no IAM condition refuses it: only the organization policy
+  `constraints/storage.secureHttpTransport` does, for every bucket of a
+  project, folder or organization. That is not one stack's to set, so the
+  recipe sets none; an organization that wants it enforces it.
+
+The HMAC key is not made by Terraform, which would keep its secret in
+state and in every later plan. `apply` makes it with `gcloud storage hmac
+create` for the service account and writes it into the stack's Secret,
+and that is the only place it is kept. Cloud Storage shows a secret once:
+when the Secret no longer holds the key, or the key was deleted, `diff`
+says so and `apply` deactivates and deletes the account's keys, makes a new
+one and restarts the services. A new key can take up to a minute to be
+accepted, so the first requests after a new key may be refused. `apply`
+turns on the Cloud Storage and IAM APIs first. The person applying needs
+the Storage HMAC Key Admin role (`storage.hmacKeys.*`) on the project,
+besides what Terraform needs to create the bucket, the service account and
+the bucket's roles. An organization policy that restricts HMAC keys
+(`constraints/storage.restrictAuthTypes`) stops `apply` with a message
+naming it.
+
+**On Azure** a managed bucket is refused. Azure Blob Storage does not speak
+the S3 protocol: Microsoft documents its own REST API (and the SDKs and CLI
+over it), SFTP and NFS 3.0, authorized with Entra ID, a shared key or a
+SAS, and no S3 endpoint or S3 gateway, generally available or in preview.
+For S3 workloads its documentation describes moving the data (Storage
+Mover, AzCopy, Data Factory) and using Azure's own API. A gateway in front
+of a storage account would be Differently's to run, patch and answer for,
+with no standard to hold it to, so none is bundled; this replaces the
+gateway decided on 2026-12-02. `diff` says:
+
+```text
+! stack/notes
+    needs: stacks.notes.needs.files: Azure Blob Storage does not speak the S3 protocol, and Azure documents no S3 endpoint or gateway for it, so Differently makes no objectStorage bucket on Azure. Use `existing:` with an S3-compatible service you already have: its endpoint, bucket and two key references (Amazon S3, Cloud Storage with an HMAC key, or one you run). To try the application out, the evaluation profile runs one in the cluster (`provider: container`).
+```
+
+An application that speaks Azure Blob itself would be better served by a
+storage account directly; the contract has no word for that yet.
 
 **Differently's own storage.** Differently has storage pools and
 per-project [storage allocations](../guides/storage-allocations.md) of its
@@ -345,7 +409,19 @@ key. The recipe's permissions cover every call the server makes. The
 smallest step is for the setup command to take a bucket this recipe made
 and write the pool's `store` from it (bucket, region, and the key as one
 stored credential), leaving the endpoint out so the pool keeps Amazon's
-own addressing.
+own addressing. On Google Cloud the two buckets are alike too (uniform
+access, public access prevention, soft delete), and differ the same way:
+the pool's server signs with its own service account, the recipe's
+application with an HMAC key.
+
+What the two already share is in `internal/buckets`: the seven days of
+soft delete or old versions a bucket gets when nobody chose, the seven
+days after which unfinished uploads are removed, Cloud Storage's soft
+delete range (0, or 7 to 90 days) and the role that reaches one Cloud
+Storage bucket's objects (Storage Object User). The setup command and the
+recipe read them from there, so the two cannot drift. The names cannot be
+shared: the setup command takes the bucket the operator names, where the
+recipe makes one from the stack.
 
 ## A database on your cloud
 
@@ -627,8 +703,9 @@ cluster.
 | Not built | What happens today |
 |---|---|
 | A second stack with a managed MySQL in one Azure resource group, on a cluster Differently did not create | The zone comes from a cluster `differently cloud apply` created. On another cluster each stack creates the private DNS zone itself, and a resource group holds one, so the second `apply` fails at the zone. |
-| A managed bucket on Google Cloud and Azure | `diff` says there is no recipe. Use `existing:`, with a bucket and a key you make. On Azure the decided way, a gateway in the cluster, is not built ([a bucket](#a-bucket)). |
-| A role for the application's service account in place of an access key (EKS Pod Identity, IRSA) | Not offered: a managed bucket's credential is an access key. |
+| A managed bucket on Azure | Refused, and not planned: Azure documents no S3 endpoint for Blob Storage. Use `existing:` with an S3-compatible service ([a bucket](#a-bucket)). |
+| A managed bucket created on a real account | The AWS and Google Cloud recipes are tested against fakes and their files pass `validate`; neither has created a bucket. |
+| A role for the application's service account in place of an access key (EKS Pod Identity, IRSA, GKE Workload Identity) | Not offered: a managed bucket's credential is an access key or an HMAC key. |
 | Installing a runtime for an application's sandboxes | A stack with a `sandboxes` need on an installation with no pool is refused, with the command to run. |
 | Templates declared by the chart | The description cannot say which templates the application uses, their images or where each was verified to run. The person installing names one existing template. |
 | Rotating an application's key on a schedule | The key has no expiry. Revoke it on the server and apply: a new one is made. |

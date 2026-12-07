@@ -9,12 +9,13 @@ import (
 	"github.com/different-ai/differently/internal/needs"
 )
 
-// A stack's managed bucket. The recipe creates the bucket and a user that
-// reaches only it; the user's access key is made here, when the stack is
-// applied, and kept in the stack's Kubernetes Secret and nowhere else: not
-// in Terraform's state, not in the cache, not in the cloud's secret store.
-// AWS shows a secret key once, so a key the Secret no longer holds is
-// replaced by a new one.
+// A stack's managed bucket. The recipe creates the bucket and an identity
+// that reaches only it (an IAM user on AWS, a service account on Google
+// Cloud); its access key is made here, when the stack is applied, and kept
+// in the stack's Kubernetes Secret and nowhere else: not in Terraform's
+// state, not in the cache, not in the cloud's secret store. The cloud shows
+// a secret once, so a key the Secret no longer holds is replaced by a new
+// one.
 
 // bucket is a managed bucket's connection without its key, which bucketKeys
 // fills in.

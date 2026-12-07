@@ -346,7 +346,8 @@ breaker's rollback off when a migration cannot be undone.
 | ECS on Fargate | ECS | Not built |
 | Cloud Run | Cloud Run | Not built |
 | Container Apps | Container Apps | Not built |
-| Needs on a container service's network, trials on managed tiers, buckets on Google Cloud and Azure | Needs | Not built |
+| Needs on a container service's network, trials on managed tiers | Needs | Not built |
+| A bucket on Google Cloud; on Azure, a refusal | Buckets | Built against fakes: Cloud Storage reached over S3 with an HMAC key. Azure Blob Storage has no S3 protocol, so a managed bucket is refused there ([a bucket](deploy.md#a-bucket)) |
 | The console: where a project runs, estimates, health, practice mode | Console | Not built |
 | The updater as the platform's scheduled job | Updater | Not built |
 | A run on a real account | Verification | Not run on any cloud |

@@ -35,6 +35,7 @@ the engine's tests plan and read outputs against a stand-in for the tool.
 | `mysql` 8.4 | Validated | Validated | Validated |
 | `postgres` 17, 18, 16 | Validated | Validated | Validated |
 | `redis` 7.2 | Validated | Validated | Validated |
+| `objectStorage` | Validated | Validated | Refused: no S3 protocol ([why](#object-storage)) |
 
 Legend: **Verified** = read in the provider's current documentation on
 2026-12-02, with the link beside it; **Unverified** = not found, or the page
@@ -255,6 +256,54 @@ from the tables above (read again on 2026-12-02):
   Secret is written. No `backupDays` and no `maintenanceWindow`: Azure has
   no scheduled backup, and a window of one's own is in preview. That the
   certificate chains to a public root is **unverified**.
+
+### Object storage
+
+The application asks for a bucket it reaches over the S3 protocol, with an
+endpoint, a region, a bucket and one key ([the contract](../stacks/chart-contract.md#a-bucket)).
+Unlike a database, a bucket is reached at the cloud's public endpoint with
+its key, not from the cluster's network: that is what S3 clients expect,
+and the key reaches one bucket. Read on 2026-12-07; "Verified" below means
+read on that day.
+
+| | AWS | Google Cloud | Azure |
+| --- | --- | --- | --- |
+| **Product** | Amazon S3 | Cloud Storage, through its XML API, which answers S3 requests signed with an HMAC key at `https://storage.googleapis.com`. [Verified](https://docs.cloud.google.com/storage/docs/aws-simple-migration) | None. Blob Storage accepts its own REST API (and the SDKs and CLI over it), SFTP and NFS 3.0, authorized with Entra ID, a shared key or a SAS; the feature tables have no S3 row. [Verified](https://learn.microsoft.com/en-us/azure/storage/blobs/storage-blobs-introduction), [features](https://learn.microsoft.com/en-us/azure/storage/blobs/storage-feature-support-in-storage-accounts), [authorization](https://learn.microsoft.com/en-us/azure/storage/common/storage-introduction) |
+| **Identity** | An IAM user whose only policy is the bucket | A service account with Storage Object User and Storage Legacy Bucket Reader on the bucket. Object User has no `storage.buckets.get`, which `HEAD` on a bucket and its metadata (the location) need; Legacy Bucket Reader adds it and nothing that writes. [Verified](https://docs.cloud.google.com/storage/docs/access-control/iam-roles), [XML API permissions](https://docs.cloud.google.com/storage/docs/access-control/iam-xml) | — |
+| **Key** | An access key, made at apply with `aws iam create-access-key` | An HMAC key, made at apply with `gcloud storage hmac create`. The secret is shown once; ten keys per service account; a key must be deactivated before it is deleted; a new key takes up to 60 seconds to work. [Verified](https://docs.cloud.google.com/storage/docs/authentication/hmackeys), [gcloud](https://docs.cloud.google.com/sdk/gcloud/reference/storage/hmac/delete) | — |
+| **Region signed with** | The bucket's | The bucket's location. Cloud Storage accepts any value and recommends the bucket's; Google's SDK samples use `auto`. [Verified](https://docs.cloud.google.com/storage/docs/authentication/signatures) | — |
+| **Public access** | All four blocks on, ACLs disabled | Public access prevention enforced, uniform bucket-level access. [Verified](https://docs.cloud.google.com/storage/docs/public-access-prevention) | — |
+| **TLS only** | A bucket policy denies `aws:SecureTransport = false` | The XML API answers HTTP and HTTPS. Only the organization policy `constraints/storage.secureHttpTransport` refuses HTTP, for a whole project or organization; no bucket setting or IAM condition does. Not set by the recipe. [Verified](https://docs.cloud.google.com/storage/docs/request-endpoints), [constraint](https://docs.cloud.google.com/storage/docs/org-policy-constraints) | — |
+| **`backupDays`** | Versioning, old versions expired after that many days (0 to 365) | Soft delete for that many days: 0 (off) or 7 to 90. With versioning off an overwritten object is soft-deleted too, and Google recommends soft delete over versioning for recovery. A deleted bucket is kept for the same time. [Verified](https://docs.cloud.google.com/storage/docs/soft-delete), [versioning](https://docs.cloud.google.com/storage/docs/object-versioning), [buckets](https://docs.cloud.google.com/storage/docs/use-soft-deleted-buckets) | — |
+| **`deletionProtection`** | `force_destroy` off: S3 refuses to delete a bucket that holds objects | The same: the API needs an empty bucket. Bucket Lock is not a switch: a locked policy can never be removed. [Verified](https://docs.cloud.google.com/storage/docs/deleting-buckets), [Bucket Lock](https://docs.cloud.google.com/storage/docs/bucket-lock) | — |
+| **Unfinished uploads** | Removed after 7 days | Removed after 7 days (`AbortIncompleteMultipartUpload`, condition `age`); the XML API's multipart uploads are compatible with S3's. [Verified](https://docs.cloud.google.com/storage/docs/lifecycle), [multipart](https://docs.cloud.google.com/storage/docs/multipart-uploads) | — |
+| **Name** | Installation, target, stack, need and account; 63 characters | Installation, target, stack, need and project; 63 characters. A name may not contain `google`, which a project ID never does. [Verified](https://docs.cloud.google.com/storage/docs/bucket-naming) | — |
+
+**Why Azure is refused.** Microsoft's guide for AWS users maps S3 to Blob
+Storage by purpose, not by protocol, and its pages on S3 workloads move the
+data (Storage Mover, AzCopy, Data Factory) to be used through Azure's own
+API ([Verified](https://learn.microsoft.com/en-us/azure/architecture/aws-professional/storage),
+[migrating from AWS](https://learn.microsoft.com/en-us/azure/migration/migrate-storage-from-aws),
+[Storage Mover](https://learn.microsoft.com/en-us/azure/storage-mover/service-overview)).
+No page read documents an S3 endpoint or a first-party S3 gateway,
+generally available or in preview. A gateway Differently ran in front of a
+storage account would have no standard to hold it to, so the need is
+refused on Azure, with `existing:` as the way to use an S3-compatible
+service. The Azure updates page and the Azure Storage blog could not be
+searched from here, so an announcement there is **unchecked**.
+
+**As built.** Both recipes keep the key out of Terraform: neither
+`aws_iam_access_key` nor `google_storage_hmac_key` is declared, because both
+keep the secret in state. The Google Cloud recipe is the provider's own
+resources (`google_storage_bucket`, `google_service_account`,
+`google_storage_bucket_iam_member`), written against the provider's pages
+([bucket](https://github.com/hashicorp/terraform-provider-google/blob/main/website/docs/r/storage_bucket.html.markdown),
+[service account](https://github.com/hashicorp/terraform-provider-google/blob/main/website/docs/r/google_service_account.html.markdown))
+and validated with OpenTofu 1.13 and Terraform 1.17. **Unverified** until a
+first run: the JSON `gcloud storage hmac create --format=json` prints (read
+as the API's resource, `secret` beside `metadata.accessId`, or both at the
+top), whether `hmac list` without `--all` shows inactive keys, and the text
+of the refusal when an organization restricts HMAC keys.
 
 ### In the cluster
 
@@ -797,6 +846,7 @@ Terraform has no documented equivalent, so it is not relied on.
 | The application's database user | Generated by the one-time job in the cluster. Terraform never sees it. |
 | ElastiCache user | `passwords_wo`; the plain `passwords` argument is stored in state. [Verified](https://github.com/hashicorp/terraform-provider-aws/blob/main/website/docs/r/elasticache_user.html.markdown) |
 | Azure Managed Redis keys, Memorystore token | Generated by the cloud. Read after apply with the cloud's CLI, not declared as outputs. The commands are **unverified**. |
+| A bucket's access key or HMAC key | Made at apply with the cloud's CLI (`aws iam create-access-key`, `gcloud storage hmac create`) and written into the stack's Secret only; never a Terraform resource. [Object storage](#object-storage) |
 
 A test fails any recipe whose plan or state holds a value marked secret.
 
@@ -1021,7 +1071,7 @@ it.
   cautious reading: whether Cloud SQL storage can shrink, and whether a
   deleted Azure MySQL server's backups survive.
 - Prices, quotas and which regions offer each size.
-- Email, object storage and other needs; providers that are not
+- Email and other needs; providers that are not
   a cloud's own (PlanetScale and the like); a Docker host as a target.
 - Moving data: from a container to a managed database when a stack leaves
   `evaluation`, or between clouds. The design refuses and says so.

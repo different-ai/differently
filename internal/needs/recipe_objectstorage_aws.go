@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/different-ai/differently/internal/buckets"
 )
 
 // Object storage on AWS: one Amazon S3 bucket and one IAM user that can
@@ -22,9 +24,6 @@ import (
 // it in the stack's Kubernetes Secret: that is the only place it is kept.
 
 const (
-	// ObjectStorage is the need type for a bucket reached over S3.
-	ObjectStorage = "objectStorage"
-
 	s3BucketNameLimit = 63
 	iamUserNameLimit  = 64
 )
@@ -39,7 +38,7 @@ func init() {
 		reason:   "S3 is the service the S3 protocol comes from: every application that speaks it works with it unchanged.",
 		profiles: map[string]map[string]any{
 			ProfileEvaluation: {"backupDays": 0, "deletionProtection": false},
-			ProfileSmall:      {"backupDays": 7, "deletionProtection": true},
+			ProfileSmall:      {"backupDays": buckets.DefaultRecoveryDays, "deletionProtection": true},
 			ProfileProduction: {"backupDays": 30, "deletionProtection": true},
 		},
 		overrides: []Override{
@@ -173,7 +172,7 @@ func renderObjectStorageAWS(w *hcl, c renderContext) {
 	w.raw(w.indent() + "filter {}\n")
 	w.blank()
 	w.open("abort_incomplete_multipart_upload")
-	w.attr("days_after_initiation", 7)
+	w.attr("days_after_initiation", buckets.UnfinishedUploadDays)
 	w.close()
 	w.close()
 	if days > 0 {
@@ -253,9 +252,9 @@ func renderObjectStorageAWS(w *hcl, c renderContext) {
 	w.close()
 }
 
-// AccessKeys lists the active access keys of a managed bucket's user, by ID.
-// It changes nothing.
-func (e *Engine) AccessKeys(ctx context.Context, req Request, user string) ([]string, error) {
+// awsAccessKeys lists the active access keys of a managed bucket's user, by
+// ID. It changes nothing.
+func (e *Engine) awsAccessKeys(ctx context.Context, req Request, user string) ([]string, error) {
 	stdout, stderr, err := e.cli(ctx, req, "aws", "iam", "list-access-keys", "--user-name", user, "--output", "json")
 	if err != nil {
 		return nil, awsProblem(req, string(stderr), err)
@@ -275,13 +274,13 @@ func (e *Engine) AccessKeys(ctx context.Context, req Request, user string) ([]st
 	return ids, nil
 }
 
-// NewAccessKey makes the access key of a managed bucket's user and returns
-// it. AWS shows a secret key once, so the caller must keep it; a user holds
+// newAWSAccessKey makes the access key of a managed bucket's user and
+// returns it. AWS shows a secret key once, so the caller must keep it; a user holds
 // two keys at most, so the ones it had are deleted first: the user is this
 // stack's alone, and a key the caller no longer holds is of no use. The
 // secret key is returned and nothing else: it is in no argument, and not
 // written to the cache, to Progress or into an error.
-func (e *Engine) NewAccessKey(ctx context.Context, req Request, user string) (id, secret string, err error) {
+func (e *Engine) newAWSAccessKey(ctx context.Context, req Request, user string) (id, secret string, err error) {
 	stdout, stderr, err := e.cli(ctx, req, "aws", "iam", "list-access-keys", "--user-name", user, "--output", "json")
 	if err != nil {
 		return "", "", awsProblem(req, string(stderr), err)

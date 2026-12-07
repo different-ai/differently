@@ -97,6 +97,11 @@ func fakeTool(dir, name string, args []string) int {
 			fmt.Println("ya29.fake-access-token")
 			return 0
 		}
+		// out-storage-hmac-list: what `gcloud storage hmac list` prints.
+		if b, ok := read("out-" + sub); ok {
+			os.Stdout.Write(b)
+			return 0
+		}
 		if sub == "secrets-versions-access" || strings.Contains(sub, "memorystore-instances") {
 			b, _ := read("secret")
 			fmt.Println(string(b))
@@ -917,6 +922,16 @@ func validateWith(t *testing.T, tool ToolInfo) {
 		req.Needs["files"] = Need{Type: ObjectStorage}
 		cases["aws "+profile] = req
 	}
+	for _, profile := range []string{ProfileEvaluation, ProfileSmall, ProfileProduction} {
+		req := gcpRequest()
+		req.Profile = profile
+		req.Needs = map[string]Need{"files": {Type: ObjectStorage, Provider: ProviderManaged}}
+		cases["gcp objectstorage "+profile] = req
+	}
+	// A bucket beside a database: one configuration, both providers.
+	both := gcpRequest()
+	both.Needs["files"] = Need{Type: ObjectStorage}
+	cases["gcp mysql and objectstorage"] = both
 	// DIFFERENTLY_VALIDATE_ONLY=redis runs the cases whose name contains it.
 	only := os.Getenv("DIFFERENTLY_VALIDATE_ONLY")
 	for profile, req := range cases {

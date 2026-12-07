@@ -276,19 +276,21 @@ func TestAManagedBucketIsCreatedAndItsKeyKeptInTheSecret(t *testing.T) {
 }
 
 // A description that gives a managed bucket's key nowhere to be kept, and a
-// cloud with no recipe, are said plainly before anything is changed.
+// cloud whose own storage does not speak S3, are said plainly before
+// anything is changed.
 func TestABucketThatCannotBeProvidedIsSaidPlainly(t *testing.T) {
 	needHelm(t)
 	realServer(t)
-	f := newFakeCluster(t, "differently-prod", "gke_123456789012_eu-west-1_differently")
+	f := newFakeCluster(t, "differently-prod", "differently")
 	newFakeCloud(t, f)
 	t.Setenv("NOTES_DATABASE_URL", "mysql://notes:hunter2@db.acme.internal:3306/notes")
 	needsDB := "    needs:\n      database: {existing: env:NOTES_DATABASE_URL}\n"
 
-	file := setup(t, strings.Replace(managedFile(notesWithFiles(t), needsDB), "cloud: aws", "cloud: gcp", 1))
+	azure := `prod: {cloud: azure, account: "00000000-0000-0000-0000-000000000000", location: westeurope}`
+	file := setup(t, strings.Replace(managedFile(notesWithFiles(t), needsDB), `prod: {cloud: aws, account: "123456789012", location: eu-west-1}`, azure, 1))
 	out := mustCLI(t, "diff", "-f", file)
-	if !strings.Contains(out, "! stack/notes") || !strings.Contains(out, "there is no recipe yet for objectStorage on gcp") || !strings.Contains(out, "use `existing:`") {
-		t.Errorf("a bucket on a cloud with no recipe:\n%s", out)
+	if !strings.Contains(out, "! stack/notes") || !strings.Contains(out, "Azure Blob Storage does not speak the S3 protocol") || !strings.Contains(out, "Use `existing:` with an S3-compatible service") {
+		t.Errorf("a managed bucket on Azure:\n%s", out)
 	}
 
 	dir := notesWithFiles(t)

@@ -113,6 +113,22 @@ var recipes []*recipe
 
 func register(r *recipe) { recipes = append(recipes, r) }
 
+// decline is a need a cloud's own services cannot meet, as against one
+// whose recipe is not written yet: the refusal says why, from the cloud's
+// own documentation, and what to do instead.
+type decline struct{ need, cloud, why, fix string }
+
+var declines []decline
+
+func findDecline(need, cloud string) *decline {
+	for i := range declines {
+		if declines[i].need == need && declines[i].cloud == cloud {
+			return &declines[i]
+		}
+	}
+	return nil
+}
+
 func findRecipe(need, cloud string) *recipe {
 	for _, r := range recipes {
 		if r.need == need && r.cloud == cloud {
@@ -171,6 +187,9 @@ func resolveNeed(req Request, role string) (ResolvedNeed, error) {
 	if req.Target.Cloud == "" {
 		return out, refuse("Use the one the chart bundles (`provider: container`), or `existing:`.", "%s: target %s has no cloud, so there is no managed %s.", at, req.Target.Name, n.Type)
 	}
+	if d := findDecline(n.Type, req.Target.Cloud); d != nil {
+		return out, refuse(d.fix, "%s: %s", at, d.why)
+	}
 	r := findRecipe(n.Type, req.Target.Cloud)
 	if r == nil {
 		return out, refuse("Until there is one, use `existing:` or `provider: container`.", "%s: there is no recipe yet for %s on %s.", at, n.Type, req.Target.Cloud)
@@ -222,10 +241,13 @@ func resolveNeed(req Request, role string) (ResolvedNeed, error) {
 	out.Creates = r.creates(r.nameOf(req, role))
 	if n.Type == ObjectStorage {
 		// A bucket's name is global, so the bucket's resources also carry the
-		// account; the IAM user keeps the shared name.
+		// account or project; the IAM user or service account keeps its own.
 		for i := range out.Creates {
-			if strings.HasPrefix(out.Creates[i].Type, "aws_s3_") {
+			switch t := out.Creates[i].Type; {
+			case strings.HasPrefix(t, "aws_s3_"):
 				out.Creates[i].Name = awsBucketName(req, role)
+			case strings.HasPrefix(t, "google_storage_bucket"):
+				out.Creates[i].Name = gcsBucketName(req, role)
 			}
 		}
 	}

@@ -6,6 +6,15 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+### Added
+
+- A managed bucket on Google Cloud. An `objectStorage` need on a Google Cloud target, with the `small` or `production` profile or `provider: managed`, is a private Cloud Storage bucket (uniform bucket-level access, public access prevention) and a service account that reaches only it. Applications reach it over S3 at `https://storage.googleapis.com`, signing with the bucket's region. `apply` makes the service account's HMAC key with `gcloud storage hmac create` and keeps it in the stack's Secret only, never in Terraform's state. `backupDays` is Cloud Storage's soft delete (0, or 7 to 90 days), which also keeps a deleted bucket; `deletionProtection` keeps a bucket that holds objects. Tested against fakes; the files pass `validate` with OpenTofu and Terraform, and no bucket was created ([guide](docs/stacks/deploy.md#a-bucket)).
+
+### Changed
+
+- A managed bucket on Azure is refused, with what to do instead. Azure Blob Storage does not speak the S3 protocol and Azure documents no S3 endpoint for it, so `differently diff` says to use `existing:` with an S3-compatible service, or the evaluation profile's container. It used to say there was no recipe yet, and the docs planned an S3 gateway in the cluster, which is no longer planned.
+- A stack's bucket and the server's workspace storage read the same rules from one place: seven days of soft delete or old versions when nobody chose, unfinished uploads removed after seven days, Cloud Storage's soft delete range and the role that reaches one bucket's objects. Workspace storage behaves as before.
+
 ## [0.1.0-rc.6] — release candidate
 
 ### Added
