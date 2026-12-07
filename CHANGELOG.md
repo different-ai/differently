@@ -8,6 +8,10 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- Where a project runs, in the local console. Under the project's name a
+  line says what runs its stack (its Kubernetes cluster, or the cloud's
+  container service) and why, in plain words, from the same rules
+  `differently diff` prints. Off a cluster the page uses no Kubernetes words.
 - Stacks deploy by image digest. `differently diff`, `apply` and `update`
   render each stack's chart with its own values and resolve every image it
   runs, containers, init containers and jobs, to a digest through the
@@ -48,7 +52,21 @@ All notable changes are recorded here. The format follows
   `iam.serviceAccounts.actAs` or the identity's assign action. The cluster
   is unchanged. Tested against fakes and with `validate`; no platform
   attaches it yet ([the stack identity](docs/stacks/platforms.md#the-stack-identity)).
-
+- Re-approval when rights grow. Each release declares what a bootstrap's
+  runner and a stack's updater may do on a cloud, as data
+  (`deploy/bootstrap/rights.json`, and each recipe's grants for the
+  updater), and the Azure template is generated from that declaration and
+  records it in its deployment's outputs. Before acting, the runner
+  (`differently cloud bootstrap run`) and the in-cluster updater compare what
+  their release needs with what the approval recorded, and stop before
+  changing anything when it needs more: the runner with a new Deploy to
+  Azure link to its release's template and the same setup, the updater with
+  the grants a person's `differently apply` gives. Neither ever grants
+  itself a right; the runner's one role that assigns roles excludes the
+  runner itself. AWS and Google Cloud approval forms are designed, not
+  built. Tested against fakes only
+  ([design](docs/architecture/install-from-a-browser.md#when-a-release-needs-more-rights),
+  [updater](docs/stacks/updates.md#when-the-updater-needs-more-rights)).
 - A cluster in a network you already have, on every cloud. A target's
   `network` in `differently.yaml` names an AWS VPC and its private and public
   subnets, a Google Cloud network and subnetwork with its Pod and Service

@@ -71,6 +71,15 @@ func (w *stackWork) neutralDowntime(ctx context.Context) error {
 		}
 		return nil
 	}
+	// Nothing recorded as installed: make sure, so that a platform whose
+	// Diff forgot to say what runs cannot skip the migration's downtime.
+	here, err := w.platform.Installed(ctx, w.at, w.chartName)
+	if err != nil {
+		return fmt.Errorf("could not read which version of the stack runs on %s, which decides whether the update needs downtime: %w", w.platform.Name().Title(), err)
+	}
+	if here != nil && here.version != "" {
+		return fmt.Errorf("version %s of the stack runs on %s, and the platform's diff did not record it, so whether the update needs downtime is unknown: nothing is planned for it. The fault is in how Differently reads %s, not in the stack", here.version, w.platform.Name().Title(), w.platform.Name().Title())
+	}
 	from, version, err := w.installedElsewhere(ctx)
 	if err != nil {
 		return err

@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/different-ai/differently/internal/rights"
 	"github.com/different-ai/differently/internal/tfrun"
 )
 
@@ -1020,4 +1021,46 @@ func (e *Engine) Fingerprint(req Request) (string, error) {
 		h.Write(files[name])
 	}
 	return "sha256:" + hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// Rights is the scope as the rights its release declares for the updater,
+// in the cloud-neutral form a person's approval is recorded in and compared
+// with (internal/rights). Each grant names one resource: the state object,
+// a database, a secret.
+func (s UpdaterScope) Rights() rights.Set {
+	set := rights.Set{Format: rights.Format, Holder: rights.Updater, Cloud: s.Cloud}
+	add := func(g rights.Grant) { set.Grants = append(set.Grants, g) }
+	switch s.Cloud {
+	case "aws":
+		for _, st := range s.AWSStatements {
+			condition := ""
+			if len(st.Condition) > 0 {
+				b, _ := json.Marshal(st.Condition) // maps encode with sorted keys
+				condition = string(b)
+			}
+			for _, r := range st.Resource {
+				add(rights.Grant{Scope: r, Actions: st.Action, Condition: condition, Why: st.Sid})
+			}
+		}
+	case "gcp":
+		add(rights.Grant{Scope: "gs://" + s.GCPStateBucket, Role: "roles/storage.objectViewer",
+			Condition: "object " + s.GCPStateObject, Why: "the needs' state"})
+		for _, r := range s.GCPResources {
+			add(rights.Grant{Scope: r, Actions: s.GCPPermissions, Why: "a custom role on the project, conditioned on this resource"})
+		}
+		for _, secret := range s.GCPSecrets {
+			add(rights.Grant{Scope: "secret " + secret.ID, Role: "roles/secretmanager.secretAccessor", Why: "needs." + secret.Role + "'s password"})
+		}
+	case "azure":
+		add(rights.Grant{Scope: s.AzureStateContainer, Role: "Storage Blob Data Reader",
+			Condition: "blob " + s.AzureStateBlob, Why: "the needs' state"})
+		for _, a := range s.AzureAssignments {
+			g := rights.Grant{Scope: a.Scope, Role: a.Role, Why: a.What}
+			if a.Role == "" {
+				g.Actions = s.AzureActions
+			}
+			add(g)
+		}
+	}
+	return set.Canonical()
 }

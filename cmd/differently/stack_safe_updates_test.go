@@ -370,6 +370,31 @@ func TestAPlatformReportsARolloutThatCannotKeepTheOldVersion(t *testing.T) {
 	}
 }
 
+// A platform whose Diff does not record the version it runs cannot skip
+// the downtime check: the stack is refused, and nothing is deployed.
+func TestAPlatformThatDoesNotRecordWhatRunsIsRefused(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	newFakeCluster(t, "differently-prod")
+	ecs := newFakePlatform(platform.ECS)
+	withPlatform(t, ecs)
+	mustCLI(t, "apply", "-f", setup(t, awsStack(notesChart(t), "")))
+	ecs.forgetsInstalled = true
+	file := setup(t, awsStack(newerNotes(t, "1.5.0", ""), ""))
+	out, _, err := runCLI(t, "", "diff", "-f", file)
+	if !strings.Contains(out, "! stack/notes") || !strings.Contains(out, "the platform's diff did not record it") {
+		t.Errorf("diff went on without knowing what runs: %v\n%s", err, out)
+	}
+	ecs.steps = nil
+	out, _, err = runCLI(t, "", "apply", "-f", file, "--accept-downtime")
+	if err == nil || len(ecs.steps) != 0 || !strings.Contains(out, "version 1.4.2 of the stack runs on Amazon ECS") {
+		t.Errorf("applied without knowing what runs: %v %v\n%s", err, ecs.steps, out)
+	}
+	if rel, _ := ecs.Installed(t.Context(), stackPlace{Stack: "notes"}, ""); rel == nil || rel.version != "1.4.2" {
+		t.Errorf("the stack changed: %+v", rel)
+	}
+}
+
 func TestTheUpdaterLeavesDowntimeToAPerson(t *testing.T) {
 	needHelm(t)
 	t.Setenv("DIFFERENTLY_HOME", t.TempDir())
