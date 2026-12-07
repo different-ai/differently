@@ -167,7 +167,12 @@
       "name": "check-api",
       "role": "service",
       "workload": {
-        "replicas": 1,
+        "autoscale": {
+          "target": "Deployment check-api",
+          "min": 1,
+          "max": 4,
+          "cpu": 70
+        },
         "containers": [
           {
             "name": "api",
@@ -372,6 +377,31 @@
         "pullSecrets": [
           "differently-check-pull"
         ]
+      },
+      "on": {
+        "cloud-run": {
+          "runs": true
+        },
+        "cluster": {
+          "runs": true
+        },
+        "container-apps": {
+          "runs": true
+        },
+        "ecs": {
+          "runs": true
+        }
+      }
+    },
+    {
+      "kind": "HorizontalPodAutoscaler",
+      "name": "check-api",
+      "role": "autoscale",
+      "autoscale": {
+        "target": "Deployment check-api",
+        "min": 1,
+        "max": 4,
+        "cpu": 70
       },
       "on": {
         "cloud-run": {

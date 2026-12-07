@@ -42,6 +42,9 @@ const (
 	RoleVolume = "volume"
 	// RoleIdentity is a ServiceAccount: the identity the tasks run as.
 	RoleIdentity = "identity"
+	// RoleAutoscale is a HorizontalPodAutoscaler: how many replicas a
+	// Deployment runs, between a minimum and a maximum, following its CPU.
+	RoleAutoscale = "autoscale"
 	// RoleTest is a helm test hook, which only `helm test` runs.
 	RoleTest = "test"
 	// RoleClusterOnly is an object only Kubernetes runs.
@@ -101,6 +104,9 @@ type PortableObject struct {
 	Route    *PortableRoute    `json:"route,omitempty"`
 	Data     *PortableData     `json:"data,omitempty"`
 	Volume   *PortableVolume   `json:"volume,omitempty"`
+	// Autoscale is a HorizontalPodAutoscaler's, also on the workload it
+	// scales.
+	Autoscale *PortableAutoscale `json:"autoscale,omitempty"`
 	// On says whether each platform runs it.
 	On map[platform.Name]Fit `json:"on"`
 }
@@ -110,7 +116,11 @@ func (o PortableObject) String() string { return o.Kind + " " + o.Name }
 // PortableWorkload is what runs: a service, the migration, a schedule.
 type PortableWorkload struct {
 	// Replicas is the chart's count, nil when it leaves it out.
-	Replicas   *int                `json:"replicas,omitempty"`
+	Replicas *int `json:"replicas,omitempty"`
+	// Autoscale is the HorizontalPodAutoscaler that scales a Deployment,
+	// nil when none does. With it the count follows the CPU between its
+	// minimum and maximum, and Replicas is only where it starts.
+	Autoscale  *PortableAutoscale  `json:"autoscale,omitempty"`
 	Hook       string              `json:"hook,omitempty"`
 	Schedule   string              `json:"schedule,omitempty"`
 	Identity   string              `json:"identity,omitempty"`
@@ -155,6 +165,22 @@ type PortableMount struct {
 	// Source is "PersistentVolumeClaim NAME", "ConfigMap NAME", "Secret
 	// NAME", "emptyDir", "hostPath /path" and the like.
 	Source string `json:"source"`
+}
+
+// PortableAutoscale is a HorizontalPodAutoscaler: the Deployment it
+// scales, kept between Min and Max replicas with their average CPU near CPU
+// percent of what the containers request. Each container service maps it
+// to its own: Application Auto Scaling on an ECS service, a Cloud Run
+// service's instance limits, a container app's replica limits and scale
+// rule.
+type PortableAutoscale struct {
+	// Target is the workload it scales: "Deployment web".
+	Target string `json:"target"`
+	Min    int    `json:"min"`
+	Max    int    `json:"max"`
+	// CPU is the average CPU use it keeps, in percent of the containers'
+	// requests: the chart's, or Kubernetes's default of 80.
+	CPU int `json:"cpu"`
 }
 
 // PortableAddress is a Service.
@@ -273,11 +299,20 @@ type builder struct {
 	public map[string]bool
 	// servedBy are the workloads each Service sends to.
 	servedBy map[string][]string
+	// scales are the HorizontalPodAutoscalers that can be translated, by
+	// the workload each scales ("Deployment web"), and scaledBy every
+	// autoscaler that names each workload.
+	scales   map[string]*PortableAutoscale
+	scaledBy map[string][]string
+	// notes are worth knowing on every container service, and keep the
+	// chart off none.
+	notes []string
 }
 
 func portable(objects []object, namespace string) *Portable {
 	b := &builder{p: &Portable{Namespace: namespace, Objects: []PortableObject{}}, namespace: namespace, objects: objects,
-		ws: map[string]*workload{}, rendered: map[string]bool{}, public: map[string]bool{}, servedBy: map[string][]string{}}
+		ws: map[string]*workload{}, rendered: map[string]bool{}, public: map[string]bool{}, servedBy: map[string][]string{},
+		scales: map[string]*PortableAutoscale{}, scaledBy: map[string][]string{}}
 	for _, w := range workloads(objects) {
 		w := w
 		b.ws[w.String()] = &w
@@ -292,6 +327,18 @@ func portable(objects []object, namespace string) *Portable {
 		case "Ingress":
 			for _, path := range routes(o) {
 				b.public[path.Service] = true
+			}
+		case "HorizontalPodAutoscaler":
+			a, _ := readAutoscale(o)
+			b.scaledBy[a.Target] = append(b.scaledBy[a.Target], o.Name)
+		}
+	}
+	// What an autoscaler gives its Deployment: only one that translates,
+	// and only when it is the Deployment's one autoscaler.
+	for _, o := range objects {
+		if o.Kind == "HorizontalPodAutoscaler" {
+			if a, why := readAutoscale(o); why == "" && b.scaleFit(a) == "" {
+				b.scales[a.Target] = a
 			}
 		}
 	}
@@ -448,6 +495,17 @@ func (b *builder) object(o object) PortableObject {
 		po.Volume, po.On = v, b.volumeFit(v)
 	case "ServiceAccount":
 		po.Role, po.On = RoleIdentity, runs()
+	case "HorizontalPodAutoscaler":
+		a, why := readAutoscale(o)
+		if why == "" {
+			why = b.scaleFit(a)
+		}
+		po.Role, po.Autoscale, po.On = RoleAutoscale, a, runs()
+		if why != "" {
+			po.On = only(why)
+		} else if asMap(spec["behavior"]) != nil {
+			b.notes = append(b.notes, fmt.Sprintf("HorizontalPodAutoscaler %s: its behavior (how fast it scales up and down) is not carried over; the container service's own pace applies", o.Name))
+		}
 	case "CustomResourceDefinition":
 		po.Role, po.On = RoleClusterOnly, only("a CustomResourceDefinition adds a kind to the Kubernetes API")
 	case "NetworkPolicy":
@@ -549,7 +607,7 @@ func (b *builder) claimUsers(claim string) []string {
 }
 
 func (b *builder) workload(w *workload) *PortableWorkload {
-	pw := &PortableWorkload{Replicas: w.Replicas, Hook: w.Hook, Schedule: w.Schedule, Identity: w.Identity, PullSecrets: w.PullSecrets}
+	pw := &PortableWorkload{Replicas: w.Replicas, Autoscale: b.scales[w.String()], Hook: w.Hook, Schedule: w.Schedule, Identity: w.Identity, PullSecrets: w.PullSecrets}
 	sources := map[string]string{}
 	for _, v := range w.PodVolumes {
 		switch v.Kind {
@@ -716,6 +774,8 @@ func (b *builder) volumeFit(v *PortableVolume) map[platform.Name]Fit {
 		w := b.ws[user]
 		switch {
 		case w == nil:
+		case b.scales[user] != nil:
+			pods += b.scales[user].Max
 		case w.Replicas != nil:
 			pods += *w.Replicas
 		default:
@@ -726,6 +786,72 @@ func (b *builder) volumeFit(v *PortableVolume) map[platform.Name]Fit {
 		return only(fmt.Sprintf("is %s and used by %s; on a container service a volume is shared by every task, so it must be ReadWriteMany or used by one pod", strings.Join(v.AccessModes, ", "), strings.Join(v.UsedBy, ", ")))
 	}
 	return runs()
+}
+
+// readAutoscale reads a HorizontalPodAutoscaler of autoscaling/v1 or v2
+// (and v2's betas): what it scales, its minimum and maximum, and its CPU
+// target. why says what of it a container service cannot follow.
+func readAutoscale(o object) (a *PortableAutoscale, why string) {
+	spec := asMap(o.raw["spec"])
+	ref := asMap(spec["scaleTargetRef"])
+	a = &PortableAutoscale{Target: strings.TrimSpace(asString(ref["kind"]) + " " + asString(ref["name"])), Min: 1, CPU: 80}
+	if n, ok := asInt(spec["minReplicas"]); ok {
+		a.Min = n
+	}
+	a.Max, _ = asInt(spec["maxReplicas"])
+	if n, ok := asInt(spec["targetCPUUtilizationPercentage"]); ok {
+		a.CPU = n
+	}
+	var other []string
+	for _, m := range asList(spec["metrics"]) {
+		mm := asMap(m)
+		r := asMap(mm["resource"])
+		target := asMap(r["target"])
+		utilization, ok := asInt(target["averageUtilization"])
+		if !ok && target == nil {
+			utilization, ok = asInt(r["targetAverageUtilization"]) // v2beta1
+		}
+		switch {
+		case asString(mm["type"]) == "Resource" && asString(r["name"]) == "cpu" && ok && (target == nil || asString(target["type"]) == "Utilization"):
+			a.CPU = utilization
+		case asString(mm["type"]) == "Resource":
+			other = append(other, fmt.Sprintf("%s as %s", asString(r["name"]), orWord(asString(target["type"]), "a value")))
+		default:
+			other = append(other, orWord(strings.ToLower(asString(mm["type"])), "an unnamed")+" metric")
+		}
+	}
+	switch {
+	case a.Target == "" || asString(ref["name"]) == "":
+		return a, "names nothing to scale (spec.scaleTargetRef)"
+	case len(other) > 0:
+		return a, fmt.Sprintf("scales on %s, and a container service follows only the CPU's average use in percent of the request (resource cpu, type Utilization)", strings.Join(other, ", "))
+	case a.Max < 1 || a.Min > a.Max:
+		return a, fmt.Sprintf("asks for between %d and %d replicas", a.Min, a.Max)
+	case a.Min < 0 || a.CPU < 1 || a.CPU > 100:
+		return a, fmt.Sprintf("asks for %d replicas at least and a CPU target of %d%%, and a container service takes 0 or more replicas and a target from 1%% to 100%%", a.Min, a.CPU)
+	}
+	return a, ""
+}
+
+// scaleFit is why a container service cannot scale what an autoscaler
+// names, "" when it can: one of the chart's Deployments, scaled by this
+// autoscaler alone.
+func (b *builder) scaleFit(a *PortableAutoscale) string {
+	w := b.ws[a.Target]
+	switch {
+	case w == nil || w.Kind != "Deployment" || w.Hook != "":
+		return fmt.Sprintf("scales %s, which is not one of the chart's Deployments; a container service scales only those", a.Target)
+	case len(b.scaledBy[a.Target]) > 1:
+		return fmt.Sprintf("%s is scaled by %d HorizontalPodAutoscalers (%s), which would fight over its count", a.Target, len(b.scaledBy[a.Target]), strings.Join(b.scaledBy[a.Target], ", "))
+	}
+	return ""
+}
+
+func orWord(s, otherwise string) string {
+	if s == "" {
+		return otherwise
+	}
+	return s
 }
 
 // routes are an Ingress's rules.
@@ -904,6 +1030,9 @@ func (b *builder) fits() {
 		}
 		if n == platform.ECS {
 			f.Notes = b.ecsNotes()
+		}
+		if n != platform.Cluster {
+			f.Notes = append(f.Notes, b.notes...)
 		}
 		f.Runs = len(f.Reasons) == 0
 		b.p.Platforms = append(b.p.Platforms, f)

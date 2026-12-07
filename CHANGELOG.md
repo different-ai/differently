@@ -55,6 +55,15 @@ All notable changes are recorded here. The format follows
   rewrite. `differently discover` says whether each signed-in account can
   use ECS, Cloud Run or Container Apps: the API is on and the account may
   call it.
+- A chart's HorizontalPodAutoscaler no longer keeps it on a cluster.
+  `differently chart check` reads it onto the Deployment it scales, with its
+  minimum, maximum and CPU target (`autoscaling/v1`, `v2` and `v2beta1`),
+  and shows it in `-o json`'s portable form for each container service to
+  map. One that scales on memory or another metric, scales something other
+  than one of the chart's Deployments, or shares its Deployment with a
+  second one is still named as keeping the chart on a cluster; its
+  `behavior` is noted and not carried over
+  ([where a stack runs](docs/stacks/platforms.md#settled-by-the-foundation)).
 
 ## [0.1.0-rc.6] — release candidate
 
