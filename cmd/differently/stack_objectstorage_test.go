@@ -288,7 +288,8 @@ func TestABucketThatCannotBeProvidedIsSaidPlainly(t *testing.T) {
 	f := newFakeCluster(t, "differently-prod", "differently")
 	newFakeCloud(t, f)
 	t.Setenv("NOTES_DATABASE_URL", "mysql://notes:hunter2@db.acme.internal:3306/notes")
-	needsDB := "    needs:\n      database: {existing: env:NOTES_DATABASE_URL}\n"
+	// The target has a cluster, which the stack stays on.
+	needsDB := "    runsOn: cluster\n    needs:\n      database: {existing: env:NOTES_DATABASE_URL}\n"
 
 	azure := `prod: {cloud: azure, account: "00000000-0000-0000-0000-000000000000", location: westeurope}`
 	file := setup(t, strings.Replace(managedFile(notesWithFiles(t), needsDB), `prod: {cloud: aws, account: "123456789012", location: eu-west-1}`, azure, 1))

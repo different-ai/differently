@@ -166,13 +166,13 @@ func TestNamesStayWithinGoogleCloudsLimits(t *testing.T) {
 	if got := stackName("app", "web", runNameLimit); got != "app-web" {
 		t.Errorf("stackName(app, web) = %s", got)
 	}
-	if got := secretID("app", "db", "url"); got != "app-db-url" {
+	if got := SecretID("app", "db", "url"); got != "app-db-url" {
 		t.Errorf("secretID = %s", got)
 	}
-	if a, b := secretID("app", "db", "a.b"), secretID("app", "db", "a_b"); a == b || !regexp.MustCompile(`^[A-Za-z0-9_-]+$`).MatchString(a) {
-		t.Errorf("secretID(a.b) = %s, secretID(a_b) = %s", a, b)
+	if a, b := SecretID("app", "db", "a.b"), SecretID("app", "db", "a_b"); a == b || !regexp.MustCompile(`^[A-Za-z0-9_-]+$`).MatchString(a) {
+		t.Errorf("SecretID(a.b) = %s, SecretID(a_b) = %s", a, b)
 	}
-	if strings.HasPrefix(secretID("app", "registry", "x"), RegistrySecret("app")+"-") && secretID("app", "registry", "x") == RegistrySecret("app") {
+	if strings.HasPrefix(SecretID("app", "registry", "x"), RegistrySecret("app")+"-") && SecretID("app", "registry", "x") == RegistrySecret("app") {
 		t.Error("a key's secret took the registry's ID")
 	}
 }

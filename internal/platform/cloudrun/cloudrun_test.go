@@ -103,11 +103,8 @@ func TestRecipeGoldens(t *testing.T) {
 	}
 }
 
-// What remove applies: nothing of the stack's but its backup vault, which
-// leaves the state and stays in the project.
+// What remove applies: nothing of the stack's, its secrets and its backup
+// vault left out of the state and in the project.
 func TestRemovedGolden(t *testing.T) {
-	golden(t, "removed", Empty(settings("check"), true))
-	if bytes.Contains(Empty(settings("check"), false), []byte("removed {")) {
-		t.Error("a stack with no backups keeps a vault in the empty recipe")
-	}
+	golden(t, "removed", Empty(settings("check")))
 }

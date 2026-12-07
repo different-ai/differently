@@ -282,8 +282,9 @@ func TestPracticeHoldsTheContainerServicesAsFakes(t *testing.T) {
 		if p, ok := got[n]; !ok || p.Name() != n {
 			t.Errorf("%s: %v", n, p)
 		}
-		if platformBuilt(n) {
-			t.Errorf("%s counts as built", n)
+		// Cloud Run is built; practice still holds a fake of it.
+		if platformBuilt(n) != (n == platform.CloudRun) {
+			t.Errorf("%s: built %v", n, platformBuilt(n))
 		}
 	}
 }

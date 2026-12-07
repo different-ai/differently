@@ -68,10 +68,10 @@ func stackName(stack, object string, limit int) string {
 	return cloudName(object, limit)
 }
 
-// secretID is the Secret Manager secret of one key of one Secret:
+// SecretID is the Secret Manager secret of one key of one Secret:
 // STACK-SECRET-KEY, with any character a secret's ID cannot hold replaced
 // and the original's hash added so two keys never share one.
-func secretID(stack, secret, key string) string {
+func SecretID(stack, secret, key string) string {
 	id := stack + "-" + secret + "-" + key
 	clean := notSecretID.ReplaceAllString(id, "_")
 	if clean != id {

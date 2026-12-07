@@ -177,6 +177,11 @@ resource "google_cloud_run_v2_service" "check_api" {
     service_account       = "dfy-app-0123456789ab@differently-example.iam.gserviceaccount.com"
     execution_environment = "EXECUTION_ENVIRONMENT_GEN2"
     timeout               = "3600s"
+    labels = {
+      "differently-installation" = "example"
+      "differently-stack"        = "check"
+      "managed-by"               = "differently"
+    }
     annotations = {
       "differently.dev/chart"   = "check"
       "differently.dev/version" = "1.0.0"
@@ -272,6 +277,11 @@ resource "google_cloud_run_v2_service" "check_router" {
     service_account       = "dfy-app-0123456789ab@differently-example.iam.gserviceaccount.com"
     execution_environment = "EXECUTION_ENVIRONMENT_GEN2"
     timeout               = "3600s"
+    labels = {
+      "differently-installation" = "example"
+      "differently-stack"        = "check"
+      "managed-by"               = "differently"
+    }
     annotations = {
       "differently.dev/chart"   = "check"
       "differently.dev/version" = "1.0.0"
@@ -350,6 +360,11 @@ resource "google_cloud_run_v2_service" "check_web" {
     service_account       = "dfy-app-0123456789ab@differently-example.iam.gserviceaccount.com"
     execution_environment = "EXECUTION_ENVIRONMENT_GEN2"
     timeout               = "3600s"
+    labels = {
+      "differently-installation" = "example"
+      "differently-stack"        = "check"
+      "managed-by"               = "differently"
+    }
     annotations = {
       "differently.dev/chart"   = "check"
       "differently.dev/version" = "1.0.0"
@@ -471,6 +486,11 @@ resource "google_cloud_run_v2_service" "check_worker" {
     service_account       = "dfy-app-0123456789ab@differently-example.iam.gserviceaccount.com"
     execution_environment = "EXECUTION_ENVIRONMENT_GEN2"
     timeout               = "3600s"
+    labels = {
+      "differently-installation" = "example"
+      "differently-stack"        = "check"
+      "managed-by"               = "differently"
+    }
     annotations = {
       "differently.dev/chart"   = "check"
       "differently.dev/version" = "1.0.0"
@@ -569,6 +589,11 @@ resource "google_cloud_run_v2_job" "check_audit" {
   deletion_protection = false
 
   template {
+    labels = {
+      "differently-installation" = "example"
+      "differently-stack"        = "check"
+      "managed-by"               = "differently"
+    }
     annotations = {
       "differently.dev/chart"   = "check"
       "differently.dev/version" = "1.0.0"
@@ -651,6 +676,11 @@ resource "google_cloud_run_v2_job" "check_prune" {
   deletion_protection = false
 
   template {
+    labels = {
+      "differently-installation" = "example"
+      "differently-stack"        = "check"
+      "managed-by"               = "differently"
+    }
     annotations = {
       "differently.dev/chart"   = "check"
       "differently.dev/version" = "1.0.0"
@@ -733,6 +763,11 @@ resource "google_cloud_run_v2_job" "check_sync" {
   deletion_protection = false
 
   template {
+    labels = {
+      "differently-installation" = "example"
+      "differently-stack"        = "check"
+      "managed-by"               = "differently"
+    }
     annotations = {
       "differently.dev/chart"   = "check"
       "differently.dev/version" = "1.0.0"
@@ -821,6 +856,11 @@ resource "google_cloud_run_v2_job" "check_migrate" {
   deletion_protection = false
 
   template {
+    labels = {
+      "differently-installation" = "example"
+      "differently-stack"        = "check"
+      "managed-by"               = "differently"
+    }
     annotations = {
       "differently.dev/chart"   = "check"
       "differently.dev/version" = "1.0.0"

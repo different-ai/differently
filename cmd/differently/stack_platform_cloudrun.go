@@ -1,0 +1,987 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"sigs.k8s.io/yaml"
+
+	"github.com/different-ai/differently/internal/chart"
+	"github.com/different-ai/differently/internal/manifest"
+	"github.com/different-ai/differently/internal/platform"
+	"github.com/different-ai/differently/internal/platform/cloudrun"
+	"github.com/different-ai/differently/internal/tfrun"
+)
+
+// cloudRunPlatform runs a stack on Google Cloud Run in the target's
+// project (docs/stacks/platforms.md). internal/platform/cloudrun writes the
+// OpenTofu or Terraform configuration from the chart as it renders with the
+// stack's values; this plans and applies it through internal/tfrun, with
+// its state in the target's bucket, writes each secret's value with gcloud
+// from a file only the user can read, runs the migration as a Cloud Run job
+// and waits for it, and reads what Cloud Run reports.
+//
+// What is installed is what Cloud Run serves: each revision carries the
+// chart, its version and its source as annotations. The values the release
+// was given, the keys generated in each Secret and the secret versions the
+// services read are kept beside the state, in the release record.
+type cloudRunPlatform struct{}
+
+func (cloudRunPlatform) Name() platform.Name { return platform.CloudRun }
+
+func (cloudRunPlatform) Tools() []string { return []string{"gcloud"} }
+
+// cloudPlace is where on the target's cloud a stack off a cluster runs.
+type cloudPlace struct {
+	Installation string
+	// Target is the target as OpenTofu and the cloud's CLI reach it.
+	Target tfrun.Target
+	// Number is the project's number; Region and Zone are where the stack
+	// runs and where a Filestore share is.
+	Number, Region, Zone string
+}
+
+var (
+	gcpZoneOf   = regexp.MustCompile(`^([a-z]+-[a-z]+[0-9]+)-[a-z]$`)
+	projectNoRE = regexp.MustCompile(`^[0-9]{1,20}$`)
+)
+
+// Locate is the target's project, its number and its region. A location
+// that is a zone is where a Filestore share goes; a region's is its zone b.
+func (cloudRunPlatform) Locate(ctx context.Context, m *manifest.Manifest, name string, s chart.Stack) (stackPlace, error) {
+	if s.Target == "" {
+		return stackPlace{}, fmt.Errorf("Cloud Run runs a stack in a target's Google Cloud project, and stack %s names no target", name)
+	}
+	f, err := infraFromManifest(m)
+	if err != nil {
+		return stackPlace{}, err
+	}
+	var t *infraTarget
+	for i := range f.Targets {
+		if f.Targets[i].Name == s.Target {
+			t = &f.Targets[i]
+		}
+	}
+	if t == nil {
+		return stackPlace{}, fmt.Errorf("target %s is not one of the file's targets", s.Target)
+	}
+	if t.Cloud != "gcp" {
+		return stackPlace{}, fmt.Errorf("target %s is on %s, and Cloud Run is Google Cloud's", t.Name, t.Cloud)
+	}
+	at := &cloudPlace{Installation: m.Installation,
+		Target: tfrun.Target{Name: t.Name, Cloud: t.Cloud, Account: t.Account, Location: t.Location, Identity: t.Identity}}
+	at.Region, at.Zone = t.Location, t.Location+"-b"
+	if z := gcpZoneOf.FindStringSubmatch(t.Location); z != nil {
+		at.Region, at.Zone = z[1], t.Location
+	}
+	out, err := toolRun(ctx, "gcloud", at.gcloud("projects", "describe", t.Account, "--format=value(projectNumber)")...)
+	if err != nil {
+		return stackPlace{}, fmt.Errorf("gcloud could not read the project %s of target %s: %w", t.Account, t.Name, err)
+	}
+	if at.Number = strings.TrimSpace(out); !projectNoRE.MatchString(at.Number) {
+		return stackPlace{}, fmt.Errorf("gcloud gave %q for the number of project %s", at.Number, t.Account)
+	}
+	return stackPlace{Platform: platform.CloudRun, Stack: name, Namespace: stackNamespace(name, s), Target: s.Target, Cloud: at,
+		Where: fmt.Sprintf("target %s (Cloud Run, project %s, %s)", t.Name, t.Account, at.Region)}, nil
+}
+
+// gcloud is args for the target's project and sign-in, which never asks.
+func (c *cloudPlace) gcloud(args ...string) []string {
+	out := append(slices.Clone(args), "--project="+c.Target.Account, "--quiet")
+	if c.Target.Identity != "" {
+		out = append(out, "--account="+c.Target.Identity)
+	}
+	return out
+}
+
+// run is args for a Cloud Run command in the stack's region.
+func (c *cloudPlace) run(args ...string) []string {
+	return c.gcloud(append([]string{"run"}, append(args, "--region="+c.Region)...)...)
+}
+
+// tf is the stack's configuration on Cloud Run: dir's files, its state in
+// the target's bucket.
+func (c *cloudPlace) tf(stack, dir string) tfrun.Config {
+	return tfrun.Config{Installation: c.Installation, Target: c.Target, Key: "stacks/" + stack + "/cloud-run.tfstate", Dir: dir,
+		What: "stack " + stack + " on Cloud Run"}
+}
+
+// record is the address of the stack's release record, beside its state.
+func (c *cloudPlace) record(stack string) string {
+	return "gs://" + tfrun.StateBucket(c.tf(stack, "")) + "/stacks/" + stack + "/cloud-run/release.json"
+}
+
+func cloudRunEngine() *tfrun.Engine {
+	return &tfrun.Engine{Run: infraTerraformRunner, Tool: cliTerraformTool(), Progress: stackProgress}
+}
+
+// cloudRunRecord is what Differently keeps of a stack on Cloud Run that
+// Cloud Run does not: never a secret's value.
+type cloudRunRecord struct {
+	// Values are the chart values the release was last given, flattened.
+	Values map[string]string `json:"values,omitempty"`
+	// Secrets are, by Secret, the keys generated in it, the sandboxes
+	// needs' key IDs and the version of each key's secret.
+	Secrets map[string]cloudRunSecret `json:"secrets,omitempty"`
+	// Registry is the version of the registry password's secret.
+	Registry string `json:"registry,omitempty"`
+}
+
+type cloudRunSecret struct {
+	Made     []string          `json:"made,omitempty"`
+	KeyIDs   string            `json:"keyIDs,omitempty"`
+	Versions map[string]string `json:"versions,omitempty"`
+}
+
+func readCloudRunRecord(ctx context.Context, at stackPlace) (*cloudRunRecord, error) {
+	out, err := toolRun(ctx, "gcloud", at.Cloud.gcloud("storage", "cat", at.Cloud.record(at.Stack))...)
+	if err != nil {
+		if googleNotFound(err) {
+			return &cloudRunRecord{}, nil
+		}
+		return nil, fmt.Errorf("gcloud could not read the release record of stack %s: %w", at.Stack, err)
+	}
+	var r cloudRunRecord
+	if err := json.Unmarshal([]byte(out), &r); err != nil {
+		return nil, fmt.Errorf("%s is not a release record: %w", at.Cloud.record(at.Stack), err)
+	}
+	return &r, nil
+}
+
+func writeCloudRunRecord(ctx context.Context, at stackPlace, r *cloudRunRecord) error {
+	b, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	path, done, err := privateFile(b)
+	if err != nil {
+		return err
+	}
+	defer done()
+	_, err = installExec(ctx, "write the release record of stack "+at.Stack, nil, "gcloud", at.Cloud.gcloud("storage", "cp", path, at.Cloud.record(at.Stack))...)
+	return err
+}
+
+// privateFile writes b to a file only the user can read, for a command
+// that takes a file, and returns it with what removes it.
+func privateFile(b []byte) (string, func(), error) {
+	f, err := os.CreateTemp("", "differently-cloud-run-*")
+	if err != nil {
+		return "", nil, err
+	}
+	done := func() { os.Remove(f.Name()) }
+	if err := f.Chmod(0o600); err != nil {
+		f.Close()
+		done()
+		return "", nil, err
+	}
+	if _, err := f.Write(b); err != nil {
+		f.Close()
+		done()
+		return "", nil, err
+	}
+	if err := f.Close(); err != nil {
+		done()
+		return "", nil, err
+	}
+	return f.Name(), done, nil
+}
+
+// googleNotFound says a gcloud error is Google Cloud saying the thing is not
+// there.
+func googleNotFound(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "NOT_FOUND") || strings.Contains(msg, "not found") || strings.Contains(msg, "No URLs matched") || strings.Contains(msg, "404")
+}
+
+// cloudRunObject is what gcloud's JSON says of a service, a revision or a
+// job: Cloud Run's Knative-style objects.
+type cloudRunObject struct {
+	Metadata struct {
+		Name        string            `json:"name"`
+		Labels      map[string]string `json:"labels"`
+		Annotations map[string]string `json:"annotations"`
+		Created     time.Time         `json:"creationTimestamp"`
+	} `json:"metadata"`
+	Spec struct {
+		Template struct {
+			Metadata struct {
+				Annotations map[string]string `json:"annotations"`
+			} `json:"metadata"`
+		} `json:"template"`
+	} `json:"spec"`
+	Status struct {
+		Conditions []struct {
+			Type, Status, Message string
+		} `json:"conditions"`
+		LatestReady   string `json:"latestReadyRevisionName"`
+		LatestCreated string `json:"latestCreatedRevisionName"`
+		Traffic       []struct {
+			Revision string `json:"revisionName"`
+			Percent  int    `json:"percent"`
+		} `json:"traffic"`
+		Succeeded int `json:"succeededCount"`
+		Failed    int `json:"failedCount"`
+	} `json:"status"`
+}
+
+func (o cloudRunObject) ready() (bool, string) {
+	for _, c := range o.Status.Conditions {
+		if c.Type == "Ready" || c.Type == "Completed" {
+			return c.Status == "True", c.Message
+		}
+	}
+	return false, "Cloud Run reports no Ready condition"
+}
+
+// serving is the revision a service sends its requests to, "" when it
+// splits them.
+func (o cloudRunObject) serving() string {
+	for _, t := range o.Status.Traffic {
+		if t.Percent == 100 {
+			return t.Revision
+		}
+	}
+	return ""
+}
+
+// cloudRunList lists the stack's services, revisions or jobs.
+func cloudRunList(ctx context.Context, at stackPlace, what string) ([]cloudRunObject, error) {
+	out, err := toolRun(ctx, "gcloud", at.Cloud.run(what, "list", "--filter=metadata.labels."+cloudrun.StackLabel+"="+at.Stack, "--format=json")...)
+	if err != nil {
+		return nil, fmt.Errorf("gcloud could not list the %s of stack %s: %w", what, at.Stack, err)
+	}
+	var all []cloudRunObject
+	if err := json.Unmarshal([]byte(out), &all); err != nil {
+		return nil, fmt.Errorf("gcloud run %s list: %w", what, err)
+	}
+	var mine []cloudRunObject
+	for _, o := range all {
+		if o.Metadata.Labels[cloudrun.InstallationLabel] == at.Cloud.Installation {
+			mine = append(mine, o)
+		}
+	}
+	sort.Slice(mine, func(i, j int) bool { return mine[i].Metadata.Name < mine[j].Metadata.Name })
+	return mine, nil
+}
+
+// Installed is what the stack's services serve, as their revisions'
+// annotations say: the version of the revision each serves, and the
+// version of the one each last made. A stack of jobs alone is its jobs'.
+func (cloudRunPlatform) Installed(ctx context.Context, at stackPlace, _ string) (*installedRelease, error) {
+	services, err := cloudRunList(ctx, at, "services")
+	if err != nil {
+		return nil, err
+	}
+	if len(services) == 0 {
+		jobs, err := cloudRunList(ctx, at, "jobs")
+		if err != nil || len(jobs) == 0 {
+			return nil, err
+		}
+		a := jobs[0].Spec.Template.Metadata.Annotations
+		return &installedRelease{version: a[cloudrun.VersionAnnotation], status: "deployed", attempt: a[cloudrun.VersionAnnotation], source: a[cloudrun.SourceAnnotation]}, nil
+	}
+	revisions, err := cloudRunList(ctx, at, "revisions")
+	if err != nil {
+		return nil, err
+	}
+	byName := map[string]cloudRunObject{}
+	for _, r := range revisions {
+		byName[r.Metadata.Name] = r
+	}
+	rel := &installedRelease{status: "deployed"}
+	for i, s := range services {
+		serving, latest := byName[s.serving()], byName[s.Status.LatestCreated]
+		version := serving.Metadata.Annotations[cloudrun.VersionAnnotation]
+		if i == 0 {
+			rel.version, rel.source = version, serving.Metadata.Annotations[cloudrun.SourceAnnotation]
+			rel.attempt = latest.Metadata.Annotations[cloudrun.VersionAnnotation]
+		}
+		if version != rel.version || s.serving() != s.Status.LatestCreated || s.Status.LatestReady != s.Status.LatestCreated {
+			// The last revision made is not the one serving: the update
+			// stopped, or was rolled back.
+			rel.status = "failed"
+		}
+	}
+	return rel, nil
+}
+
+// cloudRunStack is what Cloud Run and Secret Manager have of one stack, for
+// the shared half of Diff.
+type cloudRunStack struct {
+	w      *stackWork
+	at     stackPlace
+	record *cloudRunRecord
+}
+
+func (c cloudRunStack) release(ctx context.Context) (*installedRelease, error) {
+	return cloudRunPlatform{}.Installed(ctx, c.at, c.w.chartName)
+}
+
+func (c cloudRunStack) values(context.Context) (map[string]string, error) {
+	if c.record.Values == nil {
+		return map[string]string{}, nil
+	}
+	return c.record.Values, nil
+}
+
+// secret reads each key of one of the stack's Secrets from its secret.
+// The values stay in memory: they are compared, never printed.
+func (c cloudRunStack) secret(ctx context.Context, name string) (map[string][]byte, map[string]string, error) {
+	var keys []string
+	for _, s := range c.w.dep.AllSecrets() {
+		if s.Name == name {
+			for _, k := range s.Keys {
+				keys = append(keys, k.Key)
+			}
+		}
+	}
+	var data map[string][]byte
+	for _, key := range keys {
+		value, ok, err := readSecretVersion(ctx, c.at, cloudrun.SecretID(c.at.Stack, name, key), "latest")
+		if err != nil {
+			return nil, nil, err
+		}
+		if !ok {
+			continue
+		}
+		if data == nil {
+			data = map[string][]byte{}
+		}
+		data[key] = value
+	}
+	r := c.record.Secrets[name]
+	notes := map[string]string{madeAnnotation: strings.Join(r.Made, ",")}
+	if r.KeyIDs != "" {
+		notes[sandboxKeysAnnotation] = r.KeyIDs
+	}
+	return data, notes, nil
+}
+
+func (c cloudRunStack) unfinished(r *installedRelease) error {
+	return fmt.Errorf("Cloud Run says the update to %s has not finished. gcloud run services list --project=%s --region=%s shows where it is", r.attempt, c.at.Cloud.Target.Account, c.at.Cloud.Region)
+}
+
+func (c cloudRunStack) restore(secret string) string {
+	return fmt.Sprintf("Put the old value back as a new version of its secret in Secret Manager (gcloud secrets list --project=%s --filter=name:%s-%s shows them); an older version may still be there. If that data is gone for good, set a value of your own for the key, or remove the stack and apply for a new installation",
+		c.at.Cloud.Target.Account, c.at.Stack, secret)
+}
+
+// readSecretVersion reads one version of a secret; ok is false when the
+// secret or the version is not there.
+func readSecretVersion(ctx context.Context, at stackPlace, id, version string) ([]byte, bool, error) {
+	out, err := toolRun(ctx, "gcloud", at.Cloud.gcloud("secrets", "versions", "access", version, "--secret="+id)...)
+	if err != nil {
+		if googleNotFound(err) {
+			return nil, false, nil
+		}
+		return nil, false, fmt.Errorf("gcloud could not read the secret %s: %w", id, err)
+	}
+	return []byte(out), true, nil
+}
+
+// cloudRunIdentity is the stack identity's email: the Google service
+// account internal/needs makes for each stack and names the same way, which
+// every service and job runs as.
+var cloudRunIdentity = func(ctx context.Context, w *stackWork) (string, error) {
+	sum := sha256.Sum256([]byte(w.m.Installation + "/" + w.stack.Target + "/" + w.name))
+	email := "dfy-app-" + hex.EncodeToString(sum[:])[:12] + "@" + w.at.Cloud.Target.Account + ".iam.gserviceaccount.com"
+	return email, nil
+}
+
+// cloudRunNetwork is the network and subnet Direct VPC egress uses: the
+// target's, as the needs read it.
+var cloudRunNetwork = func(ctx context.Context, w *stackWork) (network, subnet string, err error) {
+	f, err := infraFromManifest(w.m)
+	if err != nil {
+		return "", "", err
+	}
+	for _, t := range f.Targets {
+		if t.Name != w.stack.Target {
+			continue
+		}
+		n, _, err := clusterNetwork(ctx, f, t, w.file)
+		if err != nil {
+			return "", "", err
+		}
+		if n.ID == "" || len(n.PrivateSubnets) == 0 {
+			return "", "", fmt.Errorf("target %s has no network recorded for Direct VPC egress: run differently cloud apply", t.Name)
+		}
+		return n.ID, n.PrivateSubnets[0], nil
+	}
+	return "", "", fmt.Errorf("target %s is not one of the file's targets", w.stack.Target)
+}
+
+// stackRender renders the chart with the stack's values, as Helm would
+// install it: the release is the stack's name, in its namespace.
+var stackRender = func(release, namespace string) chart.Renderer { return chart.HelmAs(release, namespace) }
+
+// cloudRunRecipe renders the chart with the stack's values and the needs'
+// connections, and translates it. versions are the secret versions the
+// services read; with none they read the latest.
+func cloudRunRecipe(ctx context.Context, w *stackWork, connections map[string]chart.Connection, record *cloudRunRecord) (*cloudrun.Recipe, cloudrun.Settings, []byte, error) {
+	values, err := w.dep.HelmValues(connections)
+	if err != nil {
+		return nil, cloudrun.Settings{}, nil, err
+	}
+	for _, f := range w.files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return nil, cloudrun.Settings{}, nil, err
+		}
+		var more map[string]any
+		if err := yaml.Unmarshal(b, &more); err != nil {
+			return nil, cloudrun.Settings{}, nil, fmt.Errorf("%s: %w", f, err)
+		}
+		mergeValues(values, more)
+	}
+	rendered, err := stackRender(w.name, w.dep.Namespace)(ctx, w.chartDir, values)
+	if err != nil {
+		return nil, cloudrun.Settings{}, nil, fmt.Errorf("helm could not render the chart %s %s with the stack's values: %s", w.chartName, w.chartVersion, firstLine(err.Error()))
+	}
+	form, err := chart.PortableOf(rendered, w.dep.Namespace)
+	if err != nil {
+		return nil, cloudrun.Settings{}, nil, err
+	}
+	c := w.at.Cloud
+	s := cloudrun.Settings{Installation: c.Installation, Target: c.Target.Name, Stack: w.name, Project: c.Target.Account, ProjectNumber: c.Number,
+		Region: c.Region, Zone: c.Zone, Chart: w.chartName, Version: w.chartVersion, BackupDays: cloudrun.DefaultBackupDays,
+		SecretKeys: map[string][]string{}, SecretVersions: map[string]string{}}
+	if strings.HasPrefix(w.stack.Release, "oci://") {
+		s.Source = w.stack.Release
+	}
+	if s.Network, s.Subnet, err = cloudRunNetwork(ctx, w); err != nil {
+		return nil, s, nil, err
+	}
+	if s.Identity, err = cloudRunIdentity(ctx, w); err != nil {
+		return nil, s, nil, err
+	}
+	if w.stack.Registry != nil {
+		s.Registry = &cloudrun.Registry{Host: w.stack.RegistryHost()}
+		if _, user, _, err := registrySignIn(w.stack); err == nil {
+			s.Registry.Username = user
+		}
+	}
+	for _, secret := range w.dep.AllSecrets() {
+		for _, k := range secret.Keys {
+			s.SecretKeys[secret.Name] = append(s.SecretKeys[secret.Name], k.Key)
+		}
+	}
+	for name, sr := range record.Secrets {
+		for key, v := range sr.Versions {
+			s.SecretVersions[cloudrun.SecretID(w.name, name, key)] = v
+		}
+	}
+	if record.Registry != "" {
+		s.SecretVersions[cloudrun.RegistrySecret(w.name)] = record.Registry
+	}
+	r, err := cloudrun.Translate(form, s)
+	return r, s, rendered, err
+}
+
+// writeCloudRunFiles writes main.tf and backend.hcl where the stack's
+// configuration is planned: the setup file's cache.
+func writeCloudRunFiles(w *stackWork, main []byte) (tfrun.Config, error) {
+	cache, err := manifest.CacheDir(w.file)
+	if err != nil {
+		return tfrun.Config{}, err
+	}
+	cfg := w.at.Cloud.tf(w.name, filepath.Join(cache, "stacks", w.stack.Target, w.name, "cloud-run"))
+	return cfg, writeTFFiles(cfg, main)
+}
+
+func writeTFFiles(cfg tfrun.Config, main []byte) error {
+	backend, err := tfrun.Backend(cfg)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(cfg.Dir, 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(cfg.Dir, tfrun.BackendFile), backend, 0o600); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(cfg.Dir, tfrun.MainFile), main, 0o600)
+}
+
+// cloudRunConnections are the connections Diff renders the chart with:
+// each need's as far as it can be read without changing anything, and a
+// stand-in, never a secret, for one that does not exist yet.
+func cloudRunConnections(ctx context.Context, w *stackWork) (map[string]chart.Connection, error) {
+	out := map[string]chart.Connection{}
+	for _, n := range w.dep.Needs {
+		host := strings.ToLower(n.Name) + ".differently.invalid"
+		word := "differently-" + strings.ToLower(n.Name)
+		out[n.Name] = chart.Connection{URL: "https://" + host, Host: host, Port: 443, Database: word, Username: word, TLS: true,
+			Key: word, Organization: word, Project: word, Template: word, Endpoint: "https://" + host, Bucket: word, Region: "differently-region", PathStyle: true}
+		if n.How == chart.Existing {
+			c, err := existingConnection(n)
+			if err != nil {
+				return nil, err
+			}
+			out[n.Name] = c
+		}
+	}
+	if w.needs.exists() {
+		managed, err := w.needs.connections(ctx, wantsCertificate(w.dep))
+		if err != nil {
+			return nil, fmt.Errorf("needs: %w", err)
+		}
+		for role, c := range managed {
+			out[role] = c
+		}
+	}
+	return out, nil
+}
+
+// Diff is the shared half with what Cloud Run has of the stack, then what
+// OpenTofu or Terraform would change in the project.
+func (cloudRunPlatform) Diff(ctx context.Context, w *stackWork) ([]string, error) {
+	for _, n := range w.dep.Needs {
+		if n.How == chart.Container {
+			return nil, fmt.Errorf("needs.%s: a container need runs in a cluster, and a stack on Cloud Run has none. Give it provider: managed, or existing: with one you run", n.Name)
+		}
+	}
+	needLines, err := w.diffNeeds(ctx)
+	if err != nil {
+		return nil, err
+	}
+	record, err := readCloudRunRecord(ctx, w.at)
+	if err != nil {
+		return nil, err
+	}
+	connections, err := cloudRunConnections(ctx, w)
+	if err != nil {
+		return nil, err
+	}
+	recipe, _, _, err := cloudRunRecipe(ctx, w, connections, record)
+	if err != nil {
+		return nil, err
+	}
+	lines, err := w.diffInstalled(ctx, cloudRunStack{w: w, at: w.at, record: record}, needLines)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := writeCloudRunFiles(w, recipe.Main)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := cloudRunEngine().Plan(ctx, cfg, tfrun.PlanOptions{})
+	if err != nil {
+		return nil, err
+	}
+	lines = append(lines, cloudRunPlanLines(plan)...)
+	for _, n := range recipe.Notes {
+		lines = append(lines, "note: "+n)
+	}
+	if len(recipe.Hosts) > 0 && w.installed == "" {
+		lines = append(lines, fmt.Sprintf("addresses: %s, through one load balancer; apply prints the DNS records to make", strings.Join(recipe.Hosts, ", ")))
+	}
+	return lines, nil
+}
+
+// cloudRunPlanLines say what the plan creates, changes and destroys in the
+// project, by resource.
+func cloudRunPlanLines(plan tfrun.Plan) []string {
+	var lines []string
+	for _, c := range plan.Changes {
+		switch c.Action {
+		case tfrun.ActionCreate:
+			lines = append(lines, "cloud run: create "+c.Address)
+		case tfrun.ActionChange:
+			lines = append(lines, fmt.Sprintf("cloud run: change %s (%s)", c.Address, strings.Join(c.Changed(), ", ")))
+		case tfrun.ActionReplace:
+			lines = append(lines, "cloud run: replace "+c.Address)
+		case tfrun.ActionDestroy:
+			lines = append(lines, "cloud run: destroy "+c.Address)
+		}
+	}
+	return lines
+}
+
+// Apply writes the stack's Secrets as secrets, then rolls out: everything
+// but the services on the new version, the migration run and waited for,
+// then the services.
+func (p cloudRunPlatform) Apply(ctx context.Context, w *stackWork) error {
+	say := func(format string, a ...any) { fmt.Fprintf(stackProgress, "  "+format+"\n", a...) }
+	record, err := readCloudRunRecord(ctx, w.at)
+	if err != nil {
+		return err
+	}
+	if record.Secrets == nil {
+		record.Secrets = map[string]cloudRunSecret{}
+	}
+	connections, secrets, _, snapshots, err := w.applySecrets(ctx, cloudRunStack{w: w, at: w.at, record: record}, say)
+	if err != nil {
+		return err
+	}
+	recipe, settings, rendered, err := cloudRunRecipe(ctx, w, connections, record)
+	if err != nil {
+		return err
+	}
+	engine := cloudRunEngine()
+	cfg, err := writeCloudRunFiles(w, recipe.Main)
+	if err != nil {
+		return err
+	}
+	apply := func(ctx context.Context, what string, targets []string) error {
+		plan, err := engine.Plan(ctx, cfg, tfrun.PlanOptions{CreateState: true, Targets: targets})
+		if err != nil {
+			return err
+		}
+		if !plan.Empty() {
+			say("Applying %s (%d changes)", what, len(plan.Changes))
+		}
+		return engine.Apply(ctx, cfg, plan)
+	}
+	c := w.at.Cloud
+	return stackRollout{
+		Resources: func(ctx context.Context) error {
+			say("Turning on %s in project %s", strings.Join(recipe.APIs, ", "), c.Target.Account)
+			if _, err := installExec(ctx, "turn on the APIs Cloud Run uses", nil, "gcloud", c.gcloud(append([]string{"services", "enable"}, recipe.APIs...)...)...); err != nil {
+				return err
+			}
+			if err := apply(ctx, "the secrets", recipe.SecretTargets); err != nil {
+				return err
+			}
+			if err := writeCloudRunSecrets(ctx, w, recipe, secrets, rendered, record, say); err != nil {
+				return err
+			}
+			if err := writeCloudRunRecord(ctx, w.at, record); err != nil {
+				return err
+			}
+			// The services keep the revision they serve: only the rest is
+			// applied, with the secrets' new versions.
+			for name, sr := range record.Secrets {
+				for key, v := range sr.Versions {
+					settings.SecretVersions[cloudrun.SecretID(w.name, name, key)] = v
+				}
+			}
+			if record.Registry != "" {
+				settings.SecretVersions[cloudrun.RegistrySecret(w.name)] = record.Registry
+			}
+			form, err := chart.PortableOf(rendered, w.dep.Namespace)
+			if err != nil {
+				return err
+			}
+			if recipe, err = cloudrun.Translate(form, settings); err != nil {
+				return err
+			}
+			if err := writeTFFiles(cfg, recipe.Main); err != nil {
+				return err
+			}
+			return apply(ctx, "the jobs, schedules, storage and load balancer", recipe.ResourceTargets)
+		},
+		Migrate: func(ctx context.Context) error {
+			for _, j := range recipe.Jobs {
+				if j.Migration {
+					return runCloudRunMigration(ctx, w, j.Name, snapshots, say)
+				}
+			}
+			return nil
+		},
+		Services: func(ctx context.Context) error {
+			if err := apply(ctx, "the services", nil); err != nil {
+				return fmt.Errorf("%w. The services that did not change still serve %s: gcloud run services list --project=%s --region=%s shows them%s",
+					err, cmpOr(w.installed, "nothing yet"), c.Target.Account, c.Region, snapshots)
+			}
+			h, err := p.Health(ctx, w.at)
+			if err != nil {
+				return err
+			}
+			if down := h.Down(); len(down) > 0 {
+				return fmt.Errorf("%s not ready after the update%s", strings.Join(down, ", "), snapshots)
+			}
+			values, _, err := w.staticValues()
+			if err != nil {
+				return err
+			}
+			record.Values = values
+			if err := writeCloudRunRecord(ctx, w.at, record); err != nil {
+				return err
+			}
+			if len(recipe.Hosts) > 0 {
+				outputs, err := engine.Outputs(ctx, cfg)
+				if err != nil {
+					return err
+				}
+				var address string
+				_ = json.Unmarshal(outputs["address"], &address)
+				if address != "" {
+					say("Reached through the load balancer at %s. Make these DNS records; the certificate is issued once they point there:", address)
+					for _, r := range recipe.Records(address) {
+						say("  %s", r)
+					}
+				}
+			}
+			return nil
+		},
+	}.run(ctx)
+}
+
+func cmpOr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+// writeCloudRunSecrets writes each secret's value as a new version when it
+// differs from the latest, from a file only the user can read, and records
+// the version the services read. Values never reach an argument, the
+// state or the progress.
+func writeCloudRunSecrets(ctx context.Context, w *stackWork, recipe *cloudrun.Recipe, secrets []stackSecret, rendered []byte, record *cloudRunRecord, say func(string, ...any)) error {
+	ours := map[string]stackSecret{}
+	for _, s := range secrets {
+		ours[s.name] = s
+		sr := record.Secrets[s.name]
+		sr.Made, sr.KeyIDs = s.made, s.keyIDs
+		record.Secrets[s.name] = sr
+	}
+	charts := renderedSecrets(rendered)
+	var written []string
+	for _, s := range recipe.Secrets {
+		var value []byte
+		switch {
+		case s.Registry != "":
+			_, _, password, err := registrySignIn(w.stack)
+			if err != nil {
+				return err
+			}
+			value = []byte(password)
+		case ours[s.Secret].data != nil:
+			v, ok := ours[s.Secret].data[s.Key]
+			if !ok {
+				return fmt.Errorf("the Secret %s holds no key %s, which the chart reads", s.Secret, s.Key)
+			}
+			value = v
+		default:
+			v, ok := charts[s.Secret][s.Key]
+			if !ok {
+				return fmt.Errorf("the chart reads the key %s of the Secret %s, which neither the stack nor the chart gives", s.Key, s.Secret)
+			}
+			value = v
+		}
+		version, changed, err := writeSecretVersion(ctx, w.at, s.ID, value)
+		if err != nil {
+			return err
+		}
+		if changed {
+			written = append(written, s.ID)
+		}
+		if s.Registry != "" {
+			record.Registry = version
+			continue
+		}
+		sr := record.Secrets[s.Secret]
+		if sr.Versions == nil {
+			sr.Versions = map[string]string{}
+		}
+		sr.Versions[s.Key] = version
+		record.Secrets[s.Secret] = sr
+	}
+	if len(written) > 0 {
+		say("Wrote new versions of %s", strings.Join(written, ", "))
+	}
+	return nil
+}
+
+var secretVersionRE = regexp.MustCompile(`/versions/([0-9]+)`)
+
+// writeSecretVersion makes value the secret's latest version, unless it is
+// already, and returns the version.
+func writeSecretVersion(ctx context.Context, at stackPlace, id string, value []byte) (string, bool, error) {
+	now, ok, err := readSecretVersion(ctx, at, id, "latest")
+	if err != nil {
+		return "", false, err
+	}
+	if ok && string(now) == string(value) {
+		out, err := toolRun(ctx, "gcloud", at.Cloud.gcloud("secrets", "versions", "describe", "latest", "--secret="+id, "--format=value(name)")...)
+		if err != nil {
+			return "", false, fmt.Errorf("gcloud could not read the latest version of the secret %s: %w", id, err)
+		}
+		if m := secretVersionRE.FindStringSubmatch(out); m != nil {
+			return m[1], false, nil
+		}
+		return "", false, fmt.Errorf("gcloud gave %q for the latest version of the secret %s", strings.TrimSpace(out), id)
+	}
+	path, done, err := privateFile(value)
+	if err != nil {
+		return "", false, err
+	}
+	defer done()
+	out, err := installExec(ctx, "write the secret "+id, nil, "gcloud", at.Cloud.gcloud("secrets", "versions", "add", id, "--data-file="+path, "--format=value(name)")...)
+	if err != nil {
+		return "", false, err
+	}
+	m := secretVersionRE.FindStringSubmatch(string(out))
+	if m == nil {
+		return "", false, fmt.Errorf("gcloud wrote the secret %s and named no version", id)
+	}
+	return m[1], true, nil
+}
+
+// renderedSecrets are the values of the Secrets the chart renders itself,
+// by name and key. They stay in memory.
+func renderedSecrets(rendered []byte) map[string]map[string][]byte {
+	out := map[string]map[string][]byte{}
+	for _, doc := range strings.Split("\n"+string(rendered), "\n---") {
+		var o struct {
+			Kind       string                `json:"kind"`
+			Metadata   struct{ Name string } `json:"metadata"`
+			Data       map[string]string     `json:"data"`
+			StringData map[string]string     `json:"stringData"`
+		}
+		if yaml.Unmarshal([]byte(doc), &o) != nil || o.Kind != "Secret" {
+			continue
+		}
+		data := map[string][]byte{}
+		for k, v := range o.Data {
+			if b, err := base64.StdEncoding.DecodeString(v); err == nil {
+				data[k] = b
+			}
+		}
+		for k, v := range o.StringData {
+			data[k] = []byte(v)
+		}
+		out[o.Metadata.Name] = data
+	}
+	return out
+}
+
+// runCloudRunMigration runs the migration job, waits for it and checks it
+// succeeded. The services have not changed yet, so on failure the old
+// version still serves.
+func runCloudRunMigration(ctx context.Context, w *stackWork, job, snapshots string, say func(string, ...any)) error {
+	c := w.at.Cloud
+	say("Running the migration %s and waiting for it", job)
+	logs := fmt.Sprintf("gcloud run jobs executions list --job=%s --project=%s --region=%s shows it, with its logs", job, c.Target.Account, c.Region)
+	old := "nothing is serving yet"
+	if w.installed != "" {
+		old = w.installed + " still serves"
+	}
+	if _, err := installExec(ctx, "the migration "+job, nil, "gcloud", c.run("jobs", "execute", job, "--wait")...); err != nil {
+		return fmt.Errorf("%w. The services were not changed: %s. %s%s", err, old, logs, snapshots)
+	}
+	out, err := toolRun(ctx, "gcloud", c.run("jobs", "executions", "list", "--job="+job, "--limit=1", "--sort-by=~metadata.creationTimestamp", "--format=json")...)
+	if err != nil {
+		return fmt.Errorf("gcloud could not read how the migration %s ended: %w. The services were not changed", job, err)
+	}
+	var runs []cloudRunObject
+	if err := json.Unmarshal([]byte(out), &runs); err != nil || len(runs) == 0 {
+		return fmt.Errorf("gcloud gave no execution of the migration %s. The services were not changed", job)
+	}
+	if ok, why := runs[0].ready(); !ok || runs[0].Status.Succeeded < 1 {
+		return fmt.Errorf("the migration %s did not succeed (%s). The services were not changed: %s. %s%s", job, cmpOr(why, "no task succeeded"), old, logs, snapshots)
+	}
+	return nil
+}
+
+// Health is whether each of the stack's services is ready, as Cloud Run
+// reports it: one ready means its latest revision serves and answers.
+func (cloudRunPlatform) Health(ctx context.Context, at stackPlace) (stackHealth, error) {
+	services, err := cloudRunList(ctx, at, "services")
+	if err != nil {
+		return stackHealth{}, err
+	}
+	var h stackHealth
+	for _, s := range services {
+		ready := 0
+		if ok, _ := s.ready(); ok {
+			ready = 1
+		}
+		h.Services = append(h.Services, serviceHealth{Name: "service/" + s.Metadata.Name, Ready: ready, Desired: 1})
+	}
+	return h, nil
+}
+
+// Rollback sends each service's requests to the revision it served before
+// the last update. Nothing changes unless every service has one. The jobs
+// and schedules keep the new version until the next apply.
+func (cloudRunPlatform) Rollback(ctx context.Context, at stackPlace) error {
+	services, err := cloudRunList(ctx, at, "services")
+	if err != nil {
+		return err
+	}
+	revisions, err := cloudRunList(ctx, at, "revisions")
+	if err != nil {
+		return err
+	}
+	type move struct{ service, to string }
+	var moves []move
+	for _, s := range services {
+		current := s.serving()
+		var mine []cloudRunObject
+		for _, r := range revisions {
+			if r.Metadata.Labels["serving.knative.dev/service"] == s.Metadata.Name {
+				mine = append(mine, r)
+			}
+		}
+		sort.Slice(mine, func(i, j int) bool { return mine[i].Metadata.Created.After(mine[j].Metadata.Created) })
+		var at time.Time
+		for _, r := range mine {
+			if r.Metadata.Name == current {
+				at = r.Metadata.Created
+			}
+		}
+		previous := ""
+		for _, r := range mine {
+			if ok, _ := r.ready(); ok && r.Metadata.Created.Before(at) {
+				previous = r.Metadata.Name
+				break
+			}
+		}
+		if previous == "" {
+			return fmt.Errorf("service %s has no revision before %s to go back to; nothing was changed", s.Metadata.Name, current)
+		}
+		moves = append(moves, move{s.Metadata.Name, previous})
+	}
+	for _, m := range moves {
+		if _, err := installExec(ctx, "send service "+m.service+" back to "+m.to, nil, "gcloud", at.Cloud.run("services", "update-traffic", m.service, "--to-revisions="+m.to+"=100")...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Remove destroys what the stack made on Cloud Run, from its state. Its
+// secrets and its backup vault leave the state and stay, and the needs,
+// in a state of their own, are left alone.
+func (cloudRunPlatform) Remove(ctx context.Context, at stackPlace) error {
+	dir, err := os.MkdirTemp("", "differently-cloud-run-remove-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	c := at.Cloud
+	cfg := c.tf(at.Stack, dir)
+	if err := writeTFFiles(cfg, cloudrun.Empty(cloudrun.Settings{Installation: c.Installation, Target: c.Target.Name, Stack: at.Stack, Project: c.Target.Account, Region: c.Region})); err != nil {
+		return err
+	}
+	engine := cloudRunEngine()
+	plan, err := engine.Plan(ctx, cfg, tfrun.PlanOptions{})
+	if err != nil {
+		return err
+	}
+	if plan.NewStateBucket != "" {
+		return nil // nothing of the stack was ever applied
+	}
+	for _, ch := range plan.Changes {
+		if ch.Action != tfrun.ActionDestroy {
+			return errors.New("removing the stack would " + ch.Action + " " + ch.Address + ", not only destroy: nothing was changed")
+		}
+	}
+	return engine.Apply(ctx, cfg, plan)
+}

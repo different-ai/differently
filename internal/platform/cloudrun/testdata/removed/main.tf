@@ -37,6 +37,25 @@ output "differently_tool" {
   value = var.differently_tool
 }
 
+# The secrets stay: a new installation of the stack reads the same data with
+# them.
+removed {
+  from = google_secret_manager_secret.key
+
+  lifecycle {
+    destroy = false
+  }
+}
+
+# So does the registry's password.
+removed {
+  from = google_secret_manager_secret.registry
+
+  lifecycle {
+    destroy = false
+  }
+}
+
 # The backups stay until they expire; the vault is left, not destroyed.
 removed {
   from = google_backup_dr_backup_vault.files

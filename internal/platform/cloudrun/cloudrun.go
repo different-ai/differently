@@ -580,7 +580,7 @@ func (t *translation) secret(name, key string) string {
 	if id, ok := t.secretIDs[k]; ok {
 		return id
 	}
-	id := secretID(t.s.Stack, name, key)
+	id := SecretID(t.s.Stack, name, key)
 	t.secretIDs[k] = id
 	t.r.Secrets = append(t.r.Secrets, Secret{ID: id, Secret: name, Key: key})
 	t.apis["secretmanager.googleapis.com"] = true

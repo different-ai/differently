@@ -1,0 +1,595 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/different-ai/differently/internal/platform"
+	"github.com/different-ai/differently/internal/tfrun"
+)
+
+// fakeGoogle is a Google Cloud project kept in memory: what gcloud and
+// OpenTofu answer for a stack on Cloud Run. Nothing reaches a cloud.
+type fakeGoogle struct {
+	t  *testing.T
+	mu sync.Mutex
+	// ran is every gcloud and tofu command, in order.
+	ran []string
+	// steps are what changed the project, in order: "apply secrets",
+	// "secret ID", "record", "apply resources", "migration NAME", "apply
+	// services", "traffic NAME REV", "remove".
+	steps []string
+	// secrets are each secret's versions, by ID.
+	secrets map[string][]string
+	// modes are the modes of the files values were read from.
+	modes  []os.FileMode
+	record string
+	bucket bool
+	// applied is the last main.tf applied in full.
+	applied   string
+	services  map[string]*fakeRunService
+	jobs      map[string]string // job → version
+	revisions []fakeRevision
+	// failMigration makes the next migration fail; notReady makes every
+	// service report it is not ready.
+	failMigration, notReady bool
+	lastRun                 string // "succeeded" or "failed"
+	now                     time.Time
+}
+
+type fakeRunService struct{ serving, latest string }
+
+type fakeRevision struct {
+	name, service, version string
+	created                time.Time
+}
+
+const cloudRunTestNetwork = "projects/acme-prod/global/networks/differently"
+
+func newFakeGoogle(t *testing.T) *fakeGoogle {
+	t.Helper()
+	g := &fakeGoogle{t: t, secrets: map[string][]string{}, services: map[string]*fakeRunService{}, jobs: map[string]string{},
+		now: time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)}
+	oldRun, oldExec, oldTF, oldNet, oldProgress := toolRun, runInstallCommand, infraTerraformRunner, cloudRunNetwork, stackProgress
+	t.Cleanup(func() {
+		toolRun, runInstallCommand, infraTerraformRunner, cloudRunNetwork, stackProgress = oldRun, oldExec, oldTF, oldNet, oldProgress
+	})
+	toolRun = func(_ context.Context, name string, args ...string) (string, error) { return g.read(name, args) }
+	runInstallCommand = func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
+		out, err := g.change(name, args)
+		return []byte(out), err
+	}
+	infraTerraformRunner = fakeTofu{g}
+	cloudRunNetwork = func(context.Context, *stackWork) (string, string, error) {
+		return cloudRunTestNetwork, "projects/acme-prod/regions/us-central1/subnetworks/differently", nil
+	}
+	return g
+}
+
+func arg(args []string, prefix string) string {
+	for _, a := range args {
+		if v, ok := strings.CutPrefix(a, prefix); ok {
+			return v
+		}
+	}
+	return ""
+}
+
+func (g *fakeGoogle) read(name string, args []string) (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	command := name + " " + strings.Join(args, " ")
+	g.ran = append(g.ran, command)
+	if name != "gcloud" {
+		return "", fmt.Errorf("unexpected %s", command)
+	}
+	switch {
+	case strings.HasPrefix(command, "gcloud projects describe acme-prod"):
+		return "123456789012\n", nil
+	case strings.HasPrefix(command, "gcloud storage cat "):
+		if g.record == "" {
+			return "", errors.New("ERROR: (gcloud.storage.cat) The following URLs matched no objects or files: No URLs matched")
+		}
+		return g.record, nil
+	case strings.HasPrefix(command, "gcloud secrets versions access latest"):
+		v := g.secrets[arg(args, "--secret=")]
+		if len(v) == 0 {
+			return "", errors.New("ERROR: (gcloud.secrets.versions.access) NOT_FOUND: Secret Version [latest] not found.")
+		}
+		return v[len(v)-1], nil
+	case strings.HasPrefix(command, "gcloud secrets versions describe latest"):
+		id := arg(args, "--secret=")
+		return fmt.Sprintf("projects/123456789012/secrets/%s/versions/%d\n", id, len(g.secrets[id])), nil
+	case strings.HasPrefix(command, "gcloud run services list"):
+		return g.listServices(), nil
+	case strings.HasPrefix(command, "gcloud run revisions list"):
+		return g.listRevisions(), nil
+	case strings.HasPrefix(command, "gcloud run jobs list"):
+		var out []map[string]any
+		for _, name := range sortedKeysOf(g.jobs) {
+			out = append(out, map[string]any{"metadata": map[string]any{"name": name, "labels": g.labels()},
+				"spec": map[string]any{"template": map[string]any{"metadata": map[string]any{"annotations": map[string]string{"differently.dev/version": g.jobs[name]}}}}})
+		}
+		b, _ := json.Marshal(out)
+		return string(b), nil
+	case strings.HasPrefix(command, "gcloud run jobs executions list"):
+		if g.lastRun == "succeeded" {
+			return `[{"status":{"succeededCount":1,"conditions":[{"type":"Completed","status":"True"}]}}]`, nil
+		}
+		return `[{"status":{"failedCount":1,"conditions":[{"type":"Completed","status":"False","message":"Task migrate-0 failed with exit code 1"}]}}]`, nil
+	}
+	return "", fmt.Errorf("unexpected %s", command)
+}
+
+func (g *fakeGoogle) labels() map[string]string {
+	return map[string]string{"differently-stack": "notes", "differently-installation": "acme", "managed-by": "differently"}
+}
+
+func (g *fakeGoogle) listServices() string {
+	var out []map[string]any
+	for _, name := range sortedKeysOf(g.services) {
+		s := g.services[name]
+		ready := "True"
+		if g.notReady {
+			ready = "False"
+		}
+		out = append(out, map[string]any{
+			"metadata": map[string]any{"name": name, "labels": g.labels()},
+			"status": map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": ready}},
+				"latestReadyRevisionName": s.latest, "latestCreatedRevisionName": s.latest,
+				"traffic": []map[string]any{{"revisionName": s.serving, "percent": 100}}},
+		})
+	}
+	b, _ := json.Marshal(out)
+	return string(b)
+}
+
+func (g *fakeGoogle) listRevisions() string {
+	var out []map[string]any
+	for _, r := range g.revisions {
+		labels := g.labels()
+		labels["serving.knative.dev/service"] = r.service
+		out = append(out, map[string]any{
+			"metadata": map[string]any{"name": r.name, "labels": labels, "creationTimestamp": r.created.Format(time.RFC3339),
+				"annotations": map[string]string{"differently.dev/version": r.version}},
+			"status": map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}},
+		})
+	}
+	b, _ := json.Marshal(out)
+	return string(b)
+}
+
+// readPrivate reads a file a value was handed over in, and its mode.
+func (g *fakeGoogle) readPrivate(path string) string {
+	info, err := os.Stat(path)
+	if err != nil {
+		g.t.Errorf("the file %s is not there: %v", path, err)
+		return ""
+	}
+	g.modes = append(g.modes, info.Mode().Perm())
+	b, _ := os.ReadFile(path)
+	return string(b)
+}
+
+func (g *fakeGoogle) change(name string, args []string) (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	command := name + " " + strings.Join(args, " ")
+	g.ran = append(g.ran, command)
+	switch {
+	case strings.HasPrefix(command, "gcloud services enable "):
+		return "", nil
+	case strings.HasPrefix(command, "gcloud secrets versions add "):
+		id := args[3]
+		g.secrets[id] = append(g.secrets[id], g.readPrivate(arg(args, "--data-file=")))
+		g.steps = append(g.steps, "secret "+id)
+		return fmt.Sprintf("Created version [%d] of the secret [%s].\nprojects/123456789012/secrets/%s/versions/%d\n", len(g.secrets[id]), id, id, len(g.secrets[id])), nil
+	case strings.HasPrefix(command, "gcloud storage cp "):
+		g.record = g.readPrivate(args[2])
+		g.steps = append(g.steps, "record")
+		return "", nil
+	case strings.HasPrefix(command, "gcloud run jobs execute "):
+		g.steps = append(g.steps, "migration "+args[3])
+		if g.failMigration {
+			g.failMigration, g.lastRun = false, "failed"
+			return "", errors.New("ERROR: (gcloud.run.jobs.execute) The execution failed.")
+		}
+		g.lastRun = "succeeded"
+		return "", nil
+	case strings.HasPrefix(command, "gcloud run services update-traffic "):
+		to, _, _ := strings.Cut(arg(args, "--to-revisions="), "=")
+		g.services[args[3]].serving = to
+		g.steps = append(g.steps, "traffic "+args[3]+" "+to)
+		return "", nil
+	}
+	return "", fmt.Errorf("unexpected %s", command)
+}
+
+// fakeTofu answers OpenTofu, and the gcloud calls internal/tfrun makes for
+// the state bucket and the access token. A plan file holds the targets and
+// the configuration it was made from; applying it changes the fake project
+// the way the configuration says.
+type fakeTofu struct{ g *fakeGoogle }
+
+func (f fakeTofu) LookPath(name string) (string, error) {
+	if name == "tofu" || name == "gcloud" {
+		return "/fake/" + name, nil
+	}
+	return "", errors.New("not installed")
+}
+
+type fakePlanFile struct {
+	Targets []string `json:"targets"`
+	Main    string   `json:"main"`
+	Changes []string `json:"changes"`
+}
+
+var (
+	tfServiceRE = regexp.MustCompile(`resource "google_cloud_run_v2_service" "(\w+)" \{\n\s+name\s+= "([^"]+)"`)
+	tfJobRE     = regexp.MustCompile(`resource "google_cloud_run_v2_job" "(\w+)" \{\n\s+name\s+= "([^"]+)"`)
+	tfVersionRE = regexp.MustCompile(`"differently.dev/version" = "([^"]+)"`)
+)
+
+func (f fakeTofu) Run(_ context.Context, cmd tfrun.Command) ([]byte, []byte, error) {
+	g := f.g
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	name := filepath.Base(cmd.Name)
+	g.ran = append(g.ran, name+" "+strings.Join(cmd.Args, " "))
+	if name == "gcloud" {
+		switch {
+		case slices.Contains(cmd.Args, "describe"):
+			if !g.bucket {
+				return nil, []byte("ERROR: (gcloud.storage.buckets.describe) gs://x not found: 404."), errors.New("exit 1")
+			}
+		case slices.Contains(cmd.Args, "create"):
+			g.bucket = true
+		case slices.Contains(cmd.Args, "print-access-token"):
+			return []byte("ya29.fake"), nil, nil
+		}
+		return nil, nil, nil
+	}
+	switch cmd.Args[0] {
+	case "version":
+		return []byte(`{"terraform_version":"1.13.11"}`), nil, nil
+	case "init":
+		return nil, nil, nil
+	case "output":
+		if g.applied == "" {
+			return []byte(`{}`), nil, nil
+		}
+		return []byte(`{"differently_tool":{"value":"tofu"},"address":{"value":"203.0.113.7"}}`), nil, nil
+	case "plan":
+		main, _ := os.ReadFile(filepath.Join(cmd.Dir, tfrun.MainFile))
+		p := fakePlanFile{Main: string(main)}
+		for _, a := range cmd.Args {
+			if t, ok := strings.CutPrefix(a, "-target="); ok {
+				p.Targets = append(p.Targets, t)
+			}
+		}
+		// Every service and job the configuration has that the project
+		// does not, or that runs another version, and every one the
+		// project has that it does not.
+		version := ""
+		if m := tfVersionRE.FindStringSubmatch(p.Main); m != nil {
+			version = m[1]
+		}
+		want := map[string]bool{}
+		for _, m := range tfServiceRE.FindAllStringSubmatch(p.Main, -1) {
+			want[m[2]] = true
+			if s := g.services[m[2]]; s == nil || g.revisionVersion(s.latest) != version {
+				p.Changes = append(p.Changes, "google_cloud_run_v2_service."+m[1])
+			}
+		}
+		for _, m := range tfJobRE.FindAllStringSubmatch(p.Main, -1) {
+			want[m[2]] = true
+			if g.jobs[m[2]] != version {
+				p.Changes = append(p.Changes, "google_cloud_run_v2_job."+m[1])
+			}
+		}
+		for _, s := range append(sortedKeysOf(g.services), sortedKeysOf(g.jobs)...) {
+			if !want[s] {
+				p.Changes = append(p.Changes, "google_cloud_run_v2_service."+s+".destroy")
+			}
+		}
+		if p.Main != g.applied && len(p.Changes) == 0 {
+			p.Changes = append(p.Changes, "google_secret_manager_secret.key")
+		}
+		b, _ := json.Marshal(p)
+		out := arg(cmd.Args, "-out=")
+		return nil, nil, os.WriteFile(out, b, 0o600)
+	case "show":
+		b, _ := os.ReadFile(cmd.Args[len(cmd.Args)-1])
+		var p fakePlanFile
+		_ = json.Unmarshal(b, &p)
+		var changes []string
+		for _, c := range p.Changes {
+			address, action := c, "create"
+			if a, ok := strings.CutSuffix(c, ".destroy"); ok {
+				address, action = a, "delete"
+			}
+			changes = append(changes, fmt.Sprintf(`{"address":%q,"mode":"managed","type":"x","name":"x","change":{"actions":[%q]}}`, address, action))
+		}
+		return []byte(`{"resource_changes":[` + strings.Join(changes, ",") + `]}`), nil, nil
+	case "apply":
+		b, _ := os.ReadFile(cmd.Args[len(cmd.Args)-1])
+		var p fakePlanFile
+		_ = json.Unmarshal(b, &p)
+		g.apply(p)
+		return nil, nil, nil
+	}
+	return nil, []byte("unexpected " + strings.Join(cmd.Args, " ")), errors.New("exit 2")
+}
+
+func (g *fakeGoogle) revisionVersion(name string) string {
+	for _, r := range g.revisions {
+		if r.name == name {
+			return r.version
+		}
+	}
+	return ""
+}
+
+// apply changes the project as the plan's configuration says: with
+// targets, only the jobs; in full, the services too; an empty
+// configuration takes both away.
+func (g *fakeGoogle) apply(p fakePlanFile) {
+	version := ""
+	if m := tfVersionRE.FindStringSubmatch(p.Main); m != nil {
+		version = m[1]
+	}
+	what := "apply services"
+	switch {
+	case !strings.Contains(p.Main, "google_cloud_run_v2"):
+		what = "remove"
+		g.services, g.jobs = map[string]*fakeRunService{}, map[string]string{}
+	case len(p.Targets) > 0 && !slices.ContainsFunc(p.Targets, func(t string) bool { return strings.HasPrefix(t, "google_cloud_run_v2_job.") }):
+		what = "apply secrets"
+	case len(p.Targets) > 0:
+		what = "apply resources"
+		for _, t := range p.Targets {
+			if strings.HasPrefix(t, "google_cloud_run_v2_service.") {
+				g.t.Errorf("a targeted apply changes the service %s", t)
+			}
+		}
+	}
+	if what == "apply resources" || what == "apply services" {
+		for _, m := range tfJobRE.FindAllStringSubmatch(p.Main, -1) {
+			g.jobs[m[2]] = version
+		}
+	}
+	if what == "apply services" {
+		g.applied = p.Main
+		for _, m := range tfServiceRE.FindAllStringSubmatch(p.Main, -1) {
+			s := g.services[m[2]]
+			if s == nil {
+				s = &fakeRunService{}
+				g.services[m[2]] = s
+			}
+			if g.revisionVersion(s.latest) == version {
+				continue
+			}
+			g.now = g.now.Add(time.Minute)
+			rev := fmt.Sprintf("%s-%05d", m[2], len(g.revisions)+1)
+			g.revisions = append(g.revisions, fakeRevision{name: rev, service: m[2], version: version, created: g.now})
+			s.serving, s.latest = rev, rev
+		}
+	}
+	g.steps = append(g.steps, what)
+}
+
+func cloudRunFile(chartDir string) string {
+	return "version: 2\ninstallation: acme\ntargets:\n  prod: {cloud: gcp, account: acme-prod, location: us-central1}\n" +
+		"stacks:\n  notes:\n    target: prod\n    runsOn: cloud-run\n    release: " + chartDir + "\n" +
+		"    profile: production\n    inputs: {address: notes.acme.com}\n    needs:\n      database: {existing: env:NOTES_DATABASE_URL}\n"
+}
+
+// setChartVersion gives the copied chart another version.
+func setChartVersion(t *testing.T, dir, version string) {
+	t.Helper()
+	path := filepath.Join(dir, "Chart.yaml")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := regexp.MustCompile(`(?m)^version: .*$`).ReplaceAll(b, []byte("version: "+version))
+	if err := os.WriteFile(path, out, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (g *fakeGoogle) stepsSoFar() string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	out := strings.Join(g.steps, "; ")
+	g.steps = nil
+	return out
+}
+
+// The rollout on Cloud Run: the secrets, their values from files only the
+// user can read, the rest with the services as they are, the migration,
+// then the services. No value reaches an argument, the configuration or
+// the output.
+func TestCloudRunRollsOutInOrder(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	newFakeCluster(t)
+	g := newFakeGoogle(t)
+	t.Setenv("NOTES_DATABASE_URL", "mysql://notes:hunter2-secret@db.acme.internal:3306/notes")
+	chartDir := notesChart(t)
+	file := setup(t, cloudRunFile(chartDir))
+
+	out := mustCLI(t, "diff", "-f", file)
+	for _, want := range []string{"runs on: cloud-run (runsOn)", "cloud run: create google_cloud_run_v2_service.notes_web", "addresses: notes.acme.com"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("diff lacks %q:\n%s", want, out)
+		}
+	}
+	g.stepsSoFar()
+
+	var progress strings.Builder
+	stackProgress = &progress
+	out = mustCLI(t, "apply", "-f", file) + progress.String()
+	steps := g.stepsSoFar()
+	want := regexp.MustCompile(`^apply secrets; (secret notes-[^;]+; )+record; apply resources; migration notes-migrate; apply services; record$`)
+	if !want.MatchString(steps) {
+		t.Fatalf("rollout steps:\n%s", steps)
+	}
+	if !strings.Contains(out, "notes.acme.com A 203.0.113.7") {
+		t.Errorf("apply does not print the DNS record:\n%s", out)
+	}
+	for _, m := range g.modes {
+		if m != 0o600 {
+			t.Errorf("a value was handed over in a file of mode %o", m)
+		}
+	}
+	if v := g.secrets["notes-notes-DATABASE_URL"]; len(v) != 1 || !strings.Contains(v[0], "hunter2-secret") {
+		t.Errorf("the database URL's secret holds %q", v)
+	}
+	everything := strings.Join(g.ran, "\n") + out + g.record
+	_ = filepath.Walk(filepath.Dir(file), func(path string, info os.FileInfo, err error) error {
+		if err == nil && !info.IsDir() && filepath.Base(path) == tfrun.MainFile {
+			b, _ := os.ReadFile(path)
+			everything += string(b)
+		}
+		return nil
+	})
+	for _, secret := range []string{"hunter2-secret", g.secrets["notes-notes-SESSION_SECRET"][0]} {
+		if strings.Contains(everything, secret) {
+			t.Errorf("a secret's value reached a command, a file of the configuration, the record or the output")
+		}
+	}
+	if rel, err := (cloudRunPlatform{}).Installed(context.Background(), cloudRunPlaceForTest(), ""); err != nil || rel == nil || rel.version != "1.4.2" || rel.status != "deployed" {
+		t.Fatalf("installed %+v %v", rel, err)
+	}
+
+	// Applying again changes nothing.
+	if out := mustCLI(t, "diff", "-f", file); strings.Contains(out, "stack/notes") {
+		t.Errorf("diff after apply still shows the stack:\n%s", out)
+	}
+	g.stepsSoFar()
+
+	// An update whose migration fails leaves the old revision serving and
+	// says so; the services were never applied.
+	setChartVersion(t, chartDir, "1.5.0")
+	g.failMigration = true
+	out, errOut, err := runCLI(t, "", "apply", "-f", file)
+	out += errOut
+	if err == nil {
+		t.Fatalf("apply after a failed migration succeeded:\n%s", out)
+	}
+	out += err.Error()
+	if steps := g.stepsSoFar(); !strings.HasSuffix(steps, "apply resources; migration notes-migrate") || strings.Contains(steps, "apply services") {
+		t.Errorf("steps after a failed migration: %s", steps)
+	}
+	out += progress.String()
+	if !strings.Contains(out, "The services were not changed: 1.4.2 still serves") || !strings.Contains(out, "gcloud run jobs executions list --job=notes-migrate") {
+		t.Errorf("the failure does not say the old version serves and where the log is:\n%s", out)
+	}
+	if rel, _ := (cloudRunPlatform{}).Installed(context.Background(), cloudRunPlaceForTest(), ""); rel.version != "1.4.2" {
+		t.Errorf("after a failed migration %s serves", rel.version)
+	}
+
+	// The next apply runs it again and moves the services.
+	mustCLI(t, "apply", "-f", file)
+	if steps := g.stepsSoFar(); !strings.HasSuffix(steps, "migration notes-migrate; apply services; record") {
+		t.Errorf("steps of the update: %s", steps)
+	}
+	if rel, _ := (cloudRunPlatform{}).Installed(context.Background(), cloudRunPlaceForTest(), ""); rel.version != "1.5.0" {
+		t.Errorf("after the update %s serves", rel.version)
+	}
+}
+
+func cloudRunPlaceForTest() stackPlace {
+	return stackPlace{Platform: platform.CloudRun, Stack: "notes", Target: "prod",
+		Cloud: &cloudPlace{Installation: "acme", Target: tfrun.Target{Name: "prod", Cloud: "gcp", Account: "acme-prod", Location: "us-central1"},
+			Number: "123456789012", Region: "us-central1", Zone: "us-central1-b"}}
+}
+
+// Health is the services' Ready conditions; rollback sends each service
+// back to the revision it served before; remove destroys what the stack
+// made and leaves its secrets.
+func TestCloudRunHealthRollbackAndRemove(t *testing.T) {
+	g := newFakeGoogle(t)
+	ctx := context.Background()
+	at := cloudRunPlaceForTest()
+	g.bucket = true
+	g.jobs["notes-migrate"] = "2.0.0"
+	g.secrets["notes-notes-ENCRYPTION_KEY"] = []string{"kept"}
+	for i, v := range []string{"1.0.0", "2.0.0"} {
+		for _, s := range []string{"notes-web", "notes-runner"} {
+			rev := fmt.Sprintf("%s-%05d", s, i+1)
+			g.revisions = append(g.revisions, fakeRevision{name: rev, service: s, version: v, created: g.now.Add(time.Duration(i) * time.Hour)})
+			g.services[s] = &fakeRunService{serving: rev, latest: rev}
+		}
+	}
+	g.applied = "resource \"google_cloud_run_v2_service\""
+
+	h, err := cloudRunPlatform{}.Health(ctx, at)
+	if err != nil || len(h.Services) != 2 || len(h.Down()) != 0 {
+		t.Fatalf("health %+v %v", h, err)
+	}
+	g.notReady = true
+	if h, _ := (cloudRunPlatform{}).Health(ctx, at); strings.Join(h.Down(), ", ") != "service/notes-runner (0 of 1 ready), service/notes-web (0 of 1 ready)" {
+		t.Errorf("down: %v", h.Down())
+	}
+	g.notReady = false
+
+	if err := (cloudRunPlatform{}).Rollback(ctx, at); err != nil {
+		t.Fatal(err)
+	}
+	if steps := g.stepsSoFar(); steps != "traffic notes-runner notes-runner-00001; traffic notes-web notes-web-00001" {
+		t.Errorf("rollback: %s", steps)
+	}
+	if rel, _ := (cloudRunPlatform{}).Installed(ctx, at, ""); rel.version != "1.0.0" || rel.status != "failed" || rel.attempt != "2.0.0" {
+		t.Errorf("after the rollback: %+v", rel)
+	}
+	// Nothing older to go back to: nothing changes.
+	if err := (cloudRunPlatform{}).Rollback(ctx, at); err == nil || !strings.Contains(err.Error(), "nothing was changed") {
+		t.Errorf("a second rollback: %v", err)
+	}
+	if steps := g.stepsSoFar(); steps != "" {
+		t.Errorf("a refused rollback changed %s", steps)
+	}
+
+	if err := (cloudRunPlatform{}).Remove(ctx, at); err != nil {
+		t.Fatal(err)
+	}
+	if steps := g.stepsSoFar(); steps != "remove" || len(g.services) != 0 || len(g.jobs) != 0 {
+		t.Errorf("remove: %s, services %v, jobs %v", steps, g.services, g.jobs)
+	}
+	if len(g.secrets["notes-notes-ENCRYPTION_KEY"]) != 1 {
+		t.Error("remove took a secret away")
+	}
+	var plan []string
+	for _, r := range g.ran {
+		if strings.HasPrefix(r, "tofu plan") {
+			plan = append(plan, r)
+		}
+	}
+	if len(plan) != 1 || strings.Contains(plan[0], "-target") {
+		t.Errorf("remove plans %v", plan)
+	}
+
+	// With no state bucket nothing of the stack was ever applied.
+	g.bucket = false
+	before := len(g.ran)
+	if err := (cloudRunPlatform{}).Remove(ctx, at); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range g.ran[before:] {
+		if strings.HasPrefix(r, "tofu apply") {
+			t.Errorf("remove applied with no state: %s", r)
+		}
+	}
+}

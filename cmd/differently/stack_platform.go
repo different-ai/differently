@@ -76,6 +76,9 @@ type stackPlace struct {
 	// manifest built for linux and it; an image without one is refused.
 	// A cluster leaves it empty, and its nodes each pull their own.
 	Arch string
+	// Cloud is where on the target's cloud a stack off a cluster runs,
+	// nil on a cluster.
+	Cloud *cloudPlace
 }
 
 // stackHealth is how a stack's services are doing.
@@ -141,7 +144,8 @@ func (r stackRollout) run(ctx context.Context) error {
 // here is not built: the rules never choose it, and a runsOn that names it
 // is refused.
 var stackPlatforms = map[platform.Name]stackPlatform{
-	platform.Cluster: clusterPlatform{},
+	platform.Cluster:  clusterPlatform{},
+	platform.CloudRun: cloudRunPlatform{},
 }
 
 func platformBuilt(n platform.Name) bool {
