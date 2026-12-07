@@ -22,6 +22,11 @@ All notable changes are recorded here. The format follows
   which digest each tag gives today and Helm still deploys by tag; ECS,
   Cloud Run and Container Apps deploy the digest. `diff -o json` lists each
   stack's `images` ([guide](docs/stacks/deploy.md#images-by-digest)).
+  This changes cluster stacks too: every `diff`, `apply` and `update` now
+  reaches each image's registry from where it runs, including the
+  in-cluster updater's pod, whose egress must allow it. A registry that
+  cannot be reached blocks the stack, and the error names the image and the
+  registry.
 - Downtime is shown before apply. `diff` says, on a `downtime:` line and in
   `-o json`, when a stack's change stops the application for a while: a
   migration the chart marks `rolling: false`, a move between platforms, or

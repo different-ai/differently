@@ -123,6 +123,17 @@ change stops the stack before anything changes, naming the image:
     image ghcr.io/acme/notes:1.5.0 (Deployment check-web, container web): it is not in its registry: ghcr.io has no tag 1.5.0 in acme/notes
 ```
 
+This holds on a cluster too, although Helm still deploys by tag there:
+every `diff`, `apply` and `update` asks each image's registry, so every
+registry the chart pulls from must be reachable from where the command
+runs. That is your machine or CI, and for the
+[in-cluster updater](updates.md#in-the-cluster) its pod: a cluster that
+limits egress must let the updater's pod reach those registries, or each
+update stops at this check. A registry that cannot be reached blocks the
+stack with an error that names the image and the registry
+(`could not reach the registry ghcr.io: …`), and nothing of the stack is
+changed until it can be reached.
+
 `diff -o json` lists each stack's `images`: the reference the chart
 renders, the `digest`, the `platform` it was checked for and the `ref` to
 deploy (`name@sha256:…`). On a cluster the window between `apply`'s check
