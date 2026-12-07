@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -174,6 +175,19 @@ func planTerraformTarget(ctx context.Context, f infraFile, t infraTarget, p *inf
 				") holds: a cluster made here earlier, perhaps under another name. Nothing is applied, because Differently never removes a cluster as a side effect. Put its name back in cluster.name to keep it, or delete it yourself once nothing runs on it."
 			return
 		}
+		// Nor anything else the network's files do not declare: an identity,
+		// a key or a network made under other fields may still serve what
+		// runs there.
+		declared := infraDeclaredRoots(string(files[tfrun.MainFile]))
+		if i := slices.IndexFunc(plan.Changes, func(c tfrun.ResourceChange) bool {
+			return (c.Action == tfrun.ActionDestroy || c.Action == tfrun.ActionReplace) && !declared[infraRootAddress(c.Address)]
+		}); i >= 0 {
+			address := plan.Changes[i].Address
+			p.Problem = "The plan would remove " + address + ", which this target's Terraform state (" + tfrun.StateAddress(cfg) +
+				") holds and its files no longer declare. Nothing is applied, because a target without a cluster changes its network alone and never removes what it does not describe: something made under other fields, or added to the state by hand, may still serve what runs there. Put back the fields that made it, or, once nothing uses it, delete it (destroy -target='" + address +
+				"') or forget it (state rm '" + address + "') yourself, with tofu or terraform in the folder `differently cloud render` writes."
+			return
+		}
 	}
 	if p.Status == "present" && slices.ContainsFunc(plan.Changes, func(c tfrun.ResourceChange) bool { return c.Type == cluster && c.Action == tfrun.ActionCreate }) {
 		p.Problem = "Cluster " + f.Cluster.Name + " exists and is not in this target's Terraform state (" + tfrun.StateAddress(cfg) +
@@ -249,6 +263,42 @@ func infraTerraformPrepare(t infraTarget) *infraAction {
 
 // infraClusterTypes is each cloud's cluster resource in a Terraform plan.
 var infraClusterTypes = map[string]string{"aws": "aws_eks_cluster", "gcp": "google_container_cluster", "azure": "azurerm_kubernetes_cluster"}
+
+// infraDeclaredBlock is a top-level resource or module block of a rendered
+// file.
+var infraDeclaredBlock = regexp.MustCompile(`(?m)^(resource|module) "([^"]+)"(?: "([^"]+)")? \{`)
+
+// infraDeclaredRoots lists what a rendered file declares, by the root of the
+// addresses a plan gives them: aws_vpc.this, or module.vpc for every
+// resource in that module.
+func infraDeclaredRoots(main string) map[string]bool {
+	roots := map[string]bool{}
+	for _, m := range infraDeclaredBlock.FindAllStringSubmatch(main, -1) {
+		if m[1] == "module" {
+			roots["module."+m[2]] = true
+		} else {
+			roots[m[2]+"."+m[3]] = true
+		}
+	}
+	return roots
+}
+
+// infraRootAddress is the block a plan's resource address comes from:
+// module.vpc for module.vpc["a"].aws_subnet.private[0], and aws_vpc.this
+// for aws_vpc.this[0]. Neither a type, a name nor a module's name holds a
+// dot or a bracket; an index may.
+func infraRootAddress(address string) string {
+	if rest, ok := strings.CutPrefix(address, "module."); ok {
+		if i := strings.IndexAny(rest, ".["); i >= 0 {
+			rest = rest[:i]
+		}
+		return "module." + rest
+	}
+	if i := strings.IndexByte(address, '['); i >= 0 {
+		address = address[:i]
+	}
+	return address
+}
 
 // infraClusterParts are the resources of a cluster and its nodes that a
 // plan for a target without a cluster must never remove.

@@ -354,6 +354,11 @@ unless their `runsOn` says otherwise. A plan that would remove a cluster
 the target's state holds, as one for a renamed `cluster.name` would, is
 refused and nothing is applied. Removing a cluster is yours to do, once
 nothing runs on it; the next apply then gives the target its network alone.
+The same holds for anything else the state holds and the network's files do
+not declare, such as a network made under other fields or a resource added
+to the state by hand: the plan is refused, naming it, and you put the fields
+back, or delete it (`destroy -target`) or forget it (`state rm`) yourself
+in the folder `differently cloud render` writes.
 
 `differently cloud render` reads no cloud, so it renders a target that no
 rule gives a cluster without one, and notes that applying those files by

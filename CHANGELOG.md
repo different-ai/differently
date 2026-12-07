@@ -194,6 +194,8 @@ All notable changes are recorded here. The format follows
   tier, and `provider: container` is refused there with the reason. The
   `sandboxes` need names the pools that serve the stack, and an
   installation with none is refused with what serves a stack without a
+  cluster. A plan for a target without a cluster that would remove
+  anything its network's files do not declare is refused, not only a
   cluster. Tested against fake clouds, a fake Terraform tool and fake
   container services; the needs' files pass `validate`, and nothing ran
   on a cloud.

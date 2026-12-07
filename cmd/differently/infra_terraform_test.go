@@ -40,6 +40,9 @@ type fakeTerraform struct {
 	// outputs is JSON appended to an applied state's outputs, starting
 	// with a comma.
 	outputs string
+	// strays are addresses an applied network-only state holds that no
+	// rendered file declares: its plan removes them.
+	strays []string
 }
 
 type fakeState struct {
@@ -296,6 +299,10 @@ func (f *fakeTerraform) Run(_ context.Context, c tfrun.Command) ([]byte, []byte,
 			// The state holds a cluster, which the network's files would remove.
 			change(infraClusterTypes[want.Cloud], "cluster", []string{"delete"}, map[string]any{"name": have.Name}, nil)
 		case want.Network && applied:
+			for _, address := range f.strays {
+				changes = append(changes, map[string]any{"address": address, "mode": "managed", "type": strings.SplitN(strings.TrimPrefix(address, "module.x."), ".", 2)[0],
+					"change": map[string]any{"actions": []string{"delete"}, "before": map[string]any{}, "after": nil}})
+			}
 		case want.Network && want.Cloud == "gcp":
 			create := []string{"create"}
 			change("google_compute_network", "network", create, nil, map[string]any{"name": "differently"})
