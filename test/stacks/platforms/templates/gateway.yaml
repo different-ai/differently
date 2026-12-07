@@ -1,0 +1,45 @@
+{{/* The model gateway: public through its own Ingress, as OpenWork's
+inference service is. */}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-gateway
+  labels:
+    {{- include "platforms.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: gateway
+  template:
+    metadata:
+      labels:
+        {{- include "platforms.labels" . | nindent 8 }}
+        app.kubernetes.io/component: gateway
+    spec:
+      {{- include "platforms.pullSecrets" . | nindent 6 }}
+      containers:
+        - name: gateway
+          image: {{ include "platforms.image" . | quote }}
+          args: [gateway]
+          ports:
+            - name: http
+              containerPort: 4000
+          resources:
+            requests: {cpu: 250m, memory: 256Mi}
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-gateway
+spec:
+  selector:
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: gateway
+  ports:
+    - name: http
+      port: 4000
+      targetPort: http

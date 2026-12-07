@@ -109,7 +109,7 @@ func TestTheSyntheticChartHasTheShapeItStandsFor(t *testing.T) {
 		count[o.Kind+"/"+o.Role]++
 	}
 	for what, n := range map[string]int{
-		"Deployment/" + RoleService: 4, "Service/" + RoleAddress: 4, "Ingress/" + RoleIngress: 2, "CronJob/" + RoleSchedule: 3,
+		"Deployment/" + RoleService: 5, "Service/" + RoleAddress: 5, "Ingress/" + RoleIngress: 2, "CronJob/" + RoleSchedule: 3,
 		"Job/" + RoleMigration: 1, "ConfigMap/" + RoleConfig: 1, "Secret/" + RoleSecret: 1, "PersistentVolumeClaim/" + RoleVolume: 1,
 		"HorizontalPodAutoscaler/" + RoleAutoscale: 1,
 	} {

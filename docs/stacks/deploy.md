@@ -1010,7 +1010,8 @@ Not built on Cloud Run yet:
 - `egress`, `updates` and a version range keep a stack on a cluster; with
   `runsOn: cloud-run` they are refused.
 - A `container` need: give it `provider: managed`, or `existing:`.
-- A ConfigMap or a Secret mounted as files.
+- A ConfigMap or a Secret mounted as files. OpenWork's chart mounts its
+  trust bundle from its Secret, so it stays off Cloud Run until this is built.
 - The stack identity of a stack with no managed need: its needs make it, and
   until they do for every stack, `apply` fails when a service would run as an
   account that does not exist.

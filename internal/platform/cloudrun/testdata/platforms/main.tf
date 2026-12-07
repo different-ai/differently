@@ -263,6 +263,85 @@ resource "google_cloud_run_v2_service" "check_api" {
   depends_on = [google_secret_manager_secret_iam_member.key, google_artifact_registry_repository.repository_check_registry_example_com_e5a5]
 }
 
+# Deployment check-gateway: an Ingress reaches it, so it takes requests from the
+# stack's load balancer only. The invoker check is off: the load balancer sends
+# no token.
+resource "google_cloud_run_v2_service" "check_gateway" {
+  name                 = "check-gateway"
+  location             = "us-central1"
+  ingress              = "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"
+  invoker_iam_disabled = true
+  deletion_protection  = false
+
+  template {
+    service_account       = "dfy-app-0123456789ab@differently-example.iam.gserviceaccount.com"
+    execution_environment = "EXECUTION_ENVIRONMENT_GEN2"
+    timeout               = "3600s"
+    labels = {
+      "differently-installation" = "example"
+      "differently-stack"        = "check"
+      "managed-by"               = "differently"
+    }
+    annotations = {
+      "differently.dev/chart"   = "check"
+      "differently.dev/version" = "1.0.0"
+    }
+
+    # Without an autoscaler a Deployment runs exactly its replicas.
+    scaling {
+      min_instance_count = 1
+      max_instance_count = 1
+    }
+
+    vpc_access {
+      egress = "ALL_TRAFFIC"
+
+      network_interfaces {
+        network    = "projects/differently-example/global/networks/differently"
+        subnetwork = "projects/differently-example/regions/us-central1/subnetworks/differently"
+      }
+    }
+
+    containers {
+      name  = "gateway"
+      image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-e5a5/platforms@sha256:9c3e1f0a2b4d6e8f0a1c3e5f7a9b1d3f5e7a9c1e3f5a7b9d1f3e5a7c9e1b3d5f"
+      args  = ["gateway"]
+
+      ports {
+        container_port = 4000
+      }
+
+      resources {
+        limits = {
+          "cpu"    = "1"
+          "memory" = "512Mi"
+        }
+        # A pod's CPU is there between requests too, for its background work.
+        cpu_idle          = false
+        startup_cpu_boost = true
+      }
+
+      startup_probe {
+        period_seconds    = 10
+        timeout_seconds   = 1
+        failure_threshold = 24
+
+        http_get {
+          path = "/health"
+          port = 4000
+        }
+      }
+    }
+  }
+
+  traffic {
+    type    = "TRAFFIC_TARGET_ALLOCATION_TYPE_LATEST"
+    percent = 100
+  }
+
+  depends_on = [google_secret_manager_secret_iam_member.key, google_artifact_registry_repository.repository_check_registry_example_com_e5a5]
+}
+
 # Deployment check-router: no Ingress reaches it, so it takes internal requests
 # only: from the stack's other services, through the network. The invoker check
 # is off: they call it without a token, as in a cluster.
@@ -912,8 +991,9 @@ resource "google_cloud_run_v2_job" "check_migrate" {
 }
 
 # One external Application Load Balancer for every host the Ingresses name:
-# api.check.example.com, web.check.example.com. Point each at the address below;
-# the certificate is issued once they do.
+# api.check.example.com, chat.check.example.com, gateway.check.example.com,
+# web.check.example.com. Point each at the address below; the certificate is
+# issued once they do.
 resource "google_compute_global_address" "lb" {
   name = "check-lb"
 }
@@ -921,10 +1001,10 @@ resource "google_compute_global_address" "lb" {
 # Its domains cannot change, so a new host makes a new certificate before the
 # old one goes.
 resource "google_compute_managed_ssl_certificate" "lb" {
-  name = "check-lb-7fc4cf1c"
+  name = "check-lb-bc6c7938"
 
   managed {
-    domains = ["api.check.example.com", "web.check.example.com"]
+    domains = ["api.check.example.com", "chat.check.example.com", "gateway.check.example.com", "web.check.example.com"]
   }
 
   lifecycle {
@@ -950,6 +1030,27 @@ resource "google_compute_backend_service" "check_api" {
 
   backend {
     group = google_compute_region_network_endpoint_group.check_api.id
+  }
+}
+
+resource "google_compute_region_network_endpoint_group" "check_gateway" {
+  name                  = "check-gateway"
+  region                = "us-central1"
+  network_endpoint_type = "SERVERLESS"
+
+  # By name, so the load balancer is applied before the service changes.
+  cloud_run {
+    service = "check-gateway"
+  }
+}
+
+resource "google_compute_backend_service" "check_gateway" {
+  name                  = "check-gateway"
+  load_balancing_scheme = "EXTERNAL_MANAGED"
+  protocol              = "HTTPS"
+
+  backend {
+    group = google_compute_region_network_endpoint_group.check_gateway.id
   }
 }
 
@@ -985,6 +1086,16 @@ resource "google_compute_url_map" "lb" {
   }
 
   host_rule {
+    hosts        = ["chat.check.example.com"]
+    path_matcher = "chat-check-example-com-ef4c"
+  }
+
+  host_rule {
+    hosts        = ["gateway.check.example.com"]
+    path_matcher = "gateway-check-example-com-9e70"
+  }
+
+  host_rule {
     hosts        = ["web.check.example.com"]
     path_matcher = "web-check-example-com-9a81"
   }
@@ -992,6 +1103,22 @@ resource "google_compute_url_map" "lb" {
   path_matcher {
     name            = "api-check-example-com-706d"
     default_service = google_compute_backend_service.check_api.id
+
+    # A prefix, as an Ingress path is.
+    path_rule {
+      paths   = ["/v1/ai", "/v1/ai/*"]
+      service = google_compute_backend_service.check_gateway.id
+    }
+  }
+
+  path_matcher {
+    name            = "chat-check-example-com-ef4c"
+    default_service = google_compute_backend_service.check_web.id
+  }
+
+  path_matcher {
+    name            = "gateway-check-example-com-9e70"
+    default_service = google_compute_backend_service.check_gateway.id
   }
 
   path_matcher {

@@ -1,10 +1,13 @@
+{{- /* The Ingresses have OpenWork's shape: one for the application's
+hosts, the front end at the address and at chat., the API at api., and one
+for the model gateway, at its own host and at the API host's /v1/ai. */}}
 {{- if .Values.ingress.enabled }}
-{{- range $part := list "web" "api" }}
+{{- range $name, $rules := dict "app" (list (list "web" "/" "web") (list "chat" "/" "web") (list "api" "/" "api")) "gateway" (list (list "gateway" "/" "gateway") (list "api" "/v1/ai" "gateway")) }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: {{ $.Release.Name }}-{{ $part }}
+  name: {{ $.Release.Name }}-{{ $name }}
   labels:
     {{- include "platforms.labels" $ | nindent 4 }}
   {{- with $.Values.ingress.annotations }}
@@ -20,15 +23,17 @@ spec:
     {{- toYaml . | nindent 4 }}
   {{- end }}
   rules:
-    - host: {{ (index $.Values.ingress $part).host | quote }}
+    {{- range $rules }}
+    - host: {{ (index $.Values.ingress (index . 0)).host | quote }}
       http:
         paths:
-          - path: /
+          - path: {{ index . 1 }}
             pathType: Prefix
             backend:
               service:
-                name: {{ $.Release.Name }}-{{ $part }}
+                name: {{ $.Release.Name }}-{{ index . 2 }}
                 port:
                   name: http
+    {{- end }}
 {{- end }}
 {{- end }}

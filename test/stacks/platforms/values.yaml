@@ -1,9 +1,9 @@
-# A synthetic application of four services, written to have the shape the
-# platform translation must handle: four Deployments and their Services, two
-# Ingresses, three CronJobs, a migration hook, a ConfigMap, the stack's
-# Secret, one volume, an autoscaler, and services that find each other by
-# URL. Nothing here is pulled or run: internal/chart's goldens render it with
-# helm template.
+# A synthetic application of five services, written to have the shape the
+# platform translation must handle: five Deployments and their Services, two
+# Ingresses in OpenWork's shape (four hosts and a path on one of them), three
+# CronJobs, a migration hook, a ConfigMap, the stack's Secret, one volume, an
+# autoscaler, and services that find each other by URL. Nothing here is
+# pulled or run: internal/chart's goldens render it with helm template.
 
 image:
   repository: registry.example.com/platforms
@@ -37,8 +37,12 @@ ingress:
   tls: []
   web:
     host: app.example.com
+  chat:
+    host: chat.example.com
   api:
     host: api.example.com
+  gateway:
+    host: models.example.com
 
 storage:
   size: 5Gi
