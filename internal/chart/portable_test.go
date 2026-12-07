@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"flag"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -313,6 +314,7 @@ func TestWhatStaysOnACluster(t *testing.T) {
 		{"init container", "kind: Deployment\nmetadata: {name: i}\n" + pod("      initContainers: [{name: wait, image: x:1.0}]\n"+container), "has init containers (wait)", []platform.Name{platform.CloudRun}},
 		{"two listeners", "kind: Deployment\nmetadata: {name: s}\n" + pod("      containers:\n        - {name: a, image: x:1.0, ports: [{containerPort: 80}]}\n        - {name: b, image: x:1.0, ports: [{containerPort: 81}]}\n"), "has 2 containers that listen (a, b)", []platform.Name{platform.CloudRun, platform.ContainerApps}},
 		{"two ports", "kind: Service\nmetadata: {name: two}\nspec: {ports: [{port: 80}, {port: 9090}]}\n", "has 2 ports, and a Cloud Run service takes requests on one", []platform.Name{platform.CloudRun}},
+		{"filestore too big", "kind: PersistentVolumeClaim\nmetadata: {name: data}\nspec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 64Ti}}}\n---\nkind: Deployment\nmetadata: {name: one}\n" + pod("      volumes: [{name: d, persistentVolumeClaim: {claimName: data}}]\n"+container), "a Filestore share, which holds at most 63.9 TiB", []platform.Name{platform.CloudRun}},
 		{"shared volume", "kind: PersistentVolumeClaim\nmetadata: {name: data}\nspec: {accessModes: [ReadWriteOnce]}\n---\nkind: Deployment\nmetadata: {name: many}\nspec:\n  replicas: 3\n  selector: {matchLabels: {app: m}}\n  template:\n    metadata: {labels: {app: m}}\n    spec:\n      volumes: [{name: d, persistentVolumeClaim: {claimName: data}}]\n" + container, "is ReadWriteOnce and used by Deployment many", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -424,5 +426,51 @@ spec:
 	wanted, _ := json.Marshal(want)
 	if string(got) != string(wanted) {
 		t.Errorf("checks:\n%s\nwant\n%s", got, wanted)
+	}
+}
+
+// Gap 5: a claim one pod writes, whatever its access mode, is a Filestore
+// share on Cloud Run and never a Cloud Storage bucket, which has no file
+// locks. Only a ReadWriteMany claim several pods share is a bucket.
+func TestCloudRunNeverPutsOnePodsClaimInABucket(t *testing.T) {
+	deployment := func(name string, replicas int) string {
+		return fmt.Sprintf("---\nkind: Deployment\nmetadata: {name: %s}\nspec:\n  replicas: %d\n  selector: {matchLabels: {app: %s}}\n  template:\n    metadata: {labels: {app: %s}}\n    spec:\n      volumes: [{name: d, persistentVolumeClaim: {claimName: data}}]\n      containers: [{name: x, image: x:1.0}]\n", name, replicas, name, name)
+	}
+	claim := func(mode string) string {
+		return "---\nkind: PersistentVolumeClaim\nmetadata: {name: data}\nspec: {accessModes: [" + mode + "], resources: {requests: {storage: 5Gi}}}\n"
+	}
+	for _, tc := range []struct {
+		name, manifest, storage string
+	}{
+		{"one pod, ReadWriteOnce", claim("ReadWriteOnce") + deployment("one", 1), CloudRunFilestore},
+		{"one pod, ReadWriteOncePod", claim("ReadWriteOncePod") + deployment("one", 1), CloudRunFilestore},
+		{"one pod, ReadWriteMany", claim("ReadWriteMany") + deployment("one", 1), CloudRunFilestore},
+		{"three pods, ReadWriteMany", claim("ReadWriteMany") + deployment("many", 3), CloudRunBucket},
+		{"two Deployments, ReadWriteMany", claim("ReadWriteMany") + deployment("a", 1) + deployment("b", 1), CloudRunBucket},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := PortableOf([]byte(tc.manifest), "check")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var v *PortableVolume
+			for _, o := range p.Objects {
+				if o.Volume != nil {
+					v = o.Volume
+				}
+			}
+			if got := v.CloudRunStorage(); got != tc.storage {
+				t.Errorf("Cloud Run storage %q, want %q", got, tc.storage)
+			}
+			f := p.Fit(platform.CloudRun)
+			if !f.Runs {
+				t.Fatalf("refused on Cloud Run: %v", f.Reasons)
+			}
+			notes := strings.Join(f.Notes, "\n")
+			want := map[string]string{CloudRunFilestore: "a Filestore share over NFS, never a Cloud Storage bucket", CloudRunBucket: "a Cloud Storage bucket mounted with Cloud Storage FUSE, which has no file locks"}[tc.storage]
+			if !strings.Contains(notes, want) {
+				t.Errorf("the notes do not say %q:\n%s", want, notes)
+			}
+		})
 	}
 }

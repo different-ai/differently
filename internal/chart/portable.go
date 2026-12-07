@@ -153,10 +153,14 @@ type PortableContainer struct {
 	Probes  []string `json:"probes,omitempty"`
 	// Checks are the same probes, field by field, for a platform to map.
 	Checks []PortableProbe `json:"checks,omitempty"`
-	// CPU and Memory are the requests, as the chart writes them.
-	CPU    string          `json:"cpu,omitempty"`
-	Memory string          `json:"memory,omitempty"`
-	Mounts []PortableMount `json:"mounts,omitempty"`
+	// CPU and Memory are the requests, as the chart writes them, and
+	// CPULimit and MemoryLimit the limits: a platform that sizes an instance
+	// by what it may use reads the limit when there is one.
+	CPU         string          `json:"cpu,omitempty"`
+	Memory      string          `json:"memory,omitempty"`
+	CPULimit    string          `json:"cpuLimit,omitempty"`
+	MemoryLimit string          `json:"memoryLimit,omitempty"`
+	Mounts      []PortableMount `json:"mounts,omitempty"`
 }
 
 // PortableProbe is one probe of a container, with Kubernetes's defaults
@@ -280,6 +284,32 @@ type PortableVolume struct {
 	// Block says it is a block device, not a file system.
 	Block  bool     `json:"block,omitempty"`
 	UsedBy []string `json:"usedBy,omitempty"`
+	// Pods is how many pods mount it at once: each user's replicas, at its
+	// autoscaler's maximum, and one for a job.
+	Pods int `json:"pods,omitempty"`
+}
+
+// What a claim becomes on Cloud Run (docs/stacks/platforms.md). A claim
+// several pods share is ReadWriteMany, and becomes a Cloud Storage bucket
+// mounted with Cloud Storage FUSE. Every other claim, ReadWriteOnce or used
+// by one pod, is where something like SQLite keeps its files, and Cloud
+// Storage has no file locks and no partial writes: such a claim is a
+// Filestore share over NFS, and never a bucket.
+const (
+	CloudRunFilestore = "filestore"
+	CloudRunBucket    = "cloud storage"
+)
+
+// FilestoreLargest is the largest claim a Filestore basic HDD instance
+// holds, in bytes (63.9 TiB).
+const FilestoreLargest = 639 * (1 << 40) / 10
+
+// CloudRunStorage is what the claim becomes on Cloud Run.
+func (v *PortableVolume) CloudRunStorage() string {
+	if contains(v.AccessModes, "ReadWriteMany") && (len(v.UsedBy) > 1 || v.Pods > 1) {
+		return CloudRunBucket
+	}
+	return CloudRunFilestore
 }
 
 // Rewrite is one value that names a Service of the chart.
@@ -538,6 +568,7 @@ func (b *builder) object(o object) PortableObject {
 		po.Role = RoleVolume
 		v := &PortableVolume{AccessModes: asStrings(spec["accessModes"]), Size: asString(asMap(asMap(spec["resources"])["requests"])["storage"]),
 			Block: asString(spec["volumeMode"]) == "Block", UsedBy: b.claimUsers(o.Name)}
+		v.Pods = b.pods(v.UsedBy)
 		po.Volume, po.On = v, b.volumeFit(v)
 	case "ServiceAccount":
 		po.Role, po.On = RoleIdentity, runs()
@@ -682,7 +713,7 @@ func (b *builder) workload(w *workload) *PortableWorkload {
 	convert := func(cs []container) []PortableContainer {
 		var out []PortableContainer
 		for _, c := range cs {
-			pc := PortableContainer{Name: c.Name, Image: c.Image, Command: c.Command, Args: c.Args, Probes: c.Probes, CPU: c.CPU, Memory: c.Memory}
+			pc := PortableContainer{Name: c.Name, Image: c.Image, Command: c.Command, Args: c.Args, Probes: c.Probes, CPU: c.CPU, Memory: c.Memory, CPULimit: c.CPULimit, MemoryLimit: c.MemoryLimit}
 			for _, p := range c.Ports {
 				pc.Ports = append(pc.Ports, p.Port)
 				if p.Name != "" {
@@ -849,15 +880,11 @@ func (b *builder) dataFit(d *PortableData) map[platform.Name]Fit {
 	return runs()
 }
 
-func (b *builder) volumeFit(v *PortableVolume) map[platform.Name]Fit {
-	if v.Block {
-		return only("a block device (volumeMode: Block); a container service mounts file systems only")
-	}
-	if contains(v.AccessModes, "ReadWriteMany") {
-		return runs()
-	}
+// pods is how many pods the workloads run at once: each one's replicas, at
+// its autoscaler's maximum, or one.
+func (b *builder) pods(users []string) int {
 	pods := 0
-	for _, user := range v.UsedBy {
+	for _, user := range users {
 		w := b.ws[user]
 		switch {
 		case w == nil:
@@ -869,10 +896,45 @@ func (b *builder) volumeFit(v *PortableVolume) map[platform.Name]Fit {
 			pods++
 		}
 	}
-	if len(v.UsedBy) > 1 || pods > 1 {
-		return only(fmt.Sprintf("is %s and used by %s; on a container service a volume is shared by every task, so it must be ReadWriteMany or used by one pod", strings.Join(v.AccessModes, ", "), strings.Join(v.UsedBy, ", ")))
+	return pods
+}
+
+func (b *builder) volumeFit(v *PortableVolume) map[platform.Name]Fit {
+	if v.Block {
+		return only("a block device (volumeMode: Block); a container service mounts file systems only")
 	}
-	return runs()
+	on := runs()
+	if !contains(v.AccessModes, "ReadWriteMany") && (len(v.UsedBy) > 1 || v.Pods > 1) {
+		on = only(fmt.Sprintf("is %s and used by %s; on a container service a volume is shared by every task, so it must be ReadWriteMany or used by one pod", strings.Join(v.AccessModes, ", "), strings.Join(v.UsedBy, ", ")))
+	}
+	if on[platform.CloudRun].Runs && v.CloudRunStorage() == CloudRunFilestore {
+		if size, ok := Quantity(v.Size); ok && size > FilestoreLargest {
+			on[platform.CloudRun] = Fit{Why: fmt.Sprintf("asks for %s, and on Cloud Run a claim one pod writes is a Filestore share, which holds at most 63.9 TiB", v.Size)}
+		}
+	}
+	return on
+}
+
+// cloudRunNotes say what each claim becomes on Cloud Run.
+func (b *builder) cloudRunNotes() []string {
+	var notes []string
+	for _, o := range b.p.Objects {
+		v := o.Volume
+		if v == nil || !o.On[platform.CloudRun].Runs {
+			continue
+		}
+		modes := strings.Join(v.AccessModes, ", ")
+		if modes == "" {
+			modes = "no access mode"
+		}
+		switch v.CloudRunStorage() {
+		case CloudRunBucket:
+			notes = append(notes, fmt.Sprintf("%s: %s and shared by %s, so on Cloud Run it is a Cloud Storage bucket mounted with Cloud Storage FUSE, which has no file locks: nothing like SQLite may keep its files there", o, modes, strings.Join(v.UsedBy, ", ")))
+		default:
+			notes = append(notes, fmt.Sprintf("%s: %s, used by one pod, so on Cloud Run it is a Filestore share over NFS, never a Cloud Storage bucket; Filestore's smallest instance holds 1 TiB, and the old and new revisions both mount it while an update moves traffic", o, modes))
+		}
+	}
+	return notes
 }
 
 // readAutoscale reads a HorizontalPodAutoscaler of autoscaling/v1 or v2
@@ -1115,8 +1177,11 @@ func (b *builder) fits() {
 				}
 			}
 		}
-		if n == platform.ECS {
+		switch n {
+		case platform.ECS:
 			f.Notes = b.ecsNotes()
+		case platform.CloudRun:
+			f.Notes = b.cloudRunNotes()
 		}
 		if n != platform.Cluster {
 			f.Notes = append(f.Notes, b.notes...)

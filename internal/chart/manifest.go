@@ -102,9 +102,10 @@ type container struct {
 	Probes []string
 	// Checks are the same probes, read field by field.
 	Checks []probe
-	// CPU and Memory are the requests.
-	CPU, Memory string
-	Mounts      []mount
+	// CPU and Memory are the requests, CPULimit and MemoryLimit the limits.
+	CPU, Memory           string
+	CPULimit, MemoryLimit string
+	Mounts                []mount
 	// Privileged says the container asks for the node's privileges.
 	Privileged bool
 }
@@ -395,6 +396,8 @@ func readContainer(c map[string]any) container {
 	}
 	requests := asMap(asMap(c["resources"])["requests"])
 	out.CPU, out.Memory = asString(requests["cpu"]), asString(requests["memory"])
+	limits := asMap(asMap(c["resources"])["limits"])
+	out.CPULimit, out.MemoryLimit = asString(limits["cpu"]), asString(limits["memory"])
 	for _, m := range asList(c["volumeMounts"]) {
 		mm := asMap(m)
 		out.Mounts = append(out.Mounts, mount{Volume: asString(mm["name"]), Path: asString(mm["mountPath"]), SubPath: asString(mm["subPath"])})

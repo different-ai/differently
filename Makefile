@@ -103,11 +103,14 @@ verify: fmt-check vet vocabulary test test-stores experimental sdk-test helm-lin
 # cloud) and validate against the pinned providers. Needs OpenTofu; not part
 # of verify. The Go tests already check that the committed files match what
 # the example renders.
-INFRA_MODULES = $(sort $(dir $(wildcard examples/infrastructure/infra*/*/main.tf examples/infrastructure/*/infra/*/main.tf)))
+# The Cloud Run recipes of the stack charts (internal/platform/cloudrun's
+# goldens) get the same check.
+INFRA_MODULES = $(sort $(dir $(wildcard examples/infrastructure/infra*/*/main.tf examples/infrastructure/*/infra/*/main.tf internal/platform/cloudrun/testdata/*/main.tf)))
 # TF_TOOL=terraform runs the same check with Terraform.
 TF_TOOL ?= tofu
 infra-validate:
 	tofu fmt -check -recursive examples/infrastructure
+	tofu fmt -check -recursive internal/platform/cloudrun/testdata
 	for dir in $(INFRA_MODULES); do \
 		$(TF_TOOL) -chdir=$$dir init -backend=false -input=false -no-color >/dev/null && \
 		$(TF_TOOL) -chdir=$$dir validate -no-color || exit 1; \
