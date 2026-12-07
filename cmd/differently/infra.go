@@ -36,6 +36,19 @@ type infraFile struct {
 	Cluster      infraCluster  `json:"cluster"`
 	Runtime      infraRuntime  `json:"runtime"`
 	Targets      []infraTarget `json:"targets"`
+
+	// clusterNeed says whether a target needs a cluster by the rules, and
+	// why (infra_clusterless.go). nil for the older infrastructure.yaml,
+	// which describes clusters and holds no stacks: each target has one.
+	clusterNeed func(ctx context.Context, t infraTarget) (bool, string)
+}
+
+// needsCluster is whether the rules give a target a cluster, and why.
+func (f infraFile) needsCluster(ctx context.Context, t infraTarget) (bool, string) {
+	if f.clusterNeed == nil {
+		return true, ""
+	}
+	return f.clusterNeed(ctx, t)
 }
 
 type infraCluster struct {
@@ -73,10 +86,23 @@ type infraTarget struct {
 	Tenant string `json:"tenant,omitempty"`
 	// MachineType replaces the size class on this target only.
 	MachineType string `json:"machineType,omitempty"`
-	// Network is an existing network the cluster joins instead of the one
-	// the rendered files create (infra_network.go). It is the setup file's
-	// own type, which checks it.
+	// Network is an existing network the cluster, or the stacks on the
+	// cloud's container service, join instead of the one the rendered files
+	// create (infra_network.go). It is the setup file's own type, which
+	// checks it.
 	Network *manifest.Network `json:"network,omitempty"`
+	// Existing names pieces of the cloud the stacks on its container
+	// service join (infra_clusterless_check.go).
+	Existing *manifest.Existing `json:"existing,omitempty"`
+
+	// placement is whether the target has a cluster, as far as the file
+	// says (infraFromManifest): the older infrastructure.yaml describes
+	// clusters, so each of its targets has one.
+	placement manifest.Placement
+	// clusterless renders the target without a cluster: the state bucket's
+	// configuration holds its network only. Set from the plan
+	// (infraTargetPlan.Gets), never from the file.
+	clusterless bool
 }
 
 const infraFileVersion = 1
@@ -123,6 +149,9 @@ func readInfraFile(path string) (infraFile, error) {
 	}
 	if err := yaml.UnmarshalStrict(b, &f); err != nil {
 		return f, fmt.Errorf("%s: %w", path, err)
+	}
+	for i := range f.Targets {
+		f.Targets[i].placement = manifest.WithCluster
 	}
 	if err := f.normalize(); err != nil {
 		return f, fmt.Errorf("%s: %w", path, err)
@@ -229,7 +258,7 @@ func (f *infraFile) normalize() error {
 		if t.MachineType != "" && !infraMachineType.MatchString(strings.ReplaceAll(t.MachineType, ".", "-")) {
 			return fmt.Errorf("%s: machineType must be a machine type such as n2-standard-4, Standard_D4s_v5 or m6i.xlarge", where)
 		}
-		if problems := manifest.NetworkProblems(t.Cloud, t.Network); len(problems) > 0 {
+		if problems := t.networkProblems(t.placement); len(problems) > 0 {
 			return fmt.Errorf("%s: %s", where, problems[0])
 		}
 		// Two targets naming one cluster would deploy, label and connect it
@@ -302,16 +331,28 @@ type infraTargetPlan struct {
 	Account string `json:"account"`
 	Cluster string `json:"cluster"`
 	Context string `json:"context"`
-	// Status is missing, present or unknown (Problem says why).
+	// Gets is what the target gets: "cluster", or "network" for a target
+	// without a cluster, whose stacks run on its cloud's container service.
+	// Why says what decided it. Both are empty while the target cannot be
+	// read.
+	Gets string `json:"gets,omitempty"`
+	Why  string `json:"why,omitempty"`
+	// Status is missing, present or unknown (Problem says why) for the
+	// cluster, or none for a target without one.
 	Status  string   `json:"status"`
 	Problem string   `json:"problem,omitempty"`
 	Drift   []string `json:"drift,omitempty"`
 	// Changes is the Terraform plan of the target's cluster in plain words.
 	Changes []string `json:"changes,omitempty"`
 	// Network is the existing network the target names, and what diff
-	// checked of it before a cluster is created there.
+	// checked of it before a cluster is created there, or before a target
+	// without one is used.
 	Network *infraNetworkPlan `json:"network,omitempty"`
-	Actions []infraAction     `json:"actions"`
+	// Existing is what diff read back of the existing pieces the target
+	// names (an ECS cluster, a load balancer's listener, a Container Apps
+	// environment), which Differently adds to and never changes.
+	Existing *infraNetworkPlan `json:"existing,omitempty"`
+	Actions  []infraAction     `json:"actions"`
 	// Ingress is the cluster's ingress when the file asks for one and the
 	// cluster has it: the names a chart is given and the address for DNS.
 	Ingress *ingressState `json:"ingress,omitempty"`
@@ -321,11 +362,27 @@ type infraTargetPlan struct {
 	// filesOnly marks a missing cluster only a rendered file can create (EKS):
 	// --add-only reports Problem, and apply deploys the files instead.
 	filesOnly bool
+	// clusterless marks a target that gets no cluster: its rendered files
+	// hold the network alone.
+	clusterless bool
 }
 
 type infraPlan struct {
 	Installation string            `json:"installation"`
 	Targets      []infraTargetPlan `json:"targets"`
+}
+
+// withoutFilesOnly is the plan without the problems only --add-only has:
+// what only the rendered files can create, which apply without it deploys.
+func (p infraPlan) withoutFilesOnly() infraPlan {
+	targets := slices.Clone(p.Targets)
+	for i, t := range targets {
+		if t.filesOnly {
+			targets[i].Problem, targets[i].filesOnly = "", false
+		}
+	}
+	p.Targets = targets
+	return p
 }
 
 // pending says whether apply has anything left to do or a target could not
@@ -363,28 +420,28 @@ func planInfra(ctx context.Context, f infraFile, only string) (infraPlan, error)
 
 func planInfraTarget(ctx context.Context, f infraFile, t infraTarget) infraTargetPlan {
 	p := infraTargetPlan{Target: t.Name, Cloud: t.Cloud, Account: t.Account, Cluster: f.Cluster.Name, Actions: []infraAction{}}
-	host := installHost{Platform: t.Cloud, Account: t.Account, Identity: t.Identity}
-	tool := infraKinds[t.Cloud].Tool
-	if _, err := toolLook(tool); err != nil {
-		p.Status, p.Problem = "unknown", "Install "+tool+" and sign in to read this target."
+	host, problem := infraTargetHost(ctx, t)
+	if problem != "" {
+		p.Status, p.Problem = "unknown", problem
 		return p
 	}
-	if t.Cloud == "gcp" && host.Identity == "" {
-		active, _ := toolRun(ctx, "gcloud", "config", "get-value", "account")
-		host.Identity = strings.TrimSpace(active)
-		if host.Identity == "" || host.Identity == "(unset)" || !infraIdentity.MatchString(host.Identity) {
-			p.Status, p.Problem = "unknown", "Sign in with gcloud auth login, or set identity on the target."
-			return p
-		}
-	}
-	if t.Cloud == "aws" {
-		if problem := infraAWSAccountProblem(ctx, t); problem != "" {
-			p.Status, p.Problem = "unknown", problem
-			return p
-		}
-	}
 	p.Context = f.infraContext(t)
+	need, why := f.needsCluster(ctx, t)
 	observed, missing, problem := readInfraCluster(ctx, host, f.Cluster.Name, t)
+	if problem == "" {
+		switch {
+		case !need && missing:
+			return planClusterlessTarget(ctx, host, f, t, p, why)
+		case !need:
+			why = "it has one, and Differently never removes a cluster as a side effect, though no rule needs one (" + why +
+				"). Its stacks stay on it unless their runsOn says otherwise. Once nothing runs on it, removing it is yours to do; apply then gives the target its network alone"
+		}
+		p.Gets, p.Why = "cluster", why
+		if problems := t.networkProblems(manifest.WithCluster); len(problems) > 0 {
+			p.Status, p.Problem = "unknown", problems[0].String()
+			return p
+		}
+	}
 	if t.Network != nil && problem == "" {
 		p.Network = &infraNetworkPlan{Uses: infraNetworkWords(t)}
 		if missing {
@@ -853,16 +910,30 @@ func runInfraAction(ctx context.Context, action infraAction, progress func(strin
 
 func writeInfraPlan(w io.Writer, plan infraPlan) {
 	for _, t := range plan.Targets {
-		fmt.Fprintf(w, "%s (%s %s): cluster %s %s\n", t.Target, t.Cloud, t.Account, t.Cluster, t.Status)
-		if n := t.Network; n != nil {
-			fmt.Fprintf(w, "  network: %s\n", n.Uses)
-			for _, c := range n.Checked {
+		if t.Gets == "network" {
+			fmt.Fprintf(w, "%s (%s %s): no cluster\n", t.Target, t.Cloud, t.Account)
+			fmt.Fprintf(w, "  gets its network and state bucket, and no cluster: %s\n", t.Why)
+		} else {
+			fmt.Fprintf(w, "%s (%s %s): cluster %s %s\n", t.Target, t.Cloud, t.Account, t.Cluster, t.Status)
+			if t.Why != "" {
+				fmt.Fprintf(w, "  gets a cluster: %s\n", t.Why)
+			}
+		}
+		for _, n := range []struct {
+			label string
+			plan  *infraNetworkPlan
+		}{{"network", t.Network}, {"existing", t.Existing}} {
+			if n.plan == nil {
+				continue
+			}
+			fmt.Fprintf(w, "  %s: %s\n", n.label, n.plan.Uses)
+			for _, c := range n.plan.Checked {
 				fmt.Fprintf(w, "    checked: %s\n", c)
 			}
-			for _, c := range n.Notes {
+			for _, c := range n.plan.Notes {
 				fmt.Fprintf(w, "    note: %s\n", c)
 			}
-			for _, c := range n.Problems {
+			for _, c := range n.plan.Problems {
 				fmt.Fprintf(w, "    ! %s\n", c)
 			}
 		}
@@ -1012,7 +1083,7 @@ create an EKS cluster, which needs the rendered VPC, roles and node group.`,
 					return err
 				}
 				defer unlock()
-				rendered, notes, err := renderInfra(f, source, target)
+				rendered, notes, err := renderInfra(f.withPlan(plan), source, target)
 				if err != nil {
 					return err
 				}
@@ -1034,11 +1105,19 @@ create an EKS cluster, which needs the rendered VPC, roles and node group.`,
 				}
 				return nil
 			}
-			if files {
+			clusters := slices.ContainsFunc(plan.Targets, func(t infraTargetPlan) bool { return len(t.Actions) > 0 && !t.clusterless })
+			switch {
+			case files && clusters:
 				fmt.Fprintln(out, "\nAfter each deploy, apply connects kubectl and installs OpenSandbox. Drift listed above is changed to match the file.")
+			case files:
+				fmt.Fprintln(out, "\nDrift listed above is changed to match the file.")
 			}
 			if !yes {
-				fmt.Fprintln(errOut, "Review the steps above, then run again with --yes. Creating clusters is billed by the cloud.")
+				billed := "Creating clusters is billed by the cloud."
+				if !clusters {
+					billed = "What they create is billed by the cloud."
+				}
+				fmt.Fprintln(errOut, "Review the steps above, then run again with --yes. "+billed)
 				return nil
 			}
 			run, cancel := context.WithTimeout(cmd.Context(), time.Duration(len(plan.Targets))*45*time.Minute)
@@ -1053,6 +1132,10 @@ create an EKS cluster, which needs the rendered VPC, roles and node group.`,
 			after, err := read(cmd)
 			if err != nil {
 				return errors.Join(applyErr, err)
+			}
+			if files {
+				// What only the rendered files create is not left to do.
+				after = after.withoutFilesOnly()
 			}
 			fmt.Fprintln(out, "\nAfter apply:")
 			writeInfraPlan(out, after)

@@ -81,10 +81,30 @@ func TestAStackThatNamesAnUnbuiltPlatformIsRefused(t *testing.T) {
 	}
 }
 
+// awsCloud answers the AWS CLI for the account awsStack names: signed in,
+// and an EKS cluster named differently in eu-west-1 when cluster is true,
+// none otherwise. The node groups are read only to describe the cluster.
+func awsCloud(cluster bool) func(string) (string, error) {
+	return func(command string) (string, error) {
+		switch {
+		case strings.HasPrefix(command, "aws sts get-caller-identity"):
+			return `{"Account":"123456789012","Arn":"arn:aws:iam::123456789012:user/operator"}`, nil
+		case strings.HasPrefix(command, "aws eks describe-cluster ") && cluster:
+			return `{"cluster":{"name":"differently","status":"ACTIVE","arn":"arn:aws:eks:eu-west-1:123456789012:cluster/differently"}}`, nil
+		case strings.HasPrefix(command, "aws eks describe-cluster "):
+			return "", errors.New("An error occurred (ResourceNotFoundException) when calling the DescribeCluster operation: No cluster found for name: differently.")
+		case strings.HasPrefix(command, "aws eks list-nodegroups "):
+			return `{"nodegroups":[]}`, nil
+		}
+		return "", errors.New("the fake cloud does not answer " + command)
+	}
+}
+
 func TestABuiltContainerServiceIsChosenByRule4(t *testing.T) {
 	needHelm(t)
 	realServer(t)
 	f := newFakeCluster(t, "differently-prod")
+	f.cloud = awsCloud(false)
 	ecs := newFakePlatform(platform.ECS)
 	withPlatform(t, ecs)
 	file := setup(t, awsStack(notesChart(t), ""))
@@ -103,9 +123,13 @@ func TestABuiltContainerServiceIsChosenByRule4(t *testing.T) {
 		t.Errorf("rollout steps: %s", got)
 	}
 	// It reads whether the stack runs on the cluster (a move would be
-	// downtime), and changes nothing there.
+	// downtime) and whether the target has a cluster, and changes nothing
+	// there.
 	for _, command := range f.ran {
-		if !strings.HasPrefix(command, "kubectl config get-contexts") && !strings.HasPrefix(command, "helm list ") {
+		switch {
+		case strings.HasPrefix(command, "kubectl config get-contexts"), strings.HasPrefix(command, "helm list "):
+		case strings.HasPrefix(command, "aws sts get-caller-identity"), strings.HasPrefix(command, "aws eks describe-cluster"):
+		default:
 			t.Errorf("a stack on ECS ran %s", command)
 		}
 	}
@@ -115,6 +139,27 @@ func TestABuiltContainerServiceIsChosenByRule4(t *testing.T) {
 	if out := mustCLI(t, "diff", "-f", file); strings.Contains(out, "stack/notes") {
 		t.Errorf("diff after apply still shows the stack:\n%s", out)
 	}
+
+	// A target that has a cluster keeps its stacks on it (rule 3), and
+	// runsOn moves one off.
+	f.cloud = awsCloud(true)
+	out, _, _ = runCLI(t, "", "diff", "-f", setup(t, awsStack(notesChart(t), "")))
+	if !strings.Contains(out, "runs on: cluster (rule 3: target prod has EKS cluster differently in eu-west-1, so its stacks stay on it; runsOn: ecs moves this one)") {
+		t.Errorf("a target with a cluster:\n%s", out)
+	}
+	// notes is on ECS already, from the apply above, so it stays there.
+	out, _, _ = runCLI(t, "", "diff", "-f", setup(t, awsStack(notesChart(t), "    runsOn: ecs\n")))
+	if strings.Contains(out, "stack/notes") {
+		t.Errorf("runsOn: ecs on a target with a cluster moved the stack:\n%s", out)
+	}
+
+	// One the cloud cannot answer for counts as a cluster.
+	f.cloud = func(string) (string, error) { return "", errors.New("Unable to locate credentials.") }
+	out, _, _ = runCLI(t, "", "diff", "-f", setup(t, awsStack(notesChart(t), "")))
+	if !strings.Contains(out, "runs on: cluster (rule 3: target prod may have a cluster, which Differently could not read") {
+		t.Errorf("a target the cloud cannot read:\n%s", out)
+	}
+	f.cloud = awsCloud(false)
 
 	// Another stack on the target that says runsOn: cluster keeps this one
 	// on the cluster too (rule 3).

@@ -242,11 +242,22 @@ func checkEKSNetwork(ctx context.Context, c *networkCheck, f infraFile, t infraT
 // https://docs.aws.amazon.com/eks/latest/userguide/network-reqs.html#node-subnet-reqs
 // https://docs.aws.amazon.com/eks/latest/userguide/managed-node-groups.html#managed-node-group-concepts
 func checkEKSEgress(ctx context.Context, c *networkCheck, ec2 func(...string) (string, error), f infraFile, t infraTarget) {
+	if checkPrivateEgress(c, ec2, t, eksEndpointServices, "EKS nodes") && (f.Runtime.OpenSandbox || f.Runtime.Ingress != nil) {
+		c.note("Without a route out, nodes reach only AWS: the images of OpenSandbox and the ingress controller come from public registries, so mirror them into ECR first.")
+	}
+}
+
+// checkPrivateEgress checks that what runs in the private subnets (who)
+// reaches what it needs: a route to a NAT device (or another way out that
+// is not an internet gateway), or the VPC endpoints of services (S3 among
+// them, as a gateway). It says whether the subnets have no route out and
+// rely on the endpoints.
+func checkPrivateEgress(c *networkCheck, ec2 func(...string) (string, error), t infraTarget, services []string, who string) (endpointsOnly bool) {
 	n := t.Network
 	raw, err := ec2("describe-route-tables", "--filters", "Name=vpc-id,Values="+n.VPC)
 	if err != nil {
 		c.fail("Could not read the route tables of %s: %s", n.VPC, infraAWSProblem(err))
-		return
+		return false
 	}
 	var tables struct {
 		RouteTables []struct {
@@ -269,7 +280,7 @@ func checkEKSEgress(ctx context.Context, c *networkCheck, ec2 func(...string) (s
 	}
 	if json.Unmarshal([]byte(raw), &tables) != nil {
 		c.fail("aws returned unreadable route tables for %s.", n.VPC)
-		return
+		return false
 	}
 	tableOf := map[string]int{}
 	main := -1
@@ -330,18 +341,18 @@ func checkEKSEgress(ctx context.Context, c *networkCheck, ec2 func(...string) (s
 		// A node there would need a public address of its own.
 		c.fail("Subnets %s route to an internet gateway, so they are public, not private. List them under network.publicSubnets, and name private subnets (with a NAT route) under privateSubnets.",
 			strings.Join(public, ", "))
-		return
+		return false
 	}
 	if len(closed) == 0 {
 		c.ok("a route out through %s", strings.Join(slices.Sorted(maps.Keys(ways)), ", "))
-		return
+		return false
 	}
 
 	// No way out: the VPC must have the endpoints nodes use instead.
 	raw, err = ec2("describe-vpc-endpoints", "--filters", "Name=vpc-id,Values="+n.VPC)
 	if err != nil {
 		c.fail("Subnets %s have no route out, and the VPC's endpoints could not be read: %s", strings.Join(closed, ", "), infraAWSProblem(err))
-		return
+		return false
 	}
 	var endpoints struct {
 		VpcEndpoints []struct {
@@ -354,7 +365,7 @@ func checkEKSEgress(ctx context.Context, c *networkCheck, ec2 func(...string) (s
 	}
 	if json.Unmarshal([]byte(raw), &endpoints) != nil {
 		c.fail("aws returned an unreadable list of VPC endpoints for %s.", n.VPC)
-		return
+		return false
 	}
 	prefix := "com.amazonaws." + t.Location + "."
 	have := map[string]bool{}
@@ -375,20 +386,18 @@ func checkEKSEgress(ctx context.Context, c *networkCheck, ec2 func(...string) (s
 		}
 	}
 	var missing []string
-	for _, service := range append([]string{"s3"}, eksEndpointServices...) {
+	for _, service := range append([]string{"s3"}, services...) {
 		if !have[service] {
 			missing = append(missing, prefix+service)
 		}
 	}
 	if len(missing) > 0 {
-		c.fail("Subnets %s have no route to the internet (no NAT gateway, transit gateway or NAT instance), and the VPC lacks endpoints EKS nodes need without one: %s. The VPC's owner adds a NAT route to those subnets' route tables, or creates the endpoints (interface endpoints with private DNS; S3 as a gateway endpoint on those route tables).",
-			strings.Join(closed, ", "), strings.Join(missing, ", "))
-		return
+		c.fail("Subnets %s have no route to the internet (no NAT gateway, transit gateway or NAT instance), and the VPC lacks endpoints %s need without one: %s. The VPC's owner adds a NAT route to those subnets' route tables, or creates the endpoints (interface endpoints with private DNS; S3 as a gateway endpoint on those route tables).",
+			strings.Join(closed, ", "), who, strings.Join(missing, ", "))
+		return false
 	}
-	c.ok("no route out, and the VPC endpoints EKS nodes need")
-	if f.Runtime.OpenSandbox || f.Runtime.Ingress != nil {
-		c.note("Without a route out, nodes reach only AWS: the images of OpenSandbox and the ingress controller come from public registries, so mirror them into ECR first.")
-	}
+	c.ok("no route out, and the VPC endpoints %s need", who)
+	return true
 }
 
 // ---- Google Cloud ----
@@ -686,6 +695,16 @@ func checkAKSNetwork(ctx context.Context, c *networkCheck, f infraFile, t infraT
 		if len(s.Delegations) > 0 {
 			c.fail("Subnet %s is delegated to %s, and %s. Name another subnet, or its owner removes the delegation.", role.name, s.Delegations[0].ServiceName, role.what)
 		}
+	}
+	if n.MySQLSubnet != "" {
+		s, ok := find(n.MySQLSubnet)
+		var delegated []string
+		for _, d := range s.Delegations {
+			delegated = append(delegated, d.ServiceName)
+		}
+		checkMySQLSubnet(c, t, aksNetworkGroup(t.ResourceGroup, n), ok, delegated, func(field, name string) {
+			c.fail("Virtual network %s has no subnet %s (it has %s). Check network.%s.", n.VirtualNetwork, name, strings.Join(names, ", "), field)
+		})
 	}
 	if len(c.problems) > 0 {
 		return

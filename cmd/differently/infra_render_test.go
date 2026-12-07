@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/different-ai/differently/internal/manifest"
+	"github.com/different-ai/differently/internal/platform"
 )
 
 // The example's rendered files are committed next to it, as
@@ -27,19 +28,40 @@ const infraExampleFile = "../../examples/infrastructure/differently.yaml"
 // rendered files are committed in existing-network/infra.
 const infraNetworkExampleFile = "../../examples/infrastructure/existing-network/differently.yaml"
 
+// infraClusterlessExampleFile has targets that need no cluster, as they
+// render once every container service is built; its rendered files are
+// committed in without-a-cluster/infra.
+const infraClusterlessExampleFile = "../../examples/infrastructure/without-a-cluster/differently.yaml"
+
 func TestInfraRenderExampleMatchesTheCommittedFiles(t *testing.T) {
 	for file, dir := range map[string]string{
-		infraExampleFile:        "../../examples/infrastructure/infra",
-		infraNetworkExampleFile: "../../examples/infrastructure/existing-network/infra",
+		infraExampleFile:            "../../examples/infrastructure/infra",
+		infraNetworkExampleFile:     "../../examples/infrastructure/existing-network/infra",
+		infraClusterlessExampleFile: "../../examples/infrastructure/without-a-cluster/infra",
 	} {
+		clusterless := file == infraClusterlessExampleFile
+		if clusterless {
+			for _, service := range []platform.Name{platform.ECS, platform.CloudRun, platform.ContainerApps} {
+				withPlatform(t, newFakePlatform(service))
+			}
+		}
 		f, source, err := loadInfra(file, io.Discard)
 		if err != nil {
 			t.Fatal(err)
+		}
+		f, placed, err := renderPlacement(t.Context(), f, "")
+		if err != nil || len(placed) != map[bool]int{true: 3, false: 0}[clusterless] {
+			t.Fatal(err, placed)
 		}
 		want := []string{"aws/backend.hcl", "aws/main.tf", "azure/backend.hcl", "azure/main.tf", "gcp/backend.hcl", "gcp/main.tf"}
 		files, notes, err := renderInfra(f, source, "")
 		if err != nil || len(notes) != 0 {
 			t.Fatal(err, notes)
+		}
+		for name, b := range files {
+			if strings.HasSuffix(name, infraRenderFile) && clusterless == strings.Contains(string(b), `output "cluster"`) {
+				t.Errorf("%s of %s: a cluster where none is needed, or none where one is:\n%s", name, file, b)
+			}
 		}
 		if os.Getenv("DIFFERENTLY_UPDATE_GOLDEN") != "" {
 			if err := writeInfraRender(&bytes.Buffer{}, dir, files, ""); err != nil {

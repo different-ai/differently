@@ -55,12 +55,37 @@ func aksNetworkIDs(subscription, group string, n *manifest.Network) (network, no
 	return network, network + "/subnets/" + n.NodeSubnet, network + "/subnets/" + n.EndpointSubnet
 }
 
+// containerAppsNetworkIDs are the resource IDs of an Azure target's virtual
+// network, its subnet for private endpoints, and the subnet delegated to
+// Container Apps ("" when the target names an existing environment
+// instead).
+func containerAppsNetworkIDs(subscription, group string, n *manifest.Network) (network, endpoints, apps string) {
+	network, _, endpoints = aksNetworkIDs(subscription, group, n)
+	if n.ContainerAppsSubnet != "" {
+		apps = network + "/subnets/" + n.ContainerAppsSubnet
+	}
+	return network, endpoints, apps
+}
+
+// mysqlSubnetID is the resource ID of an Azure target's subnet for managed
+// MySQL, "" when it names none.
+func mysqlSubnetID(subscription, group string, n *manifest.Network) string {
+	if n == nil || n.MySQLSubnet == "" {
+		return ""
+	}
+	network, _, _ := aksNetworkIDs(subscription, group, n)
+	return network + "/subnets/" + n.MySQLSubnet
+}
+
 // infraNetworkWords names a target's network the way its cloud does, for
 // diff's output.
 func infraNetworkWords(t infraTarget) string {
 	n := t.Network
 	if n == nil {
 		return "its own network, created with the cluster"
+	}
+	if t.clusterless {
+		return serviceNetworkWords(t)
 	}
 	switch t.Cloud {
 	case "aws":
@@ -79,6 +104,36 @@ func infraNetworkWords(t infraTarget) string {
 		pods, services, _ := manifest.AzureOverlay(n)
 		return "virtual network " + n.VirtualNetwork + " in resource group " + aksNetworkGroup(t.ResourceGroup, n) +
 			", node subnet " + n.NodeSubnet + ", endpoint subnet " + n.EndpointSubnet + " (overlay Pods " + pods + ", Services " + services + ")"
+	}
+	return ""
+}
+
+// serviceNetworkWords names the network of a target without a cluster: the
+// fields only a cluster uses are not there.
+func serviceNetworkWords(t infraTarget) string {
+	n := t.Network
+	switch t.Cloud {
+	case "aws":
+		words := "VPC " + n.VPC + ", private subnets " + strings.Join(n.PrivateSubnets, ", ")
+		if len(n.PublicSubnets) > 0 {
+			words += ", public subnets " + strings.Join(n.PublicSubnets, ", ")
+		}
+		return words
+	case "gcp":
+		words := "network " + n.Network + ", subnetwork " + n.Subnetwork + " for Cloud Run's outbound traffic"
+		if n.HostProject != "" && n.HostProject != t.Account {
+			words += " of Shared VPC host project " + n.HostProject
+		}
+		return words
+	case "azure":
+		words := "virtual network " + n.VirtualNetwork + " in resource group " + aksNetworkGroup(t.ResourceGroup, n) + ", endpoint subnet " + n.EndpointSubnet
+		if n.ContainerAppsSubnet != "" {
+			words += ", Container Apps subnet " + n.ContainerAppsSubnet
+		}
+		if n.MySQLSubnet != "" {
+			words += ", MySQL subnet " + n.MySQLSubnet
+		}
+		return words
 	}
 	return ""
 }

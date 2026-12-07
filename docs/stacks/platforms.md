@@ -75,13 +75,16 @@ stacks:
 2. The installation runs OpenSandbox (`runtime.opensandbox`), so every
    target has a cluster: `cluster`.
 3. Another stack on the same target says `runsOn: cluster`, or its chart
-   can only run on Kubernetes: `cluster`.
+   can only run on Kubernetes, or the target already has a cluster:
+   `cluster`. A cluster stays until a person removes it, so its stacks stay
+   on it unless their `runsOn` says otherwise.
 4. Otherwise the target's cloud's container service.
 
 A target gets a cluster from `differently cloud apply` only when rule 1, 2
-or 3 needs one. A target with none gets the state bucket and, unless the
-customer names a network of their own, a network for the stacks and their
-needs.
+or 3 needs one, and keeps one it has. A target with none gets the state
+bucket and, unless the customer names a network of their own, a network
+for the stacks and their needs
+([a target without a cluster](../guides/infrastructure-file.md#a-target-without-a-cluster)).
 
 `differently diff` says which platform each stack runs on and which rule
 chose it. Changing the platform of a deployed stack is a new deployment,
@@ -241,16 +244,20 @@ A stack on a container service, and its needs, share one network:
   never changes it. Each platform needs something of it, checked before
   anything is created:
   - ECS: private subnets in at least two zones, with outbound access or
-    endpoints for ECR, Secrets Manager and CloudWatch Logs.
-  - Cloud Run: a subnet for Direct VPC egress, with Private Google Access.
+    endpoints for ECR (`ecr.api`, `ecr.dkr`, and S3 as a gateway), Secrets
+    Manager and CloudWatch Logs.
+  - Cloud Run: a subnet of /26 or larger in the service's region, for
+    Direct VPC egress; with Shared VPC, Cloud Run's service agent needs
+    `roles/compute.networkUser` on it.
   - Container Apps: a subnet of at least /27 delegated to
     `Microsoft.App/environments`, for an environment with workload
     profiles.
-- **Differently's own** otherwise, one per target, made by the platform
-  recipe.
+- **Differently's own** otherwise, one per target, made by `differently
+  cloud apply` at the addresses a cluster's network has, so a cluster added
+  later joins it.
 
-The needs read the network from the platform recipe's outputs, as they
-read the cluster's today.
+The needs read the network from the target's configuration outputs, as
+they read the cluster's today.
 
 ## Public addresses and certificates
 
@@ -455,12 +462,42 @@ above:
   see the target's other stacks. The console pull request settles it before
   a container service is built.
 
+Making a target without a cluster first-class settled these:
+
+- **Whether a target has a cluster is the cloud's answer**: one read-only
+  call that describes the file's `cluster.name` in the target, asked only
+  when rule 4 would choose a built container service, and kept for the
+  command. A cluster made by the rendered files, by `--add-only` or by hand
+  counts alike. An answer that cannot be read (no CLI, no sign-in, another
+  account, an error) counts as a cluster. `diff` says it: `rule 3: target
+  prod has EKS cluster differently in us-east-1, so its stacks stay on it;
+  runsOn: ecs moves this one`.
+- **`cloud apply` keeps a cluster and never removes one.** A target that no
+  rule needs a cluster for and has none gets its network alone, under the
+  same state key and resource addresses as a cluster's network. One that
+  has a cluster keeps it, and diff says so. A plan that would remove a
+  cluster the state holds is refused; removing one is a person's act, with
+  no flag for it. `cloud render`, which reads no cloud, renders by the
+  rules alone and notes the difference; `--add-only` refuses a target
+  without a cluster.
+- **The network's fields follow the placement.** A field only a cluster
+  uses (`podRange`, `serviceRange`, `nodeSubnet`, `podCIDR`,
+  `serviceCIDR`) is refused on a target without one and required only on a
+  target that gets one. Azure adds `containerAppsSubnet`, and
+  `mysqlSubnet` (delegated to `Microsoft.DBforMySQL/flexibleServers`, with
+  a cluster or without), agreed with the managed needs.
+- **Existing pieces are named under `existing`**: `ecsCluster`, `listener`
+  and `listenerPriorities` on AWS, `containerAppsEnvironment` on Azure.
+  They are validated at their line, read back with read-only calls before
+  anything is created, and never changed.
+
 ## Status
 
 | Piece | Pull request | State |
 |---|---|---|
 | This design, and the reversal of "Kubernetes only" | This page | Written |
 | The platform interface, the chart's portable form, `runsOn`, `chart check` per platform, `discover` | Foundation | Built: the cluster is the only platform; a fake one stands in for the container services in tests and practice mode. Checked in the tests, with the real Helm and fake clusters and clouds, and with `make stacks-check` on kind on 2026-12-07, where diff and apply ran through the cluster platform |
+| A target without a cluster: rule 3 sees a cluster, `cloud apply` gives the network alone and never removes a cluster, the network's fields per placement, existing pieces | Targets without a cluster | Built. Checked in the tests with fake cloud CLIs, a fake Terraform tool and fake container services; not run on any cloud |
 | ECS on Fargate | ECS | Not built |
 | Cloud Run | Cloud Run | Not built |
 | Container Apps | Container Apps | Not built |

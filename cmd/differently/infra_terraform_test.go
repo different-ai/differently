@@ -46,6 +46,8 @@ type fakeState struct {
 	Tool, Name, Region, Account, Installation, Machine, Key string
 	Nodes                                                   int
 	Cloud                                                   string
+	// Network is a target without a cluster: its network alone.
+	Network bool
 	// described is the cluster as gcloud describes it once applied.
 	described map[string]any
 }
@@ -102,7 +104,21 @@ func (f *fakeTerraform) desired(dir string) fakeState {
 	}
 	var s fakeState
 	remote := `backend "s3" {}`
-	if bytes.Contains(b, []byte(`provider "google"`)) {
+	if !bytes.Contains(b, []byte(`output "cluster"`)) {
+		// A target without a cluster: its network alone.
+		s.Network = true
+		switch {
+		case bytes.Contains(b, []byte(`provider "google"`)):
+			s.Cloud, s.Account, remote = "gcp", get("project", b), `backend "gcs" {}`
+		case bytes.Contains(b, []byte(`provider "azurerm"`)):
+			s.Cloud, s.Account, remote = "azure", get("subscription", b), `backend "azurerm" {}`
+		default:
+			s.Cloud, s.Name, s.Region, s.Account, s.Installation = "aws", get("name", b), get("region", b), get("account", b), get("installation", b)
+		}
+		if bytes.Contains(b, []byte("aws_eks")) || bytes.Contains(b, []byte("google_container")) || bytes.Contains(b, []byte("azurerm_kubernetes")) {
+			f.t.Fatalf("a target without a cluster renders one:\n%s", b)
+		}
+	} else if bytes.Contains(b, []byte(`provider "google"`)) {
 		// The cluster is read back the way the render tests read it.
 		name, _, cluster := renderedCluster(f.t, "gcp", string(b))
 		pools := cluster["nodePools"].([]any)[0].(map[string]any)["config"].(map[string]any)
@@ -271,7 +287,32 @@ func (f *fakeTerraform) Run(_ context.Context, c tfrun.Command) ([]byte, []byte,
 			return map[string]any{"node_group_name": "differently-2026", "instance_types": []any{want.Machine},
 				"scaling_config": []any{map[string]any{"min_size": n, "max_size": n, "desired_size": running}}}
 		}
+		// A cluster's files over a network-only state add the cluster.
+		if have.Network && !want.Network {
+			applied = false
+		}
 		switch {
+		case want.Network && applied && !have.Network:
+			// The state holds a cluster, which the network's files would remove.
+			change(infraClusterTypes[want.Cloud], "cluster", []string{"delete"}, map[string]any{"name": have.Name}, nil)
+		case want.Network && applied:
+		case want.Network && want.Cloud == "gcp":
+			create := []string{"create"}
+			change("google_compute_network", "network", create, nil, map[string]any{"name": "differently"})
+			change("google_compute_subnetwork", "nodes", create, nil, map[string]any{"name": "differently"})
+		case want.Network && want.Cloud == "azure":
+			create := []string{"create"}
+			change("azurerm_virtual_network", "network", create, nil, map[string]any{"name": "differently"})
+			change("azurerm_subnet", "endpoints", create, nil, map[string]any{"name": "private-endpoints"})
+			change("azurerm_subnet", "container_apps", create, nil, map[string]any{"name": "container-apps"})
+			change("azurerm_private_dns_zone", "mysql", create, nil, map[string]any{})
+		case want.Network:
+			create := []string{"create"}
+			change("aws_vpc", "this", create, nil, map[string]any{"cidr_block": "10.42.0.0/16"})
+			for i := range 4 {
+				change("aws_subnet", fmt.Sprint("s", i), create, nil, map[string]any{})
+			}
+			change("aws_nat_gateway", "this", create, nil, map[string]any{})
 		case want.Cloud == "gcp" && !applied:
 			if !slices.Contains(c.Env, "GOOGLE_OAUTH_ACCESS_TOKEN=ya29.fake") {
 				f.t.Fatalf("the tool gets gcloud's token: %v", c.Env)
@@ -328,6 +369,9 @@ func (f *fakeTerraform) Run(_ context.Context, c tfrun.Command) ([]byte, []byte,
 			f.t.Fatal("a preview against no state must never be applied")
 		}
 		f.states[want.Key] = want
+		if want.Network {
+			return nil, nil, nil
+		}
 		f.clouds.mu.Lock()
 		if want.Cloud == "gcp" || want.Cloud == "azure" {
 			f.clouds.clusters[want.Cloud+"/"+want.Account+"/"+want.Name] = want.described
