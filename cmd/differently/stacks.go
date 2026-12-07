@@ -83,6 +83,16 @@ type stackWork struct {
 	// report is the chart's check against the contract, with where it can
 	// run.
 	report *chart.Report
+	// form is the chart rendered with the stack's own values in portable
+	// form, rendered as the release "check" with a stand-in for each
+	// need's connection, and each container's Digest set. images are its
+	// images by the reference the chart renders, each resolved to a digest
+	// (stack_images.go): a platform deploys w.pinnedImage(ref).
+	form   *chart.Portable
+	images map[string]*stackImage
+	// downtime is why applying the stack stops it serving, nil when it
+	// does not (stack_downtime.go).
+	downtime []downtimeReason
 
 	// platform is where the stack runs, chosen by choice's rule, and at is
 	// where on it. kube is at.Kube, on a cluster.
@@ -142,9 +152,11 @@ func planStacks(ctx context.Context, m *manifest.Manifest, file string, srv *sta
 					item.Details = append(item.Details, w.versionLine)
 				}
 				item.Details = append(item.Details, details...)
+				item.Images, item.Downtime = w.imageList(), w.downtime
+				item.checks = append(item.checks, w.checkImages)
 				entry := m.Stacks[name]
 				item.steps = append(item.steps, step{run: func(ctx context.Context) error {
-					if err := w.platform.Apply(ctx, w); err != nil {
+					if err := deployStack(ctx, w); err != nil {
 						return err
 					}
 					if wantsRecord(entry, w) && w.onCluster() {
@@ -253,11 +265,32 @@ func readStackAt(ctx context.Context, m *manifest.Manifest, file, name string, s
 		return nil, nil, err
 	}
 	w.kube = w.at.Kube
+	// Every image, by digest, before the platform compares anything.
+	if err := readStackImages(ctx, w); err != nil {
+		return nil, nil, err
+	}
 	details, err := p.Diff(ctx, w)
 	if err != nil {
 		return nil, nil, err
 	}
+	if details == nil {
+		// Nothing is deployed, so nothing stops.
+		w.downtime = nil
+		return w, nil, nil
+	}
+	if err := w.neutralDowntime(ctx); err != nil {
+		return nil, nil, err
+	}
 	return w, details, nil
+}
+
+// deployStack checks the stack's images again and deploys it: what apply
+// and update run for a stack, after a person accepted any downtime.
+func deployStack(ctx context.Context, w *stackWork) error {
+	if err := w.checkImages(ctx); err != nil {
+		return err
+	}
+	return w.platform.Apply(ctx, w)
 }
 
 // onlyOnACluster is what a stack asks that only a cluster keeps in this

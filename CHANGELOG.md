@@ -8,6 +8,35 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- Stacks deploy by image digest. `differently diff`, `apply` and `update`
+  render each stack's chart with its own values and resolve every image it
+  runs, containers, init containers and jobs, to a digest through the
+  registry's API, signing in with the stack's `registry` references and
+  sending them to that registry alone. A multi-platform image resolves to
+  the build for where the tasks run (linux/amd64, or arm64 when the
+  platform asks), and one without it is refused. An image the chart fixes
+  by digest is checked, never resolved again. A missing image, an
+  unreachable registry or a refused sign-in blocks the stack, naming the
+  image, and `apply` and `update` resolve every image again before they
+  change anything, stopping when a tag moved. On a cluster `diff` says
+  which digest each tag gives today and Helm still deploys by tag; ECS,
+  Cloud Run and Container Apps deploy the digest. `diff -o json` lists each
+  stack's `images` ([guide](docs/stacks/deploy.md#images-by-digest)).
+  This changes cluster stacks too: every `diff`, `apply` and `update` now
+  reaches each image's registry from where it runs, including the
+  in-cluster updater's pod, whose egress must allow it. A registry that
+  cannot be reached blocks the stack, and the error names the image and the
+  registry.
+- Downtime is shown before apply. `diff` says, on a `downtime:` line and in
+  `-o json`, when a stack's change stops the application for a while: a
+  migration the chart marks `rolling: false`, a move between platforms, or
+  a platform's rollout that cannot keep the old version serving. `apply`
+  asks at a terminal and, without one, refuses unless given
+  `--accept-downtime`; the local console shows it and refuses. The updater
+  never takes downtime: such a version waits for a person, who runs
+  `differently update` or `update --accept-downtime`
+  ([guide](docs/stacks/deploy.md#downtime)).
+
 - A cluster in a network you already have, on every cloud. A target's
   `network` in `differently.yaml` names an AWS VPC and its private and public
   subnets, a Google Cloud network and subnetwork with its Pod and Service

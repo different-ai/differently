@@ -27,6 +27,14 @@ type fakePlatform struct {
 	// fail makes the next rollout step of that kind ("resources",
 	// "migration", "services") fail with the error.
 	fail map[string]error
+	// arch is the architecture its tasks run on, "" for amd64.
+	arch string
+	// rollout, when set, is why an update's rollout cannot keep the old
+	// version serving: Diff reports it as downtime.
+	rollout string
+	// deployed are the image references the last rollout deployed, as a
+	// container service deploys them: by digest.
+	deployed []string
 }
 
 type fakeStack struct {
@@ -49,7 +57,7 @@ func (f *fakePlatform) Locate(_ context.Context, _ *manifest.Manifest, name stri
 		return stackPlace{}, fmt.Errorf("%s runs a stack on a target's cloud, and this stack names no target", f.name.Title())
 	}
 	return stackPlace{Platform: f.name, Stack: name, Namespace: stackNamespace(name, s), Target: s.Target,
-		Where: fmt.Sprintf("target %s (%s)", s.Target, f.name.Title())}, nil
+		Where: fmt.Sprintf("target %s (%s)", s.Target, f.name.Title()), Arch: f.arch}, nil
 }
 
 func (f *fakePlatform) Installed(_ context.Context, at stackPlace, _ string) (*installedRelease, error) {
@@ -80,6 +88,9 @@ func (f *fakePlatform) Diff(ctx context.Context, w *stackWork) ([]string, error)
 	if rel.version == w.chartVersion {
 		return nil, nil
 	}
+	if f.rollout != "" {
+		w.addDowntime(downtimeRollout, f.rollout)
+	}
 	return []string{fmt.Sprintf("version: %s → %s", rel.version, w.chartVersion), "migration: " + migrationWords(w.desc)}, nil
 }
 
@@ -94,6 +105,25 @@ func (f *fakePlatform) Apply(ctx context.Context, w *stackWork) error {
 			if err := f.fail[what]; err != nil {
 				delete(f.fail, what)
 				return fmt.Errorf("%s of %s: %w", what, w.name, err)
+			}
+			if what == "resources" {
+				// A container service deploys each image by digest, never
+				// by tag.
+				f.deployed = nil
+				if w.form != nil {
+					for _, o := range w.form.Objects {
+						if o.Workload == nil {
+							continue
+						}
+						for _, c := range append(append([]chart.PortableContainer{}, o.Workload.Init...), o.Workload.Containers...) {
+							ref, err := w.pinnedImage(c.Image)
+							if err != nil {
+								return err
+							}
+							f.deployed = append(f.deployed, ref)
+						}
+					}
+				}
 			}
 			if what == "services" {
 				st := f.stacks[w.name]
