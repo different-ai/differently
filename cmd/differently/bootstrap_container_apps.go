@@ -103,9 +103,10 @@ func carryStack(name string, s chart.Stack, target string) error {
 // resource group than the target's: a Container Apps runner's rights end at
 // the target's group, and joining the network (linking the needs' private
 // DNS zones, their private endpoints' subnet) needs rights in the network's.
+// Azure ignores case in a resource group's name, so this does too.
 func runnerReachesNetwork(t infraTarget) error {
 	group := aksNetworkGroup(t.ResourceGroup, t.Network)
-	if t.Network == nil || group == t.ResourceGroup {
+	if t.Network == nil || strings.EqualFold(group, t.ResourceGroup) {
 		return nil
 	}
 	return fmt.Errorf("target %s's network %s is in resource group %s, and the runner a bootstrap makes may act only in %s. "+
@@ -230,8 +231,14 @@ var (
 func runnerStartJob(cmd *cobra.Command, s bootstrapSetup, job string) error {
 	t := s.File.Targets[0]
 	ctx := cmd.Context()
+	// Azure ignores case in a resource ID, and the template's resourceId()
+	// may spell the group as Azure keeps it rather than as the setup does.
 	prefix := "/subscriptions/" + t.Account + "/resourceGroups/" + t.ResourceGroup + "/providers/Microsoft.App/jobs/"
-	name, ok := strings.CutPrefix(job, prefix)
+	ok := len(job) > len(prefix) && strings.EqualFold(job[:len(prefix)], prefix)
+	name := ""
+	if ok {
+		name = job[len(prefix):]
+	}
 	if !ok || !jobExecutionRE.MatchString(name) {
 		return fmt.Errorf("%s is not a Container Apps job in resource group %s of subscription %s, where the setup's target is", job, t.ResourceGroup, t.Account)
 	}
