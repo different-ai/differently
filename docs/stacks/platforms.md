@@ -293,7 +293,9 @@ fallback. For a platform's pull request:
   and the updater then wait for a person. A migration that is not rolling
   and a move between platforms are added for every platform right after
   its `Diff`, from the installed version and source `diffInstalled` sets,
-  so a platform does not add them itself.
+  so a platform does not add them itself. A `Diff` that leaves
+  `w.installed` empty while the platform's `Installed` reports a version
+  gets the stack refused rather than planned without those reasons.
 
 ## Health, rollback and status
 
