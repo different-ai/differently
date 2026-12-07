@@ -1,10 +1,18 @@
 package chart
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"math/big"
 	"os"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"sigs.k8s.io/yaml"
 )
@@ -294,16 +302,17 @@ func TestSecretDataKeepsWhatWasGenerated(t *testing.T) {
 		}
 	}
 
-	if _, _, err := p.SecretData(nil, nil, read); err == nil || !strings.Contains(err.Error(), "the need database has no connection yet") {
+	if _, _, err := p.SecretData(nil, nil, read); err == nil || !strings.Contains(err.Error(), "database has no connection yet") {
 		t.Errorf("err = %v", err)
 	}
 }
 
-// A managed database that requires TLS is given with the description's
-// tlsQuery, which is how OpenWork's driver is told to use TLS: Cloud SQL
-// answers a connection without it with "Access denied". One without TLS,
-// and an existing URL that already says how, are written as they are.
-func TestATLSQueryIsAddedWhenTheDatabaseRequiresTLS(t *testing.T) {
+// A managed database is reached only with its certificate and name
+// verified. Its URL carries the description's tlsQuery, a verifying form
+// checked when the description was read, or else the type's own
+// (VerifiedTLSQuery). A bundled database without TLS, and an existing URL
+// that already says how, are written as they are.
+func TestAManagedDatabasesURLRequiresVerifiedTLS(t *testing.T) {
 	d := describe(t, "../../examples/stacks/openwork/stack.yaml")
 	p := d.Plan("openwork", stackFrom(t, openworkAccept))
 	if len(p.Problems) != 0 {
@@ -311,16 +320,18 @@ func TestATLSQueryIsAddedWhenTheDatabaseRequiresTLS(t *testing.T) {
 	}
 	read := func(ref string) (string, error) { return "", nil }
 	for _, tc := range []struct {
-		name, url, want string
-		tls             bool
+		name string
+		conn Connection
+		want string
 	}{
-		{"managed, TLS required", "mysql://differently:pw@10.42.0.6:3306/openwork", "mysql://differently:pw@10.42.0.6:3306/openwork?sslaccept=accept_invalid_certs", true},
-		{"no TLS", "mysql://openwork:pw@mysql:3306/openwork", "mysql://openwork:pw@mysql:3306/openwork", false},
-		{"existing, already saying how", "mysql://u:pw@db:3306/openwork?sslaccept=strict", "mysql://u:pw@db:3306/openwork?sslaccept=strict", true},
-		{"existing, with another parameter", "mysql://u:pw@db:3306/openwork?charset=utf8mb4", "mysql://u:pw@db:3306/openwork?charset=utf8mb4&sslaccept=accept_invalid_certs", true},
+		{"managed", Connection{URL: "mysql://differently:pw@db.example:3306/openwork", TLS: true, TLSQuery: VerifiedTLSQuery("mysql")},
+			"mysql://differently:pw@db.example:3306/openwork?sslaccept=strict"},
+		{"bundled, no TLS", Connection{URL: "mysql://openwork:pw@mysql:3306/openwork"}, "mysql://openwork:pw@mysql:3306/openwork"},
+		{"existing, already saying how", Connection{URL: "mysql://u:pw@db:3306/openwork?sslaccept=strict", TLS: true}, "mysql://u:pw@db:3306/openwork?sslaccept=strict"},
+		{"existing, with another parameter", Connection{URL: "mysql://u:pw@db:3306/openwork?charset=utf8mb4", TLS: true}, "mysql://u:pw@db:3306/openwork?charset=utf8mb4&sslaccept=strict"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			conns := map[string]Connection{"database": {URL: tc.url, TLS: tc.tls}}
+			conns := map[string]Connection{"database": tc.conn}
 			data, _, err := p.SecretData(nil, conns, read)
 			if err != nil {
 				t.Fatal(err)
@@ -334,12 +345,26 @@ func TestATLSQueryIsAddedWhenTheDatabaseRequiresTLS(t *testing.T) {
 			}
 		})
 	}
+
+	// A description without a tlsQuery: the managed need's own form, for
+	// each type that has one.
+	for _, tc := range []struct{ typ, url, want string }{
+		{"postgres", "postgres://u:pw@db.example:5432/notes", "postgres://u:pw@db.example:5432/notes?sslmode=verify-full"},
+		{"mysql", "mysql://u:pw@db.example:3306/notes", "mysql://u:pw@db.example:3306/notes?sslaccept=strict"},
+	} {
+		k := KeyUse{Key: "DATABASE_URL", From: FromNeed, Need: "database", Field: "url"}
+		got, err := k.fromNeed(Connection{URL: tc.url, TLS: true, TLSQuery: VerifiedTLSQuery(tc.typ)})
+		if err != nil || got != tc.want {
+			t.Errorf("%s: %s, %v; want %s", tc.typ, got, err, tc.want)
+		}
+	}
 }
 
-// OpenWork trusts the cache's certificate authority through its chart's
-// customCa, read from the main Secret. A cache with none of its own writes
-// the key empty, and the pods trust the default store alone.
-func TestTheCachesCertificateAuthorityIsTrusted(t *testing.T) {
+// OpenWork trusts the database's and the cache's certificate authorities
+// through its chart's customCa: one file, read from the main Secret, each
+// certificate once. A need with none of its own adds nothing, and with
+// none the key is written empty.
+func TestTheNeedsCertificateAuthoritiesAreOneBundle(t *testing.T) {
 	d := describe(t, "../../examples/stacks/openwork/stack.yaml")
 	p := d.Plan("openwork", stackFrom(t, openworkAccept+"needs:\n  cache: {provider: managed}\n"))
 	if len(p.Problems) != 0 {
@@ -348,18 +373,53 @@ func TestTheCachesCertificateAuthorityIsTrusted(t *testing.T) {
 	if value(p, "customCa.existingSecret") != "openwork" || value(p, "customCa.enabled") != true || value(p, "customCa.key") != "CA_CERTIFICATE" {
 		t.Errorf("customCa = %v %v %v", value(p, "customCa.existingSecret"), value(p, "customCa.enabled"), value(p, "customCa.key"))
 	}
+	if files := p.NeedFiles(); !reflect.DeepEqual(files, []NeedFile{{Needs: []string{"database", "cache"}, Secret: "openwork", Key: "CA_CERTIFICATE"}}) {
+		t.Errorf("need files %+v", files)
+	}
 	read := func(ref string) (string, error) { return "", nil }
-	db := Connection{URL: "mysql://u:pw@db:3306/openwork"}
-	for _, ca := range []string{"-----BEGIN CERTIFICATE-----\nA\n-----END CERTIFICATE-----\n", ""} {
-		conns := map[string]Connection{"database": db, "cache": {URL: "rediss://default:t@10.0.0.7:6379", TLS: true, CACertificate: ca}}
+	rds, cache := testCA(t, "rds"), testCA(t, "memorystore")
+	for _, tc := range []struct{ name, db, cache, want string }{
+		{"both", rds, cache, rds + cache},
+		{"the same authority twice", rds, rds, rds},
+		{"only the database", rds, "", rds},
+		{"neither", "", "", ""},
+	} {
+		conns := map[string]Connection{
+			"database": {URL: "mysql://u:pw@db:3306/openwork", TLS: true, TLSQuery: "sslaccept=strict", CACertificate: tc.db},
+			"cache":    {URL: "rediss://default:t@10.0.0.7:6379", TLS: true, CACertificate: tc.cache},
+		}
 		data, _, err := p.SecretData(nil, conns, read)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got, ok := data["CA_CERTIFICATE"]; !ok || string(got) != ca {
-			t.Errorf("CA_CERTIFICATE is %q, want %q", got, ca)
+		if got, ok := data["CA_CERTIFICATE"]; !ok || string(got) != tc.want {
+			t.Errorf("%s: CA_CERTIFICATE is %q, want %q", tc.name, got, tc.want)
+		}
+		if changed, err := SecretChanges(p.Keys, data, conns, read); err != nil || len(changed) != 0 {
+			t.Errorf("%s: diff after writing: %v, %v", tc.name, changed, err)
 		}
 	}
+	// A stack without the cache: the bundle is the database's alone.
+	p = d.Plan("openwork", stackFrom(t, openworkAccept))
+	if files := p.NeedFiles(); len(files) != 1 || !reflect.DeepEqual(files[0].Needs, []string{"database"}) {
+		t.Errorf("need files without the cache %+v", files)
+	}
+}
+
+// testCA is a PEM certificate authority made for the test.
+func testCA(t *testing.T, name string) string {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: name}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 }
 
 func TestHelmValuesTakeANeedsPlainFields(t *testing.T) {

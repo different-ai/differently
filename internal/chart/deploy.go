@@ -303,12 +303,15 @@ const (
 
 // KeyUse is one key of the Secret.
 type KeyUse struct {
-	Key    string `json:"key"`
-	From   string `json:"from"`
-	Need   string `json:"need,omitempty"`
-	Field  string `json:"field,omitempty"`
-	Bytes  int    `json:"bytes,omitempty"`
-	Rotate string `json:"rotate,omitempty"`
+	Key  string `json:"key"`
+	From string `json:"from"`
+	Need string `json:"need,omitempty"`
+	// Needs are several needs whose certificate authorities make one
+	// bundle (field caCertificate).
+	Needs  []string `json:"needs,omitempty"`
+	Field  string   `json:"field,omitempty"`
+	Bytes  int      `json:"bytes,omitempty"`
+	Rotate string   `json:"rotate,omitempty"`
 	// TLSQuery is added to the need's URL when its connection requires TLS.
 	TLSQuery string `json:"tlsQuery,omitempty"`
 	// Ref is the credential reference of a supplied key.
@@ -695,6 +698,20 @@ func (d *Description) Plan(name string, s Stack) *Deployment {
 					k.Bytes, _ = strconv.Atoi(m[1])
 				}
 			case "need":
+				if len(src.Needs) > 0 {
+					// One bundle of the needs this stack uses; one it does
+					// without adds nothing, and none leaves the key empty.
+					for _, n := range src.Needs {
+						if how[n].How != Unused {
+							k.Needs = append(k.Needs, n)
+						}
+					}
+					k.From, k.Field = FromNeed, src.Field
+					if len(k.Needs) == 0 {
+						k.From, k.Needs = Empty, src.Needs
+					}
+					break
+				}
 				if how[src.Need].How == Unused {
 					// Still named, so a key the need once had can be
 					// taken out of the Secret.
@@ -788,6 +805,10 @@ type Connection struct {
 	Password      string
 	CACertificate string
 	TLS           bool
+	// TLSQuery is set for a managed need, whose server is reached only
+	// with its certificate and name verified: the query its URL carries
+	// unless the description gives its driver's own (VerifiedTLSQuery).
+	TLSQuery string
 
 	// What a sandboxes need hands out instead.
 	Key, Organization, Project, Template string
@@ -833,10 +854,33 @@ func (k KeyUse) fromNeed(c Connection) (string, error) {
 	if value == "" && k.Field != "caCertificate" {
 		return "", fmt.Errorf("%s: the need %s gives no %s", k.Key, k.Need, k.Field)
 	}
-	if k.Field == "url" && k.TLSQuery != "" && c.TLS {
-		value = withTLSQuery(value, k.TLSQuery)
+	if k.Field == "url" {
+		switch {
+		case c.TLSQuery != "" && k.TLSQuery != "":
+			// Checked as a verifying form when the description was read.
+			value = withTLSQuery(value, k.TLSQuery)
+		case c.TLSQuery != "":
+			value = withTLSQuery(value, c.TLSQuery)
+		case k.TLSQuery != "" && c.TLS:
+			value = withTLSQuery(value, k.TLSQuery)
+		}
 	}
 	return value, nil
+}
+
+// fromNeeds is the value of a key that takes one bundle from several
+// needs' certificate authorities. known is false while one of them has no
+// connection yet.
+func (k KeyUse) fromNeeds(connections map[string]Connection) (value string, known bool) {
+	var pems []string
+	for _, n := range k.Needs {
+		c, ok := connections[n]
+		if !ok {
+			return "", false
+		}
+		pems = append(pems, c.CACertificate)
+	}
+	return caBundle(pems), true
 }
 
 // withTLSQuery adds a description's tlsQuery to a connection URL, unless
@@ -956,6 +1000,13 @@ func SecretData(keys []KeyUse, existing map[string][]byte, connections map[strin
 				return nil, nil, err
 			}
 		case FromNeed:
+			if len(k.Needs) > 0 {
+				var known bool
+				if value, known = k.fromNeeds(connections); !known {
+					return nil, nil, fmt.Errorf("%s: one of the needs %s has no connection yet", k.Key, strings.Join(k.Needs, ", "))
+				}
+				break
+			}
 			c, ok := connections[k.Need]
 			if !ok {
 				return nil, nil, fmt.Errorf("%s: the need %s has no connection yet", k.Key, k.Need)
@@ -1051,6 +1102,13 @@ func SecretChanges(keys []KeyUse, existing map[string][]byte, connections map[st
 		var err error
 		switch k.From {
 		case FromNeed:
+			if len(k.Needs) > 0 {
+				var known bool
+				if value, known = k.fromNeeds(connections); !known {
+					continue
+				}
+				break
+			}
 			c, known := connections[k.Need]
 			if !known {
 				continue

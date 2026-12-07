@@ -54,19 +54,20 @@ func init() {
 		product:  "Memorystore for Valkey",
 		reason:   "Valkey speaks the Redis 7.2 protocol and is where Google adds features. Memorystore for Redis stops at 7.2 and hands its password to Terraform's state.",
 		profiles: map[string]map[string]any{
-			ProfileEvaluation: {"size": "small", "backupDays": 0, "highAvailability": false, "maintenanceWindow": "sun 03:00"},
-			ProfileSmall:      {"size": "small", "backupDays": 1, "highAvailability": false, "maintenanceWindow": "sun 03:00"},
-			ProfileProduction: {"size": "medium", "backupDays": 7, "highAvailability": true, "maintenanceWindow": "sun 03:00"},
+			ProfileEvaluation: {"size": "small", "backupDays": 0, "highAvailability": false, "deletionProtection": false, "maintenanceWindow": "sun 03:00"},
+			ProfileSmall:      {"size": "small", "backupDays": 1, "highAvailability": false, "deletionProtection": true, "maintenanceWindow": "sun 03:00"},
+			ProfileProduction: {"size": "medium", "backupDays": 7, "highAvailability": true, "deletionProtection": true, "maintenanceWindow": "sun 03:00"},
 		},
 		overrides: []Override{
 			{Name: "size", Kind: KindEnum, Values: []string{"small", "medium", "large"}, Classes: redisGCPClasses, Help: "Memory of the cache server.", Change: EffectRestart},
 			{Name: "backupDays", Kind: KindInteger, Min: 0, Max: 35, Help: "How many days of daily backups to keep. 0 keeps none: right for a cache that can be refilled.", Change: EffectOnline},
 			{Name: "highAvailability", Kind: KindBoolean, Help: "A replica in a second zone that takes over when the primary fails. Twice the server price.", Change: EffectOnline},
+			{Name: "deletionProtection", Kind: KindBoolean, Help: "Refuse to delete the cache until this is turned off.", Change: EffectOnline},
 			{Name: "maintenanceWindow", Kind: KindWindow, Help: "The weekly hour, in UTC, when patches may be applied.", Change: EffectOnline},
 		},
 		fixed: []Fixed{
 			{"Network", "No public address; a Private Service Connect endpoint in the cluster's network, port 6379.", "Memorystore for Valkey has no public address, and the recipe keeps it that way."},
-			{"Encryption", "At rest with Google's key. TLS required, with the instance's own certificate authority.", "TLS can only be chosen when the cache is created."},
+			{"Encryption", "At rest with Google's key. TLS required; the application checks the server's certificate against the instance's own certificate authority.", "TLS can only be chosen when the cache is created."},
 			{"Access", "The user `default` with a token Google generates.", "The token is never in the setup file, in a plan or in Terraform's state."},
 			{"Engine", "Valkey 8.0.", "It speaks the Redis 7.2 protocol."},
 			{"Shape", "One primary and at most one replica; no cluster mode.", "Cluster mode needs an application written for it."},
@@ -76,15 +77,16 @@ func init() {
 		// the last two.
 		services: []string{"memorystore.googleapis.com", "networkconnectivity.googleapis.com", "serviceconsumermanagement.googleapis.com", "compute.googleapis.com"},
 		effects: map[string]Effect{
-			"node_type":               EffectRestart,
-			"engine_version":          EffectRestart,
-			"replica_count":           EffectOnline,
-			"automated_backup_config": EffectOnline,
-			"maintenance_policy":      EffectOnline,
+			"node_type":                   EffectRestart,
+			"engine_version":              EffectRestart,
+			"replica_count":               EffectOnline,
+			"automated_backup_config":     EffectOnline,
+			"maintenance_policy":          EffectOnline,
+			"deletion_protection_enabled": EffectOnline,
 		},
 		irreversible: []string{
 			"TLS, token authentication and the shape without cluster mode are set when the cache is created.",
-			"Removing the stack deletes the cache and what is in it.",
+			"Differently never deletes the cache. Deleting it by hand loses what is in it.",
 		},
 		summary: func(v values, version string) string {
 			parts := []string{"Memorystore for Valkey 8.0", redisGCPClasses[v.str("size")]}
@@ -126,16 +128,15 @@ func init() {
 				Host: host, Port: redisPort, Username: gcpCacheUser,
 				// The token is read from the instance itself; no secret store holds it.
 				Password: gcpTokenPrefix + instance,
-				// The instance's own authority signs its certificate.
+				Scheme:   "rediss",
+				// The instance's own authority signs its certificate, and the
+				// application checks it and the address it connected to.
+				TLS:              "verify-full",
 				CACertificateRef: gcpCAPrefix + instance,
-				Scheme:           "rediss",
-				// The certificate is signed by the instance's own authority and the
-				// address is a number, so the connection is encrypted and the
-				// server's name is not checked.
-				TLS: "required",
 			}, nil
 		},
-		restore: "A cache holds nothing that cannot be refilled. With backups kept, one restores into a new cache: `gcloud memorystore instances create NEW --import-managed-backup BACKUP …`.",
+		restore:    "A cache holds nothing that cannot be refilled. With backups kept, one restores into a new cache: `gcloud memorystore instances create NEW --import-managed-backup BACKUP …`.",
+		protection: "Memorystore's deletion protection",
 	})
 }
 
@@ -189,7 +190,7 @@ func renderRedisGCP(w *hcl, c renderContext) {
 	w.comment("Google generates the token. It is read with gcloud, never through Terraform.")
 	w.attr("authorization_mode", "TOKEN_AUTH")
 	w.attr("transit_encryption_mode", "SERVER_AUTHENTICATION")
-	w.attr("deletion_protection_enabled", false)
+	w.attr("deletion_protection_enabled", v.on("deletionProtection"))
 	w.attr("labels", labels(c.req))
 	w.blank()
 	w.open("desired_auto_created_endpoints")

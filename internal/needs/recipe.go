@@ -106,6 +106,10 @@ type recipe struct {
 	// the updater in the cluster is refused for the stack.
 	updater   func(c renderContext) *grant
 	noUpdater string
+	// protection is what refuses to delete the need while its
+	// deletionProtection override is on, such as "RDS deletion protection".
+	// A recipe without the override says here why there is none.
+	protection string
 }
 
 type providerPin struct{ source, version string }
@@ -246,6 +250,7 @@ func resolveNeed(req Request, role string) (ResolvedNeed, error) {
 	out.Fixed = r.fixed
 	out.Irreversible = r.irreversible
 	out.Summary = r.summary(vals, version)
+	out.Protection = r.protectionWords(vals)
 	out.Creates = r.creates(r.nameOf(req, role))
 	if n.Type == ObjectStorage {
 		// A bucket's name is global, so the bucket's resources also carry the
@@ -266,6 +271,22 @@ func resolveNeed(req Request, role string) (ResolvedNeed, error) {
 		}
 	}
 	return out, nil
+}
+
+// protectionWords say whether the need is protected against deletion, and
+// by what.
+func (r *recipe) protectionWords(vals values) string {
+	on, offered := vals["deletionProtection"].(bool)
+	switch {
+	case !offered:
+		return r.protection
+	case on && r.protection != "":
+		return "protected against deletion by " + r.protection
+	case on:
+		return "protected against deletion"
+	default:
+		return "not protected against deletion"
+	}
 }
 
 // checkCombination refuses values that are each valid and cannot go together.

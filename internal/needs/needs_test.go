@@ -1032,7 +1032,7 @@ const planCreate = `{"resource_changes": [
 const outputsAfterApply = `{
  "differently_tool": {"value": "tofu"},
  "database": {"value": {"host": "acme-prod-openwork-database.abc.eu-west-1.rds.amazonaws.com", "database": "openwork", "username": "differently",
-   "password_secret_arn": "arn:aws:secretsmanager:eu-west-1:123456789012:secret:rds!db-1234"}}
+   "password_secret_arn": "arn:aws:secretsmanager:eu-west-1:123456789012:secret:rds!db-1234", "region": "eu-west-1"}}
 }`
 
 // A diff changes nothing: with no state bucket it previews against no state,

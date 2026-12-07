@@ -63,7 +63,13 @@ type podVolume struct {
 	// Sources are a projected volume's Secrets and ConfigMaps, as
 	// "secret NAME" and "configMap NAME".
 	Sources []string
+	// Items are the keys a Secret or ConfigMap volume picks and the file
+	// each becomes; none means every key, each a file of its own name.
+	Items []volumeItem
 }
+
+// volumeItem is one key of a Secret or ConfigMap volume and its file.
+type volumeItem struct{ Key, Path string }
 
 // service reports whether the workload is one people or other services
 // reach and keep running, as against a Job that runs once.
@@ -129,6 +135,8 @@ type probe struct {
 
 type mount struct {
 	Volume, Path string
+	// SubPath mounts one file or folder of the volume at Path.
+	SubPath string
 }
 
 type secretRef struct {
@@ -272,9 +280,9 @@ func (w *workload) readPod(o object, spec map[string]any) {
 			m := asMap(src)
 			switch k {
 			case "secret":
-				pv.Ref = asString(m["secretName"])
+				pv.Ref, pv.Items = asString(m["secretName"]), volumeItems(m)
 			case "configMap":
-				pv.Ref = asString(m["name"])
+				pv.Ref, pv.Items = asString(m["name"]), volumeItems(m)
 			case "persistentVolumeClaim":
 				pv.Ref = asString(m["claimName"])
 			case "hostPath":
@@ -317,6 +325,15 @@ func asStrings(v any) []string {
 		out = append(out, asString(x))
 	}
 	return out
+}
+
+func volumeItems(source map[string]any) []volumeItem {
+	var items []volumeItem
+	for _, it := range asList(source["items"]) {
+		im := asMap(it)
+		items = append(items, volumeItem{Key: asString(im["key"]), Path: asString(im["path"])})
+	}
+	return items
 }
 
 func itemKeys(secret map[string]any) []string {
@@ -380,7 +397,7 @@ func readContainer(c map[string]any) container {
 	out.CPU, out.Memory = asString(requests["cpu"]), asString(requests["memory"])
 	for _, m := range asList(c["volumeMounts"]) {
 		mm := asMap(m)
-		out.Mounts = append(out.Mounts, mount{Volume: asString(mm["name"]), Path: asString(mm["mountPath"])})
+		out.Mounts = append(out.Mounts, mount{Volume: asString(mm["name"]), Path: asString(mm["mountPath"]), SubPath: asString(mm["subPath"])})
 	}
 	out.Privileged, _ = asMap(c["securityContext"])["privileged"].(bool)
 	return out

@@ -85,8 +85,10 @@ needs.
 
 `differently diff` says which platform each stack runs on and which rule
 chose it. Changing the platform of a deployed stack is a new deployment,
-shown as such: the old one is removed only after the new one is healthy,
-and its data stays in the managed needs, which do not move.
+shown as such: `diff` says it needs [downtime](deploy.md#downtime), and
+`apply` takes it only once a person accepts it. The old one is removed only
+after the new one is healthy, and its data stays in the managed needs,
+which do not move.
 
 `differently discover` says, for each signed-in account, which of the
 container services it may use: the API is on, and the identity may call
@@ -208,6 +210,28 @@ Generated values, such as a database password, are made by Differently and
 written to the store, as they are written to a Kubernetes Secret today.
 A generated value that is lost is reported, never quietly made again.
 
+### Certificate authority files
+
+A managed database or cache is reached only with its certificate checked,
+so the application needs a file: the authorities that sign it
+([verified connections](deploy.md#a-database-on-your-cloud)). On a cluster
+it is a key of the stack's Secret, written by `apply`, that the chart mounts
+as a file, with a Secret volume, and points the application at.
+
+A container service gets the same file from the same chart:
+
+- The chart's portable form lists each mounted Secret key and its path in
+  the container (`PortableMount.Files`, from the volume's `items` or the
+  mount's `subPath`).
+- `Deployment.NeedFiles()` says which keys hold a need's authorities. Their
+  content is public, so a platform may write it where any file goes; the
+  other keys of the Secret are secrets.
+- Each platform mounts it by its own means: Cloud Run and Container Apps
+  mount a secret as a file; Fargate cannot, so ECS writes it into a task
+  volume before the application's container starts. Each platform's pull
+  request says which. Until it does, the portable form refuses a Secret
+  mounted as files, and such a chart does not run there.
+
 ## The network
 
 A stack on a container service, and its needs, share one network:
@@ -248,6 +272,28 @@ OpenWork's images are on ghcr.io and private.
   with the registry's credentials in Secret Manager as its upstream
   credentials, and rewrites the image addresses to it. Images stay pinned
   by digest.
+
+**Every platform deploys by digest.** `diff` resolves every image of the
+rendered chart to the manifest built for linux and the architecture the
+platform's tasks run on, amd64 unless the platform says arm64, and refuses
+an image without one ([images by digest](deploy.md#images-by-digest)). A
+container service deploys that digest, never the tag, with no `latest`
+fallback. For a platform's pull request:
+
+- `stackPlace.Arch`, set by `Locate`, is `arm64` for tasks on ARM, empty for
+  amd64.
+- `w.form` is the chart rendered with the stack's values in portable form
+  (as the release `check`, with a stand-in for each need's connection);
+  each container's `Digest` is set. `w.pinnedImage(image)` gives
+  `name@sha256:…` for any image of the chart, and an error for one that was
+  not resolved: deploy what it gives.
+- A platform's `Diff` reports what only it knows with `w.addDowntime`: a
+  rollout that cannot keep the old version serving (`downtimeRollout`), or
+  a service that starts scaling to zero (`downtimeScaleToZero`). `apply`
+  and the updater then wait for a person. A migration that is not rolling
+  and a move between platforms are added for every platform right after
+  its `Diff`, from the installed version and source `diffInstalled` sets,
+  so a platform does not add them itself.
 
 ## Health, rollback and status
 
@@ -421,7 +467,9 @@ above:
 | Needs on a container service's network, trials on managed tiers | Needs | Not built |
 | A bucket on Google Cloud, S3 credentials on every cloud, one stack identity | Buckets | Built against fakes, on a cluster: a Cloud Storage bucket granted to the stack identity, reached over S3 with its HMAC key, as Amazon S3 is with an IAM user's key; the stack identity is federated to the application's service account on EKS and GKE ([a bucket](deploy.md#a-bucket)) |
 | A bucket on Azure: a storage account and a container behind Versity Gateway | Buckets on Azure | Not built; the next change |
+| Verified TLS to every managed database and cache, and their protection against deletion | Managed databases | Built for every platform's needs: strict TLS and the certificate authority file, protection on by default in small and production, an Azure MySQL server in a delegated subnet. The file reaches the application on a cluster; on a container service it waits for that platform ([certificate authority files](#certificate-authority-files)). Checked with fakes, goldens and `validate`; not run on a real account |
 | The console: where a project runs, estimates, health, practice mode | Console | Not built |
+| Images resolved to a digest for the platform's architecture, and downtime shown before apply | Safe updates | Built for every platform: the cluster shows the digests and still pulls by tag; each container service deploys `w.pinnedImage` and reports its own downtime when it is built. Tested against a fake registry and the fake platform |
 | The updater as the platform's scheduled job | Updater | Not built |
 | A run on a real account | Verification | Not run on any cloud |
 

@@ -133,8 +133,13 @@ type PortableWorkload struct {
 
 // PortableContainer is one container of a workload.
 type PortableContainer struct {
-	Name    string   `json:"name"`
-	Image   string   `json:"image"`
+	Name  string `json:"name"`
+	Image string `json:"image"`
+	// Digest is the sha256 the image resolves to for the platform that
+	// runs it, set when diff, apply and update read the stack: what a
+	// container service deploys, never the tag. "" in the contract
+	// check's forms, which no registry is asked about.
+	Digest  string   `json:"digest,omitempty"`
 	Command []string `json:"command,omitempty"`
 	Args    []string `json:"args,omitempty"`
 	Ports   []int    `json:"ports,omitempty"`
@@ -193,6 +198,19 @@ type PortableMount struct {
 	// Source is "PersistentVolumeClaim NAME", "ConfigMap NAME", "Secret
 	// NAME", "emptyDir", "hostPath /path" and the like.
 	Source string `json:"source"`
+	// Files are the files a Secret or ConfigMap puts there: each key and
+	// the full path of its file. Empty means every key of it, each a file
+	// named after the key under Path. A platform without Kubernetes puts
+	// these files in place by its own means; a key that is one of the
+	// stack's need files (Deployment.NeedFiles) is public, such as a
+	// database's certificate authority.
+	Files []PortableFile `json:"files,omitempty"`
+}
+
+// PortableFile is one key of a Secret or ConfigMap mounted as a file.
+type PortableFile struct {
+	Key  string `json:"key"`
+	Path string `json:"path"`
 }
 
 // PortableAutoscale is a HorizontalPodAutoscaler: the Deployment it
@@ -637,7 +655,11 @@ func (b *builder) claimUsers(claim string) []string {
 func (b *builder) workload(w *workload) *PortableWorkload {
 	pw := &PortableWorkload{Replicas: w.Replicas, Autoscale: b.scales[w.String()], Hook: w.Hook, Schedule: w.Schedule, Identity: w.Identity, PullSecrets: w.PullSecrets}
 	sources := map[string]string{}
+	items := map[string][]volumeItem{}
 	for _, v := range w.PodVolumes {
+		if v.Kind == "secret" || v.Kind == "configMap" {
+			items[v.Name] = v.Items
+		}
 		switch v.Kind {
 		case "secret":
 			sources[v.Name] = "Secret " + v.Ref
@@ -688,7 +710,7 @@ func (b *builder) workload(w *workload) *PortableWorkload {
 				pc.EnvFrom = append(pc.EnvFrom, "ConfigMap "+s)
 			}
 			for _, m := range c.Mounts {
-				pc.Mounts = append(pc.Mounts, PortableMount{Path: m.Path, Source: sources[m.Volume]})
+				pc.Mounts = append(pc.Mounts, PortableMount{Path: m.Path, Source: sources[m.Volume], Files: mountFiles(m, items[m.Volume])})
 			}
 			out = append(out, pc)
 		}
@@ -771,6 +793,29 @@ func (b *builder) workloadFit(w *workload) map[platform.Name]Fit {
 		}
 	}
 	return on
+}
+
+// mountFiles are the files a Secret or ConfigMap volume puts in a
+// container: with subPath, the one item it names, at the mount's path.
+func mountFiles(m mount, items []volumeItem) []PortableFile {
+	var out []PortableFile
+	for _, it := range items {
+		file := it.Path
+		if file == "" {
+			file = it.Key
+		}
+		switch {
+		case m.SubPath == "":
+			out = append(out, PortableFile{Key: it.Key, Path: strings.TrimSuffix(m.Path, "/") + "/" + file})
+		case m.SubPath == file:
+			out = append(out, PortableFile{Key: it.Key, Path: m.Path})
+		}
+	}
+	if len(items) == 0 && m.SubPath != "" {
+		// Every key is a file of its own name; subPath picks one.
+		out = append(out, PortableFile{Key: m.SubPath, Path: m.Path})
+	}
+	return out
 }
 
 func (b *builder) address(o object) *PortableAddress {
