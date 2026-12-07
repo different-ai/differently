@@ -6,6 +6,8 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+## [0.1.0-rc.6] — release candidate
+
 ### Added
 
 - Automatic updates of an application. A stack's `version` may be a range
