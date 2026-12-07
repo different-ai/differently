@@ -103,7 +103,8 @@ func init() {
 			"google-beta": {"hashicorp/google-beta", googleProvider},
 			"random":      {"hashicorp/random", randomProvider},
 		},
-		render: renderMySQLGCP,
+		render:  renderMySQLGCP,
+		updater: cloudSQLGrant,
 		connection: func(out map[string]any) (Connection, error) {
 			host, _ := out["host"].(string)
 			secret, _ := out["password_secret"].(string)

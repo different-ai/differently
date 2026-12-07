@@ -115,6 +115,7 @@ func init() {
 		},
 		registrations: []string{"Microsoft.DBforPostgreSQL", "Microsoft.KeyVault", "Microsoft.Network"},
 		render:        renderPostgresAzure,
+		updater:       func(c renderContext) *grant { return flexibleServerGrant(c, "Microsoft.DBforPostgreSQL") },
 		connection: func(out map[string]any) (Connection, error) {
 			host, _ := out["host"].(string)
 			vault, _ := out["vault"].(string)

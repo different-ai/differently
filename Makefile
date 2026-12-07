@@ -126,6 +126,9 @@ images:
 	docker build -f build/cli.Dockerfile -t ghcr.io/different-ai/differently-cli:$(VERSION) .
 	docker build -f build/console.Dockerfile -t ghcr.io/different-ai/differently-console:$(VERSION) .
 	docker build -f build/updater.Dockerfile -t ghcr.io/different-ai/differently-updater:$(VERSION) .
+	for cloud in aws gcp azure; do \
+		docker build -f build/updater.Dockerfile --target $$cloud -t ghcr.io/different-ai/differently-updater:$(VERSION)-$$cloud . || exit 1; \
+	done
 
 clean:
 	rm -rf bin dist

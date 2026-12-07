@@ -33,6 +33,16 @@ All notable changes are recorded here. The format follows
   Google Cloud follow the same design
   ([guide](docs/guides/infrastructure-file.md#install-a-target-from-a-browser),
   [design](docs/architecture/install-from-a-browser.md)).
+- The updater in the cluster can update a stack whose database, cache or
+  bucket the cloud runs. `apply` gives its service account an identity on
+  the target's cloud through EKS Pod Identity, Workload Identity Federation
+  for GKE or Microsoft Entra Workload ID, allowed only to read that stack's
+  needs' state, snapshot its databases and read their passwords; `diff`
+  shows it on `updater:` lines. The updater runs no Terraform: a version
+  whose needs would change waits for a person. Such a stack's CronJob runs
+  the updater image with the cloud's CLI (`<version>-aws`, `-gcp`,
+  `-azure`). A Memorystore cache on Google Cloud is still refused
+  ([guide](docs/stacks/updates.md#a-stack-with-managed-needs)).
 
 ## [0.1.0-rc.6] — release candidate
 

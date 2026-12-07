@@ -86,7 +86,16 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        image: [server, cli, console, updater]
+        # The updater is published plain and, for a stack whose managed
+        # needs are on a cloud, with that cloud's CLI (build/updater.Dockerfile).
+        include:
+          - image: server
+          - image: cli
+          - image: console
+          - image: updater
+          - {image: updater, target: aws}
+          - {image: updater, target: gcp}
+          - {image: updater, target: azure}
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-qemu-action@v4
@@ -103,11 +112,14 @@ jobs:
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}},enable=${{ !contains(github.ref_name, '-') }}
+          flavor: |
+            suffix=${{ matrix.target && format('-{0}', matrix.target) || '' }},onlatest=true
       - id: build
         uses: docker/build-push-action@v7
         with:
           context: .
           file: build/${{ matrix.image }}.Dockerfile
+          target: ${{ matrix.target }}
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}

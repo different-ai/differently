@@ -113,6 +113,9 @@ func init() {
 			"google-beta": {"hashicorp/google-beta", googleProvider},
 		},
 		render: renderRedisGCP,
+		// The token is read with a call whose IAM permission no run has shown yet,
+		// and the updater is given no role that cannot be named exactly.
+		noUpdater: "Differently reads its token with a call whose IAM permission is not yet verified, so the updater in the cluster is given no role for it",
 		connection: func(out map[string]any) (Connection, error) {
 			host, _ := out["host"].(string)
 			instance, _ := out["instance"].(string)

@@ -530,20 +530,24 @@ func wantsRecord(entry chart.Stack, w *stackWork) bool {
 }
 
 // inClusterRefusal is why the updater in the cluster cannot update a
-// stack, "" when it can: it holds no cloud credentials and no key to this
-// installation.
-func inClusterRefusal(dep *chart.Deployment) string {
-	for _, n := range dep.Needs {
+// stack, "" when it can. Managed needs are given to it where the target's
+// cloud has a workload identity for its pod and every need's recipe says
+// what the updater may do with it.
+func inClusterRefusal(w *stackWork) string {
+	for _, n := range w.dep.Needs {
 		switch {
-		case n.How == chart.Managed:
-			return fmt.Sprintf("needs.%s is the cloud's own %s, and the updater in the cluster has no cloud credentials to snapshot or change it", n.Name, n.Type)
 		case n.How == chart.Provided:
 			return fmt.Sprintf("needs.%s asks this installation for sandboxes, and the updater in the cluster holds no key to it", n.Name)
 		case n.How == "cloudflare" || n.How == "vercel":
 			return fmt.Sprintf("needs.%s is deployed to %s, and the updater in the cluster holds no token for it", n.Name, n.How)
 		case n.How == chart.Existing && n.Bucket != nil:
 			return fmt.Sprintf("needs.%s is your own bucket, which the updater in the cluster cannot be given yet", n.Name)
+		case n.How == chart.Managed && w.needs == nil:
+			return fmt.Sprintf("needs.%s is the cloud's own %s, and the updater in the cluster was given nothing about it", n.Name, n.Type)
 		}
+	}
+	if w.needs != nil {
+		return w.needs.engine.UpdaterRefusal(w.needs.req)
 	}
 	return ""
 }
