@@ -321,6 +321,7 @@ func (m *Manifest) decodeEntry(e entry) error {
 			return err
 		}
 		setMap(&m.Targets, e.name, t)
+		setMap(&m.targetNodes, e.name, targetNode{file, e.node})
 	case "templates":
 		var t Template
 		if err := decodeStrict(e.node, file, &t, named(e.name)); err != nil {
@@ -520,6 +521,15 @@ func (m *Manifest) validate() error {
 		t := m.Targets[name]
 		if t.Cloud == "" || t.Account == "" || t.Location == "" {
 			bad("target/"+name, "needs cloud, account and location")
+		}
+		for _, p := range NetworkProblems(t.Cloud, t.Network) {
+			at := m.Sources["target/"+name]
+			if n, ok := m.targetNodes[name]; ok {
+				if f := findPath(n.node, strings.Split(p.Field, ".")); f != nil {
+					at = Source{n.file, f.Line}
+				}
+			}
+			errs = append(errs, fmt.Errorf("%s: target/%s: %s", at, name, p))
 		}
 	}
 	for _, name := range sortedKeys(m.DNS) {

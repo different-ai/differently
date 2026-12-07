@@ -16,6 +16,47 @@ notes below apply only if OpenSandbox uses Fast Sandbox (Firecracker
 microVMs), and the KVM path on Azure is not an officially supported
 configuration.
 
+## A cluster from `differently.yaml`, in a virtual network you already have
+
+An Azure target in `differently.yaml` gets an AKS cluster from
+`differently cloud apply`, in a virtual network of its own
+([Keep the clusters in a file](../guides/infrastructure-file.md)). When the
+network team hands out the virtual network instead, name it and its subnets;
+the configuration then creates no virtual network or subnet:
+
+```yaml
+targets:
+  azure:
+    cloud: azure
+    account: 00000000-0000-0000-0000-000000000000   # subscription
+    location: eastus
+    resourceGroup: differently         # the cluster's group
+    network:
+      resourceGroup: network           # the virtual network's group; default: the cluster's
+      virtualNetwork: corp-eastus
+      nodeSubnet: aks-nodes
+      endpointSubnet: private-endpoints  # managed databases' private endpoints; may be nodeSubnet
+      podCIDR: 100.64.0.0/16           # Azure CNI overlay ranges; default 10.244.0.0/16
+      serviceCIDR: 100.65.0.0/16       #   and 10.0.0.0/16
+```
+
+Before it creates the cluster, `differently cloud diff` and `apply` read the
+virtual network with `az network` and refuse it, saying what to change,
+unless: it is in the cluster's region; neither subnet is delegated to a
+service; the node subnet has room for twice the nodes (a machine-type change
+moves them through a temporary pool); and the Pod and Service ranges overlap
+neither the virtual network nor a network peered with it (a free range is
+suggested when they do). The file itself refuses ranges that overlap each
+other or one AKS reserves, and a Service range of a /12 or larger.
+Differently changes nothing in the virtual network: the cluster's identity
+gets Network Contributor on the node subnet only, and the private DNS zone
+of managed MySQL is linked to it. The checks follow
+[Azure CNI overlay](https://learn.microsoft.com/azure/aks/concepts-network-azure-cni-overlay)
+and the [CNI prerequisites](https://learn.microsoft.com/azure/aks/concepts-network-cni-overview#aks-cni-networking-prerequisites);
+the full list is in
+[An existing network](../guides/infrastructure-file.md#an-existing-network).
+They have run against fakes of the Azure CLI only, not a real virtual network.
+
 ## Where KVM is available on Azure (Fast Sandbox only)
 
 | Path | Details |

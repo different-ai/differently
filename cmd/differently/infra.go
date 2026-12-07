@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 	"sigs.k8s.io/yaml"
 
+	"github.com/different-ai/differently/internal/manifest"
 	"github.com/different-ai/differently/internal/tfrun"
 )
 
@@ -72,6 +73,10 @@ type infraTarget struct {
 	Tenant string `json:"tenant,omitempty"`
 	// MachineType replaces the size class on this target only.
 	MachineType string `json:"machineType,omitempty"`
+	// Network is an existing network the cluster joins instead of the one
+	// the rendered files create (infra_network.go). It is the setup file's
+	// own type, which checks it.
+	Network *manifest.Network `json:"network,omitempty"`
 }
 
 const infraFileVersion = 1
@@ -224,6 +229,9 @@ func (f *infraFile) normalize() error {
 		if t.MachineType != "" && !infraMachineType.MatchString(strings.ReplaceAll(t.MachineType, ".", "-")) {
 			return fmt.Errorf("%s: machineType must be a machine type such as n2-standard-4, Standard_D4s_v5 or m6i.xlarge", where)
 		}
+		if problems := manifest.NetworkProblems(t.Cloud, t.Network); len(problems) > 0 {
+			return fmt.Errorf("%s: %s", where, problems[0])
+		}
 		// Two targets naming one cluster would deploy, label and connect it
 		// twice under two names.
 		scope := t.Location
@@ -299,8 +307,11 @@ type infraTargetPlan struct {
 	Problem string   `json:"problem,omitempty"`
 	Drift   []string `json:"drift,omitempty"`
 	// Changes is the Terraform plan of the target's cluster in plain words.
-	Changes []string      `json:"changes,omitempty"`
-	Actions []infraAction `json:"actions"`
+	Changes []string `json:"changes,omitempty"`
+	// Network is the existing network the target names, and what diff
+	// checked of it before a cluster is created there.
+	Network *infraNetworkPlan `json:"network,omitempty"`
+	Actions []infraAction     `json:"actions"`
 	// Ingress is the cluster's ingress when the file asks for one and the
 	// cluster has it: the names a chart is given and the address for DNS.
 	Ingress *ingressState `json:"ingress,omitempty"`
@@ -333,6 +344,7 @@ type infraObserved struct {
 	Nodes     int
 	Zones     int
 	Labels    map[string]string
+	Network   infraObservedNetwork
 }
 
 func planInfra(ctx context.Context, f infraFile, only string) (infraPlan, error) {
@@ -373,6 +385,19 @@ func planInfraTarget(ctx context.Context, f infraFile, t infraTarget) infraTarge
 	}
 	p.Context = f.infraContext(t)
 	observed, missing, problem := readInfraCluster(ctx, host, f.Cluster.Name, t)
+	if t.Network != nil && problem == "" {
+		p.Network = &infraNetworkPlan{Uses: infraNetworkWords(t)}
+		if missing {
+			// The cluster would be created in the network: check it first,
+			// and create nothing in a network that is not ready.
+			network := checkInfraNetwork(ctx, host, f, t)
+			p.Network = &network
+			if len(network.Problems) > 0 {
+				p.Status, p.Problem = "missing", "The network is not ready for a cluster (above), so nothing is created in it. Its owner makes the changes listed; then run diff again."
+				return p
+			}
+		}
+	}
 	switch {
 	case problem != "":
 		p.Status, p.Problem = "unknown", problem
@@ -387,7 +412,7 @@ func planInfraTarget(ctx context.Context, f infraFile, t infraTarget) infraTarge
 	case missing:
 		p.Status = "missing"
 		shape := clusterShape{Name: f.Cluster.Name, Location: t.Location, Group: t.ResourceGroup, MachineType: f.machineType(t),
-			Nodes: f.Cluster.Nodes.Count, Labels: f.labels()}
+			Nodes: f.Cluster.Nodes.Count, Labels: f.labels(), Network: t.Network}
 		if t.Cloud == "azure" {
 			// A resource group that exists may be shared: it is used as it
 			// is, never re-created with this file's tags.
@@ -420,7 +445,7 @@ func planInfraTarget(ctx context.Context, f infraFile, t infraTarget) infraTarge
 		p.Problem = "Cluster " + f.Cluster.Name + " is " + describeState(observed.State) + ". Wait for it to finish, or fix it in the cloud, then run diff again."
 		return p
 	}
-	p.Drift = infraDrift(f, t, observed)
+	p.Drift = append(infraDrift(f, t, observed), infraNetworkDrift(t, observed.Network)...)
 	missingLabels, conflicts := infraMissingLabels(f.labels(), observed.Labels)
 	if owner := observed.Labels["differently-installation"]; owner != "" && owner != f.Installation {
 		// Another installation's cluster: nothing is relabelled or installed.
@@ -543,6 +568,10 @@ func readEKSCluster(ctx context.Context, name string, t infraTarget) (infraObser
 		Cluster struct {
 			ARN, Status, Endpoint string
 			Tags                  map[string]string
+			ResourcesVpcConfig    struct {
+				VpcID     string   `json:"vpcId"`
+				SubnetIDs []string `json:"subnetIds"`
+			}
 		}
 	}
 	if json.Unmarshal([]byte(raw), &described) != nil {
@@ -550,7 +579,8 @@ func readEKSCluster(ctx context.Context, name string, t infraTarget) (infraObser
 	}
 	c := described.Cluster
 	o = infraObserved{State: c.Status, Location: t.Location, ID: c.ARN, Labels: c.Tags, Zones: 1,
-		Endpoints: []string{strings.TrimPrefix(c.Endpoint, "https://")}}
+		Endpoints: []string{strings.TrimPrefix(c.Endpoint, "https://")},
+		Network:   infraObservedNetwork{ID: c.ResourcesVpcConfig.VpcID, Subnets: c.ResourcesVpcConfig.SubnetIDs}}
 	raw, err = toolRun(ctx, "aws", awsArgs(t, "eks", "list-nodegroups", "--cluster-name", name, "--output", "json")...)
 	if err != nil {
 		return o, false, infraAWSProblem(err)
@@ -614,18 +644,22 @@ func readInfraCluster(ctx context.Context, host installHost, name string, t infr
 			ID, Location, ProvisioningState, FQDN, PrivateFQDN string
 			Tags                                               map[string]string
 			AgentPoolProfiles                                  []struct {
-				VMSize string
-				Count  int
+				VMSize       string
+				Count        int
+				VnetSubnetID string `json:"vnetSubnetId"`
 			}
+			NetworkProfile struct{ PodCidr, ServiceCidr string }
 		}
 		if json.Unmarshal([]byte(raw), &cluster) != nil {
 			return o, false, "az returned an unreadable description of " + name + "."
 		}
 		o = infraObserved{State: cluster.ProvisioningState, Location: cluster.Location, ID: cluster.ID, Labels: cluster.Tags, Zones: 1,
-			Endpoints: []string{cluster.FQDN, cluster.PrivateFQDN}}
+			Endpoints: []string{cluster.FQDN, cluster.PrivateFQDN},
+			Network:   infraObservedNetwork{PodRange: cluster.NetworkProfile.PodCidr, ServiceRange: cluster.NetworkProfile.ServiceCidr}}
 		for _, pool := range cluster.AgentPoolProfiles {
 			o.Nodes += pool.Count
 			o.Machines = append(o.Machines, pool.VMSize)
+			o.Network.Subnets = append(o.Network.Subnets, pool.VnetSubnetID)
 		}
 		return o, false, ""
 	}
@@ -642,12 +676,19 @@ func readInfraCluster(ctx context.Context, host installHost, name string, t infr
 		NodePools                            []struct {
 			Config struct{ MachineType string }
 		}
+		NetworkConfig      struct{ Network, Subnetwork string }
+		IPAllocationPolicy struct {
+			ClusterSecondaryRangeName  string
+			ServicesSecondaryRangeName string
+		} `json:"ipAllocationPolicy"`
 	}
 	if json.Unmarshal([]byte(raw), &cluster) != nil {
 		return o, false, "gcloud returned an unreadable description of " + name + "."
 	}
 	o = infraObserved{State: cluster.Status, Location: cluster.Location, ID: cluster.SelfLink, Labels: cluster.ResourceLabels,
-		Nodes: cluster.CurrentNodeCount, Zones: max(1, len(cluster.Locations)), Endpoints: []string{cluster.Endpoint}}
+		Nodes: cluster.CurrentNodeCount, Zones: max(1, len(cluster.Locations)), Endpoints: []string{cluster.Endpoint},
+		Network: infraObservedNetwork{ID: cluster.NetworkConfig.Network, Subnets: []string{cluster.NetworkConfig.Subnetwork},
+			PodRange: cluster.IPAllocationPolicy.ClusterSecondaryRangeName, ServiceRange: cluster.IPAllocationPolicy.ServicesSecondaryRangeName}}
 	for _, pool := range cluster.NodePools {
 		o.Machines = append(o.Machines, pool.Config.MachineType)
 	}
@@ -813,6 +854,18 @@ func runInfraAction(ctx context.Context, action infraAction, progress func(strin
 func writeInfraPlan(w io.Writer, plan infraPlan) {
 	for _, t := range plan.Targets {
 		fmt.Fprintf(w, "%s (%s %s): cluster %s %s\n", t.Target, t.Cloud, t.Account, t.Cluster, t.Status)
+		if n := t.Network; n != nil {
+			fmt.Fprintf(w, "  network: %s\n", n.Uses)
+			for _, c := range n.Checked {
+				fmt.Fprintf(w, "    checked: %s\n", c)
+			}
+			for _, c := range n.Notes {
+				fmt.Fprintf(w, "    note: %s\n", c)
+			}
+			for _, c := range n.Problems {
+				fmt.Fprintf(w, "    ! %s\n", c)
+			}
+		}
 		if t.Problem != "" {
 			fmt.Fprintf(w, "  ! %s\n", t.Problem)
 		}

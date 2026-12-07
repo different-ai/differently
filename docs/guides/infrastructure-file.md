@@ -81,6 +81,7 @@ targets:                   # keyed by name
     account: "000000000000"        # 12-digit account ID, quoted
     location: us-east-1            # a region
     # profile: sandbox-admin       # aws CLI profile; default: the active credentials
+    # network: {...}               # an existing VPC instead of a new one (below)
 
 # pools, policy, templates, organizations: the rest of the file
 ```
@@ -113,7 +114,8 @@ What each cloud gets:
 
 | | Google Cloud | Azure | AWS |
 | --- | --- | --- | --- |
-| Cluster | GKE Standard, regular release channel, Dataplane V2 (NetworkPolicy), Workload Identity | AKS, Azure CNI overlay with Cilium (NetworkPolicy), no SSH key | EKS at its default Kubernetes version in a VPC of its own, VPC CNI with network policy, EKS Pod Identity |
+| Cluster | GKE Standard, regular release channel, Dataplane V2 (NetworkPolicy), Workload Identity | AKS, Azure CNI overlay with Cilium (NetworkPolicy), no SSH key | EKS at its default Kubernetes version, VPC CNI with network policy, EKS Pod Identity |
+| Network | A network and subnetwork of its own, or [an existing one](#an-existing-network), Shared VPC included | A virtual network of its own, or [an existing one](#an-existing-network) in any resource group | A VPC of its own across two zones with one NAT gateway, or [an existing one](#an-existing-network) |
 | Before creating | Turns on the Kubernetes Engine, Compute Engine, IAM and Cloud Resource Manager APIs | Registers the `Microsoft.ContainerService`, `Network`, `Compute`, `ManagedIdentity` and `Storage` resource providers; creates the resource group only if it does not exist | Checks with `aws sts get-caller-identity` that the CLI is signed in to the target's account |
 | Ownership | GKE resource labels | Tags on the cluster, its network and identity, and on the resource group when apply creates it | Tags on the cluster, node group and network the configuration creates |
 | kubectl context | `gke_PROJECT_LOCATION_NAME` | `CLUSTER-TARGET`, such as `differently-azure` | `CLUSTER-TARGET`, such as `differently-aws` |
@@ -182,15 +184,118 @@ cluster it runs the create sequence (turning on a disabled Kubernetes Engine
 API or registering the AKS provider first). **It never resizes, replaces or
 deletes anything:** when a present cluster differs from the file, diff lists
 the difference and apply leaves the cluster as it is. On Google Cloud and
-Azure the cluster it creates uses the cloud's default network and has no
-Terraform state, so a later apply without `--add-only` refuses it as made
-elsewhere.
+Azure the cluster it creates uses the cloud's default network (or the
+target's [existing network](#an-existing-network)) and has no Terraform
+state, so a later apply without `--add-only` refuses it as made elsewhere.
 
 `--add-only` cannot create an EKS cluster: an EKS cluster needs a VPC, two
 IAM roles and a node group, which only the rendered Terraform files create
 together. For a missing AWS cluster, diff and apply with `--add-only` say so
 and do nothing; on a present one they add tags, connect kubectl and install
 OpenSandbox as on the other clouds.
+
+## An existing network
+
+Many companies do not let a tool create its own network: the network team
+hands out a VPC or a virtual network and the subnets to use. Give the target
+a `network` and the cluster goes there instead. `cloud render`, `cloud apply`
+and `cloud apply --add-only` then create no network and refer to this one
+only by its IDs. Without `network`, each cloud gets a network of its own, as
+above.
+
+```yaml
+targets:
+  aws:
+    cloud: aws
+    account: "000000000000"
+    location: us-east-1
+    network:
+      vpc: vpc-0123456789abcdef0
+      privateSubnets: [subnet-0aaa..., subnet-0bbb...]  # two zones at least
+      publicSubnets: [subnet-0ccc..., subnet-0ddd...]   # optional: internet-facing load balancers
+  gcp:
+    cloud: gcp
+    account: my-service-project
+    location: us-central1-a
+    network:
+      hostProject: my-host-project   # Shared VPC; default: the target's project
+      network: shared-vpc
+      subnetwork: gke-us-central1    # in the target's region
+      podRange: gke-pods             # the subnetwork's secondary ranges
+      serviceRange: gke-services
+  azure:
+    cloud: azure
+    account: 00000000-0000-0000-0000-000000000000
+    location: eastus
+    resourceGroup: differently       # the cluster's group
+    network:
+      resourceGroup: network         # the virtual network's group; default: the cluster's
+      virtualNetwork: corp-eastus
+      nodeSubnet: aks-nodes
+      endpointSubnet: private-endpoints  # may be nodeSubnet
+      podCIDR: 100.64.0.0/16         # overlay ranges; default 10.244.0.0/16
+      serviceCIDR: 100.65.0.0/16     #   and 10.0.0.0/16
+```
+
+Each cloud takes only its own fields, in its own words; another cloud's
+field is an error with its file and line, as is a malformed ID, a missing
+field, a Pod range named as the Service range, or an Azure range that
+overlaps the other or one AKS reserves. A copy with all three is in
+[examples/infrastructure/existing-network](../../examples/infrastructure/existing-network/differently.yaml),
+with its rendered files beside it.
+
+**Differently never changes or deletes the network.** It places in it what
+the cluster brings: the cluster, its nodes, their security groups or firewall
+rules and network interfaces, and the load balancers Kubernetes asks for. It
+never edits the VPC, network or virtual network, their subnets, ranges,
+routes, tags or delegations. On Azure the configuration gives the cluster's
+identity Network Contributor on the node subnet only, and links the private
+DNS zone of managed MySQL to the network; on Google Cloud, GKE adds the
+cluster's firewall rules when it may.
+
+**Before a cluster is created there, diff and apply check the network**
+through the cloud's CLI, reading only, and list what they found. A
+requirement that is not met refuses the target: nothing is created in that
+network, and the message gives the command its owner runs to fix it. What
+the signed-in account cannot read is a note, not a refusal. Each check
+follows the cloud's own documentation:
+
+| Cloud | Refused when | Follows |
+| --- | --- | --- |
+| AWS | the VPC or a subnet does not exist, or a subnet is in another VPC; DNS resolution or DNS hostnames is off; the private subnets are in fewer than two Availability Zones, one is in a zone EKS refuses (`use1-az3`, `usw1-az2`, `cac1-az3`) or has fewer than 6 free addresses; a private subnet lacks `kubernetes.io/role/internal-elb` or a public one `kubernetes.io/role/elb` (value `1` or empty); a private subnet routes to an internet gateway; a private subnet has no route out (NAT gateway, transit gateway, NAT instance or firewall, Cloud WAN, virtual private gateway) and the VPC lacks an endpoint nodes need without one: S3 as a gateway on those subnets' route tables, and `ec2`, `ecr.api`, `ecr.dkr`, `elasticloadbalancing`, `sts`, `eks-auth` and `eks` as interface endpoints with private DNS | [EKS network requirements](https://docs.aws.amazon.com/eks/latest/userguide/network-reqs.html), [private clusters](https://docs.aws.amazon.com/eks/latest/userguide/private-clusters.html), [managed node groups](https://docs.aws.amazon.com/eks/latest/userguide/managed-node-groups.html), [load balancer subnet discovery](https://kubernetes-sigs.github.io/aws-load-balancer-controller/latest/deploy/subnet_discovery/) |
+| Google Cloud | the subnetwork does not exist in the target's region, or belongs to another network; the Pod range is missing, or holds fewer nodes than the file asks for (a /24 each at 110 Pods, in each of a regional cluster's three zones, plus one for a surge upgrade); the Service range is missing, smaller than /28 or larger than /16; Private Google Access is off. With `hostProject`: the project is not attached to it; the Kubernetes Engine API is off there; GKE's service agent lacks `roles/container.hostServiceAgentUser` on the host project; GKE's or the Google APIs service agent lacks `roles/compute.networkUser` on the subnetwork or the host project | [GKE IP address ranges](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/alias-ips), [Pods per node](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/flexible-pod-cidr), [Private Google Access](https://docs.cloud.google.com/vpc/docs/private-google-access), [clusters with Shared VPC](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/cluster-shared-vpc) |
+| Azure | the virtual network does not exist, or is in another region than the cluster; a subnet is missing; the node or endpoint subnet is delegated; the node subnet has fewer free addresses than twice the nodes (a machine-type change moves them through a temporary pool of the same size; Azure keeps five per subnet); the Pod or Service range overlaps the virtual network or a network peered with it, in which case a free range is suggested | [Azure CNI overlay](https://learn.microsoft.com/azure/aks/concepts-network-azure-cni-overlay), [CNI prerequisites](https://learn.microsoft.com/azure/aks/concepts-network-cni-overview#aks-cni-networking-prerequisites), [subnet delegation](https://learn.microsoft.com/azure/virtual-network/subnet-delegation-overview), [AKS deployment parameters](https://learn.microsoft.com/azure/aks/concepts-network-legacy-cni#deployment-parameters) |
+
+Diff names the network it read and each requirement it checked:
+
+```text
+gcp (gcp my-service-project): cluster differently missing
+  network: network shared-vpc, subnetwork gke-us-central1 (Pods: gke-pods, Services: gke-services) of Shared VPC host project my-host-project
+    checked: subnetwork gke-us-central1 (10.10.0.0/22) of network shared-vpc in us-central1
+    checked: Pod range gke-pods (10.20.0.0/21), room for 8 nodes
+    checked: Service range gke-services (10.30.0.0/24)
+    checked: Private Google Access on
+    checked: my-service-project attached to Shared VPC host project my-host-project
+    note: A Service range serves one cluster: if another cluster uses gke-services, creation fails.
+    note: GKE's service agent cannot manage firewall rules in my-host-project (no roles/compute.securityAdmin there): the cluster's events name the rules the network's owner adds.
+    ! GKE's service agent of my-service-project lacks roles/container.hostServiceAgentUser on host project my-host-project. Its admin grants it: gcloud projects add-iam-policy-binding my-host-project --member=serviceAccount:service-123456789@container-engine-robot.iam.gserviceaccount.com --role=roles/container.hostServiceAgentUser. If the Kubernetes Engine API is not on in my-service-project yet, turn it on first (gcloud services enable container.googleapis.com --project=my-service-project): that creates the GKE service agent.
+  ! The network is not ready for a cluster (above), so nothing is created in it. Its owner makes the changes listed; then run diff again.
+```
+
+**Diff reads the network back.** For a cluster that exists, diff compares the
+network it is in with the file's: AWS's VPC and subnets, GKE's network,
+subnetwork and both range names, AKS's node subnet and overlay ranges. A
+difference is drift. A cluster cannot change networks in place:
+`--add-only` leaves it as it is, and the rendered files would replace it:
+the plan that apply shows without `--yes` lists that replacement first.
+
+**Stack needs join the same network.** The rendered configuration's
+`network` output gives the IDs from the file, so a stack's
+[managed database or cache](../stacks/deploy.md) gets its private endpoint
+there: in the private subnets on AWS, the subnetwork on Google Cloud (in the
+host project with Shared VPC), and the endpoint subnet on Azure. A cluster
+made with `--add-only` has no outputs; the needs then take the same IDs from
+the file.
 
 ## Ingress and certificates
 
@@ -314,9 +419,9 @@ differently cloud apply --yes            # connects kubectl, installs OpenSandbo
 
 | Cloud | Files | What they hold | State |
 | --- | --- | --- | --- |
-| Google Cloud | `main.tf`, `backend.hcl` | `hashicorp/google` resources: a network and subnet, the nodes' service account, the GKE cluster and its node pool | a Cloud Storage bucket |
-| Azure | `main.tf`, `backend.hcl` | `hashicorp/azurerm` resources: a virtual network with a subnet for nodes and one for private endpoints, the private DNS zone of managed MySQL linked to it, the cluster's identity and its role on the network, the AKS cluster | a blob in a storage account in the target's resource group |
-| AWS | `main.tf`, `backend.hcl` | the `terraform-aws-modules` VPC, EKS and Pod Identity modules | an S3 bucket |
+| Google Cloud | `main.tf`, `backend.hcl` | `hashicorp/google` resources: a network and subnet (none with an [existing network](#an-existing-network)), the nodes' service account, the GKE cluster and its node pool | a Cloud Storage bucket |
+| Azure | `main.tf`, `backend.hcl` | `hashicorp/azurerm` resources: a virtual network with a subnet for nodes and one for private endpoints (none with an existing network), the private DNS zone of managed MySQL linked to it, the cluster's identity and its role on the network (on the node subnet in an existing one), the AKS cluster | a blob in a storage account in the target's resource group |
+| AWS | `main.tf`, `backend.hcl` | the `terraform-aws-modules` VPC (not with an existing network), EKS and Pod Identity modules | an S3 bucket |
 
 ### State, sign-in and what runs
 
@@ -538,7 +643,6 @@ labels, and `--compare` reports drift against a saved copy.
 
 - On-premises and VM layouts such as [Azure VMs](../deploy/azure-vms.md),
   [Google Cloud VMs](../deploy/gcp-vms.md) and [AWS VMs](../deploy/aws-vms.md).
-- An existing VPC on AWS: the configuration always creates its own.
 - `differently cloud destroy`: remove a cluster with the tool, as above.
 - Arm node groups on AWS: the node group's image is x86_64.
 - KVM node pools for Fast Sandbox microVMs.
@@ -548,8 +652,16 @@ labels, and `--compare` reports drift against a saved copy.
   certificates for a name that does not resolve publicly (the DNS challenge).
 - Deleting what `apply` created: use the tool's `destroy`, as the table
   above says.
-- An existing virtual network or VPC on any cloud: each configuration
-  creates its own.
+- In an [existing network](#an-existing-network), what the checks cannot
+  see: whether another cluster already uses a Google Cloud Service range;
+  whether an Azure virtual network is already linked to a private DNS zone
+  named `privatelink.mysql.database.azure.com` (a hub's, say), which refuses
+  the cluster's own link; whether the person applying may assign roles on an
+  Azure node subnet, which the cluster identity's role needs; and routes that
+  lead somewhere with no way out. IPv6 and dual-stack subnets are not
+  handled. On AWS, a VPC whose private subnets reach the internet only
+  through VPC endpoints passes, but OpenSandbox's and the ingress
+  controller's images come from public registries and need a mirror.
 - Importing a cluster made another way (by hand, by `--add-only`, or by an
   earlier release's ARM template or Infrastructure Manager deployment) into
   the state: apply refuses it as made elsewhere.
@@ -573,6 +685,7 @@ labels, and `--compare` reports drift against a saved copy.
 | Google Cloud | **Unverified on a real cloud.** Tests against a fake `gcloud` and a fake Terraform tool, as for AWS: the GKE cluster the files describe (zonal and regional, machine type, node count, labels) is present with no drift once applied; diff and apply without `--yes` show the plan in plain words and create nothing, not even the state bucket or an enabled API; with `--yes` apply enables the APIs, creates the bucket, applies the saved plan once, connects kubectl and installs OpenSandbox, and a second apply changes nothing; the access token reaches only the tool's environment and no output. On 2026-12-02 the rendered files passed `init -backend=false` and `validate` with OpenTofu 1.13.11 and Terraform 1.17.3 against `hashicorp/google` 8.x, with the one deprecation warning named above. No plan or apply has run against a real project. |
 | Ingress and certificates, local | On 2026-12-02 `make ingress-check` (`test/ingress/check.sh`) passed on a kind cluster (Kubernetes 1.37): `differently cloud ingress --node-ports --certificates self-signed` listed its steps and changed nothing, then with `--yes` installed Traefik, cert-manager and the issuer, and a second run found them and listed no step. A minimal chart given only the class, the issuer annotation, a host and a TLS Secret name was then reached through the ingress over HTTP and over HTTPS, serving the certificate cert-manager issued for the host. Tests against the fakes: both clouds' clusters get the same class and issuer with only the load balancer annotations differing, diff then reports the address, and a changed `certificates`, a failed release and a release at another chart version are each a step again. |
 | Ingress and certificates, real clouds | Not run on GKE, AKS or EKS: no cloud's load balancer has been given an address through this, the AWS and Azure Service annotations are untested, and no Let's Encrypt certificate has been issued (it needs a public DNS name). |
+| Existing networks | Tests against fakes of `aws ec2`, `gcloud compute` and `az network` that describe each cloud's network: the setup file's fields load with file:line errors in one file and in the folder layout, and an older `infrastructure.yaml` takes the same block; the rendered files for all three clouds create no network and name the file's IDs (the GKE paths in the host project, the AKS subnet IDs in the network's resource group, the role on the node subnet); a cluster read back from them is present with no drift, and one in another network is drift that creates nothing; `--add-only` creates GKE and AKS clusters with the network's flags and finds them in it afterwards; each requirement in the table above, broken alone, refuses the target with its fix and deploys nothing; an unreadable IAM policy and missing firewall rights are notes; the checks run only reads; stack needs take the file's subnets. On 2026-12-07 the rendered example (`examples/infrastructure/existing-network/infra`) passed `tofu fmt -check`, `init -backend=false` and `validate` on OpenTofu (`make infra-validate`). Not run against any real account: nothing was read from or created in a real VPC, network or virtual network. |
 | Install from a browser (Azure) | Tests: the committed template is what the CLI generates; it takes one `setup` parameter and deploys every resource into the subscription and resource group the setup names; the runner identity's roles are Contributor and the conditioned role administrator on the resource group, the blob role on the state account and the providers-only custom role, and never Owner or User Access Administrator; the condition allows only Network Contributor to service principals. The runner script ran against fake `az` and `curl` with the real `tar` and `sha256sum`: it ran `cloud apply` with the setup, and stopped before running anything on a changed digest or in another subscription. The setup is read back by the same loader as `cloud apply`'s. **Not run against Azure**: no template validation, what-if or deployment in a real subscription. |
 | Real clouds, apply | Not run: it creates billable clusters. The commands are the install wizard's, whose create step has also not yet run against a real cloud ([verification](install-wizard.md#verification)). |
 
