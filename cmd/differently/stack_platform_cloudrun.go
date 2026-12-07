@@ -462,6 +462,9 @@ func cloudRunRecipe(ctx context.Context, w *stackWork, connections map[string]ch
 	if strings.HasPrefix(w.stack.Release, "oci://") {
 		s.Source = w.stack.Release
 	}
+	if st := w.stack.Storage; st != nil && st.BackupDays != nil {
+		s.BackupDays = *st.BackupDays
+	}
 	if s.Network, s.Subnet, err = cloudRunNetwork(ctx, w); err != nil {
 		return nil, s, nil, err
 	}

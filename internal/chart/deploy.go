@@ -58,9 +58,21 @@ type Stack struct {
 	// an ingress controller or a certificate issuer of its own.
 	Ingress *StackIngress `json:"ingress,omitempty"`
 	Egress  *StackEgress  `json:"egress,omitempty"`
+	// Storage is how the files of the chart's claims are kept off a
+	// cluster (docs/stacks/platforms.md).
+	Storage *StackStorage `json:"storage,omitempty"`
 	// Updates move the stack to newer versions within its range
 	// (docs/stacks/updates.md).
 	Updates *StackUpdates `json:"updates,omitempty"`
+}
+
+// StackStorage is how a container service keeps the files of the
+// chart's claims.
+type StackStorage struct {
+	// BackupDays is how many days the daily backups of each claim's share
+	// are kept, as a bucket's backupDays: 0 keeps none, and Differently's
+	// default is 7.
+	BackupDays *int `json:"backupDays,omitempty"`
 }
 
 // StackUpdates is how a stack is kept up to date.

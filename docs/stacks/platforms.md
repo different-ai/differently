@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **A design; its foundation is built, no container service yet.** Written on 2026-12-07 to settle how an application deployed from its chart runs without Kubernetes. Built: `runsOn` and the rules, `runs on:` in `diff`, where a chart can run in `chart check`, the container services in `discover`, and the platform every stack's diff, apply and update now go through, with the cluster as the only one. Every stack still runs on a cluster. [The status table](#status) is kept current as the rest merges; [what the foundation settled](#settled-by-the-foundation) records where it differs from what follows. |
+| Status | **A design; its foundation and Cloud Run are built.** Written on 2026-12-07 to settle how an application deployed from its chart runs without Kubernetes. Built: `runsOn` and the rules, `runs on:` in `diff`, where a chart can run in `chart check`, the container services in `discover`, and the platform every stack's diff, apply and update now go through, and Cloud Run, the first container service. [The status table](#status) says what each was checked with; none has run on a cloud account yet. The table is kept current as the rest merges; [what the foundation settled](#settled-by-the-foundation) records where it differs from what follows. |
 | Checked on | Nothing yet. The translations below come from each cloud's documentation and from OpenWork's own modules for ECS, Cloud Run and Container Apps (its `dev` branch, read on 2026-12-07). |
 
 Until now a stack ran on a Kubernetes cluster, and only there. That made
@@ -119,7 +119,7 @@ Job, a ConfigMap, the stack's Secret and one PersistentVolumeClaim.
 | CPU and memory requests | The task size, rounded up to a Fargate size | The service's CPU and memory | The app's CPU and memory, rounded up to an allowed pair |
 | `replicas` | The service's desired count | Minimum instances | Minimum replicas |
 | HorizontalPodAutoscaler on a Deployment, following the CPU | Application Auto Scaling on the service: the minimum, the maximum, and target tracking on CPU | Minimum and maximum instances | Minimum and maximum replicas, and a CPU scale rule |
-| One PersistentVolumeClaim, ReadWriteMany or used by one pod | EFS | Cloud Storage through its volume mount, or Filestore over NFS | Azure Files |
+| One PersistentVolumeClaim, ReadWriteMany or used by one pod | EFS | Filestore over NFS when one pod writes it, whatever its access mode, with daily backups kept `storage.backupDays` (7 by default); a Cloud Storage bucket through its volume mount only when it is ReadWriteMany and several pods share it, because a bucket has no file locks | Azure Files |
 | Image pull Secret | Registry credentials in Secrets Manager | An Artifact Registry remote repository in front of the registry | Registry credentials on the app |
 | The application's service account (`serviceAccount.value`) | The task role: the stack identity | The services' runtime service account: the stack identity | A user-assigned managed identity on the apps: the stack identity |
 
@@ -315,7 +315,9 @@ on a cluster. The certificate is the cloud's managed one: ACM on AWS, a
 Google-managed certificate, a Container Apps managed certificate. Each needs
 the name to point at the load balancer or the app, and some need a
 validation record first. Differently does not create DNS records: it
-prints the records to create and waits for the certificate.
+prints the records to create. On Cloud Run `apply` does not wait for the
+certificate, which Google issues once the records point at the load
+balancer.
 
 ## Private images
 
@@ -473,8 +475,8 @@ above:
   updates (a version range or `updates`), whose record and runner are in
   the cluster. Naming a container service for such a stack is refused with
   that reason, never deployed without it. The rules read a chart only when
-  the target's container service is built, so no chart is read for the
-  choice today.
+  the target's container service is built: on Google Cloud, now that Cloud
+  Run is.
 - **A `runsOn` that names a platform not built yet is refused by `diff` and
   `apply`, not by the loader.** The loader checks the name and that a
   container service is the target's cloud's, at the file and line; a later
@@ -517,6 +519,18 @@ above:
   generated in them. What only a cluster has, the IngressClass, the image
   pull Secret as a Kubernetes Secret and the Helm release, stays in the
   cluster's own Diff.
+- **Cloud Run sizes an instance from the limits**, or from the requests
+  when the chart gives no limits, because a limit is what a container may
+  use. It refuses an HTTPS probe, which Cloud Run cannot send, and notes a
+  TCP liveness probe and an autoscaler's CPU target other than 60%, which
+  it cannot carry over.
+- **Cloud Run puts a claim one pod writes on Filestore**, whatever its
+  access mode, because a bucket has no file locks; only a ReadWriteMany
+  claim several pods share is a bucket. Filestore is backed up daily by
+  Backup and DR, kept `storage.backupDays` days (7 by default).
+- **Removing a stack from Cloud Run keeps its secrets and its backup
+  vault**, as a cluster keeps a stack's Secrets: the recipe says so with
+  OpenTofu's `removed` blocks.
 - **The local console plans one stack at a time**, so rule 3 there does not
   see the target's other stacks. The console pull request settles it before
   a container service is built.
@@ -558,7 +572,7 @@ Making a target without a cluster first-class settled these:
 | The platform interface, the chart's portable form, `runsOn`, `chart check` per platform, `discover` | Foundation | Built: the cluster is the only platform; a fake one stands in for the container services in tests and practice mode. Checked in the tests, with the real Helm and fake clusters and clouds, and with `make stacks-check` on kind on 2026-12-07, where diff and apply ran through the cluster platform |
 | A target without a cluster: rule 3 sees a cluster, `cloud apply` gives the network alone and never removes a cluster, the network's fields per placement, existing pieces | Targets without a cluster | Built. Checked in the tests with fake cloud CLIs, a fake Terraform tool and fake container services; not run on any cloud |
 | ECS on Fargate | ECS | Not built |
-| Cloud Run | Cloud Run | Not built |
+| Cloud Run | Cloud Run | Built: `runsOn: cloud-run`, and rule 4 on a Google Cloud target with no cluster ([how-to](deploy.md#on-cloud-run)). Checked with golden recipes that `make infra-validate` validates with OpenTofu and Terraform, and with a fake `gcloud` and OpenTofu. Not run on Google Cloud. A stack with no managed need waits for the needs to make its identity; images by digest and downtime come with their own checks |
 | Container Apps | Container Apps | Not built |
 | Needs on a container service's network, trials on managed tiers | Target network | Built: the needs join the target's recorded network with a cluster or without, ECS's tasks get the stack's own security group, an Azure MySQL server takes the delegated subnet, a trial on a container service is managed at the smallest tier and `provider: container` is refused there, and the sandboxes need names its pools. Checked in the tests with fake cloud CLIs, a fake Terraform tool and fake container services, and the needs' files with `validate`; no platform attaches the security group yet, and nothing ran on a cloud |
 | A bucket on Google Cloud, S3 credentials on every cloud, one stack identity | Buckets | Built against fakes, on a cluster: a Cloud Storage bucket granted to the stack identity, reached over S3 with its HMAC key, as Amazon S3 is with an IAM user's key; the stack identity is federated to the application's service account on EKS and GKE ([a bucket](deploy.md#a-bucket)) |

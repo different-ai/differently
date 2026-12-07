@@ -593,3 +593,19 @@ func TestCloudRunHealthRollbackAndRemove(t *testing.T) {
 		}
 	}
 }
+
+// TestCloudRunBackupDaysReachTheRecipe: storage.backupDays is what the
+// translation checks, so diff says a value Backup and DR cannot keep cannot
+// be applied, with the field's name, before anything is planned.
+func TestCloudRunBackupDaysReachTheRecipe(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	newFakeCluster(t)
+	newFakeGoogle(t)
+	t.Setenv("NOTES_DATABASE_URL", "mysql://notes:hunter2-secret@db.acme.internal:3306/notes")
+	file := setup(t, cloudRunFile(notesChart(t))+"    storage: {backupDays: 91}\n")
+	out := mustCLI(t, "diff", "-f", file)
+	if !strings.Contains(out, "storage.backupDays is 91: keep backups 0 to 90 days") || !strings.Contains(out, "cannot be applied") {
+		t.Fatalf("diff with backupDays 91:\n%s", out)
+	}
+}
