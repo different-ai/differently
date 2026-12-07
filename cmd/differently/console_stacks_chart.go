@@ -515,6 +515,10 @@ func (c *chartStackEngine) Plan(ctx context.Context, f *consoleStackFile, e cons
 	if item == nil {
 		return p, nil
 	}
+	p.Images, p.Downtime = item.Images, item.Downtime
+	if item.RunsOn != nil {
+		p.RunsOn = item.RunsOn.Line()
+	}
 	for _, line := range item.Details {
 		switch {
 		case item.Action == actBlocked:

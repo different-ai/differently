@@ -60,8 +60,14 @@ func runsOnOf(c platform.Choice, s platform.Stack, built func(platform.Name) boo
 	if why := platform.Refusal(c, built); why != "" {
 		r.Refused, r.Refusal, r.Kubernetes = true, why, false
 		r.Title = "Cannot deploy yet"
-		r.Why = fmt.Sprintf("The setup file asks for %s (runsOn: %s), which this version of Differently cannot deploy to yet. Remove runsOn from the setup file to let Differently choose, or wait for a release with %s.",
-			c.Platform.Title(), c.Platform, c.Platform.Title())
+		if c.Rule == 0 {
+			r.Why = fmt.Sprintf("The setup file asks for %s (runsOn: %s), which this version of Differently cannot deploy to yet. Remove runsOn from the setup file to let Differently choose, or wait for a release with %s.",
+				c.Platform.Title(), c.Platform, c.Platform.Title())
+		} else {
+			// The rules chose it: say their reason, and what changes it.
+			r.Why = fmt.Sprintf("%s This version of Differently cannot deploy to %s yet. Write runsOn in the setup file to choose where it runs, or wait for a release with %s.",
+				runsOnWhy(c, s), c.Platform.Title(), c.Platform.Title())
+		}
 	}
 	return r
 }

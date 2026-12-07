@@ -8,6 +8,12 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- The console's stack review, on a project's Configuration tab and the
+  setup-file page, lists each image the stack deploys with the digest diff
+  resolved it to, and says where the stack runs. Practice mode gives a
+  simulated image a stable made-up digest and reaches no registry. When a
+  platform the rules chose cannot be deployed yet, the project page gives
+  the rule's own reason instead of blaming the setup file.
 - Where a project runs, in the local console. Under the project's name a
   line says what runs its stack (its Kubernetes cluster, or the cloud's
   container service) and why, in plain words, from the same rules
