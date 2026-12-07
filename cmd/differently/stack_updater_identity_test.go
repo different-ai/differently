@@ -225,6 +225,34 @@ func TestTheUpdaterGetsAnIdentityOnTheCloud(t *testing.T) {
 			if f.version != "1.5.0" || !strings.Contains(out, "changes what the cloud runs for the stack") || !strings.Contains(out, "a person runs differently update") {
 				t.Fatalf("a change to the needs (%q):\n%s", f.version, out)
 			}
+
+			// The needs as applied, but an approval narrower than this
+			// release needs, as an older CLI's apply would have left: the pod
+			// stops before it snapshots or upgrades anything, and asks for a
+			// person's apply.
+			var narrower pinnedNeeds
+			if err := json.Unmarshal(pinned, &narrower); err != nil {
+				t.Fatal(err)
+			}
+			if len(narrower.Approved.Grants) < 2 || narrower.Approved.Holder != "updater" || narrower.Approved.Release != "v0.1.0" {
+				t.Fatalf("apply records what it gave the updater: %+v", narrower.Approved)
+			}
+			dropped := narrower.Approved.Grants[len(narrower.Approved.Grants)-1]
+			narrower.Approved.Grants = narrower.Approved.Grants[:len(narrower.Approved.Grants)-1]
+			b, _ = json.Marshal(narrower)
+			if err := os.WriteFile(filepath.Join(filepath.Dir(setupFile), updaterNeedsFile), b, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cloud.ran = nil
+			out, _, _ = runCLI(t, "", "update", "--due", "-f", setupFile)
+			if f.version != "1.5.0" || len(cloud.snapshots) != 1 || cloud.did("tofu ") != 0 {
+				t.Fatalf("the pod changed something with rights it was not given (%q, %v):\n%s\n%s", f.version, cloud.snapshots, out, strings.Join(cloud.ran, "\n"))
+			}
+			for _, want := range []string{"needs rights the updater's identity on prod was not given", dropped.Scope, "Nothing was changed", "running differently apply"} {
+				if !strings.Contains(out, want) {
+					t.Errorf("the refusal lacks %q:\n%s", want, out)
+				}
+			}
 			os.Unsetenv("DIFFERENTLY_UPDATER")
 
 			// An updater run elsewhere: the CronJob and the identity go.
