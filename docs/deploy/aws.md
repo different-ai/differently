@@ -16,11 +16,44 @@ AWS: it has run with Differently only on Azure VMs
 
 To keep an EKS cluster in your repository instead, add an AWS target to
 `differently.yaml`: `differently cloud apply` renders it as a Terraform
-configuration (its own VPC, roles, cluster and node group, without a KVM node
-group), shows the plan and applies it with the OpenTofu or Terraform you have
-installed ([Keep the clusters in a file](../guides/infrastructure-file.md#state-sign-in-and-what-runs)).
+configuration (its own VPC unless you name one, roles, cluster and node
+group, without a KVM node group), shows the plan and applies it with the
+OpenTofu or Terraform you have installed
+([Keep the clusters in a file](../guides/infrastructure-file.md#state-sign-in-and-what-runs)).
 That configuration passed `validate` with both tools but has not been
 applied to a real account.
+
+### In a VPC you already have
+
+When the network team hands out the VPC, name it and its subnets on the
+target; the configuration then creates no VPC, NAT gateway or subnet:
+
+```yaml
+targets:
+  aws:
+    cloud: aws
+    account: "000000000000"
+    location: us-east-1
+    network:
+      vpc: vpc-0123456789abcdef0
+      privateSubnets: [subnet-0aaaaaaaaaaaaaaa1, subnet-0bbbbbbbbbbbbbbb2]  # nodes; two zones at least
+      publicSubnets: [subnet-0ccccccccccccccc3, subnet-0ddddddddddddddd4]   # optional: internet-facing load balancers
+```
+
+Before it creates the cluster, `differently cloud diff` and `apply` read the
+VPC with `aws ec2` and refuse it, with the command that fixes it, unless:
+DNS resolution and DNS hostnames are on; the private subnets span two
+Availability Zones EKS accepts and each has 6 free addresses; the private
+subnets carry `kubernetes.io/role/internal-elb` and the public ones
+`kubernetes.io/role/elb`; and the private subnets reach the internet through
+a NAT gateway (or a transit gateway, NAT instance, firewall or virtual
+private gateway), or the VPC has the endpoints EKS nodes need without one.
+Differently changes nothing in the VPC itself. The checks follow
+[EKS network requirements](https://docs.aws.amazon.com/eks/latest/userguide/network-reqs.html)
+and [private clusters](https://docs.aws.amazon.com/eks/latest/userguide/private-clusters.html);
+the full list is in
+[An existing network](../guides/infrastructure-file.md#an-existing-network).
+They have run against fakes of the AWS CLI only, not a real VPC.
 
 Differently's control plane runs on any EKS node. Sandboxes run on an
 OpenSandbox server you install in the cluster

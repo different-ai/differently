@@ -336,7 +336,12 @@ clusters. Diff, and apply without `--yes`, show the plan in plain words.
 Apply deploys each target's generated Terraform
 files with the installed `tofu` or `terraform`, so a cluster that differs from the file
 is changed to match; `--add-only` only adds and reports drift instead.
-See [Keep the clusters in a file](infrastructure-file.md).
+See [Keep the clusters in a file](infrastructure-file.md). When the person
+has no cloud CLI or no rights to create a cluster and the target is on
+Azure, run `differently cloud bootstrap --target NAME -o json` and give them
+its `link`, `setup` and `steps`: someone who may assign roles approves it in
+the Azure portal, and Azure runs `cloud apply` for the target
+([install from a browser](infrastructure-file.md#install-a-target-from-a-browser)).
 
 For a terminal walkthrough, use these steps:
 

@@ -8,12 +8,57 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
-- A managed bucket on Google Cloud. An `objectStorage` need on a Google Cloud target, with the `small` or `production` profile or `provider: managed`, is a private Cloud Storage bucket (uniform bucket-level access, public access prevention) and a service account that reaches only it. Applications reach it over S3 at `https://storage.googleapis.com`, signing with the bucket's region. `apply` makes the service account's HMAC key with `gcloud storage hmac create` and keeps it in the stack's Secret only, never in Terraform's state. `backupDays` is Cloud Storage's soft delete (0, or 7 to 90 days), which also keeps a deleted bucket; `deletionProtection` keeps a bucket that holds objects. Tested against fakes; the files pass `validate` with OpenTofu and Terraform, and no bucket was created ([guide](docs/stacks/deploy.md#a-bucket)).
+- A cluster in a network you already have, on every cloud. A target's
+  `network` in `differently.yaml` names an AWS VPC and its private and public
+  subnets, a Google Cloud network and subnetwork with its Pod and Service
+  ranges (in a Shared VPC host project if need be), or an Azure virtual
+  network with its node and endpoint subnets and the overlay ranges.
+  `differently cloud render`, `cloud apply` and `cloud apply --add-only` then
+  create the cluster there and no network; `diff` reads the cluster's network
+  back, and stack needs join it. Before creating anything, diff and apply
+  check the network through the cloud's CLI, reading only, and refuse it with
+  the command its owner runs when a requirement from the cloud's own
+  documentation is missing: zones, load balancer tags and a way out on AWS;
+  range sizes, Private Google Access and the Shared VPC roles on Google Cloud;
+  subnet room, delegations and overlapping ranges on Azure. Differently never
+  changes the network ([guide](docs/guides/infrastructure-file.md#an-existing-network)).
+- Install an Azure target from a browser. `differently cloud bootstrap`
+  prints a Deploy to Azure link and one line of setup for a target in
+  `differently.yaml`; whoever approves it in the portal creates the target's
+  state account, an identity limited to its resource group and a deployment
+  script that checks the Differently release by its SHA-256 and runs
+  `differently cloud apply` inside the subscription. No cloud CLI, OpenTofu,
+  kubectl or Helm is needed on the machine. The install wizard offers it as
+  **Create CLUSTER from the Azure portal**. Tested against fakes only; AWS and
+  Google Cloud follow the same design
+  ([guide](docs/guides/infrastructure-file.md#install-a-target-from-a-browser),
+  [design](docs/architecture/install-from-a-browser.md)).
+- A managed bucket on Google Cloud. An `objectStorage` need on a Google Cloud
+  target, with the `small` or `production` profile or `provider: managed`, is
+  a private Cloud Storage bucket (uniform bucket-level access, public access
+  prevention) and a service account that reaches only it. Applications reach
+  it over S3 at `https://storage.googleapis.com`, signing with the bucket's
+  region. `apply` makes the service account's HMAC key with `gcloud storage
+  hmac create` and keeps it in the stack's Secret only, never in Terraform's
+  state. `backupDays` is Cloud Storage's soft delete (0, or 7 to 90 days),
+  which also keeps a deleted bucket; `deletionProtection` keeps a bucket that
+  holds objects. Tested against fakes; the files pass `validate` with OpenTofu
+  and Terraform, and no bucket was created
+  ([guide](docs/stacks/deploy.md#a-bucket)).
 
 ### Changed
 
-- A managed bucket on Azure is refused, with what to do instead. Azure Blob Storage does not speak the S3 protocol and Azure documents no S3 endpoint for it, so `differently diff` says to use `existing:` with an S3-compatible service, or the evaluation profile's container. It used to say there was no recipe yet, and the docs planned an S3 gateway in the cluster, which is no longer planned.
-- A stack's bucket and the server's workspace storage read the same rules from one place: seven days of soft delete or old versions when nobody chose, unfinished uploads removed after seven days, Cloud Storage's soft delete range and the role that reaches one bucket's objects. Workspace storage behaves as before.
+- A managed bucket on Azure is refused, with what to do instead. Azure Blob
+  Storage does not speak the S3 protocol and Azure documents no S3 endpoint
+  for it, so `differently diff` says to use `existing:` with an S3-compatible
+  service, or the evaluation profile's container. It used to say there was no
+  recipe yet, and the docs planned an S3 gateway in the cluster, which is no
+  longer planned.
+- A stack's bucket and the server's workspace storage read the same rules from
+  one place: seven days of soft delete or old versions when nobody chose,
+  unfinished uploads removed after seven days, Cloud Storage's soft delete
+  range and the role that reaches one bucket's objects. Workspace storage
+  behaves as before.
 
 ## [0.1.0-rc.6] — release candidate
 

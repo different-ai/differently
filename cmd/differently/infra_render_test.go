@@ -23,31 +23,39 @@ import (
 //	DIFFERENTLY_UPDATE_GOLDEN=1 go test ./cmd/differently -run TestInfraRenderExample
 const infraExampleFile = "../../examples/infrastructure/differently.yaml"
 
+// infraNetworkExampleFile places the same clusters in existing networks; its
+// rendered files are committed in existing-network/infra.
+const infraNetworkExampleFile = "../../examples/infrastructure/existing-network/differently.yaml"
+
 func TestInfraRenderExampleMatchesTheCommittedFiles(t *testing.T) {
-	f, source, err := loadInfra(infraExampleFile, io.Discard)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []string{"aws/backend.hcl", "aws/main.tf", "azure/backend.hcl", "azure/main.tf", "gcp/backend.hcl", "gcp/main.tf"}
-	dir := "../../examples/infrastructure/infra"
-	files, notes, err := renderInfra(f, source, "")
-	if err != nil || len(notes) != 0 {
-		t.Fatal(err, notes)
-	}
-	if os.Getenv("DIFFERENTLY_UPDATE_GOLDEN") != "" {
-		if err := writeInfraRender(&bytes.Buffer{}, dir, files, ""); err != nil {
+	for file, dir := range map[string]string{
+		infraExampleFile:        "../../examples/infrastructure/infra",
+		infraNetworkExampleFile: "../../examples/infrastructure/existing-network/infra",
+	} {
+		f, source, err := loadInfra(file, io.Discard)
+		if err != nil {
 			t.Fatal(err)
 		}
-	}
-	drift, err := infraRenderDrift(dir, files, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(drift) > 0 {
-		t.Fatalf("the committed example files are out of date (rerun with DIFFERENTLY_UPDATE_GOLDEN=1): %v", drift)
-	}
-	if got := slices.Sorted(maps.Keys(files)); !slices.Equal(got, want) {
-		t.Fatalf("two files per target: %v", got)
+		want := []string{"aws/backend.hcl", "aws/main.tf", "azure/backend.hcl", "azure/main.tf", "gcp/backend.hcl", "gcp/main.tf"}
+		files, notes, err := renderInfra(f, source, "")
+		if err != nil || len(notes) != 0 {
+			t.Fatal(err, notes)
+		}
+		if os.Getenv("DIFFERENTLY_UPDATE_GOLDEN") != "" {
+			if err := writeInfraRender(&bytes.Buffer{}, dir, files, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		drift, err := infraRenderDrift(dir, files, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(drift) > 0 {
+			t.Fatalf("the committed example files of %s are out of date (rerun with DIFFERENTLY_UPDATE_GOLDEN=1): %v", file, drift)
+		}
+		if got := slices.Sorted(maps.Keys(files)); !slices.Equal(got, want) {
+			t.Fatalf("two files per target: %v", got)
+		}
 	}
 }
 

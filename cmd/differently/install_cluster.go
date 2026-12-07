@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/different-ai/differently/internal/manifest"
 )
 
 // installFix is one step the wizard can take for the user when a cloud is not
@@ -35,6 +37,11 @@ type installFix struct {
 	// Defaults prefill the create form: cluster name, location and, on
 	// Azure, the resource group.
 	Defaults map[string]string `json:"defaults,omitempty"`
+	// Link, Setup and Steps are an approval step's (fixBootstrap): the
+	// cloud console's link, the value to paste there, and what to do.
+	Link  string   `json:"link,omitempty"`
+	Setup string   `json:"setup,omitempty"`
+	Steps []string `json:"steps,omitempty"`
 }
 
 const (
@@ -140,6 +147,9 @@ type clusterShape struct {
 	Labels map[string]string
 	// CreateGroup creates (or updates) the Azure resource group first.
 	CreateGroup bool
+	// Network is an existing network the cluster joins; nil leaves the
+	// network to the cloud's default (infra_network.go).
+	Network *manifest.Network
 }
 
 // clusterCreateCommands builds the create sequence for either cloud from one
@@ -167,16 +177,26 @@ func clusterCreateCommands(host installHost, shape clusterShape) [][]string {
 			commands = append(commands, withTags([]string{"az", "group", "create", "--name", shape.Group, "--location", shape.Location,
 				"--subscription", host.Account, "--output", "none", "--only-show-errors"}))
 		}
-		return append(commands,
-			withTags([]string{"az", "aks", "create", "--resource-group", shape.Group, "--name", shape.Name, "--location", shape.Location, "--subscription", host.Account,
-				"--node-count", strconv.Itoa(nodes), "--node-vm-size", machine, "--network-plugin", "azure", "--network-plugin-mode", "overlay",
-				"--network-dataplane", "cilium", "--no-ssh-key", "--output", "none", "--only-show-errors"}),
-			installConnectCommand(host, shape.Name, shape.Location, shape.Group),
-		)
+		create := []string{"az", "aks", "create", "--resource-group", shape.Group, "--name", shape.Name, "--location", shape.Location, "--subscription", host.Account,
+			"--node-count", strconv.Itoa(nodes), "--node-vm-size", machine, "--network-plugin", "azure", "--network-plugin-mode", "overlay",
+			"--network-dataplane", "cilium", "--no-ssh-key", "--output", "none", "--only-show-errors"}
+		if n := shape.Network; n != nil {
+			// The nodes join the existing subnet; az gives the cluster's
+			// identity Network Contributor on it, as the rendered files do.
+			_, subnet, _ := aksNetworkIDs(host.Account, shape.Group, n)
+			pods, services, dns := manifest.AzureOverlay(n)
+			create = append(create, "--vnet-subnet-id", subnet, "--pod-cidr", pods, "--service-cidr", services, "--dns-service-ip", dns)
+		}
+		return append(commands, withTags(create), installConnectCommand(host, shape.Name, shape.Location, shape.Group))
 	}
 	create := []string{"gcloud", "container", "clusters", "create", shape.Name, "--location=" + shape.Location, "--project=" + host.Account, "--account=" + host.Identity,
 		"--num-nodes=" + strconv.Itoa(nodes), "--machine-type=" + cmp.Or(shape.MachineType, "e2-standard-4"), "--release-channel=regular", "--enable-dataplane-v2",
 		"--workload-pool=" + host.Account + ".svc.id.goog"}
+	if n := shape.Network; n != nil {
+		network, subnetwork := gkeNetworkPaths(host.Account, shape.Location, n)
+		create = append(create, "--enable-ip-alias", "--network="+network, "--subnetwork="+subnetwork,
+			"--cluster-secondary-range-name="+n.PodRange, "--services-secondary-range-name="+n.ServiceRange)
+	}
 	if len(keys) > 0 {
 		var labels []string
 		for _, key := range keys {
@@ -208,6 +228,9 @@ func installCreateFix(host installHost) installFix {
 // resolveInstallFix checks a request against what discovery offers now for
 // the same account and returns the commands to run.
 func resolveInstallFix(ctx context.Context, req installFixRequest) (installFix, [][]string, error) {
+	if req.Fix == fixBootstrap {
+		return installFix{}, nil, fmt.Errorf("this step happens in the cloud's console, not here: open its link and approve it there")
+	}
 	if req.Cloud != "gcp" && req.Cloud != "azure" {
 		return installFix{}, nil, fmt.Errorf("choose Azure or Google Cloud")
 	}

@@ -35,6 +35,9 @@ type fakeClouds struct {
 	readErr map[string]string
 	// awsAccount is the account aws sts reports.
 	awsAccount string
+	// networks answers the reads of an existing network's checks
+	// (infra_network_test.go); nil answers none.
+	networks *fakeNetworks
 }
 
 func newFakeClouds(t *testing.T) *fakeClouds {
@@ -156,6 +159,11 @@ func (f *fakeClouds) read(name string, args []string) (string, error) {
 	case strings.HasPrefix(command, "kubectl --context ") && strings.Contains(command, "get service "+clusterIngressService):
 		return "LoadBalancer|" + f.ingress[args[1]].Address, nil
 	}
+	if f.networks != nil {
+		if out, err, ok := f.networks.read(command, args); ok {
+			return out, err
+		}
+	}
 	return "", errors.New("unexpected read: " + command)
 }
 
@@ -199,7 +207,9 @@ func (f *fakeClouds) change(name string, args []string) error {
 		}
 		f.clusters["gcp/"+project+"/"+args[3]] = map[string]any{"status": "RUNNING", "location": location, "endpoint": args[3] + ".gke.test",
 			"selfLink":         "https://container.googleapis.com/v1/projects/" + project + "/clusters/" + args[3],
-			"currentNodeCount": 2, "resourceLabels": labels, "nodePools": []any{map[string]any{"config": map[string]any{"machineType": flag(args, "--machine-type")}}}}
+			"currentNodeCount": 2, "resourceLabels": labels, "nodePools": []any{map[string]any{"config": map[string]any{"machineType": flag(args, "--machine-type")}}},
+			"networkConfig":      map[string]any{"network": flag(args, "--network"), "subnetwork": flag(args, "--subnetwork")},
+			"ipAllocationPolicy": map[string]any{"clusterSecondaryRangeName": flag(args, "--cluster-secondary-range-name"), "servicesSecondaryRangeName": flag(args, "--services-secondary-range-name")}}
 	case strings.HasPrefix(command, "gcloud container clusters get-credentials "):
 		f.contexts["gke_"+flag(args, "--project")+"_"+flag(args, "--location")+"_"+args[3]] = args[3] + ".gke.test"
 	case strings.HasPrefix(command, "gcloud container clusters update "):
@@ -232,7 +242,8 @@ func (f *fakeClouds) change(name string, args []string) error {
 		}
 		f.clusters["azure/"+sub+"/"+cluster] = map[string]any{"id": "/subscriptions/" + sub + "/resourceGroups/" + group + "/providers/Microsoft.ContainerService/managedClusters/" + cluster,
 			"location": flag(args, "--location"), "provisioningState": "Succeeded", "fqdn": cluster + ".aks.test", "tags": tags,
-			"agentPoolProfiles": []any{map[string]any{"vmSize": flag(args, "--node-vm-size"), "count": 2}}}
+			"agentPoolProfiles": []any{map[string]any{"vmSize": flag(args, "--node-vm-size"), "count": 2, "vnetSubnetId": flag(args, "--vnet-subnet-id")}},
+			"networkProfile":    map[string]any{"podCidr": flag(args, "--pod-cidr"), "serviceCidr": flag(args, "--service-cidr")}}
 	case strings.HasPrefix(command, "az aks get-credentials "):
 		// az names the context after the cluster unless --context says otherwise.
 		name := flag(args, "--name")
