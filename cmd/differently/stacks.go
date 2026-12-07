@@ -22,6 +22,7 @@ import (
 	"github.com/different-ai/differently/internal/config"
 	"github.com/different-ai/differently/internal/manifest"
 	"github.com/different-ai/differently/internal/needs"
+	"github.com/different-ai/differently/internal/platform"
 )
 
 // A stack is an application deployed from its Helm chart onto a target's
@@ -79,6 +80,21 @@ type stackWork struct {
 	// taggedImages is the chart check's note on images fixed by tag only,
 	// which a feed's signature does not cover; "" when all are by digest.
 	taggedImages string
+	// report is the chart's check against the contract, with where it can
+	// run.
+	report *chart.Report
+
+	// platform is where the stack runs, chosen by choice's rule, and at is
+	// where on it. kube is at.Kube, on a cluster.
+	platform stackPlatform
+	choice   platform.Choice
+	at       stackPlace
+	// m, file and root are the setup file the stack is in, and srv the
+	// control plane, which only a sandboxes need asks.
+	m    *manifest.Manifest
+	file string
+	root string
+	srv  *stackServer
 }
 
 // stackPin deploys a stack at one version instead of the one its entry
@@ -109,6 +125,7 @@ func planStacks(ctx context.Context, m *manifest.Manifest, file string, srv *sta
 		item := planned{Kind: "stack", Name: name}
 		w, details, err := readStack(ctx, m, file, name, srv)
 		if err == nil {
+			item.RunsOn = &w.choice
 			var egress *stackEgressChange
 			egress, err = readStackEgress(ctx, w)
 			if egress != nil {
@@ -127,16 +144,16 @@ func planStacks(ctx context.Context, m *manifest.Manifest, file string, srv *sta
 				item.Details = append(item.Details, details...)
 				entry := m.Stacks[name]
 				item.steps = append(item.steps, step{run: func(ctx context.Context) error {
-					if err := deployStack(ctx, w); err != nil {
+					if err := w.platform.Apply(ctx, w); err != nil {
 						return err
 					}
-					if wantsRecord(entry, w) {
+					if wantsRecord(entry, w) && w.onCluster() {
 						return recordApplied(ctx, w)
 					}
 					return nil
 				}})
 			}
-			if details == nil && w.installed != "" {
+			if details == nil && w.installed != "" && w.onCluster() {
 				// Nothing to deploy, but the record of what the installed
 				// version trusts and asks may be missing or out of date.
 				record, rerr := readStackRecord(ctx, w, m.Stacks[name])
@@ -150,7 +167,12 @@ func planStacks(ctx context.Context, m *manifest.Manifest, file string, srv *sta
 					item.steps = append(item.steps, step{run: record.apply})
 				}
 			}
-			updater, uerr := readStackUpdater(ctx, m, file, w)
+			// The record of updates and the updater are kept in the cluster.
+			var updater *updaterChange
+			var uerr error
+			if w.onCluster() {
+				updater, uerr = readStackUpdater(ctx, m, file, w)
+			}
 			if uerr != nil {
 				item.Action, item.Details, item.steps = actBlocked, strings.Split(uerr.Error(), "\n"), nil
 				items = append(items, item)
@@ -183,21 +205,96 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string, srv
 // readStackAt is readStack at a pinned version, or at the version the
 // entry resolves to when pin is nil.
 func readStackAt(ctx context.Context, m *manifest.Manifest, file, name string, srv *stackServer, pin *stackPin) (*stackWork, []string, error) {
-	s := m.Stacks[name]
-	w := &stackWork{name: name, stack: s}
-	for _, tool := range []string{"helm", "kubectl"} {
+	if _, err := toolLook("helm"); err != nil {
+		return nil, nil, fmt.Errorf("%s is not installed, and deploying a stack needs it", "helm")
+	}
+	// Where it runs (docs/stacks/platforms.md). The rules read a chart only
+	// when the target's container service is built.
+	choice := chooseStackPlatform(m, name, func(stack string) (*stackWork, error) {
+		return readStackChart(ctx, m, file, stack, nil, nil, nil)
+	})
+	p, err := stackPlatformFor(choice)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, tool := range p.Tools() {
 		if _, err := toolLook(tool); err != nil {
 			return nil, nil, fmt.Errorf("%s is not installed, and deploying a stack needs it", tool)
 		}
 	}
+	if why := onlyOnACluster(m.Stacks[name]); why != "" && p.Name() != platform.Cluster {
+		return nil, nil, fmt.Errorf("the stack runs on %s (%s), and %s: on %s that is not built yet. %s says how each platform is being built",
+			p.Name().Title(), choice.Why, why, p.Name().Title(), platform.Design)
+	}
+	var at *stackPlace
+	locate := func() (stackPlace, error) {
+		if at == nil {
+			a, err := p.Locate(ctx, m, name, m.Stacks[name])
+			if err != nil {
+				return stackPlace{}, err
+			}
+			at = &a
+		}
+		return *at, nil
+	}
+	w, err := readStackChart(ctx, m, file, name, pin, p, locate)
+	if err != nil {
+		return nil, nil, err
+	}
+	w.platform, w.choice, w.srv = p, choice, srv
+	if fit := w.report.Fit(p.Name()); p.Name() != platform.Cluster && !fit.Runs {
+		lines := []string{fmt.Sprintf("the chart %s %s cannot run on %s (%s), so this stack cannot run there:", w.chartName, w.chartVersion, p.Name().Title(), choice.Why)}
+		for _, why := range fit.Reasons {
+			lines = append(lines, "- "+why)
+		}
+		return nil, nil, errors.New(strings.Join(lines, "\n"))
+	}
+	if w.at, err = locate(); err != nil {
+		return nil, nil, err
+	}
+	w.kube = w.at.Kube
+	details, err := p.Diff(ctx, w)
+	if err != nil {
+		return nil, nil, err
+	}
+	return w, details, nil
+}
+
+// onlyOnACluster is what a stack asks that only a cluster keeps in this
+// build, "" when it asks none of it.
+func onlyOnACluster(s chart.Stack) string {
+	switch {
+	case s.Egress != nil:
+		return "its egress is kept by a NetworkPolicy, which only a cluster has"
+	case chart.IsRange(s.Version) || s.Updates != nil:
+		return "its updates keep their record and their runner in the cluster"
+	}
+	return ""
+}
+
+// onCluster says whether the stack runs on a Kubernetes cluster.
+func (w *stackWork) onCluster() bool {
+	return w.platform == nil || w.platform.Name() == platform.Cluster
+}
+
+// readStackChart reads a stack's chart: its version, its check against the
+// contract, its description and the deployment it plans, which nothing
+// about where the stack runs changes. p and locate resolve a version
+// range against what is installed; without them a range is refused.
+func readStackChart(ctx context.Context, m *manifest.Manifest, file, name string, pin *stackPin, p stackPlatform, locate func() (stackPlace, error)) (*stackWork, error) {
+	s := m.Stacks[name]
+	w := &stackWork{name: name, stack: s, m: m, file: file}
 	root := filepath.Dir(manifest.RootFile(file))
+	w.root = root
 	var err error
 	switch {
 	case pin != nil:
 		s.Version, w.digest = pin.version, pin.digest
+	case chart.IsRange(s.Version) && p == nil:
+		return nil, fmt.Errorf("version %s is a range, which is resolved against what is installed where the stack runs", s.Version)
 	case chart.IsRange(s.Version):
-		if s.Version, w.digest, w.versionLine, err = resolveStackRange(ctx, m, name, s); err != nil {
-			return nil, nil, err
+		if s.Version, w.digest, w.versionLine, err = resolveStackRange(ctx, m, name, s, p, locate); err != nil {
+			return nil, err
 		}
 	}
 	w.stack = s
@@ -207,7 +304,7 @@ func readStackAt(ctx context.Context, m *manifest.Manifest, file, name string, s
 		w.chartDir, err = stackChart(ctx, file, root, name, s)
 	}
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	// The chart must meet the contract before anything is deployed from it.
@@ -217,8 +314,9 @@ func readStackAt(ctx context.Context, m *manifest.Manifest, file, name string, s
 	}
 	report, err := chartCheck(ctx, chart.Options{Dir: w.chartDir, Description: description, Render: chartRender})
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
+	w.report = report
 	w.chartName, w.chartVersion = report.Chart, report.Version
 	for _, it := range report.Items {
 		if it.Number == 5 && len(it.Notes) > 0 {
@@ -239,32 +337,35 @@ func readStackAt(ctx context.Context, m *manifest.Manifest, file, name string, s
 				lines = append(lines, fmt.Sprintf("%d. %s: not checked, %s", it.Number, it.Title, it.Summary))
 			}
 		}
-		return nil, nil, errors.New(strings.Join(lines, "\n"))
+		return nil, errors.New(strings.Join(lines, "\n"))
 	}
 	b, err := os.ReadFile(report.Description)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	d, err := chart.Parse(b)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	w.desc = d
 	if w.digest != "" && strings.TrimPrefix(w.chartVersion, "v") != strings.TrimPrefix(s.Version, "v") {
-		return nil, nil, fmt.Errorf("the chart signed as %s says it is version %s in its Chart.yaml, so it is not the release the feed describes", s.Version, w.chartVersion)
+		return nil, fmt.Errorf("the chart signed as %s says it is version %s in its Chart.yaml, so it is not the release the feed describes", s.Version, w.chartVersion)
 	}
 
 	w.dep = d.Plan(name, s)
 	var problems []string
 	if problems, w.files = stackProblems(w.dep, s, root); len(problems) > 0 {
-		return nil, nil, errors.New(strings.Join(problems, "\n"))
+		return nil, errors.New(strings.Join(problems, "\n"))
 	}
+	return w, nil
+}
 
-	// The cluster.
-	var where string
-	if w.kube, where, err = stackKube(ctx, m, s); err != nil {
-		return nil, nil, err
-	}
+// Diff is what readStack does on a cluster once it has the chart: the way
+// in, the needs, the pull Secret, the release and the Secrets as the
+// cluster has them, and every difference from what applying would give.
+func (clusterPlatform) Diff(ctx context.Context, w *stackWork) ([]string, error) {
+	m, file, name, s, root, srv, d, where := w.m, w.file, w.name, w.stack, w.root, w.srv, w.desc, w.at.Where
+	var err error
 
 	// The way in: the application's Ingress names an IngressClass, and a
 	// cluster without it would leave the application installed and
@@ -272,26 +373,26 @@ func readStackAt(ctx context.Context, m *manifest.Manifest, file, name string, s
 	if class := w.dep.IngressClass; class != "" {
 		out, err := toolRun(ctx, "kubectl", "--context", w.kube, "get", "ingressclass", class, "--ignore-not-found", "-o", "name")
 		if err != nil {
-			return nil, nil, fmt.Errorf("kubectl could not read the cluster's ingress classes: %w", err)
+			return nil, fmt.Errorf("kubectl could not read the cluster's ingress classes: %w", err)
 		}
 		if strings.TrimSpace(out) == "" {
-			return nil, nil, fmt.Errorf("the cluster has no IngressClass %s, so nothing would route %s to the application. differently cloud apply installs the ingress controller and the certificate issuer on a target's cluster; for a cluster with its own, name them in the stack: ingress: {class: NAME, issuer: NAME}",
+			return nil, fmt.Errorf("the cluster has no IngressClass %s, so nothing would route %s to the application. differently cloud apply installs the ingress controller and the certificate issuer on a target's cluster; for a cluster with its own, name them in the stack: ingress: {class: NAME, issuer: NAME}",
 				class, strings.Join(w.dep.Hosts, ", "))
 		}
 	}
 
 	// What the cloud's own services would have to create or change.
 	if w.needs, err = readNeeds(ctx, m, file, name, w.chartVersion, w.dep, s); err != nil {
-		return nil, nil, fmt.Errorf("needs: %w", err)
+		return nil, fmt.Errorf("needs: %w", err)
 	}
 	needLines, refused := w.needs.details()
 	if refused != nil {
-		return nil, nil, refused
+		return nil, refused
 	}
 
 	edgeLines, err := w.readEdges(ctx, m.Installation, root)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	needLines = append(needLines, edgeLines...)
 
@@ -299,11 +400,11 @@ func readStackAt(ctx context.Context, m *manifest.Manifest, file, name string, s
 	if name := w.dep.PullSecret; name != "" {
 		_, config, err := pullSecret(w.dep.Namespace, w.name, s)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		there, err := readSecret(ctx, w.kube, w.dep.Namespace, name)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		switch {
 		case there == nil:
@@ -318,11 +419,11 @@ func readStackAt(ctx context.Context, m *manifest.Manifest, file, name string, s
 	if sa := w.dep.ServiceAccount; sa != "" {
 		_, id, err := w.serviceAccount()
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		there, found, err := readServiceAccount(ctx, w.kube, w.dep.Namespace, sa)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		acts := ""
 		if id != nil {
@@ -339,7 +440,7 @@ func readStackAt(ctx context.Context, m *manifest.Manifest, file, name string, s
 	// What is there now.
 	release, err := helmRelease(ctx, w.kube, w.dep.Namespace, name, w.chartName)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	// Every Secret the chart reads, as the cluster has it, with the record
 	// of the keys generated in it. The main one also records which key
@@ -350,7 +451,7 @@ func readStackAt(ctx context.Context, m *manifest.Manifest, file, name string, s
 	for i, secret := range w.dep.AllSecrets() {
 		data, notes, err := readSecretObject(ctx, w.kube, w.dep.Namespace, secret.Name)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		have[secret.Name] = data
 		made[secret.Name] = madeKeys(notes)
@@ -359,28 +460,28 @@ func readStackAt(ctx context.Context, m *manifest.Manifest, file, name string, s
 		}
 	}
 	if w.sandboxes, err = readSandboxes(ctx, srv, w, have, annotations); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	want, pending, err := w.staticValues()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	if release == nil {
-		return w, append(append(w.describe(where, want, pending), needLines...), w.sandboxes.changes(false)...), nil
+		return append(append(w.describe(where, want, pending), needLines...), w.sandboxes.changes(false)...), nil
 	}
 	if release.status != "deployed" && release.status != "failed" {
-		return nil, nil, fmt.Errorf("Helm says the release is %s: another install or update of it has not finished. helm status %s --kube-context %s -n %s shows it; if nothing is running, helm rollback %s --kube-context %s -n %s ends it",
+		return nil, fmt.Errorf("Helm says the release is %s: another install or update of it has not finished. helm status %s --kube-context %s -n %s shows it; if nothing is running, helm rollback %s --kube-context %s -n %s ends it",
 			release.status, name, w.kube, w.dep.Namespace, name, w.kube, w.dep.Namespace)
 	}
 	w.installed = release.version
 	if w.installed == "" {
 		// The first install failed: nothing of the application runs.
-		return w, append(append(append(w.describe(where, want, pending), needLines...), w.sandboxes.changes(false)...), fmt.Sprintf("the last install, of %s, failed: applying tries again", release.attempt)), nil
+		return append(append(append(w.describe(where, want, pending), needLines...), w.sandboxes.changes(false)...), fmt.Sprintf("the last install, of %s, failed: applying tries again", release.attempt)), nil
 	}
 	now, err := releaseValues(ctx, w.kube, w.dep.Namespace, name)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	// A key the chart says must never be replaced, and that is gone: a new
 	// value would start the services on data they can no longer read.
@@ -402,7 +503,7 @@ func readStackAt(ctx context.Context, m *manifest.Manifest, file, name string, s
 		if have[secret.Name] == nil {
 			what = fmt.Sprintf("the Secret %s is gone, and with it %s", secret.Name, strings.Join(lost, ", "))
 		}
-		return nil, nil, fmt.Errorf("%s is installed and %s. The chart says a new value loses what the old one protects (rotate: never), so differently apply does not make another. Put the old value back from a backup of the Secret (kubectl --context %s -n %s get secret %s shows what is there). If that data is gone for good, set a value of your own for the key, or helm uninstall the release and apply for a new installation",
+		return nil, fmt.Errorf("%s is installed and %s. The chart says a new value loses what the old one protects (rotate: never), so differently apply does not make another. Put the old value back from a backup of the Secret (kubectl --context %s -n %s get secret %s shows what is there). If that data is gone for good, set a value of your own for the key, or helm uninstall the release and apply for a new installation",
 			w.installed, what, w.kube, w.dep.Namespace, secret.Name)
 	}
 	var details []string
@@ -425,13 +526,13 @@ func readStackAt(ctx context.Context, m *manifest.Manifest, file, name string, s
 	}
 	if w.installed != w.chartVersion {
 		if oldest := strings.TrimSpace(strings.TrimPrefix(d.Update.From, ">=")); chart.VersionBefore(w.installed, oldest) {
-			return nil, nil, errUpdateFrom{w.installed, oldest}
+			return nil, errUpdateFrom{w.installed, oldest}
 		}
 		// Going back: Helm would run the older chart on a schema the newer
 		// one migrated. Only a chart that says its migration can be undone
 		// may do that.
 		if m := d.Update.Migration; chart.VersionBefore(w.chartVersion, w.installed) && m != nil && (m.Reversible == nil || !*m.Reversible) {
-			return nil, nil, fmt.Errorf("version %s is installed and the file asks for the older %s. The chart says its migration cannot be undone, so the older version would run on a database the newer one changed. Going back means restoring a backup taken before the update, which a person decides; differently apply does not do it", w.installed, w.chartVersion)
+			return nil, fmt.Errorf("version %s is installed and the file asks for the older %s. The chart says its migration cannot be undone, so the older version would run on a database the newer one changed. Going back means restoring a backup taken before the update, which a person decides; differently apply does not do it", w.installed, w.chartVersion)
 		}
 		details = append(details, fmt.Sprintf("version: %s → %s", w.installed, w.chartVersion))
 	}
@@ -453,7 +554,7 @@ func readStackAt(ctx context.Context, m *manifest.Manifest, file, name string, s
 	// rotated, or the variable behind a supplied key. Names only.
 	known, err := w.knownConnections(ctx, have)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	// A container the entry asks for now and that is not running: its
 	// password does not exist yet, so its keys cannot be compared.
@@ -484,7 +585,7 @@ func readStackAt(ctx context.Context, m *manifest.Manifest, file, name string, s
 		}
 		replaced, err := chart.SecretChanges(secret.Keys, have[secret.Name], known, readCredential)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		if len(replaced) > 0 {
 			details = append(details, fmt.Sprintf("%s: %s changed where they come from; the services restart to read them", label, strings.Join(replaced, ", ")))
@@ -496,7 +597,7 @@ func readStackAt(ctx context.Context, m *manifest.Manifest, file, name string, s
 	if w.sourceChanged || w.installed != w.chartVersion {
 		details = append(details, "migration: "+migrationWords(d))
 	}
-	return w, details, nil
+	return details, nil
 }
 
 // stackProblems is every reason a planned stack cannot be deployed as
@@ -1112,9 +1213,9 @@ func (w *stackWork) serviceAccount() (map[string]any, *needs.Identity, error) {
 	return object, &id, nil
 }
 
-// deployStack makes the cluster match one stack: the namespace, the needs
-// that run as containers, the Secret, then Helm.
-func deployStack(ctx context.Context, w *stackWork) error {
+// Apply makes the cluster match one stack: the namespace, the needs that
+// run as containers, the Secret, then Helm.
+func (clusterPlatform) Apply(ctx context.Context, w *stackWork) error {
 	p := w.dep
 	say := func(format string, a ...any) { fmt.Fprintf(stackProgress, "  "+format+"\n", a...) }
 
@@ -1284,6 +1385,18 @@ func deployStack(ctx context.Context, w *stackWork) error {
 		}
 	}
 
+	// The rollout. Helm keeps its three steps in one helm upgrade: it applies
+	// the chart, runs the migration hook and waits for it before the
+	// Deployments change, then waits for them.
+	return stackRollout{Services: func(ctx context.Context) error {
+		return w.helmUpgrade(ctx, connections, changed, snapshots, say)
+	}}.run(ctx)
+}
+
+// helmUpgrade installs or updates the release with Helm, then restarts the
+// services that read a Secret that changed under them.
+func (w *stackWork) helmUpgrade(ctx context.Context, connections map[string]chart.Connection, changed []string, snapshots string, say func(string, ...any)) error {
+	p := w.dep
 	values, err := p.HelmValues(connections)
 	if err != nil {
 		return err

@@ -1,0 +1,5 @@
+apiVersion: v2
+name: platforms
+description: A synthetic chart with the shape of a four-service application, for the portable form's goldens. It is never deployed.
+version: 0.3.0
+appVersion: "0.3.0"

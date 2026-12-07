@@ -13,7 +13,9 @@ import (
 
 // object is one rendered Kubernetes object.
 type object struct {
-	Kind, Name  string
+	Kind, Name string
+	// APIVersion is as written: v1, apps/v1, cert-manager.io/v1.
+	APIVersion  string
 	Annotations map[string]string
 	raw         map[string]any
 }
@@ -29,8 +31,38 @@ type workload struct {
 	Volumes map[string][]string
 	// PullSecrets are the image pull Secrets the pod names.
 	PullSecrets []string
-	// ServiceAccount is the Kubernetes service account the pod runs as.
-	ServiceAccount string
+
+	// What the portable form reads beyond the contract's items.
+	//
+	// Labels are the pod's labels, which a Service selects.
+	Labels map[string]string
+	// Replicas is spec.replicas, nil when the chart leaves it out.
+	Replicas *int
+	// Schedule is a CronJob's.
+	Schedule string
+	// Identity is the pod's serviceAccountName.
+	Identity string
+	// PodVolumes are every volume of the pod, in order.
+	PodVolumes []podVolume
+	// Host names the node's namespaces the pod shares: hostNetwork, hostPID,
+	// hostIPC.
+	Host []string
+}
+
+// podVolume is one volume of a pod.
+type podVolume struct {
+	Name string
+	// Kind is the volume's source: secret, configMap,
+	// persistentVolumeClaim, emptyDir, hostPath, projected, or another
+	// source's own name.
+	Kind string
+	// Ref is the Secret, ConfigMap or claim it names, or the node's path.
+	Ref string
+	// Token says a projected volume carries a service account token.
+	Token bool
+	// Sources are a projected volume's Secrets and ConfigMaps, as
+	// "secret NAME" and "configMap NAME".
+	Sources []string
 }
 
 // service reports whether the workload is one people or other services
@@ -50,6 +82,42 @@ type container struct {
 	Refs []secretRef
 	// Plain are the variables given as a value in the manifest.
 	Plain map[string]string
+
+	// What the portable form reads beyond the contract's items.
+	//
+	// Env is every variable in the order written.
+	Env []envVar
+	// ConfigFrom are the ConfigMaps whose every key becomes a variable.
+	ConfigFrom []string
+	Command    []string
+	Args       []string
+	Ports      []containerPort
+	// Probes are "readiness http /ready on http" and the like.
+	Probes []string
+	// CPU and Memory are the requests.
+	CPU, Memory string
+	Mounts      []mount
+	// Privileged says the container asks for the node's privileges.
+	Privileged bool
+}
+
+// envVar is one variable of a container. Exactly one of its sources is set,
+// or none for a variable given an empty value.
+type envVar struct {
+	Name, Value       string
+	Secret, ConfigMap string
+	Key               string
+	// Field is a fieldRef or resourceFieldRef: the pod's own fields.
+	Field string
+}
+
+type containerPort struct {
+	Name string
+	Port int
+}
+
+type mount struct {
+	Volume, Path string
 }
 
 type secretRef struct {
@@ -74,7 +142,7 @@ func parseManifests(b []byte) ([]object, error) {
 			continue
 		}
 		meta := asMap(m["metadata"])
-		o := object{Kind: asString(m["kind"]), Name: asString(meta["name"]), Annotations: map[string]string{}, raw: m}
+		o := object{Kind: asString(m["kind"]), Name: asString(meta["name"]), APIVersion: asString(m["apiVersion"]), Annotations: map[string]string{}, raw: m}
 		for k, v := range asMap(meta["annotations"]) {
 			o.Annotations[k] = asString(v)
 		}
@@ -146,8 +214,96 @@ func workloads(objects []object) []workload {
 				w.PullSecrets = append(w.PullSecrets, name)
 			}
 		}
-		w.ServiceAccount = asString(spec["serviceAccountName"])
+		w.readPod(o, spec)
 		out = append(out, w)
+	}
+	return out
+}
+
+// readPod reads what the portable form needs of a pod and its owner.
+func (w *workload) readPod(o object, spec map[string]any) {
+	top := asMap(o.raw["spec"])
+	switch o.Kind {
+	case "Deployment", "StatefulSet", "ReplicaSet":
+		if n, ok := asInt(top["replicas"]); ok {
+			w.Replicas = &n
+		}
+	case "CronJob":
+		w.Schedule = asString(top["schedule"])
+	}
+	template := asMap(top["template"])
+	if o.Kind == "CronJob" {
+		template = asMap(asMap(asMap(top["jobTemplate"])["spec"])["template"])
+	}
+	w.Labels = map[string]string{}
+	for k, v := range asMap(asMap(template["metadata"])["labels"]) {
+		w.Labels[k] = asString(v)
+	}
+	if o.Kind == "Pod" {
+		for k, v := range asMap(asMap(o.raw["metadata"])["labels"]) {
+			w.Labels[k] = asString(v)
+		}
+	}
+	w.Identity = asString(spec["serviceAccountName"])
+	for _, h := range []string{"hostNetwork", "hostPID", "hostIPC"} {
+		if on, _ := spec[h].(bool); on {
+			w.Host = append(w.Host, h)
+		}
+	}
+	for _, v := range asList(spec["volumes"]) {
+		vol := asMap(v)
+		pv := podVolume{Name: asString(vol["name"])}
+		for k, src := range vol {
+			if k == "name" {
+				continue
+			}
+			pv.Kind = k
+			m := asMap(src)
+			switch k {
+			case "secret":
+				pv.Ref = asString(m["secretName"])
+			case "configMap":
+				pv.Ref = asString(m["name"])
+			case "persistentVolumeClaim":
+				pv.Ref = asString(m["claimName"])
+			case "hostPath":
+				pv.Ref = asString(m["path"])
+			case "projected":
+				for _, s := range asList(m["sources"]) {
+					sm := asMap(s)
+					switch {
+					case sm["serviceAccountToken"] != nil:
+						pv.Token = true
+					case sm["secret"] != nil:
+						pv.Sources = append(pv.Sources, "secret "+asString(asMap(sm["secret"])["name"]))
+					case sm["configMap"] != nil:
+						pv.Sources = append(pv.Sources, "configMap "+asString(asMap(sm["configMap"])["name"]))
+					case sm["downwardAPI"] != nil:
+						pv.Sources = append(pv.Sources, "downwardAPI")
+					}
+				}
+			}
+		}
+		w.PodVolumes = append(w.PodVolumes, pv)
+	}
+}
+
+func asInt(v any) (int, bool) {
+	switch n := v.(type) {
+	case int:
+		return n, true
+	case int64:
+		return int(n), true
+	case float64:
+		return int(n), true
+	}
+	return 0, false
+}
+
+func asStrings(v any) []string {
+	var out []string
+	for _, x := range asList(v) {
+		out = append(out, asString(x))
 	}
 	return out
 }
@@ -166,20 +322,73 @@ func readContainer(c map[string]any) container {
 		if name := asString(asMap(asMap(e)["secretRef"])["name"]); name != "" {
 			out.EnvFrom = append(out.EnvFrom, name)
 		}
+		if name := asString(asMap(asMap(e)["configMapRef"])["name"]); name != "" {
+			out.ConfigFrom = append(out.ConfigFrom, name)
+		}
 	}
 	for _, e := range asList(c["env"]) {
 		env := asMap(e)
 		name := asString(env["name"])
-		if ref := asMap(asMap(env["valueFrom"])["secretKeyRef"]); ref != nil {
+		from := asMap(env["valueFrom"])
+		if ref := asMap(from["secretKeyRef"]); ref != nil {
 			optional, _ := ref["optional"].(bool)
 			out.Refs = append(out.Refs, secretRef{Env: name, Secret: asString(ref["name"]), Key: asString(ref["key"]), Optional: optional})
+			out.Env = append(out.Env, envVar{Name: name, Secret: asString(ref["name"]), Key: asString(ref["key"])})
+			continue
+		}
+		switch {
+		case from["configMapKeyRef"] != nil:
+			ref := asMap(from["configMapKeyRef"])
+			out.Env = append(out.Env, envVar{Name: name, ConfigMap: asString(ref["name"]), Key: asString(ref["key"])})
+			continue
+		case from["fieldRef"] != nil:
+			out.Env = append(out.Env, envVar{Name: name, Field: asString(asMap(from["fieldRef"])["fieldPath"])})
+			continue
+		case from["resourceFieldRef"] != nil:
+			out.Env = append(out.Env, envVar{Name: name, Field: asString(asMap(from["resourceFieldRef"])["resource"])})
 			continue
 		}
 		if v, ok := env["value"]; ok && v != nil {
 			out.Plain[name] = asString(v)
 		}
+		out.Env = append(out.Env, envVar{Name: name, Value: asString(env["value"])})
 	}
+	out.Command, out.Args = asStrings(c["command"]), asStrings(c["args"])
+	for _, p := range asList(c["ports"]) {
+		port := asMap(p)
+		n, _ := asInt(port["containerPort"])
+		out.Ports = append(out.Ports, containerPort{Name: asString(port["name"]), Port: n})
+	}
+	for _, kind := range []string{"readiness", "liveness", "startup"} {
+		if p := asMap(c[kind+"Probe"]); p != nil {
+			out.Probes = append(out.Probes, kind+" "+probeWords(p))
+		}
+	}
+	requests := asMap(asMap(c["resources"])["requests"])
+	out.CPU, out.Memory = asString(requests["cpu"]), asString(requests["memory"])
+	for _, m := range asList(c["volumeMounts"]) {
+		mm := asMap(m)
+		out.Mounts = append(out.Mounts, mount{Volume: asString(mm["name"]), Path: asString(mm["mountPath"])})
+	}
+	out.Privileged, _ = asMap(c["securityContext"])["privileged"].(bool)
 	return out
+}
+
+// probeWords says how a probe asks: "http /ready on http", "tcp on 5432",
+// "exec", "grpc on 9000".
+func probeWords(p map[string]any) string {
+	switch {
+	case p["httpGet"] != nil:
+		h := asMap(p["httpGet"])
+		return fmt.Sprintf("http %s on %s", asString(h["path"]), asString(h["port"]))
+	case p["tcpSocket"] != nil:
+		return "tcp on " + asString(asMap(p["tcpSocket"])["port"])
+	case p["grpc"] != nil:
+		return "grpc on " + asString(asMap(p["grpc"])["port"])
+	case p["exec"] != nil:
+		return "exec"
+	}
+	return "of no kind Differently knows"
 }
 
 // all returns the containers and init containers together.

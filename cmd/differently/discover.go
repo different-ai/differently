@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/different-ai/differently/internal/platform"
 )
 
 // discover looks at the tools already installed and signed in on this
@@ -93,10 +95,24 @@ type possibility struct {
 	Next string `json:"next"`
 }
 
+// serviceFinding is whether a signed-in account can use its cloud's
+// container service, where a stack with runsOn: ecs, cloud-run or
+// container-apps would run.
+type serviceFinding struct {
+	Platform platform.Name `json:"platform"`
+	Account  string        `json:"account"`
+	// Usable says the service's API is on and the account may call it.
+	Usable bool   `json:"usable"`
+	Detail string `json:"detail"`
+	Next   string `json:"next,omitempty"`
+}
+
 type discovery struct {
 	Tools    []toolFinding   `json:"tools"`
 	Found    []foundResource `json:"found"`
 	Possible []possibility   `json:"possible"`
+	// Services are the container services the signed-in accounts reach.
+	Services []serviceFinding `json:"services"`
 	// Commands is every external command that was run, as typed.
 	Commands []string `json:"commands"`
 }
@@ -117,6 +133,10 @@ func (x *discoverer) found(tool, kind, name, detail string) {
 	x.d.Found = append(x.d.Found, foundResource{Tool: tool, Kind: kind, Name: name, Detail: detail})
 }
 
+func (x *discoverer) service(n platform.Name, account string, usable bool, detail, next string) {
+	x.d.Services = append(x.d.Services, serviceFinding{Platform: n, Account: account, Usable: usable, Detail: detail, Next: next})
+}
+
 func (x *discoverer) possible(what, why, next string) {
 	x.d.Possible = append(x.d.Possible, possibility{What: what, Why: why, Next: next})
 }
@@ -133,7 +153,7 @@ func (x *discoverer) tool(name string) (*toolFinding, bool) {
 }
 
 func discover(ctx context.Context) discovery {
-	x := &discoverer{ctx: ctx, d: discovery{Found: []foundResource{}, Possible: []possibility{}}}
+	x := &discoverer{ctx: ctx, d: discovery{Found: []foundResource{}, Possible: []possibility{}, Services: []serviceFinding{}}}
 	dockerUp := x.docker()
 	clusters := x.gcloud()
 	clusters = append(clusters, x.aws()...)
@@ -209,6 +229,7 @@ func (x *discoverer) gcloud() []cloudCluster {
 	}
 	project := cfg.Core.Project
 	t.PointedAt += ", project " + project
+	defer x.cloudRun(project)
 
 	out, err = x.run("gcloud", "container", "clusters", "list", "--project", project, "--format=json")
 	if err != nil {
@@ -362,6 +383,7 @@ func (x *discoverer) az() {
 	_ = json.Unmarshal([]byte(out), &acct)
 	t.PointedAt = "account " + acct.User.Name + ", subscription " + acct.Name
 	t.Note = "resources are not listed yet"
+	x.containerApps(acct.Name)
 	x.possible("Run Differently on Azure VMs in subscription "+acct.Name,
 		"az is signed in; this layout (k3s, OpenSandbox with microVMs, managed Postgres) ran on 2026-10-29",
 		docsBase+"deploy/azure-vms/")
@@ -394,6 +416,7 @@ func (x *discoverer) aws() []cloudCluster {
 		return nil
 	}
 	t.PointedAt += ", region " + region
+	defer x.ecs(id.Account, region)
 
 	out, err = x.run("aws", "eks", "list-clusters", "--region", region, "--output", "json", "--no-cli-pager")
 	var list struct{ Clusters []string }
@@ -425,6 +448,68 @@ func (x *discoverer) aws() []cloudCluster {
 	return clusters
 }
 
+// The container services: is the API on, and may the signed-in account
+// call it? Each check reads only. Whether the account may create what a
+// platform's recipe creates is checked by that platform, when it is built.
+
+// cloudRun checks Cloud Run in gcloud's project.
+func (x *discoverer) cloudRun(project string) {
+	account := "project " + project
+	out, err := x.run("gcloud", "services", "list", "--enabled", "--project", project, "--filter=config.name=run.googleapis.com", "--format=value(config.name)")
+	if err != nil {
+		x.service(platform.CloudRun, account, false, "could not read the project's APIs: "+toolProblem(err), "")
+		return
+	}
+	if !strings.Contains(out, "run.googleapis.com") {
+		x.service(platform.CloudRun, account, false, "the Cloud Run Admin API (run.googleapis.com) is not enabled",
+			"gcloud services enable run.googleapis.com --project "+project)
+		return
+	}
+	if _, err := x.run("gcloud", "run", "services", "list", "--project", project, "--limit=1", "--format=value(metadata.name)", "--quiet"); err != nil {
+		x.service(platform.CloudRun, account, false, "run.googleapis.com is enabled, and the account may not use it: "+toolProblem(err),
+			"an owner of the project grants the account a Cloud Run role, such as roles/run.admin")
+		return
+	}
+	x.service(platform.CloudRun, account, true, "run.googleapis.com is enabled and the account can call it", "")
+}
+
+// ecs checks ECS in the AWS CLI's account and region. AWS has no switch
+// for an API: the call answers whether the identity may use it.
+func (x *discoverer) ecs(accountID, region string) {
+	account := "account " + accountID + ", " + region
+	if _, err := x.run("aws", "ecs", "list-clusters", "--region", region, "--max-items", "1", "--output", "json", "--no-cli-pager"); err != nil {
+		next := ""
+		if strings.Contains(strings.ToLower(err.Error()), "accessdenied") || strings.Contains(strings.ToLower(err.Error()), "not authorized") {
+			next = "an administrator of the account grants the identity ECS permissions, such as the policy AmazonECS_FullAccess"
+		}
+		x.service(platform.ECS, account, false, "the identity may not call ECS: "+toolProblem(err), next)
+		return
+	}
+	x.service(platform.ECS, account, true, "the identity can call ECS in "+region, "")
+}
+
+// containerApps checks Container Apps in az's subscription: the resource
+// provider is registered, and the account may read its environments.
+func (x *discoverer) containerApps(subscription string) {
+	account := "subscription " + subscription
+	out, err := x.run("az", "provider", "show", "--namespace", "Microsoft.App", "--query", "registrationState", "-o", "tsv", "--only-show-errors")
+	if err != nil {
+		x.service(platform.ContainerApps, account, false, "could not read the subscription's resource providers: "+toolProblem(err), "")
+		return
+	}
+	if state := firstLine(out); state != "Registered" {
+		x.service(platform.ContainerApps, account, false, "the resource provider Microsoft.App is "+orDash(strings.ToLower(state)),
+			"az provider register --namespace Microsoft.App")
+		return
+	}
+	if _, err := x.run("az", "rest", "--method", "get", "--url", "/subscriptions/{subscriptionId}/providers/Microsoft.App/managedEnvironments?api-version=2024-03-01", "--only-show-errors"); err != nil {
+		x.service(platform.ContainerApps, account, false, "Microsoft.App is registered, and the account may not use it: "+toolProblem(err),
+			"an owner of the subscription grants the account a role that covers Microsoft.App, such as Contributor")
+		return
+	}
+	x.service(platform.ContainerApps, account, true, "Microsoft.App is registered and the account can call it", "")
+}
+
 func discoverCmd() *cobra.Command {
 	var showCommands bool
 	cmd := &cobra.Command{
@@ -440,7 +525,9 @@ To preview the cluster infrastructure for a setup file, use differently cloud
 render from its folder. This writes local Terraform files without deploying them.
 Discovery lists GKE clusters in gcloud's current project, EKS clusters in the
 AWS CLI's current account and region, kubectl's contexts, the sandbox
-runtimes on the current context and the local Docker daemon.`,
+runtimes on the current context and the local Docker daemon. For each
+signed-in cloud it says whether its container service (ECS, Cloud Run,
+Container Apps) can be used: the API is on and the account may call it.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			d := discover(cmd.Context())
@@ -482,6 +569,24 @@ func printDiscovery(out io.Writer, d discovery, showCommands bool) {
 			rows = append(rows, []string{f.Kind, f.Name, orDash(f.Detail), f.Tool})
 		}
 		tableTo(out, "FOUND\tNAME\tDETAIL\tSEEN BY", rows)
+	}
+
+	if len(d.Services) > 0 {
+		fmt.Fprintln(out)
+		rows = nil
+		for _, s := range d.Services {
+			can := "no"
+			if s.Usable {
+				can = "yes"
+			}
+			detail := s.Detail
+			if s.Next != "" {
+				detail += "; next: " + s.Next
+			}
+			rows = append(rows, []string{s.Platform.Title(), s.Account, can, detail})
+		}
+		tableTo(out, "CONTAINER SERVICE\tACCOUNT\tCAN BE USED\tDETAIL", rows)
+		fmt.Fprintf(out, "A stack runs on its cloud's container service once that platform is built (%sstacks/platforms/).\n", docsBase)
 	}
 
 	fmt.Fprintln(out, "\nPossible from here:")

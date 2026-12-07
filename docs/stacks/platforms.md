@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **A design, nothing built.** Written on 2026-12-07 to settle how an application deployed from its chart runs without Kubernetes. Each piece below says which pull request will build it. [The status table](#status) is kept current as they merge. |
+| Status | **A design; its foundation is built, no container service yet.** Written on 2026-12-07 to settle how an application deployed from its chart runs without Kubernetes. Built: `runsOn` and the rules, `runs on:` in `diff`, where a chart can run in `chart check`, the container services in `discover`, and the platform every stack's diff, apply and update now go through, with the cluster as the only one. Every stack still runs on a cluster. [The status table](#status) is kept current as the rest merges; [what the foundation settled](#settled-by-the-foundation) records where it differs from what follows. |
 | Checked on | Nothing yet. The translations below come from each cloud's documentation and from OpenWork's own modules for ECS, Cloud Run and Container Apps (its `dev` branch, read on 2026-12-07). |
 
 Until now a stack ran on a Kubernetes cluster, and only there. That made
@@ -89,8 +89,9 @@ shown as such: the old one is removed only after the new one is healthy,
 and its data stays in the managed needs, which do not move.
 
 `differently discover` says, for each signed-in account, which of the
-container services it may use: the API is on, and the identity may create
-what the recipe creates.
+container services it may use: the API is on, and the identity may call
+it. Whether it may create what the recipe creates is checked by each
+platform's pull request, with its recipe.
 
 ## What a chart may contain
 
@@ -341,12 +342,59 @@ on Google Cloud, the database's certificate authority given to the
 application for TLS, Service Connect for one-word names, and the circuit
 breaker's rollback off when a migration cannot be undone.
 
+## Settled by the foundation
+
+Building the foundation settled these, some differently from the text
+above:
+
+- **On a cluster the rollout is one `helm upgrade`.** The platform's apply
+  has three steps after the secrets: the platform's resources, the
+  migration, the services. Helm keeps all three in one command, applying
+  the chart, running the `pre-upgrade` hook and waiting for it before the
+  Deployments change, so the cluster gives them as one step. What `apply`
+  runs on a cluster is unchanged.
+- **Rule 3 also looks at the stack itself.** A stack whose own chart cannot
+  run on its target's container service stays on the cluster, as one
+  whose neighbour's chart cannot. So does a stack that asks for what only a
+  cluster keeps in this build: `egress`, which is a NetworkPolicy, and
+  updates (a version range or `updates`), whose record and runner are in
+  the cluster. Naming a container service for such a stack is refused with
+  that reason, never deployed without it. The rules read a chart only when
+  the target's container service is built, so no chart is read for the
+  choice today.
+- **A `runsOn` that names a platform not built yet is refused by `diff` and
+  `apply`, not by the loader.** The loader checks the name and that a
+  container service is the target's cloud's, at the file and line; a later
+  build that has the platform takes the same file.
+- **Cloud Run's rewrite** also takes `scheme://NAME` with no port. A value
+  that is only a Service's name counts as a mention it cannot rewrite, as
+  does `NAME:PORT` without a scheme.
+- **A ServiceAccount** the pods run as becomes the platform's identity for
+  them; it does not keep a chart on a cluster.
+- **A Secret read as files** is refused for now, like a ConfigMap read as
+  files.
+- **An init container** keeps a chart off Cloud Run only: ECS orders
+  containers with dependencies and Container Apps runs init containers.
+  More than one container in a pod that listens on a port keeps it off
+  Cloud Run and Container Apps, which give a service one port. Every other
+  kind Differently has no translation for, such as a
+  HorizontalPodAutoscaler or a PodDisruptionBudget, keeps it on a cluster.
+- **`discover`** checks that the API is on and the account may call it,
+  with read-only calls (`gcloud services list` and `gcloud run services
+  list`, `aws ecs list-clusters`, `az provider show` and a GET of the
+  subscription's Container Apps environments). Whether the account may
+  create what a recipe creates is left to each platform's pull request,
+  because the recipe defines what that is.
+- **The local console plans one stack at a time**, so rule 3 there does not
+  see the target's other stacks. The console pull request settles it before
+  a container service is built.
+
 ## Status
 
 | Piece | Pull request | State |
 |---|---|---|
 | This design, and the reversal of "Kubernetes only" | This page | Written |
-| The platform interface, the chart's portable form, `runsOn`, `chart check` per platform, `discover` | Foundation | Not built |
+| The platform interface, the chart's portable form, `runsOn`, `chart check` per platform, `discover` | Foundation | Built: the cluster is the only platform; a fake one stands in for the container services in tests and practice mode. Checked in the tests, with the real Helm and fake clusters and clouds, and with `make stacks-check` on kind on 2026-12-07, where diff and apply ran through the cluster platform |
 | ECS on Fargate | ECS | Not built |
 | Cloud Run | Cloud Run | Not built |
 | Container Apps | Container Apps | Not built |

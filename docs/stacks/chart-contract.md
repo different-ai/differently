@@ -36,6 +36,13 @@ Rendered with profile evaluation; profile evaluation and parts runner; profile p
 6  The description file says the rest                met: 2 needs, 1 input, 3 profiles, 1 part
 
 The chart meets the contract.
+
+Where it can run (https://different-ai.github.io/differently/docs/stacks/platforms/):
+  cluster          can run
+  ecs              can run
+     note: Deployment check-runner, container runner: no Ingress reaches it, so on ECS its HTTP readiness probe becomes a container health check, which needs a program in the image to run; the chart gives none, so readiness falls back to the task staying up (with profile evaluation and parts runner; profile production and parts runner; profile small and parts runner)
+  cloud-run        can run
+  container-apps   can run
 ```
 
 The check renders the chart with `helm template`, which must be installed,
@@ -46,6 +53,10 @@ installs nothing, reads no cluster and no secret, and exits with status 1
 when an item is not met. `-o json` prints the same report for a program, and
 `--description FILE` reads the description from somewhere other than the
 chart, to check a chart you do not own.
+
+After the six items the check says [where the chart can
+run](#where-the-chart-can-run): on a cluster, and on each cloud's
+container service.
 
 ## 1. Secrets come from an existing Secret
 
@@ -393,6 +404,58 @@ which is what takes the identity.
 Both `rolling` and `reversible` must be stated because the careful answer
 differs by application and a wrong guess loses data. When you do not know,
 say `false`.
+
+## Where the chart can run
+
+A stack runs on a [platform](platforms.md): a Kubernetes cluster, Amazon
+ECS on AWS Fargate, Google Cloud Run or Azure Container Apps. The check
+reads every object each render produced into a form no platform owns (the
+chart's **portable form**) and says, for each platform, `can run` or every
+object that keeps the chart off it. `-o json` gives the same as
+`platforms`: each with `platform`, `runs`, `reasons` and `notes`. Where the
+chart can run does not change whether it meets the contract, or the exit
+status.
+
+A chart runs on a cluster whenever it renders. On a container service:
+
+- **Translated:** Deployments, ClusterIP Services, Ingresses to the chart's
+  own Services, the `pre-install,pre-upgrade` migration Job, CronJobs,
+  ConfigMaps and Secrets read as variables, the image pull Secret, one
+  PersistentVolumeClaim (ReadWriteMany, or used by one pod), the
+  ServiceAccount the pods run as (it becomes the platform's identity for
+  them) and `helm test` hooks, which a deployment does not run.
+- **Kept on a cluster, with the object named:** a StatefulSet,
+  DaemonSet or bare Pod; a Job that is not the migration hook; a Deployment run as a
+  hook; a Service that is not ClusterIP or is headless; a
+  CustomResourceDefinition or any custom resource; a NetworkPolicy the
+  chart ships; a Role, ClusterRole or binding; any other kind, such as a
+  HorizontalPodAutoscaler, that Differently has no translation for; a pod
+  on the host's network, PID or IPC; a privileged container; a variable
+  from `fieldRef` or `resourceFieldRef`; a `hostPath`, block or unknown
+  volume; a ConfigMap, Secret or projected volume read as files; a
+  service-account token; a ReadWriteOnce claim used by more than one pod.
+- **Cloud Run only:** an init container, more than one listening
+  container in a pod (Container Apps too), and a Service with more than
+  one port are refused. Every value that addresses one of the chart's
+  Services, in an environment variable, a ConfigMap, a command or its
+  arguments, is rewritten to that service's internal HTTPS address:
+  `scheme://NAME`, `scheme://NAME:PORT`, `NAME.NAMESPACE` and
+  `NAME.NAMESPACE.svc.cluster.local`, with or without a port and path.
+  `http` and `https` become `https`, `ws` and `wss` become `wss`, the port
+  is dropped and the path kept. A value that mentions a Service in any
+  other form, such as `NAME:PORT` with no scheme, a value that is only
+  the name, a list of addresses or another scheme, keeps the chart off
+  Cloud Run, and the reason quotes it.
+- **ECS, a note:** a Deployment no Ingress reaches, with an HTTP readiness
+  probe and no command of its own, gets a container health check that
+  needs a program in the image; the check says so and the chart still
+  runs.
+
+What it cannot see: whether the images run without root or a writable
+root filesystem, whether a service listens where its probe says, and a
+Service address built at run time from parts. A container platform is
+checked against what it will be given, before it is built
+([status](platforms.md#status)).
 
 ## What the check does not prove
 

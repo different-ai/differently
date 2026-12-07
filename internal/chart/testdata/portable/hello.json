@@ -1,0 +1,268 @@
+{
+  "namespace": "check",
+  "objects": [
+    {
+      "kind": "Deployment",
+      "name": "check-web",
+      "role": "service",
+      "workload": {
+        "replicas": 1,
+        "containers": [
+          {
+            "name": "web",
+            "image": "nginx:1.27.3-alpine",
+            "ports": [
+              80
+            ],
+            "env": [
+              {
+                "name": "PUBLIC_URL",
+                "value": "https://web.check.example.com"
+              },
+              {
+                "name": "DATABASE_URL",
+                "secret": "differently-check",
+                "key": "DATABASE_URL"
+              },
+              {
+                "name": "CACHE_URL",
+                "secret": "differently-check",
+                "key": "CACHE_URL"
+              },
+              {
+                "name": "APP_SECRET",
+                "secret": "differently-check",
+                "key": "APP_SECRET"
+              },
+              {
+                "name": "DATA_KEY",
+                "secret": "differently-check",
+                "key": "DATA_KEY"
+              }
+            ],
+            "probes": [
+              "readiness http / on http"
+            ]
+          }
+        ]
+      },
+      "on": {
+        "cloud-run": {
+          "runs": true
+        },
+        "cluster": {
+          "runs": true
+        },
+        "container-apps": {
+          "runs": true
+        },
+        "ecs": {
+          "runs": true
+        }
+      }
+    },
+    {
+      "kind": "Deployment",
+      "name": "check-worker",
+      "role": "service",
+      "workload": {
+        "replicas": 1,
+        "containers": [
+          {
+            "name": "worker",
+            "image": "nginx:1.27.3-alpine",
+            "ports": [
+              80
+            ],
+            "env": [
+              {
+                "name": "DIFFERENTLY_URL",
+                "value": "https://sandboxes.check.example.com"
+              },
+              {
+                "name": "DIFFERENTLY_PROJECT",
+                "value": "check-sandboxes-project"
+              },
+              {
+                "name": "DIFFERENTLY_API_KEY",
+                "secret": "differently-check-worker",
+                "key": "DIFFERENTLY_API_KEY"
+              }
+            ],
+            "probes": [
+              "readiness http / on http"
+            ]
+          }
+        ]
+      },
+      "on": {
+        "cloud-run": {
+          "runs": true
+        },
+        "cluster": {
+          "runs": true
+        },
+        "container-apps": {
+          "runs": true
+        },
+        "ecs": {
+          "runs": true
+        }
+      }
+    },
+    {
+      "kind": "Job",
+      "name": "check-migrate",
+      "role": "migration",
+      "workload": {
+        "hook": "pre-install,pre-upgrade",
+        "containers": [
+          {
+            "name": "migrate",
+            "image": "mysql:8.4",
+            "command": [
+              "sh",
+              "-ec",
+              "rest=${DATABASE_URL#mysql://}\ncreds=${rest%%@*}; where=${rest#*@}\nuser=${creds%%:*}; pass=${creds#*:}\nhostport=${where%%/*}; db=${where#*/}\nhost=${hostport%%:*}; port=${hostport#*:}\nmysql -h \"$host\" -P \"$port\" -u \"$user\" -p\"$pass\" \"$db\" -e \"\n  CREATE TABLE IF NOT EXISTS migrations (version VARCHAR(32) PRIMARY KEY, at TIMESTAMP DEFAULT CURRENT_TIMESTAMP);\n  INSERT IGNORE INTO migrations (version) VALUES ('1.0.0');\n  SELECT version FROM migrations ORDER BY at;\"\n"
+            ],
+            "env": [
+              {
+                "name": "DATABASE_URL",
+                "secret": "differently-check",
+                "key": "DATABASE_URL"
+              }
+            ]
+          }
+        ]
+      },
+      "on": {
+        "cloud-run": {
+          "runs": true
+        },
+        "cluster": {
+          "runs": true
+        },
+        "container-apps": {
+          "runs": true
+        },
+        "ecs": {
+          "runs": true
+        }
+      }
+    },
+    {
+      "kind": "Secret",
+      "name": "differently-check",
+      "role": "secret",
+      "data": {
+        "keys": [
+          "APP_SECRET",
+          "CACHE_URL",
+          "DATABASE_URL",
+          "DATA_KEY"
+        ],
+        "given": true,
+        "readBy": [
+          "Deployment check-web, as variables",
+          "Job check-migrate, as variables"
+        ]
+      },
+      "on": {
+        "cloud-run": {
+          "runs": true
+        },
+        "cluster": {
+          "runs": true
+        },
+        "container-apps": {
+          "runs": true
+        },
+        "ecs": {
+          "runs": true
+        }
+      }
+    },
+    {
+      "kind": "Secret",
+      "name": "differently-check-worker",
+      "role": "secret",
+      "data": {
+        "keys": [
+          "DIFFERENTLY_API_KEY"
+        ],
+        "given": true,
+        "readBy": [
+          "Deployment check-worker, as variables"
+        ]
+      },
+      "on": {
+        "cloud-run": {
+          "runs": true
+        },
+        "cluster": {
+          "runs": true
+        },
+        "container-apps": {
+          "runs": true
+        },
+        "ecs": {
+          "runs": true
+        }
+      }
+    },
+    {
+      "kind": "Service",
+      "name": "check-web",
+      "role": "address",
+      "address": {
+        "type": "ClusterIP",
+        "ports": [
+          {
+            "name": "http",
+            "port": 80,
+            "target": "http"
+          }
+        ],
+        "workloads": [
+          "Deployment check-web"
+        ]
+      },
+      "on": {
+        "cloud-run": {
+          "runs": true
+        },
+        "cluster": {
+          "runs": true
+        },
+        "container-apps": {
+          "runs": true
+        },
+        "ecs": {
+          "runs": true
+        }
+      }
+    }
+  ],
+  "platforms": [
+    {
+      "platform": "cluster",
+      "runs": true
+    },
+    {
+      "platform": "ecs",
+      "runs": true,
+      "notes": [
+        "Deployment check-web, container web: no Ingress reaches it, so on ECS its HTTP readiness probe becomes a container health check, which needs a program in the image to run; the chart gives none, so readiness falls back to the task staying up",
+        "Deployment check-worker, container worker: no Ingress reaches it, so on ECS its HTTP readiness probe becomes a container health check, which needs a program in the image to run; the chart gives none, so readiness falls back to the task staying up"
+      ]
+    },
+    {
+      "platform": "cloud-run",
+      "runs": true
+    },
+    {
+      "platform": "container-apps",
+      "runs": true
+    }
+  ]
+}

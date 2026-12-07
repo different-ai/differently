@@ -2,19 +2,18 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/manifest"
+	"github.com/different-ai/differently/internal/platform"
 	"github.com/different-ai/differently/internal/updates"
 )
 
@@ -183,12 +182,17 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 			by = "an external runner, with differently update --due"
 		}
 	}
-	kube, _, err := stackKube(ctx, m, s)
+	// The record of updates is kept on the cluster: updates reach only a
+	// stack that runs on one until another platform keeps its own.
+	p, at, err := locateStack(ctx, m, file, name)
 	if err != nil {
 		return nil, err
 	}
-	ns := stackNamespace(name, s)
-	rel, err := helmRelease(ctx, kube, ns, name, "")
+	if p.Name() != platform.Cluster {
+		return nil, fmt.Errorf("it runs on %s, where updates are not built yet: %s", p.Name().Title(), platform.Design)
+	}
+	kube, ns := at.Kube, at.Namespace
+	rel, err := p.Installed(ctx, at, "")
 	if err != nil {
 		return nil, err
 	}
@@ -329,7 +333,7 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 		}
 
 		fmt.Fprintf(stackProgress, "Updating %s from %s to %s\n", name, installed, c.version)
-		if err := deployStack(ctx, w); err != nil {
+		if err := w.platform.Apply(ctx, w); err != nil {
 			st.Held = appendNew(st.Held, c.version)
 			st.Last = &updateResult{At: now, From: installed, To: c.version, Result: "failed", Detail: firstLine(err.Error()), By: by}
 			st.Notes = notes
@@ -338,13 +342,13 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 		}
 		watch := manifest.WatchOf(s.Updates)
 		fmt.Fprintf(stackProgress, "Watching %s for %s\n", name, watch)
-		if err := watchRelease(ctx, kube, ns, name, watch); err != nil {
+		if err := watchStack(ctx, p, at, watch); err != nil {
 			st.Held = appendNew(st.Held, c.version)
 			result := &updateResult{At: now, From: installed, To: c.version, By: by}
 			var outcome error
 			if reversible(w.desc) {
 				fmt.Fprintf(stackProgress, "Rolling %s back to %s\n", name, installed)
-				if _, rerr := installExec(ctx, "helm rollback "+name, nil, "helm", "rollback", name, "--kube-context", kube, "--namespace", ns, "--wait", "--timeout", "10m"); rerr != nil {
+				if rerr := p.Rollback(ctx, at); rerr != nil {
 					result.Result, result.Detail = "failed", fmt.Sprintf("%v; the rollback failed too: %v", err, rerr)
 					outcome = fmt.Errorf("%s did not stay healthy (%v), and rolling back failed: %w", c.version, err, rerr)
 				} else {
@@ -414,105 +418,4 @@ func appendNew(s []string, v string) []string {
 		return s
 	}
 	return append(s, v)
-}
-
-var (
-	// watchEvery is how often a watched release is read.
-	watchEvery = 10 * time.Second
-	watchSleep = func(ctx context.Context, d time.Duration) error {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(d):
-			return nil
-		}
-	}
-)
-
-// watchRelease reads a release's workloads until d has passed, and fails
-// when one stops being ready for three readings in a row.
-func watchRelease(ctx context.Context, kube, namespace, name string, d time.Duration) error {
-	services, err := releaseServices(ctx, kube, namespace, name)
-	if err != nil {
-		return err
-	}
-	if len(services) == 0 {
-		return nil
-	}
-	deadline := timeNow().Add(d)
-	bad := 0
-	for {
-		down, err := notReady(ctx, kube, namespace, services)
-		if err != nil {
-			return err
-		}
-		if len(down) > 0 {
-			bad++
-			if bad >= 3 {
-				return fmt.Errorf("%s stopped being ready", strings.Join(down, ", "))
-			}
-		} else {
-			bad = 0
-		}
-		if !timeNow().Before(deadline) && bad == 0 {
-			return nil
-		}
-		if err := watchSleep(ctx, watchEvery); err != nil {
-			return err
-		}
-	}
-}
-
-// notReady names the workloads that have fewer ready pods than they ask
-// for.
-func notReady(ctx context.Context, kube, namespace string, services []string) ([]string, error) {
-	args := append([]string{"--context", kube, "--namespace", namespace, "get"}, services...)
-	out, err := toolRun(ctx, "kubectl", append(args, "-o", "json")...)
-	if err != nil {
-		return nil, fmt.Errorf("kubectl could not read the services: %w", err)
-	}
-	var list struct {
-		Kind  string            `json:"kind"`
-		Items []json.RawMessage `json:"items"`
-	}
-	if err := json.Unmarshal([]byte(out), &list); err != nil {
-		return nil, fmt.Errorf("kubectl get: %w", err)
-	}
-	items := list.Items
-	if list.Kind != "List" {
-		items = []json.RawMessage{json.RawMessage(out)}
-	}
-	var down []string
-	for _, raw := range items {
-		var o struct {
-			Kind     string `json:"kind"`
-			Metadata struct {
-				Name string `json:"name"`
-			} `json:"metadata"`
-			Spec struct {
-				Replicas *int `json:"replicas"`
-			} `json:"spec"`
-			Status struct {
-				ReadyReplicas          int `json:"readyReplicas"`
-				DesiredNumberScheduled int `json:"desiredNumberScheduled"`
-				NumberReady            int `json:"numberReady"`
-			} `json:"status"`
-		}
-		if err := json.Unmarshal(raw, &o); err != nil {
-			return nil, err
-		}
-		want, ready := 1, o.Status.ReadyReplicas
-		switch o.Kind {
-		case "DaemonSet":
-			want, ready = o.Status.DesiredNumberScheduled, o.Status.NumberReady
-		default:
-			if o.Spec.Replicas != nil {
-				want = *o.Spec.Replicas
-			}
-		}
-		if ready < want {
-			down = append(down, fmt.Sprintf("%s/%s (%d of %d ready)", strings.ToLower(o.Kind), o.Metadata.Name, ready, want))
-		}
-	}
-	return down, nil
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/config"
 	"github.com/different-ai/differently/internal/dnsrecord"
+	"github.com/different-ai/differently/internal/platform"
 )
 
 // rootOnly are the top-level keys that live only in the root file.
@@ -321,7 +322,7 @@ func (m *Manifest) decodeEntry(e entry) error {
 			return err
 		}
 		setMap(&m.Targets, e.name, t)
-		setMap(&m.targetNodes, e.name, targetNode{file, e.node})
+		setMap(&m.targetNodes, e.name, entryNode{file, e.node})
 	case "templates":
 		var t Template
 		if err := decodeStrict(e.node, file, &t, named(e.name)); err != nil {
@@ -367,6 +368,7 @@ func (m *Manifest) decodeEntry(e entry) error {
 			return err
 		}
 		setMap(&m.Stacks, e.name, st)
+		setMap(&m.stackNodes, e.name, entryNode{file, e.node})
 	case "pools":
 		var p config.PoolConfig
 		var keys map[string][]byte
@@ -556,6 +558,16 @@ func (m *Manifest) validate() error {
 		for _, p := range StackUpdateProblems(s) {
 			bad("stack/"+name, "%s", p)
 		}
+		if p := m.runsOnProblem(s); p != "" {
+			// The line of runsOn itself.
+			at := m.Sources["stack/"+name]
+			if n, ok := m.stackNodes[name]; ok {
+				if f := findPath(n.node, []string{"runsOn"}); f != nil {
+					at = Source{n.file, f.Line}
+				}
+			}
+			errs = append(errs, fmt.Errorf("%s: stack/%s: %s", at, name, p))
+		}
 	}
 	if p := m.Policy; p != nil {
 		if p.Scope != "" && p.Scope != "global" {
@@ -566,6 +578,25 @@ func (m *Manifest) validate() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// runsOnProblem says what is wrong with a stack's runsOn, known from the
+// file alone: a platform that does not exist, or a container service of
+// another cloud than its target's. A platform that is not built yet is a
+// stack differently diff blocks, not a file that does not load.
+func (m *Manifest) runsOnProblem(s chart.Stack) string {
+	if s.RunsOn == "" {
+		return ""
+	}
+	if _, err := platform.Parse(string(s.RunsOn)); err != nil {
+		return "runsOn: " + err.Error()
+	}
+	return platform.Problem(PlatformStack(m, s))
+}
+
+// PlatformStack is what the platform rules read of one stack.
+func PlatformStack(m *Manifest, s chart.Stack) platform.Stack {
+	return platform.Stack{Target: s.Target, Cloud: m.Targets[s.Target].Cloud, Context: s.Context, RunsOn: s.RunsOn}
 }
 
 func sortedKeys[V any](m map[string]V) []string {

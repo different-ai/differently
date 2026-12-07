@@ -54,12 +54,13 @@ type Manifest struct {
 	// Layout is "file" or "folder", as loaded.
 	Layout string `json:"-"`
 
-	// targetNodes are the targets as parsed, so a problem in a field names
-	// that field's line.
-	targetNodes map[string]targetNode
+	// targetNodes and stackNodes are the targets and stacks as parsed, so
+	// a problem in a field names that field's line.
+	targetNodes map[string]entryNode
+	stackNodes  map[string]entryNode
 }
 
-type targetNode struct {
+type entryNode struct {
 	file string
 	node *yaml.Node
 }

@@ -1,0 +1,46 @@
+# The description of the synthetic chart: what Differently needs to know
+# that the chart cannot say in Helm's own terms.
+release: platforms
+
+secret:
+  value: secret.existingSecret
+  keys:
+    DATABASE_URL: {need: database}
+    SESSION_SECRET: {generate: 32-bytes, rotate: restart}
+
+ingress:
+  class: ingress.className
+  annotations: ingress.annotations
+  tls: ingress.tls
+
+pullSecrets:
+  value: imagePullSecrets
+
+needs:
+  database: {type: postgres, version: "16"}
+
+inputs:
+  address:
+    description: The address people open the application at.
+    example: app.example.com
+
+addresses:
+  web: {}
+  api: {subdomain: api}
+
+values:
+  publicUrl: {address: web}
+  apiPublicUrl: {address: api}
+  ingress.enabled: true
+  ingress.web.host: {address: web, field: host}
+  ingress.api.host: {address: api, field: host}
+
+profiles:
+  evaluation: {}
+  production:
+    values:
+      replicas: 2
+
+update:
+  from: ">=0.1.0"
+  migration: {rolling: true, reversible: false}

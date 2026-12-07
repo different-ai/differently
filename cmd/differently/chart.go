@@ -29,7 +29,12 @@ Differently will deploy it: the Secret's name given, every bundled database and
 cache switched off. Nothing is installed and no cluster is read.
 
 The six items are in the chart contract: ` + docsBase + `stacks/chart-contract/
-The command exits with status 1 when an item is not met.`,
+The command exits with status 1 when an item is not met.
+
+It also says where the chart can run: on a Kubernetes cluster, which runs
+whatever Helm renders, and on each cloud's container service (ECS on Fargate,
+Cloud Run, Container Apps), with every object or value that keeps it off one.
+Where it can run does not change the exit status: ` + docsBase + `stacks/platforms/`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if _, err := toolLook("helm"); err != nil {
@@ -93,7 +98,29 @@ func writeChartReport(out io.Writer, r *chart.Report) {
 	fmt.Fprintln(out)
 	if short == 0 {
 		fmt.Fprintln(out, "The chart meets the contract.")
+	} else {
+		fmt.Fprintf(out, "%d of %d items are not met or could not be checked.\n", short, len(r.Items))
+	}
+	writeChartPlatforms(out, r)
+}
+
+// writeChartPlatforms says, for each platform, "can run" or why not.
+func writeChartPlatforms(out io.Writer, r *chart.Report) {
+	if len(r.Platforms) == 0 {
 		return
 	}
-	fmt.Fprintf(out, "%d of %d items are not met or could not be checked.\n", short, len(r.Items))
+	fmt.Fprintf(out, "\nWhere it can run (%sstacks/platforms/):\n", docsBase)
+	for _, f := range r.Platforms {
+		state := "can run"
+		if !f.Runs {
+			state = "cannot run"
+		}
+		fmt.Fprintf(out, "  %-16s %s\n", f.Platform, state)
+		for _, why := range f.Reasons {
+			fmt.Fprintf(out, "     - %s\n", why)
+		}
+		for _, n := range f.Notes {
+			fmt.Fprintf(out, "     note: %s\n", n)
+		}
+	}
 }

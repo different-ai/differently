@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"sigs.k8s.io/yaml"
+
+	"github.com/different-ai/differently/internal/platform"
 )
 
 // Renderer turns a chart and values into manifests, as `helm template` does.
@@ -102,6 +104,22 @@ type Report struct {
 	Items   []Item   `json:"items"`
 	// Met is true when every item is.
 	Met bool `json:"met"`
+	// Platforms say, for each platform, whether the chart can run there
+	// and why not (docs/stacks/platforms.md). They do not count toward
+	// Met: a chart that only a cluster can run meets the contract.
+	Platforms []PlatformFit `json:"platforms"`
+	// Portable is each render in portable form, by its label in Renders.
+	Portable map[string]*Portable `json:"-"`
+}
+
+// Fit is the chart's fit on one platform over every render.
+func (r *Report) Fit(n platform.Name) PlatformFit {
+	for _, f := range r.Platforms {
+		if f.Platform == n {
+			return f
+		}
+	}
+	return PlatformFit{Platform: n, Reasons: []string{"the chart was not checked for " + string(n)}}
 }
 
 // Item is one item of the contract.
@@ -179,6 +197,7 @@ func Check(ctx context.Context, o Options) (*Report, error) {
 	}
 	r.Renders = k.rendered
 	c.total = len(k.rendered)
+	r.Platforms, r.Portable = k.platformFits(), k.forms
 	for n := 1; n < len(titles); n++ {
 		it := Item{Number: n, Title: titles[n], Problems: c.texts(c.problems[n]), Notes: c.texts(c.notes[n])}
 		switch {
@@ -260,6 +279,70 @@ type checker struct {
 	keysRead, secretsRead, services, containers int
 	byTag, byDigest                             map[string]bool
 	migrations                                  map[string]bool
+
+	// What each render's portable form found, for each platform.
+	forms      map[string]*Portable
+	fitReasons map[platform.Name]*findings
+	fitNotes   map[platform.Name]*findings
+}
+
+// findings are what several renders found, each said once.
+type findings struct {
+	list  []*finding
+	index map[string]*finding
+}
+
+func (f *findings) add(render, text string) {
+	if f.index == nil {
+		f.index = map[string]*finding{}
+	}
+	x := f.index[text]
+	if x == nil {
+		x = &finding{text: text}
+		f.index[text] = x
+		f.list = append(f.list, x)
+	}
+	if render != "" && !contains(x.renders, render) {
+		x.renders = append(x.renders, render)
+	}
+}
+
+// portable reads one render's portable form.
+func (k *checker) portable(label string, objects []object) {
+	if k.forms == nil {
+		k.forms, k.fitReasons, k.fitNotes = map[string]*Portable{}, map[platform.Name]*findings{}, map[platform.Name]*findings{}
+		for _, n := range platform.All {
+			k.fitReasons[n], k.fitNotes[n] = &findings{}, &findings{}
+		}
+	}
+	p := portable(objects, releaseName)
+	k.forms[label] = p
+	for _, f := range p.Platforms {
+		for _, r := range f.Reasons {
+			k.fitReasons[f.Platform].add(label, r)
+		}
+		for _, n := range f.Notes {
+			k.fitNotes[f.Platform].add(label, n)
+		}
+	}
+}
+
+// platformFits are the platforms over every render: a reason found in only
+// some renders names them.
+func (k *checker) platformFits() []PlatformFit {
+	var out []PlatformFit
+	for _, n := range platform.All {
+		f := PlatformFit{Platform: n}
+		if len(k.forms) == 0 {
+			f.Reasons = []string{"the chart did not render, so what it holds is not known"}
+			out = append(out, f)
+			continue
+		}
+		f.Reasons, f.Notes = k.c.texts(k.fitReasons[n].list), k.c.texts(k.fitNotes[n].list)
+		f.Runs = len(f.Reasons) == 0
+		out = append(out, f)
+	}
+	return out
 }
 
 // trace is a made-up value that must appear somewhere in what the chart
@@ -285,6 +368,7 @@ func (k *checker) withoutDescription() {
 		k.uncheckedRenders()
 		return
 	}
+	k.portable(label, objects)
 	ws := workloads(objects)
 	for _, o := range objects {
 		if o.Kind == "Secret" {
@@ -352,6 +436,7 @@ func (k *checker) withDescription() {
 			continue
 		}
 		k.rendered = append(k.rendered, p.label)
+		k.portable(p.label, objects)
 		ws := workloads(objects)
 		if i == 0 {
 			base = ws
@@ -760,7 +845,7 @@ func (k *checker) serviceAccount(label string, ws []workload) {
 		return
 	}
 	for _, w := range ws {
-		if w.ServiceAccount == serviceAccountName {
+		if w.Identity == serviceAccountName {
 			return
 		}
 	}

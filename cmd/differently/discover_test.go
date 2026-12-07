@@ -227,6 +227,9 @@ func TestDiscoverRunsOnlyReadOnlyCommands(t *testing.T) {
 		"kubectl version --client ", "kubectl config current-context", "kubectl config get-contexts ", "kubectl --request-timeout=5s get crd ",
 		"helm version ", "az version ", "az account show ", "aws --version",
 		"aws sts get-caller-identity ", "aws configure get region", "aws eks list-clusters ",
+		// The container services.
+		"gcloud services list --enabled ", "gcloud run services list ", "aws ecs list-clusters ",
+		"az provider show ", "az rest --method get ",
 	}
 	run, look := toolRun, toolLook
 	t.Cleanup(func() { toolRun, toolLook = run, look })
@@ -242,10 +245,22 @@ func TestDiscoverRunsOnlyReadOnlyCommands(t *testing.T) {
 			return "ctx\n", nil
 		case strings.HasPrefix(line, "docker info"):
 			return "29.5.2\n", nil
+		case strings.HasPrefix(line, "gcloud services list"):
+			return "run.googleapis.com\n", nil
+		case strings.HasPrefix(line, "az provider show"):
+			return "Registered\n", nil
+		case strings.HasPrefix(line, "aws sts get-caller-identity"):
+			return `{"Account": "123456789012", "Arn": "arn:aws:iam::123456789012:user/dev"}`, nil
+		case line == "aws configure get region":
+			return "eu-west-1\n", nil
 		}
 		return "{}", nil
 	}
-	for _, line := range discover(context.Background()).Commands {
+	d := discover(context.Background())
+	if len(d.Services) != 3 {
+		t.Errorf("every container service is checked: %+v", d.Services)
+	}
+	for _, line := range d.Commands {
 		ok := false
 		for _, a := range allowed {
 			ok = ok || strings.HasPrefix(line+" ", a) || line == a
@@ -310,6 +325,72 @@ func TestDiscoverAWSWithoutClustersOrSignIn(t *testing.T) {
 	for _, tool := range d.Tools {
 		if tool.Name == "aws" && tool.Note != "the sign-in has expired; run: aws sso login" {
 			t.Errorf("aws note = %q", tool.Note)
+		}
+	}
+}
+
+func TestDiscoverSaysWhichContainerServicesCanBeUsed(t *testing.T) {
+	gcloud := map[string]string{
+		"gcloud config list --format=json":                            `{"core": {"account": "dev@example.com", "project": "acme"}}`,
+		"gcloud container clusters list --project acme --format=json": `[]`,
+
+		"gcloud services list --enabled --project acme --filter=config.name=run.googleapis.com --format=value(config.name)": "run.googleapis.com\n",
+		"gcloud run services list --project acme --limit=1 --format=value(metadata.name) --quiet":                           "",
+	}
+	aws := map[string]string{
+		"aws sts get-caller-identity --output json --no-cli-pager":                            `{"Account": "123456789012", "Arn": "arn:aws:iam::123456789012:user/dev"}`,
+		"aws configure get region":                                                            "eu-west-1\n",
+		"aws eks list-clusters --region eu-west-1 --output json --no-cli-pager":               `{"clusters": []}`,
+		"aws ecs list-clusters --region eu-west-1 --max-items 1 --output json --no-cli-pager": "ERR:An error occurred (AccessDeniedException) when calling the ListClusters operation: User is not authorized to perform: ecs:ListClusters",
+	}
+	az := map[string]string{
+		"az account show -o json": `{"name": "Acme", "user": {"name": "dev@example.com"}}`,
+		"az provider show --namespace Microsoft.App --query registrationState -o tsv --only-show-errors": "NotRegistered\n",
+	}
+	answers := map[string]string{}
+	for _, m := range []map[string]string{gcloud, aws, az} {
+		for k, v := range m {
+			answers[k] = v
+		}
+	}
+	fakeTools(t, []string{"gcloud", "aws", "az"}, answers)
+	d := discover(context.Background())
+	got := map[string]serviceFinding{}
+	for _, s := range d.Services {
+		got[string(s.Platform)] = s
+	}
+	if s := got["cloud-run"]; !s.Usable || s.Account != "project acme" || s.Detail != "run.googleapis.com is enabled and the account can call it" {
+		t.Errorf("cloud run = %+v", s)
+	}
+	if s := got["ecs"]; s.Usable || !strings.Contains(s.Detail, "the identity may not call ECS") || !strings.Contains(s.Next, "AmazonECS_FullAccess") {
+		t.Errorf("ecs = %+v", s)
+	}
+	if s := got["container-apps"]; s.Usable || s.Detail != "the resource provider Microsoft.App is notregistered" || s.Next != "az provider register --namespace Microsoft.App" {
+		t.Errorf("container apps = %+v", s)
+	}
+
+	// An API that is off is said, with the command that turns it on, and
+	// the service is not called.
+	gcloud["gcloud services list --enabled --project acme --filter=config.name=run.googleapis.com --format=value(config.name)"] = ""
+	fakeTools(t, []string{"gcloud"}, gcloud)
+	d = discover(context.Background())
+	if len(d.Services) != 1 || d.Services[0].Usable || d.Services[0].Next != "gcloud services enable run.googleapis.com --project acme" {
+		t.Errorf("an API that is off: %+v", d.Services)
+	}
+	for _, c := range d.Commands {
+		if strings.HasPrefix(c, "gcloud run ") {
+			t.Errorf("called Cloud Run with its API off: %s", c)
+		}
+	}
+
+	fakeTools(t, []string{"gcloud", "aws", "az"}, answers)
+	out, _, err := runCLI(t, "", "discover")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"CONTAINER SERVICE", "Google Cloud Run", "project acme", "Amazon ECS on AWS Fargate", "account 123456789012, eu-west-1", "next: az provider register --namespace Microsoft.App", "once that platform is built"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
 		}
 	}
 }

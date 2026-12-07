@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/different-ai/differently/internal/platform"
 )
 
 // Stack is one entry of the setup file's `stacks`: an application from one
@@ -22,6 +24,10 @@ type Stack struct {
 	Version string `json:"version,omitempty"`
 	// Target is the setup file's target whose cluster runs it.
 	Target string `json:"target"`
+	// RunsOn is where the stack runs on its target: cluster, ecs,
+	// cloud-run or container-apps (docs/stacks/platforms.md). Left out,
+	// the rules there choose.
+	RunsOn platform.Name `json:"runsOn,omitempty"`
 	// Namespace defaults to the stack's name.
 	Namespace string `json:"namespace,omitempty"`
 	// Profile is evaluation, small or production.

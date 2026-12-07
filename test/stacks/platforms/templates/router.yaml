@@ -1,0 +1,48 @@
+{{/* The router: private, and sends to the web front end by the address
+with its namespace. */}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-router
+  labels:
+    {{- include "platforms.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: router
+  template:
+    metadata:
+      labels:
+        {{- include "platforms.labels" . | nindent 8 }}
+        app.kubernetes.io/component: router
+    spec:
+      {{- include "platforms.pullSecrets" . | nindent 6 }}
+      containers:
+        - name: router
+          image: {{ include "platforms.image" . | quote }}
+          args: [router]
+          ports:
+            - name: http
+              containerPort: 8000
+          env:
+            - name: UPSTREAM
+              value: "http://{{ .Release.Name }}-web.{{ .Release.Namespace }}"
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+          readinessProbe:
+            tcpSocket: {port: http}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-router
+spec:
+  selector:
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: router
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
