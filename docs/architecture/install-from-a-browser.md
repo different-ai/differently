@@ -239,9 +239,11 @@ Apps platform are merged, every target gets a cluster and
 runner, its template and its tests are in place for them. Its limits: the
 runner may attach any user-assigned identity in the resource group to what
 it deploys, so an identity with more rights does not belong in a target's
-resource group; it reaches the target's network only once that network is
-the target's own (a customer's network in another resource group is not
-covered); and its right to write locks, which the recipes use only for
+resource group; it reaches the target's network only in the target's own
+resource group, so `differently cloud bootstrap` refuses a target whose
+`network` names another one, with the two rights joining it needs there
+(`virtualNetworks/join/action`, and `subnets/join/action` on the endpoint
+subnet), for a person to deploy it with the CLI instead; and its right to write locks, which the recipes use only for
 their own CanNotDelete locks, would also let a compromised runner turn a
 person's ReadOnly lock in the resource group into CanNotDelete. It can
 never delete a lock, so a protected database or cache stays protected

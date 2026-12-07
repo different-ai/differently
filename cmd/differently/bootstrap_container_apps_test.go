@@ -440,3 +440,42 @@ func TestABootstrapCarriesStacksOnlyToATargetWithoutACluster(t *testing.T) {
 		}
 	}
 }
+
+// A target whose network is in another resource group is refused before a
+// link is made: the runner's rights end at the target's group, and the
+// needs join the network. (The network's other fields are checked when the
+// setup is made, by the rules of targets with or without a cluster.)
+func TestTheRunnerKeepsToTheTargetsResourceGroup(t *testing.T) {
+	f := exampleInfra(t)
+	target, err := bootstrapTarget(f, "azure")
+	if err != nil {
+		t.Fatal(err)
+	}
+	setup := func(kind string, n *manifest.Network) bootstrapSetup {
+		tt := target
+		tt.Network = n
+		s := bootstrapSetup{File: infraFile{Targets: []infraTarget{tt}}, Kind: kind}
+		if kind == runnerContainerApps {
+			s.Stacks = map[string]chart.Stack{"notes": carried()}
+		}
+		return s
+	}
+	elsewhere := &manifest.Network{ResourceGroup: "corp-network", VirtualNetwork: "corp", EndpointSubnet: "private-endpoints"}
+	err = setup(runnerContainerApps, elsewhere).checkWork()
+	if err == nil || !strings.Contains(err.Error(), "resource group corp-network") || !strings.Contains(err.Error(), "may act only in "+target.ResourceGroup) ||
+		!strings.Contains(err.Error(), "virtualNetworks/join/action") || !strings.Contains(err.Error(), "subnets/join/action on subnet private-endpoints") {
+		t.Fatalf("a network in another group: %v", err)
+	}
+	// The same network in the target's own group, or the group left out,
+	// is the runner's to join; a target with a cluster keeps its own rules.
+	for _, s := range []bootstrapSetup{
+		setup(runnerContainerApps, &manifest.Network{ResourceGroup: target.ResourceGroup, VirtualNetwork: "corp", EndpointSubnet: "private-endpoints"}),
+		setup(runnerContainerApps, &manifest.Network{VirtualNetwork: "corp", EndpointSubnet: "private-endpoints"}),
+		setup(runnerContainerApps, nil),
+		setup(runnerCluster, elsewhere),
+	} {
+		if err := s.checkWork(); err != nil {
+			t.Errorf("%s with %+v: %v", s.Kind, s.File.Targets[0].Network, err)
+		}
+	}
+}

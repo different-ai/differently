@@ -638,7 +638,9 @@ job and waits; the job runs `differently cloud apply` for the target's
 network and state, then `differently apply` for its stacks. A stack is
 carried only when the runner needs nothing beside its entry: an `oci://`
 chart with a version, and no files, secrets, registry credentials, updates
-or egress rules. This build gives every target a cluster, so the command
+or egress rules; and the target's `network`, when it names one, must be in
+the target's resource group, where the runner's rights end. This build
+gives every target a cluster, so the command
 makes the cluster's link until
 [targets without a cluster](../stacks/platforms.md) land
 ([design](../architecture/install-from-a-browser.md#a-target-without-a-cluster)).

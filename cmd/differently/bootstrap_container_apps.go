@@ -50,6 +50,9 @@ func (s bootstrapSetup) checkWork() error {
 		if t.Cloud != "azure" {
 			return fmt.Errorf("target %s is on %s, and Container Apps is Azure's", t.Name, t.Cloud)
 		}
+		if err := runnerReachesNetwork(t); err != nil {
+			return err
+		}
 		for _, name := range slices.Sorted(maps.Keys(s.Stacks)) {
 			if err := carryStack(name, s.Stacks[name], t.Name); err != nil {
 				return err
@@ -94,6 +97,21 @@ func carryStack(name string, s chart.Stack, target string) error {
 		}
 	}
 	return nil
+}
+
+// runnerReachesNetwork refuses a target whose network is in another
+// resource group than the target's: a Container Apps runner's rights end at
+// the target's group, and joining the network (linking the needs' private
+// DNS zones, their private endpoints' subnet) needs rights in the network's.
+func runnerReachesNetwork(t infraTarget) error {
+	group := aksNetworkGroup(t.ResourceGroup, t.Network)
+	if t.Network == nil || group == t.ResourceGroup {
+		return nil
+	}
+	return fmt.Errorf("target %s's network %s is in resource group %s, and the runner a bootstrap makes may act only in %s. "+
+		"Its needs join that network (Microsoft.Network/virtualNetworks/join/action, and Microsoft.Network/virtualNetworks/subnets/join/action on subnet %s), "+
+		"which needs rights in %s: deploy this target with differently cloud apply and differently apply from a machine signed in as someone who has them",
+		t.Name, t.Network.VirtualNetwork, group, t.ResourceGroup, t.Network.EndpointSubnet, group)
 }
 
 // bootstrapTargetGetsCluster says whether target t of setup file m gets a
