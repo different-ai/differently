@@ -8,13 +8,16 @@ import (
 	"strings"
 )
 
-// Network is an existing network a target's cluster joins, instead of the
-// one `differently cloud apply` creates for it. Each cloud reads its own
-// fields, in its own words; the others are refused. Differently never
-// changes or deletes this network: it puts the cluster, its nodes and their
-// own security groups, firewall rules or load balancers in it, and checks
-// it through the cloud's CLI before anything is created
-// (docs/guides/infrastructure-file.md#an-existing-network).
+// Network is an existing network a target's cluster, or the stacks its
+// cloud's container service runs, join instead of the one `differently
+// cloud apply` creates for it. Each cloud reads its own fields, in its own
+// words; the others are refused. Differently never changes or deletes this
+// network: it puts the cluster and its nodes, or the container service's
+// tasks, apps or egress, and their own security groups, firewall rules or
+// load balancers in it, and checks it through the cloud's CLI before
+// anything is created (docs/guides/infrastructure-file.md#an-existing-network).
+// Some fields only a cluster uses (ClusterFields): they are required with a
+// cluster and refused without one.
 type Network struct {
 	// VPC is an AWS VPC's ID (vpc-...).
 	VPC string `json:"vpc,omitempty"`
@@ -54,6 +57,37 @@ type Network struct {
 	// AzureServiceCIDR.
 	PodCIDR     string `json:"podCIDR,omitempty"`
 	ServiceCIDR string `json:"serviceCIDR,omitempty"`
+	// ContainerAppsSubnet is the subnet a Container Apps environment
+	// Differently creates goes in: at least a /27, delegated to
+	// Microsoft.App/environments. A target without a cluster needs it,
+	// unless it names an existing environment (Existing).
+	ContainerAppsSubnet string `json:"containerAppsSubnet,omitempty"`
+	// MySQLSubnet is the subnet a stack's managed Azure Database for MySQL
+	// goes in instead of a private endpoint: delegated to
+	// Microsoft.DBforMySQL/flexibleServers. Without it the server gets a
+	// private endpoint in EndpointSubnet, with a cluster or without one.
+	MySQLSubnet string `json:"mysqlSubnet,omitempty"`
+}
+
+// Placement is what a target's network holds, as far as it is known.
+type Placement int
+
+const (
+	// EitherWay: only the file has been read, and whether the target has a
+	// cluster is not known yet. The fields every network needs are
+	// required; the ones only a cluster uses are checked for their form.
+	EitherWay Placement = iota
+	// WithCluster: the target has, or gets, a Kubernetes cluster.
+	WithCluster
+	// WithoutCluster: the target has no cluster; the cloud's container
+	// service runs its stacks.
+	WithoutCluster
+)
+
+// ClusterFields are each cloud's network fields that only a cluster uses.
+var ClusterFields = map[string][]string{
+	"gcp":   {"podRange", "serviceRange"},
+	"azure": {"nodeSubnet", "podCIDR", "serviceCIDR"},
 }
 
 // The overlay ranges an AKS cluster gets when the file names none: AKS's own
@@ -92,7 +126,7 @@ var (
 var networkFields = map[string][]string{
 	"aws":   {"vpc", "privateSubnets", "publicSubnets"},
 	"gcp":   {"hostProject", "network", "subnetwork", "podRange", "serviceRange"},
-	"azure": {"resourceGroup", "virtualNetwork", "nodeSubnet", "endpointSubnet", "podCIDR", "serviceCIDR"},
+	"azure": {"resourceGroup", "virtualNetwork", "nodeSubnet", "endpointSubnet", "podCIDR", "serviceCIDR", "containerAppsSubnet", "mysqlSubnet"},
 }
 
 var cloudNames = map[string]string{"aws": "AWS", "gcp": "Google Cloud", "azure": "Azure"}
@@ -119,14 +153,17 @@ func (n *Network) set() []string {
 	add("endpointSubnet", n.EndpointSubnet != "")
 	add("podCIDR", n.PodCIDR != "")
 	add("serviceCIDR", n.ServiceCIDR != "")
+	add("containerAppsSubnet", n.ContainerAppsSubnet != "")
+	add("mysqlSubnet", n.MySQLSubnet != "")
 	return out
 }
 
 // NetworkProblems is what is wrong with a target's network, known from the
-// file alone. What only the cloud knows (that the subnets exist, their
-// tags, ranges and routes) is checked by `differently cloud diff` and
-// `apply` through the cloud's CLI. A nil network is the generated one.
-func NetworkProblems(cloud string, n *Network) []Problem {
+// file alone and from where the target runs its stacks (Placement). What
+// only the cloud knows (that the subnets exist, their tags, ranges and
+// routes) is checked by `differently cloud diff` and `apply` through the
+// cloud's CLI. A nil network is the generated one.
+func NetworkProblems(cloud string, n *Network, p Placement) []Problem {
 	if n == nil {
 		return nil
 	}
@@ -154,6 +191,19 @@ func NetworkProblems(cloud string, n *Network) []Problem {
 			return false
 		}
 		return true
+	}
+	// A field only a cluster uses is required with one, refused without
+	// one, and checked for its form when that is not known yet.
+	clusterField := func(field, value, what string) bool {
+		switch {
+		case value == "" && p == WithCluster:
+			add(field, "is required with a cluster: %s", what)
+			return false
+		case value != "" && p == WithoutCluster:
+			add(field, "is for a cluster, and this target has none: its stacks run on %s's container service. Remove it", cloudNames[cloud])
+			return false
+		}
+		return value != ""
 	}
 	switch cloud {
 	case "aws":
@@ -184,13 +234,22 @@ func NetworkProblems(cloud string, n *Network) []Problem {
 		if n.HostProject != "" && !gcpProject.MatchString(n.HostProject) {
 			add("hostProject", "%q is not a Google Cloud project ID", n.HostProject)
 		}
-		for _, f := range []struct{ field, value, what string }{
-			{"network", n.Network, "the name of the VPC network the cluster joins"},
-			{"subnetwork", n.Subnetwork, "the subnetwork the nodes go in, in the target's region"},
-			{"podRange", n.PodRange, "the name of the subnetwork's secondary range for Pods"},
-			{"serviceRange", n.ServiceRange, "the name of the subnetwork's secondary range for Services"},
+		for _, f := range []struct {
+			field, value, what string
+			cluster            bool
+		}{
+			{"network", n.Network, "the name of the VPC network the cluster or the stacks join", false},
+			{"subnetwork", n.Subnetwork, "the subnetwork the nodes, or Cloud Run's outbound traffic, go in, in the target's region", false},
+			{"podRange", n.PodRange, "the name of the subnetwork's secondary range for Pods", true},
+			{"serviceRange", n.ServiceRange, "the name of the subnetwork's secondary range for Services", true},
 		} {
-			if required(f.field, f.value, f.what) && !gcpName.MatchString(f.value) {
+			given := false
+			if f.cluster {
+				given = clusterField(f.field, f.value, f.what)
+			} else {
+				given = required(f.field, f.value, f.what)
+			}
+			if given && !gcpName.MatchString(f.value) {
 				add(f.field, "%q is not a Compute Engine name: lowercase letters, digits and hyphens, starting with a letter, at most 63", f.value)
 			}
 		}
@@ -201,16 +260,51 @@ func NetworkProblems(cloud string, n *Network) []Problem {
 		if n.ResourceGroup != "" && !azureGroup.MatchString(n.ResourceGroup) {
 			add("resourceGroup", "%q is not a resource group name", n.ResourceGroup)
 		}
-		if required("virtualNetwork", n.VirtualNetwork, "the name of the virtual network the cluster joins") && !azureNetwork.MatchString(n.VirtualNetwork) {
+		if required("virtualNetwork", n.VirtualNetwork, "the name of the virtual network the cluster or the stacks join") && !azureNetwork.MatchString(n.VirtualNetwork) {
 			add("virtualNetwork", "%q is not a virtual network name: 2–64 letters, digits, underscores, periods or hyphens", n.VirtualNetwork)
 		}
-		for _, f := range []struct{ field, value, what string }{
-			{"nodeSubnet", n.NodeSubnet, "the subnet of the virtual network the nodes go in"},
-			{"endpointSubnet", n.EndpointSubnet, "the subnet where a stack's managed database or cache gets its private endpoint (it may be nodeSubnet)"},
-		} {
-			if required(f.field, f.value, f.what) && !azureSubnet.MatchString(f.value) {
-				add(f.field, "%q is not a subnet name: 1–80 letters, digits, underscores, periods or hyphens", f.value)
+		subnetName := func(field, value string) {
+			if !azureSubnet.MatchString(value) {
+				add(field, "%q is not a subnet name: 1–80 letters, digits, underscores, periods or hyphens", value)
 			}
+		}
+		if clusterField("nodeSubnet", n.NodeSubnet, "the subnet of the virtual network the nodes go in") {
+			subnetName("nodeSubnet", n.NodeSubnet)
+		}
+		endpoints := "the subnet where a stack's managed database or cache gets its private endpoint"
+		if p != WithoutCluster {
+			endpoints += " (it may be nodeSubnet)"
+		}
+		if required("endpointSubnet", n.EndpointSubnet, endpoints) {
+			subnetName("endpointSubnet", n.EndpointSubnet)
+		}
+		if n.ContainerAppsSubnet != "" {
+			subnetName("containerAppsSubnet", n.ContainerAppsSubnet)
+			// A delegated subnet holds nothing else.
+			// https://learn.microsoft.com/azure/virtual-network/subnet-delegation-overview#effect-of-subnet-delegation-on-your-subnet
+			for _, other := range []struct{ field, value string }{{"nodeSubnet", n.NodeSubnet}, {"endpointSubnet", n.EndpointSubnet}} {
+				if strings.EqualFold(other.value, n.ContainerAppsSubnet) {
+					add("containerAppsSubnet", "is also %s: it is delegated to Container Apps, and a delegated subnet holds nothing else. Name a subnet of its own", other.field)
+				}
+			}
+		}
+		if n.MySQLSubnet != "" {
+			subnetName("mysqlSubnet", n.MySQLSubnet)
+			for _, other := range []struct{ field, value string }{{"nodeSubnet", n.NodeSubnet}, {"endpointSubnet", n.EndpointSubnet}, {"containerAppsSubnet", n.ContainerAppsSubnet}} {
+				if strings.EqualFold(other.value, n.MySQLSubnet) {
+					add("mysqlSubnet", "is also %s: it is delegated to Azure Database for MySQL, and a delegated subnet holds nothing else. Name a subnet of its own", other.field)
+				}
+			}
+		}
+		if p == WithoutCluster && (n.PodCIDR != "" || n.ServiceCIDR != "") {
+			// The overlay ranges are a cluster's.
+			if n.PodCIDR != "" {
+				clusterField("podCIDR", n.PodCIDR, "")
+			}
+			if n.ServiceCIDR != "" {
+				clusterField("serviceCIDR", n.ServiceCIDR, "")
+			}
+			break
 		}
 		pods, podsOK := overlayRange(add, "podCIDR", n.PodCIDR, AzurePodCIDR)
 		services, servicesOK := overlayRange(add, "serviceCIDR", n.ServiceCIDR, AzureServiceCIDR)

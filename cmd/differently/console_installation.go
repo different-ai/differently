@@ -201,13 +201,18 @@ func (a *localConsole) installationRoutes(mux *http.ServeMux) {
 		writeLocalJSON(w, a.installationState())
 	})
 	// Preview the same text cloud render would write, entirely in memory.
-	mux.HandleFunc("GET /local/installation/terraform", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /local/installation/terraform", func(w http.ResponseWriter, r *http.Request) {
 		p := a.currentInstallation()
 		if p == nil {
 			refuseJSON(w, http.StatusConflict, "open an installation to preview its Terraform files")
 			return
 		}
 		f, source, err := loadInfra(p.File, io.Discard)
+		if err != nil {
+			refuseJSON(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		f, _, err = renderPlacement(r.Context(), f, "")
 		if err != nil {
 			refuseJSON(w, http.StatusBadRequest, err.Error())
 			return

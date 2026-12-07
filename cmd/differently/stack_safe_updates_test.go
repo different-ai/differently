@@ -206,7 +206,7 @@ func TestAnImagePinnedByDigestIsCheckedNotResolvedAgain(t *testing.T) {
 func TestAContainerServiceDeploysTheDigestForItsPlatform(t *testing.T) {
 	needHelm(t)
 	realServer(t)
-	newFakeCluster(t, "differently-prod")
+	newFakeCluster(t, "differently-prod").cloud = awsCloud(false)
 	reg := withRegistry(t)
 	_, per := reg.Index("notes", "1.0", "linux/amd64", "linux/arm64")
 	ecs := newFakePlatform(platform.ECS)
@@ -351,7 +351,7 @@ func TestAMoveBetweenPlatformsIsDowntime(t *testing.T) {
 func TestAPlatformReportsARolloutThatCannotKeepTheOldVersion(t *testing.T) {
 	needHelm(t)
 	realServer(t)
-	newFakeCluster(t, "differently-prod")
+	newFakeCluster(t, "differently-prod").cloud = awsCloud(false)
 	ecs := newFakePlatform(platform.ECS)
 	withPlatform(t, ecs)
 	mustCLI(t, "apply", "-f", setup(t, awsStack(notesChart(t), "")))
@@ -375,7 +375,8 @@ func TestAPlatformReportsARolloutThatCannotKeepTheOldVersion(t *testing.T) {
 func TestAPlatformThatDoesNotRecordWhatRunsIsRefused(t *testing.T) {
 	needHelm(t)
 	realServer(t)
-	newFakeCluster(t, "differently-prod")
+	// The target has no cluster, so rule 4 chooses the fake container service.
+	newFakeCluster(t, "differently-prod").cloud = awsCloud(false)
 	ecs := newFakePlatform(platform.ECS)
 	withPlatform(t, ecs)
 	mustCLI(t, "apply", "-f", setup(t, awsStack(notesChart(t), "")))

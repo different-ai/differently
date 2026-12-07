@@ -38,6 +38,9 @@ type fakeClouds struct {
 	// networks answers the reads of an existing network's checks
 	// (infra_network_test.go); nil answers none.
 	networks *fakeNetworks
+	// more answers other reads, such as a target's existing pieces
+	// (infra_clusterless_test.go); nil answers none.
+	more func(command string, args []string) (string, error, bool)
 }
 
 func newFakeClouds(t *testing.T) *fakeClouds {
@@ -161,6 +164,11 @@ func (f *fakeClouds) read(name string, args []string) (string, error) {
 	}
 	if f.networks != nil {
 		if out, err, ok := f.networks.read(command, args); ok {
+			return out, err
+		}
+	}
+	if f.more != nil {
+		if out, err, ok := f.more(command, args); ok {
 			return out, err
 		}
 	}

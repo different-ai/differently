@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -524,7 +525,14 @@ func (m *Manifest) validate() error {
 		if t.Cloud == "" || t.Account == "" || t.Location == "" {
 			bad("target/"+name, "needs cloud, account and location")
 		}
-		for _, p := range NetworkProblems(t.Cloud, t.Network) {
+		// Whether the target has a cluster is known here only when the
+		// runtime puts one in every target; otherwise differently cloud diff
+		// and apply check the rest once they know.
+		placement := EitherWay
+		if m.Runtime != nil && m.Runtime.OpenSandbox {
+			placement = WithCluster
+		}
+		for _, p := range slices.Concat(NetworkProblems(t.Cloud, t.Network, placement), ExistingProblems(t, placement)) {
 			at := m.Sources["target/"+name]
 			if n, ok := m.targetNodes[name]; ok {
 				if f := findPath(n.node, strings.Split(p.Field, ".")); f != nil {

@@ -154,6 +154,21 @@ All notable changes are recorded here. The format follows
   through EKS Pod Identity or Workload Identity Federation for GKE, so the
   application may use the cloud's own SDK instead of the key. It is
   optional, and `chart check` asks that some pod run as it.
+- A target without a cluster ([guide](docs/guides/infrastructure-file.md#a-target-without-a-cluster)).
+  A target gets a cluster only when something needs one: OpenSandbox, a
+  stack that runs on the cluster, a cloud whose container service is not
+  built (every cloud today), or a cluster it already has, which the cloud
+  says with one read-only call and which keeps its stacks on it unless their
+  `runsOn` says otherwise. Otherwise `differently cloud apply` gives the
+  target its state bucket and network, Differently's own or the customer's,
+  and no cluster; `cloud diff` says which a target gets and why. Apply never
+  removes a cluster: it keeps one no rule needs and refuses a plan that
+  would remove one. A network's fields follow: a cluster's own fields are
+  refused without one, and Azure gains `containerAppsSubnet` and
+  `mysqlSubnet`. A target may name existing pieces under `existing` (an ECS
+  cluster, an HTTPS listener and its rule priorities, a Container Apps
+  environment), which diff reads back before anything is created and
+  Differently never changes.
 
 ### Changed
 

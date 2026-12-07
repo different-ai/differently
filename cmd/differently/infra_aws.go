@@ -37,96 +37,9 @@ func renderEKS(f infraFile, t infraTarget) string {
 	q := hclString
 	b := &strings.Builder{}
 	w := func(format string, args ...any) { fmt.Fprintf(b, format, args...) }
-	w(`terraform {
-  required_version = %s
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = %s
-    }
-  }
-
-  # The state's bucket and key are in %s.
-  backend "s3" {}
-}
-
-# The account is named, so a sign-in for another account creates nothing.
-provider "aws" {
-  region              = %s
-  allowed_account_ids = [%s]
-
-  default_tags {
-    tags = {
-      differently-installation = %s
-      managed-by               = "differently"
-    }
-  }
-}
-
-variable %s {
-  description = "The tool that owns this state: tofu or terraform."
-  type        = string
-
-  validation {
-    condition     = contains(["tofu", "terraform"], var.%s)
-    error_message = "Use tofu or terraform."
-  }
-}
-
-`, q(">= "+tfrun.ToolFloor), q(infraAWSProvider), tfrun.BackendFile, q(t.Location), q(t.Account), q(f.Installation),
-		q(tfrun.ToolVariable), tfrun.ToolVariable)
-	// The network: the cluster's own VPC, or the IDs of an existing one.
-	vpcID, privateSubnets := "module.vpc.vpc_id", "module.vpc.private_subnets"
-	if n := t.Network; n != nil {
-		var subnets []string
-		for _, id := range n.PrivateSubnets {
-			subnets = append(subnets, q(id))
-		}
-		vpcID, privateSubnets = q(n.VPC), "local.private_subnets"
-		w(`locals {
-  name = %s
-
-  # An existing VPC, named by its ID: this configuration creates nothing in
-  # it but the cluster's own security groups and network interfaces, and
-  # never changes the VPC, its subnets, routes or tags.
-  private_subnets = [%s]
-}
-
-`, q(f.Cluster.Name), strings.Join(subnets, ", "))
-	} else {
-		w(`data "aws_availability_zones" "available" {
-  filter {
-    name   = "opt-in-status"
-    values = ["opt-in-not-required"]
-  }
-}
-
-locals {
-  name = %s
-  azs  = slice(data.aws_availability_zones.available.names, 0, 2)
-}
-
-module "vpc" {
-  source  = "terraform-aws-modules/vpc/aws"
-  version = %s
-
-  name = local.name
-  cidr = %s
-  azs  = local.azs
-
-  private_subnets = ["10.42.0.0/20", "10.42.16.0/20"]
-  public_subnets  = ["10.42.48.0/24", "10.42.49.0/24"]
-
-  enable_nat_gateway = true
-  single_nat_gateway = true
-
-  public_subnet_tags  = { "kubernetes.io/role/elb" = 1 }
-  private_subnet_tags = { "kubernetes.io/role/internal-elb" = 1 }
-}
-
-`, q(f.Cluster.Name), q(infraAWSVPCModule), q(infraAWSVPC))
-	}
+	b.WriteString(renderAWSHeader(f, t))
+	vpcID, privateSubnets, _, network := renderAWSNetworkBlock(f, t)
+	b.WriteString(network)
 	w(`# The EBS CSI driver's role, taken through Pod Identity.
 module "ebs_csi_identity" {
   source  = "terraform-aws-modules/eks-pod-identity/aws"
@@ -248,4 +161,138 @@ func infraAWSResize(f infraFile, t infraTarget, group string) [][]string {
 			"--scaling-config", "minSize="+n+",maxSize="+n+",desiredSize="+n),
 		awsArgs(t, "aws", "eks", "wait", "nodegroup-active", "--cluster-name", f.Cluster.Name, "--nodegroup-name", group),
 	}
+}
+
+// renderAWSHeader opens an AWS target's configuration: the tool floor, the
+// provider in the target's region and account, and the tool variable.
+func renderAWSHeader(f infraFile, t infraTarget) string {
+	q := hclString
+	return fmt.Sprintf(`terraform {
+  required_version = %s
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = %s
+    }
+  }
+
+  # The state's bucket and key are in %s.
+  backend "s3" {}
+}
+
+# The account is named, so a sign-in for another account creates nothing.
+provider "aws" {
+  region              = %s
+  allowed_account_ids = [%s]
+
+  default_tags {
+    tags = {
+      differently-installation = %s
+      managed-by               = "differently"
+    }
+  }
+}
+
+variable %s {
+  description = "The tool that owns this state: tofu or terraform."
+  type        = string
+
+  validation {
+    condition     = contains(["tofu", "terraform"], var.%s)
+    error_message = "Use tofu or terraform."
+  }
+}
+
+`, q(">= "+tfrun.ToolFloor), q(infraAWSProvider), tfrun.BackendFile, q(t.Location), q(t.Account), q(f.Installation),
+		q(tfrun.ToolVariable), tfrun.ToolVariable)
+}
+
+// renderAWSNetworkBlock is an AWS target's network: its own VPC across two
+// zones with public and private subnets and one NAT gateway, or the IDs of
+// an existing one. A target with a cluster and one without render the same
+// VPC at the same address, so a cluster added later joins it unchanged. It
+// returns the VPC, the private and the public subnets as HCL values.
+func renderAWSNetworkBlock(f infraFile, t infraTarget) (vpcID, privateSubnets, publicSubnets, block string) {
+	q := hclString
+	if n := t.Network; n != nil {
+		var private, public []string
+		for _, id := range n.PrivateSubnets {
+			private = append(private, q(id))
+		}
+		for _, id := range n.PublicSubnets {
+			public = append(public, q(id))
+		}
+		what := "the cluster's own security groups and network interfaces"
+		if t.clusterless {
+			what = "nothing: the stacks' platform and needs add their own\n  # security groups and network interfaces"
+		}
+		return q(n.VPC), "local.private_subnets", "[" + strings.Join(public, ", ") + "]", fmt.Sprintf(`locals {
+  name = %s
+
+  # An existing VPC, named by its ID: this configuration creates nothing in
+  # it but %s, and
+  # never changes the VPC, its subnets, routes or tags.
+  private_subnets = [%s]
+}
+
+`, q(f.Cluster.Name), what, strings.Join(private, ", "))
+	}
+	return "module.vpc.vpc_id", "module.vpc.private_subnets", "module.vpc.public_subnets", fmt.Sprintf(`data "aws_availability_zones" "available" {
+  filter {
+    name   = "opt-in-status"
+    values = ["opt-in-not-required"]
+  }
+}
+
+locals {
+  name = %s
+  azs  = slice(data.aws_availability_zones.available.names, 0, 2)
+}
+
+module "vpc" {
+  source  = "terraform-aws-modules/vpc/aws"
+  version = %s
+
+  name = local.name
+  cidr = %s
+  azs  = local.azs
+
+  private_subnets = ["10.42.0.0/20", "10.42.16.0/20"]
+  public_subnets  = ["10.42.48.0/24", "10.42.49.0/24"]
+
+  enable_nat_gateway = true
+  single_nat_gateway = true
+
+  public_subnet_tags  = { "kubernetes.io/role/elb" = 1 }
+  private_subnet_tags = { "kubernetes.io/role/internal-elb" = 1 }
+}
+
+`, q(f.Cluster.Name), q(infraAWSVPCModule), q(infraAWSVPC))
+}
+
+// renderAWSTargetNetwork writes an AWS target without a cluster: its
+// network alone, for ECS and the stacks' needs, with no EKS cluster, roles
+// or nodes.
+func renderAWSTargetNetwork(f infraFile, t infraTarget) string {
+	q := hclString
+	b := &strings.Builder{}
+	b.WriteString(renderAWSHeader(f, t))
+	b.WriteString("# A target without a cluster: its stacks run on Amazon ECS on AWS Fargate,\n# which their own configurations create in this network.\n\n")
+	vpcID, privateSubnets, publicSubnets, network := renderAWSNetworkBlock(f, t)
+	b.WriteString(network)
+	fmt.Fprintf(b, `output "network" {
+  description = "The target's network, for the stacks on ECS and their databases and caches."
+  value = {
+    vpc_id          = %s
+    private_subnets = %s
+    public_subnets  = %s
+  }
+}
+
+output %s {
+  value = var.%s
+}
+`, vpcID, privateSubnets, publicSubnets, q(tfrun.ToolVariable), tfrun.ToolVariable)
+	return b.String()
 }

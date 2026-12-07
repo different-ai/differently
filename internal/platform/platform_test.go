@@ -80,6 +80,20 @@ func TestChooseAppliesTheRulesInOrder(t *testing.T) {
 		}, Cluster, 3, "rule 3: stack other on target prod can only run on Kubernetes: CustomResourceDefinition widgets.example.com"},
 		{"the container service", "app", func(f *Facts) { f.Built = builtOnly(ECS) }, ECS, 4, "rule 4: target prod has no cluster that rule 1, 2 or 3 needs, so AWS's container service"},
 		{"not built yet", "gcp", nil, Cluster, 4, "rule 4 would choose cloud-run, Google Cloud Run, which is not built yet: the target's cluster, as before"},
+		{"the target has a cluster", "app", func(f *Facts) {
+			f.Built = builtOnly(ECS)
+			f.HasCluster = func(target string) (bool, string) {
+				return target == "prod", "has EKS cluster differently in us-east-1"
+			}
+		}, Cluster, 3, "rule 3: target prod has EKS cluster differently in us-east-1, so its stacks stay on it; runsOn: ecs moves this one"},
+		{"no cluster there", "app", func(f *Facts) {
+			f.Built = builtOnly(ECS)
+			f.HasCluster = func(string) (bool, string) { return false, "" }
+		}, ECS, 4, "rule 4: target prod has no cluster that rule 1, 2 or 3 needs"},
+		{"runsOn moves it off a cluster", "pinned", func(f *Facts) {
+			f.Built = builtOnly(ECS)
+			f.HasCluster = func(string) (bool, string) { return true, "EKS cluster differently" }
+		}, ECS, 0, "runsOn"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := Facts{Stacks: stacks, Built: builtOnly()}
@@ -94,6 +108,68 @@ func TestChooseAppliesTheRulesInOrder(t *testing.T) {
 			}
 			if tc.name == "not built yet" && asked {
 				t.Error("a chart was read for a choice it could not change")
+			}
+			if tc.name == "the target has a cluster" && asked {
+				t.Error("a chart was read for a stack its target's cluster already holds")
+			}
+		})
+	}
+}
+
+// Building a container service never moves a stack that runs on a cluster
+// today: whether the target has one is asked only when rule 4 would choose
+// a built service, after the cheaper rules.
+func TestHasClusterIsAskedOnlyWhenItCouldChangeTheChoice(t *testing.T) {
+	stacks := map[string]Stack{"app": {Target: "prod", Cloud: "aws"}, "lab": {Context: "kind"}, "g": {Target: "g", Cloud: "gcp"}}
+	asked := 0
+	f := Facts{Stacks: stacks, Built: builtOnly(), HasCluster: func(string) (bool, string) { asked++; return true, "" }}
+	for _, name := range []string{"app", "lab", "g"} {
+		Choose(name, f)
+	}
+	f.OpenSandbox, f.Built = true, builtOnly(ECS)
+	Choose("app", f)
+	if asked != 0 {
+		t.Errorf("HasCluster was asked %d times for choices it could not change", asked)
+	}
+}
+
+// What cloud apply creates in a target: a cluster only when a rule needs
+// one with none assumed.
+func TestTargetNeed(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		stacks map[string]Stack
+		facts  func(*Facts)
+		need   bool
+		says   string
+	}{
+		{"OpenSandbox", nil, func(f *Facts) { f.OpenSandbox = true }, true, "rule 2: the installation runs OpenSandbox"},
+		{"the service is not built", map[string]Stack{"app": {Target: "prod", Cloud: "aws"}}, func(f *Facts) { f.Built = builtOnly() }, true,
+			"Amazon ECS on AWS Fargate, AWS's container service, is not built yet, so its stacks run on the target's cluster, as before"},
+		{"no stack yet, service not built", nil, func(f *Facts) { f.Built = builtOnly() }, true, "is not built yet"},
+		{"no stack", nil, nil, false, "no stack names target prod, and nothing else needs a cluster there"},
+		{"every stack on ECS", map[string]Stack{"a": {Target: "prod", Cloud: "aws"}, "b": {Target: "prod", Cloud: "aws", RunsOn: ECS}}, nil, false,
+			"its stacks (a, b) run on Amazon ECS on AWS Fargate, and no rule needs a cluster"},
+		{"runsOn: cluster", map[string]Stack{"a": {Target: "prod", Cloud: "aws"}, "b": {Target: "prod", Cloud: "aws", RunsOn: Cluster}}, nil, true,
+			"stack a runs on the cluster (rule 3: stack b on target prod says runsOn: cluster)"},
+		{"a chart only Kubernetes runs", map[string]Stack{"a": {Target: "prod", Cloud: "aws"}}, func(f *Facts) {
+			f.ClusterOnly = func(string) string { return "StatefulSet db" }
+		}, true, "stack a runs on the cluster (rule 3: this stack can only run on Kubernetes: StatefulSet db)"},
+		{"a stack on a context elsewhere", map[string]Stack{"lab": {Target: "prod", Cloud: "aws", Context: "kind"}}, nil, false, "no stack names target prod"},
+		{"another target's stack", map[string]Stack{"x": {Target: "other", Cloud: "aws", RunsOn: Cluster}}, nil, false, "no stack names target prod"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := Facts{Stacks: tc.stacks, Built: builtOnly(ECS)}
+			f.HasCluster = func(string) (bool, string) {
+				t.Error("TargetNeed asked whether a cluster is there")
+				return true, ""
+			}
+			if tc.facts != nil {
+				tc.facts(&f)
+			}
+			need, why := TargetNeed("prod", "aws", f)
+			if need != tc.need || !strings.Contains(why, tc.says) {
+				t.Errorf("TargetNeed = %v, %q; want %v saying %q", need, why, tc.need, tc.says)
 			}
 		})
 	}

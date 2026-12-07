@@ -222,7 +222,7 @@ func readStackAt(ctx context.Context, m *manifest.Manifest, file, name string, s
 	}
 	// Where it runs (docs/stacks/platforms.md). The rules read a chart only
 	// when the target's container service is built.
-	choice := chooseStackPlatform(m, name, func(stack string) (*stackWork, error) {
+	choice := chooseStackPlatform(ctx, m, name, func(stack string) (*stackWork, error) {
 		return readStackChart(ctx, m, file, stack, nil, nil, nil)
 	})
 	p, err := stackPlatformFor(choice)

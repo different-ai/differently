@@ -136,6 +136,15 @@ type Facts struct {
 	// that only a cluster keeps. "" when it can. It is asked only when the answer could change
 	// the choice: when the target's container service is built.
 	ClusterOnly func(stack string) string
+	// HasCluster says whether a target has a Kubernetes cluster now, and
+	// what is known of it as words that follow the target's name ("has EKS
+	// cluster differently in us-east-1"). A target that has
+	// one keeps its stacks on it unless their runsOn says otherwise, so
+	// building a container service never moves a stack that runs today. An
+	// answer that could not be read must be true: when unsure, cluster.
+	// Like ClusterOnly, it is asked only when the target's container service
+	// is built. nil means no target has one.
+	HasCluster func(target string) (bool, string)
 }
 
 // Choice is the platform a stack runs on, and why.
@@ -161,7 +170,8 @@ func (c Choice) Line() string {
 //  2. The installation runs OpenSandbox, so every target has a cluster:
 //     cluster.
 //  3. Another stack on the same target says runsOn: cluster, or it or this
-//     stack can only run on Kubernetes (Facts.ClusterOnly): cluster.
+//     stack can only run on Kubernetes (Facts.ClusterOnly), or the target
+//     already has a cluster (Facts.HasCluster): cluster.
 //  4. Otherwise the target's cloud's container service.
 //
 // Rule 4 never chooses a platform that is not built: the stack stays on the
@@ -191,6 +201,11 @@ func Choose(name string, f Facts) Choice {
 	if f.Built == nil || !f.Built(service) {
 		return Choice{Cluster, 4, fmt.Sprintf("rule 4 would choose %s, %s, which is not built yet: the target's cluster, as before", service, service.Title())}
 	}
+	if f.HasCluster != nil {
+		if has, where := f.HasCluster(s.Target); has {
+			return Choice{Cluster, 3, fmt.Sprintf("rule 3: target %s %s, so its stacks stay on it; runsOn: %s moves this one", s.Target, where, service)}
+		}
+	}
 	if f.ClusterOnly != nil {
 		if why := f.ClusterOnly(name); why != "" {
 			return Choice{Cluster, 3, "rule 3: this stack can only run on Kubernetes: " + why}
@@ -202,6 +217,49 @@ func Choose(name string, f Facts) Choice {
 		}
 	}
 	return Choice{service, 4, fmt.Sprintf("rule 4: target %s has no cluster that rule 1, 2 or 3 needs, so %s's container service", s.Target, CloudTitle(s.Cloud))}
+}
+
+// TargetNeed is whether a target needs a Kubernetes cluster, and why: what
+// `differently cloud apply` creates there. A target needs one when the
+// installation runs OpenSandbox, when its cloud has no container service
+// built in this build (its stacks then run on the cluster, as before), or
+// when one of its stacks is chosen for the cluster with no cluster assumed:
+// runsOn: cluster, or rule 3 (Choose). A target whose stacks all run on the
+// container service, or that has none, needs no cluster. Facts.HasCluster
+// is not asked: whether a cluster already there is kept is cloud apply's
+// to say, and it keeps it.
+func TargetNeed(target, cloud string, f Facts) (bool, string) {
+	if f.OpenSandbox {
+		return true, "rule 2: the installation runs OpenSandbox, so every target has a cluster"
+	}
+	service := Service(cloud)
+	if service == "" {
+		return true, fmt.Sprintf("%s has no container service Differently knows, so its stacks run on a cluster", CloudTitle(cloud))
+	}
+	if f.Built == nil || !f.Built(service) {
+		return true, fmt.Sprintf("%s, %s's container service, is not built yet, so its stacks run on the target's cluster, as before", service.Title(), CloudTitle(cloud))
+	}
+	f.HasCluster = nil
+	var stacks, services []string
+	for name, s := range f.Stacks {
+		// A stack that names a kubectl context runs on that cluster, not
+		// on one of the target's.
+		if s.Target == target && s.Context == "" {
+			stacks = append(stacks, name)
+		}
+	}
+	sort.Strings(stacks)
+	for _, name := range stacks {
+		c := Choose(name, f)
+		if c.Platform == Cluster {
+			return true, fmt.Sprintf("stack %s runs on the cluster (%s)", name, c.Why)
+		}
+		services = append(services, name)
+	}
+	if len(services) == 0 {
+		return false, fmt.Sprintf("no stack names target %s, and nothing else needs a cluster there", target)
+	}
+	return false, fmt.Sprintf("its stacks (%s) run on %s, and no rule needs a cluster", strings.Join(services, ", "), service.Title())
 }
 
 // otherStacks are the other stacks on the same target, sorted. A stack

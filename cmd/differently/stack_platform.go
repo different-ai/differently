@@ -150,33 +150,11 @@ func platformBuilt(n platform.Name) bool {
 }
 
 // chooseStackPlatform applies the rules of docs/stacks/platforms.md to one
-// stack. chartOf reads another stack's chart, and is called only when a
-// chart could change the choice: when the target's container service is
-// built.
-func chooseStackPlatform(m *manifest.Manifest, name string, chartOf func(stack string) (*stackWork, error)) platform.Choice {
-	facts := platform.Facts{Stacks: map[string]platform.Stack{}, Built: platformBuilt}
-	for n, s := range m.Stacks {
-		facts.Stacks[n] = manifest.PlatformStack(m, s)
-	}
-	facts.OpenSandbox = m.Runtime != nil && m.Runtime.OpenSandbox
-	service := platform.Service(facts.Stacks[name].Cloud)
-	facts.ClusterOnly = func(stack string) string {
-		// What only a cluster keeps in this build holds the stack there,
-		// before any chart is read: a version range is resolved against
-		// what is installed, which needs the platform first.
-		if why := onlyOnACluster(m.Stacks[stack]); why != "" {
-			return why
-		}
-		w, err := chartOf(stack)
-		if err != nil {
-			return "its chart could not be read (" + firstLine(err.Error()) + ")"
-		}
-		if fit := w.report.Fit(service); !fit.Runs {
-			return fmt.Sprintf("its chart cannot run on %s: %s", service.Title(), strings.Join(fit.Reasons, "; "))
-		}
-		return ""
-	}
-	return platform.Choose(name, facts)
+// stack. chartOf reads another stack's chart; it, and the cloud that says
+// whether the target has a cluster, are asked only when the answer could
+// change the choice: when the target's container service is built.
+func chooseStackPlatform(ctx context.Context, m *manifest.Manifest, name string, chartOf func(stack string) (*stackWork, error)) platform.Choice {
+	return platform.Choose(name, stackFacts(ctx, m, chartOf))
 }
 
 // stackPlatformFor is the platform a choice names, or why the stack cannot
@@ -191,7 +169,7 @@ func stackPlatformFor(c platform.Choice) (stackPlatform, error) {
 // locateStack is where a stack runs, without reading its chart: what
 // update and the console need before anything else.
 func locateStack(ctx context.Context, m *manifest.Manifest, file, name string) (stackPlatform, stackPlace, error) {
-	p, err := stackPlatformFor(chooseStackPlatform(m, name, func(stack string) (*stackWork, error) {
+	p, err := stackPlatformFor(chooseStackPlatform(ctx, m, name, func(stack string) (*stackWork, error) {
 		return readStackChart(ctx, m, file, stack, nil, nil, nil)
 	}))
 	if err != nil {

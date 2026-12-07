@@ -46,7 +46,7 @@ func runsOnFact(ctx context.Context, m *manifest.Manifest, file, stack string) *
 	if stack == "" || !ok {
 		return nil
 	}
-	c := chooseStackPlatform(m, stack, func(name string) (*stackWork, error) {
+	c := chooseStackPlatform(ctx, m, stack, func(name string) (*stackWork, error) {
 		return readStackChart(ctx, m, file, name, nil, nil, nil)
 	})
 	return runsOnOf(c, manifest.PlatformStack(m, s), platformBuilt)

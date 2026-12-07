@@ -125,7 +125,7 @@ What each cloud gets:
 
 For each target, diff describes the cluster with `gcloud container clusters
 describe`, `az aks show` or `aws eks describe-cluster` and reports one of
-three states:
+four states:
 
 - **missing:** apply applies the target's rendered files, which create the
   cluster with the file's shape and labels, then connects kubectl to it and,
@@ -146,6 +146,12 @@ three states:
   expired sign-in, missing permission, billing that is off, or a cluster
   still provisioning or in an error state. Diff says which, and apply does
   nothing for that target.
+- **no cluster:** nothing needs one there, and there is none:
+  [a target without a cluster](#a-target-without-a-cluster) gets its state
+  bucket and network only.
+
+Diff also says why a target gets a cluster (`gets a cluster: rule 2: the
+installation runs OpenSandbox`) or none.
 
 An Azure resource group is not part of the configuration. Apply creates it,
 labelled, when it is missing; one that exists is used as it is and its tags
@@ -235,6 +241,7 @@ targets:
       endpointSubnet: private-endpoints  # may be nodeSubnet
       podCIDR: 100.64.0.0/16         # overlay ranges; default 10.244.0.0/16
       serviceCIDR: 100.65.0.0/16     #   and 10.0.0.0/16
+      mysqlSubnet: mysql             # optional: delegated to Microsoft.DBforMySQL/flexibleServers
 ```
 
 Each cloud takes only its own fields, in its own words; another cloud's
@@ -295,7 +302,128 @@ the plan that apply shows without `--yes` lists that replacement first.
 there: in the private subnets on AWS, the subnetwork on Google Cloud (in the
 host project with Shared VPC), and the endpoint subnet on Azure. A cluster
 made with `--add-only` has no outputs; the needs then take the same IDs from
-the file.
+the file. On Azure, `mysqlSubnet` names a subnet delegated to
+`Microsoft.DBforMySQL/flexibleServers`, which diff checks exists and is
+delegated to that alone; the configuration outputs it as
+`mysql_subnet_id`, for a managed MySQL that goes in the subnet instead of
+taking a private endpoint.
+
+## A target without a cluster
+
+A stack runs on its target's cluster, or on the cloud's container service
+(Amazon ECS on AWS Fargate, Cloud Run, Azure Container Apps) by
+[the rules](../stacks/platforms.md#what-the-customer-writes). A target gets
+a cluster only when something needs one:
+
+- the installation runs OpenSandbox (`runtime.opensandbox`);
+- the target's cloud has no container service built in this release, which
+  is every cloud today: those targets get a cluster, as before;
+- a stack on the target runs on the cluster: it says `runsOn: cluster`, its
+  chart or its fields can only run on Kubernetes, or another stack on the
+  target does;
+- the target has a cluster already.
+
+Otherwise `differently cloud apply` gives the target its state bucket and a
+network, and no cluster. Diff says which, and why:
+
+```text
+prod (aws 123456789012): no cluster
+  gets its network and state bucket, and no cluster: no stack names target prod, and nothing else needs a cluster there
+  network: its own network, created without a cluster, for Amazon ECS on AWS Fargate and the stacks' needs
+  > create network (VPC) 10.42.0.0/16
+  > create 4 subnets
+  > create NAT gateway
+```
+
+| Cloud | The network of its own | Container service |
+| --- | --- | --- |
+| AWS | The cluster's VPC: two zones, public and private subnets, one NAT gateway | Amazon ECS on AWS Fargate |
+| Google Cloud | The cluster's network and subnetwork (`10.42.0.0/20`, with the ranges a cluster would use) | Cloud Run, through Direct VPC egress |
+| Azure | The cluster's virtual network, its `private-endpoints` subnet, a `container-apps` subnet (`10.226.0.0/23`) delegated to `Microsoft.App/environments`, and managed MySQL's private DNS zone | Azure Container Apps |
+
+The configuration keeps the cluster's state key and the same resource
+addresses, so a cluster added later, when a stack needs one, joins this
+network unchanged.
+
+**A cluster is never removed as a side effect.** Whether a target has one
+is the cloud's answer to one read-only call (`aws eks describe-cluster`,
+`gcloud container clusters describe`, `az aks show`) for the file's
+`cluster.name`; an answer that cannot be read counts as a cluster. A target
+that has one keeps it, though no rule needs it, and its stacks stay on it
+unless their `runsOn` says otherwise. A plan that would remove a cluster
+the target's state holds, as one for a renamed `cluster.name` would, is
+refused and nothing is applied. Removing a cluster is yours to do, once
+nothing runs on it; the next apply then gives the target its network alone.
+
+`differently cloud render` reads no cloud, so it renders a target that no
+rule gives a cluster without one, and notes that applying those files by
+hand over a state that holds a cluster would remove it. `--add-only`
+creates clusters only and refuses a target without one. Without a cluster
+there is no kubectl context, OpenSandbox or `runtime.ingress` on that
+target; its sandboxes come from the installation's other pools.
+
+### Its own network or an existing one
+
+`network` names an existing network as for a cluster, minus what only a
+cluster uses:
+
+| Cloud | Fields | Refused without a cluster | Checked, reading only |
+| --- | --- | --- | --- |
+| AWS | `vpc`, `privateSubnets`, optional `publicSubnets` | — | the VPC exists with DNS resolution on; the subnets are in it, the private ones in at least two zones; a private subnet with no route out needs endpoints for `ecr.api`, `ecr.dkr`, `secretsmanager` and `logs` with private DNS, and S3 as a gateway ([ECS task networking](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/fargate-task-networking.html), [ECR endpoints](https://docs.aws.amazon.com/AmazonECR/latest/userguide/vpc-endpoints.html)) |
+| Google Cloud | `network`, `subnetwork`, optional `hostProject` | `podRange`, `serviceRange` | the subnetwork exists in the target's region, of that network, with an IPv4 range of /26 or larger; with `hostProject`, the project is attached and Cloud Run's service agent has `roles/compute.networkUser` on the subnetwork or the host project ([Direct VPC egress](https://cloud.google.com/run/docs/configuring/vpc-direct-vpc), [with Shared VPC](https://cloud.google.com/run/docs/configuring/shared-vpc-direct-vpc)) |
+| Azure | `virtualNetwork`, `endpointSubnet`, `containerAppsSubnet` (unless `existing.containerAppsEnvironment`), optional `resourceGroup`, `mysqlSubnet` | `nodeSubnet`, `podCIDR`, `serviceCIDR` | the virtual network exists in the target's region; the endpoint subnet is not delegated; the Container Apps subnet is /27 or larger and delegated to `Microsoft.App/environments` alone ([Container Apps networking](https://learn.microsoft.com/azure/container-apps/custom-virtual-networks)) |
+
+A field only a cluster uses is refused on a target without one, with its
+line; one a cluster needs, such as `podRange` or `nodeSubnet`, is required
+only when the target gets a cluster. A copy with all three clouds is in
+[examples/infrastructure/without-a-cluster](../../examples/infrastructure/without-a-cluster/differently.yaml),
+with its rendered files beside it.
+
+### Existing pieces
+
+A company may already run the pieces a container service needs. Name them
+under `existing`, and Differently adds to them and never changes them:
+
+```yaml
+targets:
+  aws:
+    cloud: aws
+    account: "000000000000"
+    location: us-east-1
+    network: {vpc: vpc-0123..., privateSubnets: [subnet-0aaa..., subnet-0bbb...]}
+    existing:
+      ecsCluster: shared             # the stacks' services go in it
+      listener: arn:aws:elasticloadbalancing:us-east-1:000000000000:listener/app/shared/0123456789abcdef/0123456789abcdef
+      listenerPriorities: 100-199    # the rule priorities the stacks may take on it
+  azure:
+    cloud: azure
+    account: 00000000-0000-0000-0000-000000000000
+    location: eastus
+    network: {virtualNetwork: corp-eastus, endpointSubnet: private-endpoints}
+    existing:
+      containerAppsEnvironment: /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/apps/providers/Microsoft.App/managedEnvironments/shared
+```
+
+The loader checks each at its line: an ECS cluster's name, a listener's ARN
+in the target's region and account with `network.vpc` and a priority range
+(1 to 50000), an environment's ID in the target's subscription with
+`network.virtualNetwork` and without `containerAppsSubnet`. Google Cloud
+takes none yet. Before anything is created, diff reads each one with
+read-only calls and refuses the target, creating nothing, when:
+
+- the ECS cluster does not exist or is not `ACTIVE` (`aws ecs
+  describe-clusters`);
+- the listener does not exist or is not HTTPS, its load balancer is not an
+  active Application Load Balancer in `network.vpc`, or a rule in
+  `listenerPriorities` is not tagged with this installation (`aws elbv2
+  describe-listeners`, `describe-load-balancers`, `describe-rules`,
+  `describe-tags`);
+- the environment is not `Succeeded`, is in another region, or is not in a
+  subnet of `network.virtualNetwork` (`az resource show`).
+
+Each container service's own pull request adds its resources to them: the
+stacks' services in the ECS cluster, their rules in the priority range,
+tagged with the installation, and their apps in the environment.
 
 ## Ingress and certificates
 
@@ -700,6 +828,13 @@ labels, and `--compare` reports drift against a saved copy.
 - Importing a cluster made another way (by hand, by `--add-only`, or by an
   earlier release's ARM template or Infrastructure Manager deployment) into
   the state: apply refuses it as made elsewhere.
+- On a [target without a cluster](#a-target-without-a-cluster): the stacks'
+  managed needs do not read its `network` output yet, and an Azure target
+  that keeps a cluster gets no Container Apps subnet for a stack that names
+  `runsOn: container-apps`. The checks cannot see whether an existing
+  listener's certificate covers the stacks' names, whether an existing
+  environment has room for more apps, or whether a Google Cloud subnetwork
+  has addresses free for Cloud Run's instances.
 
 ## Verification
 
@@ -712,6 +847,7 @@ labels, and `--compare` reports drift against a saved copy.
 | `differently.yaml` version 2 | Tests: the clusters read from version 2 match the older file's, targets sorted by name; one file and the folder layout (`targets/<name>.yaml`) render byte-for-byte the same files, headed `from differently.yaml`; an older `infrastructure.yaml` loads with a note naming `differently config migrate`, and an older setup file is refused as holding no clusters; an error names `targets.<name>`; the commands pick a version 2 `differently.yaml` over `infrastructure.yaml`. |
 | The cache | Tests: render writes to `~/.differently/cache/<folder>/rendered` by default (`DIFFERENTLY_HOME` moves it), one folder per setup folder named as `manifest.CacheDir` names it, so two checkouts never share one; nothing is written next to the source file. |
 | Apply (the default) | Tests against the same fakes and a fake Terraform tool: for each cloud, apply prepares the cloud (APIs, resource providers), creates the state, applies the saved plan once, then connects kubectl and installs OpenSandbox; a second diff is empty and a second apply runs nothing; no plain create command ran. A new node count in the file is one change in the plan. Left alone: another installation's cluster, and a cluster that is not in the target's state. |
+| Targets without a cluster | Tests against fakes of the cloud CLIs and the Terraform tool, with fake container services standing in as built: for each cloud, diff and apply give a target with no stack its network and state bucket and no cluster, apply runs once and connects no kubectl, a second apply does nothing, and `--add-only` is refused; a target whose cluster exists keeps it with nothing applied, a plan that would remove one (a renamed `cluster.name`) is refused, and a target the cloud cannot read stays on its cluster; render places targets reading no cloud and refuses a cluster's field on a target without one; each container service's network check and each existing piece, broken alone, refuses the target and runs only reads. On 2026-12-07 the rendered example (`examples/infrastructure/without-a-cluster/infra`) passed `tofu fmt -check`, `init -backend=false` and `validate` on OpenTofu (`make infra-validate`). Not run against any real account. |
 | Real clouds, read only | On 2026-12-02 `differently cloud diff --add-only`'s reading of the clouds was run against a real Azure subscription and reported a missing cluster with its create sequence, and reported an expired Google Cloud sign-in in the wizard's words. That was before clusters moved to Terraform; no Terraform plan has run against a real account. |
 | Rendered files | Tests: the committed example files match what the example renders; rendering is byte-for-byte repeatable; a cluster read back from each rendered file (zonal and regional GKE, AKS in its own group with its own machine type) is present with no drift and no label change, leaving only kubectl and OpenSandbox for apply; `--check` finds missing, hand-edited and stale files; render keeps the operator's files, never deletes a stale file and refuses to overwrite a `main.tf` it did not write. |
 | The files against the providers | On 2026-12-02 the example files for all three clouds passed `tofu fmt -check`, and `init -backend=false` with `validate`, on OpenTofu 1.13.11 and Terraform 1.17.3, against `hashicorp/google` 8.x, `hashicorp/azurerm` 5.x and `hashicorp/aws` 6.x. CI runs the OpenTofu check (`make infra-validate`). |
