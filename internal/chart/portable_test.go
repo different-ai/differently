@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -301,6 +302,7 @@ func TestWhatStaysOnACluster(t *testing.T) {
 		{"host path", "kind: Deployment\nmetadata: {name: h}\n" + pod("      volumes: [{name: v, hostPath: {path: /var/run}}]\n"+container), "mounts the node's path /var/run", nil},
 		{"block volume", "kind: PersistentVolumeClaim\nmetadata: {name: b}\nspec: {volumeMode: Block, accessModes: [ReadWriteOnce]}\n", "a block device", nil},
 		{"config as files", "kind: Deployment\nmetadata: {name: f}\n" + pod("      volumes: [{name: v, configMap: {name: settings}}]\n"+container), "mounts ConfigMap settings as files", nil},
+		{"secret as files", "kind: Deployment\nmetadata: {name: f}\n" + pod("      volumes: [{name: v, secret: {secretName: app, items: [{key: CA, path: ca.pem}]}}]\n      containers:\n        - {name: x, image: x:1.0, volumeMounts: [{name: v, mountPath: /etc/app/ca}]}\n"), "mounts Secret app as files", []platform.Name{platform.ECS, platform.ContainerApps}},
 		{"load balancer", "kind: Service\nmetadata: {name: lb}\nspec: {type: LoadBalancer, ports: [{port: 80}]}\n", "a Service of type LoadBalancer", nil},
 		{"post-install hook", "kind: Job\napiVersion: batch/v1\nmetadata: {name: p, annotations: {helm.sh/hook: post-install}}\n" + pod(container), "a Job run by the Helm hook post-install", nil},
 		{"plain job", "kind: Job\napiVersion: batch/v1\nmetadata: {name: j}\n" + pod(container), "a Job that is not the migration hook", nil},
@@ -387,6 +389,65 @@ spec:
 	}
 	if !reflect.DeepEqual(mounts, want) {
 		t.Errorf("mounts\n%+v\nwant\n%+v", mounts, want)
+	}
+}
+
+// Cloud Run mounts each key of a Secret on its own, in a directory that
+// holds that file alone: the mounts it cannot place are refused there.
+func TestCloudRunRefusesSecretFilesItCannotPlace(t *testing.T) {
+	pod := func(extra string) string {
+		return "spec:\n  replicas: 1\n  selector: {matchLabels: {app: x}}\n  template:\n    metadata: {labels: {app: x}}\n    spec:\n" + extra
+	}
+	for _, tc := range []struct{ name, manifest, says string }{
+		{"every key of a secret", "kind: Deployment\nmetadata: {name: f}\n" + pod("      volumes: [{name: v, secret: {secretName: app}}]\n      containers:\n        - {name: x, image: x:1.0, volumeMounts: [{name: v, mountPath: /etc/app}]}\n"), "mounts every key of Secret app in /etc/app, and Cloud Run mounts each key on its own"},
+		{"two keys in one directory", "kind: Deployment\nmetadata: {name: f}\n" + pod("      volumes: [{name: v, secret: {secretName: app, items: [{key: CA, path: ca.pem}, {key: KEY, path: key.pem}]}}]\n      containers:\n        - {name: x, image: x:1.0, volumeMounts: [{name: v, mountPath: /etc/app/tls}]}\n"), "puts key CA of Secret app and key KEY of Secret app in /etc/app/tls"},
+		{"a secret in /proc", "kind: Deployment\nmetadata: {name: f}\n" + pod("      volumes: [{name: v, secret: {secretName: app, items: [{key: CA, path: ca.pem}]}}]\n      containers:\n        - {name: x, image: x:1.0, volumeMounts: [{name: v, mountPath: /proc/app}]}\n"), "Cloud Run mounts no secret in /proc/app"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := PortableOf([]byte(tc.manifest), "check")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if f := p.Fit(platform.CloudRun); f.Runs || !strings.Contains(strings.Join(f.Reasons, "\n"), tc.says) {
+				t.Errorf("Cloud Run: runs %v, want refused saying %q; reasons: %v", f.Runs, tc.says, f.Reasons)
+			}
+		})
+	}
+}
+
+// Cloud Run mounts a Secret's named key as a file in a directory of its
+// own, and says that the image's own files there are hidden.
+func TestCloudRunMountsANamedSecretKey(t *testing.T) {
+	p, err := PortableOf([]byte(`kind: Deployment
+apiVersion: apps/v1
+metadata: {name: app}
+spec:
+  selector: {matchLabels: {app: app}}
+  template:
+    metadata: {labels: {app: app}}
+    spec:
+      containers:
+        - name: app
+          image: example/app:1
+          volumeMounts: [{name: ca, mountPath: /etc/app/ca/ca-bundle.pem, subPath: ca-bundle.pem}]
+      volumes:
+        - name: ca
+          secret: {secretName: app, items: [{key: CA_CERTIFICATE, path: ca-bundle.pem}]}
+`), "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := p.Fit(platform.CloudRun)
+	if !f.Runs {
+		t.Fatalf("refused on Cloud Run: %v", f.Reasons)
+	}
+	if !slices.ContainsFunc(f.Notes, func(n string) bool {
+		return strings.Contains(n, "key CA_CERTIFICATE of Secret app is the file /etc/app/ca/ca-bundle.pem; on Cloud Run /etc/app/ca holds that file alone")
+	}) {
+		t.Errorf("notes: %v", f.Notes)
+	}
+	if p.Fit(platform.ECS).Runs || p.Fit(platform.ContainerApps).Runs {
+		t.Error("ECS or Container Apps take a Secret as files")
 	}
 }
 

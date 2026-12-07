@@ -3,6 +3,7 @@ package cloudrun
 import (
 	"cmp"
 	"fmt"
+	"path"
 	"slices"
 	"sort"
 	"strings"
@@ -388,6 +389,29 @@ func (t *translation) volumesOf(w *hcl, o chart.PortableObject) {
 				}
 				w.close()
 				w.close()
+			case "Secret":
+				for _, f := range m.Files {
+					id := t.secret(name, f.Key)
+					vname := secretVolume(id)
+					if seen[vname] {
+						continue
+					}
+					seen[vname] = true
+					w.blank()
+					w.open("volumes")
+					w.attr("name", vname)
+					w.blank()
+					w.comment(fmt.Sprintf("Key %s of Secret %s, the file %s.", f.Key, name, f.Path))
+					w.open("secret")
+					w.attr("secret", expr(fmt.Sprintf("google_secret_manager_secret.key[%s].secret_id", quote(id))))
+					w.blank()
+					w.open("items")
+					w.attr("path", path.Base(f.Path))
+					w.attr("version", t.version(id))
+					w.close()
+					w.close()
+					w.close()
+				}
 			case "emptyDir":
 				vname := fmt.Sprintf("scratch-%d", i)
 				if seen[vname] {

@@ -233,7 +233,8 @@ A container service gets the same file from the same chart:
 - Each platform mounts it by its own means: Cloud Run and Container Apps
   mount a secret as a file; Fargate cannot, so ECS writes it into a task
   volume before the application's container starts. Each platform's pull
-  request says which. Until it does, the portable form refuses a Secret
+  request says which. Cloud Run's does: each named key is a secret volume in
+  the file's directory. ECS and Container Apps still refuse a Secret
   mounted as files, and such a chart does not run there.
 
 ## The stack identity
@@ -486,8 +487,9 @@ above:
   does `NAME:PORT` without a scheme.
 - **A ServiceAccount** the pods run as becomes the platform's identity for
   them; it does not keep a chart on a cluster.
-- **A Secret read as files** is refused for now, like a ConfigMap read as
-  files.
+- **A Secret read as files** runs on Cloud Run when each key it mounts is
+  named and has a directory of its own, and is refused for now on ECS and
+  Container Apps. A ConfigMap read as files is refused on all three.
 - **An init container** keeps a chart off Cloud Run only: ECS orders
   containers with dependencies and Container Apps runs init containers.
   More than one container in a pod that listens on a port keeps it off
@@ -572,7 +574,7 @@ Making a target without a cluster first-class settled these:
 | The platform interface, the chart's portable form, `runsOn`, `chart check` per platform, `discover` | Foundation | Built: the cluster is the only platform; a fake one stands in for the container services in tests and practice mode. Checked in the tests, with the real Helm and fake clusters and clouds, and with `make stacks-check` on kind on 2026-12-07, where diff and apply ran through the cluster platform |
 | A target without a cluster: rule 3 sees a cluster, `cloud apply` gives the network alone and never removes a cluster, the network's fields per placement, existing pieces | Targets without a cluster | Built. Checked in the tests with fake cloud CLIs, a fake Terraform tool and fake container services; not run on any cloud |
 | ECS on Fargate | ECS | Not built |
-| Cloud Run | Cloud Run | Built: `runsOn: cloud-run`, and rule 4 on a Google Cloud target with no cluster ([how-to](deploy.md#on-cloud-run)). Checked with golden recipes that `make infra-validate` validates with OpenTofu and Terraform, and with a fake `gcloud` and OpenTofu. Not run on Google Cloud. A stack with no managed need waits for the needs to make its identity; images by digest and downtime come with their own checks |
+| Cloud Run | Cloud Run | Built: `runsOn: cloud-run`, and rule 4 on a Google Cloud target with no cluster ([how-to](deploy.md#on-cloud-run)). Checked with golden recipes that `make infra-validate` validates with OpenTofu and Terraform, and with a fake `gcloud` and OpenTofu. Not run on Google Cloud. Images run by digest; a Secret's named keys mount as files. A stack with no managed need waits for the needs to make its identity |
 | Container Apps | Container Apps | Not built |
 | Needs on a container service's network, trials on managed tiers | Target network | Built: the needs join the target's recorded network with a cluster or without, ECS's tasks get the stack's own security group, an Azure MySQL server takes the delegated subnet, a trial on a container service is managed at the smallest tier and `provider: container` is refused there, and the sandboxes need names its pools. Checked in the tests with fake cloud CLIs, a fake Terraform tool and fake container services, and the needs' files with `validate`; no platform attaches the security group yet, and nothing ran on a cloud |
 | A bucket on Google Cloud, S3 credentials on every cloud, one stack identity | Buckets | Built against fakes, on a cluster: a Cloud Storage bucket granted to the stack identity, reached over S3 with its HMAC key, as Amazon S3 is with an IAM user's key; the stack identity is federated to the application's service account on EKS and GKE ([a bucket](deploy.md#a-bucket)) |

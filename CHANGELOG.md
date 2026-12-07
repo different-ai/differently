@@ -18,7 +18,9 @@ All notable changes are recorded here. The format follows
   follow the replicas or the autoscaler; a claim one pod writes is Filestore
   with daily backups kept `storage.backupDays` (7 by default), never a
   bucket; each Secret key is a Secret Manager secret whose value `apply`
-  writes from a file, never into the state. `apply` applies everything but
+  writes from a file, never into the state, and a key the chart mounts as a
+  file, such as a need's certificate authority, is a secret volume. Every
+  image runs by its digest. `apply` applies everything but
   the services, runs the migration and leaves the old revision serving when
   it fails, then moves traffic to the new revisions; health, rollback and
   remove read and change the services' revisions

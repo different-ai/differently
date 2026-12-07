@@ -2,6 +2,7 @@ package chart
 
 import (
 	"fmt"
+	"path"
 	"regexp"
 	"slices"
 	"sort"
@@ -552,7 +553,7 @@ func (b *builder) object(o object) PortableObject {
 			data.Keys = append(data.Keys, k)
 		}
 		data.ReadBy = b.readers("configMap", o.Name)
-		po.Data, po.On = data, b.dataFit(data)
+		po.Data, po.On = data, b.dataFit("ConfigMap", data)
 	case "Secret":
 		po.Role = RoleSecret
 		switch asString(o.raw["type"]) {
@@ -563,7 +564,7 @@ func (b *builder) object(o object) PortableObject {
 			return po
 		}
 		data := &PortableData{Keys: secretKeys(o), ReadBy: b.readers("secret", o.Name)}
-		po.Data, po.On = data, b.dataFit(data)
+		po.Data, po.On = data, b.dataFit("Secret", data)
 	case "PersistentVolumeClaim":
 		po.Role = RoleVolume
 		v := &PortableVolume{AccessModes: asStrings(spec["accessModes"]), Size: asString(asMap(asMap(spec["resources"])["requests"])["storage"]),
@@ -627,7 +628,7 @@ func (b *builder) given() {
 					}
 				}
 				sort.Strings(data.Keys)
-				b.p.Objects = append(b.p.Objects, PortableObject{Kind: "Secret", Name: name, Role: RoleSecret, Data: data, On: b.dataFit(data)})
+				b.p.Objects = append(b.p.Objects, PortableObject{Kind: "Secret", Name: name, Role: RoleSecret, Data: data, On: b.dataFit("Secret", data)})
 			}
 		}
 		for _, name := range w.PullSecrets {
@@ -791,7 +792,7 @@ func (b *builder) workloadFit(w *workload) map[platform.Name]Fit {
 		case "configMap":
 			refuse(fmt.Sprintf("mounts ConfigMap %s as files, which a container service does not take for now: give its keys as variables", v.Ref))
 		case "secret":
-			refuse(fmt.Sprintf("mounts Secret %s as files, which a container service does not take for now: give its keys as variables", v.Ref))
+			refuse(fmt.Sprintf("mounts Secret %s as files, which a container service does not take for now: give its keys as variables", v.Ref), platform.ECS, platform.ContainerApps)
 		case "projected":
 			if v.Token {
 				refuse("mounts a service account token, for calling the Kubernetes API")
@@ -803,6 +804,7 @@ func (b *builder) workloadFit(w *workload) map[platform.Name]Fit {
 			refuse(fmt.Sprintf("mounts a %s volume, which Differently has no translation of", v.Kind))
 		}
 	}
+	b.secretFilesFit(w, refuse)
 	if len(w.Init) > 0 {
 		var names []string
 		for _, c := range w.Init {
@@ -824,6 +826,45 @@ func (b *builder) workloadFit(w *workload) map[platform.Name]Fit {
 		}
 	}
 	return on
+}
+
+// secretFilesFit refuses on Cloud Run the Secret files it cannot mount.
+// Cloud Run mounts each key of a Secret as a secret of its own, in a
+// directory that holds that file alone: so every key must be named (items
+// or subPath), each in a directory no other file or volume uses, and none
+// in the directories Cloud Run mounts nothing in.
+func (b *builder) secretFilesFit(w *workload, refuse func(string, ...platform.Name)) {
+	volumes := map[string]podVolume{}
+	for _, v := range w.PodVolumes {
+		volumes[v.Name] = v
+	}
+	for _, c := range w.all() {
+		dirs := map[string][]string{}
+		for _, m := range c.Mounts {
+			v := volumes[m.Volume]
+			if v.Kind != "secret" {
+				dirs[m.Path] = append(dirs[m.Path], "volume "+m.Volume)
+				continue
+			}
+			files := mountFiles(m, v.Items)
+			if len(files) == 0 {
+				refuse(fmt.Sprintf("container %s mounts every key of Secret %s in %s, and Cloud Run mounts each key on its own: name the keys it reads, with items or subPath", c.Name, v.Ref, m.Path), platform.CloudRun)
+				continue
+			}
+			for _, f := range files {
+				dir := path.Dir(f.Path)
+				if dir == "/" || slices.ContainsFunc([]string{"/dev", "/proc", "/sys"}, func(p string) bool { return dir == p || strings.HasPrefix(dir, p+"/") }) {
+					refuse(fmt.Sprintf("container %s mounts key %s of Secret %s at %s, and Cloud Run mounts no secret in %s", c.Name, f.Key, v.Ref, f.Path, dir), platform.CloudRun)
+				}
+				dirs[dir] = append(dirs[dir], fmt.Sprintf("key %s of Secret %s", f.Key, v.Ref))
+			}
+		}
+		for _, dir := range sortedKeys(dirs) {
+			if len(dirs[dir]) > 1 {
+				refuse(fmt.Sprintf("container %s puts %s in %s, and Cloud Run mounts one secret or volume in a directory", c.Name, strings.Join(dirs[dir], " and "), dir), platform.CloudRun)
+			}
+		}
+	}
 }
 
 // mountFiles are the files a Secret or ConfigMap volume puts in a
@@ -871,10 +912,16 @@ func (b *builder) addressFit(name string, a *PortableAddress) map[platform.Name]
 	return on
 }
 
-func (b *builder) dataFit(d *PortableData) map[platform.Name]Fit {
+func (b *builder) dataFit(kind string, d *PortableData) map[platform.Name]Fit {
 	for _, r := range d.ReadBy {
 		if strings.HasSuffix(r, ", as files") {
-			return only(fmt.Sprintf("%s reads it as files, which a container service does not take for now: give its keys as variables", strings.TrimSuffix(r, ", as files")))
+			on := only(fmt.Sprintf("%s reads it as files, which a container service does not take for now: give its keys as variables", strings.TrimSuffix(r, ", as files")))
+			if kind == "Secret" {
+				// Cloud Run mounts a Secret's keys as files, each a secret
+				// of its own (workloadFit says where it cannot).
+				on[platform.CloudRun] = Fit{Runs: true}
+			}
+			return on
 		}
 	}
 	return runs()
@@ -915,9 +962,25 @@ func (b *builder) volumeFit(v *PortableVolume) map[platform.Name]Fit {
 	return on
 }
 
-// cloudRunNotes say what each claim becomes on Cloud Run.
+// cloudRunNotes say what each claim becomes on Cloud Run, and where each
+// Secret file hides what the image has.
 func (b *builder) cloudRunNotes() []string {
 	var notes []string
+	for _, o := range b.p.Objects {
+		if o.Workload == nil || !o.On[platform.CloudRun].Runs {
+			continue
+		}
+		for _, c := range o.Workload.Containers {
+			for _, m := range c.Mounts {
+				if !strings.HasPrefix(m.Source, "Secret ") {
+					continue
+				}
+				for _, f := range m.Files {
+					notes = append(notes, fmt.Sprintf("%s, container %s: key %s of %s is the file %s; on Cloud Run %s holds that file alone, and what the image has there is hidden", o, c.Name, f.Key, m.Source, f.Path, path.Dir(f.Path)))
+				}
+			}
+		}
+	}
 	for _, o := range b.p.Objects {
 		v := o.Volume
 		if v == nil || !o.On[platform.CloudRun].Runs {

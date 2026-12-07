@@ -34,6 +34,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"path"
 	"regexp"
 	"slices"
 	"sort"
@@ -716,9 +717,29 @@ func (t *translation) mountsOf(owner string, c chart.PortableContainer) []mount 
 			out = append(out, mount{volume: cloudName(name, resourceNameLimit), path: m.Path})
 		case "emptyDir":
 			out = append(out, mount{volume: fmt.Sprintf("scratch-%d", i), path: m.Path})
+		case "Secret":
+			// Each key is a secret of its own, mounted in the directory of
+			// its file, which holds that file alone.
+			if len(m.Files) == 0 {
+				t.problem("%s, container %s mounts every key of Secret %s, and Cloud Run mounts each key on its own: name the keys it reads", owner, c.Name, name)
+				continue
+			}
+			for _, f := range m.Files {
+				out = append(out, mount{volume: secretVolume(t.secret(name, f.Key)), path: path.Dir(f.Path)})
+			}
 		default:
 			t.problem("%s, container %s mounts %s, which Cloud Run has no volume for", owner, c.Name, m.Source)
 		}
 	}
+	seen := map[string]bool{}
+	for _, m := range out {
+		if seen[m.path] {
+			t.problem("%s, container %s mounts two volumes in %s, and Cloud Run mounts one in a directory", owner, c.Name, m.path)
+		}
+		seen[m.path] = true
+	}
 	return out
 }
+
+// secretVolume is the name of the volume that mounts one secret as a file.
+func secretVolume(id string) string { return "file-" + hash(id)[:12] }

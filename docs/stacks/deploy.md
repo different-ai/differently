@@ -974,6 +974,8 @@ What each rendered object becomes:
 | A claim one pod writes | A Filestore basic HDD share over NFS (1 TiB at the least), backed up daily by Backup and DR and kept `storage.backupDays` days. Never a Cloud Storage bucket: it has no file locks, so nothing like SQLite may keep its files there. A claim larger than 63.9 TiB is refused. |
 | A ReadWriteMany claim several pods share | A Cloud Storage bucket, mounted with Cloud Storage FUSE. |
 | CPU and memory | The chart's limits, or its requests without them, rounded up to a pair Cloud Run takes (at least 512 MiB; 1, 2, 4, 6 or 8 CPU). More than 8 CPU or 32 GiB is refused. |
+| A Secret key mounted as a file, such as a need's certificate authority | A secret volume: the key's secret, at the version written, mounted in the file's directory. That directory holds the file alone, so what the image has there is hidden. A Secret mounted whole, two files in one directory and a file in `/dev`, `/proc` or `/sys` are refused. |
+| Every image | Its digest, as the registry gave it when the stack was read ([images by digest](#images-by-digest)): never a tag. |
 | Readiness, startup and liveness probes | Startup and liveness probes. A readiness probe is the startup probe when the chart gives none, with four minutes to pass. An exec probe, and a TCP liveness probe, become notes; an HTTPS probe is refused, because Cloud Run sends plain HTTP to a container. |
 
 `diff` shows what the chart changes, as on a cluster, then what OpenTofu or
@@ -993,6 +995,10 @@ Terraform would create, change or destroy in the project. `apply` then:
 5. prints the DNS record each host needs: the certificate is issued once they
    point at the load balancer's address. `apply` does not wait for it.
 
+The old revision serves until the new one is ready, so a rollout on Cloud
+Run needs no [downtime](#downtime) of its own; a migration that is not
+rolling and a move from another platform still do.
+
 The state is in the target's bucket, under `stacks/STACK/cloud-run`, with a
 record of the values the release was given, the keys generated in each
 Secret and the secret versions the services read. Nothing in it is a
@@ -1010,21 +1016,23 @@ Not built on Cloud Run yet:
 - `egress`, `updates` and a version range keep a stack on a cluster; with
   `runsOn: cloud-run` they are refused.
 - A `container` need: give it `provider: managed`, or `existing:`.
-- A ConfigMap or a Secret mounted as files. OpenWork's chart mounts its
-  trust bundle from its Secret, so it stays off Cloud Run until this is built.
+- A ConfigMap mounted as files.
 - The stack identity of a stack with no managed need: its needs make it, and
   until they do for every stack, `apply` fails when a service would run as an
   account that does not exist.
-- Deploying images by digest, and saying in `diff` when an update needs
-  downtime: both come from the image and downtime checks, which are not
-  merged yet.
 
 Checked without Google Cloud: the recipes of `examples/stacks/notes`,
 `test/stacks/hello` and `test/stacks/platforms` are golden files that
 `make infra-validate` validates with OpenTofu and Terraform, and tests with a
 fake `gcloud` and OpenTofu prove the order above, a failed migration leaving
-the old revision serving, values written from files, health, rollback and
-remove. No Google Cloud project was used: nothing here was applied to one.
+the old revision serving, values written from files, images deployed by
+digest, health, rollback and remove. OpenWork's chart, at the commit
+`examples/stacks/openwork/stack.yaml` was written against, translates with
+every part on: its five services, its trust bundle as a secret volume and its
+hosts on one load balancer (`TestOpenWorkPublishedChart`, given the chart's
+folder; the published chart needs a sign-in to GHCR, so the test skips
+without one). No Google Cloud project was used: nothing here was applied to
+one.
 
 ## What is not built
 

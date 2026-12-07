@@ -2,6 +2,7 @@ package cloudrun
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -459,6 +460,40 @@ func TestAnImageWithoutADigestIsRefused(t *testing.T) {
 	if _, err := Translate(p, settings("app")); err == nil || !strings.Contains(err.Error(), "image ghcr.io/example/api:1.0.0 has no digest") {
 		t.Fatalf("translated an image by its tag: %v", err)
 	}
+}
+
+// A need's certificate authority, mounted from the stack's Secret as a
+// file, is a secret volume on Cloud Run: the key's secret at the version
+// written, in the file's directory.
+func TestSecretFilesAreSecretVolumes(t *testing.T) {
+	ca := deployment("api", `          volumeMounts: [{name: ca, mountPath: /etc/app/ca}]
+`, `      volumes: [{name: ca, secret: {secretName: app, items: [{key: CA_CERTIFICATE, path: ca-bundle.pem}]}}]
+`)
+	p := fromYAML(t, ca)
+	s := settings("app")
+	id := SecretID("app", "app", "CA_CERTIFICATE")
+	s.SecretVersions = map[string]string{id: "3"}
+	r, err := Translate(p, pinned(t, p, s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := block(string(r.Main), `resource "google_cloud_run_v2_service" "app_api"`)
+	vol := secretVolume(id)
+	for _, want := range []string{
+		`secret = google_secret_manager_secret.key["` + id + `"].secret_id`,
+		`path    = "ca-bundle.pem"`, `version = "3"`,
+		`name       = "` + vol + `"`, `mount_path = "/etc/app/ca"`,
+	} {
+		if !strings.Contains(api, want) {
+			t.Errorf("the service lacks %s:\n%s", want, api)
+		}
+	}
+	if !slices.ContainsFunc(r.Secrets, func(sec Secret) bool { return sec.ID == id && sec.Secret == "app" && sec.Key == "CA_CERTIFICATE" }) {
+		t.Errorf("the key's secret is not made: %+v", r.Secrets)
+	}
+	refused(t, deployment("api", `          volumeMounts: [{name: ca, mountPath: /etc/app}]
+`, `      volumes: [{name: ca, secret: {secretName: app}}]
+`), "mounts every key of Secret app")
 }
 
 // block is the HCL block that starts with header, to its closing brace.
