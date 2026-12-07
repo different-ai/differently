@@ -114,6 +114,7 @@ func init() {
 		},
 		registrations: []string{"Microsoft.DBforMySQL", "Microsoft.KeyVault", "Microsoft.Network"},
 		render:        renderMySQLAzure,
+		updater:       func(c renderContext) *grant { return flexibleServerGrant(c, "Microsoft.DBforMySQL") },
 		connection: func(out map[string]any) (Connection, error) {
 			host, _ := out["host"].(string)
 			vault, _ := out["vault"].(string)

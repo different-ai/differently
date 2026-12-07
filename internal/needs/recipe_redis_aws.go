@@ -107,7 +107,8 @@ func init() {
 			"aws":    {"hashicorp/aws", awsProvider},
 			"random": {"hashicorp/random", randomProvider},
 		},
-		render: renderRedisAWS,
+		render:  renderRedisAWS,
+		updater: elastiCacheGrant,
 		connection: func(out map[string]any) (Connection, error) {
 			host, _ := out["host"].(string)
 			arn, _ := out["password_secret_arn"].(string)
@@ -240,4 +241,21 @@ func renderRedisAWS(w *hcl, c renderContext) {
 	w.raw(w.indent() + "  password_secret_arn = aws_secretsmanager_secret." + c.role + ".arn\n")
 	w.raw(w.indent() + "}\n")
 	w.close()
+}
+
+// elastiCacheGrant is the cache's: read the password the recipe keeps in
+// Secrets Manager. The name is a prefix with Terraform's suffix after it, so
+// the secret must also carry the stack's own tags.
+func elastiCacheGrant(c renderContext) *grant {
+	return &grant{
+		does: "read its password",
+		aws: []AWSStatement{{
+			Sid: sid(c.role, "Password"), Effect: "Allow", Action: []string{"secretsmanager:GetSecretValue"},
+			Resource: []string{awsARN(c.req, "secretsmanager", "secret:"+c.name+"-*")},
+			Condition: map[string]map[string]string{"StringEquals": {
+				"secretsmanager:ResourceTag/differently-installation": c.req.Installation,
+				"secretsmanager:ResourceTag/differently-stack":        c.req.Stack,
+			}},
+		}},
+	}
 }

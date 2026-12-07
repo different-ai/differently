@@ -98,6 +98,9 @@ type Request struct {
 	Target       Target
 	Network      Network
 	Needs        map[string]Need // keyed by role: database, cache
+	// Updater is the stack's updater in its cluster, when it gets a cloud
+	// identity (PlanUpdater). It is no part of the needs' own files.
+	Updater *Updater
 }
 
 // Engine renders, plans and applies the needs of a stack. The zero value
@@ -114,6 +117,10 @@ type Engine struct {
 	// Progress receives the tool's own output while it works. It never
 	// carries a secret: no recipe output is one.
 	Progress io.Writer
+	// InCluster is the stack's updater in its cluster: it plans, applies and
+	// creates nothing, reads the needs' outputs from their state object with
+	// the cloud's CLI, and takes the cluster's workload identity (updater.go).
+	InCluster bool
 }
 
 // Refusal is an error a person can act on: what was refused and the one

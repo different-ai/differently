@@ -107,6 +107,7 @@ func init() {
 		},
 		providers: map[string]providerPin{"aws": {"hashicorp/aws", awsProvider}},
 		render:    renderMySQLAWS,
+		updater:   rdsGrant,
 		connection: func(out map[string]any) (Connection, error) {
 			host, _ := out["host"].(string)
 			arn, _ := out["password_secret_arn"].(string)

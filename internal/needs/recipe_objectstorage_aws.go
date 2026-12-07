@@ -84,6 +84,7 @@ func init() {
 		},
 		providers: map[string]providerPin{"aws": {"hashicorp/aws", awsProvider}},
 		render:    renderObjectStorageAWS,
+		updater:   bucketGrant,
 		connection: func(out map[string]any) (Connection, error) {
 			bucket, _ := out["bucket"].(string)
 			region, _ := out["region"].(string)
@@ -282,6 +283,9 @@ func (e *Engine) AccessKeys(ctx context.Context, req Request, user string) ([]st
 // secret key is returned and nothing else: it is in no argument, and not
 // written to the cache, to Progress or into an error.
 func (e *Engine) NewAccessKey(ctx context.Context, req Request, user string) (id, secret string, err error) {
+	if e.InCluster {
+		return "", "", refuse("Run `differently apply`: it makes a new one.", "The access key of %s is not in the stack's Secret, and the updater in the cluster makes none.", user)
+	}
 	stdout, stderr, err := e.cli(ctx, req, "aws", "iam", "list-access-keys", "--user-name", user, "--output", "json")
 	if err != nil {
 		return "", "", awsProblem(req, string(stderr), err)
@@ -312,4 +316,15 @@ func (e *Engine) NewAccessKey(ctx context.Context, req Request, user string) (id
 		return "", "", fmt.Errorf("aws iam create-access-key did not return a key for user %s", user)
 	}
 	return made.AccessKey.AccessKeyId, made.AccessKey.SecretAccessKey, nil
+}
+
+// bucketGrant is the bucket's: see whether the access key in the stack's
+// Secret is still the user's. Making a new one is left to a person's apply.
+func bucketGrant(c renderContext) *grant {
+	user := awsBucketUser(c.req, c.role)
+	return &grant{
+		does: "list its user's access keys",
+		aws: []AWSStatement{allow(sid(c.role, "AccessKeys"), []string{"iam:ListAccessKeys"},
+			fmt.Sprintf("arn:%s:iam::%s:user/%s", awsPartition(c.req.Target.Location), c.req.Target.Account, user))},
+	}
 }

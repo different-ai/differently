@@ -64,6 +64,16 @@ func fakeTool(dir, name string, args []string) int {
 	}
 	if name == "az" {
 		switch sub {
+		case "storage-blob-exists":
+			b, _ := read("blob-exists")
+			fmt.Println(string(b))
+		case "storage-blob-download":
+			b, _ := read("state.json")
+			for i, a := range args {
+				if a == "--file" {
+					os.WriteFile(args[i+1], b, 0o600)
+				}
+			}
 		case "keyvault-secret-show", "redisenterprise-database-list-keys":
 			b, _ := read("secret")
 			fmt.Println(string(b))
@@ -97,6 +107,11 @@ func fakeTool(dir, name string, args []string) int {
 			fmt.Println("ya29.fake-access-token")
 			return 0
 		}
+		if strings.HasPrefix(sub, "storage-cat-") {
+			b, _ := read("state.json")
+			os.Stdout.Write(b)
+			return 0
+		}
 		if sub == "secrets-versions-access" || strings.Contains(sub, "memorystore-instances") {
 			b, _ := read("secret")
 			fmt.Println(string(b))
@@ -113,6 +128,9 @@ func fakeTool(dir, name string, args []string) int {
 		case "secretsmanager-get-secret-value":
 			b, _ := read("secret")
 			fmt.Println(string(b))
+		case "s3-cp":
+			b, _ := read("state.json")
+			os.Stdout.Write(b)
 		case "s3api-create-bucket":
 			os.WriteFile(filepath.Join(dir, "bucket"), nil, 0o644)
 		case "iam-list-access-keys":
@@ -932,16 +950,39 @@ func validateWith(t *testing.T, tool ToolInfo) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, args := range [][]string{
-			{"fmt", "-check", "-diff"},
-			{"init", "-backend=false", "-input=false", "-no-color"},
-			{"validate", "-no-color"},
-		} {
-			cmd := exec.Command(tool.Name, args...)
-			cmd.Dir = dir
-			if out, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("%s: %s %s: %v\n%s", profile, tool.Name, strings.Join(args, " "), err, out)
-			}
+		validateDir(t, tool, profile, dir)
+	}
+	// The updater's identity on each cloud, with every need that has a
+	// grant, and the configuration that removes it.
+	aws := withUpdater(request())
+	aws.Needs["cache"] = Need{Type: "redis"}
+	aws.Needs["files"] = Need{Type: ObjectStorage}
+	azure := withUpdater(azureRequest())
+	azure.Needs["cache"] = Need{Type: "redis"}
+	removed := request()
+	for name, req := range map[string]Request{"aws updater": aws, "gcp updater": withUpdater(gcpRequest()), "azure updater": azure, "aws updater removed": removed} {
+		if !strings.Contains(name, only) {
+			continue
+		}
+		dir, _, err := (&Engine{CacheDir: t.TempDir()}).RenderUpdater(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		validateDir(t, tool, name, dir)
+	}
+}
+
+func validateDir(t *testing.T, tool ToolInfo, name, dir string) {
+	t.Helper()
+	for _, args := range [][]string{
+		{"fmt", "-check", "-diff"},
+		{"init", "-backend=false", "-input=false", "-no-color"},
+		{"validate", "-no-color"},
+	} {
+		cmd := exec.Command(tool.Name, args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s: %s %s: %v\n%s", name, tool.Name, strings.Join(args, " "), err, out)
 		}
 	}
 }
