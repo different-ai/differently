@@ -470,10 +470,12 @@ adds is everything a chart cannot say: where the database comes from, who
 writes the Secret, and what has to happen before the upgrade.
 
 **Terraform or OpenTofu modules** are the better choice when the
-application should run without Kubernetes, as OpenWork's ECS, Cloud Run and
-Container Apps modules do, or when the customer's platform team wants
-every resource in their own Terraform. The cost is the one in
-[the problem](#the-problem): the application is described once per cloud.
+customer's platform team wants every resource in their own Terraform. The
+cost is the one in [the problem](#the-problem): the application is
+described once per cloud, as OpenWork's ECS, Cloud Run and Container Apps
+modules describe it. Differently runs a chart on those same services
+without a second description ([where a stack runs](platforms.md)), so
+avoiding Kubernetes is no longer a reason to write one module per cloud.
 OpenWork's `openwork-self-host` module shows the other route, a module that
 wraps the chart with a `helm_release`; its README says the keys it
 generates are stored in Terraform state and asks for an encrypted remote
@@ -618,25 +620,31 @@ closes a door on purpose.
    recipe is refused and never quietly replaced with a container.
 6. **One file is the source of truth.** The console writes the file; the
    file does not follow the console.
-7. **Kubernetes only.** The application runs on a cluster on every cloud,
-   which is what lets one chart be the whole description.
+7. **One chart, any platform.** The application runs on the target's
+   Kubernetes cluster, or, with no cluster, on the cloud's container
+   service: ECS on Fargate, Cloud Run or Container Apps. The chart is still
+   the whole description: Differently renders it and turns what it renders
+   into the platform's resources ([where a stack runs](platforms.md)). A
+   chart that needs what only Kubernetes has, such as an operator, runs only
+   on a cluster, and `differently chart check` says so.
 
 ### What Differently deliberately does not do
 
-- **Run an application without a cluster.** No ECS, Cloud Run or Container
-  Apps. A customer who will not run Kubernetes is better served by modules
-  like OpenWork's per-cloud ones.
 - **Replace the chart.** Differently has no workload format of its own, and
-  does not turn a Compose file into Kubernetes resources.
+  does not turn a Compose file into Kubernetes resources. On a container
+  service it translates the chart's own rendered objects, and refuses the
+  ones the platform has no equivalent for rather than imitating
+  Kubernetes.
 - **Run the author's code** at check, diff or apply time, beyond what the
-  chart's own containers do on the cluster.
+  chart's own containers do where the stack runs.
 - **Bundle Terraform, OpenTofu or Helm.** It checks for them and shows the
   official install command.
 - **Roll data back.** It takes the snapshot and names it.
 - **Create DNS records**, or move data between clouds.
 - **Keep a controller in the cluster that reconciles the application.**
   `apply` is a command that runs and ends. What it leaves behind is a Helm
-  release, a Secret and Terraform state.
+  release, a Secret and Terraform state on a cluster, and Terraform state
+  and the cloud's secrets on a container service.
 
 ## Status
 
@@ -679,6 +687,7 @@ cluster, has ever been run.
 | Removing a stack | Not built: taking it out of the file removes nothing | |
 | `secret:` references for a stack's secrets; External Secrets Operator | Not built | |
 | One command for the cluster and the application | Not built: `cloud apply`, then `apply` | |
+| An application on ECS, Cloud Run or Container Apps, with no cluster | Designed ([where a stack runs](platforms.md)); not built | |
 | A managed need created on a real cloud | **Not run** | |
 | OpenWork deployed this way | **Not run.** Its published chart and images are private, and it ships no `stack.yaml`. | |
 

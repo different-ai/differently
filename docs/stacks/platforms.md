@@ -1,0 +1,370 @@
+# Where a stack runs: a cluster or the cloud's container service
+
+| | |
+|---|---|
+| Status | **A design, nothing built.** Written on 2026-12-07 to settle how an application deployed from its chart runs without Kubernetes. Each piece below says which pull request will build it. [The status table](#status) is kept current as they merge. |
+| Checked on | Nothing yet. The translations below come from each cloud's documentation and from OpenWork's own modules for ECS, Cloud Run and Container Apps (its `dev` branch, read on 2026-12-07). |
+
+Until now a stack ran on a Kubernetes cluster, and only there. That made
+one chart the whole description of an application, but it also meant a
+customer who would not run Kubernetes could not use stacks at all. This
+page changes that. A stack can run on any of four **platforms**:
+
+| Platform | `runsOn` | Cloud |
+|---|---|---|
+| The target's Kubernetes cluster (EKS, GKE, AKS, or one named by `context`) | `cluster` | any |
+| Amazon ECS on AWS Fargate | `ecs` | AWS |
+| Google Cloud Run | `cloud-run` | Google Cloud |
+| Azure Container Apps | `container-apps` | Azure |
+
+The chart stays the only description of the application. Differently
+renders it with `helm template`, which needs no cluster, and turns what it
+renders into the platform's own resources. The author ships nothing new.
+
+## What does not change
+
+- **The input.** A Helm chart and its `stack.yaml`, checked against [the
+  chart contract](chart-contract.md). There is no second workload format
+  and no cloud-neutral section in `stack.yaml`.
+- **Needs.** MySQL, PostgreSQL, Redis, a bucket, `existing`, `sandboxes`,
+  and Cloudflare or Vercel functions are met the same way on every
+  platform. They are cloud services or keys, not Kubernetes features.
+- **How cloud resources are made.** Terraform or OpenTofu, from a recipe
+  Differently ships, with the state in the target's own bucket and the plan
+  shown by `differently diff`. A platform's resources are one more recipe
+  beside the needs' recipes.
+- **Secrets.** References in the setup file, and values that never reach a
+  command's arguments, a file, a line of output or Terraform state.
+- **Updates.** The same range, feed, window and checks
+  ([automatic updates](updates.md)).
+- **Fail closed.** A chart object Differently cannot translate for a
+  platform is refused with the reason, never dropped.
+
+## What the customer writes
+
+Nothing, in the usual case. A stack runs on its target's cluster when the
+target has one and on the cloud's container service when it does not:
+
+```yaml
+targets:
+  aws-prod: {cloud: aws, account: "123456789012", location: us-east-1}
+
+stacks:
+  openwork:
+    release: oci://ghcr.io/different-ai/charts/openwork-ee
+    version: ^0.18.0
+    target: aws-prod
+    profile: small
+```
+
+`runsOn` chooses for them:
+
+```yaml
+stacks:
+  openwork:
+    target: aws-prod
+    runsOn: ecs        # or cluster; cloud-run and container-apps on their own clouds
+```
+
+**How the platform is chosen when `runsOn` is left out**, in this order:
+
+1. The stack names a kubectl `context`: `cluster`.
+2. The installation runs OpenSandbox (`runtime.opensandbox`), so every
+   target has a cluster: `cluster`.
+3. Another stack on the same target says `runsOn: cluster`, or its chart
+   can only run on Kubernetes: `cluster`.
+4. Otherwise the target's cloud's container service.
+
+A target gets a cluster from `differently cloud apply` only when rule 1, 2
+or 3 needs one. A target with none gets the state bucket and, unless the
+customer names a network of their own, a network for the stacks and their
+needs.
+
+`differently diff` says which platform each stack runs on and which rule
+chose it. Changing the platform of a deployed stack is a new deployment,
+shown as such: the old one is removed only after the new one is healthy,
+and its data stays in the managed needs, which do not move.
+
+`differently discover` says, for each signed-in account, which of the
+container services it may use: the API is on, and the identity may create
+what the recipe creates.
+
+## What a chart may contain
+
+`differently chart check` reports, for each platform, whether the chart can
+run there and why not. A chart that uses only the objects below runs on
+every platform. OpenWork's chart, at every part, renders only these: four
+Deployments, four Services, two Ingresses, three CronJobs, the migration
+Job, a ConfigMap, the stack's Secret and one PersistentVolumeClaim.
+
+| In the rendered chart | ECS on Fargate | Cloud Run | Container Apps |
+|---|---|---|---|
+| Deployment | An ECS service and its task definition | A Cloud Run service | A container app |
+| Service (ClusterIP) | A Service Connect name in the stack's namespace | The Cloud Run service's own internal address; see [names](#how-services-find-each-other) | The app's name inside the environment |
+| Ingress, or the chart's ingress values | A rule on the stack's Application Load Balancer, with an ACM certificate | A URL map entry on an external Application Load Balancer, with a Google-managed certificate | The app's external ingress, with a managed certificate |
+| The migration Job (`pre-install,pre-upgrade` hook) | A one-off ECS task, run and waited for before the services change | A Cloud Run job, executed and waited for | A Container Apps job with a manual trigger, started and waited for |
+| CronJob | An EventBridge Scheduler schedule that runs an ECS task | A Cloud Run job started by Cloud Scheduler | A Container Apps job with a schedule trigger |
+| ConfigMap, as variables or files | Variables in the task definition; files are refused for now | Variables; files are refused for now | Variables; files are refused for now |
+| The stack's Secret and the parts' Secrets | Secrets Manager, read by the task | Secret Manager, read by the service | Container Apps secrets that refer to Key Vault |
+| Readiness, liveness and startup probes | The load balancer's health check for a public service; a container health check for the others | Startup and liveness probes | Readiness, liveness and startup probes |
+| CPU and memory requests | The task size, rounded up to a Fargate size | The service's CPU and memory | The app's CPU and memory, rounded up to an allowed pair |
+| `replicas` | The service's desired count | Minimum instances | Minimum replicas |
+| One PersistentVolumeClaim, ReadWriteMany or used by one pod | EFS | Cloud Storage through its volume mount, or Filestore over NFS | Azure Files |
+| Image pull Secret | Registry credentials in Secrets Manager | An Artifact Registry remote repository in front of the registry | Registry credentials on the app |
+
+**What stays on a cluster.** Anything else makes the chart cluster-only,
+and `chart check` names the object: StatefulSet, DaemonSet, a custom
+resource or its definition, a NetworkPolicy the chart ships itself, a
+Role or RoleBinding the application uses to call the Kubernetes API, a
+`hostPath` or block volume, a sidecar that shares a pod's network with
+another container beyond what the platform allows, and an init container
+that must finish before the main one on a platform that cannot order them.
+Differently does not imitate Kubernetes where the platform has no
+equivalent.
+
+## How one deployment works on a container service
+
+`differently apply` keeps its order. The steps that differ from a cluster
+are in bold:
+
+1. Read the stack, the chart and the installed version, and check the
+   update is allowed, as today.
+2. Snapshot each managed database before an update, as today.
+3. Create or update the needs.
+4. **Write the stack's secrets to the cloud's secret store**, through the
+   cloud's CLI on its standard input. Terraform creates each secret's
+   container but never holds a value.
+5. **Plan and apply the platform's recipe**: the network if it is
+   Differently's, the load balancer or environment, an identity for the
+   tasks, the job definitions with the new images, and the scheduled jobs.
+   Services keep their current version.
+6. **Run the migration** as the platform's one-off job and wait for it.
+   If it fails, stop: the services still run the old version, which is
+   what a failed `pre-upgrade` hook leaves on a cluster. Differently starts
+   the job through the cloud's CLI between two Terraform applies, the way
+   Helm runs a hook between its steps. Terraform alone cannot run a job and
+   wait for it: OpenWork's modules need a Lambda function on AWS, a job
+   execution token on Google Cloud and a polling script on Azure to make it
+   wait.
+7. **Move the services to the new version** and wait until each one is
+   healthy. The platform's own deployment safety holds the old version
+   until then.
+8. **Record the version** in the recipe's outputs, in the target's bucket.
+   `diff` and the updater read it from there, as they read a Helm release
+   today.
+
+Removing a stack destroys what the platform recipe made. The needs follow
+the rules they follow today.
+
+## How services find each other
+
+Charts name each other by their Service, such as
+`http://den-api:8788`.
+
+- **ECS:** each Service becomes a Service Connect name in a namespace of the
+  stack's own, so the same address works unchanged, short name included.
+  That matters: OpenWork's Den accepts plain HTTP only to a one-word host
+  name, which is why OpenWork's ECS module reaches its runner through
+  Service Connect.
+- **Container Apps:** apps in one environment reach each other by name
+  over the environment's internal network. Differently names each app
+  after its Service, and uses the Service's target port. One thing is left
+  for the Container Apps pull request to settle: Container Apps redirects
+  plain HTTP to HTTPS unless an app's ingress allows it, and OpenWork's
+  module avoids the question by calling the other app's public default
+  address. The answer must keep the chart's address unchanged and the
+  public address HTTPS-only.
+- **Cloud Run** has no names between services: each service has an address
+  of its own. Differently rewrites every value in the rendered chart that is
+  an address of one of its Services (`scheme://NAME:PORT`,
+  `NAME.NAMESPACE`, `NAME.NAMESPACE.svc.cluster.local`) to that service's
+  internal HTTPS address, drops the port, and keeps those services' ingress
+  internal, with calls between them going through the stack's network. A
+  value that mentions a Service in any other form makes the chart unable to
+  run on Cloud Run, and `chart check` names the value. OpenWork's Cloud Run
+  module uses each service's public address instead.
+
+## Secrets
+
+The stack's Secret and each part's Secret keep their keys. Where they live:
+
+| | Where | How a container reads one key |
+|---|---|---|
+| ECS | One Secrets Manager secret per Kubernetes Secret, its keys in a JSON object | `valueFrom` with the secret's ARN and the key |
+| Cloud Run | One Secret Manager secret per key, named `STACK-SECRET-KEY` | A variable that refers to the version Differently wrote |
+| Container Apps | The app's own secrets, or Key Vault references when the target names a vault | A variable from the app's secret |
+
+A value reaches the store without passing through Terraform state or a
+command's arguments: through the cloud's CLI on its standard input, or
+through a write-only Terraform argument, which is how OpenWork's modules
+write theirs. Each platform's pull request says which it uses.
+Generated values, such as a database password, are made by Differently and
+written to the store, as they are written to a Kubernetes Secret today.
+A generated value that is lost is reported, never quietly made again.
+
+## The network
+
+A stack on a container service, and its needs, share one network:
+
+- **The customer's**, when the target names one
+  ([an existing network](../guides/infrastructure-file.md)). Differently
+  never changes it. Each platform needs something of it, checked before
+  anything is created:
+  - ECS: private subnets in at least two zones, with outbound access or
+    endpoints for ECR, Secrets Manager and CloudWatch Logs.
+  - Cloud Run: a subnet for Direct VPC egress, with Private Google Access.
+  - Container Apps: a subnet of at least /27 delegated to
+    `Microsoft.App/environments`, for an environment with workload
+    profiles.
+- **Differently's own** otherwise, one per target, made by the platform
+  recipe.
+
+The needs read the network from the platform recipe's outputs, as they
+read the cluster's today.
+
+## Public addresses and certificates
+
+The `addresses` in `stack.yaml` and the stack's inputs give the names, as
+on a cluster. The certificate is the cloud's managed one: ACM on AWS, a
+Google-managed certificate, a Container Apps managed certificate. Each needs
+the name to point at the load balancer or the app, and some need a
+validation record first. Differently does not create DNS records: it
+prints the records to create and waits for the certificate.
+
+## Private images
+
+OpenWork's images are on ghcr.io and private.
+
+- ECS and Container Apps pull them with the registry's credentials, kept in
+  the secret store.
+- Cloud Run pulls only from Artifact Registry and Docker Hub. Differently
+  creates an Artifact Registry remote repository in front of the registry,
+  with the registry's credentials in Secret Manager as its upstream
+  credentials, and rewrites the image addresses to it. Images stay pinned
+  by digest.
+
+## Health, rollback and status
+
+- **Readiness** comes from the chart's probes. On ECS a service without a
+  public address has no load balancer to check it, so the probe becomes a
+  container health check, which needs a program in the image to run. When
+  the probe is an HTTP request and the chart declares no command, `chart
+  check` warns, and readiness on ECS falls back to the task staying up.
+- **Rollback.** ECS stops a failing deployment with the deployment circuit
+  breaker. Cloud Run and Container Apps keep sending traffic to the previous
+  revision until the new one is ready. Going back to the previous version
+  follows the rule the updater already has on a cluster: only when the
+  chart says its migration can be undone, because otherwise the old code
+  would run on a changed database. So the circuit breaker's own rollback
+  is on only for such charts. OpenWork's ECS module turns it off for its
+  API for the same reason.
+- **Status** for `differently console`'s Health tab comes from the
+  platform: ECS service events and running counts, Cloud Run revision
+  conditions, Container Apps revision health.
+
+## Updates
+
+On a cluster the updater is a CronJob. On a container service it is the
+platform's scheduled job running the same `differently update` code:
+
+| | Started by | Runs as |
+|---|---|---|
+| ECS | EventBridge Scheduler | An ECS task with a task role |
+| Cloud Run | Cloud Scheduler | A Cloud Run job with a service account |
+| Container Apps | A schedule trigger | A Container Apps job with a managed identity |
+
+Its identity may change only that stack's resources, its needs and its
+state, under the rules the in-cluster updater's identity follows. That
+lets it update an application that uses a managed database, including the
+snapshot before an update. `updates.runner` names where it runs, and the
+in-cluster runner's name changes to fit both.
+
+## Trials
+
+A trial (`profile: evaluation`) on a cluster runs its database and cache as
+containers with a small disk. A container service is no place for a
+database: instances come and go, and disks do not stay. On a container
+service a trial's needs use the smallest tier of each managed recipe
+instead. A need with `provider: container` on a container service is
+refused with that reason.
+
+## Sandboxes
+
+The `sandboxes` need is a project and a key on this installation, and
+works on every platform. Where the sandboxes run is the installation's
+pools, not the stack's platform. OpenSandbox, the private sandbox runtime,
+runs on a cluster. With no cluster, the installation's other pools serve
+the stack: Daytona, Freestyle, or a VM or Docker host pool. The console
+says plainly when none of them is in the customer's own cloud.
+
+## Outbound traffic
+
+`egress` on a cluster is a NetworkPolicy. On a container service it is the
+platform's own control: security group rules on ECS, firewall rules on the
+network that Cloud Run's egress uses, and the subnet's network security
+group on Container Apps. Until each is built, `egress` on that platform is
+refused rather than ignored.
+
+## What it costs
+
+`differently cloud estimate` and the console's estimate add each platform's
+list prices. A stack on a container service has no nodes to pay for when
+it is idle, but it does pay for the load balancer or environment, the
+always-running instances of its services, and the managed needs. A trial
+of OpenWork at its smallest is expected to cost well under a dollar an
+hour on each cloud. The step for each platform in
+[verification](verification.md) gives the exact list before anything is
+run.
+
+## Compared with OpenWork's own modules
+
+OpenWork maintains a Terraform module for each of these services, written
+by hand from the same images as its chart. Reading them showed what each
+leaves out, and what this design takes from them.
+
+| | OpenWork's modules | A stack on a container service |
+|---|---|---|
+| Where the application is described | Once per cloud, beside the chart | The chart, once |
+| Scheduled jobs (usage audit, GitHub reconcile, inference retention) | Left out on all three clouds | Translated from the chart's CronJobs |
+| Workers and sandboxes | A stub provisioner on Cloud Run and Container Apps; the gateway and automations off on Cloud Run | The `sandboxes` need, the same on every platform |
+| The network | The customer's, given as inputs (none made on AWS) | The customer's when named, otherwise one Differently makes |
+| The database | Made by the module; public IP on Cloud SQL by default | The needs' recipes, private to the stack's network |
+| DNS | Route 53 records on AWS; listed for the customer on the others | Listed for the customer on every cloud |
+
+Taken from them: secret values written with write-only arguments, images
+pinned by digest, an Artifact Registry remote repository in front of ghcr
+on Google Cloud, the database's certificate authority given to the
+application for TLS, Service Connect for one-word names, and the circuit
+breaker's rollback off when a migration cannot be undone.
+
+## Status
+
+| Piece | Pull request | State |
+|---|---|---|
+| This design, and the reversal of "Kubernetes only" | This page | Written |
+| The platform interface, the chart's portable form, `runsOn`, `chart check` per platform, `discover` | Foundation | Not built |
+| ECS on Fargate | ECS | Not built |
+| Cloud Run | Cloud Run | Not built |
+| Container Apps | Container Apps | Not built |
+| Needs on a container service's network, trials on managed tiers, buckets on Google Cloud and Azure | Needs | Not built |
+| The console: where a project runs, estimates, health, practice mode | Console | Not built |
+| The updater as the platform's scheduled job | Updater | Not built |
+| A run on a real account | Verification | Not run on any cloud |
+
+## Sources
+
+- AWS: [Service Connect](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-connect.html),
+  [the deployment circuit breaker](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/deployment-circuit-breaker.html),
+  [secrets as variables](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/secrets-envvar-secrets-manager.html),
+  [EventBridge Scheduler](https://docs.aws.amazon.com/scheduler/latest/UserGuide/what-is-scheduler.html).
+- Google Cloud: [Direct VPC egress](https://cloud.google.com/run/docs/configuring/vpc-direct-vpc),
+  [jobs](https://cloud.google.com/run/docs/create-jobs),
+  [health checks](https://cloud.google.com/run/docs/configuring/healthchecks),
+  [secrets](https://cloud.google.com/run/docs/configuring/services/secrets),
+  [jobs on a schedule](https://cloud.google.com/run/docs/triggering/using-scheduler),
+  [remote repositories](https://cloud.google.com/artifact-registry/docs/repositories/remote-repo).
+- Azure: [apps calling each other](https://learn.microsoft.com/en-us/azure/container-apps/connect-apps),
+  [jobs](https://learn.microsoft.com/en-us/azure/container-apps/jobs),
+  [health probes](https://learn.microsoft.com/en-us/azure/container-apps/health-probes),
+  [secrets](https://learn.microsoft.com/en-us/azure/container-apps/manage-secrets),
+  [virtual networks](https://learn.microsoft.com/en-us/azure/container-apps/custom-virtual-networks).

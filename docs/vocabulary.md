@@ -91,6 +91,7 @@ column appears in the docs, on a screen or in the CLI's help
 | **Server config** | What the server reads when it starts. Generated from the setup file. | A daemon's config file. | setup file |
 | **Target** | One cloud account and location that receives a cluster. | A deployment target. | environment |
 | **Stack** | An application running beside the sandboxes, such as an OpenWork installation: a group of services Differently [deploys from a chart](stacks/deploy.md), watches for health, or both. The local console configures a project’s stack on the project’s **Configuration** tab, and calls it an application. | A Compose or CloudFormation stack. | app, deployment |
+| **Platform** | Where a stack's containers run: its target's Kubernetes cluster, ECS on Fargate, Cloud Run or Container Apps. Being built: `runsOn` will set it ([where a stack runs](stacks/platforms.md)). | A compute platform; GitHub Actions' `runs-on`. | runtime (that isolates a sandbox) |
 | **Chart** | A Helm chart: how an application for a stack is packaged. The [chart contract](stacks/chart-contract.md) is what a chart must do before Differently can deploy it. | Helm chart. | package, bundle |
 | **Description** | `stack.yaml` beside a chart's `Chart.yaml`: what the application needs, which Secret keys it reads and what an update involves. The only file in a chart that is Differently's own. | | manifest, metadata |
 | **Need** | Something an application needs from outside its own containers: a database, a cache. | A Compose `depends_on`; a service binding. | dependency, add-on |
