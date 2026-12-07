@@ -315,8 +315,8 @@ func TestImageDigest(t *testing.T) {
 		t.Fatalf("digest %q %v", got, err)
 	}
 	for image, want := range map[string]string{
-		host + "/acme/updater:odd":       "no sha256 digest",
-		host + "/acme/updater:gone":      "404",
+		host + "/acme/updater:odd":       "not sha256:HEX",
+		host + "/acme/updater:gone":      "is not in its registry",
 		"acme/updater:0.1.0":             "does not name its registry",
 		host + "/acme/updater@" + digest: "already fixed by digest",
 	} {
