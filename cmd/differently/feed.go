@@ -139,29 +139,42 @@ differently feed sign.`,
 		},
 	}
 
-	var key, expires, out string
+	var keyRefs []string
+	var expires, out string
 	sign := &cobra.Command{
 		Use:   "sign FEED",
 		Short: "Sign the feed, for publishing at its address",
 		Long: `Sign the feed with the private key differently feed keygen made. The key is a
 credential reference: env:NAME or file:/path. --expires says how long
-installations trust this copy; sign again before then, even with no new release.`,
+installations trust this copy; sign again before then, even with no new release.
+
+Give --key twice while rotating keys: installations that trust either key
+accept the feed (docs/stacks/updates.md, rotating a key).`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			f, err := readFeedFile(args[0], false)
 			if err != nil {
 				return err
 			}
-			if key == "" || !chart.IsReference(key) || strings.HasPrefix(key, "secret:") {
+			if len(keyRefs) == 0 {
 				return errors.New("--key: give the private key as a credential reference, env:NAME or file:/path")
 			}
-			pemKey, err := config.ParseCredentialRef(key).Resolve()
-			if err != nil {
-				return fmt.Errorf("--key: %w", err)
-			}
-			priv, err := updates.ParsePrivateKey([]byte(pemKey))
-			if err != nil {
-				return err
+			var privs []ed25519.PrivateKey
+			var ids []string
+			for _, key := range keyRefs {
+				if !chart.IsReference(key) || strings.HasPrefix(key, "secret:") {
+					return errors.New("--key: give the private key as a credential reference, env:NAME or file:/path")
+				}
+				pemKey, err := config.ParseCredentialRef(key).Resolve()
+				if err != nil {
+					return fmt.Errorf("--key: %w", err)
+				}
+				priv, err := updates.ParsePrivateKey([]byte(pemKey))
+				if err != nil {
+					return err
+				}
+				privs = append(privs, priv)
+				ids = append(ids, updates.KeyID(priv.Public().(ed25519.PublicKey)))
 			}
 			life, err := parseLife(expires)
 			if err != nil {
@@ -175,7 +188,7 @@ installations trust this copy; sign again before then, even with no new release.
 			if err != nil {
 				return err
 			}
-			env, err := updates.Sign(payload, priv)
+			env, err := updates.Sign(payload, privs...)
 			if err != nil {
 				return err
 			}
@@ -185,12 +198,16 @@ installations trust this copy; sign again before then, even with no new release.
 			if err := os.WriteFile(out, append(env, '\n'), 0o644); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Signed feed number %d, %d releases, valid until %s, by key %s. Publish %s at the feed's address.\n",
-				f.Sequence, len(f.Releases), f.Expires.Format(time.RFC3339), updates.KeyID(priv.Public().(ed25519.PublicKey)), out)
+			by := "key " + ids[0]
+			if len(ids) > 1 {
+				by = "keys " + strings.Join(ids, " and ")
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "Signed feed number %d, %d releases, valid until %s, by %s. Publish %s at the feed's address.\n",
+				f.Sequence, len(f.Releases), f.Expires.Format(time.RFC3339), by, out)
 			return nil
 		},
 	}
-	sign.Flags().StringVar(&key, "key", "", "the private key, env:NAME or file:/path")
+	sign.Flags().StringArrayVar(&keyRefs, "key", nil, "the private key, env:NAME or file:/path (twice while rotating keys)")
 	sign.Flags().StringVar(&expires, "expires", "30d", "how long installations trust this copy, such as 30d or 72h")
 	sign.Flags().StringVar(&out, "out", "", "where to write the signed feed (default: FEED with .signed.json)")
 

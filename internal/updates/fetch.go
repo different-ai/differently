@@ -58,6 +58,18 @@ func Fetch(ctx context.Context, client *http.Client, address string) ([]byte, er
 	if client == nil {
 		client = http.DefaultClient
 	}
+	// A redirect may not leave https: the feed is read where it was said
+	// to be served.
+	c := *client
+	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if req.URL.Scheme != "https" && !(req.URL.Scheme == "http" && loopback(req.URL.Host)) {
+			return fmt.Errorf("the feed %s redirects to %s, which is not https", address, req.URL.Redacted())
+		}
+		if len(via) >= 5 {
+			return fmt.Errorf("the feed %s redirects more than 5 times", address)
+		}
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, FetchTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
@@ -65,7 +77,7 @@ func Fetch(ctx context.Context, client *http.Client, address string) ([]byte, er
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
-	resp, err := client.Do(req)
+	resp, err := c.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("could not read the feed %s: %w", address, err)
 	}
@@ -143,6 +155,76 @@ func ListTags(ctx context.Context, client *http.Client, ref, user, password stri
 		next = nextPage(link, scheme+"://"+host)
 	}
 	return tags, nil
+}
+
+// manifestTypes are the image manifests and indexes a registry may answer
+// with, as the distribution API asks clients to list them.
+var manifestTypes = []string{
+	"application/vnd.oci.image.index.v1+json",
+	"application/vnd.oci.image.manifest.v1+json",
+	"application/vnd.docker.distribution.manifest.list.v2+json",
+	"application/vnd.docker.distribution.manifest.v2+json",
+}
+
+var digestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+// ImageDigest is the digest a registry gives an image's tag now, such as
+// sha256:… for ghcr.io/different-ai/differently-updater:0.1.0. It asks for
+// an anonymous token as ListTags does, and refuses an answer that is not a
+// sha256 digest.
+func ImageDigest(ctx context.Context, client *http.Client, image string) (string, error) {
+	if strings.Contains(image, "@") {
+		return "", fmt.Errorf("%s is already fixed by digest", image)
+	}
+	name, tag := image, "latest"
+	if i := strings.LastIndex(image, ":"); i > strings.LastIndex(image, "/") {
+		name, tag = image[:i], image[i+1:]
+	}
+	host, repo, ok := strings.Cut(name, "/")
+	if !ok || !strings.ContainsAny(host, ".:") && host != "localhost" {
+		return "", fmt.Errorf("%s does not name its registry, such as ghcr.io/owner/image:tag", image)
+	}
+	if client == nil {
+		client = http.DefaultClient
+	}
+	ctx, cancel := context.WithTimeout(ctx, FetchTimeout)
+	defer cancel()
+	scheme := "https"
+	if loopback(host) {
+		scheme = "http"
+	}
+	address := fmt.Sprintf("%s://%s/v2/%s/manifests/%s", scheme, host, repo, tag)
+	auth := ""
+	for try := 0; try < 2; try++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodHead, address, nil)
+		if err != nil {
+			return "", err
+		}
+		req.Header.Set("Accept", strings.Join(manifestTypes, ", "))
+		if auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return "", fmt.Errorf("could not reach the registry %s: %w", host, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusUnauthorized && auth == "" {
+			if auth, err = signIn(ctx, client, resp.Header.Get("WWW-Authenticate"), "", ""); err != nil {
+				return "", fmt.Errorf("%s: %w", host, err)
+			}
+			continue
+		}
+		if resp.StatusCode != http.StatusOK {
+			return "", fmt.Errorf("the registry %s answered %s for %s", host, resp.Status, image)
+		}
+		d := resp.Header.Get("Docker-Content-Digest")
+		if !digestPattern.MatchString(d) {
+			return "", fmt.Errorf("the registry %s gave no sha256 digest for %s", host, image)
+		}
+		return d, nil
+	}
+	return "", fmt.Errorf("the registry %s refused its own token for %s", host, image)
 }
 
 func get(ctx context.Context, client *http.Client, address, auth string) (*http.Response, error) {

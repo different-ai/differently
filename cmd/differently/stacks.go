@@ -75,6 +75,9 @@ type stackWork struct {
 	// versionLine says how a version range was resolved, "" for an exact
 	// version.
 	versionLine string
+	// taggedImages is the chart check's note on images fixed by tag only,
+	// which a feed's signature does not cover; "" when all are by digest.
+	taggedImages string
 }
 
 // stackPin deploys a stack at one version instead of the one its entry
@@ -216,6 +219,11 @@ func readStackAt(ctx context.Context, m *manifest.Manifest, file, name string, s
 		return nil, nil, err
 	}
 	w.chartName, w.chartVersion = report.Chart, report.Version
+	for _, it := range report.Items {
+		if it.Number == 5 && len(it.Notes) > 0 {
+			w.taggedImages = it.Notes[0]
+		}
+	}
 	if !report.Met {
 		again := "differently chart check " + w.chartDir
 		if description != "" {

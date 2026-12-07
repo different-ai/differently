@@ -279,6 +279,8 @@ export function stacksEditor(box, hooks = {}) {
     return `<section class="stack-updates"><h3>Updates</h3>
       <label class="check"><input type="checkbox" data-updates="auto" checked> Keep it up to date</label>
       <p>New versions in <code>${esc(s.version)}</code> are installed in this window: <strong>${esc(up.window)}</strong>.${up.next ? ` It next opens ${esc(up.next)}.` : ""}</p>
+      ${up.breaking ? `<div class="notice">The range <code>${esc(s.version)}</code> also takes <code>${esc(up.breaking)}</code> and later. A <code>^</code> range stops before <code>${esc(up.breaking)}</code> because it may change how the application works; this one installs it without you whenever its chart allows the update.
+        ${s.chart?.version ? `<button type="button" data-act="updates-caret" data-version="^${esc(s.chart.version)}">Keep to ^${esc(s.chart.version)}</button>` : ""}</div>` : ""}
       <p class="tag">${esc(signed)}</p>
       <div class="stack-field"><span>Days</span><span class="stack-updates-days">${weekDays.map((d) => `<label class="check"><input type="checkbox" data-updates-day="${d}" ${(up.days || []).includes(d) ? "checked" : ""}> ${dayNames[d]}</label>`).join("")}</span></div>
       <div class="stack-field"><label for="updates-start-${esc(s.name)}">Starts at</label><span class="stack-updates-inline"><input id="updates-start-${esc(s.name)}" type="time" step="900" data-updates="window.start" value="${esc(up.start)}">
@@ -414,6 +416,7 @@ export function stacksEditor(box, hooks = {}) {
     if (act === "review") doReview(name);
     if (act === "update") write(name, [{ path: ["version"], value: b.dataset.version }], () => doReview(name));
     if (act === "updates-local-zone") write(name, [{ path: ["updates", "window", "timeZone"], value: localZone() }]);
+    if (act === "updates-caret") write(name, [{ path: ["version"], value: b.dataset.version }]);
     if (act === "need-defaults") {
       const role = b.dataset.need;
       const n = find(name).needs.find((x) => x.role === role);

@@ -107,6 +107,21 @@ func TestTheUpdatesSwitchWritesTheUpdatesBlock(t *testing.T) {
 		t.Errorf("the file the page wrote does not load: %v\n%s", err, read(t, file))
 	}
 
+	// A range written by hand that crosses a major version says so; the
+	// switch's own ^ never does.
+	for _, c := range []struct{ version, at, want string }{
+		{"^0.18.46", "0.18.80", ""},
+		{"*", "0.18.80", "0.19.0"},
+		{">=1.4.0", "1.5.0", "2.0.0"},
+		{"0.18.46", "0.18.46", ""},
+	} {
+		entry := consoleStackEntry{Name: "openwork"}
+		entry.Stack.Version, entry.Stack.Release = c.version, "oci://ghcr.io/different-ai/charts/openwork-ee"
+		if got := consoleUpdatesOf(entry, "", c.at).Breaking; got != c.want {
+			t.Errorf("%s at %s: breaking %q, want %q", c.version, c.at, got, c.want)
+		}
+	}
+
 	// A chart from a folder has no switch: updates follow an oci:// release.
 	c, base, _ = stackConsole(t, strings.Replace(stackSetup, "oci://ghcr.io/different-ai/charts/openwork-ee", "./charts/openwork", 1), &sampleStackEngine{})
 	if st, _ := getStacks(t, c, base); st.Stacks[0].Updates != nil {

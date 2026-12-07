@@ -409,11 +409,12 @@ func untarChart(archive []byte, dir string) error {
 		if err != nil {
 			return fmt.Errorf("not a tar archive: %w", err)
 		}
-		clean := filepath.Clean(h.Name)
-		if filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		// A chart's files never need "..": refusing any name with it keeps
+		// every file inside dir.
+		if !filepath.IsLocal(h.Name) || strings.Contains(h.Name, "..") {
 			return fmt.Errorf("the archive names a file outside itself: %s", h.Name)
 		}
-		target := filepath.Join(dir, clean)
+		target := filepath.Join(dir, filepath.Clean(h.Name))
 		switch h.Typeflag {
 		case tar.TypeDir:
 			if err := os.MkdirAll(target, 0o755); err != nil {

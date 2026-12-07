@@ -100,16 +100,19 @@ func ParsePrivateKey(b []byte) (ed25519.PrivateKey, error) {
 	return priv, nil
 }
 
-// Sign wraps a payload in an envelope signed by key.
-func Sign(payload []byte, key ed25519.PrivateKey) ([]byte, error) {
-	pub := key.Public().(ed25519.PublicKey)
-	env := Envelope{
-		PayloadType: PayloadType,
-		Payload:     base64.StdEncoding.EncodeToString(payload),
-		Signatures: []Signature{{
+// Sign wraps a payload in an envelope signed by each key. More than one
+// key is how an author rotates: installations that trust either accept it.
+func Sign(payload []byte, keys ...ed25519.PrivateKey) ([]byte, error) {
+	if len(keys) == 0 {
+		return nil, errors.New("no key to sign with")
+	}
+	env := Envelope{PayloadType: PayloadType, Payload: base64.StdEncoding.EncodeToString(payload)}
+	for _, key := range keys {
+		pub := key.Public().(ed25519.PublicKey)
+		env.Signatures = append(env.Signatures, Signature{
 			KeyID: KeyID(pub),
 			Sig:   base64.StdEncoding.EncodeToString(ed25519.Sign(key, pae(PayloadType, payload))),
-		}},
+		})
 	}
 	return json.MarshalIndent(env, "", "  ")
 }

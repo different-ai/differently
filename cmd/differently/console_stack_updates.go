@@ -34,12 +34,20 @@ type consoleStackUpdates struct {
 	Feed string `json:"feed,omitempty"`
 	// Pinned says the setup file names the keys, not the chart.
 	Pinned bool `json:"pinned,omitempty"`
+	// Breaking is the first version past the chart's that npm's ^ counts
+	// as breaking, when the range takes it; "" when the range stops before.
+	Breaking string `json:"breaking,omitempty"`
 }
 
-func consoleUpdatesOf(e consoleStackEntry, chartFeed string) consoleStackUpdates {
+// consoleUpdatesOf is the page's view of a stack's updates block. at is the
+// version the page read the chart at.
+func consoleUpdatesOf(e consoleStackEntry, chartFeed, at string) consoleStackUpdates {
 	s := e.Stack
 	u := s.Updates
 	out := consoleStackUpdates{Ranged: chart.IsRange(s.Version), Channel: updates.Stable, Runner: chart.RunnerCluster, Feed: chartFeed}
+	if r, err := chart.ParseRange(s.Version); out.Ranged && err == nil && at != "" {
+		out.Breaking = r.Breaking(at)
+	}
 	var w *chart.UpdateWindow
 	if u != nil {
 		out.Auto = u.Auto

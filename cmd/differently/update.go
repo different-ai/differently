@@ -25,7 +25,7 @@ import (
 
 func updateCmd() *cobra.Command {
 	var file, stack string
-	var due, check, inCluster bool
+	var due, check, retry, inCluster bool
 	cmd := &cobra.Command{
 		Use:   "update",
 		Short: "Move stacks to the newest version their range and signed feed allow",
@@ -36,15 +36,19 @@ watched (updates.watch, 5m by default), and rolled back if it does not stay
 ready and its chart says the migration can be undone.
 
 The versions come from the chart's signed update feed when the stack trusts one,
-and else from the registry's tags. A version that asks for something the
-installed one did not (a need, a Secret key you supply) is left for a person.
+and else from the registry's tags. Run by a person, it takes a version that asks
+for something the installed one did not (a need, an input, a Secret key you
+supply), once the setup file gives it; the updater leaves such a version for a
+person.
 
 --due makes it the updater: it acts only on stacks with updates.auto, only inside
 their window, and only from a signed feed. The CronJob that differently apply
 installs in the cluster runs it; anything that runs commands on a schedule can
 run it for stacks with updates.runner: external.
 
---check says what would be updated and changes nothing.
+--check says what would be updated, and what the last update did, and changes
+nothing. --retry tries again a version an earlier update failed on, which is
+otherwise held.
 
 ` + docsBase + `stacks/updates/`,
 		Args: cobra.NoArgs,
@@ -69,7 +73,10 @@ run it for stacks with updates.runner: external.
 			if os.Getenv("DIFFERENTLY_UPDATER") == chart.RunnerCluster {
 				runner = chart.RunnerCluster
 			}
-			o := updateOptions{due: due, check: check, runner: runner, out: cmd.OutOrStdout()}
+			if retry && due {
+				return errors.New("--retry is for a person: the updater never tries a held version again")
+			}
+			o := updateOptions{due: due, check: check, retry: retry, runner: runner, out: cmd.OutOrStdout()}
 			srv := &stackServer{c: cli(), pools: map[string]bool{}, templates: map[string]bool{}}
 			return runUpdates(ctx(), d.manifest, file, stack, srv, o)
 		},
@@ -78,6 +85,7 @@ run it for stacks with updates.runner: external.
 	cmd.Flags().StringVar(&stack, "stack", "", "update only this stack")
 	cmd.Flags().BoolVar(&due, "due", false, "act as the updater: only stacks with updates.auto, inside their window, from a signed feed")
 	cmd.Flags().BoolVar(&check, "check", false, "say what would be updated, and change nothing")
+	cmd.Flags().BoolVar(&retry, "retry", false, "try again a version an earlier update failed on")
 	cmd.Flags().BoolVar(&inCluster, "in-cluster", false, "reach the cluster with the pod's own service account (the updater's CronJob passes it)")
 	_ = cmd.Flags().MarkHidden("in-cluster")
 	return cmd
@@ -85,6 +93,8 @@ run it for stacks with updates.runner: external.
 
 type updateOptions struct {
 	due, check bool
+	// retry takes held versions as candidates again.
+	retry bool
 	// runner is who runs this command: cluster in the updater's pod,
 	// external anywhere else.
 	runner string
@@ -212,6 +222,9 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 	if o.check && st.Last != nil {
 		lines = append(lines, st.Last.line())
 	}
+	if next := r.Breaking(installed); o.check && next != "" {
+		lines = append(lines, fmt.Sprintf("the range %s also takes %s and later, which npm's ^ counts as breaking: an update takes one when its chart's update.from allows it and it asks for nothing new. ^%s keeps to versions before %s", r, next, strings.TrimPrefix(installed, "v"), next))
+	}
 	var cands []candidate
 	if feed == nil {
 		if o.due {
@@ -240,8 +253,19 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 		if s.Updates != nil {
 			channel = s.Updates.Channel
 		}
+		held := setOf(st.Held)
+		if o.retry {
+			held = nil
+		}
 		take, skipped := feed.Candidates(updates.Want{Range: r, Channel: channel, Installed: installed,
-			Held: setOf(st.Held), Seed: strings.TrimSpace(uid) + "/" + name})
+			Held: held, Seed: strings.TrimSpace(uid) + "/" + name})
+		if !o.due && !o.retry {
+			for i, s := range skipped {
+				if strings.HasSuffix(s, ": held, an earlier update to it failed") {
+					skipped[i] = s + ": differently update --retry tries it again"
+				}
+			}
+		}
 		notes = append(notes, skipped...)
 		for _, t := range take {
 			cands = append(cands, candidate{version: strings.TrimPrefix(t.Version, "v"), digest: t.Digest})
@@ -283,15 +307,20 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 			st.Next, st.Notes = c.version, notes
 			_ = save()
 			return append(lines, notes...), nil
-		case len(extra) > 0 && st.Asks != nil:
-			notes = append(notes, fmt.Sprintf("%s asks for %s, which a person decides: write version %s and run differently apply", c.version, strings.Join(extra, "; "), c.version))
+		case len(extra) > 0 && st.Asks != nil && o.due:
+			notes = append(notes, fmt.Sprintf("%s asks for %s, which a person decides: give it in the setup file if it needs a value, then run differently update --check and differently update", c.version, strings.Join(extra, "; ")))
 			continue
+		case len(extra) > 0 && st.Asks != nil:
+			lines = append(lines, fmt.Sprintf("%s asks for %s, which the installed version did not", c.version, strings.Join(extra, "; ")))
 		}
 
 		if o.check {
 			lines = append(lines, fmt.Sprintf("would update %s → %s", installed, c.version))
 			for _, d := range details {
 				lines = append(lines, "  "+d)
+			}
+			if w.taggedImages != "" && c.digest != "" {
+				lines = append(lines, "  images: "+w.taggedImages+". The feed's signature fixes the chart, and the chart fixes these only by tag")
 			}
 			return append(lines, notes...), nil
 		}
@@ -333,6 +362,7 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 			st.Feed, st.Keys = w.desc.Update.Feed, w.desc.Update.Keys
 		}
 		st.Asks = asks
+		st.Held = slices.DeleteFunc(st.Held, func(v string) bool { return v == c.version })
 		st.Last = &updateResult{At: now, From: installed, To: c.version, Result: "updated", By: by}
 		st.Next, st.Notes = "", notes
 		if err := save(); err != nil {

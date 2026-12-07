@@ -73,3 +73,29 @@ func TestNewestInRange(t *testing.T) {
 		t.Fatal("nothing is in range")
 	}
 }
+
+// Breaking says when a range takes a version npm's ^ would not, which an
+// automatic update then takes without a person.
+func TestRangeBreaking(t *testing.T) {
+	for _, c := range []struct{ r, from, want string }{
+		{"^1.4.0", "1.4.2", ""},
+		{"~1.4.0", "1.4.2", ""},
+		{"1.x", "1.4.2", ""},
+		{"^0.18.0", "0.18.75", ""},
+		{"*", "1.4.2", "2.0.0"},
+		{"x", "0.18.75", "0.19.0"},
+		{">=1.4.0", "1.4.2", "2.0.0"},
+		{"^1.4.0 || ^3.0.0", "1.4.2", "2.0.0"},
+		{">=0.18.0 <1", "0.18.75", "0.19.0"},
+		{"^0.0.3", "0.0.3", ""},
+		{"0.0.x", "0.0.3", "0.0.4"},
+	} {
+		r, err := ParseRange(c.r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := r.Breaking(c.from); got != c.want {
+			t.Errorf("%s from %s: Breaking = %q, want %q", c.r, c.from, got, c.want)
+		}
+	}
+}

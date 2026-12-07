@@ -224,15 +224,26 @@ func TestWindow(t *testing.T) {
 
 func TestFetch(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/big" {
+		switch r.URL.Path {
+		case "/big":
 			w.Write(make([]byte, MaxFeed+1))
-			return
+		case "/moved":
+			http.Redirect(w, r, "/feed.json", http.StatusFound)
+		case "/away":
+			http.Redirect(w, r, "http://updates.example.com/feed.json", http.StatusFound)
+		default:
+			w.Write([]byte(`{"ok":true}`))
 		}
-		w.Write([]byte(`{"ok":true}`))
 	}))
 	defer srv.Close()
 	if b, err := Fetch(context.Background(), nil, srv.URL+"/feed.json"); err != nil || string(b) != `{"ok":true}` {
 		t.Fatalf("loopback http: %q %v", b, err)
+	}
+	if b, err := Fetch(context.Background(), nil, srv.URL+"/moved"); err != nil || string(b) != `{"ok":true}` {
+		t.Fatalf("a redirect that stays: %q %v", b, err)
+	}
+	if _, err := Fetch(context.Background(), nil, srv.URL+"/away"); err == nil || !strings.Contains(err.Error(), "not https") {
+		t.Fatalf("a redirect to plain http elsewhere: %v", err)
 	}
 	if _, err := Fetch(context.Background(), nil, srv.URL+"/big"); err == nil {
 		t.Fatal("a feed over the limit must be refused")
@@ -271,5 +282,46 @@ func TestListTags(t *testing.T) {
 	}
 	if _, err := ListTags(context.Background(), nil, ref, "u", "wrong"); err == nil || !strings.Contains(err.Error(), "refused") {
 		t.Fatalf("wrong password: %v", err)
+	}
+}
+
+func TestImageDigest(t *testing.T) {
+	const digest = "sha256:" + "3f1c0a9e5b7d2c4e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e"
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/token":
+			if r.URL.Query().Get("scope") != "repository:acme/updater:pull" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			w.Write([]byte(`{"token":"anon"}`))
+		case r.Header.Get("Authorization") != "Bearer anon":
+			w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer realm="%s/token",service="reg",scope="repository:acme/updater:pull"`, srv.URL))
+			w.WriteHeader(http.StatusUnauthorized)
+		case r.Method != http.MethodHead || !strings.Contains(r.Header.Get("Accept"), "application/vnd.oci.image.index.v1+json"):
+			w.WriteHeader(http.StatusBadRequest)
+		case r.URL.Path == "/v2/acme/updater/manifests/0.1.0":
+			w.Header().Set("Docker-Content-Digest", digest)
+		case r.URL.Path == "/v2/acme/updater/manifests/odd":
+			w.Header().Set("Docker-Content-Digest", "md5:abc")
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	host := strings.TrimPrefix(srv.URL, "http://")
+	if got, err := ImageDigest(context.Background(), nil, host+"/acme/updater:0.1.0"); err != nil || got != digest {
+		t.Fatalf("digest %q %v", got, err)
+	}
+	for image, want := range map[string]string{
+		host + "/acme/updater:odd":       "no sha256 digest",
+		host + "/acme/updater:gone":      "404",
+		"acme/updater:0.1.0":             "does not name its registry",
+		host + "/acme/updater@" + digest: "already fixed by digest",
+	} {
+		if _, err := ImageDigest(context.Background(), nil, image); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", image, err, want)
+		}
 	}
 }

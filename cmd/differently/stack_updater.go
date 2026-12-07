@@ -91,7 +91,14 @@ func readStackUpdater(ctx context.Context, m *manifest.Manifest, file string, w 
 	if feed == "" || len(keys) == 0 {
 		return nil, fmt.Errorf("updates.auto: the chart %s publishes no signed update feed (update.feed and update.keys in its %s), and an update without a person needs one. Ask its author for one, or give updates.feed and updates.keys of a feed you trust", w.chartName, chart.DescriptionFile)
 	}
-	objects, secretData, err := updaterObjects(m, file, w)
+	if (u.Cluster == nil || u.Cluster.Image == "") && os.Getenv("DIFFERENTLY_UPDATER_IMAGE") == "" && developmentBuild() {
+		return nil, fmt.Errorf("updates.cluster.image: this CLI is a development build (%s), which has no published updater image; give an image built from build/updater.Dockerfile, or set DIFFERENTLY_UPDATER_IMAGE", version.Version)
+	}
+	image, imageNote, err := pinnedUpdaterImage(ctx, u)
+	if err != nil {
+		return nil, err
+	}
+	objects, secretData, err := updaterObjects(m, file, w, image)
 	if err != nil {
 		return nil, err
 	}
@@ -110,9 +117,12 @@ func readStackUpdater(ctx context.Context, m *manifest.Manifest, file string, w 
 	switch {
 	case there == "":
 		details = append(details, fmt.Sprintf("updater: a CronJob %s runs differently update in the window (%s) with the image %s, and a role that reaches only the namespace %s",
-			updaterName(w.name), win, updaterImage(u), ns))
+			updaterName(w.name), win, image, ns))
 	case there != spec:
-		details = append(details, fmt.Sprintf("updater: its settings changed (window %s, image %s); apply replaces them", win, updaterImage(u)))
+		details = append(details, fmt.Sprintf("updater: its settings changed (window %s, image %s); apply replaces them", win, image))
+	}
+	if imageNote != "" && there != spec {
+		details = append(details, imageNote)
 	}
 	if credentialsChanged && there != "" {
 		details = append(details, fmt.Sprintf("updater: the credentials its setup file references changed; apply writes the Secret %s", updaterName(w.name)))
@@ -137,6 +147,33 @@ func updaterImage(u *chart.StackUpdates) string {
 	}
 	// Releases are tagged v0.1.0 and their images 0.1.0.
 	return updaterImageRepo + ":" + strings.TrimPrefix(version.Version, "v")
+}
+
+// imageDigest asks an image's registry for the digest of its tag; tests
+// replace it.
+var imageDigest = func(ctx context.Context, image string) (string, error) {
+	return updates.ImageDigest(ctx, nil, image)
+}
+
+// pinnedUpdaterImage is the image the CronJob runs, fixed by digest. The
+// published image's tag is read from its registry at apply, so the pods
+// run what apply saw, and a tag moved later shows in diff as a change. An
+// image the entry names is used as written: the CLI may not reach a
+// private mirror, so a tag there is pinned by whoever writes it, and the
+// note says so.
+func pinnedUpdaterImage(ctx context.Context, u *chart.StackUpdates) (image, note string, err error) {
+	image = updaterImage(u)
+	if strings.Contains(image, "@sha256:") {
+		return image, "", nil
+	}
+	if (u != nil && u.Cluster != nil && u.Cluster.Image != "") || os.Getenv("DIFFERENTLY_UPDATER_IMAGE") != "" {
+		return image, fmt.Sprintf("updater: the image %s is fixed by tag only, and a registry lets a tag be moved to other code; write it as repository@sha256:… to pin it", image), nil
+	}
+	d, err := imageDigest(ctx, image)
+	if err != nil {
+		return "", "", fmt.Errorf("updates: could not read the digest of the updater image %s, which pins what the CronJob runs: %v. Set updates.cluster.image to that image by digest (repository@sha256:…), or to a copy in a registry you run", image, err)
+	}
+	return image + "@" + d, "", nil
 }
 
 // developmentBuild says whether this CLI has no published updater image.
@@ -307,12 +344,9 @@ func updaterSetup(m *manifest.Manifest, file, name string) (map[string]string, m
 
 // updaterObjects are the updater's objects, the CronJob last, and the
 // Secret's data apart, which is never part of the hash.
-func updaterObjects(m *manifest.Manifest, file string, w *stackWork) ([]map[string]any, map[string][]byte, error) {
+func updaterObjects(m *manifest.Manifest, file string, w *stackWork, image string) ([]map[string]any, map[string][]byte, error) {
 	entry := m.Stacks[w.name]
 	u := entry.Updates
-	if (u.Cluster == nil || u.Cluster.Image == "") && os.Getenv("DIFFERENTLY_UPDATER_IMAGE") == "" && developmentBuild() {
-		return nil, nil, fmt.Errorf("updates.cluster.image: this CLI is a development build (%s), which has no published updater image; give an image built from build/updater.Dockerfile, or set DIFFERENTLY_UPDATER_IMAGE", version.Version)
-	}
 	setup, secretData, err := updaterSetup(m, file, w.name)
 	if err != nil {
 		return nil, nil, err
@@ -399,7 +433,7 @@ func updaterObjects(m *manifest.Manifest, file string, w *stackWork) ([]map[stri
 	}
 	pod["containers"] = []any{map[string]any{
 		"name":  "updater",
-		"image": updaterImage(u),
+		"image": image,
 		"args":  []any{"update", "--due", "--in-cluster", "-f", updaterSetupDir + "/differently.yaml"},
 		"env": []any{
 			map[string]any{"name": "HOME", "value": "/tmp/home"},

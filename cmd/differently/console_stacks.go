@@ -137,7 +137,11 @@ func (a *localConsole) stackView(ctx context.Context, f *consoleStackFile, e con
 	v.consoleStackDescription = a.stackEngine().Describe(ctx, f, e)
 	v.Run = a.stacks.run(e.Name)
 	if strings.HasPrefix(e.Release, "oci://") {
-		u := consoleUpdatesOf(e, v.Feed)
+		chartVersion := ""
+		if v.Chart != nil {
+			chartVersion = v.Chart.Version
+		}
+		u := consoleUpdatesOf(e, v.Feed, chartVersion)
 		v.Updates = &u
 	}
 	return v

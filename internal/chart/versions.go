@@ -154,6 +154,43 @@ func (r *Range) Contains(s string) bool {
 	return false
 }
 
+// Breaking is the first version after from that npm's ^ counts as
+// breaking, when the range takes it or anything past it: the next major
+// version, or for 0.x the next minor, or for 0.0.x the next patch. It is ""
+// when the range stops before it, as ^ and ~ do.
+func (r *Range) Breaking(from string) string {
+	v, err := exact(from)
+	if err != nil {
+		return ""
+	}
+	var next version
+	switch {
+	case v.major > 0:
+		next = version{major: v.major + 1}
+	case v.minor > 0:
+		next = version{minor: v.minor + 1}
+	default:
+		next = version{patch: v.patch + 1}
+	}
+	// A range may skip the next one and take later ones (^1.4.0 || ^3.0.0,
+	// or >=1.4.0 with no end): each alternative's own bounds and a far
+	// version answer for those.
+	probes := []version{next, {major: next.major + 1000}}
+	for _, all := range r.any {
+		for _, c := range all {
+			if c.op != "<" && c.op != "<=" && c.v.cmp(next) >= 0 {
+				probes = append(probes, c.v)
+			}
+		}
+	}
+	for _, p := range probes {
+		if r.Contains(p.String()) {
+			return next.String()
+		}
+	}
+	return ""
+}
+
 // Newest is the newest of versions in the range, "" when none is.
 func (r *Range) Newest(versions []string) string {
 	in := r.Filter(versions)

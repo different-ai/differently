@@ -7,14 +7,18 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/different-ai/differently/internal/updates"
+	"github.com/different-ai/differently/internal/version"
 )
 
 // packageChart is helm package for a test: the chart at dir as a gzipped
@@ -171,8 +175,13 @@ func TestUpdateFollowsTheSignedFeed(t *testing.T) {
 	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out, "matches") {
 		t.Fatalf("a new release is not a change to the file:\n%s", out)
 	}
-	if out := mustCLI(t, "update", "-f", file, "--check"); !strings.Contains(out, "would update 1.4.2 → 1.5.0") || !strings.Contains(out, "2.0.0: outside the range ^1.4.0") || f.version != "1.4.2" {
+	if out := mustCLI(t, "update", "-f", file, "--check"); !strings.Contains(out, "would update 1.4.2 → 1.5.0") || !strings.Contains(out, "2.0.0: outside the range ^1.4.0") || strings.Contains(out, "also takes") || f.version != "1.4.2" {
 		t.Fatalf("check:\n%s", out)
+	}
+	// A range with no end says that it takes the next major version.
+	wide := setup(t, rangedStack(">=1.4.0", p.updatesBlock("      runner: external\n")))
+	if out := mustCLI(t, "update", "-f", wide, "--check"); !strings.Contains(out, "would update 1.4.2 → 2.0.0") || !strings.Contains(out, "the range >=1.4.0 also takes 2.0.0 and later") || !strings.Contains(out, "^1.4.2 keeps to versions before 2.0.0") {
+		t.Fatalf("check with a range that crosses a major version:\n%s", out)
 	}
 	out = mustCLI(t, "update", "-f", file)
 	if f.version != "1.5.0" || !strings.Contains(out, "updated 1.4.2 → 1.5.0, and it stayed healthy") {
@@ -315,8 +324,15 @@ func TestAnUpdateThatDoesNotStayHealthy(t *testing.T) {
 			if out := mustCLI(t, "update", "-f", file, "--check"); !strings.Contains(out, "last: 1.4.2 → 1.5.0 rolled back") || !strings.Contains(out, "by a person, with differently update") {
 				t.Fatalf("the last result in --check:\n%s", out)
 			}
-			if out := mustCLI(t, "update", "-f", file); !strings.Contains(out, "1.5.0: held") || f.version != "1.4.2" {
+			if out := mustCLI(t, "update", "-f", file); !strings.Contains(out, "1.5.0: held") || !strings.Contains(out, "differently update --retry tries it again") || f.version != "1.4.2" {
 				t.Fatalf("held again:\n%s", out)
+			}
+			if _, _, err := runCLI(t, "", "update", "-f", file, "--due", "--retry"); err == nil {
+				t.Fatal("the updater never retries a held version")
+			}
+			// A person retries it once it is fixed: it is taken, and no longer held.
+			if out := mustCLI(t, "update", "-f", file, "--retry"); f.version != "1.5.0" || len(f.record(t).Held) != 0 {
+				t.Fatalf("retry to %s, held %v:\n%s", f.version, f.record(t).Held, out)
 			}
 		})
 	}
@@ -328,7 +344,8 @@ func TestAVersionThatAsksForMoreWaitsForAPerson(t *testing.T) {
 	f := newFakeCluster(t, "lab")
 	p := newPublisher(t, f, testRef)
 	p.release("1.4.2", nil)
-	file := setup(t, rangedStack("^1.4.0", p.updatesBlock("      runner: external\n")))
+	// The default window, every day from 02:00, is open at the test clock.
+	file := setup(t, rangedStack("^1.4.0", p.updatesBlock("      auto: true\n      runner: external\n")))
 	mustCLI(t, "apply", "-f", file)
 	// 1.5.0 reads a key the person installing supplies: something to decide.
 	asks, _ := packageChart("../../examples/stacks/notes", "1.5.0", func(name string, b []byte) []byte {
@@ -341,9 +358,21 @@ func TestAVersionThatAsksForMoreWaitsForAPerson(t *testing.T) {
 		return b
 	})
 	p.release("1.5.0", asks)
-	out := mustCLI(t, "update", "-f", file)
-	if f.version != "1.4.2" || !strings.Contains(out, "1.5.0 asks for key SMTP_PASSWORD") {
+	out := mustCLI(t, "update", "-f", file, "--due")
+	if f.version != "1.4.2" || !strings.Contains(out, "1.5.0 asks for key SMTP_PASSWORD") || !strings.Contains(out, "then run differently update --check and differently update") {
 		t.Fatalf("a new key waits for a person:\n%s", out)
+	}
+	// The person: --check shows what it asks, and update takes it, with the
+	// range and the switch left as they are.
+	if out := mustCLI(t, "update", "-f", file, "--check"); f.version != "1.4.2" || !strings.Contains(out, "would update 1.4.2 → 1.5.0") || !strings.Contains(out, "asks for key SMTP_PASSWORD") {
+		t.Fatalf("check:\n%s", out)
+	}
+	if out := mustCLI(t, "update", "-f", file); f.version != "1.5.0" {
+		t.Fatalf("a person takes it:\n%s", out)
+	}
+	// What 1.5.0 asks is now the record: the updater compares the next one with it.
+	if st := f.record(t); !slices.ContainsFunc(st.Asks, func(a string) bool { return strings.Contains(a, "SMTP_PASSWORD") }) {
+		t.Fatalf("asks after the update: %v", st.Asks)
 	}
 }
 
@@ -426,6 +455,41 @@ func TestTheUpdaterNeedsAFeedAndAnImage(t *testing.T) {
 	if out, _, _ := runCLI(t, "", "diff", "-f", file); !strings.Contains(out, "development build") {
 		t.Fatalf("no image:\n%s", out)
 	}
+
+	// A release runs the published image, fixed by the digest its registry
+	// gives the tag at apply.
+	oldVersion, oldDigest := version.Version, imageDigest
+	t.Cleanup(func() { version.Version, imageDigest = oldVersion, oldDigest })
+	version.Version = "v0.1.0"
+	const digest = "sha256:" + "3f1c0a9e5b7d2c4e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e"
+	imageDigest = func(_ context.Context, image string) (string, error) {
+		if image != "ghcr.io/different-ai/differently-updater:0.1.0" {
+			return "", fmt.Errorf("asked for %s", image)
+		}
+		return digest, nil
+	}
+	pinned := "ghcr.io/different-ai/differently-updater:0.1.0@" + digest
+	if out := mustCLI(t, "apply", "-f", file); !strings.Contains(out, "with the image "+pinned) || !strings.Contains(f.objects["CronJob notes/notes-updater"], `"image":"`+pinned+`"`) {
+		t.Fatalf("the published image by digest:\n%s\n%s", out, f.objects["CronJob notes/notes-updater"])
+	}
+	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out, "matches") {
+		t.Fatalf("the same digest is no change:\n%s", out)
+	}
+	// The tag moved: diff says the CronJob would change.
+	imageDigest = func(context.Context, string) (string, error) { return "sha256:" + strings.Repeat("0", 64), nil }
+	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out, "updater: its settings changed") || !strings.Contains(out, "@sha256:"+strings.Repeat("0", 64)) {
+		t.Fatalf("a moved tag:\n%s", out)
+	}
+	// A registry that cannot be read leaves the CronJob as it is, with the fix.
+	imageDigest = func(context.Context, string) (string, error) { return "", errors.New("connection refused") }
+	if out, _, _ := runCLI(t, "", "diff", "-f", file); !strings.Contains(out, "could not read the digest of the updater image") || !strings.Contains(out, "repository@sha256:") {
+		t.Fatalf("no digest:\n%s", out)
+	}
+	// An image the entry names by tag is used as written, with a note.
+	tagged := setup(t, rangedStack("^1.4.0", p.updatesBlock("      auto: true\n      cluster: {image: registry.acme.com/differently-updater:0.1.0}\n")))
+	if out := mustCLI(t, "diff", "-f", tagged); !strings.Contains(out, "registry.acme.com/differently-updater:0.1.0 is fixed by tag only") {
+		t.Fatalf("a mirror by tag:\n%s", out)
+	}
 }
 
 func TestFeedCommands(t *testing.T) {
@@ -461,6 +525,18 @@ func TestFeedCommands(t *testing.T) {
 	other, _, _ := updates.GenerateKey()
 	if _, _, err := runCLI(t, "", "feed", "verify", filepath.Join(dir, "feed.signed.json"), "--key", updates.FormatKey(other)); err == nil {
 		t.Fatal("another key must not verify it")
+	}
+
+	// Rotating: signed by the old key and the new one, either verifies it.
+	newKey := filepath.Join(dir, "feed-key-2.pem")
+	newPub := regexp.MustCompile(`ed25519:[A-Za-z0-9+/=]+`).FindString(mustCLI(t, "feed", "keygen", "--out", newKey))
+	if out := mustCLI(t, "feed", "sign", feed, "--key", "file:"+key, "--key", "file:"+newKey); !strings.Contains(out, " and ") {
+		t.Fatalf("signed by both:\n%s", out)
+	}
+	for _, k := range []string{pub, newPub} {
+		if _, _, err := runCLI(t, "", "feed", "verify", filepath.Join(dir, "feed.signed.json"), "--key", k); err != nil {
+			t.Fatalf("%s does not verify a feed it signed: %v", k, err)
+		}
 	}
 }
 
