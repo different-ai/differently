@@ -52,6 +52,74 @@ type Stack struct {
 	// an ingress controller or a certificate issuer of its own.
 	Ingress *StackIngress `json:"ingress,omitempty"`
 	Egress  *StackEgress  `json:"egress,omitempty"`
+	// Updates move the stack to newer versions within its range
+	// (docs/stacks/updates.md).
+	Updates *StackUpdates `json:"updates,omitempty"`
+}
+
+// StackUpdates is how a stack is kept up to date.
+type StackUpdates struct {
+	// Auto updates without a person, inside the window, from a signed feed.
+	Auto bool `json:"auto,omitempty"`
+	// Channel is the feed's channel to follow; default stable.
+	Channel string `json:"channel,omitempty"`
+	// Window is when an update may start.
+	Window *UpdateWindow `json:"window,omitempty"`
+	// Watch is how long the application must stay healthy after an
+	// update, as a Go duration; default 5m.
+	Watch string `json:"watch,omitempty"`
+	// Runner is cluster (a CronJob beside the application) or external
+	// (anything that runs differently update --due).
+	Runner string `json:"runner,omitempty"`
+	// Cluster is how the in-cluster updater runs.
+	Cluster *UpdateRunner `json:"cluster,omitempty"`
+	// Feed replaces the chart's feed address, for a mirror.
+	Feed string `json:"feed,omitempty"`
+	// Keys replace the chart's keys.
+	Keys []string `json:"keys,omitempty"`
+}
+
+// UpdateWindow is when an update may start.
+type UpdateWindow struct {
+	Days     []string `json:"days,omitempty"`
+	Start    string   `json:"start,omitempty"`
+	Hours    int      `json:"hours,omitempty"`
+	TimeZone string   `json:"timeZone,omitempty"`
+}
+
+// UpdateRunner is what the in-cluster updater's pod looks like.
+type UpdateRunner struct {
+	Image          string                `json:"image,omitempty"`
+	ServiceAccount *UpdateServiceAccount `json:"serviceAccount,omitempty"`
+	Resources      map[string]any        `json:"resources,omitempty"`
+	NodeSelector   map[string]string     `json:"nodeSelector,omitempty"`
+	Tolerations    []map[string]any      `json:"tolerations,omitempty"`
+}
+
+// UpdateServiceAccount carries annotations for a cloud's workload
+// identity.
+type UpdateServiceAccount struct {
+	Annotations map[string]string `json:"annotations,omitempty"`
+}
+
+// Runners of a stack's updater.
+const (
+	RunnerCluster  = "cluster"
+	RunnerExternal = "external"
+)
+
+// RunnerOf is who runs the stack's updater: cluster unless it says
+// external.
+func (u *StackUpdates) RunnerOf() string {
+	if u == nil || u.Runner == "" {
+		return RunnerCluster
+	}
+	return u.Runner
+}
+
+// InCluster says whether apply installs the updater beside the stack.
+func (u *StackUpdates) InCluster() bool {
+	return u != nil && u.Auto && u.RunnerOf() == RunnerCluster
 }
 
 // What `differently cloud apply` installs on every cluster: one ingress

@@ -82,6 +82,9 @@ type consoleStackView struct {
 	Problem      string `json:"problem,omitempty"`
 	consoleStackDescription
 	Run *consoleStackRun `json:"run,omitempty"`
+	// Updates is the stack's updates block, for the switch that keeps it
+	// up to date.
+	Updates *consoleStackUpdates `json:"updates,omitempty"`
 }
 
 // consoleStackRun is one apply, while it runs and after.
@@ -133,6 +136,10 @@ func (a *localConsole) stackView(ctx context.Context, f *consoleStackFile, e con
 	}
 	v.consoleStackDescription = a.stackEngine().Describe(ctx, f, e)
 	v.Run = a.stacks.run(e.Name)
+	if strings.HasPrefix(e.Release, "oci://") {
+		u := consoleUpdatesOf(e, v.Feed)
+		v.Updates = &u
+	}
 	return v
 }
 
@@ -255,10 +262,17 @@ func checkStackChange(f *consoleStackFile, d consoleStackDescription, c stackCha
 		}
 		return set(str), nil
 	case len(c.Path) == 1 && c.Path[0] == "version":
-		if !isStr || strings.ContainsAny(str, " \t") {
-			return nil, errors.New("version is the chart's version, such as 0.18.46")
+		if !isStr || (strings.ContainsAny(str, " \t") && !chart.IsRange(str)) {
+			return nil, errors.New("version is the chart's version, such as 0.18.46, or a range such as ^0.18.0")
+		}
+		if chart.IsRange(str) {
+			if _, err := chart.ParseRange(str); err != nil {
+				return nil, err
+			}
 		}
 		return set(str), nil
+	case len(c.Path) >= 2 && c.Path[0] == "updates":
+		return checkUpdatesChange(c, set)
 	case len(c.Path) == 1 && c.Path[0] == "parts":
 		list, ok := c.Value.([]any)
 		if c.Value != nil && !ok {

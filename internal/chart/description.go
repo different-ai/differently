@@ -9,8 +9,11 @@ package chart
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/url"
 	"regexp"
 	"sort"
 	"strconv"
@@ -152,6 +155,11 @@ type Update struct {
 	// written ">=1.2.3".
 	From      string     `json:"from"`
 	Migration *Migration `json:"migration,omitempty"`
+	// Feed is the address of the signed update feed the author publishes
+	// on every release (docs/stacks/updates.md).
+	Feed string `json:"feed,omitempty"`
+	// Keys are the public keys that sign the feed, each "ed25519:BASE64".
+	Keys []string `json:"keys,omitempty"`
 }
 
 // Migration says the two things about a schema change that decide how an
@@ -642,6 +650,9 @@ func (d *Description) Validate(chartVersion string) []string {
 			add("update.from: %s is newer than the chart's own version %s", strings.TrimSpace(strings.TrimPrefix(d.Update.From, ">=")), chartVersion)
 		}
 	}
+	for _, p := range FeedProblems(d.Update.Feed, d.Update.Keys) {
+		add("update.%s", p)
+	}
 	if hasDatabase {
 		switch m := d.Update.Migration; {
 		case m == nil:
@@ -662,4 +673,41 @@ func (d *Description) Validate(chartVersion string) []string {
 // prerelease identifiers. Build metadata does not affect precedence.
 func VersionBefore(a, b string) bool {
 	return semver.Compare("v"+strings.TrimPrefix(a, "v"), "v"+strings.TrimPrefix(b, "v")) < 0
+}
+
+// FeedProblems checks an update feed's address and keys, as stack.yaml or
+// a setup file's updates block gives them: a feed needs a key, and a key a
+// feed.
+func FeedProblems(feed string, keys []string) []string {
+	var bad []string
+	switch {
+	case feed == "" && len(keys) > 0:
+		bad = append(bad, "feed: keys sign a feed, so give the feed's address too")
+	case feed == "":
+	case strings.HasPrefix(feed, "file:"):
+	default:
+		u, err := url.Parse(feed)
+		if err != nil || u.Host == "" || (u.Scheme != "https" && !(u.Scheme == "http" && loopbackHost(u.Hostname()))) {
+			bad = append(bad, fmt.Sprintf("feed: %q is not an https:// address", feed))
+		}
+		if len(keys) == 0 {
+			bad = append(bad, "keys: name the public key that signs the feed, as ed25519:BASE64 (differently feed keygen prints it)")
+		}
+	}
+	for i, k := range keys {
+		rest, ok := strings.CutPrefix(strings.TrimSpace(k), "ed25519:")
+		b, err := base64.StdEncoding.DecodeString(rest)
+		if !ok || err != nil || len(b) != 32 {
+			bad = append(bad, fmt.Sprintf("keys[%d]: %q is not an Ed25519 public key written ed25519:BASE64", i, k))
+		}
+	}
+	return bad
+}
+
+func loopbackHost(h string) bool {
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
 }

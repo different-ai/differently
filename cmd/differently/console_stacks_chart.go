@@ -119,6 +119,15 @@ func (c *chartStackEngine) read(ctx context.Context, f *consoleStackFile, e cons
 		description = beside(r.root, s.Description)
 	}
 	var err error
+	if chart.IsRange(s.Version) && strings.HasPrefix(s.Release, "oci://") {
+		if s.Version, err = consoleRangeVersion(ctx, s); err != nil {
+			r.problem = err.Error()
+			if description != "" {
+				r.desc = descriptionAlone(description, "")
+			}
+			return r
+		}
+	}
 	if r.dir, err = stackChart(ctx, f.Root, r.root, e.Name, s); err != nil {
 		r.problem = err.Error()
 		// A description beside the setup file still says what the
@@ -362,6 +371,9 @@ func (c *chartStackEngine) Describe(ctx context.Context, f *consoleStackFile, e 
 	if d == nil {
 		out.Note = "The chart's description could not be read, so this shows only what the setup file says. The needs, the questions and the Secret keys appear once the chart and its stack.yaml can be read."
 		return out
+	}
+	if len(d.Update.Keys) > 0 {
+		out.Feed = d.Update.Feed
 	}
 	dep := d.Plan(e.Name, e.Stack)
 	problems, _ := stackProblems(dep, e.Stack, r.root)

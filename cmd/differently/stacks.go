@@ -67,6 +67,29 @@ type stackWork struct {
 	// had none.
 	sandboxes *stackSandboxes
 	edges     map[string]stackEdge
+	// desc is the chart's description.
+	desc *chart.Description
+	// digest is the sha256 the chart archive was checked against, from a
+	// signed update feed; "" when none was.
+	digest string
+	// versionLine says how a version range was resolved, "" for an exact
+	// version.
+	versionLine string
+}
+
+// stackPin deploys a stack at one version instead of the one its entry
+// resolves to: the updater's choice, checked against the feed's digest.
+type stackPin struct {
+	version string
+	digest  string
+}
+
+// errUpdateFrom is a version that does not take updates from the one
+// installed.
+type errUpdateFrom struct{ installed, oldest string }
+
+func (e errUpdateFrom) Error() string {
+	return fmt.Sprintf("version %s is installed and this chart takes updates from %s on: update to %s first", e.installed, e.oldest, e.oldest)
 }
 
 // planStacks compares every stack in the file with its cluster. A stack
@@ -94,8 +117,44 @@ func planStacks(ctx context.Context, m *manifest.Manifest, file string, srv *sta
 			item.steps = nil
 		} else {
 			if details != nil {
+				if w.versionLine != "" {
+					item.Details = append(item.Details, w.versionLine)
+				}
 				item.Details = append(item.Details, details...)
-				item.steps = append(item.steps, step{run: func(ctx context.Context) error { return deployStack(ctx, w) }})
+				entry := m.Stacks[name]
+				item.steps = append(item.steps, step{run: func(ctx context.Context) error {
+					if err := deployStack(ctx, w); err != nil {
+						return err
+					}
+					if wantsRecord(entry, w) {
+						return recordApplied(ctx, w)
+					}
+					return nil
+				}})
+			}
+			if details == nil && w.installed != "" {
+				// Nothing to deploy, but the record of what the installed
+				// version trusts and asks may be missing or out of date.
+				record, rerr := readStackRecord(ctx, w, m.Stacks[name])
+				if rerr != nil {
+					item.Action, item.Details, item.steps = actBlocked, []string{rerr.Error()}, nil
+					items = append(items, item)
+					continue
+				}
+				if record != nil {
+					item.Details = append(item.Details, record.details...)
+					item.steps = append(item.steps, step{run: record.apply})
+				}
+			}
+			updater, uerr := readStackUpdater(ctx, m, file, w)
+			if uerr != nil {
+				item.Action, item.Details, item.steps = actBlocked, strings.Split(uerr.Error(), "\n"), nil
+				items = append(items, item)
+				continue
+			}
+			if updater != nil {
+				item.Details = append(item.Details, updater.details...)
+				item.steps = append(item.steps, step{run: updater.apply})
 			}
 			if len(item.steps) == 0 {
 				continue
@@ -114,6 +173,12 @@ func planStacks(ctx context.Context, m *manifest.Manifest, file string, srv *sta
 // the cluster. It returns nil details when nothing does. An error is why
 // the stack cannot be deployed; it may hold several lines.
 func readStack(ctx context.Context, m *manifest.Manifest, file, name string, srv *stackServer) (*stackWork, []string, error) {
+	return readStackAt(ctx, m, file, name, srv, nil)
+}
+
+// readStackAt is readStack at a pinned version, or at the version the
+// entry resolves to when pin is nil.
+func readStackAt(ctx context.Context, m *manifest.Manifest, file, name string, srv *stackServer, pin *stackPin) (*stackWork, []string, error) {
 	s := m.Stacks[name]
 	w := &stackWork{name: name, stack: s}
 	for _, tool := range []string{"helm", "kubectl"} {
@@ -123,7 +188,21 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string, srv
 	}
 	root := filepath.Dir(manifest.RootFile(file))
 	var err error
-	if w.chartDir, err = stackChart(ctx, file, root, name, s); err != nil {
+	switch {
+	case pin != nil:
+		s.Version, w.digest = pin.version, pin.digest
+	case chart.IsRange(s.Version):
+		if s.Version, w.digest, w.versionLine, err = resolveStackRange(ctx, m, name, s); err != nil {
+			return nil, nil, err
+		}
+	}
+	w.stack = s
+	if w.digest != "" {
+		w.chartDir, err = stackChartVerified(ctx, file, name, s, w.digest)
+	} else {
+		w.chartDir, err = stackChart(ctx, file, root, name, s)
+	}
+	if err != nil {
 		return nil, nil, err
 	}
 
@@ -161,6 +240,10 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string, srv
 	if err != nil {
 		return nil, nil, err
 	}
+	w.desc = d
+	if w.digest != "" && strings.TrimPrefix(w.chartVersion, "v") != strings.TrimPrefix(s.Version, "v") {
+		return nil, nil, fmt.Errorf("the chart signed as %s says it is version %s in its Chart.yaml, so it is not the release the feed describes", s.Version, w.chartVersion)
+	}
 
 	w.dep = d.Plan(name, s)
 	var problems []string
@@ -169,39 +252,9 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string, srv
 	}
 
 	// The cluster.
-	where := "kubectl context " + s.Context
-	w.kube = s.Context
-	if w.kube == "" {
-		f, err := infraFromManifest(m)
-		if err != nil {
-			return nil, nil, err
-		}
-		// Every target has a kubectl context of its own: the file refuses
-		// two targets that name one cluster, and AWS and Azure contexts
-		// carry the target's name. So the context says which cluster.
-		for _, t := range f.Targets {
-			if t.Name == s.Target {
-				w.kube = f.infraContext(t)
-				if t.Cloud == "gcp" {
-					// kubectl and helm reach GKE through this plugin, and
-					// fail without it in words that do not name it.
-					if _, err := toolLook("gke-gcloud-auth-plugin"); err != nil {
-						return nil, nil, errors.New("kubectl and helm reach a GKE cluster through gke-gcloud-auth-plugin, which is not installed: gcloud components install gke-gcloud-auth-plugin")
-					}
-				}
-			}
-		}
-		where = fmt.Sprintf("target %s (kubectl context %s)", s.Target, w.kube)
-	}
-	contexts, err := toolRun(ctx, "kubectl", "config", "get-contexts", "-o", "name")
-	if err != nil {
-		return nil, nil, fmt.Errorf("kubectl could not list its contexts: %w", err)
-	}
-	if !slices.Contains(strings.Fields(contexts), w.kube) {
-		if s.Context != "" {
-			return nil, nil, fmt.Errorf("kubectl has no context %s", w.kube)
-		}
-		return nil, nil, fmt.Errorf("kubectl is not connected to the cluster of target %s (no context %s): differently cloud apply creates the cluster and connects kubectl", s.Target, w.kube)
+	var where string
+	if w.kube, where, err = stackKube(ctx, m, s); err != nil {
+		return nil, nil, err
 	}
 
 	// The way in: the application's Ingress names an IngressClass, and a
@@ -340,7 +393,7 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string, srv
 	}
 	if w.installed != w.chartVersion {
 		if oldest := strings.TrimSpace(strings.TrimPrefix(d.Update.From, ">=")); chart.VersionBefore(w.installed, oldest) {
-			return nil, nil, fmt.Errorf("version %s is installed and this chart takes updates from %s on: update to %s first", w.installed, oldest, oldest)
+			return nil, nil, errUpdateFrom{w.installed, oldest}
 		}
 		// Going back: Helm would run the older chart on a schema the newer
 		// one migrated. Only a chart that says its migration can be undone

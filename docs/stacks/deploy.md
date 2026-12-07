@@ -125,7 +125,8 @@ you: taking the key out is the act.
 | Field | Says |
 |---|---|
 | `release` | The chart: `oci://…`, or a folder beside the setup file. |
-| `version` | The chart version, for an `oci://` chart. A folder's version is its `Chart.yaml`'s. |
+| `version` | The chart version, for an `oci://` chart, or a range such as `^1.4.0` ([automatic updates](updates.md)). A folder's version is its `Chart.yaml`'s. |
+| `updates` | Whether and when the stack updates itself within its range, and who runs the updater. See [automatic updates](updates.md). |
 | `target` | One of the file's `targets`: the stack runs on that target's cluster. |
 | `context` | A kubectl context to use instead of a target, for a cluster Differently did not create. Give one or the other: with both, the chart and a managed need could land on different clusters. |
 | `namespace` | The Kubernetes namespace. The stack's name when left out. |
@@ -579,6 +580,11 @@ back. `diff` then shows it:
 Applying again tries again. Putting the old version back in the file and
 applying clears the failed update: the old version is the one still
 installed, so this is not going back.
+
+To take new versions without editing the file, write a range and turn on
+`updates.auto`: the updater moves the stack through these same steps inside
+a window you choose, from a feed the chart's author signs, and rolls back
+when that is safe. [Automatic updates](updates.md) describes it.
 
 ## From the local console
 

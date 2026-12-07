@@ -6,6 +6,16 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+### Added
+
+- Automatic updates of an application. A stack's `version` may be a range
+  such as `^0.18.0`, and `updates.auto` moves it to the newest version the
+  chart author's signed feed allows, inside a window, through the same steps
+  as `apply`, then watches it and rolls back when the migration can be
+  undone. The updater runs in the cluster as a CronJob or anywhere as
+  `differently update --due`. `differently feed` keeps and signs the feed,
+  and the local console has a switch for it ([guide](docs/stacks/updates.md)).
+
 ## [0.1.0-rc.5] — release candidate
 
 ### Fixed
