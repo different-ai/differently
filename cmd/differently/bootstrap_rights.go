@@ -265,7 +265,8 @@ func checkRunnerRights(ctx context.Context, s bootstrapSetup) (notes []string, e
 		return nil, form.request(s, missing)
 	}
 	for _, g := range d.Unused {
-		notes = append(notes, "The approval also gives the runner "+g.Words()+", which "+s.Release+" does not use; approving this release's template again removes it.")
+		notes = append(notes, "The approval also gives the runner "+g.Words()+", which "+s.Release+" does not use. "+
+			"Approving again records the narrower rights but never deletes a role assignment (templates deploy incrementally): a person removes it in Access control (IAM); the runner never does.")
 	}
 	return notes, nil
 }

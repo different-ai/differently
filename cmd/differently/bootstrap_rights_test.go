@@ -299,13 +299,13 @@ func TestTheRunnerDeploysWithinItsApproval(t *testing.T) {
 	}
 	// The wider grant merges with the declared one; nothing extra is used
 	// and nothing is removed by the runner itself.
-	if strings.Contains(out, "removes it") {
+	if strings.Contains(out, "does not use") {
 		t.Fatalf("a merged grant is not unused:\n%s", out)
 	}
 	extra := *declared
 	extra.Grants = append(extra.Grants, rights.Grant{Scope: scopeResourceGroup, Role: "Key Vault Secrets Officer"})
 	(&fakeRunnerCloud{record: string(extra.JSON())}).install(t)
-	if _, out, err = runBootstrapRun(t, setupFile); err != nil || !strings.Contains(out, "Key Vault Secrets Officer on resourceGroup, which v0.1.0-rc.8 does not use") {
+	if _, out, err = runBootstrapRun(t, setupFile); err != nil || !strings.Contains(out, "Key Vault Secrets Officer on resourceGroup, which v0.1.0-rc.8 does not use") || !strings.Contains(out, "never deletes a role assignment") {
 		t.Fatalf("an unused right is said (%v):\n%s", err, out)
 	}
 	// The runner is the release the setup names, and no other.

@@ -107,8 +107,10 @@ it changes anything and hands a person a new approval.
   the deployment's log and error. The approver reviews the new role
   assignments in the portal and creates the deployment again, which grants
   them and runs the runner again. Rights the record holds that the release
-  no longer uses are printed as notes; a new approval removes them, the
-  runner never does.
+  no longer uses are printed as notes. A new approval records the narrower
+  set and narrows the custom role, but Azure deploys templates
+  incrementally, so it never deletes a role assignment the release dropped:
+  a person removes that in Access control (IAM). The runner never does.
 
 The same check stops [an updater](../stacks/updates.md#when-the-updater-needs-more-rights)
 whose release needs more than the person's apply gave its identity.
