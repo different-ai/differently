@@ -6,6 +6,23 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+### Added
+
+- A cluster in a network you already have, on every cloud. A target's
+  `network` in `differently.yaml` names an AWS VPC and its private and public
+  subnets, a Google Cloud network and subnetwork with its Pod and Service
+  ranges (in a Shared VPC host project if need be), or an Azure virtual
+  network with its node and endpoint subnets and the overlay ranges.
+  `differently cloud render`, `cloud apply` and `cloud apply --add-only` then
+  create the cluster there and no network; `diff` reads the cluster's network
+  back, and stack needs join it. Before creating anything, diff and apply
+  check the network through the cloud's CLI, reading only, and refuse it with
+  the command its owner runs when a requirement from the cloud's own
+  documentation is missing: zones, load balancer tags and a way out on AWS;
+  range sizes, Private Google Access and the Shared VPC roles on Google Cloud;
+  subnet room, delegations and overlapping ranges on Azure. Differently never
+  changes the network ([guide](docs/guides/infrastructure-file.md#an-existing-network)).
+
 ## [0.1.0-rc.6] — release candidate
 
 ### Added

@@ -431,17 +431,22 @@ func stackNetwork(ctx context.Context, cluster string, t infraTarget) (needs.Net
 		if json.Unmarshal([]byte(raw), &vpc) != nil || vpc.VpcID == "" || vpc.ClusterSecurityGroupID == "" {
 			return needs.Network{}, fmt.Errorf("aws did not say which network the cluster %s is in", cluster)
 		}
-		// The private subnets are the ones tagged for internal load
-		// balancers: a database there has no route to the internet.
-		raw, err = toolRun(ctx, "aws", awsArgs(t, "ec2", "describe-subnets",
-			"--filters", "Name=vpc-id,Values="+vpc.VpcID, "Name=tag:kubernetes.io/role/internal-elb,Values=1",
-			"--query", "Subnets[].SubnetId", "--output", "json")...)
-		if err != nil {
-			return needs.Network{}, errors.New(infraAWSProblem(err))
-		}
 		var subnets []string
-		if json.Unmarshal([]byte(raw), &subnets) != nil {
-			return needs.Network{}, fmt.Errorf("aws did not list the subnets of %s", vpc.VpcID)
+		if n := t.Network; n != nil && n.VPC == vpc.VpcID {
+			// The private subnets the file names, in the existing VPC.
+			subnets = slices.Clone(n.PrivateSubnets)
+		} else {
+			// The private subnets are the ones tagged for internal load
+			// balancers: a database there has no route to the internet.
+			raw, err = toolRun(ctx, "aws", awsArgs(t, "ec2", "describe-subnets",
+				"--filters", "Name=vpc-id,Values="+vpc.VpcID, "Name=tag:kubernetes.io/role/internal-elb,Values=1",
+				"--query", "Subnets[].SubnetId", "--output", "json")...)
+			if err != nil {
+				return needs.Network{}, errors.New(infraAWSProblem(err))
+			}
+			if json.Unmarshal([]byte(raw), &subnets) != nil {
+				return needs.Network{}, fmt.Errorf("aws did not list the subnets of %s", vpc.VpcID)
+			}
 		}
 		slices.Sort(subnets)
 		if len(subnets) < 2 {
@@ -491,8 +496,14 @@ func stackNetwork(ctx context.Context, cluster string, t infraTarget) (needs.Net
 			return needs.Network{}, fmt.Errorf("az could not read the cluster %s: %s", cluster, toolProblem(err))
 		}
 		// The private endpoint takes an address in the nodes' subnet, in the
-		// virtual network that subnet belongs to.
+		// virtual network that subnet belongs to; in an existing network,
+		// in the subnet the file keeps for endpoints.
 		subnet := strings.TrimSpace(raw)
+		if n := t.Network; n != nil {
+			if network, nodes, endpoints := aksNetworkIDs(t.Account, t.ResourceGroup, n); strings.EqualFold(subnet, nodes) {
+				return needs.Network{ID: network, PrivateSubnets: []string{endpoints}}, nil
+			}
+		}
 		network, _, found := strings.Cut(subnet, "/subnets/")
 		if !found {
 			return needs.Network{}, fmt.Errorf("the cluster %s runs in a network AKS manages, and a managed need joins a virtual network of your own: create the cluster with its own subnet", cluster)
