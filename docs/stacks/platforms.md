@@ -29,6 +29,9 @@ renders into the platform's own resources. The author ships nothing new.
 - **Needs.** MySQL, PostgreSQL, Redis, a bucket, `existing`, `sandboxes`,
   and Cloudflare or Vercel functions are met the same way on every
   platform. They are cloud services or keys, not Kubernetes features.
+  A bucket is handed out as S3 credentials on every platform, and granted
+  to the stack identity, which each platform gives the application in its
+  own way (below).
 - **How cloud resources are made.** Terraform or OpenTofu, from a recipe
   Differently ships, with the state in the target's own bucket and the plan
   shown by `differently diff`. A platform's resources are one more recipe
@@ -112,6 +115,7 @@ Job, a ConfigMap, the stack's Secret and one PersistentVolumeClaim.
 | `replicas` | The service's desired count | Minimum instances | Minimum replicas |
 | One PersistentVolumeClaim, ReadWriteMany or used by one pod | EFS | Cloud Storage through its volume mount, or Filestore over NFS | Azure Files |
 | Image pull Secret | Registry credentials in Secrets Manager | An Artifact Registry remote repository in front of the registry | Registry credentials on the app |
+| The application's service account (`serviceAccount.value`) | The task role: the stack identity | The services' runtime service account: the stack identity | A user-assigned managed identity on the apps: the stack identity |
 
 **What stays on a cluster.** Anything else makes the chart cluster-only,
 and `chart check` names the object: StatefulSet, DaemonSet, a custom
@@ -394,7 +398,9 @@ above:
 | ECS on Fargate | ECS | Not built |
 | Cloud Run | Cloud Run | Not built |
 | Container Apps | Container Apps | Not built |
-| Needs on a container service's network, trials on managed tiers, buckets on Google Cloud and Azure | Needs | Not built |
+| Needs on a container service's network, trials on managed tiers | Needs | Not built |
+| A bucket on Google Cloud, S3 credentials on every cloud, one stack identity | Buckets | Built against fakes, on a cluster: a Cloud Storage bucket granted to the stack identity, reached over S3 with its HMAC key, as Amazon S3 is with an IAM user's key; the stack identity is federated to the application's service account on EKS and GKE ([a bucket](deploy.md#a-bucket)) |
+| A bucket on Azure: a storage account and a container behind Versity Gateway | Buckets on Azure | Not built; the next change |
 | The console: where a project runs, estimates, health, practice mode | Console | Not built |
 | The updater as the platform's scheduled job | Updater | Not built |
 | A run on a real account | Verification | Not run on any cloud |

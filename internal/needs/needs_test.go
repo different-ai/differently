@@ -112,6 +112,11 @@ func fakeTool(dir, name string, args []string) int {
 			os.Stdout.Write(b)
 			return 0
 		}
+		// out-storage-hmac-list: what `gcloud storage hmac list` prints.
+		if b, ok := read("out-" + sub); ok {
+			os.Stdout.Write(b)
+			return 0
+		}
 		if sub == "secrets-versions-access" || strings.Contains(sub, "memorystore-instances") {
 			b, _ := read("secret")
 			fmt.Println(string(b))
@@ -935,6 +940,31 @@ func validateWith(t *testing.T, tool ToolInfo) {
 		req.Needs["files"] = Need{Type: ObjectStorage}
 		cases["aws "+profile] = req
 	}
+	// On a cluster, the bucket is granted to the stack identity too, which
+	// the application's service account takes.
+	awsApp := request()
+	awsApp.Needs["files"] = Need{Type: ObjectStorage}
+	awsApp.Application = &Workload{Namespace: "openwork", ServiceAccount: "openwork", Cluster: "differently"}
+	cases["aws objectstorage application"] = awsApp
+	app := &Workload{Namespace: "openwork", ServiceAccount: "openwork", Pool: "acme-prod-1234.svc.id.goog"}
+	for _, profile := range []string{ProfileEvaluation, ProfileSmall, ProfileProduction} {
+		req := gcpRequest()
+		req.Profile = profile
+		req.Needs = map[string]Need{"files": {Type: ObjectStorage, Provider: ProviderManaged}}
+		req.Application = app
+		cases["gcp objectstorage "+profile] = req
+	}
+	// Without a cluster the stack identity is federated to nothing.
+	alone := gcpRequest()
+	alone.Needs = map[string]Need{"files": {Type: ObjectStorage}}
+	cases["gcp objectstorage without a service account"] = alone
+	// Buckets beside a database: one configuration, both providers, two
+	// buckets granted to the one stack identity.
+	both := gcpRequest()
+	both.Needs["files"] = Need{Type: ObjectStorage}
+	both.Needs["exports"] = Need{Type: ObjectStorage}
+	both.Application = app
+	cases["gcp mysql and objectstorage"] = both
 	// DIFFERENTLY_VALIDATE_ONLY=redis runs the cases whose name contains it.
 	only := os.Getenv("DIFFERENTLY_VALIDATE_ONLY")
 	for profile, req := range cases {
@@ -957,10 +987,13 @@ func validateWith(t *testing.T, tool ToolInfo) {
 	aws := withUpdater(request())
 	aws.Needs["cache"] = Need{Type: "redis"}
 	aws.Needs["files"] = Need{Type: ObjectStorage}
+	gcp := withUpdater(gcpRequest())
+	gcp.Needs["files"] = Need{Type: ObjectStorage}
+	gcp.Application = app
 	azure := withUpdater(azureRequest())
 	azure.Needs["cache"] = Need{Type: "redis"}
 	removed := request()
-	for name, req := range map[string]Request{"aws updater": aws, "gcp updater": withUpdater(gcpRequest()), "azure updater": azure, "aws updater removed": removed} {
+	for name, req := range map[string]Request{"aws updater": aws, "gcp updater": gcp, "azure updater": azure, "aws updater removed": removed} {
 		if !strings.Contains(name, only) {
 			continue
 		}

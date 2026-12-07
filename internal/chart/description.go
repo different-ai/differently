@@ -37,6 +37,10 @@ type Description struct {
 	// part of the application keeps to itself. Each is written as
 	// STACK-NAME.
 	Secrets map[string]Secret `json:"secrets,omitempty"`
+	// ServiceAccount names the chart values that take the name of the
+	// Kubernetes service account Differently makes for the application. On
+	// a cluster, the stack identity is federated to it.
+	ServiceAccount *ServiceAccount `json:"serviceAccount,omitempty"`
 	// Needs are what the application needs from outside its own containers:
 	// a database, a cache.
 	Needs map[string]Need `json:"needs,omitempty"`
@@ -97,6 +101,28 @@ func (s Secret) paths() []string {
 		return s.Also
 	}
 	return append([]string{s.Value}, s.Also...)
+}
+
+// ServiceAccount names the chart value that takes the name of the
+// application's Kubernetes service account, which Differently makes in the
+// stack's namespace before Helm runs, and more values that take the same
+// name, one for each part of the chart that runs pods of its own. On a
+// cluster the stack identity, which every managed need grants on its own
+// resource, is federated to that service account and to no other, so a pod
+// that reaches a need with the cloud's identity instead of a key must run
+// as it. It is optional: without it, needs are reached with what they hand
+// out alone.
+type ServiceAccount struct {
+	Value string   `json:"value"`
+	Also  []string `json:"also,omitempty"`
+}
+
+// paths are the chart values that take the service account's name.
+func (s *ServiceAccount) paths() []string {
+	if s == nil {
+		return nil
+	}
+	return Secret{Value: s.Value, Also: s.Also}.paths()
 }
 
 // Need is one thing the application needs.
@@ -379,6 +405,16 @@ func (d *Description) Validate(chartVersion string) []string {
 	}
 	if v := d.PullSecrets.Value; v != "" && !pathForm.MatchString(v) {
 		add("pullSecrets.value: %q is not a chart value path such as imagePullSecrets", v)
+	}
+	if sa := d.ServiceAccount; sa != nil {
+		if sa.Value == "" {
+			add("serviceAccount.value: name the chart value that takes the service account's name, such as serviceAccount.name")
+		}
+		for _, v := range sa.paths() {
+			if !pathForm.MatchString(v) {
+				add("serviceAccount: %q is not a chart value path such as serviceAccount.name", v)
+			}
+		}
 	}
 	for _, name := range sortedKeys(d.Profiles) {
 		if !profileNames[name] {

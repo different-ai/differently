@@ -419,8 +419,9 @@ type Connection struct {
 	CACertificateRef string
 
 	// What an objectStorage need has instead: the bucket, where its S3 API
-	// answers, and the user whose access key is the credential. The key is
-	// not here: NewAccessKey makes it.
+	// answers, and the identity whose access key is the credential (an IAM
+	// user, or the stack identity's service account on Google Cloud). The
+	// key is not here: NewAccessKey makes it.
 	Bucket, Region, Endpoint string
 	AccessKeyUser            string
 }

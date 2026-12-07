@@ -216,7 +216,7 @@ func readUpdaterIdentity(ctx context.Context, w *stackWork, want bool) (*updater
 	n := w.needs
 	req := n.req
 	if want {
-		facts, why, err := updaterFacts(ctx, n, w.dep.Namespace, updaterName(w.name))
+		facts, why, err := workloadFacts(ctx, n, w.dep.Namespace, updaterName(w.name))
 		if err != nil {
 			return nil, err
 		}
@@ -308,13 +308,14 @@ func (i *updaterIdentity) cloud(ctx context.Context) (*updaterCloud, error) {
 	return &updaterCloud{cloud: i.req.Target.Cloud, id: id, pinned: append(b, '\n')}, nil
 }
 
-// updaterFacts are what the updater's identity is made from: the cluster's
-// name on AWS, its workload identity pool on Google Cloud, its OIDC issuer
-// on Azure. A cluster that differently cloud apply made has the cloud's
-// workload identity on; another is asked of the cloud's CLI, and one that
-// has it off gives why the updater cannot have an identity.
-func updaterFacts(ctx context.Context, n *stackNeeds, namespace, serviceAccount string) (*needs.Updater, string, error) {
-	u := &needs.Updater{Namespace: namespace, ServiceAccount: serviceAccount}
+// workloadFacts are what an identity for a Kubernetes service account in
+// the stack's cluster is made from, the updater's or the application's: the
+// cluster's name on AWS, its workload identity pool on Google Cloud, its
+// OIDC issuer on Azure. A cluster that differently cloud apply made has the
+// cloud's workload identity on; another is asked of the cloud's CLI, and
+// one that has it off gives why the service account cannot have one.
+func workloadFacts(ctx context.Context, n *stackNeeds, namespace, serviceAccount string) (*needs.Workload, string, error) {
+	u := &needs.Workload{Namespace: namespace, ServiceAccount: serviceAccount}
 	t, out, cluster := n.target, n.clusterOut, n.clusterName
 	switch t.Cloud {
 	case "aws":

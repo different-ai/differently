@@ -21,6 +21,7 @@ import (
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/config"
 	"github.com/different-ai/differently/internal/manifest"
+	"github.com/different-ai/differently/internal/needs"
 	"github.com/different-ai/differently/internal/platform"
 )
 
@@ -410,6 +411,32 @@ func (clusterPlatform) Diff(ctx context.Context, w *stackWork) ([]string, error)
 			needLines = append([]string{fmt.Sprintf("image pull Secret %s: made for %s from registry.username and registry.password", name, s.RegistryHost())}, needLines...)
 		case !bytes.Equal(there[".dockerconfigjson"], config):
 			needLines = append([]string{fmt.Sprintf("image pull Secret %s: the sign-in to %s changed", name, s.RegistryHost())}, needLines...)
+		}
+	}
+
+	// The application's service account, and the stack identity it takes:
+	// shown when it is made or comes to take it.
+	if sa := w.dep.ServiceAccount; sa != "" {
+		_, id, err := w.serviceAccount()
+		if err != nil {
+			return nil, err
+		}
+		there, found, err := readServiceAccount(ctx, w.kube, w.dep.Namespace, sa)
+		if err != nil {
+			return nil, err
+		}
+		takes := ""
+		switch {
+		case id != nil:
+			takes = fmt.Sprintf(", taking the stack identity %s through %s, which its needs are granted to", id.Name, id.Product)
+		case w.needs != nil && w.needs.unfederated != "":
+			takes = ", not taking the stack identity: " + w.needs.unfederated
+		}
+		switch {
+		case !found:
+			needLines = append(needLines, "service account "+sa+": made for the application"+takes)
+		case id != nil && !holds(there, id.Annotations):
+			needLines = append(needLines, "service account "+sa+": comes to take the stack identity"+takes)
 		}
 	}
 
@@ -1137,6 +1164,58 @@ func secretObject(namespace, name, stack string, data map[string][]byte, made ..
 	return map[string]any{"apiVersion": "v1", "kind": "Secret", "type": "Opaque", "metadata": meta, "data": encoded}
 }
 
+// readServiceAccount is the annotations of a service account in the
+// cluster, and whether it is there.
+func readServiceAccount(ctx context.Context, kube, namespace, name string) (map[string]string, bool, error) {
+	out, err := toolRun(ctx, "kubectl", "--context", kube, "--namespace", namespace, "get", "serviceaccount", name, "--ignore-not-found", "-o", "json")
+	if err != nil {
+		return nil, false, fmt.Errorf("kubectl could not read the cluster: %w", err)
+	}
+	if strings.TrimSpace(out) == "" {
+		return nil, false, nil
+	}
+	var sa struct {
+		Metadata struct {
+			Annotations map[string]string `json:"annotations"`
+		} `json:"metadata"`
+	}
+	if err := json.Unmarshal([]byte(out), &sa); err != nil {
+		return nil, false, fmt.Errorf("kubectl gave the service account %s as something other than JSON: %w", name, err)
+	}
+	return sa.Metadata.Annotations, true, nil
+}
+
+// holds says whether every one of want is in have, with the same value.
+func holds(have, want map[string]string) bool {
+	for k, v := range want {
+		if have[k] != v {
+			return false
+		}
+	}
+	return true
+}
+
+// serviceAccount is the application's Kubernetes service account, with the
+// annotation that lets it take the stack identity, and that identity; nil
+// when there is none to take.
+func (w *stackWork) serviceAccount() (map[string]any, *needs.Identity, error) {
+	meta := map[string]any{"name": w.dep.ServiceAccount, "namespace": w.dep.Namespace, "labels": map[string]any{
+		"app.kubernetes.io/managed-by": "differently", "differently.dev/stack": w.name}}
+	object := map[string]any{"apiVersion": "v1", "kind": "ServiceAccount", "metadata": meta}
+	id, ok, err := w.needs.stackIdentity()
+	if err != nil || !ok {
+		return object, nil, err
+	}
+	if len(id.Annotations) > 0 {
+		ann := map[string]any{}
+		for k, v := range id.Annotations {
+			ann[k] = v
+		}
+		meta["annotations"] = ann
+	}
+	return object, &id, nil
+}
+
 // Apply makes the cluster match one stack: the namespace, the needs that
 // run as containers, the Secret, then Helm.
 func (clusterPlatform) Apply(ctx context.Context, w *stackWork) error {
@@ -1162,6 +1241,21 @@ func (clusterPlatform) Apply(ctx context.Context, w *stackWork) error {
 			if err := kubectlApply(ctx, "write the image pull Secret "+p.PullSecret, w.kube, object); err != nil {
 				return err
 			}
+		}
+	}
+
+	// The application's service account, which the chart's pods run as and
+	// the stack identity is federated to.
+	if p.ServiceAccount != "" {
+		object, id, err := w.serviceAccount()
+		if err != nil {
+			return err
+		}
+		if id != nil {
+			say("Service account %s takes the stack identity %s through %s", p.ServiceAccount, id.Name, id.Product)
+		}
+		if err := kubectlApply(ctx, "write the service account "+p.ServiceAccount, w.kube, object); err != nil {
+			return err
 		}
 	}
 

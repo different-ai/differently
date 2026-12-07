@@ -55,6 +55,46 @@ All notable changes are recorded here. The format follows
   rewrite. `differently discover` says whether each signed-in account can
   use ECS, Cloud Run or Container Apps: the API is on and the account may
   call it.
+- A bucket on Google Cloud, over S3 as everywhere else. An `objectStorage`
+  need on a Google Cloud target is a private Cloud Storage bucket (uniform
+  bucket-level access, public access prevention) granted to the stack
+  identity, and the application is handed the same fields as on AWS: the
+  endpoint `https://storage.googleapis.com`, the bucket, its region and an
+  HMAC key of the stack identity. A person's `apply` makes the key with
+  `gcloud storage hmac create` and keeps it in the stack's Secret only,
+  never in Terraform's state, a command line or a log; one key serves all
+  the stack's buckets. The updater in the cluster never lists, makes or
+  deletes an HMAC key and has no permission to: it checks the key in the
+  Secret by signing a request to the bucket with it, and stops, saying to
+  run `differently apply`, when the key is missing or refused.
+  `backupDays` is Cloud Storage's soft delete (0, or 7 to 90 days), which
+  also keeps a deleted bucket; `deletionProtection` keeps a bucket that
+  holds objects. Tested against fakes; the files pass `validate` with
+  OpenTofu and Terraform, and no bucket was created
+  ([guide](docs/stacks/deploy.md#a-bucket)).
+- The stack identity: one identity on the target's cloud for each stack (an
+  IAM role, a Google service account, a user-assigned managed identity),
+  which each managed need grants on its own resource; buckets do today.
+  `serviceAccount.value` in a chart's `stack.yaml` names the chart value of
+  the Kubernetes service account the application's pods run as: `apply`
+  makes it, named after the stack, and federates the stack identity to it
+  through EKS Pod Identity or Workload Identity Federation for GKE, so the
+  application may use the cloud's own SDK instead of the key. It is
+  optional, and `chart check` asks that some pod run as it.
+
+### Changed
+
+- A managed bucket on Azure is refused with what to do meanwhile: Azure
+  Blob Storage does not speak the S3 protocol, and the S3 gateway decided
+  for it on 2026-12-02 (Versity Gateway in front of a storage account,
+  reaching it as the stack identity) is not built yet; it is the next
+  change. `differently diff` says to use `existing:` with an S3-compatible
+  service, or the evaluation profile's container.
+- A stack's bucket and the server's workspace storage read the same rules from
+  one place: seven days of soft delete or old versions when nobody chose,
+  unfinished uploads removed after seven days, Cloud Storage's soft delete
+  range and the role that reaches one bucket's objects. Workspace storage
+  behaves as before.
 
 ## [0.1.0-rc.6] — release candidate
 
