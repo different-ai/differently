@@ -36,6 +36,9 @@
             "ports": [
               8080
             ],
+            "namedPorts": {
+              "http": 8080
+            },
             "env": [
               {
                 "name": "DATABASE_HOST",
@@ -56,6 +59,19 @@
             ],
             "probes": [
               "readiness http /ready on http"
+            ],
+            "checks": [
+              {
+                "kind": "readiness",
+                "how": "http",
+                "path": "/ready",
+                "scheme": "HTTP",
+                "port": 8080,
+                "initialDelaySeconds": 0,
+                "periodSeconds": 10,
+                "timeoutSeconds": 1,
+                "failureThreshold": 3
+              }
             ]
           }
         ]
@@ -155,6 +171,19 @@
             ],
             "probes": [
               "readiness exec"
+            ],
+            "checks": [
+              {
+                "kind": "readiness",
+                "how": "exec",
+                "command": [
+                  "pg_isready"
+                ],
+                "initialDelaySeconds": 0,
+                "periodSeconds": 10,
+                "timeoutSeconds": 1,
+                "failureThreshold": 3
+              }
             ]
           }
         ]

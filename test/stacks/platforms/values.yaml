@@ -1,8 +1,9 @@
 # A synthetic application of four services, written to have the shape the
 # platform translation must handle: four Deployments and their Services, two
 # Ingresses, three CronJobs, a migration hook, a ConfigMap, the stack's
-# Secret, one volume, and services that find each other by URL. Nothing here
-# is pulled or run: internal/chart's goldens render it with helm template.
+# Secret, one volume, an autoscaler, and services that find each other by
+# URL. Nothing here is pulled or run: internal/chart's goldens render it with
+# helm template.
 
 image:
   repository: registry.example.com/platforms
@@ -11,6 +12,14 @@ image:
 imagePullSecrets: []
 
 replicas: 1
+
+# The API's autoscaler: between minReplicas and maxReplicas, keeping its
+# average CPU near cpu percent of the request.
+autoscaling:
+  enabled: true
+  minReplicas: 1
+  maxReplicas: 4
+  cpu: 70
 
 # The addresses people open, with their scheme.
 publicUrl: http://localhost:3000

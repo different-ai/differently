@@ -12,7 +12,7 @@ import (
 )
 
 func withUpdater(req Request) Request {
-	u := &Updater{Namespace: "openwork", ServiceAccount: "openwork-updater"}
+	u := &Workload{Namespace: "openwork", ServiceAccount: "openwork-updater"}
 	switch req.Target.Cloud {
 	case "aws":
 		u.Cluster = "differently"

@@ -63,6 +63,13 @@ resource "aws_iam_role" "differently_updater" {
   EOT
 }
 
+resource "aws_eks_pod_identity_association" "differently_updater" {
+  cluster_name    = "differently"
+  namespace       = "openwork"
+  service_account = "openwork-updater"
+  role_arn        = aws_iam_role.differently_updater.arn
+}
+
 # What one update of the stack does with its needs, and nothing more.
 resource "aws_iam_role_policy" "differently_updater" {
   name   = "update"
@@ -148,13 +155,6 @@ resource "aws_iam_role_policy" "differently_updater" {
       "Version": "2012-10-17"
     }
   EOT
-}
-
-resource "aws_eks_pod_identity_association" "differently_updater" {
-  cluster_name    = "differently"
-  namespace       = "openwork"
-  service_account = "openwork-updater"
-  role_arn        = aws_iam_role.differently_updater.arn
 }
 
 output "identity" {

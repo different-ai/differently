@@ -62,6 +62,8 @@ const (
 	tlsSecretName    = "differently-check-tls"
 	// pullSecretName stands for the image pull Secret Differently writes.
 	pullSecretName = "differently-check-pull"
+	// serviceAccountName stands for the application's service account.
+	serviceAccountName = "differently-check-sa"
 )
 
 // Options are what one check reads.
@@ -446,6 +448,7 @@ func (k *checker) withDescription() {
 		}
 		k.secret(p.label, eff, objects, ws)
 		k.pullSecrets(p.label, ws)
+		k.serviceAccount(p.label, ws)
 		k.ingress(p.label, eff, objects)
 		k.bundledLeft(p.label, ws)
 		k.migration(p.label, ws, eff)
@@ -529,6 +532,11 @@ func (k *checker) values(eff *Description, profile string, parts []string, on st
 	}
 	if pathForm.MatchString(d.PullSecrets.Value) {
 		setPath(values, d.PullSecrets.Value, []any{map[string]any{"name": pullSecretName}})
+	}
+	for _, path := range d.ServiceAccount.paths() {
+		if pathForm.MatchString(path) {
+			setPath(values, path, serviceAccountName)
+		}
 	}
 	return values, traces
 }
@@ -824,6 +832,24 @@ func (k *checker) pullSecrets(label string, ws []workload) {
 			k.c.problem(6, label, "pullSecrets.value: %s does not take its image pull Secrets from the chart value %s, so it could not pull from a private registry", w, k.d.PullSecrets.Value)
 		}
 	}
+}
+
+// serviceAccount checks the chart values the description names for the
+// application's service account: given a name, some pod must run as it. The
+// stack identity is federated to that account alone, so a chart whose pods
+// all run as another could not reach its needs with the cloud's identity. A
+// pod that reaches them with what they hand out may run as any account.
+func (k *checker) serviceAccount(label string, ws []workload) {
+	paths := k.d.ServiceAccount.paths()
+	if len(paths) == 0 {
+		return
+	}
+	for _, w := range ws {
+		if w.Identity == serviceAccountName {
+			return
+		}
+	}
+	k.c.problem(6, label, "serviceAccount: no pod runs as the service account the chart value %s names, so none would take the stack identity", strings.Join(paths, ", "))
 }
 
 // bundledLeft is the first half of item 2: with every bundled need switched

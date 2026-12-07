@@ -89,6 +89,25 @@ whatever the policy says. Every sandbox keeps a record of which pools were
 considered and why it landed where it did. See
 [placement policy](scheduling/placement-policy.md).
 
+### Does an application deployed from its chart get a key to its bucket?
+
+Yes, on every cloud: a bucket an application declares in its chart is
+handed to it over the S3 protocol, as an endpoint, a bucket, a region and
+an access key, under the same names everywhere. On AWS the key is an IAM
+user's for that bucket alone; on Google Cloud it is an HMAC key of the
+stack's own service account, which each of the stack's buckets is granted
+to. The key is made when a person applies the stack and kept only in the
+stack's Kubernetes Secret, never in Terraform state, a plan, a command line
+or a log. When the chart also names the service account its pods run as,
+that service account takes the same identity on the cloud (EKS Pod
+Identity, Workload Identity Federation for GKE), so the application may
+use the cloud's own SDK instead of the key. Where it stops: both recipes
+are tested against fakes and have not created a bucket in a real account;
+the updater in the cluster never makes a key, and on Google Cloud a lost
+key is replaced by a person with `differently apply`; on Azure a managed
+bucket is refused until the S3 gateway decided for it, in front of a
+storage account, is built. See [a bucket](stacks/deploy.md#a-bucket).
+
 ### Is Differently another vendor in the path?
 
 No. It is software you run: Apache-2.0, self-hosted, no telemetry, nothing

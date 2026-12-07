@@ -267,3 +267,54 @@ func TestRunObjectStorageInCluster(t *testing.T) {
 		t.Error("object storage runs in the cluster, on a disk, behind a key")
 	}
 }
+
+// A description may name the chart values that take the name of the
+// application's Kubernetes service account, which Differently makes and
+// the stack identity is federated to on a cluster. It is optional, and
+// changes nothing about the bucket: S3 credentials are handed out all the
+// same, and the evaluation profile still runs the bucket in the cluster.
+func TestTheApplicationsServiceAccountIsOptional(t *testing.T) {
+	const sa = "serviceAccount:\n  value: serviceAccount.name\n  also: [worker.serviceAccountName]\nneeds:\n"
+	d := bucketDescription(t, func(s string) string { return strings.Replace(s, "needs:\n", sa, 1) })
+	if bad := d.Validate("1.4.2"); len(bad) != 0 {
+		t.Fatalf("a description with a service account: %v", bad)
+	}
+	for profile, how := range map[string]string{"evaluation": Container, "production": Managed} {
+		p := d.Plan("notes", stackFrom(t, "release: ./notes\ntarget: t\nprofile: "+profile+"\n"))
+		if len(p.Problems) != 0 {
+			t.Fatalf("%s: %v", profile, p.Problems)
+		}
+		if n := need(p, "files"); n.How != how {
+			t.Errorf("%s: %+v", profile, n)
+		}
+		if p.ServiceAccount != "notes" {
+			t.Errorf("%s: service account %q", profile, p.ServiceAccount)
+		}
+		set := map[string]any{}
+		for _, v := range p.Values {
+			if v.From == "Differently" {
+				set[v.Path] = v.Value
+			}
+		}
+		if set["serviceAccount.name"] != "notes" || set["worker.serviceAccountName"] != "notes" {
+			t.Errorf("%s: values %v", profile, set)
+		}
+	}
+	p := d.Plan("notes", stackFrom(t, "release: ./notes\ntarget: t\nprofile: production\nvalues:\n  serviceAccount.name: mine\n"))
+	if got := strings.Join(p.Problems, "\n"); !strings.Contains(got, "values.serviceAccount.name: Differently sets this (the application's service account)") {
+		t.Errorf("a stack that sets the service account's name:\n%s", got)
+	}
+	if p := bucketDescription(t, nil).Plan("notes", stackFrom(t, "release: ./notes\ntarget: t\nprofile: production\n")); p.ServiceAccount != "" {
+		t.Errorf("a service account with none described: %q", p.ServiceAccount)
+	}
+
+	for name, edit := range map[string]string{
+		"serviceAccount.value: name the chart value":                                              "serviceAccount:\n  also: [worker.serviceAccountName]\nneeds:\n",
+		`serviceAccount: "service account" is not a chart value path such as serviceAccount.name`: "serviceAccount:\n  value: \"service account\"\nneeds:\n",
+	} {
+		d := bucketDescription(t, func(s string) string { return strings.Replace(s, "needs:\n", edit, 1) })
+		if got := strings.Join(d.Validate("1.4.2"), "\n"); !strings.Contains(got, name) {
+			t.Errorf("want %q in:\n%s", name, got)
+		}
+	}
+}

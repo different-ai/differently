@@ -94,6 +94,8 @@ type container struct {
 	Ports      []containerPort
 	// Probes are "readiness http /ready on http" and the like.
 	Probes []string
+	// Checks are the same probes, read field by field.
+	Checks []probe
 	// CPU and Memory are the requests.
 	CPU, Memory string
 	Mounts      []mount
@@ -114,6 +116,15 @@ type envVar struct {
 type containerPort struct {
 	Name string
 	Port int
+}
+
+// probe is one of a container's probes, with Kubernetes's defaults for
+// what the chart leaves out.
+type probe struct {
+	Kind, How, Path, Port, Scheme string
+	Command                       []string
+	InitialDelay, Period          int
+	Timeout, Failures             int
 }
 
 type mount struct {
@@ -362,6 +373,7 @@ func readContainer(c map[string]any) container {
 	for _, kind := range []string{"readiness", "liveness", "startup"} {
 		if p := asMap(c[kind+"Probe"]); p != nil {
 			out.Probes = append(out.Probes, kind+" "+probeWords(p))
+			out.Checks = append(out.Checks, readProbe(kind, p))
 		}
 	}
 	requests := asMap(asMap(c["resources"])["requests"])
@@ -371,6 +383,35 @@ func readContainer(c map[string]any) container {
 		out.Mounts = append(out.Mounts, mount{Volume: asString(mm["name"]), Path: asString(mm["mountPath"])})
 	}
 	out.Privileged, _ = asMap(c["securityContext"])["privileged"].(bool)
+	return out
+}
+
+// readProbe reads a probe field by field. How is http, tcp, grpc, exec or
+// "" for a kind Differently does not know.
+func readProbe(kind string, p map[string]any) probe {
+	out := probe{Kind: kind, InitialDelay: 0, Period: 10, Timeout: 1, Failures: 3}
+	for field, into := range map[string]*int{"initialDelaySeconds": &out.InitialDelay, "periodSeconds": &out.Period, "timeoutSeconds": &out.Timeout, "failureThreshold": &out.Failures} {
+		if n, ok := asInt(p[field]); ok {
+			*into = n
+		}
+	}
+	switch {
+	case p["httpGet"] != nil:
+		h := asMap(p["httpGet"])
+		out.How, out.Path, out.Port, out.Scheme = "http", asString(h["path"]), asString(h["port"]), strings.ToUpper(asString(h["scheme"]))
+		if out.Path == "" {
+			out.Path = "/"
+		}
+		if out.Scheme == "" {
+			out.Scheme = "HTTP"
+		}
+	case p["tcpSocket"] != nil:
+		out.How, out.Port = "tcp", asString(asMap(p["tcpSocket"])["port"])
+	case p["grpc"] != nil:
+		out.How, out.Port = "grpc", asString(asMap(p["grpc"])["port"])
+	case p["exec"] != nil:
+		out.How, out.Command = "exec", asStrings(asMap(p["exec"])["command"])
+	}
 	return out
 }
 

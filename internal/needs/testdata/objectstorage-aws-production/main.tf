@@ -120,7 +120,7 @@ resource "aws_s3_bucket_policy" "files" {
   depends_on = [aws_s3_bucket_public_access_block.files]
 }
 
-# The application's identity. Its access key is made at apply and is not in this file or in state.
+# The user the S3 access key belongs to. Its key is made at apply and is not in this file or in state.
 resource "aws_iam_user" "files" {
   name = "acme-prod-openwork-files"
   # Removing the user removes its access key, which Terraform did not make.

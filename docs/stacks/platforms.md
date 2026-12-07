@@ -29,6 +29,9 @@ renders into the platform's own resources. The author ships nothing new.
 - **Needs.** MySQL, PostgreSQL, Redis, a bucket, `existing`, `sandboxes`,
   and Cloudflare or Vercel functions are met the same way on every
   platform. They are cloud services or keys, not Kubernetes features.
+  A bucket is handed out as S3 credentials on every platform, and granted
+  to the stack identity, which each platform gives the application in its
+  own way (below).
 - **How cloud resources are made.** Terraform or OpenTofu, from a recipe
   Differently ships, with the state in the target's own bucket and the plan
   shown by `differently diff`. A platform's resources are one more recipe
@@ -110,8 +113,10 @@ Job, a ConfigMap, the stack's Secret and one PersistentVolumeClaim.
 | Readiness, liveness and startup probes | The load balancer's health check for a public service; a container health check for the others | Startup and liveness probes | Readiness, liveness and startup probes |
 | CPU and memory requests | The task size, rounded up to a Fargate size | The service's CPU and memory | The app's CPU and memory, rounded up to an allowed pair |
 | `replicas` | The service's desired count | Minimum instances | Minimum replicas |
+| HorizontalPodAutoscaler on a Deployment, following the CPU | Application Auto Scaling on the service: the minimum, the maximum, and target tracking on CPU | Minimum and maximum instances | Minimum and maximum replicas, and a CPU scale rule |
 | One PersistentVolumeClaim, ReadWriteMany or used by one pod | EFS | Cloud Storage through its volume mount, or Filestore over NFS | Azure Files |
 | Image pull Secret | Registry credentials in Secrets Manager | An Artifact Registry remote repository in front of the registry | Registry credentials on the app |
+| The application's service account (`serviceAccount.value`) | The task role: the stack identity | The services' runtime service account: the stack identity | A user-assigned managed identity on the apps: the stack identity |
 
 **What stays on a cluster.** Anything else makes the chart cluster-only,
 and `chart check` names the object: StatefulSet, DaemonSet, a custom
@@ -373,14 +378,33 @@ above:
   containers with dependencies and Container Apps runs init containers.
   More than one container in a pod that listens on a port keeps it off
   Cloud Run and Container Apps, which give a service one port. Every other
-  kind Differently has no translation for, such as a
-  HorizontalPodAutoscaler or a PodDisruptionBudget, keeps it on a cluster.
+  kind Differently has no translation for, such as a PodDisruptionBudget,
+  keeps it on a cluster.
+- **A HorizontalPodAutoscaler** is read onto the Deployment it scales, in
+  the portable form: its minimum, its maximum and its CPU target, with
+  Kubernetes's defaults (one replica, 80%) where the chart leaves them out,
+  from `autoscaling/v1`, `v2` and `v2beta1`. One that scales on memory or
+  any other metric, scales something other than one of the chart's
+  Deployments, or shares its Deployment with a second one keeps the chart
+  on a cluster, named. Its `behavior` is noted on each container service
+  and not carried over. A ReadWriteOnce claim's Deployment counts at its
+  autoscaler's maximum. Each platform maps it in its own pull request.
 - **`discover`** checks that the API is on and the account may call it,
   with read-only calls (`gcloud services list` and `gcloud run services
   list`, `aws ecs list-clusters`, `az provider show` and a GET of the
   subscription's Container Apps environments). Whether the account may
   create what a recipe creates is left to each platform's pull request,
   because the recipe defines what that is.
+- **Diff has a half every platform shares.** The needs, the Cloudflare
+  and Vercel functions, the chart values, the record of generated keys,
+  the `rotate: never` refusals, the connections that can be read, which
+  Secret keys changed where they come from, the update-from and going-back
+  refusals and the migration's words are compared the same way on every
+  platform, through a reader of what the platform has: its installed
+  release and values, and the stack's Secrets with the record of the keys
+  generated in them. What only a cluster has, the IngressClass, the image
+  pull Secret as a Kubernetes Secret and the Helm release, stays in the
+  cluster's own Diff.
 - **The local console plans one stack at a time**, so rule 3 there does not
   see the target's other stacks. The console pull request settles it before
   a container service is built.
@@ -394,7 +418,9 @@ above:
 | ECS on Fargate | ECS | Not built |
 | Cloud Run | Cloud Run | Not built |
 | Container Apps | Container Apps | Not built |
-| Needs on a container service's network, trials on managed tiers, buckets on Google Cloud and Azure | Needs | Not built |
+| Needs on a container service's network, trials on managed tiers | Needs | Not built |
+| A bucket on Google Cloud, S3 credentials on every cloud, one stack identity | Buckets | Built against fakes, on a cluster: a Cloud Storage bucket granted to the stack identity, reached over S3 with its HMAC key, as Amazon S3 is with an IAM user's key; the stack identity is federated to the application's service account on EKS and GKE ([a bucket](deploy.md#a-bucket)) |
+| A bucket on Azure: a storage account and a container behind Versity Gateway | Buckets on Azure | Not built; the next change |
 | The console: where a project runs, estimates, health, practice mode | Console | Not built |
 | The updater as the platform's scheduled job | Updater | Not built |
 | A run on a real account | Verification | Not run on any cloud |
