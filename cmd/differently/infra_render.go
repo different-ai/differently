@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/different-ai/differently/internal/manifest"
 	"github.com/different-ai/differently/internal/tfrun"
 )
 
@@ -103,8 +104,9 @@ func renderToolVariable(w *hclWriter) {
 // in the same run often fails while that spreads.
 var infraGKEAPIs = []string{"container.googleapis.com", "compute.googleapis.com", "iam.googleapis.com", "cloudresourcemanager.googleapis.com"}
 
-// renderGKE writes a Google Cloud target: the cluster's own network, a
-// service account for its nodes, the cluster and one node pool.
+// renderGKE writes a Google Cloud target: the cluster's own network (or the
+// paths of an existing one), a service account for its nodes, the cluster
+// and one node pool.
 func renderGKE(f infraFile, t infraTarget) string {
 	w := &hclWriter{}
 	renderTerraformBlock(w, "google", "hashicorp/google", infraGoogleProvider, "gcs")
@@ -118,30 +120,45 @@ func renderGKE(f infraFile, t infraTarget) string {
 	w.blank()
 
 	region := infraZone.ReplaceAllString(t.Location, "")
-	w.comment("The cluster's own network, so nothing depends on the project's default")
-	w.comment("network, which an organization may not create.")
-	w.open(`resource "google_compute_network" "network"`)
-	w.attrs(hkv("name", hclString(f.Cluster.Name)), hkv("auto_create_subnetworks", "false"))
-	w.close()
-	w.blank()
-	w.open(`resource "google_compute_subnetwork" "nodes"`)
-	w.attrs(
-		hkv("name", hclString(f.Cluster.Name)),
-		hkv("region", hclString(region)),
-		hkv("network", "google_compute_network.network.id"),
-		hkv("ip_cidr_range", hclString("10.42.0.0/20")),
-		hkv("private_ip_google_access", "true"),
-	)
-	w.blank()
-	w.open("secondary_ip_range")
-	w.attrs(hkv("range_name", hclString("pods")), hkv("ip_cidr_range", hclString("10.44.0.0/14")))
-	w.close()
-	w.blank()
-	w.open("secondary_ip_range")
-	w.attrs(hkv("range_name", hclString("services")), hkv("ip_cidr_range", hclString("10.43.0.0/20")))
-	w.close()
-	w.close()
-	w.blank()
+	network, subnetwork := "google_compute_network.network.id", "google_compute_subnetwork.nodes.id"
+	podRange, serviceRange := "pods", "services"
+	if n := t.Network; n != nil {
+		networkPath, subnetworkPath := gkeNetworkPaths(t.Account, t.Location, n)
+		network, subnetwork = "local.network", "local.subnetwork"
+		podRange, serviceRange = n.PodRange, n.ServiceRange
+		w.open("locals")
+		w.comment("An existing network, named by its path: this configuration never changes")
+		w.comment("the network, its subnetwork or its ranges. GKE adds the cluster's own")
+		w.comment("firewall rules to it.")
+		w.attrs(hkv("network", hclString(networkPath)), hkv("subnetwork", hclString(subnetworkPath)))
+		w.close()
+		w.blank()
+	} else {
+		w.comment("The cluster's own network, so nothing depends on the project's default")
+		w.comment("network, which an organization may not create.")
+		w.open(`resource "google_compute_network" "network"`)
+		w.attrs(hkv("name", hclString(f.Cluster.Name)), hkv("auto_create_subnetworks", "false"))
+		w.close()
+		w.blank()
+		w.open(`resource "google_compute_subnetwork" "nodes"`)
+		w.attrs(
+			hkv("name", hclString(f.Cluster.Name)),
+			hkv("region", hclString(region)),
+			hkv("network", "google_compute_network.network.id"),
+			hkv("ip_cidr_range", hclString("10.42.0.0/20")),
+			hkv("private_ip_google_access", "true"),
+		)
+		w.blank()
+		w.open("secondary_ip_range")
+		w.attrs(hkv("range_name", hclString("pods")), hkv("ip_cidr_range", hclString("10.44.0.0/14")))
+		w.close()
+		w.blank()
+		w.open("secondary_ip_range")
+		w.attrs(hkv("range_name", hclString("services")), hkv("ip_cidr_range", hclString("10.43.0.0/20")))
+		w.close()
+		w.close()
+		w.blank()
+	}
 
 	w.comment("Nodes run as their own service account with the one role GKE nodes need.")
 	w.comment("The Compute Engine default account has no roles in newer organizations.")
@@ -162,10 +179,10 @@ func renderGKE(f infraFile, t infraTarget) string {
 	w.open(`resource "google_container_cluster" "cluster"`)
 	w.attrs(hkv("name", hclString(f.Cluster.Name)), hkv("location", hclString(t.Location)))
 	w.blank()
-	w.attrs(hkv("network", "google_compute_network.network.id"), hkv("subnetwork", "google_compute_subnetwork.nodes.id"))
+	w.attrs(hkv("network", network), hkv("subnetwork", subnetwork))
 	w.blank()
 	w.open("ip_allocation_policy")
-	w.attrs(hkv("cluster_secondary_range_name", hclString("pods")), hkv("services_secondary_range_name", hclString("services")))
+	w.attrs(hkv("cluster_secondary_range_name", hclString(podRange)), hkv("services_secondary_range_name", hclString(serviceRange)))
 	w.close()
 	w.blank()
 	w.comment("Nodes live in the node pool below, so changing them never replaces the")
@@ -236,8 +253,8 @@ func renderGKE(f infraFile, t infraTarget) string {
 	w.attrs(hkv("description", hclString("The cluster's private network, for a database or cache that joins it.")))
 	w.open("value =")
 	w.attrs(
-		hkv("network", "google_compute_network.network.id"),
-		hkv("subnetwork", "google_compute_subnetwork.nodes.id"),
+		hkv("network", network),
+		hkv("subnetwork", subnetwork),
 		hkv("region", hclString(region)),
 	)
 	w.close()
@@ -269,7 +286,8 @@ var infraAKSProviders = []string{"Microsoft.ContainerService", "Microsoft.Networ
 func infraAKSIdentity(cluster string) string { return cluster + "-cluster" }
 
 // renderAKS writes an Azure target: the cluster's own network with a subnet
-// for nodes and one for private endpoints, an identity for the cluster, and
+// for nodes and one for private endpoints (or the IDs of an existing
+// network and its subnets), an identity for the cluster, and
 // the cluster with its system node pool. The resource group is not in the
 // configuration: it holds the state, so it exists first, and one that is
 // shared keeps its tags.
@@ -300,37 +318,52 @@ func renderAKS(f infraFile, t infraTarget) string {
 	w.close()
 	w.blank()
 
-	network := "azurerm_virtual_network.network"
-	w.comment("The cluster's own network. Pods and services use overlay ranges outside it.")
-	w.open(`resource "azurerm_virtual_network" "network"`)
-	w.attrs(
-		hkv("name", hclString(f.Cluster.Name)),
-		hkv("location", "local.location"),
-		hkv("resource_group_name", "local.group"),
-		hkv("address_space", `["10.224.0.0/12"]`),
-		hkv("tags", "local.tags"),
-	)
-	w.close()
-	w.blank()
-	w.open(`resource "azurerm_subnet" "nodes"`)
-	w.attrs(
-		hkv("name", hclString("nodes")),
-		hkv("resource_group_name", "local.group"),
-		hkv("virtual_network_name", network+".name"),
-		hkv("address_prefixes", `["10.224.0.0/16"]`),
-	)
-	w.close()
-	w.blank()
-	w.comment("Private endpoints of a stack's managed database or cache go here.")
-	w.open(`resource "azurerm_subnet" "endpoints"`)
-	w.attrs(
-		hkv("name", hclString("private-endpoints")),
-		hkv("resource_group_name", "local.group"),
-		hkv("virtual_network_name", network+".name"),
-		hkv("address_prefixes", `["10.225.0.0/24"]`),
-	)
-	w.close()
-	w.blank()
+	networkID, nodesID, endpointsID := "azurerm_virtual_network.network.id", "azurerm_subnet.nodes.id", "azurerm_subnet.endpoints.id"
+	// The cluster's identity may change only what it needs: its own network,
+	// or in an existing one, the subnet its nodes are in.
+	networkScope := networkID
+	if n := t.Network; n != nil {
+		vnet, nodes, endpoints := aksNetworkIDs(t.Account, t.ResourceGroup, n)
+		networkID, nodesID, endpointsID, networkScope = "local.network_id", "local.nodes_subnet_id", "local.endpoints_subnet_id", "local.nodes_subnet_id"
+		w.comment("An existing virtual network, named by its ID: this configuration never")
+		w.comment("changes the network or its subnets. Pods and services use overlay ranges")
+		w.comment("outside it.")
+		w.open("locals")
+		w.attrs(hkv("network_id", hclString(vnet)), hkv("nodes_subnet_id", hclString(nodes)), hkv("endpoints_subnet_id", hclString(endpoints)))
+		w.close()
+		w.blank()
+	} else {
+		w.comment("The cluster's own network. Pods and services use overlay ranges outside it.")
+		w.open(`resource "azurerm_virtual_network" "network"`)
+		w.attrs(
+			hkv("name", hclString(f.Cluster.Name)),
+			hkv("location", "local.location"),
+			hkv("resource_group_name", "local.group"),
+			hkv("address_space", `["10.224.0.0/12"]`),
+			hkv("tags", "local.tags"),
+		)
+		w.close()
+		w.blank()
+		w.open(`resource "azurerm_subnet" "nodes"`)
+		w.attrs(
+			hkv("name", hclString("nodes")),
+			hkv("resource_group_name", "local.group"),
+			hkv("virtual_network_name", "azurerm_virtual_network.network.name"),
+			hkv("address_prefixes", `["10.224.0.0/16"]`),
+		)
+		w.close()
+		w.blank()
+		w.comment("Private endpoints of a stack's managed database or cache go here.")
+		w.open(`resource "azurerm_subnet" "endpoints"`)
+		w.attrs(
+			hkv("name", hclString("private-endpoints")),
+			hkv("resource_group_name", "local.group"),
+			hkv("virtual_network_name", "azurerm_virtual_network.network.name"),
+			hkv("address_prefixes", `["10.225.0.0/24"]`),
+		)
+		w.close()
+		w.blank()
+	}
 
 	w.comment("The name a stack's managed MySQL answers to inside this network. A resource")
 	w.comment("group holds one zone of a name, so it belongs to the cluster, not to a stack.")
@@ -346,14 +379,18 @@ func renderAKS(f infraFile, t infraTarget) string {
 	w.attrs(
 		hkv("name", hclString(f.Cluster.Name)),
 		hkv("private_dns_zone_id", "azurerm_private_dns_zone.mysql.id"),
-		hkv("virtual_network_id", network+".id"),
+		hkv("virtual_network_id", networkID),
 		hkv("tags", "local.tags"),
 	)
 	w.close()
 	w.blank()
 
 	identity := "azurerm_user_assigned_identity.cluster"
-	w.comment("The cluster acts as its own identity, which may change only this network.")
+	if t.Network != nil {
+		w.comment("The cluster acts as its own identity, which may use only its nodes' subnet.")
+	} else {
+		w.comment("The cluster acts as its own identity, which may change only this network.")
+	}
 	w.open(`resource "azurerm_user_assigned_identity" "cluster"`)
 	w.attrs(
 		hkv("name", hclString(infraAKSIdentity(f.Cluster.Name))),
@@ -365,7 +402,7 @@ func renderAKS(f infraFile, t infraTarget) string {
 	w.blank()
 	w.open(`resource "azurerm_role_assignment" "cluster_network"`)
 	w.attrs(
-		hkv("scope", network+".id"),
+		hkv("scope", networkScope),
 		hkv("role_definition_name", hclString("Network Contributor")),
 		hkv("principal_id", identity+".principal_id"),
 		hkv("principal_type", hclString("ServicePrincipal")),
@@ -390,7 +427,7 @@ func renderAKS(f infraFile, t infraTarget) string {
 		hkv("name", hclString(infraAKSNodePool)),
 		hkv("vm_size", hclString(f.machineType(t))),
 		hkv("node_count", fmt.Sprint(f.Cluster.Nodes.Count)),
-		hkv("vnet_subnet_id", "azurerm_subnet.nodes.id"),
+		hkv("vnet_subnet_id", nodesID),
 	)
 	w.blank()
 	w.comment("A new machine type moves the nodes through a temporary pool of this name.")
@@ -406,6 +443,7 @@ func renderAKS(f infraFile, t infraTarget) string {
 	w.attrs(hkv("type", hclString("UserAssigned")), hkv("identity_ids", "["+identity+".id]"))
 	w.close()
 	w.blank()
+	pods, services, dns := manifest.AzureOverlay(t.Network)
 	w.comment("Azure CNI overlay with Cilium enforces NetworkPolicy for sandbox egress.")
 	w.open("network_profile")
 	w.attrs(
@@ -413,9 +451,9 @@ func renderAKS(f infraFile, t infraTarget) string {
 		hkv("network_plugin_mode", hclString("overlay")),
 		hkv("network_data_plane", hclString("cilium")),
 		hkv("network_policy", hclString("cilium")),
-		hkv("pod_cidr", hclString("10.244.0.0/16")),
-		hkv("service_cidr", hclString("10.0.0.0/16")),
-		hkv("dns_service_ip", hclString("10.0.0.10")),
+		hkv("pod_cidr", hclString(pods)),
+		hkv("service_cidr", hclString(services)),
+		hkv("dns_service_ip", hclString(dns)),
 	)
 	w.close()
 	w.blank()
@@ -452,9 +490,9 @@ func renderAKS(f infraFile, t infraTarget) string {
 	w.attrs(hkv("description", hclString("The cluster's private network, for a database or cache that joins it.")))
 	w.open("value =")
 	w.attrs(
-		hkv("network_id", network+".id"),
-		hkv("nodes_subnet_id", "azurerm_subnet.nodes.id"),
-		hkv("private_endpoint_subnet_id", "azurerm_subnet.endpoints.id"),
+		hkv("network_id", networkID),
+		hkv("nodes_subnet_id", nodesID),
+		hkv("private_endpoint_subnet_id", endpointsID),
 	)
 	w.comment("Private DNS zones already linked to the network, by zone name.")
 	w.open("private_dns_zones =")

@@ -11,7 +11,8 @@ import (
 // terraform-aws-modules, applied with the OpenTofu or Terraform the person
 // has installed (infra_terraform.go). An EKS cluster needs its network and
 // roles first, so the configuration holds all of it: a VPC across two zones
-// with public and private subnets and one NAT gateway; the cluster with its
+// with public and private subnets and one NAT gateway, unless the target
+// names an existing VPC (infra_network.go); the cluster with its
 // roles, an OIDC provider and the Pod Identity agent; the VPC CNI with
 // NetworkPolicy enforced; the EBS CSI driver, so volumes can be claimed; a
 // role for the AWS Load Balancer Controller; and one managed node group of
@@ -73,7 +74,28 @@ variable %s {
   }
 }
 
-data "aws_availability_zones" "available" {
+`, q(">= "+tfrun.ToolFloor), q(infraAWSProvider), tfrun.BackendFile, q(t.Location), q(t.Account), q(f.Installation),
+		q(tfrun.ToolVariable), tfrun.ToolVariable)
+	// The network: the cluster's own VPC, or the IDs of an existing one.
+	vpcID, privateSubnets := "module.vpc.vpc_id", "module.vpc.private_subnets"
+	if n := t.Network; n != nil {
+		var subnets []string
+		for _, id := range n.PrivateSubnets {
+			subnets = append(subnets, q(id))
+		}
+		vpcID, privateSubnets = q(n.VPC), "local.private_subnets"
+		w(`locals {
+  name = %s
+
+  # An existing VPC, named by its ID: this configuration creates nothing in
+  # it but the cluster's own security groups and network interfaces, and
+  # never changes the VPC, its subnets, routes or tags.
+  private_subnets = [%s]
+}
+
+`, q(f.Cluster.Name), strings.Join(subnets, ", "))
+	} else {
+		w(`data "aws_availability_zones" "available" {
   filter {
     name   = "opt-in-status"
     values = ["opt-in-not-required"]
@@ -85,9 +107,7 @@ locals {
   azs  = slice(data.aws_availability_zones.available.names, 0, 2)
 }
 
-`, q(">= "+tfrun.ToolFloor), q(infraAWSProvider), tfrun.BackendFile, q(t.Location), q(t.Account), q(f.Installation),
-		q(tfrun.ToolVariable), tfrun.ToolVariable, q(f.Cluster.Name))
-	w(`module "vpc" {
+module "vpc" {
   source  = "terraform-aws-modules/vpc/aws"
   version = %s
 
@@ -105,7 +125,9 @@ locals {
   private_subnet_tags = { "kubernetes.io/role/internal-elb" = 1 }
 }
 
-# The EBS CSI driver's role, taken through Pod Identity.
+`, q(f.Cluster.Name), q(infraAWSVPCModule), q(infraAWSVPC))
+	}
+	w(`# The EBS CSI driver's role, taken through Pod Identity.
 module "ebs_csi_identity" {
   source  = "terraform-aws-modules/eks-pod-identity/aws"
   version = %s
@@ -163,8 +185,8 @@ module "eks" {
     }
   }
 
-  vpc_id     = module.vpc.vpc_id
-  subnet_ids = module.vpc.private_subnets
+  vpc_id     = %s
+  subnet_ids = %s
 
   # A fixed size. The module leaves the running size alone after creation, so
   # `+"`differently cloud apply`"+` resizes the group before it applies a new count.
@@ -201,8 +223,8 @@ output "cluster" {
 output "network" {
   description = "The cluster's private network, for a database or cache that joins it."
   value = {
-    vpc_id               = module.vpc.vpc_id
-    private_subnets      = module.vpc.private_subnets
+    vpc_id               = %s
+    private_subnets      = %s
     node_security_groups = [module.eks.node_security_group_id, module.eks.cluster_primary_security_group_id]
   }
 }
@@ -210,9 +232,9 @@ output "network" {
 output %s {
   value = var.%s
 }
-`, q(infraAWSVPCModule), q(infraAWSVPC), q(infraAWSPodIdentityModule), q(infraAWSPodIdentityModule), q(infraAWSEKSModule),
+`, q(infraAWSPodIdentityModule), q(infraAWSPodIdentityModule), q(infraAWSEKSModule), vpcID, privateSubnets,
 		infraAWSNodeGroup, q(f.machineType(t)), f.Cluster.Nodes.Count, f.Cluster.Nodes.Count, f.Cluster.Nodes.Count,
-		q(strings.Join(infraConnectCommand(installHost{}, f, t, f.infraContext(t)), " ")), q(tfrun.ToolVariable), tfrun.ToolVariable)
+		q(strings.Join(infraConnectCommand(installHost{}, f, t, f.infraContext(t)), " ")), vpcID, privateSubnets, q(tfrun.ToolVariable), tfrun.ToolVariable)
 	return b.String()
 }
 

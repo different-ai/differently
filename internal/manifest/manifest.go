@@ -9,6 +9,8 @@ package manifest
 import (
 	"fmt"
 
+	"go.yaml.in/yaml/v3"
+
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/config"
 	"github.com/different-ai/differently/internal/dnsrecord"
@@ -51,6 +53,15 @@ type Manifest struct {
 	PoolKeys map[string]map[string][]byte `json:"-"`
 	// Layout is "file" or "folder", as loaded.
 	Layout string `json:"-"`
+
+	// targetNodes are the targets as parsed, so a problem in a field names
+	// that field's line.
+	targetNodes map[string]targetNode
+}
+
+type targetNode struct {
+	file string
+	node *yaml.Node
 }
 
 // Server is what the server reads at start, apart from defaults,
@@ -115,6 +126,9 @@ type Target struct {
 	Profile string `json:"profile,omitempty"`
 	// Tenant is the Entra tenant (azure targets).
 	Tenant string `json:"tenant,omitempty"`
+	// Network is an existing network the cluster joins; without it,
+	// `differently cloud apply` creates the cluster's own (network.go).
+	Network *Network `json:"network,omitempty"`
 }
 
 // Template names each pool's own image. A field left out is not managed.

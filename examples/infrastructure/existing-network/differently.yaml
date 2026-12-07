@@ -1,0 +1,51 @@
+# The same cluster shape as ../differently.yaml, placed in networks the
+# companies' network teams already made instead of networks of its own.
+# Differently checks each network through the cloud's CLI before it creates
+# anything there, and never changes or deletes it. Replace the IDs, then:
+#   differently cloud diff
+#   differently cloud apply --yes
+# Or render the files apply deploys (copies in infra/):
+#   differently cloud render --dir infra
+# Guide: docs/guides/infrastructure-file.md#an-existing-network
+version: 2
+installation: sandbox-demo
+
+cluster:
+  name: differently
+  nodes: {size: standard, count: 2}
+runtime: {opensandbox: true}
+
+targets:
+  aws:
+    cloud: aws
+    account: "000000000000"
+    location: us-east-1
+    network:
+      vpc: vpc-0123456789abcdef0
+      # In two Availability Zones, tagged kubernetes.io/role/internal-elb=1.
+      privateSubnets: [subnet-0aaaaaaaaaaaaaaa1, subnet-0bbbbbbbbbbbbbbb2]
+      # Tagged kubernetes.io/role/elb=1; leave out for no public load balancer.
+      publicSubnets: [subnet-0ccccccccccccccc3, subnet-0ddddddddddddddd4]
+  azure:
+    cloud: azure
+    account: REPLACE_WITH_SUBSCRIPTION_ID
+    location: eastus
+    resourceGroup: differently
+    network:
+      resourceGroup: network        # the virtual network's group
+      virtualNetwork: corp-eastus
+      nodeSubnet: aks-nodes
+      endpointSubnet: private-endpoints
+      # Overlay ranges outside the virtual network and anything peered to it.
+      podCIDR: 100.64.0.0/16
+      serviceCIDR: 100.65.0.0/16
+  gcp:
+    cloud: gcp
+    account: REPLACE_WITH_SERVICE_PROJECT_ID
+    location: us-central1-a
+    network:
+      hostProject: replace-with-host-project   # Shared VPC; leave out for your own project's network
+      network: shared-vpc
+      subnetwork: gke-us-central1
+      podRange: gke-pods
+      serviceRange: gke-services
