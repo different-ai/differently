@@ -59,9 +59,9 @@ resource "google_secret_manager_secret_iam_member" "key" {
 # Cloud Run pulls only from Artifact Registry and Docker Hub:
 # registry.example.com's images come through this remote repository, by the same
 # tags and digests.
-resource "google_artifact_registry_repository" "repository_check_registry_example_com_e5a5" {
+resource "google_artifact_registry_repository" "repository_check_registry_example_com_0e28" {
   location      = "us-central1"
-  repository_id = "check-registry-example-com-e5a5"
+  repository_id = "check-registry-example-com-0e28"
   description   = "registry.example.com, for stack check"
   format        = "DOCKER"
   mode          = "REMOTE_REPOSITORY"
@@ -118,7 +118,7 @@ resource "google_cloud_run_v2_service" "check_runner" {
 
     containers {
       name  = "runner"
-      image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-e5a5/notes@sha256:0395c7865288e017027908ca2071e15176b4ba1d8ff0586608ceec3b3e0dc6e7"
+      image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-0e28/notes@sha256:0395c7865288e017027908ca2071e15176b4ba1d8ff0586608ceec3b3e0dc6e7"
       args  = ["runner"]
 
       ports {
@@ -190,7 +190,7 @@ resource "google_cloud_run_v2_service" "check_runner" {
     percent = 100
   }
 
-  depends_on = [google_secret_manager_secret_iam_member.key, google_artifact_registry_repository.repository_check_registry_example_com_e5a5]
+  depends_on = [google_secret_manager_secret_iam_member.key, google_artifact_registry_repository.repository_check_registry_example_com_0e28]
 }
 
 # Deployment check-web: an Ingress reaches it, so it takes requests from the
@@ -234,7 +234,7 @@ resource "google_cloud_run_v2_service" "check_web" {
 
     containers {
       name  = "web"
-      image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-e5a5/notes@sha256:0395c7865288e017027908ca2071e15176b4ba1d8ff0586608ceec3b3e0dc6e7"
+      image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-0e28/notes@sha256:0395c7865288e017027908ca2071e15176b4ba1d8ff0586608ceec3b3e0dc6e7"
 
       ports {
         container_port = 8080
@@ -318,7 +318,7 @@ resource "google_cloud_run_v2_service" "check_web" {
     percent = 100
   }
 
-  depends_on = [google_secret_manager_secret_iam_member.key, google_artifact_registry_repository.repository_check_registry_example_com_e5a5]
+  depends_on = [google_secret_manager_secret_iam_member.key, google_artifact_registry_repository.repository_check_registry_example_com_0e28]
 }
 
 # Job check-migrate, the migration: differently apply runs it and waits for it
@@ -357,7 +357,7 @@ resource "google_cloud_run_v2_job" "check_migrate" {
 
       containers {
         name  = "migrate"
-        image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-e5a5/notes@sha256:0395c7865288e017027908ca2071e15176b4ba1d8ff0586608ceec3b3e0dc6e7"
+        image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-0e28/notes@sha256:0395c7865288e017027908ca2071e15176b4ba1d8ff0586608ceec3b3e0dc6e7"
         args  = ["migrate"]
 
         resources {
@@ -403,7 +403,7 @@ resource "google_cloud_run_v2_job" "check_migrate" {
     }
   }
 
-  depends_on = [google_secret_manager_secret_iam_member.key, google_artifact_registry_repository.repository_check_registry_example_com_e5a5]
+  depends_on = [google_secret_manager_secret_iam_member.key, google_artifact_registry_repository.repository_check_registry_example_com_0e28]
 }
 
 # One external Application Load Balancer for every host the Ingresses name:
@@ -416,7 +416,7 @@ resource "google_compute_global_address" "lb" {
 # Its domains cannot change, so a new host makes a new certificate before the
 # old one goes.
 resource "google_compute_managed_ssl_certificate" "lb" {
-  name = "check-lb-9a81f2fb"
+  name = "check-lb-f94d25f7"
 
   managed {
     domains = ["web.check.example.com"]
@@ -455,11 +455,11 @@ resource "google_compute_url_map" "lb" {
 
   host_rule {
     hosts        = ["web.check.example.com"]
-    path_matcher = "web-check-example-com-9a81"
+    path_matcher = "web-check-example-com-f94d"
   }
 
   path_matcher {
-    name            = "web-check-example-com-9a81"
+    name            = "web-check-example-com-f94d"
     default_service = google_compute_backend_service.check_web.id
   }
 }

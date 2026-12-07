@@ -1,8 +1,8 @@
 package cloudrun
 
 import (
-	"crypto/sha256"
 	"encoding/hex"
+	"hash/fnv"
 	"regexp"
 	"strings"
 )
@@ -37,9 +37,13 @@ func shorten(name string, limit int) string {
 	return strings.TrimRight(name[:limit-7], "-_") + "-" + hash(name)[:6]
 }
 
+// hash is 16 hex digits that tell names apart. It only names things, so it
+// is FNV-1a: nothing secret is ever hashed here, and nothing relies on it
+// being hard to reverse.
 func hash(s string) string {
-	sum := sha256.Sum256([]byte(s))
-	return hex.EncodeToString(sum[:])
+	h := fnv.New64a()
+	h.Write([]byte(s))
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // cloudName makes a Kubernetes object's name a Google Cloud resource name:

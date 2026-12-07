@@ -77,9 +77,9 @@ resource "google_secret_manager_secret_iam_member" "registry" {
 # Cloud Run pulls only from Artifact Registry and Docker Hub:
 # registry.example.com's images come through this remote repository, by the same
 # tags and digests.
-resource "google_artifact_registry_repository" "repository_check_registry_example_com_e5a5" {
+resource "google_artifact_registry_repository" "repository_check_registry_example_com_0e28" {
   location      = "us-central1"
-  repository_id = "check-registry-example-com-e5a5"
+  repository_id = "check-registry-example-com-0e28"
   description   = "registry.example.com, for stack check"
   format        = "DOCKER"
   mode          = "REMOTE_REPOSITORY"
@@ -204,7 +204,7 @@ resource "google_cloud_run_v2_service" "check_api" {
 
     containers {
       name  = "api"
-      image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-e5a5/platforms@sha256:69f5c031dccff0cedc17c037e9f7ac41f5d0314df815768397c1cfb3998f2f11"
+      image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-0e28/platforms@sha256:69f5c031dccff0cedc17c037e9f7ac41f5d0314df815768397c1cfb3998f2f11"
       args  = ["api"]
 
       ports {
@@ -260,7 +260,7 @@ resource "google_cloud_run_v2_service" "check_api" {
     percent = 100
   }
 
-  depends_on = [google_secret_manager_secret_iam_member.key, google_artifact_registry_repository.repository_check_registry_example_com_e5a5]
+  depends_on = [google_secret_manager_secret_iam_member.key, google_artifact_registry_repository.repository_check_registry_example_com_0e28]
 }
 
 # Deployment check-gateway: an Ingress reaches it, so it takes requests from the
@@ -304,7 +304,7 @@ resource "google_cloud_run_v2_service" "check_gateway" {
 
     containers {
       name  = "gateway"
-      image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-e5a5/platforms@sha256:69f5c031dccff0cedc17c037e9f7ac41f5d0314df815768397c1cfb3998f2f11"
+      image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-0e28/platforms@sha256:69f5c031dccff0cedc17c037e9f7ac41f5d0314df815768397c1cfb3998f2f11"
       args  = ["gateway"]
 
       ports {
@@ -339,7 +339,7 @@ resource "google_cloud_run_v2_service" "check_gateway" {
     percent = 100
   }
 
-  depends_on = [google_secret_manager_secret_iam_member.key, google_artifact_registry_repository.repository_check_registry_example_com_e5a5]
+  depends_on = [google_secret_manager_secret_iam_member.key, google_artifact_registry_repository.repository_check_registry_example_com_0e28]
 }
 
 # Deployment check-router: no Ingress reaches it, so it takes internal requests
@@ -383,7 +383,7 @@ resource "google_cloud_run_v2_service" "check_router" {
 
     containers {
       name  = "router"
-      image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-e5a5/platforms@sha256:69f5c031dccff0cedc17c037e9f7ac41f5d0314df815768397c1cfb3998f2f11"
+      image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-0e28/platforms@sha256:69f5c031dccff0cedc17c037e9f7ac41f5d0314df815768397c1cfb3998f2f11"
       args  = ["router"]
 
       ports {
@@ -422,7 +422,7 @@ resource "google_cloud_run_v2_service" "check_router" {
     percent = 100
   }
 
-  depends_on = [google_secret_manager_secret_iam_member.key, google_artifact_registry_repository.repository_check_registry_example_com_e5a5]
+  depends_on = [google_secret_manager_secret_iam_member.key, google_artifact_registry_repository.repository_check_registry_example_com_0e28]
 }
 
 # Deployment check-web: an Ingress reaches it, so it takes requests from the
@@ -466,7 +466,7 @@ resource "google_cloud_run_v2_service" "check_web" {
 
     containers {
       name  = "web"
-      image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-e5a5/platforms@sha256:69f5c031dccff0cedc17c037e9f7ac41f5d0314df815768397c1cfb3998f2f11"
+      image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-0e28/platforms@sha256:69f5c031dccff0cedc17c037e9f7ac41f5d0314df815768397c1cfb3998f2f11"
       args  = ["web"]
 
       ports {
@@ -548,7 +548,7 @@ resource "google_cloud_run_v2_service" "check_web" {
     percent = 100
   }
 
-  depends_on = [google_secret_manager_secret_iam_member.key, google_artifact_registry_repository.repository_check_registry_example_com_e5a5]
+  depends_on = [google_secret_manager_secret_iam_member.key, google_artifact_registry_repository.repository_check_registry_example_com_0e28]
 }
 
 # Deployment check-worker: no Ingress reaches it, so it takes internal requests
@@ -592,7 +592,7 @@ resource "google_cloud_run_v2_service" "check_worker" {
 
     containers {
       name  = "worker"
-      image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-e5a5/platforms@sha256:69f5c031dccff0cedc17c037e9f7ac41f5d0314df815768397c1cfb3998f2f11"
+      image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-0e28/platforms@sha256:69f5c031dccff0cedc17c037e9f7ac41f5d0314df815768397c1cfb3998f2f11"
       args  = ["worker"]
 
       ports {
@@ -658,7 +658,7 @@ resource "google_cloud_run_v2_service" "check_worker" {
     percent = 100
   }
 
-  depends_on = [google_secret_manager_secret_iam_member.key, google_artifact_registry_repository.repository_check_registry_example_com_e5a5]
+  depends_on = [google_secret_manager_secret_iam_member.key, google_artifact_registry_repository.repository_check_registry_example_com_0e28]
 }
 
 # CronJob check-audit: Cloud Scheduler starts it on "0 3 * * *", in UTC.
@@ -695,7 +695,7 @@ resource "google_cloud_run_v2_job" "check_audit" {
 
       containers {
         name  = "audit"
-        image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-e5a5/platforms@sha256:69f5c031dccff0cedc17c037e9f7ac41f5d0314df815768397c1cfb3998f2f11"
+        image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-0e28/platforms@sha256:69f5c031dccff0cedc17c037e9f7ac41f5d0314df815768397c1cfb3998f2f11"
         args  = ["audit"]
 
         resources {
@@ -719,7 +719,7 @@ resource "google_cloud_run_v2_job" "check_audit" {
     }
   }
 
-  depends_on = [google_secret_manager_secret_iam_member.key, google_artifact_registry_repository.repository_check_registry_example_com_e5a5]
+  depends_on = [google_secret_manager_secret_iam_member.key, google_artifact_registry_repository.repository_check_registry_example_com_0e28]
 }
 
 resource "google_cloud_run_v2_job_iam_member" "check_audit" {
@@ -782,7 +782,7 @@ resource "google_cloud_run_v2_job" "check_prune" {
 
       containers {
         name  = "prune"
-        image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-e5a5/platforms@sha256:69f5c031dccff0cedc17c037e9f7ac41f5d0314df815768397c1cfb3998f2f11"
+        image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-0e28/platforms@sha256:69f5c031dccff0cedc17c037e9f7ac41f5d0314df815768397c1cfb3998f2f11"
         args  = ["prune"]
 
         resources {
@@ -806,7 +806,7 @@ resource "google_cloud_run_v2_job" "check_prune" {
     }
   }
 
-  depends_on = [google_secret_manager_secret_iam_member.key, google_artifact_registry_repository.repository_check_registry_example_com_e5a5]
+  depends_on = [google_secret_manager_secret_iam_member.key, google_artifact_registry_repository.repository_check_registry_example_com_0e28]
 }
 
 resource "google_cloud_run_v2_job_iam_member" "check_prune" {
@@ -869,7 +869,7 @@ resource "google_cloud_run_v2_job" "check_sync" {
 
       containers {
         name  = "sync"
-        image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-e5a5/platforms@sha256:69f5c031dccff0cedc17c037e9f7ac41f5d0314df815768397c1cfb3998f2f11"
+        image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-0e28/platforms@sha256:69f5c031dccff0cedc17c037e9f7ac41f5d0314df815768397c1cfb3998f2f11"
         args  = ["sync"]
 
         resources {
@@ -898,7 +898,7 @@ resource "google_cloud_run_v2_job" "check_sync" {
     }
   }
 
-  depends_on = [google_secret_manager_secret_iam_member.key, google_artifact_registry_repository.repository_check_registry_example_com_e5a5]
+  depends_on = [google_secret_manager_secret_iam_member.key, google_artifact_registry_repository.repository_check_registry_example_com_0e28]
 }
 
 resource "google_cloud_run_v2_job_iam_member" "check_sync" {
@@ -963,7 +963,7 @@ resource "google_cloud_run_v2_job" "check_migrate" {
 
       containers {
         name  = "migrate"
-        image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-e5a5/platforms@sha256:69f5c031dccff0cedc17c037e9f7ac41f5d0314df815768397c1cfb3998f2f11"
+        image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-0e28/platforms@sha256:69f5c031dccff0cedc17c037e9f7ac41f5d0314df815768397c1cfb3998f2f11"
         args  = ["migrate"]
 
         resources {
@@ -987,7 +987,7 @@ resource "google_cloud_run_v2_job" "check_migrate" {
     }
   }
 
-  depends_on = [google_secret_manager_secret_iam_member.key, google_artifact_registry_repository.repository_check_registry_example_com_e5a5]
+  depends_on = [google_secret_manager_secret_iam_member.key, google_artifact_registry_repository.repository_check_registry_example_com_0e28]
 }
 
 # One external Application Load Balancer for every host the Ingresses name:
@@ -1001,7 +1001,7 @@ resource "google_compute_global_address" "lb" {
 # Its domains cannot change, so a new host makes a new certificate before the
 # old one goes.
 resource "google_compute_managed_ssl_certificate" "lb" {
-  name = "check-lb-bc6c7938"
+  name = "check-lb-5acf1f73"
 
   managed {
     domains = ["api.check.example.com", "chat.check.example.com", "gateway.check.example.com", "web.check.example.com"]
@@ -1082,26 +1082,26 @@ resource "google_compute_url_map" "lb" {
 
   host_rule {
     hosts        = ["api.check.example.com"]
-    path_matcher = "api-check-example-com-706d"
+    path_matcher = "api-check-example-com-5a3a"
   }
 
   host_rule {
     hosts        = ["chat.check.example.com"]
-    path_matcher = "chat-check-example-com-ef4c"
+    path_matcher = "chat-check-example-com-1aa4"
   }
 
   host_rule {
     hosts        = ["gateway.check.example.com"]
-    path_matcher = "gateway-check-example-com-9e70"
+    path_matcher = "gateway-check-example-com-6725"
   }
 
   host_rule {
     hosts        = ["web.check.example.com"]
-    path_matcher = "web-check-example-com-9a81"
+    path_matcher = "web-check-example-com-f94d"
   }
 
   path_matcher {
-    name            = "api-check-example-com-706d"
+    name            = "api-check-example-com-5a3a"
     default_service = google_compute_backend_service.check_api.id
 
     # A prefix, as an Ingress path is.
@@ -1112,17 +1112,17 @@ resource "google_compute_url_map" "lb" {
   }
 
   path_matcher {
-    name            = "chat-check-example-com-ef4c"
+    name            = "chat-check-example-com-1aa4"
     default_service = google_compute_backend_service.check_web.id
   }
 
   path_matcher {
-    name            = "gateway-check-example-com-9e70"
+    name            = "gateway-check-example-com-6725"
     default_service = google_compute_backend_service.check_gateway.id
   }
 
   path_matcher {
-    name            = "web-check-example-com-9a81"
+    name            = "web-check-example-com-f94d"
     default_service = google_compute_backend_service.check_web.id
   }
 }
