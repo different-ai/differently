@@ -29,7 +29,7 @@ output "differently_tool" {
   value = var.differently_tool
 }
 
-# files: Cloud Storage bucket, private, encrypted, deleted objects kept 30 days, reached as the stack's service account with no key
+# files: Cloud Storage bucket, private, encrypted, deleted objects kept 30 days, reached over S3 with the stack identity's HMAC key
 resource "google_storage_bucket" "files" {
   name          = "acme-gcp-prod-openwork-files-acme-prod-1234"
   location      = "EUROPE-WEST1"
@@ -60,7 +60,7 @@ resource "google_storage_bucket" "files" {
   }
 }
 
-# This bucket only, to the stack's service account, which the application's pods act as.
+# This bucket only, to the stack identity: its objects, and the bucket's own settings that S3 clients read.
 resource "google_storage_bucket_iam_member" "files" {
   for_each = toset(["roles/storage.legacyBucketReader", "roles/storage.objectUser"])
 
@@ -69,32 +69,27 @@ resource "google_storage_bucket_iam_member" "files" {
   member = google_service_account.differently_application.member
 }
 
+# S3 clients sign with a region; Google recommends the bucket's own.
+# The HMAC key of user is made at apply and is not in this file or in state.
 output "files" {
   value = {
     bucket   = google_storage_bucket.files.name
     region   = lower(google_storage_bucket.files.location)
     endpoint = "https://storage.googleapis.com"
+    user     = google_service_account.differently_application.email
   }
 }
 
-# The application's identity: the buckets above are granted to it, and only
-# the application's Kubernetes service account can act as it.
+# The stack identity: each need above grants on its own resource to it.
+# Taken through Workload Identity Federation for GKE by the application's service account only.
 resource "google_service_account" "differently_application" {
   account_id   = "dfy-app-3ab268b2e4a7"
   display_name = "Differently application of openwork"
-  description  = "The application of stack openwork on gcp-prod, as the Kubernetes service account openwork/openwork. Managed by differently."
+  description  = "The application of stack openwork on gcp-prod: what its needs grant it. Managed by differently."
 }
 
 resource "google_service_account_iam_member" "differently_application" {
   service_account_id = google_service_account.differently_application.name
   role               = "roles/iam.workloadIdentityUser"
   member             = "serviceAccount:acme-prod-1234.svc.id.goog[openwork/openwork]"
-}
-
-# Signing as itself (the IAM Credentials API) gives out signed URLs with no key.
-# A signed URL reaches only what the signer can.
-resource "google_service_account_iam_member" "differently_application_signs" {
-  service_account_id = google_service_account.differently_application.name
-  role               = "roles/iam.serviceAccountTokenCreator"
-  member             = google_service_account.differently_application.member
 }

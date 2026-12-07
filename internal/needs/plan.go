@@ -61,7 +61,7 @@ func parsePlan(raw []byte, req Request, res Resolution) (Plan, error) {
 		}
 		if n, ok := managed[c.Role]; ok {
 			touched[c.Role] = true
-			r := recipeOf(n, req.Target.Cloud)
+			r := findRecipe(n.Type, req.Target.Cloud)
 			if rc.Type == r.primaryType {
 				c.Primary = true
 				switch action {

@@ -22,6 +22,11 @@ import (
 // cache. The key is made by `aws iam create-access-key` when the stack is
 // applied (Engine.NewAccessKey) and handed straight to the caller, who puts
 // it in the stack's Kubernetes Secret: that is the only place it is kept.
+//
+// When the chart names a service account, the bucket is also granted to the
+// stack identity (identity.go), an IAM role the application's pods take
+// through EKS Pod Identity, so the application may use the AWS SDK's own
+// credentials instead of the key.
 
 const (
 	s3BucketNameLimit = 63
@@ -29,17 +34,10 @@ const (
 )
 
 func init() {
-	declines = append(declines, decline{
-		need:   ObjectStorage,
-		cloud:  "aws",
-		access: AccessIdentity,
-		why:    "Differently does not yet grant an Amazon S3 bucket to the application's identity on AWS (EKS Pod Identity), so it makes no bucket there for an application that reaches it with identity.",
-		fix:    "Deploy the stack to a target on Google Cloud for now. An application that also signs with a key over S3 can say `access: keys` for this need in its chart's stack.yaml: Differently then makes the bucket and an access key kept in the stack's Secret.",
-	})
 	register(&recipe{
-		access: AccessKeys,
-		need:   ObjectStorage,
-		cloud:  "aws",
+		need:        ObjectStorage,
+		cloud:       "aws",
+		grantsStack: true,
 		// A bucket has no version; a description names none.
 		versions: []string{""},
 		product:  "Amazon S3",
@@ -56,7 +54,7 @@ func init() {
 		fixed: []Fixed{
 			{"Public access", "Blocked, all four settings; ACLs disabled.", "An application's files are reached with its key, never by address alone."},
 			{"Encryption", "At rest with S3 managed keys (SSE-S3). Requests without TLS are refused by the bucket's policy.", "Both cost nothing and nothing is gained by leaving them off."},
-			{"Access", "One IAM user whose only permission is this bucket: list it, and read, write and delete its objects.", "A key that leaks reaches one bucket."},
+			{"Access", "One IAM user whose only permission is this bucket: list it, and read, write and delete its objects. When the chart names a service account, the stack identity (an IAM role its pods take through EKS Pod Identity) has the same permission.", "A key that leaks reaches one bucket."},
 			{"Access key", "Made when the stack is applied and kept in the stack's Kubernetes Secret only.", "Terraform would keep it in its state and in every plan file."},
 			{"Uploads", "Unfinished multipart uploads are removed after 7 days.", "They are billed and never listed."},
 		},
@@ -100,7 +98,7 @@ func init() {
 			if bucket == "" || region == "" || endpoint == "" || user == "" {
 				return Connection{}, fmt.Errorf("the bucket's name, region, endpoint or user is missing from the outputs")
 			}
-			return Connection{API: APIS3, Bucket: bucket, Region: region, Endpoint: endpoint, AccessKeyUser: user}, nil
+			return Connection{Bucket: bucket, Region: region, Endpoint: endpoint, AccessKeyUser: user}, nil
 		},
 		restore: "With old versions kept, a deleted or overwritten object is recovered from its earlier version: `aws s3api list-object-versions --bucket NAME --prefix KEY`, then copy the version back or remove the delete marker.",
 	})
@@ -223,7 +221,7 @@ func renderObjectStorageAWS(w *hcl, c renderContext) {
 	w.close()
 	w.blank()
 
-	w.comment("The application's identity. Its access key is made at apply and is not in this file or in state.")
+	w.comment("The user the S3 access key belongs to. Its key is made at apply and is not in this file or in state.")
 	w.open(fmt.Sprintf("resource \"aws_iam_user\" %q", c.role))
 	w.attr("name", user)
 	w.comment("Removing the user removes its access key, which Terraform did not make.")
@@ -233,6 +231,32 @@ func renderObjectStorageAWS(w *hcl, c renderContext) {
 	w.open(fmt.Sprintf("resource \"aws_iam_user_policy\" %q", c.role))
 	w.attr("name", "bucket")
 	w.attr("user", expr("aws_iam_user."+c.role+".name"))
+	s3BucketPolicy(w, arn, objects)
+	w.close()
+	w.blank()
+	if id, ok := stackIdentity(c.req); ok {
+		w.comment("The same, to the stack identity.")
+		w.open(fmt.Sprintf("resource \"aws_iam_role_policy\" %q", c.role))
+		w.attr("name", shorten("bucket-"+c.role, 128))
+		w.attr("role", expr(id.principal()))
+		s3BucketPolicy(w, arn, objects)
+		w.close()
+		w.blank()
+	}
+
+	w.open(fmt.Sprintf("output %q", c.role))
+	w.raw(w.indent() + "value = {\n")
+	w.raw(w.indent() + "  bucket   = aws_s3_bucket." + c.role + ".bucket\n")
+	w.raw(w.indent() + "  region   = aws_s3_bucket." + c.role + ".region\n")
+	w.raw(w.indent() + "  endpoint = \"https://s3.${aws_s3_bucket." + c.role + ".region}.${data.aws_partition." + c.role + ".dns_suffix}\"\n")
+	w.raw(w.indent() + "  user     = aws_iam_user." + c.role + ".name\n")
+	w.raw(w.indent() + "}\n")
+	w.close()
+}
+
+// s3BucketPolicy writes a policy that reaches one bucket: list it, and
+// read, write and delete its objects and multipart uploads.
+func s3BucketPolicy(w *hcl, arn, objects string) {
 	w.raw(w.indent() + "policy = jsonencode({\n")
 	w.raw(w.indent() + "  Version = \"2012-10-17\"\n")
 	w.raw(w.indent() + "  Statement = [\n")
@@ -248,17 +272,6 @@ func renderObjectStorageAWS(w *hcl, c renderContext) {
 	w.raw(w.indent() + "    },\n")
 	w.raw(w.indent() + "  ]\n")
 	w.raw(w.indent() + "})\n")
-	w.close()
-	w.blank()
-
-	w.open(fmt.Sprintf("output %q", c.role))
-	w.raw(w.indent() + "value = {\n")
-	w.raw(w.indent() + "  bucket   = aws_s3_bucket." + c.role + ".bucket\n")
-	w.raw(w.indent() + "  region   = aws_s3_bucket." + c.role + ".region\n")
-	w.raw(w.indent() + "  endpoint = \"https://s3.${aws_s3_bucket." + c.role + ".region}.${data.aws_partition." + c.role + ".dns_suffix}\"\n")
-	w.raw(w.indent() + "  user     = aws_iam_user." + c.role + ".name\n")
-	w.raw(w.indent() + "}\n")
-	w.close()
 }
 
 // awsAccessKeys lists the active access keys of a managed bucket's user, by

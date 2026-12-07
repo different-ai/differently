@@ -86,7 +86,7 @@ export function stacksEditor(box, hooks = {}) {
           <small>A credential reference: ${reference}. Never the address or the password itself. Differently creates nothing for this need.</small></div>`;
     return `<form class="stack-editor" data-form="need" data-need="${esc(n.role)}">
       ${providers.map((p) => choice(p, PROVIDERS[p] || p, body[p] || "")).join("")}
-      ${n.access === "identity" ? `<p class="tag">The application reaches this bucket with the cloud's identity, which Differently grants only on a bucket it creates.</p>` : choice("existing", "One I already run", existing)}
+      ${choice("existing", "One I already run", existing)}
       <div class="cloud-actions"><button class="primary" type="submit">Save to the setup file</button>
         <button type="button" data-act="need-defaults" data-need="${esc(n.role)}">${n.optional ? "Do without it" : "Back to the profile's choice"}</button>
         <button type="button" data-act="cancel">Cancel</button></div>

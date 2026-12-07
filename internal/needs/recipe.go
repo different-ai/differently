@@ -59,14 +59,14 @@ type Resource struct {
 
 // recipe is one reviewed way to supply a need on a cloud.
 type recipe struct {
-	need  string
-	cloud string
-	// access is how the application reaches a bucket this recipe makes:
-	// AccessIdentity or AccessKeys. "" for a need that is not a bucket.
-	access   string
+	need     string
+	cloud    string
 	versions []string // majors it can supply
-	product  string
-	reason   string
+	// grantsStack says the need grants on its resource to the stack
+	// identity (identity.go), which then exists.
+	grantsStack bool
+	product     string
+	reason      string
 	// profiles gives every override a value in every profile supported.
 	profiles  map[string]map[string]any
 	overrides []Override
@@ -123,38 +123,28 @@ func register(r *recipe) { recipes = append(recipes, r) }
 
 // decline is a need a cloud's own services cannot meet, or one Differently
 // does not meet there yet, as against one whose recipe is simply missing:
-// the refusal says why and what to do instead. access "" declines a bucket
-// however it is reached.
-type decline struct{ need, cloud, access, why, fix string }
+// the refusal says why and what to do instead.
+type decline struct{ need, cloud, why, fix string }
 
 var declines []decline
 
-func findDecline(need, cloud, access string) *decline {
+func findDecline(need, cloud string) *decline {
 	for i, d := range declines {
-		if d.need == need && d.cloud == cloud && (d.access == "" || d.access == access) {
+		if d.need == need && d.cloud == cloud {
 			return &declines[i]
 		}
 	}
 	return nil
 }
 
-// findRecipe is the recipe for a need on a cloud: for a bucket, the first
-// registered whatever its access.
-func findRecipe(need, cloud string) *recipe { return findRecipeFor(need, cloud, "") }
-
-// findRecipeFor is the recipe for a need on a cloud that a bucket is
-// reached with as access says; "" takes any.
-func findRecipeFor(need, cloud, access string) *recipe {
+func findRecipe(need, cloud string) *recipe {
 	for _, r := range recipes {
-		if r.need == need && r.cloud == cloud && (access == "" || r.access == "" || r.access == access) {
+		if r.need == need && r.cloud == cloud {
 			return r
 		}
 	}
 	return nil
 }
-
-// recipeOf is the recipe a resolved need was resolved with.
-func recipeOf(n ResolvedNeed, cloud string) *recipe { return findRecipeFor(n.Type, cloud, n.Access) }
 
 // defaultProvider is the profile's choice when a need names none.
 func defaultProvider(profile string) string {
@@ -171,16 +161,6 @@ func resolveNeed(req Request, role string) (ResolvedNeed, error) {
 		return ResolvedNeed{}, refuse("", "%s: a need's name must be lower-case letters, digits and hyphens.", at)
 	}
 	out := ResolvedNeed{Role: role, Type: n.Type, Version: n.Version}
-	switch {
-	case n.Type == ObjectStorage && n.Access == "":
-		out.Access = AccessIdentity
-	case n.Type == ObjectStorage && n.Access != AccessIdentity && n.Access != AccessKeys:
-		return out, refuse("Use identity or keys.", "%s: a bucket is reached with identity or keys, not %q.", at, n.Access)
-	case n.Type != ObjectStorage && n.Access != "":
-		return out, refuse("", "%s: only a bucket is reached with identity or keys.", at)
-	default:
-		out.Access = n.Access
-	}
 	if n.Database != "" && !databaseRE.MatchString(n.Database) {
 		return out, refuse("Use letters, digits and underscores, starting with a letter.", "%s: %q is not a database name.", at, n.Database)
 	}
@@ -197,17 +177,9 @@ func resolveNeed(req Request, role string) (ResolvedNeed, error) {
 	out.Provider = n.Provider
 	if out.Provider == "" {
 		out.Provider = defaultProvider(req.Profile)
-		// A bucket reached with identity is the cloud's in every profile:
-		// the one in the cluster has no identity to grant.
-		if out.Access == AccessIdentity {
-			out.Provider = ProviderManaged
-		}
 	}
 	switch out.Provider {
 	case ProviderContainer:
-		if out.Access == AccessIdentity {
-			return out, refuse("Choose `provider: managed`.", "%s: the application reaches this bucket with the cloud's identity, and the bucket in the cluster is reached with a key over S3.", at)
-		}
 		if len(n.Overrides) > 0 {
 			return out, refuse("Remove them, or set `provider: managed`.", "%s: the bundled %s takes no overrides (%s).", at, n.Type, strings.Join(sortedKeys(n.Overrides), ", "))
 		}
@@ -223,10 +195,10 @@ func resolveNeed(req Request, role string) (ResolvedNeed, error) {
 	if req.Target.Cloud == "" {
 		return out, refuse("Use the one the chart bundles (`provider: container`), or `existing:`.", "%s: target %s has no cloud, so there is no managed %s.", at, req.Target.Name, n.Type)
 	}
-	if d := findDecline(n.Type, req.Target.Cloud, out.Access); d != nil {
+	if d := findDecline(n.Type, req.Target.Cloud); d != nil {
 		return out, refuse(d.fix, "%s: %s", at, d.why)
 	}
-	r := findRecipeFor(n.Type, req.Target.Cloud, out.Access)
+	r := findRecipe(n.Type, req.Target.Cloud)
 	if r == nil {
 		return out, refuse("Until there is one, use `existing:` or `provider: container`.", "%s: there is no recipe yet for %s on %s.", at, n.Type, req.Target.Cloud)
 	}
@@ -286,10 +258,11 @@ func resolveNeed(req Request, role string) (ResolvedNeed, error) {
 				out.Creates[i].Name = gcsBucketName(req, role)
 			}
 		}
-		// Every bucket the application reaches with identity is granted to
-		// the one service account the stack has.
-		if out.Access == AccessIdentity && req.Target.Cloud == "gcp" {
-			out.Creates = append(out.Creates, Resource{Type: "google_service_account", Name: gcpApplicationAccount(req)})
+		// Every bucket is granted to the stack's identity: on Google Cloud
+		// it always exists, because it holds the bucket's HMAC key; on AWS
+		// it exists when the application has a service account to take it.
+		if id, ok := stackIdentity(req); ok {
+			out.Creates = append(out.Creates, Resource{Type: id.kind, Name: id.name})
 		}
 	}
 	return out, nil

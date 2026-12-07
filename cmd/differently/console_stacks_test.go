@@ -803,29 +803,6 @@ func TestConsoleSavesAnExistingBucketByReference(t *testing.T) {
 	}
 }
 
-// A bucket the application reaches with the cloud's identity is one
-// Differently creates: the page offers neither a container nor one already
-// run, even in the evaluation profile, and refuses an existing one.
-func TestConsoleOffersOnlyTheCloudsBucketForIdentity(t *testing.T) {
-	needHelm(t)
-	newFakeCluster(t, "lab")
-	c, base, file := stackConsole(t, stackFile(notesWithIdentityBucket(t), evaluation), nil)
-	state, _ := getStacks(t, c, base)
-	files := needOf(t, state.Stacks[0], "files")
-	if files.Access != chart.AccessIdentity || strings.Join(files.Providers, " ") != chart.Managed || files.ProviderDefault != chart.Managed || files.How != chart.Managed {
-		t.Fatalf("an identity bucket on the page: %+v", files)
-	}
-	before := read(t, file)
-	bucket := change{"endpoint": "https://s3.example.test", "bucket": "notes-files", "accessKey": "env:FILES_ID", "secretKey": "env:FILES_SECRET"}
-	code, text, state := setStack(t, c, base, "notes", state, []string{"needs", "files", "existing"}, bucket)
-	if code != 400 || !strings.Contains(text, "cloud's identity") || read(t, file) != before {
-		t.Fatalf("an existing bucket for identity: %d %s", code, text)
-	}
-	if code, text, _ = setStack(t, c, base, "notes", state, []string{"needs", "files", "provider"}, chart.Container); code != 400 || read(t, file) != before {
-		t.Fatalf("a container for identity: %d %s", code, text)
-	}
-}
-
 func TestConsoleConcurrentEditsCannotOverwriteAnAcceptedChange(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "differently.yaml")

@@ -2,13 +2,17 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/needs"
 )
 
@@ -33,7 +37,7 @@ func notesWithFiles(t *testing.T) string {
 	}
 	edit("stack.yaml", "    DATABASE_URL: {need: database}\n",
 		"    DATABASE_URL: {need: database}\n    S3_ACCESS_KEY_ID: {need: files, field: accessKey}\n    S3_SECRET_ACCESS_KEY: {need: files, field: secretKey}\n")
-	edit("stack.yaml", "needs:\n", "needs:\n  files: {type: objectStorage, access: keys}\n")
+	edit("stack.yaml", "needs:\n", "needs:\n  files: {type: objectStorage}\n")
 	edit("stack.yaml", "  publicUrl: {address: web}\n",
 		"  publicUrl: {address: web}\n  storage.endpoint: {need: files, field: endpoint}\n  storage.bucket: {need: files, field: bucket}\n  storage.region: {need: files, field: region}\n  storage.pathStyle: {need: files, field: pathStyle}\n")
 	edit("templates/_helpers.tpl", `"DATABASE_URL" "SESSION_SECRET" "ENCRYPTION_KEY"`, `"DATABASE_URL" "SESSION_SECRET" "ENCRYPTION_KEY" "S3_ACCESS_KEY_ID" "S3_SECRET_ACCESS_KEY"`)
@@ -309,91 +313,125 @@ func TestABucketThatCannotBeProvidedIsSaidPlainly(t *testing.T) {
 	}
 }
 
-// notesWithIdentityBucket is the example chart with attachments in a bucket
-// it reaches with the cloud's identity: the description names the chart
-// value of the pods' service account, and the chart is given the bucket's
-// name and nothing to sign with.
-func notesWithIdentityBucket(t *testing.T) string {
+// editChart replaces the first old in one of a chart's files with new.
+func editChart(t *testing.T, dir, name, old, new string) {
 	t.Helper()
-	dir := notesChart(t)
-	edit := func(name, old, new string) {
-		t.Helper()
-		b, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(string(b), old) {
-			t.Fatalf("%s has no %q", name, old)
-		}
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(strings.Replace(string(b), old, new, 1)), 0o644); err != nil {
-			t.Fatal(err)
-		}
+	b, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
 	}
-	edit("stack.yaml", "needs:\n", "serviceAccount:\n  value: serviceAccount.name\n\nneeds:\n  files: {type: objectStorage}\n")
-	edit("stack.yaml", "  publicUrl: {address: web}\n", "  publicUrl: {address: web}\n  storage.bucket: {need: files, field: bucket}\n")
-	edit("templates/web.yaml", "    spec:\n      {{- with .Values.imagePullSecrets }}",
+	if !strings.Contains(string(b), old) {
+		t.Fatalf("%s has no %q", name, old)
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(strings.Replace(string(b), old, new, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// notesWithFilesAndServiceAccount is notesWithFiles whose description also
+// names the chart value of the pods' service account, which Differently
+// makes and the stack identity is federated to.
+func notesWithFilesAndServiceAccount(t *testing.T) string {
+	t.Helper()
+	dir := notesWithFiles(t)
+	editChart(t, dir, "stack.yaml", "needs:\n", "serviceAccount:\n  value: serviceAccount.name\n\nneeds:\n")
+	editChart(t, dir, "templates/web.yaml", "    spec:\n      {{- with .Values.imagePullSecrets }}",
 		"    spec:\n      serviceAccountName: {{ .Values.serviceAccount.name | default \"default\" }}\n      {{- with .Values.imagePullSecrets }}")
-	edit("templates/web.yaml", "              value: {{ .Values.publicUrl | quote }}\n",
-		"              value: {{ .Values.publicUrl | quote }}\n            - name: GCS_BUCKET\n              value: {{ .Values.storage.bucket | quote }}\n")
-	edit("values.yaml", "secret:\n", "serviceAccount:\n  name: \"\"\n\nstorage:\n  bucket: \"\"\n\nsecret:\n")
+	editChart(t, dir, "values.yaml", "secret:\n", "serviceAccount:\n  name: \"\"\n\nsecret:\n")
 	return dir
 }
 
-// identityBucketCloud is the fake cloud on Google Cloud with a bucket the
-// application reaches with identity: what the tool plans and outputs.
-type identityBucketCloud struct{ *fakeCloud }
+// gcsAccount is the stack identity's email the fake tool outputs.
+const gcsAccount = "dfy-app-0a1b2c3d4e5f@acme-prod-1234.iam.gserviceaccount.com"
 
-func (c *identityBucketCloud) Run(ctx context.Context, cmd needs.Command) ([]byte, []byte, error) {
+// gcsBucketCloud is the fake cloud on Google Cloud with a bucket: what the
+// tool plans and outputs, and the gcloud calls that make the stack
+// identity's HMAC key.
+type gcsBucketCloud struct {
+	*fakeCloud
+	keys []string // the stack identity's active HMAC access IDs
+	made int
+}
+
+func (c *gcsBucketCloud) Run(ctx context.Context, cmd needs.Command) ([]byte, []byte, error) {
 	line := cmd.Name + " " + strings.Join(cmd.Args, " ")
 	has := func(words string) bool { return strings.Contains(line, words) }
 	c.mu.Lock()
 	applied := c.applied
-	inUpdater := strings.Contains(cmd.Dir, string(filepath.Separator)+"updaters"+string(filepath.Separator))
-	if !inUpdater && (has("tofu show -json") && !applied || has("tofu output -json") && applied && !strings.Contains(cmd.Dir, "differently-cluster-outputs-")) {
+	c.mu.Unlock()
+	note := func() {
+		c.mu.Lock()
 		c.ran = append(c.ran, line)
 		c.mu.Unlock()
-		if has("tofu show -json") {
-			return []byte(`{"resource_changes":[
-				{"address":"google_storage_bucket.files","mode":"managed","type":"google_storage_bucket","name":"files","change":{"actions":["create"],"after":{"name":"acme-prod-notes-files-acme-prod-1234"}}},
-				{"address":"google_service_account.differently_application","mode":"managed","type":"google_service_account","name":"differently_application","change":{"actions":["create"],"after":{"account_id":"dfy-app-0a1b2c3d4e5f"}}}]}`), nil, nil
-		}
-		return []byte(`{"differently_tool":{"value":"tofu"},"files":{"value":{"bucket":"acme-prod-notes-files-acme-prod-1234","region":"europe-west1","endpoint":"https://storage.googleapis.com"}}}`), nil, nil
 	}
-	c.mu.Unlock()
+	inUpdater := strings.Contains(cmd.Dir, string(filepath.Separator)+"updaters"+string(filepath.Separator))
+	switch {
+	case inUpdater:
+	case has("tofu show -json") && !applied:
+		note()
+		return []byte(`{"resource_changes":[
+			{"address":"google_storage_bucket.files","mode":"managed","type":"google_storage_bucket","name":"files","change":{"actions":["create"],"after":{"name":"acme-prod-notes-files-acme-prod-1234"}}},
+			{"address":"google_service_account.differently_application","mode":"managed","type":"google_service_account","name":"differently_application","change":{"actions":["create"],"after":{"account_id":"dfy-app-0a1b2c3d4e5f"}}}]}`), nil, nil
+	case has("tofu output -json") && applied && !strings.Contains(cmd.Dir, "differently-cluster-outputs-"):
+		note()
+		return []byte(`{"differently_tool":{"value":"tofu"},"files":{"value":{"bucket":"acme-prod-notes-files-acme-prod-1234","region":"europe-west1","endpoint":"https://storage.googleapis.com","user":"` + gcsAccount + `"}}}`), nil, nil
+	case has("storage hmac list"):
+		note()
+		var listed []string
+		for _, id := range c.keys {
+			listed = append(listed, `{"accessId":"`+id+`","state":"ACTIVE"}`)
+		}
+		return []byte("[" + strings.Join(listed, ",") + "]"), nil, nil
+	case has("storage hmac update"):
+		note()
+		return nil, nil, nil
+	case has("storage hmac delete"):
+		note()
+		c.keys = nil
+		return nil, nil, nil
+	case has("storage hmac create"):
+		note()
+		c.made++
+		id := fmt.Sprintf("GOOG1EMADE%08d", c.made)
+		c.keys = []string{id}
+		return []byte(`{"metadata":{"accessId":"` + id + `","state":"ACTIVE"},"secret":"bGoaMade` + fmt.Sprint(c.made) + `"}`), nil, nil
+	}
 	return c.fakeCloud.Run(ctx, cmd)
 }
 
-// A bucket the application reaches with the cloud's identity: diff shows
-// the bucket and the service account the application's pods run as, apply
-// makes them, annotates the Kubernetes service account so it acts as the
-// stack's Google service account, and makes no key anywhere.
-func TestABucketReachedWithIdentityIsGrantedToTheApplicationsServiceAccount(t *testing.T) {
+// A bucket on Google Cloud is granted to the stack identity, whose one HMAC
+// key apply makes and keeps in the Secret only: the application is handed
+// S3 credentials as on AWS. With a service account named in the
+// description, that account takes the stack identity too, through Workload
+// Identity Federation for GKE.
+func TestABucketOnGoogleCloudIsTheStackIdentitysOverS3(t *testing.T) {
 	needHelm(t)
 	realServer(t)
 	f := newFakeCluster(t, "differently-prod", "gke_acme-prod-1234_europe-west1_differently")
-	cloud := &identityBucketCloud{fakeCloud: newFakeCloud(t, f)}
+	cloud := &gcsBucketCloud{fakeCloud: newFakeCloud(t, f)}
 	cloud.cloud, cloud.bucket = "gcp", true
 	cloud.cluster = identityCases()[1].cluster
 	toolRunner = cloud
 	t.Setenv("NOTES_DATABASE_URL", "mysql://notes:hunter2@db.acme.internal:3306/notes")
 	gcp := `prod: {cloud: gcp, account: acme-prod-1234, location: europe-west1}`
-	file := setup(t, strings.Replace(managedFile(notesWithIdentityBucket(t), "    needs:\n      database: {existing: env:NOTES_DATABASE_URL}\n"),
+	file := setup(t, strings.Replace(managedFile(notesWithFilesAndServiceAccount(t), "    needs:\n      database: {existing: env:NOTES_DATABASE_URL}\n"),
 		`prod: {cloud: aws, account: "123456789012", location: eu-west-1}`, gcp, 1))
 
 	out := mustCLI(t, "diff", "-f", file)
 	for _, want := range []string{
-		"files: Cloud Storage bucket, private, encrypted, deleted objects kept 7 days, reached as the stack's service account with no key",
+		"files: Cloud Storage bucket, private, encrypted, deleted objects kept 7 days, reached over S3 with the stack identity's HMAC key",
 		"needs.files: + google_storage_bucket acme-prod-notes-files-acme-prod-1234",
 		"needs.shared: + google_service_account dfy-app-0a1b2c3d4e5f",
-		"service account notes: made for the application, acting as dfy-app-",
+		"service account notes: made for the application, taking the stack identity dfy-app-",
 		"@acme-prod-1234.iam.gserviceaccount.com through Workload Identity Federation for GKE",
 		"values.serviceAccount.name = notes",
+		"values.storage.bucket = (from the need, read at apply)",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("diff lacks %q:\n%s", want, out)
 		}
 	}
-	if cloud.applied || len(f.applied) != 0 {
+	if cloud.applied || len(f.applied) != 0 || cloud.did("hmac") != 0 {
 		t.Fatalf("diff changed something: %v", cloud.ran)
 	}
 	planned := strings.Join(strings.Fields(cloud.planned), " ")
@@ -401,49 +439,143 @@ func TestABucketReachedWithIdentityIsGrantedToTheApplicationsServiceAccount(t *t
 		`member = "serviceAccount:acme-prod-1234.svc.id.goog[notes/notes]"`,
 		`role = "roles/iam.workloadIdentityUser"`,
 		`member = google_service_account.differently_application.member`,
+		`user = google_service_account.differently_application.email`,
 	} {
 		if !strings.Contains(planned, want) {
 			t.Errorf("the rendered files lack %s:\n%s", want, cloud.planned)
 		}
 	}
-	if strings.Contains(cloud.planned, "hmac") {
-		t.Error("an identity bucket's files name an HMAC key")
+	if strings.Contains(cloud.planned, "google_storage_hmac_key") {
+		t.Error("the HMAC key is a Terraform resource: its secret would be in state")
 	}
 
 	out, errOut, err := runCLI(t, "", "apply", "-f", file)
 	if err != nil {
 		t.Fatalf("apply: %v\n%s%s", err, out, errOut)
 	}
+	secret := f.secrets["notes/notes"]
+	if secret["S3_ACCESS_KEY_ID"] != "GOOG1EMADE00000001" || secret["S3_SECRET_ACCESS_KEY"] != "bGoaMade1" || cloud.made != 1 {
+		t.Errorf("the Secret's key = %q, made %d", secret["S3_ACCESS_KEY_ID"], cloud.made)
+	}
+	if !slices.Contains(cloud.ran, "gcloud storage hmac create "+gcsAccount+" --format json --project acme-prod-1234") {
+		t.Errorf("the key was not made on the stack identity: %v", cloud.ran)
+	}
+	for _, line := range cloud.ran {
+		if strings.Contains(line, "bGoaMade") {
+			t.Errorf("the secret is in a command line: %s", line)
+		}
+	}
+	storage, _ := f.release["storage"].(map[string]any)
+	if storage["endpoint"] != "https://storage.googleapis.com" || storage["bucket"] != "acme-prod-notes-files-acme-prod-1234" || storage["region"] != "europe-west1" || storage["pathStyle"] != false {
+		t.Errorf("values.storage = %v", storage)
+	}
 	sa := f.objects["ServiceAccount notes/notes"]
 	if !strings.Contains(sa, `"iam.gke.io/gcp-service-account":"dfy-app-`) || !strings.Contains(sa, `@acme-prod-1234.iam.gserviceaccount.com"`) {
-		t.Errorf("the service account does not act as the stack's Google service account: %s", sa)
+		t.Errorf("the service account does not take the stack identity: %s", sa)
 	}
 	if sa := f.release["serviceAccount"]; fmt.Sprint(sa) != "map[name:notes]" {
 		t.Errorf("values.serviceAccount = %v", sa)
-	}
-	if storage, _ := f.release["storage"].(map[string]any); storage["bucket"] != "acme-prod-notes-files-acme-prod-1234" {
-		t.Errorf("values.storage = %v", storage)
-	}
-	if cloud.did("hmac") != 0 {
-		t.Errorf("a key was made for a bucket reached with identity: %v", cloud.ran)
-	}
-	for k := range f.secrets["notes/notes"] {
-		if strings.HasPrefix(k, "S3_") {
-			t.Errorf("the Secret holds %s", k)
-		}
 	}
 	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out, "matches") {
 		t.Errorf("diff after apply:\n%s", out)
 	}
 
 	// The annotation was removed by hand: diff says so, and apply puts it
-	// back.
+	// back, with the same key.
 	f.objects["ServiceAccount notes/notes"] = `{"kind":"ServiceAccount","metadata":{"name":"notes","namespace":"notes"}}`
-	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out, "service account notes: takes an identity, acting as dfy-app-") {
+	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out, "service account notes: comes to take the stack identity, taking the stack identity dfy-app-") {
 		t.Errorf("diff after the annotation was removed:\n%s", out)
 	}
 	mustCLI(t, "apply", "-f", file)
-	if !strings.Contains(f.objects["ServiceAccount notes/notes"], "iam.gke.io/gcp-service-account") {
-		t.Error("apply did not put the annotation back")
+	if !strings.Contains(f.objects["ServiceAccount notes/notes"], "iam.gke.io/gcp-service-account") || cloud.made != 1 {
+		t.Errorf("apply did not put the annotation back, or made a key (%d)", cloud.made)
+	}
+
+	// The key was deleted in the cloud: diff says so, and apply makes a new
+	// one into the Secret.
+	cloud.keys = nil
+	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out, "needs.files: the access key in the Secret is no longer one its user has") {
+		t.Errorf("diff after the key was deleted:\n%s", out)
+	}
+	mustCLI(t, "apply", "-f", file)
+	if secret := f.secrets["notes/notes"]; secret["S3_ACCESS_KEY_ID"] != "GOOG1EMADE00000002" || cloud.made != 2 {
+		t.Errorf("after the key was deleted: %q, made %d", secret["S3_ACCESS_KEY_ID"], cloud.made)
+	}
+}
+
+// noTools is a runner for a test in which no program may run.
+type noTools struct{ ran []string }
+
+func (r *noTools) Run(_ context.Context, cmd needs.Command) ([]byte, []byte, error) {
+	r.ran = append(r.ran, cmd.Name+" "+strings.Join(cmd.Args, " "))
+	return nil, nil, errors.New("no program runs in this test")
+}
+
+func (r *noTools) LookPath(name string) (string, error) {
+	return "", errors.New("no program runs in this test")
+}
+
+// The updater in the cluster on Google Cloud lists, makes and deletes no
+// HMAC key: it signs a request to the bucket with the key in the Secret,
+// shares it between the stack's buckets, and stops, for a person to run
+// `differently apply`, when the key is missing or Cloud Storage refuses it.
+// No program runs and nothing is widened.
+func TestTheUpdaterUsesTheHMACKeyInTheSecretAndStopsWithoutIt(t *testing.T) {
+	status := http.StatusOK
+	asked := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked++
+		w.WriteHeader(status)
+	}))
+	defer srv.Close()
+	tools := &noTools{}
+	n := &stackNeeds{
+		engine:   &needs.Engine{CacheDir: t.TempDir(), Run: tools, InCluster: true, HTTP: srv.Client()},
+		req:      needs.Request{Installation: "acme", Stack: "notes", Target: needs.Target{Name: "prod", Cloud: "gcp", Account: "acme-prod-1234", Location: "europe-west1"}},
+		keyUsers: map[string]string{"files": gcsAccount, "media": gcsAccount},
+	}
+	dep := &chart.Deployment{Secret: "notes", Keys: []chart.KeyUse{
+		{Key: "FILES_KEY_ID", From: chart.FromNeed, Need: "files", Field: "accessKey"},
+		{Key: "FILES_SECRET", From: chart.FromNeed, Need: "files", Field: "secretKey"},
+		{Key: "MEDIA_KEY_ID", From: chart.FromNeed, Need: "media", Field: "accessKey"},
+		{Key: "MEDIA_SECRET", From: chart.FromNeed, Need: "media", Field: "secretKey"},
+	}}
+	held := map[string]string{"FILES_KEY_ID": "GOOG1EHELD000000", "FILES_SECRET": "bGoaHeld"}
+	read := func(s bucketKeySlot) []byte { return []byte(held[s.key]) }
+	connections := func() map[string]chart.Connection {
+		return map[string]chart.Connection{
+			"files": {Endpoint: srv.URL, Bucket: "acme-prod-notes-files-acme-prod-1234", Region: "europe-west1"},
+			"media": {Endpoint: srv.URL, Bucket: "acme-prod-notes-media-acme-prod-1234", Region: "europe-west1"},
+		}
+	}
+	say := func(string, ...any) { t.Error("the updater said it makes a key") }
+
+	// Accepted: both buckets get the one key, checked once.
+	c := connections()
+	if err := n.bucketKeys(t.Context(), dep, read, c, true, say); err != nil {
+		t.Fatal(err)
+	}
+	if c["files"].AccessKey != "GOOG1EHELD000000" || c["media"].AccessKey != "GOOG1EHELD000000" || c["media"].SecretKey != "bGoaHeld" || asked != 1 {
+		t.Errorf("connections %+v, asked %d", c, asked)
+	}
+
+	// Refused: the updater stops.
+	status = http.StatusForbidden
+	err := n.bucketKeys(t.Context(), dep, read, connections(), true, say)
+	if err == nil || !strings.Contains(err.Error(), "Cloud Storage refuses the HMAC key in Secret notes") || !strings.Contains(err.Error(), "Run `differently apply`") || strings.Contains(err.Error(), "bGoaHeld") {
+		t.Errorf("a refused key: %v", err)
+	}
+	// An answer that is neither yes nor no stops it too.
+	status = http.StatusInternalServerError
+	if err := n.bucketKeys(t.Context(), dep, read, connections(), true, say); err == nil || !strings.Contains(err.Error(), "checking the HMAC key in Secret notes") {
+		t.Errorf("an endpoint that cannot tell: %v", err)
+	}
+	// Missing: the updater stops.
+	held = map[string]string{}
+	if err := n.bucketKeys(t.Context(), dep, read, connections(), true, say); err == nil || !strings.Contains(err.Error(), "the HMAC key of the stack identity is not in Secret notes") || !strings.Contains(err.Error(), "Run `differently apply`") {
+		t.Errorf("a missing key: %v", err)
+	}
+	if len(tools.ran) != 0 {
+		t.Errorf("the updater ran %v", tools.ran)
 	}
 }

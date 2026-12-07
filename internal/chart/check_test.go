@@ -334,8 +334,8 @@ func TestEveryPodCarriesThePullSecrets(t *testing.T) {
 }
 
 // A chart that names a value for the application's service account must
-// run some pod as it: a bucket reached with the cloud's identity is granted
-// to that account alone.
+// run some pod as it: the stack identity is federated to that account
+// alone.
 func TestSomePodRunsAsTheServiceAccount(t *testing.T) {
 	if _, err := exec.LookPath("helm"); err != nil {
 		if os.Getenv("DIFFERENTLY_TEST_HELM_REQUIRED") != "" {

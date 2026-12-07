@@ -122,9 +122,6 @@ type consoleStackNeedV struct {
 	Optional bool   `json:"optional,omitempty"`
 	// NoChoice says why this need offers nothing to choose.
 	NoChoice string `json:"noChoice,omitempty"`
-	// Access is how the application reaches a bucket: identity, which only
-	// the cloud's own bucket offers, or keys.
-	Access string `json:"access,omitempty"`
 	// Provider is what supplies it: managed, container or a named provider.
 	Provider string `json:"provider,omitempty"`
 	// ProviderDefault is the profile's own choice, which is never written.

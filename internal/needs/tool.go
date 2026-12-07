@@ -418,12 +418,12 @@ type Connection struct {
 	// this one instance, read with CACertificate. It is not a secret.
 	CACertificateRef string
 
-	// What an objectStorage need has instead: the API it is reached with
-	// (s3 or gcs), the bucket, where that API answers, and for a bucket
-	// reached with a key the identity whose key is the credential. The key
-	// is not here: NewAccessKey makes it.
-	API, Bucket, Region, Endpoint string
-	AccessKeyUser                 string
+	// What an objectStorage need has instead: the bucket, where its S3 API
+	// answers, and the identity whose access key is the credential (an IAM
+	// user, or the stack identity's service account on Google Cloud). The
+	// key is not here: NewAccessKey makes it.
+	Bucket, Region, Endpoint string
+	AccessKeyUser            string
 }
 
 // URL is the connection URL with the password filled in. The result is a
@@ -601,7 +601,7 @@ func (e *Engine) Outputs(ctx context.Context, req Request) (map[string]Connectio
 		if err := json.Unmarshal(o, &value); err != nil {
 			return nil, fmt.Errorf("the %s output is not an object", n.Role)
 		}
-		c, err := recipeOf(n, req.Target.Cloud).connection(value)
+		c, err := findRecipe(n.Type, req.Target.Cloud).connection(value)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", n.Role, err)
 		}
@@ -628,7 +628,7 @@ func (e *Engine) Snapshot(ctx context.Context, req Request, role, stamp string) 
 		case ProviderContainer:
 			return "", refuse("", "The bundled %s of stack %s has no snapshot yet.", role, req.Stack)
 		}
-		r := recipeOf(n, req.Target.Cloud)
+		r := findRecipe(n.Type, req.Target.Cloud)
 		if r.snapshot == nil {
 			return "", refuse("", "The %s recipe on %s has no snapshot.", n.Type, req.Target.Cloud)
 		}

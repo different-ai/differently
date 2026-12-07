@@ -61,6 +61,10 @@ type stackNeeds struct {
 	// keysGone are the buckets whose key in the Secret the cloud no longer
 	// has, found while reading for `diff`.
 	keysGone []string
+	// unfederated says why the application's service account does not take
+	// the stack identity, "" when it does or there is none to take: a
+	// cluster with the cloud's workload identity off.
+	unfederated string
 	// What the cluster's own state said about it, nil when it was not made
 	// by differently cloud apply; and the target and cluster as the file
 	// names them. The updater's identity is made from them.
@@ -161,9 +165,14 @@ func readNeeds(ctx context.Context, m *manifest.Manifest, file, name, version st
 	if n.req.Network, n.clusterOut, err = clusterNetwork(ctx, f, *target, file); err != nil {
 		return nil, err
 	}
-	if n.res.ByIdentity() {
-		if n.req.Application, err = n.applicationFacts(ctx, dep); err != nil {
+	if dep.ServiceAccount != "" && n.res.GrantsToStack(target.Cloud) {
+		facts, why, err := workloadFacts(ctx, n, dep.Namespace, dep.ServiceAccount)
+		if err != nil {
 			return nil, err
+		}
+		n.req.Application, n.unfederated = facts, why
+		if why != "" {
+			n.req.Application = nil
 		}
 	}
 	if n.plan, err = n.engine.Plan(ctx, n.req, needs.PlanOptions{}); err != nil {
@@ -172,43 +181,18 @@ func readNeeds(ctx context.Context, m *manifest.Manifest, file, name, version st
 	return n, nil
 }
 
-// applicationFacts names the application's Kubernetes service account, for
-// a stack whose buckets are reached with identity, with what the cluster's
-// workload identity needs. A cluster with it off refuses the stack, with the
-// step that turns it on.
-func (n *stackNeeds) applicationFacts(ctx context.Context, dep *chart.Deployment) (*needs.Workload, error) {
-	role := ""
-	for _, r := range n.res.Needs {
-		if r.Access == needs.AccessIdentity && role == "" {
-			role = r.Role
-		}
-	}
-	product := needs.IdentityProduct(n.target.Cloud)
-	if dep.ServiceAccount == "" {
-		return nil, fmt.Errorf("needs.%s: the application reaches this bucket as its service account through %s, and the chart's description names no chart value for that service account (serviceAccount.value)", role, product)
-	}
-	facts, why, err := workloadFacts(ctx, n, dep.Namespace, dep.ServiceAccount)
-	if err != nil {
-		return nil, err
-	}
-	if why != "" {
-		return nil, fmt.Errorf("needs.%s: the application reaches this bucket as its service account through %s, and %s", role, product, why)
-	}
-	return facts, nil
-}
-
-// applicationIdentity is what the application's service account carries to
-// take the identity its buckets are granted to; ok is false with none.
-func (n *stackNeeds) applicationIdentity() (needs.Identity, bool, error) {
+// stackIdentity is what the application's service account carries to take
+// the stack identity its needs grant to; ok is false with none to take.
+func (n *stackNeeds) stackIdentity() (needs.Identity, bool, error) {
 	if n == nil {
 		return needs.Identity{}, false, nil
 	}
-	return n.engine.ApplicationIdentity(n.req)
+	return n.engine.StackIdentity(n.req)
 }
 
 func addManaged(n *stackNeeds, managed []chart.NeedUse) {
 	for _, need := range managed {
-		n.req.Needs[need.Name] = needs.Need{Type: need.Type, Version: need.Version, Provider: needs.ProviderManaged, Access: need.Access, Overrides: overrides(need.Settings)}
+		n.req.Needs[need.Name] = needs.Need{Type: need.Type, Version: need.Version, Provider: needs.ProviderManaged, Overrides: overrides(need.Settings)}
 	}
 }
 
@@ -231,7 +215,7 @@ type pinnedNeeds struct {
 	Target  needs.Target  `json:"target"`
 	Network needs.Network `json:"network"`
 	// Application is the application's service account, which the needs'
-	// files grant its buckets to.
+	// files federate the stack identity to.
 	Application *needs.Workload `json:"application,omitempty"`
 	Fingerprint string          `json:"fingerprint"`
 	// Needs are what each need came to, as diff says it.
@@ -434,7 +418,7 @@ func (n *stackNeeds) connections(ctx context.Context, wantsCertificate map[strin
 	}
 	connections := map[string]chart.Connection{}
 	for role, c := range outputs {
-		if c.API != "" {
+		if c.AccessKeyUser != "" {
 			connections[role] = n.bucket(role, c)
 			continue
 		}

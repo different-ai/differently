@@ -414,8 +414,8 @@ func (clusterPlatform) Diff(ctx context.Context, w *stackWork) ([]string, error)
 		}
 	}
 
-	// The application's service account, and the identity it takes: shown
-	// when it is made or takes another one.
+	// The application's service account, and the stack identity it takes:
+	// shown when it is made or comes to take it.
 	if sa := w.dep.ServiceAccount; sa != "" {
 		_, id, err := w.serviceAccount()
 		if err != nil {
@@ -425,15 +425,18 @@ func (clusterPlatform) Diff(ctx context.Context, w *stackWork) ([]string, error)
 		if err != nil {
 			return nil, err
 		}
-		acts := ""
-		if id != nil {
-			acts = fmt.Sprintf(", acting as %s through %s; the buckets reached with identity are granted to it, and it holds no key", id.Name, id.Product)
+		takes := ""
+		switch {
+		case id != nil:
+			takes = fmt.Sprintf(", taking the stack identity %s through %s, which its needs are granted to", id.Name, id.Product)
+		case w.needs != nil && w.needs.unfederated != "":
+			takes = ", not taking the stack identity: " + w.needs.unfederated
 		}
 		switch {
 		case !found:
-			needLines = append(needLines, "service account "+sa+": made for the application"+acts)
+			needLines = append(needLines, "service account "+sa+": made for the application"+takes)
 		case id != nil && !holds(there, id.Annotations):
-			needLines = append(needLines, "service account "+sa+": takes an identity"+acts)
+			needLines = append(needLines, "service account "+sa+": comes to take the stack identity"+takes)
 		}
 	}
 
@@ -1193,13 +1196,13 @@ func holds(have, want map[string]string) bool {
 }
 
 // serviceAccount is the application's Kubernetes service account, with the
-// annotation that lets it take the identity on the cloud its buckets are
-// granted to, and that identity; nil when no bucket is reached with one.
+// annotation that lets it take the stack identity, and that identity; nil
+// when there is none to take.
 func (w *stackWork) serviceAccount() (map[string]any, *needs.Identity, error) {
 	meta := map[string]any{"name": w.dep.ServiceAccount, "namespace": w.dep.Namespace, "labels": map[string]any{
 		"app.kubernetes.io/managed-by": "differently", "differently.dev/stack": w.name}}
 	object := map[string]any{"apiVersion": "v1", "kind": "ServiceAccount", "metadata": meta}
-	id, ok, err := w.needs.applicationIdentity()
+	id, ok, err := w.needs.stackIdentity()
 	if err != nil || !ok {
 		return object, nil, err
 	}
@@ -1242,14 +1245,14 @@ func (clusterPlatform) Apply(ctx context.Context, w *stackWork) error {
 	}
 
 	// The application's service account, which the chart's pods run as and
-	// the cloud grants a bucket reached with identity to.
+	// the stack identity is federated to.
 	if p.ServiceAccount != "" {
 		object, id, err := w.serviceAccount()
 		if err != nil {
 			return err
 		}
 		if id != nil {
-			say("Service account %s acts as %s through %s", p.ServiceAccount, id.Name, id.Product)
+			say("Service account %s takes the stack identity %s through %s", p.ServiceAccount, id.Name, id.Product)
 		}
 		if err := kubectlApply(ctx, "write the service account "+p.ServiceAccount, w.kube, object); err != nil {
 			return err

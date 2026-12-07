@@ -835,10 +835,10 @@ func (k *checker) pullSecrets(label string, ws []workload) {
 }
 
 // serviceAccount checks the chart values the description names for the
-// application's service account: given a name, some pod must run as it. A
-// bucket reached with the cloud's identity is granted to that account
-// alone, so a chart whose pods all run as another could not reach it. A pod
-// that never touches the bucket may run as any account.
+// application's service account: given a name, some pod must run as it. The
+// stack identity is federated to that account alone, so a chart whose pods
+// all run as another could not reach its needs with the cloud's identity. A
+// pod that reaches them with what they hand out may run as any account.
 func (k *checker) serviceAccount(label string, ws []workload) {
 	paths := k.d.ServiceAccount.paths()
 	if len(paths) == 0 {
@@ -849,7 +849,7 @@ func (k *checker) serviceAccount(label string, ws []workload) {
 			return
 		}
 	}
-	k.c.problem(6, label, "serviceAccount: no pod runs as the service account the chart value %s names, so none could reach a bucket with the cloud's identity", strings.Join(paths, ", "))
+	k.c.problem(6, label, "serviceAccount: no pod runs as the service account the chart value %s names, so none would take the stack identity", strings.Join(paths, ", "))
 }
 
 // bundledLeft is the first half of item 2: with every bundled need switched

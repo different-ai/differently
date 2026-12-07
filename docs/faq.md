@@ -91,19 +91,22 @@ considered and why it landed where it did. See
 
 ### Does an application deployed from its chart get a key to its bucket?
 
-Not by default. A bucket an application declares in its chart is granted
-to the application's own identity on the cloud, and the application
-reaches it with the cloud's client library and short-lived credentials, so
-no key exists to leak or rotate. On Google Cloud that is a service account
-for the stack, which only the application's Kubernetes service account can
-act as (Workload Identity Federation for GKE). An application that can
-only sign with a key over S3 says `access: keys` in its chart, and then the
-key is made when the stack is applied and kept only in the stack's
-Kubernetes Secret, never in Terraform state or a plan. Where it stops: the
-identity way is built on Google Cloud only, against fakes. On AWS it is not
-built yet, so a bucket there needs `access: keys`; on Azure neither is,
-because Blob Storage has no S3 protocol and the identity way is not built.
-See [a bucket](stacks/deploy.md#a-bucket).
+Yes, on every cloud: a bucket an application declares in its chart is
+handed to it over the S3 protocol, as an endpoint, a bucket, a region and
+an access key, under the same names everywhere. On AWS the key is an IAM
+user's for that bucket alone; on Google Cloud it is an HMAC key of the
+stack's own service account, which each of the stack's buckets is granted
+to. The key is made when a person applies the stack and kept only in the
+stack's Kubernetes Secret, never in Terraform state, a plan, a command line
+or a log. When the chart also names the service account its pods run as,
+that service account takes the same identity on the cloud (EKS Pod
+Identity, Workload Identity Federation for GKE), so the application may
+use the cloud's own SDK instead of the key. Where it stops: both recipes
+are tested against fakes and have not created a bucket in a real account;
+the updater in the cluster never makes a key, and on Google Cloud a lost
+key is replaced by a person with `differently apply`; on Azure a managed
+bucket is refused until the S3 gateway decided for it, in front of a
+storage account, is built. See [a bucket](stacks/deploy.md#a-bucket).
 
 ### Is Differently another vendor in the path?
 

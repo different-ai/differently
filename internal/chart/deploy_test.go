@@ -503,7 +503,7 @@ update:
 // protocol. Its address parts may be chart values; its keys are secrets.
 func TestAnObjectStorageNeedIsDescribed(t *testing.T) {
 	const head = "release: notes\nsecret:\n  value: secret.existingSecret\n  keys:\n"
-	const tail = "needs:\n  files: {type: objectStorage, access: keys}\nupdate:\n  from: \">=1.0.0\"\n"
+	const tail = "needs:\n  files: {type: objectStorage}\nupdate:\n  from: \">=1.0.0\"\n"
 	good := head + "    S3_ACCESS_KEY: {need: files, field: accessKey}\n    S3_SECRET_KEY: {need: files, field: secretKey}\n" +
 		"values:\n  storage.endpoint: {need: files, field: endpoint}\n  storage.bucket: {need: files, field: bucket}\n  storage.region: {need: files, field: region}\n" + tail
 	d, err := Parse([]byte(good))
@@ -522,7 +522,7 @@ func TestAnObjectStorageNeedIsDescribed(t *testing.T) {
 			"values.storage.accessKey: a need's accessKey carries a password"},
 		{"the whole connection", head + "    S3_URL: {need: files}\n" + tail,
 			"secret.keys.S3_URL: object storage has no single connection URL; name a field"},
-		{"a bucket of a database", head + "    DATABASE_URL: {need: files, field: secretKey}\n    X: {need: db, field: bucket}\nneeds:\n  files: {type: objectStorage, access: keys}\n  db: {type: mysql, version: \"8.4\"}\nupdate:\n  from: \">=1.0.0\"\n  migration: {rolling: true, reversible: false}\n",
+		{"a bucket of a database", head + "    DATABASE_URL: {need: files, field: secretKey}\n    X: {need: db, field: bucket}\nneeds:\n  files: {type: objectStorage}\n  db: {type: mysql, version: \"8.4\"}\nupdate:\n  from: \">=1.0.0\"\n  migration: {rolling: true, reversible: false}\n",
 			"secret.keys.X: only an objectStorage need gives bucket"},
 	} {
 		d, err := Parse([]byte(tc.description))

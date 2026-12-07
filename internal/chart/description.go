@@ -38,8 +38,8 @@ type Description struct {
 	// STACK-NAME.
 	Secrets map[string]Secret `json:"secrets,omitempty"`
 	// ServiceAccount names the chart values that take the name of the
-	// Kubernetes service account Differently makes for the application. A
-	// bucket reached with the cloud's identity is granted to it.
+	// Kubernetes service account Differently makes for the application. On
+	// a cluster, the stack identity is federated to it.
 	ServiceAccount *ServiceAccount `json:"serviceAccount,omitempty"`
 	// Needs are what the application needs from outside its own containers:
 	// a database, a cache.
@@ -106,9 +106,12 @@ func (s Secret) paths() []string {
 // ServiceAccount names the chart value that takes the name of the
 // application's Kubernetes service account, which Differently makes in the
 // stack's namespace before Helm runs, and more values that take the same
-// name, one for each part of the chart that runs pods of its own. Every pod
-// that reaches a bucket with the cloud's identity must run as it: the
-// cloud grants the bucket to that service account and to no other.
+// name, one for each part of the chart that runs pods of its own. On a
+// cluster the stack identity, which every managed need grants on its own
+// resource, is federated to that service account and to no other, so a pod
+// that reaches a need with the cloud's identity instead of a key must run
+// as it. It is optional: without it, needs are reached with what they hand
+// out alone.
 type ServiceAccount struct {
 	Value string   `json:"value"`
 	Also  []string `json:"also,omitempty"`
@@ -130,10 +133,6 @@ type Need struct {
 	// Bundled is set when the chart can run this itself: the chart value
 	// that turns its own copy on and off.
 	Bundled *Bundled `json:"bundled,omitempty"`
-	// Access is how the application reaches an objectStorage need: with
-	// the cloud's own identity, as its service account and with no key
-	// (identity, the default), or over S3 with a key (keys).
-	Access string `json:"access,omitempty"`
 }
 
 // Bundled names the boolean chart value that switches a bundled need.
@@ -299,9 +298,9 @@ var (
 	profileNames  = map[string]bool{"evaluation": true, "small": true, "production": true}
 	// What a need hands out. A source with no field is the whole connection.
 	needFields = map[string]bool{"url": true, "host": true, "port": true, "database": true, "username": true, "password": true, "caCertificate": true, "tls": true, "key": true, "organization": true, "project": true, "template": true,
-		"api": true, "endpoint": true, "bucket": true, "region": true, "pathStyle": true, "accessKey": true, "secretKey": true}
+		"endpoint": true, "bucket": true, "region": true, "pathStyle": true, "accessKey": true, "secretKey": true}
 	plainFields = map[string]bool{"host": true, "port": true, "database": true, "tls": true, "organization": true, "project": true, "template": true,
-		"api": true, "endpoint": true, "bucket": true, "region": true, "pathStyle": true}
+		"endpoint": true, "bucket": true, "region": true, "pathStyle": true}
 	// What a sandboxes need hands out: this installation's address, a key
 	// for the application's own project, and the names it works under. Only
 	// the key is a secret.
@@ -446,14 +445,6 @@ func (d *Description) Validate(chartVersion string) []string {
 		if n.Bundled != nil && !pathForm.MatchString(n.Bundled.Value) {
 			add("needs.%s.bundled.value: name the chart value that turns the bundled copy on and off", name)
 		}
-		switch {
-		case n.Access != "" && n.Type != ObjectStorage:
-			add("needs.%s.access: only an objectStorage need says how it is reached; this one is %s", name, n.Type)
-		case n.Access != "" && n.Access != AccessIdentity && n.Access != AccessKeys:
-			add("needs.%s.access: %q is not identity or keys", name, n.Access)
-		case n.AccessOf() == AccessIdentity && d.ServiceAccount.paths() == nil:
-			add("needs.%s: a bucket reached with the cloud's identity is granted to the application's Kubernetes service account; name the chart value that takes its name in serviceAccount.value, or say access: keys for an application that signs with a key over S3", name)
-		}
 	}
 	for _, name := range sortedKeys(all.Inputs) {
 		if all.Inputs[name].Description == "" {
@@ -496,10 +487,6 @@ func (d *Description) Validate(chartVersion string) []string {
 			// Object storage has fields of its own and no URL form.
 			if problem := objectStorageSource(n.Type, ok, s.Field); problem != "" {
 				add("%s: %s", where, problem)
-				break
-			}
-			if ok && n.AccessOf() == AccessIdentity && keyFields[s.Field] {
-				add("%s: needs.%s is reached with the cloud's identity and gives no %s; say access: keys for an application that signs with a key over S3", where, s.Need, s.Field)
 				break
 			}
 			if s.Field != "" && !needFields[s.Field] {
@@ -678,8 +665,6 @@ func (d *Description) Validate(chartVersion string) []string {
 			add("needs.%s: no Secret key takes its key; add one, for example DIFFERENTLY_API_KEY: {need: %s, field: key}", name, name)
 		case IsEdgeNeed(all.Needs[name].Type):
 			add("needs.%s: give its endpoint to a chart value or Secret key with {need: %s, field: url}", name, name)
-		case all.Needs[name].AccessOf() == AccessIdentity:
-			add("needs.%s: nothing takes its bucket; add, for example, BUCKET: {need: %s, field: bucket}", name, name)
 		case all.Needs[name].Type == ObjectStorage:
 			add("needs.%s: nothing takes its bucket; add, for example, S3_BUCKET: {need: %s, field: bucket} and a key for each of endpoint, accessKey and secretKey", name, name)
 		default:

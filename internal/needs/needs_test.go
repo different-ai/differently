@@ -937,26 +937,32 @@ func validateWith(t *testing.T, tool ToolInfo) {
 		req := request()
 		req.Profile = profile
 		req.Needs["cache"] = Need{Type: "redis"}
-		req.Needs["files"] = Need{Type: ObjectStorage, Access: AccessKeys}
+		req.Needs["files"] = Need{Type: ObjectStorage}
 		cases["aws "+profile] = req
 	}
+	// On a cluster, the bucket is granted to the stack identity too, which
+	// the application's service account takes.
+	awsApp := request()
+	awsApp.Needs["files"] = Need{Type: ObjectStorage}
+	awsApp.Application = &Workload{Namespace: "openwork", ServiceAccount: "openwork", Cluster: "differently"}
+	cases["aws objectstorage application"] = awsApp
 	app := &Workload{Namespace: "openwork", ServiceAccount: "openwork", Pool: "acme-prod-1234.svc.id.goog"}
 	for _, profile := range []string{ProfileEvaluation, ProfileSmall, ProfileProduction} {
 		req := gcpRequest()
 		req.Profile = profile
-		req.Needs = map[string]Need{"files": {Type: ObjectStorage}}
+		req.Needs = map[string]Need{"files": {Type: ObjectStorage, Provider: ProviderManaged}}
 		req.Application = app
 		cases["gcp objectstorage "+profile] = req
-		keys := gcpRequest()
-		keys.Profile = profile
-		keys.Needs = map[string]Need{"files": {Type: ObjectStorage, Access: AccessKeys, Provider: ProviderManaged}}
-		cases["gcp objectstorage keys "+profile] = keys
 	}
-	// Buckets beside a database: one configuration, both providers, one
-	// bucket by identity and one with a key.
+	// Without a cluster the stack identity is federated to nothing.
+	alone := gcpRequest()
+	alone.Needs = map[string]Need{"files": {Type: ObjectStorage}}
+	cases["gcp objectstorage without a service account"] = alone
+	// Buckets beside a database: one configuration, both providers, two
+	// buckets granted to the one stack identity.
 	both := gcpRequest()
 	both.Needs["files"] = Need{Type: ObjectStorage}
-	both.Needs["exports"] = Need{Type: ObjectStorage, Access: AccessKeys}
+	both.Needs["exports"] = Need{Type: ObjectStorage}
 	both.Application = app
 	cases["gcp mysql and objectstorage"] = both
 	// DIFFERENTLY_VALIDATE_ONLY=redis runs the cases whose name contains it.
@@ -980,7 +986,7 @@ func validateWith(t *testing.T, tool ToolInfo) {
 	// grant, and the configuration that removes it.
 	aws := withUpdater(request())
 	aws.Needs["cache"] = Need{Type: "redis"}
-	aws.Needs["files"] = Need{Type: ObjectStorage, Access: AccessKeys}
+	aws.Needs["files"] = Need{Type: ObjectStorage}
 	gcp := withUpdater(gcpRequest())
 	gcp.Needs["files"] = Need{Type: ObjectStorage}
 	gcp.Application = app

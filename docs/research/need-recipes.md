@@ -35,7 +35,7 @@ the engine's tests plan and read outputs against a stand-in for the tool.
 | `mysql` 8.4 | Validated | Validated | Validated |
 | `postgres` 17, 18, 16 | Validated | Validated | Validated |
 | `redis` 7.2 | Validated | Validated | Validated |
-| `objectStorage` | Validated with keys; identity not built | Validated, with identity and with keys | Refused: identity not built, no S3 protocol for keys ([why](#object-storage)) |
+| `objectStorage` | Validated | Validated | Refused until the S3 gateway is built ([why](#object-storage)) |
 
 Legend: **Verified** = read in the provider's current documentation on
 2026-12-02, with the link beside it; **Unverified** = not found, or the page
@@ -259,20 +259,21 @@ from the tables above (read again on 2026-12-02):
 
 ### Object storage
 
-The application asks for a bucket ([the contract](../stacks/chart-contract.md#a-bucket)).
-By default it reaches the bucket with the cloud's own identity: the bucket
-is granted to the application's Kubernetes service account through the
-cloud's workload identity, and the application uses the cloud's client
-library. With `access: keys` it reaches it over the S3 protocol, with an
-endpoint, a region, a bucket and one key. Unlike a database, a bucket is
-reached at the cloud's public endpoint, not from the cluster's network:
-that is what the client libraries and S3 clients expect, and the identity
-or the key reaches one bucket. Read on 2026-12-07; "Verified" below means
+The application asks for a bucket ([the contract](../stacks/chart-contract.md#a-bucket))
+and reaches it over the S3 protocol on every cloud, with an endpoint, a
+region, a bucket and one key. Unlike a database, a bucket is reached at the
+cloud's public endpoint, not from the cluster's network: that is what S3
+clients expect, and the key reaches the stack's buckets only. Each stack
+also has one identity on its cloud, the stack identity, which each of its
+buckets is granted to; when the chart names the service account its pods
+run as, the stack identity is federated to it, so the application may use
+the cloud's own SDK as well. Read on 2026-12-07; "Verified" below means
 read on that day.
 
-**With identity, on Google Cloud.** The stack has one Google service
+**The stack identity, on Google Cloud.** The stack has one Google service
 account, granted Storage Object User and Storage Legacy Bucket Reader on
-each of its buckets, and the application's Kubernetes service account may
+each of its buckets. It holds the stack's HMAC key, and when the chart
+names a service account, the application's Kubernetes service account may
 act as it: `roles/iam.workloadIdentityUser` for
 `serviceAccount:PROJECT_ID.svc.id.goog[NAMESPACE/KSA_NAME]`, and the
 annotation `iam.gke.io/gcp-service-account` on the Kubernetes service
@@ -284,29 +285,28 @@ on the GKE metadata server (`--workload-metadata=GKE_METADATA`), which
 Kubernetes service account directly, as an IAM principal
 (`principal://iam.googleapis.com/projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/PROJECT_ID.svc.id.goog/subject/ns/NAMESPACE/sa/KSA_NAME`),
 and links to a Google service account only where a product's limits
-require it. Cloud Storage accepts such a principal on a bucket with uniform
-access, but such a workload "cannot generate signed URLs"
-([Verified](https://docs.cloud.google.com/iam/docs/federated-identity-supported-services)),
-which applications that serve files commonly do. So the recipe links, and
-lets the service account sign as itself (Service Account Token Creator on
-itself), as Differently's own workspace storage does. The updater's
-identity on Google Cloud uses the same link.
+require it. Here they do: an HMAC key belongs to a service account, which
+such a principal is not, and such a workload "cannot generate signed URLs"
+in Cloud Storage
+([Verified](https://docs.cloud.google.com/iam/docs/federated-identity-supported-services)).
+The updater's identity on Google Cloud uses the same link.
 
-**With identity, on AWS and Azure: not built.** The same pattern is EKS Pod
-Identity (an IAM role for the pod, with a policy on the bucket) and
-Microsoft Entra Workload ID (a managed identity with Storage Blob Data
-Contributor on one container), both of which the updater's identity
-already uses. Until they are built, `diff` refuses a bucket reached with
-identity on those clouds and says so.
+**The stack identity, on AWS and Azure.** On AWS it is an IAM role with the
+same policy on each bucket as the IAM user whose key the application is
+handed, taken through EKS Pod Identity by the application's service account
+in one cluster. It is made only when the chart names a service account,
+because the key is the user's. On Azure it is a user-assigned managed
+identity federated through Microsoft Entra Workload ID; no need on Azure
+grants to it until the bucket's gateway is built. The updater's identity
+already uses both patterns.
 
-The rest of this section is the bucket itself, shared by both ways, and the
-recipes reached with keys:
+The bucket itself, and its key:
 
 | | AWS | Google Cloud | Azure |
 | --- | --- | --- | --- |
 | **Product** | Amazon S3 | Cloud Storage, through its XML API, which answers S3 requests signed with an HMAC key at `https://storage.googleapis.com`. [Verified](https://docs.cloud.google.com/storage/docs/aws-simple-migration) | None. Blob Storage accepts its own REST API (and the SDKs and CLI over it), SFTP and NFS 3.0, authorized with Entra ID, a shared key or a SAS; the feature tables have no S3 row. [Verified](https://learn.microsoft.com/en-us/azure/storage/blobs/storage-blobs-introduction), [features](https://learn.microsoft.com/en-us/azure/storage/blobs/storage-feature-support-in-storage-accounts), [authorization](https://learn.microsoft.com/en-us/azure/storage/common/storage-introduction) |
-| **Identity** | An IAM user whose only policy is the bucket | A service account with Storage Object User and Storage Legacy Bucket Reader on the bucket. Object User has no `storage.buckets.get`, which `HEAD` on a bucket and its metadata (the location) need; Legacy Bucket Reader adds it and nothing that writes. [Verified](https://docs.cloud.google.com/storage/docs/access-control/iam-roles), [XML API permissions](https://docs.cloud.google.com/storage/docs/access-control/iam-xml) | — |
-| **Key** | An access key, made at apply with `aws iam create-access-key` | An HMAC key, made at apply with `gcloud storage hmac create`. The secret is shown once; ten keys per service account; a key must be deactivated before it is deleted; a new key takes up to 60 seconds to work. [Verified](https://docs.cloud.google.com/storage/docs/authentication/hmackeys), [gcloud](https://docs.cloud.google.com/sdk/gcloud/reference/storage/hmac/delete) | — |
+| **Identity** | An IAM user whose only policy is the bucket, and the stack's IAM role with the same policy | The stack identity, a service account with Storage Object User and Storage Legacy Bucket Reader on the bucket. Object User has no `storage.buckets.get`, which `HEAD` on a bucket and its metadata (the location) need; Legacy Bucket Reader adds it and nothing that writes. [Verified](https://docs.cloud.google.com/storage/docs/access-control/iam-roles), [XML API permissions](https://docs.cloud.google.com/storage/docs/access-control/iam-xml) | — |
+| **Key** | An access key, made at apply with `aws iam create-access-key` | One HMAC key of the stack identity for all the stack's buckets, made at apply with `gcloud storage hmac create`. The secret is shown once; ten keys per service account; a key must be deactivated before it is deleted; a new key takes up to 60 seconds to work. [Verified](https://docs.cloud.google.com/storage/docs/authentication/hmackeys), [gcloud](https://docs.cloud.google.com/sdk/gcloud/reference/storage/hmac/delete) | — |
 | **Region signed with** | The bucket's | The bucket's location. Cloud Storage accepts any value and recommends the bucket's; Google's SDK samples use `auto`. [Verified](https://docs.cloud.google.com/storage/docs/authentication/signatures) | — |
 | **Public access** | All four blocks on, ACLs disabled | Public access prevention enforced, uniform bucket-level access. [Verified](https://docs.cloud.google.com/storage/docs/public-access-prevention) | — |
 | **TLS only** | A bucket policy denies `aws:SecureTransport = false` | The XML API answers HTTP and HTTPS. Only the organization policy `constraints/storage.secureHttpTransport` refuses HTTP, for a whole project or organization; no bucket setting or IAM condition does. Not set by the recipe. [Verified](https://docs.cloud.google.com/storage/docs/request-endpoints), [constraint](https://docs.cloud.google.com/storage/docs/org-policy-constraints) | — |
@@ -315,25 +315,34 @@ recipes reached with keys:
 | **Unfinished uploads** | Removed after 7 days | Removed after 7 days (`AbortIncompleteMultipartUpload`, condition `age`); the XML API's multipart uploads are compatible with S3's. [Verified](https://docs.cloud.google.com/storage/docs/lifecycle), [multipart](https://docs.cloud.google.com/storage/docs/multipart-uploads) | — |
 | **Name** | Installation, target, stack, need and account; 63 characters | Installation, target, stack, need and project; 63 characters. A name may not contain `google`, which a project ID never does. [Verified](https://docs.cloud.google.com/storage/docs/bucket-naming) | — |
 
-**Why keys are refused on Azure.** Microsoft's guide for AWS users maps S3 to Blob
-Storage by purpose, not by protocol, and its pages on S3 workloads move the
-data (Storage Mover, AzCopy, Data Factory) to be used through Azure's own
-API ([Verified](https://learn.microsoft.com/en-us/azure/architecture/aws-professional/storage),
+**Azure: a gateway, not built yet.** Microsoft's guide for AWS users maps
+S3 to Blob Storage by purpose, not by protocol, and its pages on S3
+workloads move the data (Storage Mover, AzCopy, Data Factory) to be used
+through Azure's own API
+([Verified](https://learn.microsoft.com/en-us/azure/architecture/aws-professional/storage),
 [migrating from AWS](https://learn.microsoft.com/en-us/azure/migration/migrate-storage-from-aws),
 [Storage Mover](https://learn.microsoft.com/en-us/azure/storage-mover/service-overview)).
 No page read documents an S3 endpoint or a first-party S3 gateway,
-generally available or in preview. A gateway Differently ran in front of a
-storage account would have no standard to hold it to, so a bucket reached
-with keys is refused on Azure, with `existing:` as the way to use an
-S3-compatible service. Blob Storage does authorize with Entra ID, which is
-what the identity recipe on Azure will use. The Azure updates page and the Azure Storage blog could not be
-searched from here, so an announcement there is **unchecked**.
+generally available or in preview. So the managed bucket on Azure, decided
+on 2026-12-02, is a storage account and a container with Versity Gateway in
+front, which Differently runs beside the stack, reaching the account as
+the stack identity with Storage Blob Data Contributor on the container and
+never with an account key. Until it is built, a managed bucket is refused
+on Azure, with `existing:` as the way to use an S3-compatible service. The
+Azure updates page and the Azure Storage blog could not be searched from
+here, so an announcement there is **unchecked**.
 
-**As built.** The identity recipe on Google Cloud is the bucket,
-`google_storage_bucket_iam_member` for the stack's service account,
-`google_service_account` and two `google_service_account_iam_member`
-(Workload Identity User for the Kubernetes service account, Token Creator
-for itself); it has no key. The two recipes with keys keep the key out of Terraform: neither
+**As built.** The Google Cloud recipe is the bucket,
+`google_storage_bucket_iam_member` for the stack identity, the stack
+identity itself (`google_service_account`) and, when the chart names a
+service account, `google_service_account_iam_member` (Workload Identity
+User for that Kubernetes service account). The AWS recipe adds
+`aws_iam_role`, `aws_iam_role_policy` and `aws_eks_pod_identity_association`
+when a service account takes the stack identity. The updater in the
+cluster checks the HMAC key in the Secret by signing a `HEAD` on the bucket
+with it (Signature Version 4, signed with the AWS SDK's signer), which
+takes no IAM permission: 401 or 403 is a refused key, anything else it
+cannot read stops it. Both recipes keep the key out of Terraform: neither
 `aws_iam_access_key` nor `google_storage_hmac_key` is declared, because both
 keep the secret in state. The Google Cloud recipe is the provider's own
 resources (`google_storage_bucket`, `google_service_account`,
@@ -887,7 +896,7 @@ Terraform has no documented equivalent, so it is not relied on.
 | The application's database user | Generated by the one-time job in the cluster. Terraform never sees it. |
 | ElastiCache user | `passwords_wo`; the plain `passwords` argument is stored in state. [Verified](https://github.com/hashicorp/terraform-provider-aws/blob/main/website/docs/r/elasticache_user.html.markdown) |
 | Azure Managed Redis keys, Memorystore token | Generated by the cloud. Read after apply with the cloud's CLI, not declared as outputs. The commands are **unverified**. |
-| A bucket's access key or HMAC key, with `access: keys` | Made at apply with the cloud's CLI (`aws iam create-access-key`, `gcloud storage hmac create`) and written into the stack's Secret only; never a Terraform resource. A bucket reached with identity has no key. [Object storage](#object-storage) |
+| A bucket's access key or HMAC key | Made at apply with the cloud's CLI (`aws iam create-access-key`, `gcloud storage hmac create`) and written into the stack's Secret only; never a Terraform resource. The updater in the cluster makes none. [Object storage](#object-storage) |
 
 A test fails any recipe whose plan or state holds a value marked secret.
 
