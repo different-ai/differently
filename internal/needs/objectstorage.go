@@ -38,6 +38,9 @@ func (e *Engine) AccessKeys(ctx context.Context, req Request, user string) ([]st
 // must keep it. The secret is in no argument, and not written to the cache,
 // to Progress or into an error.
 func (e *Engine) NewAccessKey(ctx context.Context, req Request, user string) (id, secret string, err error) {
+	if e.InCluster {
+		return "", "", refuse("Run `differently apply`: it makes a new one.", "The access key of %s is not in the stack's Secret, and the updater in the cluster makes none.", user)
+	}
 	switch req.Target.Cloud {
 	case "aws":
 		return e.newAWSAccessKey(ctx, req, user)

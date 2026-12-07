@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -16,6 +17,7 @@ import (
 
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/manifest"
+	"github.com/different-ai/differently/internal/needs"
 	"github.com/different-ai/differently/internal/updates"
 	"github.com/different-ai/differently/internal/version"
 )
@@ -63,20 +65,43 @@ func readStackUpdater(ctx context.Context, m *manifest.Manifest, file string, w 
 	}
 	u := entry.Updates
 	if !u.InCluster() {
-		if there == "" {
-			return nil, nil
-		}
 		why := "updates.auto is off"
 		if u != nil && u.Auto {
 			why = "updates.runner is external"
 		}
-		return &updaterChange{
-			details: []string{fmt.Sprintf("updater: removed from the cluster, because %s; its record %s is kept", why, updateStoreName(w.name))},
-			apply:   func(ctx context.Context) error { return removeUpdater(ctx, w.kube, ns, w.name) },
-		}, nil
+		change := &updaterChange{}
+		var steps []func(context.Context) error
+		if there != "" {
+			change.details = append(change.details, fmt.Sprintf("updater: removed from the cluster, because %s; its record %s is kept", why, updateStoreName(w.name)))
+			steps = append(steps, func(ctx context.Context) error { return removeUpdater(ctx, w.kube, ns, w.name) })
+		}
+		if w.needs != nil {
+			// The identity an earlier apply gave the updater goes with it.
+			ident, err := readUpdaterIdentity(ctx, w, false)
+			if err != nil {
+				return nil, err
+			}
+			if lines := ident.lines(); len(lines) > 0 {
+				change.details = append(change.details, lines...)
+				change.details = append(change.details, fmt.Sprintf("updater: its %s identity is removed, because %s", ident.product(), why))
+				steps = append(steps, ident.apply)
+			}
+		}
+		if len(steps) == 0 {
+			return nil, nil
+		}
+		change.apply = func(ctx context.Context) error {
+			for _, step := range steps {
+				if err := step(ctx); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		return change, nil
 	}
-	if why := inClusterRefusal(w.dep); why != "" {
-		return nil, fmt.Errorf("updates: the updater in the cluster cannot update this stack: %s. Set updates.runner: external, and run differently update --due on a machine that can reach it", why)
+	if why := inClusterRefusal(w); why != "" {
+		return nil, inClusterError(why)
 	}
 	feed := u.Feed
 	keys := u.Keys
@@ -94,22 +119,42 @@ func readStackUpdater(ctx context.Context, m *manifest.Manifest, file string, w 
 	if (u.Cluster == nil || u.Cluster.Image == "") && os.Getenv("DIFFERENTLY_UPDATER_IMAGE") == "" && developmentBuild() {
 		return nil, fmt.Errorf("updates.cluster.image: this CLI is a development build (%s), which has no published updater image; give an image built from build/updater.Dockerfile, or set DIFFERENTLY_UPDATER_IMAGE", version.Version)
 	}
-	image, imageNote, err := pinnedUpdaterImage(ctx, u)
+	// A stack with managed needs: its updater is given an identity on the
+	// target's cloud, and what a person's apply made of the needs.
+	var ident *updaterIdentity
+	var cloud *updaterCloud
+	if w.needs != nil {
+		if ident, err = readUpdaterIdentity(ctx, w, true); err != nil {
+			return nil, err
+		}
+		if cloud, err = ident.cloud(ctx); err != nil {
+			return nil, err
+		}
+	}
+	image, imageNote, err := pinnedUpdaterImage(ctx, u, cloud.name())
 	if err != nil {
 		return nil, err
 	}
-	objects, secretData, err := updaterObjects(m, file, w, image)
+	build := func(cloud *updaterCloud) ([]map[string]any, map[string][]byte, string, error) {
+		objects, secretData, err := updaterObjects(m, file, w, image, cloud)
+		if err != nil {
+			return nil, nil, "", err
+		}
+		spec := specHash(objects)
+		setAnnotation(objects[len(objects)-1], updaterSpecAnnotation, spec)
+		return objects, secretData, spec, nil
+	}
+	objects, secretData, spec, err := build(cloud)
 	if err != nil {
 		return nil, err
 	}
-	spec := specHash(objects)
-	setAnnotation(objects[len(objects)-1], updaterSpecAnnotation, spec)
 	haveSecret, err := readSecret(ctx, w.kube, ns, updaterName(w.name))
 	if err != nil {
 		return nil, err
 	}
 	credentialsChanged := !sameSecret(haveSecret, secretData)
-	if there == spec && !credentialsChanged {
+	identityLines := ident.lines()
+	if there == spec && !credentialsChanged && len(identityLines) == 0 {
 		return nil, nil
 	}
 	win, _ := updates.ParseWindow(u.Window)
@@ -127,18 +172,209 @@ func readStackUpdater(ctx context.Context, m *manifest.Manifest, file string, w 
 	if credentialsChanged && there != "" {
 		details = append(details, fmt.Sprintf("updater: the credentials its setup file references changed; apply writes the Secret %s", updaterName(w.name)))
 	}
-	secret := secretObject(ns, updaterName(w.name), w.name, secretData)
+	if len(identityLines) > 0 {
+		details = append(details, ident.summary())
+		details = append(details, identityLines...)
+	}
 	return &updaterChange{details: details, apply: func(ctx context.Context) error {
+		if ident != nil {
+			if err := ident.apply(ctx); err != nil {
+				return err
+			}
+			// On Azure the identity's client ID exists only now.
+			cloud, err := ident.cloud(ctx)
+			if err != nil {
+				return err
+			}
+			if objects, secretData, _, err = build(cloud); err != nil {
+				return err
+			}
+		}
 		// The Secret reaches kubectl on its standard input, as every Secret
 		// apply writes does.
+		secret := secretObject(ns, updaterName(w.name), w.name, secretData)
 		all := append([]map[string]any{secret}, objects...)
 		return kubectlApply(ctx, "install the updater of "+w.name, w.kube, all...)
 	}}, nil
 }
 
+func inClusterError(why string) error {
+	return fmt.Errorf("updates: the updater in the cluster cannot update this stack: %s. Set updates.runner: external, and run differently update --due on a machine that can reach it", why)
+}
+
+// updaterIdentity is the identity on the target's cloud that apply gives
+// the updater of a stack with managed needs, through the cloud's workload
+// identity, and the plan for it. With no Updater in the request, the plan
+// removes one an earlier apply made.
+type updaterIdentity struct {
+	n    *stackNeeds
+	req  needs.Request
+	plan needs.Plan
+}
+
+func readUpdaterIdentity(ctx context.Context, w *stackWork, want bool) (*updaterIdentity, error) {
+	n := w.needs
+	req := n.req
+	if want {
+		facts, why, err := updaterFacts(ctx, n, w.dep.Namespace, updaterName(w.name))
+		if err != nil {
+			return nil, err
+		}
+		if why != "" {
+			return nil, inClusterError(why)
+		}
+		req.Updater = facts
+	}
+	plan, err := n.engine.PlanUpdater(ctx, req, needs.PlanOptions{})
+	if err != nil {
+		return nil, err
+	}
+	return &updaterIdentity{n: n, req: req, plan: plan}, nil
+}
+
+func (i *updaterIdentity) product() string { return needs.IdentityProduct(i.req.Target.Cloud) }
+
+// lines are what diff shows of the identity's plan. One that could not
+// look for an identity to remove (Plan.Unchecked) shows nothing, as the
+// needs' own plan does: nothing is removed.
+func (i *updaterIdentity) lines() []string {
+	if i == nil {
+		return nil
+	}
+	var lines []string
+	for _, c := range i.plan.Changes {
+		lines = append(lines, "updater: "+c.Text())
+	}
+	return lines
+}
+
+// summary says what the identity is for, above its plan's lines.
+func (i *updaterIdentity) summary() string {
+	return fmt.Sprintf("updater: its service account takes an identity on %s through %s, allowed only to read this stack's needs' state, snapshot their databases and read their passwords; it changes nothing they are",
+		i.req.Target.Name, i.product())
+}
+
+// apply applies the identity's plan that was shown, and no other.
+func (i *updaterIdentity) apply(ctx context.Context) error {
+	shown := i.lines()
+	if len(i.plan.Changes) == 0 {
+		return nil
+	}
+	plan, err := i.n.engine.PlanUpdater(ctx, i.req, needs.PlanOptions{CreateState: true})
+	if err != nil {
+		return err
+	}
+	now := (&updaterIdentity{plan: plan}).lines()
+	if !slices.Equal(shown, now) {
+		return fmt.Errorf("the plan for the updater's identity changed since it was shown, so nothing was applied. It is now:\n%s\nRun differently diff again and apply what it shows", strings.Join(now, "\n"))
+	}
+	fmt.Fprintf(stackProgress, "Applying %d change(s) to the updater's identity on %s with %s\n", len(plan.Changes), i.req.Target.Name, plan.Tool.Product)
+	if err := i.n.engine.ApplyUpdater(ctx, i.req, plan); err != nil {
+		return err
+	}
+	i.plan = needs.Plan{}
+	return nil
+}
+
+// updaterCloud is what the updater's objects carry for a stack with
+// managed needs: the identity its service account takes and the needs a
+// person's apply pinned.
+type updaterCloud struct {
+	cloud  string
+	id     needs.Identity
+	pinned []byte
+}
+
+func (c *updaterCloud) name() string {
+	if c == nil {
+		return ""
+	}
+	return c.cloud
+}
+
+func (i *updaterIdentity) cloud(ctx context.Context) (*updaterCloud, error) {
+	id, err := i.n.engine.UpdaterIdentity(ctx, i.req)
+	if err != nil {
+		return nil, err
+	}
+	p, err := i.n.pin()
+	if err != nil {
+		return nil, err
+	}
+	b, err := json.MarshalIndent(p, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return &updaterCloud{cloud: i.req.Target.Cloud, id: id, pinned: append(b, '\n')}, nil
+}
+
+// updaterFacts are what the updater's identity is made from: the cluster's
+// name on AWS, its workload identity pool on Google Cloud, its OIDC issuer
+// on Azure. A cluster that differently cloud apply made has the cloud's
+// workload identity on; another is asked of the cloud's CLI, and one that
+// has it off gives why the updater cannot have an identity.
+func updaterFacts(ctx context.Context, n *stackNeeds, namespace, serviceAccount string) (*needs.Updater, string, error) {
+	u := &needs.Updater{Namespace: namespace, ServiceAccount: serviceAccount}
+	t, out, cluster := n.target, n.clusterOut, n.clusterName
+	switch t.Cloud {
+	case "aws":
+		u.Cluster = cluster
+		if out != nil && out.EKS != nil {
+			// differently cloud apply installs the Pod Identity agent.
+			if out.EKS.Cluster.Name != "" {
+				u.Cluster = out.EKS.Cluster.Name
+			}
+			return u, "", nil
+		}
+		raw, err := toolRun(ctx, "aws", awsArgs(t, "eks", "describe-addon", "--cluster-name", cluster, "--addon-name", "eks-pod-identity-agent", "--query", "addon.status", "--output", "text")...)
+		if err != nil {
+			if strings.Contains(strings.ToLower(err.Error()), "resourcenotfoundexception") {
+				return nil, fmt.Sprintf("the EKS cluster %s has no eks-pod-identity-agent add-on, which EKS Pod Identity needs; add it with aws eks create-addon --cluster-name %s --addon-name eks-pod-identity-agent", cluster, cluster), nil
+			}
+			return nil, "", errors.New(infraAWSProblem(err))
+		}
+		if status := strings.TrimSpace(raw); status != "ACTIVE" {
+			return nil, fmt.Sprintf("the eks-pod-identity-agent add-on of the EKS cluster %s is %s, not ACTIVE", cluster, status), nil
+		}
+	case "gcp":
+		if out != nil && out.GKE != nil && out.GKE.Cluster.WorkloadPool != "" {
+			u.Pool = out.GKE.Cluster.WorkloadPool
+			return u, "", nil
+		}
+		raw, err := toolRun(ctx, "gcloud", "container", "clusters", "describe", cluster, "--location="+t.Location, "--project="+t.Account, "--format=value(workloadIdentityConfig.workloadPool)")
+		if err != nil {
+			return nil, "", fmt.Errorf("gcloud could not read the cluster %s: %s", cluster, toolProblem(err))
+		}
+		if u.Pool = strings.TrimSpace(raw); u.Pool == "" {
+			return nil, fmt.Sprintf("the GKE cluster %s has Workload Identity Federation for GKE off; turn it on with gcloud container clusters update %s --location=%s --workload-pool=%s.svc.id.goog, and its node pools' GKE metadata server with --workload-metadata=GKE_METADATA", cluster, cluster, t.Location, t.Account), nil
+		}
+	case "azure":
+		if out != nil && out.AKS != nil && out.AKS.Cluster.OIDCIssuerURL != "" {
+			u.Issuer = out.AKS.Cluster.OIDCIssuerURL
+			return u, "", nil
+		}
+		raw, err := toolRun(ctx, "az", "aks", "show", "--name", cluster, "--resource-group", t.ResourceGroup, "--subscription", t.Account,
+			"--query", "{issuer: oidcIssuerProfile.issuerUrl, workloadIdentity: securityProfile.workloadIdentity.enabled}", "--output", "json")
+		if err != nil {
+			return nil, "", fmt.Errorf("az could not read the cluster %s: %s", cluster, toolProblem(err))
+		}
+		var shown struct {
+			Issuer           string `json:"issuer"`
+			WorkloadIdentity bool   `json:"workloadIdentity"`
+		}
+		if json.Unmarshal([]byte(raw), &shown) != nil || shown.Issuer == "" || !shown.WorkloadIdentity {
+			return nil, fmt.Sprintf("the AKS cluster %s has its OIDC issuer or Microsoft Entra Workload ID off; turn them on with az aks update --name %s --resource-group %s --enable-oidc-issuer --enable-workload-identity", cluster, cluster, t.ResourceGroup), nil
+		}
+		u.Issuer = shown.Issuer
+	}
+	return u, "", nil
+}
+
 // updaterImage is the image the updater runs: the entry's, the
-// environment's, or the published one at this CLI's version.
-func updaterImage(u *chart.StackUpdates) string {
+// environment's, or the published one at this CLI's version. A stack with
+// managed needs on a cloud gets the published image that also holds that
+// cloud's CLI, tagged with the cloud: 0.1.0-aws, 0.1.0-gcp, 0.1.0-azure.
+func updaterImage(u *chart.StackUpdates, cloud string) string {
 	if u != nil && u.Cluster != nil && u.Cluster.Image != "" {
 		return u.Cluster.Image
 	}
@@ -146,7 +382,11 @@ func updaterImage(u *chart.StackUpdates) string {
 		return img
 	}
 	// Releases are tagged v0.1.0 and their images 0.1.0.
-	return updaterImageRepo + ":" + strings.TrimPrefix(version.Version, "v")
+	tag := strings.TrimPrefix(version.Version, "v")
+	if cloud != "" {
+		tag += "-" + cloud
+	}
+	return updaterImageRepo + ":" + tag
 }
 
 // imageDigest asks an image's registry for the digest of its tag; tests
@@ -161,8 +401,8 @@ var imageDigest = func(ctx context.Context, image string) (string, error) {
 // image the entry names is used as written: the CLI may not reach a
 // private mirror, so a tag there is pinned by whoever writes it, and the
 // note says so.
-func pinnedUpdaterImage(ctx context.Context, u *chart.StackUpdates) (image, note string, err error) {
-	image = updaterImage(u)
+func pinnedUpdaterImage(ctx context.Context, u *chart.StackUpdates, cloud string) (image, note string, err error) {
+	image = updaterImage(u, cloud)
 	if strings.Contains(image, "@sha256:") {
 		return image, "", nil
 	}
@@ -344,7 +584,11 @@ func updaterSetup(m *manifest.Manifest, file, name string) (map[string]string, m
 
 // updaterObjects are the updater's objects, the CronJob last, and the
 // Secret's data apart, which is never part of the hash.
-func updaterObjects(m *manifest.Manifest, file string, w *stackWork, image string) ([]map[string]any, map[string][]byte, error) {
+//
+// A stack with managed needs has cloud set: its service account takes the
+// identity on the target's cloud, and its setup file has the needs a
+// person's apply pinned beside it.
+func updaterObjects(m *manifest.Manifest, file string, w *stackWork, image string, cloud *updaterCloud) ([]map[string]any, map[string][]byte, error) {
 	entry := m.Stacks[w.name]
 	u := entry.Updates
 	setup, secretData, err := updaterSetup(m, file, w.name)
@@ -366,11 +610,27 @@ func updaterObjects(m *manifest.Manifest, file string, w *stackWork, image strin
 		return md
 	}
 	sa := map[string]any{"apiVersion": "v1", "kind": "ServiceAccount", "metadata": meta(name, true)}
-	if u.Cluster != nil && u.Cluster.ServiceAccount != nil && len(u.Cluster.ServiceAccount.Annotations) > 0 {
-		ann := map[string]any{}
+	ann := map[string]any{}
+	if u.Cluster != nil && u.Cluster.ServiceAccount != nil {
 		for k, v := range u.Cluster.ServiceAccount.Annotations {
 			ann[k] = v
 		}
+	}
+	podLabels := map[string]any{}
+	for k, v := range labels {
+		podLabels[k] = v
+	}
+	if cloud != nil {
+		// The identity apply made wins over an annotation the entry gives.
+		for k, v := range cloud.id.Annotations {
+			ann[k] = v
+		}
+		for k, v := range cloud.id.PodLabels {
+			podLabels[k] = v
+		}
+		setup[updaterNeedsFile] = string(cloud.pinned)
+	}
+	if len(ann) > 0 {
 		sa["metadata"].(map[string]any)["annotations"] = ann
 	}
 	subject := []any{map[string]any{"kind": "ServiceAccount", "name": name, "namespace": ns}}
@@ -463,7 +723,7 @@ func updaterObjects(m *manifest.Manifest, file string, w *stackWork, image strin
 			// after it.
 			"activeDeadlineSeconds":   windowSeconds + 3600,
 			"ttlSecondsAfterFinished": 7 * 24 * 3600,
-			"template":                map[string]any{"metadata": map[string]any{"labels": labels}, "spec": pod},
+			"template":                map[string]any{"metadata": map[string]any{"labels": podLabels}, "spec": pod},
 		}},
 	}}
 	return []map[string]any{sa, role, binding, clusterRole, clusterBinding, cm, cron}, secretData, nil
@@ -504,4 +764,29 @@ func writeInClusterKubeconfig() error {
 		return err
 	}
 	return os.WriteFile(path, b, 0o600)
+}
+
+// signInWithWorkloadIdentity signs the Azure CLI in with the token
+// Microsoft Entra Workload ID projects into the updater's pod. The AWS CLI
+// finds EKS Pod Identity's credentials, and gcloud the GKE metadata server,
+// without one. The token is passed to az alone and never shown.
+func signInWithWorkloadIdentity(ctx context.Context) error {
+	file := os.Getenv("AZURE_FEDERATED_TOKEN_FILE")
+	if file == "" {
+		return nil
+	}
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return fmt.Errorf("Microsoft Entra Workload ID gave the pod no token it can read: %w", err)
+	}
+	token := strings.TrimSpace(string(b))
+	client, tenant := os.Getenv("AZURE_CLIENT_ID"), os.Getenv("AZURE_TENANT_ID")
+	if token == "" || client == "" || tenant == "" {
+		return errors.New("Microsoft Entra Workload ID gave the pod a token without AZURE_CLIENT_ID and AZURE_TENANT_ID")
+	}
+	if _, err := toolRun(ctx, "az", "login", "--service-principal", "--username", client, "--tenant", tenant,
+		"--federated-token", token, "--allow-no-subscriptions", "--output", "none"); err != nil {
+		return fmt.Errorf("az could not sign in with the pod's Microsoft Entra Workload ID: %s", toolProblem(errors.New(strings.ReplaceAll(err.Error(), token, "…"))))
+	}
+	return nil
 }

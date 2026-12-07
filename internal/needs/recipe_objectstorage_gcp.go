@@ -120,6 +120,10 @@ func init() {
 		},
 		providers: map[string]providerPin{"google": {"hashicorp/google", googleProvider}},
 		render:    renderObjectStorageGCP,
+		// The updater would list the service account's HMAC keys, which takes
+		// storage.hmacKeys.list on the whole project: no condition narrows it to
+		// one account's keys, and the updater is given no role it cannot name.
+		noUpdater: "listing its service account's HMAC keys takes storage.hmacKeys.list on the whole project, which no IAM condition narrows to one service account, so the updater in the cluster is given no role for it",
 		connection: func(out map[string]any) (Connection, error) {
 			bucket, _ := out["bucket"].(string)
 			region, _ := out["region"].(string)

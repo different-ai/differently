@@ -38,15 +38,27 @@ func StateBucket(req Request) string {
 	return tfrun.StateBucket(tfrun.Config{Installation: req.Installation, Target: tfrun.Target{Name: req.Target.Name, Cloud: req.Target.Cloud, Account: req.Target.Account}})
 }
 
-func stateKey(req Request) string { return "stacks/" + req.Stack + "/needs.tfstate" }
+func stateKey(req Request) string { return stateKeyFor(req, "needs") }
 
-func renderBackend(req Request) ([]byte, error) {
+// stateKeyFor is the object of one of the stack's states: its needs, or its
+// updater's identity.
+func stateKeyFor(req Request, part string) string {
+	return "stacks/" + req.Stack + "/" + part + ".tfstate"
+}
+
+// gcsPrefixFor is the prefix of one of the stack's states on Google Cloud,
+// where the object is <prefix>/default.tfstate.
+func gcsPrefixFor(req Request, part string) string { return "stacks/" + req.Stack + "/" + part }
+
+func renderBackend(req Request) ([]byte, error) { return renderBackendFor(req, "needs") }
+
+func renderBackendFor(req Request, part string) ([]byte, error) {
 	switch req.Target.Cloud {
 	case "aws":
 		w := &hcl{}
 		w.raw(generatedHeader)
 		w.attr("bucket", StateBucket(req))
-		w.attr("key", stateKey(req))
+		w.attr("key", stateKeyFor(req, part))
 		w.attr("region", req.Target.Location)
 		w.attr("encrypt", true)
 		// A lock object beside the state: the one locking setting both
@@ -60,7 +72,7 @@ func renderBackend(req Request) ([]byte, error) {
 		// know is an error at init.
 		w.attr("storage_account_name", StateBucket(req))
 		w.attr("container_name", azureStateContainer)
-		w.attr("key", stateKey(req))
+		w.attr("key", stateKeyFor(req, part))
 		// Signed in through Entra, never with the account's key.
 		w.attr("use_azuread_auth", true)
 		if req.Target.Tenant != "" {
@@ -72,7 +84,7 @@ func renderBackend(req Request) ([]byte, error) {
 		w.raw(generatedHeader)
 		w.attr("bucket", StateBucket(req))
 		// The object is <prefix>/default.tfstate; the backend locks by itself.
-		w.attr("prefix", "stacks/"+req.Stack+"/needs")
+		w.attr("prefix", gcsPrefixFor(req, part))
 		return []byte(w.String()), nil
 	}
 	return nil, refuse("", "There is no state backend yet for cloud %q.", req.Target.Cloud)
@@ -92,37 +104,7 @@ func gcpRegion(location string) string {
 // stateExists reports whether the stack's needs have a state object in the
 // target's bucket: something was applied once, whatever the request says now.
 func (e *Engine) stateExists(ctx context.Context, req Request) (bool, error) {
-	if req.Target.Cloud == "" || req.Target.Account == "" {
-		return false, nil
-	}
-	if exists, err := e.stateBucketExists(ctx, req); err != nil || !exists {
-		return false, err
-	}
-	bucket := StateBucket(req)
-	missing := func(text string) bool {
-		return strings.Contains(text, "404") || strings.Contains(text, "Not Found") || strings.Contains(text, "not found") || strings.Contains(text, "No URLs matched")
-	}
-	switch req.Target.Cloud {
-	case "aws":
-		_, stderr, err := e.cli(ctx, req, "aws", "s3api", "head-object", "--bucket", bucket, "--key", stateKey(req))
-		if err != nil && !missing(string(stderr)) {
-			return false, awsProblem(req, string(stderr), err)
-		}
-		return err == nil, nil
-	case "gcp":
-		_, stderr, err := e.cli(ctx, req, "gcloud", "storage", "objects", "describe", "gs://"+bucket+"/stacks/"+req.Stack+"/needs/default.tfstate", "--format=value(name)")
-		if err != nil && !missing(string(stderr)) {
-			return false, gcpProblem(req, string(stderr), err)
-		}
-		return err == nil, nil
-	case "azure":
-		stdout, stderr, err := e.cli(ctx, req, "az", "storage", "blob", "exists", "--account-name", bucket, "--container-name", azureStateContainer, "--name", stateKey(req), "--auth-mode", "login", "--query", "exists", "--output", "tsv")
-		if err != nil {
-			return false, azureProblem(req, string(stderr), err)
-		}
-		return strings.TrimSpace(string(stdout)) == "true", nil
-	}
-	return false, nil
+	return e.objectExists(ctx, req, "needs")
 }
 
 // stateBucketExists reports whether the target's bucket is there and this

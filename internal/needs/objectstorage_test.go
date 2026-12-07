@@ -427,6 +427,36 @@ func TestNewAccessKeyOnAzureIsRefused(t *testing.T) {
 	}
 }
 
+// The updater in the cluster makes no bucket key on any cloud: the new
+// secret would have nowhere to go but the Secret a person's apply writes.
+// On Google Cloud it is given no role for the bucket at all, because listing
+// a service account's HMAC keys is a permission on the whole project.
+func TestTheUpdaterInTheClusterMakesNoBucketKey(t *testing.T) {
+	for user, req := range map[string]Request{
+		"acme-prod-openwork-files": request(),
+		"acme-gcp-prod-openwork-files@acme-prod-1234.iam.gserviceaccount.com": gcsBucketRequest(),
+	} {
+		dir := fake(t, "aws", "gcloud")
+		e := &Engine{CacheDir: t.TempDir(), InCluster: true}
+		r := refusal(t, func() error { _, _, err := e.NewAccessKey(t.Context(), req, user); return err }(), "the updater in the cluster makes none")
+		if !strings.Contains(r.Fix, "differently apply") {
+			t.Errorf("%s: fix %q", req.Target.Cloud, r.Fix)
+		}
+		if log := calls(t, dir); log != "" {
+			t.Errorf("%s: the updater ran\n%s", req.Target.Cloud, log)
+		}
+	}
+
+	req := withUpdater(gcsBucketRequest())
+	e := &Engine{CacheDir: t.TempDir()}
+	if why := e.UpdaterRefusal(req); !strings.Contains(why, "needs.files is Cloud Storage") || !strings.Contains(why, "storage.hmacKeys.list on the whole project") {
+		t.Errorf("a Cloud Storage bucket: %q", why)
+	}
+	if _, _, err := e.RenderUpdater(req); err == nil {
+		t.Error("an updater identity was rendered for a Cloud Storage bucket")
+	}
+}
+
 // The access key is made by the AWS CLI and returned, never written.
 func TestNewAccessKeyReplacesTheOnesBefore(t *testing.T) {
 	dir := fake(t, "aws")

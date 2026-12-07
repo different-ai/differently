@@ -33,6 +33,16 @@ All notable changes are recorded here. The format follows
   Google Cloud follow the same design
   ([guide](docs/guides/infrastructure-file.md#install-a-target-from-a-browser),
   [design](docs/architecture/install-from-a-browser.md)).
+- The updater in the cluster can update a stack whose database, cache or
+  bucket the cloud runs. `apply` gives its service account an identity on
+  the target's cloud through EKS Pod Identity, Workload Identity Federation
+  for GKE or Microsoft Entra Workload ID, allowed only to read that stack's
+  needs' state, snapshot its databases and read their passwords; `diff`
+  shows it on `updater:` lines. The updater runs no Terraform: a version
+  whose needs would change waits for a person. Such a stack's CronJob runs
+  the updater image with the cloud's CLI (`<version>-aws`, `-gcp`,
+  `-azure`). A Memorystore cache on Google Cloud is still refused
+  ([guide](docs/stacks/updates.md#a-stack-with-managed-needs)).
 - A managed bucket on Google Cloud. An `objectStorage` need on a Google Cloud
   target, with the `small` or `production` profile or `provider: managed`, is
   a private Cloud Storage bucket (uniform bucket-level access, public access
@@ -42,8 +52,10 @@ All notable changes are recorded here. The format follows
   hmac create` and keeps it in the stack's Secret only, never in Terraform's
   state. `backupDays` is Cloud Storage's soft delete (0, or 7 to 90 days),
   which also keeps a deleted bucket; `deletionProtection` keeps a bucket that
-  holds objects. Tested against fakes; the files pass `validate` with OpenTofu
-  and Terraform, and no bucket was created
+  holds objects. The updater in the cluster refuses such a stack, because
+  listing a service account's HMAC keys is a permission on the whole
+  project; `runner: external` updates it. Tested against fakes; the files
+  pass `validate` with OpenTofu and Terraform, and no bucket was created
   ([guide](docs/stacks/deploy.md#a-bucket)).
 
 ### Changed

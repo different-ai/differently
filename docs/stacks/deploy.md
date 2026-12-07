@@ -370,7 +370,10 @@ the Storage HMAC Key Admin role (`storage.hmacKeys.*`) on the project,
 besides what Terraform needs to create the bucket, the service account and
 the bucket's roles. An organization policy that restricts HMAC keys
 (`constraints/storage.restrictAuthTypes`) stops `apply` with a message
-naming it.
+naming it. The [updater in the cluster](updates.md#a-stack-with-managed-needs)
+refuses a stack with a Cloud Storage bucket: seeing whether the key in the
+Secret is still the account's takes `storage.hmacKeys.list`, which Google
+grants on the whole project only, so use `updates.runner: external`.
 
 **On Azure** a managed bucket is refused. Azure Blob Storage does not speak
 the S3 protocol: Microsoft documents its own REST API (and the SDKs and CLI

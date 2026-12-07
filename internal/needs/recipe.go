@@ -98,6 +98,11 @@ type recipe struct {
 	// one is off refuses the first create, and the generated files turn none
 	// on, so an apply turns them on first, as cluster creation does.
 	services []string
+	// updater is what the stack's updater in its cluster may do with the
+	// need (updater.go). A recipe without one says why in noUpdater, and
+	// the updater in the cluster is refused for the stack.
+	updater   func(c renderContext) *grant
+	noUpdater string
 }
 
 type providerPin struct{ source, version string }

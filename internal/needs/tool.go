@@ -168,6 +168,9 @@ func (p Plan) Empty() bool { return len(p.Changes) == 0 }
 // no tool. One whose needs left the file after an apply is planned from its
 // state: the plan removes what is left, and says so.
 func (e *Engine) Plan(ctx context.Context, req Request, opts PlanOptions) (Plan, error) {
+	if e.InCluster {
+		return Plan{}, refuse("", "The updater in the cluster plans nothing: an update whose needs would change waits for a person.")
+	}
 	res, err := e.Resolve(req)
 	if err != nil {
 		return Plan{}, err
@@ -198,6 +201,13 @@ func (e *Engine) Plan(ctx context.Context, req Request, opts PlanOptions) (Plan,
 	if err != nil {
 		return Plan{}, err
 	}
+	return e.planDir(ctx, req, tool, dir, opts, res)
+}
+
+// planDir plans the configuration written in dir against its state in the
+// target's bucket, or against no state when the bucket is missing and opts
+// does not let the plan create it.
+func (e *Engine) planDir(ctx context.Context, req Request, tool ToolInfo, dir string, opts PlanOptions, res Resolution) (Plan, error) {
 	exists, err := e.stateBucketExists(ctx, req)
 	if err != nil {
 		return Plan{}, err
@@ -275,6 +285,9 @@ func previewDir(dir string) (string, error) {
 // Apply applies exactly the plan that was shown: the saved plan file, which
 // the tool refuses if the state changed since.
 func (e *Engine) Apply(ctx context.Context, req Request, plan Plan) error {
+	if e.InCluster {
+		return refuse("", "The updater in the cluster applies nothing.")
+	}
 	if plan.Empty() {
 		return nil
 	}
@@ -562,31 +575,18 @@ func (e *Engine) Outputs(ctx context.Context, req Request) (map[string]Connectio
 	if !res.Managed() {
 		return out, nil
 	}
-	tool, err := CheckTool(ctx, e.runner(), e.Tool)
+	var outputs map[string]json.RawMessage
+	if e.InCluster {
+		// The updater reads the state object; it runs no tool.
+		outputs, err = e.readStateOutputs(ctx, req)
+	} else {
+		outputs, err = e.outputsOf(ctx, req, e.dir(req), func() (map[string][]byte, error) {
+			_, files, err := e.render(req, res)
+			return files, err
+		})
+	}
 	if err != nil {
 		return nil, err
-	}
-	unlock, err := tfrun.LockDir(ctx, e.dir(req))
-	if err != nil {
-		return nil, err
-	}
-	defer unlock()
-	dir, _, err := e.render(req, res)
-	if err != nil {
-		return nil, err
-	}
-	if err := e.init(ctx, req, tool, dir, false); err != nil {
-		return nil, err
-	}
-	stdout, stderr, err := e.run(ctx, req, tool, dir, []string{"output", "-json"}, false)
-	if err != nil {
-		return nil, toolProblem(req, tool, dir, "output", stderr, err)
-	}
-	var outputs map[string]struct {
-		Value json.RawMessage `json:"value"`
-	}
-	if err := json.Unmarshal(stdout, &outputs); err != nil {
-		return nil, fmt.Errorf("%s output -json: %w", tool.Name, err)
 	}
 	for _, n := range res.Needs {
 		if n.Provider != ProviderManaged {
@@ -597,7 +597,7 @@ func (e *Engine) Outputs(ctx context.Context, req Request) (map[string]Connectio
 			return nil, refuse("Run `differently apply` first.", "The %s of stack %s has not been created on %s yet.", n.Role, req.Stack, req.Target.Name)
 		}
 		var value map[string]any
-		if err := json.Unmarshal(o.Value, &value); err != nil {
+		if err := json.Unmarshal(o, &value); err != nil {
 			return nil, fmt.Errorf("the %s output is not an object", n.Role)
 		}
 		c, err := findRecipe(n.Type, req.Target.Cloud).connection(value)

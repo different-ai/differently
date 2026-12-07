@@ -114,6 +114,7 @@ func init() {
 		},
 		registrations: []string{"Microsoft.Cache", "Microsoft.Network"},
 		render:        renderRedisAzure,
+		updater:       managedRedisGrant,
 		connection: func(out map[string]any) (Connection, error) {
 			host, _ := out["host"].(string)
 			group, _ := out["resource_group"].(string)
@@ -210,4 +211,15 @@ func renderRedisAzure(w *hcl, c renderContext) {
 	w.raw(w.indent() + "  name           = azapi_resource." + c.role + ".name\n")
 	w.raw(w.indent() + "}\n")
 	w.close()
+}
+
+// managedRedisGrant is the cache's: read the access key of its database.
+func managedRedisGrant(c renderContext) *grant {
+	return &grant{
+		does: "read its access key",
+		azure: []azureGrant{{
+			scope: azureID(c.req, "Microsoft.Cache/redisEnterprise/"+c.name), what: "the " + c.role,
+			actions: []string{"Microsoft.Cache/redisEnterprise/read", "Microsoft.Cache/redisEnterprise/databases/read", "Microsoft.Cache/redisEnterprise/databases/listKeys/action"},
+		}},
+	}
 }

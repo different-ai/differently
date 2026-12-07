@@ -61,6 +61,12 @@ type stackNeeds struct {
 	// keysGone are the buckets whose key in the Secret the cloud no longer
 	// has, found while reading for `diff`.
 	keysGone []string
+	// What the cluster's own state said about it, nil when it was not made
+	// by differently cloud apply; and the target and cluster as the file
+	// names them. The updater's identity is made from them.
+	clusterOut  *infraClusterOutputs
+	target      infraTarget
+	clusterName string
 }
 
 // managedNeeds are the needs the cloud's own service meets.
@@ -112,6 +118,9 @@ func readNeeds(ctx context.Context, m *manifest.Manifest, file, name, version st
 		}
 		return nil, nil
 	}
+	if s.Target == "" && os.Getenv("DIFFERENTLY_UPDATER") == chart.RunnerCluster {
+		return readPinnedNeeds(m, file, name, version, dep, managed)
+	}
 	if s.Target == "" {
 		return nil, fmt.Errorf("needs.%s: a managed %s is created in a target's cloud account, and this stack names only a kubectl context. Name a target, or give existing: with a reference to one you run", managed[0].Name, managed[0].Type)
 	}
@@ -139,24 +148,115 @@ func readNeeds(ctx context.Context, m *manifest.Manifest, file, name, version st
 			Target: needs.Target{Name: target.Name, Cloud: target.Cloud, Account: target.Account, Location: target.Location, CLIProfile: target.Profile, ResourceGroup: target.ResourceGroup, Tenant: target.Tenant},
 			Needs:  map[string]needs.Need{},
 		},
-		words:   map[string]string{},
-		applied: appliedNeedsFile(file, s.Target, name),
+		words:       map[string]string{},
+		applied:     appliedNeedsFile(file, s.Target, name),
+		target:      *target,
+		clusterName: f.Cluster.Name,
 	}
-	for _, need := range managed {
-		n.req.Needs[need.Name] = needs.Need{Type: need.Type, Version: need.Version, Provider: needs.ProviderManaged, Overrides: overrides(need.Settings)}
-	}
+	addManaged(n, managed)
 	// What each need comes to, before any tool or cloud is asked.
-	if n.res, err = n.engine.Resolve(n.req); err != nil {
+	if err := n.resolve(); err != nil {
 		return nil, err
 	}
-	for _, r := range n.res.Needs {
-		n.words[r.Role] = r.Summary
-	}
-	if n.req.Network, err = clusterNetwork(ctx, f, *target, file); err != nil {
+	if n.req.Network, n.clusterOut, err = clusterNetwork(ctx, f, *target, file); err != nil {
 		return nil, err
 	}
 	if n.plan, err = n.engine.Plan(ctx, n.req, needs.PlanOptions{}); err != nil {
 		return nil, err
+	}
+	return n, nil
+}
+
+func addManaged(n *stackNeeds, managed []chart.NeedUse) {
+	for _, need := range managed {
+		n.req.Needs[need.Name] = needs.Need{Type: need.Type, Version: need.Version, Provider: needs.ProviderManaged, Overrides: overrides(need.Settings)}
+	}
+}
+
+func (n *stackNeeds) resolve() (err error) {
+	if n.res, err = n.engine.Resolve(n.req); err != nil {
+		return err
+	}
+	for _, r := range n.res.Needs {
+		n.words[r.Role] = r.Summary
+	}
+	return nil
+}
+
+// pinnedNeeds is what a person's apply leaves the updater in the cluster
+// about the stack's managed needs, beside its setup file: where they are, and
+// the fingerprint of the files that were applied. The updater renders the
+// needs again from it and changes nothing in the cloud: different files
+// wait for a person.
+type pinnedNeeds struct {
+	Target      needs.Target  `json:"target"`
+	Network     needs.Network `json:"network"`
+	Fingerprint string        `json:"fingerprint"`
+	// Needs are what each need came to, as diff says it.
+	Needs map[string]string `json:"needs"`
+}
+
+// updaterNeedsFile is the pinned needs' file beside the updater's setup file.
+const updaterNeedsFile = "needs.json"
+
+// pin is what the updater in the cluster is given about these needs.
+func (n *stackNeeds) pin() (pinnedNeeds, error) {
+	fp, err := n.engine.Fingerprint(n.req)
+	if err != nil {
+		return pinnedNeeds{}, err
+	}
+	t := n.req.Target
+	t.CLIProfile = "" // this machine's, never the cluster's
+	return pinnedNeeds{Target: t, Network: n.req.Network, Fingerprint: fp, Needs: n.words}, nil
+}
+
+// readPinnedNeeds is readNeeds in the updater's pod: the target and network
+// a person's apply pinned, an engine that plans nothing, and a refusal when
+// the needs would come to other files than were applied.
+func readPinnedNeeds(m *manifest.Manifest, file, name, version string, dep *chart.Deployment, managed []chart.NeedUse) (*stackNeeds, error) {
+	path := filepath.Join(filepath.Dir(manifest.RootFile(file)), updaterNeedsFile)
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("needs.%s: the updater was given nothing about the stack's managed needs (%s); differently apply gives it", managed[0].Name, updaterNeedsFile)
+	}
+	var p pinnedNeeds
+	if err := json.Unmarshal(b, &p); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	cache, err := manifest.CacheDir(file)
+	if err != nil {
+		return nil, err
+	}
+	n := &stackNeeds{
+		engine: &needs.Engine{CacheDir: cache, Run: toolRunner, Progress: stackProgress, InCluster: true},
+		req: needs.Request{
+			Installation: m.Installation, Stack: name, StackVersion: version, Profile: dep.Profile,
+			Target: p.Target, Network: p.Network, Needs: map[string]needs.Need{},
+		},
+		words: map[string]string{},
+	}
+	addManaged(n, managed)
+	if err := n.resolve(); err != nil {
+		return nil, err
+	}
+	fp, err := n.engine.Fingerprint(n.req)
+	if err != nil {
+		return nil, err
+	}
+	if fp != p.Fingerprint {
+		var changed []string
+		for _, role := range sortedKeysOf(n.words) {
+			if was := p.Needs[role]; was != n.words[role] {
+				if was == "" {
+					was = "nothing"
+				}
+				changed = append(changed, fmt.Sprintf("needs.%s would be %s, and is %s", role, n.words[role], was))
+			}
+		}
+		if len(changed) == 0 {
+			changed = []string{"the files Differently writes for its needs differ from the ones a person applied"}
+		}
+		return nil, fmt.Errorf("this version changes what the cloud runs for the stack (%s), which the updater in the cluster never does: a person runs differently update", strings.Join(changed, "; "))
 	}
 	return n, nil
 }
@@ -201,6 +301,11 @@ func (n *stackNeeds) details() (lines []string, refused error) {
 // connection with its password read from where the cloud keeps it.
 // wantsCertificate says which needs' certificate bundle the chart asks for.
 func (n *stackNeeds) apply(ctx context.Context, say func(string, ...any), wantsCertificate map[string]bool) (map[string]chart.Connection, error) {
+	if n.engine.InCluster {
+		// The needs are as a person applied them (readPinnedNeeds): only
+		// their connections are read.
+		return n.connections(ctx, wantsCertificate)
+	}
 	shown := changeLines(n.plan)
 	plan, err := n.engine.Plan(ctx, n.req, needs.PlanOptions{CreateState: true})
 	if err != nil {
@@ -263,7 +368,7 @@ func appliedNeeds(file, target, stack string) string {
 // noteApplied records the managed needs that now exist. A failure to
 // write it loses a warning, not data, so it is not an error.
 func (n *stackNeeds) noteApplied() {
-	if n.applied == "" {
+	if n.applied == "" || n.engine.InCluster {
 		return
 	}
 	var roles []string
@@ -369,22 +474,26 @@ func (n *stackNeeds) snapshot(ctx context.Context, say func(string, ...any)) (ma
 // its own state's outputs, which also name what a need must share with the
 // other stacks on it (on Azure, the private DNS zones). A cluster created
 // some other way, or not yet, is asked of the cloud's CLI.
-func clusterNetwork(ctx context.Context, f infraFile, t infraTarget, file string) (needs.Network, error) {
+//
+// The cluster's outputs are returned too, nil for a cluster made some other
+// way: the updater's identity is made from them.
+func clusterNetwork(ctx context.Context, f infraFile, t infraTarget, file string) (needs.Network, *infraClusterOutputs, error) {
 	dir, err := os.MkdirTemp("", "differently-cluster-outputs-")
 	if err != nil {
-		return needs.Network{}, err
+		return needs.Network{}, nil, err
 	}
 	defer os.RemoveAll(dir)
 	out, ok, err := readInfraClusterOutputs(ctx, f, t, file, dir)
 	if err != nil {
-		return needs.Network{}, fmt.Errorf("target %s: could not read what differently cloud apply recorded about the cluster: %w", t.Name, err)
+		return needs.Network{}, nil, fmt.Errorf("target %s: could not read what differently cloud apply recorded about the cluster: %w", t.Name, err)
 	}
 	if ok {
 		if n, ok := networkFromOutputs(out); ok {
-			return n, nil
+			return n, &out, nil
 		}
 	}
-	return stackNetwork(ctx, f.Cluster.Name, t)
+	n, err := stackNetwork(ctx, f.Cluster.Name, t)
+	return n, nil, err
 }
 
 // networkFromOutputs is the network as the cluster's outputs give it, and

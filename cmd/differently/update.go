@@ -57,6 +57,9 @@ otherwise held.
 				if err := writeInClusterKubeconfig(); err != nil {
 					return err
 				}
+				if err := signInWithWorkloadIdentity(cmd.Context()); err != nil {
+					return err
+				}
 			}
 			file, err := setupFilePath(cmd, "file")
 			if err != nil {
@@ -295,7 +298,7 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 			continue
 		}
 		if o.runner == chart.RunnerCluster {
-			if why := inClusterRefusal(w.dep); why != "" {
+			if why := inClusterRefusal(w); why != "" {
 				notes = append(notes, fmt.Sprintf("%s: %s", c.version, why))
 				continue
 			}

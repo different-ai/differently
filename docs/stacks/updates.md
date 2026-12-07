@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Status | Built: version ranges, the signed update feed, `differently update`, `differently feed` for chart authors, the updater that runs in the cluster, and the switch in the local console. [What is not built](#what-is-not-built). |
-| Checked on | Unit tests for ranges, signatures, every refusal and the choice of a version; the update, the rollback, the held version and the updater's objects against a fake cluster with real Helm; the console switch in a browser. Not yet on a real cluster: [how it was checked](#how-it-was-checked). |
+| Status | Built: version ranges, the signed update feed, `differently update`, `differently feed` for chart authors, the updater that runs in the cluster (with an [identity on the cloud](#a-stack-with-managed-needs) for a stack's managed needs on AWS, Google Cloud and Azure), and the switch in the local console. [What is not built](#what-is-not-built). |
+| Checked on | Unit tests for ranges, signatures, every refusal and the choice of a version; the update, the rollback, the held version, the updater's objects and its identity on each cloud against a fake cluster with real Helm and fake cloud CLIs; the console switch in a browser. Not yet on a real cluster or in a real cloud account: [how it was checked](#how-it-was-checked). |
 
 An application installed in a customer's own cloud is hard to keep current.
 Nobody is watching the vendor's releases, an update is a migration someone
@@ -132,7 +132,7 @@ Four things decide what code runs. Each can be pinned.
 | **The chart version** | An exact `version`. With a range, the version installed now stays until an update moves it, and a version that failed is [held](#when-an-update-waits-for-you). |
 | **The chart's bytes** | Every version an update takes is checked against the sha256 the feed lists for it before Helm sees it, and Helm installs that checked copy; the tag is never pulled a second time. An exact version is pulled as Helm pulls it. |
 | **The images the chart runs** | Written in the chart. The [chart contract](chart-contract.md#5-images-are-pinned) accepts an image by digest, or by a version tag with a note. The feed's signature fixes the chart, and the chart fixes an image by tag only as long as the registry does not move the tag, so `differently update --check` says when a chart's images are by tag. Authors of charts that update without a person should write images by digest: `image: ghcr.io/acme/notes:1.5.0@sha256:…`. |
-| **The updater's own image** | `apply` asks the registry for the digest of `ghcr.io/different-ai/differently-updater:<this CLI's version>` and writes the CronJob with it, so every pod runs the same bytes. If the tag is later moved, the next `diff` shows the updater as changed rather than a node quietly pulling other code. For a copy in your own registry, write it by digest: `updates.cluster.image: registry.acme.com/differently-updater:0.1.0@sha256:…`. An image written by tag is used as written, with a note. |
+| **The updater's own image** | `apply` asks the registry for the digest of `ghcr.io/different-ai/differently-updater:<this CLI's version>` (for a stack with managed needs, the image that also holds the cloud's CLI: `<version>-aws`, `-gcp` or `-azure`) and writes the CronJob with it, so every pod runs the same bytes. If the tag is later moved, the next `diff` shows the updater as changed rather than a node quietly pulling other code. For a copy in your own registry, write it by digest: `updates.cluster.image: registry.acme.com/differently-updater:0.1.0@sha256:…`. An image written by tag is used as written, with a note. |
 
 ## When an update waits for you
 
@@ -203,10 +203,10 @@ installs, in the stack's namespace:
 
 | Object | Name | Holds |
 |---|---|---|
-| ServiceAccount | `<stack>-updater` | Annotations from `updates.cluster.serviceAccount`, for a cloud's workload identity. |
+| ServiceAccount | `<stack>-updater` | Annotations from `updates.cluster.serviceAccount`. For a stack with managed needs, the [updater identity](#a-stack-with-managed-needs)'s: on Google Cloud its Google service account, on Azure its client and tenant IDs. Those win over the entry's. |
 | Role and RoleBinding | `<stack>-updater` | Everything in the stack's namespace, which is what Helm needs to upgrade a release there. Nothing outside it. |
 | ClusterRole and binding | `differently-updater-<namespace>-<stack>` | Read and patch that one namespace, and read ingress classes and storage classes. |
-| ConfigMap | `<stack>-updater` | A setup file holding this one stack, with its credential references pointing at the Secret below. |
+| ConfigMap | `<stack>-updater` | A setup file holding this one stack, with its credential references pointing at the Secret below. For a stack with managed needs, `needs.json` beside it: where the needs are, the cluster's network, and the fingerprint of the files `apply` applied. |
 | Secret | `<stack>-updater` | The credentials that stack's entry references, such as the registry sign-in. |
 | CronJob | `<stack>-updater` | Runs `differently update --due` in the window, one at a time, with no retries, from the [updater's image by digest](#pin-exactly-what-runs). |
 
@@ -216,12 +216,55 @@ kubectl, each checked against its publisher's sha256 when it is built.
 Turning `auto` off, or changing `runner` to `external`, removes these
 objects at the next apply.
 
-The in-cluster updater has no cloud credentials. It refuses a stack whose
-database, cache or bucket the cloud runs (`provider: managed`), a stack with
-a `sandboxes` need, a need deployed to Cloudflare or Vercel, or a bucket of
-your own (`existing`), because each of those asks a cloud or this
-installation for something during an update. `differently diff` says so and
-names the fix: `runner: external`.
+The in-cluster updater refuses a stack with a `sandboxes` need, a need
+deployed to Cloudflare or Vercel, or a bucket of your own (`existing`),
+because each of those asks this installation or another service for
+something during an update and the pod holds no key to it. `differently
+diff` says so and names the fix: `runner: external`.
+
+#### A stack with managed needs
+
+A stack whose database, cache or bucket the cloud runs (`provider: managed`)
+gets an **updater identity** on the target's cloud, through that cloud's own
+workload identity. No key is stored: the cloud gives the pod short-lived
+credentials because it runs as `<stack>-updater` in the stack's namespace on
+that cluster.
+
+| Cloud | Standard | What `apply` makes | What the cluster needs |
+|---|---|---|---|
+| AWS | [EKS Pod Identity](https://docs.aws.amazon.com/eks/latest/userguide/pod-identities.html) | An IAM role `<installation>-<target>-<stack>-updater` that `pods.eks.amazonaws.com` may assume only for that cluster, namespace and service account, its inline policy, and the Pod Identity association. | The `eks-pod-identity-agent` add-on, which `differently cloud apply` installs. |
+| Google Cloud | [Workload Identity Federation for GKE](https://cloud.google.com/kubernetes-engine/docs/concepts/workload-identity) | A Google service account `dfy-updater-…` that only `PROJECT.svc.id.goog[namespace/<stack>-updater]` may act as, and its grants. | A workload pool, and node pools on the GKE metadata server, which `differently cloud apply` turns on. |
+| Azure | [Microsoft Entra Workload ID](https://learn.microsoft.com/azure/aks/workload-identity-overview) | A user-assigned managed identity, a federated credential for the cluster's OIDC issuer and `system:serviceaccount:<namespace>:<stack>-updater`, and role assignments. The pod carries `azure.workload.identity/use: "true"`, and the updater signs the Azure CLI in with the token it is given. | The OIDC issuer and Workload ID, which `differently cloud apply` turns on. |
+
+For a cluster made some other way, `diff` asks the cloud's CLI whether the
+cluster has it. One that does not keeps the refusal, with the command that
+turns it on and `runner: external` as the other way.
+
+The identity may do what one update needs, on this stack's own resources,
+and nothing else:
+
+| Need | AWS | Google Cloud | Azure |
+|---|---|---|---|
+| The needs' state | `s3:GetObject` on `stacks/<stack>/needs.tfstate` alone. | Object Viewer on the state bucket, with a condition on `stacks/<stack>/needs/default.tfstate`. | Storage Blob Data Reader on the state container, with a condition on the stack's blob. |
+| A MySQL or PostgreSQL database | `rds:DescribeDBInstances` and `rds:CreateDBSnapshot` on that instance, snapshots named after it, and `secretsmanager:GetSecretValue` on the secret RDS tags with the instance's ARN. | A custom role with `cloudsql.backupRuns.create`, `cloudsql.backupRuns.get` and `cloudsql.instances.get`, granted with a condition on the instance's name: Cloud SQL has no IAM policy of its own, so the grant is on the project. Secret Accessor on the password's secret. | A custom role that reads the server and reads and writes its backups, assigned on that server. Key Vault Secrets User on the database's vault. |
+| A cache | ElastiCache: `secretsmanager:GetSecretValue` on its secret, by its tags. | Memorystore: refused (below). | Managed Redis: a custom role that lists that cache's keys, assigned on it. |
+| A bucket | `iam:ListAccessKeys` on its user, to see the key in the Secret is still the cloud's. | Cloud Storage: refused (below). | No managed bucket on Azure ([why](deploy.md#a-bucket)). |
+
+The updater runs no Terraform, and the identity cannot change a need. A
+person's `apply` leaves `needs.json` in the updater's ConfigMap; the pod
+renders the needs again for each version and compares the fingerprint. The
+same files mean nothing in the cloud would change: the pod snapshots the
+database, reads the connections from the state object with the cloud's CLI
+and updates the chart. Different files, such as a version that asks for a
+larger database, make that version wait for a person: `this version changes
+what the cloud runs for the stack (…): a person runs differently update`. A
+bucket whose key is gone waits too: the updater never makes a key.
+
+The identity is kept in its own state in the target's bucket,
+`stacks/<stack>/updater.tfstate`, which the pod never reads. `diff` shows its
+plan on `updater:` lines; `apply` applies exactly that plan, after the needs
+and before the CronJob. Turning `auto` off, or changing `runner` to
+`external`, removes it at the next apply with the CronJob.
 
 A development build of the CLI has no published updater image, so it needs
 `updates.cluster.image` or `DIFFERENTLY_UPDATER_IMAGE`.
@@ -266,7 +309,8 @@ your cluster. These are the ways that could go wrong, and what stops each.
 | A release breaks the application. | Staged rollouts, the health watch, the rollback when the migration can be undone, and the hold. |
 | A release quietly needs new secrets, inputs or cloud resources. | The [check for new asks](#when-an-update-waits-for-you). |
 | The feed is redirected to plain HTTP, or is huge or slow. | HTTPS only, redirects included (a file or this machine's own address is allowed for a mirror or a test); at most 1 MiB; 30 seconds. |
-| The updater itself is turned against the cluster. | A Role in one namespace, no cloud credentials, not root, a read-only filesystem, an image by digest. |
+| The updater itself is turned against the cluster. | A Role in one namespace, not root, a read-only filesystem, an image by digest. No cloud access unless the stack has managed needs. |
+| The updater's identity is taken by another pod, or used against the cloud. | The cloud lets only `<stack>-updater` in that namespace on that cluster take it: Pod Identity's conditions on the cluster's ARN, the namespace and the service account; the one member `PROJECT.svc.id.goog[namespace/<stack>-updater]`; the federated credential's issuer and subject. Its grants name this stack's resources, with no wildcard and no administrator role: it can read the needs' state, snapshot the databases and read their passwords, and change nothing they are. |
 
 **Where the keys come from.** The first install is a person's: when they
 apply a chart, the keys in its `stack.yaml` are recorded in
@@ -385,7 +429,11 @@ new key alone.
 
 | Not built | What happens today |
 |---|---|
-| The in-cluster updater for a stack with a managed need, a `sandboxes` need, a Worker or Function, or a bucket of your own | Refused by `diff`; use `runner: external`. |
+| The in-cluster updater for a stack with a `sandboxes` need, a Worker or Function, or a bucket of your own | Refused by `diff`; use `runner: external`. |
+| The in-cluster updater for a Memorystore cache on Google Cloud | Refused by `diff`: the IAM permission of the call that reads its token is not yet verified, so the identity is given no role for it. Use `runner: external`. |
+| The in-cluster updater for a Cloud Storage bucket on Google Cloud | Refused by `diff`: seeing whether the HMAC key in the Secret is still the service account's takes `storage.hmacKeys.list`, which Google grants on the [whole project only](https://cloud.google.com/storage/docs/access-control/iam-permissions), and an IAM condition cannot name HMAC keys, so the identity would see every key's ID in the project. Use `runner: external`. |
+| A change to a managed need from the cluster | The updater never changes a need: a version whose needs would differ waits for a person. |
+| An updater identity left when the needs are removed by hand | The identity goes with the updater (`auto` off or `runner: external`). A stack whose needs were deleted by hand while its updater ran keeps its identity until it is removed the same way. |
 | A chart in a folder | Updates need an `oci://` release; a folder's version is whatever is in the folder. |
 | An exact version checked against the feed | An exact version is pulled as Helm pulls it; the sha256 check applies to versions taken from a range. |
 | More than one signature required (a threshold) | One trusted key's signature is enough. |
@@ -409,8 +457,21 @@ packaged by real Helm, tests run:
 - a version that asks for more, waiting for the updater and taken by a
   person;
 - the updater's objects, its image by digest, and its removal;
+- the updater identity on AWS, Google Cloud and Azure against fake cloud
+  CLIs and a fake Terraform: the plan `diff` shows, the order `apply`
+  follows, the service account's annotations and the pod's label, the
+  pinned needs, an update from the pod with no Terraform and no CLI
+  profile, a version whose needs differ waiting, the removal, and the
+  refusal when the cluster has no workload identity;
+- the identity's Terraform for each cloud, against committed files;
 - the `feed` commands, with a rotation;
 - the console switch writing each key.
 
-The updater image was built from `build/updater.Dockerfile`. The in-cluster
-CronJob has not yet run on a real cluster.
+The updater image was built from `build/updater.Dockerfile`; its `-aws`,
+`-gcp` and `-azure` images were not built locally. The in-cluster CronJob
+has not yet run on a real cluster, and no updater identity has been made in
+a real AWS, Google Cloud or Azure account. What only a real account can
+prove: that EKS accepts the session-tag conditions in the role's trust
+policy, that the secret RDS keeps carries the instance's ARN as
+`aws:rds:primaryDBInstanceArn`, and that Azure lets the custom role follow a
+flexible server's backup to its end.

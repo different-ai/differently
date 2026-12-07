@@ -34,6 +34,82 @@ type fakeCloud struct {
 	// cluster is what the cluster's own state outputs, as differently cloud
 	// apply left it; empty when the cluster was made some other way.
 	cluster string
+	// cloud is the target's cloud, aws when empty.
+	cloud string
+	// identity says whether the updater's identity exists, and
+	// identityPlanned is the main file of its last plan.
+	identity        bool
+	identityPlanned string
+	identityApplies int
+}
+
+func (c *fakeCloud) cloudName() string {
+	if c.cloud == "" {
+		return "aws"
+	}
+	return c.cloud
+}
+
+// outputs are the needs' outputs as `tofu output -json` gives them.
+func (c *fakeCloud) outputs() string {
+	if !c.applied {
+		return `{}`
+	}
+	switch c.cloudName() {
+	case "gcp":
+		return `{"differently_tool":{"value":"tofu"},"database":{"value":{"host":"10.20.0.5","password_secret":"acme-prod-notes-database-password","database":"notes","username":"notes"}}}`
+	case "azure":
+		return `{"differently_tool":{"value":"tofu"},"database":{"value":{"host":"acme-notes-database-1234.mysql.database.azure.com","vault":"dfy-0123","secret":"database-password","database":"notes","username":"notes"}}}`
+	}
+	return `{"differently_tool":{"value":"tofu"},"database":{"value":{"host":"acme-notes-database.abc.eu-west-1.rds.amazonaws.com",
+			"password_secret_arn":"arn:aws:secretsmanager:eu-west-1:123456789012:secret:rds!db-1","database":"notes","username":"notes"}}}`
+}
+
+// identityChanges are the plan of the updater's identity: created when its
+// files ask for it and it is not there, removed when they do not.
+func (c *fakeCloud) identityChanges() string {
+	want := strings.Contains(c.identityPlanned, "differently_updater")
+	types := map[string][][2]string{
+		"aws":   {{"aws_iam_role", "acme-prod-notes-updater"}, {"aws_iam_role_policy", "update"}, {"aws_eks_pod_identity_association", ""}},
+		"gcp":   {{"google_service_account", "dfy-updater-0a1b2c3d4e5f"}, {"google_project_iam_custom_role", "differentlyUpdater_0a1b2c3d4e5f"}},
+		"azure": {{"azurerm_user_assigned_identity", "acme-prod-notes-updater"}, {"azurerm_federated_identity_credential", "kubernetes"}},
+	}[c.cloudName()]
+	var action, side string
+	switch {
+	case want && !c.identity:
+		action, side = "create", "after"
+	case !want && c.identity:
+		action, side = "delete", "before"
+	default:
+		return `{"resource_changes":[]}`
+	}
+	var changes []string
+	for _, t := range types {
+		changes = append(changes, fmt.Sprintf(`{"address":"%s.differently_updater","mode":"managed","type":"%s","name":"differently_updater","change":{"actions":["%s"],"%s":{"name":"%s"}}}`, t[0], t[0], action, side, t[1]))
+	}
+	return `{"resource_changes":[` + strings.Join(changes, ",") + `]}`
+}
+
+func argWith(args []string, prefix string) string {
+	for _, a := range args {
+		if strings.HasPrefix(a, prefix) {
+			return a
+		}
+	}
+	return ""
+}
+
+func notFound(what string) ([]byte, []byte, error) {
+	return nil, []byte(what + ": 404 Not Found"), errors.New("exit status 1")
+}
+
+func argAfter(args []string, flag string) string {
+	for i, a := range args {
+		if a == flag && i+1 < len(args) {
+			return args[i+1]
+		}
+	}
+	return ""
 }
 
 const fakePassword = "s3cret-kept-by-rds"
@@ -54,6 +130,8 @@ func newFakeCloud(t *testing.T, f *fakeCluster) *fakeCloud {
 			return `{"vpcId":"vpc-0abc","clusterSecurityGroupId":"sg-0cluster","subnetIds":["subnet-0aaa","subnet-0bbb","subnet-0pub"]}`, nil
 		case strings.Contains(command, "ec2 describe-subnets"):
 			return `["subnet-0bbb","subnet-0aaa"]`, nil
+		case strings.Contains(command, "eks describe-addon") && strings.Contains(command, "eks-pod-identity-agent"):
+			return "ACTIVE\n", nil
 		case strings.Contains(command, "ec2 describe-instances"):
 			// A node group with its own launch template carries its own group.
 			return `["sg-0nodes","sg-0cluster","sg-0nodes"]`, nil
@@ -85,7 +163,78 @@ func (c *fakeCloud) Run(_ context.Context, cmd needs.Command) ([]byte, []byte, e
 	line := cmd.Name + " " + strings.Join(cmd.Args, " ")
 	c.ran = append(c.ran, line)
 	has := func(words string) bool { return strings.Contains(line, words) }
+	inUpdater := strings.Contains(cmd.Dir, string(filepath.Separator)+"updaters"+string(filepath.Separator))
 	switch {
+	case inUpdater && has("tofu plan"):
+		b, err := os.ReadFile(filepath.Join(cmd.Dir, "main.tf"))
+		if err != nil {
+			return nil, []byte(err.Error()), err
+		}
+		c.identityPlanned = string(b)
+		return nil, nil, os.WriteFile(strings.TrimPrefix(argWith(cmd.Args, "-out="), "-out="), []byte("plan"), 0o600)
+	case inUpdater && has("tofu show -json"):
+		return []byte(c.identityChanges()), nil, nil
+	case inUpdater && has("tofu apply"):
+		if !c.bucket {
+			return nil, []byte("no state bucket"), errors.New("exit status 1")
+		}
+		c.identity = strings.Contains(c.identityPlanned, "differently_updater")
+		c.identityApplies++
+		return nil, nil, nil
+	case inUpdater && has("tofu output -json"):
+		if c.identity && c.cloudName() == "azure" {
+			return []byte(`{"identity":{"value":{"client_id":"5a1d0c2e-0000-4000-8000-00000000c11e","tenant_id":"7e2a0000-0000-4000-8000-0000000000aa"}}}`), nil, nil
+		}
+		return []byte(`{}`), nil, nil
+	case has("s3api head-object") && has("updater.tfstate"):
+		if !c.identity {
+			return notFound("HeadObject")
+		}
+		return nil, nil, nil
+	case has("storage objects describe"):
+		exists := c.applied
+		if has("/updater/") {
+			exists = c.identity
+		}
+		if !exists {
+			return notFound("gs object")
+		}
+		return []byte("default.tfstate\n"), nil, nil
+	case has("storage blob exists"):
+		exists := c.applied
+		if has("updater.tfstate") {
+			exists = c.identity
+		}
+		return []byte(fmt.Sprintf("%v\n", exists)), nil, nil
+	case has("storage buckets describe"):
+		if !c.bucket {
+			return notFound("bucket")
+		}
+		return nil, nil, nil
+	case has("storage buckets create"), has("storage buckets update"):
+		c.bucket = true
+		return nil, nil, nil
+	case has("storage account show"):
+		if !c.bucket {
+			return nil, []byte("ResourceNotFound"), errors.New("exit status 3")
+		}
+		return []byte("/subscriptions/x/storageAccounts/state\n"), nil, nil
+	case has("auth print-access-token"):
+		return []byte("ya29.fake-token\n"), nil, nil
+	case has("services enable"), has("provider register"):
+		return nil, nil, nil
+	case has("secrets versions access"), has("keyvault secret show"):
+		return []byte(c.password + "\n"), nil, nil
+	case has("sql backups create"):
+		c.snapshots = append(c.snapshots, argAfter(cmd.Args, "--description"))
+		return nil, nil, nil
+	case has("flexible-server backup create"):
+		c.snapshots = append(c.snapshots, argAfter(cmd.Args, "--backup-name"))
+		return nil, nil, nil
+	case has("aws s3 cp "), has("gcloud storage cat "):
+		return []byte(`{"version":4,"outputs":` + c.outputs() + `}`), nil, nil
+	case has("storage blob download"):
+		return nil, nil, os.WriteFile(argAfter(cmd.Args, "--file"), []byte(`{"version":4,"outputs":`+c.outputs()+`}`), 0o600)
 	case has("tofu version"):
 		return []byte(`{"terraform_version":"1.11.2"}`), nil, nil
 	case has("s3api head-bucket"):
@@ -128,6 +277,12 @@ func (c *fakeCloud) Run(_ context.Context, cmd needs.Command) ([]byte, []byte, e
 				{"address":"aws_security_group.database","mode":"managed","type":"aws_security_group","name":"database","change":{"actions":["create"],"after":{"name":"acme-notes-database"}}},
 				{"address":"aws_db_parameter_group.database","mode":"managed","type":"aws_db_parameter_group","name":"database","change":{"actions":["create"],"after":{"name":"acme-notes-database"}}}]}`), nil, nil
 		}
+		switch c.cloudName() {
+		case "gcp":
+			return []byte(`{"resource_changes":[{"address":"google_sql_database_instance.database","mode":"managed","type":"google_sql_database_instance","name":"database","change":{"actions":["create"],"after":{"name":"acme-prod-notes-database"}}}]}`), nil, nil
+		case "azure":
+			return []byte(`{"resource_changes":[{"address":"azurerm_mysql_flexible_server.database","mode":"managed","type":"azurerm_mysql_flexible_server","name":"database","change":{"actions":["create"],"after":{"name":"acme-notes-database-1234"}}}]}`), nil, nil
+		}
 		return []byte(`{"resource_changes":[
 			{"address":"module.database.aws_db_instance.this[0]","mode":"managed","type":"aws_db_instance","name":"this","change":{"actions":["create"],"after":{"identifier":"acme-notes-database"}}},
 			{"address":"aws_security_group.database","mode":"managed","type":"aws_security_group","name":"database","change":{"actions":["create"],"after":{"name":"acme-notes-database"}}}]}`), nil, nil
@@ -143,11 +298,7 @@ func (c *fakeCloud) Run(_ context.Context, cmd needs.Command) ([]byte, []byte, e
 		}
 		return []byte(c.cluster), nil, nil
 	case has("tofu output -json"):
-		if !c.applied {
-			return []byte(`{}`), nil, nil
-		}
-		return []byte(`{"differently_tool":{"value":"tofu"},"database":{"value":{"host":"acme-notes-database.abc.eu-west-1.rds.amazonaws.com",
-			"password_secret_arn":"arn:aws:secretsmanager:eu-west-1:123456789012:secret:rds!db-1","database":"notes","username":"notes"}}}`), nil, nil
+		return []byte(c.outputs()), nil, nil
 	case has("secretsmanager get-secret-value"):
 		return []byte(`{"username":"notes","password":"` + c.password + `"}` + "\n"), nil, nil
 	case has("rds create-db-snapshot"):
