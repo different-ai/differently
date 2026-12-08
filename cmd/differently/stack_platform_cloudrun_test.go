@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/different-ai/differently/internal/chart"
+	"github.com/different-ai/differently/internal/manifest"
 	"github.com/different-ai/differently/internal/needs"
 	"github.com/different-ai/differently/internal/platform"
 	"github.com/different-ai/differently/internal/tfrun"
@@ -52,8 +53,11 @@ type fakeGoogle struct {
 	// configuration planned.
 	needsBucket, identity bool
 	needsPlanned          string
-	lastRun               string // "succeeded" or "failed"
-	now                   time.Time
+	// targetOutputs are the target's state outputs, when the test reads
+	// the target's network.
+	targetOutputs string
+	lastRun       string // "succeeded" or "failed"
+	now           time.Time
 }
 
 type fakeRunService struct{ serving, latest string }
@@ -106,6 +110,10 @@ func (g *fakeGoogle) read(name string, args []string) (string, error) {
 	switch {
 	case strings.HasPrefix(command, "gcloud projects describe acme-prod"):
 		return "123456789012\n", nil
+	case command == "gcloud config get-value account":
+		return "deploy@acme-prod.iam.gserviceaccount.com\n", nil
+	case strings.HasPrefix(command, "gcloud container clusters describe "):
+		return "", errors.New("ERROR: (gcloud.container.clusters.describe) ResponseError: code=404, message=Not found: projects/acme-prod/locations/us-central1/clusters/differently.")
 	case strings.HasPrefix(command, "gcloud storage cat "):
 		if g.record == "" {
 			return "", errors.New("ERROR: (gcloud.storage.cat) The following URLs matched no objects or files: No URLs matched")
@@ -346,6 +354,9 @@ func (f fakeTofu) Run(_ context.Context, cmd tfrun.Command) ([]byte, []byte, err
 	case "init":
 		return nil, nil, nil
 	case "output":
+		if g.targetOutputs != "" {
+			return []byte(g.targetOutputs), nil, nil
+		}
 		if g.applied == "" {
 			return []byte(`{}`), nil, nil
 		}
@@ -738,5 +749,40 @@ func TestCloudRunWithoutAStackIdentityIsRefused(t *testing.T) {
 	_, err := cloudRunIdentity(&stackWork{name: "notes", stack: chart.Stack{Target: "prod"}})
 	if err == nil || !strings.Contains(err.Error(), "no stack identity") || !strings.Contains(err.Error(), "default service account") {
 		t.Errorf("err %v", err)
+	}
+}
+
+// Direct VPC egress joins the target's network as cloud apply recorded it.
+// On a target without a cluster that cloud apply has not applied there is
+// none, and the stack is refused rather than given a network guessed from
+// the file.
+func TestCloudRunReadsTheTargetsNetwork(t *testing.T) {
+	read := cloudRunNetwork
+	g := newFakeGoogle(t)
+	oldLook := toolLook
+	t.Cleanup(func() { toolLook = oldLook })
+	toolLook = func(name string) (string, error) { return "/fake/" + name, nil }
+	clusterReads.Clear()
+	t.Cleanup(clusterReads.Clear)
+	file := filepath.Join(t.TempDir(), manifest.FileName)
+	if err := os.WriteFile(file, []byte("version: 2\ninstallation: acme\ntargets:\n  prod: {cloud: gcp, account: acme-prod, location: us-central1}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m, err := manifest.Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &stackWork{m: m, file: file, name: "notes", stack: chart.Stack{Target: "prod"}}
+
+	_, _, err = read(t.Context(), w)
+	if err == nil || !strings.Contains(err.Error(), "no network recorded for Cloud Run's Direct VPC egress. Run differently cloud apply for target prod first") {
+		t.Fatalf("a target never applied: %v", err)
+	}
+
+	g.bucket = true
+	g.targetOutputs = `{"network":{"value":{"network":"projects/acme-prod/global/networks/differently","subnetwork":"projects/acme-prod/regions/us-central1/subnetworks/differently","region":"us-central1"}}}`
+	network, subnet, err := read(t.Context(), w)
+	if err != nil || network != "projects/acme-prod/global/networks/differently" || subnet != "projects/acme-prod/regions/us-central1/subnetworks/differently" {
+		t.Errorf("network %q, subnet %q, %v", network, subnet, err)
 	}
 }

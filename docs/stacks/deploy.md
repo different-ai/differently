@@ -963,7 +963,7 @@ What each rendered object becomes:
 
 | In the chart | On Cloud Run |
 |---|---|
-| Deployment | A Cloud Run service running as the stack's identity, with Direct VPC egress into the target's subnet for all its traffic. One an Ingress reaches takes requests from the stack's load balancer only; every other takes internal requests only. Neither checks a token: the stack's services call each other as they do in a cluster. |
+| Deployment | A Cloud Run service running as the stack's identity, with Direct VPC egress into the target's subnet for all its traffic: the subnetwork `differently cloud apply` recorded for the target, with or without a cluster ([the network](platforms.md#the-network)). A target without a cluster that it has not applied has none, and the stack is refused until it does. One an Ingress reaches takes requests from the stack's load balancer only; every other takes internal requests only. Neither checks a token: the stack's services call each other as they do in a cluster. |
 | `replicas`, a HorizontalPodAutoscaler | Minimum and maximum instances: the replicas, or the autoscaler's minimum and maximum. Cloud Run scales on requests and on CPU near 60%, which no setting changes, so diff notes another CPU target. |
 | A value that names a Service | The Cloud Run service's address, `https://NAME-PROJECTNUMBER.REGION.run.app`. |
 | The Ingresses | One external Application Load Balancer: one URL map routing every host through a serverless network endpoint group per service, and one Google-managed certificate for every host. A wildcard host, a route with no host and more than 100 hosts are refused. |

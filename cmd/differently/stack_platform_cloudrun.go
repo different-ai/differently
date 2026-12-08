@@ -418,7 +418,9 @@ func cloudRunIdentity(w *stackWork) (string, error) {
 }
 
 // cloudRunNetwork is the network and subnet Direct VPC egress uses: the
-// target's, as the needs read it.
+// target's, as the needs read it. A target without a cluster that cloud
+// apply has not applied has no network yet, and the stack is refused:
+// nothing here guesses one from the file.
 var cloudRunNetwork = func(ctx context.Context, w *stackWork) (network, subnet string, err error) {
 	f, err := infraFromManifest(w.m)
 	if err != nil {
@@ -428,12 +430,13 @@ var cloudRunNetwork = func(ctx context.Context, w *stackWork) (network, subnet s
 		if t.Name != w.stack.Target {
 			continue
 		}
-		n, _, err := clusterNetwork(ctx, f, t, w.file)
+		has, _ := targetHasCluster(ctx, w.m, t.Name)
+		n, _, err := targetNetwork(ctx, f, t, w.file, has)
 		if err != nil {
 			return "", "", err
 		}
-		if n.ID == "" || len(n.PrivateSubnets) == 0 {
-			return "", "", fmt.Errorf("target %s has no network recorded for Direct VPC egress: run differently cloud apply", t.Name)
+		if n.ID == "" || len(n.PrivateSubnets) == 0 || n.PrivateSubnets[0] == "" {
+			return "", "", fmt.Errorf("target %s has no network recorded for Cloud Run's Direct VPC egress. Run differently cloud apply for target %s first: it creates the target's network", t.Name, t.Name)
 		}
 		return n.ID, n.PrivateSubnets[0], nil
 	}
