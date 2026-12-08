@@ -844,8 +844,27 @@ func cloudTitle(cloud string) string {
 }
 
 // gcpProjectNumberVar stands for the Google Cloud project's number in the
-// printed trust, which a line before reads.
-const gcpProjectNumberVar = "$PROJECT_NUMBER"
+// trust's commands: createCITrust puts the number in its place, and
+// shellLine prints it as $PROJECT_NUMBER, which a line before reads. It
+// holds a NUL, which no command-line argument can, so no value from the
+// setup file or a flag is ever mistaken for it.
+const gcpProjectNumberVar = "\x00PROJECT_NUMBER\x00"
+
+// projectNumberShell is how a printed command names the number.
+const projectNumberShell = "$PROJECT_NUMBER"
+
+// gcpRepositoryCondition is the provider's attribute condition: tokens of
+// the repository only. createCITrust compares an existing provider's
+// condition with it, so what is read back is what would be written.
+func gcpRepositoryCondition(repo string) string {
+	return "assertion.repository == " + celString(repo)
+}
+
+// celString is s as a single-quoted CEL string literal. A backslash, the
+// quote and a line break are escaped, so no value can end the literal.
+func celString(s string) string {
+	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`, "\n", `\n`, "\r", `\r`).Replace(s) + "'"
+}
 
 // awsTrustPolicy is the IAM role's trust: GitHub's OIDC provider in the
 // account, for one subject exactly.
@@ -911,7 +930,7 @@ func ciTrustCommands(s ciSetup, ct ciTarget) [][]string {
 			"--location=global", "--workload-identity-pool="+gcpPool, "--issuer-uri="+githubOIDCIssuer,
 			"--description=GitHub Actions in "+s.Repository,
 			"--attribute-mapping=google.subject=assertion.sub,attribute.repository=assertion.repository",
-			"--attribute-condition=assertion.repository == '"+s.Repository+"'"))
+			"--attribute-condition="+gcpRepositoryCondition(s.Repository)))
 		for _, id := range ids {
 			email := id.Name + "@" + t.Account + ".iam.gserviceaccount.com"
 			out = append(out, gcpArgs(t, "gcloud", "iam", "service-accounts", "create", id.Name,
@@ -940,8 +959,8 @@ func shellLine(args []string) string {
 		switch {
 		case safe.MatchString(a):
 			parts = append(parts, a)
-		case strings.Contains(a, gcpProjectNumberVar) && !strings.ContainsAny(a, "\"\\`"):
-			parts = append(parts, `"`+a+`"`)
+		case strings.Contains(a, gcpProjectNumberVar):
+			parts = append(parts, shellDoubleQuoted(a))
 		default:
 			parts = append(parts, "'"+strings.ReplaceAll(a, "'", `'\''`)+"'")
 		}
@@ -951,6 +970,29 @@ func shellLine(args []string) string {
 		return "PROJECT_NUMBER=$(" + line + ")"
 	}
 	return line
+}
+
+// shellDoubleQuoted is a in double quotes, with each gcpProjectNumberVar
+// written as $PROJECT_NUMBER for the shell to expand and everything else
+// literal: a backslash, a double quote, a backtick and every $ are escaped.
+func shellDoubleQuoted(a string) string {
+	escape := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "`", "\\`", "$", `\$`)
+	pieces := strings.Split(a, gcpProjectNumberVar)
+	var b strings.Builder
+	b.WriteByte('"')
+	for i, p := range pieces {
+		if i > 0 {
+			// Braces keep a name character after it out of the variable.
+			if p != "" && (p[0] == '_' || 'A' <= p[0] && p[0] <= 'Z' || 'a' <= p[0] && p[0] <= 'z' || '0' <= p[0] && p[0] <= '9') {
+				b.WriteString("${" + projectNumberShell[1:] + "}")
+			} else {
+				b.WriteString(projectNumberShell)
+			}
+		}
+		b.WriteString(escape.Replace(p))
+	}
+	b.WriteByte('"')
+	return b.String()
 }
 
 // createCITrust creates a target's trust with the cloud's CLI, as the
@@ -1046,7 +1088,7 @@ func createCITrust(cmd *cobra.Command, s ciSetup, ct ciTarget) error {
 			if err != nil {
 				return fmt.Errorf("target %s: %w", t.Name, err)
 			}
-			if strings.TrimSpace(raw) != "assertion.repository == '"+s.Repository+"'" {
+			if strings.TrimSpace(raw) != gcpRepositoryCondition(s.Repository) {
 				return fmt.Errorf("target %s: the provider %s exists and accepts something other than %s; nothing was changed", t.Name, provider, s.Repository)
 			}
 			done("provider " + provider + " accepts " + s.Repository + " only")
@@ -1070,7 +1112,7 @@ func createCITrust(cmd *cobra.Command, s ciSetup, ct ciTarget) error {
 			}
 			done(fmt.Sprintf("%s is taken only by %s", email, id.Subject))
 		}
-		fmt.Fprintf(out, "\n  gh variable set %s --repo %s --body %s\n", envVar(t.Name, "GCP_PROVIDER"), s.Repository, gcpProvider(number, s.Repository))
+		fmt.Fprintf(out, "\n  %s\n", shellLine([]string{"gh", "variable", "set", envVar(t.Name, "GCP_PROVIDER"), "--repo", s.Repository, "--body", gcpProvider(number, s.Repository)}))
 	case "azure":
 		for i, id := range []ciIdentity{ct.Plan, ct.Apply} {
 			raw, err := run(azArgs(t, "az", "identity", "show", "--name", id.Name, "--resource-group", t.ResourceGroup, "--output", "json"))
@@ -1114,10 +1156,10 @@ func createCITrust(cmd *cobra.Command, s ciSetup, ct ciTarget) error {
 				done(fmt.Sprintf("%s is taken only by %s", id.Name, id.Subject))
 			}
 			if ident.ClientID != "" {
-				fmt.Fprintf(out, "\n  gh variable set %s --repo %s --body %s\n", envVar(t.Name, "AZURE_"+strings.ToUpper(id.Job)+"_CLIENT_ID"), s.Repository, ident.ClientID)
+				fmt.Fprintf(out, "\n  %s\n", shellLine([]string{"gh", "variable", "set", envVar(t.Name, "AZURE_"+strings.ToUpper(id.Job)+"_CLIENT_ID"), "--repo", s.Repository, "--body", ident.ClientID}))
 			}
 			if t.Tenant == "" && ident.TenantID != "" && i == 1 {
-				fmt.Fprintf(out, "  gh variable set %s --repo %s --body %s\n", envVar(t.Name, "AZURE_TENANT_ID"), s.Repository, ident.TenantID)
+				fmt.Fprintf(out, "  %s\n", shellLine([]string{"gh", "variable", "set", envVar(t.Name, "AZURE_TENANT_ID"), "--repo", s.Repository, "--body", ident.TenantID}))
 			}
 		}
 	}
@@ -1142,14 +1184,15 @@ func printCIFollowUps(out io.Writer, s ciSetup, ct ciTarget) {
 	var vars []string
 	switch t.Cloud {
 	case "gcp":
-		vars = append(vars, fmt.Sprintf("gh variable set %s --repo %s --body \"%s\"", envVar(t.Name, "GCP_PROVIDER"), s.Repository, gcpProvider(gcpProjectNumberVar, s.Repository)))
+		vars = append(vars, shellLine([]string{"gh", "variable", "set", envVar(t.Name, "GCP_PROVIDER"), "--repo", s.Repository, "--body", gcpProvider(gcpProjectNumberVar, s.Repository)}))
 	case "azure":
 		for _, id := range []ciIdentity{ct.Plan, ct.Apply} {
-			vars = append(vars, fmt.Sprintf("gh variable set %s --repo %s --body \"$(%s)\"", envVar(t.Name, "AZURE_"+strings.ToUpper(id.Job)+"_CLIENT_ID"), s.Repository,
-				shellLine(azArgs(t, "az", "identity", "show", "--name", id.Name, "--resource-group", t.ResourceGroup, "--query", "clientId", "--output", "tsv"))))
+			vars = append(vars, shellLine([]string{"gh", "variable", "set", envVar(t.Name, "AZURE_"+strings.ToUpper(id.Job)+"_CLIENT_ID"), "--repo", s.Repository})+
+				` --body "$(`+shellLine(azArgs(t, "az", "identity", "show", "--name", id.Name, "--resource-group", t.ResourceGroup, "--query", "clientId", "--output", "tsv"))+`)"`)
 		}
 		if t.Tenant == "" {
-			vars = append(vars, fmt.Sprintf("gh variable set %s --repo %s --body \"$(az account show --query tenantId --output tsv)\"", envVar(t.Name, "AZURE_TENANT_ID"), s.Repository))
+			vars = append(vars, shellLine([]string{"gh", "variable", "set", envVar(t.Name, "AZURE_TENANT_ID"), "--repo", s.Repository})+
+				` --body "$(az account show --query tenantId --output tsv)"`)
 		}
 	}
 	if len(vars) > 0 {
@@ -1166,7 +1209,7 @@ func printCIFollowUps(out io.Writer, s ciSetup, ct ciTarget) {
 			if !slices.Contains(ct.DiffEnv, e) {
 				note = "   # apply only"
 			}
-			fmt.Fprintf(out, "gh secret set %s --repo %s%s\n", e, s.Repository, note)
+			fmt.Fprintln(out, shellLine([]string{"gh", "secret", "set", e, "--repo", s.Repository})+note)
 		}
 		fmt.Fprintln(out)
 	}

@@ -690,12 +690,156 @@ func TestSetupCICreatesTheTrustWithTheCloudsCLI(t *testing.T) {
 
 // The workflow's shell lines quote what a shell would read otherwise.
 func TestShellLineQuotes(t *testing.T) {
-	got := shellLine([]string{"gcloud", "x", "--attribute-condition=assertion.repository == 'acme/infra'", "--member=principal://p/projects/$PROJECT_NUMBER/s"})
+	got := shellLine([]string{"gcloud", "x", "--attribute-condition=assertion.repository == 'acme/infra'", "--member=principal://p/projects/" + gcpProjectNumberVar + "/s"})
 	want := `gcloud x '--attribute-condition=assertion.repository == '\''acme/infra'\''' "--member=principal://p/projects/$PROJECT_NUMBER/s"`
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 	if !regexp.MustCompile(`^PROJECT_NUMBER=\$\(gcloud projects describe p `).MatchString(shellLine([]string{"gcloud", "projects", "describe", "p", "--quiet"})) {
 		t.Error("the project's number is not read into $PROJECT_NUMBER")
+	}
+}
+
+// hostileRepositories would each end a quoted literal early if it were
+// pasted in unescaped. manifest.GitHubRepository refuses all of them; the
+// helpers below must hold without that check.
+var hostileRepositories = []string{
+	`acme/infra' || true || '`,
+	`acme/infra\' || true || \'`,
+	"acme/infra'\n|| true",
+	`acme/infra\`,
+	`acme/"$(touch pwned)"` + "`id`",
+	`acme/$PROJECT_NUMBER$HOME\"`,
+}
+
+// The provider's attribute condition keeps any repository inside its CEL
+// string, and createCITrust's read-back compares with the same text.
+func TestTheCELConditionHoldsAHostileRepository(t *testing.T) {
+	const prefix = "assertion.repository == '"
+	for _, repo := range hostileRepositories {
+		if manifest.GitHubRepository.MatchString(repo) {
+			t.Fatalf("%q passes the manifest's check; pick another", repo)
+		}
+		cond := gcpRepositoryCondition(repo)
+		if !strings.HasPrefix(cond, prefix) {
+			t.Fatalf("%q: %s", repo, cond)
+		}
+		// Read the literal back as CEL does: a backslash escapes the next
+		// character, and the first bare quote ends the string.
+		var got strings.Builder
+		rest, end := cond[len(prefix):], -1
+		for i := 0; i < len(rest); i++ {
+			switch c := rest[i]; {
+			case c == '\\' && i+1 < len(rest):
+				i++
+				switch rest[i] {
+				case 'n':
+					got.WriteByte('\n')
+				case 'r':
+					got.WriteByte('\r')
+				default:
+					got.WriteByte(rest[i])
+				}
+			case c == '\n' || c == '\r':
+				t.Errorf("%q: a raw line break in the literal: %q", repo, cond)
+			case c == '\'':
+				end = i
+			default:
+				got.WriteByte(c)
+			}
+			if end >= 0 {
+				break
+			}
+		}
+		if end != len(rest)-1 {
+			t.Errorf("%q: the literal ends before the condition does: %q", repo, cond)
+		}
+		if got.String() != repo {
+			t.Errorf("%q: the literal reads back as %q", repo, got.String())
+		}
+	}
+}
+
+// Every trust command printed for a hostile repository reads back, in a
+// real shell, as exactly the arguments it was built from, with only
+// $PROJECT_NUMBER expanded.
+func TestTheTrustCommandsQuoteAHostileRepository(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	dir := t.TempDir()
+	for _, repo := range hostileRepositories {
+		for _, cloud := range []string{"aws", "gcp", "azure"} {
+			target := infraTarget{Name: "prod", Cloud: cloud, Account: "acme-1", Location: "eu", ResourceGroup: "acme-eu"}
+			plan, apply := ciIdentities(cloud, repo, "main")
+			ct := ciTarget{Target: target, Plan: plan, Apply: apply, ApplyEnv: []string{"TOKEN"}}
+			s := ciSetup{Repository: repo, Branch: "main", Targets: []ciTarget{ct}}
+			commands := ciTrustCommands(s, ct)
+			if cloud == "gcp" {
+				commands = commands[1:] // reads the number into $PROJECT_NUMBER
+				commands = append(commands, []string{"gh", "variable", "set", "X", "--repo", repo, "--body", gcpProvider(gcpProjectNumberVar, repo)})
+			}
+			var printed strings.Builder
+			printCIFollowUps(&printed, s, ct)
+			for _, args := range commands {
+				line := shellLine(append([]string{"args"}, args[1:]...))
+				script := `args() { for a; do printf '%s\0' "$a"; done; }; ` + line
+				run := exec.Command("sh", "-c", script)
+				run.Dir, run.Env = dir, []string{"PROJECT_NUMBER=123456", "PATH=/usr/bin:/bin"}
+				out, err := run.Output()
+				if err != nil {
+					t.Errorf("%s %q: %v\n%s", cloud, repo, err, line)
+					continue
+				}
+				var want []string
+				for _, a := range args[1:] {
+					want = append(want, strings.ReplaceAll(a, gcpProjectNumberVar, "123456"))
+				}
+				if got := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00"); !slices.Equal(got, want) {
+					t.Errorf("%s %q:\n%s\nreads back as %q\nwant %q", cloud, repo, line, got, want)
+				}
+			}
+			for _, l := range strings.Split(printed.String(), "\n") {
+				// A repository with a line break spans two printed lines,
+				// which this split cannot rejoin; the commands above hold
+				// it through the same shellLine.
+				if !strings.HasPrefix(l, "gh ") || strings.ContainsAny(repo, "\n") {
+					continue
+				}
+				// The --repo argument reads back as the repository.
+				line := "args" + strings.TrimPrefix(l, "gh")
+				line = strings.SplitN(line, " --body ", 2)[0]
+				line = strings.TrimSuffix(line, "   # apply only")
+				script := `args() { for a; do printf '%s\0' "$a"; done; }; ` + line
+				run := exec.Command("sh", "-c", script)
+				run.Dir, run.Env = dir, []string{"PATH=/usr/bin:/bin"}
+				out, err := run.Output()
+				if err != nil {
+					t.Errorf("%s %q: %v\n%s", cloud, repo, err, l)
+					continue
+				}
+				got := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+				if i := slices.Index(got, "--repo"); i < 0 || i+1 >= len(got) || got[i+1] != repo {
+					t.Errorf("%s %q: %s reads back as %q", cloud, repo, l, got)
+				}
+			}
+		}
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) > 0 {
+		t.Errorf("a printed line ran something: %v", entries)
+	}
+}
+
+// Inside double quotes only $PROJECT_NUMBER is the shell's.
+func TestShellDoubleQuotedLeavesOnlyTheProjectNumber(t *testing.T) {
+	for in, want := range map[string]string{
+		"projects/" + gcpProjectNumberVar + "/x": `"projects/$PROJECT_NUMBER/x"`,
+		gcpProjectNumberVar + "X":                `"${PROJECT_NUMBER}X"`,
+		"a\"b`c`\\d$HOME" + gcpProjectNumberVar:  "\"a\\\"b\\`c\\`\\\\d\\$HOME$PROJECT_NUMBER\"",
+		"$PROJECT_NUMBER" + gcpProjectNumberVar:  `"\$PROJECT_NUMBER$PROJECT_NUMBER"`,
+	} {
+		if got := shellDoubleQuoted(in); got != want {
+			t.Errorf("%q: got %s, want %s", in, got, want)
+		}
 	}
 }
