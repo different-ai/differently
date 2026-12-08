@@ -203,6 +203,9 @@ type PortableMount struct {
 	// Source is "PersistentVolumeClaim NAME", "ConfigMap NAME", "Secret
 	// NAME", "emptyDir", "hostPath /path" and the like.
 	Source string `json:"source"`
+	// SubPath is the one file or folder of the volume mounted at Path, ""
+	// for the whole volume.
+	SubPath string `json:"subPath,omitempty"`
 	// Files are the files a Secret or ConfigMap puts there: each key and
 	// the full path of its file. Empty means every key of it, each a file
 	// named after the key under Path. A platform without Kubernetes puts
@@ -527,7 +530,7 @@ func (b *builder) object(o object) PortableObject {
 			data.Keys = append(data.Keys, k)
 		}
 		data.ReadBy = b.readers("configMap", o.Name)
-		po.Data, po.On = data, b.dataFit(data)
+		po.Data, po.On = data, b.dataFit("ConfigMap", data)
 	case "Secret":
 		po.Role = RoleSecret
 		switch asString(o.raw["type"]) {
@@ -538,7 +541,7 @@ func (b *builder) object(o object) PortableObject {
 			return po
 		}
 		data := &PortableData{Keys: secretKeys(o), ReadBy: b.readers("secret", o.Name)}
-		po.Data, po.On = data, b.dataFit(data)
+		po.Data, po.On = data, b.dataFit("Secret", data)
 	case "PersistentVolumeClaim":
 		po.Role = RoleVolume
 		v := &PortableVolume{AccessModes: asStrings(spec["accessModes"]), Size: asString(asMap(asMap(spec["resources"])["requests"])["storage"]),
@@ -599,9 +602,20 @@ func (b *builder) given() {
 							}
 						}
 					}
+					// The keys it mounts as files, where the volume names them.
+					for _, v := range other.PodVolumes {
+						if v.Kind != "secret" || v.Ref != name {
+							continue
+						}
+						for _, it := range v.Items {
+							if !contains(data.Keys, it.Key) {
+								data.Keys = append(data.Keys, it.Key)
+							}
+						}
+					}
 				}
 				sort.Strings(data.Keys)
-				b.p.Objects = append(b.p.Objects, PortableObject{Kind: "Secret", Name: name, Role: RoleSecret, Data: data, On: b.dataFit(data)})
+				b.p.Objects = append(b.p.Objects, PortableObject{Kind: "Secret", Name: name, Role: RoleSecret, Data: data, On: b.dataFit("Secret", data)})
 			}
 		}
 		for _, name := range w.PullSecrets {
@@ -715,7 +729,7 @@ func (b *builder) workload(w *workload) *PortableWorkload {
 				pc.EnvFrom = append(pc.EnvFrom, "ConfigMap "+s)
 			}
 			for _, m := range c.Mounts {
-				pc.Mounts = append(pc.Mounts, PortableMount{Path: m.Path, Volume: m.Volume, Source: sources[m.Volume], Files: mountFiles(m, items[m.Volume])})
+				pc.Mounts = append(pc.Mounts, PortableMount{Path: m.Path, Volume: m.Volume, Source: sources[m.Volume], SubPath: m.SubPath, Files: mountFiles(m, items[m.Volume])})
 			}
 			out = append(out, pc)
 		}
@@ -765,7 +779,9 @@ func (b *builder) workloadFit(w *workload) map[platform.Name]Fit {
 		case "configMap":
 			refuse(fmt.Sprintf("mounts ConfigMap %s as files, which a container service does not take for now: give its keys as variables", v.Ref))
 		case "secret":
-			refuse(fmt.Sprintf("mounts Secret %s as files, which a container service does not take for now: give its keys as variables", v.Ref))
+			if notYet := secretFilesNotYet(); len(notYet) > 0 {
+				refuse(fmt.Sprintf("mounts Secret %s as files, which a container service does not take for now: give its keys as variables", v.Ref), notYet...)
+			}
 		case "projected":
 			if v.Token {
 				refuse("mounts a service account token, for calling the Kubernetes API")
@@ -845,13 +861,38 @@ func (b *builder) addressFit(name string, a *PortableAddress) map[platform.Name]
 	return on
 }
 
-func (b *builder) dataFit(d *PortableData) map[platform.Name]Fit {
+// dataFit is where a Secret or a ConfigMap (kind) runs: read as files, a
+// ConfigMap keeps a chart on a cluster, and a Secret keeps it off the
+// container services that do not put its files in place yet.
+func (b *builder) dataFit(kind string, d *PortableData) map[platform.Name]Fit {
+	on := runs()
 	for _, r := range d.ReadBy {
-		if strings.HasSuffix(r, ", as files") {
-			return only(fmt.Sprintf("%s reads it as files, which a container service does not take for now: give its keys as variables", strings.TrimSuffix(r, ", as files")))
+		if !strings.HasSuffix(r, ", as files") {
+			continue
+		}
+		why := fmt.Sprintf("%s reads it as files, which a container service does not take for now: give its keys as variables", strings.TrimSuffix(r, ", as files"))
+		if kind != "Secret" {
+			return only(why)
+		}
+		for _, n := range secretFilesNotYet() {
+			on[n] = Fit{Why: why}
+		}
+		return on
+	}
+	return on
+}
+
+// secretFilesNotYet are the container services that do not put a Secret
+// mounted as files in place yet. ECS writes the files into a task volume,
+// from the stack's secret, before the containers start.
+func secretFilesNotYet() []platform.Name {
+	var out []platform.Name
+	for _, n := range containerPlatforms() {
+		if n != platform.ECS {
+			out = append(out, n)
 		}
 	}
-	return runs()
+	return out
 }
 
 func (b *builder) volumeFit(v *PortableVolume) map[platform.Name]Fit {

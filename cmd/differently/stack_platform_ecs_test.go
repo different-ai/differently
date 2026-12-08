@@ -743,6 +743,20 @@ func TestECSAFailedMigrationLeavesTheOldVersionServing(t *testing.T) {
 	if r.Status != "failed" || r.Version != "1.4.2" || r.Attempt != "1.5.0" || servingWords(r.Serving) != servingWords(before) {
 		t.Errorf("the record after a failed migration: %+v", r)
 	}
+
+	// A migration whose container never started, because a container
+	// before it (the one that puts a mounted Secret's files in place) did
+	// not end well, has failed too, and says so.
+	f.events, f.migration = nil, "None"
+	_, _, err = runCLI(t, "", "apply", "-f", file)
+	if err == nil || !strings.Contains(err.Error(), "the migration's container migrate never started: a container before it in the task did not end well") {
+		t.Fatalf("want the migration that never started, got %v", err)
+	}
+	for _, e := range f.events {
+		if e == "wait for services" {
+			t.Errorf("the rollout went on after a migration that never started: %v", f.events)
+		}
+	}
 	out := mustCLI(t, "diff", "-f", file)
 	if !strings.Contains(out, "last update: to 1.5.0, failed; 1.4.2 is still running") {
 		t.Errorf("diff after a failed update:\n%s", out)

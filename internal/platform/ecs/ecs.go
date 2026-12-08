@@ -324,7 +324,10 @@ type taskDef struct {
 	Workload   string
 	containers []containerDef
 	volumes    []string
-	pull       bool
+	// files are the Secrets' files filesContainer writes: by volume, each
+	// file's path in it and its key's place in the stack's secret.
+	files map[string]map[string]string
+	pull  bool
 }
 
 func build(in Input) (*Translation, *renderer, error) {

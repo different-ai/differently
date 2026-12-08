@@ -7,11 +7,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/different-ai/differently/internal/chart"
+	"github.com/different-ai/differently/internal/platform"
 	"github.com/different-ai/differently/internal/tfrun"
 )
 
@@ -504,5 +506,200 @@ func TestLongerServiceNamesBecomeTheirServiceConnectName(t *testing.T) {
 		if got := r.shortNames(in); got != want {
 			t.Errorf("%q: got %q, want %q", in, got, want)
 		}
+	}
+}
+
+// secretFilesChart mounts a Secret as files the way OpenWork's chart mounts
+// its certificate authorities (customCa): one key at a path of its own in a
+// folder, read-only, in a Deployment and in the migration. A second volume
+// mounts every key of the Secret, and an init container reads the files too.
+const secretFilesChart = `
+apiVersion: v1
+kind: Service
+metadata: {name: api}
+spec: {selector: {app: api}, ports: [{port: 80, targetPort: 8788}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: api}
+spec:
+  selector: {matchLabels: {app: api}}
+  template:
+    metadata: {labels: {app: api}}
+    spec:
+      initContainers:
+        - name: wait
+          image: example.com/api:1
+          command: [/app/wait-for-database]
+          volumeMounts: [{name: custom-ca, mountPath: /etc/openwork/custom-ca, readOnly: true}]
+      containers:
+        - name: api
+          image: example.com/api:1
+          ports: [{containerPort: 8788}]
+          env:
+            - {name: NODE_EXTRA_CA_CERTS, value: /etc/openwork/custom-ca/ca-bundle.pem}
+            - {name: TOKEN, valueFrom: {secretKeyRef: {name: openwork, key: TOKEN}}}
+          volumeMounts:
+            - {name: custom-ca, mountPath: /etc/openwork/custom-ca, readOnly: true}
+            - {name: all, mountPath: /etc/openwork/all/}
+      volumes:
+        - name: custom-ca
+          secret: {secretName: openwork, items: [{key: CA_CERTIFICATE, path: ca-bundle.pem}, {key: CA_CERTIFICATE, path: "it's/ca.pem"}]}
+        - name: all
+          secret: {secretName: openwork}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate
+  annotations: {helm.sh/hook: "pre-install,pre-upgrade"}
+spec:
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: migrate
+          image: example.com/api:1
+          env: [{name: NODE_EXTRA_CA_CERTS, value: /etc/openwork/custom-ca/ca-bundle.pem}]
+          volumeMounts: [{name: custom-ca, mountPath: /etc/openwork/custom-ca, readOnly: true}]
+      volumes:
+        - name: custom-ca
+          secret: {secretName: openwork, items: [{key: CA_CERTIFICATE, path: ca-bundle.pem}]}
+`
+
+func secretFilesInput(t *testing.T, manifests string) Input {
+	t.Helper()
+	p, err := chart.PortableOf([]byte(manifests), "check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fit := p.Fit(platform.ECS); !fit.Runs {
+		t.Fatalf("a Secret mounted as files runs on ECS: %v", fit.Reasons)
+	}
+	in := input(p)
+	in.Secrets = map[string][]string{"openwork": {"CA_CERTIFICATE", "TOKEN"}}
+	return in
+}
+
+// Fargate mounts no secret as a file, so a container that starts first
+// writes each mounted key from the stack's secret into a task volume, and
+// every other container waits for it to end well and mounts the volume
+// read-only where the chart mounts the Secret. No value is in the
+// configuration: the keys reach the container as variables when the task
+// starts.
+func TestASecretMountedAsFilesIsWrittenBeforeTheContainersStart(t *testing.T) {
+	in := secretFilesInput(t, secretFilesChart)
+	tr, err := Translate(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, _, err := Render(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeGolden(t, "secret-files", files)
+	if tr.Migration == nil || len(tr.Services) != 1 {
+		t.Fatalf("want the service and the migration, got %+v", tr)
+	}
+	tasks := map[string]*taskDef{}
+	_, r, err := build(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k, td := range r.tasks {
+		tasks[k] = td
+	}
+	api, migrate := tasks[tr.Services[0].Task.Key], tasks["migrate"]
+	if api == nil || migrate == nil {
+		t.Fatalf("tasks %v", tasks)
+	}
+	byName := func(td *taskDef) map[string]containerDef {
+		out := map[string]containerDef{}
+		for _, c := range td.containers {
+			out[c.name] = c
+		}
+		return out
+	}
+	c := byName(api)
+	files0 := api.containers[0]
+	if files0.name != filesContainer || !files0.init || files0.image != filesImage {
+		t.Fatalf("the files container comes first, an init container on busybox by digest: %+v", files0)
+	}
+	if !reflect.DeepEqual(files0.secrets, map[string]string{
+		"DIFFERENTLY_FILE_0": "openwork/CA_CERTIFICATE", "DIFFERENTLY_FILE_1": "openwork/TOKEN",
+		"DIFFERENTLY_FILE_2": "openwork/CA_CERTIFICATE", "DIFFERENTLY_FILE_3": "openwork/CA_CERTIFICATE",
+	}) || len(files0.env) != 0 {
+		t.Errorf("each file's key reaches it from the stack's secret: %v %v", files0.secrets, files0.env)
+	}
+	script := strings.Join(files0.args, "")
+	for _, want := range []string{
+		"set -eu\numask 022\n",
+		`printf '%s' "$DIFFERENTLY_FILE_0" > '/differently/files/secret-all/CA_CERTIFICATE'`,
+		`printf '%s' "$DIFFERENTLY_FILE_1" > '/differently/files/secret-all/TOKEN'`,
+		`printf '%s' "$DIFFERENTLY_FILE_2" > '/differently/files/secret-custom-ca/ca-bundle.pem'`,
+		`mkdir -p '/differently/files/secret-custom-ca/it'\''s'`,
+		`printf '%s' "$DIFFERENTLY_FILE_3" > '/differently/files/secret-custom-ca/it'\''s/ca.pem'`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("script wants %q:\n%s", want, script)
+		}
+	}
+	if !reflect.DeepEqual(files0.mounts, []mountPoint{{volume: "secret-all", path: "/differently/files/secret-all"}, {volume: "secret-custom-ca", path: "/differently/files/secret-custom-ca"}}) {
+		t.Errorf("it writes each volume: %+v", files0.mounts)
+	}
+	if !reflect.DeepEqual(c["wait"].after, []string{filesContainer}) || !reflect.DeepEqual(c["api"].after, []string{"wait"}) {
+		t.Errorf("the chart's init container waits for the files, and the application for it: wait %v, api %v", c["wait"].after, c["api"].after)
+	}
+	if !reflect.DeepEqual(c["api"].mounts, []mountPoint{{volume: "secret-custom-ca", path: "/etc/openwork/custom-ca", readOnly: true}, {volume: "secret-all", path: "/etc/openwork/all/", readOnly: true}}) {
+		t.Errorf("the application mounts the volumes read-only where the chart does: %+v", c["api"].mounts)
+	}
+	m := byName(migrate)
+	if !reflect.DeepEqual(m["migrate"].after, []string{filesContainer}) || migrate.containers[0].name != filesContainer || migrate.Container != "migrate" {
+		t.Errorf("the migration waits for its files too, and its own container is the one whose exit counts: %+v", migrate)
+	}
+	main := string(files[tfrun.MainFile])
+	for _, want := range []string{
+		`essential\s+= false\s+image\s+= "` + regexp.QuoteMeta(filesImage) + `"`,
+		`name\s+= "DIFFERENTLY_FILE_0"\s+valueFrom = "\$\{aws_secretsmanager_secret.stack.arn\}:openwork/CA_CERTIFICATE::"`,
+		`condition\s+= "SUCCESS"\s+containerName = "differently-files"`,
+		`containerPath = "/etc/openwork/custom-ca"\s+readOnly\s+= true\s+sourceVolume\s+= "secret-custom-ca"`,
+		`volume \{\s+name = "secret-custom-ca"\s+\}`,
+	} {
+		if !regexp.MustCompile(want).MatchString(main) {
+			t.Errorf("main.tf wants %s", want)
+		}
+	}
+	if strings.Contains(main, "aws_secretsmanager_secret_version") {
+		t.Error("the configuration must hold no secret value")
+	}
+}
+
+// What ECS cannot put in place is refused with the reason: one file
+// alone (subPath), a Secret that is not the stack's, a key the stack's
+// Secret does not have, and a container with the files container's name.
+func TestSecretFilesECSCannotPutInPlaceAreRefused(t *testing.T) {
+	for _, c := range []struct{ name, from, to, says string }{
+		{"subPath", "{name: custom-ca, mountPath: /etc/openwork/custom-ca, readOnly: true}", "{name: custom-ca, mountPath: /etc/ssl/certs/ca.pem, subPath: ca-bundle.pem}",
+			"mounts ca-bundle.pem of Secret openwork alone at /etc/ssl/certs/ca.pem (subPath), and a task volume on ECS is a folder"},
+		{"not the stack's", "secret: {secretName: openwork}", "secret: {secretName: other}", "mounts Secret other at /etc/openwork/all/, which is not one of the stack's"},
+		{"missing key", "{key: CA_CERTIFICATE, path: ca-bundle.pem}, {key: CA_CERTIFICATE", "{key: CA_CERTIFICATE, path: ca-bundle.pem}, {key: MISSING", "mounts key MISSING of Secret openwork, which the stack's Secret does not have"},
+		{"name taken", "- name: wait", "- name: differently-files", "container differently-files has the name of the container that puts its Secret's files in place"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			manifests := strings.Replace(secretFilesChart, c.from, c.to, 1)
+			if manifests == secretFilesChart {
+				t.Fatalf("%q is not in the chart", c.from)
+			}
+			p, err := chart.PortableOf([]byte(manifests), "check")
+			if err != nil {
+				t.Fatal(err)
+			}
+			in := input(p)
+			in.Secrets = map[string][]string{"openwork": {"CA_CERTIFICATE", "TOKEN"}}
+			_, err = Translate(in)
+			if err == nil || !strings.Contains(err.Error(), c.says) {
+				t.Fatalf("want a refusal saying %q, got %v", c.says, err)
+			}
+		})
 	}
 }

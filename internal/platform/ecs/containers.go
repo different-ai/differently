@@ -2,6 +2,7 @@ package ecs
 
 import (
 	"fmt"
+	"path"
 	"regexp"
 	"sort"
 	"strconv"
@@ -22,7 +23,7 @@ type containerDef struct {
 	env     map[string]string
 	secrets map[string]string // variable → "SECRET/KEY"
 	checks  []chart.PortableProbe
-	mounts  []chart.PortableMount
+	mounts  []mountPoint
 	// connect are the Service Connect names on its ports.
 	connect []connectName
 	// public says a load balancer sends to it.
@@ -30,6 +31,24 @@ type containerDef struct {
 	// after are the init containers that must end well before it starts.
 	after []string
 }
+
+// mountPoint is one of the task's volumes in a container.
+type mountPoint struct {
+	volume, path string
+	readOnly     bool
+}
+
+// filesContainer is the container that puts the Secrets a task mounts as
+// files in place: it starts first, writes each key it is given from the
+// stack's secret into the task volume of its mount, and ends. Fargate
+// mounts no secret as a file, so this is how ECS takes one. Its image is
+// busybox from Amazon ECR Public, by digest, for amd64 and arm64.
+const (
+	filesContainer = "differently-files"
+	filesImage     = "public.ecr.aws/docker/library/busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec"
+	// filesRoot is where it mounts each volume it writes.
+	filesRoot = "/differently/files/"
+)
 
 type connectName struct {
 	name                string
@@ -62,7 +81,7 @@ func (r *renderer) task(key string, o chart.PortableObject, what string) (Task, 
 	var inits []string
 	add := func(pc chart.PortableContainer, init bool) {
 		c := containerDef{name: pc.Name, init: init, image: pc.Image, command: pc.Command, args: pc.Args, ports: pc.Ports,
-			named: pc.NamedPorts, env: map[string]string{}, secrets: map[string]string{}, checks: pc.Checks, mounts: pc.Mounts}
+			named: pc.NamedPorts, env: map[string]string{}, secrets: map[string]string{}, checks: pc.Checks}
 		if digest, ok := r.in.Images[pc.Image]; ok {
 			c.image = digest
 		}
@@ -148,18 +167,37 @@ func (r *renderer) task(key string, o chart.PortableObject, what string) (Task, 
 			c.args[i] = r.shortNames(v)
 		}
 		for _, m := range pc.Mounts {
+			volume, readOnly := "", false
 			switch {
 			case strings.HasPrefix(m.Source, "PersistentVolumeClaim "):
-				if !contains(t.volumes, "data") {
-					t.volumes = append(t.volumes, "data")
-				}
+				volume = "data"
 			case m.Source == "emptyDir":
-				if !contains(t.volumes, "scratch-"+m.Volume) {
-					t.volumes = append(t.volumes, "scratch-"+m.Volume)
+				volume = "scratch-" + m.Volume
+			case strings.HasPrefix(m.Source, "Secret "):
+				// Kubernetes mounts a Secret read-only.
+				volume, readOnly = "secret-"+m.Volume, true
+				files, err := r.secretFiles(strings.TrimPrefix(m.Source, "Secret "), m)
+				if err != nil {
+					problems = append(problems, fmt.Sprintf("container %s %v", pc.Name, err))
+					continue
+				}
+				if t.files == nil {
+					t.files = map[string]map[string]string{}
+				}
+				if t.files[volume] == nil {
+					t.files[volume] = map[string]string{}
+				}
+				for file, key := range files {
+					t.files[volume][file] = key
 				}
 			default:
 				problems = append(problems, fmt.Sprintf("container %s mounts %s at %s, which ECS does not take", pc.Name, m.Source, m.Path))
+				continue
 			}
+			if !contains(t.volumes, volume) {
+				t.volumes = append(t.volumes, volume)
+			}
+			c.mounts = append(c.mounts, mountPoint{volume: volume, path: m.Path, readOnly: readOnly})
 		}
 		mc, err := milliCPU(pc.CPU)
 		if err != nil {
@@ -194,6 +232,21 @@ func (r *renderer) task(key string, o chart.PortableObject, what string) (Task, 
 	for _, c := range w.Containers {
 		add(c, false)
 	}
+	if len(t.files) > 0 {
+		for _, c := range t.containers {
+			if c.name == filesContainer {
+				problems = append(problems, fmt.Sprintf("container %s has the name of the container that puts its Secret's files in place on ECS", c.name))
+			}
+		}
+		// Every container that waits for nothing else waits for the files;
+		// the others wait for an init container that does.
+		for i := range t.containers {
+			if len(t.containers[i].after) == 0 {
+				t.containers[i].after = []string{filesContainer}
+			}
+		}
+		t.containers = append([]containerDef{t.filesContainer()}, t.containers...)
+	}
 	if len(problems) > 0 {
 		return Task{}, fmt.Errorf("%s", strings.Join(problems, "; "))
 	}
@@ -206,6 +259,72 @@ func (r *renderer) task(key string, o chart.PortableObject, what string) (Task, 
 	r.tasks[key] = t
 	r.order = append(r.order, key)
 	return t.Task, nil
+}
+
+// secretFiles are the files a Secret mounted at m puts in place: each
+// file's path under m.Path, and its key's place in the stack's secret.
+// The Secret must be one of the stack's, which Differently writes, and
+// every key it mounts one Differently writes.
+func (r *renderer) secretFiles(name string, m chart.PortableMount) (map[string]string, error) {
+	keys, ok := r.in.Secrets[name]
+	if !ok {
+		return nil, fmt.Errorf("mounts Secret %s at %s, which is not one of the stack's", name, m.Path)
+	}
+	if m.SubPath != "" {
+		return nil, fmt.Errorf("mounts %s of Secret %s alone at %s (subPath), and a task volume on ECS is a folder: mount the Secret's folder and read the file in it", m.SubPath, name, m.Path)
+	}
+	dir := strings.TrimSuffix(m.Path, "/")
+	files := m.Files
+	if len(files) == 0 {
+		for _, k := range keys {
+			files = append(files, chart.PortableFile{Key: k, Path: dir + "/" + k})
+		}
+	}
+	out := map[string]string{}
+	for _, f := range files {
+		if !contains(keys, f.Key) {
+			return nil, fmt.Errorf("mounts key %s of Secret %s, which the stack's Secret does not have", f.Key, name)
+		}
+		file, ok := strings.CutPrefix(f.Path, dir+"/")
+		if !ok || file == "" || path.Clean(file) != file || file == ".." || strings.HasPrefix(file, "../") || strings.HasPrefix(file, "/") {
+			return nil, fmt.Errorf("puts key %s of Secret %s at %s, outside %s", f.Key, name, f.Path, m.Path)
+		}
+		out[file] = secretKey(name, f.Key)
+	}
+	return out, nil
+}
+
+// filesContainer is the init container that writes the task's mounted
+// Secrets into their volumes. Each key reaches it as a variable from the
+// stack's secret, read when the task starts, so no value is in the task
+// definition, its image or Terraform's state; its script holds only
+// variable names and paths, and prints nothing.
+func (t *taskDef) filesContainer() containerDef {
+	c := containerDef{name: filesContainer, init: true, image: filesImage, env: map[string]string{}, secrets: map[string]string{}}
+	script := []string{"set -eu", "umask 022"}
+	n := 0
+	for _, volume := range sortedKeys(t.files) {
+		root := filesRoot + volume
+		c.mounts = append(c.mounts, mountPoint{volume: volume, path: root})
+		for _, file := range sortedKeys(t.files[volume]) {
+			name := fmt.Sprintf("DIFFERENTLY_FILE_%d", n)
+			n++
+			c.secrets[name] = t.files[volume][file]
+			to := root + "/" + file
+			if path.Dir(file) != "." {
+				script = append(script, "mkdir -p "+shellQuote(path.Dir(to)))
+			}
+			script = append(script, fmt.Sprintf(`printf '%%s' "$%s" > %s`, name, shellQuote(to)))
+		}
+	}
+	c.command = []string{"sh", "-c"}
+	c.args = []string{strings.Join(script, "\n")}
+	return c
+}
+
+// shellQuote is s as one word of sh.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // expansion is Kubernetes's $(NAME) in a variable, a command or its
@@ -367,11 +486,7 @@ func (r *renderer) definition(t *taskDef, c containerDef) object {
 	}
 	var mounts list
 	for _, m := range c.mounts {
-		volume := "data"
-		if m.Source == "emptyDir" {
-			volume = "scratch-" + m.Volume
-		}
-		mounts = append(mounts, object{"sourceVolume": volume, "containerPath": m.Path, "readOnly": false})
+		mounts = append(mounts, object{"sourceVolume": m.volume, "containerPath": m.path, "readOnly": m.readOnly})
 	}
 	if len(mounts) > 0 {
 		d["mountPoints"] = mounts

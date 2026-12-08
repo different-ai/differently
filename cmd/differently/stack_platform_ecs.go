@@ -1261,10 +1261,16 @@ func (pl *ecsPlace) migrate(ctx context.Context, stack, definition, container st
 	if err != nil {
 		return errors.New(infraAWSProblem(err))
 	}
-	if strings.TrimSpace(code) != "0" {
-		return fmt.Errorf("the migration exited %s; its log is in /differently/%s/%s/%s, stream %s", strings.TrimSpace(code), pl.installation, pl.target.Name, stack, container)
+	switch c := strings.TrimSpace(code); c {
+	case "0":
+		return nil
+	case "", "None":
+		// It never ran: a container it waits for, such as the one that puts
+		// a mounted Secret's files in place, did not end well.
+		return fmt.Errorf("the migration's container %s never started: a container before it in the task did not end well; their logs are in /differently/%s/%s/%s", container, pl.installation, pl.target.Name, stack)
+	default:
+		return fmt.Errorf("the migration exited %s; its log is in /differently/%s/%s/%s, stream %s", c, pl.installation, pl.target.Name, stack, container)
 	}
-	return nil
 }
 
 // waitForServices waits until every service runs its new task definition

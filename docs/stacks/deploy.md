@@ -733,8 +733,10 @@ key `{need: database, field: caCertificate}` holds one need's authorities;
 in one bundle, for an application that takes one file (Node's
 `NODE_EXTRA_CA_CERTS`). The chart mounts the key as a file and points the
 application or its driver at it; OpenWork's chart does that with
-`customCa`. `apply` reads the authorities each time it writes the Secret,
-from these places only:
+`customCa`. On ECS, which mounts no secret as a file, a container that
+starts first writes the file into a task volume where the chart mounts it
+([how](platforms.md#settled-by-ecs)). `apply` reads the authorities each
+time it writes the Secret, from these places only:
 
 | Service | Authorities | Read from |
 |---|---|---|

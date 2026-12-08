@@ -25,7 +25,11 @@ All notable changes are recorded here. The format follows
   as a one-off task, and moves the services only once it exited 0, by
   image digest. A service whose task definition stays the same while the
   secret changed is restarted to read it, and a managed bucket's old
-  access keys go only after every service runs with the new one. The
+  access keys go only after every service runs with the new one. A
+  Secret the chart mounts as files, such as OpenWork's certificate
+  authorities (`customCa`), is written into a task volume by a container
+  that starts first and reads the keys from the stack's secret; the
+  chart's containers mount it read-only where the chart says. The
   circuit breaker rolls back on its own only when the
   chart's migration can be undone. The rules choose ECS for an AWS target
   with no cluster, and `runsOn: ecs` moves a stack there. Checked with

@@ -232,9 +232,10 @@ A container service gets the same file from the same chart:
   other keys of the Secret are secrets.
 - Each platform mounts it by its own means: Cloud Run and Container Apps
   mount a secret as a file; Fargate cannot, so ECS writes it into a task
-  volume before the application's container starts. Each platform's pull
-  request says which. Until it does, the portable form refuses a Secret
-  mounted as files, and such a chart does not run there.
+  volume before the application's container starts
+  ([settled by ECS](#settled-by-ecs)). Cloud Run's and Container Apps'
+  pull requests say how they do it. Until then the portable form refuses a
+  Secret mounted as files on them, and such a chart does not run there.
 
 ## The stack identity
 
@@ -484,8 +485,10 @@ above:
   does `NAME:PORT` without a scheme.
 - **A ServiceAccount** the pods run as becomes the platform's identity for
   them; it does not keep a chart on a cluster.
-- **A Secret read as files** is refused for now, like a ConfigMap read as
-  files.
+- **A Secret read as files** runs on ECS, which writes the files before the
+  containers start ([settled by ECS](#settled-by-ecs)). Cloud Run and
+  Container Apps refuse it until they mount it. A ConfigMap read as files
+  is refused on every container service.
 - **An init container** keeps a chart off Cloud Run only: ECS orders
   containers with dependencies and Container Apps runs init containers.
   More than one container in a pod that listens on a port keeps it off
@@ -607,6 +610,25 @@ Building ECS on Fargate (`internal/platform/ecs` for the Terraform,
   secret string from its standard input, so a file stands in for it. The
   registry sign-in is a second secret, `…/registry`, that the execution
   role reads to pull the images.
+- **A Secret mounted as files**, such as the certificate authorities
+  OpenWork's chart mounts with `customCa`: Fargate mounts no secret as a
+  file, so every task that mounts one gets a first container,
+  `differently-files`, before the chart's own (busybox from Amazon ECR
+  Public, by digest, for amd64 and arm64). It reads each key it mounts from
+  the stack's secret, with `valueFrom` like any variable, writes it into a
+  task volume of its own (a bind mount on the task's storage) and ends. The
+  chart's containers wait for it to end well (`dependsOn` `SUCCESS`) and
+  mount that volume read-only where the chart mounts the Secret, so the
+  file is at the path the chart names. No value is in the task definition,
+  an image or Terraform's state, and the container prints nothing. A
+  migration whose container never started because it did not end well
+  fails like one that exited non-zero. A Secret mounted as one file alone
+  (`subPath`) is refused, since a task volume is a folder: mount the
+  Secret's folder instead. So is a Secret that is not one of the stack's,
+  a key the stack's Secret does not have, and a container the chart
+  itself names `differently-files`. The tasks pull busybox from
+  `public.ecr.aws`, through the network's NAT gateway like the chart's own
+  images.
 - **Images** are deployed by the digest `diff` resolved
   ([images by digest](deploy.md#images-by-digest)). An image that was not
   resolved stops the apply; no task definition names a tag.
