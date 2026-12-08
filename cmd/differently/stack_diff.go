@@ -37,11 +37,12 @@ type stackReader interface {
 }
 
 // diffNeeds reads what the cloud's own services would have to create or
-// change for the stack, and its Cloudflare and Vercel functions. A need
-// this build refuses is the error.
+// change for the stack, and its Cloudflare and Vercel functions. On a
+// container service that includes the stack identity the platform
+// attaches (readNeeds). A need this build refuses is the error.
 func (w *stackWork) diffNeeds(ctx context.Context) ([]string, error) {
 	var err error
-	if w.needs, err = readNeeds(ctx, w.m, w.file, w.name, w.chartVersion, w.dep, w.stack); err != nil {
+	if w.needs, err = readNeeds(ctx, w.m, w.file, w.name, w.chartVersion, w.dep, w.stack, w.at.Platform); err != nil {
 		return nil, fmt.Errorf("needs: %w", err)
 	}
 	lines, refused := w.needs.details()

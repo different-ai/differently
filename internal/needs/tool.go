@@ -165,8 +165,9 @@ func (p Plan) Empty() bool { return len(p.Changes) == 0 }
 // NewStateBucket and the plan is a preview against no state.
 //
 // A stack with no managed need and no state returns an empty plan and needs
-// no tool. One whose needs left the file after an apply is planned from its
-// state: the plan removes what is left, and says so.
+// no tool, unless it runs on a container service, whose stack identity is
+// always planned. One whose needs left the file after an apply is planned
+// from its state: the plan removes what is left, and says so.
 func (e *Engine) Plan(ctx context.Context, req Request, opts PlanOptions) (Plan, error) {
 	if e.InCluster {
 		return Plan{}, refuse("", "The updater in the cluster plans nothing: an update whose needs would change waits for a person.")
@@ -175,7 +176,7 @@ func (e *Engine) Plan(ctx context.Context, req Request, opts PlanOptions) (Plan,
 	if err != nil {
 		return Plan{}, err
 	}
-	if !res.Managed() {
+	if !planned(req, res) {
 		// A stack whose managed needs all left the file may still have what
 		// an earlier apply created. Only then is there anything to plan:
 		// removing it, which the plan marks and the caller decides.
@@ -353,7 +354,7 @@ func (e *Engine) checkStateTool(ctx context.Context, req Request, tool ToolInfo,
 // the state and changes nothing.
 func (e *Engine) StateTool(ctx context.Context, req Request) (string, error) {
 	res, err := e.Resolve(req)
-	if err != nil || !res.Managed() {
+	if err != nil || !planned(req, res) {
 		return "", err
 	}
 	tool, err := CheckTool(ctx, e.runner(), e.Tool)

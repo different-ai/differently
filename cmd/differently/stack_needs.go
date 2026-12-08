@@ -14,6 +14,7 @@ import (
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/manifest"
 	"github.com/different-ai/differently/internal/needs"
+	"github.com/different-ai/differently/internal/platform"
 	"github.com/different-ai/differently/internal/rights"
 	"github.com/different-ai/differently/internal/version"
 )
@@ -95,21 +96,30 @@ func overrides(s chart.StackNeed) map[string]any {
 
 // readNeeds resolves the stack's managed needs and asks the installed tool
 // what applying them would change. It changes nothing: with no state bucket
-// yet, the plan is a preview. A stack with no managed need returns nil.
-func readNeeds(ctx context.Context, m *manifest.Manifest, file, name, version string, dep *chart.Deployment, s chart.Stack) (*stackNeeds, error) {
+// yet, the plan is a preview. on is the platform the stack runs on. A stack
+// with no managed need returns nil, unless it runs on a container service:
+// that platform attaches the stack identity to every task, service and job,
+// so the identity is planned on its own, in the needs' state.
+func readNeeds(ctx context.Context, m *manifest.Manifest, file, name, version string, dep *chart.Deployment, s chart.Stack, on platform.Name) (*stackNeeds, error) {
 	managed := managedNeeds(dep)
+	attached := on != "" && on != platform.Cluster
 	if len(managed) == 0 {
 		// A managed need this machine created, which the file no longer
 		// asks for: it is still running, and nothing here will delete it.
 		if left := appliedNeeds(file, s.Target, name); left != "" {
 			return nil, fmt.Errorf("the file no longer asks for the managed %s that differently apply created for this stack, and it is still running and billed. Differently never deletes a database. Put the need back; or delete it yourself and then remove %s; or remove that file alone to leave the database running", left, appliedNeedsFile(file, s.Target, name))
 		}
-		return nil, nil
+		if !attached {
+			return nil, nil
+		}
 	}
-	if s.Target == "" && os.Getenv("DIFFERENTLY_UPDATER") == chart.RunnerCluster {
+	if !attached && s.Target == "" && os.Getenv("DIFFERENTLY_UPDATER") == chart.RunnerCluster {
 		return readPinnedNeeds(m, file, name, version, dep, managed)
 	}
 	if s.Target == "" {
+		if attached {
+			return nil, fmt.Errorf("%s runs a stack on a target's cloud, and this stack names no target", on.Title())
+		}
 		return nil, fmt.Errorf("needs.%s: a managed %s is created in a target's cloud account, and this stack names only a kubectl context. Name a target, or give existing: with a reference to one you run", managed[0].Name, managed[0].Type)
 	}
 	f, err := infraFromManifest(m)
@@ -144,15 +154,23 @@ func readNeeds(ctx context.Context, m *manifest.Manifest, file, name, version st
 		target:      *target,
 		clusterName: f.Cluster.Name,
 	}
+	if attached {
+		n.req.Platform = on
+	}
 	addManaged(n, managed)
 	// What each need comes to, before any tool or cloud is asked.
 	if err := n.resolve(); err != nil {
 		return nil, err
 	}
-	if n.req.Network, n.clusterOut, err = clusterNetwork(ctx, f, *target, file); err != nil {
-		return nil, err
+	// The stack identity alone joins no network.
+	if len(managed) > 0 {
+		if n.req.Network, n.clusterOut, err = clusterNetwork(ctx, f, *target, file); err != nil {
+			return nil, err
+		}
 	}
-	if dep.ServiceAccount != "" && n.res.GrantsToStack(target.Cloud) {
+	// On a cluster the application's service account takes the stack
+	// identity; a container service attaches it instead.
+	if !attached && dep.ServiceAccount != "" && n.res.GrantsToStack(target.Cloud) {
 		facts, why, err := workloadFacts(ctx, n, dep.Namespace, dep.ServiceAccount)
 		if err != nil {
 			return nil, err
@@ -169,12 +187,44 @@ func readNeeds(ctx context.Context, m *manifest.Manifest, file, name, version st
 }
 
 // stackIdentity is what the application's service account carries to take
-// the stack identity its needs grant to; ok is false with none to take.
+// the stack identity its needs grant to; ok is false with none to take. On
+// a container service it is the identity the platform attaches.
 func (n *stackNeeds) stackIdentity() (needs.Identity, bool, error) {
 	if n == nil {
 		return needs.Identity{}, false, nil
 	}
 	return n.engine.StackIdentity(n.req)
+}
+
+// attachedIdentity is what a container service attaches to the stack's
+// tasks, services and jobs, read from the needs' state once apply made it:
+// the role's ARN, the service account's email, or the managed identity's
+// resource ID, client ID and principal ID. None of it is a secret.
+func (n *stackNeeds) attachedIdentity(ctx context.Context) (needs.AttachedIdentity, error) {
+	if n == nil {
+		return needs.AttachedIdentity{}, errors.New("the stack has no needs read, so no stack identity to attach")
+	}
+	return n.engine.AttachedIdentity(ctx, n.req)
+}
+
+// identityLines are what diff says about the stack identity a container
+// service attaches, when the plan makes it: what it is, how the platform
+// gives it to the tasks, and the right whoever deploys them needs on it.
+func (n *stackNeeds) identityLines() []string {
+	if n == nil || n.req.Platform == "" || n.req.Platform == platform.Cluster {
+		return nil
+	}
+	id, ok, err := n.stackIdentity()
+	if err != nil || !ok {
+		return nil
+	}
+	if !n.plan.MakesStackIdentity(n.req) {
+		return nil
+	}
+	return []string{
+		fmt.Sprintf("stack identity %s: made for the stack; %s gives it to every task, service and job as %s, and the stack's needs are granted to it", id.Name, n.req.Platform.Title(), id.Product),
+		fmt.Sprintf("before you apply: whoever deploys the stack needs %s", id.DeployerNeeds),
+	}
 }
 
 func addManaged(n *stackNeeds, managed []chart.NeedUse) {
@@ -346,6 +396,7 @@ func (n *stackNeeds) details() (lines []string, refused error) {
 				role, c.Type, c.Name, strings.Join(c.Changed, ", "), n.protectedNote(role)))
 		}
 	}
+	lines = append(lines, n.identityLines()...)
 	for _, line := range n.plan.Irreversible {
 		lines = append(lines, "before you apply: "+line)
 	}
