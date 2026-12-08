@@ -760,7 +760,7 @@ resource "azapi_resource" "job_check-audit" {
       workloadProfileName = "Consumption"
       configuration = {
         triggerType       = "Schedule"
-        replicaTimeout    = 1800
+        replicaTimeout    = 3600
         replicaRetryLimit = 0
         scheduleTriggerConfig = {
           cronExpression         = "0 3 * * *"
@@ -832,7 +832,7 @@ resource "azapi_resource" "job_check-prune" {
       workloadProfileName = "Consumption"
       configuration = {
         triggerType       = "Schedule"
-        replicaTimeout    = 1800
+        replicaTimeout    = 3600
         replicaRetryLimit = 0
         scheduleTriggerConfig = {
           cronExpression         = "30 4 * * 0"
@@ -904,7 +904,7 @@ resource "azapi_resource" "job_check-sync" {
       workloadProfileName = "Consumption"
       configuration = {
         triggerType       = "Schedule"
-        replicaTimeout    = 1800
+        replicaTimeout    = 3600
         replicaRetryLimit = 0
         scheduleTriggerConfig = {
           cronExpression         = "*/15 * * * *"
@@ -980,7 +980,7 @@ resource "azapi_resource" "job_check-migrate" {
       workloadProfileName = "Consumption"
       configuration = {
         triggerType       = "Manual"
-        replicaTimeout    = 1800
+        replicaTimeout    = 3600
         replicaRetryLimit = 0
         manualTriggerConfig = {
           parallelism            = 1

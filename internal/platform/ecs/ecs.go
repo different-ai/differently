@@ -199,7 +199,10 @@ type Schedule struct {
 	Key, Name, Workload, Expression string
 	// TimeZone is the zone the expression is read in.
 	TimeZone string
-	Task     Task
+	// Suspended says the CronJob is suspended: the schedule is there and
+	// starts nothing.
+	Suspended bool
+	Task      Task
 }
 
 // Translate reads the chart into what the recipe makes of it, refusing
@@ -304,9 +307,13 @@ type renderer struct {
 // route is one Ingress path on the load balancer.
 type route struct {
 	Host, Path string
-	Group      string
-	Priority   int
-	Key        string
+	// Match is the path a request must have, "/" for every path, and
+	// Exact says it is matched whole and not as a prefix (PortablePath.Match).
+	Match    string
+	Exact    bool
+	Group    string
+	Priority int
+	Key      string
 }
 
 // group is a target group: one Service's port, served by one Deployment's
@@ -381,10 +388,15 @@ func build(in Input) (*Translation, *renderer, error) {
 				svc.Desired = *w.Replicas
 			}
 			if w.Autoscale != nil {
-				svc.Desired = max(w.Autoscale.Min, 1)
-				if svc.Desired > w.Autoscale.Max {
-					svc.Desired = w.Autoscale.Max
+				scale := *w.Autoscale
+				if scale.Min < 1 {
+					// With no task running there is no CPU to read, so
+					// nothing would ever start one again.
+					scale.Min = 1
+					r.t.Notes = append(r.t.Notes, fmt.Sprintf("%s: its HorizontalPodAutoscaler allows 0 replicas, and on ECS a CPU target keeps at least 1", o))
 				}
+				svc.Scale = &scale
+				svc.Desired = min(scale.Min, scale.Max)
 			}
 			task, err := r.task(key, o, "service")
 			if err != nil {
@@ -417,7 +429,7 @@ func build(in Input) (*Translation, *renderer, error) {
 				fail("%s: %v", o, err)
 				continue
 			}
-			r.t.Schedules = append(r.t.Schedules, Schedule{Key: key, Name: r.named(o.Name, 64), Workload: o.String(), Expression: expr, TimeZone: zone, Task: task})
+			r.t.Schedules = append(r.t.Schedules, Schedule{Key: key, Name: r.named(o.Name, 64), Workload: o.String(), Expression: expr, TimeZone: zone, Suspended: w.Suspended, Task: task})
 		}
 	}
 	problems = append(problems, r.connect()...)
@@ -616,18 +628,29 @@ func (r *renderer) ingress() []string {
 				problems = append(problems, fmt.Sprintf("Ingress %s routes %s with no host; on ECS every path of the load balancer is under one of the stack's hosts", o.Name, orSlash(p.Path)))
 				continue
 			}
+			match, exact, why := p.Match()
+			if why != "" {
+				problems = append(problems, fmt.Sprintf("Ingress %s routes %s%s to Service %s, and %s", o.Name, p.Host, p.Path, p.Service, why))
+				continue
+			}
 			hosts[p.Host] = true
-			r.routes = append(r.routes, route{Host: p.Host, Path: p.Path, Group: gkey})
+			r.routes = append(r.routes, route{Host: p.Host, Path: p.Path, Match: match, Exact: exact, Group: gkey})
 		}
 	}
 	r.t.Hosts = sortedKeys(hosts)
-	// Most specific first: a longer path wins over a shorter one on a host.
+	// Most specific first: a longer path wins over a shorter one on a
+	// host, and an exact one over a prefix of the same length.
 	sort.SliceStable(r.routes, func(i, j int) bool {
 		a, b := r.routes[i], r.routes[j]
-		if a.Host != b.Host {
+		switch {
+		case a.Host != b.Host:
 			return a.Host < b.Host
+		case len(a.Match) != len(b.Match):
+			return len(a.Match) > len(b.Match)
+		case a.Exact != b.Exact:
+			return a.Exact
 		}
-		return len(a.Path) > len(b.Path) || (len(a.Path) == len(b.Path) && a.Path < b.Path)
+		return a.Path < b.Path
 	})
 	// Rule priorities: from 1 on a load balancer of the stack's own; on the
 	// customer's listener, the lowest run of free numbers in the range the

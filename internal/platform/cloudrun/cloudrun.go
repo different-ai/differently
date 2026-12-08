@@ -158,8 +158,11 @@ type Job struct {
 	Name, Workload string
 	// Migration says it is the migration, run before the services change.
 	Migration bool
-	// Schedule is a CronJob's, "" for the migration.
-	Schedule string
+	// Schedule is a CronJob's, "" for the migration, and TimeZone the zone
+	// it is read in.
+	Schedule, TimeZone string
+	// Suspended says the CronJob is suspended: its scheduler job is paused.
+	Suspended bool
 }
 
 // Secret is one Secret Manager secret: one key of one of the stack's
@@ -562,7 +565,8 @@ func (t *translation) jobs() {
 		case chart.RoleMigration:
 			t.r.Jobs = append(t.r.Jobs, Job{Name: stackName(t.s.Stack, o.Name, runNameLimit), Workload: o.String(), Migration: true})
 		case chart.RoleSchedule:
-			t.r.Jobs = append(t.r.Jobs, Job{Name: stackName(t.s.Stack, o.Name, runNameLimit), Workload: o.String(), Schedule: o.Workload.Schedule})
+			t.r.Jobs = append(t.r.Jobs, Job{Name: stackName(t.s.Stack, o.Name, runNameLimit), Workload: o.String(), Schedule: o.Workload.Schedule,
+				TimeZone: cmp.Or(o.Workload.TimeZone, "Etc/UTC"), Suspended: o.Workload.Suspended})
 			t.apis["cloudscheduler.googleapis.com"] = true
 		}
 	}
@@ -593,6 +597,9 @@ func (t *translation) hosts() {
 			case !seen[path.Host]:
 				seen[path.Host] = true
 				t.r.Hosts = append(t.r.Hosts, path.Host)
+			}
+			if _, _, why := path.Match(); why != "" {
+				t.problem("%s routes %s%s to Service %s, and %s", o, path.Host, path.Path, path.Service, why)
 			}
 		}
 	}
@@ -764,7 +771,7 @@ func (t *translation) mountsOf(owner string, c chart.PortableContainer) []mount 
 			}
 			out = append(out, mount{volume: cloudName(name, resourceNameLimit), path: m.Path})
 		case "emptyDir":
-			out = append(out, mount{volume: fmt.Sprintf("scratch-%d", i), path: m.Path})
+			out = append(out, mount{volume: scratchVolume(m, i), path: m.Path})
 		case "Secret":
 			// Each key is a secret of its own, mounted in the directory of
 			// its file, which holds that file alone.
@@ -787,6 +794,16 @@ func (t *translation) mountsOf(owner string, c chart.PortableContainer) []mount 
 		seen[m.path] = true
 	}
 	return out
+}
+
+// scratchVolume is the name of an emptyDir's volume: the pod's own name
+// for it, so that two containers that mount one emptyDir share it and two
+// emptyDirs stay two. i tells apart mounts that carry no name.
+func scratchVolume(m chart.PortableMount, i int) string {
+	if m.Volume == "" {
+		return fmt.Sprintf("scratch-%d", i)
+	}
+	return cloudName("scratch-"+m.Volume, resourceNameLimit)
 }
 
 // secretVolume is the name of the volume that mounts one secret as a file.

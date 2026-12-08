@@ -632,6 +632,11 @@ func (cloudRunPlatform) Diff(ctx context.Context, w *stackWork) ([]string, error
 		return nil, err
 	}
 	lines = append(lines, cloudRunPlanLines(plan)...)
+	if len(lines) == 0 {
+		return nil, nil
+	}
+	// What only explains, said with a change and never alone: a stack
+	// that nothing would change has no diff.
 	for _, n := range recipe.Notes {
 		lines = append(lines, "note: "+n)
 	}

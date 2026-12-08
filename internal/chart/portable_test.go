@@ -592,3 +592,80 @@ spec:
 		t.Errorf("a migration that calls a Service by name runs on ECS: %v", f.Reasons)
 	}
 }
+
+// A container that gives limits and no requests asks for its limits, as
+// Kubernetes takes them: a platform that sizes by the request must not
+// give it its smallest size.
+func TestLimitsAloneAreTheRequests(t *testing.T) {
+	p, err := PortableOf([]byte(`kind: Deployment
+apiVersion: apps/v1
+metadata: {name: web}
+spec:
+  selector: {matchLabels: {app: w}}
+  template:
+    metadata: {labels: {app: w}}
+    spec:
+      containers:
+        - {name: limits, image: "x:1.0", resources: {limits: {cpu: "1", memory: 2Gi}}}
+        - {name: both, image: "x:1.0", resources: {requests: {cpu: 250m, memory: 256Mi}, limits: {cpu: "1", memory: 2Gi}}}
+        - {name: memory, image: "x:1.0", resources: {requests: {cpu: 250m}, limits: {memory: 1Gi}}}
+`), "check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, c := range p.Objects[0].Workload.Containers {
+		got[c.Name] = c.CPU + " " + c.Memory
+	}
+	want := map[string]string{"limits": "1 2Gi", "both": "250m 256Mi", "memory": "250m 1Gi"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("requests %v, want %v", got, want)
+	}
+}
+
+// One reading of an Ingress path for every container service: Exact is
+// the path whole, Prefix the path and what is under it, "/" every path,
+// and what each Ingress controller reads its own way has none.
+func TestAnIngressPathHasOneReading(t *testing.T) {
+	for _, tc := range []struct {
+		path, pathType string
+		match          string
+		exact          bool
+		why            string
+	}{
+		{"/", "Prefix", "/", false, ""},
+		{"", "ImplementationSpecific", "/", false, ""},
+		{"/*", "ImplementationSpecific", "/", false, ""},
+		{"/", "Exact", "/", true, ""},
+		{"/hook", "Exact", "/hook", true, ""},
+		{"/hook/", "Exact", "/hook/", true, ""},
+		{"/files/", "Prefix", "/files", false, ""},
+		{"/api", "ImplementationSpecific", "", false, "its pathType, ImplementationSpecific, is read by each Ingress controller its own way; say Prefix or Exact"},
+		{"/api", "", "", false, "its pathType, not given, is read by each Ingress controller its own way; say Prefix or Exact"},
+		{"/api/.*", "Prefix", "", false, "its path is a pattern, which a container service does not match: give the path as it is requested"},
+	} {
+		match, exact, why := PortablePath{Path: tc.path, PathType: tc.pathType}.Match()
+		if match != tc.match || exact != tc.exact || why != tc.why {
+			t.Errorf("%q %s: %q %v %q, want %q %v %q", tc.path, tc.pathType, match, exact, why, tc.match, tc.exact, tc.why)
+		}
+	}
+}
+
+// A suspended CronJob says so in the portable form, for every platform to
+// keep it from starting.
+func TestASuspendedCronJobSaysSo(t *testing.T) {
+	p, err := PortableOf([]byte(`kind: CronJob
+apiVersion: batch/v1
+metadata: {name: paused}
+spec:
+  schedule: "0 9 * * *"
+  suspend: true
+  jobTemplate: {spec: {template: {spec: {restartPolicy: Never, containers: [{name: job, image: "x:1.0"}]}}}}
+`), "check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := p.Objects[0].Workload; w == nil || !w.Suspended {
+		t.Errorf("the suspended CronJob: %+v", p.Objects[0].Workload)
+	}
+}

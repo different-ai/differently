@@ -335,7 +335,7 @@ resource "azapi_resource" "job_check-migrate" {
       workloadProfileName = "Consumption"
       configuration = {
         triggerType       = "Manual"
-        replicaTimeout    = 1800
+        replicaTimeout    = 3600
         replicaRetryLimit = 0
         manualTriggerConfig = {
           parallelism            = 1

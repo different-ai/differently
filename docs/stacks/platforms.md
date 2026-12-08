@@ -671,6 +671,16 @@ above:
   generated in them. What only a cluster has, the IngressClass, the image
   pull Secret as a Kubernetes Secret and the Helm release, stays in the
   cluster's own Diff.
+- **A container that gives limits and no requests** is sized by its
+  limits on every container service, as Kubernetes takes them.
+- **An Ingress path has one reading on every container service**: `Exact`
+  is that path alone, `Prefix` the path and what is under it, and `/` every
+  path of the host. A path that is a pattern, or a `pathType` each Ingress
+  controller reads its own way (`ImplementationSpecific`, or none) on a
+  path other than `/`, is refused, named.
+- **An emptyDir is one volume for the pod**: every container that mounts
+  it shares it, an init container and the one it prepares files for
+  included.
 - **Cloud Run sizes an instance from the limits**, or from the requests
   when the chart gives no limits, because a limit is what a container may
   use. It refuses an HTTPS probe, which Cloud Run cannot send, and notes a
@@ -803,8 +813,9 @@ Building ECS on Fargate (`internal/platform/ecs` for the Terraform,
   off ECS, named by `chart check`. Calling the application's public
   address works.
 - **Public addresses**: the stack's own Application Load Balancer, HTTPS
-  only, with one certificate per host and a rule per Ingress path; plain
-  HTTP is redirected. On a listener the target names, the rules take free
+  only, with one certificate per host and a rule per Ingress path, read as
+  [every container service reads it](#settled-by-the-foundation); plain HTTP is
+  redirected. On a listener the target names, the rules take free
   priorities in the range it gives, and a priority another rule holds is
   never taken. `apply` prints the load balancer's address to point the
   hosts at. Differently makes no DNS record, the validation records
@@ -824,9 +835,12 @@ Building ECS on Fargate (`internal/platform/ecs` for the Terraform,
   the record says it ran before.
 - **Autoscaling**: a HorizontalPodAutoscaler becomes Application Auto
   Scaling on the service, with its minimum, its maximum and target
-  tracking on the service's average CPU.
+  tracking on the service's average CPU. One that allows 0 replicas keeps
+  1, noted: with no task there is no CPU to follow, and nothing would
+  start one again.
 - **Schedules**: each CronJob is an EventBridge Scheduler schedule that
-  runs its task, in the CronJob's `timeZone` (UTC when it gives none). The
+  runs its task, in the CronJob's `timeZone` (UTC when it gives none); a
+  suspended one (`suspend: true`) keeps its schedule, disabled. The
   schedule is translated to EventBridge's six fields: a day of the week
   with a step, or both a day of the month and of the week, is refused.
 - **Volumes**: a PersistentVolumeClaim becomes an encrypted EFS file
@@ -902,11 +916,15 @@ Building the Container Apps platform settled these:
   deactivated, only when the chart says its migration can be undone and
   every previous revision is still there. Terraform is not run.
 - **The migration** is started with `az containerapp job start` and read
-  with `az containerapp job execution show` until it ends, for 35 minutes
-  at most; the job's own timeout is 30. Scheduled jobs change with the
-  apps, after the migration, so no scheduled run of the new image starts
-  on the old schema. Container Apps starts a scheduled run even while the
-  last one runs, so a CronJob's `concurrencyPolicy` is noted, not kept.
+  with `az containerapp job execution show` until it ends, for 65 minutes
+  at most; the job's own timeout is an hour, as on ECS and Cloud Run.
+  Scheduled jobs change with the apps, after the migration, so no
+  scheduled run of the new image starts on the old schema. Container Apps
+  starts a scheduled run even while the last one runs, so a CronJob's
+  `concurrencyPolicy` is noted, not kept. It reads a schedule in UTC, so a
+  CronJob's `timeZone` is noted too, and it cannot pause a schedule, so a
+  suspended CronJob (`suspend: true`) has no job until the chart stops
+  suspending it.
 - **The volume.** The one PersistentVolumeClaim is an Azure file share
   (SMB, the claim's size, in a storage account of the stack's own: TLS 1.2,
   HTTPS only, no public blob access), backed up

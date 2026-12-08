@@ -132,6 +132,9 @@ type PortableWorkload struct {
 	Schedule  string             `json:"schedule,omitempty"`
 	// TimeZone is the zone a CronJob's schedule is read in, "" for UTC.
 	TimeZone string `json:"timeZone,omitempty"`
+	// Suspended says a CronJob is suspended (suspend: true): it keeps its
+	// place and its schedule starts nothing, on every platform.
+	Suspended bool `json:"suspended,omitempty"`
 	// Identity is the service account the pod runs as, "" for the
 	// namespace's default one.
 	Identity string `json:"identity,omitempty"`
@@ -168,9 +171,10 @@ type PortableContainer struct {
 	Probes  []string `json:"probes,omitempty"`
 	// Checks are the same probes, field by field, for a platform to map.
 	Checks []PortableProbe `json:"checks,omitempty"`
-	// CPU and Memory are the requests, as the chart writes them, and
-	// CPULimit and MemoryLimit the limits: a platform that sizes an instance
-	// by what it may use reads the limit when there is one.
+	// CPU and Memory are the requests, which are the limits when the chart
+	// gives a limit alone, as Kubernetes takes them, and CPULimit and
+	// MemoryLimit the limits: a platform that sizes an instance by what it
+	// may use reads the limit when there is one.
 	CPU         string          `json:"cpu,omitempty"`
 	Memory      string          `json:"memory,omitempty"`
 	CPULimit    string          `json:"cpuLimit,omitempty"`
@@ -285,6 +289,41 @@ type PortablePath struct {
 	PathType string `json:"pathType,omitempty"`
 	Service  string `json:"service"`
 	Port     string `json:"port,omitempty"`
+}
+
+// pathPatternChars mark an Ingress path that is a pattern, which only an
+// Ingress controller reads.
+const pathPatternChars = "*?[]()^$|{}+\\ "
+
+// Match is how the rule matches a request's path off a cluster, as
+// Kubernetes defines it: path is "/" for every path of the host, else the
+// path without the trailing slash a Prefix ignores, and exact says it is
+// matched whole (Exact) and not as a prefix by path element (Prefix). why
+// says the rule has no one meaning without its Ingress controller: a path
+// that is a pattern, or a pathType other than Prefix and Exact on a path
+// other than "/".
+func (p PortablePath) Match() (path string, exact bool, why string) {
+	switch p.Path {
+	case "", "/", "/*":
+		return "/", p.PathType == "Exact" && p.Path != "/*", ""
+	}
+	if !strings.HasPrefix(p.Path, "/") || strings.ContainsAny(p.Path, pathPatternChars) {
+		return "", false, "its path is a pattern, which a container service does not match: give the path as it is requested"
+	}
+	switch p.PathType {
+	case "Exact":
+		return p.Path, true, ""
+	case "Prefix":
+		if trimmed := strings.TrimRight(p.Path, "/"); trimmed != "" {
+			return trimmed, false, ""
+		}
+		return "/", false, ""
+	}
+	pathType := p.PathType
+	if pathType == "" {
+		pathType = "not given"
+	}
+	return "", false, fmt.Sprintf("its pathType, %s, is read by each Ingress controller its own way; say Prefix or Exact", pathType)
 }
 
 // PortableData is a ConfigMap or a Secret. A Secret's values are never
@@ -719,7 +758,7 @@ func (b *builder) claimUsers(claim string) []string {
 }
 
 func (b *builder) workload(w *workload) *PortableWorkload {
-	pw := &PortableWorkload{Replicas: w.Replicas, Autoscale: b.scales[w.String()], Hook: w.Hook, Schedule: w.Schedule, TimeZone: w.TimeZone, Identity: w.Identity, PullSecrets: w.PullSecrets,
+	pw := &PortableWorkload{Replicas: w.Replicas, Autoscale: b.scales[w.String()], Hook: w.Hook, Schedule: w.Schedule, TimeZone: w.TimeZone, Suspended: w.Suspended, Identity: w.Identity, PullSecrets: w.PullSecrets,
 		AzureWorkloadIdentity: w.Labels[AzureWorkloadIdentityLabel] == "true"}
 	sources := map[string]string{}
 	items := map[string][]volumeItem{}

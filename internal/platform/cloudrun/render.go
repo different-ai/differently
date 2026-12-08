@@ -413,7 +413,7 @@ func (t *translation) volumesOf(w *hcl, o chart.PortableObject) {
 					w.close()
 				}
 			case "emptyDir":
-				vname := fmt.Sprintf("scratch-%d", i)
+				vname := scratchVolume(m, i)
 				if seen[vname] {
 					continue
 				}
@@ -673,7 +673,7 @@ func (t *translation) renderJob(w *hcl, j Job) {
 	if j.Migration {
 		w.comment(fmt.Sprintf("%s, the migration: differently apply runs it and waits for it between\nthe two applies, before any service changes. It is not tried again.", j.Workload))
 	} else {
-		w.comment(fmt.Sprintf("%s: Cloud Scheduler starts it on %q, in UTC.", j.Workload, j.Schedule))
+		w.comment(fmt.Sprintf("%s: Cloud Scheduler starts it on %q, read in %s.", j.Workload, j.Schedule, j.TimeZone))
 	}
 	w.open(fmt.Sprintf("resource %q %q", "google_cloud_run_v2_job", name))
 	w.attr("name", j.Name)
@@ -720,7 +720,11 @@ func (t *translation) renderJob(w *hcl, j Job) {
 	w.attr("name", j.Name)
 	w.attr("region", t.s.Region)
 	w.attr("schedule", j.Schedule)
-	w.attr("time_zone", "Etc/UTC")
+	w.attr("time_zone", j.TimeZone)
+	if j.Suspended {
+		// The CronJob is suspended: the job stays and nothing starts it.
+		w.attr("paused", true)
+	}
 	w.blank()
 	w.open("http_target")
 	w.attr("http_method", "POST")
@@ -737,9 +741,12 @@ func (t *translation) renderJob(w *hcl, j Job) {
 	t.r.ResourceTargets = append(t.r.ResourceTargets, "google_cloud_run_v2_job_iam_member."+name, "google_cloud_scheduler_job."+name)
 }
 
-// route is one rule of the URL map.
+// route is one rule of the URL map: path is "/" for every path of the
+// host, and exact says it is matched whole and not as a prefix
+// (PortablePath.Match).
 type route struct {
 	host, path, service string
+	exact               bool
 }
 
 func (t *translation) renderLoadBalancer(w *hcl) {
@@ -754,7 +761,12 @@ func (t *translation) renderLoadBalancer(w *hcl) {
 		}
 		for _, p := range o.Route.Paths {
 			svc := t.runName[t.behind[p.Service]]
-			routes = append(routes, route{host: p.Host, path: p.Path, service: svc})
+			match, exact, why := p.Match()
+			if why != "" {
+				// Refused with the hosts: nothing is rendered for it.
+				continue
+			}
+			routes = append(routes, route{host: p.Host, path: match, exact: exact, service: svc})
 			if !slices.Contains(backends, svc) {
 				backends = append(backends, svc)
 			}
@@ -829,16 +841,34 @@ func (t *translation) renderLoadBalancer(w *hcl) {
 		w.open("path_matcher")
 		w.attr("name", cloudName(host, resourceNameLimit))
 		w.attr("default_service", backend(defaultService(rs)))
-		sort.SliceStable(rs, func(i, j int) bool { return rs[i].path < rs[j].path })
+		sort.SliceStable(rs, func(i, j int) bool {
+			return rs[i].path < rs[j].path || (rs[i].path == rs[j].path && rs[i].exact && !rs[j].exact)
+		})
+		whole := map[string]bool{}
 		for _, r := range rs {
-			if r.path == "" || r.path == "/" {
+			whole[r.path] = whole[r.path] || r.exact
+		}
+		for _, r := range rs {
+			var paths []string
+			switch {
+			case r.exact:
+				paths = []string{r.path}
+				w.blank()
+				w.comment("This path alone, as an Exact Ingress path is.")
+			case r.path == "/":
 				continue
+			default:
+				// The path itself goes to the Exact rule that names it,
+				// when there is one.
+				if !whole[r.path] {
+					paths = append(paths, r.path)
+				}
+				paths = append(paths, r.path+"/*")
+				w.blank()
+				w.comment("A prefix, as an Ingress path is.")
 			}
-			p := strings.TrimSuffix(r.path, "/")
-			w.blank()
-			w.comment("A prefix, as an Ingress path is.")
 			w.open("path_rule")
-			w.attr("paths", []string{p, p + "/*"})
+			w.attr("paths", paths)
 			w.attr("service", backend(r.service))
 			w.close()
 		}
@@ -896,7 +926,7 @@ func (t *translation) renderLoadBalancer(w *hcl) {
 // path, else its first.
 func defaultService(rs []route) string {
 	for _, r := range rs {
-		if r.path == "" || r.path == "/" {
+		if r.path == "/" && !r.exact {
 			return r.service
 		}
 	}

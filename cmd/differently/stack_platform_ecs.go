@@ -471,7 +471,16 @@ func (ecsPlatform) Diff(ctx context.Context, w *stackWork) ([]string, error) {
 	if r, err := pl.release(ctx, w.name); err == nil && r == nil {
 		lines = append(lines, translationWords(t, pl)...)
 	}
-	return w.diffInstalled(ctx, ecsStack{pl: pl, stack: w.name}, append(needLines, lines...))
+	details, err := w.diffInstalled(ctx, ecsStack{pl: pl, stack: w.name}, append(needLines, lines...))
+	if err != nil || len(details) == 0 {
+		return details, err
+	}
+	// What only explains, said with a change and never alone: a stack
+	// that nothing would change has no diff.
+	for _, n := range t.Notes {
+		details = append(details, "note: "+n)
+	}
+	return details, nil
 }
 
 func orMissing(s string) string {
@@ -506,7 +515,11 @@ func translationWords(t *ecs.Translation, pl *ecsPlace) []string {
 		lines = append(lines, fmt.Sprintf("migration: a task of %s vCPU and %d MiB, run once before the services move", vcpuWords(t.Migration.CPU), t.Migration.Memory))
 	}
 	for _, s := range t.Schedules {
-		lines = append(lines, fmt.Sprintf("schedule %s: %s %s", s.Name, s.Expression, s.TimeZone))
+		line := fmt.Sprintf("schedule %s: %s %s", s.Name, s.Expression, s.TimeZone)
+		if s.Suspended {
+			line += ", suspended: it starts nothing"
+		}
+		lines = append(lines, line)
 	}
 	if len(t.Hosts) > 0 {
 		where := "a load balancer of the stack's own"
@@ -518,7 +531,7 @@ func translationWords(t *ecs.Translation, pl *ecsPlace) []string {
 	if t.Volume != "" {
 		lines = append(lines, fmt.Sprintf("volume %s: EFS, backed up daily by AWS Backup", t.Volume))
 	}
-	return append(lines, t.Notes...)
+	return lines
 }
 
 func vcpuWords(units int) string {
