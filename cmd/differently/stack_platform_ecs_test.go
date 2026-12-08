@@ -1,0 +1,903 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/different-ai/differently/internal/manifest"
+	"github.com/different-ai/differently/internal/needs"
+	"github.com/different-ai/differently/internal/platform/ecs"
+	"github.com/different-ai/differently/internal/tfrun"
+)
+
+// fakeECS is an AWS account as the ECS platform sees it: the AWS CLI and
+// the tool that applies its configurations. events is everything that
+// changed something, in order.
+type fakeECS struct {
+	t  *testing.T
+	mu sync.Mutex
+
+	events  []string
+	ran     []string
+	objects map[string]string // s3 key → body
+	secrets map[string]string // secret name → value
+	// secretFiles are the modes of the files secrets were written from.
+	secretFiles []os.FileMode
+	cluster     string // status of the target's cluster, "" for none
+	created     bool
+	certificate string // status every certificate has
+	migration   string // the migration's exit code
+	rollout     string // the services' rolloutState
+	rules       [][2]string
+	ruleTags    map[string][2]string // rule → installation, stack
+
+	// The tool's side: each configuration's main.tf, serving and revision.
+	main     map[string]string
+	serving  map[string]map[string]string
+	revision int
+	applies  map[string]int
+
+	// The needs' side: the stack identity's configuration, and whether it
+	// was applied. With managed, the needs also make a database, and the
+	// security group it lets in.
+	needsMain    string
+	needsApplied bool
+	managed      bool
+	// recorded is the network `differently cloud apply` recorded for the
+	// target, as its output; "" for none.
+	recorded string
+	// With bucket, the needs make a bucket, whose user's access keys are
+	// keys; made counts the keys made.
+	bucket bool
+	keys   []string
+	made   int
+}
+
+// ecsRecorded is the network cloud apply recorded: the one the file names.
+const ecsRecorded = `{"vpc_id":"vpc-0123456789abcdef0","private_subnets":["subnet-0aaaaaaaaaaaaaaa1","subnet-0bbbbbbbbbbbbbbb2"],"public_subnets":["subnet-0ccccccccccccccc3","subnet-0ddddddddddddddd4"]}`
+
+// ecsClients is the security group the fake needs make for the stack.
+const ecsClients = "sg-0clients0000001"
+
+func newFakeECS(t *testing.T) *fakeECS {
+	f := &fakeECS{t: t, objects: map[string]string{}, secrets: map[string]string{}, certificate: "ISSUED", migration: "0", rollout: "COMPLETED",
+		main: map[string]string{}, serving: map[string]map[string]string{}, applies: map[string]int{}, recorded: ecsRecorded}
+	oldRun, oldTF, oldHelm, oldNet, oldLook, oldRunner := toolRun, ecsTerraform, ecsHelmTemplate, ecsNetwork, toolLook, toolRunner
+	oldInfra, oldFetch := infraTerraformRunner, fetchCertificate
+	toolRunner = ecsNeedsRunner{f: f, next: oldRunner}
+	infraTerraformRunner = ecsTargetRunner{ecsNeedsRunner{f: f, next: oldRunner}}
+	fetchCertificate = func(context.Context, string) (string, error) { return "-----BEGIN CERTIFICATE-----", nil }
+	toolLook = func(name string) (string, error) {
+		if name == "aws" {
+			return "/fake/aws", nil
+		}
+		return oldLook(name)
+	}
+	toolRun = func(ctx context.Context, name string, args ...string) (string, error) {
+		if name != "aws" {
+			return oldRun(ctx, name, args...)
+		}
+		return f.aws(args)
+	}
+	ecsTerraform = f
+	t.Cleanup(func() {
+		toolRun, ecsTerraform, ecsHelmTemplate, ecsNetwork, toolLook, toolRunner = oldRun, oldTF, oldHelm, oldNet, oldLook, oldRunner
+		infraTerraformRunner, fetchCertificate = oldInfra, oldFetch
+	})
+	return f
+}
+
+// ecsNeedsRunner is the AWS CLI and OpenTofu as the needs run them, in the
+// same fake account: on ECS they make the stack identity even for a stack
+// with no managed need. The state bucket is there already, and so is the
+// network `differently cloud apply` made for the target.
+type ecsNeedsRunner struct {
+	f    *fakeECS
+	next needs.Runner
+}
+
+// ecsTargetRunner is the same tools as `differently cloud apply` runs them,
+// to read the target's outputs.
+type ecsTargetRunner struct{ r ecsNeedsRunner }
+
+func (t ecsTargetRunner) Run(ctx context.Context, cmd tfrun.Command) ([]byte, []byte, error) {
+	return t.r.Run(ctx, needs.Command(cmd))
+}
+
+func (t ecsTargetRunner) LookPath(name string) (string, error) { return t.r.LookPath(name) }
+
+func (r ecsNeedsRunner) LookPath(name string) (string, error) {
+	switch name {
+	case "aws", "tofu":
+		return "/fake/" + name, nil
+	case "terraform":
+		return "", errors.New("not found")
+	}
+	return r.next.LookPath(name)
+}
+
+func (r ecsNeedsRunner) Run(ctx context.Context, cmd needs.Command) ([]byte, []byte, error) {
+	f := r.f
+	line := cmd.Name + " " + strings.Join(cmd.Args, " ")
+	has := func(words string) bool { return strings.Contains(line, words) }
+	switch {
+	case cmd.Name == "aws" && has("s3api head-bucket"):
+		return nil, nil, nil
+	case cmd.Name == "aws" && has("iam list-access-keys"):
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		var meta []string
+		for _, id := range f.keys {
+			meta = append(meta, `{"AccessKeyId":"`+id+`","Status":"Active","CreateDate":"2026-12-01T00:00:00Z"}`)
+		}
+		return []byte(`{"AccessKeyMetadata":[` + strings.Join(meta, ",") + `]}`), nil, nil
+	case cmd.Name == "aws" && has("iam create-access-key"):
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.made++
+		id := fmt.Sprintf("AKIAMADE%d", f.made)
+		f.keys = append(f.keys, id)
+		f.event("make access key %s", id)
+		return []byte(`{"AccessKey":{"AccessKeyId":"` + id + `","SecretAccessKey":"wJalrMade` + fmt.Sprint(f.made) + `"}}`), nil, nil
+	case cmd.Name == "aws" && has("iam delete-access-key"):
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		id := argAfter(cmd.Args, "--access-key-id")
+		f.keys = slices.DeleteFunc(f.keys, func(k string) bool { return k == id })
+		f.event("delete access key %s", id)
+		return nil, nil, nil
+	case cmd.Name == "aws" && has("secretsmanager get-secret-value") && has("rds!db"):
+		return []byte(`{"username":"notes","password":"` + fakePassword + `"}` + "\n"), nil, nil
+	case cmd.Name == "aws":
+		out, err := f.aws(cmd.Args)
+		if err != nil {
+			return nil, []byte(err.Error()), err
+		}
+		return []byte(out), nil, nil
+	case has("tofu version"):
+		return []byte(`{"terraform_version":"1.11.2"}`), nil, nil
+	case has("tofu init"):
+		return nil, nil, nil
+	case has("tofu plan"):
+		b, err := os.ReadFile(filepath.Join(cmd.Dir, "main.tf"))
+		if err != nil {
+			return nil, []byte(err.Error()), err
+		}
+		f.mu.Lock()
+		f.needsMain = string(b)
+		f.mu.Unlock()
+		return nil, nil, os.WriteFile(strings.TrimPrefix(argWith(cmd.Args, "-out="), "-out="), []byte("plan"), 0o600)
+	case has("tofu show -json"):
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.needsApplied {
+			return []byte(`{"resource_changes":[]}`), nil, nil
+		}
+		changes := `{"address":"aws_iam_role.differently_application","mode":"managed","type":"aws_iam_role","name":"differently_application","change":{"actions":["create"],"after":{"name":"acme-prod-notes-app"}}}`
+		if f.bucket {
+			changes += `,{"address":"aws_s3_bucket.files","mode":"managed","type":"aws_s3_bucket","name":"files","change":{"actions":["create"],"after":{"bucket":"acme-prod-notes-files-123456789012"}}}` +
+				`,{"address":"aws_iam_user.files","mode":"managed","type":"aws_iam_user","name":"files","change":{"actions":["create"],"after":{"name":"acme-prod-notes-files"}}}`
+		}
+		if f.managed {
+			changes += `,{"address":"module.database.aws_db_instance.this[0]","mode":"managed","type":"aws_db_instance","name":"this","change":{"actions":["create"],"after":{"identifier":"acme-notes-database"}}}` +
+				`,{"address":"aws_security_group.differently_clients","mode":"managed","type":"aws_security_group","name":"differently_clients","change":{"actions":["create"],"after":{"name":"acme-prod-notes-clients"}}}`
+		}
+		return []byte(`{"resource_changes":[` + changes + `]}`), nil, nil
+	case has("tofu apply"):
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.event("apply the needs")
+		f.needsApplied = true
+		return nil, nil, nil
+	case has("tofu output") && strings.Contains(cmd.Dir, "differently-target-outputs-"):
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.recorded == "" {
+			return []byte("{}"), nil, nil
+		}
+		return []byte(`{"network":{"value":` + f.recorded + `}}`), nil, nil
+	case has("tofu output"):
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if !f.needsApplied || (!f.managed && !f.bucket) {
+			return []byte("{}"), nil, nil
+		}
+		outputs := []string{`"differently_tool":{"value":"tofu"}`}
+		if f.managed {
+			outputs = append(outputs, `"database":{"value":{"host":"acme-notes-database.abc.eu-west-1.rds.amazonaws.com",`+
+				`"password_secret_arn":"arn:aws:secretsmanager:eu-west-1:123456789012:secret:rds!db-1","database":"notes","username":"notes","region":"eu-west-1"}}`,
+				`"stack_clients":{"value":{"security_group_id":"`+ecsClients+`"}}`)
+		}
+		if f.bucket {
+			outputs = append(outputs, `"files":{"value":{"bucket":"acme-prod-notes-files-123456789012","region":"eu-west-1","endpoint":"https://s3.eu-west-1.amazonaws.com","user":"acme-prod-notes-files"}}`)
+		}
+		return []byte("{" + strings.Join(outputs, ",") + "}"), nil, nil
+	case cmd.Name == "tofu" || cmd.Name == "terraform":
+		return nil, []byte("the fake ECS account does not run " + line), errors.New("exit status 1")
+	}
+	return r.next.Run(ctx, cmd)
+}
+
+func (f *fakeECS) event(format string, a ...any) {
+	f.events = append(f.events, fmt.Sprintf(format, a...))
+}
+
+func arg(args []string, name string) string {
+	for i, a := range args {
+		if a == name && i+1 < len(args) {
+			return args[i+1]
+		}
+	}
+	return ""
+}
+
+func (f *fakeECS) aws(args []string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	command := strings.Join(args, " ")
+	f.ran = append(f.ran, command)
+	if arg(args, "--region") != "eu-west-1" {
+		f.t.Errorf("aws %s: not in the target's region", command)
+	}
+	switch {
+	case strings.HasPrefix(command, "sts get-caller-identity"):
+		return `{"Account":"123456789012","Arn":"arn:aws:iam::123456789012:user/operator"}`, nil
+	case strings.HasPrefix(command, "eks describe-cluster "):
+		// The target has no EKS cluster: its stacks run on ECS.
+		return "", errors.New("An error occurred (ResourceNotFoundException) when calling the DescribeCluster operation: No cluster found for name: differently.")
+	case strings.HasPrefix(command, "s3 cp s3://"):
+		key := strings.TrimPrefix(args[2], "s3://")
+		body, ok := f.objects[key]
+		if !ok {
+			return "", errors.New("fatal error: An error occurred (404) when calling the HeadObject operation: Not Found")
+		}
+		return body, nil
+	case strings.HasPrefix(command, "s3 cp "):
+		b, err := os.ReadFile(args[2])
+		if err != nil {
+			return "", err
+		}
+		f.objects[strings.TrimPrefix(args[3], "s3://")] = string(b)
+		f.event("record %s", recordWords(b))
+		return "", nil
+	case strings.HasPrefix(command, "s3 rm "):
+		delete(f.objects, strings.TrimPrefix(args[2], "s3://"))
+		f.event("forget the record")
+		return "", nil
+	case strings.HasPrefix(command, "ec2 describe-subnets"):
+		return `[["subnet-0aaaaaaaaaaaaaaa1","eu-west-1a"],["subnet-0bbbbbbbbbbbbbbb2","eu-west-1b"]]`, nil
+	case strings.HasPrefix(command, "ecs describe-clusters"):
+		if f.cluster == "" {
+			return "None", nil
+		}
+		return f.cluster, nil
+	case strings.HasPrefix(command, "ecs create-cluster"):
+		f.cluster, f.created = "ACTIVE", true
+		f.event("create cluster %s", arg(args, "--cluster-name"))
+		return "ACTIVE", nil
+	case strings.HasPrefix(command, "acm describe-certificate"):
+		return f.certificate, nil
+	case strings.HasPrefix(command, "acm wait"):
+		if f.certificate != "ISSUED" {
+			return "", errors.New("Waiter CertificateValidated failed: Max attempts exceeded")
+		}
+		return "", nil
+	case strings.HasPrefix(command, "secretsmanager get-secret-value"):
+		v, ok := f.secrets[arg(args, "--secret-id")]
+		if !ok {
+			return "", errors.New("An error occurred (ResourceNotFoundException) when calling the GetSecretValue operation: Secrets Manager can't find the specified secret value")
+		}
+		return v, nil
+	case strings.HasPrefix(command, "secretsmanager put-secret-value"):
+		path, ok := strings.CutPrefix(arg(args, "--secret-string"), "file://")
+		if !ok {
+			f.t.Errorf("a secret's value is given on the command line: %s", command)
+			return "", errors.New("refused")
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			return "", err
+		}
+		f.secretFiles = append(f.secretFiles, info.Mode().Perm())
+		b, _ := os.ReadFile(path)
+		f.secrets[arg(args, "--secret-id")] = string(b)
+		f.event("write secret %s", arg(args, "--secret-id"))
+		return "v1", nil
+	case strings.HasPrefix(command, "ecs run-task"):
+		f.event("run migration %s", arg(args, "--task-definition"))
+		return "arn:aws:ecs:eu-west-1:123456789012:task/acme-prod/0migration", nil
+	case strings.HasPrefix(command, "ecs wait tasks-stopped"):
+		return "", nil
+	case strings.HasPrefix(command, "ecs describe-tasks"):
+		return f.migration, nil
+	case strings.HasPrefix(command, "ecs update-service") && strings.Contains(command, "--force-new-deployment"):
+		f.event("restart %s", arg(args, "--service"))
+		return arg(args, "--service"), nil
+	case strings.HasPrefix(command, "ecs wait services-stable"):
+		f.event("wait for services")
+		return "", nil
+	case strings.HasPrefix(command, "ecs describe-services") && strings.Contains(command, "rolloutState"):
+		serving := f.serving[ecs.StateKey("notes")]
+		var out []map[string]any
+		for _, name := range args[5:] {
+			if strings.HasPrefix(name, "--") {
+				break
+			}
+			def := ""
+			for k, v := range serving {
+				if "acme-prod-"+k == name || strings.HasSuffix(name, k) {
+					def = v
+				}
+			}
+			out = append(out, map[string]any{"name": name, "deployments": []map[string]string{{"definition": def, "state": f.rollout}}})
+		}
+		b, _ := json.Marshal(out)
+		return string(b), nil
+	case strings.HasPrefix(command, "ecs describe-services"):
+		var rows [][]any
+		for _, name := range args[5:] {
+			if strings.HasPrefix(name, "--") {
+				break
+			}
+			rows = append(rows, []any{name, 1, 1})
+		}
+		b, _ := json.Marshal(rows)
+		return string(b), nil
+	case strings.HasPrefix(command, "elbv2 describe-rules"):
+		b, _ := json.Marshal(f.rules)
+		return string(b), nil
+	case strings.HasPrefix(command, "elbv2 describe-tags"):
+		type tag struct{ Key, Value string }
+		var out struct {
+			TagDescriptions []struct {
+				ResourceArn string
+				Tags        []tag
+			}
+		}
+		for _, a := range args[3:] {
+			if strings.HasPrefix(a, "--") {
+				break
+			}
+			d := struct {
+				ResourceArn string
+				Tags        []tag
+			}{ResourceArn: a}
+			if it, ok := f.ruleTags[a]; ok {
+				d.Tags = []tag{{"differently-installation", it[0]}, {"differently-stack", it[1]}}
+			}
+			out.TagDescriptions = append(out.TagDescriptions, d)
+		}
+		b, _ := json.Marshal(out)
+		return string(b), nil
+	}
+	f.t.Errorf("the fake AWS CLI has no answer for aws %s", command)
+	return "", errors.New("unexpected command")
+}
+
+func recordWords(b []byte) string {
+	var r ecsRelease
+	if json.Unmarshal(b, &r) != nil {
+		return "unreadable"
+	}
+	return r.Status + " " + r.Version
+}
+
+var taskDefinitionRE = regexp.MustCompile(`resource "aws_ecs_task_definition" "([^"]+)"`)
+
+func (f *fakeECS) Plan(ctx context.Context, cfg tfrun.Config, files map[string][]byte, create bool) (tfrun.Plan, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(files[tfrun.MainFile]) == 0 || len(files[tfrun.BackendFile]) == 0 {
+		f.t.Errorf("%s: planned with no main.tf or backend.hcl", cfg.Key)
+	}
+	plan := tfrun.Plan{Tool: tfrun.ToolInfo{Product: "OpenTofu", Version: "1.11.1"}, Changes: []tfrun.ResourceChange{{Address: "x", Action: "create"}}}
+	plan.Changes[0].Address = cfg.Key + "\x00" + string(files[tfrun.MainFile]) + "\x00" + string(files[ecsServingFile])
+	return plan, nil
+}
+
+func (f *fakeECS) Apply(ctx context.Context, cfg tfrun.Config, plan tfrun.Plan) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	parts := strings.SplitN(plan.Changes[0].Address, "\x00", 3)
+	// As Terraform does, a task definition gets a new revision only when
+	// the configuration changed.
+	changed := f.main[cfg.Key] != parts[1]
+	f.main[cfg.Key] = parts[1]
+	serving := map[string]string{}
+	if parts[2] != "" {
+		var v struct{ Serving map[string]string }
+		if err := json.Unmarshal([]byte(parts[2]), &v); err != nil {
+			f.t.Fatal(err)
+		}
+		serving = v.Serving
+	}
+	f.serving[cfg.Key] = serving
+	f.applies[cfg.Key]++
+	if cfg.Key == ecs.StateKey("notes") {
+		if changed {
+			f.revision++
+		}
+		f.event("apply services serving %s", servingWords(serving))
+	} else {
+		f.event("apply %s", strings.TrimPrefix(cfg.Key, "stacks/notes/"))
+	}
+	return nil
+}
+
+func servingWords(serving map[string]string) string {
+	if len(serving) == 0 {
+		return "nothing"
+	}
+	var out []string
+	for _, k := range sortedKeysOf(serving) {
+		out = append(out, k+"@"+serving[k][strings.LastIndex(serving[k], ":")+1:])
+	}
+	return strings.Join(out, ",")
+}
+
+func (f *fakeECS) Outputs(ctx context.Context, cfg tfrun.Config, files map[string][]byte) (map[string]json.RawMessage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	main, applied := f.main[cfg.Key]
+	if !applied {
+		return nil, nil
+	}
+	out := map[string]json.RawMessage{}
+	switch cfg.Key {
+	case ecs.BaseKey("notes"):
+		out["security_group"] = json.RawMessage(`"sg-0stack"`)
+		certs := map[string]any{}
+		for _, h := range regexp.MustCompile(`domain_name\s+= "([^"]+)"`).FindAllStringSubmatch(main, -1) {
+			certs[h[1]] = map[string]any{"arn": "arn:aws:acm:eu-west-1:123456789012:certificate/" + h[1],
+				"validation": []map[string]string{{"name": "_x." + h[1] + ".", "type": "CNAME", "value": "_y.acm-validations.aws."}}}
+		}
+		b, _ := json.Marshal(certs)
+		out["certificates"] = b
+	case ecs.StateKey("notes"):
+		defs := map[string]string{}
+		for _, m := range taskDefinitionRE.FindAllStringSubmatch(main, -1) {
+			defs[m[1]] = fmt.Sprintf("arn:aws:ecs:eu-west-1:123456789012:task-definition/%s:%d", m[1], f.revision)
+		}
+		b, _ := json.Marshal(defs)
+		out["task_definitions"] = b
+		b, _ = json.Marshal(ecs.Kept{Volume: strings.Contains(main, `resource "aws_efs_file_system"`), Registry: strings.Contains(main, `"aws_secretsmanager_secret" "registry"`)})
+		out["kept"] = b
+	}
+	return out, nil
+}
+
+const ecsTarget = "version: 2\ninstallation: acme\ntargets:\n  prod:\n    cloud: aws\n    account: \"123456789012\"\n    location: eu-west-1\n" +
+	"    network: {vpc: vpc-0123456789abcdef0, privateSubnets: [subnet-0aaaaaaaaaaaaaaa1, subnet-0bbbbbbbbbbbbbbb2], publicSubnets: [subnet-0ccccccccccccccc3, subnet-0ddddddddddddddd4]}\n"
+
+func ecsNotesFile(chartDir, rest string) string {
+	return ecsTarget + "stacks:\n  notes:\n    target: prod\n    runsOn: ecs\n    release: " + chartDir + "\n" +
+		"    profile: small\n    inputs: {address: notes.acme.com}\n    needs:\n      database: {existing: env:NOTES_DATABASE_URL}\n" + rest
+}
+
+func ecsSetup(t *testing.T) *fakeECS {
+	t.Helper()
+	needHelm(t)
+	realServer(t)
+	withPlatform(t, ecsPlatform{})
+	t.Setenv("NOTES_DATABASE_URL", "mysql://notes:hunter2@db.acme.internal:3306/notes")
+	return newFakeECS(t)
+}
+
+func TestECSRollsOutInOrder(t *testing.T) {
+	f := ecsSetup(t)
+	file := setup(t, ecsNotesFile(notesChart(t), ""))
+
+	out := mustCLI(t, "diff", "-f", file)
+	for _, want := range []string{
+		"runs on: ecs (runsOn)",
+		"ECS cluster acme-prod: (none) → created, for the target's stacks",
+		"host notes.acme.com: a certificate is requested from ACM",
+		"ECS service acme-prod-notes-web:",
+		"migration: a task of",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("diff lacks %q:\n%s", want, out)
+		}
+	}
+	if len(f.events) > 0 {
+		t.Fatalf("diff changed something: %v", f.events)
+	}
+
+	applied := mustCLI(t, "apply", "-f", file)
+	want := []string{
+		"create cluster acme-prod",
+		"apply ecs-base.tfstate",
+		"apply the needs",
+		"apply services serving nothing",
+		"write secret differently/acme/prod/notes",
+		"run migration arn:aws:ecs:eu-west-1:123456789012:task-definition/migrate:1",
+		"apply services serving notes-web@1",
+		"wait for services",
+		"record deployed 1.4.2",
+	}
+	if strings.Join(f.events, "\n") != strings.Join(want, "\n") {
+		t.Errorf("the rollout:\n%s\nwant:\n%s", strings.Join(f.events, "\n"), strings.Join(want, "\n"))
+	}
+	// The needs make the stack identity, a role ECS tasks can take, before
+	// any task definition names it as the task role.
+	if !strings.Contains(f.needsMain, "ecs-tasks.amazonaws.com") {
+		t.Errorf("the stack identity does not trust ECS tasks:\n%s", f.needsMain)
+	}
+	role := regexp.MustCompile(`task_role_arn\s+= "([^"]+)"`).FindAllStringSubmatch(f.main[ecs.StateKey("notes")], -1)
+	if len(role) == 0 {
+		t.Error("no task definition names a task role")
+	}
+	for _, m := range role {
+		if !strings.HasPrefix(m[1], "arn:aws:iam::123456789012:role/") || !strings.Contains(f.needsMain, strings.TrimPrefix(m[1], "arn:aws:iam::123456789012:role/")) {
+			t.Errorf("a task definition's role is %s, not the stack identity the needs make", m[1])
+		}
+	}
+	// Every task definition names its image by digest, never by tag.
+	images := regexp.MustCompile(`image\s+= "([^"]+)"`).FindAllStringSubmatch(f.main[ecs.StateKey("notes")], -1)
+	if len(images) == 0 {
+		t.Error("the services' configuration names no image")
+	}
+	for _, m := range images {
+		if !strings.Contains(m[1], "@sha256:") {
+			t.Errorf("a task definition runs %s, not a digest", m[1])
+		}
+	}
+	// The secret's values went through a file only this user could read,
+	// and never through an argument or the output.
+	for _, mode := range f.secretFiles {
+		if mode != 0o600 {
+			t.Errorf("a secret was written from a file with mode %v", mode)
+		}
+	}
+	if strings.Contains(strings.Join(f.ran, "\n")+out+applied, "hunter2") {
+		t.Error("the database password is in a command line or the output")
+	}
+	var secret map[string]string
+	if err := json.Unmarshal([]byte(f.secrets["differently/acme/prod/notes"]), &secret); err != nil {
+		t.Fatal(err)
+	}
+	if secret["notes/DATABASE_URL"] != "mysql://notes:hunter2@db.acme.internal:3306/notes" || len(secret["notes/SESSION_SECRET"]) == 0 {
+		t.Errorf("the secret holds %v", sortedKeysOf(secret))
+	}
+	main := f.main[ecs.StateKey("notes")]
+	for _, want := range []string{`valueFrom = "${aws_secretsmanager_secret.stack.arn}:notes/DATABASE_URL::"`, `cluster_name = "acme-prod"`, "rollback = false"} {
+		if !strings.Contains(main, want) {
+			t.Errorf("the services configuration lacks %q", want)
+		}
+	}
+	if strings.Contains(main, "hunter2") || strings.Contains(f.main[ecs.BaseKey("notes")], "hunter2") {
+		t.Error("a secret value is in a configuration, and so in its state")
+	}
+
+	// Applying again changes nothing in the cloud but what the tool
+	// finds to change; diff says nothing is left.
+	f.events = nil
+	if out := mustCLI(t, "diff", "-f", file); strings.Contains(out, "stack/notes") && !strings.Contains(out, "no changes") && strings.Contains(out, "→") {
+		t.Errorf("diff after apply:\n%s", out)
+	}
+}
+
+// A managed database on ECS lets in the security group its needs make for
+// the stack, and every task carries that group: the services, the
+// schedules and the migration.
+func TestECSTasksCarryTheGroupTheirDatabaseLetsIn(t *testing.T) {
+	f := ecsSetup(t)
+	f.managed = true
+	file := setup(t, ecsTarget+"stacks:\n  notes:\n    target: prod\n    runsOn: ecs\n    release: "+notesChart(t)+"\n"+
+		"    profile: small\n    inputs: {address: notes.acme.com}\n")
+
+	out := mustCLI(t, "diff", "-f", file)
+	for _, want := range []string{"database: Amazon RDS for MySQL", "security group acme-prod-notes-clients: made for the stack"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("diff lacks %q:\n%s", want, out)
+		}
+	}
+	if !strings.Contains(f.needsMain, `resource "aws_security_group" "differently_clients"`) {
+		t.Errorf("the needs make no group for the stack:\n%s", f.needsMain)
+	}
+
+	applied := mustCLI(t, "apply", "-f", file)
+	main := f.main[ecs.StateKey("notes")]
+	if !strings.Contains(main, `clients = "`+ecsClients+`"`) || strings.Contains(main, "[local.tasks]") {
+		t.Errorf("the services do not all carry the stack's clients group:\n%s", main)
+	}
+	var migration string
+	for _, c := range f.ran {
+		if strings.HasPrefix(c, "ecs run-task ") {
+			migration = c
+		}
+	}
+	if !strings.Contains(migration, ","+ecsClients+"]") {
+		t.Errorf("the migration does not carry the stack's clients group: %s", migration)
+	}
+	if strings.Contains(strings.Join(f.ran, "\n")+out+applied+main, fakePassword) {
+		t.Error("the database password is in a command line, the output or a configuration")
+	}
+	var secret map[string]string
+	if err := json.Unmarshal([]byte(f.secrets["differently/acme/prod/notes"]), &secret); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(secret["notes/DATABASE_URL"], fakePassword+"@acme-notes-database.abc.eu-west-1.rds.amazonaws.com") {
+		t.Errorf("the secret's DATABASE_URL does not reach the database: %v", sortedKeysOf(secret))
+	}
+}
+
+// The tasks run in the network cloud apply recorded for the target, the
+// one the needs read too, even when the file names another; the file's
+// stands in only before anything is recorded, and with neither the stack
+// is refused.
+func TestECSRunsInTheNetworkTheNeedsJoin(t *testing.T) {
+	f := ecsSetup(t)
+	f.recorded = strings.Replace(ecsRecorded, "vpc-0123456789abcdef0", "vpc-0recorded000001", 1)
+	mustCLI(t, "apply", "-f", setup(t, ecsNotesFile(notesChart(t), "")))
+	if base := f.main[ecs.BaseKey("notes")]; !strings.Contains(base, `"vpc-0recorded000001"`) || strings.Contains(base, "vpc-0123456789abcdef0") {
+		t.Errorf("the stack's group is not in the recorded network:\n%s", base)
+	}
+
+	f.recorded = ""
+	file := strings.Replace(ecsNotesFile(notesChart(t), ""), "    network: {vpc: vpc-0123456789abcdef0", "    unused: {vpc: vpc-0123456789abcdef0", 1)
+	file = strings.Replace(file, "    unused: ", "#", 1)
+	out := mustCLI(t, "diff", "-f", setup(t, file))
+	if !strings.Contains(out, "! stack/notes\n    target prod has no network yet. Run differently cloud apply for it first") {
+		t.Errorf("a target with no network was not refused:\n%s", out)
+	}
+}
+
+// A bucket's access key changes without a task left on a deleted key: the
+// new key goes into the secret, every service starts tasks that read it,
+// and only then are the user's other keys deleted. A rollout that fails
+// deletes none.
+func TestECSRetiresABucketsOldKeysOnlyAfterTheRollout(t *testing.T) {
+	f := ecsSetup(t)
+	f.bucket = true
+	f.keys = []string{"AKIAOLDKEY0000000001"}
+	f.migration = "1"
+	file := setup(t, ecsTarget+"stacks:\n  notes:\n    target: prod\n    runsOn: ecs\n    release: "+notesWithFiles(t)+"\n"+
+		"    profile: small\n    inputs: {address: notes.acme.com}\n    needs:\n      database: {existing: env:NOTES_DATABASE_URL}\n")
+	deleted := func() []string {
+		var out []string
+		for _, e := range f.events {
+			if id, ok := strings.CutPrefix(e, "delete access key "); ok {
+				out = append(out, id)
+			}
+		}
+		return out
+	}
+	if _, _, err := runCLI(t, "", "apply", "-f", file); err == nil {
+		t.Fatal("apply passed with the migration failing")
+	}
+	if strings.Join(f.keys, ",") != "AKIAOLDKEY0000000001,AKIAMADE1" || len(deleted()) > 0 {
+		t.Errorf("a failed rollout deleted a key: keys %v, events %v", f.keys, f.events)
+	}
+
+	// The rollout passes: the old key goes after the record, never before.
+	f.migration, f.events = "0", nil
+	mustCLI(t, "apply", "-f", file)
+	if strings.Join(f.keys, ",") != "AKIAMADE1" || strings.Join(deleted(), ",") != "AKIAOLDKEY0000000001" ||
+		slices.Index(f.events, "delete access key AKIAOLDKEY0000000001") < slices.Index(f.events, "record deployed 1.4.2") {
+		t.Errorf("after the rollout: keys %v, events %v", f.keys, f.events)
+	}
+
+	// The secret loses the key: a new one is made and written, the service,
+	// whose task definition stays the same, starts tasks that read it, and
+	// the key before goes last.
+	var secret map[string]string
+	if err := json.Unmarshal([]byte(f.secrets["differently/acme/prod/notes"]), &secret); err != nil {
+		t.Fatal(err)
+	}
+	delete(secret, "notes/S3_ACCESS_KEY_ID")
+	delete(secret, "notes/S3_SECRET_ACCESS_KEY")
+	b, _ := json.Marshal(secret)
+	f.secrets["differently/acme/prod/notes"], f.events = string(b), nil
+	applied := mustCLI(t, "apply", "-f", file)
+	order := []string{"make access key AKIAMADE2", "write secret differently/acme/prod/notes", "restart ", "wait for services", "record deployed 1.4.2", "delete access key AKIAMADE1"}
+	last := -1
+	for _, want := range order {
+		i := slices.IndexFunc(f.events, func(e string) bool { return strings.HasPrefix(e, want) })
+		if i <= last {
+			t.Errorf("%q is not after %q: %v", want, order[max(0, slices.Index(order, want)-1)], f.events)
+		}
+		last = i
+	}
+	if strings.Join(f.keys, ",") != "AKIAMADE2" {
+		t.Errorf("after the rotation: keys %v", f.keys)
+	}
+	if strings.Contains(strings.Join(f.ran, "\n")+applied+f.main[ecs.StateKey("notes")], "wJalrMade") {
+		t.Error("a secret access key is in a command line, the output or a configuration")
+	}
+}
+
+func TestECSAFailedMigrationLeavesTheOldVersionServing(t *testing.T) {
+	f := ecsSetup(t)
+	mustCLI(t, "apply", "-f", setup(t, ecsNotesFile(notesChart(t), "")))
+	before := f.serving[ecs.StateKey("notes")]
+
+	f.events, f.migration = nil, "1"
+	file := setup(t, ecsNotesFile(newerNotes(t, "1.5.0", ""), ""))
+	_, _, err := runCLI(t, "", "apply", "-f", file)
+	if err == nil || !strings.Contains(err.Error(), "the migration exited 1") || !strings.Contains(err.Error(), "The version before keeps serving") {
+		t.Fatalf("want the migration's failure, got %v", err)
+	}
+	for _, e := range f.events {
+		if strings.HasPrefix(e, "apply services serving") && !strings.Contains(e, servingWords(before)) {
+			t.Errorf("the services moved after a failed migration: %v", f.events)
+		}
+		if e == "wait for services" {
+			t.Errorf("the rollout went on after a failed migration: %v", f.events)
+		}
+	}
+	var r ecsRelease
+	if err := json.Unmarshal([]byte(f.objects["differently-acme-prod-123456789012-state/stacks/notes/ecs-release.json"]), &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.Status != "failed" || r.Version != "1.4.2" || r.Attempt != "1.5.0" || servingWords(r.Serving) != servingWords(before) {
+		t.Errorf("the record after a failed migration: %+v", r)
+	}
+
+	// A migration whose container never started, because a container
+	// before it (the one that puts a mounted Secret's files in place) did
+	// not end well, has failed too, and says so.
+	f.events, f.migration = nil, "None"
+	_, _, err = runCLI(t, "", "apply", "-f", file)
+	if err == nil || !strings.Contains(err.Error(), "the migration's container migrate never started: a container before it in the task did not end well") {
+		t.Fatalf("want the migration that never started, got %v", err)
+	}
+	for _, e := range f.events {
+		if e == "wait for services" {
+			t.Errorf("the rollout went on after a migration that never started: %v", f.events)
+		}
+	}
+	out := mustCLI(t, "diff", "-f", file)
+	if !strings.Contains(out, "last update: to 1.5.0, failed; 1.4.2 is still running") {
+		t.Errorf("diff after a failed update:\n%s", out)
+	}
+}
+
+func TestECSRollsBackOnItsOwnOnlyWhenTheMigrationCanBeUndone(t *testing.T) {
+	for _, reversible := range []bool{false, true} {
+		t.Run(fmt.Sprint(reversible), func(t *testing.T) {
+			f := ecsSetup(t)
+			dir := notesChart(t)
+			if reversible {
+				b, err := os.ReadFile(dir + "/stack.yaml")
+				if err != nil {
+					t.Fatal(err)
+				}
+				os.WriteFile(dir+"/stack.yaml", []byte(strings.Replace(string(b), "reversible: false", "reversible: true", 1)), 0o644)
+			}
+			mustCLI(t, "apply", "-f", setup(t, ecsNotesFile(dir, "")))
+			main := f.main[ecs.StateKey("notes")]
+			if got := strings.Contains(main, "rollback = true"); got != reversible {
+				t.Errorf("reversible %v: the circuit breaker rolls back = %v", reversible, got)
+			}
+		})
+	}
+}
+
+func TestECSJoinsAnExistingClusterAndListenerAndChangesNeither(t *testing.T) {
+	f := ecsSetup(t)
+	listener := "arn:aws:elasticloadbalancing:eu-west-1:123456789012:listener/app/web/50dc6c495c0c9188/f2f7dc8efc522ab2"
+	f.cluster = "ACTIVE"
+	f.rules = [][2]string{{"arn:rule/theirs", "1000"}, {"arn:rule/ours", "1001"}, {"arn:rule/other-stack", "1002"}, {"arn:rule/outside", "7"}}
+	f.ruleTags = map[string][2]string{"arn:rule/ours": {"acme", "notes"}, "arn:rule/other-stack": {"acme", "chat"}}
+
+	file := strings.Replace(ecsNotesFile(notesChart(t), ""), "stacks:\n",
+		"    existing: {ecsCluster: openwork-prod, listener: \""+listener+"\", listenerPriorities: 1000-1099}\nstacks:\n", 1)
+	mustCLI(t, "apply", "-f", setup(t, file))
+	if f.created {
+		t.Error("a cluster was created, and the target names its own")
+	}
+	main := f.main[ecs.StateKey("notes")]
+	for _, never := range []string{`resource "aws_lb" `, `resource "aws_lb_listener" `, `resource "aws_ecs_cluster"`} {
+		if strings.Contains(main, never) {
+			t.Errorf("the configuration makes %s", never)
+		}
+	}
+	// 1000 is someone else's and 1002 another stack's; this stack's own
+	// 1001 is free for it.
+	if !strings.Contains(main, "priority     = 1001") || !strings.Contains(main, `cluster_name = "openwork-prod"`) || !strings.Contains(main, `listener_arn = "`+listener+`"`) {
+		t.Errorf("the rules on the customer's listener:\n%s", main)
+	}
+}
+
+func TestECSStorageBackupDaysComeFromTheStack(t *testing.T) {
+	ecsSetup(t)
+	file := setup(t, ecsNotesFile(notesChart(t), "    storage: {backupDays: 91}\n"))
+	out, _, _ := runCLI(t, "", "diff", "-f", file)
+	if !strings.Contains(out, "storage.backupDays: 91; give 0 to keep no backups, or up to 90 days") {
+		t.Errorf("want backupDays 91 refused:\n%s", out)
+	}
+	file = setup(t, ecsNotesFile(notesChart(t), "    storage: {backupDays: 0}\n"))
+	if out, _, _ := runCLI(t, "", "diff", "-f", file); strings.Contains(out, "storage.backupDays") {
+		t.Errorf("backupDays 0 keeps no backups and is allowed:\n%s", out)
+	}
+}
+
+func TestECSHealthRollbackAndRemove(t *testing.T) {
+	f := ecsSetup(t)
+	mustCLI(t, "apply", "-f", setup(t, ecsNotesFile(notesChart(t), "")))
+	first := servingWords(f.serving[ecs.StateKey("notes")])
+	// 1.5.0 changes what the web service runs, so it gets a new task
+	// definition.
+	newer := newerNotes(t, "1.5.0", "")
+	web := filepath.Join(newer, "templates", "web.yaml")
+	b, err := os.ReadFile(web)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := "              value: {{ .Values.publicUrl | quote }}\n"
+	if !strings.Contains(string(b), line) {
+		t.Fatalf("web.yaml has no %q", line)
+	}
+	if err := os.WriteFile(web, []byte(strings.Replace(string(b), line, line+"            - name: NOTES_FEATURES\n              value: \"search\"\n", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	file := setup(t, ecsNotesFile(newer, ""))
+	mustCLI(t, "apply", "-f", file)
+	second := servingWords(f.serving[ecs.StateKey("notes")])
+	if first == second {
+		t.Fatalf("the update moved nothing: %s", first)
+	}
+
+	m, err := manifest.Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := ecsPlatform{}
+	at, err := p.Locate(context.Background(), m, "notes", m.Stacks["notes"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := p.Health(context.Background(), at)
+	if err != nil || len(h.Services) == 0 || len(h.Down()) > 0 {
+		t.Errorf("health: %+v, %v", h, err)
+	}
+
+	f.events = nil
+	if err := p.Rollback(context.Background(), at); err != nil {
+		t.Fatal(err)
+	}
+	if got := servingWords(f.serving[ecs.StateKey("notes")]); got != first {
+		t.Errorf("after the rollback the services run %s, want %s", got, first)
+	}
+	r, err := at.ECS.release(context.Background(), "notes")
+	if err != nil || servingWords(r.Serving) != first {
+		t.Errorf("the record after the rollback: %+v, %v", r, err)
+	}
+
+	f.events = nil
+	base := f.applies[ecs.BaseKey("notes")]
+	if err := p.Remove(context.Background(), at); err != nil {
+		t.Fatal(err)
+	}
+	main := f.main[ecs.StateKey("notes")]
+	for _, gone := range []string{"aws_ecs_service", "aws_ecs_task_definition", "aws_lb", "aws_iam_role\" \"execution"} {
+		if strings.Contains(main, gone) {
+			t.Errorf("after remove the configuration still has %s", gone)
+		}
+	}
+	if !strings.Contains(main, `resource "aws_secretsmanager_secret" "stack"`) {
+		t.Error("remove dropped the stack's secret, which holds its data")
+	}
+	if f.applies[ecs.BaseKey("notes")] != base {
+		t.Error("remove applied the base, which the needs let in")
+	}
+	if strings.Join(f.events, "; ") != "apply services serving nothing; forget the record" {
+		t.Errorf("remove did %v", f.events)
+	}
+	if r, err := at.ECS.release(context.Background(), "notes"); r != nil || err != nil {
+		t.Errorf("the record after remove: %+v, %v", r, err)
+	}
+	keys := sortedKeysOf(f.serving)
+	sort.Strings(keys)
+}

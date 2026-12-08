@@ -455,9 +455,12 @@ A chart runs on a cluster whenever it renders. On a container service:
   PodDisruptionBudget, that Differently has no translation for; a pod
   on the host's network, PID or IPC; a privileged container; a variable
   from `fieldRef` or `resourceFieldRef`; a `hostPath`, block or unknown
-  volume; a ConfigMap, Secret or projected volume read as files; a
+  volume; a ConfigMap or projected volume read as files; a
   service-account token; a ReadWriteOnce claim used by more than one pod,
   counting an autoscaled Deployment at its maximum.
+- **Cloud Run and Container Apps:** a Secret read as files is refused
+  until they mount it; ECS writes the files into a task volume before the
+  containers start ([how](platforms.md#settled-by-ecs)).
 - **Cloud Run only:** an init container, more than one listening
   container in a pod (Container Apps too), and a Service with more than
   one port are refused. Every value that addresses one of the chart's

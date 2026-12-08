@@ -121,9 +121,11 @@ type PortableWorkload struct {
 	// Autoscale is the HorizontalPodAutoscaler that scales a Deployment,
 	// nil when none does. With it the count follows the CPU between its
 	// minimum and maximum, and Replicas is only where it starts.
-	Autoscale  *PortableAutoscale  `json:"autoscale,omitempty"`
-	Hook       string              `json:"hook,omitempty"`
-	Schedule   string              `json:"schedule,omitempty"`
+	Autoscale *PortableAutoscale `json:"autoscale,omitempty"`
+	Hook      string             `json:"hook,omitempty"`
+	Schedule  string             `json:"schedule,omitempty"`
+	// TimeZone is the zone a CronJob's schedule is read in, "" for UTC.
+	TimeZone   string              `json:"timeZone,omitempty"`
 	Identity   string              `json:"identity,omitempty"`
 	Containers []PortableContainer `json:"containers"`
 	// Init are the containers that run to their end before the others.
@@ -195,9 +197,15 @@ type PortableEnv struct {
 // PortableMount is a volume a container mounts.
 type PortableMount struct {
 	Path string `json:"path"`
+	// Volume is the pod's name for the volume, which tells two mounts of
+	// one emptyDir from mounts of two.
+	Volume string `json:"volume,omitempty"`
 	// Source is "PersistentVolumeClaim NAME", "ConfigMap NAME", "Secret
 	// NAME", "emptyDir", "hostPath /path" and the like.
 	Source string `json:"source"`
+	// SubPath is the one file or folder of the volume mounted at Path, ""
+	// for the whole volume.
+	SubPath string `json:"subPath,omitempty"`
 	// Files are the files a Secret or ConfigMap puts there: each key and
 	// the full path of its file. Empty means every key of it, each a file
 	// named after the key under Path. A platform without Kubernetes puts
@@ -522,7 +530,7 @@ func (b *builder) object(o object) PortableObject {
 			data.Keys = append(data.Keys, k)
 		}
 		data.ReadBy = b.readers("configMap", o.Name)
-		po.Data, po.On = data, b.dataFit(data)
+		po.Data, po.On = data, b.dataFit("ConfigMap", data)
 	case "Secret":
 		po.Role = RoleSecret
 		switch asString(o.raw["type"]) {
@@ -533,7 +541,7 @@ func (b *builder) object(o object) PortableObject {
 			return po
 		}
 		data := &PortableData{Keys: secretKeys(o), ReadBy: b.readers("secret", o.Name)}
-		po.Data, po.On = data, b.dataFit(data)
+		po.Data, po.On = data, b.dataFit("Secret", data)
 	case "PersistentVolumeClaim":
 		po.Role = RoleVolume
 		v := &PortableVolume{AccessModes: asStrings(spec["accessModes"]), Size: asString(asMap(asMap(spec["resources"])["requests"])["storage"]),
@@ -594,9 +602,20 @@ func (b *builder) given() {
 							}
 						}
 					}
+					// The keys it mounts as files, where the volume names them.
+					for _, v := range other.PodVolumes {
+						if v.Kind != "secret" || v.Ref != name {
+							continue
+						}
+						for _, it := range v.Items {
+							if !contains(data.Keys, it.Key) {
+								data.Keys = append(data.Keys, it.Key)
+							}
+						}
+					}
 				}
 				sort.Strings(data.Keys)
-				b.p.Objects = append(b.p.Objects, PortableObject{Kind: "Secret", Name: name, Role: RoleSecret, Data: data, On: b.dataFit(data)})
+				b.p.Objects = append(b.p.Objects, PortableObject{Kind: "Secret", Name: name, Role: RoleSecret, Data: data, On: b.dataFit("Secret", data)})
 			}
 		}
 		for _, name := range w.PullSecrets {
@@ -653,7 +672,7 @@ func (b *builder) claimUsers(claim string) []string {
 }
 
 func (b *builder) workload(w *workload) *PortableWorkload {
-	pw := &PortableWorkload{Replicas: w.Replicas, Autoscale: b.scales[w.String()], Hook: w.Hook, Schedule: w.Schedule, Identity: w.Identity, PullSecrets: w.PullSecrets}
+	pw := &PortableWorkload{Replicas: w.Replicas, Autoscale: b.scales[w.String()], Hook: w.Hook, Schedule: w.Schedule, TimeZone: w.TimeZone, Identity: w.Identity, PullSecrets: w.PullSecrets}
 	sources := map[string]string{}
 	items := map[string][]volumeItem{}
 	for _, v := range w.PodVolumes {
@@ -710,7 +729,7 @@ func (b *builder) workload(w *workload) *PortableWorkload {
 				pc.EnvFrom = append(pc.EnvFrom, "ConfigMap "+s)
 			}
 			for _, m := range c.Mounts {
-				pc.Mounts = append(pc.Mounts, PortableMount{Path: m.Path, Source: sources[m.Volume], Files: mountFiles(m, items[m.Volume])})
+				pc.Mounts = append(pc.Mounts, PortableMount{Path: m.Path, Volume: m.Volume, Source: sources[m.Volume], SubPath: m.SubPath, Files: mountFiles(m, items[m.Volume])})
 			}
 			out = append(out, pc)
 		}
@@ -760,7 +779,9 @@ func (b *builder) workloadFit(w *workload) map[platform.Name]Fit {
 		case "configMap":
 			refuse(fmt.Sprintf("mounts ConfigMap %s as files, which a container service does not take for now: give its keys as variables", v.Ref))
 		case "secret":
-			refuse(fmt.Sprintf("mounts Secret %s as files, which a container service does not take for now: give its keys as variables", v.Ref))
+			if notYet := secretFilesNotYet(); len(notYet) > 0 {
+				refuse(fmt.Sprintf("mounts Secret %s as files, which a container service does not take for now: give its keys as variables", v.Ref), notYet...)
+			}
 		case "projected":
 			if v.Token {
 				refuse("mounts a service account token, for calling the Kubernetes API")
@@ -840,13 +861,38 @@ func (b *builder) addressFit(name string, a *PortableAddress) map[platform.Name]
 	return on
 }
 
-func (b *builder) dataFit(d *PortableData) map[platform.Name]Fit {
+// dataFit is where a Secret or a ConfigMap (kind) runs: read as files, a
+// ConfigMap keeps a chart on a cluster, and a Secret keeps it off the
+// container services that do not put its files in place yet.
+func (b *builder) dataFit(kind string, d *PortableData) map[platform.Name]Fit {
+	on := runs()
 	for _, r := range d.ReadBy {
-		if strings.HasSuffix(r, ", as files") {
-			return only(fmt.Sprintf("%s reads it as files, which a container service does not take for now: give its keys as variables", strings.TrimSuffix(r, ", as files")))
+		if !strings.HasSuffix(r, ", as files") {
+			continue
+		}
+		why := fmt.Sprintf("%s reads it as files, which a container service does not take for now: give its keys as variables", strings.TrimSuffix(r, ", as files"))
+		if kind != "Secret" {
+			return only(why)
+		}
+		for _, n := range secretFilesNotYet() {
+			on[n] = Fit{Why: why}
+		}
+		return on
+	}
+	return on
+}
+
+// secretFilesNotYet are the container services that do not put a Secret
+// mounted as files in place yet. ECS writes the files into a task volume,
+// from the stack's secret, before the containers start.
+func secretFilesNotYet() []platform.Name {
+	var out []platform.Name
+	for _, n := range containerPlatforms() {
+		if n != platform.ECS {
+			out = append(out, n)
 		}
 	}
-	return runs()
+	return out
 }
 
 func (b *builder) volumeFit(v *PortableVolume) map[platform.Name]Fit {
@@ -1098,8 +1144,9 @@ func (b *builder) rewrites() {
 	sort.SliceStable(b.p.Rewrites, func(i, j int) bool { return b.p.Rewrites[i].Where < b.p.Rewrites[j].Where })
 }
 
-// fits sums each platform up: every object it cannot run, and for Cloud
-// Run every value it cannot rewrite.
+// fits sums each platform up: every object it cannot run, for Cloud Run
+// every value it cannot rewrite, and for ECS every Job that calls a
+// Service.
 func (b *builder) fits() {
 	for _, n := range platform.All {
 		f := PlatformFit{Platform: n, Runs: true}
@@ -1117,6 +1164,13 @@ func (b *builder) fits() {
 		}
 		if n == platform.ECS {
 			f.Notes = b.ecsNotes()
+			// Service Connect gives names to ECS services only: a task run
+			// once, as the migration or a schedule is, has no name to call.
+			for _, r := range b.p.Rewrites {
+				if strings.HasPrefix(r.Where, "Job ") || strings.HasPrefix(r.Where, "CronJob ") {
+					f.Reasons = append(f.Reasons, fmt.Sprintf("%s: %q calls Service %s, and on ECS a task that runs once reaches no service by its name: Service Connect names reach only from services. Call its public address, or keep the stack on a cluster", r.Where, r.Value, r.Service))
+				}
+			}
 		}
 		if n != platform.Cluster {
 			f.Notes = append(f.Notes, b.notes...)

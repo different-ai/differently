@@ -38,8 +38,9 @@ type workload struct {
 	Labels map[string]string
 	// Replicas is spec.replicas, nil when the chart leaves it out.
 	Replicas *int
-	// Schedule is a CronJob's.
-	Schedule string
+	// Schedule is a CronJob's, and TimeZone the zone it is read in, ""
+	// for the cluster's own (UTC on every managed one).
+	Schedule, TimeZone string
 	// Identity is the pod's serviceAccountName.
 	Identity string
 	// PodVolumes are every volume of the pod, in order.
@@ -249,6 +250,7 @@ func (w *workload) readPod(o object, spec map[string]any) {
 		}
 	case "CronJob":
 		w.Schedule = asString(top["schedule"])
+		w.TimeZone = asString(top["timeZone"])
 	}
 	template := asMap(top["template"])
 	if o.Kind == "CronJob" {

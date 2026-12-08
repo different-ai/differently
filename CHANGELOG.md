@@ -8,6 +8,35 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- ECS on Fargate. A stack's chart becomes
+  ECS services from the same `helm template`: a task definition and
+  service per Deployment, Service Connect names for its Services, the
+  stack's own Application Load Balancer with an ACM certificate per host
+  (or rules on the listener `targets.NAME.existing` names, in the
+  priorities it gives),
+  EventBridge Scheduler for its CronJobs in their time zone, Application
+  Auto Scaling from a HorizontalPodAutoscaler, EFS with a daily AWS Backup
+  for its volume (`storage.backupDays`, 7 by default), CloudWatch logs,
+  and the stack identity's role ARN as every task's role. `apply` creates
+  the target's ECS cluster, applies the stack's security group and
+  certificates before the needs, gives every task the security group the
+  needs make for a managed database or cache, writes the secret's values to one Secrets
+  Manager secret from a file only the user may read, runs the migration
+  as a one-off task, and moves the services only once it exited 0, by
+  image digest. A service whose task definition stays the same while the
+  secret changed is restarted to read it, and a managed bucket's old
+  access keys go only after every service runs with the new one. A
+  Secret the chart mounts as files, such as OpenWork's certificate
+  authorities (`customCa`), is written into a task volume by a container
+  that starts first and reads the keys from the stack's secret; the
+  chart's containers mount it read-only where the chart says. The
+  circuit breaker rolls back on its own only when the
+  chart's migration can be undone. The rules choose ECS for an AWS target
+  with no cluster, and `runsOn: ecs` moves a stack there. Checked with
+  goldens that pass `validate` with OpenTofu and Terraform and with a fake
+  AWS CLI and OpenTofu; not run on any AWS account
+  ([guide](docs/stacks/deploy.md#on-amazon-ecs),
+  [design](docs/stacks/platforms.md#settled-by-ecs)).
 - A managed bucket on Azure. The bucket is a storage account with one
   container in the target's resource group. The account takes no key at
   all (Shared Key authorization is off) and has no public address: it is

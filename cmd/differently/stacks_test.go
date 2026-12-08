@@ -167,6 +167,11 @@ func (f *fakeCluster) read(name string, args []string) (string, error) {
 		}
 		return fmt.Sprintf(`{"kind":"Deployment","metadata":{"name":"notes-web"},"spec":{"replicas":1},"status":{"readyReplicas":%d}}`, ready), nil
 	}
+	// Nothing of the stack is on ECS: a first install on the cluster asks
+	// every other built platform (installedElsewhere).
+	if name == "aws" && strings.HasPrefix(command, "aws s3 cp s3://") && strings.Contains(command, "/"+ecsReleaseKey+" - ") {
+		return "", errors.New("fatal error: An error occurred (404) when calling the HeadObject operation: Key does not exist")
+	}
 	if f.cloud != nil && (name == "aws" || name == "gcloud" || name == "az") {
 		return f.cloud(command)
 	}
