@@ -20,6 +20,14 @@ All notable changes are recorded here. The format follows
   given as Azure Blob, is written empty instead of refused. Tested with
   the real Helm and a fake cluster and cloud; not run on AKS
   ([without a gateway](docs/stacks/deploy.md#a-bucket-on-azure-without-a-gateway)).
+- The console's project page on Container Apps. The plan cards describe
+  the container apps in the environment apply creates or the one the
+  target names, the environment's ingress for a public address (a managed
+  certificate, no load balancer of its own) and, for a managed bucket
+  whose chart does not speak Azure Blob, the gateway app that serves it
+  over S3. The details name the stack's Key Vault, and what the apps use,
+  the Log Analytics workspace and Key Vault are named as unpriced
+  ([guide](docs/stacks/deploy.md#from-the-local-console)).
 - The console's project page on ECS. The plan cards and costs describe the
   stack where the rules run it: the Fargate service in the ECS cluster
   apply creates or the target names, the load balancer (its own for a

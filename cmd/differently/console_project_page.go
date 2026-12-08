@@ -213,7 +213,7 @@ func partPurpose(preset string, part planPart, on platform.Name) string {
 		return "The machines the sandboxes run on."
 	case part.ID == "compute":
 		return "The machines everything in this plan runs on."
-	case part.ID == "balancer":
+	case part.ID == "balancer", part.ID == "ingress":
 		return "Puts the application on its public address and sends each request to the service it is for."
 	case part.ID == "sandboxes":
 		return "Runs the sandboxes this project starts for jobs."
@@ -322,6 +322,8 @@ func partCost(m *manifest.Manifest, p environmentPlan, part planPart, t infraTar
 		return pageCost{Included: "Creates no load balancer: the rules go on yours, which you already pay for."}
 	case part.ID == "balancer":
 		return pageCost{Missing: "the load balancer"}
+	case part.ID == "ingress":
+		return pageCost{Included: "No charge of its own: the requests it serves are billed with the apps, under Compute."}
 	case service && part.ID == "app":
 		return pageCost{Included: "No charge of its own: what its services use is counted under Compute."}
 	case part.Supply == "blocked":

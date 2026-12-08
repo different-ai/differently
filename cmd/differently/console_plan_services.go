@@ -2,11 +2,14 @@ package main
 
 import (
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 
+	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/manifest"
 	"github.com/different-ai/differently/internal/platform"
+	"github.com/different-ai/differently/internal/platform/containerapps"
 )
 
 // A stack that runs on a cloud's container service has no cluster and no
@@ -24,16 +27,20 @@ type servicePlan struct {
 	// runs is where the application's services run, ending a sentence that
 	// starts "Runs the Den web app and API": "as tasks on AWS Fargate".
 	runs string
-	// balancer is the card for what puts the application on its public
-	// address host, "" for none. Nil when the service gives every
-	// application its own address and nothing of the plan's reaches it.
-	balancer func(t manifest.Target, host string) planPart
+	// public is the card for what puts the application on its public
+	// address host, "" for none: a load balancer (part balancer) or the
+	// service's own ingress (part ingress). Nil when the plan says nothing
+	// of it.
+	public func(t manifest.Target, host string) planPart
+	// needNotes are what the service adds to a need's card, nil for
+	// nothing.
+	needNotes func(n chart.NeedUse) []string
 	// secret is where the stack's settings and credentials are kept on
 	// target, for the details: "the Secrets Manager secret …".
-	secret func(inst, target, stack string) string
+	secret func(inst, target string, t manifest.Target, stack string) string
 	// registry is where the registry sign-in its images are pulled with is
 	// kept on target.
-	registry func(inst, target, stack string) string
+	registry func(inst, target string, t manifest.Target, stack string) string
 	// taskCost is what the Compute row says the estimate leaves out, in a
 	// few words: the card's notes say how it is billed.
 	taskCost string
@@ -63,7 +70,7 @@ var servicePlans = map[platform.Name]servicePlan{
 			return part
 		},
 		runs: "as tasks on AWS Fargate",
-		balancer: func(t manifest.Target, host string) planPart {
+		public: func(t manifest.Target, host string) planPart {
 			part := planPart{ID: "balancer", Title: "Load balancer", Group: "infrastructure"}
 			switch {
 			case host == "":
@@ -89,10 +96,10 @@ var servicePlans = map[platform.Name]servicePlan{
 			}
 			return part
 		},
-		secret: func(inst, target, stack string) string {
+		secret: func(inst, target string, _ manifest.Target, stack string) string {
 			return "the Secrets Manager secret differently/" + inst + "/" + target + "/" + stack
 		},
-		registry: func(inst, target, stack string) string {
+		registry: func(inst, target string, _ manifest.Target, stack string) string {
 			return "the Secrets Manager secret differently/" + inst + "/" + target + "/" + stack + "/registry, which ECS reads to pull the images"
 		},
 		taskCost: "the Fargate tasks",
@@ -105,6 +112,51 @@ var servicePlans = map[platform.Name]servicePlan{
 				out = append(out, "the NAT gateway")
 			}
 			return append(out, "CloudWatch Logs")
+		},
+	},
+	platform.ContainerApps: {
+		compute: func(_, target string, t manifest.Target) planPart {
+			part := planPart{ID: "service", Title: "Compute", Group: "infrastructure", Billable: true,
+				State: "Azure Container Apps", Supply: "create"}
+			where := fmt.Sprintf("in the Container Apps environment %s, which apply creates for the target", containerapps.EnvironmentName(target))
+			part.Notes = []string{"Container Apps bills each app for the vCPU and memory it is given while it runs, and for the requests it serves.",
+				"Logs go to a Log Analytics workspace, which bills for what it takes in."}
+			if t.Existing != nil && t.Existing.ContainerAppsEnvironment != "" {
+				part.State, part.Supply = "Your Container Apps environment", "existing"
+				where = "in your Container Apps environment " + path.Base(t.Existing.ContainerAppsEnvironment)
+				part.Notes = part.Notes[:1]
+			}
+			part.Summary = "Runs the application’s services as container apps, " + where + ", on its serverless Consumption profile. There are no servers to look after."
+			return part
+		},
+		runs: "as container apps on Azure Container Apps",
+		public: func(_ manifest.Target, host string) planPart {
+			part := planPart{ID: "ingress", Title: "Public address", Group: "infrastructure"}
+			if host == "" {
+				part.State, part.Off = "Not in this plan", true
+				part.Summary = "No public address: the apps are reachable only inside the environment."
+				return part
+			}
+			part.State, part.Supply = "Container Apps ingress", "create"
+			part.Summary = "Answers https://" + host + " on the environment’s own ingress and sends each path to the app it is for. It adds no load balancer of its own."
+			part.Notes = []string{"Its TLS certificate is a managed certificate that Container Apps issues and renews, once the host’s DNS records point at the environment."}
+			return part
+		},
+		needNotes: func(n chart.NeedUse) []string {
+			if n.Type == chart.ObjectStorage && n.How == chart.Managed && !slices.Contains(n.API, chart.APIAzureBlob) {
+				return []string{"Served over S3 by a gateway that runs as one more app of the stack, reachable only inside the environment."}
+			}
+			return nil
+		},
+		secret: func(inst, target string, t manifest.Target, stack string) string {
+			return "the stack’s Key Vault " + containerapps.VaultName(inst, target, t.Account, stack)
+		},
+		registry: func(inst, target string, t manifest.Target, stack string) string {
+			return "the secret " + containerapps.RegistrySecret + " in the stack’s Key Vault " + containerapps.VaultName(inst, target, t.Account, stack) + ", which Container Apps reads to pull the images"
+		},
+		taskCost: "what the apps use",
+		unpriced: func(bool, bool) []string {
+			return []string{"what the apps use", "the Log Analytics workspace", "Key Vault"}
 		},
 	},
 }
@@ -127,9 +179,13 @@ func genericServicePlan(n platform.Name) servicePlan {
 				Summary: fmt.Sprintf("Runs the application’s services on %s, %s’s managed container service. There are no servers to look after.", n.Title(), platform.CloudTitle(t.Cloud)),
 				Notes:   []string{n.Title() + " bills for what the services use while they run."}}
 		},
-		runs:     "on " + n.Title(),
-		secret:   func(_, _, _ string) string { return "the secret Differently keeps for the stack on " + n.Title() },
-		registry: func(_, _, _ string) string { return "the secret " + n.Title() + " reads to pull the images" },
+		runs: "on " + n.Title(),
+		secret: func(_, _ string, _ manifest.Target, _ string) string {
+			return "the secret Differently keeps for the stack on " + n.Title()
+		},
+		registry: func(_, _ string, _ manifest.Target, _ string) string {
+			return "the secret " + n.Title() + " reads to pull the images"
+		},
 		taskCost: "what " + n.Title() + " bills",
 		unpriced: func(bool, bool) []string { return []string{"what " + n.Title() + " bills"} },
 	}
