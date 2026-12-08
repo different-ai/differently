@@ -44,11 +44,13 @@ type servicePlan struct {
 	// taskCost is what the Compute row says the estimate leaves out, in a
 	// few words: the card's notes say how it is billed.
 	taskCost string
+	// network is the card for the network Differently creates for target
+	// t, nil when the target names its own or the service needs none.
+	network func(t manifest.Target) *planPart
 	// unpriced names what the estimate leaves out on this service, in the
-	// order the costs note lists it. network is true when the target gets
-	// Differently's own network rather than one it names, balancer when
-	// the plan creates a load balancer.
-	unpriced func(network, balancer bool) []string
+	// order the costs note lists it. tasks is true when the services
+	// themselves are priced (fargateEstimate).
+	unpriced func(tasks bool) []string
 }
 
 var servicePlans = map[platform.Name]servicePlan{
@@ -64,10 +66,15 @@ var servicePlans = map[platform.Name]servicePlan{
 			part.Summary = "Runs the application’s services as tasks on AWS Fargate, " + where + ". There are no servers to look after."
 			part.Notes = []string{"Fargate bills each running task for the vCPU and memory it asks for, by the second. An ECS cluster costs nothing of its own.",
 				"Logs go to CloudWatch Logs, which bills for what it stores."}
-			if t.Network == nil {
-				part.Notes = append(part.Notes, "The target gets its own VPC with one NAT gateway, which is billed for every hour it exists.")
-			}
 			return part
+		},
+		network: func(t manifest.Target) *planPart {
+			if t.Network != nil {
+				return nil
+			}
+			return &planPart{ID: "network", Title: "Network", Group: "infrastructure", Billable: true, State: "New VPC · 1 NAT gateway", Supply: "create",
+				Summary: "A VPC across two zones with public and private subnets and one NAT gateway, which cloud apply creates for the target. The target’s stacks share it.",
+				Notes:   []string{"The NAT gateway is billed for every hour it exists and for the data it processes. The VPC and subnets cost nothing of their own."}}
 		},
 		runs: "as tasks on AWS Fargate",
 		public: func(t manifest.Target, host string) planPart {
@@ -103,15 +110,11 @@ var servicePlans = map[platform.Name]servicePlan{
 			return "the Secrets Manager secret differently/" + inst + "/" + target + "/" + stack + "/registry, which ECS reads to pull the images"
 		},
 		taskCost: "the Fargate tasks",
-		unpriced: func(network, balancer bool) []string {
-			out := []string{"the Fargate tasks"}
-			if balancer {
-				out = append(out, "the load balancer")
+		unpriced: func(tasks bool) []string {
+			if tasks {
+				return []string{"CloudWatch Logs"}
 			}
-			if network {
-				out = append(out, "the NAT gateway")
-			}
-			return append(out, "CloudWatch Logs")
+			return []string{"the Fargate tasks", "CloudWatch Logs"}
 		},
 	},
 	platform.ContainerApps: {
@@ -155,7 +158,7 @@ var servicePlans = map[platform.Name]servicePlan{
 			return "the secret " + containerapps.RegistrySecret + " in the stack’s Key Vault " + containerapps.VaultName(inst, target, t.Account, stack) + ", which Container Apps reads to pull the images"
 		},
 		taskCost: "what the apps use",
-		unpriced: func(bool, bool) []string {
+		unpriced: func(bool) []string {
 			return []string{"what the apps use", "the Log Analytics workspace", "Key Vault"}
 		},
 	},
@@ -187,7 +190,7 @@ func genericServicePlan(n platform.Name) servicePlan {
 			return "the secret " + n.Title() + " reads to pull the images"
 		},
 		taskCost: "what " + n.Title() + " bills",
-		unpriced: func(bool, bool) []string { return []string{"what " + n.Title() + " bills"} },
+		unpriced: func(bool) []string { return []string{"what " + n.Title() + " bills"} },
 	}
 }
 
@@ -255,13 +258,6 @@ func managedOn(on platform.Name) string {
 	return "in the target’s network, where " + on.Title() + " reaches it"
 }
 
-// createsBalancer says the plan creates a load balancer of its own.
-func createsBalancer(o *planOutline) bool {
-	return slices.ContainsFunc(o.Parts, func(part planPart) bool {
-		return part.ID == "balancer" && part.Supply == "create" && !part.Off
-	})
-}
-
 // unpricedNote says plainly what an estimate on container service on
 // leaves out.
 func unpricedNote(on platform.Name, cloud string, unpriced []string) string {
@@ -269,7 +265,7 @@ func unpricedNote(on platform.Name, cloud string, unpriced []string) string {
 	if len(unpriced) > 1 {
 		list = strings.Join(unpriced[:len(unpriced)-1], ", ") + " and " + unpriced[len(unpriced)-1]
 	}
-	return fmt.Sprintf("On %s it prices the managed services only: it leaves out %s, which %s bills by use.", on.Title(), list, platform.CloudTitle(cloud))
+	return fmt.Sprintf("On %s it leaves out %s, which %s bills by use.", on.Title(), list, platform.CloudTitle(cloud))
 }
 
 // alternativePlatform is where the rules would run a stack that runs on on

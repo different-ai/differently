@@ -19,6 +19,7 @@ import (
 	"github.com/different-ai/differently/internal/manifest"
 	"github.com/different-ai/differently/internal/needs"
 	"github.com/different-ai/differently/internal/platform"
+	"github.com/different-ai/differently/internal/platform/ecs"
 	"github.com/different-ai/differently/pkg/client"
 )
 
@@ -33,6 +34,9 @@ type chartStackEngine struct {
 	// checks keeps a chart's contract check until a file of the chart
 	// changes: a check renders the chart with Helm several times.
 	checks map[string]*chart.Report
+	// tasks keeps what ECS would run for a stack (ecsTasks) until its
+	// chart or its entry changes.
+	tasks  map[string]*ecs.Translation
 	client func() *client.Client
 	// applying is held while one stack is applied.
 	applying sync.Mutex
