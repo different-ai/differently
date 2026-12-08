@@ -46,6 +46,12 @@ type stackNeeds struct {
 	// keysGone are the buckets whose key in the Secret the cloud no longer
 	// has, found while reading for `diff`.
 	keysGone []string
+	// keysExtra are the buckets whose identity holds active keys besides
+	// the one in the Secret, found while reading for `diff`, by roles.
+	keysExtra [][]string
+	// retire is, by identity, the key apply wrote into the Secret, whose
+	// identity's other keys go once the services run with it (retireKeys).
+	retire map[string]keptKey
 	// unfederated says why the application's service account does not take
 	// the stack identity, "" when it does or there is none to take: a
 	// cluster with the cloud's workload identity off.

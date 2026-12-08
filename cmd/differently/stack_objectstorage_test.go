@@ -193,13 +193,13 @@ func (c *bucketCloud) Run(ctx context.Context, cmd needs.Command) ([]byte, []byt
 		return []byte(`{"AccessKeyMetadata":[` + strings.Join(meta, ",") + `]}`), nil, nil
 	case has("iam delete-access-key"):
 		note()
-		c.keys = nil
+		c.keys = slices.DeleteFunc(c.keys, func(id string) bool { return has("--access-key-id " + id + " ") })
 		return nil, nil, nil
 	case has("iam create-access-key"):
 		note()
 		c.made++
 		id := fmt.Sprintf("AKIAMADE%d", c.made)
-		c.keys = []string{id}
+		c.keys = append(c.keys, id)
 		return []byte(`{"AccessKey":{"AccessKeyId":"` + id + `","SecretAccessKey":"wJalrMade` + fmt.Sprint(c.made) + `"}}`), nil, nil
 	}
 	return c.fakeCloud.Run(ctx, cmd)
@@ -276,6 +276,39 @@ func TestAManagedBucketIsCreatedAndItsKeyKeptInTheSecret(t *testing.T) {
 	mustCLI(t, "apply", "-f", file)
 	if cloud.made != 2 || f.secrets["notes/notes"]["S3_SECRET_ACCESS_KEY"] != "wJalrMade2" || f.restarts != 1 {
 		t.Errorf("after the key was deleted: made %d, restarts %d", cloud.made, f.restarts)
+	}
+
+	// The Secret lost the key the user still has: apply makes the new key
+	// before the old one goes, and deletes the old one only once the
+	// services run with the new one. A rollout that fails leaves both.
+	delete(f.secrets["notes/notes"], "S3_ACCESS_KEY_ID")
+	f.helmFail = "pre-upgrade hooks failed"
+	if _, _, err := runCLI(t, "", "apply", "-f", file); err == nil {
+		t.Fatal("apply passed with Helm failing")
+	}
+	if cloud.made != 3 || strings.Join(cloud.keys, ",") != "AKIAMADE2,AKIAMADE3" || f.secrets["notes/notes"]["S3_ACCESS_KEY_ID"] != "AKIAMADE3" {
+		t.Errorf("after a failed rollout: made %d, keys %v, Secret %q", cloud.made, cloud.keys, f.secrets["notes/notes"]["S3_ACCESS_KEY_ID"])
+	}
+	f.helmFail = ""
+	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out, "needs.files: its user has other active access keys than the one in the Secret; apply deletes them") {
+		t.Errorf("diff with an old key left:\n%s", out)
+	}
+	var said strings.Builder
+	stackProgress = &said
+	mustCLI(t, "apply", "-f", file)
+	if !strings.Contains(said.String(), "Deleted the old access keys of files: AKIAMADE2") {
+		t.Errorf("apply with an old key left said:\n%s", said.String())
+	}
+	if cloud.made != 3 || strings.Join(cloud.keys, ",") != "AKIAMADE3" {
+		t.Errorf("after the old key was deleted: made %d, keys %v", cloud.made, cloud.keys)
+	}
+	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out, "matches") {
+		t.Errorf("diff after the old key was deleted:\n%s", out)
+	}
+	for _, text := range cloud.ran {
+		if strings.Contains(text, "wJalrMade") {
+			t.Fatalf("the secret key leaked: %s", text)
+		}
 	}
 }
 
@@ -387,13 +420,13 @@ func (c *gcsBucketCloud) Run(ctx context.Context, cmd needs.Command) ([]byte, []
 		return nil, nil, nil
 	case has("storage hmac delete"):
 		note()
-		c.keys = nil
+		c.keys = slices.DeleteFunc(c.keys, func(id string) bool { return has("hmac delete " + id + " ") })
 		return nil, nil, nil
 	case has("storage hmac create"):
 		note()
 		c.made++
 		id := fmt.Sprintf("GOOG1EMADE%08d", c.made)
-		c.keys = []string{id}
+		c.keys = append(c.keys, id)
 		return []byte(`{"metadata":{"accessId":"` + id + `","state":"ACTIVE"},"secret":"bGoaMade` + fmt.Sprint(c.made) + `"}`), nil, nil
 	}
 	return c.fakeCloud.Run(ctx, cmd)
@@ -501,6 +534,25 @@ func TestABucketOnGoogleCloudIsTheStackIdentitysOverS3(t *testing.T) {
 	if secret := f.secrets["notes/notes"]; secret["S3_ACCESS_KEY_ID"] != "GOOG1EMADE00000002" || cloud.made != 2 {
 		t.Errorf("after the key was deleted: %q, made %d", secret["S3_ACCESS_KEY_ID"], cloud.made)
 	}
+
+	// The Secret lost the key the stack identity still has: the new key is
+	// made first, and the old one deactivated and deleted once the services
+	// run with the new one.
+	delete(f.secrets["notes/notes"], "S3_SECRET_ACCESS_KEY")
+	var said strings.Builder
+	stackProgress = &said
+	mustCLI(t, "apply", "-f", file)
+	if !strings.Contains(said.String(), "Deleted the old access keys of files: GOOG1EMADE00000002") || strings.Contains(said.String(), "bGoaMade") {
+		t.Errorf("apply after the Secret lost its key said:\n%s", said.String())
+	}
+	if secret := f.secrets["notes/notes"]; secret["S3_ACCESS_KEY_ID"] != "GOOG1EMADE00000003" || secret["S3_SECRET_ACCESS_KEY"] != "bGoaMade3" || strings.Join(cloud.keys, ",") != "GOOG1EMADE00000003" {
+		t.Errorf("after the Secret lost its key: %q, keys %v", secret["S3_ACCESS_KEY_ID"], cloud.keys)
+	}
+	created := slices.Index(cloud.ran, "gcloud storage hmac create "+gcsAccount+" --format json --project acme-prod-1234")
+	deactivated := slices.Index(cloud.ran, "gcloud storage hmac update GOOG1EMADE00000002 --deactivate --project acme-prod-1234")
+	if created < 0 || deactivated < created || slices.Index(cloud.ran, "gcloud storage hmac delete GOOG1EMADE00000002 --project acme-prod-1234") < deactivated {
+		t.Errorf("the old key went before the new one was made, or undeactivated: %v", cloud.ran)
+	}
 }
 
 // noTools is a runner for a test in which no program may run.
@@ -574,6 +626,10 @@ func TestTheUpdaterUsesTheHMACKeyInTheSecretAndStopsWithoutIt(t *testing.T) {
 	held = map[string]string{}
 	if err := n.bucketKeys(t.Context(), dep, read, connections(), true, say); err == nil || !strings.Contains(err.Error(), "the HMAC key of the stack identity is not in Secret notes") || !strings.Contains(err.Error(), "Run `differently apply`") {
 		t.Errorf("a missing key: %v", err)
+	}
+	// It deletes no key either.
+	if err := n.retireKeys(t.Context(), say); err != nil || n.retire != nil {
+		t.Errorf("the updater would delete keys: %v, %v", n.retire, err)
 	}
 	if len(tools.ran) != 0 {
 		t.Errorf("the updater ran %v", tools.ran)

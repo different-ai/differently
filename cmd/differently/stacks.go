@@ -1261,9 +1261,13 @@ func (clusterPlatform) Apply(ctx context.Context, w *stackWork) error {
 	// The rollout. Helm keeps its three steps in one helm upgrade: it applies
 	// the chart, runs the migration hook and waits for it before the
 	// Deployments change, then waits for them.
-	return stackRollout{Services: func(ctx context.Context) error {
+	if err := (stackRollout{Services: func(ctx context.Context) error {
 		return w.helmUpgrade(ctx, connections, changed, snapshots, say)
-	}}.run(ctx)
+	}}).run(ctx); err != nil {
+		return err
+	}
+	// A bucket's old access keys go once the services run with the new one.
+	return w.needs.retireKeys(ctx, say)
 }
 
 // helmUpgrade installs or updates the release with Helm, then restarts the

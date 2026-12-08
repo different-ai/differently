@@ -278,51 +278,64 @@ func s3BucketPolicy(w *hcl, arn, objects string) {
 // awsAccessKeys lists the active access keys of a managed bucket's user, by
 // ID. It changes nothing.
 func (e *Engine) awsAccessKeys(ctx context.Context, req Request, user string) ([]string, error) {
-	stdout, stderr, err := e.cli(ctx, req, "aws", "iam", "list-access-keys", "--user-name", user, "--output", "json")
+	keys, err := e.awsListedKeys(ctx, req, user)
 	if err != nil {
-		return nil, awsProblem(req, string(stderr), err)
-	}
-	var listed struct {
-		AccessKeyMetadata []struct{ AccessKeyId, Status string }
-	}
-	if err := json.Unmarshal(stdout, &listed); err != nil {
-		return nil, fmt.Errorf("aws iam list-access-keys: %w", err)
+		return nil, err
 	}
 	var ids []string
-	for _, k := range listed.AccessKeyMetadata {
-		if k.Status == "Active" {
-			ids = append(ids, k.AccessKeyId)
+	for _, k := range keys {
+		if k.active {
+			ids = append(ids, k.id)
 		}
 	}
 	return ids, nil
 }
 
-// newAWSAccessKey makes the access key of a managed bucket's user and
-// returns it. AWS shows a secret key once, so the caller must keep it; a user holds
-// two keys at most, so the ones it had are deleted first: the user is this
-// stack's alone, and a key the caller no longer holds is of no use. The
-// secret key is returned and nothing else: it is in no argument, and not
-// written to the cache, to Progress or into an error.
-func (e *Engine) newAWSAccessKey(ctx context.Context, req Request, user string) (id, secret string, err error) {
+// awsAccessKeyLimit is how many access keys an IAM user holds at most.
+const awsAccessKeyLimit = 2
+
+// awsListedKeys lists every access key of a managed bucket's user, active
+// or not. An ID is checked before it may become an argument.
+func (e *Engine) awsListedKeys(ctx context.Context, req Request, user string) ([]listedKey, error) {
 	stdout, stderr, err := e.cli(ctx, req, "aws", "iam", "list-access-keys", "--user-name", user, "--output", "json")
 	if err != nil {
-		return "", "", awsProblem(req, string(stderr), err)
+		return nil, awsProblem(req, string(stderr), err)
 	}
 	var listed struct {
-		AccessKeyMetadata []struct{ AccessKeyId string }
+		AccessKeyMetadata []struct{ AccessKeyId, Status, CreateDate string }
 	}
 	if err := json.Unmarshal(stdout, &listed); err != nil {
-		return "", "", fmt.Errorf("aws iam list-access-keys: %w", err)
+		return nil, fmt.Errorf("aws iam list-access-keys: %w", err)
 	}
+	var keys []listedKey
 	for _, k := range listed.AccessKeyMetadata {
 		if !idRE.MatchString(k.AccessKeyId) {
-			return "", "", fmt.Errorf("aws iam list-access-keys returned an access key ID that is not one")
+			return nil, fmt.Errorf("aws iam list-access-keys returned an access key ID that is not one")
 		}
-		if _, stderr, err := e.cli(ctx, req, "aws", "iam", "delete-access-key", "--user-name", user, "--access-key-id", k.AccessKeyId); err != nil {
+		keys = append(keys, listedKey{id: k.AccessKeyId, active: k.Status == "Active", created: k.CreateDate})
+	}
+	return keys, nil
+}
+
+// newAWSAccessKey makes an access key of a managed bucket's user and
+// returns it, leaving the keys the user had (RetireAccessKeys deletes them
+// once the new one is in use). A user holds two keys at most: at the limit
+// one is deleted first, an inactive one or else the oldest, as the caller
+// holds neither when it asks for a new key. AWS shows a secret key once, so
+// the caller must keep it. The secret key is returned and nothing else: it
+// is in no argument, and not written to the cache, to Progress or into an
+// error.
+func (e *Engine) newAWSAccessKey(ctx context.Context, req Request, user string) (id, secret string, err error) {
+	keys, err := e.awsListedKeys(ctx, req, user)
+	if err != nil {
+		return "", "", err
+	}
+	if len(keys) >= awsAccessKeyLimit {
+		if _, stderr, err := e.cli(ctx, req, "aws", "iam", "delete-access-key", "--user-name", user, "--access-key-id", roomFor(keys).id); err != nil {
 			return "", "", awsProblem(req, string(stderr), err)
 		}
 	}
-	stdout, stderr, err = e.cli(ctx, req, "aws", "iam", "create-access-key", "--user-name", user, "--output", "json")
+	stdout, stderr, err := e.cli(ctx, req, "aws", "iam", "create-access-key", "--user-name", user, "--output", "json")
 	if err != nil {
 		return "", "", awsProblem(req, string(stderr), err)
 	}
@@ -334,6 +347,29 @@ func (e *Engine) newAWSAccessKey(ctx context.Context, req Request, user string) 
 		return "", "", fmt.Errorf("aws iam create-access-key did not return a key for user %s", user)
 	}
 	return made.AccessKey.AccessKeyId, made.AccessKey.SecretAccessKey, nil
+}
+
+// retireAWSAccessKeys deletes every access key of a managed bucket's user
+// but keep, and returns their IDs.
+func (e *Engine) retireAWSAccessKeys(ctx context.Context, req Request, user, keep string) ([]string, error) {
+	keys, err := e.awsListedKeys(ctx, req, user)
+	if err != nil {
+		return nil, err
+	}
+	if err := keepsOne(keys, keep, user); err != nil {
+		return nil, err
+	}
+	var gone []string
+	for _, k := range keys {
+		if k.id == keep {
+			continue
+		}
+		if _, stderr, err := e.cli(ctx, req, "aws", "iam", "delete-access-key", "--user-name", user, "--access-key-id", k.id); err != nil {
+			return gone, awsProblem(req, string(stderr), err)
+		}
+		gone = append(gone, k.id)
+	}
+	return gone, nil
 }
 
 // bucketGrant is the bucket's: see whether the access key in the stack's

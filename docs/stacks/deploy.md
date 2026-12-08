@@ -453,8 +453,13 @@ key in its state and in every later plan. `apply` makes it with
 `aws iam create-access-key` and writes it into the stack's Secret, and that
 is the only place it is kept. AWS shows a secret key once: when the Secret
 no longer holds the key, or the key was deleted in AWS, `diff` says so and
-`apply` deletes the user's keys, makes a new one and restarts the services.
-The person applying needs `iam:ListAccessKeys`, `iam:CreateAccessKey` and
+`apply` makes a new one, writes it into the Secret and restarts the
+services, and only then deletes the user's other keys, so a step that fails
+leaves the stack the key it had. A user holds two keys at most: when it
+already has two, `apply` deletes one before making the new one, an inactive
+one or else the older. A key that is left over because a step failed
+after the new one was made shows in `diff`, and the next `apply` deletes
+it. The person applying needs `iam:ListAccessKeys`, `iam:CreateAccessKey` and
 `iam:DeleteAccessKey` on that user, besides what Terraform needs (with a
 service account, that includes creating the role and the EKS Pod Identity
 association).
@@ -517,10 +522,13 @@ create` for the stack identity and writes it into the stack's Secret, and
 that is the only place it is kept. One key serves every bucket of the
 stack, since they are all granted to the same account. Cloud Storage shows
 a secret once: when the Secret no longer holds the key, or the key was
-deleted, `diff` says so and `apply` deactivates and deletes the account's
-keys, makes a new one and restarts the services. A new key can take up to
-a minute to be accepted, so the first requests after a new key may be
-refused. `apply` turns on the Cloud Storage and IAM APIs first. The person
+deleted, `diff` says so and `apply` makes a new one, writes it into the
+Secret and restarts the services, and only then deactivates and deletes
+the account's other keys, so a step that fails leaves the stack the key it
+had. A service account holds ten keys at most, inactive ones included:
+when it has ten, `apply` deletes one first, an inactive one or else the
+oldest. A new key can take up to a minute to be accepted, so the first
+requests after a new key may be refused. `apply` turns on the Cloud Storage and IAM APIs first. The person
 applying needs the Storage HMAC Key Admin role (`storage.hmacKeys.*`) on
 the project, besides what Terraform needs to create the bucket, the
 service account and the bucket's roles (and, with a service account in the
