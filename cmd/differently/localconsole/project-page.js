@@ -22,7 +22,10 @@ const outcomeTone = { deployed: "good", superseded: "idle", failed: "bad", "in-p
 const revisionOutcome = r => r.status.startsWith("pending") ? "in-progress" : r.status;
 // A release is a Helm revision on a cluster, a version on a container service.
 const releaseLabel = r => r.revision ? `Revision ${r.revision}` : `Version ${r.version}`;
-const readyWords = (st, o) => `${o.ready} of ${o.desired} ${st.platform ? "tasks running" : "replicas ready"}`;
+const readyWords = (st, o) => `${o.ready} of ${o.desired} ${st.unit || "replicas ready"}`;
+// One service on a container service: its count, or whether it is ready
+// where a service is only ready or not.
+const serviceWords = (st, w) => st.unit === "services ready" ? `${w.kind} ${w.name} (${w.ready ? "ready" : "not ready"})` : `${w.kind} ${w.name} (${w.ready} of ${w.desired} ${st.unit})`;
 
 // The address of a tab, with anything asked of the tab.
 export function tabHref(project, view, extra) {
@@ -142,8 +145,8 @@ function componentRow(page, ctx, c) {
   const more = el("details", "", "pp-more");
   more.append(el("summary", "How it is set up"), el("p", c.notes[0]));
   if (c.cost.basis) more.append(el("p", "Price basis: " + c.cost.basis));
-  if (c.workloads.length && page.status.platform) {
-    more.append(el("p", `On ${page.status.platform}: ` + c.workloads.map(w => `service ${w.name} (${w.ready} of ${w.desired} tasks running)`).join(", ") + "."));
+  if (c.workloads.length && page.status.unit) {
+    more.append(el("p", `On ${page.status.platform}: ` + c.workloads.map(w => serviceWords(page.status, w)).join(", ") + "."));
   } else if (c.workloads.length) {
     more.append(el("p", "In the cluster: " + c.workloads.map(w => `${w.kind.toLowerCase()}/${w.name} (${w.ready} of ${w.desired} ready)`).join(", ") + "."));
     more.append(link("Recent events and logs", tabHref(ctx.project, "activity", { component: c.id }), "btn btn-small"));
@@ -265,7 +268,7 @@ function deployments(page, ctx) {
   ready.append(el("h2", "Component readiness"));
   ready.append(table(["Component", page.runsOn && !page.runsOn.kubernetes ? "Running" : "In the cluster", "State"], page.components.map(c => [
     c.title,
-    c.workloads.length ? c.workloads.map(w => st.platform ? `service ${w.name}` : `${w.kind.toLowerCase()}/${w.name}`).join(", ") : "—",
+    c.workloads.length ? c.workloads.map(w => st.unit ? `${w.kind} ${w.name}` : `${w.kind.toLowerCase()}/${w.name}`).join(", ") : "—",
     c.state.text ? status(c.state.tone, c.state.text) : "—",
   ])));
   box.append(ready);
@@ -273,10 +276,10 @@ function deployments(page, ctx) {
   const history = el("section", "", "ph-section");
   history.append(el("h2", st.platform ? "Releases" : "Revisions"));
   if (st.revisions.length && st.platform) {
-    history.append(note(`What the release record on ${st.platform} holds: the version the last apply tried, and the one serving. It keeps no older history; the timeline under Activity keeps what this machine saw.`));
-    history.append(table(["Version", "When", "Outcome", "What apply recorded"], st.revisions.map(r => [
+    history.append(note(`What ${st.platform} says of the release: the version the last apply tried, and the one serving. It keeps no older history here; the timeline under Activity keeps what this machine saw.`));
+    history.append(table(["Version", "When", "Outcome", "Detail"], st.revisions.map(r => [
       r.version + (st.running?.version === r.version && revisionOutcome(r) === "deployed" ? " · running" : ""),
-      when(r.updated),
+      r.updated ? when(r.updated) : "—",
       status(outcomeTone[revisionOutcome(r)] || "idle", outcomeWords[revisionOutcome(r)] || r.status),
       r.description || "—",
     ])));
@@ -419,7 +422,7 @@ function activity(page, ctx) {
   if (asked) show(asked, asked.revision ? "Revision " + asked.revision : page.components.find(c => c.id === asked.component)?.title || "Component");
 
   const timeline = el("section", "", "ph-section");
-  timeline.append(el("h2", "Timeline"), note(`Kept on this machine beside the plan: each change to the plan, and each deployment ${st.platform ? "the release record shows" : "Helm reports"}.`));
+  timeline.append(el("h2", "Timeline"), note(`Kept on this machine beside the plan: each change to the plan, and each deployment ${st.platform ? st.platform + " shows" : "Helm reports"}.`));
   const list = el("ol", "", "pp-timeline");
   for (const e of page.activity) {
     const item = el("li");

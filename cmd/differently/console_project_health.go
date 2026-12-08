@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/different-ai/differently/internal/chart"
-	"github.com/different-ai/differently/internal/platform"
 )
 
 // The Health tab of a project's page answers one question for one
@@ -162,8 +161,13 @@ type projectHealth struct {
 	Environment string    `json:"environment"`
 	At          time.Time `json:"at"`
 	// Platform is the container service it was read from, in words; unset
-	// on a cluster.
+	// on a cluster. Tool is the CLI that read it, Unit what a component's
+	// Ready and Desired count, and Count the heading of a service's own
+	// count, unset when a service is only ready or not.
 	Platform string `json:"platform,omitempty"`
+	Tool     string `json:"tool,omitempty"`
+	Unit     string `json:"unit,omitempty"`
+	Count    string `json:"count,omitempty"`
 	// Level is healthy, strain, failing, unmeasured (nothing wrong in what
 	// could be read, and something could not be), none (nothing deployed)
 	// or unknown (the cluster could not be read).
@@ -523,16 +527,20 @@ func (a *localConsole) projectHealth(ctx context.Context, name string, p environ
 		parts = p.Outline.Parts
 	}
 	o, workloads := observePlanDetail(ctx, p)
-	onECS := outlinePlatform(p) == platform.ECS
+	cs, onService := containerReads[outlinePlatform(p)]
 	gaps := func(inCluster map[string]bool) []healthGap {
-		if onECS {
-			return ecsHealthGaps(parts)
+		if onService {
+			return containerHealthGaps(cs, o.Platform, parts)
 		}
 		return healthGaps(p, parts, inCluster)
 	}
-	if onECS {
+	if onService {
 		_, stack := planRelease(p)
-		h.Platform, h.Rules, h.Commands = o.Platform, ecsHealthRules(), ecsHealthCommands(o, stack, workloads)
+		var names []string
+		for _, w := range workloads {
+			names = append(names, w.Name)
+		}
+		h.Platform, h.Tool, h.Unit, h.Count, h.Rules, h.Commands = o.Platform, cs.toolTitle, cs.unit, cs.count, cs.rules, cs.commands(o.at, stack, names)
 	}
 	switch o.Deployment {
 	case "unknown":
@@ -548,15 +556,15 @@ func (a *localConsole) projectHealth(ctx context.Context, name string, p environ
 		h.Level = "none"
 		h.Verdict = pageState{"idle", "Not deployed. Nothing from this plan is running, so there is nothing to measure."}
 		h.Next = "Deploy the plan first. Health is read from what runs in the cluster."
-		if onECS {
+		if onService {
 			h.Next = "Deploy the plan first. Health is read from its services on " + o.Platform + "."
 		}
 		h.NotMeasured = gaps(nil)
 		return h
 	}
-	if onECS {
+	if onService {
 		h.NotMeasured = gaps(nil)
-		return ecsHealth(h, parts, o, workloads)
+		return containerHealth(cs, h, parts, o, workloads)
 	}
 	r := readHealth(ctx, p)
 	h.Metrics.Available = r.podUseErr == nil

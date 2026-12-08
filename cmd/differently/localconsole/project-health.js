@@ -90,26 +90,27 @@ function containerRestarts(row) {
 
 // A component on a container service: its services and their tasks, with
 // no pods, containers or limits to show.
-function serviceCard(c, card) {
+function serviceCard(c, card, h) {
   const facts = el("div", "", "pp-component-facts");
-  facts.append(fact("Tasks", el("strong", `${c.ready} of ${c.desired} running`), el("small", c.services.length === 1 ? "1 service" : `${c.services.length} services`)));
+  facts.append(fact("Ready", el("strong", `${c.ready} of ${c.desired} ${h.unit}`), el("small", c.services.length === 1 ? "1 service" : `${c.services.length} services`)));
   card.append(facts);
   if (c.services.length) {
-    card.append(table(`${c.title}: each service`, ["Service", "State", "Tasks running"], c.services.map(s => [
-      s.name, status(s.state.tone, s.state.text), `${s.ready} of ${s.desired}`,
-    ])));
+    const headers = h.count ? ["Service", "State", h.count] : ["Service", "State"];
+    card.append(table(`${c.title}: each service`, headers, c.services.map(s => h.count
+      ? [s.name, status(s.state.tone, s.state.text), `${s.ready} of ${s.desired}`]
+      : [s.name, status(s.state.tone, s.state.text)])));
   }
   return card;
 }
 
-function componentCard(c, near) {
+function componentCard(c, near, h) {
   const card = el("article", "", "pp-component hp-component");
   card.dataset.component = c.id;
   card.dataset.level = c.level;
   const head = el("div", "", "hp-component-head");
   head.append(el("h3", c.title), status(c.state.tone, c.state.text));
   card.append(head);
-  if (c.services) return serviceCard(c, card);
+  if (c.services) return serviceCard(c, card, h);
   if (!c.containers.length && !c.desired) return card;
 
   const facts = el("div", "", "pp-component-facts");
@@ -189,7 +190,7 @@ function draw(h, ctx) {
   if (h.components.length) {
     const section = el("section", "", "ph-section");
     section.append(el("h2", h.platform ? `Components on ${h.platform}` : "Components in the cluster"));
-    for (const c of h.components) section.append(componentCard(c, h.near.limit));
+    for (const c of h.components) section.append(componentCard(c, h.near.limit, h));
     parts.push(section);
   }
 
@@ -224,7 +225,7 @@ function draw(h, ctx) {
   rules.append(el("summary", "How the verdict is decided"));
   const ruleList = el("ul", "", "pp-points");
   for (const text of h.rules) ruleList.append(el("li", text));
-  rules.append(ruleList, el("p", h.platform ? "Read with the aws CLI and nothing else:" : "Read with standard kubectl, the same on every cloud and nothing else:"));
+  rules.append(ruleList, el("p", h.platform ? `Read with ${h.tool} and nothing else:` : "Read with standard kubectl, the same on every cloud and nothing else:"));
   for (const command of h.commands) rules.append(el("code", command));
   parts.push(rules);
   return parts;
