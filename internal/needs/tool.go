@@ -198,8 +198,11 @@ func (e *Engine) Plan(ctx context.Context, req Request, opts PlanOptions) (Plan,
 		return Plan{}, err
 	}
 	defer unlock()
-	dir, _, err := e.render(req, res)
+	dir, files, err := e.render(req, res)
 	if err != nil {
+		return Plan{}, err
+	}
+	if err := e.edit(dir, stateKey(req), files); err != nil {
 		return Plan{}, err
 	}
 	return e.planDir(ctx, req, tool, dir, opts, res)

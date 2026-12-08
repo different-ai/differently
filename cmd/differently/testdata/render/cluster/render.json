@@ -1,0 +1,19 @@
+{
+  "stack": "notes",
+  "runsOn": "cluster",
+  "why": "rule 1: the stack names the kubectl context lab",
+  "where": "kubectl context lab",
+  "chart": {
+    "name": "notes",
+    "version": "1.4.2",
+    "release": "./notes"
+  },
+  "images": {
+    "registry.example.com/notes@sha256:4f2a8c1d9e3b7a6055c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2": "registry.example.com/notes@sha256:4f2a8c1d9e3b7a6055c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2"
+  },
+  "files": {
+    "helm/manifests.yaml": "(Helm's)",
+    "helm/values.yaml": "fba3da54e54c0b9af521cea4f41d8e86ac9b7f4b19118cb869769caae0fa0c07",
+    "steps.yaml": "fecc0498344409ae2e28aca2713cbaaeaa1609850fcd7364638a5d8bb7fd2cfe"
+  }
+}

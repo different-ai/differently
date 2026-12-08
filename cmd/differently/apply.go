@@ -909,7 +909,7 @@ func checkApplyFile(out io.Writer, path string) error {
 }
 
 func applyCmd() *cobra.Command {
-	var file string
+	var file, from string
 	var prune, acceptDowntime bool
 	cmd := &cobra.Command{
 		Use:   "apply",
@@ -960,7 +960,14 @@ registry that cannot be reached, or a tag that moved stops apply with the
 image named. A stack change that stops the application for a while (diff
 says "downtime:" and why) is applied only when a person accepts it: apply
 asks at a terminal, and elsewhere, such as in CI, it needs
---accept-downtime.`,
+--accept-downtime.
+
+With --from DIR it applies one stack from a folder "differently render"
+wrote, possibly edited: the same apply, in the same order and with the same
+checks, with the edits carried onto every configuration it plans and the
+values it gives Helm. The folder must describe the stack as it is now: if
+the stack renders differently than when the folder was rendered, nothing
+changes (docs/stacks/render.md).`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli()
@@ -969,6 +976,9 @@ asks at a terminal, and elsewhere, such as in CI, it needs
 				return err
 			}
 			noteOldForm(cmd.ErrOrStderr(), file)
+			if from != "" {
+				return applyFrom(cmd, file, from, acceptDowntime)
+			}
 			items, err := loadPlan(ctx(), c, file, prune)
 			if err != nil {
 				return err
@@ -984,20 +994,8 @@ asks at a terminal, and elsewhere, such as in CI, it needs
 				fmt.Fprintln(out, summary(items, file, prune))
 				return nil
 			}
-			if down := withDowntime(items); len(down) > 0 {
-				if !acceptDowntime {
-					printPlan(out, items)
-					question := fmt.Sprintf("%s %s downtime, for the reasons above. Apply anyway? [y/N] ", strings.Join(down, ", "), map[bool]string{true: "needs", false: "need"}[len(down) == 1])
-					switch asked, yes := askAtTerminal(cmd, question); {
-					case !asked:
-						return fmt.Errorf("%s %s downtime, and there is no terminal to ask at: nothing was changed. differently apply --accept-downtime takes it", strings.Join(down, ", "), map[bool]string{true: "needs", false: "need"}[len(down) == 1])
-					case !yes:
-						return errors.New("the downtime was not accepted: nothing was changed")
-					}
-				}
-				for i := range items {
-					items[i].downtimeAccepted = true
-				}
+			if err := acceptItemsDowntime(cmd, items, acceptDowntime); err != nil {
+				return err
 			}
 			done, err := runPlan(ctx(), c, items, func(it planned) { printPlan(out, []planned{it}) })
 			if err != nil {
@@ -1021,7 +1019,33 @@ asks at a terminal, and elsewhere, such as in CI, it needs
 	cmd.Flags().StringVarP(&file, "file", "f", defaultApplyFile, "the setup file (default: the installation's differently.yaml)")
 	cmd.Flags().BoolVar(&prune, "prune", false, "also delete pools and templates set through the API that the file does not name")
 	cmd.Flags().BoolVar(&acceptDowntime, "accept-downtime", false, "apply a stack change that needs downtime without asking (diff says when one does, and why); without a terminal it is required")
+	cmd.Flags().StringVar(&from, "from", "", "apply one stack from a folder differently render wrote, with its edits (docs/stacks/render.md)")
+	cmd.MarkFlagsMutuallyExclusive("from", "prune")
 	return cmd
+}
+
+// acceptItemsDowntime asks a person to accept the downtime of the items
+// that need it, at a terminal, unless accept says they did: elsewhere it
+// refuses, and nothing changes.
+func acceptItemsDowntime(cmd *cobra.Command, items []planned, accept bool) error {
+	down := withDowntime(items)
+	if len(down) == 0 {
+		return nil
+	}
+	if !accept {
+		printPlan(cmd.OutOrStdout(), items)
+		question := fmt.Sprintf("%s %s downtime, for the reasons above. Apply anyway? [y/N] ", strings.Join(down, ", "), map[bool]string{true: "needs", false: "need"}[len(down) == 1])
+		switch asked, yes := askAtTerminal(cmd, question); {
+		case !asked:
+			return fmt.Errorf("%s %s downtime, and there is no terminal to ask at: nothing was changed. differently apply --accept-downtime takes it", strings.Join(down, ", "), map[bool]string{true: "needs", false: "need"}[len(down) == 1])
+		case !yes:
+			return errors.New("the downtime was not accepted: nothing was changed")
+		}
+	}
+	for i := range items {
+		items[i].downtimeAccepted = true
+	}
+	return nil
 }
 
 // askAtTerminal asks a yes-or-no question when a person is at a terminal:

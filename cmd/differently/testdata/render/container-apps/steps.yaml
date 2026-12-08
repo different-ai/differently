@@ -1,0 +1,62 @@
+# What differently apply does for stack notes on Azure Container Apps, in order.
+# Written by differently render; differently apply --from <this folder> runs
+# these steps with the files beside this one. Steps are what apply does, not
+# an input: edit the configurations or the values, never the steps.
+#
+# To run a step yourself (docs/stacks/render.md, no support promise):
+#   tofu -chdir=terraform/NAME init -backend-config=backend.hcl
+#   tofu -chdir=terraform/NAME apply -var differently_tool=tofu
+stack: notes
+runsOn: container-apps
+steps:
+  - do: 'Apply the needs: the stack identity /subscriptions/sub-1/resourceGroups/acme-prod/providers/Microsoft.ManagedIdentity/userAssignedIdentities/acme-prod-notes-app'
+    config: terraform/needs
+  - do: Register the resource providers Container Apps uses on subscription sub-1
+  - do: Apply the Container Apps environment differently-prod, which the target's stacks share
+    config: terraform/shared/container-apps-environment
+    when: the target has none yet
+  - do: Apply key vault dfy-567c01aa6d6366b22655 and who may use it, before any value is written
+    config: terraform/container-apps
+    targets:
+      - azurerm_key_vault.stack
+      - azurerm_role_assignment.vault_reader
+      - time_sleep.vault
+  - do: Write each key of the stack's Secrets to key vault dfy-567c01aa6d6366b22655, when it differs
+    secrets:
+      - name: notes
+        store: key vault dfy-567c01aa6d6366b22655, one secret per key
+        keys:
+          - key: DATABASE_URL
+            from: the url of need database
+            storedAs: notes-database-url-6355fd
+          - key: ENCRYPTION_KEY
+            from: generated once and kept
+            storedAs: notes-encryption-key-88ccbc
+          - key: SESSION_SECRET
+            from: generated once and kept
+            storedAs: notes-session-secret-ef8141
+  - do: Pin every Key Vault reference to the version the vault holds now
+    vars:
+      secret versions: read from key vault dfy-567c01aa6d6366b22655
+  - do: 'Apply everything but the apps: the migration''s job with the new image, the schedules'
+    config: terraform/container-apps
+    targets:
+      - azurerm_key_vault.stack
+      - azurerm_role_assignment.vault_reader
+      - time_sleep.vault
+      - azapi_resource.job_notes-migrate
+  - do: Run the migration, job notes-migrate, and wait for it; a failure leaves the apps on the revisions serving
+  - do: Apply the apps and jobs, with traffic held on the revisions serving now
+    config: terraform/container-apps
+  - do: Restart each app whose revision stayed the same, so it reads the new secrets
+    when: a Secret's value changed
+  - do: Wait until each app's new revision is healthy
+  - do: Apply again with the traffic moved to the new revisions
+    config: terraform/container-apps
+    vars:
+      hold: 'none: traffic goes to the latest revisions'
+  - do: Bind each managed certificate made to its host
+    config: terraform/container-apps
+    when: a host's DNS records are in place and its certificate was made
+  - do: Deactivate the revisions that served before; they are kept for a rollback
+  - do: Record the version, the revisions and the route configurations beside the stack's state

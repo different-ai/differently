@@ -152,7 +152,7 @@ func readNeeds(ctx context.Context, m *manifest.Manifest, file, name, version st
 		return nil, err
 	}
 	n := &stackNeeds{
-		engine: &needs.Engine{CacheDir: cache, Run: toolRunner, Tool: cliTerraformTool(), Progress: stackProgress},
+		engine: &needs.Engine{CacheDir: cache, Run: toolRunner, Tool: cliTerraformTool(), Progress: stackProgress, Edit: editsHook},
 		req: needs.Request{
 			Installation: m.Installation, Stack: name, StackVersion: version, Profile: dep.Profile,
 			Target: needs.Target{Name: target.Name, Cloud: target.Cloud, Account: target.Account, Location: target.Location, CLIProfile: target.Profile, ResourceGroup: target.ResourceGroup, Tenant: target.Tenant},

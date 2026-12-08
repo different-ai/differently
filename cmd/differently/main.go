@@ -304,7 +304,7 @@ https://different-ai.github.io/differently/agents.txt`,
 	flagInstallTools = false
 	root.PersistentFlags().BoolVar(&flagInstallTools, "install-tools", false, "install a missing tofu, terraform or helm with the official command without asking (without a terminal, nothing is installed unless this is set)")
 	root.PersistentFlags().StringVarP(&flagOutput, "output", "o", "table", "output format: table or json")
-	root.AddCommand(runCmd(), loginCmd(), sandboxCmd(), projectCmd(), keyCmd(), usageCmd(), adminCmd(), doctorCmd(), discoverCmd(), cloudCmd(), setupCmd(), consoleCmd(), gatewayCmd(), demosCmd(), diffCmd(), applyCmd(), fmtCmd(), configCmd(), initCmd(), openCmd(), installationCmd(), chartCmd(), updateCmd(), feedCmd(),
+	root.AddCommand(runCmd(), loginCmd(), sandboxCmd(), projectCmd(), keyCmd(), usageCmd(), adminCmd(), doctorCmd(), discoverCmd(), cloudCmd(), setupCmd(), consoleCmd(), gatewayCmd(), demosCmd(), diffCmd(), applyCmd(), renderCmd(), fmtCmd(), configCmd(), initCmd(), openCmd(), installationCmd(), chartCmd(), updateCmd(), feedCmd(),
 		&cobra.Command{Use: "whoami", Short: "Show the current key", RunE: func(*cobra.Command, []string) error { return raw("GET", "/v1/me", nil) }},
 		capabilitiesCmd(), templatesCmd(), workspaceCmd(), storageCmd(), toolsCmd(),
 	)

@@ -1,0 +1,21 @@
+{
+  "stack": "notes",
+  "runsOn": "cloud-run",
+  "why": "runsOn",
+  "where": "target prod (Cloud Run, project acme-prod, us-central1)",
+  "chart": {
+    "name": "notes",
+    "version": "1.4.2",
+    "release": "./notes"
+  },
+  "images": {
+    "registry.example.com/notes@sha256:4f2a8c1d9e3b7a6055c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2": "registry.example.com/notes@sha256:4f2a8c1d9e3b7a6055c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2"
+  },
+  "files": {
+    "steps.yaml": "42b084c95a0996621e1e0ea5d058d6abcc78928de4fda043c8f0d1fab64b0e00",
+    "terraform/cloud-run/backend.hcl": "1270b41e1e7df8d9107e9b3fa6dcd5626cdbf4a89a63dfa98e65b73a83127be3",
+    "terraform/cloud-run/main.tf": "4c4960dc839b0e456eb4bc2943f7787b3fe2102d1e15b2fcea8ed51d6269cc31",
+    "terraform/needs/backend.hcl": "f5ca6ab576eba92318f9b8de08a7a4c2c88192f436d637b54dcef78133fed3d1",
+    "terraform/needs/main.tf": "4eeab74b33d7bbd036a4d0762eb81ebb490d729e789e55af41ba6a0767d31f5e"
+  }
+}

@@ -132,79 +132,89 @@ func (e errUpdateFrom) Error() string {
 func planStacks(ctx context.Context, m *manifest.Manifest, file string, srv *stackServer) []planned {
 	var items []planned
 	for _, name := range manifest.Names(m.Stacks) {
-		item := planned{Kind: "stack", Name: name}
-		w, details, err := readStack(ctx, m, file, name, srv)
-		if err == nil {
-			item.RunsOn, item.work = &w.choice, w
-			var egress *stackEgressChange
-			egress, err = readStackEgress(ctx, w)
-			if egress != nil {
-				item.Details = append(item.Details, egress.details...)
-				item.steps = append(item.steps, step{run: egress.apply})
-			}
+		if item, ok := planStack(ctx, m, file, name, srv, false); ok {
+			items = append(items, item)
 		}
-		if err != nil {
-			item.Action, item.Details = actBlocked, strings.Split(err.Error(), "\n")
-			item.steps = nil
-		} else {
-			if details != nil {
-				if w.versionLine != "" {
-					item.Details = append(item.Details, w.versionLine)
-				}
-				item.Details = append(item.Details, details...)
-				item.Images, item.Downtime = w.imageList(), w.downtime
-				item.checks = append(item.checks, w.checkImages)
-				entry := m.Stacks[name]
-				item.steps = append(item.steps, step{run: func(ctx context.Context) error {
-					if err := deployStack(ctx, w); err != nil {
-						return err
-					}
-					if wantsRecord(entry, w) && w.onCluster() {
-						return recordApplied(ctx, w)
-					}
-					return nil
-				}})
-			}
-			if details == nil && w.installed != "" && w.onCluster() {
-				// Nothing to deploy, but the record of what the installed
-				// version trusts and asks may be missing or out of date.
-				record, rerr := readStackRecord(ctx, w, m.Stacks[name])
-				if rerr != nil {
-					item.Action, item.Details, item.steps = actBlocked, []string{rerr.Error()}, nil
-					items = append(items, item)
-					continue
-				}
-				if record != nil {
-					item.Details = append(item.Details, record.details...)
-					item.steps = append(item.steps, step{run: record.apply})
-				}
-			}
-			// The record of updates and the updater are kept in the cluster.
-			var updater *updaterChange
-			var uerr error
-			if w.onCluster() {
-				updater, uerr = readStackUpdater(ctx, m, file, w)
-			}
-			if uerr != nil {
-				item.Action, item.Details, item.steps = actBlocked, strings.Split(uerr.Error(), "\n"), nil
-				items = append(items, item)
-				continue
-			}
-			if updater != nil {
-				item.Details = append(item.Details, updater.details...)
-				item.steps = append(item.steps, step{run: updater.apply})
-			}
-			if len(item.steps) == 0 {
-				continue
-			}
-			item.Action = actCreate
-			if w.installed != "" {
-				item.Action = actChange
-			}
-		}
-		items = append(items, item)
 	}
 	return items
+}
+
+// planStack compares one stack with where it runs: ok is false when
+// nothing would change. force deploys the stack even when the platform
+// finds nothing to change: apply --from, whose edits only apply sees.
+func planStack(ctx context.Context, m *manifest.Manifest, file, name string, srv *stackServer, force bool) (planned, bool) {
+	item := planned{Kind: "stack", Name: name}
+	w, details, err := readStack(ctx, m, file, name, srv)
+	if err == nil && details == nil && force {
+		details = []string{"no change Differently sees: applied for the rendered folder's edits"}
+	}
+	if err == nil {
+		item.RunsOn, item.work = &w.choice, w
+		var egress *stackEgressChange
+		egress, err = readStackEgress(ctx, w)
+		if egress != nil {
+			item.Details = append(item.Details, egress.details...)
+			item.steps = append(item.steps, step{run: egress.apply})
+		}
+	}
+	if err != nil {
+		item.Action, item.Details = actBlocked, strings.Split(err.Error(), "\n")
+		item.steps = nil
+	} else {
+		if details != nil {
+			if w.versionLine != "" {
+				item.Details = append(item.Details, w.versionLine)
+			}
+			item.Details = append(item.Details, details...)
+			item.Images, item.Downtime = w.imageList(), w.downtime
+			item.checks = append(item.checks, w.checkImages)
+			entry := m.Stacks[name]
+			item.steps = append(item.steps, step{run: func(ctx context.Context) error {
+				if err := deployStack(ctx, w); err != nil {
+					return err
+				}
+				if wantsRecord(entry, w) && w.onCluster() {
+					return recordApplied(ctx, w)
+				}
+				return nil
+			}})
+		}
+		if details == nil && w.installed != "" && w.onCluster() {
+			// Nothing to deploy, but the record of what the installed
+			// version trusts and asks may be missing or out of date.
+			record, rerr := readStackRecord(ctx, w, m.Stacks[name])
+			if rerr != nil {
+				item.Action, item.Details, item.steps = actBlocked, []string{rerr.Error()}, nil
+				return item, true
+			}
+			if record != nil {
+				item.Details = append(item.Details, record.details...)
+				item.steps = append(item.steps, step{run: record.apply})
+			}
+		}
+		// The record of updates and the updater are kept in the cluster.
+		var updater *updaterChange
+		var uerr error
+		if w.onCluster() {
+			updater, uerr = readStackUpdater(ctx, m, file, w)
+		}
+		if uerr != nil {
+			item.Action, item.Details, item.steps = actBlocked, strings.Split(uerr.Error(), "\n"), nil
+			return item, true
+		}
+		if updater != nil {
+			item.Details = append(item.Details, updater.details...)
+			item.steps = append(item.steps, step{run: updater.apply})
+		}
+		if len(item.steps) == 0 {
+			return item, false
+		}
+		item.Action = actCreate
+		if w.installed != "" {
+			item.Action = actChange
+		}
+	}
+	return item, true
 }
 
 // readStack works out what deploying one stack takes and what differs from
@@ -1374,6 +1384,9 @@ func (w *stackWork) helmUpgrade(ctx context.Context, connections map[string]char
 	}
 	b, err := yaml.Marshal(values)
 	if err != nil {
+		return err
+	}
+	if b, err = editedHelmValues(b); err != nil {
 		return err
 	}
 	f, err := os.CreateTemp("", "differently-stack-values-*.yaml")

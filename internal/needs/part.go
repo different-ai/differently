@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 
 	"github.com/different-ai/differently/internal/tfrun"
 )
@@ -70,13 +71,74 @@ func (e *Engine) PartDir(req Request, p Part) string {
 	return filepath.Join(e.CacheDir, "rendered", req.Target.Name, "parts", req.Stack, p.Name)
 }
 
-func (e *Engine) writePart(req Request, p Part) (string, error) {
+// PartFiles are a part's files as they are written: main.tf, and
+// backend.hcl with where its state is kept.
+func (e *Engine) PartFiles(req Request, p Part) (map[string][]byte, error) {
+	if err := p.check(); err != nil {
+		return nil, err
+	}
 	backend, err := renderBackendAt(req, p.key(req), p.gcsPrefix(req))
+	if err != nil {
+		return nil, err
+	}
+	return map[string][]byte{mainFile: p.Main, backendFile: backend}, nil
+}
+
+func (e *Engine) writePart(req Request, p Part) (string, error) {
+	files, err := e.PartFiles(req, p)
 	if err != nil {
 		return "", err
 	}
 	dir := e.PartDir(req, p)
-	return dir, writeFiles(dir, map[string][]byte{mainFile: p.Main, backendFile: backend})
+	if err := writeFiles(dir, files); err != nil {
+		return "", err
+	}
+	return dir, e.edit(dir, p.key(req), files)
+}
+
+// edit gives Edit, when set, the files of a configuration written in dir,
+// and writes what it returns in their place: every file it returns, and
+// no configuration file it leaves out.
+func (e *Engine) edit(dir, key string, files map[string][]byte) error {
+	if e.Edit == nil {
+		return nil
+	}
+	edited, err := e.Edit(key, files)
+	if err != nil {
+		return err
+	}
+	return replaceConfigFiles(dir, edited)
+}
+
+// replaceConfigFiles writes files into dir, and removes the configuration
+// files (*.tf, *.tf.json, *.tfvars, *.tfvars.json) at its top that files
+// does not hold, so a run plans exactly these files.
+func replaceConfigFiles(dir string, files map[string][]byte) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	for _, en := range entries {
+		name := en.Name()
+		if _, keep := files[name]; keep || en.IsDir() || !IsConfigFile(name) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, name)); err != nil {
+			return err
+		}
+	}
+	return writeFiles(dir, files)
+}
+
+// IsConfigFile says whether OpenTofu and Terraform read a file of a
+// configuration's folder by its name.
+func IsConfigFile(name string) bool {
+	for _, ext := range []string{".tf", ".tf.json", ".tfvars", ".tfvars.json"} {
+		if strings.HasSuffix(name, ext) {
+			return true
+		}
+	}
+	return false
 }
 
 // PlanPart writes a part and asks the tool what applying it would change,

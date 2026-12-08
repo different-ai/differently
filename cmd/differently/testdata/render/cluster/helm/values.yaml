@@ -1,0 +1,15 @@
+ingress:
+  annotations:
+    cert-manager.io/cluster-issuer: differently
+  className: differently
+  enabled: true
+  host: notes.acme.com
+  tls:
+  - hosts:
+    - notes.acme.com
+    secretName: notes-tls
+mysql:
+  enabled: false
+publicUrl: https://notes.acme.com
+secret:
+  existingSecret: notes
