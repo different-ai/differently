@@ -136,125 +136,153 @@ func statelessNotesChart(t *testing.T, dir, migration string) string {
 	return dir
 }
 
+// containerServiceTarget is a container service under test, on a target of
+// its cloud, with where the stack's update record is kept.
+type containerServiceTarget struct {
+	on              platform.Name
+	target, address string
+}
+
+var containerServiceTargets = []containerServiceTarget{
+	{platform.ECS, `{cloud: aws, account: "123456789012", location: eu-west-1}`, ecsUpdateRecord},
+	{platform.CloudRun, `{cloud: gcp, account: acme-prod, location: europe-west1}`, "gs://differently-acme-prod-acme-prod-state/stacks/notes/updates.json"},
+	{platform.ContainerApps, `{cloud: azure, account: sub-1, location: westeurope, resourceGroup: acme-prod}`, "azure://dfye7631a7c546257a810618/tfstate/stacks/notes/updates.json"},
+}
+
+// rangedOn is notes with a version range on c's target: chosen by rule 4
+// on ECS, named by runsOn elsewhere.
+func rangedOn(c containerServiceTarget, version, rest string) string {
+	runsOn := ""
+	if c.on != platform.ECS {
+		runsOn = "    runsOn: " + string(c.on) + "\n"
+	}
+	return "version: 2\ninstallation: acme\ntargets:\n  prod: " + c.target + "\n" +
+		"stacks:\n  notes:\n    target: prod\n" + runsOn + "    release: " + testRef + "\n    version: \"" + version + "\"\n" + evaluation + rest
+}
+
 // ecsRangedStack is notes on ECS with a version range.
 func ecsRangedStack(version, rest string) string {
 	return "version: 2\ninstallation: acme\ntargets:\n  prod: {cloud: aws, account: \"123456789012\", location: eu-west-1}\n" +
 		"stacks:\n  notes:\n    target: prod\n    release: " + testRef + "\n    version: \"" + version + "\"\n" + evaluation + rest
 }
 
-// A stack on a container service is updated within its range by a person
-// or by an external runner, with the checks an update on a cluster has: the
-// signed feed and the chart's digest in it, the range and the window, and
-// a person's word for downtime. The record is kept beside the stack's
-// state in the target's bucket, and nothing asks a cluster. Rule 4 chooses
-// the container service for a ranged stack: its chart is read at the
-// newest version the range allows.
+// A stack on each container service is updated within its range by a
+// person or by an external runner, with the checks an update on a cluster
+// has: the signed feed and the chart's digest in it, the range and the
+// window, and a person's word for downtime. The record is kept beside the
+// stack's state in the target's bucket, and nothing asks a cluster. On ECS
+// no runsOn is written: rule 4 chooses the container service for a ranged
+// stack, its chart read at the newest version the range allows.
 func TestUpdateAStackOnAContainerService(t *testing.T) {
 	needHelm(t)
-	t.Setenv("DIFFERENTLY_HOME", t.TempDir())
-	f := newFakeCluster(t, "differently-prod")
-	f.cloud = awsCloud(false)
-	ecs := newFakePlatform(platform.ECS)
-	withPlatform(t, ecs)
-	p := newPublisher(t, f, testRef)
-	p.release("1.4.2", nil)
-	bucket := withFakeStateBucket(t)
-	file := setup(t, ecsRangedStack("^1.4.0", p.updatesBlock("      auto: true\n      runner: external\n      window: {days: [sun], start: \"03:00\", hours: 2}\n")))
+	for _, c := range containerServiceTargets {
+		t.Run(string(c.on), func(t *testing.T) {
+			t.Setenv("DIFFERENTLY_HOME", t.TempDir())
+			f := newFakeCluster(t, "differently-prod")
+			f.cloud = awsCloud(false)
+			svc := newFakePlatform(c.on)
+			withPlatform(t, svc)
+			p := newPublisher(t, f, testRef)
+			p.release("1.4.2", nil)
+			bucket := withFakeStateBucket(t)
+			file := setup(t, rangedOn(c, "^1.4.0", p.updatesBlock("      auto: true\n      runner: external\n      window: {days: [sun], start: \"03:00\", hours: 2}\n")))
 
-	out := mustCLI(t, "diff", "-f", file)
-	if !strings.Contains(out, "runs on: ecs (rule 4: target prod has no cluster that rule 1, 2 or 3 needs, so AWS's container service)") {
-		t.Fatalf("a ranged stack on a target without a cluster:\n%s", out)
-	}
-	out = mustCLI(t, "apply", "-f", file)
-	if st := ecs.stacks["notes"]; st == nil || st.version != "1.4.2" || !strings.Contains(out, "^1.4.0 resolves to 1.4.2, the newest it allows, from the signed feed") {
-		t.Fatalf("first apply installs the newest in range on ECS:\n%s", out)
-	}
-	if _, ok := bucket.objects[ecsUpdateRecord]; !ok {
-		t.Fatalf("no record at %s: %v", ecsUpdateRecord, bucket.objects)
-	}
-	if st := bucket.record(t); st.Last == nil || st.Last.Result != "applied" || len(st.Asks) == 0 {
-		t.Fatalf("apply records what it deployed beside the stack's state: %+v", st)
-	}
-
-	p.release("1.5.0", nil)
-	p.release("2.0.0", nil)
-	if out := mustCLI(t, "diff", "-f", file); strings.Contains(out, "stack/notes") {
-		t.Fatalf("a new release is not a change to the file:\n%s", out)
-	}
-	if out := mustCLI(t, "update", "-f", file, "--check"); !strings.Contains(out, "would update 1.4.2 → 1.5.0") || !strings.Contains(out, "2.0.0: outside the range ^1.4.0") || ecs.stacks["notes"].version != "1.4.2" {
-		t.Fatalf("check:\n%s", out)
-	}
-	// Saturday 02:30 is outside a Sunday window.
-	if out := mustCLI(t, "update", "-f", file, "--due"); ecs.stacks["notes"].version != "1.4.2" || !strings.Contains(out, "outside its window") {
-		t.Fatalf("outside the window:\n%s", out)
-	}
-	p.clock = time.Date(2026, 12, 6, 3, 15, 0, 0, time.UTC)
-	out = mustCLI(t, "update", "-f", file, "--due")
-	if ecs.stacks["notes"].version != "1.5.0" || !strings.Contains(out, "updated 1.4.2 → 1.5.0, and it stayed healthy") {
-		t.Fatalf("update --due to %q:\n%s", ecs.stacks["notes"].version, out)
-	}
-	st := bucket.record(t)
-	if st.Last == nil || st.Last.Result != "updated" || st.Last.By != "an external runner, with differently update --due" || st.Checked == nil || st.Sequence != 3 {
-		t.Fatalf("record after the update: %+v", st)
-	}
-	if got := strings.Join(ecs.steps, "; "); got != "resources notes 1.4.2; migration notes 1.4.2; services notes 1.4.2; resources notes 1.5.0; migration notes 1.5.0; services notes 1.5.0" {
-		t.Errorf("rollout steps: %s", got)
-	}
-
-	// A chart that is not the one signed is never deployed.
-	other, _ := packageChart("../../examples/stacks/notes", "1.5.1", func(name string, b []byte) []byte {
-		if name == "values.yaml" {
-			return append(b, []byte("\n# changed after signing\n")...)
-		}
-		return b
-	})
-	p.release("1.5.1", nil)
-	f.archives["1.5.1"] = other
-	if out := mustCLI(t, "update", "-f", file); ecs.stacks["notes"].version != "1.5.0" || !strings.Contains(out, "it is not the chart its author signed") {
-		t.Fatalf("a tampered chart is refused, at %q:\n%s", ecs.stacks["notes"].version, out)
-	}
-
-	// A version whose rollout cannot keep the old one serving waits for
-	// a person, who takes it with --accept-downtime.
-	p.release("1.5.2", nil)
-	ecs.rollout = "the fake platform replaces every task at once"
-	if out := mustCLI(t, "update", "-f", file, "--due"); ecs.stacks["notes"].version != "1.5.0" || !strings.Contains(out, "needs downtime") || !strings.Contains(out, "a person decides") {
-		t.Fatalf("downtime waits for a person:\n%s", out)
-	}
-	if out := mustCLI(t, "update", "-f", file, "--accept-downtime"); ecs.stacks["notes"].version != "1.5.2" {
-		t.Fatalf("a person takes the downtime:\n%s", out)
-	}
-	ecs.rollout = ""
-
-	// A version that does not stay healthy is rolled back where the chart
-	// says its migration can be undone, or left, and held.
-	p.release("1.5.3", nil)
-	wentDown := false
-	oldSleep := watchSleep
-	t.Cleanup(func() { watchSleep = oldSleep })
-	watchSleep = func(ctx context.Context, d time.Duration) error {
-		if s := ecs.stacks["notes"]; s != nil && s.version == "1.5.3" && !wentDown {
-			for _, svc := range s.services {
-				s.down[svc] = true
+			out := mustCLI(t, "diff", "-f", file)
+			if c.on == platform.ECS && !strings.Contains(out, "runs on: ecs (rule 4: target prod has no cluster that rule 1, 2 or 3 needs, so AWS's container service)") {
+				t.Fatalf("a ranged stack on a target without a cluster:\n%s", out)
 			}
-			wentDown = true
-		}
-		return oldSleep(ctx, d)
-	}
-	_, _, err := runCLI(t, "", "update", "-f", file, "--due")
-	st = bucket.record(t)
-	if err == nil || !wentDown || st.Last == nil || st.Last.To != "1.5.3" || st.Last.Result == "updated" || !slices.Contains(st.Held, "1.5.3") {
-		t.Fatalf("an update that does not stay healthy: %v, record %+v", err, st)
-	}
+			out = mustCLI(t, "apply", "-f", file)
+			if st := svc.stacks["notes"]; st == nil || st.version != "1.4.2" || !strings.Contains(out, "^1.4.0 resolves to 1.4.2, the newest it allows, from the signed feed") {
+				t.Fatalf("first apply installs the newest in range on %s:\n%s", c.on, out)
+			}
+			if _, ok := bucket.objects[c.address]; !ok {
+				t.Fatalf("no record at %s: %v", c.address, bucket.objects)
+			}
+			if st := bucket.record(t); st.Last == nil || st.Last.Result != "applied" || len(st.Asks) == 0 {
+				t.Fatalf("apply records what it deployed beside the stack's state: %+v", st)
+			}
 
-	// Nothing asked the cluster: no kubectl object, no Helm release.
-	if f.upgrades != 0 || len(f.applied) != 0 {
-		t.Errorf("a stack on ECS changed a cluster: %v", f.applied)
-	}
-	for _, command := range f.ran {
-		if strings.HasPrefix(command, "kubectl") && !strings.HasPrefix(command, "kubectl config get-contexts") {
-			t.Errorf("a stack on ECS ran %s", command)
-		}
+			p.release("1.5.0", nil)
+			p.release("2.0.0", nil)
+			if out := mustCLI(t, "diff", "-f", file); strings.Contains(out, "stack/notes") {
+				t.Fatalf("a new release is not a change to the file:\n%s", out)
+			}
+			if out := mustCLI(t, "update", "-f", file, "--check"); !strings.Contains(out, "would update 1.4.2 → 1.5.0") || !strings.Contains(out, "2.0.0: outside the range ^1.4.0") || svc.stacks["notes"].version != "1.4.2" {
+				t.Fatalf("check:\n%s", out)
+			}
+			// Saturday 02:30 is outside a Sunday window.
+			if out := mustCLI(t, "update", "-f", file, "--due"); svc.stacks["notes"].version != "1.4.2" || !strings.Contains(out, "outside its window") {
+				t.Fatalf("outside the window:\n%s", out)
+			}
+			p.clock = time.Date(2026, 12, 6, 3, 15, 0, 0, time.UTC)
+			out = mustCLI(t, "update", "-f", file, "--due")
+			if svc.stacks["notes"].version != "1.5.0" || !strings.Contains(out, "updated 1.4.2 → 1.5.0, and it stayed healthy") {
+				t.Fatalf("update --due to %q:\n%s", svc.stacks["notes"].version, out)
+			}
+			st := bucket.record(t)
+			if st.Last == nil || st.Last.Result != "updated" || st.Last.By != "an external runner, with differently update --due" || st.Checked == nil || st.Sequence != 3 {
+				t.Fatalf("record after the update: %+v", st)
+			}
+			if got := strings.Join(svc.steps, "; "); got != "resources notes 1.4.2; migration notes 1.4.2; services notes 1.4.2; resources notes 1.5.0; migration notes 1.5.0; services notes 1.5.0" {
+				t.Errorf("rollout steps: %s", got)
+			}
+
+			// A chart that is not the one signed is never deployed.
+			other, _ := packageChart("../../examples/stacks/notes", "1.5.1", func(name string, b []byte) []byte {
+				if name == "values.yaml" {
+					return append(b, []byte("\n# changed after signing\n")...)
+				}
+				return b
+			})
+			p.release("1.5.1", nil)
+			f.archives["1.5.1"] = other
+			if out := mustCLI(t, "update", "-f", file); svc.stacks["notes"].version != "1.5.0" || !strings.Contains(out, "it is not the chart its author signed") {
+				t.Fatalf("a tampered chart is refused, at %q:\n%s", svc.stacks["notes"].version, out)
+			}
+
+			// A version whose rollout cannot keep the old one serving waits for
+			// a person, who takes it with --accept-downtime.
+			p.release("1.5.2", nil)
+			svc.rollout = "the fake platform replaces every task at once"
+			if out := mustCLI(t, "update", "-f", file, "--due"); svc.stacks["notes"].version != "1.5.0" || !strings.Contains(out, "needs downtime") || !strings.Contains(out, "a person decides") {
+				t.Fatalf("downtime waits for a person:\n%s", out)
+			}
+			if out := mustCLI(t, "update", "-f", file, "--accept-downtime"); svc.stacks["notes"].version != "1.5.2" {
+				t.Fatalf("a person takes the downtime:\n%s", out)
+			}
+			svc.rollout = ""
+
+			// A version that does not stay healthy is rolled back where the chart
+			// says its migration can be undone, or left, and held.
+			p.release("1.5.3", nil)
+			wentDown := false
+			oldSleep := watchSleep
+			t.Cleanup(func() { watchSleep = oldSleep })
+			watchSleep = func(ctx context.Context, d time.Duration) error {
+				if s := svc.stacks["notes"]; s != nil && s.version == "1.5.3" && !wentDown {
+					for _, svc := range s.services {
+						s.down[svc] = true
+					}
+					wentDown = true
+				}
+				return oldSleep(ctx, d)
+			}
+			_, _, err := runCLI(t, "", "update", "-f", file, "--due")
+			st = bucket.record(t)
+			if err == nil || !wentDown || st.Last == nil || st.Last.To != "1.5.3" || st.Last.Result == "updated" || !slices.Contains(st.Held, "1.5.3") {
+				t.Fatalf("an update that does not stay healthy: %v, record %+v", err, st)
+			}
+
+			// Nothing asked the cluster: no kubectl object, no Helm release.
+			if f.upgrades != 0 || len(f.applied) != 0 {
+				t.Errorf("a stack on %s changed a cluster: %v", c.on, f.applied)
+			}
+			for _, command := range f.ran {
+				if strings.HasPrefix(command, "kubectl") && !strings.HasPrefix(command, "kubectl config get-contexts") {
+					t.Errorf("a stack on %s ran %s", c.on, command)
+				}
+			}
+		})
 	}
 }
 
@@ -309,14 +337,7 @@ func TestUpdatesOnATargetWithoutACluster(t *testing.T) {
 // record each target keeps in its own state bucket.
 func TestAnUnhealthyUpdateOnEachContainerService(t *testing.T) {
 	needHelm(t)
-	for _, c := range []struct {
-		on              platform.Name
-		target, address string
-	}{
-		{platform.ECS, `{cloud: aws, account: "123456789012", location: eu-west-1}`, ecsUpdateRecord},
-		{platform.CloudRun, `{cloud: gcp, account: acme-prod, location: europe-west1}`, "gs://differently-acme-prod-acme-prod-state/stacks/notes/updates.json"},
-		{platform.ContainerApps, `{cloud: azure, account: sub-1, location: westeurope, resourceGroup: acme-prod}`, ""},
-	} {
+	for _, c := range containerServiceTargets {
 		t.Run(string(c.on), func(t *testing.T) {
 			t.Setenv("DIFFERENTLY_HOME", t.TempDir())
 			f := newFakeCluster(t, "differently-prod")
@@ -341,10 +362,8 @@ func TestAnUnhealthyUpdateOnEachContainerService(t *testing.T) {
 			if st := fake.stacks["notes"]; st == nil || st.version != "1.4.2" {
 				t.Fatalf("apply did not install 1.4.2 on %s", c.on)
 			}
-			if c.address != "" {
-				if _, ok := bucket.objects[c.address]; !ok {
-					t.Fatalf("no record at %s: %v", c.address, bucket.objects)
-				}
+			if _, ok := bucket.objects[c.address]; !ok {
+				t.Fatalf("no record at %s: %v", c.address, bucket.objects)
 			}
 
 			// The services stop being ready once a bad version runs.
