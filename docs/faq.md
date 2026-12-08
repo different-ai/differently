@@ -153,7 +153,11 @@ same one, and `differently chart check` says for each of the four whether
 it can run there ([deploy with no cluster](stacks/without-a-cluster.md)).
 Where it stops: a chart with an object only Kubernetes has, such as a
 StatefulSet, a DaemonSet or a custom resource, runs on a cluster, and so
-does a stack with `egress` rules or automatic updates. OpenSandbox, the
+does a stack with `egress` rules. Differently runs no updater on a
+container service: a person runs `differently update`, or a schedule of
+yours runs `differently update --due`, and `updates.auto` with the default
+updater, which runs in a cluster, is refused there
+([updates](stacks/platforms.md#updates)). OpenSandbox, the
 private sandbox runtime, needs a cluster too. And none of the three
 container services has deployed a stack in a real cloud account: each is
 tested against fakes of its cloud's tools, with the real Helm

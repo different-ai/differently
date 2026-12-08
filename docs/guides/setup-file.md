@@ -190,8 +190,8 @@ on one page:
 | `needs.NAME` | How one need is met: `provider` (`managed`, `container` or a recipe's name) or `existing` (a credential reference), and for a managed one `size`, `storageGiB`, `backupDays`, `highAvailability`, `deletionProtection`, `maintenanceWindow`. A `sandboxes` need takes `organization`, `project`, `template`, `url` | [Needs](../stacks/deploy.md#needs), [a database on your cloud](../stacks/deploy.md#a-database-on-your-cloud), [a bucket](../stacks/deploy.md#a-bucket), [sandboxes for the application](../stacks/deploy.md#sandboxes-for-the-application) |
 | `storage.backupDays` | With no cluster, how many days the daily backups of the chart's volumes are kept: 0 to 90, 7 when left out | [The entry](../stacks/deploy.md#the-entry) |
 | `ingress` | On a cluster, its own ingress class and certificate issuer when they are not Differently's | [How the application is reached](../stacks/deploy.md#how-the-application-is-reached) |
-| `egress` | Outbound rules for the application's pods. A cluster keeps them | [Control outbound traffic](../stacks/deploy.md#control-outbound-traffic-from-application-pods) |
-| `updates` | Whether and when the stack updates itself within its range, and who runs the updater | [Automatic updates](../stacks/updates.md) |
+| `egress` | Outbound rules for the application's pods. Only a cluster keeps them, so a stack with `egress` runs on one | [Control outbound traffic](../stacks/deploy.md#control-outbound-traffic-from-application-pods) |
+| `updates` | Whether and when the stack updates itself within its range, and who runs the updater. With no cluster the runner is `external`, a schedule of yours: the default, the updater in a cluster, is refused there | [Automatic updates](../stacks/updates.md), [with no cluster](../stacks/platforms.md#updates) |
 
 Two things people look for here are the chart's to say, not the file's:
 

@@ -72,7 +72,7 @@ targets:
 stacks:
   notes:
     release: oci://registry.example.com/charts/notes
-    version: 1.4.2             # an exact version
+    version: 1.4.2             # or a range, such as ^1.4.0
     target: prod
     profile: small
     inputs:
@@ -84,14 +84,18 @@ A stack runs with no cluster when all of this holds
 
 - the target has no Kubernetes cluster, and the installation does not run
   OpenSandbox (`runtime.opensandbox`), which needs one;
-- its `version` is exact, and it has no `updates` and no `egress`: in this
-  build a version range, automatic updates and outbound rules are kept by a
-  cluster;
+- it has no `egress`: outbound rules are a NetworkPolicy, which only a
+  cluster keeps;
 - its chart can run on the target's container service.
 
 Otherwise the stack runs on a cluster, and `differently cloud apply` plans
 one for the target. `diff` says which rule chose. To choose yourself, write
 `runsOn: ecs`, `cloud-run`, `container-apps` or `cluster` in the stack.
+
+One thing is refused, never given a cluster: `updates.auto` with the
+default `updates.runner: cluster`, which is an updater that runs in a
+cluster. The refusal names the two ways on, `updates.runner: external` or
+`runsOn: cluster` ([a new version](#after-the-first-deploy)).
 
 The `small` and `production` profiles give each database, cache and bucket
 the chart needs as the cloud's own managed service
@@ -282,6 +286,15 @@ step and what goes where.
   version keeps serving. A change that stops the application for a while is
   shown on a `downtime:` line and applied only when you accept it
   ([downtime](deploy.md#downtime)).
+- **New versions without editing the file.** Write a
+  [range](updates.md#choose-a-range) such as `^1.4.0`. The first `apply`
+  installs the newest version the range allows and later ones keep it;
+  `differently update` moves the stack to the newest one, through the same
+  steps, then watches it and goes back when that is safe. To have a
+  schedule of yours do it, set `updates.auto: true` with
+  `updates.runner: external` and run `differently update --due` there: it
+  acts inside the stack's window and only from the chart's signed feed
+  ([on a machine of yours](updates.md#on-a-machine-of-yours)).
 - **Is it healthy?** `differently status` prints each stack's health and
   exits with an error when one is not. It reads what the target's health
   job wrote, every 15 minutes, to the target's state bucket
@@ -306,8 +319,13 @@ step and what goes where.
 - **A chart must translate.** A StatefulSet, a DaemonSet, a custom
   resource and the other objects only Kubernetes has keep a chart on a
   cluster; `chart check` names each one.
-- **No automatic updates, and no `egress`.** Both keep a stack on a
-  cluster in this build ([automatic updates](updates.md)).
+- **Differently runs no updater in the account.** A person runs
+  `differently update`, or a schedule of yours runs `differently update
+  --due`, with that person's or that schedule's access. The updater as the
+  container service's own scheduled job is not built, so `updates.auto`
+  with the default `runner: cluster` is refused
+  ([updates](platforms.md#updates)).
+- **No `egress`.** A stack with outbound rules runs on a cluster.
 - **No command removes a stack.** Taking it out of the file removes
   nothing ([what is not built](deploy.md#what-is-not-built)).
 - **DNS is yours.** Differently prints the records and creates none.
