@@ -1217,6 +1217,7 @@ func printCIFollowUps(out io.Writer, s ciSetup, ct ciTarget) {
 	for _, line := range ciRights(t, ct) {
 		fmt.Fprintf(out, "  - %s\n", line)
 	}
+	fmt.Fprintf(out, "  The diff identity is given no right to a secret value, by design: any pull request can sign in as it. On a container service, apply compares the stack's stored secrets and diff cannot; until a release of Differently has diff skip them when it is denied, the diff job fails there. On a cluster, the rights Helm needs to read its releases also read every Secret in the stacks' namespaces, the stack's own included.\n")
 	fmt.Fprintln(out)
 }
 

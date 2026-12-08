@@ -19,5 +19,6 @@ gh secret set NOTES_SMTP_PASSWORD --repo acme/infra   # apply only
 Rights for target prod: the trust above grants none. Give each identity what its job does, as narrowly as you know how:
   - differently-ci-82d90a77-apply (apply): what your own differently apply uses in account 123456789012. With nothing narrower, the AWS managed policy AdministratorAccess, since apply creates IAM roles for each stack; on a cluster, an EKS access entry with AmazonEKSClusterAdminPolicy.
   - differently-ci-82d90a77-diff (diff): the AWS managed policy ReadOnlyAccess, s3:PutObject and s3:DeleteObject on the *.tflock objects of the target's state bucket, and on a cluster an EKS access entry with AmazonEKSAdminViewPolicy (Helm reads its release's Secrets).
+  The diff identity is given no right to a secret value, by design: any pull request can sign in as it. On a container service, apply compares the stack's stored secrets and diff cannot; until a release of Differently has diff skip them when it is denied, the diff job fails there. On a cluster, the rights Helm needs to read its releases also read every Secret in the stacks' namespaces, the stack's own included.
 
 Commit differently.yaml, .github/workflows/differently-stacks.yml and the kit, open a pull request, and its diff is posted on it.

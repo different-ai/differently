@@ -232,6 +232,48 @@ The diff identity gets write access in two places for a reason. `diff`
 holds the state's lock while it reads the state. On a cluster, Helm keeps a
 release's history in Secrets, and reading them needs more than view.
 
+### What the diff job reads
+
+Any pull request can sign in as the diff identity, so it is given no right
+to read a secret value. It does need to read the target's state bucket,
+which holds each configuration's state and, on a container service, the
+record of what was deployed.
+
+| Cloud | The state and the record | Secret values |
+|---|---|---|
+| AWS | `ReadOnlyAccess` reads the state bucket's objects, including `ecs-release.json` on ECS. The bucket uses S3's own encryption, so no KMS right is needed. | Not readable: `ReadOnlyAccess` has no `secretsmanager:GetSecretValue`. |
+| Google Cloud | `roles/storage.objectUser` on the state bucket reads the state, and Cloud Run's `release.json` beside it. `roles/viewer` alone reads no object. | Not readable: `roles/viewer` has no `secretmanager.versions.access`. |
+| Azure | Storage Blob Data Contributor on the state account reads the state and the Container Apps record. The backend signs in through Entra, so Reader alone reads no blob. | Not readable: Reader is not Key Vault Secrets User. |
+
+On a cluster the record is the stack's `-updates` ConfigMap, which view
+rights read.
+
+The state holds no secret value. A database's or cache's password is made
+by the cloud and read with its CLI, or passed to it only through write-only
+arguments (RDS keeps its own in Secrets Manager). A bucket key is made by
+`apply` outside OpenTofu. The values of a stack's secrets are written with
+the cloud's CLI, outside OpenTofu. The recipe tests in `internal/needs`
+check this, for example `TestRenderMySQLOnAWS` (no password attribute) and
+`TestRenderMySQLOnGoogleCloud` (write-only arguments only). They check the
+configuration that is written, not a state file from a real account.
+
+The diff job is not kept from everything:
+
+- **On a container service, diff fails today.** `apply` compares the stack's
+  stored secrets with where they come from, and `diff` does the same. The
+  diff identity cannot read them, so the diff job fails there with the
+  cloud's access-denied error. A change to `diff` is being made so that it
+  says it did not compare them and compares everything else. The apply job
+  compares them.
+- **On a cluster, Helm's rights read Secrets.** Helm keeps each release in
+  Secrets, and Kubernetes cannot grant some Secrets in a namespace and not
+  others. The diff identity can read every Secret in the stacks'
+  namespaces, the stack's own included.
+- **On Google Cloud and Azure, the lock needs write access to the state
+  bucket**, so the diff identity can also change or delete the state. The
+  bucket is versioned, so an earlier version can be restored. On AWS, the
+  write is limited to the `*.tflock` objects.
+
 ## Secrets
 
 Each credential reference in a stack must be `env:NAME`. A repository
@@ -258,8 +300,8 @@ These are refused:
 - **Anyone who can push a branch** can open a pull request whose workflow
   runs as the diff identity, with the secrets `diff` reads. They can also
   change the workflow in that branch. Keep the diff identity to the reading
-  rights above. Give push access only to people you trust with those
-  secrets.
+  rights above, and read [what it can still reach](#what-the-diff-job-reads).
+  Give push access only to people you trust with those secrets.
 - **Anyone who can push to the branch** deploys. Protect it with a ruleset
   or branch protection that requires a review.
 - **Pull requests from forks** get no OIDC token and no secrets, and are not
