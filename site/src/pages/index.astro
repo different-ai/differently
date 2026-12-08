@@ -29,7 +29,7 @@ const [taglineLead, taglineTurn] = taglines[0];
 // the card's chip and the status section's "In progress" list follow.
 const platforms = [
   { name: 'Kubernetes', where: 'EKS · GKE · AKS', built: true },
-  { name: 'ECS on Fargate', where: 'AWS', built: false },
+  { name: 'ECS on Fargate', where: 'AWS', built: true },
   { name: 'Cloud Run', where: 'Google Cloud', built: false },
   { name: 'Container Apps', where: 'Azure', built: false },
 ];
@@ -200,7 +200,7 @@ const notVerified = [
   'Fast Sandbox on v0.1.0-rc.1 (last exercised on 2026-10-29)',
   'Node drains, and more than one KVM node',
   'Managed EKS, GKE and AKS clusters, including install-wizard deployments to AKS and GKE',
-  'Application stacks in a real AWS, Google Cloud or Azure account: the network, managed databases, caches, buckets and the Azure browser install are tested against fakes of each cloud’s tools',
+  'Application stacks in a real AWS, Google Cloud or Azure account: the network, managed databases, caches, buckets, ECS on Fargate and the Azure browser install are tested against fakes of each cloud’s tools',
   'A live Cloudflare custom domain set up through the install wizard',
   'The other 12 provider adapters against live accounts; each is tested against a fake of its published API, is experimental and is left out of the published build',
 ];

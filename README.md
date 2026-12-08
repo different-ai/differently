@@ -48,9 +48,9 @@ account with what it needs: a network, managed Postgres, MySQL or Redis over
 verified TLS, and buckets reached over S3 on all three (on Azure through an
 S3 gateway Differently runs beside the stack). `differently diff` checks
 every image by digest and says when a change needs downtime. Stacks run on a
-Kubernetes cluster today; ECS on Fargate, Cloud Run and Container Apps are in
-progress. This half has run on a local cluster, not yet in a real cloud
-account.
+Kubernetes cluster or on ECS on Fargate today; Cloud Run and Container Apps are
+in progress. This half has run on a local cluster and ECS against fakes of
+AWS's tools, not yet in a real cloud account.
 
 Apache-2.0, fully self-hosted, no telemetry. Built by the
 [OpenWork](https://github.com/different-ai) team.
