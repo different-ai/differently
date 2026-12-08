@@ -128,9 +128,12 @@ type costRow struct {
 }
 
 type costAlternative struct {
-	Cloud   string    `json:"cloud"`
-	Title   string    `json:"title"`
-	Region  string    `json:"region"`
+	Cloud  string `json:"cloud"`
+	Title  string `json:"title"`
+	Region string `json:"region"`
+	// RunsOn says what runs the plan on that cloud: a new cluster, or its
+	// container service.
+	RunsOn  string    `json:"runsOn"`
 	Current bool      `json:"current,omitempty"`
 	Total   costTotal `json:"total"`
 	Rows    []costRow `json:"rows"`
@@ -196,15 +199,22 @@ var supplyWords = map[string]string{
 	"create":   "Creates it",
 	"shared":   "Runs it on shared infrastructure: the cluster’s nodes",
 	"existing": "Connects to one that already exists",
+	"blocked":  "Cannot supply it where the stack runs",
 }
 
-func partPurpose(preset string, part planPart) string {
+func partPurpose(preset string, part planPart, on platform.Name) string {
 	own := preset == "custom"
 	switch {
 	case part.ID == "app":
 		return "The application people sign in to: the web app and the API behind it."
+	case part.ID == "service":
+		return "What runs the application’s services: " + on.Title() + ", with no machines to look after."
+	case part.ID == "compute" && on != "" && on != platform.Cluster:
+		return "The machines the sandboxes run on."
 	case part.ID == "compute":
 		return "The machines everything in this plan runs on."
+	case part.ID == "balancer":
+		return "Puts the application on its public address and sends each request to the service it is for."
 	case part.ID == "sandboxes":
 		return "Runs the sandboxes this project starts for jobs."
 	case part.Group == "caches" && own:
@@ -277,15 +287,16 @@ func planSummary(o *planOutline) string {
 	return "This project runs supporting services for your own application: " + join(has) + "."
 }
 
-// planNeeds are the needs the plan's OpenWork stack asks for, by role.
-func planNeeds(file string, m *manifest.Manifest) map[string]chart.NeedUse {
+// planNeeds are the needs the plan's OpenWork stack asks for, by role, on
+// the platform it runs on.
+func planNeeds(file string, m *manifest.Manifest, on platform.Name) map[string]chart.NeedUse {
 	out := map[string]chart.NeedUse{}
 	s, ok := m.Stacks["openwork"]
 	if !ok {
 		return out
 	}
 	if d := planDescription(file, s); d != nil {
-		for _, n := range d.Plan("openwork", s, platform.Cluster).Needs {
+		for _, n := range d.Plan("openwork", s, on).Needs {
 			out[n.Name] = n
 		}
 	}
@@ -296,10 +307,25 @@ func costOf(e *cloudEstimate) pageCost {
 	return pageCost{Monthly: e.Monthly, Currency: e.Currency, Quantity: e.Quantity, Rate: e.Rate, Basis: e.Basis}
 }
 
-// partCost is what one part adds to the month on one cloud target. cloud is
-// "" for a cluster the plan did not create.
-func partCost(m *manifest.Manifest, p environmentPlan, part planPart, t infraTarget, infra infraFile, needsByRole map[string]chart.NeedUse) pageCost {
+// partCost is what one part adds to the month on one cloud target, for a
+// stack that runs on on. cloud is "" for a cluster the plan did not
+// create. Nothing prices a container service's own charges: they are named
+// as missing, never guessed.
+func partCost(m *manifest.Manifest, p environmentPlan, part planPart, t infraTarget, infra infraFile, needsByRole map[string]chart.NeedUse, on platform.Name) pageCost {
+	service := on != "" && on != platform.Cluster
 	switch {
+	case part.ID == "service":
+		return pageCost{Missing: planFor(on).taskCost}
+	case service && part.ID == "sandboxes":
+		return pageCost{Included: "No charge of its own: it runs on the sandbox cluster’s nodes, counted once under Sandbox cluster."}
+	case part.ID == "balancer" && part.Supply == "existing":
+		return pageCost{Included: "Creates no load balancer: the rules go on yours, which you already pay for."}
+	case part.ID == "balancer":
+		return pageCost{Missing: "the load balancer"}
+	case service && part.ID == "app":
+		return pageCost{Included: "No charge of its own: what its services use is counted under Compute."}
+	case part.Supply == "blocked":
+		return pageCost{Included: "Adds nothing: apply refuses it where the stack runs, as asked."}
 	case part.ID == "compute" && part.Supply == "create":
 		if e := infra.clusterEstimate(t); e != nil {
 			return costOf(e)
@@ -491,6 +517,8 @@ func whyUnknown(p environmentPlan, o planObservation) string {
 		where = cloudTitles[p.Cloud]
 	}
 	switch {
+	case o.Reason == "platform":
+		return "Not read: this stack runs on " + o.Platform + ", which this page does not read yet."
 	case o.Reason == "no-tools":
 		return "Couldn’t check: kubectl and helm are needed on this machine to read the cluster."
 	case o.Reason == "no-context" && p.Cloud != "":
@@ -510,7 +538,7 @@ func (a *localConsole) observeProjectPlan(ctx context.Context, p environmentPlan
 	if o.Deployment == "unknown" {
 		st.LastSeen = readLastObservation(p.File)
 		tone := "warn"
-		if o.Reason == "no-context" && p.Cloud != "" {
+		if o.Reason == "no-context" && p.Cloud != "" || o.Reason == "platform" {
 			tone = "idle"
 		}
 		st.Headline = pageState{tone, whyUnknown(p, o)}
@@ -585,6 +613,18 @@ func (a *localConsole) observeProjectPlan(ctx context.Context, p environmentPlan
 func partState(p environmentPlan, part planPart, st pageStatus, own []planWorkload) pageState {
 	o := st.planObservation
 	notRead := pageState{"idle", "Not checked: the cluster could not be read"}
+	if outlinePlatform(p) != platform.Cluster {
+		// The page reads clusters: what runs on a container service is
+		// not read here, and never shown as running or missing. The status
+		// says so once; a part says only what is true of it alone.
+		switch {
+		case part.Supply == "existing" && part.Kind != "":
+			return pageState{"idle", "Not observed: it is outside this plan"}
+		case part.Supply == "blocked":
+			return pageState{"warn", "Cannot run where the stack runs, as asked"}
+		}
+		return pageState{}
+	}
 	switch {
 	case part.ID == "compute":
 		switch {
@@ -861,20 +901,30 @@ func (a *localConsole) projectPage(ctx context.Context, project string) projectP
 	if selected == nil || selected.Outline == nil {
 		return page
 	}
-	env := environmentOf(*selected)
-	page.Environment = &env
 	p := selected.environmentPlan
 	m, err := manifest.Load(p.File)
 	if err != nil {
+		env := environmentOf(*selected)
+		page.Environment = &env
 		return page
 	}
-	page.Summary = planSummary(p.Outline)
 	_, stack := planRelease(p)
 	page.RunsOn = runsOnFact(ctx, m, p.File, stack)
+	// A list describes the plan from the file alone (filePlatform). Here
+	// the rules have asked the cloud, so the plan is described, priced and
+	// read where they put the stack.
+	on := pagePlatform(page.RunsOn)
+	if p.Outline.Platform != on {
+		p.Outline = outlinePlan(p, m, on)
+		selected.Outline = p.Outline
+	}
+	env := environmentOf(*selected)
+	page.Environment = &env
+	page.Summary = planSummary(p.Outline)
 	// Kubernetes words (namespace, cluster) only when it runs on one.
 	onCluster := page.RunsOn == nil || page.RunsOn.Kubernetes
 	infra, target := planTarget(m, p)
-	needsByRole := planNeeds(p.File, m)
+	needsByRole := planNeeds(p.File, m, on)
 	st, workloads := a.observeProjectPlan(ctx, p)
 	byPart := map[string][]planWorkload{}
 	for _, w := range workloads {
@@ -887,7 +937,7 @@ func (a *localConsole) projectPage(ctx context.Context, project string) projectP
 	for _, part := range p.Outline.Parts {
 		cost := pageCost{}
 		if !part.Off {
-			cost = partCost(m, p, part, target, infra, needsByRole)
+			cost = partCost(m, p, part, target, infra, needsByRole, on)
 		}
 		snapshot = append(snapshot, snapshotPart{ID: part.ID, Title: part.Title, State: part.State, Cost: cost})
 		if part.Off {
@@ -895,7 +945,7 @@ func (a *localConsole) projectPage(ctx context.Context, project string) projectP
 		}
 		where := p.Outline.Where
 		switch {
-		case part.Supply == "existing" && part.ID != "compute":
+		case part.Supply == "existing" && part.Kind != "":
 			where = "Outside this plan"
 		case part.Supply == "create" && part.Kind != "":
 			where += " · managed service"
@@ -906,7 +956,7 @@ func (a *localConsole) projectPage(ctx context.Context, project string) projectP
 		if own == nil {
 			own = []planWorkload{}
 		}
-		c := pageComponent{ID: part.ID, Title: part.Title, Group: part.Group, Purpose: partPurpose(p.Preset, part),
+		c := pageComponent{ID: part.ID, Title: part.Title, Group: part.Group, Purpose: partPurpose(p.Preset, part, on),
 			Supply: part.Supply, SupplyText: supplyWords[part.Supply], Where: where, State: partState(p, part, st, own),
 			Notes: append([]string{part.Summary}, part.Notes...), Unknown: part.Unknown, Cost: cost, Workloads: own}
 		if c.Unknown == nil {
@@ -926,9 +976,15 @@ func (a *localConsole) projectPage(ctx context.Context, project string) projectP
 
 	costs := pageCosts{Rows: rows, Alternatives: []costAlternative{},
 		Note: "Estimates use public on-demand reference rates for one reference region per cloud, 730 hours a month. Discounts, tax, network traffic and usage-based charges are not included."}
+	if on != platform.Cluster && target.Cloud != "" {
+		costs.Note += " " + unpricedNote(on, target.Cloud, planFor(on).unpriced(m.Targets[target.Name].Network == nil, createsBalancer(p.Outline)))
+	}
 	costs.Proposed = total(rows, func(r costRow) *pageCost { return &r.Proposed })
 	costs.DeployedNote = "Nothing from this plan is deployed, so nothing is being billed for it yet."
-	if st.Deployment == "unknown" && !(st.Reason == "no-context" && p.Cloud != "") {
+	switch {
+	case st.Reason == "platform":
+		costs.DeployedNote = "This page does not read " + st.Platform + " yet, so what is deployed there is not known."
+	case st.Deployment == "unknown" && !(st.Reason == "no-context" && p.Cloud != ""):
 		costs.DeployedNote = "The cluster could not be read, so what is deployed is not known."
 	}
 	if st.Running != nil {
@@ -975,10 +1031,21 @@ func (a *localConsole) projectPage(ctx context.Context, project string) projectP
 			if cloud != target.Cloud {
 				t = infraTarget{Name: target.Name, Cloud: cloud, Account: target.Account, Location: referenceClusterRates[cloud].region}
 			}
-			alt := costAlternative{Cloud: cloud, Title: cloudTitles[cloud], Region: t.Location, Current: cloud == target.Cloud, Rows: []costRow{}}
-			for _, part := range p.Outline.Parts {
+			// The same plan elsewhere runs where the rules would put it
+			// there: that cloud's container service once it is built, a
+			// cluster otherwise.
+			altOn, outline, altNeeds := on, p.Outline, needsByRole
+			if cloud != target.Cloud {
+				altOn = alternativePlatform(on, cloud)
+			}
+			if altOn != on {
+				outline, altNeeds = outlinePlan(p, m, altOn), planNeeds(p.File, m, altOn)
+			}
+			alt := costAlternative{Cloud: cloud, Title: cloudTitles[cloud], Region: t.Location, Current: cloud == target.Cloud, Rows: []costRow{},
+				RunsOn: alternativeWords(altOn, cloud)}
+			for _, part := range outline.Parts {
 				if !part.Off {
-					alt.Rows = append(alt.Rows, costRow{ID: part.ID, Title: part.Title, Proposed: partCost(m, p, part, t, infra, needsByRole)})
+					alt.Rows = append(alt.Rows, costRow{ID: part.ID, Title: part.Title, Proposed: partCost(m, p, part, t, infra, altNeeds, altOn)})
 				}
 			}
 			alt.Total = total(alt.Rows, func(r costRow) *pageCost { return &r.Proposed })

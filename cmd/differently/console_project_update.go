@@ -353,7 +353,9 @@ func (a *localConsole) projectUpdateRoutes(mux *http.ServeMux) {
 }
 
 // moveEnvironment rewrites where a plan runs in its own files, keeping every
-// other line of the setup file as the person left it.
+// other line of the setup file as the person left it. An empty cluster
+// keeps the cluster name as it is: a stack on a container service has no
+// cluster to name, so the page does not ask for one.
 func moveEnvironment(p environmentPlan, account, location, cluster, kubeContext string) error {
 	d, err := readStackDoc(p.File)
 	if err != nil {
@@ -372,10 +374,14 @@ func moveEnvironment(p environmentPlan, account, location, cluster, kubeContext 
 		if !oneLine(account) || !oneLine(location) {
 			return errors.New("give the cloud account and the region, each as one word")
 		}
-		if !installClusterName.MatchString(cluster) {
-			return errors.New("use 2–40 lowercase letters, digits or hyphens for the cluster name, starting with a letter and ending with a letter or digit")
+		set := map[string]string{"targets." + p.Target + ".account": account, "targets." + p.Target + ".location": location}
+		if cluster != "" {
+			if !installClusterName.MatchString(cluster) {
+				return errors.New("use 2–40 lowercase letters, digits or hyphens for the cluster name, starting with a letter and ending with a letter or digit")
+			}
+			set["cluster.name"] = cluster
 		}
-		for path, v := range map[string]string{"targets." + p.Target + ".account": account, "targets." + p.Target + ".location": location, "cluster.name": cluster} {
+		for path, v := range set {
 			if err := yamlSet(top, strings.Split(path, "."), v); err != nil {
 				return err
 			}

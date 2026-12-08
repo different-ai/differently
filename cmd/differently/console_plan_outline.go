@@ -20,7 +20,9 @@ import (
 
 // planPart is one thing the plan includes or leaves out.
 type planPart struct {
-	// ID is app, database, cache, compute or sandboxes.
+	// ID is app, database, cache, compute (a cluster's nodes), service (a
+	// container service that runs the application), balancer or
+	// sandboxes.
 	ID    string `json:"id"`
 	Title string `json:"title"`
 	// State is the few words beside the title: In the cluster, Off, New cluster.
@@ -34,8 +36,9 @@ type planPart struct {
 	// infrastructure.
 	Group string `json:"group,omitempty"`
 	// Supply is what deploying does about it: create (this plan makes it),
-	// shared (it runs on compute the plan already has) or existing (the plan
-	// connects to something that is already there).
+	// shared (it runs on compute the plan already has), existing (the plan
+	// connects to something that is already there) or blocked (it cannot
+	// be supplied as asked where the stack runs).
 	Supply string `json:"supply,omitempty"`
 	// Kind is the service a need asks for: mysql, redis.
 	Kind string `json:"kind,omitempty"`
@@ -53,9 +56,14 @@ func needGroup(kind string) string {
 	return "databases"
 }
 
-// needNotes are the consequences of supplying a database or cache one way.
-func needNotes(part *planPart, how, cloud string) {
+// needNotes are the consequences of supplying a database or cache one way,
+// for a stack that runs on on.
+func needNotes(part *planPart, how, cloud string, on platform.Name) {
 	cache := part.Kind == "redis"
+	apart, outside := " bills it separately from the cluster.", "Its data persists in the managed service, outside the cluster."
+	if on != platform.Cluster {
+		apart, outside = " bills it separately.", "Its data persists in the managed service."
+	}
 	switch how {
 	case chart.Container:
 		part.Supply = "shared"
@@ -69,10 +77,9 @@ func needNotes(part *planPart, how, cloud string) {
 	case chart.Managed:
 		part.Supply = "create"
 		if cache {
-			part.Notes = []string{"A managed service: " + cloudTitles[cloud] + " bills it separately from the cluster."}
+			part.Notes = []string{"A managed service: " + cloudTitles[cloud] + apart}
 		} else {
-			part.Notes = []string{"A managed service: " + cloudTitles[cloud] + " runs it and bills it separately from the cluster.",
-				"Its data persists in the managed service, outside the cluster."}
+			part.Notes = []string{"A managed service: " + cloudTitles[cloud] + " runs it and" + apart, outside}
 		}
 	case chart.Existing:
 		part.Supply = "existing"
@@ -90,6 +97,9 @@ type planConnection struct {
 
 type planOutline struct {
 	Preset string `json:"preset"`
+	// Platform is where the plan's stack runs (runsOn's words): cluster,
+	// or a container service, where it has no cluster and no nodes.
+	Platform platform.Name `json:"platform"`
 	// Title names what the plan runs: Self-hosted OpenWork, Custom environment.
 	Title string `json:"title"`
 	// Template is the sandbox template the plan was started from, when it was.
@@ -147,10 +157,21 @@ func planDescription(file string, s chart.Stack) *chart.Description {
 	return nil
 }
 
-func outlinePlan(p environmentPlan, m *manifest.Manifest) *planOutline {
-	o := &planOutline{Preset: p.Preset, Title: "Custom environment", Provider: "context", Next: "services",
+// outlinePlan says what the plan includes when its stack runs on on: a
+// cluster, or a container service (servicePlans), where there is no
+// cluster, no node and nothing Kubernetes to name. Only an OpenWork plan
+// has a stack; the others run on a cluster.
+func outlinePlan(p environmentPlan, m *manifest.Manifest, on platform.Name) *planOutline {
+	if on == "" || p.Preset == "custom" || p.Preset == "sandboxes" {
+		on = platform.Cluster
+	}
+	o := &planOutline{Preset: p.Preset, Platform: on, Title: "Custom environment", Provider: "context", Next: "services",
 		Parts: []planPart{}, Connections: []planConnection{}, Details: []string{}}
 	compute := planPart{ID: "compute", Title: "Compute", Group: "infrastructure", Supply: "existing"}
+	service := planFor(on)
+	// hosting is what runs the application on a container service: there
+	// the cluster is in the plan only for the sandboxes, when it runs them.
+	var hosting *planPart
 	cloud := ""
 	if p.Target != "" {
 		if infra, err := infraFromManifest(m); err == nil {
@@ -173,6 +194,12 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest) *planOutline {
 					"The nodes are billed for every hour they exist, busy or idle."}
 				compute.Summary = fmt.Sprintf("Creates the %s cluster %s in %s with %s of type %s. Your cloud bills for the nodes once they exist.",
 					clusterKinds[t.Cloud], infra.Cluster.Name, t.Location, nodes, infra.machineType(t))
+				if on != platform.Cluster {
+					part := service.compute(m.Installation, t.Name, m.Targets[t.Name])
+					hosting = &part
+					compute.Title = "Sandbox cluster"
+					compute.Notes[0] = "Only the sandbox runtime runs on these nodes: the application runs on " + on.Title() + "."
+				}
 			}
 		}
 	}
@@ -183,13 +210,23 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest) *planOutline {
 		compute.Notes = []string{"Deploying adds workloads to a cluster you already pay for. It creates no nodes."}
 		compute.Unknown = []string{"The cluster’s own cost: this plan did not create it, so its size and price are not in the setup file."}
 	}
+	infraParts := []planPart{compute}
+	if hosting != nil {
+		infraParts = []planPart{*hosting}
+		if m.Runtime != nil && m.Runtime.OpenSandbox {
+			infraParts = append(infraParts, compute)
+		}
+	}
 	sandboxes := planPart{ID: "sandboxes", Title: "Sandboxes", Group: "sandboxes", State: "Not in this plan", Off: true,
 		Summary: "Adds no sandbox capacity. Sandboxes in this project keep using the pools it can already reach."}
 	if m.Runtime != nil && m.Runtime.OpenSandbox {
 		sandboxes.State, sandboxes.Off, sandboxes.Supply = "Planned capacity", false, "shared"
+		beside := "They run on the new cluster’s nodes, beside the application."
+		if hosting != nil {
+			beside = "They run on the new cluster’s nodes. The application runs on " + on.Title() + ", apart from them."
+		}
 		sandboxes.Notes = []string{"A sandbox starts when the application, or anything with this project’s key, asks Differently for one.",
-			"They run on the new cluster’s nodes, beside the application.",
-			"Idle capacity still costs money: the nodes are billed whether or not a sandbox is running. The runtime adds no charge of its own."}
+			beside, "Idle capacity still costs money: the nodes are billed whether or not a sandbox is running. The runtime adds no charge of its own."}
 		sandboxes.Summary = "Installs the OpenSandbox runtime on the new cluster. That is planned capacity, not running sandboxes: nothing is placed there until the runtime is connected to Differently as a pool."
 	}
 
@@ -214,7 +251,7 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest) *planOutline {
 			part := planPart{ID: svc.id, Title: needTitles[svc.kind], State: "Off", Off: true, Summary: "Not part of this plan.", Kind: svc.kind, Group: needGroup(svc.kind)}
 			if svc.how == chart.Container {
 				part.State, part.Off, part.Summary = "In the cluster", false, svc.summary
-				needNotes(&part, svc.how, cloud)
+				needNotes(&part, svc.how, cloud, on)
 				secrets = append(secrets, p.Namespace+"-"+svc.id)
 			}
 			o.Parts = append(o.Parts, part)
@@ -232,10 +269,10 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest) *planOutline {
 	d := planDescription(p.File, s)
 	if d == nil {
 		app.Summary = "Deploys the OpenWork chart into the namespace " + s.Namespace + "."
-		o.Parts = append(o.Parts, app, compute, sandboxes)
+		o.Parts = append(append(append(o.Parts, app), infraParts...), sandboxes)
 		return o
 	}
-	dep := d.Plan("openwork", s, platform.Cluster)
+	dep := d.Plan("openwork", s, on)
 	runs := "the Den web app and API"
 	if slices.Contains(dep.Parts, "gateway") {
 		runs = "the Den web app, the API and the model gateway"
@@ -243,15 +280,28 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest) *planOutline {
 	if slices.Contains(dep.Parts, "computers") {
 		runs += ", with the runner that starts Workbot computers"
 	}
+	host := s.Inputs[chart.AddressInput]
 	reach := "It gets no public address: first sign-in goes through a private port forward from this machine."
 	app.Notes = []string{"No public endpoint. It is reached through a private port forward from a machine that can reach the cluster."}
-	if host := s.Inputs[chart.AddressInput]; host != "" {
+	if on != platform.Cluster {
+		reach = "It gets no public address: it is reachable only inside the target’s network."
+		app.Notes = []string{"No public endpoint. It is reachable only inside the target’s network."}
+	}
+	if host != "" {
 		reach = "It answers at https://" + host + " once DNS and TLS are in place."
 		app.Notes = []string{"Public endpoint: https://" + host + ", once DNS and TLS are in place."}
 	}
-	app.Notes = append(app.Notes, "Runs on the cluster’s nodes: it adds no separate charge.")
-	app.Summary = fmt.Sprintf("Runs %s from chart release %s in the namespace %s. %s", runs, s.Version, dep.Namespace, reach)
+	if on == platform.Cluster {
+		app.Notes = append(app.Notes, "Runs on the cluster’s nodes: it adds no separate charge.")
+		app.Summary = fmt.Sprintf("Runs %s from chart release %s in the namespace %s. %s", runs, s.Version, dep.Namespace, reach)
+	} else {
+		app.Notes = append(app.Notes, "What its services use is billed under Compute.")
+		app.Summary = fmt.Sprintf("Runs %s from chart release %s %s. %s", runs, s.Version, service.runs, reach)
+	}
 	o.Parts = append(o.Parts, app)
+	if on != platform.Cluster && service.balancer != nil {
+		o.Parts = append(o.Parts, service.balancer(m.Targets[s.Target], host))
+	}
 
 	sources := map[string]string{} // need name → where its connection comes from
 	titles := map[string]string{}
@@ -273,22 +323,24 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest) *planOutline {
 			continue
 		}
 		part := planPart{ID: n.Name, Title: needTitle(n), Kind: n.Type, Group: needGroup(n.Type)}
-		needNotes(&part, n.How, cloud)
+		needNotes(&part, n.How, cloud, on)
 		titles[n.Name] = part.Title
 		product := needProduct(n)
-		switch n.How {
-		case chart.Container:
+		switch {
+		case n.How == chart.Container && on != platform.Cluster:
+			blockedNeed(&part, on)
+		case n.How == chart.Container:
 			part.State = "In the cluster"
 			part.Summary = "One password-protected " + product + " deployed by Differently in the namespace " + dep.Namespace + ", kept in memory."
 			if n.Type != "redis" {
 				part.Summary = "One " + product + " pod with a 10 GiB volume, deployed by Differently in the namespace " + dep.Namespace + ". Sized for evaluation: no backups."
 			}
 			sources[n.Name] = "the password Differently generates for the in-cluster service, kept in that service’s own Secret, openwork-" + n.Name
-		case chart.Managed:
+		case n.How == chart.Managed:
 			part.State, part.Billable = "Managed service", true
-			part.Summary = "Creates a managed " + product + " service on " + cloudTitles[cloud] + ", on the cluster’s network. Your cloud bills for it once it exists."
+			part.Summary = "Creates a managed " + product + " service on " + cloudTitles[cloud] + ", " + managedOn(on) + ". Your cloud bills for it once it exists."
 			sources[n.Name] = "the managed service’s connection, read once the service exists"
-		case chart.Existing:
+		case n.How == chart.Existing:
 			part.State = "Your own"
 			part.Summary = "Connects to a " + product + " you already run. Nothing is created."
 			sources[n.Name] = "your reference " + n.Existing
@@ -298,8 +350,17 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest) *planOutline {
 		}
 		o.Parts = append(o.Parts, part)
 	}
-	o.Parts = append(o.Parts, compute, sandboxes)
+	o.Parts = append(append(o.Parts, infraParts...), sandboxes)
 
+	// store is where a chart Secret's keys are kept: the Secret itself on a
+	// cluster, the stack's own secret on a container service.
+	store := func(name string) string { return "the Kubernetes Secret " + name }
+	alone := " No other workload receives it."
+	if on != platform.Cluster {
+		kept := service.secret(m.Installation, s.Target, "openwork")
+		store = func(string) string { return kept }
+		alone = ""
+	}
 	var generated []string
 	for _, secret := range dep.AllSecrets() {
 		for _, k := range secret.Keys {
@@ -310,16 +371,16 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest) *planOutline {
 					use = "uses it as its cache"
 				}
 				o.Connections = append(o.Connections, planConnection{From: app.Title, To: titles[k.Need], Summary: use})
-				o.Details = append(o.Details, fmt.Sprintf("%s reads %s from the Kubernetes Secret %s. Differently writes that key from %s. No other workload receives it.",
-					app.Title, k.Key, secret.Name, sources[k.Need]))
+				o.Details = append(o.Details, fmt.Sprintf("%s reads %s from %s. Differently writes that key from %s.%s",
+					app.Title, k.Key, store(secret.Name), sources[k.Need], alone))
 			case k.From == chart.FromNeed || k.From == chart.Empty:
 				if t := titles[k.Need]; t != "" {
-					o.Details = append(o.Details, fmt.Sprintf("%s is written empty in the Secret %s because the %s is off.", k.Key, secret.Name, t))
+					o.Details = append(o.Details, fmt.Sprintf("%s is written empty in %s because the %s is off.", k.Key, store(secret.Name), t))
 				}
 			case k.From == chart.Generated && secret.Name == dep.Secret:
 				generated = append(generated, k.Key)
 			case k.From == chart.Supplied:
-				o.Details = append(o.Details, fmt.Sprintf("%s in the Secret %s comes from your reference %s.", k.Key, secret.Name, k.Ref))
+				o.Details = append(o.Details, fmt.Sprintf("%s in %s comes from your reference %s.", k.Key, store(secret.Name), k.Ref))
 			}
 		}
 	}
@@ -333,16 +394,23 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest) *planOutline {
 		}
 		return rank(a) - rank(b)
 	})
-	if len(generated) > 0 {
+	switch {
+	case len(generated) > 0 && on == platform.Cluster:
 		o.Details = append(o.Details, fmt.Sprintf("Differently generates %s once and keeps them in the Secret %s. Only the OpenWork release reads that Secret.",
 			strings.Join(generated, ", "), dep.Secret))
+	case len(generated) > 0:
+		o.Details = append(o.Details, fmt.Sprintf("Differently generates %s once and keeps them in %s.", strings.Join(generated, ", "), store(dep.Secret)))
 	}
-	if s.Values["redis.allowInsecureInternal"] == true {
+	if s.Values["redis.allowInsecureInternal"] == true && on == platform.Cluster {
 		o.Details = append(o.Details, "Because Redis runs inside the cluster, the plan lets OpenWork connect to it without TLS on the cluster’s private network.")
 	}
-	if dep.PullSecret != "" && s.Registry != nil {
+	switch {
+	case dep.PullSecret != "" && s.Registry != nil && on == platform.Cluster:
 		o.Details = append(o.Details, fmt.Sprintf("The chart and its images are pulled with the registry sign-in from %s and %s, written as the image pull Secret %s.",
 			s.Registry.Username, s.Registry.Password, dep.PullSecret))
+	case dep.PullSecret != "" && s.Registry != nil:
+		o.Details = append(o.Details, fmt.Sprintf("The chart and its images are pulled with the registry sign-in from %s and %s, kept in %s.",
+			s.Registry.Username, s.Registry.Password, service.registry(m.Installation, s.Target, "openwork")))
 	}
 	return o
 }

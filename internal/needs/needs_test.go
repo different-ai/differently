@@ -293,6 +293,29 @@ func TestResolveProfiles(t *testing.T) {
 	}
 }
 
+// One day of backups is said as one day, on every cloud whose evaluation
+// tier keeps one.
+func TestOneDayOfBackupsIsOneDay(t *testing.T) {
+	e := &Engine{}
+	for _, cloud := range []string{"aws", "gcp", "azure"} {
+		req := request()
+		req.Profile = ProfileEvaluation
+		req.Target.Cloud = cloud
+		req.Needs = map[string]Need{"database": {Type: "mysql", Version: "8.4", Provider: ProviderManaged}}
+		res, err := e.Resolve(req)
+		if err != nil {
+			t.Fatalf("%s: %v", cloud, err)
+		}
+		summary := res.Needs[0].Summary
+		if !strings.HasSuffix(summary, "backups kept 1 day") || strings.Contains(summary, "1 days") {
+			t.Errorf("%s: %q, want it to end with backups kept 1 day", cloud, summary)
+		}
+	}
+	if days(1) != "1 day" || days(7) != "7 days" || days(0) != "0 days" {
+		t.Errorf("days: %q, %q, %q", days(1), days(7), days(0))
+	}
+}
+
 func TestResolveOverridesAndExisting(t *testing.T) {
 	e := &Engine{}
 	req := request()

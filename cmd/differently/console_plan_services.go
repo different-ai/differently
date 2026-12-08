@@ -1,0 +1,239 @@
+package main
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/different-ai/differently/internal/manifest"
+	"github.com/different-ai/differently/internal/platform"
+)
+
+// A stack that runs on a cloud's container service has no cluster and no
+// nodes: the plan cards say what runs it there instead. Each container
+// service is one entry of servicePlans, so Cloud Run and Container Apps
+// arrive as entries; one with no entry is said in general words
+// (genericServicePlan) until it gets its own.
+
+// servicePlan is how the plan cards say one container service.
+type servicePlan struct {
+	// compute is the Compute card (part service): what runs the
+	// application's services on target t of the installation inst, and who
+	// looks after them.
+	compute func(inst, target string, t manifest.Target) planPart
+	// runs is where the application's services run, ending a sentence that
+	// starts "Runs the Den web app and API": "as tasks on AWS Fargate".
+	runs string
+	// balancer is the card for what puts the application on its public
+	// address host, "" for none. Nil when the service gives every
+	// application its own address and nothing of the plan's reaches it.
+	balancer func(t manifest.Target, host string) planPart
+	// secret is where the stack's settings and credentials are kept on
+	// target, for the details: "the Secrets Manager secret …".
+	secret func(inst, target, stack string) string
+	// registry is where the registry sign-in its images are pulled with is
+	// kept on target.
+	registry func(inst, target, stack string) string
+	// taskCost is what the Compute row says the estimate leaves out, in a
+	// few words: the card's notes say how it is billed.
+	taskCost string
+	// unpriced names what the estimate leaves out on this service, in the
+	// order the costs note lists it. network is true when the target gets
+	// Differently's own network rather than one it names, balancer when
+	// the plan creates a load balancer.
+	unpriced func(network, balancer bool) []string
+}
+
+var servicePlans = map[platform.Name]servicePlan{
+	platform.ECS: {
+		compute: func(inst, target string, t manifest.Target) planPart {
+			part := planPart{ID: "service", Title: "Compute", Group: "infrastructure", Billable: true,
+				State: "Amazon ECS · AWS Fargate", Supply: "create"}
+			where := fmt.Sprintf("in the ECS cluster %s-%s, which apply creates for the target", inst, target)
+			if t.Existing != nil && t.Existing.ECSCluster != "" {
+				part.State, part.Supply = "Your ECS cluster", "existing"
+				where = "in your ECS cluster " + t.Existing.ECSCluster
+			}
+			part.Summary = "Runs the application’s services as tasks on AWS Fargate, " + where + ". There are no servers to look after."
+			part.Notes = []string{"Fargate bills each running task for the vCPU and memory it asks for, by the second. An ECS cluster costs nothing of its own.",
+				"Logs go to CloudWatch Logs, which bills for what it stores."}
+			if t.Network == nil {
+				part.Notes = append(part.Notes, "The target gets its own VPC with one NAT gateway, which is billed for every hour it exists.")
+			}
+			return part
+		},
+		runs: "as tasks on AWS Fargate",
+		balancer: func(t manifest.Target, host string) planPart {
+			part := planPart{ID: "balancer", Title: "Load balancer", Group: "infrastructure"}
+			switch {
+			case host == "":
+				part.State, part.Off = "Not in this plan", true
+				part.Summary = "No public address: nothing is put behind a load balancer, and the services are reachable only inside the target’s VPC."
+			case t.Existing != nil && t.Existing.Listener != "":
+				part.State, part.Supply = "Your load balancer", "existing"
+				name := strings.TrimPrefix(existingOn(t, platform.ECS, func(w serviceWords) func(manifest.Existing) string { return w.behind }), "behind your load balancer ")
+				if name == "" {
+					name = "the one your target names"
+				}
+				part.Summary = fmt.Sprintf("Adds rules for https://%s to the HTTPS listener of your load balancer %s. It changes nothing else there.", host, name)
+				if from, to, ok := t.Existing.Priorities(); ok {
+					part.Summary = fmt.Sprintf("Adds rules for https://%s to the HTTPS listener of your load balancer %s, at priorities %d–%d. It changes nothing else there.", host, name, from, to)
+				}
+				part.Notes = []string{"Deploying creates no load balancer: the rules go on yours, which you already pay for.",
+					"Its TLS certificate comes from AWS Certificate Manager, validated through DNS, and is added to your listener."}
+			default:
+				part.State, part.Supply, part.Billable = "New Application Load Balancer", "create", true
+				part.Summary = "Creates an Application Load Balancer that answers https://" + host + " and sends each request to the service it is for. Your cloud bills for it once it exists."
+				part.Notes = []string{"Billed for every hour it exists, plus capacity units for the traffic it carries.",
+					"Its TLS certificate comes from AWS Certificate Manager, validated through DNS."}
+			}
+			return part
+		},
+		secret: func(inst, target, stack string) string {
+			return "the Secrets Manager secret differently/" + inst + "/" + target + "/" + stack
+		},
+		registry: func(inst, target, stack string) string {
+			return "the Secrets Manager secret differently/" + inst + "/" + target + "/" + stack + "/registry, which ECS reads to pull the images"
+		},
+		taskCost: "the Fargate tasks",
+		unpriced: func(network, balancer bool) []string {
+			out := []string{"the Fargate tasks"}
+			if balancer {
+				out = append(out, "the load balancer")
+			}
+			if network {
+				out = append(out, "the NAT gateway")
+			}
+			return append(out, "CloudWatch Logs")
+		},
+	},
+}
+
+// planFor is the entry for platform n, or general words for a container
+// service with none yet.
+func planFor(n platform.Name) servicePlan {
+	if sp, ok := servicePlans[n]; ok {
+		return sp
+	}
+	return genericServicePlan(n)
+}
+
+// genericServicePlan says a container service that has no entry of its own:
+// what is true of every one, and nothing it does not know.
+func genericServicePlan(n platform.Name) servicePlan {
+	return servicePlan{
+		compute: func(_, _ string, t manifest.Target) planPart {
+			return planPart{ID: "service", Title: "Compute", Group: "infrastructure", Billable: true, State: n.Title(), Supply: "create",
+				Summary: fmt.Sprintf("Runs the application’s services on %s, %s’s managed container service. There are no servers to look after.", n.Title(), platform.CloudTitle(t.Cloud)),
+				Notes:   []string{n.Title() + " bills for what the services use while they run."}}
+		},
+		runs:     "on " + n.Title(),
+		secret:   func(_, _, _ string) string { return "the secret Differently keeps for the stack on " + n.Title() },
+		registry: func(_, _, _ string) string { return "the secret " + n.Title() + " reads to pull the images" },
+		taskCost: "what " + n.Title() + " bills",
+		unpriced: func(bool, bool) []string { return []string{"what " + n.Title() + " bills"} },
+	}
+}
+
+// filePlatform is where the platform rules run a stack, read from the
+// setup file alone: a saved plan is described for every list without
+// asking a cloud or reading a chart. Whether the target has a cluster now
+// is the cloud's to say, so the rules count it as having one (when unsure,
+// cluster): a stack is described on its container service when its runsOn
+// asks for it, and the project page, which asks the cloud (runsOnFact),
+// describes it where the rules put it. A place this build cannot deploy
+// to, or a stack whose platform fields do not fit, is described on a
+// cluster, as stackChoice plans it.
+func filePlatform(m *manifest.Manifest, stack string) platform.Name {
+	s, ok := m.Stacks[stack]
+	if !ok {
+		return platform.Cluster
+	}
+	facts := platform.Facts{Stacks: map[string]platform.Stack{}, Built: platformBuilt,
+		OpenSandbox: m.Runtime != nil && m.Runtime.OpenSandbox,
+		ClusterOnly: func(name string) string { return onlyOnACluster(m.Stacks[name]) },
+		HasCluster:  func(string) (bool, string) { return true, "" }}
+	for n, other := range m.Stacks {
+		facts.Stacks[n] = manifest.PlatformStack(m, other)
+	}
+	c := platform.Choose(stack, facts)
+	if platform.Problem(manifest.PlatformStack(m, s)) != "" || platform.Refusal(c, platformBuilt) != "" {
+		return platform.Cluster
+	}
+	return c.Platform
+}
+
+// outlinePlatform is where the plan's outline describes its stack: a
+// cluster when it has none.
+func outlinePlatform(p environmentPlan) platform.Name {
+	if p.Outline == nil || p.Outline.Platform == "" {
+		return platform.Cluster
+	}
+	return p.Outline.Platform
+}
+
+// pagePlatform is where the project page describes the stack: where the
+// rules run it (runsOnFact), or a cluster's planning when it has no stack
+// or cannot be deployed where they put it.
+func pagePlatform(r *pageRunsOn) platform.Name {
+	if r == nil || r.Refused {
+		return platform.Cluster
+	}
+	return platform.Name(r.Platform)
+}
+
+// blockedNeed is a need a container service cannot supply as asked: a
+// container runs beside the application only on a cluster.
+func blockedNeed(part *planPart, on platform.Name) {
+	part.State, part.Supply = "Cannot run here", "blocked"
+	part.Summary = fmt.Sprintf("A %s in a container runs beside the application only on a cluster, and this stack runs on %s. Choose the managed one, or give your own, under Configuration.",
+		strings.ToLower(part.Title), on.Title())
+	part.Notes = nil
+}
+
+// managedOn is where a managed need is created, ending a sentence.
+func managedOn(on platform.Name) string {
+	if on == platform.Cluster {
+		return "on the cluster’s network"
+	}
+	return "in the target’s network, where " + on.Title() + " reaches it"
+}
+
+// createsBalancer says the plan creates a load balancer of its own.
+func createsBalancer(o *planOutline) bool {
+	return slices.ContainsFunc(o.Parts, func(part planPart) bool {
+		return part.ID == "balancer" && part.Supply == "create" && !part.Off
+	})
+}
+
+// unpricedNote says plainly what an estimate on container service on
+// leaves out.
+func unpricedNote(on platform.Name, cloud string, unpriced []string) string {
+	list := unpriced[0]
+	if len(unpriced) > 1 {
+		list = strings.Join(unpriced[:len(unpriced)-1], ", ") + " and " + unpriced[len(unpriced)-1]
+	}
+	return fmt.Sprintf("On %s it prices the managed services only: it leaves out %s, which %s bills by use.", on.Title(), list, platform.CloudTitle(cloud))
+}
+
+// alternativePlatform is where the rules would run a stack that runs on on
+// if its target were on cloud: that cloud's container service when the
+// stack runs on one here and this build can deploy there, a cluster
+// otherwise.
+func alternativePlatform(on platform.Name, cloud string) platform.Name {
+	if on == platform.Cluster {
+		return platform.Cluster
+	}
+	if service := platform.Service(cloud); service != "" && platformBuilt(service) {
+		return service
+	}
+	return platform.Cluster
+}
+
+// alternativeWords says what runs the plan on cloud.
+func alternativeWords(on platform.Name, cloud string) string {
+	if on == platform.Cluster {
+		return "On a new " + clusterKinds[cloud] + " cluster"
+	}
+	return "On " + on.Title()
+}
