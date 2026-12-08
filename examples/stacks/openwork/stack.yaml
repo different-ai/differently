@@ -3,9 +3,12 @@
 # in different-ai/openwork at commit cf47f55. That source says version 0.2.0;
 # the published chart carries OpenWork's release version instead (its publish
 # workflow packages the chart with the release tag), so a stack pins a
-# release. cf47f55 is 57 commits after 0.18.75, the newest release when this
-# was written, so no published chart is exactly this source: check the
-# version you pin. The chart itself is not copied here: check it with
+# release. cf47f55 is 57 commits after 0.18.75 and is in 0.18.76, the first
+# release whose chart has the `computers` part's settings
+# (config.features.workbotDifferently, headlessRunner.differently): 0.18.75's
+# chart rejects them. The examples pin 0.18.76, which is 93 commits after
+# cf47f55, so no published chart is exactly this source: check the version
+# you pin. The chart itself is not copied here: check it with
 #
 #   differently chart check PATH/TO/openwork/packaging/helm/openwork-ee \
 #     --description examples/stacks/openwork/stack.yaml

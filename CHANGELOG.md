@@ -308,6 +308,12 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- The full-stack OpenWork example (`examples/stacks/openwork/differently.yaml`)
+  pins openwork-ee 0.18.76, the first release that contains the commit its
+  description was written against. Its `computers` part sets
+  `config.features.workbotDifferently` and `headlessRunner.differently`,
+  which 0.18.75's chart rejects, so the example could not render with the
+  version it named. The 0.18.75 install walkthroughs are unchanged.
 - A managed bucket's new access key is made before the old ones go. When
   the stack's Secret has lost the key or the cloud no longer accepts it,
   `apply` makes the new key (an IAM user's on AWS, the stack identity's HMAC
