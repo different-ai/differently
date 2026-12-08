@@ -17,10 +17,12 @@ OpenWork uses Differently both ways, and the file says both:
 | `pools`, `policy` | Where Workbot's computers may run: a private OpenSandbox runtime, with Daytona and Freestyle taking work only when it is full. | Works ([guide](../../../docs/guides/openwork.md)). |
 | `templates` | `workbot-computer`: one name, with each pool's copy of the image. | Works. |
 | `organizations` | OpenWork as an organization and Workbot as its project, with the pools it may use. | Works. |
-| `stacks.openwork` | OpenWork from its chart: Helm, the Secret, the migration before each update, and Cloud SQL for MySQL created with Terraform, with a snapshot before each update. | Built. The cluster part is checked on a real cluster with a test chart; the cloud part against fakes. Not run with OpenWork or on a real account. |
-| `stacks.openwork.parts`, `needs.sandboxes` | The runner, Workbot and Workbot's computers, each with a Secret of its own; the runner's project and key on this installation, written into the Secret it reads the key from. | Built. The description passes the check against the real chart with these parts on. The project and key were tested against an in-process control plane and a fake cluster, and on a real cluster with a test chart. Not run with OpenWork: no Workbot has obtained a sandbox this way. |
+| `stacks.openwork` | OpenWork from its chart: Helm, the Secret, the migration before each update, and Cloud SQL for MySQL created with Terraform, with a snapshot before each update. | Built. Run once with OpenWork 0.18.76, on Google Cloud on 2026-12-04: a GKE cluster, Cloud SQL for MySQL and Memorystore for Valkey ([the run](../../../docs/stacks/verification.md#run-on-google-cloud-december-4-2026)). Not run on AWS or Azure, and no update with its snapshot has run on a real account. |
+| `stacks.openwork.parts`, `needs.sandboxes` | The runner, Workbot and Workbot's computers, each with a Secret of its own; the runner's project and key on this installation, written into the Secret it reads the key from. | Built. The description passes the check against the real chart with these parts on. The project and key were tested against an in-process control plane and a fake cluster, and on a real cluster with a test chart. In the run of 2026-12-04, `apply` made the project and its key and wrote it into `openwork-computers`, and from the runner's pod that key created a sandbox from `workbot-computer` ([the run](../../../docs/stacks/verification.md#run-on-google-cloud-december-4-2026)). A Workbot conversation that gets its computer this way is not recorded. |
 
 With a matching OpenWork build, the `small` profile on Google Cloud plans a managed Cloud SQL database. The local walkthrough uses the `evaluation` profile and a MySQL container.
+
+Where the stack runs follows [the placement rules](../../../docs/stacks/platforms.md#what-the-customer-writes). As written, the file gives `gcp-prod` no kubectl context and no `runtime.opensandbox`, so when the project has no cluster the stack runs on Cloud Run; when `differently cloud apply` already made a cluster there, as in the run of 2026-12-04, it runs on that cluster. Write `runsOn: cluster` in the stack to say so yourself. OpenWork on Cloud Run has not been deployed: a test translates the published chart for Cloud Run where Helm is signed in to its registry, and nothing has run in a project.
 
 ## Who writes what
 
@@ -61,8 +63,10 @@ credentials (`secret:`), which `apply` cannot read yet: it takes `env:` and
 The description says *MySQL 8.4*. A **recipe** turns that into something
 real on the target, and the profile picks the recipe: `evaluation` runs a
 container in the cluster, `small` and `production` use the cloud's own
-service. Built: the container, MySQL on AWS, Google Cloud and Azure, and
-Redis on AWS. The rest of the table is not.
+service. Every cell of the table is built. Cloud SQL for MySQL and
+Memorystore for Valkey were created once in a real project, on 2026-12-04;
+the others are tested against a fake of the Terraform tool, with their
+rendered files validated.
 
 | Need | Google Cloud | AWS | Azure | In the cluster |
 |---|---|---|---|---|
@@ -173,15 +177,16 @@ first.
    `migrations.writersStoppedFor0097` shows at least one migration that
    needs writers stopped first, so `rolling: false` is right for now; a
    rollback plan needs OpenWork's real answer.
-3. **The runner, Workbot and Workbot's computers are described, and not
-   deployed.** Each reads a Secret of its own, and the description now
+3. **The runner, Workbot and Workbot's computers take a second apply.**
+   Each reads a Secret of its own, and the description now
    names all four: `secret` (the chart's main one), and under the parts
    `runner`, `workbot` and `computers` the Secrets taken by
    `headlessRunner.secret.existingSecret`, `workbot.secret.existingSecret`
    and `headlessRunner.differently.apiKeySecret`. The check renders the
-   chart with all of them and passes. The `computers` part has a
-   `sandboxes` need: `differently apply` gives the runner a project and a
-   key on the installation that deploys it. What a real run still takes:
+   chart with all of them and passes, and `apply` deployed them on GKE on
+   2026-12-04. The `computers` part has a `sandboxes` need: `differently
+   apply` gives the runner a project and a key on the installation that
+   deploys it. What a real run takes:
    the runner's model alias and the OpenWork organization's ID exist only
    once OpenWork is running, so the parts are added in a second apply;
    Workbot's own Ingress (`workbot.ingress.*`) has a class and a
@@ -219,7 +224,9 @@ first.
 - `update.from: ">=0.1.0"` in the description is a placeholder. Which
   versions may update straight to which is OpenWork's to say.
 - Whether MySQL 8.4 on each cloud's service works with OpenWork's
-  migrations. Nothing ran against a database.
+  migrations. The check runs nothing against a database. Since then the
+  migration of 0.18.76 ran on Cloud SQL for MySQL 8.4, once, on 2026-12-04,
+  and not on Amazon RDS or Azure.
 - The notes on `gateway.*` and `config.internal.gatewayProxyBaseUrl` are the
   check being careful: the chart reads them from an empty `gateway: {}` map
   and from a key it leaves out of `values.yaml` on purpose. Rendered with
@@ -236,12 +243,15 @@ first.
    the database given as `existing` or as a container, the Secret written
    by `apply`, and updates through the migration hook
    ([guide](../../../docs/stacks/deploy.md)).
-2. **Built, not yet run on a real account.** Managed needs through
-   Terraform: MySQL on AWS and Google Cloud and Redis on AWS, the plan shown
+2. **Built, and run once on Google Cloud.** Managed needs through
+   Terraform: MySQL and Redis on AWS, Google Cloud and Azure, the plan shown
    in `differently diff`, the outputs written into the Secret, a snapshot
-   before each update.
-3. The application's own organization, project and key on the installation,
-   handed to the chart, so Workbot gets its computers with no manual step.
-4. The other recipes and clouds, External Secrets Operator as a target's
-   choice, and removing a stack.
+   before each update. Cloud SQL for MySQL and Memorystore for Valkey ran on
+   2026-12-04; nothing has run on AWS or Azure, and no snapshot before an
+   update has been taken on a real account.
+3. **Built, and run once on Google Cloud.** The application's own project
+   and key on the installation, handed to the chart. The organization
+   itself is the setup file's (`organizations`).
+4. **Not built.** External Secrets Operator as a target's choice, and
+   removing a stack.
 5. OpenWork ships `stack.yaml` in its chart and answers the questions above.

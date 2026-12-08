@@ -3,9 +3,7 @@
 # Each gets its state bucket and a network, and no cluster; its stacks run on
 # the cloud's container service (Amazon ECS on AWS Fargate, Cloud Run, Azure
 # Container Apps) in that network. A target that already has a cluster keeps
-# it. Until a container service is built, its targets still get a cluster,
-# and this file is refused there for the fields only a cluster takes. Replace
-# the IDs, then:
+# it. Replace the IDs, then:
 #   differently cloud diff
 #   differently cloud apply --yes
 # Or render the files apply deploys (copies in infra/):
