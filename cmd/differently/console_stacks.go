@@ -18,7 +18,6 @@ import (
 
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/manifest"
-	"github.com/different-ai/differently/internal/platform"
 )
 
 // Stacks in the local console. The page shows the stacks of the open setup
@@ -140,10 +139,12 @@ func (a *localConsole) stackView(ctx context.Context, f *consoleStackFile, e con
 	if t, ok := f.Targets[e.Target]; ok {
 		v.TargetDetail = targetDetail(t)
 	}
+	// Where it runs is chosen first: its needs are planned for there.
+	e, choice := stackChoice(ctx, m, f.Root, e)
 	v.consoleStackDescription = a.stackEngine().Describe(ctx, f, e)
 	v.Run = a.stacks.run(e.Name)
 	if e.Problem == "" {
-		v.Setup = stackSetupOf(ctx, m, loadErr, f.Root, e, v.consoleStackDescription)
+		v.Setup = stackSetupOf(m, loadErr, e, v.consoleStackDescription, choice)
 	}
 	if strings.HasPrefix(e.Release, "oci://") {
 		chartVersion := ""
@@ -335,7 +336,7 @@ func (c *chartStackEngine) stackProblems(ctx context.Context, f *consoleStackFil
 	if r.desc == nil {
 		return nil
 	}
-	problems, _ := stackProblems(r.desc.Plan(e.Name, s, platform.Cluster), s, r.root)
+	problems, _ := stackProblems(r.desc.Plan(e.Name, s, e.on()), s, r.root)
 	return problems
 }
 
@@ -457,6 +458,14 @@ func checkNeedChange(d consoleStackDescription, c stackChange) ([]stackChange, e
 				}
 				return []stackChange{{append(at, "existing"), nil}, {c.Path, v}}, nil
 			}
+		}
+		if isStr && str == chart.Container && chart.CanRunInCluster(need.Type) {
+			// The needs are planned for where the stack runs.
+			what := needWords[need.Type]
+			if what == "" {
+				what = need.Type
+			}
+			return nil, fmt.Errorf("provider: a %s in a container runs beside the application on its cluster, and this stack runs on none: use the managed one, or give existing", what)
 		}
 		return nil, fmt.Errorf("provider is one of %s", strings.Join(need.Providers, ", "))
 	}
@@ -698,6 +707,11 @@ func (a *localConsole) stackRoutes(mux *http.ServeMux) {
 		if len(req.Changes) == 0 || len(req.Changes) > 32 {
 			refuseJSON(w, http.StatusBadRequest, "name the changes to write")
 			return
+		}
+		// A change is checked against the needs as planned for where the
+		// stack runs, as the page showed them.
+		if m, err := manifest.Load(f.Root); err == nil {
+			e, _ = stackChoice(r.Context(), m, f.Root, e)
 		}
 		d := a.stackEngine().Describe(r.Context(), f, e)
 		var edits []stackChange

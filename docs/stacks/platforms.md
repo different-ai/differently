@@ -520,9 +520,10 @@ above:
   generated in them. What only a cluster has, the IngressClass, the image
   pull Secret as a Kubernetes Secret and the Helm release, stays in the
   cluster's own Diff.
-- **The local console plans one stack at a time**, so rule 3 there does not
-  see the target's other stacks. The console pull request settles it before
-  a container service is built.
+- **The local console chooses where a stack runs from the whole file**, as
+  `diff` does, so rule 3 there sees the target's other stacks, and it plans
+  the stack's needs for that platform: on a container service a trial
+  takes the managed tier and a container is never offered.
 
 Making a target without a cluster first-class settled these:
 
@@ -716,7 +717,7 @@ Building ECS on Fargate (`internal/platform/ecs` for the Terraform,
 | The stack identity on a container service: made for every stack, with the platform's trust and the output `stack_identity` | Identity | Built against fakes, and its files pass `validate` with OpenTofu and Terraform; no platform attaches it yet ([the stack identity](#the-stack-identity)) |
 | A bucket on Azure: a storage account and a container behind Versity Gateway | Buckets on Azure | Built on a cluster, against fakes: a storage account that takes no key, behind a private endpoint, with Storage Blob Data Contributor on its container for the stack identity, which the gateway's Kubernetes service account takes; the gateway runs as a Deployment ([a bucket](deploy.md#a-bucket)). Its files pass `validate`, and the gateway runs against Azurite (`make bucket-gateway-check`); not run on a real account. On Container Apps the needs give the gateway's spec (`needs.Gateway`), or the account itself to a chart that lists `azure-blob`; that platform runs neither yet |
 | Verified TLS to every managed database and cache, and their protection against deletion | Managed databases | Built for every platform's needs: strict TLS and the certificate authority file, protection on by default in small and production, an Azure MySQL server in a delegated subnet. The file reaches the application on a cluster; on a container service it waits for that platform ([certificate authority files](#certificate-authority-files)). Checked with fakes, goldens and `validate`; not run on a real account |
-| The console: where a project runs, estimates, health, practice mode | Console | Not built |
+| The console: where a project runs, estimates, health, practice mode | Console | Partly built: the project page and the application editor say where a stack runs and why, in the rules' words; on ECS they plan its needs as ECS does, say the IAM role every task runs as, and name the ECS cluster and load balancer the target gives (`existing`). Checked in the tests with the real Helm, a fake AWS CLI and fake container services, and in practice mode with `runsOn: ecs` written in the file. Not built: the estimate and health of a stack on a container service, and the project page's plan cards, which still describe a cluster's nodes. Practice mode renders no chart, so its check never fits a container service and rule 4 never chooses one there |
 | Images resolved to a digest for the platform's architecture, and downtime shown before apply | Safe updates | Built for every platform: the cluster shows the digests and still pulls by tag; each container service deploys `w.pinnedImage` and reports its own downtime when it is built. Tested against a fake registry and the fake platform |
 | The updater as the platform's scheduled job | Updater | Not built |
 | A run on a real account | Verification | Not run on any cloud |

@@ -256,7 +256,8 @@ func needView(f *consoleStackFile, e consoleStackEntry, d *chart.Description, de
 		}
 	default:
 		v.Providers = []string{chart.Managed}
-		if chart.CanRunInCluster(n.Type) {
+		// A container runs beside the application on its cluster only.
+		if chart.CanRunInCluster(n.Type) && e.on() == platform.Cluster {
 			v.Providers = append(v.Providers, chart.Container)
 		}
 		// The profile's own choice: what the planner answers for this need
@@ -267,7 +268,7 @@ func needView(f *consoleStackFile, e consoleStackEntry, d *chart.Description, de
 			plain.Needs[name] = other
 		}
 		plain.Needs[n.Name] = chart.StackNeed{}
-		for _, p := range d.Plan(e.Name, plain, platform.Cluster).Needs {
+		for _, p := range d.Plan(e.Name, plain, e.on()).Needs {
 			if p.Name == n.Name {
 				v.ProviderDefault = p.How
 			}
@@ -377,7 +378,7 @@ func (c *chartStackEngine) Describe(ctx context.Context, f *consoleStackFile, e 
 	if len(d.Update.Keys) > 0 {
 		out.Feed = d.Update.Feed
 	}
-	dep := d.Plan(e.Name, e.Stack, platform.Cluster)
+	dep := d.Plan(e.Name, e.Stack, e.on())
 	problems, _ := stackProblems(dep, e.Stack, r.root)
 	eff := d.With(dep.Parts)
 	out.setup.read, out.setup.profile, out.setup.serviceAccount, out.setup.parts = true, dep.Profile, dep.ServiceAccount, dep.Parts

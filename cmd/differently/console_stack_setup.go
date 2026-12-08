@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 
@@ -94,40 +95,134 @@ var needWords = map[string]string{"mysql": "MySQL", "postgres": "PostgreSQL", "r
 // identityWords is the stack identity on each cloud, in words.
 var identityWords = map[string]string{"aws": "IAM role", "gcp": "Google service account", "azure": "managed identity"}
 
+// serviceWords are the console's words for one container service.
+type serviceWords struct {
+	// takes says what takes the stack identity there: the service attaches
+	// it to everything it runs for the stack, whatever the needs grant
+	// (needs.Request.Platform).
+	takes string
+	// joins and behind say which of the target's existing pieces the
+	// stacks join there (manifest.Existing): "" for none.
+	joins, behind func(e manifest.Existing) string
+	// reuse is reusing those pieces, listed as coming while the service is
+	// not built.
+	reuse string
+}
+
+// containerServices are the words for each container service. The page
+// shows one only once platformBuilt says this build can deploy there, so a
+// platform's arrival needs nothing here.
+var containerServices = map[platform.Name]serviceWords{
+	platform.ECS: {
+		takes: "every task runs as",
+		joins: func(e manifest.Existing) string {
+			if e.ECSCluster == "" {
+				return ""
+			}
+			return "in your ECS cluster " + e.ECSCluster
+		},
+		behind: func(e manifest.Existing) string {
+			_, balancer, ok := strings.Cut(manifest.ListenerLoadBalancer(e.Listener), ":loadbalancer/app/")
+			if !ok {
+				return ""
+			}
+			name, _, _ := strings.Cut(balancer, "/")
+			return "behind your load balancer " + name
+		},
+		reuse: "Reusing an ECS cluster or an Application Load Balancer you already run.",
+	},
+	platform.CloudRun: {takes: "every service and job runs as"},
+	platform.ContainerApps: {
+		takes: "every app and job carries",
+		joins: func(e manifest.Existing) string {
+			if e.ContainerAppsEnvironment == "" {
+				return ""
+			}
+			return "in your Container Apps environment " + path.Base(e.ContainerAppsEnvironment)
+		},
+		reuse: "Reusing a Container Apps environment you already run.",
+	},
+}
+
+// existingOn says what one of the target's existing pieces is on platform
+// n, through part (joins or behind): "" when the target names none there.
+func existingOn(t manifest.Target, n platform.Name, part func(serviceWords) func(manifest.Existing) string) string {
+	w, ok := containerServices[n]
+	if !ok || t.Existing == nil || part(w) == nil {
+		return ""
+	}
+	return part(w)(*t.Existing)
+}
+
+// stackChoice is where the rules run the stack, as diff chooses it, and
+// the entry with the platform its needs are planned for: the chosen one
+// when this build can deploy it there, otherwise a cluster's planning, as
+// before there was a choice. The choice is nil when m, the setup file as
+// its loader reads it, is nil or has no such stack.
+func stackChoice(ctx context.Context, m *manifest.Manifest, file string, e consoleStackEntry) (consoleStackEntry, *platform.Choice) {
+	s, ok := consoleStack(m, e)
+	if !ok {
+		return e, nil
+	}
+	c := chooseStackPlatform(ctx, m, e.Name, func(stack string) (*stackWork, error) {
+		return readStackChart(ctx, m, file, stack, nil, nil, nil)
+	})
+	if platform.Problem(manifest.PlatformStack(m, s)) == "" && platform.Refusal(c, platformBuilt) == "" {
+		e.On = c.Platform
+	}
+	return e, &c
+}
+
+// consoleStack is the entry as the setup file's loader read it.
+func consoleStack(m *manifest.Manifest, e consoleStackEntry) (chart.Stack, bool) {
+	if m == nil || e.Problem != "" {
+		return chart.Stack{}, false
+	}
+	s, ok := m.Stacks[e.Name]
+	return s, ok
+}
+
 // stackSetupOf works out how a stack runs. m is the setup file as its
 // loader reads it; when it does not load, loadErr says why and where the
-// stack runs is not known.
-func stackSetupOf(ctx context.Context, m *manifest.Manifest, loadErr error, file string, e consoleStackEntry, d consoleStackDescription) *consoleStackSetup {
+// stack runs is not known. c is stackChoice's.
+func stackSetupOf(m *manifest.Manifest, loadErr error, e consoleStackEntry, d consoleStackDescription, c *platform.Choice) *consoleStackSetup {
 	s := e.Stack
 	out := &consoleStackSetup{RunsOn: string(s.RunsOn), Scaling: []string{}, Coming: []string{}}
 	cloud := ""
 	if m != nil {
 		cloud = m.Targets[s.Target].Cloud
 	}
+	// on is where it runs, "" when that is not known or it cannot run
+	// where the file says.
+	var on platform.Name
 	runs := consoleSetupLine{ID: "runs", Title: "Where it runs"}
 	switch {
-	case m == nil:
+	case m == nil && loadErr != nil:
 		runs.Unknown, runs.Problem = true, true
 		runs.Text = "Not known: the setup file does not load"
 		runs.Why = firstLine(loadErr.Error())
+	case c == nil:
+		runs.Unknown, runs.Problem = true, true
+		runs.Text = "Not known: the setup file's loader does not read this stack"
+		runs.Why = "Where it runs is chosen from the setup file as differently diff reads it."
 	default:
-		c := chooseStackPlatform(ctx, m, e.Name, func(stack string) (*stackWork, error) {
-			return readStackChart(ctx, m, file, stack, nil, nil, nil)
-		})
-		runs = runsLine(m, e.Name, c)
-		out.Cluster = c.Platform == platform.Cluster && !runs.Problem
+		runs = runsLine(m, e.Name, *c)
+		if !runs.Problem {
+			on = c.Platform
+		}
 	}
+	out.Cluster = on == platform.Cluster
 	out.Lines = append(out.Lines, runs)
-	if line := servicesLine(d, out.Cluster); line != nil {
+	if line := servicesLine(d); line != nil {
 		out.Lines = append(out.Lines, *line)
 	}
 	if m != nil {
-		if line := networkLine(m, s); line != nil {
+		if line := networkLine(m, s, on); line != nil {
 			out.Network = line
 			out.Lines = append(out.Lines, *line)
 		}
 	}
-	if line := identityLine(d.setup, s, cloud, out.Cluster); line != nil {
+	if line := identityLine(d.setup, s, cloud, on); line != nil {
 		out.Lines = append(out.Lines, *line)
 	}
 	out.Places = setupPlaces(m, e.Name, s, cloud, d.setup.report)
@@ -171,6 +266,9 @@ func checkRunsOnChange(f *consoleStackFile, e consoleStackEntry, d consoleStackD
 		if why := onlyOnACluster(e.Stack); why != "" {
 			return nil, fmt.Errorf("runsOn: %s cannot run this stack: %s", n, why)
 		}
+		if why := containerNeeds(e.Stack); why != "" {
+			return nil, fmt.Errorf("runsOn: %s cannot run this stack: %s", n, why)
+		}
 		if r := d.setup.report; r != nil && !r.Fit(n).Runs {
 			return nil, fmt.Errorf("runsOn: the chart cannot run on %s: %s", n.Title(), strings.Join(r.Fit(n).Reasons, "; "))
 		}
@@ -209,13 +307,36 @@ func runsLine(m *manifest.Manifest, name string, c platform.Choice) consoleSetup
 		}
 	} else {
 		line.Text = fmt.Sprintf("On %s in %s, in target %s", c.Platform.Title(), t.Location, s.Target)
+		if joins := joinsWords(m, s, c.Platform); joins != "" {
+			line.Text = fmt.Sprintf("On %s in %s, %s", c.Platform.Title(), t.Location, joins)
+			line.Detail += fmt.Sprintf("; targets.%s.existing in the setup file", s.Target)
+		}
 	}
 	return line
 }
 
+// containerNeeds says why the stack's own entry holds it on a cluster: a
+// need written as provider: container, which runs beside the application
+// on its cluster and nowhere else. "" when none is.
+func containerNeeds(s chart.Stack) string {
+	var names []string
+	for _, name := range sortedMapKeys(s.Needs) {
+		if s.Needs[name].Provider == chart.Container {
+			names = append(names, name)
+		}
+	}
+	switch len(names) {
+	case 0:
+		return ""
+	case 1:
+		return "its " + names[0] + " runs in a container, which needs a cluster"
+	}
+	return "its " + andList(names) + " run in containers, which need a cluster"
+}
+
 // servicesLine says how the stack's needs are met, in one line, and why:
 // its profile, and anything changed under Customize.
-func servicesLine(d consoleStackDescription, cluster bool) *consoleSetupLine {
+func servicesLine(d consoleStackDescription) *consoleSetupLine {
 	line := &consoleSetupLine{ID: "services", Title: "Services it uses"}
 	if len(d.Needs) == 0 {
 		if !d.setup.read {
@@ -255,11 +376,9 @@ func servicesLine(d consoleStackDescription, cluster bool) *consoleSetupLine {
 		parts = append(parts, "the cloud's own "+andList(list)+", made for this stack")
 	}
 	if list := by[chart.Container]; len(list) > 0 {
-		where := "beside it"
-		if cluster {
-			where = "in its cluster"
-		}
-		parts = append(parts, andList(list)+" in containers "+where+", for trying it out: no backups")
+		// The needs are planned for where it runs, and only a cluster runs
+		// a container beside it.
+		parts = append(parts, andList(list)+" in containers in its cluster, for trying it out: no backups")
 	}
 	if list := by[chart.Existing]; len(list) > 0 {
 		parts = append(parts, "your own "+andList(list))
@@ -298,8 +417,9 @@ func servicesLine(d consoleStackDescription, cluster bool) *consoleSetupLine {
 	return line
 }
 
-// networkLine is the network the target's resources join.
-func networkLine(m *manifest.Manifest, s chart.Stack) *consoleSetupLine {
+// networkLine is the network the target's resources join, and on a
+// container service the load balancer of the target's it is behind.
+func networkLine(m *manifest.Manifest, s chart.Stack, on platform.Name) *consoleSetupLine {
 	line := &consoleSetupLine{ID: "network", Title: "Network"}
 	if s.Context != "" {
 		line.Text = "The network of that cluster"
@@ -340,16 +460,36 @@ func networkLine(m *manifest.Manifest, s chart.Stack) *consoleSetupLine {
 		line.Text = "A network of yours"
 	}
 	line.Why = "The target names it, so Differently adds to it and never changes it."
+	if behind := existingOn(t, on, func(w serviceWords) func(manifest.Existing) string { return w.behind }); behind != "" {
+		line.Text += ", " + behind
+		line.Why = "The target names them, so Differently adds to them and never changes them."
+		line.Detail = fmt.Sprintf("targets.%s.network and targets.%s.existing in the setup file", s.Target, s.Target)
+	}
 	return line
 }
 
 // identityLine is the stack's cloud identity: one per stack, which each
-// managed need grants on its own resource to.
-func identityLine(f stackSetupFacts, s chart.Stack, cloud string, cluster bool) *consoleSetupLine {
+// managed need grants on its own resource to. on is where it runs, "" when
+// that is not known.
+func identityLine(f stackSetupFacts, s chart.Stack, cloud string, on platform.Name) *consoleSetupLine {
 	line := &consoleSetupLine{ID: "identity", Title: "Cloud identity", Detail: "One identity per stack: each managed service grants on its own resource to it."}
 	switch {
-	case s.Target == "" || cloud == "" || !cluster:
+	case s.Target == "" || cloud == "" || on == "":
 		return nil
+	case on != platform.Cluster:
+		// A container service attaches it to everything it runs for the
+		// stack, whatever the needs grant.
+		takes := containerServices[on].takes
+		if takes == "" {
+			takes = "everything it runs carries"
+		}
+		line.Text = "Its own " + identityWords[cloud] + ", which " + takes
+		line.Why = on.Title() + " gives every stack one, whatever its services grant."
+		if f.read && f.identityProblem == "" && f.grants {
+			line.Why = on.Title() + " gives every stack one, and what it uses grants access to it."
+		}
+		line.Detail = "One identity per stack: " + on.Title() + " attaches it to everything it runs for the stack, and each managed service grants on its own resource to it."
+		return line
 	case !f.read:
 		line.Unknown = true
 		line.Text = "Not known: the chart's description has not been read"
@@ -386,6 +526,9 @@ func identityLine(f stackSetupFacts, s chart.Stack, cloud string, cluster bool) 
 // only once this build can run it.
 func setupPlaces(m *manifest.Manifest, name string, s chart.Stack, cloud string, report *chart.Report) []consoleSetupPlace {
 	places := []consoleSetupPlace{{Value: "", Title: "Let Differently choose", Note: "Recommended. A cluster when the target needs one, otherwise the cloud's container service, once it is built."}}
+	if service := platform.Service(cloud); service != "" && platformBuilt(service) && s.Context == "" {
+		places[0].Note = "Recommended. " + service.Title() + ", or a cluster when the stack or its target needs one."
+	}
 	cluster := consoleSetupPlace{Value: string(platform.Cluster), Title: "The target's Kubernetes cluster", Note: "The cluster Differently creates and keeps for the target."}
 	if s.Context != "" {
 		cluster.Title, cluster.Note = "Its kubectl context's cluster", "The cluster of kubectl context "+s.Context+"."
@@ -409,10 +552,27 @@ func setupPlaces(m *manifest.Manifest, name string, s chart.Stack, cloud string,
 		p.Off, p.Coming = "Coming in a later version of Differently.", true
 	case onlyOnACluster(s) != "":
 		p.Off = "Not for this stack: " + onlyOnACluster(s) + "."
-	case report != nil && !report.Fit(service).Runs:
-		p.Off = "Its chart cannot run there: " + strings.Join(report.Fit(service).Reasons, "; ") + "."
+	case containerNeeds(s) != "":
+		p.Off = "Not for this stack: " + containerNeeds(s) + "."
+	default:
+		p.Off = chartKeepsOff(report, service)
 	}
 	return append(places, p)
+}
+
+// chartKeepsOff says why the chart's check keeps the stack off platform n:
+// it cannot run there, or it was not checked for it, which keeps it off
+// too. "" when it runs there, or no check was read at all.
+func chartKeepsOff(r *chart.Report, n platform.Name) string {
+	switch {
+	case r == nil:
+		return ""
+	case !slices.ContainsFunc(r.Platforms, func(f chart.PlatformFit) bool { return f.Platform == n }):
+		return "Offered once its chart is checked for " + n.Title() + "."
+	case !r.Fit(n).Runs:
+		return "Its chart cannot run there: " + strings.Join(r.Fit(n).Reasons, "; ") + "."
+	}
+	return ""
 }
 
 // scalingWords say how the chart scales its services, as its check read
@@ -461,12 +621,9 @@ func comingSettings(s chart.Stack, cloud string, d consoleStackDescription) []st
 	}
 	if !platformBuilt(service) {
 		out = append(out, "Running it on "+service.Title()+", with no cluster.")
-	}
-	switch cloud {
-	case "aws":
-		out = append(out, "Reusing an ECS cluster or an Application Load Balancer you already run.")
-	case "azure":
-		out = append(out, "Reusing a Container Apps environment you already run.")
+		if reuse := containerServices[service].reuse; reuse != "" {
+			out = append(out, reuse)
+		}
 	}
 	for _, n := range d.Needs {
 		if n.Type == chart.ObjectStorage {

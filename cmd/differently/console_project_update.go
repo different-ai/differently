@@ -72,10 +72,15 @@ func environmentLocked(p environmentPlan, st pageStatus, events []activityEvent)
 	return false, ""
 }
 
-func environmentLine(env pageEnvironment, p environmentPlan, st pageStatus) string {
+// environmentLine says where the project is, with its cluster only when
+// its stack runs on one: the line under it says where that is otherwise.
+func environmentLine(env pageEnvironment, p environmentPlan, st pageStatus, onCluster bool) string {
 	place := "the cluster behind the kubectl context " + p.Context
-	if p.Cloud != "" {
+	switch {
+	case p.Cloud != "" && onCluster:
 		place = cloudTitles[p.Cloud] + " · " + p.Location + " · cluster " + p.Cluster
+	case p.Cloud != "":
+		place = cloudTitles[p.Cloud] + " · " + p.Location
 	}
 	switch {
 	case st.Running != nil, p.Preset == "sandboxes" && st.runtime == "installed":
