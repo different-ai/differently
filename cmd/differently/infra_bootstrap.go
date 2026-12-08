@@ -391,7 +391,7 @@ cache (bootstrap/<target>) unless --dir names a folder.`,
 					return fmt.Errorf("%w; give it with --sha256 (the line for differently_%s_linux_amd64.tar.gz in the release's checksums.txt)", err, release)
 				}
 			}
-			work, err := bootstrapWorkFor(file, t)
+			work, err := bootstrapWorkFor(cmd.Context(), file, t)
 			if err != nil {
 				return err
 			}

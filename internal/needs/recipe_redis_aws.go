@@ -57,7 +57,7 @@ func init() {
 			{Name: "maintenanceWindow", Kind: KindWindow, Help: "The weekly hour, in UTC, when patches may be applied.", Change: EffectOnline},
 		},
 		fixed: []Fixed{
-			{"Network", "Private subnets only; port 6379 from the cluster's nodes and nowhere else.", "ElastiCache has no public address, and the recipe keeps it that way."},
+			{"Network", "Private subnets only; port 6379 from what runs the stack (the cluster's nodes, or on ECS the stack's own security group) and nowhere else.", "ElastiCache has no public address, and the recipe keeps it that way."},
 			{"Encryption", "At rest with the AWS managed key. TLS required.", "Both can only be chosen when the cache is created."},
 			{"Access", "One user with a generated password, kept in Secrets Manager. No default user.", "The password is never in the setup file, in a plan or in Terraform's state."},
 			{"Engine", "Valkey 8, with automatic minor upgrades in the maintenance window.", "It speaks the Redis 7.2 protocol; Redis OSS on ElastiCache costs more."},
@@ -151,19 +151,11 @@ func renderRedisAWS(w *hcl, c renderContext) {
 
 	w.open(fmt.Sprintf("resource \"aws_security_group\" %q", c.role))
 	w.attr("name", c.name)
-	w.attr("description", "Valkey for "+c.req.Stack+", from the cluster nodes only")
+	w.attr("description", "Valkey for "+c.req.Stack+", "+clientsWords(c.req))
 	w.attr("vpc_id", c.req.Network.ID)
 	w.close()
 	w.blank()
-	w.open(fmt.Sprintf("resource \"aws_vpc_security_group_ingress_rule\" %q", c.role))
-	w.attr("for_each", expr("toset("+w.value(c.req.Network.ClientSecurityGroups)+")"))
-	w.blank()
-	w.attr("security_group_id", expr("aws_security_group."+c.role+".id"))
-	w.attr("referenced_security_group_id", expr("each.value"))
-	w.attr("ip_protocol", "tcp")
-	w.attr("from_port", redisPort)
-	w.attr("to_port", redisPort)
-	w.close()
+	renderClientRule(w, c, "aws_security_group."+c.role, redisPort)
 	w.blank()
 
 	w.comment("Generated on each run and kept nowhere by Terraform. It is written only when a version below changes.")

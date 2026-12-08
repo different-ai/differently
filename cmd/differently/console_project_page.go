@@ -17,6 +17,7 @@ import (
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/manifest"
 	"github.com/different-ai/differently/internal/needs"
+	"github.com/different-ai/differently/internal/platform"
 )
 
 // The project page answers, for one project and one of its environments:
@@ -284,7 +285,7 @@ func planNeeds(file string, m *manifest.Manifest) map[string]chart.NeedUse {
 		return out
 	}
 	if d := planDescription(file, s); d != nil {
-		for _, n := range d.Plan("openwork", s).Needs {
+		for _, n := range d.Plan("openwork", s, platform.Cluster).Needs {
 			out[n.Name] = n
 		}
 	}

@@ -45,7 +45,7 @@ func init() {
 			{Name: "maintenanceWindow", Kind: KindWindow, Help: "The weekly hour, in UTC, when patches may be applied.", Change: EffectOnline},
 		},
 		fixed: []Fixed{
-			{"Network", "Private subnets only; port 5432 from the cluster's nodes and nowhere else.", "A database with a public address is the commonest way to lose one."},
+			{"Network", "Private subnets only; port 5432 from what runs the stack (the cluster's nodes, or on ECS the stack's own security group) and nowhere else.", "A database with a public address is the commonest way to lose one."},
 			{"Encryption", "At rest with the AWS managed key. TLS required by the server.", "Encryption at rest can only be set when the server is created."},
 			{"Administrator", "RDS generates the administrator's password, keeps it in Secrets Manager and rotates it once a year.", "It is never in the setup file, in a plan or in Terraform's state."},
 			{"Version", "The PostgreSQL major the release asks for, with automatic minor upgrades in the maintenance window.", "A major upgrade is a decision; a minor one is a patch."},
@@ -143,24 +143,16 @@ func renderPostgresAWS(w *hcl, c renderContext) {
 	v := values(c.need.Values)
 	database := databaseName(c)
 
-	// Reachable from the cluster's nodes and nowhere else.
+	// Reachable from what runs the stack and nowhere else.
 	w.open(fmt.Sprintf("resource \"aws_security_group\" %q", c.role))
 	w.attr("name", c.name)
-	w.attr("description", "PostgreSQL for "+c.req.Stack+", from the cluster nodes only")
+	w.attr("description", "PostgreSQL for "+c.req.Stack+", "+clientsWords(c.req))
 	w.attr("vpc_id", c.req.Network.ID)
 	w.close()
 	w.blank()
-	// One rule per group the nodes carry: which one that is depends on how
-	// the cluster was made.
-	w.open(fmt.Sprintf("resource \"aws_vpc_security_group_ingress_rule\" %q", c.role))
-	w.attr("for_each", expr("toset("+w.value(c.req.Network.ClientSecurityGroups)+")"))
-	w.blank()
-	w.attr("security_group_id", expr("aws_security_group."+c.role+".id"))
-	w.attr("referenced_security_group_id", expr("each.value"))
-	w.attr("ip_protocol", "tcp")
-	w.attr("from_port", postgresPort)
-	w.attr("to_port", postgresPort)
-	w.close()
+	// On a cluster, one rule per group the nodes carry: which one that is
+	// depends on how the cluster was made.
+	renderClientRule(w, c, "aws_security_group."+c.role, postgresPort)
 	w.blank()
 
 	w.open(fmt.Sprintf("module %q", c.role))

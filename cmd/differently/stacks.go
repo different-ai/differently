@@ -385,7 +385,13 @@ func readStackChart(ctx context.Context, m *manifest.Manifest, file, name string
 		return nil, fmt.Errorf("the chart signed as %s says it is version %s in its Chart.yaml, so it is not the release the feed describes", s.Version, w.chartVersion)
 	}
 
-	w.dep = d.Plan(name, s)
+	// The platform decides what a need's default provider is; reading a
+	// chart for the rules, before there is one, plans it for a cluster.
+	on := platform.Cluster
+	if p != nil {
+		on = p.Name()
+	}
+	w.dep = d.Plan(name, s, on)
 	var problems []string
 	if problems, w.files = stackProblems(w.dep, s, root); len(problems) > 0 {
 		return nil, errors.New(strings.Join(problems, "\n"))

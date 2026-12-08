@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"sigs.k8s.io/yaml"
+
+	"github.com/different-ai/differently/internal/platform"
 )
 
 func TestEdgeNeedsPlan(t *testing.T) {
@@ -43,13 +45,13 @@ needs:
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := d.Plan("visitor", stack)
+	p := d.Plan("visitor", stack, platform.Cluster)
 	if len(p.Problems) > 0 || len(p.Needs) != 2 || p.Needs[0].How != "cloudflare" || p.Needs[1].How != "vercel" {
 		t.Fatalf("plan: %+v", p)
 	}
 	n := stack.Needs["counter"]
 	n.Cloudflare.Token = "private-value"
-	problems := strings.Join(d.Plan("visitor", stack).Problems, "\n")
+	problems := strings.Join(d.Plan("visitor", stack, platform.Cluster).Problems, "\n")
 	if !strings.Contains(problems, "token") || strings.Contains(problems, "private-value") {
 		t.Fatalf("unsafe token validation: %s", problems)
 	}

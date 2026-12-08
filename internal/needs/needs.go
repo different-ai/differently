@@ -262,8 +262,8 @@ func (r Request) validate() error {
 		return err
 	}
 	for role := range r.Needs {
-		// A need's output is named after it, beside these two.
-		if role == attachedOutput || role == "differently_tool" {
+		// A need's output is named after it, beside these three.
+		if role == attachedOutput || role == clientsOutput || role == "differently_tool" {
 			return refuse("Give the need another name.", "Stack %s: %q is a name Differently keeps for itself, not one a need may have.", r.Stack, role)
 		}
 	}

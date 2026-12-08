@@ -388,17 +388,17 @@ func TestABootstrapCarriesStacksOnlyToATargetWithoutACluster(t *testing.T) {
 	}
 	write("    release: oci://ghcr.io/example/charts/notes\n    version: 1.2.0\n    target: azure\n")
 
-	if work, err := bootstrapWorkFor(file, target); err != nil || work.Kind != runnerCluster || work.Stacks != nil {
+	if work, err := bootstrapWorkFor(context.Background(), file, target); err != nil || work.Kind != runnerCluster || work.Stacks != nil {
 		t.Fatalf("a target with a cluster: %+v %v", work, err)
 	}
 	old := bootstrapTargetGetsCluster
 	t.Cleanup(func() { bootstrapTargetGetsCluster = old })
-	bootstrapTargetGetsCluster = func(*manifest.Manifest, infraTarget) bool { return false }
-	if _, err := bootstrapWorkFor(file, target); err == nil || !strings.Contains(err.Error(), "cannot deploy yet") {
+	bootstrapTargetGetsCluster = func(context.Context, *manifest.Manifest, string, infraTarget) bool { return false }
+	if _, err := bootstrapWorkFor(context.Background(), file, target); err == nil || !strings.Contains(err.Error(), "cannot deploy yet") {
 		t.Fatalf("Container Apps is not built: %v", err)
 	}
 	withPlatform(t, newFakePlatform(platform.ContainerApps))
-	work, err := bootstrapWorkFor(file, target)
+	work, err := bootstrapWorkFor(context.Background(), file, target)
 	if err != nil || work.Kind != runnerContainerApps || len(work.Stacks) != 1 || work.Stacks["notes"].Version != "1.2.0" {
 		t.Fatalf("a target without a cluster: %+v %v", work, err)
 	}
@@ -427,7 +427,7 @@ func TestABootstrapCarriesStacksOnlyToATargetWithoutACluster(t *testing.T) {
 		"    release: oci://ghcr.io/example/charts/notes\n    version: 1.2.0\n    target: azure\n    runsOn: cluster\n":              "runs on cluster",
 	} {
 		write(stack)
-		if _, err := bootstrapWorkFor(file, target); err == nil || !strings.Contains(err.Error(), "cannot be carried") || !strings.Contains(err.Error(), why) {
+		if _, err := bootstrapWorkFor(context.Background(), file, target); err == nil || !strings.Contains(err.Error(), "cannot be carried") || !strings.Contains(err.Error(), why) {
 			t.Errorf("%q: %v", why, err)
 		}
 	}
@@ -447,6 +447,56 @@ func TestABootstrapCarriesStacksOnlyToATargetWithoutACluster(t *testing.T) {
 		if _, err := readBootstrapSetup([]byte(bad.encode())); err == nil {
 			t.Errorf("%s was read", name)
 		}
+	}
+}
+
+// Without a test's answer, a bootstrap asks the rules cloud apply follows
+// and then the cloud: a target no rule gives a cluster runs its stacks on
+// Container Apps, unless it has a cluster already or the cloud cannot say.
+func TestABootstrapAsksTheRulesAndTheCloudWhetherATargetGetsACluster(t *testing.T) {
+	withPlatform(t, newFakePlatform(platform.ContainerApps))
+	clouds := newFakeClouds(t)
+	f := exampleInfra(t)
+	target, err := bootstrapTarget(f, "azure")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "differently.yaml")
+	write := func(more string) {
+		t.Helper()
+		doc := "version: 2\ninstallation: acme\ncluster:\n  name: differently\n" + more + "targets:\n  azure:\n    cloud: azure\n    account: " + target.Account +
+			"\n    location: " + target.Location + "\n    resourceGroup: " + target.ResourceGroup + "\n"
+		if err := os.WriteFile(file, []byte(doc), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	kind := func() string {
+		t.Helper()
+		work, err := bootstrapWorkFor(context.Background(), file, target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return work.Kind
+	}
+
+	write("")
+	if got := kind(); got != runnerContainerApps {
+		t.Errorf("no rule gives the target a cluster and the cloud has none: %s", got)
+	}
+	clouds.clusters["azure/"+target.Account+"/differently"] = map[string]any{"provisioningState": "Succeeded", "location": target.Location,
+		"id": "/subscriptions/" + target.Account + "/resourceGroups/" + target.ResourceGroup + "/providers/Microsoft.ContainerService/managedClusters/differently"}
+	if got := kind(); got != runnerCluster {
+		t.Errorf("a cluster the target has stays, and its runner deploys it: %s", got)
+	}
+	delete(clouds.clusters, "azure/"+target.Account+"/differently")
+	clouds.readErr[target.Account] = "(AuthorizationFailed) The client does not have authorization to perform action 'Microsoft.ContainerService/managedClusters/read'"
+	if got := kind(); got != runnerCluster {
+		t.Errorf("a cluster the cloud cannot be asked about counts as one: %s", got)
+	}
+	delete(clouds.readErr, target.Account)
+	write("runtime:\n  opensandbox: true\n")
+	if got := kind(); got != runnerCluster {
+		t.Errorf("OpenSandbox gives every target a cluster: %s", got)
 	}
 }
 

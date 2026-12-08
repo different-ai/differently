@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/different-ai/differently/internal/platform"
 )
 
 // A description with a part that keeps a Secret of its own and has a
@@ -80,7 +82,7 @@ func TestPlanGivesEachSecretItsNameAndAnOptionalSandboxesNeedIsLeftOut(t *testin
 		t.Fatal(err)
 	}
 	// Not asked for: the need is unused, and nothing is refused.
-	p := d.Plan("notes", stackFrom(t, "release: ./notes\ncontext: lab\nsecrets: {LICENSE: \"env:LICENSE\"}\n"))
+	p := d.Plan("notes", stackFrom(t, "release: ./notes\ncontext: lab\nsecrets: {LICENSE: \"env:LICENSE\"}\n"), platform.Cluster)
 	if len(p.Problems) != 0 {
 		t.Fatalf("problems: %v", p.Problems)
 	}
@@ -105,7 +107,7 @@ func TestPlanGivesEachSecretItsNameAndAnOptionalSandboxesNeedIsLeftOut(t *testin
 	}
 
 	// Asked for: this installation provides it, and the stack may say where.
-	p = d.Plan("notes", stackFrom(t, "release: ./notes\ncontext: lab\nsecrets: {LICENSE: \"env:LICENSE\"}\nneeds:\n  sandboxes: {organization: acme, project: notes-prod, template: python, url: \"https://differently.acme.com\"}\n"))
+	p = d.Plan("notes", stackFrom(t, "release: ./notes\ncontext: lab\nsecrets: {LICENSE: \"env:LICENSE\"}\nneeds:\n  sandboxes: {organization: acme, project: notes-prod, template: python, url: \"https://differently.acme.com\"}\n"), platform.Cluster)
 	if len(p.Problems) != 0 {
 		t.Fatalf("problems: %v", p.Problems)
 	}
@@ -139,7 +141,7 @@ func TestPlanGivesEachSecretItsNameAndAnOptionalSandboxesNeedIsLeftOut(t *testin
 		{"needs:\n  sandboxes: {project: \"a b\"}\n", `needs.sandboxes.project: "a b" is not a name`},
 		{"values: {worker.existingSecret: mine}\n", "values.worker.existingSecret: Differently sets this (the name of the Secret notes-worker)"},
 	} {
-		p := d.Plan("notes", stackFrom(t, "release: ./notes\ncontext: lab\nsecrets: {LICENSE: \"env:LICENSE\"}\n"+tc.stack))
+		p := d.Plan("notes", stackFrom(t, "release: ./notes\ncontext: lab\nsecrets: {LICENSE: \"env:LICENSE\"}\n"+tc.stack), platform.Cluster)
 		if got := strings.Join(p.Problems, "\n"); !strings.Contains(got, tc.says) {
 			t.Errorf("%q: want a problem saying %q, got:\n%s", tc.stack, tc.says, got)
 		}

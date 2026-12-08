@@ -9,6 +9,7 @@ import (
 	"github.com/different-ai/differently/examples/stacks/openwork/install/local"
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/manifest"
+	"github.com/different-ai/differently/internal/platform"
 )
 
 // The outline is what a plan includes, said in plain words before anything is
@@ -234,7 +235,7 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest) *planOutline {
 		o.Parts = append(o.Parts, app, compute, sandboxes)
 		return o
 	}
-	dep := d.Plan("openwork", s)
+	dep := d.Plan("openwork", s, platform.Cluster)
 	runs := "the Den web app and API"
 	if slices.Contains(dep.Parts, "gateway") {
 		runs = "the Den web app, the API and the model gateway"

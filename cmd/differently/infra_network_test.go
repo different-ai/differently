@@ -678,8 +678,8 @@ func TestStackNeedsJoinTheExistingNetwork(t *testing.T) {
 		t.Fatalf("azure: a private endpoint goes in the endpoint subnet: %+v %v", n, err)
 	}
 	// The rendered configuration's outputs say the same.
-	out := infraClusterOutputs{GKE: &infraGKEOutputs{}}
-	out.GKE.Network.Network, out.GKE.Network.Subnetwork = gkeNetworkPaths("svc-project-1", "us-central1-a", byName["gcp"].Network)
+	out := infraTargetOutputs{GCP: &infraGCPOutputs{}}
+	out.GCP.Network.Network, out.GCP.Network.Subnetwork = gkeNetworkPaths("svc-project-1", "us-central1-a", byName["gcp"].Network)
 	if n, ok := networkFromOutputs(out); !ok || n.ID != "projects/host-project-1/global/networks/shared-vpc" ||
 		n.PrivateSubnets[0] != "projects/host-project-1/regions/us-central1/subnetworks/gke-us-central1" {
 		t.Fatalf("gcp: %+v", n)

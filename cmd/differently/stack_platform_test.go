@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/different-ai/differently/internal/chart"
+	"github.com/different-ai/differently/internal/manifest"
 	"github.com/different-ai/differently/internal/platform"
 )
 
@@ -116,6 +118,21 @@ func TestABuiltContainerServiceIsChosenByRule4(t *testing.T) {
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("diff lacks %q:\n%s", want, out)
+		}
+	}
+	// A trial on ECS takes a managed database at its smallest tier: there
+	// is no cluster to run the chart's bundled one beside the application.
+	m, err := manifest.Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, _, err := readStack(t.Context(), m, file, "notes", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range w.dep.Needs {
+		if n.Name == "database" && n.How != chart.Managed {
+			t.Errorf("a trial on ECS planned its database as %s", n.How)
 		}
 	}
 	mustCLI(t, "apply", "-f", file)

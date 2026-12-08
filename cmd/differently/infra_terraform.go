@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -174,6 +175,19 @@ func planTerraformTarget(ctx context.Context, f infraFile, t infraTarget, p *inf
 				") holds: a cluster made here earlier, perhaps under another name. Nothing is applied, because Differently never removes a cluster as a side effect. Put its name back in cluster.name to keep it, or delete it yourself once nothing runs on it."
 			return
 		}
+		// Nor anything else the network's files do not declare: an identity,
+		// a key or a network made under other fields may still serve what
+		// runs there.
+		declared := infraDeclaredRoots(string(files[tfrun.MainFile]))
+		if i := slices.IndexFunc(plan.Changes, func(c tfrun.ResourceChange) bool {
+			return (c.Action == tfrun.ActionDestroy || c.Action == tfrun.ActionReplace) && !declared[infraRootAddress(c.Address)]
+		}); i >= 0 {
+			address := plan.Changes[i].Address
+			p.Problem = "The plan would remove " + address + ", which this target's Terraform state (" + tfrun.StateAddress(cfg) +
+				") holds and its files no longer declare. Nothing is applied, because a target without a cluster changes its network alone and never removes what it does not describe: something made under other fields, or added to the state by hand, may still serve what runs there. Put back the fields that made it, or, once nothing uses it, delete it (destroy -target='" + address +
+				"') or forget it (state rm '" + address + "') yourself, with tofu or terraform in the folder `differently cloud render` writes."
+			return
+		}
 	}
 	if p.Status == "present" && slices.ContainsFunc(plan.Changes, func(c tfrun.ResourceChange) bool { return c.Type == cluster && c.Action == tfrun.ActionCreate }) {
 		p.Problem = "Cluster " + f.Cluster.Name + " exists and is not in this target's Terraform state (" + tfrun.StateAddress(cfg) +
@@ -249,6 +263,42 @@ func infraTerraformPrepare(t infraTarget) *infraAction {
 
 // infraClusterTypes is each cloud's cluster resource in a Terraform plan.
 var infraClusterTypes = map[string]string{"aws": "aws_eks_cluster", "gcp": "google_container_cluster", "azure": "azurerm_kubernetes_cluster"}
+
+// infraDeclaredBlock is a top-level resource or module block of a rendered
+// file.
+var infraDeclaredBlock = regexp.MustCompile(`(?m)^(resource|module) "([^"]+)"(?: "([^"]+)")? \{`)
+
+// infraDeclaredRoots lists what a rendered file declares, by the root of the
+// addresses a plan gives them: aws_vpc.this, or module.vpc for every
+// resource in that module.
+func infraDeclaredRoots(main string) map[string]bool {
+	roots := map[string]bool{}
+	for _, m := range infraDeclaredBlock.FindAllStringSubmatch(main, -1) {
+		if m[1] == "module" {
+			roots["module."+m[2]] = true
+		} else {
+			roots[m[2]+"."+m[3]] = true
+		}
+	}
+	return roots
+}
+
+// infraRootAddress is the block a plan's resource address comes from:
+// module.vpc for module.vpc["a"].aws_subnet.private[0], and aws_vpc.this
+// for aws_vpc.this[0]. Neither a type, a name nor a module's name holds a
+// dot or a bracket; an index may.
+func infraRootAddress(address string) string {
+	if rest, ok := strings.CutPrefix(address, "module."); ok {
+		if i := strings.IndexAny(rest, ".["); i >= 0 {
+			rest = rest[:i]
+		}
+		return "module." + rest
+	}
+	if i := strings.IndexByte(address, '['); i >= 0 {
+		address = address[:i]
+	}
+	return address
+}
 
 // infraClusterParts are the resources of a cluster and its nodes that a
 // plan for a target without a cluster must never remove.
@@ -396,18 +446,20 @@ func infraPlanName(c tfrun.ResourceChange) string {
 	return ""
 }
 
-// infraClusterOutputs is what a target's cluster state says about the
-// cluster and its network, for what is deployed onto it and for a stack's
-// needs. Each cloud names its own things, so exactly one of the three is
-// set: the one for the target's cloud.
-type infraClusterOutputs struct {
-	EKS *infraEKSOutputs
-	GKE *infraGKEOutputs
-	AKS *infraAKSOutputs
+// infraTargetOutputs is what a target's state says about its network and,
+// when it has one, its cluster, for what is deployed onto it and for a
+// stack's needs. Each cloud names its own things, so exactly one of the
+// three is set: the one for the target's cloud. Without a cluster its
+// Cluster fields are empty and HasCluster is false.
+type infraTargetOutputs struct {
+	HasCluster bool
+	AWS        *infraAWSOutputs
+	GCP        *infraGCPOutputs
+	Azure      *infraAzureOutputs
 }
 
-// infraEKSOutputs are an AWS target's outputs.
-type infraEKSOutputs struct {
+// infraAWSOutputs are an AWS target's outputs.
+type infraAWSOutputs struct {
 	Cluster struct {
 		Name            string `json:"name"`
 		ARN             string `json:"arn"`
@@ -415,14 +467,18 @@ type infraEKSOutputs struct {
 		OIDCProviderARN string `json:"oidc_provider_arn"`
 	}
 	Network struct {
-		VPCID              string   `json:"vpc_id"`
-		PrivateSubnets     []string `json:"private_subnets"`
+		VPCID          string   `json:"vpc_id"`
+		PrivateSubnets []string `json:"private_subnets"`
+		// PublicSubnets are a target's without a cluster: ECS's load
+		// balancer goes in them.
+		PublicSubnets []string `json:"public_subnets"`
+		// NodeSecurityGroups are the cluster's, none without one.
 		NodeSecurityGroups []string `json:"node_security_groups"`
 	}
 }
 
-// infraGKEOutputs are a Google Cloud target's outputs.
-type infraGKEOutputs struct {
+// infraGCPOutputs are a Google Cloud target's outputs.
+type infraGCPOutputs struct {
 	Cluster struct {
 		Name         string `json:"name"`
 		ID           string `json:"id"`
@@ -437,9 +493,9 @@ type infraGKEOutputs struct {
 	}
 }
 
-// infraAKSOutputs are an Azure target's outputs. A database's or cache's
+// infraAzureOutputs are an Azure target's outputs. A database's or cache's
 // private endpoint goes in PrivateEndpointSubnetID, not the nodes' subnet.
-type infraAKSOutputs struct {
+type infraAzureOutputs struct {
 	Cluster struct {
 		Name          string `json:"name"`
 		ID            string `json:"id"`
@@ -447,20 +503,26 @@ type infraAKSOutputs struct {
 		OIDCIssuerURL string `json:"oidc_issuer_url"`
 	}
 	Network struct {
-		NetworkID               string `json:"network_id"`
+		NetworkID string `json:"network_id"`
+		// NodesSubnetID is the cluster's; ContainerAppsSubnetID a target's
+		// without one, null when it names an existing environment.
 		NodesSubnetID           string `json:"nodes_subnet_id"`
+		ContainerAppsSubnetID   string `json:"container_apps_subnet_id"`
 		PrivateEndpointSubnetID string `json:"private_endpoint_subnet_id"`
+		// MySQLSubnetID is the subnet delegated to Azure Database for MySQL,
+		// when the target names one (network.mysqlSubnet).
+		MySQLSubnetID string `json:"mysql_subnet_id"`
 		// PrivateDNSZones are the zones the cluster created and linked to
 		// its network, by zone name, each a resource ID.
 		PrivateDNSZones map[string]string `json:"private_dns_zones"`
 	}
 }
 
-// readInfraClusterOutputs reads the cluster's outputs from the target's
-// state, after writing the generated files into dir. A target that has not
-// been applied, or whose cluster Differently did not create, returns ok
-// false.
-func readInfraClusterOutputs(ctx context.Context, f infraFile, t infraTarget, source, dir string) (out infraClusterOutputs, ok bool, err error) {
+// readInfraTargetOutputs reads the network's and the cluster's outputs
+// from the target's state, after writing the generated files into dir. A
+// target that has not been applied, or whose network Differently did not
+// record, returns ok false; one without a cluster returns its network alone.
+func readInfraTargetOutputs(ctx context.Context, f infraFile, t infraTarget, source, dir string) (out infraTargetOutputs, ok bool, err error) {
 	unlock, err := tfrun.LockDir(ctx, dir)
 	if err != nil {
 		return out, false, err
@@ -481,25 +543,28 @@ func readInfraClusterOutputs(ctx context.Context, f infraFile, t infraTarget, so
 	if err != nil {
 		return out, false, err
 	}
-	if raw["cluster"] == nil || raw["network"] == nil {
+	if raw["network"] == nil {
 		return out, false, nil
 	}
 	var cluster, network any
 	switch t.Cloud {
 	case "aws":
-		out.EKS = &infraEKSOutputs{}
-		cluster, network = &out.EKS.Cluster, &out.EKS.Network
+		out.AWS = &infraAWSOutputs{}
+		cluster, network = &out.AWS.Cluster, &out.AWS.Network
 	case "gcp":
-		out.GKE = &infraGKEOutputs{}
-		cluster, network = &out.GKE.Cluster, &out.GKE.Network
+		out.GCP = &infraGCPOutputs{}
+		cluster, network = &out.GCP.Cluster, &out.GCP.Network
 	case "azure":
-		out.AKS = &infraAKSOutputs{}
-		cluster, network = &out.AKS.Cluster, &out.AKS.Network
+		out.Azure = &infraAzureOutputs{}
+		cluster, network = &out.Azure.Cluster, &out.Azure.Network
 	default:
-		return out, false, fmt.Errorf("target %s: no cluster outputs for cloud %q", t.Name, t.Cloud)
+		return out, false, fmt.Errorf("target %s: no outputs for cloud %q", t.Name, t.Cloud)
 	}
-	if err := json.Unmarshal(raw["cluster"], cluster); err != nil {
-		return out, false, fmt.Errorf("target %s: the cluster output is unreadable: %w", t.Name, err)
+	if raw["cluster"] != nil {
+		if err := json.Unmarshal(raw["cluster"], cluster); err != nil {
+			return out, false, fmt.Errorf("target %s: the cluster output is unreadable: %w", t.Name, err)
+		}
+		out.HasCluster = true
 	}
 	if err := json.Unmarshal(raw["network"], network); err != nil {
 		return out, false, fmt.Errorf("target %s: the network output is unreadable: %w", t.Name, err)

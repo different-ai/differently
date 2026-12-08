@@ -68,7 +68,7 @@ func (e *Engine) Render(req Request) (dir string, files map[string][]byte, err e
 func (e *Engine) render(req Request, res Resolution) (dir string, files map[string][]byte, err error) {
 	dir = e.dir(req)
 	if res.Managed() {
-		if err := checkNetwork(req); err != nil {
+		if err := checkNetwork(req, res); err != nil {
 			return "", nil, err
 		}
 	}
@@ -91,28 +91,36 @@ func (e *Engine) dir(req Request) string {
 	return filepath.Join(e.CacheDir, "rendered", req.Target.Name, "stacks", req.Stack)
 }
 
-func checkNetwork(req Request) error {
+func checkNetwork(req Request, res Resolution) error {
 	n := req.Network
+	first := "Run `differently cloud apply` for the target first: it creates the target's network, and its cluster when it has one."
 	switch req.Target.Cloud {
 	case "aws":
 	case "azure":
 		if n.ID == "" || len(n.PrivateSubnets) == 0 || req.Target.ResourceGroup == "" {
-			return refuse("Run `differently cloud apply` for the target first: it creates the cluster and its network.",
-				"The network of target %s is not known: a managed need on Azure gets a private endpoint in a subnet of the cluster's virtual network, in the target's resource group.", req.Target.Name)
+			return refuse(first,
+				"The network of target %s is not known: a managed need on Azure gets a private endpoint in a subnet of the target's virtual network, in the target's resource group.", req.Target.Name)
 		}
 		return nil
 	case "gcp":
 		if n.ID == "" || len(n.PrivateSubnets) == 0 {
-			return refuse("Run `differently cloud apply` for the target first: it creates the cluster and its network.",
-				"The network of target %s is not known: a managed need on Google Cloud gets an endpoint in the cluster's network and subnet.", req.Target.Name)
+			return refuse(first,
+				"The network of target %s is not known: a managed need on Google Cloud gets an endpoint in the target's network and subnet.", req.Target.Name)
 		}
 		return nil
 	default:
 		return nil
 	}
-	if n.ID == "" || len(n.ClientSecurityGroups) == 0 || len(n.PrivateSubnets) < 2 {
-		return refuse("Run `differently cloud apply` for the target first: it creates the cluster and its network.",
-			"The network of target %s is not known: a managed need on AWS joins the cluster's VPC, two private subnets and the nodes' security groups.", req.Target.Name)
+	switch {
+	case n.ID == "" || len(n.PrivateSubnets) < 2:
+		return refuse(first,
+			"The network of target %s is not known: a managed need on AWS joins the target's VPC in two private subnets.", req.Target.Name)
+	case ownsClients(req, res) && len(n.ClientSecurityGroups) > 0:
+		return refuse("",
+			"Stack %s runs on %s, whose tasks carry a security group the needs make for the stack, and the needs let in that group alone, not %s.", req.Stack, req.Platform.Title(), strings.Join(n.ClientSecurityGroups, ", "))
+	case !req.attaches() && len(n.ClientSecurityGroups) == 0:
+		return refuse(first,
+			"The cluster of target %s is not known: a managed need on AWS lets in the security groups of the cluster's nodes.", req.Target.Name)
 	}
 	return nil
 }
@@ -219,6 +227,7 @@ func renderFiles(req Request, res Resolution) (map[string][]byte, error) {
 	if err := renderStackIdentity(w, req, res); err != nil {
 		return nil, err
 	}
+	renderClients(w, req, res)
 
 	backend, err := renderBackend(req)
 	if err != nil {

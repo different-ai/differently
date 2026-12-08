@@ -334,10 +334,16 @@ func (p *Deployment) AllSecrets() []SecretUse {
 	return append([]SecretUse{{Name: p.Secret, Keys: p.Keys}}, p.Secrets...)
 }
 
-// Plan works out what deploying the stack takes. It reads no cluster and no
-// cloud; what it cannot know yet, a managed need's host for example, it
-// leaves named. The description must already be valid.
-func (d *Description) Plan(name string, s Stack) *Deployment {
+// Plan works out what deploying the stack takes on the platform it runs
+// on. It reads no cluster and no cloud; what it cannot know yet, a managed
+// need's host for example, it leaves named. The description must already
+// be valid.
+//
+// A container service runs nothing beside the application: there the
+// evaluation profile's needs default to managed ones, which the recipes
+// size at their smallest tier for that profile, and provider: container is
+// refused.
+func (d *Description) Plan(name string, s Stack, on platform.Name) *Deployment {
 	p := &Deployment{Name: name, Release: s.Release, Version: s.Version, Namespace: s.Namespace, Secret: name, Profile: s.Profile, Files: s.Files}
 	bad := func(format string, a ...any) { p.Problems = append(p.Problems, fmt.Sprintf(format, a...)) }
 	if p.Namespace == "" {
@@ -485,13 +491,17 @@ func (d *Description) Plan(name string, s Stack) *Deployment {
 			use.How = ask.Provider
 			if use.How == "" {
 				use.How = Managed
-				if s.Profile == "evaluation" {
+				if s.Profile == "evaluation" && on == platform.Cluster {
 					use.How = Container
 				}
 			}
 			switch use.How {
 			case Managed:
 			case Container:
+				if on != platform.Cluster {
+					bad("needs.%s: provider: container runs the %s beside the application on its Kubernetes cluster, and this stack runs on %s, which runs nothing beside it. Leave provider out (the evaluation profile then takes a managed one at its smallest tier), give existing, or set runsOn: cluster", n, def.Type, on.Title())
+					break
+				}
 				if (databaseTypes[def.Type] || def.Type == ObjectStorage) && s.Profile != "evaluation" {
 					bad("needs.%s: a %s container is for the evaluation profile only: it has no backups and its data lives on one node. Use provider: managed, or existing", n, def.Type)
 				}

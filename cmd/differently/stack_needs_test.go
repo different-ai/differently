@@ -14,6 +14,7 @@ import (
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/manifest"
 	"github.com/different-ai/differently/internal/needs"
+	"github.com/different-ai/differently/internal/platform"
 	"github.com/different-ai/differently/internal/tfrun"
 )
 
@@ -292,7 +293,7 @@ func (c *fakeCloud) Run(_ context.Context, cmd needs.Command) ([]byte, []byte, e
 		}
 		c.applied, c.resize = true, false
 		return nil, nil, nil
-	case has("tofu output -json") && strings.Contains(cmd.Dir, "differently-cluster-outputs-"):
+	case has("tofu output -json") && strings.Contains(cmd.Dir, "differently-target-outputs-"):
 		if c.cluster == "" {
 			return []byte(`{}`), nil, nil
 		}
@@ -696,7 +697,7 @@ func TestTheOpenWorkLevelsComeToRecipes(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			dep := d.Plan("openwork", s)
+			dep := d.Plan("openwork", s, platform.Cluster)
 			if len(dep.Problems) != 0 {
 				t.Fatalf("problems: %v", dep.Problems)
 			}
@@ -747,26 +748,26 @@ func TestAManagedNeedJoinsTheNetworkTheClusterRecorded(t *testing.T) {
 }
 
 func TestNetworkFromOutputs(t *testing.T) {
-	aks := &infraAKSOutputs{}
+	aks := &infraAzureOutputs{}
 	aks.Network.NetworkID, aks.Network.NodesSubnetID, aks.Network.PrivateEndpointSubnetID = "vnet", "nodes", "endpoints"
 	aks.Network.PrivateDNSZones = map[string]string{infraAKSMySQLZone: "zone-id"}
-	n, ok := networkFromOutputs(infraClusterOutputs{AKS: aks})
+	n, ok := networkFromOutputs(infraTargetOutputs{Azure: aks})
 	// The endpoint subnet, never the nodes', and the zone the cluster linked.
 	if !ok || n.ID != "vnet" || !slices.Equal(n.PrivateSubnets, []string{"endpoints"}) || n.PrivateDNSZones[infraAKSMySQLZone] != "zone-id" {
 		t.Errorf("azure: %+v %v", n, ok)
 	}
-	gke := &infraGKEOutputs{}
+	gke := &infraGCPOutputs{}
 	gke.Network.Network, gke.Network.Subnetwork = "net", "subnet"
-	if n, ok := networkFromOutputs(infraClusterOutputs{GKE: gke}); !ok || n.ID != "net" || !slices.Equal(n.PrivateSubnets, []string{"subnet"}) {
+	if n, ok := networkFromOutputs(infraTargetOutputs{GCP: gke}); !ok || n.ID != "net" || !slices.Equal(n.PrivateSubnets, []string{"subnet"}) {
 		t.Errorf("gcp: %+v %v", n, ok)
 	}
-	eks := &infraEKSOutputs{}
+	eks := &infraAWSOutputs{}
 	eks.Network.VPCID, eks.Network.PrivateSubnets, eks.Network.NodeSecurityGroups = "vpc", []string{"b", "a"}, []string{"sg-2", "sg-1", "sg-2"}
-	if n, ok := networkFromOutputs(infraClusterOutputs{EKS: eks}); !ok || !slices.Equal(n.PrivateSubnets, []string{"a", "b"}) || !slices.Equal(n.ClientSecurityGroups, []string{"sg-1", "sg-2"}) {
+	if n, ok := networkFromOutputs(infraTargetOutputs{AWS: eks}); !ok || !slices.Equal(n.PrivateSubnets, []string{"a", "b"}) || !slices.Equal(n.ClientSecurityGroups, []string{"sg-1", "sg-2"}) {
 		t.Errorf("aws: %+v %v", n, ok)
 	}
 	// Outputs without the network a need joins: the CLI is asked instead.
-	if _, ok := networkFromOutputs(infraClusterOutputs{AKS: &infraAKSOutputs{}}); ok {
+	if _, ok := networkFromOutputs(infraTargetOutputs{Azure: &infraAzureOutputs{}}); ok {
 		t.Error("an empty network was taken")
 	}
 }

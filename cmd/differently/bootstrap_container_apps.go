@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -116,13 +117,21 @@ func runnerReachesNetwork(t infraTarget) error {
 }
 
 // bootstrapTargetGetsCluster says whether target t of setup file m gets a
-// cluster. Every target does in this build; targets without a cluster
-// (docs/stacks/platforms.md) replace it with their rule. Tests replace it.
-var bootstrapTargetGetsCluster = func(m *manifest.Manifest, t infraTarget) bool { return true }
+// cluster: when a rule of docs/stacks/platforms.md needs one, as for cloud
+// apply (targetClusterNeed), or when the target has one already, which
+// apply keeps and its stacks stay on. A cluster the cloud cannot be asked
+// about counts as one. Tests replace it.
+var bootstrapTargetGetsCluster = func(ctx context.Context, m *manifest.Manifest, file string, t infraTarget) bool {
+	if need, _ := targetClusterNeed(ctx, m, file, t); need {
+		return true
+	}
+	has, _ := targetHasCluster(ctx, m, t.Name)
+	return has
+}
 
 // bootstrapWorkFor is what target t's runner deploys: its cluster, or, on
 // an Azure target that gets none, its stacks on Container Apps.
-func bootstrapWorkFor(file string, t infraTarget) (bootstrapWork, error) {
+func bootstrapWorkFor(ctx context.Context, file string, t infraTarget) (bootstrapWork, error) {
 	cluster := bootstrapWork{Kind: runnerCluster}
 	if t.Cloud != "azure" || !manifest.IsManifest(file) {
 		return cluster, nil
@@ -131,7 +140,7 @@ func bootstrapWorkFor(file string, t infraTarget) (bootstrapWork, error) {
 	if err != nil {
 		return bootstrapWork{}, err
 	}
-	if bootstrapTargetGetsCluster(m, t) {
+	if bootstrapTargetGetsCluster(ctx, m, file, t) {
 		return cluster, nil
 	}
 	if !platformBuilt(platform.ContainerApps) {

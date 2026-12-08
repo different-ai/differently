@@ -18,6 +18,7 @@ import (
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/manifest"
 	"github.com/different-ai/differently/internal/needs"
+	"github.com/different-ai/differently/internal/platform"
 	"github.com/different-ai/differently/pkg/client"
 )
 
@@ -266,7 +267,7 @@ func needView(f *consoleStackFile, e consoleStackEntry, d *chart.Description, de
 			plain.Needs[name] = other
 		}
 		plain.Needs[n.Name] = chart.StackNeed{}
-		for _, p := range d.Plan(e.Name, plain).Needs {
+		for _, p := range d.Plan(e.Name, plain, platform.Cluster).Needs {
 			if p.Name == n.Name {
 				v.ProviderDefault = p.How
 			}
@@ -375,7 +376,7 @@ func (c *chartStackEngine) Describe(ctx context.Context, f *consoleStackFile, e 
 	if len(d.Update.Keys) > 0 {
 		out.Feed = d.Update.Feed
 	}
-	dep := d.Plan(e.Name, e.Stack)
+	dep := d.Plan(e.Name, e.Stack, platform.Cluster)
 	problems, _ := stackProblems(dep, e.Stack, r.root)
 	eff := d.With(dep.Parts)
 

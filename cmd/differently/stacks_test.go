@@ -19,6 +19,7 @@ import (
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/manifest"
 	"github.com/different-ai/differently/internal/needs"
+	"github.com/different-ai/differently/internal/platform"
 )
 
 // fakeCluster stands for kubectl and helm against one cluster. It keeps
@@ -992,7 +993,7 @@ func TestTheOpenWorkSetupFileAsksOnlyForWhatIsBuilt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep := d.Plan("openwork", s)
+	dep := d.Plan("openwork", s, platform.Cluster)
 	if len(dep.Problems) != 0 {
 		t.Fatalf("problems: %v", dep.Problems)
 	}

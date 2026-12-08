@@ -150,6 +150,78 @@ func TestCloudApplyNeverRemovesAClusterAsASideEffect(t *testing.T) {
 	}
 }
 
+// Nor does it remove anything else its files do not declare: an identity
+// or a key the state holds may still serve what runs there. What the files
+// declare it changes as the plan says.
+func TestCloudApplyNeverRemovesWhatTheNetworkDoesNotDeclare(t *testing.T) {
+	withPlatform(t, newFakePlatform(platform.ECS))
+	clouds := newFakeClouds(t)
+	tf := newFakeTerraform(t, clouds)
+	t.Setenv("DIFFERENTLY_HOME", t.TempDir())
+	dir := setupFolder(t, "version: 2\ninstallation: acme\ntargets:\n  prod: {cloud: aws, account: \"123456789012\", location: us-east-1}\n")
+	if out, err := cloudRun(t, dir, "apply", "--yes"); err != nil || tf.applied() != 1 {
+		t.Fatalf("the network: %v\n%s", err, out)
+	}
+
+	tf.strays = []string{"module.vpc.aws_subnet.private[2]"}
+	if out, err := cloudRun(t, dir, "apply", "--yes"); err != nil || tf.applied() != 2 {
+		t.Fatalf("a subnet of the VPC the files declare is the plan's to change: %v %v\n%s", err, tf.ran, out)
+	}
+
+	for _, stray := range []string{"aws_kms_key.stacks", `module.old_vpc["a"].aws_vpc.this[0]`} {
+		tf.strays = []string{"module.vpc.aws_subnet.private[2]", stray}
+		out, err := cloudRun(t, dir, "apply", "--yes")
+		if err == nil || tf.applied() != 2 {
+			t.Fatalf("a plan that removes %s must be refused: %v %v\n%s", stray, err, tf.ran, out)
+		}
+		for _, want := range []string{
+			"The plan would remove " + stray + ", which this target's Terraform state (s3://differently-acme-prod-123456789012-state/cluster/cluster.tfstate) holds and its files no longer declare.",
+			"never removes what it does not describe",
+			"state rm '" + stray + "'",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("the refusal lacks %q:\n%s", want, out)
+			}
+		}
+	}
+}
+
+// Each root a plan's address comes from, and the roots the network files of
+// every cloud declare.
+func TestInfraRootAddressAndDeclaredRoots(t *testing.T) {
+	for address, root := range map[string]string{
+		"aws_vpc.this":                           "aws_vpc.this",
+		"aws_subnet.private[0]":                  "aws_subnet.private",
+		`aws_route.r["a.b[1]"]`:                  "aws_route.r",
+		"module.vpc.aws_subnet.private[0]":       "module.vpc",
+		`module.vpc["a.b"].aws_vpc.this`:         "module.vpc",
+		"module.eks.module.nodes.aws_iam_role.x": "module.eks",
+	} {
+		if got := infraRootAddress(address); got != root {
+			t.Errorf("infraRootAddress(%q) = %q, want %q", address, got, root)
+		}
+	}
+	for cloud, want := range map[string][]string{
+		"aws":   {"module.vpc"},
+		"azure": {"azurerm_private_dns_zone.mysql", "azurerm_private_dns_zone_virtual_network_link.mysql"},
+		"gcp":   {},
+	} {
+		b, err := os.ReadFile(filepath.Join("..", "..", "examples", "infrastructure", "without-a-cluster", "infra", cloud, "main.tf"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := infraDeclaredRoots(string(b))
+		if len(got) != len(want) {
+			t.Errorf("%s declares %v, want %v", cloud, got, want)
+		}
+		for _, root := range want {
+			if !got[root] {
+				t.Errorf("%s declares %v, want %v", cloud, got, want)
+			}
+		}
+	}
+}
+
 const (
 	piecesListener = "arn:aws:elasticloadbalancing:us-east-1:123456789012:listener/app/shared/50dc6c495c0c9188/f2f7dc8efc522ab2"
 	piecesLB       = "arn:aws:elasticloadbalancing:us-east-1:123456789012:loadbalancer/app/shared/50dc6c495c0c9188"

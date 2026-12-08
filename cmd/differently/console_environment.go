@@ -21,6 +21,7 @@ import (
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/gateway"
 	"github.com/different-ai/differently/internal/manifest"
+	"github.com/different-ai/differently/internal/platform"
 	"github.com/different-ai/differently/internal/tfrun"
 	"sigs.k8s.io/yaml"
 )
@@ -215,7 +216,7 @@ func configureRunnerChart(req environmentRequest, s *chart.Stack) error {
 		s.Inputs["runnerModel"], s.Inputs["runnerModelProtocol"], s.Inputs["openworkOrganization"] = req.Model, req.Protocol, req.Organization
 		s.Needs["sandboxes"] = chart.StackNeed{Organization: "openwork", Project: "workbot", Template: req.Template, URL: req.SandboxURL}
 	}
-	if problems := d.Plan("openwork", *s).Problems; len(problems) > 0 {
+	if problems := d.Plan("openwork", *s, platform.Cluster).Problems; len(problems) > 0 {
 		return errors.New(strings.Join(problems, ". "))
 	}
 	return nil
