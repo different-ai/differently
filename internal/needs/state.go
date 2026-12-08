@@ -249,18 +249,23 @@ func (e *Engine) registerAzureProviders(ctx context.Context, req Request) error 
 		return err
 	}
 	seen := map[string]bool{}
+	var namespaces []string
+	if req.attaches() {
+		// The stack identity a container service attaches.
+		namespaces = append(namespaces, "Microsoft.ManagedIdentity")
+	}
 	for _, n := range res.Needs {
-		if n.Provider != ProviderManaged {
+		if n.Provider == ProviderManaged {
+			namespaces = append(namespaces, findRecipe(n.Type, req.Target.Cloud).registrations...)
+		}
+	}
+	for _, namespace := range namespaces {
+		if seen[namespace] {
 			continue
 		}
-		for _, namespace := range findRecipe(n.Type, req.Target.Cloud).registrations {
-			if seen[namespace] {
-				continue
-			}
-			seen[namespace] = true
-			if _, stderr, err := e.cli(ctx, req, "az", "provider", "register", "--namespace", namespace, "--wait"); err != nil {
-				return azureProblem(req, string(stderr), err)
-			}
+		seen[namespace] = true
+		if _, stderr, err := e.cli(ctx, req, "az", "provider", "register", "--namespace", namespace, "--wait"); err != nil {
+			return azureProblem(req, string(stderr), err)
 		}
 	}
 	return nil
@@ -274,17 +279,21 @@ func (e *Engine) enableGoogleServices(ctx context.Context, req Request) error {
 	if err != nil {
 		return err
 	}
-	var services []string
+	var services, wanted []string
 	seen := map[string]bool{}
+	if req.attaches() {
+		// The stack identity a container service attaches.
+		wanted = append(wanted, "iam.googleapis.com")
+	}
 	for _, n := range res.Needs {
-		if n.Provider != ProviderManaged {
-			continue
+		if n.Provider == ProviderManaged {
+			wanted = append(wanted, findRecipe(n.Type, req.Target.Cloud).services...)
 		}
-		for _, s := range findRecipe(n.Type, req.Target.Cloud).services {
-			if !seen[s] {
-				seen[s] = true
-				services = append(services, s)
-			}
+	}
+	for _, s := range wanted {
+		if !seen[s] {
+			seen[s] = true
+			services = append(services, s)
 		}
 	}
 	if len(services) == 0 {

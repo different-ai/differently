@@ -40,7 +40,8 @@ type renderContext struct {
 
 // Render writes the Terraform for the stack's managed needs into the cache
 // and returns the folder and the files. A stack with no managed need renders
-// nothing and returns no files.
+// nothing and returns no files, unless it runs on a container service: then
+// the files hold the stack identity alone.
 //
 // The same request renders the same bytes. Nothing in the files is a secret,
 // and nothing in them depends on this machine: the CLI profile and the
@@ -50,7 +51,7 @@ func (e *Engine) Render(req Request) (dir string, files map[string][]byte, err e
 	if err != nil {
 		return "", nil, err
 	}
-	if !res.Managed() {
+	if !planned(req, res) {
 		return e.dir(req), nil, nil
 	}
 	unlock, err := tfrun.LockDir(context.Background(), e.dir(req))
