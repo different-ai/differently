@@ -179,6 +179,9 @@ changes nothing unless it is given `--accept-downtime`:
 differently apply --accept-downtime
 ```
 
+The workflow that [`differently setup ci github`](ci.md#downtime) writes
+passes it only when a person runs it with **accept downtime** ticked.
+
 `diff -o json` carries each stack's `downtime`, a list of `kind`
 (`migration`, `platform`, `scale-to-zero`, `rollout`) and `why`. The local
 console shows the downtime and leaves it to `apply` from a terminal. The
@@ -1142,6 +1145,11 @@ To take new versions without editing the file, write a range and turn on
 `updates.auto`: the updater moves the stack through these same steps inside
 a window you choose, from a feed the chart's author signs, and rolls back
 when that is safe. [Automatic updates](updates.md) describes it.
+
+To apply what merges in a repository instead, with each pull request's diff
+posted on it, run `differently setup ci github`:
+[Deploy stacks from GitHub Actions](ci.md) describes it. A stack uses the
+updater or CI, not both.
 
 ## From the local console
 

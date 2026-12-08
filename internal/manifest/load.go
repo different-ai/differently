@@ -566,6 +566,9 @@ func (m *Manifest) validate() error {
 		for _, p := range StackUpdateProblems(s) {
 			bad("stack/"+name, "%s", p)
 		}
+		for _, p := range StackCIProblems(s) {
+			bad("stack/"+name, "%s", p)
+		}
 		if p := m.runsOnProblem(s); p != "" {
 			// The line of runsOn itself.
 			at := m.Sources["stack/"+name]

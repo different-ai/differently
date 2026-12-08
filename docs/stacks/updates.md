@@ -330,6 +330,11 @@ jobs:
 It acts only on stacks with `auto: true` and `runner: external`, only inside
 their windows, and only from a signed feed.
 
+A stack that should change only when a pull request merges, instead of when
+its author publishes, is deployed from CI: [Deploy stacks from GitHub
+Actions](ci.md). A stack uses the updater or CI, not both, and `diff` says
+which on its `deploys:` line.
+
 ## What is trusted
 
 An update that runs without a person is code from somewhere else running in

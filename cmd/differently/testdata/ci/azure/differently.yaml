@@ -1,0 +1,16 @@
+version: 2
+installation: acme
+targets:
+  eu:
+    cloud: azure
+    account: 00000000-0000-0000-0000-000000000001
+    location: westeurope
+    resourceGroup: acme-eu
+stacks:
+  board:
+    target: eu
+    runsOn: container-apps
+    release: oci://ghcr.io/acme/charts/board
+    version: 0.3.1
+    ci:
+      github: acme/infra

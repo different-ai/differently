@@ -138,9 +138,18 @@ func planStacks(ctx context.Context, m *manifest.Manifest, file string, srv *sta
 // or nil for a stack that could not be planned. The health jobs are
 // planned from all of them (planHealthJobs).
 func planStackWork(ctx context.Context, m *manifest.Manifest, file string, srv *stackServer) ([]planned, map[string]*stackWork) {
+	return planStackWorkNamed(ctx, m, file, srv, manifest.Names(m.Stacks))
+}
+
+// planStackWorkNamed is planStackWork for the named stacks only (diff and
+// apply --stack). The others stay in m, where the rules that choose a
+// platform read them, and are absent from works: planHealthJobs makes no
+// item for a target with a stack absent, so a target's health job is never
+// planned from part of its stacks.
+func planStackWorkNamed(ctx context.Context, m *manifest.Manifest, file string, srv *stackServer, names []string) ([]planned, map[string]*stackWork) {
 	var items []planned
 	works := map[string]*stackWork{}
-	for _, name := range manifest.Names(m.Stacks) {
+	for _, name := range names {
 		item, w, ok := planStack(ctx, m, file, name, srv, false)
 		works[name] = w
 		if ok {
@@ -156,6 +165,11 @@ func planStackWork(ctx context.Context, m *manifest.Manifest, file string, srv *
 // finds nothing to change: apply --from, whose edits only apply sees.
 func planStack(ctx context.Context, m *manifest.Manifest, file, name string, srv *stackServer, force bool) (item planned, w *stackWork, ok bool) {
 	item = planned{Kind: "stack", Name: name}
+	if why := ciRepositoryProblem(m.Stacks[name]); why != "" {
+		// Another repository's workflow deploys it: not even read here.
+		item.Action, item.Details = actBlocked, []string{why}
+		return item, nil, true
+	}
 	w, details, err := readStack(ctx, m, file, name, srv)
 	if err == nil && details == nil && force {
 		details = []string{"no change Differently sees: applied for the rendered folder's edits"}
@@ -175,6 +189,9 @@ func planStack(ctx context.Context, m *manifest.Manifest, file, name string, srv
 		w = nil
 	} else {
 		if details != nil {
+			if line := deploysLine(m.Stacks[name]); line != "" {
+				item.Details = append(item.Details, line)
+			}
 			if w.versionLine != "" {
 				item.Details = append(item.Details, w.versionLine)
 			}

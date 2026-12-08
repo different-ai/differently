@@ -817,6 +817,7 @@ func runPlan(ctx context.Context, c *client.Client, items []planned, started fun
 
 func diffCmd() *cobra.Command {
 	var file string
+	var stacks []string
 	var prune, exitCode, offline bool
 	cmd := &cobra.Command{
 		Use:   "diff",
@@ -841,7 +842,12 @@ pull request check before a rollout.`,
 			if offline {
 				return checkApplyFile(cmd.OutOrStdout(), file)
 			}
-			items, err := loadPlan(ctx(), cli(), file, prune)
+			var items []planned
+			if len(stacks) > 0 {
+				items, err = loadStackPlan(ctx(), cli(), file, stacks)
+			} else {
+				items, err = loadPlan(ctx(), cli(), file, prune)
+			}
 			if err != nil {
 				return err
 			}
@@ -870,8 +876,11 @@ pull request check before a rollout.`,
 	cmd.Flags().BoolVar(&prune, "prune", false, "show pools and templates the file does not name as deletions")
 	cmd.Flags().BoolVar(&exitCode, "exit-code", false, "fail when the server does not match the file, for a check in CI")
 	cmd.Flags().BoolVar(&offline, "offline", false, "only check the file, without a server")
+	cmd.Flags().StringArrayVar(&stacks, "stack", nil, "only this stack, and nothing the server keeps (repeat for more; what a CI job runs)")
 	cmd.MarkFlagsMutuallyExclusive("offline", "exit-code")
 	cmd.MarkFlagsMutuallyExclusive("offline", "prune")
+	cmd.MarkFlagsMutuallyExclusive("offline", "stack")
+	cmd.MarkFlagsMutuallyExclusive("prune", "stack")
 	return cmd
 }
 
@@ -912,6 +921,7 @@ func checkApplyFile(out io.Writer, path string) error {
 
 func applyCmd() *cobra.Command {
 	var file, from string
+	var stacks []string
 	var prune, acceptDowntime bool
 	cmd := &cobra.Command{
 		Use:   "apply",
@@ -981,11 +991,19 @@ changes (docs/stacks/render.md).`,
 			if from != "" {
 				return applyFrom(cmd, file, from, acceptDowntime)
 			}
-			items, err := loadPlan(ctx(), c, file, prune)
+			var items []planned
+			if len(stacks) > 0 {
+				items, err = loadStackPlan(ctx(), c, file, stacks)
+			} else {
+				items, err = loadPlan(ctx(), c, file, prune)
+			}
 			if err != nil {
 				return err
 			}
 			out := cmd.OutOrStdout()
+			if err := ciApplyProblems(items); err != nil {
+				return err
+			}
 			todo, blocked, _ := pending(items)
 			if blocked > 0 {
 				printPlan(out, items)
@@ -1022,7 +1040,11 @@ changes (docs/stacks/render.md).`,
 	cmd.Flags().BoolVar(&prune, "prune", false, "also delete pools and templates set through the API that the file does not name")
 	cmd.Flags().BoolVar(&acceptDowntime, "accept-downtime", false, "apply a stack change that needs downtime without asking (diff says when one does, and why); without a terminal it is required")
 	cmd.Flags().StringVar(&from, "from", "", "apply one stack from a folder differently render wrote, with its edits (docs/stacks/render.md)")
+	cmd.Flags().StringArrayVar(&stacks, "stack", nil, "only this stack, and nothing the server keeps (repeat for more; what a CI job runs)")
 	cmd.MarkFlagsMutuallyExclusive("from", "prune")
+	cmd.MarkFlagsMutuallyExclusive("prune", "stack")
+	// --from names its one stack already.
+	cmd.MarkFlagsMutuallyExclusive("from", "stack")
 	return cmd
 }
 

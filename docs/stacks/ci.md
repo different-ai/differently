@@ -1,0 +1,345 @@
+# Deploy stacks from GitHub Actions
+
+| | |
+|---|---|
+| Status | Built: `differently setup ci github`, which writes a workflow for AWS, Google Cloud and Azure targets and prints the trust it signs in with (or creates it with `--create`); `differently diff --stack` and `apply --stack`; `differently cloud connect`; the `ci:` field and its rules. [What is not built](#what-is-not-built). |
+| Checked on | Golden workflows and output for each cloud, linted with actionlint; the trust's scope; every refusal; no secret value in any file it writes; `--create` against fake cloud CLIs. Not yet in a real GitHub repository or a real cloud account: [how it was checked](#how-it-was-checked). |
+
+Many teams keep the setup file in a repository and change it through pull
+requests. They want each pull request to show what would change, and each
+merge to change it. Differently writes that workflow for GitHub Actions:
+
+- **A pull request** runs `differently diff` for the stacks and posts the
+  result on the pull request as a comment.
+- **A merge** runs `differently apply` for them.
+- **No cloud key is stored.** Each job signs in with GitHub's OIDC token as
+  an identity on the target's cloud that trusts only this repository: the
+  pull requests for `diff`, one branch for `apply`.
+- **No secret is in the repository.** The stack's credentials are `env:`
+  references, filled from the repository's secrets.
+
+A stack is changed by CI or by the [updater](updates.md), never both.
+[The updater or CI](#the-updater-or-ci) explains how to choose and how to move
+a stack between them.
+
+## Set it up
+
+Run this in the repository that holds the setup file:
+
+```bash
+differently setup ci github
+```
+
+It does three things:
+
+1. It marks each stack it deploys with `ci:` in the setup file, and keeps the
+   file's comments.
+2. It writes the workflow, `.github/workflows/differently-stacks.yml`, and the
+   two files it uses: `deploy/github-actions/sign-in/action.yml`, which signs
+   in to each cloud, and `deploy/github-actions/fetch-release.sh`, which
+   downloads the CLI and checks its sha256.
+3. For each target, it prints the trust to create, the repository variables
+   and secrets to set, and the rights to give.
+
+```text
+differently.yaml: stack notes: ci
+Wrote .github/workflows/differently-stacks.yml
+Wrote deploy/github-actions/sign-in/action.yml
+Wrote deploy/github-actions/fetch-release.sh
+
+Trust for target prod on AWS, to run as yourself (or run this again with --create):
+
+aws iam create-open-id-connect-provider --url https://token.actions.githubusercontent.com --client-id-list sts.amazonaws.com ...
+aws iam create-role --role-name differently-ci-82d90a77-diff ... '{"Statement":[{"Action":"sts:AssumeRoleWithWebIdentity","Condition":{"StringEquals":{"token.actions.githubusercontent.com:aud":"sts.amazonaws.com","token.actions.githubusercontent.com:sub":"repo:acme/infra:pull_request"}}, ...
+aws iam create-role --role-name differently-ci-82d90a77-apply ... "token.actions.githubusercontent.com:sub":"repo:acme/infra:ref:refs/heads/main" ...
+
+Repository secrets for target prod, one per env: reference (gh asks for each value):
+
+gh secret set NOTES_DATABASE_URL --repo acme/infra
+gh secret set NOTES_SMTP_PASSWORD --repo acme/infra   # apply only
+
+Rights for target prod: the trust above grants none. Give each identity what its job does, as narrowly as you know how:
+  ...
+
+Commit differently.yaml, .github/workflows/differently-stacks.yml and the kit, open a pull request, and its diff is posted on it.
+```
+
+Then commit those files and open a pull request. Its diff appears on it as a
+comment.
+
+Running the command again rewrites the workflow from the setup file. Do that
+after you add a stack or a target, or rename a credential.
+
+| Flag | What it does |
+|---|---|
+| `--stack NAME` | Deploy this stack. Repeat it for more. By default the command picks the stacks whose `ci` already names the repository, or every stack if none does. |
+| `--repository OWNER/NAME` | The GitHub repository. By default it is read from git's `origin` remote. |
+| `--branch NAME` | The branch whose merges are applied: `main` unless the stacks' `ci` names another. |
+| `--create` | Create the trust with the cloud's CLI, signed in as you, instead of printing it ([below](#create-the-trust-for-you)). |
+| `--move` | Take a stack away from the updater ([below](#the-updater-or-ci)). |
+| `--release`, `--sha256` | The Differently release the workflow runs, and the sha256 of its `linux_amd64` archive. By default this CLI's release, with the sha256 from that release's `checksums.txt`. |
+| `--dir` | The repository's folder. By default it is the git repository that holds the setup file. |
+
+The setup file must be inside the repository. A stack that runs only on a
+kubectl context (`context:`) is refused, because a GitHub job does not have
+your kubeconfig.
+
+## In the setup file
+
+```yaml
+stacks:
+  notes:
+    target: prod
+    runsOn: ecs
+    release: oci://ghcr.io/acme/charts/notes
+    version: 1.4.2
+    needs:
+      database: {existing: 'env:NOTES_DATABASE_URL'}
+    secrets:
+      SMTP_PASSWORD: env:NOTES_SMTP_PASSWORD
+    ci:
+      github: acme/infra
+      # branch: release      # main when left out
+```
+
+`ci.github` is one repository, `OWNER/NAME`. `ci.branch` is one branch name.
+Neither takes a wildcard or a pattern. A stack with both `ci` and
+`updates.auto` is refused when the file loads.
+
+## What the workflow does
+
+Each target gets two jobs. Each job signs in to that target's account and to
+no other.
+
+**diff (target T)** runs on a pull request into the branch. It checks out
+the pull request and installs Helm, OpenTofu and the pinned CLI. It signs in
+as the target's diff identity and connects kubectl if the target has a
+cluster (`differently cloud connect`). Then it runs:
+
+```bash
+differently diff -f differently.yaml --stack notes
+```
+
+It posts the result as one comment per target, and edits that comment on
+each new push. The job fails when `diff` fails. Pull requests from forks are
+not diffed, because GitHub gives them no OIDC token.
+
+**apply (target T)** runs on a push to the branch: a merge, or a direct
+push. It signs in as the apply identity and runs `differently apply --stack`
+for the same stacks. The output goes to the run's summary. A run is never
+cancelled partway through. Runs for a target go one at a time. If several
+merges wait, GitHub keeps only the newest, which applies the latest commit.
+
+`--stack` limits `diff` and `apply` to those stacks. They read the whole file
+so its rules still hold, but they plan and change only the named stacks.
+They don't touch pools, policies, organizations or anything else the server
+keeps. Use the same flag at a terminal to look at one stack.
+
+### Downtime
+
+`apply` never takes [downtime](deploy.md#downtime) on a merge. It stops and
+changes nothing, and the pull request's diff has already said why. To accept
+the downtime, open the workflow in the Actions tab and choose **Run
+workflow** on the branch with **accept downtime** ticked. That run passes
+`--accept-downtime`.
+
+### Kubectl for a cluster
+
+```bash
+differently cloud connect --target prod
+```
+
+It runs the cloud's own command (`aws eks update-kubeconfig`,
+`gcloud container clusters get-credentials`, `az aks get-credentials`) for
+the target's cluster, signed in as the job is. A target without a cluster
+runs its stacks on its container service. There it says so and does nothing.
+
+## Signing in
+
+The workflow signs in with the OIDC token GitHub gives each job. Each cloud exchanges the token for a short-lived credential through its own
+federation. Each target has two identities, and each trusts exactly one
+subject:
+
+| Identity | Trusts the token whose `sub` is | Runs |
+|---|---|---|
+| diff | `repo:OWNER/NAME:pull_request` | `differently diff` |
+| apply | `repo:OWNER/NAME:ref:refs/heads/BRANCH` | `differently apply` |
+
+| Cloud | What is created |
+|---|---|
+| AWS | An IAM OIDC provider for `token.actions.githubusercontent.com` with the audience `sts.amazonaws.com`. Two roles, `differently-ci-<key>-diff` and `-apply`, whose trust policies match `aud` and `sub` exactly (`StringEquals`). |
+| Google Cloud | A workload identity pool, `differently-github`. A provider, `ci-<key>`, whose attribute condition admits only the repository. Two service accounts, `dfy-ci-<key>-diff` and `-apply`. Each grants `roles/iam.workloadIdentityUser` to one principal: the pool's subject for its job. |
+| Azure | Two user-assigned managed identities, `differently-ci-<key>-diff` and `-apply`, in the target's resource group. Each has one federated credential for its subject, with the audience `api://AzureADTokenExchange`. |
+
+`<key>` is the first eight hex characters of the sha256 of the repository's
+name in lower case. Two repositories never share an identity.
+
+### A person's profile or account means nothing here
+
+A target's `profile` (an AWS CLI profile) or `identity` (a gcloud account) is
+how a person signs in on their own machine. A GitHub job has neither. The
+workflow sets `DIFFERENTLY_CLOUD_SIGN_IN: environment`, so the CLI leaves
+both out. It uses whatever the sign-in step put in the job's environment:
+the role, the service account or the managed identity printed by
+`setup ci github`. The target's `account`, Google Cloud project or
+subscription still decides where anything runs.
+
+You don't need to change the setup file for CI. The same file works at your
+terminal with your profile, and in the workflow without it.
+
+### Create the trust for you
+
+```bash
+differently setup ci github --create
+```
+
+This runs the commands it would print, with the cloud's CLI, signed in as
+you, using the target's profile or account. It is safe to run again: it
+skips what already exists. It refuses an identity of the same name that
+trusts anything else, and changes nothing about it. Without `--create`,
+copy the printed commands, read them, and run them yourself.
+
+These commands change the account's identities and grant no rights. Nothing
+in them is billed.
+
+### Repository variables
+
+Some values only the cloud knows. The workflow reads them from repository
+variables, which are not secret. `setup ci github` prints a
+`gh variable set` command for each one:
+
+| Cloud | Variables |
+|---|---|
+| AWS | None. The role ARNs are in the workflow. |
+| Google Cloud | `DIFFERENTLY_<TARGET>_GCP_PROVIDER`: the provider's full name, which holds the project number. |
+| Azure | `DIFFERENTLY_<TARGET>_AZURE_DIFF_CLIENT_ID` and `..._APPLY_CLIENT_ID`. Also `DIFFERENTLY_<TARGET>_AZURE_TENANT_ID` when the target names no `tenant`. |
+
+`<TARGET>` is the target's name in upper case, with each `-` as `_`.
+
+### The rights
+
+The trust lets the workflow sign in as each identity and nothing more. Give
+each identity what its job does. `setup ci github` prints what to give when
+you know nothing narrower:
+
+| Cloud | apply | diff |
+|---|---|---|
+| AWS | What your own `differently apply` uses. With nothing narrower, `AdministratorAccess`, since apply creates an IAM role for each stack. On a cluster, an EKS access entry with `AmazonEKSClusterAdminPolicy`. | `ReadOnlyAccess`, plus `s3:PutObject` and `s3:DeleteObject` on the state bucket's `*.tflock` objects. On a cluster, an EKS access entry with `AmazonEKSAdminViewPolicy`. |
+| Google Cloud | `roles/editor` and `roles/resourcemanager.projectIamAdmin`, since apply creates a service account for each stack and grants it roles. | `roles/viewer`, plus `roles/storage.objectUser` on the state bucket for its locks. On a cluster, `roles/container.developer`. |
+| Azure | Contributor and Role Based Access Control Administrator on the resource group, plus Storage Blob Data Contributor on the state account. On a cluster, Azure Kubernetes Service RBAC Cluster Admin. | Reader on the resource group, plus Storage Blob Data Contributor on the state account for its lease. On a cluster, Azure Kubernetes Service RBAC Writer on the stacks' namespaces. |
+
+The diff identity gets write access in two places for a reason. `diff`
+holds the state's lock while it reads the state. On a cluster, Helm keeps a
+release's history in Secrets, and reading them needs more than view.
+
+## Secrets
+
+Each credential reference in a stack must be `env:NAME`. A repository
+secret of the same name fills it. `setup ci github` prints a
+`gh secret set NAME` for each one. `gh` asks for the value, so it never
+appears in a command line or a file.
+
+The workflow gives each job only the secrets it reads. The diff job gets
+the references `diff` reads: a private registry's credentials, an existing
+database or cache, bucket keys and edge function tokens. The apply job gets
+all of them, including the stack's `secrets:`. These are marked
+`# apply only` in the output.
+
+These are refused:
+
+- `file:` references, because the job has none of your files.
+- `secret:` references, because those are sealed inside a Differently
+  server.
+- Names GitHub cannot hold as a secret, such as those that start with
+  `GITHUB_`.
+
+## Who can reach what
+
+- **Anyone who can push a branch** can open a pull request whose workflow
+  runs as the diff identity, with the secrets `diff` reads. They can also
+  change the workflow in that branch. Keep the diff identity to the reading
+  rights above. Give push access only to people you trust with those
+  secrets.
+- **Anyone who can push to the branch** deploys. Protect it with a ruleset
+  or branch protection that requires a review.
+- **Pull requests from forks** get no OIDC token and no secrets, and are not
+  diffed.
+- **In a public repository, the comment is public.** `diff` names secret
+  keys, never their values. It does show versions, resource names and what
+  will change.
+
+## The updater or CI
+
+A stack changes without a person at a terminal in one of two ways:
+
+- **The [updater](updates.md)** follows the chart's signed feed. It installs
+  new versions within your range, in your window.
+- **CI** follows your repository. It applies what merges.
+
+Use one or the other. `diff` says which one changes each stack:
+
+```text
+~ stack/notes
+    deploys: from GitHub Actions in acme/infra, when a change merges to main (ci); no updater
+```
+
+`setup ci github` refuses a stack the updater keeps:
+
+```text
+stack notes is kept up to date by the updater in its cluster (updates.auto), and a stack is deployed by CI or by the updater, not both. To move it to CI, run this again with --move: it takes updates.auto out of the setup file, and the workflow's first apply removes the updater
+```
+
+`--move` removes `updates.auto` from the stack and keeps the rest of the
+file. The workflow's first apply removes the updater from the cluster. To go
+back, remove `ci` and turn on `updates.auto`.
+
+In a GitHub Actions run, Differently changes only stacks whose `ci` names
+that run's repository, and applies them only from the branch `ci` names. A
+run in another repository, or for another branch, changes nothing. The same
+holds for `apply --from` a [rendered folder](render.md), which names its one
+stack and cannot be combined with `--stack`. At your
+own terminal, `differently apply` still works for any stack, for example to
+fix something urgently. The next merge applies the file again.
+
+## The workflow that deploys Differently
+
+[deploy/github-actions](../../deploy/github-actions/README.md) also has a
+workflow that installs Differently itself on a cluster with Helm. It signs
+in with the same `sign-in` action.
+
+## What is not built
+
+| Not built | What happens today |
+|---|---|
+| A cloud secret store as a reference (AWS Secrets Manager, Secret Manager, Key Vault) | Only `env:` references, filled from repository secrets. |
+| Rendered files in the pull request | The workflow posts `diff` only. You can commit a stack's [render](render.md) beside the setup file, so a pull request shows the steps as files, but the workflow neither writes it nor checks it against the stack. |
+| Narrower rights | `setup ci github` prints recommendations and grants nothing. The broad defaults are yours to narrow. |
+| Kubernetes access for a cluster target | Printed as a recommendation (an EKS access entry, a GKE role, an AKS role), not created. |
+| Setting up CI from the local console | The console shows the plan, including the `deploys:` line. Setting up runs from the terminal. |
+| Other CI systems | GitHub Actions only. |
+| Pull requests from forks | Not diffed: GitHub gives them no OIDC token. |
+
+## How it was checked
+
+- **Golden files for each cloud** in `cmd/differently/testdata/ci`: the
+  workflow, the command's output and the marked setup file, for an ECS stack
+  on AWS, a Cloud Run stack on Google Cloud and a Container Apps stack on
+  Azure. Refresh them with `DIFFERENTLY_UPDATE_GOLDEN=1`.
+- **actionlint** 1.7.12, with shellcheck, on each generated workflow and on
+  `deploy/github-actions/differently.yml`. The tests run it when it is
+  installed and skip it when it is not.
+- **The trust's scope**: the AWS trust policy is parsed and its `sub` must
+  equal the repository's subject. The Google Cloud attribute condition and
+  members, and the Azure federated subjects, are checked the same way. None
+  may contain `*`, and `--repository` and `--branch` refuse one.
+- **Refusals**: a stack the updater keeps, another repository's stack, a
+  `file:` or `secret:` reference, and a run for the wrong repository or
+  branch.
+- **No secret value** from the environment appears in any file it writes.
+  The diff job gets no apply-only secret.
+- **`--create`** against fake `aws`, `gcloud` and `az` CLIs: the commands it
+  runs, that a second run creates nothing, and that it refuses an identity
+  that trusts something else.
+
+Not run: a workflow on GitHub, and any sign-in or apply in a real cloud
+account.

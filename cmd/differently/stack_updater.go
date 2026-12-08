@@ -66,7 +66,10 @@ func readStackUpdater(ctx context.Context, m *manifest.Manifest, file string, w 
 	u := entry.Updates
 	if !u.InCluster() {
 		why := "updates.auto is off"
-		if u != nil && u.Auto {
+		switch {
+		case entry.CI != nil:
+			why = fmt.Sprintf("the stack is deployed from GitHub Actions in %s (ci)", entry.CI.GitHub)
+		case u != nil && u.Auto:
 			why = "updates.runner is external"
 		}
 		change := &updaterChange{}

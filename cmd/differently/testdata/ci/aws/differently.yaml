@@ -1,0 +1,22 @@
+version: 2
+installation: acme
+targets:
+  prod:
+    cloud: aws
+    account: "123456789012"
+    location: eu-west-1
+    profile: alice
+stacks:
+  # The notes application.
+  notes:
+    target: prod
+    runsOn: ecs
+    release: oci://ghcr.io/acme/charts/notes
+    version: 1.4.2
+    needs:
+      database: {existing: 'env:NOTES_DATABASE_URL'}
+    secrets:
+      SMTP_PASSWORD: env:NOTES_SMTP_PASSWORD
+    registry: {username: 'env:GHCR_USER', password: 'env:GHCR_TOKEN'}
+    ci:
+      github: acme/infra
