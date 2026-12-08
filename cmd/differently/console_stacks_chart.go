@@ -523,6 +523,7 @@ func (c *chartStackEngine) Plan(ctx context.Context, f *consoleStackFile, e cons
 	if item.RunsOn != nil {
 		p.RunsOn = item.RunsOn.Line()
 	}
+	p.Review = reviewOf(item)
 	for _, line := range item.Details {
 		switch {
 		case item.Action == actBlocked:
