@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -64,10 +65,23 @@ type consoleSetupPlace struct {
 	Value string `json:"value"`
 	Title string `json:"title"`
 	Note  string `json:"note,omitempty"`
-	// Off says why it cannot be chosen; Coming that this build has not got
-	// it yet.
-	Off    string `json:"off,omitempty"`
-	Coming bool   `json:"coming,omitempty"`
+	// Coming says this build has not got it yet.
+	Coming bool `json:"coming,omitempty"`
+	consoleRefusal
+}
+
+// consoleRefusal is why a choice is not offered, in the one shape every
+// such choice of the console has: the reason as the code that refuses it
+// says it, the one setting to change, and what leaving it costs.
+type consoleRefusal struct {
+	// Off says why it cannot be chosen.
+	Off string `json:"off,omitempty"`
+	// Change is the one change after which it can be: "" when the page
+	// knows none.
+	Change string `json:"change,omitempty"`
+	// Cost is what the stack needs for as long as nothing changes, when
+	// that is billed and nothing else asks for it.
+	Cost string `json:"cost,omitempty"`
 }
 
 // stackSetupFacts is what the setup lines read of the chart, from the
@@ -551,13 +565,150 @@ func setupPlaces(m *manifest.Manifest, name string, s chart.Stack, cloud string,
 	case !platformBuilt(service):
 		p.Off, p.Coming = "Coming in a later version of Differently.", true
 	case onlyOnACluster(s) != "":
-		p.Off = "Not for this stack: " + onlyOnACluster(s) + "."
+		p.consoleRefusal = keptOnACluster(m, name, onlyOnACluster(s), clusterOnlyChange(s))
 	case containerNeeds(s) != "":
-		p.Off = "Not for this stack: " + containerNeeds(s) + "."
+		p.consoleRefusal = keptOnACluster(m, name, containerNeeds(s), containerNeedsChange(s))
 	default:
 		p.Off = chartKeepsOff(report, service)
 	}
 	return append(places, p)
+}
+
+// keptOnACluster refuses the container service for a stack whose own entry
+// holds it on a cluster: why, as the rule that holds it says; change, the
+// one setting that lifts it; and that the cluster is billed, when the
+// setup file gives the target one for this stack alone.
+func keptOnACluster(m *manifest.Manifest, name, why, change string) consoleRefusal {
+	r := consoleRefusal{Off: "Not for this stack: " + why + "."}
+	if change != "" {
+		r.Change = "To run it here, " + change + "."
+	}
+	if clusterForThisStackAlone(m, name) {
+		r.Cost = "A cluster on this target is billed."
+	}
+	return r
+}
+
+// clusterOnlyChange is the one change to the stack's entry after which
+// nothing it asks holds it on a cluster, in the page's words: "" when it
+// asks nothing of the kind, or when no change the page knows lifts it. It
+// asks onlyOnACluster about each change instead of restating its rule, so
+// it follows when that rule moves.
+func clusterOnlyChange(s chart.Stack) string {
+	if onlyOnACluster(s) == "" {
+		return ""
+	}
+	type change struct {
+		words string
+		// apply makes the change, and says whether there was one to make.
+		apply func(*chart.Stack) bool
+	}
+	updates := "remove updates from the setup file"
+	if s.Updates != nil && reflect.DeepEqual(*s.Updates, chart.StackUpdates{Auto: true}) {
+		updates = "turn off Keep it up to date"
+	}
+	changes := []change{
+		{"set an exact version", func(s *chart.Stack) bool {
+			ranged := chart.IsRange(s.Version)
+			s.Version = "1.0.0"
+			return ranged
+		}},
+		{updates, func(s *chart.Stack) bool {
+			had := s.Updates != nil
+			s.Updates = nil
+			return had
+		}},
+		{"remove egress from the setup file", func(s *chart.Stack) bool {
+			had := s.Egress != nil
+			s.Egress = nil
+			return had
+		}},
+	}
+	for _, c := range changes {
+		if t := s; c.apply(&t) && onlyOnACluster(t) == "" {
+			return c.words
+		}
+	}
+	// No one change lifts it: every change there is to make, less each the
+	// rule turns out not to ask for.
+	made := func(keep []bool) chart.Stack {
+		t := s
+		for i, c := range changes {
+			if keep[i] {
+				c.apply(&t)
+			}
+		}
+		return t
+	}
+	keep := make([]bool, len(changes))
+	for i, c := range changes {
+		t := s
+		keep[i] = c.apply(&t)
+	}
+	if onlyOnACluster(made(keep)) != "" {
+		return ""
+	}
+	words := []string{}
+	for i, c := range changes {
+		if !keep[i] {
+			continue
+		}
+		keep[i] = false
+		if onlyOnACluster(made(keep)) != "" {
+			keep[i] = true
+			words = append(words, c.words)
+		}
+	}
+	return andList(words)
+}
+
+// containerNeedsChange is the change that lifts containerNeeds: each need
+// that runs in a container, met another way.
+func containerNeedsChange(s chart.Stack) string {
+	var names []string
+	for _, name := range sortedMapKeys(s.Needs) {
+		if s.Needs[name].Provider == chart.Container {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return "change its " + andList(names) + " under Services"
+}
+
+// clusterForThisStackAlone says whether, by the setup file, the stack's
+// target gets a cluster for this stack and nothing else: no sandboxes, and
+// no other stack there that runs on one. No cloud is asked, so a cluster
+// the target already has is not counted.
+func clusterForThisStackAlone(m *manifest.Manifest, name string) bool {
+	if m == nil {
+		return false
+	}
+	s, ok := m.Stacks[name]
+	if !ok || s.Target == "" || s.Context != "" {
+		return false
+	}
+	facts := platform.Facts{Stacks: map[string]platform.Stack{}, Built: platformBuilt,
+		OpenSandbox: m.Runtime != nil && m.Runtime.OpenSandbox,
+		ClusterOnly: func(stack string) string {
+			if stack == name {
+				return ""
+			}
+			if why := onlyOnACluster(m.Stacks[stack]); why != "" {
+				return why
+			}
+			return containerNeeds(m.Stacks[stack])
+		}}
+	for n, other := range m.Stacks {
+		ps := manifest.PlatformStack(m, other)
+		if n == name {
+			ps.RunsOn = ""
+		}
+		facts.Stacks[n] = ps
+	}
+	need, _ := platform.TargetNeed(s.Target, m.Targets[s.Target].Cloud, facts)
+	return !need
 }
 
 // chartKeepsOff says why the chart's check keeps the stack off platform n:

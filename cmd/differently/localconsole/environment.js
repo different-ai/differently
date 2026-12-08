@@ -504,7 +504,11 @@ function showSaved(plan, focus = true) {
   if (custom) commands.push("helm upgrade --install environment-services " + quote(plan.file.replace(/[^/\\]+$/, "services")) + " --kube-context " + quote(plan.context) + " --namespace " + quote(plan.namespace) + " --create-namespace --wait");
   else commands.push("differently diff -f " + quote(plan.file));
   details.append(el("h4", "The same steps from a terminal"), el("pre", commands.join("\n")));
-  if (plan.preset === "openwork" && !plan.address) {
+  // A stack on a container service has no cluster to forward a port from.
+  if (plan.preset === "openwork" && !plan.address && plan.outline?.secret) {
+    details.append(el("h4", "First sign-in, after deployment"),
+      el("p", "It has no public address: open /setup on its web service from inside the target’s network, or give it an address under Configuration. Use your administrator email with the DEN_INITIAL_ADMIN_BOOTSTRAP_CODE key of " + plan.outline.secret + "."));
+  } else if (plan.preset === "openwork" && !plan.address) {
     const forward = "kubectl --context " + quote(plan.context) + " -n " + quote(plan.namespace) + " port-forward --address 127.0.0.1 svc/openwork-den-";
     const guide = link("First sign-in and verification", "https://different-ai.github.io/differently/docs/guides/openwork/#deploy-den-with-the-product-cli");
     guide.target = "_blank"; guide.rel = "noreferrer";

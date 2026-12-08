@@ -147,7 +147,7 @@ func TestABlockedStackHasNoAnswer(t *testing.T) {
 	needHelm(t)
 	newFakeCluster(t, "lab")
 	c, base, _ := stackConsole(t, stackFile(notesChart(t), "    profile: evaluation\n"), nil)
-	if p := consoleReview(t, c, base, "notes"); p.Review != nil || len(p.Refusals) == 0 {
+	if p := consoleReview(t, c, base, "notes"); p.Review != nil || len(p.Refusals) != 1 {
 		t.Errorf("a blocked stack: review %+v, refusals %+v", p.Review, p.Refusals)
 	}
 }

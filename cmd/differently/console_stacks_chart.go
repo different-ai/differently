@@ -535,10 +535,14 @@ func (c *chartStackEngine) Plan(ctx context.Context, f *consoleStackFile, e cons
 		p.RunsOn = item.RunsOn.Line()
 	}
 	p.Review = reviewOf(item)
+	if item.Action == actBlocked && len(item.Details) > 0 {
+		// What diff says of a stack it refuses is one answer, however
+		// many lines it takes: the page says once that it is refused.
+		p.Refusals = append(p.Refusals, consoleStackRefusal{Problem: diffRefused, Fix: strings.Join(item.Details, "\n")})
+	}
 	for _, line := range item.Details {
 		switch {
 		case item.Action == actBlocked:
-			p.Refusals = append(p.Refusals, consoleStackRefusal{Problem: diffRefused, Fix: line})
 		case strings.HasPrefix(line, "before you apply: "):
 			p.Irreversible = append(p.Irreversible, strings.TrimPrefix(line, "before you apply: "))
 		case item.Action == actCreate:

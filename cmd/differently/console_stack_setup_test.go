@@ -363,12 +363,63 @@ func TestAContainerNeedHoldsTheStackOnACluster(t *testing.T) {
 	withPlatform(t, newFakePlatform(platform.ECS))
 	c, base, file := stackConsole(t, setup, &sampleStackEngine{})
 	st, _ := getStacks(t, c, base)
-	if p := placeOf(t, st.Stacks[0], "ecs"); p.Off != "Not for this stack: its database runs in a container, which needs a cluster." || p.Coming {
+	// The refusal says why, the one setting to change, and that the cluster
+	// this keeps it on is billed: nothing else on the target asks for one.
+	p := placeOf(t, st.Stacks[0], "ecs")
+	if p.Off != "Not for this stack: its database runs in a container, which needs a cluster." || p.Coming ||
+		p.Change != "To run it here, change its database under Services." || p.Cost != "A cluster on this target is billed." {
 		t.Errorf("ECS with a database in a container = %+v", p)
 	}
 	before := read(t, file)
 	if code, text, _ := setStack(t, c, base, "openwork", st, []string{"runsOn"}, "ecs"); code != 400 || !strings.Contains(text, "its database runs in a container") || read(t, file) != before {
 		t.Errorf("runsOn ecs with a database in a container: %d %s", code, text)
+	}
+}
+
+// A stack whose own entry holds it on a cluster is told the one change that
+// lifts it. The change is found by asking the rule itself, so the page says
+// nothing the rule does not, and the cluster is called billed only when
+// nothing else in the setup file puts one on the target.
+func TestARefusedPlaceSaysWhatToChange(t *testing.T) {
+	withPlatform(t, newFakePlatform(platform.ECS))
+	auto := &chart.StackUpdates{Auto: true}
+	for _, c := range []struct {
+		name  string
+		stack chart.Stack
+		want  string
+	}{
+		{"an exact version and nothing else", chart.Stack{Version: "0.18.46"}, ""},
+		{"a range", chart.Stack{Version: "^0.18.0"}, "set an exact version"},
+		{"the switch", chart.Stack{Version: "0.18.46", Updates: auto}, "turn off Keep it up to date"},
+		{"a range and the switch", chart.Stack{Version: "^0.18.0", Updates: auto}, "set an exact version and turn off Keep it up to date"},
+		{"an updates block with more in it", chart.Stack{Version: "0.18.46", Updates: &chart.StackUpdates{Auto: true, Channel: "beta"}}, "remove updates from the setup file"},
+		{"egress", chart.Stack{Version: "0.18.46", Egress: &chart.StackEgress{}}, "remove egress from the setup file"},
+	} {
+		got := clusterOnlyChange(c.stack)
+		if got != c.want {
+			t.Errorf("%s: change %q, want %q", c.name, got, c.want)
+		}
+		// Whatever the page says to change does lift the rule.
+		if (got == "") != (onlyOnACluster(c.stack) == "") {
+			t.Errorf("%s: change %q, but the rule says %q", c.name, got, onlyOnACluster(c.stack))
+		}
+	}
+
+	ranged := strings.Replace(stackSetup, "version: 0.18.46", "version: ^0.18.0", 1)
+	c, base, _ := stackConsole(t, ranged, &sampleStackEngine{})
+	st, _ := getStacks(t, c, base)
+	p := placeOf(t, st.Stacks[0], "ecs")
+	if p.Off != "Not for this stack: "+onlyOnACluster(chart.Stack{Version: "^0.18.0"})+"." ||
+		p.Change != "To run it here, set an exact version." || p.Cost != "A cluster on this target is billed." {
+		t.Errorf("ECS with a version range = %+v", p)
+	}
+
+	// With sandboxes the target has a cluster whatever the stack asks, so
+	// keeping the stack on it adds no cluster to the bill.
+	c, base, _ = stackConsole(t, ranged+"\nruntime:\n  opensandbox: true\ncluster:\n  name: acme\n", &sampleStackEngine{})
+	st, _ = getStacks(t, c, base)
+	if p := placeOf(t, st.Stacks[0], "ecs"); p.Change != "To run it here, set an exact version." || p.Cost != "" {
+		t.Errorf("ECS with a version range beside sandboxes = %+v", p)
 	}
 }
 
