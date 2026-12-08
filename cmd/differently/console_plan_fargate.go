@@ -59,7 +59,7 @@ func fargateEstimate(t *ecs.Translation) *cloudEstimate {
 	e := referenceEstimate(730*(vcpu*fargateVCPUHour+gb*fargateGBHour), fmt.Sprintf(
 		"%s: %s vCPU and %s GB in all at USD %g/vCPU-hour and USD %g/GB-hour for 730 hours. Each task’s size is the chart’s resource requests, rounded up to a size Fargate runs.%s Uses us-east-1 reference rates (Dec 2026). The migration and scheduled tasks, ephemeral storage over 20 GB and CloudWatch Logs extra.",
 		strings.Join(each, "; "), amount(vcpu), amount(gb), fargateVCPUHour, fargateGBHour, counted))
-	e.Quantity = fmt.Sprintf("%s · %s vCPU, %s GB", plural(tasks, "task", "tasks"), amount(vcpu), amount(gb))
+	e.Quantity = fmt.Sprintf("%s · %s vCPU, %s GB in all", plural(tasks, "task", "tasks"), amount(vcpu), amount(gb))
 	e.Rate = fmt.Sprintf("USD %g/vCPU-hour + USD %g/GB-hour", fargateVCPUHour, fargateGBHour)
 	return e
 }

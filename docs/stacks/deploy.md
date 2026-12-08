@@ -1182,9 +1182,12 @@ cannot disagree:
   Container Apps the cards are the container apps in the environment
   apply creates or the target names, and the environment's ingress for a
   public address, which adds no load balancer; what the apps use, the Log
-  Analytics workspace and Key Vault are named as unpriced. The
-  page does not read a container service yet, so its status says so
-  instead of reading a cluster.
+  Analytics workspace and Key Vault are named as unpriced. On ECS the
+  status, **Deployments**, **Health** and the lock on where it runs come
+  from the release record apply keeps beside the stack's state and each
+  service's running tasks, read with the `aws` CLI as `diff` reads them.
+  The page does not read Container Apps or Cloud Run yet, so there its
+  status says so instead of reading a cluster.
 - The inputs are asked with the description's own words, the optional parts
   are switches, and each Secret key shows where its value comes from. A key
   only you have takes a credential reference. No value is shown, stored or
