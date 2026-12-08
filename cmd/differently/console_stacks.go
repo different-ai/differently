@@ -291,6 +291,8 @@ func checkStackChange(f *consoleStackFile, e consoleStackEntry, d consoleStackDe
 		return checkRunsOnChange(f, e, d, c.Value)
 	case len(c.Path) >= 2 && c.Path[0] == "updates":
 		return checkUpdatesChange(c, set)
+	case len(c.Path) == 2 && c.Path[0] == "storage" && c.Path[1] == "backupDays":
+		return checkBackupDaysChange(c)
 	case len(c.Path) == 1 && c.Path[0] == "parts":
 		list, ok := c.Value.([]any)
 		if c.Value != nil && !ok {

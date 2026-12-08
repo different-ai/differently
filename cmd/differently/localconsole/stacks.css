@@ -41,6 +41,7 @@
 .stack-updates .stack-field { margin: 8px 0; grid-template-columns: 150px minmax(0, 1fr); }
 .stack-updates-days, .stack-updates-inline { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; font-weight: 400; }
 .stack-updates-inline label { font-weight: 400; }
+.stack-updates-inline input[type=number], #installation-body .stack-updates-inline input[type=number] { width: 6em; }
 .stack-updates ol { margin: 6px 0 0; padding-left: 20px; }
 /* How a stack runs: the choices made for the person, each with its reason. */
 .stack-setup { border: 1px solid var(--line); border-radius: 8px; padding: 4px 14px 10px; background: var(--bg); }

@@ -367,6 +367,9 @@ export function stacksEditor(box, hooks = {}) {
       <h3>Scaling</h3>
       ${st.scaling?.length ? `<ul class="stack-scaling">${st.scaling.map((x) => `<li>${esc(x)}</li>`).join("")}</ul><p class="tag">${esc(st.scalingNote)}</p>`
         : `<p class="tag">${s.chart?.items?.length && s.chart.items.every((it) => it.status !== "not checked") ? "The chart sets no number of copies: one of each service runs." : "Shown once the chart is checked."}</p>`}
+      ${st.files ? `<h3>Files</h3>
+        <div class="stack-field"><label for="files-days-${esc(s.name)}">Daily backups kept</label><span class="stack-updates-inline"><input id="files-days-${esc(s.name)}" type="number" min="0" max="${st.files.max}" step="1" data-files-days value="${st.files.set ? st.files.days : ""}" placeholder="${st.files.days}"> days</span>
+          <small>Of the files the app keeps on disk. 0 keeps none.</small></div>` : ""}
       ${updatesSection(s)}
       ${contract(s)}
       ${st.coming?.length ? `<h3>Coming</h3><p class="tag">Not in this version of Differently yet:</p><ul class="stack-coming">${st.coming.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
@@ -599,6 +602,7 @@ export function stacksEditor(box, hooks = {}) {
     const name = article.dataset.stack;
     if (t.dataset.choose) write(name, [{ path: [t.dataset.choose], value: t.value }]);
     if ("runs" in t.dataset) write(name, [{ path: ["runsOn"], value: t.value || null }], null, true);
+    if ("filesDays" in t.dataset) write(name, [{ path: ["storage", "backupDays"], value: t.value === "" ? null : Number(t.value) }]);
     if (t.dataset.updates === "auto") {
       const s = find(name);
       const changes = [{ path: ["updates", "auto"], value: t.checked ? true : null }];

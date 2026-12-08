@@ -13,6 +13,8 @@ import (
 	"github.com/different-ai/differently/internal/manifest"
 	"github.com/different-ai/differently/internal/needs"
 	"github.com/different-ai/differently/internal/platform"
+	"github.com/different-ai/differently/internal/platform/cloudrun"
+	"github.com/different-ai/differently/internal/platform/containerapps"
 )
 
 // How a stack runs, in the local console, for a person who need not know
@@ -41,8 +43,20 @@ type consoleStackSetup struct {
 	// sets it.
 	Scaling     []string `json:"scaling"`
 	ScalingNote string   `json:"scalingNote"`
+	// Files is how the files of the chart's claims are backed up on a
+	// container service. Nil on a cluster and for a chart that claims none.
+	Files *consoleSetupFiles `json:"files,omitempty"`
 	// Coming are the settings this build does not have yet.
 	Coming []string `json:"coming"`
+}
+
+// consoleSetupFiles is the setup file's storage.backupDays: how many days
+// each daily backup of the files is kept. Set says the file names it;
+// otherwise Days is the service's own default.
+type consoleSetupFiles struct {
+	Days int  `json:"days"`
+	Set  bool `json:"set"`
+	Max  int  `json:"max"`
 }
 
 // consoleSetupLine is one choice: the answer, and why in one line.
@@ -246,8 +260,48 @@ func stackSetupOf(m *manifest.Manifest, loadErr error, e consoleStackEntry, d co
 	if scales && out.Cluster {
 		out.ScalingNote = "Set by the chart's own values, through its HorizontalPodAutoscaler."
 	}
+	out.Files = filesSetting(s, on, d.setup.report)
 	out.Coming = comingSettings(s, cloud, d)
 	return out
+}
+
+// backupDefault is how long each container service keeps a claim's daily
+// backups when the setup file does not say (docs/stacks/platforms.md).
+var backupDefault = map[platform.Name]int{platform.ECS: 7, platform.CloudRun: cloudrun.DefaultBackupDays, platform.ContainerApps: containerapps.DefaultBackupDays}
+
+// filesSetting is storage.backupDays as the page shows it, for a stack on a
+// container service whose chart claims a volume. On a cluster the claims
+// are the cluster's own volumes and Differently backs up none of them.
+func filesSetting(s chart.Stack, on platform.Name, r *chart.Report) *consoleSetupFiles {
+	if on == "" || on == platform.Cluster || r == nil {
+		return nil
+	}
+	claims := false
+	for _, render := range r.Portable {
+		claims = claims || render != nil && slices.ContainsFunc(render.Objects, func(o chart.PortableObject) bool { return o.Volume != nil })
+	}
+	if !claims {
+		return nil
+	}
+	f := &consoleSetupFiles{Days: backupDefault[on], Max: maxBackupDays}
+	if s.Storage != nil && s.Storage.BackupDays != nil {
+		f.Days, f.Set = *s.Storage.BackupDays, true
+	}
+	return f
+}
+
+// checkBackupDaysChange says what writing storage.backupDays does: a whole
+// number of days up to the longest every service keeps, 0 for no backups,
+// or nothing to leave it to the service's default.
+func checkBackupDaysChange(c stackChange) ([]stackChange, error) {
+	if c.Value == nil || c.Value == "" {
+		return []stackChange{{c.Path, nil}}, nil
+	}
+	days, ok := c.Value.(float64)
+	if !ok || days != float64(int(days)) || days < 0 || days > maxBackupDays {
+		return nil, fmt.Errorf("storage.backupDays is a whole number of days: 0 to keep no backups, or up to %d", maxBackupDays)
+	}
+	return []stackChange{{c.Path, int(days)}}, nil
 }
 
 // checkRunsOnChange says what writing runsOn does. No value leaves the
@@ -781,12 +835,6 @@ func comingSettings(s chart.Stack, cloud string, d consoleStackDescription) []st
 		out = append(out, "Running it on "+service.Title()+", with no cluster.")
 		if reuse := containerServices[service].reuse; reuse != "" {
 			out = append(out, reuse)
-		}
-	}
-	for _, n := range d.Needs {
-		if n.Type == chart.ObjectStorage {
-			out = append(out, "Choosing how the app reaches its object storage: S3, or S3 and Azure Blob.")
-			break
 		}
 	}
 	if !platformBuilt(service) {

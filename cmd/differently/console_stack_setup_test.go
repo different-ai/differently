@@ -509,3 +509,73 @@ func TestChartKeepsOffSaysWhetherItWasChecked(t *testing.T) {
 		t.Errorf("runs = %q", got)
 	}
 }
+
+// On a container service the page offers storage.backupDays for a chart
+// that claims a volume, shows the service's default until the file says,
+// and writes only a number of days the platforms accept.
+func TestBackupDaysIsASettingOnAContainerService(t *testing.T) {
+	claims := &chart.Report{Portable: map[string]*chart.Portable{"default": {Objects: []chart.PortableObject{{Name: "data", Volume: &chart.PortableVolume{Size: "5Gi"}}}}}}
+	none := &chart.Report{Portable: map[string]*chart.Portable{"default": {Objects: []chart.PortableObject{{Name: "web", Workload: &chart.PortableWorkload{}}}}}}
+	three := 3
+	for _, tc := range []struct {
+		name string
+		s    chart.Stack
+		on   platform.Name
+		r    *chart.Report
+		want *consoleSetupFiles
+	}{
+		{"the default on ECS", chart.Stack{}, platform.ECS, claims, &consoleSetupFiles{Days: 7, Max: maxBackupDays}},
+		{"what the file says", chart.Stack{Storage: &chart.StackStorage{BackupDays: &three}}, platform.CloudRun, claims, &consoleSetupFiles{Days: 3, Set: true, Max: maxBackupDays}},
+		{"a cluster keeps its own volumes", chart.Stack{}, platform.Cluster, claims, nil},
+		{"a chart that claims none", chart.Stack{}, platform.ContainerApps, none, nil},
+		{"a chart not checked", chart.Stack{}, platform.ECS, nil, nil},
+		{"where it runs is not known", chart.Stack{}, "", claims, nil},
+	} {
+		got := filesSetting(tc.s, tc.on, tc.r)
+		if (got == nil) != (tc.want == nil) || got != nil && *got != *tc.want {
+			t.Errorf("%s: %+v, want %+v", tc.name, got, tc.want)
+		}
+	}
+	for _, n := range []platform.Name{platform.ECS, platform.CloudRun, platform.ContainerApps} {
+		if backupDefault[n] == 0 {
+			t.Errorf("no default backup days for %s", n)
+		}
+	}
+
+	c, base, file := stackConsole(t, stackSetup, &sampleStackEngine{})
+	st, _ := getStacks(t, c, base)
+	before := read(t, file)
+	for _, bad := range []any{-1, 91, 2.5, "seven", true} {
+		if code, text, _ := setStack(t, c, base, "openwork", st, []string{"storage", "backupDays"}, bad); code != 400 || !strings.Contains(text, "whole number of days") || read(t, file) != before {
+			t.Errorf("backupDays %v: status %d %s", bad, code, text)
+		}
+	}
+	code, text, st := setStack(t, c, base, "openwork", st, []string{"storage", "backupDays"}, 14)
+	if code != 200 || !strings.Contains(read(t, file), "backupDays: 14") {
+		t.Fatalf("backupDays 14: %d %s\n%s", code, text, read(t, file))
+	}
+	if m, err := manifest.Load(file); err != nil || m.Stacks["openwork"].Storage == nil || *m.Stacks["openwork"].Storage.BackupDays != 14 {
+		t.Fatalf("the file the page wrote: %v\n%s", err, read(t, file))
+	}
+	if code, text, _ = setStack(t, c, base, "openwork", st, []string{"storage", "backupDays"}, 0); code != 200 || !strings.Contains(read(t, file), "backupDays: 0") {
+		t.Fatalf("backupDays 0: %d %s", code, text)
+	}
+	st, _ = getStacks(t, c, base)
+	if code, text, _ = setStack(t, c, base, "openwork", st, []string{"storage", "backupDays"}, nil); code != 200 || strings.Contains(read(t, file), "storage:") {
+		t.Fatalf("back to the default: %d %s\n%s", code, text, read(t, file))
+	}
+	if _, err := manifest.Load(file); err != nil {
+		t.Errorf("the file without backupDays does not load: %v\n%s", err, read(t, file))
+	}
+}
+
+// How the app reaches its object storage is the chart's description's to
+// say and is built: the page no longer lists it as coming.
+func TestObjectStorageProtocolIsNotComing(t *testing.T) {
+	d := consoleStackDescription{Needs: []consoleStackNeedV{{Role: "files", Type: chart.ObjectStorage}}}
+	for _, cloud := range []string{"aws", "gcp", "azure"} {
+		if coming := comingSettings(chart.Stack{Target: "t"}, cloud, d); len(coming) != 0 {
+			t.Errorf("%s: coming %v", cloud, coming)
+		}
+	}
+}
