@@ -836,3 +836,86 @@ func TestPracticeToolsKeepToTheirFolders(t *testing.T) {
 		}
 	}
 }
+
+// Practice answers helm history as Helm does, with a number and a time for
+// each revision, so the project page names a release the way it would on a
+// real cluster.
+func TestPracticeNumbersItsRevisions(t *testing.T) {
+	r := startPractice(t)
+	project, installation := r.project("Acme support")
+	file := r.save(r.customPlan(project, installation, "acme-services"))
+	deploy := func() {
+		t.Helper()
+		var review struct{ Digest string }
+		r.ok("POST", "/local/environment/review-services", map[string]string{"file": file}, &review)
+		r.ok("POST", "/local/environment/deploy-services", map[string]string{"file": file, "digest": review.Digest}, nil)
+	}
+	read := func() (page struct {
+		Status struct {
+			Headline  struct{ Text string }
+			Latest    *pageRevision
+			Running   *pageRevision
+			Revisions []pageRevision
+		}
+		Activity []activityEvent
+	}) {
+		t.Helper()
+		r.ok("GET", "/local/projects/page?project="+url.QueryEscape(project), nil, &page)
+		return page
+	}
+	deploy()
+	page := read()
+	if page.Status.Latest == nil || page.Status.Latest.Revision != 1 || page.Status.Latest.Updated.IsZero() || page.Status.Running == nil || page.Status.Running.Revision != 1 {
+		t.Fatalf("after the first deployment: latest %+v, running %+v, want revision 1 with its time", page.Status.Latest, page.Status.Running)
+	}
+	// An update, as the console's own would run it.
+	r.p.mu.Lock()
+	first := *r.p.st.Releases[0]
+	r.p.mu.Unlock()
+	if _, err := toolRun(context.Background(), "helm", "upgrade", first.Name, first.Chart, "--kube-context", first.Context, "--namespace", first.Namespace, "--version", "9.9.9"); err != nil {
+		t.Fatalf("the update: %v", err)
+	}
+	page = read()
+	if len(page.Status.Revisions) != 2 || page.Status.Latest.Revision != 2 || page.Status.Running.Revision != 2 || page.Status.Revisions[1].Status != "superseded" {
+		t.Fatalf("after the second: %+v, want revision 2 deployed over a superseded revision 1", page.Status.Revisions)
+	}
+	deployed := 0
+	for _, e := range page.Activity {
+		if e.Kind != "deployment" {
+			continue
+		}
+		deployed++
+		if e.Revision == 0 || strings.HasSuffix(e.Title, "version ") {
+			t.Errorf("a deployment in Activity has no revision: %+v", e)
+		}
+	}
+	if deployed != 2 {
+		t.Errorf("Activity records %d deployments, want 2: %+v", deployed, page.Activity)
+	}
+	r.noRealTool()
+}
+
+// AWS has one account per sign-in: setup reads it from the CLI, as it reads
+// a Google Cloud project or an Azure subscription.
+func TestPracticeSetupReadsTheAWSAccount(t *testing.T) {
+	r := startPractice(t)
+	var host installHost
+	r.ok("GET", "/local/environment/access?cloud=aws", nil, &host)
+	if !host.Installed || host.SignedIn || host.Account != "" {
+		t.Fatalf("before any sign-in: %+v", host)
+	}
+	r.ok("POST", "/local/install/login/aws", map[string]string{}, nil)
+	deadline := time.Now().Add(5 * time.Second)
+	for !r.p.view().SignedIn["aws"] {
+		if time.Now().After(deadline) {
+			t.Fatal("the sign-in to AWS did not finish")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	host = installHost{}
+	r.ok("GET", "/local/environment/access?cloud=aws", nil, &host)
+	if !host.SignedIn || host.Account != practiceAWSAccount {
+		t.Fatalf("the signed-in AWS account: %+v", host)
+	}
+	r.noRealTool()
+}

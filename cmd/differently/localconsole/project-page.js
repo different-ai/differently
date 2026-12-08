@@ -21,7 +21,7 @@ const outcomeWords = { deployed: "Deployed", superseded: "Replaced by a later re
 const outcomeTone = { deployed: "good", superseded: "idle", failed: "bad", "in-progress": "wait" };
 const revisionOutcome = r => r.status.startsWith("pending") ? "in-progress" : r.status;
 // A release is a Helm revision on a cluster, a version on a container service.
-const releaseLabel = r => r.revision ? `Revision ${r.revision}` : `Version ${r.version}`;
+const releaseLabel = r => r.revision ? `Revision ${r.revision}` : r.version ? `Version ${r.version}` : r.chart || "Release";
 const readyWords = (st, o) => `${o.ready} of ${o.desired} ${st.unit || "replicas ready"}`;
 // One service on a container service: its count, or whether it is ready
 // where a service is only ready or not.
@@ -354,8 +354,8 @@ function costs(page) {
       const list = el("dl", "", "pp-lines");
       for (const r of a.rows) list.append(el("dt", r.title), el("dd", costText(r.proposed)));
       card.append(list);
-      const compute = a.rows.find(r => r.id === "compute")?.proposed.quantity;
-      if (compute) card.append(el("small", "Compute: " + compute, "pp-source"));
+      const compute = a.rows.find(r => r.id === "compute");
+      if (compute?.proposed.quantity) card.append(el("small", compute.title + ": " + compute.proposed.quantity, "pp-source"));
       const gap = missingNote(a.total);
       if (gap) card.append(gap);
       grid.append(card);

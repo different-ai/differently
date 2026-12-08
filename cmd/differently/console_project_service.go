@@ -286,10 +286,15 @@ func ecsRevisions(r *ecsRelease) (*pageRevision, *pageRevision) {
 // releaseName is a release in a sentence: "revision 3" from Helm, "version
 // 0.18.75" from a record that numbers none.
 func releaseName(r pageRevision) string {
-	if r.Revision > 0 {
+	switch {
+	case r.Revision > 0:
 		return fmt.Sprintf("revision %d", r.Revision)
+	case r.Version != "":
+		return "version " + r.Version
+	case r.Chart != "":
+		return r.Chart
 	}
-	return "version " + r.Version
+	return "the release"
 }
 
 // releaseTitle is releaseName at the start of a sentence.

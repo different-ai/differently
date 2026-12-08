@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -287,5 +288,27 @@ func notesLeaveBillingToDetails(t *testing.T, page projectPage) {
 				t.Errorf("%s says how it is billed on its card: %q", c.ID, n)
 			}
 		}
+	}
+}
+
+// A part the plan never had and still leaves out is not a change: Activity
+// does not print "Not in the plan → Not in this plan".
+func TestActivityLeavesOutAPartThatStaysOff(t *testing.T) {
+	cost := func(monthly string) pageCost { return pageCost{Monthly: monthly} }
+	before := []snapshotPart{{ID: "app", Title: "OpenWork", State: "0.18.75", Cost: cost("0")}, {ID: "cache", Title: "Cache", State: "Off"}}
+	after := []snapshotPart{
+		{ID: "app", Title: "OpenWork", State: "0.18.76", Cost: cost("0")},
+		{ID: "balancer", Title: "Load balancer", State: "Not in this plan"},
+		{ID: "sandboxes", Title: "Sandboxes", State: "Off"},
+		{ID: "database", Title: "Database", State: "db.t4g.micro", Cost: cost("14.60")},
+	}
+	got := planChanges(before, after)
+	var titles []string
+	for _, c := range got {
+		titles = append(titles, c.Title+": "+c.From+" → "+c.To)
+	}
+	want := []string{"OpenWork: 0.18.75 → 0.18.76", "Database: Not in the plan → db.t4g.micro"}
+	if !slices.Equal(titles, want) {
+		t.Fatalf("changes:\n%s\nwant:\n%s", strings.Join(titles, "\n"), strings.Join(want, "\n"))
 	}
 }
