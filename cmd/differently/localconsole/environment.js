@@ -209,7 +209,7 @@ function go(to, focus = true, record = "pushState") {
 // The first name offered follows the project, so two projects' plans differ.
 function suggestName() {
   if (named) return;
-  const base = (project?.name || "my").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^[^a-z]+|-+$/g, "") || "my";
+  const base = (project?.name || field("projectName").value || "my").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^[^a-z]+|-+$/g, "") || "my";
   const suffix = { custom: "-services", android: "-android", omarchy: "-omarchy" }[field("start").value] || "-openwork";
   field("name").value = base.slice(0, 40 - suffix.length).replace(/-+$/, "") + suffix;
 }
@@ -256,6 +256,11 @@ async function checkAccess() {
       showConnections();
       const reading = connectionReading("aws", state);
       box.replaceChildren(status(reading.tone, reading.text));
+      // The account the CLI is signed in to is the one a plan deploys to.
+      if (state === "verified" && !field("account").value) {
+        const host = await call("/local/environment/access?cloud=aws").catch(() => null);
+        if (current() && host?.account && !field("account").value) { field("account").value = host.account; remember(); }
+      }
       if (state !== "verified" && practice) box.append(el("p", "You can keep planning. Deploying needs a sign-in."), signIn("aws", checkAccess, { label: "Sign in to AWS", again: true, alive: current }));
       else if (state !== "verified") box.append(el("p", "You can keep planning. To deploy, sign in with the AWS CLI (for IAM Identity Center, aws sso login), then check again."), again());
     } catch { if (current()) box.replaceChildren(status("warn", "Couldn’t verify access"), again()); }

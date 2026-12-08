@@ -76,6 +76,11 @@ type practiceRelease struct {
 	Values    json.RawMessage `json:"values,omitempty"`
 	// Previous is the chart-version of the revision before a failed update.
 	Previous string `json:"previous,omitempty"`
+	// Revision and Updated are what Helm numbers and dates a revision with,
+	// and PreviousAt is when the one before it was made.
+	Revision   int       `json:"revision,omitempty"`
+	Updated    time.Time `json:"updated,omitzero"`
+	PreviousAt time.Time `json:"previousAt,omitzero"`
 }
 
 type practiceWorkload struct {
@@ -485,6 +490,15 @@ func practiceLabels(s string) map[string]string {
 		}
 	}
 	return out
+}
+
+// practiceTime is a time as Helm writes one, and nothing for a release made
+// before practice dated them.
+func practiceTime(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339Nano)
 }
 
 func practiceJSON(v any) string {
@@ -1147,11 +1161,19 @@ func (p *practice) helm(ctx context.Context, input []byte, args []string) (strin
 		if r == nil {
 			return "", toolFails("Error: release: not found")
 		}
-		history := []map[string]string{}
+		// What Helm answers: a number and a time for each revision, and
+		// "superseded" for the one a later revision replaced.
+		revision := max(r.Revision, 1)
+		history := []map[string]any{}
 		if r.Previous != "" {
-			history = append(history, map[string]string{"chart": r.Previous, "status": "deployed"})
+			revision = max(revision, 2)
+			status := "deployed"
+			if r.Status == "deployed" {
+				status = "superseded"
+			}
+			history = append(history, map[string]any{"revision": revision - 1, "updated": practiceTime(r.PreviousAt), "chart": r.Previous, "status": status})
 		}
-		history = append(history, map[string]string{"chart": r.Chart + "-" + r.Version, "status": r.Status, "description": r.Detail})
+		history = append(history, map[string]any{"revision": revision, "updated": practiceTime(r.Updated), "chart": r.Chart + "-" + r.Version, "status": r.Status, "description": r.Detail})
 		return practiceJSON(history), nil
 	case "get":
 		if len(words) < 3 {
@@ -1239,13 +1261,14 @@ func (p *practice) helmDeployLocked(ctx context.Context, kube, namespace, verb, 
 			}
 		}
 	}
-	r := &practiceRelease{Context: kube, Namespace: namespace, Name: name, Chart: chartName, Version: version,
+	r := &practiceRelease{Context: kube, Namespace: namespace, Name: name, Chart: chartName, Version: version, Revision: 1, Updated: p.now(),
 		Status: "pending-" + verb, Detail: flagValue(args, "--description"), Values: json.RawMessage(practiceJSON(values))}
 	if old != nil {
+		r.Revision = max(old.Revision, 1) + 1
 		if old.Status == "deployed" {
-			r.Previous = old.Chart + "-" + old.Version
+			r.Previous, r.PreviousAt = old.Chart+"-"+old.Version, old.Updated
 		} else {
-			r.Previous = old.Previous
+			r.Previous, r.PreviousAt = old.Previous, old.PreviousAt
 		}
 		*old = *r
 		r = old
