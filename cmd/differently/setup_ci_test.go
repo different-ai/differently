@@ -425,16 +425,26 @@ func ciStack(chartDir, ci string) string {
 	return stackFile(chartDir, evaluation+ci)
 }
 
+// inGitHubRun sets every variable a run is read from, so a test never
+// depends on what TestMain or the machine left.
 func inGitHubRun(t *testing.T, repo, ref string) {
+	inGitHubPullRequest(t, repo, ref, "")
+}
+
+// inGitHubPullRequest is a run for a pull request into base: GitHub sets
+// GITHUB_BASE_REF only then.
+func inGitHubPullRequest(t *testing.T, repo, ref, base string) {
 	t.Setenv("GITHUB_ACTIONS", "true")
 	t.Setenv("GITHUB_REPOSITORY", repo)
 	t.Setenv("GITHUB_REF", ref)
+	t.Setenv("GITHUB_BASE_REF", base)
 }
 
 func outsideGitHub(t *testing.T) {
 	t.Setenv("GITHUB_ACTIONS", "")
 	t.Setenv("GITHUB_REPOSITORY", "")
 	t.Setenv("GITHUB_REF", "")
+	t.Setenv("GITHUB_BASE_REF", "")
 }
 
 func TestDiffSaysWhatDeploysAStack(t *testing.T) {
@@ -520,6 +530,76 @@ func TestAGitHubRunTouchesOnlyItsOwnStacks(t *testing.T) {
 	// --stack names a stack the file has.
 	if _, _, err := runCLI(t, "", "diff", "-f", file, "--stack", "wiki"); err == nil || !strings.Contains(err.Error(), "has no such stack") {
 		t.Errorf("an unknown stack: %v", err)
+	}
+}
+
+// In a GitHub Actions run, diff and apply --stack and apply --from name a
+// stack only when its ci names the run's repository, and the refusal says
+// the ci block to write. A run that diffs or applies the whole file checks
+// only the stacks that have ci: a stack without one, and a file without
+// stacks, are as they are outside a run. Every variable a run is read from
+// is set here, never left from the machine.
+func TestAGitHubRunNamesOnlyStacksWithCIAndLeavesTheRestAsOutsideOne(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "lab")
+	bare := setup(t, ciStack(notesChart(t), ""))
+	outsideGitHub(t)
+	rendered := filepath.Join(t.TempDir(), "notes")
+	mustCLI(t, "render", "notes", "--out", rendered, "-f", bare)
+
+	for _, run := range []struct{ ref, base, block string }{
+		{"refs/heads/main", "", "{github: acme/infra}"},
+		{"refs/heads/release", "", "{github: acme/infra, branch: release}"},
+		{"refs/pull/7/merge", "release", "{github: acme/infra, branch: release}"},
+		{"refs/pull/7/merge", "main", "{github: acme/infra}"},
+	} {
+		inGitHubPullRequest(t, "acme/infra", run.ref, run.base)
+		want := "ci: this is a GitHub Actions run in acme/infra, and the stack has no ci naming it; add `ci: " + run.block + "` to the stack, or run differently setup ci github, which adds it"
+		out, _, err := runCLI(t, "", "diff", "-f", bare, "--stack", "notes")
+		if !strings.Contains(out, "! stack/notes") || !strings.Contains(out, want) {
+			t.Errorf("%s: diff --stack (%v):\n%s", run.ref, err, out)
+		}
+		out, _, err = runCLI(t, "", "apply", "-f", bare, "--stack", "notes")
+		if err == nil || !strings.Contains(out+err.Error(), want) {
+			t.Errorf("%s: apply --stack (%v):\n%s", run.ref, err, out)
+		}
+		out, _, err = runCLI(t, "", "apply", "-f", bare, "--from", rendered)
+		if err == nil || !strings.Contains(err.Error(), "stack notes cannot be applied from "+rendered+", and nothing was changed: "+want) {
+			t.Errorf("%s: apply --from (%v):\n%s", run.ref, err, out)
+		}
+	}
+	if f.upgrades != 0 || len(f.applied) != 0 {
+		t.Fatalf("a refused run reached the cluster: %v", f.applied)
+	}
+
+	// The whole file: a stack without ci is planned and applied as outside
+	// a run.
+	inGitHubPullRequest(t, "acme/infra", "refs/pull/7/merge", "main")
+	if out := mustCLI(t, "diff", "-f", bare); !strings.Contains(out, "+ stack/notes") || strings.Contains(out, "! stack/notes") {
+		t.Errorf("the whole file's diff in a run:\n%s", out)
+	}
+	inGitHubRun(t, "acme/infra", "refs/heads/main")
+	mustCLI(t, "apply", "-f", bare)
+	if f.upgrades != 1 {
+		t.Errorf("the whole file's apply in a run ran helm %d times", f.upgrades)
+	}
+
+	// A file without stacks, in either shape: diffed on a pull request's
+	// run and applied on a push's, as at a terminal.
+	for _, file := range []struct{ body, diff, applied string }{
+		{firstSetup, "4 to apply.", "Applied 4 change(s)."},
+		{"version: 2\ninstallation: acme\npools:\n  private-c: {adapter: fake, trust: private}\n", "+ pool/private-c", "Applied 1 change(s)."},
+	} {
+		path := setup(t, file.body)
+		inGitHubPullRequest(t, "acme/infra", "refs/pull/7/merge", "main")
+		if out := mustCLI(t, "diff", "-f", path); !strings.Contains(out, file.diff) {
+			t.Errorf("a file without stacks, diffed in a run:\n%s", out)
+		}
+		inGitHubRun(t, "acme/infra", "refs/heads/main")
+		if out := mustCLI(t, "apply", "-f", path); !strings.Contains(out, file.applied) {
+			t.Errorf("a file without stacks, applied in a run:\n%s", out)
+		}
 	}
 }
 

@@ -28,7 +28,7 @@ func TestMain(m *testing.M) {
 	// CI runs these tests in GitHub Actions, whose run would turn on the
 	// guards for a stack's ci (githubRun): a test asks for a run with
 	// inGitHubRun instead.
-	for _, name := range []string{"GITHUB_ACTIONS", "GITHUB_REPOSITORY", "GITHUB_REF", cloudSignInEnv} {
+	for _, name := range []string{"GITHUB_ACTIONS", "GITHUB_REPOSITORY", "GITHUB_REF", "GITHUB_BASE_REF", cloudSignInEnv} {
 		os.Unsetenv(name)
 	}
 	// No test reaches a real registry: images resolve to digests made from

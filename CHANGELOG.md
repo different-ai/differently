@@ -60,8 +60,12 @@ All notable changes are recorded here. The format follows
   those diff reads. A stack uses the updater or CI, not both: the file
   refuses both, `setup ci github` refuses a stack the updater keeps unless
   given `--move`, and `diff` says which deploys each stack on a `deploys:`
-  line. In a GitHub Actions run, only stacks whose `ci` names that
-  repository are touched, and they are applied only from their branch.
+  line. In a GitHub Actions run, `--stack` and `--from` name only a stack
+  whose `ci` names that repository (the refusal gives the `ci` block to
+  add), a stack whose `ci` names another repository is never touched, and
+  apply changes a stack only from its branch. A whole-file `diff` or
+  `apply` there checks only the stacks with `ci`, so a file without stacks
+  is unaffected.
   `differently diff --stack` and `apply --stack` plan or change only the
   named stacks (`--stack` and `--from` are not combined; `--from` keeps the
   same rules in a run). An apply with `--stack` leaves the health job to

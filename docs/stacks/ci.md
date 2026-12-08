@@ -24,6 +24,26 @@ A stack is changed by CI or by the [updater](updates.md), never both.
 [The updater or CI](#the-updater-or-ci) explains how to choose and how to move
 a stack between them.
 
+**In a GitHub Actions run**, Differently names a stack only when the stack's
+`ci` names that run's repository. `diff --stack`, `apply --stack` and
+`apply --from` refuse a stack without `ci`, and the refusal gives the one
+thing to write:
+
+```text
+! stack/notes
+    ci: this is a GitHub Actions run in acme/infra, and the stack has no ci naming it; add `ci: {github: acme/infra}` to the stack, or run differently setup ci github, which adds it
+```
+
+A stack whose `ci` names another repository is never touched, and `apply`
+changes a stack only in a run for its `ci` branch. A run that diffs or
+applies the whole file, as the
+[workflow that deploys Differently](#the-workflow-that-deploys-differently)
+does, checks only the stacks that have `ci`. A stack without `ci`, and a
+file with no stacks, are diffed and applied there as at your terminal. These
+rules stop a run from changing a stack by mistake. What a run can change in
+the cloud is decided by the identity it signs in as
+([signing in](#signing-in)).
+
 ## Set it up
 
 Run this in the repository that holds the setup file:
@@ -371,13 +391,11 @@ stack notes is kept up to date by the updater in its cluster (updates.auto), and
 file. The workflow's first apply removes the updater from the cluster. To go
 back, remove `ci` and turn on `updates.auto`.
 
-In a GitHub Actions run, Differently changes only stacks whose `ci` names
-that run's repository, and applies them only from the branch `ci` names. A
-run in another repository, or for another branch, changes nothing. The same
-holds for `apply --from` a [rendered folder](render.md), which names its one
-stack and cannot be combined with `--stack`. At your
-own terminal, `differently apply` still works for any stack, for example to
-fix something urgently. The next merge applies the file again.
+The rules for a GitHub Actions run, at the top of this page, hold for
+`apply --from` a [rendered folder](render.md) too, which names its one stack
+and cannot be combined with `--stack`. At your own terminal,
+`differently apply` still works for any stack, for example to fix something
+urgently. The next merge applies the file again.
 
 ## The workflow that deploys Differently
 
@@ -415,6 +433,11 @@ in with the same `sign-in` action.
 - **Refusals**: a stack the updater keeps, another repository's stack, a
   `file:` or `secret:` reference, and a run for the wrong repository or
   branch.
+- **A run and a stack without `ci`**, with every variable a run is read
+  from set by the test: `diff --stack`, `apply --stack` and `apply --from`
+  refuse it with the `ci` block for the run's branch (a push's branch, or a
+  pull request's base), while a whole-file `diff` and `apply`, and a file
+  with no stacks in either shape, behave as outside a run.
 - **No secret value** from the environment appears in any file it writes.
   The diff job gets no apply-only secret.
 - **`--create`** against fake `aws`, `gcloud` and `az` CLIs: the commands it

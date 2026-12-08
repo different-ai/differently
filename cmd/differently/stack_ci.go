@@ -87,13 +87,30 @@ func ciApplyProblem(name string, s chart.Stack) string {
 }
 
 // ciNamedProblem is why a GitHub Actions run cannot name a stack (diff and
-// apply --stack, apply --from): it has no ci. A run that applies the whole
-// file, as the Differently deploy workflow does, is not asked this.
+// apply --stack, apply --from): it has no ci. It says the one thing to
+// write. A run that diffs or applies the whole file, as the Differently
+// deploy workflow does, is not asked this: there only a stack with ci is
+// checked, and a file without stacks is as it is outside a run.
 func ciNamedProblem(s chart.Stack) string {
-	if repo, _ := githubRun(); repo != "" && s.CI == nil {
-		return fmt.Sprintf("ci: this is a GitHub Actions run in %s, and the stack has no ci naming it; differently setup ci github adds it", repo)
+	repo, ref := githubRun()
+	if repo == "" || s.CI != nil {
+		return ""
 	}
-	return ""
+	return fmt.Sprintf("ci: this is a GitHub Actions run in %s, and the stack has no ci naming it; add `ci: %s` to the stack, or run differently setup ci github, which adds it", repo, ciBlockFor(repo, ref))
+}
+
+// ciBlockFor is the ci block that names this run's repository and branch:
+// the branch pushed to, or a pull request's base branch. The branch is left
+// out when it is main, ci's default, or when the run says neither.
+func ciBlockFor(repo, ref string) string {
+	branch, ok := strings.CutPrefix(ref, "refs/heads/")
+	if !ok {
+		branch = os.Getenv("GITHUB_BASE_REF")
+	}
+	if branch == "" || branch == chart.DefaultCIBranch {
+		return fmt.Sprintf("{github: %s}", repo)
+	}
+	return fmt.Sprintf("{github: %s, branch: %s}", repo, branch)
 }
 
 // ciApplyProblems is ciApplyProblem for each stack that would change.
