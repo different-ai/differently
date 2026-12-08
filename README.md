@@ -45,7 +45,8 @@ sandbox runs and keeps account of it:
 **Application stacks.** Bring an application's Helm chart, and Differently
 [deploys it](docs/stacks/deploy.md) into your own AWS, Google Cloud or Azure
 account with what it needs: a network, managed Postgres, MySQL or Redis over
-verified TLS, and buckets on AWS and Google Cloud. `differently diff` checks
+verified TLS, and buckets reached over S3 on all three (on Azure through an
+S3 gateway Differently runs beside the stack). `differently diff` checks
 every image by digest and says when a change needs downtime. Stacks run on a
 Kubernetes cluster today; ECS on Fargate, Cloud Run and Container Apps are in
 progress. This half has run on a local cluster, not yet in a real cloud

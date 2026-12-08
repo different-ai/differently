@@ -350,9 +350,11 @@ never learns which cloud it is on.
   on Google Cloud, reached over S3 with an HMAC key, and the stack
   identity: one identity on the cloud that each bucket is granted to,
   federated to the application's service account when the description
-  names one (`serviceAccount.value`). On Azure the managed bucket waits for
-  its S3 gateway, the next change. None of it has run against a real
-  account.
+  names one (`serviceAccount.value`). Pull request 364 adds the bucket on
+  Azure: a storage account that takes no key, served over S3 by Versity
+  Gateway, which Differently runs beside the stack on its cluster, signed
+  in as the stack identity. None of it has run against a real account; the
+  Azure gateway has run against Azurite, the Azure Storage emulator.
 
 ## What Differently takes over
 
@@ -368,7 +370,7 @@ is in the application's chart or in a module the author maintains.
 | Secrets in the cluster | A values file, or a Secret made by hand | One Secret written by apply from references | Pull request 260, checked on kind |
 | Ingress and certificates | A values file per cloud naming that cloud's load balancer and certificate | Traefik as IngressClass `differently` and cert-manager with ClusterIssuer `differently`, the same on every cluster | The cluster side is merged. The chart side, an `ingress` block in `stack.yaml`, is pull request 271. The two were run together on kind on 2026-12-02, by hand, and a certificate was issued and served. **No cloud load balancer and no Let's Encrypt certificate yet.** DNS records stay the customer's. |
 | Pulling a private chart and private images | A pull secret made by hand in each namespace | A registry credential reference in the setup file | Pull request 269: one sign-in for one registry host, as `env:` or `file:` references. Tested against fakes of Helm's sign-in and the cluster; not run against a real private registry. |
-| A bucket | Differs by cloud, and Azure has no S3 protocol | An `objectStorage` need, handed out over S3 on every cloud | The contract is pull request 274; a bucket on AWS, a container and an existing bucket are pull request 280; Cloud Storage and the stack identity are the buckets change. Against fakes. |
+| A bucket | Differs by cloud, and Azure has no S3 protocol | An `objectStorage` need, handed out over S3 on every cloud | The contract is pull request 274; a bucket on AWS, a container and an existing bucket are pull request 280; Cloud Storage and the stack identity are the buckets change; a storage account behind an S3 gateway on Azure is pull request 364. Against fakes, and the gateway against Azurite. |
 | Sizes | Replica counts and instance types per cloud | `profile`, and size classes that map to each cloud's machine types | Cluster sizes merged; stack profiles in pull request 260 |
 | The update order | A runbook | Snapshot, migration hook, then services | Pull requests 260 and 263; the snapshot against fakes only |
 
@@ -686,7 +688,7 @@ cluster, has ever been run.
 | The `objectStorage` need: the contract | Pull request 274, where `apply` refuses the stack | `chart check` with real Helm |
 | The `objectStorage` need: an existing bucket, a container, an S3 bucket on AWS | Pull request 280 | Fakes; the rendered files validated. No bucket created. |
 | The `objectStorage` need: a Cloud Storage bucket on Google Cloud over S3, the stack identity | The buckets change | Fakes, and `chart check` with real Helm; the rendered files validated. No bucket created. |
-| The `objectStorage` need on Azure: Versity Gateway in front of a storage account | Not built; the next change | |
+| The `objectStorage` need on Azure: Versity Gateway in front of a storage account | Pull request 364, on a cluster. Refused from a bootstrap's runner, which may assign no role; Container Apps waits for that platform | Fakes; the rendered files validated; the gateway against Azurite (`make bucket-gateway-check`). No storage account created. |
 | PostgreSQL recipes on AWS, Google Cloud and Azure | Pull request 275 | A fake tool; the rendered files validated. Nothing created. |
 | Redis on Google Cloud and Azure | Not built | |
 | Several Secrets for one chart | Not built. OpenWork's runner and Workbot each read their own. | |
