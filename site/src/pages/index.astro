@@ -212,9 +212,8 @@ const tryIt = `${installCmd}
 differently run -- echo hello
 differently console`;
 const brewCmd = 'brew install different-ai/tap/differently';
-const agentPrompt = `Read ${site}/agents.txt. Install Differently,
-open the local console, and help me try my first sandbox. Then show me what
-else I can do with it.`;
+// One paragraph: the box wraps it, so hard newlines would break lines raggedly.
+const agentPrompt = `Read ${site}/agents.txt. Install Differently, open the local console, and help me try my first sandbox. Then show me what else I can do with it.`;
 
 // Concerns people raise first, answered with where Differently stops. The
 // full list is docs/faq.md; keep these in step with it.
