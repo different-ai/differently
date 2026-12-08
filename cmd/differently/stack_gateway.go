@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/needs"
@@ -23,7 +24,9 @@ import (
 // Secret, <stack>-<need>, as the evaluation profile's containers keep
 // their passwords; apply writes the same key into the application's
 // Secret. A container service runs the gateway as a service of its own
-// from the same needs.Gateway.
+// from the same needs.Gateway. When the application comes to reach a
+// bucket natively, apply deletes the gateway's objects on the cluster once
+// Helm's rollout succeeds (unusedGateways).
 
 // pathWords says how the application reaches a managed bucket on Azure,
 // "" for any other need: native Azure Blob, or the gateway and why.
@@ -167,11 +170,9 @@ const gatewayUser = 65532
 // Service and its Deployment; and apart, so it is applied without being
 // shown, the Secret that keeps its access key's secret half.
 func gatewayObjects(g needs.Gateway, stack, namespace, clientID, secret string) (objects []map[string]any, keep map[string]any) {
-	labels := map[string]any{
-		"app.kubernetes.io/name":       "s3-gateway",
-		"app.kubernetes.io/instance":   g.Name,
-		"app.kubernetes.io/managed-by": "differently",
-		"differently.dev/stack":        stack,
+	labels := map[string]any{}
+	for k, v := range gatewayLabels(stack, g.Name) {
+		labels[k] = v
 	}
 	meta := func() map[string]any {
 		return map[string]any{"name": g.Name, "namespace": namespace, "labels": labels}
@@ -243,4 +244,109 @@ func gatewayObjects(g needs.Gateway, stack, namespace, clientID, secret string) 
 	keep = map[string]any{"apiVersion": "v1", "kind": "Secret", "metadata": meta(), "type": "Opaque",
 		"stringData": map[string]any{"password": secret}}
 	return objects, keep
+}
+
+// gatewayLabels are the labels gatewayObjects puts on each object of the
+// gateway name of stack: what says an object is that gateway's, and what
+// an unused gateway is found by.
+func gatewayLabels(stack, name string) map[string]string {
+	return map[string]string{
+		"app.kubernetes.io/name":       "s3-gateway",
+		"app.kubernetes.io/instance":   name,
+		"app.kubernetes.io/managed-by": "differently",
+		"differently.dev/stack":        stack,
+	}
+}
+
+// gatewayKinds are the kinds of object gatewayObjects makes, as kubectl
+// names them.
+const gatewayKinds = "deployment,service,networkpolicy,serviceaccount,secret"
+
+// unusedGateway is the S3 gateway of a managed bucket on Azure that the
+// application now reaches natively, as it is left in the stack's
+// namespace: objects are those Differently labelled as that gateway's, as
+// kubectl names them (deployment.apps/notes-files).
+type unusedGateway struct {
+	role, name string
+	objects    []string
+}
+
+// unusedGateways are the gateways on the cluster that the stack's buckets
+// no longer use: for each managed bucket on Azure the application now
+// reaches natively, the objects of the gateway it had, found by the name
+// that gateway has and every label gatewayObjects puts on it. An object of
+// that name without those labels is not the gateway's and is left alone,
+// as is a Secret or service account the stack itself uses by that name.
+func (w *stackWork) unusedGateways(ctx context.Context) ([]unusedGateway, error) {
+	if w.needs == nil || !w.onCluster() {
+		return nil, nil
+	}
+	own := map[string]bool{}
+	for _, name := range []string{w.dep.ServiceAccount, w.dep.PullSecret} {
+		own[name] = name != ""
+	}
+	for _, secret := range w.dep.AllSecrets() {
+		own[secret.Name] = true
+	}
+	var out []unusedGateway
+	for _, role := range sortedKeysOf(w.needs.req.Needs) {
+		if path, ok := w.needs.engine.BucketPath(w.needs.req, role); !ok || path.Gateway != nil {
+			continue
+		}
+		name := needs.GatewayAccount(w.needs.req.Stack, role)
+		labels := gatewayLabels(w.name, name)
+		selector := make([]string, 0, len(labels))
+		for _, k := range sortedKeysOf(labels) {
+			selector = append(selector, k+"="+labels[k])
+		}
+		listed, err := toolRun(ctx, "kubectl", "--context", w.kube, "--namespace", w.dep.Namespace,
+			"get", gatewayKinds, "--selector", strings.Join(selector, ","), "-o", "name")
+		if err != nil {
+			return nil, fmt.Errorf("kubectl could not read the S3 gateway %s, which %s no longer uses: %w", name, role, err)
+		}
+		g := unusedGateway{role: role, name: name}
+		for _, object := range strings.Fields(listed) {
+			kind, objectName, _ := strings.Cut(object, "/")
+			if objectName != name || own[name] && (kind == "secret" || kind == "serviceaccount") {
+				continue
+			}
+			g.objects = append(g.objects, object)
+		}
+		if len(g.objects) > 0 {
+			out = append(out, g)
+		}
+	}
+	return out, nil
+}
+
+// unusedGatewayLines say, for diff, which gateways apply deletes and when.
+func (w *stackWork) unusedGatewayLines(ctx context.Context) ([]string, error) {
+	unused, err := w.unusedGateways(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var lines []string
+	for _, g := range unused {
+		lines = append(lines, fmt.Sprintf("gateway %s: no longer used, %s is native Azure Blob; apply deletes %s once Helm's rollout succeeds",
+			g.name, g.role, andList(g.objects)))
+	}
+	return lines, nil
+}
+
+// removeUnusedGateways deletes the gateways the stack's buckets no longer
+// use. Apply calls it once Helm's rollout succeeded, so the services run
+// on the storage account before the gateway they used goes.
+func (w *stackWork) removeUnusedGateways(ctx context.Context, say func(string, ...any)) error {
+	unused, err := w.unusedGateways(ctx)
+	if err != nil {
+		return err
+	}
+	for _, g := range unused {
+		say("Deleting the S3 gateway %s, which %s no longer uses: %s", g.name, g.role, andList(g.objects))
+		args := append([]string{"--context", w.kube, "--namespace", w.dep.Namespace, "delete", "--ignore-not-found"}, g.objects...)
+		if _, err := installExec(ctx, "delete the S3 gateway "+g.name, nil, "kubectl", args...); err != nil {
+			return fmt.Errorf("the services run on the storage account, and deleting the S3 gateway %s that %s no longer uses failed: %w. The next `differently apply` deletes what is left of it", g.name, g.role, err)
+		}
+	}
+	return nil
 }

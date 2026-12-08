@@ -472,6 +472,14 @@ func (clusterPlatform) Diff(ctx context.Context, w *stackWork) ([]string, error)
 		}
 	}
 
+	// A gateway a bucket no longer uses, which apply deletes after the
+	// rollout.
+	unused, err := w.unusedGatewayLines(ctx)
+	if err != nil {
+		return nil, err
+	}
+	needLines = append(needLines, unused...)
+
 	// What is there now: the Helm release, its values and the Secrets.
 	return w.diffInstalled(ctx, w.clusterStack(), needLines)
 }
@@ -1295,6 +1303,11 @@ func (clusterPlatform) Apply(ctx context.Context, w *stackWork) error {
 	if err := (stackRollout{Services: func(ctx context.Context) error {
 		return w.helmUpgrade(ctx, connections, changed, snapshots, say)
 	}}).run(ctx); err != nil {
+		return err
+	}
+	// A gateway a bucket no longer uses goes once the services run without
+	// it.
+	if err := w.removeUnusedGateways(ctx, say); err != nil {
 		return err
 	}
 	// A bucket's old access keys go once the services run with the new one.

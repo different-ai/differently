@@ -629,6 +629,23 @@ bucket behind the gateway, which always works, and `diff` names it:
 gateway: Job check-migrate does not carry the label azure.workload.identity/use: "true", so AKS gives it no token for the stack identity, so Versity Gateway notes-files serves it over S3 to one access key, signed in to the account as the stack identity
 ```
 
+When the pods of an installed stack come to take the identity, the
+bucket's gateway is no longer federated, and `apply` deletes what is left
+of it once Helm's rollout of the native values succeeds, so the services
+run on the storage account before the gateway they used goes. A rollout
+that fails deletes nothing. `diff` names each object first:
+
+```text
+gateway notes-files: no longer used, files is native Azure Blob; apply deletes deployment.apps/notes-files, service/notes-files, networkpolicy.networking.k8s.io/notes-files, serviceaccount/notes-files and secret/notes-files once Helm's rollout succeeds
+```
+
+Only objects with the gateway's name that carry every label Differently
+gave them (`app.kubernetes.io/name: s3-gateway`,
+`app.kubernetes.io/instance`, `app.kubernetes.io/managed-by: differently`
+and `differently.dev/stack`) are deleted. One you took over and relabelled,
+or a Secret or service account the stack itself uses under that name,
+stays.
+
 `diff` names the pod as the chart renders it for its check, with the
 release `check`. It reads the rendered pods only: it cannot see whether
 the application signs in with the identity it is given (Azure's
@@ -1289,7 +1306,6 @@ Service Connect names; give it the application's public address instead.
 | Not built | What happens today |
 |---|---|
 | A second stack with a managed MySQL in one Azure resource group, on a cluster Differently did not create | The zone comes from a cluster `differently cloud apply` created. On another cluster each stack creates the private DNS zone itself, and a resource group holds one, so the second `apply` fails at the zone. |
-| A gateway a bucket no longer uses | When a chart's pods come to take the stack identity on AKS, its bucket's gateway is no longer federated, and its Deployment, Service, service account and Secret stay in the namespace until you delete them ([without a gateway](#a-bucket-on-azure-without-a-gateway)). |
 | A managed bucket on Azure from a bootstrap's runner | Refused: the runner may assign only Key Vault Secrets User, and the bucket gives the stack identity Storage Blob Data Contributor. Apply it as a person. |
 | A managed bucket created on a real account | The AWS, Google Cloud and Azure recipes are tested against fakes and their files pass `validate`; none has created a bucket. Azure's S3 gateway runs against Azurite, and its sign-in as the stack identity has not run on Azure. |
 | The stack identity without a cluster | Made for a stack on ECS, Cloud Run or Container Apps, with the platform's trust and its output, and tested against fakes. ECS names it as every task definition's task role, and Container Apps attaches it to every app and job; attaching it on Cloud Run comes with that platform, which is not built yet. |
