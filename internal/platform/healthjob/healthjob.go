@@ -61,6 +61,10 @@ const (
 // state, in the stack's own prefix.
 func RecordKey(stack string) string { return "stacks/" + stack + "/health.json" }
 
+// UpdatesKey is a stack's update record on a container service, beside its
+// state: what apply and differently update write, and the job only reads.
+func UpdatesKey(stack string) string { return "stacks/" + stack + "/updates.json" }
+
 // releaseRecords are the records each platform's Health reads, beside the
 // stack's state: ECS's and Container Apps' own release records. Cloud Run
 // keeps none that Health reads.
@@ -85,6 +89,11 @@ type Spec struct {
 	// Stacks are the target's stacks on its container service, which the
 	// job watches, sorted by name.
 	Stacks []string
+	// Updates are the stacks, of Stacks and sorted, whose signed feed the
+	// job reads to say an update is ready. It reads each one's update
+	// record for the versions it holds back, and writes nothing but the
+	// health record: it never updates a stack.
+	Updates []string
 	// Image is the image the job runs, fixed by digest: the CLI with its
 	// cloud's CLI.
 	Image string
@@ -131,6 +140,14 @@ func (s Spec) check(render bool) error {
 	for _, st := range s.Stacks {
 		if !nameRE.MatchString(st) {
 			return fmt.Errorf("the health job of target %s: %q is not a stack's name", t.Name, st)
+		}
+	}
+	if !slices.IsSorted(s.Updates) {
+		return errors.New("the health job's stacks with updates are not sorted")
+	}
+	for _, st := range s.Updates {
+		if !slices.Contains(s.Stacks, st) {
+			return fmt.Errorf("the health job of target %s reads the updates of %q, which it does not watch", t.Name, st)
 		}
 	}
 	switch t.Cloud {
@@ -247,9 +264,10 @@ var azureReadActions = []string{
 }
 
 // Rights are the rights the job's identity holds on the target, as this
-// release declares them: to read the platform, and to write each watched
-// stack's health record and nothing else. Every grant names its resource;
-// a stack added to the job is a new grant, which a person approves.
+// release declares them: to read the platform and the update record of
+// each stack whose feed it reads, and to write each watched stack's health
+// record and nothing else. Every grant names its resource; a stack added
+// to the job is a new grant, which a person approves.
 func Rights(s Spec) (rights.Set, error) {
 	if err := s.check(false); err != nil {
 		return rights.Set{}, err
@@ -265,6 +283,9 @@ func Rights(s Spec) (rights.Set, error) {
 			add(rights.Grant{Scope: s.objectARN("stacks/" + st + "/" + record), Actions: []string{"s3:GetObject"}, Why: "reads what apply deployed of stack " + st})
 			add(rights.Grant{Scope: s.objectARN(RecordKey(st)), Actions: []string{"s3:PutObject"}, Why: "writes the health of stack " + st})
 		}
+		for _, st := range s.Updates {
+			add(rights.Grant{Scope: s.objectARN(UpdatesKey(st)), Actions: []string{"s3:GetObject"}, Why: updatesWhy(st)})
+		}
 	case "gcp":
 		add(rights.Grant{Scope: "projects/" + s.Target.Account, Role: "roles/run.viewer", Why: "lists the stacks' Cloud Run services and whether each is ready"})
 		add(rights.Grant{Scope: "projects/" + s.Target.Account + "/locations/" + s.Region + "/jobs/" + s.JobName(), Role: "roles/run.invoker",
@@ -272,11 +293,17 @@ func Rights(s Spec) (rights.Set, error) {
 		for _, st := range s.Stacks {
 			add(rights.Grant{Scope: "gs://" + s.Bucket, Role: "roles/storage.objectUser", Condition: "object " + RecordKey(st), Why: "writes the health of stack " + st})
 		}
+		for _, st := range s.Updates {
+			add(rights.Grant{Scope: "gs://" + s.Bucket, Role: "roles/storage.objectViewer", Condition: "object " + UpdatesKey(st), Why: updatesWhy(st)})
+		}
 	case "azure":
 		add(rights.Grant{Scope: s.group(), Actions: azureReadActions, Why: "reads the stacks' container apps and their revisions, and the state account"})
 		for _, st := range s.Stacks {
 			add(rights.Grant{Scope: s.container(), Role: "Storage Blob Data Reader", Condition: "blob stacks/" + st + "/" + record, Why: "reads what apply deployed of stack " + st})
 			add(rights.Grant{Scope: s.container(), Actions: []string{azureBlobWrite}, Condition: "blob " + RecordKey(st), Why: "writes the health of stack " + st})
+		}
+		for _, st := range s.Updates {
+			add(rights.Grant{Scope: s.container(), Role: "Storage Blob Data Reader", Condition: "blob " + UpdatesKey(st), Why: updatesWhy(st)})
 		}
 	}
 	set = set.Canonical()
@@ -284,6 +311,10 @@ func Rights(s Spec) (rights.Set, error) {
 		return rights.Set{}, err
 	}
 	return set, nil
+}
+
+func updatesWhy(stack string) string {
+	return "reads the versions stack " + stack + " holds back, to say whether an update is ready"
 }
 
 // Render writes the job's configuration, main.tf. backend.hcl is the
@@ -433,7 +464,11 @@ func renderAWS(w *hcl, s Spec, set rights.Set) {
 	w.attr("retention_in_days", 14)
 	w.close()
 	w.blank()
-	w.comment("Out to the AWS APIs only: nothing calls the job.")
+	out, outWhy := "Out to the AWS APIs only: nothing calls the job.", "The AWS APIs over HTTPS"
+	if len(s.Updates) > 0 {
+		out, outWhy = "Out to the AWS APIs, and to the signed update feeds of the stacks with a version range: nothing calls the job.", "The AWS APIs and the stacks' update feeds over HTTPS"
+	}
+	w.comment(out)
 	w.open(`resource "aws_security_group" "health"`)
 	w.attr("name", name)
 	w.attr("description", "The health job of target "+s.Target.Name)
@@ -446,7 +481,7 @@ func renderAWS(w *hcl, s Spec, set rights.Set) {
 	w.attr("ip_protocol", "tcp")
 	w.attr("from_port", 443)
 	w.attr("to_port", 443)
-	w.attr("description", "The AWS APIs over HTTPS")
+	w.attr("description", outWhy)
 	w.close()
 	w.blank()
 	w.open(`resource "aws_ecs_task_definition" "health"`)

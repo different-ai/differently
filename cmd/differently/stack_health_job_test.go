@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"regexp"
 	"slices"
@@ -20,6 +21,7 @@ import (
 	"github.com/different-ai/differently/internal/platform"
 	"github.com/different-ai/differently/internal/platform/healthjob"
 	"github.com/different-ai/differently/internal/rights"
+	"github.com/different-ai/differently/internal/updates"
 	"github.com/different-ai/differently/internal/version"
 )
 
@@ -398,5 +400,149 @@ func TestHealthJobRefusesASetupItCannotRead(t *testing.T) {
 		if !strings.Contains(call, "s3 cp /") {
 			t.Errorf("it ran %s", call)
 		}
+	}
+}
+
+// Only a stack with a version range is given its feed: an update can be
+// ready for no other.
+func TestTheHealthJobReadsTheFeedOfARangedStackOnly(t *testing.T) {
+	ranged := &stackWork{name: "notes", choice: platform.Choice{Platform: platform.ECS}, at: stackPlace{Namespace: "notes"},
+		stack: chart.Stack{Release: testRef, Version: "^1.4.0", Updates: &chart.StackUpdates{Feed: testFeedAddress, Keys: []string{"ed25519:abc"}, Channel: "beta", Auto: true}}}
+	hs := healthStackOf(ranged)
+	if u := hs.Updates; u == nil || u.Range != "^1.4.0" || u.Release != testRef || u.Feed != testFeedAddress || !slices.Equal(u.Keys, []string{"ed25519:abc"}) || u.Channel != "beta" {
+		t.Fatalf("a ranged stack's job setup: %+v", hs.Updates)
+	}
+	exact := *ranged
+	exact.stack.Version = "1.4.2"
+	if hs := healthStackOf(&exact); hs.Updates != nil {
+		t.Errorf("a stack at one version is given a feed: %+v", hs.Updates)
+	}
+}
+
+// For a stack with a version range the job reads its signed feed as
+// differently update does, and says an update is ready in the record it
+// writes: within the range, not held, and only once the feed's signature
+// is checked. It reads the update record and writes nothing but the
+// health record. status and the console say the update is ready and that
+// differently update takes it. A job whose approval lacks the read of the
+// update record refuses before it reads the feed.
+func TestTheHealthJobSaysAnUpdateIsReady(t *testing.T) {
+	needHelm(t)
+	t.Setenv("DIFFERENTLY_HOME", t.TempDir())
+	f := newFakeCluster(t, "differently-prod")
+	f.cloud = awsCloud(false)
+	ecs := newFakePlatform(platform.ECS)
+	withPlatform(t, ecs)
+	p := newPublisher(t, f, testRef)
+	p.release("1.4.2", nil)
+	bucket := withFakeStateBucket(t)
+	file := setup(t, ecsRangedStack("^1.4.0", p.updatesBlock("      runner: external\n")))
+	mustCLI(t, "apply", "-f", file)
+	p.release("1.5.0", nil)
+	p.release("2.0.0", nil)
+
+	job := healthSetup{Format: healthSetupFormat, Installation: "acme", ECSCluster: "acme-prod",
+		Target: healthTarget{Name: "prod", Cloud: "aws", Account: "123456789012", Location: "eu-west-1"},
+		Stacks: []healthStack{{Name: "notes", Platform: platform.ECS, Namespace: "notes",
+			Updates: &healthUpdates{Range: "^1.4.0", Release: testRef, Feed: testFeedAddress, Keys: []string{updates.FormatKey(p.pub)}}}}}
+	approved, err := healthjob.Rights(job.spec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	approved.Release = version.Version
+	job.Approved = approved
+	run := func(s healthSetup) (healthRecord, error) {
+		t.Helper()
+		raw, _ := json.Marshal(s)
+		err := runHealthJob(context.Background(), string(raw))
+		var r healthRecord
+		if _, got := objectEnding(t, bucket.objects, "/stacks/notes/health.json"); got != "" {
+			if jerr := json.Unmarshal([]byte(got), &r); jerr != nil {
+				t.Fatal(jerr)
+			}
+		}
+		return r, err
+	}
+
+	before := maps.Clone(bucket.objects)
+	r, err := run(job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Update == nil || r.Update.Version != "1.5.0" || r.Update.Installed != "1.4.2" || r.Update.Feed != testFeedAddress || r.UpdateProblem != "" {
+		t.Fatalf("the job's record: update %+v, problem %q", r.Update, r.UpdateProblem)
+	}
+	if ecs.stacks["notes"].version != "1.4.2" {
+		t.Fatalf("the job moved the stack to %s", ecs.stacks["notes"].version)
+	}
+	for k, v := range bucket.objects {
+		if !strings.HasSuffix(k, "/stacks/notes/health.json") && before[k] != v {
+			t.Errorf("the job wrote %s", k)
+		}
+	}
+
+	// status and the console say it is ready, and who takes it.
+	out := mustCLI(t, "status", "-f", file)
+	if !strings.Contains(out, "  update ready: 1.5.0 (1.4.2 runs), offered by its signed feed; differently update takes it, and nothing takes it on its own") {
+		t.Errorf("status:\n%s", out)
+	}
+	if out := mustCLI(t, "status", "notes", "-f", file, "-o", "json"); !strings.Contains(out, `"version": "1.5.0"`) {
+		t.Errorf("status as JSON:\n%s", out)
+	}
+	m, err := manifest.Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, at, err := locateStack(context.Background(), m, file, "notes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, update := healthJobLines(context.Background(), file, &at, timeNow()); update == nil || update.Tone != "idle" ||
+		update.Text != "Update ready: 1.5.0 (1.4.2 runs), offered by its signed feed; differently update takes it, and nothing takes it on its own." {
+		t.Errorf("the console's update line: %+v", update)
+	}
+
+	// A held version is not offered.
+	key, _ := objectEnding(t, bucket.objects, "/stacks/notes/updates.json")
+	var st updateStore
+	if err := json.Unmarshal([]byte(bucket.objects[key]), &st); err != nil {
+		t.Fatal(err)
+	}
+	st.Held = []string{"1.5.0"}
+	held, _ := json.Marshal(st)
+	bucket.objects[key] = string(held)
+	if r, err := run(job); err != nil || r.Update != nil || r.UpdateProblem != "" {
+		t.Errorf("a held version: update %+v, problem %q, %v", r.Update, r.UpdateProblem, err)
+	}
+
+	// A feed signed by another key says nothing is ready.
+	other := job
+	pub, _, _ := updates.GenerateKey()
+	other.Stacks = []healthStack{job.Stacks[0]}
+	u := *job.Stacks[0].Updates
+	u.Keys = []string{updates.FormatKey(pub)}
+	other.Stacks[0].Updates = &u
+	r, err = run(other)
+	if err != nil || r.Update != nil || !strings.Contains(r.UpdateProblem, "the update feed "+testFeedAddress) {
+		t.Errorf("a feed signed by another key: update %+v, problem %q, %v", r.Update, r.UpdateProblem, err)
+	}
+	if out := mustCLI(t, "status", "-f", file); !strings.Contains(out, "its update feed could not be read by the health job: the update feed "+testFeedAddress) || strings.Contains(out, "update ready") {
+		t.Errorf("status with a feed it does not trust:\n%s", out)
+	}
+
+	// An approval without the read of the update record stops the job
+	// before it fetches the feed.
+	narrower := job
+	narrower.Approved.Grants = slices.DeleteFunc(slices.Clone(job.Approved.Grants), func(g rights.Grant) bool { return strings.HasSuffix(g.Scope, "/updates.json") })
+	fetched := false
+	oldFetch := feedFetch
+	t.Cleanup(func() { feedFetch = oldFetch })
+	feedFetch = func(ctx context.Context, address string) ([]byte, error) {
+		fetched = true
+		return oldFetch(ctx, address)
+	}
+	r, err = run(narrower)
+	if err == nil || fetched || r.Refused == "" || !strings.Contains(err.Error(), "/stacks/notes/updates.json") {
+		t.Errorf("a job without the approved read ran: fetched %v, %v", fetched, err)
 	}
 }

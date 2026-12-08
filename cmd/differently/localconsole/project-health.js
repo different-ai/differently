@@ -167,6 +167,11 @@ function draw(h, ctx) {
     job.append(status(h.job.tone, h.job.text));
     verdict.append(job);
   }
+  if (h.update) {
+    const update = el("p", "", "hp-read hp-job");
+    update.append(status(h.update.tone, h.update.text));
+    verdict.append(update);
+  }
   parts.push(verdict);
 
   if (h.findings.length > 1) {

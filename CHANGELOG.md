@@ -8,6 +8,18 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- The health job says when an update is ready. For a stack on a container
+  service with a version range it fetches the stack's signed feed, checks
+  the signature, expiry and sequence as `differently update` does, and
+  writes the newest release it may take now (within the range and the
+  channel, not held, its rollout reached) in the stack's health record.
+  `differently status` and the console's Health tab say **update ready:
+  1.5.0 (1.4.2 runs) … differently update takes it, and nothing takes it
+  on its own**. The job has no deploy rights: it reads the stack's update
+  record and never writes it, and that read is one more declared right,
+  which stops the job until a person's `apply` approves it. Checked with
+  the fake container service, a signed feed and a fake state bucket; not
+  run on any cloud.
 - Updates of a stack on a container service. A stack on ECS, Cloud Run or
   Container Apps with a version range is updated by `differently update`,
   or by `differently update --due` with `updates.runner: external`, through

@@ -17,12 +17,14 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/manifest"
 	"github.com/different-ai/differently/internal/needs"
 	"github.com/different-ai/differently/internal/platform"
 	"github.com/different-ai/differently/internal/platform/healthjob"
 	"github.com/different-ai/differently/internal/rights"
 	"github.com/different-ai/differently/internal/tfrun"
+	"github.com/different-ai/differently/internal/updates"
 	"github.com/different-ai/differently/internal/version"
 )
 
@@ -31,7 +33,11 @@ import (
 // healthjob.EveryMinutes it calls each stack platform's Health, as diff and
 // update do, and writes what it read beside each stack's state in the
 // target's bucket. differently status and the local console's project page
-// read it from there. It reports to nothing outside the account.
+// read it from there. For a stack with a version range it also reads the
+// stack's signed update feed, checks it as differently update does, and
+// says in the same record when an update is ready; it never updates a
+// stack, and it reads its update record without writing it. It reports to
+// nothing outside the account.
 //
 // A person's differently apply makes the job and its identity, with the
 // rights this release declares (healthjob.Rights), and records them as
@@ -71,6 +77,21 @@ type healthStack struct {
 	Name      string        `json:"name"`
 	Platform  platform.Name `json:"platform"`
 	Namespace string        `json:"namespace"`
+	// Updates is what the job reads to say an update is ready, from the
+	// setup file: nil when the stack has no version range.
+	Updates *healthUpdates `json:"updates,omitempty"`
+}
+
+// healthUpdates are a ranged stack's range, chart and feed, all public:
+// the feed's address and the publisher's public keys. With no feed or
+// keys here the job trusts those the stack's update record holds, as
+// differently update does.
+type healthUpdates struct {
+	Range   string   `json:"range"`
+	Release string   `json:"release"`
+	Feed    string   `json:"feed,omitempty"`
+	Keys    []string `json:"keys,omitempty"`
+	Channel string   `json:"channel,omitempty"`
 }
 
 // healthApproval is what a person's apply leaves of the job in the
@@ -81,7 +102,9 @@ type healthApproval struct {
 	Image   string   `json:"image"`
 	Stacks  []string `json:"stacks"`
 	// Config is the SHA-256 of the configuration that was applied.
-	Config   string     `json:"config"`
+	Config string `json:"config"`
+	// Updates are the stacks whose signed feed the job reads.
+	Updates  []string   `json:"updates,omitempty"`
 	Approved rights.Set `json:"approved"`
 	At       string     `json:"at"`
 }
@@ -100,6 +123,25 @@ type healthRecord struct {
 	// nothing at all.
 	Problem string `json:"problem,omitempty"`
 	Refused string `json:"refused,omitempty"`
+	// Update is the newest version the stack's signed feed lets it take
+	// now, and UpdateProblem why the feed could not be read. The job only
+	// says so: a person or a runner of theirs takes it with differently
+	// update.
+	Update        *healthUpdate `json:"update,omitempty"`
+	UpdateProblem string        `json:"updateProblem,omitempty"`
+}
+
+// healthUpdate is an update the job found ready.
+type healthUpdate struct {
+	Version   string `json:"version"`
+	Installed string `json:"installed"`
+	Feed      string `json:"feed"`
+}
+
+// words says an update that is ready, and that nothing takes it unless
+// someone runs differently update.
+func (u healthUpdate) words() string {
+	return fmt.Sprintf("update ready: %s (%s runs), offered by its signed feed; differently update takes it, and nothing takes it on its own", u.Version, u.Installed)
 }
 
 func onContainerService(n platform.Name) bool {
@@ -319,9 +361,10 @@ func planHealthJob(ctx context.Context, m *manifest.Manifest, file, target strin
 	if !had {
 		item.Action = actCreate
 		item.Details = append(item.Details,
-			fmt.Sprintf("%s, every %d minutes, reads the health of %s on %s and writes it beside each stack's state (%s); it calls nothing outside the account",
-				what, healthjob.EveryMinutes, stackList(now.Stacks), service, job.objects.address("stacks/STACK/health.json")),
-			fmt.Sprintf("it runs %s as an identity of its own, which may only:", now.Image))
+			fmt.Sprintf("%s, every %d minutes, reads the health of %s on %s and writes it beside each stack's state (%s)",
+				what, healthjob.EveryMinutes, stackList(now.Stacks), service, job.objects.address("stacks/STACK/health.json")))
+		item.Details = append(item.Details, job.feedWords()...)
+		item.Details = append(item.Details, fmt.Sprintf("it runs %s as an identity of its own, which may only:", now.Image))
 		for _, g := range now.Approved.Grants {
 			item.Details = append(item.Details, "  "+g.Words())
 		}
@@ -339,6 +382,9 @@ func planHealthJob(ctx context.Context, m *manifest.Manifest, file, target strin
 		}
 		if !slices.Equal(was.Stacks, now.Stacks) {
 			item.Details = append(item.Details, fmt.Sprintf("watches %s (was %s)", stackList(now.Stacks), stackList(was.Stacks)))
+		}
+		if !slices.Equal(was.Updates, now.Updates) {
+			item.Details = append(item.Details, job.feedWords()...)
 		}
 		if was.Image != now.Image {
 			item.Details = append(item.Details, fmt.Sprintf("runs Differently %s, %s (was %s)", now.Release, now.Image, orNothingWords(was.Image)))
@@ -391,7 +437,11 @@ func readHealthJobWork(ctx context.Context, m *manifest.Manifest, file, target s
 		if w.choice.Platform != platform.Service(t.Cloud) {
 			return nil, fmt.Errorf("health job: stack %s runs on %s, and target %s is on %s", w.name, w.choice.Platform.Title(), t.Name, t.Cloud)
 		}
-		job.setup.Stacks = append(job.setup.Stacks, healthStack{Name: w.name, Platform: w.choice.Platform, Namespace: w.at.Namespace})
+		hs := healthStackOf(w)
+		if hs.Updates != nil {
+			spec.Updates = append(spec.Updates, w.name)
+		}
+		job.setup.Stacks = append(job.setup.Stacks, hs)
 		spec.Stacks = append(spec.Stacks, w.name)
 	}
 	at := ws[0].at
@@ -436,8 +486,44 @@ func readHealthJobWork(ctx context.Context, m *manifest.Manifest, file, target s
 	}
 	job.files = map[string][]byte{tfrun.MainFile: main, tfrun.BackendFile: backend}
 	sum := sha256.Sum256(main)
-	job.approval = healthApproval{Release: version.Version, Image: image, Stacks: spec.Stacks, Config: "sha256:" + hex.EncodeToString(sum[:]), Approved: approved}
+	job.approval = healthApproval{Release: version.Version, Image: image, Stacks: spec.Stacks, Updates: spec.Updates, Config: "sha256:" + hex.EncodeToString(sum[:]), Approved: approved}
 	return job, nil
+}
+
+// healthStackOf is a stack as the job is given it: with its range and
+// feed when it has a version range, the only stacks an update can be
+// ready for.
+func healthStackOf(w *stackWork) healthStack {
+	hs := healthStack{Name: w.name, Platform: w.choice.Platform, Namespace: w.at.Namespace}
+	if chart.IsRange(w.stack.Version) {
+		hs.Updates = &healthUpdates{Range: w.stack.Version, Release: w.stack.Release}
+		if u := w.stack.Updates; u != nil {
+			hs.Updates.Feed, hs.Updates.Keys, hs.Updates.Channel = u.Feed, u.Keys, u.Channel
+		}
+	}
+	return hs
+}
+
+// feedWords say what the job reads outside the account: the signed feed
+// of each stack with a version range, and that it only says what is ready.
+func (j *healthJobWork) feedWords() []string {
+	if len(j.spec.Updates) == 0 {
+		return []string{"it calls nothing outside the account"}
+	}
+	var feeds []string
+	for _, st := range j.setup.Stacks {
+		if u := st.Updates; u != nil {
+			feed := u.Feed
+			if feed == "" {
+				feed = "the feed its chart names"
+			}
+			feeds = append(feeds, st.Name+": "+feed)
+		}
+	}
+	return []string{
+		fmt.Sprintf("for %s it also reads the signed update feed (%s), checks it as differently update does, and says when an update is ready; it never updates a stack, and calls nothing else outside the account",
+			stackList(j.spec.Updates), strings.Join(feeds, "; ")),
+	}
 }
 
 // apply makes the job as diff showed it, then records what was approved.
@@ -502,8 +588,12 @@ func (s healthSetup) spec() healthjob.Spec {
 		Target: healthjob.Target{Name: s.Target.Name, Cloud: s.Target.Cloud, Account: s.Target.Account, Location: s.Target.Location, ResourceGroup: s.Target.ResourceGroup, Tenant: s.Target.Tenant}}
 	for _, st := range s.Stacks {
 		spec.Stacks = append(spec.Stacks, st.Name)
+		if st.Updates != nil {
+			spec.Updates = append(spec.Updates, st.Name)
+		}
 	}
 	sort.Strings(spec.Stacks)
+	sort.Strings(spec.Updates)
 	return spec
 }
 
@@ -604,6 +694,9 @@ func runHealthJob(ctx context.Context, raw string) error {
 			if h, err = p.Health(ctx, at); err == nil {
 				r.Services = h.Services
 			}
+			if st.Updates != nil {
+				r.Update, r.UpdateProblem = s.updateReady(ctx, objects, p, at, st)
+			}
 		}
 		if err != nil {
 			r.Problem = firstLine(err.Error())
@@ -613,11 +706,65 @@ func runHealthJob(ctx context.Context, raw string) error {
 			failed = append(failed, st.Name+": "+err.Error())
 		}
 		fmt.Fprintf(os.Stdout, "%s: %s\n", st.Name, healthWords(r))
+		if r.Update != nil {
+			fmt.Fprintf(os.Stdout, "%s: %s\n", st.Name, r.Update.words())
+		}
+		if r.UpdateProblem != "" {
+			fmt.Fprintf(os.Stdout, "%s: its update feed could not be read: %s\n", st.Name, r.UpdateProblem)
+		}
 	}
 	if len(failed) > 0 {
 		return fmt.Errorf("the health of %s", strings.Join(failed, "; "))
 	}
 	return nil
+}
+
+// updateReady is the newest version a ranged stack's signed feed lets it
+// take now, chosen as differently update chooses: the feed's signature,
+// expiry and sequence checked before anything else, then within the range
+// and the channel, newer than the version installed, not held, and where
+// the release's rollout has reached this installation. It reads the
+// stack's update record, never writes it, and fetches no chart: the
+// chart's digest and its own update rules are checked by the update.
+func (s healthSetup) updateReady(ctx context.Context, objects stateObjects, p stackPlatform, at stackPlace, st healthStack) (*healthUpdate, string) {
+	u := st.Updates
+	r, err := chart.ParseRange(u.Range)
+	if err != nil {
+		return nil, firstLine(err.Error())
+	}
+	rec := updateRecord{stack: st.Name, objects: &objects}
+	store, err := rec.read(ctx)
+	if err != nil {
+		return nil, firstLine(err.Error())
+	}
+	if store == nil {
+		store = &updateStore{}
+	}
+	stack := chart.Stack{Release: u.Release, Version: u.Range, Updates: &chart.StackUpdates{Feed: u.Feed, Keys: u.Keys, Channel: u.Channel}}
+	feed, err := readFeed(ctx, stack, store)
+	if err != nil {
+		return nil, firstLine(err.Error())
+	}
+	if feed == nil {
+		return nil, "" // it trusts no feed: nothing proves a version is the publisher's
+	}
+	installed, err := p.Installed(ctx, at, "")
+	if err != nil {
+		return nil, firstLine(err.Error())
+	}
+	if installed == nil || installed.version == "" {
+		return nil, ""
+	}
+	seed, err := rec.seed(ctx)
+	if err != nil {
+		return nil, firstLine(err.Error())
+	}
+	take, _ := feed.Candidates(updates.Want{Range: r, Channel: u.Channel, Installed: installed.version, Held: setOf(store.Held), Seed: seed})
+	if len(take) == 0 {
+		return nil, ""
+	}
+	address, _, _ := trustOf(stack, store)
+	return &healthUpdate{Version: strings.TrimPrefix(take[0].Version, "v"), Installed: installed.version, Feed: address}, ""
 }
 
 // healthWords is a record's health in a few words.
