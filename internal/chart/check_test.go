@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/different-ai/differently/internal/platform"
 )
 
 // fakeChart stands for a Helm chart: render prints what its templates would
@@ -430,5 +432,152 @@ func TestTheIngressTakesTheClustersClassAndCertificate(t *testing.T) {
 				t.Errorf("met %v, item 6: %s", r.Met, got)
 			}
 		})
+	}
+}
+
+// A part that a platform cannot run keeps from it the stacks that turn the
+// part on, and no other: a check made for a stack also renders the chart
+// with that stack's profile and parts, and StackFit answers for that
+// render alone. The chart's own fit, over every render, still names it.
+func TestAStackIsJudgedByItsOwnProfileAndParts(t *testing.T) {
+	if _, err := exec.LookPath("helm"); err != nil {
+		if os.Getenv("DIFFERENTLY_TEST_HELM_REQUIRED") != "" {
+			t.Fatal("helm is required and not installed")
+		}
+		t.Skip("helm is not installed")
+	}
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS("../../examples/stacks/notes")); err != nil {
+		t.Fatal(err)
+	}
+	// A second part, "disk": a Deployment that must stop before its next
+	// version starts and keeps its files on a volume, which Cloud Run and
+	// Container Apps refuse and ECS keeps.
+	add := func(name, text string) {
+		t.Helper()
+		f, err := os.OpenFile(filepath.Join(dir, name), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if _, err := f.WriteString(text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("values.yaml", "\ndisk:\n  enabled: false\n")
+	description, err := os.ReadFile(filepath.Join(dir, "stack.yaml"))
+	if err != nil || !strings.Contains(string(description), "\nparts:\n") {
+		t.Fatalf("the example's description has no parts: %v", err)
+	}
+	withDisk := strings.Replace(string(description), "\nparts:\n", "\nparts:\n  disk:\n    description: Keeps files on a disk.\n    values:\n      disk.enabled: true\n", 1)
+	if err := os.WriteFile(filepath.Join(dir, "stack.yaml"), []byte(withDisk), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	add("templates/disk.yaml", `{{- if .Values.disk.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "notes.name" . }}-disk
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 1Gi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "notes.name" . }}-disk
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/component: disk}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/component: disk}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: disk
+          image: {{ include "notes.image" . | quote }}
+          args: [disk]
+          readinessProbe:
+            httpGet: {path: /ready, port: 8082}
+          volumeMounts:
+            - {name: files, mountPath: /files}
+      volumes:
+        - name: files
+          persistentVolumeClaim: {claimName: {{ include "notes.name" . }}-disk}
+{{- end }}
+`)
+	check := func(on *Selection) *Report {
+		t.Helper()
+		r, err := Check(context.Background(), Options{Dir: dir, Render: Helm, Stack: on})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !r.Met {
+			t.Fatalf("the chart does not meet the contract: %+v", r.Items)
+		}
+		return r
+	}
+	const why = "Deployment check-disk: says strategy: Recreate and mounts PersistentVolumeClaim check-disk"
+
+	// The chart, checked for no stack: refused where the part is, by name.
+	r := check(nil)
+	if len(r.Renders) != 6 || r.StackRender != "" {
+		t.Fatalf("renders %v, the stack's %q", r.Renders, r.StackRender)
+	}
+	for _, n := range []platform.Name{platform.CloudRun, platform.ContainerApps} {
+		fit := r.StackFit(n)
+		if fit.Runs || len(fit.Reasons) != 1 || !strings.HasPrefix(fit.Reasons[0], why) || !strings.Contains(fit.Reasons[0], "and parts disk, runner") {
+			t.Errorf("%s, for the chart: %+v", n, fit)
+		}
+	}
+	if fit := r.Fit(platform.ECS); !fit.Runs {
+		t.Errorf("ECS refuses the chart: %v", fit.Reasons)
+	}
+
+	for _, c := range []struct {
+		on     Selection
+		render string
+		// renders is how many times the chart is rendered: one more when
+		// the stack's parts are neither none nor all.
+		renders int
+		refused bool
+	}{
+		{Selection{Profile: "small"}, "profile small", 6, false},
+		{Selection{Profile: "small", Parts: []string{"runner"}}, "profile small and parts runner", 7, false},
+		{Selection{Profile: "small", Parts: []string{"disk"}}, "profile small and parts disk", 7, true},
+		{Selection{Profile: "production", Parts: []string{"runner", "disk"}}, "profile production and parts disk, runner", 6, true},
+	} {
+		r := check(&c.on)
+		if r.StackRender != c.render || len(r.Renders) != c.renders {
+			t.Errorf("%+v: the stack's render is %q among %d, want %q among %d", c.on, r.StackRender, len(r.Renders), c.render, c.renders)
+			continue
+		}
+		for _, n := range []platform.Name{platform.CloudRun, platform.ContainerApps} {
+			fit := r.StackFit(n)
+			if fit.Runs == c.refused || (c.refused && (len(fit.Reasons) != 1 || !strings.HasPrefix(fit.Reasons[0], why))) {
+				t.Errorf("%+v on %s: %+v", c.on, n, fit)
+			}
+			// The chart as a whole is still refused there.
+			if r.Fit(n).Runs {
+				t.Errorf("%+v: the chart's own fit on %s lost the part's refusal", c.on, n)
+			}
+		}
+		if fit := r.StackFit(platform.ECS); !fit.Runs {
+			t.Errorf("%+v on ECS: %v", c.on, fit.Reasons)
+		}
+	}
+
+	// A profile or a part the description does not have: Plan refuses the
+	// stack; until then it is judged as the chart is.
+	for _, on := range []Selection{{Profile: "huge"}, {Profile: "small", Parts: []string{"nope"}}} {
+		if r := check(&on); r.StackRender != "" || r.StackFit(platform.CloudRun).Runs {
+			t.Errorf("%+v: judged by %q", on, r.StackRender)
+		}
 	}
 }

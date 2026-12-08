@@ -1009,3 +1009,104 @@ func TestCloudRunASecretChangeAloneMakesANewRevision(t *testing.T) {
 		t.Error("a service or job reads the latest version, which a running revision never reads again")
 	}
 }
+
+// notesWithADiskPart is the example chart with one more part, "disk": a
+// Deployment that says strategy: Recreate and keeps its files on a volume,
+// which Cloud Run and Container Apps refuse.
+func notesWithADiskPart(t *testing.T) string {
+	t.Helper()
+	dir := notesChart(t)
+	write := func(name string, change func(string) string) {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		b, _ := os.ReadFile(path)
+		out := change(string(b))
+		if out == string(b) {
+			t.Fatalf("%s of the example chart is no longer what this test expects", name)
+		}
+		if err := os.WriteFile(path, []byte(out), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("values.yaml", func(s string) string { return s + "\ndisk:\n  enabled: false\n" })
+	write("stack.yaml", func(s string) string {
+		return strings.Replace(s, "\nparts:\n", "\nparts:\n  disk:\n    description: Keeps files on a disk.\n    values:\n      disk.enabled: true\n", 1)
+	})
+	write("templates/disk.yaml", func(string) string {
+		return `{{- if .Values.disk.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "notes.name" . }}-disk
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 1Gi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "notes.name" . }}-disk
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/component: disk}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/component: disk}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: disk
+          image: {{ include "notes.image" . | quote }}
+          args: [disk]
+          readinessProbe:
+            httpGet: {path: /ready, port: 8082}
+          volumeMounts:
+            - {name: files, mountPath: /files}
+      volumes:
+        - name: files
+          persistentVolumeClaim: {claimName: {{ include "notes.name" . }}-disk}
+{{- end }}
+`
+	})
+	return dir
+}
+
+// A part Cloud Run cannot run keeps from it the stacks that turn the part
+// on, and no other: a stack is judged with its own profile and parts, not
+// with every part its chart has.
+func TestCloudRunJudgesAStackByItsOwnParts(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	newFakeCluster(t)
+	g := newFakeGoogle(t)
+	t.Setenv("NOTES_DATABASE_URL", "mysql://notes:hunter2-secret@db.acme.internal:3306/notes")
+	chartDir := notesWithADiskPart(t)
+
+	// Without the part the stack is planned and deployed.
+	file := setup(t, cloudRunFile(chartDir))
+	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out, "+ stack/notes") || !strings.Contains(out, "runs on: cloud-run (runsOn)") {
+		t.Fatalf("the stack without the part is not planned on Cloud Run:\n%s", out)
+	}
+	mustCLI(t, "apply", "-f", file)
+
+	// With it the stack is refused, by the part's reason.
+	steps := len(g.steps)
+	withPart := setup(t, cloudRunFile(chartDir)+"    parts: [disk]\n")
+	out, _, err := runCLI(t, "", "apply", "-f", withPart)
+	for _, want := range []string{
+		"with this stack's profile and parts, cannot run on Google Cloud Run (runsOn), so this stack cannot run there:",
+		"- Deployment check-disk: says strategy: Recreate and mounts PersistentVolumeClaim check-disk, so its pods must stop before the new ones start; Cloud Run starts the new revision while the old one runs, and both would write the volume",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the refusal lacks %q:\n%s", want, out)
+		}
+	}
+	if err == nil || len(g.steps) != steps {
+		t.Errorf("a stack with the part was applied: %v, %v", err, g.steps[steps:])
+	}
+}

@@ -297,8 +297,8 @@ func readStackAt(ctx context.Context, m *manifest.Manifest, file, name string, s
 		return nil, nil, err
 	}
 	w.platform, w.choice, w.srv = p, choice, srv
-	if fit := w.report.Fit(p.Name()); p.Name() != platform.Cluster && !fit.Runs {
-		lines := []string{fmt.Sprintf("the chart %s %s cannot run on %s (%s), so this stack cannot run there:", w.chartName, w.chartVersion, p.Name().Title(), choice.Why)}
+	if fit := w.report.StackFit(p.Name()); p.Name() != platform.Cluster && !fit.Runs {
+		lines := []string{fmt.Sprintf("the chart %s %s, with this stack's profile and parts, cannot run on %s (%s), so this stack cannot run there:", w.chartName, w.chartVersion, p.Name().Title(), choice.Why)}
 		for _, why := range fit.Reasons {
 			lines = append(lines, "- "+why)
 		}
@@ -402,7 +402,10 @@ func readStackChart(ctx context.Context, m *manifest.Manifest, file, name string
 	if s.Description != "" {
 		description = beside(root, s.Description)
 	}
-	report, err := chartCheck(ctx, chart.Options{Dir: w.chartDir, Description: description, Render: chartRender})
+	// Checked for this stack: where it can run is judged with its own
+	// profile and parts, not with every part the chart has.
+	report, err := chartCheck(ctx, chart.Options{Dir: w.chartDir, Description: description, Render: chartRender,
+		Stack: &chart.Selection{Profile: s.Profile, Parts: s.Parts}})
 	if err != nil {
 		return nil, err
 	}

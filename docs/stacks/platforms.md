@@ -74,10 +74,11 @@ stacks:
 1. The stack names a kubectl `context`: `cluster`.
 2. The installation runs OpenSandbox (`runtime.opensandbox`), so every
    target has a cluster: `cluster`.
-3. Another stack on the same target says `runsOn: cluster`, or its chart
-   can only run on Kubernetes, or the target already has a cluster:
-   `cluster`. A cluster stays until a person removes it, so its stacks stay
-   on it unless their `runsOn` says otherwise.
+3. Another stack on the same target says `runsOn: cluster`, or its chart,
+   with that stack's profile and parts, can only run on Kubernetes, or the
+   target already has a cluster: `cluster`. A cluster stays until a person
+   removes it, so its stacks stay on it unless their `runsOn` says
+   otherwise.
 4. Otherwise the target's cloud's container service.
 
 A target gets a cluster from `differently cloud apply` only when rule 1, 2
@@ -105,6 +106,17 @@ run there and why not. A chart that uses only the objects below runs on
 every platform. OpenWork's chart, at every part, renders only these: four
 Deployments, four Services, two Ingresses, three CronJobs, the migration
 Job, a ConfigMap, the stack's Secret and one PersistentVolumeClaim.
+
+`chart check` answers for the chart with every part on. A stack is judged
+with its own profile and parts: a part that only some platforms can run
+keeps from the others the stacks that turn it on, and no other stack.
+OpenWork's runner part is one. Its Deployment says `strategy: Recreate` and
+keeps the runner's conversations on a volume, so a stack with the runner,
+or with Workbot or its computers, which need it, runs on a cluster or on
+ECS, where every change to it is downtime a person accepts, and is refused
+on Cloud Run and Container Apps, which start a new revision beside the old
+one. With every other part OpenWork runs on all four. The tests pin this
+against the published chart where Helm can pull it.
 
 | In the rendered chart | ECS on Fargate | Cloud Run | Container Apps |
 |---|---|---|---|
