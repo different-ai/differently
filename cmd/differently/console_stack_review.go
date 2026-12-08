@@ -119,7 +119,11 @@ func reviewOf(item *planned) *consoleStackReview {
 
 	// Where it runs: the project page's words for the same rules.
 	ro := runsOnOf(w.choice, manifest.PlatformStack(w.m, w.stack), platformBuilt)
-	r.Answer = append(r.Answer, consoleReviewLine{ID: "runs", Title: "Where it runs", Text: ro.Title, Why: ro.Why})
+	runs := consoleReviewLine{ID: "runs", Title: "Where it runs", Text: ro.Title, Why: ro.Why}
+	if joins := joinsWords(w.m, w.stack, w.choice.Platform); joins != "" && !ro.Refused {
+		runs.Text += ", " + joins
+	}
+	r.Answer = append(r.Answer, runs)
 
 	// What it creates or changes, and whether any of it is risky.
 	irreversible := 0

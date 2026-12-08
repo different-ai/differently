@@ -617,7 +617,9 @@ export function runsOnLine(r) {
     box.classList.add("pp-runs-on-refused");
     head.append(el("strong", r.title), el("span", " · " + r.why));
   } else {
-    head.append(el("span", "Runs on ", "pp-runs-on-label"), el("strong", r.title), el("span", " · " + r.why));
+    head.append(el("span", "Runs on ", "pp-runs-on-label"), el("strong", r.title));
+    if (r.joins) head.append(el("span", ", " + r.joins));
+    head.append(el("span", " · " + r.why));
   }
   const more = el("details", "");
   more.append(el("summary", r.refused ? "As differently apply says it" : "As differently diff says it"), el("code", r.refused ? r.refusal : r.line));

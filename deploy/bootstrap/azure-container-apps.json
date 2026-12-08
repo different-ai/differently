@@ -2,7 +2,7 @@
   "$schema": "https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentTemplate.json#",
   "contentVersion": "1.0.0.0",
   "metadata": {
-    "description": "Differently bootstrap for one Azure target with no cluster, whose stacks run on Container Apps: its resource group and state account, a runner identity limited to the resource group that may assign no role, and a Container Apps job, as that identity, that runs differently cloud apply for the target's network and state and differently apply for its stacks. See docs/architecture/install-from-a-browser.md in the Differently repository."
+    "description": "Differently bootstrap for one Azure target with no cluster, whose stacks run on Container Apps: its resource group and state account, a runner identity limited to the resource group that may assign only Key Vault Secrets User there, to service principals other than itself, and a Container Apps job, as that identity, that runs differently cloud apply for the target's network and state and differently apply for its stacks. See docs/architecture/install-from-a-browser.md in the Differently repository."
   },
   "outputs": {
     "job": {
@@ -109,10 +109,12 @@
                       "Microsoft.Cache/register/action",
                       "Microsoft.DBforMySQL/register/action",
                       "Microsoft.DBforPostgreSQL/register/action",
+                      "Microsoft.Insights/register/action",
                       "Microsoft.KeyVault/register/action",
                       "Microsoft.ManagedIdentity/register/action",
                       "Microsoft.Network/register/action",
                       "Microsoft.OperationalInsights/register/action",
+                      "Microsoft.RecoveryServices/register/action",
                       "Microsoft.Resources/subscriptions/providers/read",
                       "Microsoft.Storage/register/action"
                     ],
@@ -141,6 +143,7 @@
                       "Microsoft.Cache/*",
                       "Microsoft.DBforMySQL/*",
                       "Microsoft.DBforPostgreSQL/*",
+                      "Microsoft.Insights/diagnosticSettings/*",
                       "Microsoft.KeyVault/*",
                       "Microsoft.ManagedIdentity/userAssignedIdentities/assign/action",
                       "Microsoft.ManagedIdentity/userAssignedIdentities/delete",
@@ -148,10 +151,14 @@
                       "Microsoft.ManagedIdentity/userAssignedIdentities/write",
                       "Microsoft.Network/*",
                       "Microsoft.OperationalInsights/*",
+                      "Microsoft.RecoveryServices/*",
                       "Microsoft.Resources/deployments/read",
                       "Microsoft.Resources/subscriptions/resourceGroups/read",
                       "Microsoft.Resources/subscriptions/resourceGroups/resources/read",
-                      "Microsoft.Storage/storageAccounts/read"
+                      "Microsoft.Storage/storageAccounts/fileServices/*",
+                      "Microsoft.Storage/storageAccounts/listKeys/action",
+                      "Microsoft.Storage/storageAccounts/read",
+                      "Microsoft.Storage/storageAccounts/write"
                     ],
                     "notActions": []
                   }
@@ -302,7 +309,7 @@
               ],
               "name": "[guid(resourceGroup().id, parameters('identity'), 'runner')]",
               "properties": {
-                "description": "Differently's runner: creates the stacks' Container Apps, their identities and logs, and what the needs' recipes create, in the target's resource group.",
+                "description": "Differently's runner: creates the stacks' Container Apps, their identities, logs, file shares and backups, and what the needs' recipes create, in the target's resource group.",
                 "principalId": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identity')), '2023-01-31').principalId]",
                 "principalType": "ServicePrincipal",
                 "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', guid(subscription().id, 'differently-runner-container-apps'))]"
@@ -320,6 +327,22 @@
                 "principalId": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identity')), '2023-01-31').principalId]",
                 "principalType": "ServicePrincipal",
                 "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'b86a8fe4-44ce-4948-aee5-eccb2c155cd7')]"
+              },
+              "type": "Microsoft.Authorization/roleAssignments"
+            },
+            {
+              "apiVersion": "2022-04-01",
+              "dependsOn": [
+                "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identity'))]"
+              ],
+              "name": "[guid(resourceGroup().id, parameters('identity'), 'role-based-access-control-administrator')]",
+              "properties": {
+                "condition": "[concat('((!(ActionMatches{''Microsoft.Authorization/roleAssignments/write''})) OR (@Request[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {4633458b-17de-408a-b874-0445c86b69e6} AND @Request[Microsoft.Authorization/roleAssignments:PrincipalType] ForAnyOfAnyValues:StringEqualsIgnoreCase {''ServicePrincipal''} AND @Request[Microsoft.Authorization/roleAssignments:PrincipalId] ForAnyOfAllValues:GuidNotEquals {', reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identity')), '2023-01-31').principalId, '})) AND ((!(ActionMatches{''Microsoft.Authorization/roleAssignments/delete''})) OR (@Resource[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {4633458b-17de-408a-b874-0445c86b69e6} AND @Resource[Microsoft.Authorization/roleAssignments:PrincipalType] ForAnyOfAnyValues:StringEqualsIgnoreCase {''ServicePrincipal''} AND @Resource[Microsoft.Authorization/roleAssignments:PrincipalId] ForAnyOfAllValues:GuidNotEquals {', reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identity')), '2023-01-31').principalId, '}))')]",
+                "conditionVersion": "2.0",
+                "description": "Differently's runner may assign only Key Vault Secrets User, to service principals other than itself: it gives Key Vault Secrets User on the vaults in the target's group; the recipe assigns it to each stack's identity on its own vault.",
+                "principalId": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identity')), '2023-01-31').principalId]",
+                "principalType": "ServicePrincipal",
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'f58310d9-a9f6-439a-9e8d-f62e7b41a168')]"
               },
               "type": "Microsoft.Authorization/roleAssignments"
             },
@@ -747,6 +770,7 @@
             "Microsoft.Cache/*",
             "Microsoft.DBforMySQL/*",
             "Microsoft.DBforPostgreSQL/*",
+            "Microsoft.Insights/diagnosticSettings/*",
             "Microsoft.KeyVault/*",
             "Microsoft.ManagedIdentity/userAssignedIdentities/assign/action",
             "Microsoft.ManagedIdentity/userAssignedIdentities/delete",
@@ -754,18 +778,30 @@
             "Microsoft.ManagedIdentity/userAssignedIdentities/write",
             "Microsoft.Network/*",
             "Microsoft.OperationalInsights/*",
+            "Microsoft.RecoveryServices/*",
             "Microsoft.Resources/deployments/read",
             "Microsoft.Resources/subscriptions/resourceGroups/read",
             "Microsoft.Resources/subscriptions/resourceGroups/resources/read",
-            "Microsoft.Storage/storageAccounts/read"
+            "Microsoft.Storage/storageAccounts/fileServices/*",
+            "Microsoft.Storage/storageAccounts/listKeys/action",
+            "Microsoft.Storage/storageAccounts/read",
+            "Microsoft.Storage/storageAccounts/write"
           ],
           "scope": "resourceGroup",
-          "why": "creates the stacks' Container Apps, their identities and logs, and what the needs' recipes create, in the target's resource group"
+          "why": "creates the stacks' Container Apps, their identities, logs, file shares and backups, and what the needs' recipes create, in the target's resource group"
         },
         {
           "role": "Key Vault Secrets Officer",
           "scope": "resourceGroup",
           "why": "writes the passwords the needs' recipes generate into the Key Vaults they create there"
+        },
+        {
+          "assigns": [
+            "Key Vault Secrets User"
+          ],
+          "role": "Role Based Access Control Administrator",
+          "scope": "resourceGroup",
+          "why": "gives Key Vault Secrets User on the vaults in the target's group; the recipe assigns it to each stack's identity on its own vault"
         },
         {
           "role": "Storage Blob Data Contributor",
@@ -778,10 +814,12 @@
             "Microsoft.Cache/register/action",
             "Microsoft.DBforMySQL/register/action",
             "Microsoft.DBforPostgreSQL/register/action",
+            "Microsoft.Insights/register/action",
             "Microsoft.KeyVault/register/action",
             "Microsoft.ManagedIdentity/register/action",
             "Microsoft.Network/register/action",
             "Microsoft.OperationalInsights/register/action",
+            "Microsoft.RecoveryServices/register/action",
             "Microsoft.Resources/subscriptions/providers/read",
             "Microsoft.Storage/register/action"
           ],

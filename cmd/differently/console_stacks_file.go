@@ -15,6 +15,7 @@ import (
 
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/manifest"
+	"github.com/different-ai/differently/internal/platform"
 	"github.com/different-ai/differently/internal/store/lockfile"
 )
 
@@ -53,6 +54,18 @@ type consoleStackEntry struct {
 	Stack chart.Stack
 	// Problem says why the entry could not be read.
 	Problem string
+	// On is the platform its needs are planned for: where the rules run
+	// it, once this build can deploy it there. "" plans them for a
+	// cluster, as when where it runs is not known (on).
+	On platform.Name
+}
+
+// on is the platform the planner is given for the entry.
+func (e consoleStackEntry) on() platform.Name {
+	if e.On == "" {
+		return platform.Cluster
+	}
+	return e.On
 }
 
 // consoleStackNeed is what the file says about one need: nothing (the

@@ -168,10 +168,11 @@ func TestRunsOnIsWrittenOnlyWhereThisBuildCanRunIt(t *testing.T) {
 	if l := setupLine(t, st.Stacks[0], "runs"); l.Text != "On Amazon ECS on AWS Fargate in us-east-1, in target aws-prod" || st.Stacks[0].Setup.Cluster {
 		t.Errorf("runs on ECS = %+v", l)
 	}
-	for _, l := range st.Stacks[0].Setup.Lines {
-		if l.ID == "identity" {
-			t.Errorf("an identity line for a stack off a cluster, before its platform attaches one: %+v", l)
-		}
+	// ECS attaches the stack identity to every task, whatever the needs
+	// grant: no Kubernetes service account is named for it.
+	if l := setupLine(t, st.Stacks[0], "identity"); l.Text != "Its own IAM role, which every task runs as" ||
+		l.Why != "Amazon ECS on AWS Fargate gives every stack one, whatever its services grant." || l.Unknown || strings.Contains(l.Why+l.Detail, "service account") {
+		t.Errorf("identity on ECS = %+v", l)
 	}
 	if code, text, st = setStack(t, c, base, "openwork", st, []string{"updates", "auto"}, true); code != 200 {
 		t.Fatalf("updates: %d %s", code, text)
@@ -231,7 +232,7 @@ func TestStackIdentityFactsFollowTheNeeds(t *testing.T) {
 			t.Errorf("%s with %q: grants %v, made %v, %s", c.target, c.serviceAccount, grants, made, problem)
 		}
 		facts := stackSetupFacts{read: true, serviceAccount: c.serviceAccount, grants: grants, identity: made}
-		if l := identityLine(facts, e.Stack, f.Targets[c.target].Cloud, true); l == nil || l.Text != c.text {
+		if l := identityLine(facts, e.Stack, f.Targets[c.target].Cloud, platform.Cluster); l == nil || l.Text != c.text {
 			t.Errorf("%s with %q: line %+v", c.target, c.serviceAccount, l)
 		}
 	}
@@ -277,5 +278,155 @@ func TestScalingWordsNameServicesWithoutTheCheckRelease(t *testing.T) {
 	}
 	if got, scales := scalingWords(stackSetupFacts{}); len(got) != 0 || scales {
 		t.Errorf("an unchecked chart: %q %v", got, scales)
+	}
+}
+
+// ownECSTarget is a target whose stacks join an ECS cluster and a load
+// balancer's listener of the customer's own.
+const ownECSTarget = `aws-prod:
+    cloud: aws
+    account: "123456789012"
+    location: us-east-1
+    network:
+      vpc: vpc-0123456789abcdef0
+      privateSubnets: [subnet-0123456789abcdef0, subnet-0123456789abcdef1]
+    existing:
+      ecsCluster: shared-apps
+      listener: arn:aws:elasticloadbalancing:us-east-1:123456789012:listener/app/web/50dc6c495c0c9188/f2f7dc8efc522ab2
+      listenerPriorities: 1000-1099`
+
+// On ECS the page plans the stack's services for ECS, as diff does: the
+// evaluation profile takes the cloud's own database, a container is never
+// offered and one written is refused. Every task runs as the stack's own
+// role, the ECS cluster and load balancer the target names are said, and no
+// line names a Kubernetes thing.
+func TestStackSetupOnECSIsPlannedForECS(t *testing.T) {
+	needHelm(t)
+	setup := strings.Replace(notesTargets, `aws-prod: {cloud: aws, account: "123456789012", location: us-east-1}`, ownECSTarget, 1) +
+		notesChart(t) + "\n    runsOn: ecs\n    profile: evaluation\n"
+	c, base, file := stackConsole(t, setup, nil)
+	st, _ := getStacks(t, c, base)
+	s := st.Stacks[0]
+
+	if l := setupLine(t, s, "runs"); l.Text != "On Amazon ECS on AWS Fargate in us-east-1, in your ECS cluster shared-apps" ||
+		l.Why != "Chosen in the setup file (runsOn: ecs)." || l.Detail != "runs on: ecs (runsOn); targets.aws-prod.existing in the setup file" || l.Problem || s.Setup.Cluster {
+		t.Errorf("runs = %+v", l)
+	}
+	// The project page's header says the same, with what it runs in.
+	m, err := manifest.Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := runsOnFact(t.Context(), m, file, "notes"); r == nil || r.Title != "Amazon ECS on AWS Fargate" || r.Joins != "in your ECS cluster shared-apps" || r.Kubernetes {
+		t.Errorf("the header's runs on = %+v", r)
+	}
+	if l := setupLine(t, s, "services"); l.Text != "The cloud's own MySQL 8.4, made for this stack" || l.Problem {
+		t.Errorf("services on ECS = %+v", l)
+	}
+	if l := setupLine(t, s, "network"); l.Text != "Your VPC vpc-0123456789abcdef0, 2 private subnets, behind your load balancer web" ||
+		l.Detail != "targets.aws-prod.network and targets.aws-prod.existing in the setup file" {
+		t.Errorf("network = %+v", l)
+	}
+	if l := setupLine(t, s, "identity"); l.Text != "Its own IAM role, which every task runs as" || l.Unknown {
+		t.Errorf("identity = %+v", l)
+	}
+	for _, l := range s.Setup.Lines {
+		for _, word := range []string{"Kubernetes", "namespace", "pod", "service account", "Helm"} {
+			if strings.Contains(l.Text+" "+l.Why, word) {
+				t.Errorf("line %s names %q off a cluster: %+v", l.ID, word, l)
+			}
+		}
+	}
+	if coming := strings.Join(s.Setup.Coming, " "); strings.Contains(coming, "Reusing an ECS cluster") {
+		t.Errorf("reusing an ECS cluster is still coming: %v", s.Setup.Coming)
+	}
+	if p := placeOf(t, s, ""); p.Note != "Recommended. Amazon ECS on AWS Fargate, or a cluster when the stack or its target needs one." {
+		t.Errorf("the rules = %+v", p)
+	}
+	if len(s.Needs) != 1 || s.Needs[0].How != chart.Managed || strings.Join(s.Needs[0].Providers, ",") != chart.Managed {
+		t.Fatalf("the database on ECS = %+v", s.Needs)
+	}
+
+	before := read(t, file)
+	code, text, _ := setStack(t, c, base, "notes", st, []string{"needs", "database", "provider"}, "container")
+	if code != 400 || !strings.Contains(text, "a MySQL in a container runs beside the application on its cluster, and this stack runs on none") || read(t, file) != before {
+		t.Errorf("a database in a container on ECS: %d %s", code, text)
+	}
+}
+
+// A need written as provider: container holds the stack on a cluster: the
+// page does not offer the container service, and does not write runsOn for
+// it, because diff would refuse the stack there.
+func TestAContainerNeedHoldsTheStackOnACluster(t *testing.T) {
+	setup := strings.Replace(stackSetup, "        backupDays: 30 # the auditors asked\n", "        provider: container\n", 1)
+	setup = strings.Replace(setup, "    profile: production\n", "    profile: evaluation\n", 1)
+	withPlatform(t, newFakePlatform(platform.ECS))
+	c, base, file := stackConsole(t, setup, &sampleStackEngine{})
+	st, _ := getStacks(t, c, base)
+	if p := placeOf(t, st.Stacks[0], "ecs"); p.Off != "Not for this stack: its database runs in a container, which needs a cluster." || p.Coming {
+		t.Errorf("ECS with a database in a container = %+v", p)
+	}
+	before := read(t, file)
+	if code, text, _ := setStack(t, c, base, "openwork", st, []string{"runsOn"}, "ecs"); code != 400 || !strings.Contains(text, "its database runs in a container") || read(t, file) != before {
+		t.Errorf("runsOn ecs with a database in a container: %d %s", code, text)
+	}
+}
+
+// Each container service attaches the stack identity to what it runs, and
+// says the existing pieces the target names; the console's words for a
+// platform are there before it is built, so its arrival changes nothing
+// here.
+func TestEveryContainerServiceHasItsWords(t *testing.T) {
+	for _, n := range []platform.Name{platform.ECS, platform.CloudRun, platform.ContainerApps} {
+		w, ok := containerServices[n]
+		if !ok || w.takes == "" {
+			t.Errorf("%s has no words for its identity", n)
+		}
+		if l := identityLine(stackSetupFacts{}, chart.Stack{Target: "prod"}, n.Cloud(), n); l == nil || !strings.HasPrefix(l.Text, "Its own "+identityWords[n.Cloud()]+", which every ") {
+			t.Errorf("identity on %s = %+v", n, l)
+		}
+	}
+	apps := manifest.Target{Cloud: "azure", Existing: &manifest.Existing{ContainerAppsEnvironment: "/subscriptions/s/resourceGroups/g/providers/Microsoft.App/managedEnvironments/shared"}}
+	if got := existingOn(apps, platform.ContainerApps, func(w serviceWords) func(manifest.Existing) string { return w.joins }); got != "in your Container Apps environment shared" {
+		t.Errorf("a Container Apps environment = %q", got)
+	}
+	if got := existingOn(apps, platform.Cluster, func(w serviceWords) func(manifest.Existing) string { return w.joins }); got != "" {
+		t.Errorf("existing pieces on a cluster = %q", got)
+	}
+	ecs := manifest.Target{Cloud: "aws", Existing: &manifest.Existing{Listener: "not an ARN"}}
+	if got := existingOn(ecs, platform.ECS, func(w serviceWords) func(manifest.Existing) string { return w.behind }); got != "" {
+		t.Errorf("a listener that is no ARN = %q", got)
+	}
+}
+
+// The project's line names its cluster only when its stack runs on one:
+// on a container service the line under it says where it runs.
+func TestEnvironmentLineNamesAClusterOnlyOnOne(t *testing.T) {
+	p := environmentPlan{Location: "us-east-1"}
+	p.Cloud, p.Cluster = "aws", "differently"
+	if got := environmentLine(pageEnvironment{}, p, pageStatus{}, true); got != "Planned for AWS · us-east-1 · cluster differently" {
+		t.Errorf("on a cluster: %q", got)
+	}
+	if got := environmentLine(pageEnvironment{}, p, pageStatus{}, false); got != "Planned for AWS · us-east-1" {
+		t.Errorf("on a container service: %q", got)
+	}
+}
+
+// A chart that was not checked for a platform keeps the stack off it, and
+// the page says so as such, not as a chart that cannot run there.
+func TestChartKeepsOffSaysWhetherItWasChecked(t *testing.T) {
+	if got := chartKeepsOff(nil, platform.ECS); got != "" {
+		t.Errorf("no check = %q", got)
+	}
+	if got := chartKeepsOff(&chart.Report{}, platform.ECS); got != "Offered once its chart is checked for Amazon ECS on AWS Fargate." {
+		t.Errorf("not checked = %q", got)
+	}
+	cannot := &chart.Report{Platforms: []chart.PlatformFit{{Platform: platform.ECS, Reasons: []string{"its web Deployment mounts a hostPath"}}}}
+	if got := chartKeepsOff(cannot, platform.ECS); got != "Its chart cannot run there: its web Deployment mounts a hostPath." {
+		t.Errorf("cannot = %q", got)
+	}
+	runs := &chart.Report{Platforms: []chart.PlatformFit{{Platform: platform.ECS, Runs: true}}}
+	if got := chartKeepsOff(runs, platform.ECS); got != "" {
+		t.Errorf("runs = %q", got)
 	}
 }

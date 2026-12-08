@@ -1106,12 +1106,6 @@ resource "google_compute_url_map" "lb" {
 
     # A prefix, as an Ingress path is.
     path_rule {
-      paths   = ["/v1/ai", "/v1/ai/*"]
-      service = google_compute_backend_service.check_gateway.id
-    }
-
-    # A prefix, as an Ingress path is.
-    path_rule {
       paths   = ["/v1/stream", "/v1/stream/*"]
       service = google_compute_backend_service.check_api.id
     }

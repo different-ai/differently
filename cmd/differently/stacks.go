@@ -404,6 +404,9 @@ func readStackChart(ctx context.Context, m *manifest.Manifest, file, name string
 // cluster has them, and every difference from what applying would give.
 func (clusterPlatform) Diff(ctx context.Context, w *stackWork) ([]string, error) {
 	s := w.stack
+	if s.Storage != nil {
+		return nil, errors.New("storage is for a stack on a container service, which keeps the chart's volume itself; on a cluster the volume is the chart's PersistentVolumeClaim, and backing it up is the cluster's: take storage out")
+	}
 
 	// The way in: the application's Ingress names an IngressClass, and a
 	// cluster without it would leave the application installed and

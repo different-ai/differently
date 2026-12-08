@@ -224,19 +224,19 @@ func TestAnExistingClusterAndListenerAreNeverChanged(t *testing.T) {
 	if !strings.Contains(main, `data "aws_ecs_cluster" "stacks"`) || !strings.Contains(main, `cluster_name = "openwork-prod"`) {
 		t.Error("the services must run in the cluster the target names, read as data")
 	}
-	// Six rules: the lowest six free numbers in a row in 1000-1099.
-	for _, p := range []string{"1004", "1005", "1006", "1007", "1008", "1009"} {
+	// Five rules: the lowest five free numbers in a row in 1000-1099.
+	for _, p := range []string{"1004", "1005", "1006", "1007", "1008"} {
 		if !strings.Contains(main, "priority     = "+p) {
 			t.Errorf("no rule at priority %s:\n%s", p, main)
 		}
 	}
 	for _, p := range []string{"1000", "1001", "1002", "1003"} {
 		if strings.Contains(main, "priority     = "+p+"\n") {
-			t.Errorf("a rule takes priority %s, which another rule holds or which leaves no run of six", p)
+			t.Errorf("a rule takes priority %s, which another rule holds or which leaves no run of five", p)
 		}
 	}
-	if n := len(regexp.MustCompile(`listener_arn +=  *"`+regexp.QuoteMeta(listener)+`"`).FindAllString(main, -1)); n != 4+6 {
-		t.Errorf("%d resources on the customer's listener, want 4 certificates and 6 rules", n)
+	if n := len(regexp.MustCompile(`listener_arn +=  *"`+regexp.QuoteMeta(listener)+`"`).FindAllString(main, -1)); n != 4+5 {
+		t.Errorf("%d resources on the customer's listener, want 4 certificates and 5 rules", n)
 	}
 }
 
@@ -245,7 +245,7 @@ func TestPrioritiesRefuseAFullRange(t *testing.T) {
 	in.Existing = Existing{Cluster: "c", Listener: "arn:l", PriorityFrom: 10, PriorityTo: 15, Taken: []int{12}}
 	_, err := Translate(in)
 	var refusal *Refusal
-	if !errors.As(err, &refusal) || !strings.Contains(err.Error(), "priorities 10-15 have no 6 free in a row") {
+	if !errors.As(err, &refusal) || !strings.Contains(err.Error(), "priorities 10-15 have no 5 free in a row") {
 		t.Fatalf("want a refusal naming the range, got %v", err)
 	}
 	in.Existing = Existing{Cluster: "c", Listener: "arn:l"}

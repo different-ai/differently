@@ -621,12 +621,6 @@
             "path": "/",
             "service": "check-gateway",
             "port": "http"
-          },
-          {
-            "host": "api.check.example.com",
-            "path": "/v1/ai",
-            "service": "check-gateway",
-            "port": "http"
           }
         ],
         "tls": true

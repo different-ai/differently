@@ -110,8 +110,10 @@ created a bucket in a real account, and the Azure gateway has run against
 Azurite, the Azure Storage emulator, not a real storage account. The
 updater in the cluster never makes a key, and on Google Cloud a lost key
 is replaced by a person with `differently apply`. On Azure a bootstrap's
-runner, which may assign no role, refuses a managed bucket, and a stack on
-Container Apps gets one once that platform is built. See
+runner refuses a managed bucket, since it may not assign the role the bucket
+gives the stack identity. On Container Apps the gateway runs as one more app
+of the stack, with its key in the stack's key vault, and a chart that lists
+`azure-blob` is given the storage account itself, with no gateway. See
 [a bucket](stacks/deploy.md#a-bucket).
 
 ### Is Differently another vendor in the path?

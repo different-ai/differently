@@ -311,28 +311,9 @@ resource "aws_lb_listener_rule" "api_check_example_com_v1_stream" {
   }
 }
 
-resource "aws_lb_listener_rule" "api_check_example_com_v1_ai" {
-  listener_arn = aws_lb_listener.https.arn
-  priority     = 2
-  action {
-    type             = "forward"
-    target_group_arn = aws_lb_target_group.check-gateway-4000.arn
-  }
-  condition {
-    host_header {
-      values = ["api.check.example.com"]
-    }
-  }
-  condition {
-    path_pattern {
-      values = ["/v1/ai", "/v1/ai/*"]
-    }
-  }
-}
-
 resource "aws_lb_listener_rule" "api_check_example_com_" {
   listener_arn = aws_lb_listener.https.arn
-  priority     = 3
+  priority     = 2
   action {
     type             = "forward"
     target_group_arn = aws_lb_target_group.check-api-8080.arn
@@ -346,7 +327,7 @@ resource "aws_lb_listener_rule" "api_check_example_com_" {
 
 resource "aws_lb_listener_rule" "chat_check_example_com_" {
   listener_arn = aws_lb_listener.https.arn
-  priority     = 4
+  priority     = 3
   action {
     type             = "forward"
     target_group_arn = aws_lb_target_group.check-web-80.arn
@@ -360,7 +341,7 @@ resource "aws_lb_listener_rule" "chat_check_example_com_" {
 
 resource "aws_lb_listener_rule" "models_check_example_com_" {
   listener_arn = aws_lb_listener.https.arn
-  priority     = 5
+  priority     = 4
   action {
     type             = "forward"
     target_group_arn = aws_lb_target_group.check-gateway-4000.arn
@@ -374,7 +355,7 @@ resource "aws_lb_listener_rule" "models_check_example_com_" {
 
 resource "aws_lb_listener_rule" "web_check_example_com_" {
   listener_arn = aws_lb_listener.https.arn
-  priority     = 6
+  priority     = 5
   action {
     type             = "forward"
     target_group_arn = aws_lb_target_group.check-web-80.arn
@@ -1049,7 +1030,7 @@ resource "aws_ecs_service" "check-gateway" {
       }
     }
   }
-  depends_on = [aws_lb_listener_rule.api_check_example_com_v1_ai, aws_lb_listener_rule.models_check_example_com_]
+  depends_on = [aws_lb_listener_rule.models_check_example_com_]
 }
 
 # Deployment check-router: created when it first has a task definition to run.

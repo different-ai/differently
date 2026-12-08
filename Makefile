@@ -99,17 +99,17 @@ helm-lint:
 verify: fmt-check vet vocabulary test test-stores experimental sdk-test helm-lint compose-lint
 
 # The Terraform files `differently cloud render` writes for the example files
-# (its own networks, and existing ones): tofu fmt style, then init (no backend, no
-# cloud) and validate against the pinned providers. Needs OpenTofu; not part
-# of verify. The Go tests already check that the committed files match what
-# the example renders.
-# The recipes of the stack charts on ECS and Cloud Run (internal/platform/ecs's
-# and internal/platform/cloudrun's goldens) get the same check.
-INFRA_MODULES = $(sort $(dir $(wildcard examples/infrastructure/infra*/*/main.tf examples/infrastructure/*/infra/*/main.tf internal/platform/ecs/testdata/*/main.tf internal/platform/cloudrun/testdata/*/main.tf)))
+# (its own networks, and existing ones), and the recipes of the stack charts
+# on ECS, Cloud Run and Container Apps (the goldens of internal/platform/ecs,
+# cloudrun and containerapps; for Container Apps also a target's
+# environment): tofu fmt style, then init (no backend, no cloud) and validate
+# against the pinned providers. Needs OpenTofu; not part of verify. The Go
+# tests already check that the committed files match what the example renders.
+INFRA_MODULES = $(sort $(dir $(wildcard examples/infrastructure/infra*/*/main.tf examples/infrastructure/*/infra/*/main.tf internal/platform/ecs/testdata/*/main.tf internal/platform/cloudrun/testdata/*/main.tf internal/platform/containerapps/testdata/*/main.tf)))
 # TF_TOOL=terraform runs the same check with Terraform.
 TF_TOOL ?= tofu
 infra-validate:
-	tofu fmt -check -recursive examples/infrastructure internal/platform/ecs/testdata internal/platform/cloudrun/testdata
+	tofu fmt -check -recursive examples/infrastructure internal/platform/ecs/testdata internal/platform/cloudrun/testdata internal/platform/containerapps/testdata
 	for dir in $(INFRA_MODULES); do \
 		$(TF_TOOL) -chdir=$$dir init -backend=false -input=false -no-color >/dev/null && \
 		$(TF_TOOL) -chdir=$$dir validate -no-color || exit 1; \

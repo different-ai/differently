@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/manifest"
 	"github.com/different-ai/differently/internal/platform"
 )
@@ -37,6 +38,9 @@ type pageRunsOn struct {
 	Refused bool `json:"refused,omitempty"`
 	// Refusal is the refusal as apply prints it, for details.
 	Refusal string `json:"refusal,omitempty"`
+	// Joins is the piece of the customer's own it runs in there, such as
+	// "in your ECS cluster shared-apps": "" for none.
+	Joins string `json:"joins,omitempty"`
 }
 
 // runsOnFact applies the platform rules to the project's stack. Nil when
@@ -49,7 +53,18 @@ func runsOnFact(ctx context.Context, m *manifest.Manifest, file, stack string) *
 	c := chooseStackPlatform(ctx, m, stack, func(name string) (*stackWork, error) {
 		return readStackChart(ctx, m, file, name, nil, nil, nil)
 	})
-	return runsOnOf(c, manifest.PlatformStack(m, s), platformBuilt)
+	r := runsOnOf(c, manifest.PlatformStack(m, s), platformBuilt)
+	if !r.Refused {
+		r.Joins = joinsWords(m, s, c.Platform)
+	}
+	return r
+}
+
+// joinsWords is the piece of the customer's own the stack runs in on
+// platform n, which its target names (manifest.Existing): "" for none, as
+// on a cluster.
+func joinsWords(m *manifest.Manifest, s chart.Stack, n platform.Name) string {
+	return existingOn(m.Targets[s.Target], n, func(w serviceWords) func(manifest.Existing) string { return w.joins })
 }
 
 // runsOnOf says a choice for the page, asking the same refusal apply asks

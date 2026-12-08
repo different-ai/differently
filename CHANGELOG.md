@@ -29,6 +29,16 @@ All notable changes are recorded here. The format follows
   ([how-to](docs/stacks/deploy.md#on-cloud-run)). Checked with golden
   recipes validated by OpenTofu and Terraform and with a fake `gcloud` and
   OpenTofu; not yet run on Google Cloud.
+- The local console on ECS. A stack's needs are planned for the platform
+  it runs on, as `diff` plans them: on ECS a trial takes the managed
+  database and a container is not offered, and `runsOn: ecs` is not
+  written for a stack whose entry puts a need in a container. The setup
+  lines say the IAM role every task runs as, and name the ECS cluster and
+  load balancer the target's `existing` gives, which are no longer listed
+  as coming; the project's line names a cluster only when the stack runs
+  on one. Tested with the real Helm, a fake AWS CLI and fake container
+  services, and clicked through in practice mode
+  ([guide](docs/stacks/deploy.md#from-the-local-console)).
 - ECS on Fargate. A stack's chart becomes
   ECS services from the same `helm template`: a task definition and
   service per Deployment, Service Connect names for its Services, the
@@ -79,8 +89,8 @@ All notable changes are recorded here. The format follows
   - `differently cloud apply` now also makes the target's
     `privatelink.blob.core.windows.net` zone, beside MySQL's, so a
     target's stacks share it.
-  - A bootstrap's runner, which may assign no role, refuses a managed
-    bucket, and gets no right on storage accounts for it.
+  - A bootstrap's runner, which may not assign the bucket's role, refuses
+    a managed bucket, and gets no right on storage accounts for it.
   - Checks so far: the files pass `validate`, and
     `make bucket-gateway-check` (CI's `bucket gateway against Azurite`)
     runs the gateway against Azurite, the Azure Storage emulator. Nothing
@@ -93,7 +103,7 @@ All notable changes are recorded here. The format follows
   take all three, and `differently chart check` says so. On Azure such an
   application is given the storage account itself, with the stack identity
   and no key, where the platform attaches the identity to it (Container
-  Apps, not built yet); everywhere else it is given S3.
+  Apps); everywhere else it is given S3.
 - The console's stack review is short. It leads with three or four plain
   lines: what it deploys (the chart, its version, a first install or an
   update), where it runs, what it creates or changes, with whether
@@ -123,6 +133,36 @@ All notable changes are recorded here. The format follows
   line says what runs its stack (its Kubernetes cluster, or the cloud's
   container service) and why, in plain words, from the same rules
   `differently diff` prints. Off a cluster the page uses no Kubernetes words.
+- A stack on Azure Container Apps. `runsOn: container-apps` deploys a
+  stack's chart to Container Apps with `differently diff` and `apply`: each
+  Deployment a container app named after its Service, so the chart's
+  addresses keep working (plain HTTP by name inside the environment, public
+  apps HTTPS only); the migration a manual job run and waited for, each
+  CronJob a scheduled job; the stack's Secrets in a key vault of its own,
+  written from a file only the user can read and read by the apps through
+  Key Vault references, pinned to the version written, with the stack
+  identity, which every app and job carries, and a revision restarted and
+  waited for when only a secret's value changed; a Secret the chart mounts as files, such as a need's
+  certificate authority, a secret volume; the one volume an Azure file
+  share backed up daily by Azure Backup (`storage.backupDays`, 7 by
+  default); an autoscaler a CPU scale rule; every Ingress host a custom domain with a managed certificate when all its paths go to one Service, `/` among them,
+  after the DNS records apply prints. Updates hold each public app's
+  traffic on the serving revision until the new one is healthy; a failed
+  migration leaves the old version serving. The target's stacks share an
+  environment Differently makes in the target network's Container Apps
+  subnet, or the one the target names, which is only read. With it, an
+  Azure target that nothing else asks a cluster of gets none, and the
+  bootstrap for a target without a cluster is live. The recipe's
+  only role assignment gives the stack identity Key Vault Secrets User on
+  its vault; whoever applies needs Key Vault Secrets Officer, which `diff`
+  names. A managed bucket's S3 gateway runs as one more app of the stack,
+  signed in to the storage account as the stack identity, with its access
+  key in the stack's vault; a chart that lists `azure-blob` is given the
+  storage account itself and no gateway. Tested with a fake `az` and `tofu` and the real Helm, and the
+  recipe's files pass `validate` with OpenTofu and Terraform; nothing has
+  run on Azure
+  ([where a stack runs](docs/stacks/platforms.md#settled-by-container-apps),
+  [on Azure Container Apps](docs/stacks/deploy.md#on-azure-container-apps)).
 - Stacks deploy by image digest. `differently diff`, `apply` and `update`
   render each stack's chart with its own values and resolve every image it
   runs, containers, init containers and jobs, to a digest through the
@@ -161,8 +201,8 @@ All notable changes are recorded here. The format follows
   identity's resource ID, client ID and principal ID), and `diff` names the
   right whoever deploys needs on it: `iam:PassRole`,
   `iam.serviceAccounts.actAs` or the identity's assign action. The cluster
-  is unchanged. Tested against fakes and with `validate`; no platform
-  attaches it yet ([the stack identity](docs/stacks/platforms.md#the-stack-identity)).
+  is unchanged. Tested against fakes and with `validate`; Container Apps
+  attaches it ([the stack identity](docs/stacks/platforms.md#the-stack-identity)).
 - A bootstrap for a target without a cluster. An Azure target that gets no
   cluster, whose stacks run on Container Apps, has its own Deploy to Azure
   template (`deploy/bootstrap/azure-container-apps.json`): the setup also
@@ -170,18 +210,23 @@ All notable changes are recorded here. The format follows
   runs `differently cloud apply` for the target's network and state, then
   `differently apply` for the stacks. Its identity,
   `differently-<target>-runner`, is apart from every stack's and may assign
-  no role: a custom role in the target's resource group with the resource
-  providers of Container Apps and of every Azure recipe and the locks a
+  one role, Key Vault Secrets User, in the target's resource group, to
+  service principals other than itself (the recipe assigns it to each
+  stack's identity on its own vault): a custom role in the target's resource group with the resource
+  providers of Container Apps and of every Azure recipe, a stack's file
+  share and its backups (never deleting a storage account, though it may
+  change the state account's settings and read its keys) and the locks a
   protected need's recipe adds (read and write, never delete), Key Vault
-  Secrets Officer there, and the state account's blob role, declared in
+  Secrets Officer there, Role Based Access Control Administrator there
+  conditioned to Key Vault Secrets User for service principals other than
+  itself, and the state account's blob role, declared in
   `deploy/bootstrap/rights.json` like the cluster runner's. The Azure
   database recipes give it no role on their vaults
   (`needs.Request.SecretsRoleHeld`). A stack is carried only when the
   runner needs nothing beside its entry (an `oci://` chart with a version;
   no files, secrets, registry credentials, updates or egress). The
   bootstrap asks the rules `cloud apply` follows, and the cloud for a
-  cluster the target already has; until the Container Apps platform
-  merges, those rules give every Azure target a cluster. Tested against fakes; not
+  cluster the target already has. Tested against fakes; not
   deployed, and no ARM validator ran
   ([design](docs/architecture/install-from-a-browser.md#a-target-without-a-cluster)).
 - Re-approval when rights grow. Each release declares what a bootstrap's
@@ -275,7 +320,7 @@ All notable changes are recorded here. The format follows
 - A target without a cluster ([guide](docs/guides/infrastructure-file.md#a-target-without-a-cluster)).
   A target gets a cluster only when something needs one: OpenSandbox, a
   stack that runs on the cluster, a cloud whose container service is not
-  built (every cloud today), or a cluster it already has, which the cloud
+  built (AWS and Google Cloud today), or a cluster it already has, which the cloud
   says with one read-only call and which keeps its stacks on it unless their
   `runsOn` says otherwise. Otherwise `differently cloud apply` gives the
   target its state bucket and network, Differently's own or the customer's,

@@ -233,28 +233,9 @@ resource "aws_lb_listener_rule" "api_check_example_com_v1_stream" {
   }
 }
 
-resource "aws_lb_listener_rule" "api_check_example_com_v1_ai" {
-  listener_arn = "arn:aws:elasticloadbalancing:us-east-1:123456789012:listener/app/web/50dc6c495c0c9188/f2f7dc8efc522ab2"
-  priority     = 1005
-  action {
-    type             = "forward"
-    target_group_arn = aws_lb_target_group.check-gateway-4000.arn
-  }
-  condition {
-    host_header {
-      values = ["api.check.example.com"]
-    }
-  }
-  condition {
-    path_pattern {
-      values = ["/v1/ai", "/v1/ai/*"]
-    }
-  }
-}
-
 resource "aws_lb_listener_rule" "api_check_example_com_" {
   listener_arn = "arn:aws:elasticloadbalancing:us-east-1:123456789012:listener/app/web/50dc6c495c0c9188/f2f7dc8efc522ab2"
-  priority     = 1006
+  priority     = 1005
   action {
     type             = "forward"
     target_group_arn = aws_lb_target_group.check-api-8080.arn
@@ -268,7 +249,7 @@ resource "aws_lb_listener_rule" "api_check_example_com_" {
 
 resource "aws_lb_listener_rule" "chat_check_example_com_" {
   listener_arn = "arn:aws:elasticloadbalancing:us-east-1:123456789012:listener/app/web/50dc6c495c0c9188/f2f7dc8efc522ab2"
-  priority     = 1007
+  priority     = 1006
   action {
     type             = "forward"
     target_group_arn = aws_lb_target_group.check-web-80.arn
@@ -282,7 +263,7 @@ resource "aws_lb_listener_rule" "chat_check_example_com_" {
 
 resource "aws_lb_listener_rule" "models_check_example_com_" {
   listener_arn = "arn:aws:elasticloadbalancing:us-east-1:123456789012:listener/app/web/50dc6c495c0c9188/f2f7dc8efc522ab2"
-  priority     = 1008
+  priority     = 1007
   action {
     type             = "forward"
     target_group_arn = aws_lb_target_group.check-gateway-4000.arn
@@ -296,7 +277,7 @@ resource "aws_lb_listener_rule" "models_check_example_com_" {
 
 resource "aws_lb_listener_rule" "web_check_example_com_" {
   listener_arn = "arn:aws:elasticloadbalancing:us-east-1:123456789012:listener/app/web/50dc6c495c0c9188/f2f7dc8efc522ab2"
-  priority     = 1009
+  priority     = 1008
   action {
     type             = "forward"
     target_group_arn = aws_lb_target_group.check-web-80.arn
@@ -953,7 +934,7 @@ resource "aws_ecs_service" "check-gateway" {
       }
     }
   }
-  depends_on = [aws_lb_listener_rule.api_check_example_com_v1_ai, aws_lb_listener_rule.models_check_example_com_]
+  depends_on = [aws_lb_listener_rule.models_check_example_com_]
 }
 
 # Deployment check-router: created when it first has a task definition to run.

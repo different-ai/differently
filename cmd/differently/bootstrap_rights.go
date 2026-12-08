@@ -78,12 +78,17 @@ func runnerRights(cloud, kind string) *rights.Set {
 				Why: "registers the resource providers the cluster needs"},
 		}
 	case "azure/" + runnerContainerApps:
-		// No role that assigns roles, and no Contributor: the resource
-		// providers the stacks and their needs use, in the target's resource
-		// group, and the data roles the needs' state and passwords take.
+		// No Contributor, and of roles only Key Vault Secrets User to
+		// assign, in the group, to service principals other than itself
+		// (the recipe gives it to each stack's identity on its own
+		// vault; the condition limits the role, not the scope): the resource providers the
+		// stacks and their needs use, in the target's resource group, and
+		// the data roles the needs' state and passwords take.
 		grants = []rights.Grant{
 			{Scope: scopeResourceGroup, Actions: azureContainerAppsActions(),
-				Why: "creates the stacks' Container Apps, their identities and logs, and what the needs' recipes create, in the target's resource group"},
+				Why: "creates the stacks' Container Apps, their identities, logs, file shares and backups, and what the needs' recipes create, in the target's resource group"},
+			{Scope: scopeResourceGroup, Role: "Role Based Access Control Administrator", Assigns: []string{"Key Vault Secrets User"},
+				Why: "gives Key Vault Secrets User on the vaults in the target's group; the recipe assigns it to each stack's identity on its own vault"},
 			{Scope: scopeResourceGroup, Role: "Key Vault Secrets Officer",
 				Why: "writes the passwords the needs' recipes generate into the Key Vaults they create there"},
 			{Scope: scopeStateAccount, Role: "Storage Blob Data Contributor",

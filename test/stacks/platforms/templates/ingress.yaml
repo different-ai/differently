@@ -1,6 +1,6 @@
 {{- if .Values.ingress.enabled }}
-{{- /* OpenWork's shape: one Ingress for the application's hosts, and one for the AI gateway, which also takes one path of the api host. */}}
-{{- range $ingress := list (dict "name" $.Release.Name "hosts" (list (dict "host" $.Values.ingress.web.host "paths" (list (list "/" "web"))) (dict "host" $.Values.ingress.chat.host "paths" (list (list "/" "web"))) (dict "host" $.Values.ingress.api.host "paths" (list (list "/v1/stream" "api") (list "/" "api"))))) (dict "name" (printf "%s-gateway" $.Release.Name) "hosts" (list (dict "host" $.Values.ingress.gateway.host "paths" (list (list "/" "gateway"))) (dict "host" $.Values.ingress.api.host "paths" (list (list "/v1/ai" "gateway"))))) }}
+{{- /* OpenWork's shape: one Ingress for the application's hosts, and one for the AI gateway. Each host goes to one Service, as Container Apps requires; Cloud Run's tests send one path of a host to another Service. */}}
+{{- range $ingress := list (dict "name" $.Release.Name "hosts" (list (dict "host" $.Values.ingress.web.host "paths" (list (list "/" "web"))) (dict "host" $.Values.ingress.chat.host "paths" (list (list "/" "web"))) (dict "host" $.Values.ingress.api.host "paths" (list (list "/v1/stream" "api") (list "/" "api"))))) (dict "name" (printf "%s-gateway" $.Release.Name) "hosts" (list (dict "host" $.Values.ingress.gateway.host "paths" (list (list "/" "gateway"))))) }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress

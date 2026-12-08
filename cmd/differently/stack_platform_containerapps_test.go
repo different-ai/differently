@@ -1,0 +1,1103 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/different-ai/differently/internal/chart"
+	"github.com/different-ai/differently/internal/manifest"
+	"github.com/different-ai/differently/internal/needs"
+	"github.com/different-ai/differently/internal/platform"
+	"github.com/different-ai/differently/internal/platform/containerapps"
+	"github.com/different-ai/differently/internal/tfrun"
+)
+
+// caFake is Azure as the Container Apps platform reaches it: the Terraform
+// tool and the az CLI through the needs engine, and az through toolRun. It
+// keeps the states, the records and the vault's values, and gives each
+// app a new revision whenever an apply changes its template.
+type caFake struct {
+	t  *testing.T
+	mu sync.Mutex
+	// ran is every command, in order, one line each, with no file content.
+	ran []string
+	// states are the parts with a state, by folder; outputs what each
+	// gives.
+	states  map[string]bool
+	records map[string][]byte
+	vault   map[string]string
+	// generation is the revision number each app's next change gets;
+	// revisions what the latest revision of each app is.
+	generation int
+	revisions  map[string]string
+	templates  map[string]string
+	unhealthy  map[string]bool
+	// migration is how the next migration ends: Succeeded or Failed.
+	migration string
+	// envLocation is where the customer's environment says it is.
+	envLocation string
+	// helm runs the real Helm, for a test that renders a chart.
+	helm func(ctx context.Context, name string, args ...string) (string, error)
+	// bucket says the needs' state holds a managed bucket on Azure.
+	bucket bool
+	// versions count each vault secret's writes: its version is that
+	// number, in hexadecimal, 32 digits long.
+	versions map[string]int
+	// applied is the main.tf of each part's last whole apply.
+	applied map[string]string
+}
+
+func newCAFake(t *testing.T) *caFake {
+	c := &caFake{t: t, states: map[string]bool{}, records: map[string][]byte{}, vault: map[string]string{}, generation: 1,
+		revisions: map[string]string{}, templates: map[string]string{}, unhealthy: map[string]bool{}, migration: "Succeeded", envLocation: "West Europe",
+		versions: map[string]int{}, applied: map[string]string{}}
+	oldRun, oldEvery, oldInfra := toolRun, caEvery, infraTerraformRunner
+	infraTerraformRunner = caTfrun{c}
+	toolRun = func(ctx context.Context, name string, args ...string) (string, error) {
+		if name == "helm" && c.helm != nil {
+			c.mu.Lock()
+			c.did("helm " + args[0])
+			c.mu.Unlock()
+			return c.helm(ctx, name, args...)
+		}
+		out, stderr, err := c.answer(needs.Command{Name: name, Args: args})
+		if err != nil {
+			return "", errors.New(string(stderr))
+		}
+		return string(out), nil
+	}
+	caEvery = time.Millisecond
+	t.Cleanup(func() { toolRun, caEvery, infraTerraformRunner = oldRun, oldEvery, oldInfra })
+	return c
+}
+
+// caTfrun is the fake as the runner of differently cloud apply's engine,
+// which reads what the target recorded.
+type caTfrun struct{ c *caFake }
+
+func (f caTfrun) Run(ctx context.Context, cmd tfrun.Command) ([]byte, []byte, error) {
+	return f.c.Run(ctx, needs.Command(cmd))
+}
+
+func (f caTfrun) LookPath(name string) (string, error) { return f.c.LookPath(name) }
+
+func (c *caFake) LookPath(name string) (string, error) { return "/usr/bin/" + name, nil }
+
+func (c *caFake) Run(_ context.Context, cmd needs.Command) ([]byte, []byte, error) {
+	return c.answer(cmd)
+}
+
+func (c *caFake) did(line string) {
+	c.ran = append(c.ran, line)
+}
+
+var appResource = regexp.MustCompile(`resource "azapi_resource" "app_([a-z0-9-]+)" \{`)
+
+// planned is what a fake plan file holds: what an apply of it does.
+type caPlanned struct {
+	Dir     string   `json:"dir"`
+	Targets []string `json:"targets"`
+	Destroy bool     `json:"destroy"`
+	Main    string   `json:"main"`
+}
+
+func (c *caFake) answer(cmd needs.Command) ([]byte, []byte, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	args := cmd.Args
+	switch cmd.Name {
+	case "tofu":
+		return c.tofu(cmd)
+	case "az":
+		c.did("az " + strings.Join(args, " "))
+		return c.az(args)
+	}
+	return nil, []byte("not faked: " + cmd.Name), errors.New("exit status 1")
+}
+
+func (c *caFake) tofu(cmd needs.Command) ([]byte, []byte, error) {
+	args := cmd.Args
+	part := filepath.Base(cmd.Dir)
+	switch args[0] {
+	case "version":
+		return []byte(`{"terraform_version":"1.13.11"}`), nil, nil
+	case "init":
+		return nil, nil, nil
+	case "output":
+		return []byte(c.outputs(cmd.Dir)), nil, nil
+	case "plan":
+		main, _ := os.ReadFile(filepath.Join(cmd.Dir, "main.tf"))
+		p := caPlanned{Dir: cmd.Dir, Main: string(main)}
+		for _, a := range args {
+			switch {
+			case strings.HasPrefix(a, "-target="):
+				p.Targets = append(p.Targets, strings.TrimPrefix(a, "-target="))
+			case a == "-destroy":
+				p.Destroy = true
+			}
+		}
+		line := "tofu plan " + part
+		if p.Destroy {
+			line += " -destroy"
+		}
+		if len(p.Targets) > 0 {
+			line += " targets " + strings.Join(p.Targets, ",")
+		}
+		c.did(line)
+		b, _ := json.Marshal(p)
+		return nil, nil, os.WriteFile(strings.TrimPrefix(argWith(args, "-out="), "-out="), b, 0o600)
+	case "show":
+		b, err := os.ReadFile(args[len(args)-1])
+		if err != nil {
+			return nil, nil, err
+		}
+		var p caPlanned
+		_ = json.Unmarshal(b, &p)
+		action := "update"
+		if p.Destroy {
+			action = "delete"
+		}
+		if part != containerAppsPart && part != containerapps.EnvironmentPart {
+			if c.states[p.Dir] {
+				return []byte(`{"resource_changes":[]}`), nil, nil
+			}
+			// The needs' first plan makes the stack identity.
+			return []byte(`{"resource_changes":[{"address":"azurerm_user_assigned_identity.differently_application","mode":"managed","type":"azurerm_user_assigned_identity","name":"differently_application","change":{"actions":["create"],"after":{"name":"acme-prod-notes-app"}}}]}`), nil, nil
+		}
+		return []byte(fmt.Sprintf(`{"resource_changes":[{"address":"x.y","mode":"managed","type":"x","name":"y","change":{"actions":["%s"]}}]}`, action)), nil, nil
+	case "apply":
+		b, err := os.ReadFile(args[len(args)-1])
+		if err != nil {
+			return nil, nil, err
+		}
+		var p caPlanned
+		_ = json.Unmarshal(b, &p)
+		c.did("tofu apply " + part)
+		c.states[p.Dir] = !p.Destroy
+		if p.Destroy || len(p.Targets) > 0 || part != containerAppsPart {
+			return nil, nil, nil
+		}
+		c.applied[part] = p.Main
+		// A full apply of the stack: an app whose template changed gets a
+		// new revision. Traffic is no part of the template.
+		bumped := false
+		for _, m := range appResource.FindAllStringSubmatchIndex(p.Main, -1) {
+			name := p.Main[m[2]:m[3]]
+			body := p.Main[m[1]:]
+			if end := strings.Index(body, "\nresource "); end > 0 {
+				body = body[:end]
+			}
+			template := body[strings.Index(body, "template = {"):]
+			if c.templates[name] != template {
+				c.templates[name] = template
+				c.revisions[name] = fmt.Sprintf("%s--%d", name, c.generation)
+				bumped = true
+			}
+		}
+		if bumped {
+			c.generation++
+		}
+		return nil, nil, nil
+	}
+	return nil, []byte("not faked: tofu " + args[0]), errors.New("exit status 1")
+}
+
+// caTargetNetwork is what differently cloud apply records about a target
+// without a cluster on Azure.
+const caTargetNetwork = `{"network":{"value":{` +
+	`"network_id":"/subscriptions/sub-1/resourceGroups/acme-prod/providers/Microsoft.Network/virtualNetworks/differently",` +
+	`"private_endpoint_subnet_id":"/subscriptions/sub-1/resourceGroups/acme-prod/providers/Microsoft.Network/virtualNetworks/differently/subnets/private-endpoints",` +
+	`"container_apps_subnet_id":"/subscriptions/sub-1/resourceGroups/acme-prod/providers/Microsoft.Network/virtualNetworks/differently/subnets/container-apps",` +
+	`"private_dns_zones":{"privatelink.blob.core.windows.net":"/subscriptions/sub-1/resourceGroups/acme-prod/providers/Microsoft.Network/privateDnsZones/privatelink.blob.core.windows.net"}}}}`
+
+func (c *caFake) outputs(dir string) string {
+	if strings.Contains(dir, "differently-target-outputs-") {
+		return caTargetNetwork
+	}
+	if !c.states[dir] {
+		return `{}`
+	}
+	switch filepath.Base(dir) {
+	case containerapps.EnvironmentPart:
+		return `{"environment":{"value":{"id":"/subscriptions/sub-1/resourceGroups/acme-prod/providers/Microsoft.App/managedEnvironments/differently-prod","static_ip":"20.1.2.3"}}}`
+	case containerAppsPart:
+		apps := map[string]any{}
+		for name, rev := range c.revisions {
+			apps[name] = map[string]string{"fqdn": name + ".example.azurecontainerapps.io", "verification": "VERIFY", "latest": rev, "ready": rev}
+		}
+		b, _ := json.Marshal(map[string]any{"apps": map[string]any{"value": apps}, "certificates": map[string]any{"value": map[string]string{}}})
+		return string(b)
+	}
+	bucket := ""
+	if c.bucket {
+		bucket = `,"files":{"value":{"account":"notesfiles1","container":"files","account_url":"https://notesfiles1.blob.core.windows.net/"}}`
+	}
+	return `{"differently_tool":{"value":"tofu"},"stack_identity":{"value":{"id":"/subscriptions/sub-1/resourceGroups/acme-prod/providers/Microsoft.ManagedIdentity/userAssignedIdentities/acme-prod-check-app","client_id":"client-1","principal_id":"principal-1","name":"acme-prod-check-app"}}` + bucket + `}`
+}
+
+func (c *caFake) az(args []string) ([]byte, []byte, error) {
+	words := strings.Join(args, " ")
+	switch {
+	case strings.HasPrefix(words, "storage account show"), strings.HasPrefix(words, "provider register"):
+		return []byte("ok"), nil, nil
+	case strings.HasPrefix(words, "storage blob exists"):
+		key := argAfter(args, "--name")
+		_, record := c.records[key]
+		for dir, ok := range c.states {
+			if ok && strings.HasSuffix(key, filepath.Base(dir)+".tfstate") {
+				record = true
+			}
+		}
+		return []byte(fmt.Sprint(record)), nil, nil
+	case strings.HasPrefix(words, "storage blob download"):
+		return nil, nil, os.WriteFile(argAfter(args, "--file"), c.records[argAfter(args, "--name")], 0o600)
+	case strings.HasPrefix(words, "storage blob upload"):
+		b, err := os.ReadFile(argAfter(args, "--file"))
+		c.records[argAfter(args, "--name")] = b
+		return nil, nil, err
+	case strings.HasPrefix(words, "storage blob delete"):
+		delete(c.records, argAfter(args, "--name"))
+		return nil, nil, nil
+	case strings.HasPrefix(words, "storage account keys list"):
+		return []byte("ACCOUNT-KEY\n"), nil, nil
+	case strings.HasPrefix(words, "keyvault secret set"):
+		file := argAfter(args, "--file")
+		info, err := os.Stat(file)
+		if err != nil || info.Mode().Perm() != 0o600 {
+			c.t.Errorf("a secret's file is %v (%v), want 0600", info.Mode().Perm(), err)
+		}
+		b, _ := os.ReadFile(file)
+		c.vault[argAfter(args, "--name")] = string(b)
+		c.versions[argAfter(args, "--name")]++
+		return nil, nil, nil
+	case strings.HasPrefix(words, "keyvault secret list"):
+		names := []string{}
+		for n := range c.vault {
+			names = append(names, n)
+		}
+		b, _ := json.Marshal(names)
+		return b, nil, nil
+	case strings.HasPrefix(words, "keyvault secret show"):
+		name := argAfter(args, "--name")
+		v, ok := c.vault[name]
+		if !ok {
+			return nil, []byte("(SecretNotFound) A secret with (name/id) " + name + " was not found in this key vault."), errors.New("exit status 3")
+		}
+		if argAfter(args, "--query") == "id" {
+			return []byte(fmt.Sprintf("https://%s.vault.azure.net/secrets/%s/%s\n", argAfter(args, "--vault-name"), name, caFakeVersion(c.versions[name]))), nil, nil
+		}
+		b, _ := json.Marshal(v)
+		return b, nil, nil
+	case strings.HasPrefix(words, "containerapp job start"):
+		return []byte(`{"name":"` + argAfter(args, "--name") + `-run1"}`), nil, nil
+	case strings.HasPrefix(words, "containerapp job execution show"):
+		return []byte(`{"properties":{"status":"` + c.migration + `"}}`), nil, nil
+	case strings.HasPrefix(words, "containerapp revision show"):
+		rev := argAfter(args, "--revision")
+		if c.unhealthy[rev] {
+			return []byte(`{"properties":{"active":true,"replicas":0,"healthState":"Unhealthy","provisioningState":"Provisioned","runningState":"Failed"}}`), nil, nil
+		}
+		return []byte(`{"properties":{"active":true,"replicas":2,"healthState":"Healthy","provisioningState":"Provisioned","runningState":"Running"}}`), nil, nil
+	case strings.HasPrefix(words, "containerapp env show"):
+		return []byte(`{"location":"` + c.envLocation + `","properties":{"provisioningState":"Succeeded","workloadProfiles":[{"name":"Consumption"}]}}`), nil, nil
+	case strings.HasPrefix(words, "containerapp revision"), strings.HasPrefix(words, "containerapp ingress traffic set"), strings.HasPrefix(words, "rest "):
+		return nil, nil, nil
+	}
+	return nil, []byte("not faked: az " + words), errors.New("exit status 1")
+}
+
+// caFakeVersion is the fake vault's version of a secret written n times.
+func caFakeVersion(n int) string { return fmt.Sprintf("%032x", n) }
+
+// lines are the commands run whose line starts with one of prefixes.
+func (c *caFake) lines(prefixes ...string) []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []string
+	for _, l := range c.ran {
+		for _, p := range prefixes {
+			if strings.HasPrefix(l, p) {
+				out = append(out, l)
+				break
+			}
+		}
+	}
+	return out
+}
+
+func (c *caFake) record(t *testing.T, f *caFound) *caRecord {
+	t.Helper()
+	r, err := f.record(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// caPlace is the stack check located on target prod, with the fake.
+func caPlace(t *testing.T, c *caFake) (stackPlace, *caFound) {
+	t.Helper()
+	tgt := infraTarget{Name: "prod", Cloud: "azure", Account: "sub-1", Location: "westeurope", ResourceGroup: "acme-prod"}
+	f := &caFound{target: tgt,
+		engine: &needs.Engine{CacheDir: t.TempDir(), Run: c, Tool: "tofu"},
+		req: needs.Request{Installation: "acme", Stack: "check", Platform: platform.ContainerApps,
+			Target: needs.Target{Name: "prod", Cloud: "azure", Account: "sub-1", Location: "westeurope", ResourceGroup: "acme-prod"}},
+		env:   containerapps.Environment{Name: "differently-prod", ResourceGroup: "acme-prod"},
+		envID: "/subscriptions/sub-1/resourceGroups/acme-prod/providers/Microsoft.App/managedEnvironments/differently-prod",
+	}
+	return stackPlace{Platform: platform.ContainerApps, Stack: "check", Namespace: "check", Target: "prod", ContainerApps: f}, f
+}
+
+// platformsForm is the synthetic platforms chart's portable form, with an
+// image that changes with version, as a new chart version's would.
+func platformsForm(t *testing.T, version string) *chart.Portable {
+	t.Helper()
+	b, err := os.ReadFile("../../internal/chart/testdata/portable/platforms.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b = []byte(strings.ReplaceAll(string(b), "registry.example.com/platforms@sha256:", "registry.example.com/platforms-"+version+"@sha256:"))
+	var p chart.Portable
+	if err := json.Unmarshal(b, &p); err != nil {
+		t.Fatal(err)
+	}
+	return &p
+}
+
+// rollout is the rollout of the platforms chart at version over rec, with
+// the stack's Secrets already written.
+func caRolloutOf(t *testing.T, f *caFound, rec *caRecord, version string) *caRollout {
+	t.Helper()
+	form := platformsForm(t, version)
+	translate := func(hold map[string]string, hosts []containerapps.Host) (*containerapps.Recipe, error) {
+		s := containerapps.Spec{Installation: "acme", Stack: "check", Target: f.spec(), Environment: f.env,
+			Identity: containerapps.Identity{ID: "/subscriptions/sub-1/x", ClientID: "client-1", PrincipalID: "principal-1"},
+			Portable: form, Hosts: hosts, Hold: hold,
+			Registry: &containerapps.Registry{Secret: "differently-check-pull", Server: "registry.example.com", Username: "deploy"},
+			Secrets:  []containerapps.Secret{{Name: "differently-check", Keys: []string{"DATABASE_URL", "SESSION_SECRET"}}}}
+		return containerapps.Translate(s)
+	}
+	hold := map[string]string{}
+	if rec != nil {
+		for name, a := range rec.Apps {
+			if a.Ingress {
+				hold[name] = a.Revision
+			}
+		}
+	}
+	recipe, err := translate(hold, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := &caRecord{Status: "deployed", Version: version, Attempt: version, Chart: "platforms", Vault: recipe.Vault, Apps: map[string]caApp{}, Environment: f.envID}
+	if rec != nil {
+		next.Previous = rec.Version
+	}
+	return &caRollout{f: f, translate: translate, recipe: recipe, rec: rec, next: next, installed: orWords(versionOf(rec), ""),
+		attempt: version, chart: "platforms", say: func(string, ...any) {}}
+}
+
+func versionOf(r *caRecord) string {
+	if r == nil {
+		return ""
+	}
+	return r.Version
+}
+
+// A first install, in the design's order: the file share and its mount,
+// the migration's job, the migration run and waited for, then the apps,
+// each waited for until healthy, and the version recorded last.
+func TestContainerAppsRolloutOrder(t *testing.T) {
+	c := newCAFake(t)
+	_, f := caPlace(t, c)
+	r := caRolloutOf(t, f, nil, "0.4.0")
+	if err := r.steps().run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	got := c.lines("tofu plan", "az rest", "az containerapp", "az storage blob upload", "az storage account keys")
+	var want []string
+	want = append(want,
+		"tofu plan container-apps targets "+strings.Join(r.recipe.ResourceTargets[:len(r.recipe.VaultTargets)+volumeTargets(r.recipe)], ","),
+		"az storage account keys list --resource-group acme-prod --account-name "+r.recipe.Volume.Account+" --query [0].value --output tsv --subscription sub-1 --only-show-errors",
+	)
+	if !strings.HasPrefix(got[2], "az rest --method put --url https://management.azure.com"+f.envID+"/storages/files-check?api-version=") || !strings.Contains(got[2], "--body @") {
+		t.Errorf("the share is not mounted from a file: %s", got[2])
+	}
+	want = append(want, got[2],
+		"tofu plan container-apps targets "+strings.Join(r.recipe.ResourceTargets, ","),
+		"az containerapp job start --name check-migrate --resource-group acme-prod --output json --subscription sub-1 --only-show-errors",
+		"az containerapp job execution show --name check-migrate --resource-group acme-prod --job-execution-name check-migrate-run1 --output json --subscription sub-1 --only-show-errors",
+		"tofu plan container-apps",
+	)
+	for _, app := range []string{"check-api", "check-router", "check-web", "check-worker"} {
+		want = append(want, "az containerapp revision show --name "+app+" --resource-group acme-prod --revision "+app+"--1 --output json --subscription sub-1 --only-show-errors")
+	}
+	want = append(want, "tofu plan container-apps", "az storage blob upload")
+	for i := range want {
+		if i >= len(got) || !strings.HasPrefix(got[i], want[i]) {
+			t.Fatalf("step %d:\n got %v\nwant %s\nall:\n%s", i, at(got, i), want[i], strings.Join(got, "\n"))
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("more was run:\n%s", strings.Join(got[len(want):], "\n"))
+	}
+	rec := c.record(t, f)
+	if rec.Status != "deployed" || rec.Version != "0.4.0" || rec.Apps["check-web"].Revision != "check-web--1" || !rec.Apps["check-web"].Ingress || rec.Apps["check-api"].Min != 1 {
+		t.Errorf("record: %+v", rec)
+	}
+	if strings.Contains(strings.Join(c.ran, "\n"), "ACCOUNT-KEY") {
+		t.Error("the storage account's key is on a command line")
+	}
+}
+
+func at(s []string, i int) string {
+	if i < len(s) {
+		return s[i]
+	}
+	return "(nothing)"
+}
+
+// An update holds each public app's traffic on the revision serving while
+// the new one starts, moves it once the new one is healthy, and keeps the
+// old revision, inactive, for a rollback.
+func TestContainerAppsUpdateMovesTrafficOnlyOnceHealthy(t *testing.T) {
+	c := newCAFake(t)
+	_, f := caPlace(t, c)
+	if err := caRolloutOf(t, f, nil, "0.4.0").steps().run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	before := c.record(t, f)
+	before.Reversible = true
+	c.ran = nil
+
+	r := caRolloutOf(t, f, before, "0.5.0")
+	if !strings.Contains(squashSpaces(string(r.recipe.Main)), `revisionName = "check-web--1"`) {
+		t.Fatalf("the first apply does not hold web's traffic on check-web--1")
+	}
+	if err := r.steps().run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	deactivated := c.lines("az containerapp revision deactivate")
+	if len(deactivated) != 4 || !strings.Contains(deactivated[0], "--revision check-api--1") {
+		t.Errorf("old revisions deactivated:\n%s", strings.Join(deactivated, "\n"))
+	}
+	rec := c.record(t, f)
+	if rec.Version != "0.5.0" || rec.Previous != "0.4.0" || rec.Apps["check-web"].Revision != "check-web--2" || rec.Apps["check-web"].Previous != "check-web--1" {
+		t.Errorf("record: %+v", rec)
+	}
+
+	// A new revision that never becomes healthy keeps the traffic where
+	// it was, and the record says the update failed.
+	c.ran = nil
+	c.unhealthy["check-web--3"] = true
+	r = caRolloutOf(t, f, rec, "0.6.0")
+	err := r.steps().run(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "revision check-web--3 of app check-web is failed") || !strings.Contains(err.Error(), "traffic stays") {
+		t.Fatalf("an unhealthy revision: %v", err)
+	}
+	if plans := c.lines("tofu plan container-apps"); len(plans) != 3 || strings.Contains(plans[2], "targets") {
+		t.Errorf("after the held apply nothing more is planned: %v", plans)
+	}
+	if len(c.lines("az containerapp revision deactivate")) != 0 {
+		t.Error("a revision was deactivated after a failed update")
+	}
+	if got := c.record(t, f); got.Status != "failed" || got.Version != "0.5.0" || got.Attempt != "0.6.0" || got.Apps["check-web"].Revision != "check-web--2" {
+		t.Errorf("record after a failed update: %+v", got)
+	}
+}
+
+// A failed migration stops the rollout before any app changes: the old
+// revisions keep serving, and the record says the attempt failed.
+func TestContainerAppsFailedMigrationLeavesTheOldVersionServing(t *testing.T) {
+	c := newCAFake(t)
+	_, f := caPlace(t, c)
+	if err := caRolloutOf(t, f, nil, "0.4.0").steps().run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	before := c.record(t, f)
+	c.ran = nil
+	c.migration = "Failed"
+	err := caRolloutOf(t, f, before, "0.5.0").steps().run(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "the migration, run check-migrate-run1 of job check-migrate, ended failed") || !strings.Contains(err.Error(), "The apps still run 0.4.0") {
+		t.Fatalf("a failed migration: %v", err)
+	}
+	for _, l := range c.lines("tofu plan container-apps") {
+		if !strings.Contains(l, " targets ") {
+			t.Errorf("the apps were planned after a failed migration: %s", l)
+		}
+	}
+	rec := c.record(t, f)
+	if rec.Status != "failed" || rec.Version != "0.4.0" || rec.Attempt != "0.5.0" || rec.Apps["check-api"].Revision != "check-api--1" {
+		t.Errorf("record: %+v", rec)
+	}
+}
+
+// A secret's value goes to Key Vault from a file only this user can read,
+// never on a command line.
+func TestContainerAppsSecretsAreWrittenFromAFile(t *testing.T) {
+	c := newCAFake(t)
+	_, f := caPlace(t, c)
+	if err := f.setSecret(t.Context(), "dfy-vault", "differently-check-session-secret-abc123", []byte("hunter2-very-secret")); err != nil {
+		t.Fatal(err)
+	}
+	if c.vault["differently-check-session-secret-abc123"] != "hunter2-very-secret" {
+		t.Errorf("vault: %v", c.vault)
+	}
+	if strings.Contains(strings.Join(c.ran, "\n"), "hunter2") {
+		t.Errorf("the value is on a command line:\n%s", strings.Join(c.ran, "\n"))
+	}
+	if err := f.setSecret(t.Context(), "dfy-vault", "binary", []byte{0xff, 0xfe}); err == nil {
+		t.Error("a value that is not text was written")
+	}
+}
+
+// The customer's environment is read back before anything is made, and
+// nothing is planned or applied for it.
+func TestContainerAppsExistingEnvironmentIsOnlyRead(t *testing.T) {
+	c := newCAFake(t)
+	_, f := caPlace(t, c)
+	f.env = containerapps.Environment{Name: "corp-apps", ResourceGroup: "corp", Existing: true}
+	f.envID = "/subscriptions/sub-1/resourceGroups/corp/providers/Microsoft.App/managedEnvironments/corp-apps"
+	if _, err := f.checkEnvironment(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(c.ran, "\n"); got != "az containerapp env show --ids "+f.envID+" --output json --subscription sub-1 --only-show-errors" {
+		t.Errorf("ran:\n%s", got)
+	}
+	c.envLocation = "North Europe"
+	if _, err := f.checkEnvironment(t.Context(), true); err == nil || !strings.Contains(err.Error(), "is in North Europe, and target prod is in westeurope") {
+		t.Errorf("an environment in another region: %v", err)
+	}
+
+	// Differently's own is made in its shared state, once.
+	c.ran = nil
+	_, f = caPlace(t, c)
+	f.envID = ""
+	caSubnetOf = func(context.Context, infraTarget, string) (string, error) {
+		return "/subscriptions/sub-1/resourceGroups/acme-prod/providers/Microsoft.Network/virtualNetworks/v/subnets/aca", nil
+	}
+	t.Cleanup(func() { caSubnetOf = readContainerAppsSubnet })
+	if _, err := f.checkEnvironment(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.lines("tofu plan", "tofu apply"); strings.Join(got, "\n") != "tofu plan container-apps-environment\ntofu apply container-apps-environment" || !strings.HasSuffix(f.envID, "/differently-prod") {
+		t.Errorf("ran %v, environment %s", got, f.envID)
+	}
+	c.ran = nil
+	if _, err := f.checkEnvironment(t.Context(), true); err != nil || len(c.lines("tofu plan")) != 0 {
+		t.Errorf("made again: %v %v", err, c.ran)
+	}
+}
+
+// Rollback goes back only when the chart says its migration can be undone:
+// the earlier revisions, active and healthy again, take the traffic.
+func TestContainerAppsRollbackOnlyWhenReversible(t *testing.T) {
+	c := newCAFake(t)
+	at, f := caPlace(t, c)
+	if err := caRolloutOf(t, f, nil, "0.4.0").steps().run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := (containerAppsPlatform{}).Rollback(t.Context(), at); err == nil || !strings.Contains(err.Error(), "no earlier version") {
+		t.Errorf("rollback with nothing before: %v", err)
+	}
+	if err := caRolloutOf(t, f, c.record(t, f), "0.5.0").steps().run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := (containerAppsPlatform{}).Rollback(t.Context(), at); err == nil || !strings.Contains(err.Error(), "cannot be undone") {
+		t.Errorf("rollback over a migration that cannot be undone: %v", err)
+	}
+	rec := c.record(t, f)
+	rec.Reversible = true
+	if err := f.writeRecord(t.Context(), rec); err != nil {
+		t.Fatal(err)
+	}
+	c.ran = nil
+	if err := (containerAppsPlatform{}).Rollback(t.Context(), at); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"az containerapp revision activate --name check-web --resource-group acme-prod --revision check-web--1",
+		"az containerapp ingress traffic set --name check-web --resource-group acme-prod --revision-weight check-web--1=100",
+		"az containerapp revision deactivate --name check-web --resource-group acme-prod --revision check-web--2",
+	} {
+		if !slices.ContainsFunc(c.ran, func(l string) bool { return strings.HasPrefix(l, want) }) {
+			t.Errorf("rollback did not run %s:\n%s", want, strings.Join(c.ran, "\n"))
+		}
+	}
+	if len(c.lines("tofu")) != 0 {
+		t.Error("rollback planned or applied Terraform")
+	}
+	if got := c.record(t, f); got.Version != "0.4.0" || got.Apps["check-web"].Revision != "check-web--1" || got.Previous != "" {
+		t.Errorf("record after rollback: %+v", got)
+	}
+}
+
+func TestContainerAppsHealth(t *testing.T) {
+	c := newCAFake(t)
+	at, f := caPlace(t, c)
+	if h, err := (containerAppsPlatform{}).Health(t.Context(), at); err != nil || len(h.Services) != 0 {
+		t.Fatalf("health with nothing installed: %+v %v", h, err)
+	}
+	if err := caRolloutOf(t, f, nil, "0.4.0").steps().run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	c.unhealthy["check-worker--1"] = true
+	h, err := (containerAppsPlatform{}).Health(t.Context(), at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(h.Services) != 4 || h.Services[0] != (serviceHealth{Name: "app/check-api", Ready: 2, Desired: 1}) {
+		t.Errorf("health: %+v", h)
+	}
+	if down := h.Down(); len(down) != 1 || down[0] != "app/check-worker (0 of 1 ready)" {
+		t.Errorf("down: %v", down)
+	}
+}
+
+// Remove destroys what the stack's own state holds, unmounts its share and
+// forgets the record. The environment and the needs are not touched.
+func TestContainerAppsRemoveLeavesTheEnvironmentAndTheNeeds(t *testing.T) {
+	c := newCAFake(t)
+	at, f := caPlace(t, c)
+	if err := caRolloutOf(t, f, nil, "0.4.0").steps().run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	c.ran = nil
+	if err := (containerAppsPlatform{}).Remove(t.Context(), at); err != nil {
+		t.Fatal(err)
+	}
+	got := c.lines("tofu", "az rest", "az storage blob delete")
+	want := []string{"tofu plan container-apps -destroy", "tofu apply container-apps", "az rest --method delete --url https://management.azure.com" + f.envID + "/storages/files-check", "az storage blob delete"}
+	for i := range want {
+		if i >= len(got) || !strings.HasPrefix(got[i], want[i]) {
+			t.Fatalf("remove ran:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+	}
+	for _, l := range c.ran {
+		if strings.Contains(l, "container-apps-environment") || strings.Contains(l, "managedEnvironments/differently-prod ") || strings.Contains(l, "stacks/check/needs") {
+			t.Errorf("remove reached the environment or the needs: %s", l)
+		}
+	}
+	if r := c.record(t, f); r != nil {
+		t.Errorf("the record is left: %+v", r)
+	}
+}
+
+// The file's loader refuses container-apps on another cloud. On Azure the
+// stack is placed in the target's resource group, the cluster's name when
+// the target names none, and in the environment Differently makes there.
+func TestContainerAppsLocate(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "differently.yaml")
+	if err := os.WriteFile(file, []byte("version: 2\ninstallation: acme\ntargets:\n  prod: {cloud: azure, account: sub-1, location: westeurope}\n"+
+		"stacks:\n  notes:\n    target: prod\n    release: ./notes\n    runsOn: container-apps\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, err := manifest.Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at, err := (containerAppsPlatform{}).Locate(t.Context(), m, "notes", m.Stacks["notes"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := caFoundOf(at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.env != (containerapps.Environment{Name: "differently-prod", ResourceGroup: "differently"}) || f.envID != "" || f.req.Platform != platform.ContainerApps {
+		t.Errorf("located %+v, environment id %q, platform %q", f.env, f.envID, f.req.Platform)
+	}
+}
+
+func squashSpaces(s string) string { return regexp.MustCompile(`[ \t]+`).ReplaceAllString(s, " ") }
+
+// noDNS is DNS before anyone created the records Differently prints.
+type noDNS struct{}
+
+func (noDNS) LookupTXT(context.Context, string) ([]string, error) {
+	return nil, errors.New("no such host")
+}
+func (noDNS) LookupCNAME(context.Context, string) (string, error) {
+	return "", errors.New("no such host")
+}
+func (noDNS) LookupHost(context.Context, string) ([]string, error) {
+	return nil, errors.New("no such host")
+}
+
+// differently diff and apply of the example notes chart on Container Apps,
+// with the real Helm and a fake Azure: diff changes nothing and says what
+// apply makes and which DNS records to create; apply makes the stack
+// identity, the environment, the vault and the apps, writes the Secret's
+// values to Key Vault only, runs the migration, and records the version.
+func TestContainerAppsDiffAndApplyTheNotesChart(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	c := newCAFake(t)
+	c.helm = execTool
+	oldRunner, oldSubnet, oldResolver := toolRunner, caSubnetOf, caResolver
+	toolRunner, caResolver = c, noDNS{}
+	caSubnetOf = func(context.Context, infraTarget, string) (string, error) {
+		return "/subscriptions/sub-1/resourceGroups/acme-prod/providers/Microsoft.Network/virtualNetworks/differently/subnets/container-apps", nil
+	}
+	t.Cleanup(func() { toolRunner, caSubnetOf, caResolver = oldRunner, oldSubnet, oldResolver })
+	t.Setenv("NOTES_DATABASE_URL", "mysql://notes:hunter2@db.acme.internal:3306/notes")
+	file := setup(t, "version: 2\ninstallation: acme\ntargets:\n  prod: {cloud: azure, account: sub-1, location: westeurope, resourceGroup: acme-prod}\n"+
+		"stacks:\n  notes:\n    target: prod\n    runsOn: container-apps\n    release: "+notesChart(t)+"\n"+
+		"    profile: production\n    inputs: {address: notes.acme.com}\n    needs:\n      database: {existing: env:NOTES_DATABASE_URL}\n")
+
+	out := mustCLI(t, "diff", "-f", file)
+	if applied := c.lines("tofu apply", "az keyvault secret set", "az containerapp job start", "az rest", "az storage blob upload"); len(applied) != 0 {
+		t.Errorf("diff changed something: %v", applied)
+	}
+	for _, want := range []string{
+		"+ stack/notes",
+		"runs on: container-apps (runsOn)",
+		"on target prod (Azure Container Apps, environment differently-prod), namespace notes",
+		"stack identity /subscriptions/sub-1/resourceGroups/acme-prod/providers/Microsoft.ManagedIdentity/userAssignedIdentities/acme-prod-notes-app: made for the stack",
+		"Container Apps environment differently-prod: made for target prod in subnet",
+		"key vault dfy-",
+		"app notes-web: made from notes-web, public, HTTPS only, 2 replicas",
+		"job notes-migrate: made from Job notes-migrate, run before the apps change",
+		"host notes.acme.com: its DNS records are known once app notes-web exists",
+		"before you apply: whoever applies needs Key Vault Secrets Officer on resource group acme-prod",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("diff lacks %q:\n%s", want, out)
+		}
+	}
+
+	c.ran = nil
+	var progress strings.Builder
+	oldProgress := stackProgress
+	stackProgress = &progress
+	t.Cleanup(func() { stackProgress = oldProgress })
+	applied := mustCLI(t, "apply", "-f", file)
+	// In order: the stack identity, the environment, the vault, the values
+	// in it, the migration, the apps, the record.
+	order := []string{"tofu apply notes", "tofu apply container-apps-environment", "tofu plan container-apps targets azurerm_key_vault.stack",
+		"az keyvault secret set", "az containerapp job start --name notes-migrate", "tofu plan container-apps\x00", "az containerapp revision show --name notes-web",
+		"az storage blob upload --account-name dfye7631a7c546257a810618 --container-name tfstate --name stacks/notes/container-apps.json"}
+	at := 0
+	for _, want := range order {
+		i := slices.IndexFunc(c.ran[at:], func(l string) bool {
+			if w, exact := strings.CutSuffix(want, "\x00"); exact {
+				return l == w
+			}
+			return strings.HasPrefix(l, want)
+		})
+		if i < 0 {
+			t.Fatalf("apply did not run %q after step %d:\n%s", want, at, strings.Join(c.ran, "\n"))
+		}
+		at += i + 1
+	}
+	// Every app runs its image by the digest resolved when the stack was
+	// read, never by tag.
+	if len(c.templates) == 0 {
+		t.Error("no app was applied")
+	}
+	for app, tpl := range c.templates {
+		if !regexp.MustCompile(`image += "[^"]+@sha256:[0-9a-f]{64}"`).MatchString(tpl) || regexp.MustCompile(`image += "[^"@]+"`).MatchString(tpl) {
+			t.Errorf("app %s does not run its images by digest:\n%s", app, tpl)
+		}
+	}
+	if c.vault["notes-database-url-6355fd"] != "mysql://notes:hunter2@db.acme.internal:3306/notes" || len(c.vault) != 3 {
+		t.Errorf("key vault holds %d values, DATABASE_URL right: %v", len(c.vault), c.vault["notes-database-url-6355fd"] != "")
+	}
+	if strings.Contains(out+applied+progress.String()+strings.Join(c.ran, "\n"), "hunter2") {
+		t.Error("the password is in the output or a command line")
+	}
+	if !strings.Contains(progress.String(), "host notes.acme.com: make DNS records CNAME notes.acme.com → notes-web.example.azurecontainerapps.io and TXT asuid.notes.acme.com → VERIFY") {
+		t.Errorf("apply does not say which DNS records to make:\n%s", progress.String())
+	}
+	_, f := caPlace(t, c)
+	f.req.Stack = "notes"
+	if rec := c.record(t, f); rec == nil || rec.Version != "1.4.2" || rec.Status != "deployed" || rec.Apps["notes-web"].Revision != "notes-web--1" {
+		t.Errorf("record: %+v", rec)
+	}
+
+	// Again: nothing to do while the host waits for its records. Once
+	// they are there, adding the host is the change.
+	if out := mustCLI(t, "diff", "-f", file); strings.Contains(out, "stack/notes") {
+		t.Errorf("diff after apply still shows the stack:\n%s", out)
+	}
+	caResolver = fakeDNS{txt: map[string]string{"asuid.notes.acme.com": "VERIFY"}, cname: map[string]string{"notes.acme.com": "notes-web.example.azurecontainerapps.io."}}
+	out = mustCLI(t, "diff", "-f", file)
+	if !strings.Contains(out, "~ stack/notes") || !strings.Contains(out, "host notes.acme.com: its DNS records are there; apply adds it to app notes-web with a managed certificate") {
+		t.Errorf("diff once the records are there:\n%s", out)
+	}
+}
+
+// A secret's value is no part of an app's template, so changing it alone
+// makes no new revision. Apply writes the new value, pins every reference
+// to the version it wrote, restarts the revision serving and waits for it
+// to be healthy before the record, which comes before a bucket's old key
+// goes (retireKeys). An apply with nothing new writes and restarts nothing.
+func TestContainerAppsASecretChangeRestartsTheServingRevision(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	c := newCAFake(t)
+	c.helm = execTool
+	oldRunner, oldSubnet, oldResolver := toolRunner, caSubnetOf, caResolver
+	toolRunner, caResolver = c, noDNS{}
+	caSubnetOf = func(context.Context, infraTarget, string) (string, error) {
+		return "/subscriptions/sub-1/resourceGroups/acme-prod/providers/Microsoft.Network/virtualNetworks/differently/subnets/container-apps", nil
+	}
+	t.Cleanup(func() { toolRunner, caSubnetOf, caResolver = oldRunner, oldSubnet, oldResolver })
+	t.Setenv("NOTES_DATABASE_URL", "mysql://notes:hunter2@db.acme.internal:3306/notes")
+	file := setup(t, "version: 2\ninstallation: acme\ntargets:\n  prod: {cloud: azure, account: sub-1, location: westeurope, resourceGroup: acme-prod}\n"+
+		"stacks:\n  notes:\n    target: prod\n    runsOn: container-apps\n    release: "+notesChart(t)+"\n"+
+		"    profile: production\n    inputs: {address: notes.acme.com}\n    needs:\n      database: {existing: env:NOTES_DATABASE_URL}\n")
+	mustCLI(t, "apply", "-f", file)
+	name := containerapps.SecretName("notes", "DATABASE_URL")
+	pinned := func(n int) bool {
+		return strings.Contains(c.applied[containerAppsPart], "secrets/"+name+"/"+caFakeVersion(n)+`"`)
+	}
+	if !pinned(1) {
+		t.Fatalf("the reference does not name the version written:\n%s", c.applied[containerAppsPart])
+	}
+	revision := c.revisions["notes-web"]
+
+	c.ran = nil
+	t.Setenv("NOTES_DATABASE_URL", "mysql://notes:rotated@db.acme.internal:3306/notes")
+	mustCLI(t, "apply", "-f", file)
+	if c.revisions["notes-web"] != revision {
+		t.Errorf("the template changed with the secret: revision %s, was %s", c.revisions["notes-web"], revision)
+	}
+	if !pinned(2) {
+		t.Errorf("the apps still name the old version:\n%s", c.applied[containerAppsPart])
+	}
+	index := func(from int, prefix, has string) int {
+		for i := from; i < len(c.ran); i++ {
+			if strings.HasPrefix(c.ran[i], prefix) && strings.Contains(c.ran[i], has) {
+				return i
+			}
+		}
+		return -1
+	}
+	set := index(0, "az keyvault secret set", "--name "+name+" ")
+	restart := index(0, "az containerapp revision restart", "--name notes-web ")
+	apps := -1
+	for i := 0; i >= 0 && i < restart; i++ {
+		if c.ran[i] == "tofu apply container-apps" {
+			apps = i
+		}
+	}
+	wait := -1
+	if restart >= 0 {
+		wait = index(restart, "az containerapp revision show", "--name notes-web --resource-group acme-prod --revision "+revision+" ")
+	}
+	record := -1
+	for i, l := range c.ran {
+		if strings.HasPrefix(l, "az storage blob upload") {
+			record = i
+		}
+	}
+	if set < 0 || apps < set || restart < apps || wait < restart || record < wait {
+		t.Errorf("want the value written, the apps applied, the revision restarted and waited for, then the record; got set %d, apps %d, restart %d, wait %d, record %d:\n%s",
+			set, apps, restart, wait, record, strings.Join(c.ran, "\n"))
+	}
+
+	c.ran = nil
+	mustCLI(t, "apply", "-f", file)
+	if again := c.lines("az keyvault secret set", "az containerapp revision restart"); len(again) != 0 {
+		t.Errorf("an apply with nothing new wrote or restarted:\n%s", strings.Join(again, "\n"))
+	}
+}
+
+// A managed bucket on Azure, for a chart that speaks S3 only: Container
+// Apps runs its S3 gateway as one more app of the stack, reached by name
+// inside the environment and signed in to the account as the stack
+// identity, keeps the gateway's access key in the stack's vault and gives
+// the application the same key; nothing of it reaches a command line or
+// the output, and a second diff changes nothing.
+func TestContainerAppsRunsTheS3GatewayOfABucketOnAzure(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	c := newCAFake(t)
+	c.helm, c.bucket = execTool, true
+	oldRunner, oldSubnet, oldResolver := toolRunner, caSubnetOf, caResolver
+	toolRunner, caResolver = c, noDNS{}
+	caSubnetOf = func(context.Context, infraTarget, string) (string, error) {
+		return "/subscriptions/sub-1/resourceGroups/acme-prod/providers/Microsoft.Network/virtualNetworks/differently/subnets/container-apps", nil
+	}
+	t.Cleanup(func() { toolRunner, caSubnetOf, caResolver = oldRunner, oldSubnet, oldResolver })
+	t.Setenv("NOTES_DATABASE_URL", "mysql://notes:hunter2@db.acme.internal:3306/notes")
+	file := setup(t, "version: 2\ninstallation: acme\ntargets:\n  prod: {cloud: azure, account: sub-1, location: westeurope, resourceGroup: acme-prod}\n"+
+		"stacks:\n  notes:\n    target: prod\n    runsOn: container-apps\n    release: "+notesWithFiles(t)+"\n"+
+		"    profile: production\n    inputs: {address: notes.acme.com}\n    needs:\n      database: {existing: env:NOTES_DATABASE_URL}\n")
+
+	out := mustCLI(t, "diff", "-f", file)
+	for _, want := range []string{
+		"gateway: the chart speaks S3 only, so Versity Gateway notes-files serves it over S3 to one access key, signed in to the account as the stack identity",
+		"app notes-files: made from notes-files, reached by the other apps by its name, 1 replicas",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("diff lacks %q:\n%s", want, out)
+		}
+	}
+	if applied := c.lines("tofu apply", "az keyvault secret set"); len(applied) != 0 {
+		t.Errorf("diff changed something: %v", applied)
+	}
+
+	var progress strings.Builder
+	oldProgress := stackProgress
+	stackProgress = &progress
+	t.Cleanup(func() { stackProgress = oldProgress })
+	applied := mustCLI(t, "apply", "-f", file)
+	key := c.vault[containerapps.SecretName("notes-files", caGatewayKey)]
+	if len(key) < 20 {
+		t.Fatalf("the gateway's key is not in the vault: %d characters", len(key))
+	}
+	if c.vault[containerapps.SecretName("notes", "S3_ACCESS_KEY_ID")] != "notes-files" || c.vault[containerapps.SecretName("notes", "S3_SECRET_ACCESS_KEY")] != key {
+		t.Error("the application's Secret does not hold the gateway's access key")
+	}
+	flat := func(s string) string { return squashSpaces(strings.ReplaceAll(s, "\n", " ")) }
+	gateway, web := flat(c.templates["notes-files"]), flat(c.templates["notes-web"])
+	for _, want := range []string{
+		`image = "versity/versitygw:v1.11.0@sha256:`,
+		`args = ["--health", "/health", "azure"]`,
+		`name = "ROOT_ACCESS_KEY" value = "notes-files"`,
+		`name = "AZ_ACCOUNT_NAME" value = "notesfiles`,
+		`name = "AZ_ENDPOINT" value = "https://notesfiles`,
+		`name = "ROOT_SECRET_KEY" secretRef = "`,
+		`name = "AZURE_CLIENT_ID" value = "client-1"`,
+		`path = "/health"`,
+	} {
+		if !strings.Contains(gateway, want) {
+			t.Errorf("the gateway's app lacks %s:\n%s", want, c.templates["notes-files"])
+		}
+	}
+	if !strings.Contains(web, `name = "S3_ENDPOINT" value = "http://notes-files"`) {
+		t.Errorf("the application is not given the gateway's address:\n%s", c.templates["notes-web"])
+	}
+	if strings.Contains(out+applied+progress.String()+strings.Join(c.ran, "\n"), key) {
+		t.Error("the gateway's key is in the output or a command line")
+	}
+	if !strings.Contains(progress.String(), "Making the access key of the S3 gateway of files (app notes-files)") {
+		t.Errorf("apply does not say it made the gateway's key:\n%s", progress.String())
+	}
+
+	// Again: the key is read back from the vault, so nothing changes.
+	if out := mustCLI(t, "diff", "-f", file); strings.Contains(out, "stack/notes") {
+		t.Errorf("diff after apply still shows the stack:\n%s", out)
+	}
+	c.ran = nil
+	mustCLI(t, "apply", "-f", file)
+	if c.vault[containerapps.SecretName("notes-files", caGatewayKey)] != key {
+		t.Error("a second apply made the gateway a new key")
+	}
+	for _, l := range c.lines("az keyvault secret set") {
+		if strings.Contains(l, "--name "+containerapps.SecretName("notes-files", caGatewayKey)+" ") {
+			t.Errorf("a second apply wrote the gateway's key again: %s", l)
+		}
+	}
+}
+
+// A chart that lists azure-blob reaches the bucket natively on Container
+// Apps, which attaches the stack identity: diff says so, and no gateway
+// app is made.
+func TestContainerAppsReachesABucketNativelyWhenTheChartSpeaksAzureBlob(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	c := newCAFake(t)
+	c.helm, c.bucket = execTool, true
+	oldRunner, oldSubnet, oldResolver := toolRunner, caSubnetOf, caResolver
+	toolRunner, caResolver = c, noDNS{}
+	caSubnetOf = func(context.Context, infraTarget, string) (string, error) {
+		return "/subscriptions/sub-1/resourceGroups/acme-prod/providers/Microsoft.Network/virtualNetworks/differently/subnets/container-apps", nil
+	}
+	t.Cleanup(func() { toolRunner, caSubnetOf, caResolver = oldRunner, oldSubnet, oldResolver })
+	t.Setenv("NOTES_DATABASE_URL", "mysql://notes:hunter2@db.acme.internal:3306/notes")
+	dir := notesWithFiles(t)
+	edit := func(name, old, new string) {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil || !strings.Contains(string(b), old) {
+			t.Fatalf("%s has no %q (%v)", name, old, err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(strings.Replace(string(b), old, new, 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit("stack.yaml", "files: {type: objectStorage}", "files: {type: objectStorage, api: [s3, azure-blob]}")
+	edit("stack.yaml", "  storage.pathStyle: {need: files, field: pathStyle}\n",
+		"  storage.pathStyle: {need: files, field: pathStyle}\n  storage.api: {need: files, field: api}\n  storage.accountUrl: {need: files, field: accountURL}\n  storage.container: {need: files, field: container}\n")
+	edit("values.yaml", "storage:\n", "storage:\n  api: \"\"\n  accountUrl: \"\"\n  container: \"\"\n")
+	edit("templates/web.yaml", "            - name: S3_ENDPOINT\n",
+		"            - name: STORAGE_API\n              value: {{ .Values.storage.api | quote }}\n"+
+			"            - name: AZURE_STORAGE_ACCOUNT_URL\n              value: {{ .Values.storage.accountUrl | quote }}\n"+
+			"            - name: AZURE_STORAGE_CONTAINER\n              value: {{ .Values.storage.container | quote }}\n"+
+			"            - name: S3_ENDPOINT\n")
+	file := setup(t, "version: 2\ninstallation: acme\ntargets:\n  prod: {cloud: azure, account: sub-1, location: westeurope, resourceGroup: acme-prod}\n"+
+		"stacks:\n  notes:\n    target: prod\n    runsOn: container-apps\n    release: "+dir+"\n"+
+		"    profile: production\n    inputs: {address: notes.acme.com}\n    needs:\n      database: {existing: env:NOTES_DATABASE_URL}\n")
+
+	out := mustCLI(t, "diff", "-f", file)
+	if !strings.Contains(out, "native Azure Blob") {
+		t.Errorf("diff does not say the bucket is reached natively:\n%s", out)
+	}
+	if strings.Contains(out, "app notes-files") || strings.Contains(out, "Versity Gateway") {
+		t.Errorf("diff makes a gateway for a chart that speaks Azure Blob:\n%s", out)
+	}
+}
+
+// A chart object with the name a gateway runs as is refused rather than
+// merged into one app.
+func TestAGatewayNameTheChartUsesIsRefused(t *testing.T) {
+	g := needs.Gateway{Name: "notes-files", Image: "versity/versitygw@sha256:" + strings.Repeat("a", 64), Port: 7070, HealthPath: "/health", SecretKeyEnv: "ROOT_SECRET_KEY"}
+	form := &chart.Portable{Objects: []chart.PortableObject{{Kind: "Service", Name: "notes-files"}}}
+	if err := withGateways(form, nil, map[string]needs.Gateway{"files": g}); err == nil || !strings.Contains(err.Error(), "the chart's Service notes-files takes the name notes-files") {
+		t.Errorf("a Service of the gateway's name: %v", err)
+	}
+	form = &chart.Portable{}
+	if err := withGateways(form, []chart.SecretUse{{Name: "notes-files"}}, map[string]needs.Gateway{"files": g}); err == nil || !strings.Contains(err.Error(), "Secret notes-files") {
+		t.Errorf("a Secret of the gateway's name: %v", err)
+	}
+	if err := withGateways(form, nil, map[string]needs.Gateway{"files": g}); err != nil || len(form.Objects) != 2 || form.Objects[1].Address.Ports[0].Port != 80 {
+		t.Errorf("the gateway's objects: %v %+v", err, form.Objects)
+	}
+}
+
+// fakeDNS answers the records it holds.
+type fakeDNS struct{ txt, cname map[string]string }
+
+func (d fakeDNS) LookupTXT(_ context.Context, name string) ([]string, error) {
+	if v, ok := d.txt[name]; ok {
+		return []string{v}, nil
+	}
+	return nil, errors.New("no such host")
+}
+
+func (d fakeDNS) LookupCNAME(_ context.Context, host string) (string, error) {
+	if v, ok := d.cname[host]; ok {
+		return v, nil
+	}
+	return "", errors.New("no such host")
+}
+
+func (fakeDNS) LookupHost(context.Context, string) ([]string, error) {
+	return nil, errors.New("no such host")
+}
+
+// storage says how a container service keeps the chart's volume; on a
+// cluster it would promise backups nobody takes, so it is refused.
+func TestStorageIsRefusedOnACluster(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	newFakeCluster(t, "lab")
+	file := setup(t, stackFile(notesChart(t), evaluation+"    storage: {backupDays: 14}\n"))
+	out := mustCLI(t, "diff", "-f", file)
+	if !strings.Contains(out, "! stack/notes") || !strings.Contains(out, "storage is for a stack on a container service") {
+		t.Errorf("storage on a cluster:\n%s", out)
+	}
+}

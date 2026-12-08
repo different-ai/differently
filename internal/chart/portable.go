@@ -958,11 +958,12 @@ func (b *builder) dataFit(kind string, d *PortableData) map[platform.Name]Fit {
 // mounted as files in place yet. ECS writes the files into a task volume,
 // from the stack's secret, before the containers start; Cloud Run mounts
 // each key as a secret volume of its own (secretFilesFit says where it
-// cannot).
+// cannot); Container Apps mounts them as a secret volume from the stack's
+// vault.
 func secretFilesNotYet() []platform.Name {
 	var out []platform.Name
 	for _, n := range containerPlatforms() {
-		if n != platform.ECS && n != platform.CloudRun {
+		if n != platform.ECS && n != platform.CloudRun && n != platform.ContainerApps {
 			out = append(out, n)
 		}
 	}

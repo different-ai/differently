@@ -49,7 +49,8 @@ const (
 )
 
 // ResourceGroup is the scope of an Azure target's resource group, the only
-// scope where a grant may name a whole resource provider's actions.
+// scope where a grant may name all of a resource provider's or a resource
+// type's actions (`Microsoft.App/*`, `Microsoft.Insights/diagnosticSettings/*`).
 const ResourceGroup = "resourceGroup"
 
 var (
@@ -209,7 +210,7 @@ func (s Set) Validate() error {
 			}
 			whole, ok := strings.CutSuffix(v, "/*")
 			if !ok || g.Scope != ResourceGroup || !slices.Contains(g.Actions, v) || whole == "" || strings.Contains(whole, "*") || strings.EqualFold(strings.SplitN(whole, "/", 2)[0], "Microsoft.Authorization") {
-				return fmt.Errorf("the grant on %s holds the wildcard %q: a declared set names every role, and every action but a whole resource provider's outside Microsoft.Authorization, at resource-group scope (%s)", g.Scope, v, ResourceGroup)
+				return fmt.Errorf("the grant on %s holds the wildcard %q: a declared set names every role, and every action but a resource provider's or a resource type's outside Microsoft.Authorization, at resource-group scope (%s)", g.Scope, v, ResourceGroup)
 			}
 		}
 	}

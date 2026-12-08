@@ -81,6 +81,9 @@ type stackPlace struct {
 	Cloud *cloudPlace
 	// ECS is where the stack runs on Amazon ECS, nil elsewhere.
 	ECS *ecsPlace
+	// ContainerApps is where the stack runs on Azure Container Apps, nil
+	// elsewhere.
+	ContainerApps *caFound
 }
 
 // stackHealth is how a stack's services are doing.
@@ -146,9 +149,10 @@ func (r stackRollout) run(ctx context.Context) error {
 // here is not built: the rules never choose it, and a runsOn that names it
 // is refused.
 var stackPlatforms = map[platform.Name]stackPlatform{
-	platform.Cluster:  clusterPlatform{},
-	platform.ECS:      ecsPlatform{},
-	platform.CloudRun: cloudRunPlatform{},
+	platform.Cluster:       clusterPlatform{},
+	platform.ECS:           ecsPlatform{},
+	platform.CloudRun:      cloudRunPlatform{},
+	platform.ContainerApps: containerAppsPlatform{},
 }
 
 func platformBuilt(n platform.Name) bool {

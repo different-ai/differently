@@ -302,7 +302,7 @@ func TestWhatStaysOnACluster(t *testing.T) {
 		{"host path", "kind: Deployment\nmetadata: {name: h}\n" + pod("      volumes: [{name: v, hostPath: {path: /var/run}}]\n"+container), "mounts the node's path /var/run", nil},
 		{"block volume", "kind: PersistentVolumeClaim\nmetadata: {name: b}\nspec: {volumeMode: Block, accessModes: [ReadWriteOnce]}\n", "a block device", nil},
 		{"config as files", "kind: Deployment\nmetadata: {name: f}\n" + pod("      volumes: [{name: v, configMap: {name: settings}}]\n"+container), "mounts ConfigMap settings as files", nil},
-		{"secret as files", "kind: Deployment\nmetadata: {name: f}\n" + pod("      volumes: [{name: v, secret: {secretName: app, items: [{key: CA, path: ca.pem}]}}]\n      containers:\n        - {name: x, image: x:1.0, volumeMounts: [{name: v, mountPath: /etc/app/ca}]}\n"), "mounts Secret app as files", []platform.Name{platform.ContainerApps}},
+		{"whole secret as files", "kind: Deployment\nmetadata: {name: f}\n" + pod("      volumes: [{name: v, secret: {secretName: keys}}]\n      containers:\n        - {name: x, image: x:1.0, volumeMounts: [{name: v, mountPath: /etc/keys}]}\n"), "container x mounts every key of Secret keys in /etc/keys", []platform.Name{platform.CloudRun}},
 		{"load balancer", "kind: Service\nmetadata: {name: lb}\nspec: {type: LoadBalancer, ports: [{port: 80}]}\n", "a Service of type LoadBalancer", nil},
 		{"post-install hook", "kind: Job\napiVersion: batch/v1\nmetadata: {name: p, annotations: {helm.sh/hook: post-install}}\n" + pod(container), "a Job run by the Helm hook post-install", nil},
 		{"plain job", "kind: Job\napiVersion: batch/v1\nmetadata: {name: j}\n" + pod(container), "a Job that is not the migration hook", nil},
@@ -452,8 +452,8 @@ spec:
 	}) {
 		t.Errorf("notes: %v", f.Notes)
 	}
-	// ECS writes the files itself; Container Apps does not take them yet.
-	if !p.Fit(platform.ECS).Runs || p.Fit(platform.ContainerApps).Runs {
+	// ECS writes the files itself; Container Apps mounts them from the vault.
+	if !p.Fit(platform.ECS).Runs || !p.Fit(platform.ContainerApps).Runs {
 		t.Errorf("ECS runs %v, Container Apps runs %v", p.Fit(platform.ECS).Runs, p.Fit(platform.ContainerApps).Runs)
 	}
 }
