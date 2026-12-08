@@ -140,7 +140,9 @@ team, the tested path is one Linux VM, where the
 [guide](deploy/single-vm.md) installs a single-node Kubernetes (k3s) for
 you; it ran on Azure, last on 2026-10-29. The Helm chart also
 installs on a [cluster you already have](deploy/kubernetes.md): that has run
-on k3s, not yet on a managed cluster (EKS, GKE, AKS). A Docker host can run
+on k3s. Of the managed clusters, EKS and AKS have not been run; on GKE the
+chart was installed once, on 2026-12-04, and one sandbox started through it,
+and the end-to-end suite has not run there. A Docker host can run
 the whole stack without Kubernetes, from one downloaded file and published
 images ([One Docker host](deploy/docker.md)).
 

@@ -249,6 +249,8 @@ ${link('sdks/go/', 'the Go client the CLI is built on')}
 ${link('guides/workspaces/', 'checkpoint sandbox files and reopen the workspace on a compatible pool')}
 ${link('stacks/deploy/', 'configure an application from its Helm chart and review the changes before applying')}
 ${link('stacks/without-a-cluster/', 'deploy an application from its Helm chart with no Kubernetes cluster, on ECS on Fargate, Cloud Run or Azure Container Apps')}
+${link('stacks/updates/', 'keep a deployed application on the newest version a range allows, from its author\'s signed update feed, inside a window')}
+${link('stacks/ci/', 'a diff on each pull request and an apply on each merge, signing in to the cloud with no stored key')}
 ${link('guides/openwork/', 'follow the OpenWork Den installation verified through first sign-in on local Kubernetes')}
 ${link('guides/baselines/', 'one template name for each provider\'s own image or snapshot, and what stays on its pool')}
 ${link('guides/organization-onboarding/', 'organizations, projects, quotas, scoped keys and policies')}

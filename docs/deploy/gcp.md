@@ -6,7 +6,11 @@
 > the verified Azure layout translated to Compute Engine. Use this page when
 > you run a managed Kubernetes cluster.
 
-Status: **unverified**. No step here has been run.
+Status: **unverified**. No step here has been run as written. On a GKE
+cluster that `differently cloud apply` created, the Differently chart from
+`v0.1.0-rc.4` was installed once, on 2026-12-04, and one sandbox started
+through it ([the run](../stacks/verification.md#run-on-google-cloud-december-4-2026)); the end-to-end suite has
+not run on GKE.
 
 Differently's control plane runs on any GKE node pool. Sandboxes run on an
 OpenSandbox server you install in the cluster
