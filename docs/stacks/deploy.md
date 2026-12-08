@@ -228,8 +228,8 @@ you: taking the key out is the act.
 | `version` | The chart version, for an `oci://` chart, or a range such as `^1.4.0` ([automatic updates](updates.md)). A folder's version is its `Chart.yaml`'s. |
 | `updates` | Whether and when the stack updates itself within its range, and who runs the updater. See [automatic updates](updates.md). |
 | `target` | One of the file's `targets`: the stack runs on that target's cluster. |
-| `runsOn` | The [platform](platforms.md): `cluster`, `ecs`, `cloud-run` or `container-apps`, a container service of the target's own cloud. Left out, [the rules](platforms.md#what-the-customer-writes) choose it, and `diff` prints the choice and the rule as `runs on: cluster (rule 1: …)`. `cluster` and `ecs` are turned on: on an AWS target with no cluster the rules choose ECS ([on Amazon ECS](#on-amazon-ecs)). A stack that names `cloud-run` or `container-apps` is refused as not built yet. |
-| `storage.backupDays` | Off a cluster, how many days the daily backups of each claim's share are kept: 0 to 90, 7 when left out, 0 for none. On ECS the share is EFS, backed up by AWS Backup ([on Amazon ECS](#on-amazon-ecs)). |
+| `runsOn` | The [platform](platforms.md): `cluster`, `ecs`, `cloud-run` or `container-apps`, a container service of the target's own cloud. Left out, [the rules](platforms.md#what-the-customer-writes) choose it, and `diff` prints the choice and the rule as `runs on: cluster (rule 1: …)`. `cluster`, `ecs` and `container-apps` are turned on: on an AWS target with no cluster the rules choose ECS ([on Amazon ECS](#on-amazon-ecs)), and on an Azure target with no cluster Container Apps ([on Azure Container Apps](#on-azure-container-apps)). A stack that names `cloud-run` is refused as not built yet. |
+| `storage.backupDays` | Off a cluster, how many days the daily backups of each claim's share are kept: 0 to 90, 7 when left out, 0 for none. On ECS the share is EFS, backed up by AWS Backup ([on Amazon ECS](#on-amazon-ecs)); on Container Apps it is an Azure file share, backed up by Azure Backup ([on Azure Container Apps](#on-azure-container-apps)). Refused on a cluster, where the volume is the chart's own claim. |
 | `context` | A kubectl context to use instead of a target, for a cluster Differently did not create. Give one or the other: with both, the chart and a managed need could land on different clusters. |
 | `namespace` | The Kubernetes namespace. The stack's name when left out. |
 | `profile` | `evaluation`, `small` or `production`: the sizes the chart describes. |
@@ -369,14 +369,14 @@ on every cloud, which the chart's description gives to the same chart
 values and Secret keys, and `api`, which says `s3`. A chart whose need
 lists `azure-blob` in its [`api`](chart-contract.md#a-bucket) is given the
 storage account itself on Azure where the platform attaches the stack
-identity to the application (Container Apps, once that platform is built):
+identity to the application (Container Apps):
 `api` says `azure-blob`, `accountURL` and `container` say where, and no
 gateway runs. Everywhere else, a cluster on Azure included, it is given S3
 and its `accountURL` and `container` are empty:
 
 | Field | A container in the cluster | One you already have | AWS | Google Cloud | Azure, through the gateway |
 |---|---|---|---|---|---|
-| `endpoint` | `http://<stack>-<need>.<namespace>.svc.cluster.local:7070` | Yours | `https://s3.<region>.amazonaws.com` | `https://storage.googleapis.com` | `http://<stack>-<need>.<namespace>.svc.cluster.local:7070` on a cluster |
+| `endpoint` | `http://<stack>-<need>.<namespace>.svc.cluster.local:7070` | Yours | `https://s3.<region>.amazonaws.com` | `https://storage.googleapis.com` | `http://<stack>-<need>.<namespace>.svc.cluster.local:7070` on a cluster, `http://<stack>-<need>` on Container Apps |
 | `bucket` | `<stack>-<need>` | Yours | The bucket's name | The bucket's name | The container: the need's name, such as `files` |
 | `region` | `us-east-1` | Yours, or `us-east-1` | The bucket's region | The bucket's location, such as `europe-west1` | `us-east-1` |
 | `pathStyle` | `true` | Yours | `false` | `false` | `true` |
@@ -441,8 +441,9 @@ service the identity is made for every stack, with or without a managed
 need, and attached rather than federated: the task role on ECS, the service
 account Cloud Run runs the services as, a user-assigned managed identity on
 Container Apps ([the stack identity](platforms.md#the-stack-identity)).
-`diff` says so, with the right whoever deploys the stack needs on it. The
-platforms that attach it are not built yet.
+`diff` says so, with the right whoever deploys the stack needs on it.
+ECS names it as every task's role and Container Apps attaches it to every
+app and job; Cloud Run is not built yet.
 
 **On AWS** the managed bucket is private (public access blocked, ACLs
 disabled), encrypted at rest with S3 managed keys, and refuses a request
@@ -599,16 +600,36 @@ A chart that lists `azure-blob` gets the gateway on a cluster too, with
 `gateway: the chart's pods don't take the identity`: on Azure the
 application's own pods would need the label `azure.workload.identity/use`,
 which only the chart sets, and Differently does not check the chart's pods
-for it yet. On a container service, which attaches the stack identity to
-the application, such a chart is given the storage account itself, and an
-S3-only chart a gateway the platform runs as a service of its own; the
-container services are not built yet.
+for it yet.
+
+On [Container Apps](#on-azure-container-apps) the gateway is one more app
+of the stack, named `<stack>-<need>` (cut to Azure's 32 characters when
+longer), with one replica and internal ingress in the target's
+environment: the application reaches it at `http://<stack>-<need>`, whose
+port 80 is the gateway's 7070. Container Apps attaches the stack identity
+to every app of the stack, so the gateway signs in as it with no
+federation. Its access key is generated once, kept in the stack's key
+vault, read by the gateway through a Key Vault reference and written into
+the stack's Secret for the application; a second `apply` reads it back
+rather than making a new one. The gateway is applied with the stack's
+other apps. Two of the cluster's protections do not carry over: Container
+Apps has no setting for the user a container runs as or for a read-only
+file system, and internal ingress lets in every app in the target's
+environment, which the target's stacks share, so the access key alone keeps
+the other stacks out. A chart object that takes the gateway's name is
+refused. A chart that lists `azure-blob` is given the storage account
+itself there, and no gateway runs:
+
+```text
+files: Azure Blob Storage container, private, encrypted, deleted and old versions kept 30 days, zone-redundant, reached as the stack identity; protected against deletion by a CanNotDelete lock; native Azure Blob, signed in as the stack identity with no key
+```
 
 The person applying needs, besides what Terraform needs to create the
 account, the container and the private endpoint, the right to assign a
 role on the resource group (Role Based Access Control Administrator, or
 Owner): the container's role goes to the stack identity. A bootstrap's
-runner may assign no role, so it refuses a managed bucket. The
+runner may assign no role, or Key Vault Secrets User alone on a target
+without a cluster, so it refuses a managed bucket. The
 [updater in the cluster](updates.md#a-stack-with-managed-needs) gets no
 right for a bucket on Azure: there is no key to check or replace.
 
@@ -853,6 +874,93 @@ stacks:
 certificate the controller has. These three chart values are Differently's
 to set; giving one under `values` is refused.
 
+## On Azure Container Apps
+
+A stack on an Azure target can run on
+[Azure Container Apps](platforms.md) instead of a cluster. The chart and
+its description stay the same:
+
+```yaml
+targets:
+  prod: {cloud: azure, account: 00000000-0000-0000-0000-000000000000, location: westeurope, resourceGroup: acme-prod}
+stacks:
+  notes:
+    target: prod
+    runsOn: container-apps
+    release: oci://ghcr.io/acme/charts/notes
+    version: 1.4.2
+    profile: production
+    inputs: {address: notes.acme.com}
+    needs:
+      database: {existing: env:NOTES_DATABASE_URL}
+    storage:
+      backupDays: 14   # the volume's daily backups, kept 14 days; 7 when left out, 0 for none
+```
+
+`diff` says what a first install makes:
+
+```text
++ stack/notes
+    runs on: container-apps (runsOn)
+    chart … 1.4.2 on target prod (Azure Container Apps, environment differently-prod), namespace notes
+    …
+    stack identity /subscriptions/…/userAssignedIdentities/acme-prod-notes-app: made for the stack; Azure Container Apps gives it to every task, service and job as a user-assigned managed identity on Container Apps, and the stack's needs are granted to it
+    before you apply: whoever deploys the stack needs Microsoft.ManagedIdentity/userAssignedIdentities/assign/action on it (Managed Identity Operator), to attach it to apps and jobs
+    Container Apps environment differently-prod: made for target prod in subnet …, shared by its stacks
+    key vault dfy-567c01aa6d6366b22655: made for the stack's secrets, read by its apps through Key Vault references
+    app notes-web: made from notes-web, public, HTTPS only, 2 replicas
+    job notes-migrate: made from Job notes-migrate, run before the apps change
+    host notes.acme.com: its DNS records are known once app notes-web exists; apply again after this one to see them
+```
+
+`apply` then, in order:
+
+1. Applies the needs, with the stack identity.
+2. Makes the target's Container Apps environment, once for all its stacks,
+   in the Container Apps subnet of the target's network; or reads back the
+   environment the target names, which it never changes.
+3. Makes a key vault of the stack's own, and writes every key of the
+   stack's Secrets to it with `az keyvault secret set --file`, from a file
+   only you can read. No value is in Terraform's state, a command line or
+   a chart value. Each app reads the version written, so a new value is a
+   new version.
+4. Makes the file share for the chart's volume, with its daily backups,
+   and the migration's job; runs the migration and waits for it. A failed
+   migration stops here, with the old version serving.
+5. Applies the apps and the scheduled jobs with each public app's traffic
+   held on the revision serving, waits until every new revision is
+   healthy, then moves the traffic and keeps the old revisions, inactive,
+   for a rollback. When only a secret's value changed, Azure makes no new
+   revision, so `apply` restarts the one serving and waits until it is
+   healthy on the new value.
+6. Records the version beside the stack's state in the target's bucket.
+
+**DNS.** For each address, `apply` prints the two records Azure checks
+before it issues the free managed certificate:
+
+```text
+  host notes.acme.com: make DNS records CNAME notes.acme.com → notes-web.<environment>.westeurope.azurecontainerapps.io and TXT asuid.notes.acme.com → <verification ID>, then apply again to add the host and its managed certificate
+```
+
+Once both resolve, `diff` shows `host notes.acme.com: its DNS records are
+there; apply adds it to app notes-web with a managed certificate`, and
+`apply` adds it. Until then the app answers at its own address.
+
+**What it needs.** `az` signed in to the target's subscription, with the
+right to create resources and role assignments in its resource group
+(Owner, or Contributor with Role Based Access Control Administrator), and
+Key Vault Secrets Officer on that resource group, which Owner alone does
+not give: `apply` writes the stack's secrets to its vault. The vault uses
+role assignments, never an access policy, and the only one the recipe
+makes gives the stack identity Key Vault Secrets User on it. When the
+target's network is in another resource group, whoever applies also needs
+to join its Container Apps subnet
+(`Microsoft.Network/virtualNetworks/subnets/join/action`, which Network
+Contributor on the network gives). The target's network needs a subnet of at least /27 delegated to
+`Microsoft.App/environments`, unless the target names an environment.
+What a chart may contain there, and what is refused, is
+[where a stack runs](platforms.md#settled-by-container-apps).
+
 ## A private registry
 
 When the chart or its images are in a registry that asks for a sign-in,
@@ -991,7 +1099,9 @@ cannot disagree:
   are four lines, each with its reason. On ECS the identity is the stack's
   own IAM role, which every task runs as, and the lines name the ECS
   cluster and load balancer `targets.NAME.existing` gives; those two are
-  written in the setup file, not on the page.
+  written in the setup file, not on the page. On Container Apps the
+  identity is the stack's managed identity, which every app and job
+  carries, and the lines name the environment `existing` gives.
 - The inputs are asked with the description's own words, the optional parts
   are switches, and each Secret key shows where its value comes from. A key
   only you have takes a credential reference. No value is shown, stored or
@@ -1121,14 +1231,16 @@ Service Connect names; give it the application's public address instead.
 |---|---|
 | A second stack with a managed MySQL in one Azure resource group, on a cluster Differently did not create | The zone comes from a cluster `differently cloud apply` created. On another cluster each stack creates the private DNS zone itself, and a resource group holds one, so the second `apply` fails at the zone. |
 | Native Azure Blob on a cluster | A chart that lists `azure-blob` still gets the S3 gateway on AKS: Differently does not yet check that the chart's pods carry `azure.workload.identity/use`, which the application's own sign-in needs ([on Azure](#a-bucket)). |
-| A managed bucket on Azure from a bootstrap's runner | Refused: the runner may assign no role, and the bucket gives the stack identity one. Apply it as a person. |
+| A managed bucket on Azure from a bootstrap's runner | Refused: the runner may assign only Key Vault Secrets User, and the bucket gives the stack identity Storage Blob Data Contributor. Apply it as a person. |
 | A managed bucket created on a real account | The AWS, Google Cloud and Azure recipes are tested against fakes and their files pass `validate`; none has created a bucket. Azure's S3 gateway runs against Azurite, and its sign-in as the stack identity has not run on Azure. |
-| The stack identity without a cluster | Made for a stack on ECS, Cloud Run or Container Apps, with the platform's trust and its output, and tested against fakes. ECS names it as every task definition's task role; attaching it on Cloud Run and Container Apps comes with those platforms, which are not built yet. |
+| The stack identity without a cluster | Made for a stack on ECS, Cloud Run or Container Apps, with the platform's trust and its output, and tested against fakes. ECS names it as every task definition's task role, and Container Apps attaches it to every app and job; attaching it on Cloud Run comes with that platform, which is not built yet. |
 | Installing a runtime for an application's sandboxes | A stack with a `sandboxes` need on an installation with no pool is refused, with the command to run. |
 | Templates declared by the chart | The description cannot say which templates the application uses, their images or where each was verified to run. The person installing names one existing template. |
 | Rotating an application's key on a schedule | The key has no expiry. Revoke it on the server and apply: a new one is made. |
 | A snapshot of a database you run or a container | None is taken. |
-| A stack on Cloud Run or Container Apps (`runsOn: cloud-run`, `container-apps`) | Refused as not built yet; both are being built. ECS is built ([on Amazon ECS](#on-amazon-ecs)). [Where a stack runs](platforms.md#status) says how each stands. |
+| A stack on Cloud Run (`runsOn: cloud-run`) | Refused as not built yet; it is being built. ECS ([on Amazon ECS](#on-amazon-ecs)) and Container Apps ([on Azure Container Apps](#on-azure-container-apps)) are built. [Where a stack runs](platforms.md#status) says how each stands. |
+| A stack on Container Apps on a real subscription | Built and tested against a fake `az` and `tofu` with the real Helm; its files pass `validate`. Nothing has run on Azure. |
+| Removing, or rolling back, a stack on Container Apps from a command | The platform can do both, but no command calls them yet: taking a stack out of the file removes nothing, and a stack with `updates` stays on a cluster in this build. |
 | Removing a stack | Taking a stack out of the file removes nothing. `helm uninstall` it yourself; the namespace, the Secret, an in-cluster database's disk and whatever was created on the cloud stay until you delete them. |
 | A credential stored in Differently (`secret:NAME`) for `existing:` and `secrets:` | Refused: the CLI cannot read a stored value back. Use `env:` or `file:`. |
 | An Ingress of a part's own | The description names one Ingress (`ingress.class`). A part with its own Ingress takes its class and certificate from a values file under `files`. |

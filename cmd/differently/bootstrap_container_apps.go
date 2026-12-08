@@ -163,28 +163,38 @@ func bootstrapWorkFor(ctx context.Context, file string, t infraTarget) (bootstra
 // runner uses: Container Apps and its logs, the stacks' identities, the
 // state account, and every provider an Azure recipe creates in.
 func azureContainerAppsProviders() []string {
-	set := append([]string{"Microsoft.App", "Microsoft.ManagedIdentity", "Microsoft.OperationalInsights", "Microsoft.Storage"}, needs.AzureRegistrations()...)
+	set := append(slices.Clone(containerAppsProviders), needs.AzureRegistrations()...)
 	slices.Sort(set)
 	return slices.Compact(set)
 }
 
 // azureContainerAppsActions are what a Container Apps runner may do in the
 // target's resource group: everything with Container Apps, their logs and
-// what the recipes create; create, change and attach user-assigned
+// what the recipes create; the environment's diagnostic setting, which
+// sends its logs to its workspace without the workspace's key; a stack's
+// file share and its backups: write a storage account, its file shares and
+// read its key for the environment's mount, but never delete an account,
+// so the state account is never deleted; create, change and attach user-assigned
 // identities but never give one a federated credential; read the resource
 // group, its deployments (where its approval is recorded) and the state
 // account. Of Microsoft.Authorization only reading and writing locks, for
 // the CanNotDelete lock a recipe puts on a protected need: never deleting
-// one, so it may add protection and never remove it, and nothing else, so
-// it may assign no role, to itself or anyone. A write can still turn a
-// person's ReadOnly lock in the resource group into CanNotDelete; the
-// recipes write only their own locks.
+// one, so it may add protection and never remove it. The one role it may
+// assign, Key Vault Secrets User, is a separate grant (runnerRights),
+// conditioned to that role and to service principals other than the
+// runner, not to a scope. A write can still turn a person's ReadOnly lock
+// in the resource group into CanNotDelete; the recipes write only their
+// own locks. It may change any storage account in the group, the state
+// account included, and read its keys, for a stack's file share, but never
+// delete one, as the cluster's runner, with Contributor, may.
 func azureContainerAppsActions() []string {
 	actions := []string{
 		"Microsoft.App/*",
 		"Microsoft.Authorization/locks/read",
 		"Microsoft.Authorization/locks/write",
+		"Microsoft.Insights/diagnosticSettings/*",
 		"Microsoft.OperationalInsights/*",
+		"Microsoft.RecoveryServices/*",
 		"Microsoft.ManagedIdentity/userAssignedIdentities/read",
 		"Microsoft.ManagedIdentity/userAssignedIdentities/write",
 		"Microsoft.ManagedIdentity/userAssignedIdentities/delete",
@@ -193,6 +203,9 @@ func azureContainerAppsActions() []string {
 		"Microsoft.Resources/subscriptions/resourceGroups/read",
 		"Microsoft.Resources/subscriptions/resourceGroups/resources/read",
 		"Microsoft.Storage/storageAccounts/read",
+		"Microsoft.Storage/storageAccounts/write",
+		"Microsoft.Storage/storageAccounts/listKeys/action",
+		"Microsoft.Storage/storageAccounts/fileServices/*",
 	}
 	for _, namespace := range needs.AzureRunnerRegistrations() {
 		actions = append(actions, namespace+"/*")

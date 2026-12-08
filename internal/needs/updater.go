@@ -907,6 +907,12 @@ func valuesOf(raw []byte, from string) (map[string]json.RawMessage, error) {
 // objectExists reports whether one of the stack's states is in the target's
 // bucket.
 func (e *Engine) objectExists(ctx context.Context, req Request, part string) (bool, error) {
+	return e.objectAt(ctx, req, stateKeyFor(req, part), gcsPrefixFor(req, part)+"/default.tfstate")
+}
+
+// objectAt reports whether an object is in the target's bucket: key on AWS
+// and Azure, gcsObject on Google Cloud.
+func (e *Engine) objectAt(ctx context.Context, req Request, key, gcsObject string) (bool, error) {
 	if req.Target.Cloud == "" || req.Target.Account == "" {
 		return false, nil
 	}
@@ -919,19 +925,19 @@ func (e *Engine) objectExists(ctx context.Context, req Request, part string) (bo
 	}
 	switch req.Target.Cloud {
 	case "aws":
-		_, stderr, err := e.cli(ctx, req, "aws", "s3api", "head-object", "--bucket", bucket, "--key", stateKeyFor(req, part))
+		_, stderr, err := e.cli(ctx, req, "aws", "s3api", "head-object", "--bucket", bucket, "--key", key)
 		if err != nil && !missing(string(stderr)) {
 			return false, awsProblem(req, string(stderr), err)
 		}
 		return err == nil, nil
 	case "gcp":
-		_, stderr, err := e.cli(ctx, req, "gcloud", "storage", "objects", "describe", "gs://"+bucket+"/"+gcsPrefixFor(req, part)+"/default.tfstate", "--format=value(name)")
+		_, stderr, err := e.cli(ctx, req, "gcloud", "storage", "objects", "describe", "gs://"+bucket+"/"+gcsObject, "--format=value(name)")
 		if err != nil && !missing(string(stderr)) {
 			return false, gcpProblem(req, string(stderr), err)
 		}
 		return err == nil, nil
 	case "azure":
-		stdout, stderr, err := e.cli(ctx, req, "az", "storage", "blob", "exists", "--account-name", bucket, "--container-name", azureStateContainer, "--name", stateKeyFor(req, part), "--auth-mode", "login", "--query", "exists", "--output", "tsv")
+		stdout, stderr, err := e.cli(ctx, req, "az", "storage", "blob", "exists", "--account-name", bucket, "--container-name", azureStateContainer, "--name", key, "--auth-mode", "login", "--query", "exists", "--output", "tsv")
 		if err != nil {
 			return false, azureProblem(req, string(stderr), err)
 		}

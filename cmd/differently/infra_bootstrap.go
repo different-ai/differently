@@ -238,7 +238,7 @@ func makeBootstrapPlan(f infraFile, t infraTarget, work bootstrapWork, release, 
 			plan.Steps[0],
 			"Review: choose subscription " + t.Account + " and region " + t.Location + ", and paste the setup into Setup. " +
 				"It creates resource group " + t.ResourceGroup + " with the state account " + setup.StateAccount + ", the identity " +
-				azureAppsRunnerIdentity(t.Name) + " limited to that group with no right to assign roles, and the Container Apps job that runs Differently " + release + ".",
+				azureAppsRunnerIdentity(t.Name) + " limited to that group, which may assign only Key Vault Secrets User there, to service principals other than itself, and the Container Apps job that runs Differently " + release + ".",
 			"Approve: select Review + create, then Create. The job runs differently cloud apply for target " + t.Name +
 				"'s network and state, then differently apply for its stacks (" + strings.Join(slices.Sorted(maps.Keys(work.Stacks)), ", ") +
 				"), and the deployment waits for it; deploying it again runs it again.",
@@ -358,8 +358,9 @@ a new approval link: the runner never widens its own rights.
 A target that gets no cluster, whose stacks run on Container Apps, has its
 own template (deploy/bootstrap/azure-container-apps.json): the setup also
 carries the target's stacks, and the runner is a Container Apps job, as an
-identity that may assign no role, that runs differently cloud apply for the
-target's network and state and then differently apply for the stacks.
+identity that may assign only Key Vault Secrets User in the group, to
+service principals other than itself, that runs differently cloud apply for the target's network and
+state and then differently apply for the stacks.
 
 The release is this CLI's own, or --release. Its SHA-256 comes from the
 release's checksums.txt, or --sha256. The files go to the setup folder's

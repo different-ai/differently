@@ -317,7 +317,7 @@ a cluster only when something needs one:
 
 - the installation runs OpenSandbox (`runtime.opensandbox`);
 - the target's cloud has no container service built in this release, which
-  is every cloud today: those targets get a cluster, as before;
+  is AWS and Google Cloud today: those targets get a cluster, as before;
 - a stack on the target runs on the cluster: it says `runsOn: cluster`, its
   chart or its fields can only run on Kubernetes, or another stack on the
   target does;
@@ -759,12 +759,18 @@ removes it in **Access control (IAM)**.
 **A target without a cluster**, whose stacks run on Container Apps, gets
 its own template (`deploy/bootstrap/azure-container-apps.json`), and the
 setup also carries the target's stacks. The template creates identity
-`differently-TARGET-runner`, which may assign no role (a custom role in
-the resource group with the resource providers of Container Apps and the
-Azure recipes, and reading and writing locks but never deleting one, so it
-can protect a need and never unprotect it; Key Vault Secrets Officer
-there; Storage Blob Data Contributor on the state account; and the
-providers' registration), a
+`differently-TARGET-runner`, which may assign one role, Key Vault Secrets
+User, in the resource group, to service principals other than itself; the
+recipe assigns it to each stack's identity on its own vault (a custom role in the
+resource group with the resource providers of Container Apps and the
+Azure recipes, a stack's file share and its backups without deleting a
+storage account, though it may change the state account's settings and
+read its keys, and reading and writing locks but never deleting one, so
+it can protect a need and never unprotect it; Key Vault Secrets Officer
+there; Role Based Access Control Administrator there, conditioned to Key
+Vault Secrets User for service principals other than itself; Storage Blob
+Data Contributor on the state account; and the providers'
+registration), a
 Container Apps job that runs as it, and a Log Analytics workspace that
 keeps the job's log. The deployment script checks the approval, starts the
 job and waits; the job runs `differently cloud apply` for the target's
@@ -833,10 +839,9 @@ labels, and `--compare` reports drift against a saved copy.
 - Importing a cluster made another way (by hand, by `--add-only`, or by an
   earlier release's ARM template or Infrastructure Manager deployment) into
   the state: apply refuses it as made elsewhere.
-- On a [target without a cluster](#a-target-without-a-cluster): the stacks'
-  managed needs do not read its `network` output yet, and an Azure target
-  that keeps a cluster gets no Container Apps subnet for a stack that names
-  `runsOn: container-apps`. The checks cannot see whether an existing
+- On a [target without a cluster](#a-target-without-a-cluster): an Azure
+  target that keeps a cluster gets no Container Apps subnet for a stack
+  that names `runsOn: container-apps`. The checks cannot see whether an existing
   listener's certificate covers the stacks' names, whether an existing
   environment has room for more apps, or whether a Google Cloud subnetwork
   has addresses free for Cloud Run's instances.

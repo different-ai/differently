@@ -203,7 +203,7 @@ and the state stay as they are. Three things differ. Azure's is built
   |---|---|---|
   | AWS (designed) | ECS clusters, services and task definitions; a load balancer; ACM certificates; Secrets Manager secrets; EventBridge Scheduler schedules; EFS file systems | `iam:PassRole` only on the task roles it creates, each under the permissions boundary the bootstrap makes |
   | Google Cloud (designed) | Cloud Run services and jobs; Cloud Scheduler jobs; an external load balancer with a Google-managed certificate; Secret Manager secrets; an Artifact Registry remote repository | Only the roles the recipe gives a stack's service account (reading its own secrets and repository), named in the IAM condition |
-  | Azure (built) | Whatever the resource providers of Container Apps, Log Analytics and every Azure recipe hold (`Microsoft.App/*`, `Microsoft.KeyVault/*`, `Microsoft.DBforMySQL/*` and the rest), user-assigned identities without federated credentials, in the target's resource group, through a custom role; the CanNotDelete lock a protected need's recipe adds (it may read and write locks, never delete one); Key Vault Secrets Officer there, to write the passwords the recipes generate | Nothing: no role assignment at all, so not to itself either |
+  | Azure (built) | Whatever the resource providers of Container Apps, Log Analytics and every Azure recipe hold (`Microsoft.App/*`, `Microsoft.KeyVault/*`, `Microsoft.DBforMySQL/*` and the rest), the environment's diagnostic setting, a stack's file share and its backups (it may change any storage account in the group, the state account included, and read its keys, but never delete one, as the cluster's runner, with Contributor, may), user-assigned identities without federated credentials, in the target's resource group, through a custom role; the CanNotDelete lock a protected need's recipe adds (it may read and write locks, never delete one); Key Vault Secrets Officer there, to write the passwords the recipes generate | Only Key Vault Secrets User, on the vaults in the target's group (or the group itself), to service principals other than itself: Role Based Access Control Administrator conditioned to that role and that principal type. The recipe assigns it to each stack's identity on its own vault |
 
   The Azure set is derived from the recipes' own lists of resource
   providers, so a release whose recipe uses a new provider declares more
@@ -236,9 +236,8 @@ without a cluster belong (not built).
 `differently cloud bootstrap` decides as `cloud apply` does: a target gets
 the cluster's link when [a rule](../stacks/platforms.md) gives it a cluster
 or it has one already (or the cloud cannot say), and the Container Apps
-link otherwise. Until the Container Apps platform is merged, the rules give
-every Azure target a cluster; the Container Apps runner, its template and
-its tests are in place for it. Its limits: the
+link otherwise, when its stacks run on
+[Container Apps](../stacks/platforms.md#settled-by-container-apps). Its limits: the
 runner may attach any user-assigned identity in the resource group to what
 it deploys, so an identity with more rights does not belong in a target's
 resource group; it reaches the target's network only in the target's own
@@ -249,7 +248,18 @@ subnet), for a person to deploy it with the CLI instead; and its right to write 
 their own CanNotDelete locks, would also let a compromised runner turn a
 person's ReadOnly lock in the resource group into CanNotDelete. It can
 never delete a lock, so a protected database or cache stays protected
-from it.
+from it. Its `storageAccounts/write` and `listKeys` in the group, which a
+stack's file share needs, also reach the state account: it may change its
+settings, such as its network rules or turning shared keys back on, and
+read its keys, a credential that outlives the job and the approval, though
+never delete it. The cluster's runner, with Contributor, may do that and
+delete it too; keeping the state out of the runner's reach would take an
+account in a group of its own. The condition on its one assigning role
+limits the role and the principal type, not the scope or the principal:
+it may give Key Vault Secrets User on any vault in the group, or on the
+group, to any service principal in the tenant but itself, so another
+principal could read every secret in the group's vaults, which as Key
+Vault Secrets Officer it can already do itself.
 
 ## First slice: Azure
 
@@ -275,7 +285,7 @@ administrator role, nothing the runner may give itself), the
 the wizard's **Create from the Azure portal** step, and the
 [Container Apps runner](#a-target-without-a-cluster) of a target without a
 cluster, with its template at `deploy/bootstrap/azure-container-apps.json`
-(an identity that may assign no role, the job, the deployment script that
+(an identity that may assign only Key Vault Secrets User, in the group, the job, the deployment script that
 starts it, all checked by tests against fakes). Nothing has been created in
 a real Azure subscription, and no ARM validator ran on either template. What only a live approval can prove:
 that Azure accepts the `PrincipalId ... GuidNotEquals` clause in the

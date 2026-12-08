@@ -688,14 +688,14 @@ cluster, has ever been run.
 | The `objectStorage` need: the contract | Pull request 274, where `apply` refuses the stack | `chart check` with real Helm |
 | The `objectStorage` need: an existing bucket, a container, an S3 bucket on AWS | Pull request 280 | Fakes; the rendered files validated. No bucket created. |
 | The `objectStorage` need: a Cloud Storage bucket on Google Cloud over S3, the stack identity | The buckets change | Fakes, and `chart check` with real Helm; the rendered files validated. No bucket created. |
-| The `objectStorage` need on Azure: Versity Gateway in front of a storage account | Pull request 364, on a cluster. Refused from a bootstrap's runner, which may assign no role; Container Apps waits for that platform | Fakes; the rendered files validated; the gateway against Azurite (`make bucket-gateway-check`). No storage account created. |
+| The `objectStorage` need on Azure: Versity Gateway in front of a storage account | Pull request 364, on a cluster; on Container Apps the gateway is one more app of the stack, or a chart that lists `azure-blob` is given the account (pull request 355). Refused from a bootstrap's runner, which may not assign the bucket's role | Fakes; the rendered files validated; the gateway against Azurite (`make bucket-gateway-check`). No storage account created. |
 | PostgreSQL recipes on AWS, Google Cloud and Azure | Pull request 275 | A fake tool; the rendered files validated. Nothing created. |
 | Redis on Google Cloud and Azure | Not built | |
 | Several Secrets for one chart | Not built. OpenWork's runner and Workbot each read their own. | |
 | Removing a stack | Not built: taking it out of the file removes nothing | |
 | `secret:` references for a stack's secrets; External Secrets Operator | Not built | |
 | One command for the cluster and the application | Not built: `cloud apply`, then `apply` | |
-| An application on ECS, Cloud Run or Container Apps, with no cluster | Designed ([where a stack runs](platforms.md)); not built | |
+| An application on ECS, Cloud Run or Container Apps, with no cluster | ECS: pull request 354 ([on Amazon ECS](deploy.md#on-amazon-ecs)). Container Apps: pull request 355 ([on Azure Container Apps](deploy.md#on-azure-container-apps)). Cloud Run: designed ([where a stack runs](platforms.md)), not built | ECS: a fake AWS CLI and OpenTofu, and the rendered files validated. Container Apps: a fake `az` and `tofu` with the real Helm, and the recipe's files validated. Nothing run on a cloud. |
 | A managed need created on a real cloud | **Not run** | |
 | OpenWork deployed this way | **Not run.** Its published chart and images are private, and it ships no `stack.yaml`. | |
 

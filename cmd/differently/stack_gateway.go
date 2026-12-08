@@ -6,6 +6,7 @@ import (
 
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/needs"
+	"github.com/different-ai/differently/internal/platform"
 )
 
 // A managed bucket on Azure reached through an S3 gateway
@@ -65,21 +66,38 @@ func clusterGatewayEndpoint(g needs.Gateway, namespace string) string {
 	return fmt.Sprintf("http://%s.%s.svc.cluster.local:%d", g.Name, namespace, g.Port)
 }
 
-// knownGateways adds to known the connection of each gateway on a cluster
-// whose Secret holds its key, for diff. One whose key is not made yet
-// stays unknown.
+// gatewayKept is where the application reaches g on the stack's platform,
+// and the key of the Secret named after g that holds its access key; ""
+// on a platform that runs no gateway.
+func (w *stackWork) gatewayKept(g needs.Gateway) (endpoint, key string) {
+	switch {
+	case w.onCluster():
+		return clusterGatewayEndpoint(g, w.dep.Namespace), "password"
+	case w.platform.Name() == platform.ContainerApps:
+		return caGatewayEndpoint(g), caGatewayKey
+	}
+	return "", ""
+}
+
+// knownGateways adds to known the connection of each gateway whose key is
+// kept (on a cluster in its Secret, on Container Apps in the stack's
+// vault), for diff. One whose key is not made yet stays unknown.
 func (w *stackWork) knownGateways(ctx context.Context, r stackReader, known map[string]chart.Connection) error {
-	if w.needs == nil || !w.onCluster() {
+	if w.needs == nil {
 		return nil
 	}
 	for _, role := range sortedKeysOf(w.needs.gateways) {
 		g := w.needs.gateways[role]
+		endpoint, key := w.gatewayKept(g)
+		if endpoint == "" {
+			continue
+		}
 		have, _, err := r.secret(ctx, g.Name)
 		if err != nil {
 			return err
 		}
-		if secret := string(have["password"]); secret != "" {
-			known[role] = gatewayConnection(g, clusterGatewayEndpoint(g, w.dep.Namespace), secret)
+		if secret := string(have[key]); secret != "" {
+			known[role] = gatewayConnection(g, endpoint, secret)
 		}
 	}
 	return nil
