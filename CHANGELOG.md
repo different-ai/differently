@@ -142,6 +142,20 @@ All notable changes are recorded here. The format follows
   run on Azure
   ([where a stack runs](docs/stacks/platforms.md#settled-by-container-apps),
   [on Azure Container Apps](docs/stacks/deploy.md#on-azure-container-apps)).
+- Paths on Container Apps. A host whose Ingress paths go to more than one
+  app, such as OpenWork's `api.` host, which sends `/v1/ai` to its gateway,
+  is a route configuration of the stack's environment (Container Apps'
+  rule-based routing, `httpRouteConfigs` at API version `2026-07-01`): a
+  rule for each path, the most specific first, each to the app that runs
+  the Service, and the host its custom domain with a managed certificate,
+  after the A and TXT records `apply` prints. An update holds each rule on
+  the serving revision until the new one is healthy, and a rollback points
+  it back. A path that is a pattern, an `ImplementationSpecific` path other
+  than `/`, or one host and path sent to two Services is refused. Tested
+  against a fake `az` and `tofu`; the recipe, with OpenWork's shape among
+  its goldens, passes `validate` with OpenTofu and Terraform; nothing has
+  run on Azure
+  ([public addresses](docs/stacks/platforms.md#public-addresses-and-certificates)).
 - Stacks deploy by image digest. `differently diff`, `apply` and `update`
   render each stack's chart with its own values and resolve every image it
   runs, containers, init containers and jobs, to a digest through the

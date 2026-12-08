@@ -261,10 +261,13 @@ type PortableRoute struct {
 
 // PortablePath is one rule of an Ingress.
 type PortablePath struct {
-	Host    string `json:"host,omitempty"`
-	Path    string `json:"path,omitempty"`
-	Service string `json:"service"`
-	Port    string `json:"port,omitempty"`
+	Host string `json:"host,omitempty"`
+	Path string `json:"path,omitempty"`
+	// PathType is the rule's pathType, as Kubernetes names it: Prefix,
+	// Exact or ImplementationSpecific.
+	PathType string `json:"pathType,omitempty"`
+	Service  string `json:"service"`
+	Port     string `json:"port,omitempty"`
 }
 
 // PortableData is a ConfigMap or a Secret. A Secret's values are never
@@ -1002,7 +1005,7 @@ func routes(o object) []PortablePath {
 		for _, p := range asList(asMap(rule["http"])["paths"]) {
 			pm := asMap(p)
 			s := asMap(asMap(pm["backend"])["service"])
-			out = append(out, PortablePath{Host: host, Path: asString(pm["path"]), Service: asString(s["name"]), Port: portName(asMap(s["port"]))})
+			out = append(out, PortablePath{Host: host, Path: asString(pm["path"]), PathType: asString(pm["pathType"]), Service: asString(s["name"]), Port: portName(asMap(s["port"]))})
 		}
 	}
 	return out

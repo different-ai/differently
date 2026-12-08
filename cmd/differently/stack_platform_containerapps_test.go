@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -55,12 +56,14 @@ type caFake struct {
 	versions map[string]int
 	// applied is the main.tf of each part's last whole apply.
 	applied map[string]string
+	// routes are the route configurations as Azure gives them, by name.
+	routes map[string]string
 }
 
 func newCAFake(t *testing.T) *caFake {
 	c := &caFake{t: t, states: map[string]bool{}, records: map[string][]byte{}, vault: map[string]string{}, generation: 1,
 		revisions: map[string]string{}, templates: map[string]string{}, unhealthy: map[string]bool{}, migration: "Succeeded", envLocation: "West Europe",
-		versions: map[string]int{}, applied: map[string]string{}}
+		versions: map[string]int{}, applied: map[string]string{}, routes: map[string]string{}}
 	oldRun, oldEvery, oldInfra := toolRun, caEvery, infraTerraformRunner
 	infraTerraformRunner = caTfrun{c}
 	toolRun = func(ctx context.Context, name string, args ...string) (string, error) {
@@ -310,6 +313,19 @@ func (c *caFake) az(args []string) ([]byte, []byte, error) {
 		return []byte(`{"properties":{"active":true,"replicas":2,"healthState":"Healthy","provisioningState":"Provisioned","runningState":"Running"}}`), nil, nil
 	case strings.HasPrefix(words, "containerapp env show"):
 		return []byte(`{"location":"` + c.envLocation + `","properties":{"provisioningState":"Succeeded","workloadProfiles":[{"name":"Consumption"}]}}`), nil, nil
+	case strings.HasPrefix(words, "rest --method get") && strings.Contains(words, "/httpRouteConfigs/"):
+		if b, ok := c.routes[caRouteConfigOf(words)]; ok {
+			return []byte(b), nil, nil
+		}
+		return nil, []byte("(ResourceNotFound) not found"), errors.New("exit status 3")
+	case strings.HasPrefix(words, "rest --method put") && strings.Contains(words, "/httpRouteConfigs/"):
+		i := slices.Index(args, "--body")
+		b, err := os.ReadFile(strings.TrimPrefix(args[i+1], "@"))
+		if err != nil {
+			return nil, []byte(err.Error()), err
+		}
+		c.routes[caRouteConfigOf(words)] = string(b)
+		return nil, nil, nil
 	case strings.HasPrefix(words, "containerapp revision"), strings.HasPrefix(words, "containerapp ingress traffic set"), strings.HasPrefix(words, "rest "):
 		return nil, nil, nil
 	}
@@ -318,6 +334,12 @@ func (c *caFake) az(args []string) ([]byte, []byte, error) {
 
 // caFakeVersion is the fake vault's version of a secret written n times.
 func caFakeVersion(n int) string { return fmt.Sprintf("%032x", n) }
+
+func caRouteConfigOf(words string) string {
+	_, after, _ := strings.Cut(words, "/httpRouteConfigs/")
+	name, _, _ := strings.Cut(after, "?")
+	return name
+}
 
 // lines are the commands run whose line starts with one of prefixes.
 func (c *caFake) lines(prefixes ...string) []string {
@@ -378,7 +400,11 @@ func platformsForm(t *testing.T, version string) *chart.Portable {
 // the stack's Secrets already written.
 func caRolloutOf(t *testing.T, f *caFound, rec *caRecord, version string) *caRollout {
 	t.Helper()
-	form := platformsForm(t, version)
+	return caRolloutForm(t, f, rec, version, platformsForm(t, version))
+}
+
+func caRolloutForm(t *testing.T, f *caFound, rec *caRecord, version string, form *chart.Portable) *caRollout {
+	t.Helper()
 	translate := func(hold map[string]string, hosts []containerapps.Host) (*containerapps.Recipe, error) {
 		s := containerapps.Spec{Installation: "acme", Stack: "check", Target: f.spec(), Environment: f.env,
 			Identity: containerapps.Identity{ID: "/subscriptions/sub-1/x", ClientID: "client-1", PrincipalID: "principal-1"},
@@ -639,6 +665,118 @@ func TestContainerAppsRollbackOnlyWhenReversible(t *testing.T) {
 	}
 	if got := c.record(t, f); got.Version != "0.4.0" || got.Apps["check-web"].Revision != "check-web--1" || got.Previous != "" {
 		t.Errorf("record after rollback: %+v", got)
+	}
+}
+
+// A host whose paths go to two apps is a route configuration: an update
+// holds its rules on the revisions serving, the record names it, and a
+// rollback points its rules back at the earlier revisions before the
+// newer ones are deactivated.
+func TestContainerAppsRouteConfigurationsFollowTheRollout(t *testing.T) {
+	c := newCAFake(t)
+	at, f := caPlace(t, c)
+	form := func(version string) *chart.Portable {
+		p := platformsForm(t, version)
+		for i := range p.Objects {
+			if o := &p.Objects[i]; o.Role == chart.RoleIngress && o.Name == "check" {
+				o.Route.Paths = append(o.Route.Paths, chart.PortablePath{Host: "api.check.example.com", Path: "/v1", PathType: "Prefix", Service: "check-router", Port: "http"})
+			}
+		}
+		return p
+	}
+	name := containerapps.RouteConfigName("check", "api.check.example.com")
+	if err := caRolloutForm(t, f, nil, "0.4.0", form("0.4.0")).steps().run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	rec := c.record(t, f)
+	if !slices.Equal(rec.RouteConfigs, []string{name}) {
+		t.Fatalf("record names route configurations %v, want %s", rec.RouteConfigs, name)
+	}
+	if lines := caRecipeLines(caRolloutForm(t, f, nil, "0.4.0", form("0.4.0")).recipe); !slices.Contains(lines, "route configuration "+name+": made for host api.check.example.com, sending /v1/stream and below to app check-api, /v1 and below to app check-router, every other path to app check-api") {
+		t.Errorf("diff does not say what the route configuration sends where:\n%s", strings.Join(lines, "\n"))
+	}
+
+	update := caRolloutForm(t, f, rec, "0.5.0", form("0.5.0"))
+	for _, app := range []string{"check-api", "check-router"} {
+		if pin := regexp.MustCompile(`revision\s+=\s+"` + regexp.QuoteMeta(rec.Apps[app].Revision) + `"`); !pin.Match(update.recipe.Main) {
+			t.Errorf("the update's first apply does not hold the rule for %s on %s", app, rec.Apps[app].Revision)
+		}
+	}
+	if err := update.steps().run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	rec = c.record(t, f)
+	rec.Reversible = true
+	if err := f.writeRecord(t.Context(), rec); err != nil {
+		t.Fatal(err)
+	}
+	// As Azure gives it after the update: the rules name no revision.
+	c.routes[name] = `{"id":"x","properties":{"provisioningState":"Succeeded","fqdn":"x.example","customDomains":[],"rules":[` +
+		`{"description":"a","routes":[{"match":{"pathSeparatedPrefix":"/v1"}}],"targets":[{"containerApp":"check-router","label":"blue"}]},` +
+		`{"description":"b","routes":[{"match":{"prefix":"/"}}],"targets":[{"containerApp":"check-api"}]}]}}`
+	c.ran = nil
+	if err := (containerAppsPlatform{}).Rollback(t.Context(), at); err != nil {
+		t.Fatal(err)
+	}
+	var put struct {
+		Properties struct {
+			CustomDomains []any `json:"customDomains"`
+			Rules         []struct {
+				Targets []map[string]string `json:"targets"`
+			} `json:"rules"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal([]byte(c.routes[name]), &put); err != nil {
+		t.Fatal(err)
+	}
+	if len(put.Properties.Rules) != 2 || put.Properties.CustomDomains == nil ||
+		!maps.Equal(put.Properties.Rules[0].Targets[0], map[string]string{"containerApp": "check-router", "revision": rec.Apps["check-router"].Previous}) ||
+		!maps.Equal(put.Properties.Rules[1].Targets[0], map[string]string{"containerApp": "check-api", "revision": rec.Apps["check-api"].Previous}) {
+		t.Errorf("route configuration after rollback: %s", c.routes[name])
+	}
+	at1 := slices.IndexFunc(c.ran, func(l string) bool {
+		return strings.HasPrefix(l, "az containerapp ingress traffic set --name check-web")
+	})
+	at2 := slices.IndexFunc(c.ran, func(l string) bool {
+		return strings.HasPrefix(l, "az rest --method put") && strings.Contains(l, "/httpRouteConfigs/"+name)
+	})
+	at3 := slices.IndexFunc(c.ran, func(l string) bool { return strings.HasPrefix(l, "az containerapp revision deactivate") })
+	if at1 < 0 || at2 < at1 || at3 < at2 {
+		t.Errorf("rollback order: traffic %d, route configuration %d, deactivate %d:\n%s", at1, at2, at3, strings.Join(c.ran, "\n"))
+	}
+}
+
+// A route configuration's host takes an A record to the environment and
+// the environment's verification ID, and diff says so.
+func TestContainerAppsRouteConfigurationHostDNS(t *testing.T) {
+	route := containerapps.Route{Host: "api.check.example.com", Config: "routescheck1", Paths: []containerapps.RoutePath{{Path: "/v1", App: "check-router"}, {Path: "/", App: "check-api"}}}
+	routes := []containerapps.Route{route}
+	outputs := map[string]json.RawMessage{
+		"apps":         json.RawMessage(`{"check-api":{"fqdn":"check-api.env.example","verification":"APPID"}}`),
+		"environment":  json.RawMessage(`{"static_ip":"20.1.2.3","verification":"ENVID"}`),
+		"certificates": json.RawMessage(`{}`),
+	}
+	hosts := []containerapps.Host{{Name: route.Host}}
+	if got := caDNS(routes, hosts, outputs); len(got) != 1 || got[0] != "host api.check.example.com: make DNS records A api.check.example.com → 20.1.2.3 and TXT asuid.api.check.example.com → ENVID, then apply again to add the host and its managed certificate" {
+		t.Errorf("DNS lines: %q", got)
+	}
+	if got := caDNS(routes, hosts, map[string]json.RawMessage{}); len(got) != 1 || !strings.Contains(got[0], "known once route configuration routescheck1 exists") {
+		t.Errorf("DNS lines before the first apply: %q", got)
+	}
+	old := caResolver
+	t.Cleanup(func() { caResolver = old })
+	caResolver = fakeDNS{txt: map[string]string{"asuid.api.check.example.com": "ENVID"}, hosts: map[string]string{"api.check.example.com": "20.1.2.3"}}
+	f := &caFound{}
+	got := f.caHosts(t.Context(), routes, outputs)
+	if len(got) != 1 || !got[0].Ready || got[0].Bound {
+		t.Errorf("hosts: %+v", got)
+	}
+	if lines := caBind(routes, got); len(lines) != 1 || lines[0] != "host api.check.example.com: its DNS records are there; apply adds it to route configuration routescheck1 with a managed certificate" {
+		t.Errorf("bind lines: %q", lines)
+	}
+	caResolver = fakeDNS{txt: map[string]string{"asuid.api.check.example.com": "APPID"}, hosts: map[string]string{"api.check.example.com": "20.1.2.3"}}
+	if got := f.caHosts(t.Context(), routes, outputs); got[0].Ready {
+		t.Errorf("the app's verification ID made a route configuration's host ready")
 	}
 }
 
@@ -1069,7 +1207,7 @@ func TestAGatewayNameTheChartUsesIsRefused(t *testing.T) {
 }
 
 // fakeDNS answers the records it holds.
-type fakeDNS struct{ txt, cname map[string]string }
+type fakeDNS struct{ txt, cname, hosts map[string]string }
 
 func (d fakeDNS) LookupTXT(_ context.Context, name string) ([]string, error) {
 	if v, ok := d.txt[name]; ok {
@@ -1085,7 +1223,10 @@ func (d fakeDNS) LookupCNAME(_ context.Context, host string) (string, error) {
 	return "", errors.New("no such host")
 }
 
-func (fakeDNS) LookupHost(context.Context, string) ([]string, error) {
+func (d fakeDNS) LookupHost(_ context.Context, host string) ([]string, error) {
+	if v, ok := d.hosts[host]; ok {
+		return []string{v}, nil
+	}
 	return nil, errors.New("no such host")
 }
 
