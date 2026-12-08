@@ -263,92 +263,13 @@ resource "google_cloud_run_v2_service" "check_api" {
   depends_on = [google_secret_manager_secret_iam_member.key, google_artifact_registry_repository.repository_check_registry_example_com_0e28]
 }
 
-# Deployment check-gateway: an Ingress reaches it, so it takes requests from the
+# Deployment check-router: an Ingress reaches it, so it takes requests from the
 # stack's load balancer only. The invoker check is off: the load balancer sends
 # no token.
-resource "google_cloud_run_v2_service" "check_gateway" {
-  name                 = "check-gateway"
-  location             = "us-central1"
-  ingress              = "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"
-  invoker_iam_disabled = true
-  deletion_protection  = false
-
-  template {
-    service_account       = "dfy-app-0123456789ab@differently-example.iam.gserviceaccount.com"
-    execution_environment = "EXECUTION_ENVIRONMENT_GEN2"
-    timeout               = "3600s"
-    labels = {
-      "differently-installation" = "example"
-      "differently-stack"        = "check"
-      "managed-by"               = "differently"
-    }
-    annotations = {
-      "differently.dev/chart"   = "check"
-      "differently.dev/version" = "1.0.0"
-    }
-
-    # Without an autoscaler a Deployment runs exactly its replicas.
-    scaling {
-      min_instance_count = 1
-      max_instance_count = 1
-    }
-
-    vpc_access {
-      egress = "ALL_TRAFFIC"
-
-      network_interfaces {
-        network    = "projects/differently-example/global/networks/differently"
-        subnetwork = "projects/differently-example/regions/us-central1/subnetworks/differently"
-      }
-    }
-
-    containers {
-      name  = "gateway"
-      image = "us-central1-docker.pkg.dev/differently-example/check-registry-example-com-0e28/platforms@sha256:69f5c031dccff0cedc17c037e9f7ac41f5d0314df815768397c1cfb3998f2f11"
-      args  = ["gateway"]
-
-      ports {
-        container_port = 4000
-      }
-
-      resources {
-        limits = {
-          "cpu"    = "1"
-          "memory" = "512Mi"
-        }
-        # A pod's CPU is there between requests too, for its background work.
-        cpu_idle          = false
-        startup_cpu_boost = true
-      }
-
-      startup_probe {
-        period_seconds    = 10
-        timeout_seconds   = 1
-        failure_threshold = 24
-
-        http_get {
-          path = "/health"
-          port = 4000
-        }
-      }
-    }
-  }
-
-  traffic {
-    type    = "TRAFFIC_TARGET_ALLOCATION_TYPE_LATEST"
-    percent = 100
-  }
-
-  depends_on = [google_secret_manager_secret_iam_member.key, google_artifact_registry_repository.repository_check_registry_example_com_0e28]
-}
-
-# Deployment check-router: no Ingress reaches it, so it takes internal requests
-# only: from the stack's other services, through the network. The invoker check
-# is off: they call it without a token, as in a cluster.
 resource "google_cloud_run_v2_service" "check_router" {
   name                 = "check-router"
   location             = "us-central1"
-  ingress              = "INGRESS_TRAFFIC_INTERNAL_ONLY"
+  ingress              = "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"
   invoker_iam_disabled = true
   deletion_protection  = false
 
@@ -1033,24 +954,24 @@ resource "google_compute_backend_service" "check_api" {
   }
 }
 
-resource "google_compute_region_network_endpoint_group" "check_gateway" {
-  name                  = "check-gateway"
+resource "google_compute_region_network_endpoint_group" "check_router" {
+  name                  = "check-router"
   region                = "us-central1"
   network_endpoint_type = "SERVERLESS"
 
   # By name, so the load balancer is applied before the service changes.
   cloud_run {
-    service = "check-gateway"
+    service = "check-router"
   }
 }
 
-resource "google_compute_backend_service" "check_gateway" {
-  name                  = "check-gateway"
+resource "google_compute_backend_service" "check_router" {
+  name                  = "check-router"
   load_balancing_scheme = "EXTERNAL_MANAGED"
   protocol              = "HTTPS"
 
   backend {
-    group = google_compute_region_network_endpoint_group.check_gateway.id
+    group = google_compute_region_network_endpoint_group.check_router.id
   }
 }
 
@@ -1118,7 +1039,7 @@ resource "google_compute_url_map" "lb" {
 
   path_matcher {
     name            = "models-check-example-com-6485"
-    default_service = google_compute_backend_service.check_gateway.id
+    default_service = google_compute_backend_service.check_router.id
   }
 
   path_matcher {

@@ -946,6 +946,20 @@ Once both resolve, `diff` shows `host notes.acme.com: its DNS records are
 there; apply adds it to app notes-web with a managed certificate`, and
 `apply` adds it. Until then the app answers at its own address.
 
+A host whose paths go to more than one app, such as OpenWork's `api.`
+host, which sends `/v1/ai` to its gateway, is a route configuration of the environment
+([paths](platforms.md#public-addresses-and-certificates)). `diff` names it
+and where each path goes, the first rule that matches winning:
+
+```text
+  route configuration routesopenworkapiacmecomaa4f9b30: made for host api.acme.com, sending /v1/ai and below to app openwork-gateway, every other path to app openwork-api
+```
+
+Its records are an A record to the environment's static IP and the TXT
+record with the environment's verification ID, which `apply` prints the
+same way. Until the host is added, its paths answer nowhere: the apps keep
+their own addresses.
+
 **What it needs.** `az` signed in to the target's subscription, with the
 right to create resources and role assignments in its resource group
 (Owner, or Contributor with Role Based Access Control Administrator), and
@@ -1208,11 +1222,12 @@ Checked without Google Cloud: the recipes of `examples/stacks/notes`,
 fake `gcloud` and OpenTofu prove the order above, a failed migration leaving
 the old revision serving, values written from files, images deployed by
 digest, health, rollback and remove. OpenWork's chart, at the commit
-`examples/stacks/openwork/stack.yaml` was written against, translates with
-every part on: its five services, its trust bundle as a secret volume and its
-hosts on one load balancer (`TestOpenWorkPublishedChart`, given the chart's
-folder; the published chart needs a sign-in to GHCR, so the test skips
-without one). No Google Cloud project was used: nothing here was applied to
+`examples/stacks/openwork/stack.yaml` was written against and in the source
+of 0.18.76, the release the example pins, translates with every part on: its
+five services, its trust bundle as a secret volume and its hosts on one load
+balancer. `TestOpenWorkPublishedChart` pulls the published release the
+example pins and fails when it does not translate; the chart needs a sign-in
+to GHCR, so the test skips where it cannot pull it. No Google Cloud project was used: nothing here was applied to
 one.
 
 ## On Amazon ECS

@@ -189,6 +189,9 @@ type caRecord struct {
 	Apps  map[string]caApp    `json:"apps,omitempty"`
 	// Storage is the volume's mount on the environment, "" for none.
 	Storage string `json:"storage,omitempty"`
+	// RouteConfigs are the route configurations that send a host's paths
+	// to their apps, which Rollback points back at the earlier revisions.
+	RouteConfigs []string `json:"routeConfigs,omitempty"`
 	// Environment is the environment's resource ID.
 	Environment string `json:"environment"`
 }
@@ -419,22 +422,31 @@ func (f *caFound) caHosts(ctx context.Context, routes []containerapps.Route, out
 		Verification string `json:"verification"`
 	}
 	var certs map[string]string
-	var env struct {
-		StaticIP string `json:"static_ip"`
-	}
+	var env caEnvOutputs
 	_ = json.Unmarshal(outputs["apps"], &apps)
 	_ = json.Unmarshal(outputs["certificates"], &certs)
 	_ = json.Unmarshal(outputs["environment"], &env)
 	var out []containerapps.Host
 	for _, r := range routes {
-		a := apps[r.App]
 		h := containerapps.Host{Name: r.Host, Bound: certs[r.Host] != ""}
-		if a.Verification != "" && a.FQDN != "" {
+		switch a := apps[r.App]; {
+		case r.Config != "":
+			// A route configuration's host is the environment's.
+			if env.Verification != "" && env.StaticIP != "" {
+				h.Ready = caTXT(ctx, "asuid."+r.Host, env.Verification) && caPoints(ctx, r, "", env.StaticIP)
+			}
+		case a.Verification != "" && a.FQDN != "":
 			h.Ready = caTXT(ctx, "asuid."+r.Host, a.Verification) && caPoints(ctx, r, a.FQDN, env.StaticIP)
 		}
 		out = append(out, h)
 	}
 	return out
+}
+
+// caEnvOutputs are the environment's, as the stack's recipe reads them.
+type caEnvOutputs struct {
+	StaticIP     string `json:"static_ip"`
+	Verification string `json:"verification"`
 }
 
 func caTXT(ctx context.Context, name, want string) bool {
@@ -443,7 +455,7 @@ func caTXT(ctx context.Context, name, want string) bool {
 }
 
 func caPoints(ctx context.Context, r containerapps.Route, fqdn, ip string) bool {
-	if r.Apex {
+	if r.ARecord() {
 		addrs, err := caResolver.LookupHost(ctx, r.Host)
 		return err == nil && ip != "" && slices.Contains(addrs, ip)
 	}
@@ -458,9 +470,7 @@ func caDNS(routes []containerapps.Route, hosts []containerapps.Host, outputs map
 		FQDN         string `json:"fqdn"`
 		Verification string `json:"verification"`
 	}
-	var env struct {
-		StaticIP string `json:"static_ip"`
-	}
+	var env caEnvOutputs
 	_ = json.Unmarshal(outputs["apps"], &apps)
 	_ = json.Unmarshal(outputs["environment"], &env)
 	ready := map[string]bool{}
@@ -473,15 +483,18 @@ func caDNS(routes []containerapps.Route, hosts []containerapps.Host, outputs map
 			continue
 		}
 		a := apps[r.App]
-		to, kind := a.FQDN, "CNAME"
-		if r.Apex {
+		to, kind, verification, what := a.FQDN, "CNAME", a.Verification, "app "+r.App
+		if r.ARecord() {
 			to, kind = env.StaticIP, "A"
 		}
-		if to == "" || a.Verification == "" {
-			lines = append(lines, fmt.Sprintf("host %s: its DNS records are known once app %s exists; apply again after this one to see them", r.Host, r.App))
+		if r.Config != "" {
+			verification, what = env.Verification, "route configuration "+r.Config
+		}
+		if to == "" || verification == "" {
+			lines = append(lines, fmt.Sprintf("host %s: its DNS records are known once %s exists; apply again after this one to see them", r.Host, what))
 			continue
 		}
-		lines = append(lines, fmt.Sprintf("host %s: make DNS records %s %s → %s and TXT asuid.%s → %s, then apply again to add the host and its managed certificate", r.Host, kind, r.Host, to, r.Host, a.Verification))
+		lines = append(lines, fmt.Sprintf("host %s: make DNS records %s %s → %s and TXT asuid.%s → %s, then apply again to add the host and its managed certificate", r.Host, kind, r.Host, to, r.Host, verification))
 	}
 	return lines
 }
@@ -611,7 +624,11 @@ func caBind(routes []containerapps.Route, hosts []containerapps.Host) []string {
 	var lines []string
 	for i, r := range routes {
 		if h := hosts[i]; h.Ready && !h.Bound {
-			lines = append(lines, fmt.Sprintf("host %s: its DNS records are there; apply adds it to app %s with a managed certificate", r.Host, r.App))
+			to := "app " + r.App
+			if r.Config != "" {
+				to = "route configuration " + r.Config
+			}
+			lines = append(lines, fmt.Sprintf("host %s: its DNS records are there; apply adds it to %s with a managed certificate", r.Host, to))
 		}
 	}
 	return lines
@@ -640,6 +657,11 @@ func caRecipeLines(r *containerapps.Recipe) []string {
 		}
 		lines = append(lines, fmt.Sprintf("app %s: made from %s, %s, %s", a.Name, a.Deployment, how, scale))
 	}
+	for _, route := range r.Routes {
+		if route.Config != "" {
+			lines = append(lines, fmt.Sprintf("route configuration %s: made for host %s, sending %s", route.Config, route.Host, caPaths(route)))
+		}
+	}
 	if r.Migration != nil {
 		lines = append(lines, fmt.Sprintf("job %s: made from %s, run before the apps change", r.Migration.Name, r.Migration.From))
 	}
@@ -654,6 +676,23 @@ func caRecipeLines(r *containerapps.Recipe) []string {
 		lines = append(lines, fmt.Sprintf("file share %s/%s: made for %s, %dGi, %s", v.Account, v.Share, v.Claim, v.SizeGiB, backup))
 	}
 	return lines
+}
+
+// caPaths says where a route configuration sends a host's paths, in the
+// order it tries them.
+func caPaths(r containerapps.Route) string {
+	var parts []string
+	for _, p := range r.Paths {
+		what := p.Path + " and below"
+		switch {
+		case p.Exact:
+			what = p.Path + " exactly"
+		case p.Path == "/":
+			what = "every other path"
+		}
+		parts = append(parts, what+" to app "+p.App)
+	}
+	return strings.Join(parts, ", ")
 }
 
 // checkEnvironment reads the environment the stack runs in. The customer's
@@ -1164,6 +1203,7 @@ func (r *caRollout) services(ctx context.Context) error {
 		}
 		r.next.Apps[a.Name] = ca
 	}
+	r.next.RouteConfigs = moved.RouteConfigs()
 	if err := f.writeRecord(ctx, r.next); err != nil {
 		return err
 	}
@@ -1481,13 +1521,21 @@ func (containerAppsPlatform) Rollback(ctx context.Context, at stackPlace) error 
 			return err
 		}
 	}
+	previous := map[string]string{}
 	for _, name := range sortedKeysOf(rec.Apps) {
 		a := rec.Apps[name]
+		previous[name] = a.Previous
 		if a.Ingress {
 			if _, err := f.az(ctx, "containerapp", "ingress", "traffic", "set", "--name", name, "--resource-group", group, "--revision-weight", a.Previous+"=100"); err != nil {
 				return fmt.Errorf("az could not move app %s's traffic to revision %s: %w", name, a.Previous, err)
 			}
 		}
+	}
+	if err := f.pinRoutes(ctx, rec.RouteConfigs, previous); err != nil {
+		return err
+	}
+	for _, name := range sortedKeysOf(rec.Apps) {
+		a := rec.Apps[name]
 		if _, err := f.az(ctx, "containerapp", "revision", "deactivate", "--name", name, "--resource-group", group, "--revision", a.Revision); err != nil && !caNotFound(err) {
 			return fmt.Errorf("az could not deactivate revision %s of app %s: %w", a.Revision, name, err)
 		}
@@ -1495,6 +1543,69 @@ func (containerAppsPlatform) Rollback(ctx context.Context, at stackPlace) error 
 	}
 	rec.Version, rec.Attempt, rec.Previous, rec.Status = rec.Previous, rec.Previous, "", "deployed"
 	return f.writeRecord(ctx, rec)
+}
+
+// pinRoutes points each route configuration's rules for the given apps at
+// the given revisions, before the revisions they send to now are
+// deactivated: a rule that names no revision might follow an app's newest.
+// Each is read and written whole with az rest; the rest of it is kept as
+// Azure gave it. Terraform sees the pins at the next apply, which sends
+// the rules to the revisions serving and then to the new ones.
+func (f *caFound) pinRoutes(ctx context.Context, names []string, revisions map[string]string) error {
+	for _, name := range names {
+		url := "https://management.azure.com" + f.envID + "/httpRouteConfigs/" + name + "?api-version=" + containerapps.RoutesAPIVersion
+		out, err := f.az(ctx, "rest", "--method", "get", "--url", url, "--output", "json")
+		if err != nil {
+			return fmt.Errorf("az could not read route configuration %s: %w", name, err)
+		}
+		var got struct {
+			Properties struct {
+				CustomDomains []any            `json:"customDomains"`
+				Rules         []map[string]any `json:"rules"`
+			} `json:"properties"`
+		}
+		if err := json.Unmarshal([]byte(out), &got); err != nil {
+			return fmt.Errorf("route configuration %s as az gave it: %w", name, err)
+		}
+		for _, rule := range got.Properties.Rules {
+			targets, _ := rule["targets"].([]any)
+			for _, t := range targets {
+				target, _ := t.(map[string]any)
+				app, _ := target["containerApp"].(string)
+				if rev := revisions[app]; rev != "" {
+					target["revision"] = rev
+					delete(target, "label")
+				}
+			}
+		}
+		domains := got.Properties.CustomDomains
+		if domains == nil {
+			domains = []any{}
+		}
+		body, err := json.Marshal(map[string]any{"properties": map[string]any{"customDomains": domains, "rules": got.Properties.Rules}})
+		if err != nil {
+			return err
+		}
+		tmp, err := os.CreateTemp("", "differently-routes-")
+		if err != nil {
+			return err
+		}
+		_, werr := tmp.Write(body)
+		if cerr := tmp.Close(); werr == nil {
+			werr = cerr
+		}
+		if werr == nil {
+			_, werr = f.az(ctx, "rest", "--method", "put", "--url", url, "--body", "@"+tmp.Name(), "--output", "none")
+			if werr != nil {
+				werr = fmt.Errorf("az could not point route configuration %s at the earlier revisions: %w", name, werr)
+			}
+		}
+		os.Remove(tmp.Name())
+		if werr != nil {
+			return werr
+		}
+	}
+	return nil
 }
 
 // Remove takes away the stack's apps, jobs, vault, file share and backups,

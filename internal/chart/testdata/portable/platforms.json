@@ -255,64 +255,6 @@
     },
     {
       "kind": "Deployment",
-      "name": "check-gateway",
-      "role": "service",
-      "workload": {
-        "replicas": 1,
-        "containers": [
-          {
-            "name": "gateway",
-            "image": "registry.example.com/platforms@sha256:9c3e1f0a2b4d6e8f0a1c3e5f7a9b1d3f5e7a9c1e3f5a7b9d1f3e5a7c9e1b3d5f",
-            "args": [
-              "gateway"
-            ],
-            "ports": [
-              4000
-            ],
-            "namedPorts": {
-              "http": 4000
-            },
-            "probes": [
-              "readiness http /health on http"
-            ],
-            "checks": [
-              {
-                "kind": "readiness",
-                "how": "http",
-                "path": "/health",
-                "scheme": "HTTP",
-                "port": 4000,
-                "initialDelaySeconds": 0,
-                "periodSeconds": 10,
-                "timeoutSeconds": 1,
-                "failureThreshold": 3
-              }
-            ],
-            "cpu": "250m",
-            "memory": "256Mi"
-          }
-        ],
-        "pullSecrets": [
-          "differently-check-pull"
-        ]
-      },
-      "on": {
-        "cloud-run": {
-          "runs": true
-        },
-        "cluster": {
-          "runs": true
-        },
-        "container-apps": {
-          "runs": true
-        },
-        "ecs": {
-          "runs": true
-        }
-      }
-    },
-    {
-      "kind": "Deployment",
       "name": "check-router",
       "role": "service",
       "workload": {
@@ -571,24 +513,28 @@
           {
             "host": "web.check.example.com",
             "path": "/",
+            "pathType": "Prefix",
             "service": "check-web",
             "port": "http"
           },
           {
             "host": "chat.check.example.com",
             "path": "/",
+            "pathType": "Prefix",
             "service": "check-web",
             "port": "http"
           },
           {
             "host": "api.check.example.com",
             "path": "/v1/stream",
+            "pathType": "Prefix",
             "service": "check-api",
             "port": "http"
           },
           {
             "host": "api.check.example.com",
             "path": "/",
+            "pathType": "Prefix",
             "service": "check-api",
             "port": "http"
           }
@@ -619,7 +565,8 @@
           {
             "host": "models.check.example.com",
             "path": "/",
-            "service": "check-gateway",
+            "pathType": "Prefix",
+            "service": "check-router",
             "port": "http"
           }
         ],
@@ -756,7 +703,6 @@
           "CronJob check-prune, to pull its images",
           "CronJob check-sync, to pull its images",
           "Deployment check-api, to pull its images",
-          "Deployment check-gateway, to pull its images",
           "Deployment check-router, to pull its images",
           "Deployment check-web, to pull its images",
           "Deployment check-worker, to pull its images",
@@ -793,38 +739,6 @@
         ],
         "workloads": [
           "Deployment check-api"
-        ]
-      },
-      "on": {
-        "cloud-run": {
-          "runs": true
-        },
-        "cluster": {
-          "runs": true
-        },
-        "container-apps": {
-          "runs": true
-        },
-        "ecs": {
-          "runs": true
-        }
-      }
-    },
-    {
-      "kind": "Service",
-      "name": "check-gateway",
-      "role": "address",
-      "address": {
-        "type": "ClusterIP",
-        "ports": [
-          {
-            "name": "http",
-            "port": 4000,
-            "target": "http"
-          }
-        ],
-        "workloads": [
-          "Deployment check-gateway"
         ]
       },
       "on": {

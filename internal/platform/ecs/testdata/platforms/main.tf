@@ -115,13 +115,13 @@ resource "aws_vpc_security_group_ingress_rule" "tasks_from_lb_3000" {
   description                  = "The load balancer sends to port 3000"
 }
 
-resource "aws_vpc_security_group_ingress_rule" "tasks_from_lb_4000" {
+resource "aws_vpc_security_group_ingress_rule" "tasks_from_lb_8000" {
   security_group_id            = local.tasks
   referenced_security_group_id = aws_security_group.lb.id
   ip_protocol                  = "tcp"
-  from_port                    = 4000
-  to_port                      = 4000
-  description                  = "The load balancer sends to port 4000"
+  from_port                    = 8000
+  to_port                      = 8000
+  description                  = "The load balancer sends to port 8000"
 }
 
 resource "aws_vpc_security_group_ingress_rule" "tasks_from_lb_8080" {
@@ -252,23 +252,19 @@ resource "aws_lb_target_group" "check-api-8080" {
   }
 }
 
-resource "aws_lb_target_group" "check-gateway-4000" {
-  name                 = "acme-prod-check-gateway-4000"
-  port                 = 4000
+resource "aws_lb_target_group" "check-router-8000" {
+  name                 = "acme-prod-check-router-8000"
+  port                 = 8000
   protocol             = "HTTP"
   target_type          = "ip"
   vpc_id               = "vpc-0a1b2c3d4e5f60718"
   deregistration_delay = 30
   health_check {
-    enabled             = true
-    port                = "traffic-port"
-    protocol            = "HTTP"
-    path                = "/health"
-    matcher             = "200-399"
-    interval            = 10
-    timeout             = 2
-    healthy_threshold   = 2
-    unhealthy_threshold = 3
+    enabled  = true
+    port     = "traffic-port"
+    protocol = "HTTP"
+    path     = "/"
+    matcher  = "200-499"
   }
 }
 
@@ -344,7 +340,7 @@ resource "aws_lb_listener_rule" "models_check_example_com_" {
   priority     = 4
   action {
     type             = "forward"
-    target_group_arn = aws_lb_target_group.check-gateway-4000.arn
+    target_group_arn = aws_lb_target_group.check-router-8000.arn
   }
   condition {
     host_header {
@@ -639,47 +635,6 @@ resource "aws_ecs_task_definition" "check-api" {
         {
           name      = "DATABASE_URL"
           valueFrom = "${aws_secretsmanager_secret.stack.arn}:differently-check/DATABASE_URL::"
-        },
-      ]
-    },
-  ])
-}
-
-# Deployment check-gateway: 0.25 vCPU and 512 MiB, Fargate's size for what it asks.
-resource "aws_ecs_task_definition" "check-gateway" {
-  family                   = "acme-prod-check-gateway"
-  requires_compatibilities = ["FARGATE"]
-  network_mode             = "awsvpc"
-  cpu                      = "256"
-  memory                   = "512"
-  execution_role_arn       = aws_iam_role.execution.arn
-  # The stack's identity: what its needs grant to.
-  task_role_arn = "arn:aws:iam::123456789012:role/acme-prod-check-app"
-  # The revision a service runs now stays while the new one is registered.
-  skip_destroy = true
-  runtime_platform {
-    operating_system_family = "LINUX"
-    cpu_architecture        = "X86_64"
-  }
-  container_definitions = jsonencode([
-    {
-      command   = ["gateway"]
-      essential = true
-      image     = "registry.example.com/platforms@sha256:9c3e1f0a2b4d6e8f0a1c3e5f7a9b1d3f5e7a9c1e3f5a7b9d1f3e5a7c9e1b3d5f"
-      logConfiguration = {
-        logDriver = "awslogs"
-        options = {
-          "awslogs-group"         = aws_cloudwatch_log_group.stack.name
-          "awslogs-region"        = "us-east-1"
-          "awslogs-stream-prefix" = "check-gateway"
-        }
-      }
-      name = "gateway"
-      portMappings = [
-        {
-          containerPort = 4000
-          name          = "http"
-          protocol      = "tcp"
         },
       ]
     },
@@ -987,12 +942,12 @@ resource "aws_appautoscaling_policy" "check-api" {
   }
 }
 
-# Deployment check-gateway: created when it first has a task definition to run.
-resource "aws_ecs_service" "check-gateway" {
-  count                              = contains(keys(var.serving), "check-gateway") ? 1 : 0
-  name                               = "acme-prod-check-gateway"
+# Deployment check-router: created when it first has a task definition to run.
+resource "aws_ecs_service" "check-router" {
+  count                              = contains(keys(var.serving), "check-router") ? 1 : 0
+  name                               = "acme-prod-check-router"
   cluster                            = data.aws_ecs_cluster.stacks.arn
-  task_definition                    = var.serving["check-gateway"]
+  task_definition                    = var.serving["check-router"]
   desired_count                      = 1
   launch_type                        = "FARGATE"
   platform_version                   = "LATEST"
@@ -1014,49 +969,9 @@ resource "aws_ecs_service" "check-gateway" {
     rollback = false
   }
   load_balancer {
-    target_group_arn = aws_lb_target_group.check-gateway-4000.arn
-    container_name   = "gateway"
-    container_port   = 4000
-  }
-  service_connect_configuration {
-    enabled   = true
-    namespace = aws_service_discovery_http_namespace.stack.arn
-    service {
-      port_name      = "http"
-      discovery_name = "check-gateway"
-      client_alias {
-        port     = 4000
-        dns_name = "check-gateway"
-      }
-    }
-  }
-  depends_on = [aws_lb_listener_rule.models_check_example_com_]
-}
-
-# Deployment check-router: created when it first has a task definition to run.
-resource "aws_ecs_service" "check-router" {
-  count                              = contains(keys(var.serving), "check-router") ? 1 : 0
-  name                               = "acme-prod-check-router"
-  cluster                            = data.aws_ecs_cluster.stacks.arn
-  task_definition                    = var.serving["check-router"]
-  desired_count                      = 1
-  launch_type                        = "FARGATE"
-  platform_version                   = "LATEST"
-  propagate_tags                     = "SERVICE"
-  enable_ecs_managed_tags            = true
-  deployment_minimum_healthy_percent = 100
-  deployment_maximum_percent         = 200
-  wait_for_steady_state              = false
-  network_configuration {
-    subnets          = local.subnets
-    security_groups  = [local.tasks, local.clients]
-    assign_public_ip = false
-  }
-  # A deployment that does not become healthy stops. It goes back to the version
-  # before it only when the chart says its migration can be undone, and this one's cannot.
-  deployment_circuit_breaker {
-    enable   = true
-    rollback = false
+    target_group_arn = aws_lb_target_group.check-router-8000.arn
+    container_name   = "router"
+    container_port   = 8000
   }
   service_connect_configuration {
     enabled   = true
@@ -1070,6 +985,7 @@ resource "aws_ecs_service" "check-router" {
       }
     }
   }
+  depends_on = [aws_lb_listener_rule.models_check_example_com_]
 }
 
 # Deployment check-web: created when it first has a task definition to run.
@@ -1285,15 +1201,14 @@ resource "aws_scheduler_schedule" "check-sync" {
 # schedules move to once the migration has run.
 output "task_definitions" {
   value = {
-    "check-api"     = aws_ecs_task_definition.check-api.arn
-    "check-audit"   = aws_ecs_task_definition.check-audit.arn
-    "check-gateway" = aws_ecs_task_definition.check-gateway.arn
-    "check-prune"   = aws_ecs_task_definition.check-prune.arn
-    "check-router"  = aws_ecs_task_definition.check-router.arn
-    "check-sync"    = aws_ecs_task_definition.check-sync.arn
-    "check-web"     = aws_ecs_task_definition.check-web.arn
-    "check-worker"  = aws_ecs_task_definition.check-worker.arn
-    migrate         = aws_ecs_task_definition.migrate.arn
+    "check-api"    = aws_ecs_task_definition.check-api.arn
+    "check-audit"  = aws_ecs_task_definition.check-audit.arn
+    "check-prune"  = aws_ecs_task_definition.check-prune.arn
+    "check-router" = aws_ecs_task_definition.check-router.arn
+    "check-sync"   = aws_ecs_task_definition.check-sync.arn
+    "check-web"    = aws_ecs_task_definition.check-web.arn
+    "check-worker" = aws_ecs_task_definition.check-worker.arn
+    migrate        = aws_ecs_task_definition.migrate.arn
   }
 }
 

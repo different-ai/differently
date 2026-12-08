@@ -4,7 +4,7 @@
 terraform {
   required_version = ">= 1.11.1"
   required_providers {
-    azapi   = { source = "azure/azapi", version = "~> 2.12" }
+    azapi   = { source = "azure/azapi", version = "~> 2.14" }
     azurerm = { source = "hashicorp/azurerm", version = "~> 4.55" }
     time    = { source = "hashicorp/time", version = "~> 0.11" }
   }
@@ -292,102 +292,7 @@ resource "azapi_resource" "app_check-api" {
   depends_on             = [time_sleep.vault, azurerm_storage_share.files]
 }
 
-# Deployment check-gateway: public, through its Ingress.
-resource "azapi_resource" "app_check-gateway" {
-  type      = "Microsoft.App/containerApps@2025-01-01"
-  name      = "check-gateway"
-  parent_id = local.group_id
-  location  = data.azurerm_container_app_environment.stack.location
-  tags      = local.tags
-  identity {
-    type         = "UserAssigned"
-    identity_ids = [local.identity_id]
-  }
-  body = {
-    properties = {
-      environmentId       = data.azurerm_container_app_environment.stack.id
-      workloadProfileName = "Consumption"
-      configuration = {
-        activeRevisionsMode  = "Multiple"
-        maxInactiveRevisions = 10
-        ingress = {
-          external      = true
-          targetPort    = 4000
-          transport     = "auto"
-          allowInsecure = false
-          additionalPortMappings = [
-            {
-              external    = false
-              targetPort  = 4000
-              exposedPort = 4000
-            },
-          ]
-          traffic = [
-            {
-              latestRevision = true
-              weight         = 100
-            },
-          ]
-        }
-        secrets = [
-          {
-            name        = "registry-password"
-            keyVaultUrl = "${azurerm_key_vault.stack.vault_uri}secrets/registry-password"
-            identity    = local.identity_id
-          },
-        ]
-        registries = [
-          {
-            server            = "registry.example.com"
-            username          = "deploy"
-            passwordSecretRef = "registry-password"
-          },
-        ]
-      }
-      template = {
-        containers = [
-          {
-            name  = "gateway"
-            image = "registry.example.com/platforms@sha256:9c3e1f0a2b4d6e8f0a1c3e5f7a9b1d3f5e7a9c1e3f5a7b9d1f3e5a7c9e1b3d5f"
-            args  = ["gateway"]
-            env = [
-              {
-                name  = "AZURE_CLIENT_ID"
-                value = "11111111-1111-1111-1111-111111111111"
-              },
-            ]
-            resources = {
-              cpu    = 0.25
-              memory = "0.5Gi"
-            }
-            probes = [
-              {
-                type = "Readiness"
-                httpGet = {
-                  path   = "/health"
-                  port   = 4000
-                  scheme = "HTTP"
-                }
-                initialDelaySeconds = 0
-                periodSeconds       = 10
-                timeoutSeconds      = 1
-                failureThreshold    = 3
-              },
-            ]
-          },
-        ]
-        scale = {
-          minReplicas = 1
-          maxReplicas = 1
-        }
-      }
-    }
-  }
-  response_export_values = ["properties.configuration.ingress.fqdn", "properties.customDomainVerificationId", "properties.latestRevisionName", "properties.latestReadyRevisionName"]
-  depends_on             = [time_sleep.vault, azurerm_storage_share.files]
-}
-
-# Deployment check-router: reached by the other apps by its name.
+# Deployment check-router: public, through its Ingress.
 resource "azapi_resource" "app_check-router" {
   type      = "Microsoft.App/containerApps@2025-01-01"
   name      = "check-router"
@@ -406,10 +311,10 @@ resource "azapi_resource" "app_check-router" {
         activeRevisionsMode  = "Multiple"
         maxInactiveRevisions = 10
         ingress = {
-          external      = false
+          external      = true
           targetPort    = 8000
           transport     = "auto"
-          allowInsecure = true
+          allowInsecure = false
           additionalPortMappings = [
             {
               external    = false
@@ -1052,7 +957,7 @@ resource "azapi_resource" "certificate_api_check_example_com" {
       domainControlValidation = "CNAME"
     }
   }
-  # Azure issues it only for a host already added to an app.
+  # Azure issues it only for a host already added to app check-api.
   depends_on = [azapi_resource.app_check-api]
 }
 
@@ -1078,12 +983,6 @@ output "apps" {
       verification = try(azapi_resource.app_check-api.output.properties.customDomainVerificationId, "")
       latest       = try(azapi_resource.app_check-api.output.properties.latestRevisionName, "")
       ready        = try(azapi_resource.app_check-api.output.properties.latestReadyRevisionName, "")
-    }
-    "check-gateway" = {
-      fqdn         = try(azapi_resource.app_check-gateway.output.properties.configuration.ingress.fqdn, "")
-      verification = try(azapi_resource.app_check-gateway.output.properties.customDomainVerificationId, "")
-      latest       = try(azapi_resource.app_check-gateway.output.properties.latestRevisionName, "")
-      ready        = try(azapi_resource.app_check-gateway.output.properties.latestReadyRevisionName, "")
     }
     "check-router" = {
       fqdn         = try(azapi_resource.app_check-router.output.properties.configuration.ingress.fqdn, "")
@@ -1111,6 +1010,7 @@ output "environment" {
     id             = data.azurerm_container_app_environment.stack.id
     default_domain = data.azurerm_container_app_environment.stack.default_domain
     static_ip      = data.azurerm_container_app_environment.stack.static_ip_address
+    verification   = data.azurerm_container_app_environment.stack.custom_domain_verification_id
   }
 }
 
