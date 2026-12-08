@@ -516,3 +516,31 @@ func block(main, header string) string {
 	}
 	return main[i:]
 }
+
+// A helm test hook is never deployed: only `helm test` runs it, on a
+// cluster. It becomes no Cloud Run service or job, its image is not
+// fetched, and the Service it calls needs no address for it.
+func TestATestHookIsNeverDeployed(t *testing.T) {
+	r := translate(t, deployment("api", "", "")+service("api")+`---
+apiVersion: batch/v1
+kind: Job
+metadata: {name: probe, annotations: {helm.sh/hook: test}}
+spec:
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: probe
+          image: ghcr.io/example/probe:1.0.0
+          env: [{name: API_URL, value: "http://api"}]
+`)
+	if len(r.Services) != 1 || r.Services[0].Workload != "Deployment api" {
+		t.Errorf("services: %+v", r.Services)
+	}
+	if len(r.Jobs) != 0 {
+		t.Errorf("a test hook became a job: %+v", r.Jobs)
+	}
+	if main := string(r.Main); strings.Contains(main, "probe") {
+		t.Errorf("the recipe names the test hook:\n%s", main)
+	}
+}
