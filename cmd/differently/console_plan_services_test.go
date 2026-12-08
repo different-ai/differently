@@ -226,6 +226,14 @@ func TestPlanOutlineIsShapedByItsPlatform(t *testing.T) {
 	if !strings.Contains(strings.Join(o.Details, " "), "Secrets Manager secret differently/"+m.Installation+"/"+p.Target+"/openwork") || strings.Contains(strings.Join(o.Details, " "), "Kubernetes") {
 		t.Errorf("details say where the stack's credentials are kept on ECS: %v", o.Details)
 	}
+	// The plan page's first sign-in reads the key from there, and from the
+	// chart's own Secret on a cluster.
+	if want := "the Secrets Manager secret differently/" + m.Installation + "/" + p.Target + "/openwork"; o.Secret != want {
+		t.Errorf("where the keys are kept on ECS = %q, want %q", o.Secret, want)
+	}
+	if on := outlinePlan(p, m, platform.Cluster); on.Secret != "" {
+		t.Errorf("where the keys are kept on a cluster = %q, want the chart's own Secret, said by the page", on.Secret)
+	}
 
 	// No address: no load balancer.
 	m = load(func(s string) string { return regexp.MustCompile(`(?m)^\s+address: .*\n`).ReplaceAllString(s, "") })

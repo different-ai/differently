@@ -208,7 +208,7 @@ export function stacksEditor(box, hooks = {}) {
     const count = (r?.settings || []).reduce((n, g) => n + g.items.length, 0);
     const apply = r ? esc(r.apply) : `Runs exactly what is listed here, in this order: ${esc(p.steps.filter((x) => !x.skip).map((x) => x.title.toLowerCase()).join(", "))}.`;
     return `<section class="stack-review" aria-label="Review of ${esc(s.name)}"><h3>Review</h3>
-      ${refused ? `<div class="notice stack-refused"><strong>This cannot be applied yet.</strong><ul>${p.refusals.map((x) => `<li>${esc(x.problem)} <span class="stack-fix">${esc(x.fix)}</span></li>`).join("")}</ul></div>` : ""}
+      ${refused ? `<div class="notice stack-refused"><strong>This cannot be applied yet.</strong><ul>${p.refusals.map((x) => `<li>${esc(x.problem)} <span class="stack-fix">${String(x.fix).split("\n").map(esc).join("<br>")}</span></li>`).join("")}</ul></div>` : ""}
       ${nothing ? `<p>Nothing to do: the stack is already as the setup file says.</p>` : ""}
       ${answer}${lists}
       ${part("What cannot be undone", p.irreversible, `<ul class="stack-forever">${p.irreversible.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`)}
@@ -336,7 +336,7 @@ export function stacksEditor(box, hooks = {}) {
     if (!st?.places?.length) return "";
     return `<fieldset class="stack-places"><legend>Run it on</legend>
       ${st.places.map((p) => `<label class="stack-place${p.off ? " off" : ""}"><input type="radio" name="runs-${esc(s.name)}" data-runs value="${esc(p.value)}" ${p.value === st.runsOn ? "checked" : ""} ${p.off && p.value !== st.runsOn ? "disabled" : ""}>
-        <span><strong>${esc(p.title)}</strong>${p.coming ? ` <span class="stack-badge">coming</span>` : ""}<small>${esc(p.off || p.note || "")}</small></span></label>`).join("")}
+        <span><strong>${esc(p.title)}</strong>${p.coming ? ` <span class="stack-badge">coming</span>` : ""}<small>${esc([p.off || p.note, p.change, p.cost].filter(Boolean).join(" "))}</small></span></label>`).join("")}
     </fieldset>`;
   }
 

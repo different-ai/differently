@@ -116,6 +116,10 @@ type planOutline struct {
 	// Next is the one action that follows saving: infrastructure for a
 	// cluster that does not exist yet, services for one that does.
 	Next string `json:"next"`
+	// Secret is where the application's keys are kept on a container
+	// service, in its words: "" on a cluster, where it is the chart's own
+	// Kubernetes Secret.
+	Secret string `json:"secret,omitempty"`
 }
 
 var (
@@ -367,6 +371,7 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest, on platform.Name) *pla
 		kept := service.secret(m.Installation, s.Target, m.Targets[s.Target], "openwork")
 		store = func(string) string { return kept }
 		alone = ""
+		o.Secret = kept
 	}
 	var generated []string
 	for _, secret := range dep.AllSecrets() {
