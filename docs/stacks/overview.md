@@ -695,7 +695,7 @@ cluster, has ever been run.
 | Removing a stack | Not built: taking it out of the file removes nothing | |
 | `secret:` references for a stack's secrets; External Secrets Operator | Not built | |
 | One command for the cluster and the application | Not built: `cloud apply`, then `apply` | |
-| An application on ECS, Cloud Run or Container Apps, with no cluster | Designed ([where a stack runs](platforms.md)); not built | |
+| An application on ECS, Cloud Run or Container Apps, with no cluster | ECS on Fargate and Cloud Run built and tested against fakes, not run on a cloud ([where a stack runs](platforms.md)); Container Apps not built | |
 | A managed need created on a real cloud | **Not run** | |
 | OpenWork deployed this way | **Not run.** Its published chart and images are private, and it ships no `stack.yaml`. | |
 

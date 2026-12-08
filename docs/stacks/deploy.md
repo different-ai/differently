@@ -25,7 +25,7 @@ stacks:
 ```text
 $ differently diff
 + stack/notes
-    runs on: cluster (rule 4 would choose cloud-run, Google Cloud Run, which is not built yet: the target's cluster, as before)
+    runs on: cluster (rule 3: target gcp-prod has GKE cluster differently in us-central1, so its stacks stay on it; runsOn: cloud-run moves this one)
     chart oci://registry.example.com/charts/notes 1.4.2 on kubectl context gke_acme-prod_us-central1_differently, namespace notes
     profile evaluation
     database: mysql 8.4 in a container in the cluster, for trying the application out: one pod, no backups
@@ -1032,7 +1032,7 @@ What each rendered object becomes:
 | The Ingresses | One external Application Load Balancer: one URL map routing every host through a serverless network endpoint group per service, and one Google-managed certificate for every host. A wildcard host, a route with no host and more than 100 hosts are refused. |
 | The migration Job | A Cloud Run job that `apply` runs and waits for, never tried again by itself. |
 | A CronJob | A Cloud Run job that Cloud Scheduler starts, in UTC, as the stack's identity. |
-| Each key of each Secret | A Secret Manager secret, `STACK-SECRET-KEY`. OpenTofu creates it with no version; `apply` writes the value with `gcloud secrets versions add --data-file`, from a file only you can read, so no value is in the state, an argument or the output. Services and jobs read the version written. |
+| Each key of each Secret | A Secret Manager secret, `STACK-SECRET-KEY`. OpenTofu creates it with no version; `apply` writes the value with `gcloud secrets versions add --data-file`, from a file only you can read, so no value is in the state, an argument or the output. Services and jobs read the version written, never `latest`, so a changed value alone makes a new revision that reads it. |
 | An image not on Artifact Registry or Docker Hub | Pulled through an Artifact Registry remote repository in front of its registry, which signs in with the stack's `registry` password, kept as a secret. |
 | A claim one pod writes | A Filestore basic HDD share over NFS (1 TiB at the least), backed up daily by Backup and DR and kept `storage.backupDays` days. Never a Cloud Storage bucket: it has no file locks, so nothing like SQLite may keep its files there. A claim larger than 63.9 TiB is refused. |
 | A ReadWriteMany claim several pods share | A Cloud Storage bucket, mounted with Cloud Storage FUSE. |
@@ -1057,7 +1057,9 @@ Terraform would create, change or destroy in the project. `apply` then:
 4. applies the services, which make a revision on the new version and move
    all traffic to it once it is ready, and records the values;
 5. prints the DNS record each host needs: the certificate is issued once they
-   point at the load balancer's address. `apply` does not wait for it.
+   point at the load balancer's address. `apply` does not wait for it;
+6. deletes a managed bucket's old access keys, now that every service runs on
+   a revision that reads the new one. A rollout that failed deletes none.
 
 The old revision serves until the new one is ready, so a rollout on Cloud
 Run needs no [downtime](#downtime) of its own; a migration that is not
