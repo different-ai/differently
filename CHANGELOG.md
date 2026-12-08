@@ -8,6 +8,22 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- Updates of a stack on a container service. A stack on ECS, Cloud Run or
+  Container Apps with a version range is updated by `differently update`,
+  or by `differently update --due` with `updates.runner: external`, through
+  the same steps as on a cluster: the signed feed and the chart's digest in
+  it, the range and the window, a person's word for downtime, the
+  platform's own rollout and health watch, and its rollback when the
+  chart's migration can be undone. Its update record is kept beside the
+  stack's state in the target's bucket (`stacks/<stack>/updates.json`),
+  which `apply` writes too. A version range no longer holds a stack on a
+  cluster, so a target without one gets none for it: the rules read the
+  chart at the version installed on the container service, or the newest
+  the range allows. Differently runs nothing in the account that updates
+  such a stack, so `updates.auto` with the default `runner: cluster` is
+  refused there with the two ways on (`runner: external`, or `runsOn:
+  cluster`) instead of being given a cluster. Checked with the fake
+  container service and a fake state bucket.
 - A health job on each target whose stacks run on a container service:
   an EventBridge Scheduler task on ECS, a Cloud Run job started by Cloud
   Scheduler, and a Container Apps job with a schedule trigger, which

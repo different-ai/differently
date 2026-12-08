@@ -197,16 +197,16 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 			by = "an external runner, with differently update --due"
 		}
 	}
-	// The record of updates is kept on the cluster: updates reach only a
-	// stack that runs on one until another platform keeps its own.
+	// The record of updates is kept where the stack runs: in its
+	// namespace on a cluster, beside its state on a container service.
 	p, at, err := locateStack(ctx, m, file, name)
 	if err != nil {
 		return nil, err
 	}
-	if p.Name() != platform.Cluster {
-		return nil, fmt.Errorf("it runs on %s, where updates are not built yet: %s", p.Name().Title(), platform.Design)
+	rec, err := updateRecordAt(m, at)
+	if err != nil {
+		return nil, err
 	}
-	kube, ns := at.Kube, at.Namespace
 	rel, err := p.Installed(ctx, at, "")
 	if err != nil {
 		return nil, err
@@ -215,10 +215,14 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 		return nil, errors.New("it is not installed: differently apply installs it, and updates follow")
 	}
 	if rel.status != "deployed" && rel.status != "failed" {
-		return nil, fmt.Errorf("Helm says the release is %s: another install or update has not finished", rel.status)
+		says := "Helm says the release is"
+		if p.Name() != platform.Cluster {
+			says = "its record on " + p.Name().Title() + " says it is"
+		}
+		return nil, fmt.Errorf("%s %s: another install or update has not finished", says, rel.status)
 	}
 	installed := rel.version
-	st, err := readUpdateStore(ctx, kube, ns, name)
+	st, err := rec.read(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -231,7 +235,7 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 			return nil
 		}
 		st.Checked = &now
-		return writeUpdateStore(ctx, kube, ns, name, st)
+		return rec.write(ctx, st)
 	}
 
 	feed, err := readFeed(ctx, s, st)
@@ -267,9 +271,9 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 		if f := feed.Find(installed); f != nil && f.Yanked {
 			lines = append(lines, fmt.Sprintf("the installed %s was yanked by its author", installed))
 		}
-		uid, err := toolRun(ctx, "kubectl", "--context", kube, "get", "namespace", ns, "-o", "jsonpath={.metadata.uid}")
+		seed, err := rec.seed(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("kubectl could not read the namespace %s: %w", ns, err)
+			return nil, err
 		}
 		channel := ""
 		if s.Updates != nil {
@@ -280,7 +284,7 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 			held = nil
 		}
 		take, skipped := feed.Candidates(updates.Want{Range: r, Channel: channel, Installed: installed,
-			Held: held, Seed: strings.TrimSpace(uid) + "/" + name})
+			Held: held, Seed: seed})
 		if !o.due && !o.retry {
 			for i, s := range skipped {
 				if strings.HasSuffix(s, ": held, an earlier update to it failed") {

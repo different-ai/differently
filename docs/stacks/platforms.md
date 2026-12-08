@@ -521,6 +521,26 @@ lets it update an application that uses a managed database, including the
 snapshot before an update. `updates.runner` names where it runs, and the
 in-cluster runner's name changes to fit both.
 
+**Built so far:** a stack on a container service is updated by a person
+with `differently update`, or by `differently update --due` with
+`updates.runner: external`, through the same steps as on a cluster: the
+signed feed, the window, the platform's own rollout, the health watch, and
+the platform's rollback when the chart says its migration can be undone.
+Its update record is kept beside the stack's state in the target's bucket,
+`stacks/<stack>/updates.json`, where `apply` writes it too, read and written
+with the cloud's CLI as whoever runs the command. The rollout of a release
+over installations is seeded with the state bucket's name, which holds the
+installation, the target and its account, as the namespace's UID seeds it
+on a cluster.
+
+Differently runs nothing in the account that updates a stack on a container
+service: a person takes an update with `differently update`, or a schedule
+of their own runs `differently update --due` with `runner: external` (a cron
+job, a CI schedule), with that person's or that CI's access. The scheduled
+updater with deploy rights of its own is not built. A stack on a container
+service with `updates.auto` and the default `runner: cluster` is refused,
+with the two ways on: `updates.runner: external`, or `runsOn: cluster`.
+
 ## Trials
 
 A trial (`profile: evaluation`) on a cluster runs its database and cache as
@@ -620,10 +640,17 @@ above:
 - **Rule 3 also looks at the stack itself.** A stack whose own chart cannot
   run on its target's container service stays on the cluster, as one
   whose neighbour's chart cannot. So does a stack that asks for what only a
-  cluster keeps in this build: `egress`, which is a NetworkPolicy, and
-  updates (a version range or `updates`), whose record and runner are in
-  the cluster. Naming a container service for such a stack is refused with
-  that reason, never deployed without it. The rules read a chart only when
+  cluster keeps in this build: `egress`, which is a NetworkPolicy. Naming a
+  container service for such a stack is refused with that reason, never
+  deployed without it. A version range does not hold a stack on a
+  cluster: the rules read its chart at the version installed on the
+  container service while it is in the range, or else at the newest the
+  range allows, so a new release never moves a deployed stack.
+  `updates.auto` with the default `runner: cluster` asks for the updater in
+  a cluster, which a container service has no place for yet: such a stack
+  is refused there, with the two ways on (`updates.runner: external`, or
+  `runsOn: cluster`), and is never given a cluster it did not ask for
+  ([updates](#updates)). The rules read a chart only when
   the target's container service is built: on Google Cloud, now that Cloud
   Run is.
 - **A `runsOn` that names a platform not built yet is refused by `diff` and
@@ -1031,6 +1058,7 @@ Building the Container Apps platform settled these:
 | The console: where a project runs, estimates, health, practice mode | Console | Partly built: the project page and the application editor say where a stack runs and why, in the rules' words; on ECS they plan its needs as ECS does, say the IAM role every task runs as, and name the ECS cluster and load balancer the target gives (`existing`). Checked in the tests with the real Helm, a fake AWS CLI and fake container services, and in practice mode with `runsOn: ecs` written in the file. On Container Apps the same lines use its words, the managed identity every app and job carries and the environment the target gives, checked in a unit test only. The project page's plan cards and costs describe it where it runs: on ECS the Fargate service, the load balancer (its own, or rules on the target's listener) and the managed needs, with no cluster or nodes unless the installation runs OpenSandbox, which keeps a cluster for the sandboxes alone. The managed needs, the Fargate tasks (from the chart rendered with Helm), a load balancer of the stack's own and a NAT gateway Differently creates are priced; CloudWatch Logs is billed by use and left out. On Container Apps the cards are the container apps in the environment apply creates or the target names, the environment's ingress for a public address, and the gateway app that serves a managed bucket over S3 when the chart does not speak Azure Blob; the details name the stack's Key Vault, and what the apps use, the Log Analytics workspace and Key Vault are named as unpriced. Checked in the tests and in practice mode with `runsOn: container-apps` written in the file. On ECS the status, Deployments, Health and the lock on where it runs come from the release record apply keeps beside the stack's state and each service's running tasks, read with the `aws` CLI; on Container Apps from the record apply keeps there and each app's serving revision, read with `az`; on Cloud Run from the stack's services and their revisions' versions, read with `gcloud`. Checked in the tests with fake AWS, Azure and Google Cloud CLIs. On Cloud Run the cards are the Cloud Run services and the external Application Load Balancer; the services are priced at the instance-based rates from the chart rendered with Helm (each service's fewest instances, all month, the free tier named and not subtracted) and the load balancer by its forwarding rules, checked in the tests with the real Helm. Not built: pricing Container Apps' own charges; the services' logs, CPU and memory, which are in CloudWatch, Azure Monitor and Cloud Monitoring. Practice mode renders no chart, so its check never fits a container service and rule 4 never chooses one there |
 | Images resolved to a digest for the platform's architecture, and downtime shown before apply | Safe updates | Built for every platform: the cluster shows the digests and still pulls by tag; each container service deploys `w.pinnedImage` and reports its own downtime when it is built. Tested against a fake registry and the fake platform |
 | A health job per target on a container service, read by `differently status` and the console | Health job | Built against fakes: an EventBridge Scheduler task on ECS, a Cloud Run job with Cloud Scheduler, a Container Apps job with a schedule trigger, each writing every stack's health to the target's state bucket, with declared rights that stop it when they grow ([the health job](#the-health-job)). Checked with goldens that `make infra-validate` validates and with fake AWS, Google Cloud and Azure CLIs; not run on any cloud. Not built: removing it, and making it from a bootstrap's runner |
+| Updates of a stack on a container service by a person or an external runner, with the record beside its state | Updates on container services | Built against fakes: `differently update` and `update --due` with `runner: external` take a stack on a container service through its platform's rollout, watch and rollback, and keep the record in the target's state bucket ([updates](#updates)). Checked with the fake container service and a fake state bucket; not run on any cloud. A version range no longer holds a stack on a cluster; `updates.auto` with the default runner is refused there, never given a cluster |
 | The updater as the platform's scheduled job | Updater | Not built |
 | A run on a real account | Verification | Not run on any cloud |
 
