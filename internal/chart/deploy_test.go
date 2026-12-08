@@ -679,3 +679,22 @@ func TestATrialOnAContainerServiceTakesManagedNeeds(t *testing.T) {
 		t.Errorf("small on ECS: %s", how)
 	}
 }
+
+// A stack's ingress names the IngressClass and the certificate issuer of
+// a cluster. Off a cluster the way in is the platform's own, so the
+// setting is refused rather than taken and ignored, as storage is on a
+// cluster.
+func TestIngressIsRefusedOffACluster(t *testing.T) {
+	d := describe(t, "../../examples/stacks/notes/stack.yaml")
+	issuer := "letsencrypt-staging"
+	stack := Stack{Release: "./notes", Target: "prod", Profile: "small", Inputs: map[string]string{"address": "notes.acme.com"}, Ingress: &StackIngress{Issuer: &issuer}}
+	for n, title := range map[platform.Name]string{platform.ECS: "Amazon ECS on AWS Fargate", platform.CloudRun: "Google Cloud Run", platform.ContainerApps: "Azure Container Apps"} {
+		want := "ingress is for a stack on a cluster, where it names the IngressClass and the certificate issuer; on " + title + " the way in and its certificate are the platform's own: take ingress out"
+		if got := strings.Join(d.Plan("notes", stack, n).Problems, "\n"); !strings.Contains(got, want) {
+			t.Errorf("%s: problems %q lack %q", n, got, want)
+		}
+	}
+	if got := strings.Join(d.Plan("notes", stack, platform.Cluster).Problems, "\n"); strings.Contains(got, "ingress is for a stack on a cluster") {
+		t.Errorf("a cluster refuses ingress: %s", got)
+	}
+}

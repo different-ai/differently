@@ -1614,28 +1614,7 @@ func existingConnection(n chart.NeedUse) (chart.Connection, error) {
 // (deployment/web), from the manifest Helm keeps. A chart need not label
 // its pods in any one way, so a label is not what finds them.
 func releaseServices(ctx context.Context, kube, namespace, name string) ([]string, error) {
-	out, err := toolRun(ctx, "helm", "get", "manifest", name, "--kube-context", kube, "--namespace", namespace)
-	if err != nil {
-		return nil, fmt.Errorf("helm could not read what %s runs: %w", name, err)
-	}
-	var services []string
-	for _, part := range strings.Split("\n"+out, "\n---") {
-		var doc struct {
-			Kind     string `json:"kind"`
-			Metadata struct {
-				Name string `json:"name"`
-			} `json:"metadata"`
-		}
-		if err := yaml.Unmarshal([]byte(part), &doc); err != nil {
-			return nil, fmt.Errorf("helm get manifest %s: %w", name, err)
-		}
-		switch doc.Kind {
-		case "Deployment", "StatefulSet", "DaemonSet":
-			services = append(services, strings.ToLower(doc.Kind)+"/"+doc.Metadata.Name)
-		}
-	}
-	sort.Strings(services)
-	return services, nil
+	return releaseObjects(ctx, kube, namespace, name, "Deployment", "StatefulSet", "DaemonSet")
 }
 
 // defaultStorageClass reports whether the cluster has a StorageClass that

@@ -592,7 +592,7 @@ func (e ecsStack) unfinished(r *installedRelease) error {
 }
 
 func (e ecsStack) restore(secret string) string {
-	return fmt.Sprintf("Put the old value back in the Secrets Manager secret %s, key %s/KEY: aws secretsmanager list-secret-version-ids --secret-id %s --include-deprecated lists its earlier versions. If that data is gone for good, set a value of your own for the key, or remove the stack and apply for a new installation",
+	return fmt.Sprintf("Put the old value back in the Secrets Manager secret %s, key %s/KEY: aws secretsmanager list-secret-version-ids --secret-id %s --include-deprecated lists its earlier versions. If that data is gone for good, set a value of your own for the key there: apply keeps a value it finds",
 		e.pl.secretName(e.stack), secret, e.pl.secretName(e.stack))
 }
 

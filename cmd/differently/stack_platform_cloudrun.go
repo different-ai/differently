@@ -385,7 +385,7 @@ func (c cloudRunStack) unfinished(r *installedRelease) error {
 }
 
 func (c cloudRunStack) restore(secret string) string {
-	return fmt.Sprintf("Put the old value back as a new version of its secret in Secret Manager (gcloud secrets list --project=%s --filter=name:%s-%s shows them); an older version may still be there. If that data is gone for good, set a value of your own for the key, or remove the stack and apply for a new installation",
+	return fmt.Sprintf("Put the old value back as a new version of its secret in Secret Manager (gcloud secrets list --project=%s --filter=name:%s-%s shows them); an older version may still be there. If that data is gone for good, add a version with a value of your own: apply keeps a value it finds",
 		c.at.Cloud.Target.Account, c.at.Stack, secret)
 }
 
@@ -1016,9 +1016,10 @@ func (cloudRunPlatform) Rollback(ctx context.Context, at stackPlace) error {
 	return nil
 }
 
-// Remove destroys what the stack made on Cloud Run, from its state. Its
-// secrets and its backup vault leave the state and stay, and the needs,
-// in a state of their own, are left alone.
+// Remove destroys what the stack made on Cloud Run, from its state, all
+// but what holds its data: the secrets, the volumes (Filestore shares and
+// buckets) and their backups leave the state and stay in the project, as
+// on every platform. The needs, in a state of their own, are left alone.
 func (cloudRunPlatform) Remove(ctx context.Context, at stackPlace) error {
 	dir, err := os.MkdirTemp("", "differently-cloud-run-remove-")
 	if err != nil {
@@ -1027,21 +1028,42 @@ func (cloudRunPlatform) Remove(ctx context.Context, at stackPlace) error {
 	defer os.RemoveAll(dir)
 	c := at.Cloud
 	cfg := c.tf(at.Stack, dir)
-	if err := writeTFFiles(cfg, cloudrun.Empty(cloudrun.Settings{Installation: c.Installation, Target: c.Target.Name, Stack: at.Stack, Project: c.Target.Account, Region: c.Region})); err != nil {
-		return err
-	}
+	settings := cloudrun.Settings{Installation: c.Installation, Target: c.Target.Name, Stack: at.Stack, Project: c.Target.Account, Region: c.Region}
 	engine := cloudRunEngine()
-	plan, err := engine.Plan(ctx, cfg, tfrun.PlanOptions{})
+	plan := func(kept []string) (tfrun.Plan, error) {
+		if err := writeTFFiles(cfg, cloudrun.Empty(settings, kept)); err != nil {
+			return tfrun.Plan{}, err
+		}
+		return engine.Plan(ctx, cfg, tfrun.PlanOptions{})
+	}
+	p, err := plan(nil)
 	if err != nil {
 		return err
 	}
-	if plan.NewStateBucket != "" {
+	if p.NewStateBucket != "" {
 		return nil // nothing of the stack was ever applied
 	}
-	for _, ch := range plan.Changes {
-		if ch.Action != tfrun.ActionDestroy {
-			return errors.New("removing the stack would " + ch.Action + " " + ch.Address + ", not only destroy: nothing was changed")
+	// A volume's resource is named after its claim, which only the state
+	// knows here: what the first plan would destroy of the data is named
+	// in the second, which leaves it.
+	var kept []string
+	for _, ch := range p.Changes {
+		if cloudrun.HoldsData(ch.Type) {
+			kept = append(kept, ch.Type+"."+ch.Name)
 		}
 	}
-	return engine.Apply(ctx, cfg, plan)
+	if len(kept) > 0 {
+		if p, err = plan(kept); err != nil {
+			return err
+		}
+	}
+	for _, ch := range p.Changes {
+		switch {
+		case ch.Action != tfrun.ActionDestroy:
+			return errors.New("removing the stack would " + ch.Action + " " + ch.Address + ", not only destroy: nothing was changed")
+		case cloudrun.HoldsData(ch.Type):
+			return errors.New("removing the stack would destroy " + ch.Address + ", which holds its data: nothing was changed")
+		}
+	}
+	return engine.Apply(ctx, cfg, p)
 }

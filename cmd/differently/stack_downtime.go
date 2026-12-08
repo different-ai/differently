@@ -69,6 +69,7 @@ func (w *stackWork) neutralDowntime(ctx context.Context) error {
 		if m := w.desc.Update.Migration; m != nil && m.Rolling != nil && !*m.Rolling && (w.installed != w.chartVersion || w.sourceChanged) {
 			w.addDowntime(downtimeMigration, fmt.Sprintf("the chart says its migration is not rolling (update.migration.rolling: false): %s's code does not work on the schema %s migrates to, so the application is down from the migration until %s is ready", w.installed, w.chartVersion, w.chartVersion))
 		}
+		w.recreateDowntime()
 		return nil
 	}
 	// Nothing recorded as installed: make sure, so that a platform whose
@@ -85,9 +86,41 @@ func (w *stackWork) neutralDowntime(ctx context.Context) error {
 		return err
 	}
 	if from != "" {
-		w.addDowntime(downtimePlatform, fmt.Sprintf("version %s runs on %s and this deploys the stack anew on %s: moving between platforms is a new deployment, not an update in place, and the application's address reaches the new one only once its DNS points there", version, from.Title(), w.platform.Name().Title()))
+		w.addDowntime(downtimePlatform, fmt.Sprintf("version %s runs on %s and this deploys the stack anew on %s: moving between platforms is a new deployment, not an update in place, and the application's address reaches the new one only once its DNS points there. The one on %s keeps running, and is billed, until you take it down there: Differently has no command that removes a stack yet", version, from.Title(), w.platform.Name().Title(), from.Title()))
 	}
 	return nil
+}
+
+// recreateDowntime adds a reason for each Deployment whose strategy is
+// Recreate on ECS, where the translation keeps it: the service's tasks
+// stop before the new ones start (a minimum healthy percent of 0), so the
+// old and the new never run together and the Deployment does not answer
+// in between. Which change rolls a service is the platform's to say, so
+// every change to an installed stack carries the reason.
+//
+// Cloud Run and Container Apps start the new revision first: there the
+// chart is refused when the Deployment mounts the volume, and the overlap
+// is a note of the translation otherwise. On a cluster Kubernetes stops
+// the pods itself, as the chart asks, and diff does not report it: it
+// would leave every update of a chart that says Recreate for a person.
+func (w *stackWork) recreateDowntime() {
+	if w.form == nil || w.platform == nil || w.platform.Name() != platform.ECS {
+		return
+	}
+	for _, o := range w.form.Objects {
+		if o.Workload == nil || !o.Workload.Recreate {
+			continue
+		}
+		// The form is rendered as the release "check": say the name the
+		// stack's own release gives the Deployment.
+		name := o.Name
+		if rest, ok := strings.CutPrefix(name, "check-"); ok {
+			name = w.name + "-" + rest
+		} else if name == "check" {
+			name = w.name
+		}
+		w.addDowntime(downtimeRollout, fmt.Sprintf("%s %s says strategy: Recreate: when this change rolls it, its tasks stop before the new ones start, so it does not answer in between", o.Kind, name))
+	}
 }
 
 // installedElsewhere is the other platform the stack is installed on, and

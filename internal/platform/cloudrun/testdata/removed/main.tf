@@ -64,3 +64,29 @@ removed {
     destroy = false
   }
 }
+
+# So is the plan that takes them, for as long as a share is left to back up.
+removed {
+  from = google_backup_dr_backup_plan.files
+
+  lifecycle {
+    destroy = false
+  }
+}
+
+# The stack's volumes and what backs them up: they hold its data, and stay.
+removed {
+  from = google_backup_dr_backup_plan_association.check_files
+
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = google_filestore_instance.check_files
+
+  lifecycle {
+    destroy = false
+  }
+}

@@ -54,8 +54,10 @@ type caFake struct {
 	// versions count each vault secret's writes: its version is that
 	// number, in hexadecimal, 32 digits long.
 	versions map[string]int
-	// applied is the main.tf of each part's last whole apply.
-	applied map[string]string
+	// applied is the main.tf of each part's last whole apply, and
+	// destroyed what a removal took away of the stack's.
+	applied   map[string]string
+	destroyed []string
 	// routes are the route configurations as Azure gives them, by name.
 	routes map[string]string
 }
@@ -110,8 +112,23 @@ var appResource = regexp.MustCompile(`resource "azapi_resource" "app_([a-z0-9-]+
 type caPlanned struct {
 	Dir     string   `json:"dir"`
 	Targets []string `json:"targets"`
-	Destroy bool     `json:"destroy"`
 	Main    string   `json:"main"`
+}
+
+var caResourceRE = regexp.MustCompile(`(?m)^resource "(\w+)" "([\w-]+)"`)
+
+// removes is what applying the stack's plan destroys of the state: every
+// resource of the last whole apply that the configuration neither makes
+// nor leaves (a removed block), as the tool reads a configuration.
+func (c *caFake) removes(p caPlanned) []string {
+	var gone []string
+	for _, m := range caResourceRE.FindAllStringSubmatch(c.applied[containerAppsPart], -1) {
+		address := m[1] + "." + m[2]
+		if !strings.Contains(p.Main, m[0]) && !strings.Contains(p.Main, "from = "+address+"\n") {
+			gone = append(gone, address)
+		}
+	}
+	return gone
 }
 
 func (c *caFake) answer(cmd needs.Command) ([]byte, []byte, error) {
@@ -142,17 +159,11 @@ func (c *caFake) tofu(cmd needs.Command) ([]byte, []byte, error) {
 		main, _ := os.ReadFile(filepath.Join(cmd.Dir, "main.tf"))
 		p := caPlanned{Dir: cmd.Dir, Main: string(main)}
 		for _, a := range args {
-			switch {
-			case strings.HasPrefix(a, "-target="):
-				p.Targets = append(p.Targets, strings.TrimPrefix(a, "-target="))
-			case a == "-destroy":
-				p.Destroy = true
+			if t, ok := strings.CutPrefix(a, "-target="); ok {
+				p.Targets = append(p.Targets, t)
 			}
 		}
 		line := "tofu plan " + part
-		if p.Destroy {
-			line += " -destroy"
-		}
 		if len(p.Targets) > 0 {
 			line += " targets " + strings.Join(p.Targets, ",")
 		}
@@ -166,9 +177,14 @@ func (c *caFake) tofu(cmd needs.Command) ([]byte, []byte, error) {
 		}
 		var p caPlanned
 		_ = json.Unmarshal(b, &p)
-		action := "update"
-		if p.Destroy {
-			action = "delete"
+		// A configuration of the stack's that makes nothing is a removal.
+		if part == containerAppsPart && !caResourceRE.MatchString(p.Main) {
+			var changes []string
+			for _, address := range c.removes(p) {
+				kind, name, _ := strings.Cut(address, ".")
+				changes = append(changes, fmt.Sprintf(`{"address":%q,"mode":"managed","type":%q,"name":%q,"change":{"actions":["delete"]}}`, address, kind, name))
+			}
+			return []byte(`{"resource_changes":[` + strings.Join(changes, ",") + `]}`), nil, nil
 		}
 		if part != containerAppsPart && part != containerapps.EnvironmentPart {
 			if c.states[p.Dir] {
@@ -177,7 +193,7 @@ func (c *caFake) tofu(cmd needs.Command) ([]byte, []byte, error) {
 			// The needs' first plan makes the stack identity.
 			return []byte(`{"resource_changes":[{"address":"azurerm_user_assigned_identity.differently_application","mode":"managed","type":"azurerm_user_assigned_identity","name":"differently_application","change":{"actions":["create"],"after":{"name":"acme-prod-notes-app"}}}]}`), nil, nil
 		}
-		return []byte(fmt.Sprintf(`{"resource_changes":[{"address":"x.y","mode":"managed","type":"x","name":"y","change":{"actions":["%s"]}}]}`, action)), nil, nil
+		return []byte(`{"resource_changes":[{"address":"x.y","mode":"managed","type":"x","name":"y","change":{"actions":["update"]}}]}`), nil, nil
 	case "apply":
 		b, err := os.ReadFile(args[len(args)-1])
 		if err != nil {
@@ -186,8 +202,14 @@ func (c *caFake) tofu(cmd needs.Command) ([]byte, []byte, error) {
 		var p caPlanned
 		_ = json.Unmarshal(b, &p)
 		c.did("tofu apply " + part)
-		c.states[p.Dir] = !p.Destroy
-		if p.Destroy || len(p.Targets) > 0 || part != containerAppsPart {
+		if part == containerAppsPart && !caResourceRE.MatchString(p.Main) {
+			c.destroyed = append(c.destroyed, c.removes(p)...)
+			c.states[p.Dir] = false
+			delete(c.applied, part)
+			return nil, nil, nil
+		}
+		c.states[p.Dir] = true
+		if len(p.Targets) > 0 || part != containerAppsPart {
 			return nil, nil, nil
 		}
 		c.applied[part] = p.Main
@@ -802,20 +824,42 @@ func TestContainerAppsHealth(t *testing.T) {
 	}
 }
 
-// Remove destroys what the stack's own state holds, unmounts its share and
-// forgets the record. The environment and the needs are not touched.
-func TestContainerAppsRemoveLeavesTheEnvironmentAndTheNeeds(t *testing.T) {
+// Remove destroys the apps, the jobs and what gave them access, unmounts
+// the share and forgets the record. What holds the stack's data stays, as
+// on every platform: the vault, the file share and its backups. The
+// environment and the needs are not touched.
+func TestContainerAppsRemoveLeavesTheDataTheEnvironmentAndTheNeeds(t *testing.T) {
 	c := newCAFake(t)
 	at, f := caPlace(t, c)
 	if err := caRolloutOf(t, f, nil, "0.4.0").steps().run(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	// What the stack's state holds of its data, so the test sees it left.
+	held := c.applied[containerAppsPart]
+	data := []string{"azurerm_key_vault.stack", "azapi_resource.files", "azurerm_storage_share.files", "azurerm_recovery_services_vault.files",
+		"azurerm_backup_policy_file_share.files", "azurerm_backup_container_storage_account.files", "azurerm_backup_protected_file_share.files"}
+	for _, address := range data {
+		kind, name, _ := strings.Cut(address, ".")
+		if !strings.Contains(held, fmt.Sprintf("resource %q %q", kind, name)) {
+			t.Fatalf("the stack was applied without %s, so its removal shows nothing about it", address)
+		}
+	}
 	c.ran = nil
 	if err := (containerAppsPlatform{}).Remove(t.Context(), at); err != nil {
 		t.Fatal(err)
 	}
+	for _, address := range data {
+		if slices.Contains(c.destroyed, address) {
+			t.Errorf("remove destroyed %s, which holds the stack's data", address)
+		}
+	}
+	for _, address := range []string{"azapi_resource.app_check-api", "azapi_resource.job_check-migrate", "azurerm_role_assignment.vault_reader"} {
+		if !slices.Contains(c.destroyed, address) {
+			t.Errorf("remove left %s: it destroyed %v", address, c.destroyed)
+		}
+	}
 	got := c.lines("tofu", "az rest", "az storage blob delete")
-	want := []string{"tofu plan container-apps -destroy", "tofu apply container-apps", "az rest --method delete --url https://management.azure.com" + f.envID + "/storages/files-check", "az storage blob delete"}
+	want := []string{"tofu plan container-apps", "tofu apply container-apps", "az rest --method delete --url https://management.azure.com" + f.envID + "/storages/files-check", "az storage blob delete"}
 	for i := range want {
 		if i >= len(got) || !strings.HasPrefix(got[i], want[i]) {
 			t.Fatalf("remove ran:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

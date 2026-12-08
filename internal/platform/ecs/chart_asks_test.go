@@ -133,3 +133,49 @@ func TestASuspendedCronJobIsDisabled(t *testing.T) {
 		t.Errorf("%d disabled schedules, want the suspended one alone:\n%s", n, main)
 	}
 }
+
+// strategy: Recreate is a setting on ECS: no task of the old deployment
+// stays while the new ones start. Every other service rolls as before.
+func TestRecreateStopsTheOldTasksFirst(t *testing.T) {
+	main, tr := render(t, asksInput(t, strings.Replace(asks, "spec:\n  selector: {matchLabels: {app: web}}", "spec:\n  strategy: {type: Recreate}\n  selector: {matchLabels: {app: web}}", 1)))
+	if len(tr.Services) != 1 || !tr.Services[0].Recreate {
+		t.Fatalf("the service of a Recreate Deployment: %+v", tr.Services)
+	}
+	flat := strings.Join(strings.Fields(main), " ")
+	if !strings.Contains(flat, "deployment_minimum_healthy_percent = 0 deployment_maximum_percent = 100") {
+		t.Errorf("a Recreate Deployment must stop its tasks first:\n%s", main)
+	}
+	main, tr = render(t, asksInput(t, asks))
+	flat = strings.Join(strings.Fields(main), " ")
+	if tr.Services[0].Recreate || !strings.Contains(flat, "deployment_minimum_healthy_percent = 100 deployment_maximum_percent = 200") {
+		t.Errorf("a rolling Deployment must keep its tasks while the new ones start:\n%s", main)
+	}
+}
+
+const migrationJob = `---
+kind: Job
+apiVersion: batch/v1
+metadata:
+  name: NAME
+  annotations: {helm.sh/hook: "pre-install,pre-upgrade"}
+spec: {template: {spec: {restartPolicy: Never, containers: [{name: job, image: example.com/web:1}]}}}
+`
+
+// What Terraform would refuse after the needs and the secrets were
+// written is refused by the translation, before anything changes.
+func TestWhatTerraformWouldRefuseIsRefusedFirst(t *testing.T) {
+	two := asks + strings.Replace(migrationJob, "NAME", "migrate", 1) + strings.Replace(migrationJob, "NAME", "seed", 1)
+	_, err := Translate(asksInput(t, two))
+	want := "Job seed: the chart has another migration, Job migrate, and Differently runs one before an update"
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("two migrations: want %q, got %v", want, err)
+	}
+
+	claim := strings.Replace(asks, "      containers:\n        - name: web\n          image: example.com/web:1\n",
+		"      volumes: [{name: d, persistentVolumeClaim: {claimName: elsewhere}}]\n      containers:\n        - name: web\n          image: example.com/web:1\n          volumeMounts: [{name: d, mountPath: /data}]\n", 1)
+	_, err = Translate(asksInput(t, claim))
+	want = "container web mounts PersistentVolumeClaim elsewhere at /data, which the chart does not render"
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("a claim the chart does not render: want %q, got %v", want, err)
+	}
+}

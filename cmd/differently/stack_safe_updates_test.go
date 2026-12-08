@@ -339,6 +339,11 @@ func TestAMoveBetweenPlatformsIsDowntime(t *testing.T) {
 	if !strings.Contains(out, "downtime: version 1.4.2 runs on Amazon ECS on AWS Fargate and this deploys the stack anew on the target's Kubernetes cluster: moving between platforms is a new deployment") {
 		t.Errorf("a move to the cluster:\n%s", out)
 	}
+	// Nothing takes the old deployment down, and the line says so rather
+	// than leave it to be found on a bill.
+	if !strings.Contains(out, "The one on Amazon ECS on AWS Fargate keeps running, and is billed, until you take it down there: Differently has no command that removes a stack yet") {
+		t.Errorf("a move does not say the old deployment keeps running:\n%s", out)
+	}
 	if _, _, err := runCLI(t, "", "apply", "-f", file); err == nil || f.upgrades != 0 {
 		t.Errorf("a move was applied without accepting its downtime: %v", err)
 	}
@@ -448,5 +453,25 @@ func TestNothingRunsWithDowntimeNotAccepted(t *testing.T) {
 	items[0].checks = []func(context.Context) error{func(context.Context) error { checked = true; return nil }}
 	if _, err := runPlan(t.Context(), nil, items, nil); err != nil || !ran || !checked {
 		t.Errorf("accepted: %v, ran %v, checked %v", err, ran, checked)
+	}
+}
+
+// On a cluster Kubernetes stops a Recreate Deployment's pods itself, as
+// the chart asks, and diff does not call it downtime: an update of a chart
+// that says Recreate is not left for a person there.
+func TestARecreateDeploymentOnAClusterIsNotReportedAsDowntime(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "differently-prod")
+	chartDir := recreateNotes(t)
+	file := setup(t, awsStack(chartDir, "    runsOn: cluster\n"))
+	mustCLI(t, "apply", "-f", file)
+	setChartVersion(t, chartDir, "1.5.0")
+	if out := mustCLI(t, "diff", "-f", file); strings.Contains(out, "downtime:") {
+		t.Errorf("an update on a cluster says downtime:\n%s", out)
+	}
+	mustCLI(t, "apply", "-f", file)
+	if f.version != "1.5.0" {
+		t.Errorf("the update was not applied: %s runs", f.version)
 	}
 }

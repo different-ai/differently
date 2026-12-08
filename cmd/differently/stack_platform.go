@@ -51,8 +51,12 @@ type stackPlatform interface {
 	// Rollback returns the stack to the version before the last update.
 	// update calls it only when the chart says its migration can be undone.
 	Rollback(ctx context.Context, at stackPlace) error
-	// Remove takes away what the platform made for the stack. The needs
-	// follow their own rules and are left alone.
+	// Remove takes away what the platform made to run the stack and leaves
+	// what holds its data, the same on every platform: the secrets, the
+	// volumes and shares, their backups and vaults, the buckets and the
+	// logs. The needs follow their own rules and are left alone. No command
+	// calls it yet: a stack is not removed by Differently, and a new
+	// installation does not yet take back what a removal left.
 	Remove(ctx context.Context, at stackPlace) error
 }
 

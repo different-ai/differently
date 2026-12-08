@@ -496,6 +496,11 @@ func (t *translation) services() {
 		if a := o.Workload.Autoscale; a != nil && a.CPU != cloudRunCPU {
 			t.r.Notes = append(t.r.Notes, fmt.Sprintf("%s: its autoscaler keeps CPU near %d%%, and Cloud Run scales near %d%% and on the requests each instance has; only the minimum and maximum are carried over", o, a.CPU, cloudRunCPU))
 		}
+		if o.Workload.Recreate {
+			// With the volume it is refused by the fit; without one the
+			// overlap is said.
+			t.r.Notes = append(t.r.Notes, fmt.Sprintf("%s: it says strategy: Recreate, and on Cloud Run the old and the new revision run together while an update moves the traffic", o))
+		}
 		// A size Cloud Run has not is refused where the container is
 		// written.
 		svc.CPU, svc.MemoryMiB, _ = instanceSize(o)

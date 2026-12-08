@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -129,8 +130,60 @@ func TestRecipeGoldens(t *testing.T) {
 	}
 }
 
-// What remove applies: nothing of the stack's, its secrets and its backup
-// vault left out of the state and in the project.
+// What remove applies: nothing of the stack's, with its secrets, its
+// volumes and their backups left out of the state and in the project.
 func TestRemovedGolden(t *testing.T) {
-	golden(t, "removed", Empty(settings("check")))
+	golden(t, "removed", Empty(settings("check"), []string{"google_filestore_instance.check_files", "google_backup_dr_backup_plan_association.check_files"}))
+}
+
+var resourceRE = regexp.MustCompile(`(?m)^resource "(\w+)" "(\w+)"`)
+
+// A removal keeps the data: every resource the recipe writes is either one
+// that holds data or backs it up, which the removed configuration leaves
+// (a removed block that does not destroy), or one a new apply makes again.
+// A new type of resource in the recipe has to be put on one side here.
+func TestARemovalLeavesWhatHoldsData(t *testing.T) {
+	madeAgain := map[string]bool{
+		"google_secret_manager_secret_iam_member": true, "google_artifact_registry_repository": true, "google_storage_bucket_iam_member": true,
+		"google_cloud_run_v2_service": true, "google_cloud_run_v2_service_iam_member": true, "google_cloud_run_v2_job": true, "google_cloud_run_v2_job_iam_member": true,
+		"google_cloud_scheduler_job": true, "google_compute_global_address": true, "google_compute_managed_ssl_certificate": true,
+		"google_compute_region_network_endpoint_group": true, "google_compute_backend_service": true, "google_compute_url_map": true,
+		"google_compute_target_https_proxy": true, "google_compute_target_http_proxy": true, "google_compute_global_forwarding_rule": true,
+	}
+	data := map[string]bool{}
+	for _, name := range []string{"hello", "notes", "platforms"} {
+		main, err := os.ReadFile(filepath.Join("testdata", name, "main.tf"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var kept []string
+		for _, m := range resourceRE.FindAllStringSubmatch(string(main), -1) {
+			switch {
+			case HoldsData(m[1]):
+				kept = append(kept, m[1]+"."+m[2])
+				data[m[1]] = true
+			case !madeAgain[m[1]]:
+				t.Errorf("%s: %s.%s is neither data a removal leaves nor on the list of what a new apply makes again", name, m[1], m[2])
+			}
+		}
+		removed := string(Empty(settings("check"), kept))
+		for _, address := range kept {
+			if !regexp.MustCompile(`removed \{\n\s+from = ` + regexp.QuoteMeta(address) + `\n\n\s+lifecycle \{\n\s+destroy = false`).MatchString(removed) {
+				t.Errorf("%s: a removal does not leave %s:\n%s", name, address, removed)
+			}
+		}
+		if strings.Contains(removed, "\nresource ") {
+			t.Errorf("%s: the removed configuration still makes something:\n%s", name, removed)
+		}
+	}
+	// The fixtures have each kind of data but a bucket, which the recipe
+	// writes for a claim several pods share.
+	for _, kind := range []string{"google_secret_manager_secret", "google_filestore_instance", "google_backup_dr_backup_vault", "google_backup_dr_backup_plan", "google_backup_dr_backup_plan_association"} {
+		if !data[kind] {
+			t.Errorf("no fixture has a %s, so this test did not see it left", kind)
+		}
+	}
+	if !HoldsData("google_storage_bucket") {
+		t.Error("a bucket is a volume, and a removal would destroy it")
+	}
 }

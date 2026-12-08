@@ -165,8 +165,11 @@ are in bold:
    `diff` and the updater read it from there, as they read a Helm release
    today.
 
-Removing a stack destroys what the platform recipe made. The needs follow
-the rules they follow today.
+Removing a stack takes away what the platform recipe made to run it and
+leaves what holds its data, the same on every platform: the secrets, the
+volumes and shares, their backups and vaults, the buckets and the logs. The
+needs follow the rules they follow today. No command removes a stack yet
+([what is not built](../roadmap.md)).
 
 ## How services find each other
 
@@ -710,6 +713,35 @@ above:
 - **An emptyDir is one volume for the pod**: every container that mounts
   it shares it, an init container and the one it prepares files for
   included.
+- **`strategy: Recreate` is kept or refused, never ignored.** A Deployment
+  that says it asks that its old pods stop before the new ones start. ECS
+  keeps that as a setting of the service (a minimum healthy percent of 0),
+  and every change to the installed stack is reported as downtime
+  (`rollout`), which a person accepts. Cloud Run and Container Apps start
+  the new revision while the old one runs: a `Recreate` Deployment that
+  mounts a PersistentVolumeClaim is refused there, since both revisions
+  would write the volume, and one without a claim runs with a note that
+  the two overlap. On a cluster Kubernetes stops the pods itself and
+  `diff` reports nothing, as before.
+- **One folder of a volume** (`subPath` on a mount of a claim or an
+  emptyDir) is mounted on Container Apps. ECS and Cloud Run mount a volume
+  whole, which would put the container elsewhere in the volume than on a
+  cluster, so they refuse it, named.
+- **A native sidecar** (an init container with `restartPolicy: Always`) is
+  refused on every container service, which runs an init container to its
+  end before it starts the others: make it one of the pod's containers.
+- **A stack's `ingress`** names a cluster's IngressClass and certificate
+  issuer. Off a cluster the way in and its certificate are the platform's
+  own, so `ingress` is refused there, as `storage` is on a cluster.
+- **Removing a stack keeps its data on every platform.** A cluster's
+  volumes are set to `persistentVolumeReclaimPolicy: Retain` before
+  `helm uninstall`, which deletes the chart's claims; ECS keeps the
+  secret, the volume with its backups and the logs in the configuration
+  that stays; on Cloud Run and Container Apps the secrets, the volumes and
+  their backups leave the state (`removed` blocks) and stay in the
+  account. A removal whose plan would still destroy one of them is
+  refused whole. No command calls it yet, and a new installation does not
+  yet take back what a removal left.
 - **Cloud Run sizes an instance from the limits**, or from the requests
   when the chart gives no limits, because a limit is what a container may
   use. It refuses an HTTPS probe, which Cloud Run cannot send, and notes a
@@ -719,9 +751,10 @@ above:
   access mode, because a bucket has no file locks; only a ReadWriteMany
   claim several pods share is a bucket. Filestore is backed up daily by
   Backup and DR, kept `storage.backupDays` days (7 by default).
-- **Removing a stack from Cloud Run keeps its secrets and its backup
-  vault**, as a cluster keeps a stack's Secrets: the recipe says so with
-  OpenTofu's `removed` blocks.
+- **Removing a stack from Cloud Run keeps its secrets, its volumes
+  (Filestore shares and buckets) and their backups**, as a cluster keeps a
+  stack's Secrets: they leave the state with OpenTofu's `removed` blocks
+  and stay in the project.
 - **The local console chooses where a stack runs from the whole file**, as
   `diff` does, so rule 3 there sees the target's other stacks, and it plans
   the stack's needs for that platform: on a container service a trial

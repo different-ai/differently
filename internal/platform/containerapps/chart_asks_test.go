@@ -139,3 +139,56 @@ func TestTheIngressSaysWhichPortIsPublic(t *testing.T) {
 	refused(t, specFor(t, webWithPorts("[{name: http, port: 8080, targetPort: http}]", "admin")),
 		"Ingress web routes to port admin of Service web, which it does not have")
 }
+
+const webDeployment = `apiVersion: apps/v1
+kind: Deployment
+metadata: {name: web}
+spec:
+  selector: {matchLabels: {app: web}}
+  template:
+    metadata: {labels: {app: web}}
+    spec:
+      containers:
+        - name: web
+          image: ` + image + `
+`
+
+// strategy: Recreate with no volume runs, and the note says what Container
+// Apps does instead: the two revisions overlap. A rolling Deployment says
+// nothing.
+func TestRecreateWithoutAVolumeIsANote(t *testing.T) {
+	recreate := strings.Replace(webDeployment, "spec:\n  selector:", "spec:\n  strategy: {type: Recreate}\n  selector:", 1)
+	want := "Deployment web: it says strategy: Recreate, and on Container Apps the old and the new revision run together while an update moves the traffic"
+	if notes := strings.Join(translate(t, specFor(t, recreate)).Notes, "\n"); !strings.Contains(notes, want) {
+		t.Errorf("notes %q lack %q", notes, want)
+	}
+	if notes := strings.Join(translate(t, specFor(t, webDeployment)).Notes, "\n"); strings.Contains(notes, "Recreate") {
+		t.Errorf("a rolling Deployment has a note about Recreate: %s", notes)
+	}
+}
+
+// One folder of a volume at a path (subPath) is mounted as the chart says:
+// the container sees that folder, not the volume's root.
+func TestASubPathIsMounted(t *testing.T) {
+	r := translate(t, specFor(t, webDeployment+`          volumeMounts:
+            - {name: data, mountPath: /var/lib/app, subPath: app}
+            - {name: work, mountPath: /work, subPath: run}
+            - {name: work, mountPath: /whole}
+      volumes: [{name: data, persistentVolumeClaim: {claimName: data}}, {name: work, emptyDir: {}}]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: data}
+spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 5Gi}}}
+`))
+	main := strings.Join(strings.Fields(string(r.Main)), " ")
+	for _, want := range []string{
+		`{ volumeName = "files" mountPath = "/var/lib/app" subPath = "app" }`,
+		`{ volumeName = "scratch-work" mountPath = "/work" subPath = "run" }`,
+		`{ volumeName = "scratch-work" mountPath = "/whole" }`,
+	} {
+		if !strings.Contains(main, want) {
+			t.Errorf("want the mount %s in:\n%s", want, r.Main)
+		}
+	}
+}

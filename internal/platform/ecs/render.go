@@ -660,8 +660,16 @@ func (r *renderer) renderService(w *hcl, s Service) {
 	w.attr("platform_version", "LATEST")
 	w.attr("propagate_tags", "SERVICE")
 	w.attr("enable_ecs_managed_tags", true)
-	w.attr("deployment_minimum_healthy_percent", 100)
-	w.attr("deployment_maximum_percent", 200)
+	if s.Recreate {
+		// strategy: Recreate. The tasks stop before the new ones start, so
+		// the old and the new never run together: downtime, which diff
+		// says and a person accepts.
+		w.attr("deployment_minimum_healthy_percent", 0)
+		w.attr("deployment_maximum_percent", 100)
+	} else {
+		w.attr("deployment_minimum_healthy_percent", 100)
+		w.attr("deployment_maximum_percent", 200)
+	}
 	w.attr("wait_for_steady_state", false)
 	var lbs []*group
 	for _, key := range sortedKeys(r.groups) {

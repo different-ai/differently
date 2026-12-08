@@ -619,6 +619,10 @@ func (d *Description) Plan(name string, s Stack, on platform.Name) *Deployment {
 	}
 	sort.Strings(p.Hosts)
 	switch in := d.Ingress; {
+	case s.Ingress != nil && on != platform.Cluster:
+		// As storage is refused on a cluster: a setting that would be
+		// ignored is never taken in silence.
+		bad("ingress is for a stack on a cluster, where it names the IngressClass and the certificate issuer; on %s the way in and its certificate are the platform's own: take ingress out", on.Title())
 	case in == nil && s.Ingress != nil:
 		bad("ingress: the chart's description names no chart values for its Ingress (ingress.class), so there is nothing to set")
 	case in != nil && len(p.Hosts) > 0:

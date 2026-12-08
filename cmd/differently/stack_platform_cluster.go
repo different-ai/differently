@@ -4,7 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"sort"
 	"strings"
+
+	"sigs.k8s.io/yaml"
 
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/manifest"
@@ -53,12 +57,61 @@ func (clusterPlatform) Rollback(ctx context.Context, at stackPlace) error {
 	return err
 }
 
-// Remove is helm uninstall. The namespace, the Secrets Differently wrote
-// and the update record stay: they hold what a new installation of the
-// stack needs to read the same data.
+// Remove is helm uninstall. What holds the stack's data stays, as on every
+// platform: the namespace, the Secrets Differently wrote and the update
+// record, which a new installation of the stack needs to read the same
+// data, and the volumes. helm uninstall deletes the chart's
+// PersistentVolumeClaims, and a claim's volume goes with it unless the
+// volume says to stay, so each volume a claim of the release is bound to
+// is first set to persistentVolumeReclaimPolicy Retain, Kubernetes' own
+// way to keep a volume's data. A StatefulSet's claims are not the
+// release's, and helm leaves them.
 func (clusterPlatform) Remove(ctx context.Context, at stackPlace) error {
-	_, err := installExec(ctx, "helm uninstall "+at.Stack, nil, "helm", "uninstall", at.Stack, "--kube-context", at.Kube, "--namespace", at.Namespace, "--wait", "--timeout", "10m")
+	claims, err := releaseObjects(ctx, at.Kube, at.Namespace, at.Stack, "PersistentVolumeClaim")
+	if err != nil {
+		return err
+	}
+	for _, claim := range claims {
+		volume, err := toolRun(ctx, "kubectl", "--context", at.Kube, "--namespace", at.Namespace, "get", claim, "--ignore-not-found", "-o", "jsonpath={.spec.volumeName}")
+		if err != nil {
+			return fmt.Errorf("kubectl could not read the volume of %s, so nothing was removed: %w", claim, err)
+		}
+		if volume = strings.TrimSpace(volume); volume == "" {
+			continue // never bound: it holds nothing
+		}
+		if _, err := installExec(ctx, "keep volume "+volume+" of "+claim, nil, "kubectl", "--context", at.Kube, "patch", "persistentvolume", volume,
+			"--type", "merge", "--patch", `{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}`); err != nil {
+			return fmt.Errorf("%w; nothing was removed", err)
+		}
+	}
+	_, err = installExec(ctx, "helm uninstall "+at.Stack, nil, "helm", "uninstall", at.Stack, "--kube-context", at.Kube, "--namespace", at.Namespace, "--wait", "--timeout", "10m")
 	return err
+}
+
+// releaseObjects are the objects of these kinds in the release, as the
+// manifest Helm keeps names them: "kind/name", sorted.
+func releaseObjects(ctx context.Context, kube, namespace, name string, kinds ...string) ([]string, error) {
+	out, err := toolRun(ctx, "helm", "get", "manifest", name, "--kube-context", kube, "--namespace", namespace)
+	if err != nil {
+		return nil, fmt.Errorf("helm could not read what %s runs: %w", name, err)
+	}
+	var objects []string
+	for _, part := range strings.Split("\n"+out, "\n---") {
+		var doc struct {
+			Kind     string `json:"kind"`
+			Metadata struct {
+				Name string `json:"name"`
+			} `json:"metadata"`
+		}
+		if err := yaml.Unmarshal([]byte(part), &doc); err != nil {
+			return nil, fmt.Errorf("helm get manifest %s: %w", name, err)
+		}
+		if slices.Contains(kinds, doc.Kind) {
+			objects = append(objects, strings.ToLower(doc.Kind)+"/"+doc.Metadata.Name)
+		}
+	}
+	sort.Strings(objects)
+	return objects, nil
 }
 
 // workloadHealth reads how many pods each workload has ready and asks for.
