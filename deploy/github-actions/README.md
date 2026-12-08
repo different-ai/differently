@@ -1,5 +1,19 @@
 # Deploy Differently from GitHub Actions
 
+This folder holds two workflows:
+
+- [differently.yml](differently.yml) installs Differently itself on a
+  cluster with Helm. The rest of this page describes it.
+- The stacks workflow deploys applications (stacks) from the setup file: a
+  diff on each pull request and an apply on each merge.
+  `differently setup ci github` writes it, with the trust it signs in with
+  ([guide](../../docs/stacks/ci.md)).
+
+Both sign in with [sign-in/action.yml](sign-in/action.yml), which turns
+GitHub's OIDC token into a cloud credential on AWS, Azure or Google Cloud.
+They download the CLI with [fetch-release.sh](fetch-release.sh), which checks
+its SHA-256.
+
 Use the values file produced by your local setup unchanged. Both providers run
 the same Helm commands and Differently sandbox CLI. The provider choice
 selects Kubernetes access for the cluster **hosting the control plane**.
@@ -10,7 +24,8 @@ For the GCP k3s demo serving pools in GCP and Azure, choose
 ## Configure a repository
 
 1. Copy [differently.yml](differently.yml) to `.github/workflows/differently.yml`
-   and copy `deploy.py` and `fetch-release.sh` into `deploy/github-actions/`.
+   and copy `deploy.py`, `fetch-release.sh` and `sign-in/action.yml` into
+   `deploy/github-actions/`.
    Commit your reviewed values at `infra/differently/values.yaml`, or change
    `VALUES` in the workflow. Set `VALUES_OVERRIDES` to one reviewed override
    file per line, in the same order as your local Helm invocation.

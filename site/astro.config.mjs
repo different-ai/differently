@@ -64,6 +64,7 @@ export default defineConfig({
           { label: 'Where a stack runs', link: '/docs/stacks/platforms/' },
           { label: 'Render and apply a folder', link: '/docs/stacks/render/' },
           { label: 'Automatic updates', link: '/docs/stacks/updates/' },
+          { label: 'Deploy from GitHub Actions', link: '/docs/stacks/ci/' },
           { label: 'Verify on real accounts', link: '/docs/stacks/verification/' },
           { label: 'Chart contract', link: '/docs/stacks/chart-contract/' },
         ] },

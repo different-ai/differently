@@ -153,6 +153,8 @@ type PlanOptions struct {
 	// missing. `differently diff` leaves it false and changes nothing;
 	// `differently apply` sets it once the person has said yes.
 	CreateState bool
+	// NoLock plans without taking the state's lock (tfrun.PlanOptions).
+	NoLock bool
 }
 
 // Empty reports whether applying would change nothing.
@@ -212,6 +214,10 @@ func (e *Engine) Plan(ctx context.Context, req Request, opts PlanOptions) (Plan,
 // target's bucket, or against no state when the bucket is missing and opts
 // does not let the plan create it.
 func (e *Engine) planDir(ctx context.Context, req Request, tool ToolInfo, dir string, opts PlanOptions, res Resolution, extra ...string) (Plan, error) {
+	noLock, err := tfrun.NoStateLock(ctx, opts.NoLock, opts.CreateState)
+	if err != nil {
+		return Plan{}, err
+	}
 	exists, err := e.stateBucketExists(ctx, req)
 	if err != nil {
 		return Plan{}, err
@@ -244,7 +250,8 @@ func (e *Engine) planDir(ctx context.Context, req Request, tool ToolInfo, dir st
 		return Plan{}, err
 	}
 	defer cleanup()
-	args := append([]string{"plan", "-input=false", "-lock-timeout=20s", "-out=" + planFile, "-var", "differently_tool=" + tool.Name}, extra...)
+	args := append(append([]string{"plan", "-input=false"}, tfrun.LockArgs(noLock)...), "-out="+planFile, "-var", "differently_tool="+tool.Name)
+	args = append(args, extra...)
 	_, stderr, err := e.tool(ctx, req, tool, dir, args...)
 	if err != nil {
 		return Plan{}, toolProblem(req, tool, dir, "plan", stderr, err)

@@ -64,6 +64,29 @@ type Stack struct {
 	// Updates move the stack to newer versions within its range
 	// (docs/stacks/updates.md).
 	Updates *StackUpdates `json:"updates,omitempty"`
+	// CI deploys the stack from a repository's workflow when a change
+	// merges, instead of the updater (docs/stacks/ci.md).
+	CI *StackCI `json:"ci,omitempty"`
+}
+
+// StackCI is the repository and branch whose workflow deploys a stack:
+// differently diff on each pull request, differently apply on each merge.
+type StackCI struct {
+	// GitHub is the repository, as owner/name.
+	GitHub string `json:"github"`
+	// Branch is the branch whose merges are applied; default main.
+	Branch string `json:"branch,omitempty"`
+}
+
+// DefaultCIBranch is the branch a stack's CI applies when it names none.
+const DefaultCIBranch = "main"
+
+// BranchOf is the branch whose merges are applied.
+func (c *StackCI) BranchOf() string {
+	if c == nil || c.Branch == "" {
+		return DefaultCIBranch
+	}
+	return c.Branch
 }
 
 // StackStorage is how a container service keeps the files of the

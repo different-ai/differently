@@ -665,6 +665,9 @@ func applyFrom(cmd *cobra.Command, file, dir string, acceptDowntime bool) error 
 	if d.manifest == nil || d.manifest.Stacks[was.Stack].Release == "" {
 		return fmt.Errorf("%s is a render of stack %s, which %s does not have", dir, was.Stack, file)
 	}
+	if why := ciNamedProblem(d.manifest.Stacks[was.Stack]); why != "" {
+		return fmt.Errorf("stack %s cannot be applied from %s, and nothing was changed: %s", was.Stack, dir, why)
+	}
 	srv := stackServerFor(d)
 
 	// The stack as it is now, rendered again: the folder must show it.
@@ -695,6 +698,9 @@ func applyFrom(cmd *cobra.Command, file, dir string, acceptDowntime bool) error 
 		fmt.Fprintf(out, "Applying stack %s from %s, with your edits to %s.\n", was.Stack, dir, strings.Join(sortedKeysOf(edits.edited), ", "))
 	} else {
 		fmt.Fprintf(out, "Applying stack %s from %s, as rendered.\n", was.Stack, dir)
+	}
+	if err := ciApplyProblems(items); err != nil {
+		return err
 	}
 	if err := acceptItemsDowntime(cmd, items, acceptDowntime); err != nil {
 		return err

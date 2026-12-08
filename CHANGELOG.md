@@ -53,6 +53,42 @@ All notable changes are recorded here. The format follows
   a folder touches nothing outside it: a `render.json` changed by hand to
   name a file a render does not write is refused, and no file is read,
   written or removed through a link out of the folder.
+- Stacks deploy from GitHub Actions. `differently setup ci github` marks
+  each stack with `ci:` (the repository, and the branch whose merges are
+  applied) and writes `.github/workflows/differently-stacks.yml`. On a pull
+  request the workflow runs `differently diff --no-state-lock` and posts it
+  as a comment. On a merge it runs `differently apply`. A change that needs downtime
+  waits for a person to run the workflow with **accept downtime**. Each
+  target's jobs sign in with GitHub's OIDC token: diff as an identity that
+  trusts the repository's pull requests, and apply as one that trusts only
+  the branch, never a wildcard. That is an IAM role on AWS, a workload
+  identity pool and service account on Google Cloud, and a managed identity
+  with a federated credential on Azure. The command prints the trust, or
+  creates it with `--create`, and prints the rights to give. It grants
+  none. The diff identity is meant to read no secret value and write
+  nothing: `differently diff --no-state-lock` plans without taking the
+  state's lock (apply always takes it), so it needs only to read the state
+  bucket. A target whose stacks may run on its cluster gets no diff job and
+  no diff identity, because Helm's releases are Secrets and an identity any
+  pull request can sign in as may read none; its merges are applied. A target's `profile` or gcloud `identity` is ignored in the
+  workflow (`DIFFERENTLY_CLOUD_SIGN_IN=environment`). The stack's `env:`
+  references are filled from repository secrets, and the diff job gets only
+  those diff reads. A stack uses the updater or CI, not both: the file
+  refuses both, `setup ci github` refuses a stack the updater keeps unless
+  given `--move`, and `diff` says which deploys each stack on a `deploys:`
+  line. In a GitHub Actions run, `--stack` and `--from` name only a stack
+  whose `ci` names that repository (the refusal gives the `ci` block to
+  add), a stack whose `ci` names another repository is never touched, and
+  apply changes a stack only from its branch. A whole-file `diff` or
+  `apply` there checks only the stacks with `ci`, so a file without stacks
+  is unaffected.
+  `differently diff --stack` and `apply --stack` plan or change only the
+  named stacks (`--stack` and `--from` are not combined; `--from` keeps the
+  same rules in a run). An apply with `--stack` leaves the health job to
+  the next plain apply. `differently cloud connect` connects kubectl to a target's
+  cluster. The Differently deploy workflow now signs in with the same
+  `deploy/github-actions/sign-in` action
+  ([guide](docs/stacks/ci.md)).
 - The console prices a stack on Google Cloud Run. Its services are priced
   from the chart as Helm renders it, at Cloud Run's instance-based rates:
   each service's fewest instances times its instance size, all month,

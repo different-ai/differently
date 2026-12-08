@@ -1,0 +1,101 @@
+name: Sign in to a cloud with GitHub's OIDC token
+description: >-
+  Signs the cloud's CLI in as an identity that trusts this repository's
+  GitHub OIDC token: an AWS IAM role, a Google service account through
+  Workload Identity Federation, or an Azure managed identity's federated
+  credential. No cloud key is stored. The job needs the permission
+  id-token: write.
+
+inputs:
+  cloud:
+    description: aws, azure or gcp
+    required: true
+  aws-role:
+    description: The IAM role's ARN (aws)
+    required: false
+    default: ''
+  aws-region:
+    description: The region the CLI uses (aws)
+    required: false
+    default: ''
+  azure-client-id:
+    description: The managed identity's or app's client ID (azure)
+    required: false
+    default: ''
+  azure-tenant-id:
+    description: The Entra tenant ID (azure)
+    required: false
+    default: ''
+  azure-subscription-id:
+    description: The subscription ID (azure)
+    required: false
+    default: ''
+  gcp-identity-provider:
+    description: The Workload Identity Federation provider, projects/NUMBER/locations/global/workloadIdentityPools/POOL/providers/PROVIDER (gcp)
+    required: false
+    default: ''
+  gcp-service-account:
+    description: The service account's email (gcp)
+    required: false
+    default: ''
+  setup-gcloud:
+    description: Also sign gcloud itself in, with these components installed, such as gke-gcloud-auth-plugin; 'false' leaves gcloud as it is (gcp)
+    required: false
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - name: Check the sign-in's inputs
+      shell: bash
+      env:
+        CLOUD: ${{ inputs.cloud }}
+        AWS_ROLE: ${{ inputs.aws-role }}
+        AWS_REGION_INPUT: ${{ inputs.aws-region }}
+        AZURE_CLIENT: ${{ inputs.azure-client-id }}
+        AZURE_TENANT: ${{ inputs.azure-tenant-id }}
+        AZURE_SUBSCRIPTION: ${{ inputs.azure-subscription-id }}
+        GCP_PROVIDER: ${{ inputs.gcp-identity-provider }}
+        GCP_ACCOUNT: ${{ inputs.gcp-service-account }}
+      run: |
+        missing=()
+        case "$CLOUD" in
+          aws)
+            [[ -n "$AWS_ROLE" ]] || missing+=(aws-role)
+            [[ -n "$AWS_REGION_INPUT" ]] || missing+=(aws-region) ;;
+          azure)
+            [[ -n "$AZURE_CLIENT" ]] || missing+=(azure-client-id)
+            [[ -n "$AZURE_TENANT" ]] || missing+=(azure-tenant-id)
+            [[ -n "$AZURE_SUBSCRIPTION" ]] || missing+=(azure-subscription-id) ;;
+          gcp)
+            [[ -n "$GCP_PROVIDER" ]] || missing+=(gcp-identity-provider)
+            [[ -n "$GCP_ACCOUNT" ]] || missing+=(gcp-service-account) ;;
+          *)
+            echo "cloud is aws, azure or gcp, not '$CLOUD'" >&2
+            exit 2 ;;
+        esac
+        if (( ${#missing[@]} > 0 )); then
+          echo "The $CLOUD sign-in has no ${missing[*]}: set it in the workflow or the repository's variables." >&2
+          exit 2
+        fi
+    - uses: aws-actions/configure-aws-credentials@v4
+      if: inputs.cloud == 'aws'
+      with:
+        role-to-assume: ${{ inputs.aws-role }}
+        aws-region: ${{ inputs.aws-region }}
+        role-session-name: differently-${{ github.run_id }}
+    - uses: azure/login@v2
+      if: inputs.cloud == 'azure'
+      with:
+        client-id: ${{ inputs.azure-client-id }}
+        tenant-id: ${{ inputs.azure-tenant-id }}
+        subscription-id: ${{ inputs.azure-subscription-id }}
+    - uses: google-github-actions/auth@v3
+      if: inputs.cloud == 'gcp'
+      with:
+        workload_identity_provider: ${{ inputs.gcp-identity-provider }}
+        service_account: ${{ inputs.gcp-service-account }}
+    - uses: google-github-actions/setup-gcloud@v3
+      if: inputs.cloud == 'gcp' && inputs.setup-gcloud != 'false'
+      with:
+        install_components: ${{ inputs.setup-gcloud }}

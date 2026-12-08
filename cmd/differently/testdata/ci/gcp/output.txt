@@ -1,0 +1,29 @@
+differently.yaml: stack wiki: ci
+Wrote .github/workflows/differently-stacks.yml
+Wrote deploy/github-actions/sign-in/action.yml
+Wrote deploy/github-actions/fetch-release.sh
+
+Trust for target data on Google Cloud, to run as yourself (or run this again with --create):
+
+PROJECT_NUMBER=$(gcloud projects describe acme-data '--format=value(projectNumber)' --project=acme-data --account=alice@acme.com --quiet)
+gcloud iam workload-identity-pools create differently-github --location=global '--display-name=Differently GitHub Actions' --project=acme-data --account=alice@acme.com --quiet
+gcloud iam workload-identity-pools providers create-oidc ci-82d90a77 --location=global --workload-identity-pool=differently-github --issuer-uri=https://token.actions.githubusercontent.com '--description=GitHub Actions in acme/infra' --attribute-mapping=google.subject=assertion.sub,attribute.repository=assertion.repository '--attribute-condition=assertion.repository == '\''acme/infra'\''' --project=acme-data --account=alice@acme.com --quiet
+gcloud iam service-accounts create dfy-ci-82d90a77-diff '--display-name=differently diff from GitHub Actions: acme/infra' --project=acme-data --account=alice@acme.com --quiet
+gcloud iam service-accounts add-iam-policy-binding dfy-ci-82d90a77-diff@acme-data.iam.gserviceaccount.com --role=roles/iam.workloadIdentityUser "--member=principal://iam.googleapis.com/projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/differently-github/subject/repo:acme/infra:pull_request" --project=acme-data --account=alice@acme.com --quiet
+gcloud iam service-accounts create dfy-ci-82d90a77-apply '--display-name=differently apply from GitHub Actions: acme/infra' --project=acme-data --account=alice@acme.com --quiet
+gcloud iam service-accounts add-iam-policy-binding dfy-ci-82d90a77-apply@acme-data.iam.gserviceaccount.com --role=roles/iam.workloadIdentityUser "--member=principal://iam.googleapis.com/projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/differently-github/subject/repo:acme/infra:ref:refs/heads/main" --project=acme-data --account=alice@acme.com --quiet
+
+Repository variables for target data (not secret; what only the cloud knows):
+
+gh variable set DIFFERENTLY_DATA_GCP_PROVIDER --repo acme/infra --body "projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/differently-github/providers/ci-82d90a77"
+
+Repository secrets for target data, one per env: reference (gh asks for each value):
+
+gh secret set WIKI_OAUTH_SECRET --repo acme/infra   # apply only
+
+Rights for target data: the trust above grants none. Give each identity what its job does, as narrowly as you know how (none of this has been checked against a real account):
+  - dfy-ci-82d90a77-apply (apply): what your own differently apply uses in project acme-data. With nothing narrower, roles/editor and roles/resourcemanager.projectIamAdmin, since apply creates a service account for each stack and grants it roles.
+  - dfy-ci-82d90a77-diff (diff): roles/viewer, and roles/storage.objectViewer on the target's state bucket, which roles/viewer does not read.
+  Any pull request can sign in as the diff identity, so it is given no right to a secret value and none to write the state: the diff job plans with --no-state-lock. On a container service, apply compares the stack's stored secrets and diff cannot; until a release of Differently has diff skip them when it is denied, the diff job fails there.
+
+Commit differently.yaml, .github/workflows/differently-stacks.yml and the kit, open a pull request, and its diff is posted on it.

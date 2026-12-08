@@ -262,8 +262,19 @@ func infraFromManifest(m *manifest.Manifest) (infraFile, error) {
 			f.Runtime.Ingress = &infraIngress{Certificates: in.Certificates, Email: in.Email}
 		}
 	}
+	environment, err := cloudSignInFromEnvironment()
+	if err != nil {
+		return f, err
+	}
 	for _, name := range manifest.Names(m.Targets) {
 		t := m.Targets[name]
+		if environment {
+			// A workflow signed the cloud's CLI in as its own identity
+			// (docs/stacks/ci.md): a person's AWS profile or gcloud account
+			// means nothing there. The account, project or subscription
+			// still decides where anything runs.
+			t.Profile, t.Identity = "", ""
+		}
 		f.Targets = append(f.Targets, infraTarget{Name: name, Cloud: t.Cloud, Account: t.Account, Location: t.Location,
 			Identity: t.Identity, ResourceGroup: t.ResourceGroup, MachineType: t.MachineType, Profile: t.Profile, Tenant: t.Tenant,
 			Network: t.Network, Existing: t.Existing, placement: filePlacement(m, t.Cloud)})

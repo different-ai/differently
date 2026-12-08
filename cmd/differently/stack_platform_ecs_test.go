@@ -28,10 +28,13 @@ type fakeECS struct {
 	t  *testing.T
 	mu sync.Mutex
 
-	events  []string
-	ran     []string
-	objects map[string]string // s3 key → body
-	secrets map[string]string // secret name → value
+	events []string
+	ran    []string
+	// unlocked counts the plans made without the state lock, locked the
+	// others (tfrun.NoStateLock).
+	unlocked, locked int
+	objects          map[string]string // s3 key → body
+	secrets          map[string]string // secret name → value
 	// secretFiles are the modes of the files secrets were written from.
 	secretFiles []os.FileMode
 	cluster     string // status of the target's cluster, "" for none
@@ -330,6 +333,9 @@ func (f *fakeECS) aws(args []string) (string, error) {
 		return "", nil
 	case strings.HasPrefix(command, "ecs describe-services") && strings.Contains(command, "rolloutState"):
 		serving := f.serving[ecs.StateKey("notes")]
+		if strings.Contains(command, "acme-prod-wiki-") {
+			serving = f.serving[ecs.StateKey("wiki")]
+		}
 		var out []map[string]any
 		for _, name := range args[5:] {
 			if strings.HasPrefix(name, "--") {
@@ -403,6 +409,13 @@ func (f *fakeECS) Plan(ctx context.Context, cfg tfrun.Config, files map[string][
 		f.t.Errorf("%s: planned with no main.tf or backend.hcl", cfg.Key)
 	}
 	f.planned[cfg.Key] = slices.Sorted(maps.Keys(files))
+	if no, err := tfrun.NoStateLock(ctx, false, create); err != nil {
+		return tfrun.Plan{}, err
+	} else if no {
+		f.unlocked++
+	} else {
+		f.locked++
+	}
 	plan := tfrun.Plan{Tool: tfrun.ToolInfo{Product: "OpenTofu", Version: "1.11.1"}, Changes: []tfrun.ResourceChange{{Address: "x", Action: "create"}}}
 	plan.Changes[0].Address = cfg.Key + "\x00" + string(files[tfrun.MainFile]) + "\x00" + string(files[ecsServingFile])
 	return plan, nil
@@ -456,8 +469,13 @@ func (f *fakeECS) Outputs(ctx context.Context, cfg tfrun.Config, files map[strin
 		return nil, nil
 	}
 	out := map[string]json.RawMessage{}
+	// Any of the tests' stacks: most have notes alone, and some a wiki too.
+	stack := "notes"
+	if strings.Contains(cfg.Key, "/wiki/") {
+		stack = "wiki"
+	}
 	switch cfg.Key {
-	case ecs.BaseKey("notes"):
+	case ecs.BaseKey(stack):
 		out["security_group"] = json.RawMessage(`"sg-0stack"`)
 		certs := map[string]any{}
 		for _, h := range regexp.MustCompile(`domain_name\s+= "([^"]+)"`).FindAllStringSubmatch(main, -1) {
@@ -466,7 +484,7 @@ func (f *fakeECS) Outputs(ctx context.Context, cfg tfrun.Config, files map[strin
 		}
 		b, _ := json.Marshal(certs)
 		out["certificates"] = b
-	case ecs.StateKey("notes"):
+	case ecs.StateKey(stack):
 		defs := map[string]string{}
 		for _, m := range taskDefinitionRE.FindAllStringSubmatch(main, -1) {
 			defs[m[1]] = fmt.Sprintf("arn:aws:ecs:eu-west-1:123456789012:task-definition/%s:%d", m[1], f.revision)

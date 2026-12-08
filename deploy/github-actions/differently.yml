@@ -92,12 +92,16 @@ jobs:
           version: v3.19.0
       - name: Fetch pinned artifacts
         run: bash deploy/github-actions/fetch-release.sh chart cli
-      - uses: azure/login@v2
-        if: inputs.cloud == 'azure'
+      - name: Sign in with GitHub's OIDC token
+        if: inputs.cloud != 'private-kubernetes'
+        uses: ./deploy/github-actions/sign-in
         with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          cloud: ${{ inputs.cloud }}
+          azure-client-id: ${{ vars.AZURE_CLIENT_ID }}
+          azure-tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          azure-subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          gcp-identity-provider: ${{ vars.GCP_IDENTITY_PROVIDER }}
+          gcp-service-account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
       - name: Get AKS user context
         if: inputs.cloud == 'azure'
         env:
@@ -110,11 +114,6 @@ jobs:
           az aks get-credentials --resource-group "$AKS_GROUP" --name "$AKS_CLUSTER" \
             --file "$config" --context "$CONTEXT"
           KUBECONFIG="$config" kubelogin convert-kubeconfig -l azurecli
-      - uses: google-github-actions/auth@v3
-        if: inputs.cloud == 'gcp'
-        with:
-          workload_identity_provider: ${{ vars.GCP_IDENTITY_PROVIDER }}
-          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
       - uses: google-github-actions/get-gke-credentials@v3
         if: inputs.cloud == 'gcp'
         with:

@@ -1,0 +1,24 @@
+differently.yaml: stack notes: ci
+Wrote .github/workflows/differently-stacks.yml
+Wrote deploy/github-actions/sign-in/action.yml
+Wrote deploy/github-actions/fetch-release.sh
+
+Trust for target prod on AWS, to run as yourself (or run this again with --create):
+
+aws iam create-open-id-connect-provider --url https://token.actions.githubusercontent.com --client-id-list sts.amazonaws.com --region eu-west-1 --profile alice
+aws iam create-role --role-name differently-ci-82d90a77-diff --description 'differently diff from GitHub Actions: acme/infra (repo:acme/infra:pull_request)' --max-session-duration 3600 --tags Key=differently-ci,Value=acme/infra --assume-role-policy-document '{"Statement":[{"Action":"sts:AssumeRoleWithWebIdentity","Condition":{"StringEquals":{"token.actions.githubusercontent.com:aud":"sts.amazonaws.com","token.actions.githubusercontent.com:sub":"repo:acme/infra:pull_request"}},"Effect":"Allow","Principal":{"Federated":"arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com"}}],"Version":"2012-10-17"}' --region eu-west-1 --profile alice
+aws iam create-role --role-name differently-ci-82d90a77-apply --description 'differently apply from GitHub Actions: acme/infra (repo:acme/infra:ref:refs/heads/main)' --max-session-duration 3600 --tags Key=differently-ci,Value=acme/infra --assume-role-policy-document '{"Statement":[{"Action":"sts:AssumeRoleWithWebIdentity","Condition":{"StringEquals":{"token.actions.githubusercontent.com:aud":"sts.amazonaws.com","token.actions.githubusercontent.com:sub":"repo:acme/infra:ref:refs/heads/main"}},"Effect":"Allow","Principal":{"Federated":"arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com"}}],"Version":"2012-10-17"}' --region eu-west-1 --profile alice
+
+Repository secrets for target prod, one per env: reference (gh asks for each value):
+
+gh secret set GHCR_TOKEN --repo acme/infra
+gh secret set GHCR_USER --repo acme/infra
+gh secret set NOTES_DATABASE_URL --repo acme/infra
+gh secret set NOTES_SMTP_PASSWORD --repo acme/infra   # apply only
+
+Rights for target prod: the trust above grants none. Give each identity what its job does, as narrowly as you know how (none of this has been checked against a real account):
+  - differently-ci-82d90a77-apply (apply): what your own differently apply uses in account 123456789012. With nothing narrower, the AWS managed policy AdministratorAccess, since apply creates IAM roles for each stack; on a cluster, an EKS access entry with AmazonEKSClusterAdminPolicy.
+  - differently-ci-82d90a77-diff (diff): the AWS managed policy ReadOnlyAccess, which reads the state bucket's objects and no secret value. Nothing more.
+  Any pull request can sign in as the diff identity, so it is given no right to a secret value and none to write the state: the diff job plans with --no-state-lock. On a container service, apply compares the stack's stored secrets and diff cannot; until a release of Differently has diff skip them when it is denied, the diff job fails there.
+
+Commit differently.yaml, .github/workflows/differently-stacks.yml and the kit, open a pull request, and its diff is posted on it.

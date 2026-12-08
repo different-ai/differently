@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-: "${CHART_VERSION:?Set CHART_VERSION}" "${RUNNER_TEMP:?Set RUNNER_TEMP}"
+: "${RUNNER_TEMP:?Set RUNNER_TEMP}"
 base="https://github.com/different-ai/differently/releases/download"
 
 download() {
@@ -14,7 +14,7 @@ download() {
 for artifact in "$@"; do
   case "$artifact" in
     chart)
-      : "${CHART_SHA:?Set CHART_SHA}"
+      : "${CHART_VERSION:?Set CHART_VERSION}" "${CHART_SHA:?Set CHART_SHA}"
       if [[ -n "${CHART_PATH:-}" ]]; then
         cp -- "$CHART_PATH" "$RUNNER_TEMP/differently.tgz"
       else

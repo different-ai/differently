@@ -65,11 +65,12 @@ func setupCmd() *cobra.Command {
   differently setup connect --help       Connect Daytona or Freestyle
   differently setup workspace-storage    Find storage setup commands
   differently setup export               Export live placement settings
+  differently setup ci github            Deploy stacks from GitHub Actions
 
 Use "differently diff -f FILE" to review placement changes before applying.
 Open "differently console" to review the installation in your local browser.`,
 	}
-	root.AddCommand(installWizardCmd(), helmValuesCmd(), providerConnectCmd(), workspaceStorageCmd(cloudadmin.NewWorkspaceStorage()), &cobra.Command{Use: "export", Short: "Print pools, templates and global placement policy as setup YAML", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+	root.AddCommand(setupCICmd(), installWizardCmd(), helmValuesCmd(), providerConnectCmd(), workspaceStorageCmd(cloudadmin.NewWorkspaceStorage()), &cobra.Command{Use: "export", Short: "Print pools, templates and global placement policy as setup YAML", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		b, err := exportPlacement(cmd.Context(), cli())
 		if err != nil {
 			return err
