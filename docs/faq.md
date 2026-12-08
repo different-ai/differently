@@ -104,9 +104,11 @@ Identity, Workload Identity Federation for GKE), so the application may
 use the cloud's own SDK instead of the key. Where it stops: both recipes
 are tested against fakes and have not created a bucket in a real account;
 the updater in the cluster never makes a key, and on Google Cloud a lost
-key is replaced by a person with `differently apply`; on Azure a managed
-bucket is refused until the S3 gateway decided for it, in front of a
-storage account, is built. See [a bucket](stacks/deploy.md#a-bucket).
+key is replaced by a person with `differently apply`. On Azure the bucket
+is a storage account that takes no key, and Differently runs Versity
+Gateway beside the stack to serve it over S3, signed in as the stack
+identity; it has run against Azurite, the Azure Storage emulator, and not
+against a real storage account. See [a bucket](stacks/deploy.md#a-bucket).
 
 ### Is Differently another vendor in the path?
 

@@ -25,6 +25,21 @@ const (
 	// in days; 0 turns it off.
 	GCSSoftDeleteMin = 7
 	GCSSoftDeleteMax = 90
+
+	// GatewayImage is Versity Gateway, Apache-2.0: one process that serves
+	// the S3 API, to one access key, over a folder (the evaluation
+	// profile's bucket) or over an Azure storage account's container (a
+	// managed bucket on Azure). Pinned by version and by the digest of its
+	// multi-architecture manifest.
+	GatewayImage = "versity/versitygw:v1.11.0@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5"
+	// GatewayPort is where the gateway serves S3, and GatewayHealth the
+	// path it answers on once it does (its --health flag).
+	GatewayPort   = 7070
+	GatewayHealth = "/health"
+	// GatewayAccessKeyEnv and GatewaySecretKeyEnv are the variables that
+	// give the gateway its one access key: the ID and the secret half.
+	GatewayAccessKeyEnv = "ROOT_ACCESS_KEY"
+	GatewaySecretKeyEnv = "ROOT_SECRET_KEY"
 )
 
 // GCSSoftDeleteAllowed reports whether Cloud Storage accepts days as a

@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"fmt"
 	"strings"
+
+	"github.com/different-ai/differently/internal/buckets"
 )
 
 // The images of the containers Differently runs itself when a stack asks
@@ -12,11 +14,9 @@ import (
 const (
 	mysqlImage = "mysql:8.4"
 	redisImage = "redis:7-alpine"
-	// Versity Gateway, Apache-2.0: one process that serves the S3 API over a
-	// folder, with one access key. Pinned by version and by the digest of its
-	// multi-architecture manifest.
-	objectStorageImage = "versity/versitygw:v1.11.0@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5"
-	objectStoragePort  = 7070
+	// The bucket is Versity Gateway over a folder (buckets.GatewayImage).
+	objectStorageImage = buckets.GatewayImage
+	objectStoragePort  = buckets.GatewayPort
 )
 
 // InCluster is a need run as a container beside the application: the
@@ -165,14 +165,14 @@ func RunInCluster(stack, need, needType, namespace, password string) (InCluster,
 		mounts := []any{map[string]any{"name": "data", "mountPath": "/data", "subPath": "buckets"}}
 		container := map[string]any{
 			"name": "object-storage", "image": objectStorageImage,
-			"args":  []any{"--health", "/health", "posix", "/data"},
+			"args":  []any{"--health", buckets.GatewayHealth, "posix", "/data"},
 			"ports": []any{map[string]any{"name": "s3", "containerPort": objectStoragePort}},
 			"env": []any{
-				map[string]any{"name": "ROOT_ACCESS_KEY", "value": name},
-				map[string]any{"name": "ROOT_SECRET_KEY", "valueFrom": fromSecret},
+				map[string]any{"name": buckets.GatewayAccessKeyEnv, "value": name},
+				map[string]any{"name": buckets.GatewaySecretKeyEnv, "valueFrom": fromSecret},
 			},
 			"readinessProbe": map[string]any{
-				"httpGet":       map[string]any{"path": "/health", "port": objectStoragePort},
+				"httpGet":       map[string]any{"path": buckets.GatewayHealth, "port": objectStoragePort},
 				"periodSeconds": 5, "failureThreshold": 30,
 			},
 			"volumeMounts": mounts,

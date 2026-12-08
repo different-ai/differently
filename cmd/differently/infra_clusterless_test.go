@@ -203,7 +203,7 @@ func TestInfraRootAddressAndDeclaredRoots(t *testing.T) {
 	}
 	for cloud, want := range map[string][]string{
 		"aws":   {"module.vpc"},
-		"azure": {"azurerm_private_dns_zone.mysql", "azurerm_private_dns_zone_virtual_network_link.mysql"},
+		"azure": {"azurerm_private_dns_zone.mysql", "azurerm_private_dns_zone_virtual_network_link.mysql", "azurerm_private_dns_zone.blob", "azurerm_private_dns_zone_virtual_network_link.blob"},
 		"gcp":   {},
 	} {
 		b, err := os.ReadFile(filepath.Join("..", "..", "examples", "infrastructure", "without-a-cluster", "infra", cloud, "main.tf"))

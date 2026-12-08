@@ -11,6 +11,9 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/different-ai/differently/internal/buckets"
+	"github.com/different-ai/differently/internal/platform"
 )
 
 func bucketRequest() Request {
@@ -175,24 +178,146 @@ func TestObjectStorageOnAWSGrantsTheStackIdentity(t *testing.T) {
 	}
 }
 
-// Azure documents no S3 endpoint for Blob Storage, and the S3 gateway
-// Differently will run in front of a storage account is not built yet: a
-// managed bucket is refused, saying so, with what to use meanwhile. The
-// evaluation profile's container and a bucket you have are unaffected.
-func TestObjectStorageOnAzureIsRefusedUntilTheGateway(t *testing.T) {
-	e := &Engine{CacheDir: t.TempDir()}
+// azureBucketRequest is a managed bucket on an Azure cluster whose OIDC
+// issuer is known, so its S3 gateway can take the stack identity.
+func azureBucketRequest() Request {
 	req := azureRequest()
 	req.Needs = map[string]Need{"files": {Type: ObjectStorage}}
-	_, err := e.Resolve(req)
-	r := refusal(t, err, "does not speak the S3 protocol")
-	if !strings.HasPrefix(r.Message, "stacks.openwork.needs.files: Azure Blob Storage does not speak the S3 protocol") ||
-		!strings.Contains(r.Message, "S3 gateway") || !strings.Contains(r.Message, "not built yet") ||
-		strings.Contains(r.Message, "no recipe yet") || !strings.Contains(r.Fix, "Use `existing:` with an S3-compatible service") {
-		t.Errorf("refusal %q, fix %q", r.Message, r.Fix)
+	req.Gateway = &Workload{Namespace: "openwork", Issuer: "https://westeurope.oic.prod-aks.azure.com/11111111-2222-3333-4444-555555555555/66666666-7777-8888-9999-000000000000/"}
+	return req
+}
+
+// A managed bucket on Azure is a storage account and a container that take
+// no key and have no public address, reached through a private endpoint as
+// the stack identity, which has Storage Blob Data Contributor on that
+// container only. On a cluster the stack identity is federated to the S3
+// gateway's service account, one credential at a time; the application's
+// service account is not federated. The evaluation profile's container and
+// a bucket you have are unaffected.
+func TestObjectStorageOnAzureIsAStorageAccountReachedAsTheStackIdentity(t *testing.T) {
+	e := &Engine{CacheDir: t.TempDir()}
+	req := azureBucketRequest()
+	req.Application = &Workload{Namespace: "openwork", ServiceAccount: "openwork", Issuer: req.Gateway.Issuer}
+	res, err := e.Resolve(req)
+	if err != nil {
+		t.Fatal(err)
 	}
-	req.Needs["files"] = Need{Type: ObjectStorage, Provider: ProviderManaged, Overrides: map[string]any{"backupDays": 7}}
-	if _, err := e.Resolve(req); err == nil || !strings.Contains(err.Error(), "does not speak the S3 protocol") {
-		t.Errorf("with overrides: %v", err)
+	n := res.Needs[0]
+	if n.Product != "Azure Blob Storage" || n.Summary != "Azure Blob Storage container, private, encrypted, deleted and old versions kept 30 days, zone-redundant, reached as the stack identity" {
+		t.Errorf("product %q, summary %q", n.Product, n.Summary)
+	}
+	account := azureStorageAccountName(req, "files")
+	if !regexp.MustCompile(`^[a-z0-9]{24}$`).MatchString(account) || !strings.HasPrefix(account, "openworkfile") {
+		t.Errorf("storage account name %q", account)
+	}
+	other := azureBucketRequest()
+	other.Target.Name = "staging"
+	if azureStorageAccountName(other, "files") == account {
+		t.Error("two targets share a storage account")
+	}
+	for role, want := range map[string]string{"files": "files", "f": "f-files", "Media_Files": "media-files", "a--b": "a-b"} {
+		if got := azureContainerName(role); got != want {
+			t.Errorf("container of %q = %q, want %q", role, got, want)
+		}
+	}
+	if !res.GrantsToStack("azure") || !res.StackIdentityOnCluster("azure", false) {
+		t.Error("an Azure bucket does not grant to the stack identity")
+	}
+	if _, ok, err := e.StackIdentity(req); ok || err != nil {
+		t.Errorf("the application's service account takes the stack identity on Azure: %v", err)
+	}
+
+	_, files, err := e.Render(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkNeedsGolden(t, "objectstorage-azure-production", files)
+	main := strings.Join(strings.Fields(string(files[mainFile])), " ")
+	for _, want := range []string{
+		"shared_access_key_enabled = false",
+		"public_network_access_enabled = false",
+		"default_to_oauth_authentication = true",
+		"data_plane_available = false",
+		`account_replication_type = "ZRS"`,
+		`storage_account_id = azurerm_storage_account.files.id`,
+		`scope = azurerm_storage_container.files.id role_definition_name = "Storage Blob Data Contributor" principal_id = azurerm_user_assigned_identity.differently_application.principal_id`,
+		`subresource_names = ["blob"]`,
+		`name = "privatelink.blob.core.windows.net"`,
+		`resource "azurerm_federated_identity_credential" "gateway_files" { name = "gateway-files"`,
+		`subject = "system:serviceaccount:openwork:openwork-files"`,
+		`lock_level = "CanNotDelete"`,
+		`output "stack_identity"`,
+		`account_url = azurerm_storage_account.files.primary_blob_endpoint`,
+	} {
+		if !strings.Contains(main, want) {
+			t.Errorf("the files lack %s:\n%s", want, files[mainFile])
+		}
+	}
+	for _, refused := range []string{"system:serviceaccount:openwork:openwork\"", "primary_access_key", "connection_string", "sas", "azurerm_storage_account_network_rules"} {
+		if strings.Contains(main, refused) {
+			t.Errorf("the files hold %s:\n%s", refused, files[mainFile])
+		}
+	}
+
+	// Two buckets: Azure writes one credential of an identity at a time.
+	two := azureBucketRequest()
+	two.Needs["media"] = Need{Type: ObjectStorage}
+	_, files, err = e.Render(two)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if main := strings.Join(strings.Fields(string(files[mainFile])), " "); !strings.Contains(main, `subject = "system:serviceaccount:openwork:openwork-media" depends_on = [azurerm_federated_identity_credential.gateway_files]`) {
+		t.Errorf("the second credential does not wait for the first:\n%s", files[mainFile])
+	}
+	// They share one private DNS zone, the target's when it has one.
+	if main := string(files[mainFile]); strings.Count(main, `resource "azurerm_private_dns_zone" `) != 1 || !strings.Contains(main, "private_dns_zone_ids = [azurerm_private_dns_zone.files.id]") || strings.Contains(main, "azurerm_private_dns_zone.media") {
+		t.Errorf("two buckets do not share one zone:\n%s", main)
+	}
+	zone := "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/differently/providers/Microsoft.Network/privateDnsZones/privatelink.blob.core.windows.net"
+	two.Network.PrivateDNSZones = map[string]string{"privatelink.blob.core.windows.net": zone}
+	_, files, err = e.Render(two)
+	if main := string(files[mainFile]); err != nil || strings.Contains(main, `resource "azurerm_private_dns_zone"`) || strings.Count(main, `private_dns_zone_ids = ["`+zone+`"]`) != 2 {
+		t.Errorf("the target's zone is not used: %v\n%s", err, main)
+	}
+
+	// A cluster whose issuer is not known cannot run the gateway.
+	none := azureBucketRequest()
+	none.Gateway = nil
+	if _, _, err := e.Render(none); !strings.Contains(refusalFix(err), "--enable-oidc-issuer --enable-workload-identity") {
+		t.Errorf("no issuer: %v", err)
+	}
+	// Whoever may assign no role cannot give the stack identity its role.
+	runner := azureBucketRequest()
+	runner.SecretsRoleHeld = true
+	refusal(t, func() error { _, _, err := e.Render(runner); return err }(), "may assign no role")
+
+	// On Container Apps the identity is attached: no credential, and the
+	// role and the outputs are the same.
+	attached := azureBucketRequest()
+	attached.Gateway = nil
+	attached.Platform = platform.ContainerApps
+	_, files, err = e.Render(attached)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if main := string(files[mainFile]); strings.Contains(main, "azurerm_federated_identity_credential") || !strings.Contains(main, `role_definition_name = "Storage Blob Data Contributor"`) || !strings.Contains(main, `output "stack_identity"`) {
+		t.Errorf("a bucket on Container Apps:\n%s", main)
+	}
+	attached.Gateway = &Workload{Namespace: "openwork", Issuer: req.Gateway.Issuer}
+	if _, _, err := e.Render(attached); err == nil {
+		t.Error("a gateway on a cluster was federated for a stack on Container Apps")
+	}
+
+	// The outputs give the account and its container, and no key.
+	c, err := findRecipe(ObjectStorage, "azure").connection(map[string]any{"account": account, "container": "files", "account_url": "https://" + account + ".blob.core.windows.net/"})
+	if err != nil || c.Bucket != "files" || c.Account != account || c.AccountURL != "https://"+account+".blob.core.windows.net/" || c.AccessKeyUser != "" {
+		t.Errorf("connection %+v, %v", c, err)
+	}
+
+	// backupDays is soft delete: 0 to 365.
+	req.Needs["files"] = Need{Type: ObjectStorage, Provider: ProviderManaged, Overrides: map[string]any{"backupDays": 400}}
+	if _, err := e.Resolve(req); err == nil {
+		t.Error("400 days of soft delete were taken")
 	}
 	req.Profile = ProfileEvaluation
 	req.Needs["files"] = Need{Type: ObjectStorage}
@@ -203,6 +328,63 @@ func TestObjectStorageOnAzureIsRefusedUntilTheGateway(t *testing.T) {
 	req.Needs["files"] = Need{Type: ObjectStorage, Existing: "env:FILES"}
 	if _, err := e.Resolve(req); err != nil {
 		t.Errorf("existing on Azure: %v", err)
+	}
+}
+
+// How the application reaches a managed bucket on Azure: through the S3
+// gateway on a cluster, whatever the chart speaks, with the reason diff
+// shows; natively where the platform attaches the stack identity and the
+// chart speaks Azure Blob Storage. The gateway's spec is what both a
+// cluster and a container service run, and its key is the platform's.
+func TestABucketOnAzureIsReachedNativelyOrThroughTheGateway(t *testing.T) {
+	e := &Engine{CacheDir: t.TempDir()}
+	req := azureBucketRequest()
+	req.Needs["files"] = Need{Type: ObjectStorage, Provider: ProviderManaged}
+	account := azureStorageAccountName(req, "files")
+
+	path, ok := e.BucketPath(req, "files")
+	if !ok || path.API != APIS3 || path.Why != "gateway: the chart speaks S3 only" || path.Gateway == nil {
+		t.Fatalf("an S3 chart on a cluster: %+v %v", path, ok)
+	}
+	g := *path.Gateway
+	env := map[string]string{}
+	for _, v := range g.Env {
+		env[v.Name] = v.Value
+	}
+	if g.Name != "openwork-files" || g.Image != buckets.GatewayImage || strings.Join(g.Args, " ") != "--health /health azure" || g.Port != 7070 || g.HealthPath != "/health" ||
+		g.Bucket != "files" || g.Region != "us-east-1" || !g.PathStyle || g.SecretKeyEnv != "ROOT_SECRET_KEY" ||
+		env["ROOT_ACCESS_KEY"] != "openwork-files" || env["AZ_ACCOUNT_NAME"] != account || env["AZ_ENDPOINT"] != "https://"+account+".blob.core.windows.net/" || len(env) != 3 {
+		t.Errorf("the gateway: %+v", g)
+	}
+	if g.Name != GatewayAccount(req.Stack, "files") {
+		t.Errorf("the gateway is %s and its federated service account %s", g.Name, GatewayAccount(req.Stack, "files"))
+	}
+
+	req.Needs["files"] = Need{Type: ObjectStorage, Provider: ProviderManaged, APIs: []string{APIS3, APIAzureBlob}}
+	if path, _ := e.BucketPath(req, "files"); path.Gateway == nil || path.API != APIS3 || path.Why != "gateway: the chart's pods don't take the identity" {
+		t.Errorf("an Azure Blob chart on a cluster: %+v", path)
+	}
+
+	apps := azureRequest()
+	apps.Platform = platform.ContainerApps
+	apps.Needs = map[string]Need{"files": {Type: ObjectStorage, Provider: ProviderManaged, APIs: []string{APIS3, APIAzureBlob}}}
+	if path, _ := e.BucketPath(apps, "files"); path.Gateway != nil || path.API != APIAzureBlob || path.Why != "native Azure Blob" {
+		t.Errorf("an Azure Blob chart on Container Apps: %+v", path)
+	}
+	apps.Needs["files"] = Need{Type: ObjectStorage, Provider: ProviderManaged}
+	if path, _ := e.BucketPath(apps, "files"); path.Gateway == nil || path.API != APIS3 {
+		t.Errorf("an S3 chart on Container Apps: %+v", path)
+	}
+
+	// Anything else is not a bucket on Azure.
+	for name, other := range map[string]Request{"aws": request(), "gcp": gcsBucketRequest()} {
+		other.Needs = map[string]Need{"files": {Type: ObjectStorage, Provider: ProviderManaged}}
+		if _, ok := e.BucketPath(other, "files"); ok {
+			t.Errorf("%s has a bucket path", name)
+		}
+	}
+	if _, ok := e.BucketPath(req, "database"); ok {
+		t.Error("a need the stack does not have has a bucket path")
 	}
 }
 

@@ -8,15 +8,42 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- A managed bucket on Azure. The bucket is a storage account with one
+  container in the target's resource group. The account takes no key at
+  all (Shared Key authorization is off) and has no public address: it is
+  reached through a private endpoint in the target's network. Its settings
+  are `backupDays` (blob versioning and soft delete, 0 to 365),
+  `deletionProtection` (a `CanNotDelete` lock) and `zoneRedundant` (ZRS,
+  on in `production`). The stack identity gets Storage Blob Data
+  Contributor on that container only.
+  - On a cluster, Differently runs an S3 gateway beside the stack:
+    Versity Gateway 1.11.0 as a Deployment `<stack>-<need>`, not root, on
+    a read-only file system. It runs as its own service account, which the
+    stack identity is federated to through Microsoft Entra Workload ID.
+    Only the stack's namespace reaches it.
+  - The application gets the S3 fields as on every other cloud. The key
+    is the gateway's one access key, generated once and kept in the
+    Secret `<stack>-<need>` and in the stack's Secret.
+  - `diff` says which path the bucket takes and why, such as
+    `gateway: the chart speaks S3 only`.
+  - `differently cloud apply` now also makes the target's
+    `privatelink.blob.core.windows.net` zone, beside MySQL's, so a
+    target's stacks share it.
+  - A bootstrap's runner, which may assign no role, refuses a managed
+    bucket, and gets no right on storage accounts for it.
+  - Checks so far: the files pass `validate`, and
+    `make bucket-gateway-check` (CI's `bucket gateway against Azurite`)
+    runs the gateway against Azurite, the Azure Storage emulator. Nothing
+    has run against a real storage account.
 - A chart's `objectStorage` need may say which protocols the application
   can reach its bucket with: `api: s3`, the default, or a list that holds
   s3, such as `api: [s3, azure-blob]`. The need gives three more fields:
   `api` (the protocol it was given), and with `azure-blob` listed,
   `accountURL` and `container`. A description that lists `azure-blob` must
-  take all three, and `differently chart check` says so. Every bucket is
-  still given over S3 for now: the managed bucket on Azure, which will hand
-  such an application the storage account itself with the stack identity
-  and no key, is the next change.
+  take all three, and `differently chart check` says so. On Azure such an
+  application is given the storage account itself, with the stack identity
+  and no key, where the platform attaches the identity to it (Container
+  Apps, not built yet); everywhere else it is given S3.
 - The console's stack review is short. It leads with three or four plain
   lines: what it deploys (the chart, its version, a first install or an
   update), where it runs, what it creates or changes, with whether
@@ -242,12 +269,6 @@ All notable changes are recorded here. The format follows
   else the oldest. A key left over by a step that failed shows in
   `differently diff`, and the next `apply` deletes it. The updater in the
   cluster still makes and deletes no key.
-- A managed bucket on Azure is refused with what to do meanwhile: Azure
-  Blob Storage does not speak the S3 protocol, and the S3 gateway decided
-  for it on 2026-12-02 (Versity Gateway in front of a storage account,
-  reaching it as the stack identity) is not built yet; it is the next
-  change. `differently diff` says to use `existing:` with an S3-compatible
-  service, or the evaluation profile's container.
 - A stack's bucket and the server's workspace storage read the same rules from
   one place: seven days of soft delete or old versions when nobody chose,
   unfinished uploads removed after seven days, Cloud Storage's soft delete

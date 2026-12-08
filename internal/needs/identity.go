@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"sort"
 
 	"github.com/different-ai/differently/internal/platform"
 )
@@ -101,7 +102,12 @@ func stackIdentity(req Request) (cloudIdentity, bool) {
 	case "aws":
 		id.name = nameWithin(req, "app", 64)
 	case "azure":
+		// On a cluster the S3 gateways of the stack's buckets take it, not
+		// the application's service account: Entra Workload ID needs a
+		// label on the application's pods that only its chart can set.
 		id.name = nameWithin(req, "app", 60)
+		id.workload = nil
+		return id, req.attaches() || req.Gateway != nil
 	default:
 		return cloudIdentity{}, false
 	}
@@ -134,7 +140,7 @@ func (r Request) validatePlatform() error {
 	if r.Platform.Cloud() != r.Target.Cloud {
 		return refuse("", "Stack %s runs on %s, which is not a service of %s, the cloud of target %s.", r.Stack, r.Platform.Title(), platform.CloudTitle(r.Target.Cloud), r.Target.Name)
 	}
-	if r.Application != nil {
+	if r.Application != nil || r.Gateway != nil {
 		return refuse("", "Stack %s runs on %s, which attaches the stack identity: no Kubernetes service account is federated to it there.", r.Stack, r.Platform.Title())
 	}
 	return nil
@@ -292,6 +298,93 @@ func renderFederation(w *hcl, req Request, id cloudIdentity) {
 	}
 }
 
+// GatewayAccount is the Kubernetes service account the S3 gateway of a
+// managed bucket on Azure runs as on a cluster, and the name of its other
+// objects: <stack>-<need>, as the container of the evaluation profile is.
+func GatewayAccount(stack, role string) string { return stack + "-" + role }
+
+// gatewayRoles are the managed buckets on Azure, whose S3 gateways take the
+// stack identity on a cluster.
+func gatewayRoles(req Request, res Resolution) []string {
+	if req.Target.Cloud != "azure" || req.attaches() {
+		return nil
+	}
+	var roles []string
+	for _, n := range res.Needs {
+		if n.Type == ObjectStorage && n.Provider == ProviderManaged {
+			roles = append(roles, n.Role)
+		}
+	}
+	sort.Strings(roles)
+	return roles
+}
+
+// checkBlobRole refuses a managed bucket on Azure applied by whoever may
+// assign no role, such as a bootstrap's runner: the bucket gives the stack
+// identity Storage Blob Data Contributor on its container.
+func checkBlobRole(req Request, res Resolution) error {
+	if req.Target.Cloud != "azure" || !req.SecretsRoleHeld {
+		return nil
+	}
+	for _, n := range res.Needs {
+		if n.Type == ObjectStorage && n.Provider == ProviderManaged {
+			return refuse("Apply the stack as a person who may assign that role on the resource group (Role Based Access Control Administrator), or use `existing:`.",
+				"Stack %s: a managed bucket on Azure gives the stack identity %s on its container, and whoever applies it here, a bootstrap's runner, may assign no role.", req.Stack, azureBlobRole)
+		}
+	}
+	return nil
+}
+
+// checkGateway refuses a managed bucket on an Azure cluster whose gateway
+// could not take the stack identity: the files would name no issuer or a
+// service account that is not a Kubernetes name.
+func checkGateway(req Request, res Resolution) error {
+	roles := gatewayRoles(req, res)
+	if len(roles) == 0 {
+		return nil
+	}
+	if req.Gateway == nil {
+		return refuse("Turn on the cluster's OIDC issuer and workload identity (`az aks update --enable-oidc-issuer --enable-workload-identity`), or use `existing:`.",
+			"Stack %s: the S3 gateway of a managed bucket on Azure signs in as the stack identity through Entra Workload ID, and the cluster of target %s has no OIDC issuer Differently could read.", req.Stack, req.Target.Name)
+	}
+	for _, role := range roles {
+		if err := checkWorkload(req, &Workload{Namespace: req.Gateway.Namespace, ServiceAccount: GatewayAccount(req.Stack, role), Issuer: req.Gateway.Issuer}, "S3 gateway of "+role); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// renderGatewayFederation lets the S3 gateway of each managed bucket on an
+// Azure cluster take the stack identity, and reports whether there was
+// one. Azure refuses two credentials of one identity written at once, so
+// each waits for the one before.
+func renderGatewayFederation(w *hcl, req Request, res Resolution, id cloudIdentity) bool {
+	roles := gatewayRoles(req, res)
+	if len(roles) == 0 || req.Gateway == nil {
+		return false
+	}
+	previous := ""
+	for _, role := range roles {
+		resource := "gateway_" + role
+		w.blank()
+		w.comment("The S3 gateway of " + role + " signs in to its storage account as the stack identity.")
+		w.open(fmt.Sprintf("resource \"azurerm_federated_identity_credential\" %q", resource))
+		w.attr("name", "gateway-"+role)
+		w.attr("resource_group_name", req.Target.ResourceGroup)
+		w.attr("parent_id", expr(id.kind+"."+id.resource+".id"))
+		w.attr("audience", []string{"api://AzureADTokenExchange"})
+		w.attr("issuer", req.Gateway.Issuer)
+		w.attr("subject", "system:serviceaccount:"+req.Gateway.Namespace+":"+GatewayAccount(req.Stack, role))
+		if previous != "" {
+			w.attr("depends_on", []expr{expr("azurerm_federated_identity_credential." + previous)})
+		}
+		w.close()
+		previous = resource
+	}
+	return true
+}
+
 // renderStackIdentity writes the stack identity and its federation, when a
 // need grants to it, and on a container service always, with what the
 // platform attaches as an output. Each need writes its own grant.
@@ -300,6 +393,12 @@ func renderStackIdentity(w *hcl, req Request, res Resolution) error {
 		return nil
 	}
 	if err := checkApplication(req); err != nil {
+		return err
+	}
+	if err := checkGateway(req, res); err != nil {
+		return err
+	}
+	if err := checkBlobRole(req, res); err != nil {
 		return err
 	}
 	id, ok := stackIdentity(req)
@@ -315,7 +414,8 @@ func renderStackIdentity(w *hcl, req Request, res Resolution) error {
 	}
 	renderIdentity(w, req, id)
 	renderFederation(w, req, id)
-	if req.attaches() {
+	gateways := renderGatewayFederation(w, req, res, id)
+	if req.attaches() || gateways {
 		renderAttached(w, id)
 	}
 	return nil
@@ -384,6 +484,10 @@ func (e *Engine) StackIdentity(req Request) (id Identity, ok bool, err error) {
 		// EKS Pod Identity associates the role with the service account in
 		// the cluster: the service account carries nothing.
 		id.Name = awsRoleARN(req, s.name)
+	case "azure":
+		// The buckets' S3 gateways take it on a cluster, not the
+		// application (stackIdentity).
+		return Identity{}, false, nil
 	default:
 		return Identity{}, false, refuse("", "The stack identity on cloud %q has no need that grants to it yet.", req.Target.Cloud)
 	}
@@ -418,11 +522,13 @@ type AttachedIdentity struct {
 	PrincipalID string `json:"principal_id,omitempty"`
 }
 
-// AttachedIdentity reads the stack identity a container service attaches
-// from the needs' state. It needs the tool, or in the updater the cloud's
+// AttachedIdentity reads the stack identity from the needs' state: what a
+// container service attaches, or on an Azure cluster what the S3 gateways'
+// service accounts name. It needs the tool, or in the updater the cloud's
 // CLI, and a state an apply has written; it changes nothing.
 func (e *Engine) AttachedIdentity(ctx context.Context, req Request) (AttachedIdentity, error) {
-	if !req.attaches() {
+	gateway := req.Target.Cloud == "azure" && req.Gateway != nil
+	if !req.attaches() && !gateway {
 		return AttachedIdentity{}, refuse("", "Stack %s runs on a cluster, where the stack identity is federated to the application's service account, not attached.", req.Stack)
 	}
 	res, err := e.Resolve(req)
@@ -450,7 +556,7 @@ func (e *Engine) AttachedIdentity(ctx context.Context, req Request) (AttachedIde
 		return AttachedIdentity{}, fmt.Errorf("the %s output is not an object", attachedOutput)
 	}
 	if map[string]bool{"aws": a.ARN == "", "gcp": a.Email == "", "azure": a.ID == "" || a.ClientID == "" || a.PrincipalID == ""}[req.Target.Cloud] {
-		return AttachedIdentity{}, fmt.Errorf("the %s output of stack %s on %s lacks what %s attaches", attachedOutput, req.Stack, req.Target.Name, req.Platform.Title())
+		return AttachedIdentity{}, fmt.Errorf("the %s output of stack %s on %s lacks the identity's IDs", attachedOutput, req.Stack, req.Target.Name)
 	}
 	return a, nil
 }
@@ -485,6 +591,10 @@ func (r Resolution) StackIdentityOnCluster(cloud string, serviceAccount bool) bo
 	req := Request{Target: Target{Cloud: cloud}}
 	if serviceAccount {
 		req.Application = &Workload{}
+	}
+	if cloud == "azure" {
+		// A managed bucket's S3 gateway takes it.
+		req.Gateway = &Workload{}
 	}
 	_, ok := stackIdentity(req)
 	return ok

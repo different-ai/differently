@@ -96,6 +96,11 @@ type Need struct {
 	Database string // the database to create (mysql); default: the stack's name
 	// Overrides are the recipe's named overrides, as read from YAML.
 	Overrides map[string]any
+	// APIs are the protocols the application speaks for an objectStorage
+	// need, as its chart's api lists them: s3 when empty. A managed bucket
+	// on Azure is given natively over azure-blob where it can be
+	// (BucketPath).
+	APIs []string
 }
 
 // Request is everything the engine needs to know about one stack's needs.
@@ -117,6 +122,13 @@ type Request struct {
 	// or not a need grants to it, and it is federated to nothing. "" and
 	// cluster are the cluster, where Application says who takes it.
 	Platform platform.Name
+	// Gateway is, on a cluster on Azure, where the S3 gateway of each
+	// managed bucket runs: the stack's namespace and the cluster's OIDC
+	// issuer. Each gateway runs as the Kubernetes service account
+	// <stack>-<need> (GatewayAccount), which the stack identity is
+	// federated to; ServiceAccount is not read. On a container service the
+	// gateway is a service of the platform's, with the identity attached.
+	Gateway *Workload
 	// Updater is the stack's updater in its cluster, when it gets a cloud
 	// identity (PlanUpdater). It is no part of the needs' own files.
 	Updater *Workload

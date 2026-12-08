@@ -427,6 +427,11 @@ type Connection struct {
 	// key is not here: NewAccessKey makes it.
 	Bucket, Region, Endpoint string
 	AccessKeyUser            string
+	// On Azure: the storage account and its address, whose container is
+	// Bucket. It is reached as the stack identity, with no key, either by
+	// the application itself or through the S3 gateway; Path says which.
+	Account, AccountURL string
+	Path                *BucketPath
 }
 
 // URL is the connection URL with the password filled in. The result is a
@@ -607,6 +612,10 @@ func (e *Engine) Outputs(ctx context.Context, req Request) (map[string]Connectio
 		c, err := findRecipe(n.Type, req.Target.Cloud).connection(value)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", n.Role, err)
+		}
+		if c.AccountURL != "" {
+			path := bucketPath(req, n.Role, req.Needs[n.Role], c.Account, c.AccountURL)
+			c.Path = &path
 		}
 		out[n.Role] = c
 	}

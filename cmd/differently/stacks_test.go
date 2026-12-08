@@ -201,7 +201,7 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 		for i, it := range list.Items {
 			id := it.Metadata.Namespace + "/" + it.Metadata.Name
 			f.applied = append(f.applied, it.Kind+" "+id)
-			if it.Kind == "ConfigMap" || it.Kind == "CronJob" || it.Kind == "ServiceAccount" {
+			if it.Kind == "ConfigMap" || it.Kind == "CronJob" || it.Kind == "ServiceAccount" || it.Kind == "Deployment" {
 				f.objects[it.Kind+" "+id] = string(raw.Items[i])
 			}
 			if it.Kind != "Secret" {

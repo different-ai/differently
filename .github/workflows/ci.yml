@@ -340,6 +340,22 @@ jobs:
       - name: install the ingress on kind and reach a chart through it
         run: make ingress-check
 
+  # The S3 gateway of a managed bucket on Azure (Versity Gateway at the image
+  # Differently pins) in front of a container in Azurite, the Azure Storage
+  # emulator, reached through S3 and checked through the Blob API
+  # (test/buckets). It pulls both images from their registries, so the
+  # approve job does not wait for it until it has passed here for a while.
+  bucket-gateway:
+    name: bucket gateway against Azurite
+    needs: changes
+    if: needs.changes.outputs.full == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: serve an Azure container over S3 through the gateway
+        run: make bucket-gateway-check
+
   helm:
     name: helm chart
     needs: changes
