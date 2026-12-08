@@ -53,11 +53,15 @@ type fakeGoogle struct {
 	// configuration planned.
 	needsBucket, identity bool
 	needsPlanned          string
-	// targetOutputs are the target's state outputs, when the test reads
-	// the target's network.
+	// targetOutputs are the target's state outputs: its network, as cloud
+	// apply records it.
 	targetOutputs string
-	lastRun       string // "succeeded" or "failed"
-	now           time.Time
+	// hmacKeys are the stack identity's active HMAC access IDs, and
+	// hmacMade how many apply made.
+	hmacKeys []string
+	hmacMade int
+	lastRun  string // "succeeded" or "failed"
+	now      time.Time
 }
 
 type fakeRunService struct{ serving, latest string }
@@ -68,6 +72,10 @@ type fakeRevision struct {
 }
 
 const cloudRunTestNetwork = "projects/acme-prod/global/networks/differently"
+
+// cloudRunTestOutputs are a Google Cloud target's outputs without a
+// cluster: its network.
+const cloudRunTestOutputs = `{"network":{"value":{"network":"projects/acme-prod/global/networks/differently","subnetwork":"projects/acme-prod/regions/us-central1/subnetworks/differently","region":"us-central1"}}}`
 
 func newFakeGoogle(t *testing.T) *fakeGoogle {
 	t.Helper()
@@ -286,7 +294,30 @@ func (f fakeGoogleNeeds) Run(_ context.Context, cmd needs.Command) ([]byte, []by
 		if g.identity {
 			return []byte(`{"resource_changes":[]}`), nil, nil
 		}
-		return []byte(`{"resource_changes":[{"address":"google_service_account.differently_application","mode":"managed","type":"google_service_account","name":"differently_application","change":{"actions":["create"],"after":{"account_id":"dfy-app"}}}]}`), nil, nil
+		bucket := ""
+		if strings.Contains(g.needsPlanned, `resource "google_storage_bucket"`) {
+			bucket = `{"address":"google_storage_bucket.files","mode":"managed","type":"google_storage_bucket","name":"files","change":{"actions":["create"],"after":{"name":"acme-prod-notes-files"}}},`
+		}
+		return []byte(`{"resource_changes":[` + bucket + `{"address":"google_service_account.differently_application","mode":"managed","type":"google_service_account","name":"differently_application","change":{"actions":["create"],"after":{"account_id":"dfy-app"}}}]}`), nil, nil
+	case has("storage hmac list"):
+		var listed []string
+		for _, id := range g.hmacKeys {
+			listed = append(listed, `{"accessId":"`+id+`","state":"ACTIVE"}`)
+		}
+		return []byte("[" + strings.Join(listed, ",") + "]"), nil, nil
+	case has("storage hmac create"):
+		g.hmacMade++
+		id := fmt.Sprintf("GOOG1EMADE%08d", g.hmacMade)
+		g.hmacKeys = append(g.hmacKeys, id)
+		g.steps = append(g.steps, "make key "+id)
+		return []byte(`{"metadata":{"accessId":"` + id + `","state":"ACTIVE"},"secret":"bGoaMade` + fmt.Sprint(g.hmacMade) + `"}`), nil, nil
+	case has("storage hmac update"):
+		return nil, nil, nil
+	case has("storage hmac delete"):
+		id := cmd.Args[slices.Index(cmd.Args, "delete")+1]
+		g.hmacKeys = slices.DeleteFunc(g.hmacKeys, func(k string) bool { return k == id })
+		g.steps = append(g.steps, "retire key "+id)
+		return nil, nil, nil
 	case has("tofu apply"):
 		if !g.needsBucket {
 			return nil, []byte("no state bucket"), errors.New("exit status 1")
@@ -299,7 +330,12 @@ func (f fakeGoogleNeeds) Run(_ context.Context, cmd needs.Command) ([]byte, []by
 		if !g.identity || m == nil {
 			return []byte(`{}`), nil, nil
 		}
-		return []byte(`{"stack_identity":{"value":{"email":"` + m[1] + `@acme-prod.iam.gserviceaccount.com"}}}`), nil, nil
+		email := m[1] + "@acme-prod.iam.gserviceaccount.com"
+		files := ""
+		if strings.Contains(g.needsPlanned, `resource "google_storage_bucket"`) {
+			files = `,"files":{"value":{"bucket":"acme-prod-notes-files","region":"us-central1","endpoint":"https://storage.googleapis.com","user":"` + email + `"}}`
+		}
+		return []byte(`{"differently_tool":{"value":"tofu"},"stack_identity":{"value":{"email":"` + email + `"}}` + files + `}`), nil, nil
 	}
 	return nil, []byte("the fake needs do not run " + line), errors.New("exit status 1")
 }
@@ -354,7 +390,10 @@ func (f fakeTofu) Run(_ context.Context, cmd tfrun.Command) ([]byte, []byte, err
 	case "init":
 		return nil, nil, nil
 	case "output":
-		if g.targetOutputs != "" {
+		if strings.Contains(cmd.Dir, "differently-target-outputs-") {
+			if g.targetOutputs == "" {
+				return []byte(`{}`), nil, nil
+			}
 			return []byte(g.targetOutputs), nil, nil
 		}
 		if g.applied == "" {
@@ -779,10 +818,95 @@ func TestCloudRunReadsTheTargetsNetwork(t *testing.T) {
 		t.Fatalf("a target never applied: %v", err)
 	}
 
-	g.bucket = true
-	g.targetOutputs = `{"network":{"value":{"network":"projects/acme-prod/global/networks/differently","subnetwork":"projects/acme-prod/regions/us-central1/subnetworks/differently","region":"us-central1"}}}`
+	g.bucket, g.targetOutputs = true, cloudRunTestOutputs
 	network, subnet, err := read(t.Context(), w)
 	if err != nil || network != "projects/acme-prod/global/networks/differently" || subnet != "projects/acme-prod/regions/us-central1/subnetworks/differently" {
 		t.Errorf("network %q, subnet %q, %v", network, subnet, err)
+	}
+}
+
+// A managed bucket on Cloud Run: apply makes the stack identity's new HMAC
+// key before the rollout and writes it as a secret version, so the new
+// revisions read it; the identity's old keys are retired only once every
+// service runs on its new revision. A rollout that fails retires none.
+func TestCloudRunRetiresABucketsOldKeysAfterTheRollout(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	newFakeCluster(t)
+	g := newFakeGoogle(t)
+	g.hmacKeys = []string{"GOOG1EOLD000000001"}
+	// The bucket's endpoint goes in the target's network.
+	g.bucket, g.targetOutputs = true, cloudRunTestOutputs
+	t.Setenv("NOTES_DATABASE_URL", "mysql://notes:hunter2-secret@db.acme.internal:3306/notes")
+	file := setup(t, cloudRunFile(notesWithFiles(t)))
+
+	g.failMigration = true
+	out, errOut, err := runCLI(t, "", "apply", "-f", file)
+	if err == nil {
+		t.Fatalf("apply with a failing migration succeeded:\n%s%s", out, errOut)
+	}
+	steps := g.stepsSoFar()
+	if !strings.Contains(steps, "make key GOOG1EMADE00000001") || strings.Contains(steps, "retire key") || strings.Contains(steps, "apply services") {
+		t.Fatalf("a failed rollout: %s", steps)
+	}
+	if v := g.secrets["notes-notes-S3_SECRET_ACCESS_KEY"]; len(v) != 1 || v[0] != "bGoaMade1" {
+		t.Errorf("the new key's secret holds %q", v)
+	}
+
+	mustCLI(t, "apply", "-f", file)
+	steps = g.stepsSoFar()
+	want := regexp.MustCompile(`^apply secrets; .*apply resources; migration notes-migrate; apply services; record; retire key GOOG1EOLD000000001$`)
+	if !want.MatchString(steps) {
+		t.Fatalf("the old key is not retired after the rollout: %s", steps)
+	}
+	if !slices.Equal(g.hmacKeys, []string{"GOOG1EMADE00000001"}) || g.hmacMade != 1 {
+		t.Errorf("the identity's keys %v, made %d", g.hmacKeys, g.hmacMade)
+	}
+	if !strings.Contains(g.applied, "notes-notes-S3_SECRET_ACCESS_KEY") {
+		t.Error("no service reads the key's secret")
+	}
+	for _, line := range g.ran {
+		if strings.Contains(line, "bGoaMade") {
+			t.Errorf("the key's secret is in a command: %s", line)
+		}
+	}
+	if strings.Contains(g.applied, "bGoaMade") || strings.Contains(g.record, "bGoaMade") {
+		t.Error("the key's secret is in the configuration or the record")
+	}
+}
+
+// Services and jobs read the secret version apply wrote, never "latest": a
+// changed value alone changes their template, so Cloud Run makes a new
+// revision that reads it, and the old one keeps the value it started with.
+func TestCloudRunASecretChangeAloneMakesANewRevision(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	newFakeCluster(t)
+	g := newFakeGoogle(t)
+	t.Setenv("NOTES_DATABASE_URL", "mysql://notes:hunter2-secret@db.acme.internal:3306/notes")
+	file := setup(t, cloudRunFile(notesChart(t)))
+	mustCLI(t, "apply", "-f", file)
+	ref := regexp.MustCompile(`secret += google_secret_manager_secret\.key\["notes-notes-DATABASE_URL"\]\.secret_id\n\s+version = "([^"]+)"`)
+	first := ref.FindAllStringSubmatch(g.applied, -1)
+	if len(first) == 0 || strings.Contains(g.applied, `version = "latest"`) {
+		t.Fatalf("the services do not read a version apply wrote:\n%s", g.applied)
+	}
+	g.stepsSoFar()
+
+	t.Setenv("NOTES_DATABASE_URL", "mysql://notes:hunter3-secret@db.acme.internal:3306/notes")
+	mustCLI(t, "apply", "-f", file)
+	if steps := g.stepsSoFar(); !strings.Contains(steps, "secret notes-notes-DATABASE_URL") || !strings.Contains(steps, "apply services") {
+		t.Fatalf("a changed secret did not reach the services: %s", steps)
+	}
+	if v := g.secrets["notes-notes-DATABASE_URL"]; len(v) != 2 {
+		t.Fatalf("versions %q", v)
+	}
+	for _, m := range ref.FindAllStringSubmatch(g.applied, -1) {
+		if m[1] != "2" || m[1] == first[0][1] {
+			t.Errorf("a service or job reads version %s of the database URL, not the new one", m[1])
+		}
+	}
+	if strings.Contains(g.applied, `version = "latest"`) {
+		t.Error("a service or job reads the latest version, which a running revision never reads again")
 	}
 }

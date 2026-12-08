@@ -646,7 +646,7 @@ func cloudRunPlanLines(plan tfrun.Plan) []string {
 
 // Apply writes the stack's Secrets as secrets, then rolls out: everything
 // but the services on the new version, the migration run and waited for,
-// then the services.
+// then the services. Only then are a bucket's old access keys retired.
 func (p cloudRunPlatform) Apply(ctx context.Context, w *stackWork) error {
 	say := func(format string, a ...any) { fmt.Fprintf(stackProgress, "  "+format+"\n", a...) }
 	record, err := readCloudRunRecord(ctx, w.at)
@@ -680,7 +680,7 @@ func (p cloudRunPlatform) Apply(ctx context.Context, w *stackWork) error {
 		return engine.Apply(ctx, cfg, plan)
 	}
 	c := w.at.Cloud
-	return stackRollout{
+	err = stackRollout{
 		Resources: func(ctx context.Context) error {
 			say("Turning on %s in project %s", strings.Join(recipe.APIs, ", "), c.Target.Account)
 			if _, err := installExec(ctx, "turn on the APIs Cloud Run uses", nil, "gcloud", c.gcloud(append([]string{"services", "enable"}, recipe.APIs...)...)...); err != nil {
@@ -762,6 +762,12 @@ func (p cloudRunPlatform) Apply(ctx context.Context, w *stackWork) error {
 			return nil
 		},
 	}.run(ctx)
+	if err != nil {
+		return err
+	}
+	// A bucket's old access keys go once every service runs on its new
+	// revision, which reads the new key's secret version.
+	return w.needs.retireKeys(ctx, say)
 }
 
 func cmpOr(a, b string) string {
