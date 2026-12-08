@@ -18,6 +18,7 @@ import (
 	"github.com/different-ai/differently/internal/config"
 	"github.com/different-ai/differently/internal/manifest"
 	"github.com/different-ai/differently/internal/platform"
+	"github.com/different-ai/differently/internal/tfrun"
 	"github.com/different-ai/differently/pkg/api"
 	"github.com/different-ai/differently/pkg/client"
 )
@@ -818,7 +819,7 @@ func runPlan(ctx context.Context, c *client.Client, items []planned, started fun
 func diffCmd() *cobra.Command {
 	var file string
 	var stacks []string
-	var prune, exitCode, offline bool
+	var prune, exitCode, offline, noStateLock bool
 	cmd := &cobra.Command{
 		Use:   "diff",
 		Short: "Show what differs between a setup file and the server",
@@ -831,7 +832,12 @@ server that the file does not name is listed and left alone; with --prune
 it is shown as a deletion.
 
 With --offline it only reads and checks the file, with no server: for a
-pull request check before a rollout.`,
+pull request check before a rollout.
+
+With --no-state-lock it plans each OpenTofu configuration without taking
+its state lock, so it needs only to read the target's state bucket: what a
+CI job for pull requests runs (docs/stacks/ci.md). A diff taken while an
+apply is writing the state can then be stale.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			file, err := setupFilePath(cmd, "file")
@@ -842,11 +848,15 @@ pull request check before a rollout.`,
 			if offline {
 				return checkApplyFile(cmd.OutOrStdout(), file)
 			}
+			cx := ctx()
+			if noStateLock {
+				cx = tfrun.WithoutStateLock(cx)
+			}
 			var items []planned
 			if len(stacks) > 0 {
-				items, err = loadStackPlan(ctx(), cli(), file, stacks)
+				items, err = loadStackPlan(cx, cli(), file, stacks)
 			} else {
-				items, err = loadPlan(ctx(), cli(), file, prune)
+				items, err = loadPlan(cx, cli(), file, prune)
 			}
 			if err != nil {
 				return err
@@ -877,7 +887,9 @@ pull request check before a rollout.`,
 	cmd.Flags().BoolVar(&exitCode, "exit-code", false, "fail when the server does not match the file, for a check in CI")
 	cmd.Flags().BoolVar(&offline, "offline", false, "only check the file, without a server")
 	cmd.Flags().StringArrayVar(&stacks, "stack", nil, "only this stack, and nothing the server keeps (repeat for more; what a CI job runs)")
+	cmd.Flags().BoolVar(&noStateLock, "no-state-lock", false, "plan without taking each state's lock, reading the state only (a diff taken while an apply writes it can be stale)")
 	cmd.MarkFlagsMutuallyExclusive("offline", "exit-code")
+	cmd.MarkFlagsMutuallyExclusive("offline", "no-state-lock")
 	cmd.MarkFlagsMutuallyExclusive("offline", "prune")
 	cmd.MarkFlagsMutuallyExclusive("offline", "stack")
 	cmd.MarkFlagsMutuallyExclusive("prune", "stack")

@@ -289,6 +289,39 @@ type PlanOptions struct {
 	// depend on (the tool's -target), for a rollout that applies in steps.
 	// Empty plans everything.
 	Targets []string
+	// NoLock plans without taking the state's lock: OpenTofu's -lock=false.
+	// A plan writes no state, so it needs only to read the state bucket; a
+	// plan made while an apply writes the state can be stale. It is for
+	// differently diff alone, which creates nothing, and is refused with
+	// CreateState.
+	NoLock bool
+}
+
+type noStateLockKey struct{}
+
+// WithoutStateLock marks ctx as differently diff's with --no-state-lock:
+// every plan made under it, by this package and by internal/needs, takes
+// no state lock. Only diff sets it; apply and update have no such flag.
+func WithoutStateLock(ctx context.Context) context.Context {
+	return context.WithValue(ctx, noStateLockKey{}, true)
+}
+
+// NoStateLock is whether a plan under ctx, with opts, takes no state lock.
+// A plan that may create the state bucket is an apply's, and always locks.
+func NoStateLock(ctx context.Context, noLock, createState bool) (bool, error) {
+	no := noLock || ctx.Value(noStateLockKey{}) != nil
+	if no && createState {
+		return false, errors.New("a plan without the state lock is a diff's, and may not create the state bucket")
+	}
+	return no, nil
+}
+
+// LockArgs are the plan's arguments for the state lock.
+func LockArgs(noLock bool) []string {
+	if noLock {
+		return []string{"-lock=false"}
+	}
+	return []string{"-lock-timeout=20s"}
 }
 
 // Plan asks the installed tool what applying the files in cfg.Dir would
@@ -298,6 +331,10 @@ type PlanOptions struct {
 // a preview against no state.
 func (e *Engine) Plan(ctx context.Context, cfg Config, opts PlanOptions) (Plan, error) {
 	if err := cfg.validate(); err != nil {
+		return Plan{}, err
+	}
+	noLock, err := NoStateLock(ctx, opts.NoLock, opts.CreateState)
+	if err != nil {
 		return Plan{}, err
 	}
 	tool, err := CheckTool(ctx, e.runner(), e.Tool)
@@ -338,7 +375,7 @@ func (e *Engine) Plan(ctx context.Context, cfg Config, opts PlanOptions) (Plan, 
 		return Plan{}, err
 	}
 	defer cleanup()
-	args := []string{"plan", "-input=false", "-lock-timeout=20s", "-out=" + planFile, "-var", ToolVariable + "=" + tool.Name}
+	args := append(append([]string{"plan", "-input=false"}, LockArgs(noLock)...), "-out="+planFile, "-var", ToolVariable+"="+tool.Name)
 	for _, target := range opts.Targets {
 		args = append(args, "-target="+target)
 	}

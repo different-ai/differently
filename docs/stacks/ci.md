@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Built: `differently setup ci github`, which writes a workflow for AWS, Google Cloud and Azure targets and prints the trust it signs in with (or creates it with `--create`); `differently diff --stack` and `apply --stack`; `differently cloud connect`; the `ci:` field and its rules. [What is not built](#what-is-not-built). |
+| Status | Built: `differently setup ci github`, which writes a workflow for AWS, Google Cloud and Azure targets and prints the trust it signs in with (or creates it with `--create`); `differently diff --stack` and `apply --stack`; `differently diff --no-state-lock`; `differently cloud connect`; the `ci:` field and its rules. A target whose stacks may run on its cluster gets no diff job yet ([a target with a cluster](#a-target-with-a-cluster)). [What is not built](#what-is-not-built). |
 | Checked on | Golden workflows and output for each cloud, linted with actionlint; the trust's scope; every refusal; no secret value in any file it writes; `--create` against fake cloud CLIs. Not yet in a real GitHub repository or a real cloud account: [how it was checked](#how-it-was-checked). |
 
 Many teams keep the setup file in a repository and change it through pull
@@ -10,7 +10,9 @@ requests. They want each pull request to show what would change, and each
 merge to change it. Differently writes that workflow for GitHub Actions:
 
 - **A pull request** runs `differently diff` for the stacks and posts the
-  result on the pull request as a comment.
+  result on the pull request as a comment. Today this holds for stacks on a
+  container service; [a target with a cluster](#a-target-with-a-cluster)
+  gets no diff job yet.
 - **A merge** runs `differently apply` for them.
 - **No cloud key is stored.** Each job signs in with GitHub's OIDC token as
   an identity on the target's cloud that trusts only this repository: the
@@ -58,7 +60,7 @@ Repository secrets for target prod, one per env: reference (gh asks for each val
 gh secret set NOTES_DATABASE_URL --repo acme/infra
 gh secret set NOTES_SMTP_PASSWORD --repo acme/infra   # apply only
 
-Rights for target prod: the trust above grants none. Give each identity what its job does, as narrowly as you know how:
+Rights for target prod: the trust above grants none. Give each identity what its job does, as narrowly as you know how (none of this has been checked against a real account):
   ...
 
 Commit differently.yaml, .github/workflows/differently-stacks.yml and the kit, open a pull request, and its diff is posted on it.
@@ -108,32 +110,44 @@ Neither takes a wildcard or a pattern. A stack with both `ci` and
 
 ## What the workflow does
 
-Each target gets two jobs. Each job signs in to that target's account and to
-no other.
+Each target gets an apply job. A target whose stacks all run on a container
+service also gets a diff job. Each job signs in to that target's account and
+to no other.
 
 **diff (target T)** runs on a pull request into the branch. It checks out
 the pull request and installs Helm, OpenTofu and the pinned CLI. It signs in
-as the target's diff identity and connects kubectl if the target has a
-cluster (`differently cloud connect`). Then it runs:
+as the target's diff identity and runs:
 
 ```bash
-differently diff -f differently.yaml --stack notes
+differently diff -f differently.yaml --stack notes --no-state-lock
 ```
 
 It posts the result as one comment per target, and edits that comment on
 each new push. The job fails when `diff` fails. Pull requests from forks are
 not diffed, because GitHub gives them no OIDC token.
 
+`--no-state-lock` plans without taking each state's lock, so `diff` only
+reads the state and the diff identity needs no right to write it. A diff
+taken while an apply writes the state can be stale; the next push to the
+pull request diffs again. Only `diff` has the flag. `apply` always takes the
+lock, and so does a plan that would have to create the state.
+
 **apply (target T)** runs on a push to the branch: a merge, or a direct
-push. It signs in as the apply identity and runs `differently apply --stack`
-for the same stacks. The output goes to the run's summary. A run is never
-cancelled partway through. Runs for a target go one at a time. If several
-merges wait, GitHub keeps only the newest, which applies the latest commit.
+push. It signs in as the apply identity, connects kubectl if the target has
+a cluster, and runs `differently apply --stack` for the same stacks. The
+output goes to the run's summary. A run is never cancelled partway through.
+Runs for a target go one at a time. If several merges wait, GitHub keeps
+only the newest, which applies the latest commit.
 
 `--stack` limits `diff` and `apply` to those stacks. They read the whole file
 so its rules still hold, but they plan and change only the named stacks.
 They don't touch pools, policies, organizations or anything else the server
 keeps. Use the same flag at a terminal to look at one stack.
+
+An apply with `--stack` also leaves each target's
+[health job](platforms.md#the-health-job) as it is, because the job reads
+every stack of its target and the run planned only some. The next plain
+`differently apply` plans it from all the target's stacks.
 
 ### Downtime
 
@@ -151,8 +165,9 @@ differently cloud connect --target prod
 
 It runs the cloud's own command (`aws eks update-kubeconfig`,
 `gcloud container clusters get-credentials`, `az aks get-credentials`) for
-the target's cluster, signed in as the job is. A target without a cluster
-runs its stacks on its container service. There it says so and does nothing.
+the target's cluster, signed in as the job is. The apply job runs it. A
+target without a cluster runs its stacks on its container service. There it
+says so and does nothing.
 
 ## Signing in
 
@@ -162,8 +177,11 @@ subject:
 
 | Identity | Trusts the token whose `sub` is | Runs |
 |---|---|---|
-| diff | `repo:OWNER/NAME:pull_request` | `differently diff` |
+| diff | `repo:OWNER/NAME:pull_request` | `differently diff --no-state-lock` |
 | apply | `repo:OWNER/NAME:ref:refs/heads/BRANCH` | `differently apply` |
+
+A target with no diff job gets no diff identity: only the apply identity is
+printed or created.
 
 | Cloud | What is created |
 |---|---|
@@ -220,17 +238,18 @@ variables, which are not secret. `setup ci github` prints a
 
 The trust lets the workflow sign in as each identity and nothing more. Give
 each identity what its job does. `setup ci github` prints what to give when
-you know nothing narrower:
+you know nothing narrower. None of these rights has been run against a real
+account yet, and each cell says so:
 
 | Cloud | apply | diff |
 |---|---|---|
-| AWS | What your own `differently apply` uses. With nothing narrower, `AdministratorAccess`, since apply creates an IAM role for each stack. On a cluster, an EKS access entry with `AmazonEKSClusterAdminPolicy`. | `ReadOnlyAccess`, plus `s3:PutObject` and `s3:DeleteObject` on the state bucket's `*.tflock` objects. On a cluster, an EKS access entry with `AmazonEKSAdminViewPolicy`. |
-| Google Cloud | `roles/editor` and `roles/resourcemanager.projectIamAdmin`, since apply creates a service account for each stack and grants it roles. | `roles/viewer`, plus `roles/storage.objectUser` on the state bucket for its locks. On a cluster, `roles/container.developer`. |
-| Azure | Contributor and Role Based Access Control Administrator on the resource group, plus Storage Blob Data Contributor on the state account. On a cluster, Azure Kubernetes Service RBAC Cluster Admin. | Reader on the resource group, plus Storage Blob Data Contributor on the state account for its lease. On a cluster, Azure Kubernetes Service RBAC Writer on the stacks' namespaces. |
+| AWS | What your own `differently apply` uses. With nothing narrower, `AdministratorAccess`, since apply creates an IAM role for each stack. On a cluster, an EKS access entry with `AmazonEKSClusterAdminPolicy`. Not run against a real account. | `ReadOnlyAccess`, which reads the state bucket's objects. Nothing more. Not run against a real account. |
+| Google Cloud | `roles/editor` and `roles/resourcemanager.projectIamAdmin`, since apply creates a service account for each stack and grants it roles. Not run against a real account. | `roles/viewer`, plus `roles/storage.objectViewer` on the state bucket, which `roles/viewer` does not read. Not run against a real account. |
+| Azure | Contributor and Role Based Access Control Administrator on the resource group, plus Storage Blob Data Contributor on the state account. On a cluster, Azure Kubernetes Service RBAC Cluster Admin. Not run against a real account. | Reader on the resource group, plus Storage Blob Data Reader on the state account, which Reader does not read. Not run against a real account. |
 
-The diff identity gets write access in two places for a reason. `diff`
-holds the state's lock while it reads the state. On a cluster, Helm keeps a
-release's history in Secrets, and reading them needs more than view.
+The diff identity writes nothing. Because the diff job runs
+`diff --no-state-lock`, it never takes the state's lock, so it needs no
+write access to the state bucket on any cloud.
 
 ### What the diff job reads
 
@@ -242,11 +261,8 @@ record of what was deployed.
 | Cloud | The state and the record | Secret values |
 |---|---|---|
 | AWS | `ReadOnlyAccess` reads the state bucket's objects, including `ecs-release.json` on ECS. The bucket uses S3's own encryption, so no KMS right is needed. | Not readable: `ReadOnlyAccess` has no `secretsmanager:GetSecretValue`. |
-| Google Cloud | `roles/storage.objectUser` on the state bucket reads the state, and Cloud Run's `release.json` beside it. `roles/viewer` alone reads no object. | Not readable: `roles/viewer` has no `secretmanager.versions.access`. |
-| Azure | Storage Blob Data Contributor on the state account reads the state and the Container Apps record. The backend signs in through Entra, so Reader alone reads no blob. | Not readable: Reader is not Key Vault Secrets User. |
-
-On a cluster the record is the stack's `-updates` ConfigMap, which view
-rights read.
+| Google Cloud | `roles/storage.objectViewer` on the state bucket reads the state, and Cloud Run's `release.json` beside it. `roles/viewer` alone reads no object. | Not readable: `roles/viewer` has no `secretmanager.versions.access`. |
+| Azure | Storage Blob Data Reader on the state account reads the state and the Container Apps record. The backend signs in through Entra, so Reader alone reads no blob. | Not readable: Reader is not Key Vault Secrets User. |
 
 The state holds no secret value. A database's or cache's password is made
 by the cloud and read with its CLI, or passed to it only through write-only
@@ -257,22 +273,41 @@ check this, for example `TestRenderMySQLOnAWS` (no password attribute) and
 `TestRenderMySQLOnGoogleCloud` (write-only arguments only). They check the
 configuration that is written, not a state file from a real account.
 
-The diff job is not kept from everything:
+**On a container service, the diff job fails today.** `apply` compares the
+stack's stored secrets with where they come from, and `diff` does the same.
+The diff identity cannot read them, so the diff job fails there with the
+cloud's access-denied error. A change to `diff` is being made so that it
+says it did not compare them and compares everything else. That is by
+design: the apply job compares them.
 
-- **On a container service, diff fails today.** `apply` compares the stack's
-  stored secrets with where they come from, and `diff` does the same. The
-  diff identity cannot read them, so the diff job fails there with the
-  cloud's access-denied error. A change to `diff` is being made so that it
-  says it did not compare them and compares everything else. The apply job
-  compares them.
-- **On a cluster, Helm's rights read Secrets.** Helm keeps each release in
-  Secrets, and Kubernetes cannot grant some Secrets in a namespace and not
-  others. The diff identity can read every Secret in the stacks'
-  namespaces, the stack's own included.
-- **On Google Cloud and Azure, the lock needs write access to the state
-  bucket**, so the diff identity can also change or delete the state. The
-  bucket is versioned, so an earlier version can be restored. On AWS, the
-  write is limited to the `*.tflock` objects.
+### A target with a cluster
+
+A target gets no diff job when one of its stacks may run on the target's
+cluster: its `runsOn` is `cluster`, or it names no container service and so
+the target's cluster may keep it ([where a stack runs](platforms.md)).
+`setup ci github` says so for the target, writes a comment in the workflow
+where the diff job would be, and creates or prints no diff identity. Merges
+are applied as for any other target.
+
+This is because `diff` on a cluster reads each stack's Helm releases, and
+Helm keeps them in Secrets. Kubernetes cannot grant some Secrets in a
+namespace and not others, so an identity that reads the releases reads every
+Secret in the stacks' namespaces. Any pull request can sign in as the diff
+identity, and no identity a pull request alone can sign in as may read a
+secret value.
+
+To have a target's pull requests diffed today, give each of its stacks
+`runsOn:` a container service (`ecs`, `cloud-run` or `container-apps`).
+
+What comes next is a diff identity that trusts a GitHub
+[environment](https://docs.github.com/en/actions/deployment/targeting-different-environments/using-environments-for-deployment)
+instead of every pull request: its subject would be
+`repo:OWNER/NAME:environment:differently-diff-TARGET`, and the diff job would
+run in that environment. With required reviewers on the environment, a
+person approves each run before GitHub issues the token, so no pull request
+alone can read the cluster's Secrets. `--create` would check the reviewers
+with `gh api`; without it, `setup ci github` would print that check and a
+warning. It is not built.
 
 ## Secrets
 
@@ -298,10 +333,11 @@ These are refused:
 ## Who can reach what
 
 - **Anyone who can push a branch** can open a pull request whose workflow
-  runs as the diff identity, with the secrets `diff` reads. They can also
-  change the workflow in that branch. Keep the diff identity to the reading
-  rights above, and read [what it can still reach](#what-the-diff-job-reads).
-  Give push access only to people you trust with those secrets.
+  runs as the diff identity, with the repository secrets `diff` reads. They
+  can also change the workflow in that branch. Keep the diff identity to the
+  reading rights above: it reads no secret value in the cloud and writes
+  nothing ([what it reads](#what-the-diff-job-reads)). Give push access only
+  to people you trust with those repository secrets.
 - **Anyone who can push to the branch** deploys. Protect it with a ruleset
   or branch protection that requires a review.
 - **Pull requests from forks** get no OIDC token and no secrets, and are not
@@ -355,6 +391,8 @@ in with the same `sign-in` action.
 |---|---|
 | A cloud secret store as a reference (AWS Secrets Manager, Secret Manager, Key Vault) | Only `env:` references, filled from repository secrets. |
 | Rendered files in the pull request | The workflow posts `diff` only. You can commit a stack's [render](render.md) beside the setup file, so a pull request shows the steps as files, but the workflow neither writes it nor checks it against the stack. |
+| A diff job for a target with a cluster | No diff job; merges are applied. Next: a diff identity that trusts a GitHub environment with required reviewers ([a target with a cluster](#a-target-with-a-cluster)). |
+| A diff that skips what it may not read | On a container service the diff job fails on the stack's stored secrets ([what the diff job reads](#what-the-diff-job-reads)). |
 | Narrower rights | `setup ci github` prints recommendations and grants nothing. The broad defaults are yours to narrow. |
 | Kubernetes access for a cluster target | Printed as a recommendation (an EKS access entry, a GKE role, an AKS role), not created. |
 | Setting up CI from the local console | The console shows the plan, including the `deploys:` line. Setting up runs from the terminal. |
@@ -382,6 +420,17 @@ in with the same `sign-in` action.
 - **`--create`** against fake `aws`, `gcloud` and `az` CLIs: the commands it
   runs, that a second run creates nothing, and that it refuses an identity
   that trusts something else.
+- **A target that may have a cluster**: a stack with `runsOn: cluster`, or
+  with no container service in `runsOn`, gets its target no diff job, no
+  diff identity and no diff rights.
+- **`--no-state-lock`**: the diff job's command carries it and the apply
+  job's does not. Through a recording OpenTofu, `diff --no-state-lock`
+  plans with `-lock=false` for a stack on a cluster, ECS, Cloud Run and
+  Container Apps, a plain `diff` and `apply` keep the lock, and a plan that
+  would create the state refuses to skip it.
+- **`--stack` and the health job**: an apply with `--stack` plans no health
+  job item and narrows neither the job nor its rights; a plain apply plans
+  it from all the target's stacks.
 
-Not run: a workflow on GitHub, and any sign-in or apply in a real cloud
-account.
+Not run: a workflow on GitHub, and any sign-in, right or apply in a real
+cloud account.

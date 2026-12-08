@@ -10,7 +10,9 @@
 #
 # Each target's jobs sign in with GitHub's OIDC token: diff as an identity
 # that trusts this repository's pull requests, apply as one that trusts only
-# main. No cloud key is stored. A target's profile or identity in the
+# main. No cloud key is stored. The diff identity may read no secret
+# value and write nothing: diff plans with --no-state-lock, so a diff taken
+# while an apply runs can be stale. A target's profile or identity in the
 # setup file is a person's own sign-in and means nothing here, so the CLI
 # leaves it out (DIFFERENTLY_CLOUD_SIGN_IN); the account, project or
 # subscription still decides where anything runs.
@@ -78,8 +80,6 @@ jobs:
           cloud: aws
           aws-role: arn:aws:iam::123456789012:role/differently-ci-82d90a77-diff
           aws-region: eu-west-1
-      - name: Connect kubectl, when target prod has a cluster
-        run: '"$RUNNER_TEMP/differently" cloud connect -f "$SETUP_FILE" --target prod'
       - name: differently diff
         id: diff
         env:
@@ -88,7 +88,7 @@ jobs:
           NOTES_DATABASE_URL: ${{ secrets.NOTES_DATABASE_URL }}
         run: |
           set +e
-          "$RUNNER_TEMP/differently" diff -f "$SETUP_FILE" --stack notes > "$RUNNER_TEMP/diff.txt" 2>&1
+          "$RUNNER_TEMP/differently" diff -f "$SETUP_FILE" --stack notes --no-state-lock > "$RUNNER_TEMP/diff.txt" 2>&1
           code=$?
           set -e
           cat "$RUNNER_TEMP/diff.txt"

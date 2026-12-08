@@ -10,7 +10,9 @@
 #
 # Each target's jobs sign in with GitHub's OIDC token: diff as an identity
 # that trusts this repository's pull requests, apply as one that trusts only
-# main. No cloud key is stored. A target's profile or identity in the
+# main. No cloud key is stored. The diff identity may read no secret
+# value and write nothing: diff plans with --no-state-lock, so a diff taken
+# while an apply runs can be stale. A target's profile or identity in the
 # setup file is a person's own sign-in and means nothing here, so the CLI
 # leaves it out (DIFFERENTLY_CLOUD_SIGN_IN); the account, project or
 # subscription still decides where anything runs.
@@ -79,13 +81,11 @@ jobs:
           azure-client-id: ${{ vars.DIFFERENTLY_EU_AZURE_DIFF_CLIENT_ID }}
           azure-tenant-id: ${{ vars.DIFFERENTLY_EU_AZURE_TENANT_ID }}
           azure-subscription-id: 00000000-0000-0000-0000-000000000001
-      - name: Connect kubectl, when target eu has a cluster
-        run: '"$RUNNER_TEMP/differently" cloud connect -f "$SETUP_FILE" --target eu'
       - name: differently diff
         id: diff
         run: |
           set +e
-          "$RUNNER_TEMP/differently" diff -f "$SETUP_FILE" --stack board > "$RUNNER_TEMP/diff.txt" 2>&1
+          "$RUNNER_TEMP/differently" diff -f "$SETUP_FILE" --stack board --no-state-lock > "$RUNNER_TEMP/diff.txt" 2>&1
           code=$?
           set -e
           cat "$RUNNER_TEMP/diff.txt"

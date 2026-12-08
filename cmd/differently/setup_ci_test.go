@@ -10,12 +10,15 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	githubactions "github.com/different-ai/differently/deploy/github-actions"
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/manifest"
+	"github.com/different-ai/differently/internal/needs"
 	"github.com/different-ai/differently/internal/platform/healthjob"
+	"github.com/different-ai/differently/internal/tfrun"
 )
 
 // The goldens of differently setup ci github, one per cloud. Refresh them
@@ -893,5 +896,188 @@ func TestAStackApplyLeavesTheHealthJobAlone(t *testing.T) {
 	}
 	if _, after := objectEnding(t, f.objects, "/"+healthjob.ApprovalKey); after != approval {
 		t.Errorf("apply --stack changed the job's approval:\n%s", after)
+	}
+}
+
+// planRecorder notes each OpenTofu plan's arguments, through whichever
+// fake runs the tool.
+type planRecorder struct {
+	mu    sync.Mutex
+	plans []string
+}
+
+func (r *planRecorder) note(name string, args []string) {
+	if base := filepath.Base(name); (base == "tofu" || base == "terraform") && slices.Contains(args, "plan") {
+		r.mu.Lock()
+		r.plans = append(r.plans, strings.Join(args, " "))
+		r.mu.Unlock()
+	}
+}
+
+func (r *planRecorder) take() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	p := r.plans
+	r.plans = nil
+	return p
+}
+
+type recordingTofu struct {
+	tfrun.Runner
+	r *planRecorder
+}
+
+func (x recordingTofu) Run(ctx context.Context, cmd tfrun.Command) ([]byte, []byte, error) {
+	x.r.note(cmd.Name, cmd.Args)
+	return x.Runner.Run(ctx, cmd)
+}
+
+type recordingTools struct {
+	needs.Runner
+	r *planRecorder
+}
+
+func (x recordingTools) Run(ctx context.Context, cmd needs.Command) ([]byte, []byte, error) {
+	x.r.note(cmd.Name, cmd.Args)
+	return x.Runner.Run(ctx, cmd)
+}
+
+// recordPlans wraps the fakes a test installed, so every plan is noted.
+func recordPlans(t *testing.T) *planRecorder {
+	r := &planRecorder{}
+	oldTF, oldTools := infraTerraformRunner, toolRunner
+	t.Cleanup(func() { infraTerraformRunner, toolRunner = oldTF, oldTools })
+	if infraTerraformRunner != nil {
+		infraTerraformRunner = recordingTofu{infraTerraformRunner, r}
+	}
+	toolRunner = recordingTools{toolRunner, r}
+	return r
+}
+
+// diff --no-state-lock plans every configuration with -lock=false, on a
+// cluster and on each container service; a plain diff, and apply, which
+// has no such flag, take the lock. (ECS plans its own configurations only
+// when it applies them, so its diff plans only its needs.)
+func TestDiffCanPlanWithoutTheStateLock(t *testing.T) {
+	check := func(t *testing.T, file string, extra func() (unlocked, locked int)) {
+		t.Helper()
+		rec := recordPlans(t)
+		mustCLI(t, "diff", "-f", file, "--no-state-lock")
+		plans := rec.take()
+		if len(plans) == 0 {
+			t.Fatal("diff planned nothing with OpenTofu")
+		}
+		for _, p := range plans {
+			if !strings.Contains(p, "-lock=false") || strings.Contains(p, "-lock-timeout") {
+				t.Errorf("diff --no-state-lock planned: %s", p)
+			}
+		}
+		mustCLI(t, "diff", "-f", file)
+		for _, p := range rec.take() {
+			if strings.Contains(p, "-lock=false") || !strings.Contains(p, "-lock-timeout=20s") {
+				t.Errorf("a plain diff planned: %s", p)
+			}
+		}
+		if _, _, err := runCLI(t, "", "apply", "-f", file, "--no-state-lock"); err == nil || !strings.Contains(err.Error(), "unknown flag: --no-state-lock") {
+			t.Errorf("apply took --no-state-lock: %v", err)
+		}
+		mustCLI(t, "apply", "-f", file, "--accept-downtime")
+		for _, p := range rec.take() {
+			if strings.Contains(p, "-lock=false") {
+				t.Errorf("apply planned without the lock: %s", p)
+			}
+		}
+		if extra != nil {
+			if unlocked, locked := extra(); unlocked != 0 || locked == 0 {
+				t.Errorf("apply's plans on the platform: %d without the lock, %d with it", unlocked, locked)
+			}
+		}
+	}
+	t.Run("cluster", func(t *testing.T) {
+		needHelm(t)
+		realServer(t)
+		f := newFakeCluster(t, "differently-prod")
+		newFakeCloud(t, f)
+		check(t, setup(t, managedFile(notesChart(t), "")), nil)
+	})
+	t.Run("ecs", func(t *testing.T) {
+		f := ecsSetup(t)
+		check(t, setup(t, ecsNotesFile(notesChart(t), "")), func() (int, int) {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			u, l := f.unlocked, f.locked
+			f.unlocked, f.locked = 0, 0
+			return u, l
+		})
+	})
+	t.Run("cloud-run", func(t *testing.T) {
+		needHelm(t)
+		realServer(t)
+		newFakeCluster(t)
+		newFakeGoogle(t)
+		t.Setenv("NOTES_DATABASE_URL", "mysql://notes:hunter2-secret@db.acme.internal:3306/notes")
+		check(t, setup(t, cloudRunFile(notesChart(t))), nil)
+	})
+	t.Run("container-apps", func(t *testing.T) {
+		needHelm(t)
+		realServer(t)
+		c := newCAFake(t)
+		c.helm = execTool
+		oldRunner, oldSubnet, oldResolver := toolRunner, caSubnetOf, caResolver
+		toolRunner, caResolver = c, noDNS{}
+		caSubnetOf = func(context.Context, infraTarget, string) (string, error) {
+			return "/subscriptions/sub-1/resourceGroups/acme-prod/providers/Microsoft.Network/virtualNetworks/differently/subnets/container-apps", nil
+		}
+		t.Cleanup(func() { toolRunner, caSubnetOf, caResolver = oldRunner, oldSubnet, oldResolver })
+		t.Setenv("NOTES_DATABASE_URL", "mysql://notes:hunter2@db.acme.internal:3306/notes")
+		check(t, setup(t, "version: 2\ninstallation: acme\ntargets:\n  prod: {cloud: azure, account: sub-1, location: westeurope, resourceGroup: acme-prod}\n"+
+			"stacks:\n  notes:\n    target: prod\n    runsOn: container-apps\n    release: "+notesChart(t)+"\n"+
+			"    profile: production\n    inputs: {address: notes.acme.com}\n    needs:\n      database: {existing: env:NOTES_DATABASE_URL}\n"), nil)
+	})
+}
+
+// A plan that may create the state bucket is an apply's, and always locks.
+func TestAPlanThatCreatesTheStateAlwaysLocks(t *testing.T) {
+	ctx := tfrun.WithoutStateLock(context.Background())
+	if _, err := tfrun.NoStateLock(ctx, false, true); err == nil {
+		t.Error("a plan that creates the state bucket was let go without the lock")
+	}
+	if no, err := tfrun.NoStateLock(context.Background(), false, false); no || err != nil {
+		t.Errorf("a plan outside diff --no-state-lock: %v, %v", no, err)
+	}
+	if got := tfrun.LockArgs(false); !slices.Equal(got, []string{"-lock-timeout=20s"}) {
+		t.Errorf("locked: %v", got)
+	}
+}
+
+// A target whose stack may run on its cluster gets no diff job: on a
+// cluster Helm's rights read every Secret of the stacks' namespaces, and no
+// identity a pull request can sign in as may read a secret value. Its
+// merges are still applied.
+func TestATargetThatMayHaveAClusterGetsNoDiffJob(t *testing.T) {
+	for runsOn, why := range map[string]string{
+		"":                      "stack notes names no container service in runsOn, so it may run on the target's cluster",
+		"    runsOn: cluster\n": "stack notes runs on the target's cluster (runsOn: cluster)",
+	} {
+		body := strings.Replace(ciSetupFiles["aws"], "    runsOn: ecs\n", runsOn, 1)
+		dir, file := ciRepo(t, body)
+		out, err := setupCI(t, dir, file)
+		if err != nil {
+			t.Fatalf("%q: %v\n%s", runsOn, err, out)
+		}
+		workflow := readFile(t, filepath.Join(dir, ciWorkflowPath))
+		if strings.Contains(workflow, "diff-prod:") || strings.Contains(workflow, "pull-requests: write") || !strings.Contains(workflow, "# Target prod has no diff job: "+why) {
+			t.Errorf("%q: the workflow:\n%s", runsOn, workflow)
+		}
+		if !strings.Contains(workflow, "apply-prod:") {
+			t.Errorf("%q: no apply job", runsOn)
+		}
+		if strings.Contains(out, "differently-ci-82d90a77-diff") || strings.Contains(out, "(diff)") || strings.Contains(out, "# apply only") {
+			t.Errorf("%q: a diff identity is still set up:\n%s", runsOn, out)
+		}
+		if !strings.Contains(out, "Target prod gets no diff job on pull requests: "+why) || !strings.Contains(out, "runsOn: ecs to diff them") {
+			t.Errorf("%q: the output does not say why:\n%s", runsOn, out)
+		}
+		lintWorkflow(t, dir)
 	}
 }

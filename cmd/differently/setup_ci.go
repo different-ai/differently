@@ -22,6 +22,7 @@ import (
 	githubactions "github.com/different-ai/differently/deploy/github-actions"
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/manifest"
+	"github.com/different-ai/differently/internal/platform"
 )
 
 // differently setup ci github writes a GitHub Actions workflow that deploys
@@ -82,6 +83,36 @@ type ciTarget struct {
 	// to compare (the registry sign-in, the needs' connections).
 	DiffEnv, ApplyEnv []string
 	Plan, Apply       ciIdentity
+	// NoDiff is why the target has no diff job, "" when it has one: a
+	// stack of the target may run on its cluster, where the rights Helm
+	// needs read every Secret of the stacks' namespaces, and no identity a
+	// pull request can sign in as may read a secret value.
+	NoDiff string
+}
+
+// identities are the target's identities: diff's, when it has a diff job,
+// and apply's.
+func (ct ciTarget) identities() []ciIdentity {
+	if ct.NoDiff != "" {
+		return []ciIdentity{ct.Apply}
+	}
+	return []ciIdentity{ct.Plan, ct.Apply}
+}
+
+// ciNoDiff is why a target's stacks get no diff job: one of them does not
+// name a container service in runsOn, so it may run on the target's
+// cluster (a target with a cluster keeps its stacks).
+func ciNoDiff(m *manifest.Manifest, stacks []string) string {
+	for _, n := range stacks {
+		s := m.Stacks[n]
+		switch {
+		case s.RunsOn == platform.Cluster:
+			return fmt.Sprintf("stack %s runs on the target's cluster (runsOn: cluster)", n)
+		case !onContainerService(s.RunsOn):
+			return fmt.Sprintf("stack %s names no container service in runsOn, so it may run on the target's cluster", n)
+		}
+	}
+	return ""
 }
 
 // ciSetup is the workflow and the trust it needs.
@@ -563,6 +594,7 @@ func planCI(m *manifest.Manifest, names []string, repo, branch, file, version, s
 	for _, name := range sortedKeysOf(byTarget) {
 		ct := byTarget[name]
 		sort.Strings(ct.Stacks)
+		ct.NoDiff = ciNoDiff(m, ct.Stacks)
 		ct.DiffEnv, ct.ApplyEnv = sortedUnique(ct.DiffEnv), sortedUnique(ct.ApplyEnv)
 		if ct.Target.Cloud == "gcp" {
 			// google.subject holds at most 127 bytes.
@@ -634,7 +666,9 @@ const ciWorkflowText = `# Deploys the stacks of {{.File}} from this repository. 
 #
 # Each target's jobs sign in with GitHub's OIDC token: diff as an identity
 # that trusts this repository's pull requests, apply as one that trusts only
-# {{.Branch}}. No cloud key is stored. A target's profile or identity in the
+# {{.Branch}}. No cloud key is stored. The diff identity may read no secret
+# value and write nothing: diff plans with --no-state-lock, so a diff taken
+# while an apply runs can be stale. A target's profile or identity in the
 # setup file is a person's own sign-in and means nothing here, so the CLI
 # leaves it out (DIFFERENTLY_CLOUD_SIGN_IN); the account, project or
 # subscription still decides where anything runs.
@@ -671,6 +705,11 @@ defaults:
 
 jobs:
 {{- range $t := .Targets}}
+{{- if $t.NoDiff}}
+  # Target {{$t.Target.Name}} has no diff job: {{$t.NoDiff}}. On a cluster,
+  # the rights Helm needs read every Secret of the stacks' namespaces, and no
+  # identity a pull request can sign in as may read a secret value.
+{{- else}}
   diff-{{$t.Target.Name}}:
     name: diff (target {{$t.Target.Name}})
     # A pull request from a fork gets no OIDC token, and is not diffed.
@@ -687,13 +726,12 @@ jobs:
     steps:
 {{- template "prepare" $t}}
 {{- template "signin" (identity $t $t.Plan)}}
-{{- template "connect" $t}}
       - name: differently diff
         id: diff
 {{- template "env" $t.DiffEnv}}
         run: |
           set +e
-          "$RUNNER_TEMP/differently" diff -f "$SETUP_FILE"{{range $t.Stacks}} --stack {{.}}{{end}} > "$RUNNER_TEMP/diff.txt" 2>&1
+          "$RUNNER_TEMP/differently" diff -f "$SETUP_FILE"{{range $t.Stacks}} --stack {{.}}{{end}} --no-state-lock > "$RUNNER_TEMP/diff.txt" 2>&1
           code=$?
           set -e
           cat "$RUNNER_TEMP/diff.txt"
@@ -729,6 +767,7 @@ jobs:
             gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$body"
           fi
           exit "$CODE"
+{{- end}}
 
   apply-{{$t.Target.Name}}:
     name: apply (target {{$t.Target.Name}})
@@ -913,7 +952,7 @@ func azArgs(t infraTarget, args ...string) []string {
 func ciTrustCommands(s ciSetup, ct ciTarget) [][]string {
 	t := ct.Target
 	var out [][]string
-	ids := []ciIdentity{ct.Plan, ct.Apply}
+	ids := ct.identities()
 	switch t.Cloud {
 	case "aws":
 		out = append(out, awsArgs(t, "aws", "iam", "create-open-id-connect-provider", "--url", githubOIDCIssuer, "--client-id-list", awsOIDCAudience))
@@ -1026,7 +1065,7 @@ func createCITrust(cmd *cobra.Command, s ciSetup, ct ciTarget) error {
 			}
 			done("created GitHub's OIDC provider in account " + t.Account)
 		}
-		for i, id := range []ciIdentity{ct.Plan, ct.Apply} {
+		for i, id := range ct.identities() {
 			raw, err := run(awsArgs(t, "aws", "iam", "get-role", "--role-name", id.Name, "--output", "json"))
 			if err == nil {
 				var role struct {
@@ -1098,7 +1137,7 @@ func createCITrust(cmd *cobra.Command, s ciSetup, ct ciTarget) error {
 			}
 			done("created provider " + provider + ", accepting " + s.Repository + " only")
 		}
-		for i, id := range []ciIdentity{ct.Plan, ct.Apply} {
+		for i, id := range ct.identities() {
 			email := id.Name + "@" + t.Account + ".iam.gserviceaccount.com"
 			if err := create("service account "+email, commands[3+2*i], "gcloud", "iam", "service-accounts", "describe", email); err != nil {
 				return err
@@ -1114,7 +1153,8 @@ func createCITrust(cmd *cobra.Command, s ciSetup, ct ciTarget) error {
 		}
 		fmt.Fprintf(out, "\n  %s\n", shellLine([]string{"gh", "variable", "set", envVar(t.Name, "GCP_PROVIDER"), "--repo", s.Repository, "--body", gcpProvider(number, s.Repository)}))
 	case "azure":
-		for i, id := range []ciIdentity{ct.Plan, ct.Apply} {
+		ids := ct.identities()
+		for i, id := range ids {
 			raw, err := run(azArgs(t, "az", "identity", "show", "--name", id.Name, "--resource-group", t.ResourceGroup, "--output", "json"))
 			if err != nil && !strings.Contains(strings.ToLower(err.Error()), "notfound") && !strings.Contains(strings.ToLower(err.Error()), "was not found") {
 				return fmt.Errorf("target %s: %w", t.Name, err)
@@ -1158,7 +1198,7 @@ func createCITrust(cmd *cobra.Command, s ciSetup, ct ciTarget) error {
 			if ident.ClientID != "" {
 				fmt.Fprintf(out, "\n  %s\n", shellLine([]string{"gh", "variable", "set", envVar(t.Name, "AZURE_"+strings.ToUpper(id.Job)+"_CLIENT_ID"), "--repo", s.Repository, "--body", ident.ClientID}))
 			}
-			if t.Tenant == "" && ident.TenantID != "" && i == 1 {
+			if t.Tenant == "" && ident.TenantID != "" && i == len(ids)-1 {
 				fmt.Fprintf(out, "  %s\n", shellLine([]string{"gh", "variable", "set", envVar(t.Name, "AZURE_TENANT_ID"), "--repo", s.Repository, "--body", ident.TenantID}))
 			}
 		}
@@ -1186,7 +1226,7 @@ func printCIFollowUps(out io.Writer, s ciSetup, ct ciTarget) {
 	case "gcp":
 		vars = append(vars, shellLine([]string{"gh", "variable", "set", envVar(t.Name, "GCP_PROVIDER"), "--repo", s.Repository, "--body", gcpProvider(gcpProjectNumberVar, s.Repository)}))
 	case "azure":
-		for _, id := range []ciIdentity{ct.Plan, ct.Apply} {
+		for _, id := range ct.identities() {
 			vars = append(vars, shellLine([]string{"gh", "variable", "set", envVar(t.Name, "AZURE_"+strings.ToUpper(id.Job)+"_CLIENT_ID"), "--repo", s.Repository})+
 				` --body "$(`+shellLine(azArgs(t, "az", "identity", "show", "--name", id.Name, "--resource-group", t.ResourceGroup, "--query", "clientId", "--output", "tsv"))+`)"`)
 		}
@@ -1206,41 +1246,49 @@ func printCIFollowUps(out io.Writer, s ciSetup, ct ciTarget) {
 		fmt.Fprintf(out, "Repository secrets for target %s, one per env: reference (gh asks for each value):\n\n", t.Name)
 		for _, e := range ct.ApplyEnv {
 			note := ""
-			if !slices.Contains(ct.DiffEnv, e) {
+			if ct.NoDiff == "" && !slices.Contains(ct.DiffEnv, e) {
 				note = "   # apply only"
 			}
 			fmt.Fprintln(out, shellLine([]string{"gh", "secret", "set", e, "--repo", s.Repository})+note)
 		}
 		fmt.Fprintln(out)
 	}
-	fmt.Fprintf(out, "Rights for target %s: the trust above grants none. Give each identity what its job does, as narrowly as you know how:\n", t.Name)
+	fmt.Fprintf(out, "Rights for target %s: the trust above grants none. Give each identity what its job does, as narrowly as you know how (none of this has been checked against a real account):\n", t.Name)
 	for _, line := range ciRights(t, ct) {
 		fmt.Fprintf(out, "  - %s\n", line)
 	}
-	fmt.Fprintf(out, "  The diff identity is given no right to a secret value, by design: any pull request can sign in as it. On a container service, apply compares the stack's stored secrets and diff cannot; until a release of Differently has diff skip them when it is denied, the diff job fails there. On a cluster, the rights Helm needs to read its releases also read every Secret in the stacks' namespaces, the stack's own included.\n")
+	if ct.NoDiff != "" {
+		fmt.Fprintf(out, "  Target %s gets no diff job on pull requests: %s. On a cluster, the rights Helm needs to read its releases also read every Secret in the stacks' namespaces, and no identity that any pull request can sign in as may read a secret value. Give each of its stacks runsOn: %s to diff them on pull requests; merges are applied either way.\n", t.Name, ct.NoDiff, platform.Service(t.Cloud))
+	} else {
+		fmt.Fprintf(out, "  Any pull request can sign in as the diff identity, so it is given no right to a secret value and none to write the state: the diff job plans with --no-state-lock. On a container service, apply compares the stack's stored secrets and diff cannot; until a release of Differently has diff skip them when it is denied, the diff job fails there.\n")
+	}
 	fmt.Fprintln(out)
 }
 
 // ciRights is what each identity needs, in the cloud's words: apply does
-// what a person's differently apply does on the target; diff reads it, and
-// writes the lock beside each state while it plans.
+// what a person's differently apply does on the target; diff only reads,
+// for it plans without the state lock and reads no secret value.
 func ciRights(t infraTarget, ct ciTarget) []string {
+	var lines []string
 	switch t.Cloud {
 	case "aws":
-		return []string{
+		lines = []string{
 			fmt.Sprintf("%s (apply): what your own differently apply uses in account %s. With nothing narrower, the AWS managed policy AdministratorAccess, since apply creates IAM roles for each stack; on a cluster, an EKS access entry with AmazonEKSClusterAdminPolicy.", ct.Apply.Name, t.Account),
-			fmt.Sprintf("%s (diff): the AWS managed policy ReadOnlyAccess, s3:PutObject and s3:DeleteObject on the *.tflock objects of the target's state bucket, and on a cluster an EKS access entry with AmazonEKSAdminViewPolicy (Helm reads its release's Secrets).", ct.Plan.Name),
+			fmt.Sprintf("%s (diff): the AWS managed policy ReadOnlyAccess, which reads the state bucket's objects and no secret value. Nothing more.", ct.Plan.Name),
 		}
 	case "gcp":
-		return []string{
+		lines = []string{
 			fmt.Sprintf("%s (apply): what your own differently apply uses in project %s. With nothing narrower, roles/editor and roles/resourcemanager.projectIamAdmin, since apply creates a service account for each stack and grants it roles.", ct.Apply.Name, t.Account),
-			fmt.Sprintf("%s (diff): roles/viewer, roles/storage.objectUser on the target's state bucket for its locks, and on a cluster roles/container.developer, since Helm reads its release's Secrets.", ct.Plan.Name),
+			fmt.Sprintf("%s (diff): roles/viewer, and roles/storage.objectViewer on the target's state bucket, which roles/viewer does not read.", ct.Plan.Name),
 		}
 	case "azure":
-		return []string{
+		lines = []string{
 			fmt.Sprintf("%s (apply): what your own differently apply uses. With nothing narrower, Contributor and Role Based Access Control Administrator on the resource group %s (apply assigns roles to each stack's identity), as the bootstrap's runner has, and Storage Blob Data Contributor on the target's state account; on a cluster, Azure Kubernetes Service RBAC Cluster Admin.", ct.Apply.Name, t.ResourceGroup),
-			fmt.Sprintf("%s (diff): Reader on the resource group %s, Storage Blob Data Contributor on the target's state account for the state's lease, and on a cluster Azure Kubernetes Service RBAC Writer on the stacks' namespaces, since Helm reads its release's Secrets.", ct.Plan.Name, t.ResourceGroup),
+			fmt.Sprintf("%s (diff): Reader on the resource group %s, and Storage Blob Data Reader on the target's state account, which Reader does not read.", ct.Plan.Name, t.ResourceGroup),
 		}
 	}
-	return nil
+	if ct.NoDiff != "" && len(lines) > 1 {
+		lines = lines[:1]
+	}
+	return lines
 }

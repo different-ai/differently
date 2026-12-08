@@ -28,10 +28,13 @@ type fakeECS struct {
 	t  *testing.T
 	mu sync.Mutex
 
-	events  []string
-	ran     []string
-	objects map[string]string // s3 key → body
-	secrets map[string]string // secret name → value
+	events []string
+	ran    []string
+	// unlocked counts the plans made without the state lock, locked the
+	// others (tfrun.NoStateLock).
+	unlocked, locked int
+	objects          map[string]string // s3 key → body
+	secrets          map[string]string // secret name → value
 	// secretFiles are the modes of the files secrets were written from.
 	secretFiles []os.FileMode
 	cluster     string // status of the target's cluster, "" for none
@@ -406,6 +409,13 @@ func (f *fakeECS) Plan(ctx context.Context, cfg tfrun.Config, files map[string][
 		f.t.Errorf("%s: planned with no main.tf or backend.hcl", cfg.Key)
 	}
 	f.planned[cfg.Key] = slices.Sorted(maps.Keys(files))
+	if no, err := tfrun.NoStateLock(ctx, false, create); err != nil {
+		return tfrun.Plan{}, err
+	} else if no {
+		f.unlocked++
+	} else {
+		f.locked++
+	}
 	plan := tfrun.Plan{Tool: tfrun.ToolInfo{Product: "OpenTofu", Version: "1.11.1"}, Changes: []tfrun.ResourceChange{{Address: "x", Action: "create"}}}
 	plan.Changes[0].Address = cfg.Key + "\x00" + string(files[tfrun.MainFile]) + "\x00" + string(files[ecsServingFile])
 	return plan, nil
