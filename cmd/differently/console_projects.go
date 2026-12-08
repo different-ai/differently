@@ -135,22 +135,27 @@ func (a *localConsole) planList(ctx context.Context) planList {
 type planObservation struct {
 	// Deployment is unknown, none, deployed, failed or in-progress.
 	Deployment string `json:"deployment"`
-	// Ready and Desired count the release's replicas, when they could be read.
-	Ready   int `json:"ready"`
-	Desired int `json:"desired"`
+	// Ready and Desired count the release's replicas, when they could be
+	// read; on a container service what Unit says.
+	Ready   int    `json:"ready"`
+	Desired int    `json:"desired"`
+	Unit    string `json:"unit,omitempty"`
+	// Logs is where a container service's logs are, which the page does
+	// not read.
+	Logs string `json:"logs,omitempty"`
 	// Workloads says the replica counts were read.
 	Workloads bool `json:"workloads"`
 	// Reason says why nothing could be read: no-tools, no-context,
 	// unreachable, or platform when the stack runs on a container service
-	// this page does not read yet. SignIn names the cloud to sign in to
-	// when that is why; Platform is the container service in words.
+	// this page cannot read. SignIn names the cloud to sign in to when that
+	// is why; Platform is the container service in words.
 	Reason   string `json:"reason,omitempty"`
 	SignIn   string `json:"signIn,omitempty"`
 	Platform string `json:"platform,omitempty"`
-	// ecs is the release record of a stack on Amazon ECS, and ecsAt where
-	// it was read.
-	ecs   *ecsRelease
-	ecsAt *ecsPlace
+	// read is what a container service said is deployed, and at where
+	// the stack was found on it.
+	read *serviceRead
+	at   *stackPlace
 }
 
 func cloudSignedIn(ctx context.Context, cloud string) bool {
@@ -181,10 +186,12 @@ func observePlan(ctx context.Context, p environmentPlan) planObservation {
 // observePlanDetail is observePlan with each workload it counted.
 func observePlanDetail(ctx context.Context, p environmentPlan) (planObservation, []planWorkload) {
 	o := planObservation{Deployment: "unknown"}
-	switch on := outlinePlatform(p); on {
+	on := outlinePlatform(p)
+	if _, ok := containerReads[on]; ok {
+		return observeService(ctx, p, on)
+	}
+	switch on {
 	case platform.Cluster:
-	case platform.ECS:
-		return observeECS(ctx, p)
 	default:
 		// No cluster holds it: kubectl and Helm have nothing to say.
 		o.Reason, o.Platform = "platform", on.Title()

@@ -83,7 +83,7 @@ func TestProjectPageOnECSDescribesNoCluster(t *testing.T) {
 		}
 		// Only the application's services are read on ECS: the other
 		// parts have no state of their own to show.
-		if want := (pageState{"idle", "Not checked: Amazon ECS could not be read"}); id == "app" && c.State != want || id != "app" && c.State != (pageState{}) {
+		if want := (pageState{"idle", "Not checked: Amazon ECS on AWS Fargate could not be read"}); id == "app" && c.State != want || id != "app" && c.State != (pageState{}) {
 			t.Errorf("%s has the state %+v", id, c.State)
 		}
 	}
@@ -349,7 +349,7 @@ func TestProjectPageOnContainerAppsSaysItsOwnWords(t *testing.T) {
 	if !strings.Contains(page.Costs.Note, "leaves out what the apps use, the Log Analytics workspace and Key Vault, which Azure bills by use") {
 		t.Errorf("costs note = %q", page.Costs.Note)
 	}
-	if st := page.Status; st.Reason != "platform" || !strings.Contains(st.Headline.Text, "Azure Container Apps") {
+	if st := page.Status; st.Reason != "no-tools" || st.Headline.Text != "Couldn’t check: the Azure CLI is needed on this machine to read Azure Container Apps." {
 		t.Errorf("status = %+v", st)
 	}
 }

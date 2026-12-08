@@ -17,6 +17,15 @@ All notable changes are recorded here. The format follows
   tasks against what it asks for and names what it does not read (CPU and
   memory, stopped tasks, logs), which are in Amazon CloudWatch. Where it
   runs stays open until the record shows a deployment.
+- The console reads a stack on Azure Container Apps and on Google Cloud
+  Run the same way. On Container Apps the status, **Deployments**, timeline
+  and lock come from the record apply keeps beside the stack's state, and
+  **Health** counts each container app's ready replicas against the least
+  it keeps, read with `az`. On Cloud Run they come from the stack's
+  services and the version their revisions carry, and **Health** says
+  whether each service is ready, read with `gcloud`. Neither record keeps a
+  time, so the timeline dates a deployment by when this machine first saw
+  it.
 - Stacks on Google Cloud Run. A stack on a Google Cloud target with
   `runsOn: cloud-run`, or one the rules put there, deploys from the same
   chart: each Deployment becomes a Cloud Run service running as the stack's

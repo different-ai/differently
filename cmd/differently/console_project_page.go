@@ -534,7 +534,7 @@ func whyUnknown(p environmentPlan, o planObservation) string {
 	case o.Reason == "platform":
 		return "Not read: this stack runs on " + o.Platform + ", which this page does not read yet."
 	case o.Reason == "no-tools" && o.Platform != "":
-		return "Couldn’t check: the aws CLI is needed on this machine to read " + o.Platform + "."
+		return "Couldn’t check: " + containerReads[outlinePlatform(p)].toolTitle + " is needed on this machine to read " + o.Platform + "."
 	case o.Reason == "no-tools":
 		return "Couldn’t check: kubectl and helm are needed on this machine to read the cluster."
 	case o.Reason == "no-context" && p.Cloud != "":
@@ -563,11 +563,10 @@ func (a *localConsole) observeProjectPlan(ctx context.Context, p environmentPlan
 		return st, nil
 	}
 	switch {
-	case o.ecs != nil:
-		latest, running := ecsRevisions(o.ecs)
-		st.Revisions = []pageRevision{latest}
-		st.Latest, st.Running = &st.Revisions[0], running
-		if running != nil && latest.Status == "deployed" {
+	case o.read != nil:
+		st.Revisions = []pageRevision{o.read.latest}
+		st.Latest, st.Running = &st.Revisions[0], o.read.running
+		if o.read.latest.Status == "deployed" {
 			st.Running = st.Latest
 		}
 	case o.Deployment != "none":
@@ -591,7 +590,7 @@ func (a *localConsole) observeProjectPlan(ctx context.Context, p environmentPlan
 			st.runtime = "absent"
 		}
 	}
-	if o.ecs == nil && len(st.Revisions) > 0 {
+	if o.read == nil && len(st.Revisions) > 0 {
 		st.Latest = &st.Revisions[0]
 		for i := range st.Revisions {
 			if st.Revisions[i].Status == "deployed" {
@@ -600,9 +599,9 @@ func (a *localConsole) observeProjectPlan(ctx context.Context, p environmentPlan
 			}
 		}
 	}
-	unit, replicas := "replicas ready", "replicas"
-	if o.ecs != nil {
-		unit, replicas = "tasks running", "tasks"
+	unit, what := "replicas ready", "its services’ replicas"
+	if o.Unit != "" {
+		unit, what = o.Unit, "its services"
 	}
 	ready := fmt.Sprintf("%d of %d %s", o.Ready, o.Desired, unit)
 	switch {
@@ -614,20 +613,22 @@ func (a *localConsole) observeProjectPlan(ctx context.Context, p environmentPlan
 		st.Headline = pageState{"warn", "The cluster is reachable, but the sandbox runtime could not be read."}
 	case o.Deployment == "none":
 		st.Headline = pageState{"idle", "Not deployed. Nothing from this plan is running."}
+	case o.Deployment == "failed" && st.Running != nil && st.Latest != nil && st.Latest.Revision == 0 && st.Latest.Version == st.Running.Version:
+		st.Headline = pageState{"bad", st.Latest.Description + " " + strings.ToUpper(ready[:1]) + ready[1:] + "."}
 	case o.Deployment == "failed" && st.Running != nil && st.Latest != nil:
 		st.Headline = pageState{"bad", fmt.Sprintf("Update failed at %s. %s is still the running release: %s.", releaseName(*st.Latest), releaseTitle(*st.Running), ready)}
-	case o.Deployment == "failed" && o.ecs != nil:
+	case o.Deployment == "failed" && o.read != nil:
 		st.Headline = pageState{"bad", "Deployment failed: " + st.Latest.Description}
 	case o.Deployment == "failed":
 		st.Headline = pageState{"bad", "Deployment failed: Helm reports a failed release and no earlier one to fall back on."}
 	case o.Deployment == "in-progress":
 		st.Headline = pageState{"wait", "A deployment is in progress."}
 	case !o.Workloads:
-		st.Headline = pageState{"warn", "Deployed, but its services’ " + replicas + " could not be read."}
+		st.Headline = pageState{"warn", "Deployed, but " + what + " could not be read."}
 	case o.Desired == 0:
 		st.Headline = pageState{"idle", "Deployed and scaled to zero."}
-	case o.Ready == o.Desired && o.ecs != nil:
-		st.Headline = pageState{"good", fmt.Sprintf("Running %s: %d of %d tasks.", releaseName(*st.Running), o.Ready, o.Desired)}
+	case o.Ready == o.Desired && o.read != nil:
+		st.Headline = pageState{"good", fmt.Sprintf("Running %s: %s.", releaseName(*st.Running), ready)}
 	case o.Ready == o.Desired:
 		st.Headline = pageState{"good", "Running: " + ready + "."}
 	default:
@@ -648,17 +649,17 @@ func partState(p environmentPlan, part planPart, st pageStatus, own []planWorklo
 	o := st.planObservation
 	notRead := pageState{"idle", "Not checked: the cluster could not be read"}
 	if outlinePlatform(p) != platform.Cluster {
-		// On a container service only the application's services are read,
-		// on Amazon ECS. Nothing else there is shown as running or missing:
-		// the status says what was read once, and a part says only what is
-		// true of it alone.
+		// On a container service only the application's services are
+		// read. Nothing else there is shown as running or missing: the
+		// status says what was read once, and a part says only what is true
+		// of it alone.
 		switch {
 		case part.Supply == "existing" && part.Kind != "":
 			return pageState{"idle", "Not observed: it is outside this plan"}
 		case part.Supply == "blocked":
 			return pageState{"warn", "Cannot run where the stack runs, as asked"}
-		case part.ID == "app" && outlinePlatform(p) == platform.ECS:
-			return ecsPartState(o, own)
+		case part.ID == "app" && o.Unit != "":
+			return servicePartState(containerReads[outlinePlatform(p)], o, own)
 		}
 		return pageState{}
 	}
@@ -851,7 +852,8 @@ func (a *localConsole) recordActivity(p environmentPlan, parts []snapshotPart, s
 			saved = fi.ModTime()
 		}
 	}
-	var lastPlan, lastDeployed *activityEvent
+	// lastSeen is the newest deployment since the release was last removed.
+	var lastPlan, lastDeployed, lastSeen *activityEvent
 	deployments := map[string]bool{}
 	released := false
 	for i, e := range events {
@@ -863,9 +865,9 @@ func (a *localConsole) recordActivity(p environmentPlan, parts []snapshotPart, s
 			if e.Outcome == "deployed" {
 				lastDeployed = &events[i]
 			}
-			released = true
+			released, lastSeen = true, &events[i]
 		case "removal":
-			released = false
+			released, lastSeen = false, nil
 		}
 	}
 	where := ""
@@ -881,24 +883,32 @@ func (a *localConsole) recordActivity(p environmentPlan, parts []snapshotPart, s
 		}
 	}
 	source := "Helm"
-	if outlinePlatform(p) == platform.ECS {
-		source = "Amazon ECS"
+	if cs, ok := containerReads[outlinePlatform(p)]; ok {
+		source = cs.source
 	}
 	// Oldest first, so the record reads in the order things happened.
 	for i := len(st.Revisions) - 1; i >= 0; i-- {
 		r := st.Revisions[i]
 		outcome := helmOutcome(r.Status)
 		// A release record's time is apply's own, kept as written: it
-		// tells apart two deployments of one version.
+		// tells apart two deployments of one version. A record with no
+		// time is new when it differs from the last deployment seen, and
+		// is dated when this machine first saw it.
 		when := at(r.Updated)
-		if r.Revision == 0 && !r.Updated.IsZero() {
+		timeless := r.Revision == 0 && r.Updated.IsZero()
+		if r.Revision == 0 && !timeless {
 			when = r.Updated.UTC()
 		}
-		if outcome == "" || deployments[deploymentKey(r.Revision, r.Version, outcome, when)] {
+		switch {
+		case outcome == "":
+			continue
+		case timeless && lastSeen != nil && lastSeen.Version == r.Version && lastSeen.Outcome == outcome:
+			continue
+		case !timeless && deployments[deploymentKey(r.Revision, r.Version, outcome, when)]:
 			continue
 		}
 		title := map[string]string{"deployed": "Deployed", "failed": "Deployment failed", "in-progress": "Deployment started"}[outcome]
-		if r.Revision > 1 || r.update {
+		if r.Revision > 1 || r.update || r.Revision == 0 && released {
 			title = map[string]string{"deployed": "Updated", "failed": "Update failed", "in-progress": "Update started"}[outcome]
 		}
 		// What this revision changed: the plan as first seen with it, against
@@ -912,7 +922,7 @@ func (a *localConsole) recordActivity(p environmentPlan, parts []snapshotPart, s
 		if outcome == "deployed" {
 			lastDeployed = &add[len(add)-1]
 		}
-		released = true
+		released, lastSeen = true, &add[len(add)-1]
 	}
 	switch {
 	case !released || st.Deployment != "none":
@@ -1157,9 +1167,10 @@ func (a *localConsole) planEvidence(ctx context.Context, p environmentPlan, comp
 	ev := pageEvidence{Events: []evidenceLine{}, Logs: []evidenceLine{}}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	if outlinePlatform(p) == platform.ECS {
-		// Its services log to CloudWatch Logs, and ECS keeps its own events.
-		ev.Unavailable = "Not read: the logs of a stack on Amazon ECS are in Amazon CloudWatch, which this page does not read yet."
+	if cs, ok := containerReads[outlinePlatform(p)]; ok {
+		// Its services log to the cloud's own logging, which keeps their
+		// events too.
+		ev.Unavailable = "Not read: the logs of a stack on " + cs.source + " are in " + cs.monitoring + ", which this page does not read yet."
 		return ev
 	}
 	st, workloads := a.observeProjectPlan(ctx, p)
