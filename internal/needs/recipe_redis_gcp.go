@@ -95,8 +95,8 @@ func init() {
 			} else {
 				parts = append(parts, "one zone")
 			}
-			if days := v.num("backupDays"); days > 0 {
-				parts = append(parts, fmt.Sprintf("backups kept %d days", days))
+			if n := v.num("backupDays"); n > 0 {
+				parts = append(parts, "backups kept "+days(n))
 			} else {
 				parts = append(parts, "no backups")
 			}

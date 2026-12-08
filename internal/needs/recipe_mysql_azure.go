@@ -97,7 +97,7 @@ func init() {
 			} else {
 				parts = append(parts, "one zone")
 			}
-			parts = append(parts, fmt.Sprintf("backups kept %d days", v.num("backupDays")))
+			parts = append(parts, "backups kept "+days(v.num("backupDays")))
 			return strings.Join(parts, ", ")
 		},
 		creates: func(name string) []Resource {

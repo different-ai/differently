@@ -121,6 +121,14 @@ func (v values) str(name string) string { s, _ := v[name].(string); return s }
 func (v values) num(name string) int    { n, _ := v[name].(int); return n }
 func (v values) on(name string) bool    { b, _ := v[name].(bool); return b }
 
+// days is a number of days in words: "1 day", "7 days".
+func days(n int) string {
+	if n == 1 {
+		return "1 day"
+	}
+	return fmt.Sprintf("%d days", n)
+}
+
 var recipes []*recipe
 
 func register(r *recipe) { recipes = append(recipes, r) }

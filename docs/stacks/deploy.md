@@ -1116,6 +1116,17 @@ cannot disagree:
   written in the setup file, not on the page. On Container Apps the
   identity is the stack's managed identity, which every app and job
   carries, and the lines name the environment `existing` gives.
+- The project's **Overview** and **Costs** describe the plan where the
+  stack runs. On ECS the cards are the application, its managed services,
+  the load balancer (one of its own for a public address, or rules on the
+  listener the target names) and Compute, which is the Fargate tasks in
+  the ECS cluster apply creates or the one the target names: no cluster
+  or nodes, and no cluster in **Where it runs**. The managed services are
+  priced as `diff` resolves them; what Fargate, the load balancer, a NAT
+  gateway and CloudWatch Logs cost is named as unpriced, not guessed. On
+  Container Apps the cards say the platform in general words for now. The
+  page does not read a container service yet, so its status says so
+  instead of reading a cluster.
 - The inputs are asked with the description's own words, the optional parts
   are switches, and each Secret key shows where its value comes from. A key
   only you have takes a credential reference. No value is shown, stored or

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/different-ai/differently/internal/manifest"
+	"github.com/different-ai/differently/internal/platform"
 	"github.com/different-ai/differently/pkg/api"
 )
 
@@ -74,7 +75,8 @@ func describeSaved(file string) *environmentPlan {
 		return nil
 	}
 	if m, err := manifest.Load(file); err == nil {
-		p.Outline = outlinePlan(*p, m)
+		_, stack := planRelease(*p)
+		p.Outline = outlinePlan(*p, m, filePlatform(m, stack))
 	}
 	p.Project = planProject(file)
 	return p
@@ -138,10 +140,13 @@ type planObservation struct {
 	Desired int `json:"desired"`
 	// Workloads says the replica counts were read.
 	Workloads bool `json:"workloads"`
-	// Reason says why nothing could be read: no-tools, no-context or
-	// unreachable. SignIn names the cloud to sign in to when that is why.
-	Reason string `json:"reason,omitempty"`
-	SignIn string `json:"signIn,omitempty"`
+	// Reason says why nothing could be read: no-tools, no-context,
+	// unreachable, or platform when the stack runs on a container service,
+	// which this page does not read yet. SignIn names the cloud to sign in
+	// to when that is why; Platform is the container service in words.
+	Reason   string `json:"reason,omitempty"`
+	SignIn   string `json:"signIn,omitempty"`
+	Platform string `json:"platform,omitempty"`
 }
 
 func cloudSignedIn(ctx context.Context, cloud string) bool {
@@ -172,6 +177,11 @@ func observePlan(ctx context.Context, p environmentPlan) planObservation {
 // observePlanDetail is observePlan with each workload it counted.
 func observePlanDetail(ctx context.Context, p environmentPlan) (planObservation, []planWorkload) {
 	o := planObservation{Deployment: "unknown"}
+	if on := outlinePlatform(p); on != platform.Cluster {
+		// No cluster holds it: kubectl and Helm have nothing to say.
+		o.Reason, o.Platform = "platform", on.Title()
+		return o, nil
+	}
 	for _, tool := range []string{"kubectl", "helm"} {
 		if _, err := toolLook(tool); err != nil {
 			o.Reason = "no-tools"

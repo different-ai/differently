@@ -8,6 +8,19 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- The console's project page on ECS. The plan cards and costs describe the
+  stack where the rules run it: the Fargate service in the ECS cluster
+  apply creates or the target names, the load balancer (its own for a
+  public address, or rules on the target's listener) and the managed
+  services, with no cluster, nodes or cluster costs; an installation that
+  runs OpenSandbox keeps a cluster for the sandboxes alone, shown as
+  such. The managed services are priced as `diff` resolves them, and the
+  Fargate tasks, the load balancer, a NAT gateway and CloudWatch Logs are
+  named as unpriced. Where it runs asks for no cluster name, the status
+  says the page does not read ECS yet, and each cloud in the comparison
+  says what would run the plan there. Each container service is one entry
+  of the plan's words, so Container Apps and Cloud Run arrive as entries
+  ([guide](docs/stacks/deploy.md#from-the-local-console)).
 - The local console on ECS. A stack's needs are planned for the platform
   it runs on, as `diff` plans them: on ECS a trial takes the managed
   database and a container is not offered, and `runsOn: ecs` is not
@@ -402,6 +415,12 @@ All notable changes are recorded here. The format follows
   offers nothing, and `diff` says so), says when a change lifts the
   protection, and a refusal to delete says how a person lifts it first.
   Differently still never deletes a database or cache.
+
+### Fixed
+
+- A managed service that keeps one day of backups or old versions says
+  **1 day**, not **1 days**, in `diff`, the console and the rendered
+  Terraform's comments. A trial's database on any cloud keeps one.
 
 ## [0.1.0-rc.6] — release candidate
 

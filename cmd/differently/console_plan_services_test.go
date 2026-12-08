@@ -1,0 +1,263 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/different-ai/differently/internal/manifest"
+	"github.com/different-ai/differently/internal/platform"
+)
+
+// ecsPlanFixture saves an OpenWork plan on AWS for a project and rewrites
+// its setup file the way someone moves it to ECS: the target names its VPC,
+// an ECS cluster and a load balancer listener of theirs, and the stack says
+// runsOn: ecs with a public address. sandboxes keeps the OpenSandbox runtime
+// the plan was saved with, which keeps a cluster in the target for it.
+func ecsPlanFixture(t *testing.T, sandboxes bool) (*localConsole, environmentPlan, func(path string, body any) (int, string)) {
+	t.Helper()
+	isolate(t)
+	t.Setenv(homeEnv, t.TempDir())
+	server := fakeProjectServer(t, "inst_one", "prj_one")
+	a, base := startLocalConsole(t, settings{URL: server.URL, APIKey: "local-test"})
+	c := signedIn(t, a, base)
+	var p environmentPlan
+	req := change{"name": "shop", "preset": "openwork", "destination": "aws", "account": "123456789012", "location": "us-east-1",
+		"adminEmail": "owner@example.test", "database": "managed", "cache": "off", "installation": "inst_one", "projectId": "prj_one"}
+	if code, msg := postStack(t, c, base+"/local/environment/save", req, &p); code != 200 {
+		t.Fatalf("save: %d %s", code, msg)
+	}
+	file, err := os.ReadFile(p.File)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := regexp.MustCompile(`(?m)^(\s+)location: us-east-1$`).ReplaceAllString(string(file), `${1}location: us-east-1
+${1}network:
+${1}  vpc: vpc-0123456789abcdef0
+${1}  privateSubnets: [subnet-0123456789abcdef0, subnet-0123456789abcdef1]
+${1}existing:
+${1}  ecsCluster: shared-apps
+${1}  listener: arn:aws:elasticloadbalancing:us-east-1:123456789012:listener/app/web/50dc6c495c0c9188/f2f7dc8efc522ab2
+${1}  listenerPriorities: 1000-1099`)
+	next = regexp.MustCompile(`(?m)^(\s+)target: (\S+)$`).ReplaceAllString(next, "${1}target: $2\n${1}runsOn: ecs")
+	next = regexp.MustCompile(`(?m)^(\s+)adminEmail: (\S+)$`).ReplaceAllString(next, "${1}adminEmail: $2\n${1}address: shop.example.test")
+	if !sandboxes {
+		next = regexp.MustCompile(`(?m)^runtime:\n(\s+.*\n)+`).ReplaceAllString(next, "")
+	}
+	if err := os.WriteFile(p.File, []byte(next), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manifest.Load(p.File); err != nil {
+		t.Fatalf("the ECS setup file does not load: %v\n%s", err, next)
+	}
+	return a, p, func(path string, body any) (int, string) { return postStack(t, c, base+path, body, nil) }
+}
+
+// On ECS the project page describes the ECS service, the load balancer and
+// the managed services: no cluster, no node and no Kubernetes word. Its
+// costs price the managed services and name what they leave out, and its
+// status says the page does not read ECS rather than guessing.
+func TestProjectPageOnECSDescribesNoCluster(t *testing.T) {
+	a, p, post := ecsPlanFixture(t, false)
+	fakeTools(t, nil, nil)
+	page := a.projectPage(context.Background(), "prj_one")
+	if page.RunsOn == nil || page.RunsOn.Platform != "ecs" || page.RunsOn.Kubernetes {
+		t.Fatalf("runs on = %+v", page.RunsOn)
+	}
+	for id, want := range map[string]struct{ supply, state string }{
+		"app":      {"create", "Release"},
+		"service":  {"existing", "Your ECS cluster"},
+		"balancer": {"existing", "Your load balancer"},
+		"database": {"create", "Managed service"},
+	} {
+		c := pageComponentByID(t, page, id)
+		if c.Supply != want.supply || c.Purpose == "" || c.SupplyText == "" {
+			t.Errorf("%s: %+v", id, c)
+		}
+		// The status says once that the page does not read ECS; a part
+		// on it has no state of its own to show.
+		if c.State != (pageState{}) {
+			t.Errorf("%s has a state on a platform the page does not read: %+v", id, c.State)
+		}
+	}
+	for _, c := range page.Components {
+		if c.ID == "compute" || c.ID == "sandboxes" {
+			t.Errorf("a stack on ECS with no sandboxes has no cluster: %+v", c)
+		}
+	}
+	if s := pageComponentByID(t, page, "service").Notes[0]; !strings.Contains(s, "tasks on AWS Fargate, in your ECS cluster shared-apps") {
+		t.Errorf("compute summary %q", s)
+	}
+	if s := pageComponentByID(t, page, "balancer").Notes[0]; s != "Adds rules for https://shop.example.test to the HTTPS listener of your load balancer web, at priorities 1000–1099. It changes nothing else there." {
+		t.Errorf("load balancer summary %q", s)
+	}
+	said, _ := json.Marshal(page.Components)
+	for _, word := range []string{"Kubernetes", "namespace", "pod", "Helm", "node", "cluster’s", "New cluster", "port forward"} {
+		if strings.Contains(string(said), word) {
+			t.Errorf("the components name %q off a cluster: %s", word, said)
+		}
+	}
+
+	// Costs: the database is priced, Fargate is named as missing, and the
+	// note says what the estimate leaves out.
+	costs := page.Costs
+	if db := pageComponentByID(t, page, "database"); db.Cost.Monthly == "" || db.Cost.Basis == "" {
+		t.Errorf("the managed database is priced as diff resolves it: %+v", db.Cost)
+	}
+	if c := pageComponentByID(t, page, "service"); c.Cost.Missing != "the Fargate tasks" {
+		t.Errorf("compute on Fargate is named as unpriced: %+v", c.Cost)
+	}
+	if c := pageComponentByID(t, page, "balancer"); c.Cost.Included == "" || c.Cost.Missing != "" {
+		t.Errorf("rules on a load balancer of yours add none of its own: %+v", c.Cost)
+	}
+	if strings.Join(costs.Proposed.Missing, ",") != "Compute" {
+		t.Errorf("the total is a subtotal without Compute: %+v", costs.Proposed)
+	}
+	if !strings.Contains(costs.Note, "leaves out the Fargate tasks and CloudWatch Logs") {
+		t.Errorf("the note says what the estimate leaves out: %q", costs.Note)
+	}
+	runsOn := map[string]string{}
+	for _, alt := range costs.Alternatives {
+		runsOn[alt.Cloud] = alt.RunsOn
+		for _, r := range alt.Rows {
+			if alt.Cloud == "aws" && (r.ID == "compute" || r.ID == "service" && r.Proposed.Monthly != "") {
+				t.Errorf("ECS compute is priced like a cluster: %+v", r)
+			}
+		}
+	}
+	// Elsewhere it runs where the rules would put it: that cloud's
+	// container service once this build deploys there, a new cluster before.
+	for cloud, want := range map[string]string{"aws": "On Amazon ECS on AWS Fargate",
+		"gcp": "On a new Google Kubernetes Engine cluster", "azure": "On a new Azure Kubernetes Service cluster"} {
+		if service := platform.Service(cloud); platformBuilt(service) {
+			want = "On " + service.Title()
+		}
+		if runsOn[cloud] != want {
+			t.Errorf("on %s the comparison says %q, want %q", cloud, runsOn[cloud], want)
+		}
+	}
+
+	// Status: no kubectl is asked; the page says why nothing is read.
+	if st := page.Status; st.Deployment != "unknown" || st.Reason != "platform" || st.Headline.Tone != "idle" || !strings.Contains(st.Headline.Text, "Amazon ECS on AWS Fargate") {
+		t.Errorf("status = %+v", st)
+	}
+	if page.Environment.Line != "Planned for AWS · us-east-1" {
+		t.Errorf("line = %q", page.Environment.Line)
+	}
+
+	// The list reads the file alone: runsOn: ecs is enough to describe it there.
+	if saved := describeSaved(p.File); saved == nil || saved.Outline.Platform != platform.ECS {
+		t.Errorf("the saved plan is described on %+v", saved)
+	}
+
+	// Where it runs: there is no cluster to name, so an empty one keeps the
+	// file's cluster block as it was. (The listener's ARN holds the region,
+	// so the move first does without it.)
+	before, _ := os.ReadFile(p.File)
+	before = regexp.MustCompile(`(?m)^\s+(existing|ecsCluster|listener|listenerPriorities):.*\n`).ReplaceAll(before, nil)
+	if err := os.WriteFile(p.File, before, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, msg := post("/local/projects/where", change{"project": "prj_one", "account": "123456789012", "location": "us-west-2", "cluster": ""}); code != 200 {
+		t.Fatalf("move without a cluster: %d %s", code, msg)
+	}
+	after, _ := os.ReadFile(p.File)
+	if !strings.Contains(string(after), "location: us-west-2") || strings.Count(string(after), "name:") != strings.Count(string(before), "name:") {
+		t.Fatalf("the move rewrites the region and nothing else:\n%s\n---\n%s", before, after)
+	}
+	if code, _ := post("/local/projects/where", change{"project": "prj_one", "account": "123456789012", "location": "us-west-2", "cluster": "Not A Name"}); code != 400 {
+		t.Fatalf("a cluster name that is given is still checked, got %d", code)
+	}
+}
+
+// The outline is shaped by its platform: a stack with no address gets no
+// load balancer, one with an address and no listener of the customer's gets
+// its own, a container need is refused off a cluster, and a container service
+// with no entry of its own is said in general words.
+func TestPlanOutlineIsShapedByItsPlatform(t *testing.T) {
+	_, p, _ := ecsPlanFixture(t, false)
+	load := func(edit func(string) string) *manifest.Manifest {
+		t.Helper()
+		b, _ := os.ReadFile(p.File)
+		if err := os.WriteFile(p.File, []byte(edit(string(b))), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		m, err := manifest.Load(p.File)
+		if err != nil {
+			t.Fatalf("%v\n%s", err, edit(string(b)))
+		}
+		return m
+	}
+	part := func(o *planOutline, id string) planPart {
+		t.Helper()
+		for _, part := range o.Parts {
+			if part.ID == id {
+				return part
+			}
+		}
+		t.Fatalf("no %s part: %+v", id, o.Parts)
+		return planPart{}
+	}
+
+	// Its own load balancer, and the ECS cluster apply creates.
+	m := load(func(s string) string {
+		s = regexp.MustCompile(`(?m)^\s+(ecsCluster|listener|listenerPriorities): .*\n`).ReplaceAllString(s, "")
+		return regexp.MustCompile(`(?m)^\s+existing:\n`).ReplaceAllString(s, "")
+	})
+	o := outlinePlan(p, m, platform.ECS)
+	if b := part(o, "balancer"); b.Supply != "create" || !b.Billable || !strings.Contains(b.Summary, "https://shop.example.test") {
+		t.Errorf("own load balancer = %+v", b)
+	}
+	if c := part(o, "service"); c.Supply != "create" || !strings.Contains(c.Summary, "the ECS cluster "+m.Installation+"-"+p.Target+", which apply creates") {
+		t.Errorf("compute = %+v", c)
+	}
+	if !strings.Contains(strings.Join(o.Details, " "), "Secrets Manager secret differently/"+m.Installation+"/"+p.Target+"/openwork") || strings.Contains(strings.Join(o.Details, " "), "Kubernetes") {
+		t.Errorf("details say where the stack's credentials are kept on ECS: %v", o.Details)
+	}
+
+	// No address: no load balancer.
+	m = load(func(s string) string { return regexp.MustCompile(`(?m)^\s+address: .*\n`).ReplaceAllString(s, "") })
+	if b := part(outlinePlan(p, m, platform.ECS), "balancer"); !b.Off || b.Billable {
+		t.Errorf("no address, no load balancer: %+v", b)
+	}
+
+	// A container database cannot run beside the application on ECS.
+	m = load(func(s string) string {
+		return regexp.MustCompile(`(?m)^(\s+)database:\n(\s+)provider: managed`).ReplaceAllString(s, "${1}database:\n${2}provider: container")
+	})
+	if db := part(outlinePlan(p, m, platform.ECS), "database"); db.Supply != "blocked" || db.Billable || !strings.Contains(db.Summary, "only on a cluster") {
+		t.Errorf("a container database on ECS = %+v", db)
+	}
+	// The same on a cluster runs there.
+	if db := part(outlinePlan(p, m, platform.Cluster), "database"); db.Supply != "shared" {
+		t.Errorf("a container database on a cluster = %+v", db)
+	}
+
+	// A container service with no entry yet is said in general words.
+	generic := genericServicePlan(platform.CloudRun).compute("inst", "web", manifest.Target{Cloud: "gcp"})
+	if generic.State != "Google Cloud Run" || !strings.Contains(generic.Summary, "Google Cloud’s managed container service") || strings.Contains(generic.Summary, "cluster") {
+		t.Errorf("generic compute = %+v", generic)
+	}
+}
+
+// A stack on ECS in an installation that runs OpenSandbox keeps the
+// target's cluster for the sandboxes alone: the page shows both, and prices
+// the cluster as before.
+func TestProjectPageOnECSKeepsTheSandboxCluster(t *testing.T) {
+	a, _, _ := ecsPlanFixture(t, true)
+	fakeTools(t, nil, nil)
+	page := a.projectPage(context.Background(), "prj_one")
+	service, cluster, sandboxes := pageComponentByID(t, page, "service"), pageComponentByID(t, page, "compute"), pageComponentByID(t, page, "sandboxes")
+	if service.Title != "Compute" || cluster.Title != "Sandbox cluster" || cluster.Cost.Monthly == "" || !strings.Contains(cluster.Notes[1], "Only the sandbox runtime runs on these nodes") {
+		t.Errorf("service %+v\ncluster %+v", service, cluster)
+	}
+	if !strings.Contains(strings.Join(sandboxes.Notes, " "), "The application runs on Amazon ECS on AWS Fargate, apart from them.") || sandboxes.Cost.Included == "" {
+		t.Errorf("sandboxes %+v", sandboxes)
+	}
+	if app := pageComponentByID(t, page, "app"); strings.Contains(strings.Join(app.Notes, " "), "cluster") {
+		t.Errorf("the application on ECS names a cluster: %+v", app.Notes)
+	}
+}
