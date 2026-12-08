@@ -90,8 +90,9 @@ type Input struct {
 	// BackupDays is how many days the volume's daily backups are kept:
 	// nil is the default, 7, and 0 keeps none.
 	BackupDays *int
-	// Reversible says the chart's migration can be undone: only then does
-	// the deployment circuit breaker roll a failed deployment back.
+	// Reversible says going back is safe: the chart has no migration, or
+	// says its migration can be undone. Only then does the deployment
+	// circuit breaker roll a failed deployment back.
 	Reversible bool
 	// Images are the images the chart renders, by tag, with the image by
 	// digest each resolved to. An image not here is deployed as rendered.

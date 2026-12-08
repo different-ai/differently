@@ -123,9 +123,11 @@ type ecsRelease struct {
 	// Values are the setup file's values the version was given, flattened.
 	Values map[string]string `json:"values,omitempty"`
 	// Serving is the task definition each service and schedule runs, by
-	// key, and Previous what they ran before the last update.
-	Serving  map[string]string `json:"serving,omitempty"`
-	Previous map[string]string `json:"previous,omitempty"`
+	// key, and Previous what they ran before the last update, which was
+	// chart version PreviousVersion.
+	Serving         map[string]string `json:"serving,omitempty"`
+	Previous        map[string]string `json:"previous,omitempty"`
+	PreviousVersion string            `json:"previousVersion,omitempty"`
 	// Services are the ECS services' names, by key.
 	Services map[string]string `json:"services,omitempty"`
 	// Config is the services' configuration as it was applied, which holds
@@ -385,11 +387,7 @@ func (w *stackWork) ecsInput(form *chart.Portable, n ecs.Network, base ecsBase, 
 			in.Secrets[s.Name] = append(in.Secrets[s.Name], k.Key)
 		}
 	}
-	if w.desc != nil {
-		if m := w.desc.Update.Migration; m != nil && m.Reversible != nil {
-			in.Reversible = *m.Reversible
-		}
-	}
+	in.Reversible = reversible(w.desc)
 	if st := w.stack.Storage; st != nil {
 		in.BackupDays = st.BackupDays
 	}
@@ -969,9 +967,12 @@ func (ecsPlatform) Apply(ctx context.Context, w *stackWork) error {
 			}
 			r := ecsRelease{Version: w.chartVersion, Attempt: w.chartVersion, Status: "deployed", Source: source, Values: values,
 				Serving: serving, Services: names, Previous: current, Config: string(files[tfrun.MainFile])}
+			if last != nil {
+				r.PreviousVersion = last.Version
+			}
 			if last != nil && last.Version == w.chartVersion && last.Previous != nil {
 				// A change at the same version keeps the version before it.
-				r.Previous = last.Previous
+				r.Previous, r.PreviousVersion = last.Previous, last.PreviousVersion
 			}
 			if err := pl.record(ctx, w.name, r); err != nil {
 				return err
@@ -1045,7 +1046,7 @@ func keep(current map[string]string, t *ecs.Translation) map[string]string {
 func (w *stackWork) ecsFailed(ctx context.Context, last *ecsRelease, values map[string]string) {
 	r := ecsRelease{Attempt: w.chartVersion, Status: "failed", Values: values}
 	if last != nil {
-		r.Version, r.Source, r.Values, r.Serving, r.Previous, r.Services, r.Config = last.Version, last.Source, last.Values, last.Serving, last.Previous, last.Services, last.Config
+		r.Version, r.Source, r.Values, r.Serving, r.Previous, r.PreviousVersion, r.Services, r.Config = last.Version, last.Source, last.Values, last.Serving, last.Previous, last.PreviousVersion, last.Services, last.Config
 	}
 	if err := w.at.ECS.record(ctx, w.name, r); err != nil {
 		fmt.Fprintf(stackProgress, "  %v\n", err)
@@ -1388,8 +1389,12 @@ func (ecsPlatform) Rollback(ctx context.Context, at stackPlace) error {
 	if err := pl.waitForServices(ctx, services, r.Previous); err != nil {
 		return err
 	}
+	// The chart version that ran those task definitions is installed again.
 	r.Serving, r.Previous = r.Previous, nil
-	r.Status = "deployed"
+	if r.PreviousVersion != "" {
+		r.Version = r.PreviousVersion
+	}
+	r.Attempt, r.PreviousVersion, r.Status = r.Version, "", "deployed"
 	return pl.record(ctx, at.Stack, *r)
 }
 

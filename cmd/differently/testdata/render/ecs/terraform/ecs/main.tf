@@ -360,7 +360,7 @@ resource "aws_ecs_service" "notes-web" {
     assign_public_ip = false
   }
   # A deployment that does not become healthy stops. It goes back to the version
-  # before it only when the chart says its migration can be undone, and this one's cannot.
+  # before it only when the chart has no migration or says it can be undone, and this one's cannot.
   deployment_circuit_breaker {
     enable   = true
     rollback = false

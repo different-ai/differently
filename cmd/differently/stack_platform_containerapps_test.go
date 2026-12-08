@@ -639,7 +639,7 @@ func TestContainerAppsRollbackOnlyWhenReversible(t *testing.T) {
 	if err := caRolloutOf(t, f, c.record(t, f), "0.5.0").steps().run(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if err := (containerAppsPlatform{}).Rollback(t.Context(), at); err == nil || !strings.Contains(err.Error(), "cannot be undone") {
+	if err := (containerAppsPlatform{}).Rollback(t.Context(), at); err == nil || !strings.Contains(err.Error(), "does not say the migration of check can be undone") {
 		t.Errorf("rollback over a migration that cannot be undone: %v", err)
 	}
 	rec := c.record(t, f)
@@ -959,7 +959,8 @@ func TestContainerAppsDiffAndApplyTheNotesChart(t *testing.T) {
 	}
 	_, f := caPlace(t, c)
 	f.req.Stack = "notes"
-	if rec := c.record(t, f); rec == nil || rec.Version != "1.4.2" || rec.Status != "deployed" || rec.Apps["notes-web"].Revision != "notes-web--1" {
+	// The notes chart says its migration cannot be undone.
+	if rec := c.record(t, f); rec == nil || rec.Version != "1.4.2" || rec.Status != "deployed" || rec.Apps["notes-web"].Revision != "notes-web--1" || rec.Reversible {
 		t.Errorf("record: %+v", rec)
 	}
 
@@ -972,6 +973,63 @@ func TestContainerAppsDiffAndApplyTheNotesChart(t *testing.T) {
 	out = mustCLI(t, "diff", "-f", file)
 	if !strings.Contains(out, "~ stack/notes") || !strings.Contains(out, "host notes.acme.com: its DNS records are there; apply adds it to app notes-web with a managed certificate") {
 		t.Errorf("diff once the records are there:\n%s", out)
+	}
+}
+
+// A chart with no migration (it has no database) can always go back, as
+// every platform reads it (reversible): the record Apply writes says so,
+// and Rollback brings the earlier revisions back.
+func TestContainerAppsGoesBackWhenTheChartHasNoMigration(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	c := newCAFake(t)
+	c.helm = execTool
+	oldRunner, oldSubnet, oldResolver := toolRunner, caSubnetOf, caResolver
+	toolRunner, caResolver = c, noDNS{}
+	caSubnetOf = func(context.Context, infraTarget, string) (string, error) {
+		return "/subscriptions/sub-1/resourceGroups/acme-prod/providers/Microsoft.Network/virtualNetworks/differently/subnets/container-apps", nil
+	}
+	t.Cleanup(func() { toolRunner, caSubnetOf, caResolver = oldRunner, oldSubnet, oldResolver })
+	stack := func(dir string) string {
+		return setup(t, "version: 2\ninstallation: acme\ntargets:\n  prod: {cloud: azure, account: sub-1, location: westeurope, resourceGroup: acme-prod}\n"+
+			"stacks:\n  notes:\n    target: prod\n    runsOn: container-apps\n    release: "+dir+"\n    profile: production\n    inputs: {address: notes.acme.com}\n")
+	}
+	mustCLI(t, "apply", "-f", stack(statelessNotesChart(t, notesChart(t), "")))
+	at, f := caPlace(t, c)
+	at.Stack, f.req.Stack = "notes", "notes"
+	if rec := c.record(t, f); rec == nil || rec.Version != "1.4.2" || !rec.Reversible {
+		t.Fatalf("a chart with no migration can go back: %+v", rec)
+	}
+
+	// 1.5.0 changes what the web app runs, so it gets a new revision.
+	newer := statelessNotesChart(t, newerNotes(t, "1.5.0", ""), "")
+	web := filepath.Join(newer, "templates", "web.yaml")
+	b, err := os.ReadFile(web)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := "              value: {{ .Values.publicUrl | quote }}\n"
+	if !strings.Contains(string(b), line) {
+		t.Fatalf("web.yaml has no %q", line)
+	}
+	if err := os.WriteFile(web, []byte(strings.Replace(string(b), line, line+"            - name: NOTES_FEATURES\n              value: \"search\"\n", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustCLI(t, "apply", "-f", stack(newer))
+	if rec := c.record(t, f); rec.Version != "1.5.0" || rec.Previous != "1.4.2" || !rec.Reversible || rec.Apps["notes-web"].Previous != "notes-web--1" {
+		t.Fatalf("the record after the update: %+v", rec)
+	}
+	c.ran = nil
+	if err := (containerAppsPlatform{}).Rollback(t.Context(), at); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(c.ran, func(l string) bool {
+		return strings.HasPrefix(l, "az containerapp ingress traffic set --name notes-web --resource-group acme-prod --revision-weight notes-web--1=100")
+	}) {
+		t.Errorf("the rollback did not send the traffic back to notes-web--1:\n%s", strings.Join(c.ran, "\n"))
+	}
+	if rec := c.record(t, f); rec.Version != "1.4.2" || rec.Apps["notes-web"].Revision != "notes-web--1" {
+		t.Errorf("the record after the rollback: %+v", rec)
 	}
 }
 

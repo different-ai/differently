@@ -1409,13 +1409,14 @@ kept 30 days.
 
 **Going back.** A service whose new version does not become healthy is
 stopped by ECS's circuit breaker, which also rolls it back on its own when
-the chart says its migration can be undone (`update.migration.reversible:
-true`). Otherwise ECS stops the new deployment while the tasks of the
+the chart has no migration or says its migration can be undone
+(`update.migration.reversible: true`). Otherwise ECS stops the new deployment while the tasks of the
 version before keep serving, and apply reports it. When `differently
 update` watches a new version stop being ready and its migration can be
 undone, it puts each service and schedule back on the task definition it
-ran before. That works from any machine that can read the target's state
-bucket, because the record there holds the configuration to apply again.
+ran before, and its record says the version before is installed again.
+That works from any machine that can read the target's state bucket,
+because the record there holds the configuration to apply again.
 
 **Removing.** No command removes a stack yet ([what is not built](#what-is-not-built)).
 The ECS platform's remove, which that command will run, takes away the

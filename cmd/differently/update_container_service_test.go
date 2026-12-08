@@ -1,10 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -13,8 +16,10 @@ import (
 	"github.com/different-ai/differently/internal/platform"
 )
 
-// fakeStateBucket answers aws s3 cp for objects in a target's state bucket,
-// in memory, and hands every other command to the fake it wraps.
+// fakeStateBucket answers the commands that read and write objects in a
+// target's state bucket on each cloud (aws s3 cp, gcloud storage cat and
+// cp, az storage blob download and upload), in memory, and hands every
+// other command to the fake it wraps.
 type fakeStateBucket struct{ objects map[string]string }
 
 func withFakeStateBucket(t *testing.T) *fakeStateBucket {
@@ -22,44 +27,113 @@ func withFakeStateBucket(t *testing.T) *fakeStateBucket {
 	b := &fakeStateBucket{objects: map[string]string{}}
 	prev := toolRun
 	t.Cleanup(func() { toolRun = prev })
-	toolRun = func(ctx context.Context, name string, args ...string) (string, error) {
-		if name != "aws" || len(args) < 4 || args[0] != "s3" || args[1] != "cp" {
-			return prev(ctx, name, args...)
+	flag := func(args []string, name string) string {
+		if i := slices.Index(args, name); i >= 0 && i+1 < len(args) {
+			return args[i+1]
 		}
-		src, dst := args[2], args[3]
+		return ""
+	}
+	get := func(at, missing string) (string, error) {
+		v, ok := b.objects[at]
+		if !ok {
+			return "", errors.New(missing)
+		}
+		return v, nil
+	}
+	put := func(at, file string) (string, error) {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return "", err
+		}
+		b.objects[at] = string(data)
+		return "", nil
+	}
+	toolRun = func(ctx context.Context, name string, args ...string) (string, error) {
 		switch {
-		case strings.HasPrefix(src, "s3://") && dst == "-":
-			v, ok := b.objects[src]
-			if !ok {
-				return "", errors.New("fatal error: An error occurred (404) when calling the HeadObject operation: Not Found")
+		case name == "aws" && len(args) >= 4 && args[0] == "s3" && args[1] == "cp" && strings.HasPrefix(args[2], "s3://") && args[3] == "-":
+			return get(args[2], "fatal error: An error occurred (404) when calling the HeadObject operation: Not Found")
+		case name == "aws" && len(args) >= 4 && args[0] == "s3" && args[1] == "cp" && strings.HasPrefix(args[3], "s3://"):
+			return put(args[3], args[2])
+		case name == "gcloud" && len(args) >= 3 && args[0] == "storage" && args[1] == "cat":
+			return get(args[2], "ERROR: (gcloud.storage.cat) The following URLs matched no objects or files: "+args[2])
+		case name == "gcloud" && len(args) >= 4 && args[0] == "storage" && args[1] == "cp" && strings.HasPrefix(args[3], "gs://"):
+			return put(args[3], args[2])
+		case name == "az" && len(args) >= 3 && args[0] == "storage" && args[1] == "blob" && (args[2] == "download" || args[2] == "upload"):
+			at := "azure://" + flag(args, "--account-name") + "/" + flag(args, "--container-name") + "/" + flag(args, "--name")
+			if args[2] == "upload" {
+				return put(at, flag(args, "--file"))
 			}
-			return v, nil
-		case strings.HasPrefix(dst, "s3://"):
-			data, err := os.ReadFile(src)
+			v, err := get(at, "ERROR: The specified blob does not exist. ErrorCode:BlobNotFound")
 			if err != nil {
 				return "", err
 			}
-			b.objects[dst] = string(data)
-			return "", nil
+			return "", os.WriteFile(flag(args, "--file"), []byte(v), 0o600)
 		}
-		return "", errors.New("fake: no answer for aws " + strings.Join(args, " "))
+		return prev(ctx, name, args...)
 	}
 	return b
 }
 
 const ecsUpdateRecord = "s3://differently-acme-prod-123456789012-state/stacks/notes/updates.json"
 
+// record is the stack's update record, wherever its target keeps it.
 func (b *fakeStateBucket) record(t *testing.T) updateStore {
 	t.Helper()
-	raw, ok := b.objects[ecsUpdateRecord]
-	if !ok {
-		t.Fatalf("no update record in the state bucket: %v", b.objects)
+	var found []string
+	for at := range b.objects {
+		if strings.HasSuffix(at, "/stacks/notes/updates.json") {
+			found = append(found, at)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("want one update record in the state bucket, found %v: %v", found, b.objects)
 	}
 	var st updateStore
-	if err := json.Unmarshal([]byte(raw), &st); err != nil {
+	if err := json.Unmarshal([]byte(b.objects[found[0]]), &st); err != nil {
 		t.Fatal(err)
 	}
 	return st
+}
+
+// statelessNotes edits the notes chart into one with no database: no need,
+// no key that reads one, no migration Job and no bundled MySQL. migration
+// takes the place of the description's update.migration: "" for none,
+// which is what a chart with no database states.
+func statelessNotes(migration string) func(name string, b []byte) []byte {
+	return func(name string, b []byte) []byte {
+		switch filepath.ToSlash(name) {
+		case "templates/migrate.yaml", "templates/mysql.yaml":
+			return nil
+		case "templates/_helpers.tpl":
+			return bytes.Replace(b, []byte(`list "DATABASE_URL" "SESSION_SECRET"`), []byte(`list "SESSION_SECRET"`), 1)
+		case "templates/secret.yaml":
+			return regexp.MustCompile(`(?m)^  DATABASE_URL: .*\n`).ReplaceAll(b, nil)
+		case "stack.yaml":
+			s := strings.Replace(string(b), "    DATABASE_URL: {need: database}\n", "", 1)
+			s = regexp.MustCompile(`(?s)\nneeds:\n  database:\n.*?bundled: \{value: mysql\.enabled\}\n`).ReplaceAllString(s, "\n")
+			s = regexp.MustCompile(`(?s)  migration:\n.*?reversible: false\n`).ReplaceAllString(s, migration)
+			return []byte(s)
+		}
+		return b
+	}
+}
+
+// statelessNotesChart edits the notes chart in dir, a copy, as
+// statelessNotes does, and returns dir.
+func statelessNotesChart(t *testing.T, dir, migration string) string {
+	t.Helper()
+	edit := statelessNotes(migration)
+	for _, name := range []string{"stack.yaml", "templates/migrate.yaml", "templates/mysql.yaml", "templates/_helpers.tpl", "templates/secret.yaml"} {
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, edit(name, b), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
 }
 
 // ecsRangedStack is notes on ECS with a version range.
@@ -94,6 +168,9 @@ func TestUpdateAStackOnAContainerService(t *testing.T) {
 	out = mustCLI(t, "apply", "-f", file)
 	if st := ecs.stacks["notes"]; st == nil || st.version != "1.4.2" || !strings.Contains(out, "^1.4.0 resolves to 1.4.2, the newest it allows, from the signed feed") {
 		t.Fatalf("first apply installs the newest in range on ECS:\n%s", out)
+	}
+	if _, ok := bucket.objects[ecsUpdateRecord]; !ok {
+		t.Fatalf("no record at %s: %v", ecsUpdateRecord, bucket.objects)
 	}
 	if st := bucket.record(t); st.Last == nil || st.Last.Result != "applied" || len(st.Asks) == 0 {
 		t.Fatalf("apply records what it deployed beside the stack's state: %+v", st)
@@ -222,5 +299,91 @@ func TestUpdatesOnATargetWithoutACluster(t *testing.T) {
 	out, _, _ = runCLI(t, "", "diff", "-f", setup(t, ecsRangedStack("^1.4.0", "    egress: {scope: namespace, allow: []}\n")))
 	if !strings.Contains(out, "runs on: cluster (rule 3: this stack can only run on Kubernetes: its egress is kept by a NetworkPolicy, which only a cluster has)") {
 		t.Errorf("egress:\n%s", out)
+	}
+}
+
+// On each container service an update that does not stay healthy is
+// rolled back when the chart has no migration (it has no database), the
+// same rule as on a cluster (reversible), and left in place when its
+// migration cannot be undone; either way the version is held, in the
+// record each target keeps in its own state bucket.
+func TestAnUnhealthyUpdateOnEachContainerService(t *testing.T) {
+	needHelm(t)
+	for _, c := range []struct {
+		on              platform.Name
+		target, address string
+	}{
+		{platform.ECS, `{cloud: aws, account: "123456789012", location: eu-west-1}`, ecsUpdateRecord},
+		{platform.CloudRun, `{cloud: gcp, account: acme-prod, location: europe-west1}`, "gs://differently-acme-prod-acme-prod-state/stacks/notes/updates.json"},
+		{platform.ContainerApps, `{cloud: azure, account: sub-1, location: westeurope, resourceGroup: acme-prod}`, ""},
+	} {
+		t.Run(string(c.on), func(t *testing.T) {
+			t.Setenv("DIFFERENTLY_HOME", t.TempDir())
+			f := newFakeCluster(t, "differently-prod")
+			f.cloud = awsCloud(false)
+			fake := newFakePlatform(c.on)
+			withPlatform(t, fake)
+			p := newPublisher(t, f, testRef)
+			release := func(version, migration string) {
+				t.Helper()
+				archive, err := packageChart("../../examples/stacks/notes", version, statelessNotes(migration))
+				if err != nil {
+					t.Fatal(err)
+				}
+				p.release(version, archive)
+			}
+			release("1.4.2", "")
+			bucket := withFakeStateBucket(t)
+			file := setup(t, "version: 2\ninstallation: acme\ntargets:\n  prod: "+c.target+"\n"+
+				"stacks:\n  notes:\n    target: prod\n    runsOn: "+string(c.on)+"\n    release: "+testRef+"\n    version: \"^1.4.0\"\n"+evaluation+
+				p.updatesBlock("      runner: external\n      watch: 1m\n"))
+			mustCLI(t, "apply", "-f", file)
+			if st := fake.stacks["notes"]; st == nil || st.version != "1.4.2" {
+				t.Fatalf("apply did not install 1.4.2 on %s", c.on)
+			}
+			if c.address != "" {
+				if _, ok := bucket.objects[c.address]; !ok {
+					t.Fatalf("no record at %s: %v", c.address, bucket.objects)
+				}
+			}
+
+			// The services stop being ready once a bad version runs.
+			bad := map[string]bool{}
+			oldSleep := watchSleep
+			t.Cleanup(func() { watchSleep = oldSleep })
+			watchSleep = func(ctx context.Context, d time.Duration) error {
+				if s := fake.stacks["notes"]; s != nil && bad[s.version] {
+					for _, svc := range s.services {
+						s.down[svc] = true
+					}
+				}
+				return oldSleep(ctx, d)
+			}
+			healthy := func() {
+				for svc := range fake.stacks["notes"].down {
+					delete(fake.stacks["notes"].down, svc)
+				}
+			}
+
+			// No migration: going back is safe, so it goes back.
+			release("1.5.0", "")
+			bad["1.5.0"] = true
+			out, _, err := runCLI(t, "", "update", "-f", file)
+			st := bucket.record(t)
+			if err == nil || fake.stacks["notes"].version != "1.4.2" || st.Last == nil || st.Last.Result != "rolled-back" || !slices.Contains(st.Held, "1.5.0") {
+				t.Fatalf("a chart with no migration that does not stay healthy is rolled back and held: at %s, %v, record %+v\n%s", fake.stacks["notes"].version, err, st, out)
+			}
+			healthy()
+
+			// A migration that cannot be undone: the new version stays.
+			release("1.5.1", "  migration: {rolling: true, reversible: false}\n")
+			bad["1.5.1"] = true
+			out, _, err = runCLI(t, "", "update", "-f", file)
+			st = bucket.record(t)
+			if err == nil || fake.stacks["notes"].version != "1.5.1" || st.Last == nil || st.Last.Result != "failed" || !slices.Contains(st.Held, "1.5.1") ||
+				!strings.Contains(err.Error()+out, "cannot be undone") {
+				t.Fatalf("a chart whose migration cannot be undone stays and is held: at %s, %v, record %+v\n%s", fake.stacks["notes"].version, err, st, out)
+			}
+		})
 	}
 }

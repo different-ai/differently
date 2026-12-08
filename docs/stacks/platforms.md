@@ -419,9 +419,10 @@ fallback. For a platform's pull request:
   breaker. Cloud Run and Container Apps keep sending traffic to the previous
   revision until the new one is ready. Going back to the previous version
   follows the rule the updater already has on a cluster: only when the
-  chart says its migration can be undone, because otherwise the old code
-  would run on a changed database. So the circuit breaker's own rollback
-  is on only for such charts. OpenWork's ECS module turns it off for its
+  chart has no migration or says its migration can be undone, because
+  otherwise the old code would run on a changed database. So the circuit
+  breaker's own rollback is on only for such charts, and every platform
+  reads the chart the same way. OpenWork's ECS module turns it off for its
   API for the same reason.
 - **Status** for `differently console`'s Health tab comes from the
   platform: ECS service events and running counts, Cloud Run revision
@@ -525,7 +526,8 @@ in-cluster runner's name changes to fit both.
 with `differently update`, or by `differently update --due` with
 `updates.runner: external`, through the same steps as on a cluster: the
 signed feed, the window, the platform's own rollout, the health watch, and
-the platform's rollback when the chart says its migration can be undone.
+the platform's rollback when the chart has no migration or says its
+migration can be undone.
 Its update record is kept beside the stack's state in the target's bucket,
 `stacks/<stack>/updates.json`, where `apply` writes it too, read and written
 with the cloud's CLI as whoever runs the command. The rollout of a release
@@ -857,9 +859,10 @@ Building ECS on Fargate (`internal/platform/ecs` for the Terraform,
   wait for every service. A managed bucket's old access keys are deleted
   only after that wait and the record, so no task holds a deleted key.
 - **Rollback**: the circuit breaker is on for every service, and rolls
-  back on its own only when the chart says its migration can be undone.
-  `Rollback` puts each service and schedule back on the task definition
-  the record says it ran before.
+  back on its own only when the chart has no migration or says its
+  migration can be undone. `Rollback` puts each service and schedule back
+  on the task definition the record says it ran before, and the record's
+  version goes back to the chart version that ran them.
 - **Autoscaling**: a HorizontalPodAutoscaler becomes Application Auto
   Scaling on the service, with its minimum, its maximum and target
   tracking on the service's average CPU. One that allows 0 replicas keeps
@@ -940,8 +943,9 @@ Building the Container Apps platform settled these:
   failed.
 - **Rollback** is `az containerapp revision activate` of each app's
   previous revision, the traffic set back to it and the current one
-  deactivated, only when the chart says its migration can be undone and
-  every previous revision is still there. Terraform is not run.
+  deactivated, only when the chart has no migration or says its migration
+  can be undone, and every previous revision is still there. Terraform is
+  not run.
 - **The migration** is started with `az containerapp job start` and read
   with `az containerapp job execution show` until it ends, for 65 minutes
   at most; the job's own timeout is an hour, as on ECS and Cloud Run.
