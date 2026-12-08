@@ -791,6 +791,11 @@ func appendActivity(file string, events []activityEvent) {
 	}
 }
 
+// partOff says a part of a plan is one the plan leaves out.
+func partOff(part snapshotPart) bool {
+	return part.State == "Off" || part.State == "Not in this plan"
+}
+
 func planChanges(before, after []snapshotPart) []activityChange {
 	var out []activityChange
 	old := map[string]snapshotPart{}
@@ -803,6 +808,10 @@ func planChanges(before, after []snapshotPart) []activityChange {
 		if had && was.State == part.State && was.Cost.Monthly == part.Cost.Monthly {
 			continue
 		}
+		// A part the plan never had and still leaves out changed nothing.
+		if !had && partOff(part) {
+			continue
+		}
 		c := activityChange{Title: part.Title, From: was.State, To: part.State, MonthlyFrom: was.Cost.Monthly, MonthlyTo: part.Cost.Monthly}
 		if !had {
 			c.From = "Not in the plan"
@@ -813,7 +822,7 @@ func planChanges(before, after []snapshotPart) []activityChange {
 		out = append(out, c)
 	}
 	for _, part := range before {
-		if was, gone := old[part.ID]; gone {
+		if was, gone := old[part.ID]; gone && !partOff(was) {
 			a, _ := strconv.ParseFloat(was.Cost.Monthly, 64)
 			out = append(out, activityChange{Title: was.Title, From: was.State, To: "Removed from the plan", MonthlyFrom: was.Cost.Monthly, Delta: signed(-a)})
 		}
@@ -1088,7 +1097,7 @@ func (a *localConsole) projectPage(ctx context.Context, project string) projectP
 			}
 			for j := range costs.Rows {
 				row := &costs.Rows[j]
-				if old, ok := was[row.ID]; ok && old.State != "Off" && old.State != "Not in this plan" {
+				if old, ok := was[row.ID]; ok && !partOff(old) {
 					cost := old.Cost
 					row.Deployed = &cost
 					a, _ := strconv.ParseFloat(old.Cost.Monthly, 64)

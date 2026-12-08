@@ -179,7 +179,8 @@ type caRecord struct {
 	Previous string `json:"previous,omitempty"`
 	Chart    string `json:"chart"`
 	Source   string `json:"source,omitempty"`
-	// Reversible says the chart says its migration can be undone.
+	// Reversible says going back is safe: the chart has no migration, or
+	// says its migration can be undone.
 	Reversible bool              `json:"reversible,omitempty"`
 	Values     map[string]string `json:"values,omitempty"`
 	// Made are the keys Differently generated in each Secret; Notes what a
@@ -957,9 +958,7 @@ func (p containerAppsPlatform) Apply(ctx context.Context, w *stackWork) error {
 	if strings.HasPrefix(w.stack.Release, "oci://") {
 		next.Source = w.stack.Release
 	}
-	if m := w.desc.Update.Migration; m != nil && m.Reversible != nil {
-		next.Reversible = *m.Reversible
-	}
+	next.Reversible = reversible(w.desc)
 	if rec != nil {
 		next.Previous = rec.Version
 		if rec.Version == w.chartVersion {
@@ -1505,7 +1504,7 @@ func (containerAppsPlatform) Rollback(ctx context.Context, at stackPlace) error 
 		return fmt.Errorf("%s has no earlier version on Container Apps to go back to", at.Stack)
 	}
 	if !rec.Reversible {
-		return fmt.Errorf("the chart says the migration of %s cannot be undone, so its earlier version would run on a database the newer one changed. Going back means restoring a backup taken before the update, which a person decides", at.Stack)
+		return fmt.Errorf("the chart does not say the migration of %s can be undone, so its earlier version would run on a database the newer one changed. Going back means restoring a backup taken before the update, which a person decides", at.Stack)
 	}
 	for _, name := range sortedKeysOf(rec.Apps) {
 		if rec.Apps[name].Previous == "" {

@@ -19,6 +19,7 @@ import (
 
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/manifest"
+	"github.com/different-ai/differently/internal/platform"
 	"github.com/different-ai/differently/internal/updates"
 )
 
@@ -255,14 +256,17 @@ func resolveStackRange(ctx context.Context, m *manifest.Manifest, name string, s
 	if err != nil {
 		return "", "", "", err
 	}
-	kube, ns := at.Kube, at.Namespace
 	installed := ""
 	if rel, err := p.Installed(ctx, at, ""); err != nil {
 		return "", "", "", err
 	} else if rel != nil {
 		installed = rel.version
 	}
-	st, err := readUpdateStore(ctx, kube, ns, name)
+	rec, err := updateRecordAt(m, at)
+	if err != nil {
+		return "", "", "", err
+	}
+	st, err := rec.read(ctx)
 	if err != nil {
 		return "", "", "", err
 	}
@@ -272,17 +276,7 @@ func resolveStackRange(ctx context.Context, m *manifest.Manifest, name string, s
 	source := "the signed feed"
 	switch {
 	case feed != nil:
-		channel := ""
-		if s.Updates != nil {
-			channel = s.Updates.Channel
-		}
-		for _, rel := range feed.Releases {
-			v := strings.TrimPrefix(rel.Version, "v")
-			digests[v] = rel.Digest
-			if c := rel.ChannelOf(); !rel.Yanked && (c == updates.Stable || c == channel) {
-				available = append(available, v)
-			}
-		}
+		available, digests = feedVersions(feed, s)
 	case feedErr != nil && installed != "" && r.Contains(installed):
 		// The feed could not be read; what is installed stays.
 		return installed, "", fmt.Sprintf("version: %s is %s (installed); the update feed could not be read: %v", r, installed, feedErr), nil
@@ -315,6 +309,72 @@ func resolveStackRange(ctx context.Context, m *manifest.Manifest, name string, s
 		return "", "", "", fmt.Errorf("version: no version of %s in %s is in the range %s (%s)", s.Release, source, r, known)
 	}
 	return newest, digests[newest], fmt.Sprintf("version: %s resolves to %s, the newest it allows, from %s", r, newest, source), nil
+}
+
+// feedVersions are the versions a signed feed offers a stack, on its
+// channel and not yanked, and every version's chart digest.
+func feedVersions(feed *updates.Feed, s chart.Stack) ([]string, map[string]string) {
+	channel := ""
+	if s.Updates != nil {
+		channel = s.Updates.Channel
+	}
+	var available []string
+	digests := map[string]string{}
+	for _, rel := range feed.Releases {
+		v := strings.TrimPrefix(rel.Version, "v")
+		digests[v] = rel.Digest
+		if c := rel.ChannelOf(); !rel.Yanked && (c == updates.Stable || c == channel) {
+			available = append(available, v)
+		}
+	}
+	return available, digests
+}
+
+// rangeForChoice is the version of a ranged stack whose chart the rules
+// read before they say where it runs: the one installed on the target's
+// container service while it is in the range, so a new or a broken release
+// never moves a deployed stack, or else the newest the range allows. What
+// is deployed is resolved again where the stack runs, and its chart checked
+// against that platform.
+func rangeForChoice(ctx context.Context, m *manifest.Manifest, name string, s chart.Stack) (version, digest string, err error) {
+	service := platform.Service(manifest.PlatformStack(m, s).Cloud)
+	if sp := stackPlatforms[service]; service != "" && sp != nil && platformBuilt(service) {
+		locate := func() (stackPlace, error) { return sp.Locate(ctx, m, name, s) }
+		version, digest, _, err = resolveStackRange(ctx, m, name, s, sp, locate)
+		return version, digest, err
+	}
+	return newestInRange(ctx, s)
+}
+
+// newestInRange is the newest version a stack's range allows, before
+// anything says where the stack runs: from the feed the setup file trusts,
+// or else the registry's tags. The rules read its chart; the version
+// deployed is resolved where the stack runs (resolveStackRange).
+func newestInRange(ctx context.Context, s chart.Stack) (version, digest string, err error) {
+	r, err := chart.ParseRange(s.Version)
+	if err != nil {
+		return "", "", fmt.Errorf("version: %w", err)
+	}
+	feed, err := readFeed(ctx, s, nil)
+	if err != nil {
+		return "", "", err
+	}
+	var available []string
+	digests := map[string]string{}
+	source := "the signed feed"
+	if feed != nil {
+		available, digests = feedVersions(feed, s)
+	} else {
+		source = "the registry's tags"
+		if available, err = registryVersions(ctx, s); err != nil {
+			return "", "", err
+		}
+	}
+	newest := r.Newest(available)
+	if newest == "" {
+		return "", "", fmt.Errorf("version: no version of %s in %s is in the range %s", s.Release, source, r)
+	}
+	return newest, digests[newest], nil
 }
 
 // stackChartVerified pulls one chart version and checks that its archive
@@ -468,12 +528,15 @@ func asksOf(w *stackWork) []string {
 
 // recordApplied keeps what a person deployed in the stack's record: the
 // feed and keys of the chart they chose, and what it asks.
-func recordApplied(ctx context.Context, w *stackWork) error {
+func recordApplied(ctx context.Context, m *manifest.Manifest, w *stackWork) error {
 	if w.desc == nil {
 		return nil
 	}
-	ns := w.dep.Namespace
-	st, err := readUpdateStore(ctx, w.kube, ns, w.name)
+	rec, err := updateRecordAt(m, w.at)
+	if err != nil {
+		return err
+	}
+	st, err := rec.read(ctx)
 	if err != nil {
 		return err
 	}
@@ -485,16 +548,20 @@ func recordApplied(ctx context.Context, w *stackWork) error {
 	st.Held = slices.DeleteFunc(st.Held, func(v string) bool { return v == w.chartVersion })
 	st.Last = &updateResult{At: timeNow().UTC(), From: w.installed, To: w.chartVersion, Result: "applied", By: "a person, with differently apply"}
 	st.Next = ""
-	return writeUpdateStore(ctx, w.kube, ns, w.name, st)
+	return rec.write(ctx, st)
 }
 
 // readStackRecord compares an installed stack's record with what its
 // installed version trusts and asks. nil means they match.
-func readStackRecord(ctx context.Context, w *stackWork, entry chart.Stack) (*updaterChange, error) {
+func readStackRecord(ctx context.Context, m *manifest.Manifest, w *stackWork, entry chart.Stack) (*updaterChange, error) {
 	if !wantsRecord(entry, w) {
 		return nil, nil
 	}
-	st, err := readUpdateStore(ctx, w.kube, w.dep.Namespace, w.name)
+	rec, err := updateRecordAt(m, w.at)
+	if err != nil {
+		return nil, err
+	}
+	st, err := rec.read(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -508,9 +575,9 @@ func readStackRecord(ctx context.Context, w *stackWork, entry chart.Stack) (*upd
 		trusts = "the update feed " + feed
 	}
 	return &updaterChange{
-		details: []string{fmt.Sprintf("update record: %s keeps that the installed %s trusts %s, and what it asks", updateStoreName(w.name), w.chartVersion, trusts)},
+		details: []string{fmt.Sprintf("update record: %s keeps that the installed %s trusts %s, and what it asks", rec.name(), w.chartVersion, trusts)},
 		apply: func(ctx context.Context) error {
-			st, err := readUpdateStore(ctx, w.kube, w.dep.Namespace, w.name)
+			st, err := rec.read(ctx)
 			if err != nil {
 				return err
 			}
@@ -518,7 +585,7 @@ func readStackRecord(ctx context.Context, w *stackWork, entry chart.Stack) (*upd
 				st = &updateStore{}
 			}
 			st.Feed, st.Keys, st.Asks = feed, keys, asks
-			return writeUpdateStore(ctx, w.kube, w.dep.Namespace, w.name, st)
+			return rec.write(ctx, st)
 		},
 	}, nil
 }

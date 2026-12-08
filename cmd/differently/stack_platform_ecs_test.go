@@ -784,22 +784,33 @@ func TestECSAFailedMigrationLeavesTheOldVersionServing(t *testing.T) {
 	}
 }
 
+// The circuit breaker goes back on its own when going back is safe, as
+// every platform reads the chart (reversible): its migration can be
+// undone, or it has none because it has no database.
 func TestECSRollsBackOnItsOwnOnlyWhenTheMigrationCanBeUndone(t *testing.T) {
-	for _, reversible := range []bool{false, true} {
-		t.Run(fmt.Sprint(reversible), func(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		reversible bool
+	}{{"cannot be undone", false}, {"can be undone", true}, {"no migration", true}} {
+		t.Run(c.name, func(t *testing.T) {
 			f := ecsSetup(t)
 			dir := notesChart(t)
-			if reversible {
+			file := ecsNotesFile(dir, "")
+			switch c.name {
+			case "can be undone":
 				b, err := os.ReadFile(dir + "/stack.yaml")
 				if err != nil {
 					t.Fatal(err)
 				}
 				os.WriteFile(dir+"/stack.yaml", []byte(strings.Replace(string(b), "reversible: false", "reversible: true", 1)), 0o644)
+			case "no migration":
+				statelessNotesChart(t, dir, "")
+				file = strings.Replace(file, "    needs:\n      database: {existing: env:NOTES_DATABASE_URL}\n", "", 1)
 			}
-			mustCLI(t, "apply", "-f", setup(t, ecsNotesFile(dir, "")))
+			mustCLI(t, "apply", "-f", setup(t, file))
 			main := f.main[ecs.StateKey("notes")]
-			if got := strings.Contains(main, "rollback = true"); got != reversible {
-				t.Errorf("reversible %v: the circuit breaker rolls back = %v", reversible, got)
+			if got := strings.Contains(main, "rollback = true"); got != c.reversible {
+				t.Errorf("%s: the circuit breaker rolls back = %v", c.name, got)
 			}
 		})
 	}
@@ -884,6 +895,11 @@ func TestECSHealthRollbackAndRemove(t *testing.T) {
 		t.Errorf("health: %+v, %v", h, err)
 	}
 
+	// The record keeps the chart version that ran the task definitions
+	// before, and a rollback installs it again.
+	if r, err := at.ECS.release(context.Background(), "notes"); err != nil || r.Version != "1.5.0" || r.PreviousVersion != "1.4.2" {
+		t.Fatalf("the record before the rollback: %+v, %v", r, err)
+	}
 	f.events = nil
 	if err := p.Rollback(context.Background(), at); err != nil {
 		t.Fatal(err)
@@ -892,8 +908,11 @@ func TestECSHealthRollbackAndRemove(t *testing.T) {
 		t.Errorf("after the rollback the services run %s, want %s", got, first)
 	}
 	r, err := at.ECS.release(context.Background(), "notes")
-	if err != nil || servingWords(r.Serving) != first {
+	if err != nil || servingWords(r.Serving) != first || r.Version != "1.4.2" || r.Attempt != "1.4.2" || r.PreviousVersion != "" || r.Status != "deployed" {
 		t.Errorf("the record after the rollback: %+v, %v", r, err)
+	}
+	if installed, err := p.Installed(context.Background(), at, "notes"); err != nil || installed == nil || installed.version != "1.4.2" {
+		t.Errorf("installed after the rollback: %+v, %v", installed, err)
 	}
 
 	f.events = nil

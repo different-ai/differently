@@ -528,6 +528,10 @@ func (a *localConsole) environmentRoutes(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("GET /local/environment/access", func(w http.ResponseWriter, r *http.Request) {
 		cloud, account := r.URL.Query().Get("cloud"), r.URL.Query().Get("account")
+		if cloud == "aws" && account == "" {
+			writeLocalJSON(w, awsSignedInAccount(r.Context()))
+			return
+		}
 		if (cloud != "azure" && cloud != "gcp") || (account != "" && !installNamePart.MatchString(account)) {
 			refuseJSON(w, 400, "choose a Google Cloud project or Azure subscription")
 			return
@@ -575,4 +579,20 @@ func (a *localConsole) environmentRoutes(mux *http.ServeMux) {
 			writeLocalJSON(w, p)
 		})
 	}
+}
+
+// awsSignedInAccount is the account the aws CLI is signed in to, so a plan
+// can name it without the person looking it up. AWS has one account per
+// sign-in, so there is no list to choose from.
+func awsSignedInAccount(ctx context.Context) installHost {
+	host := installHost{Platform: "aws", Targets: []installTarget{}}
+	if _, err := toolLook("aws"); err != nil {
+		return host
+	}
+	host.Installed = true
+	out, err := toolRun(ctx, "aws", "sts", "get-caller-identity", "--query", "Account", "--output", "text", "--no-cli-pager")
+	if account := strings.TrimSpace(out); err == nil && installNamePart.MatchString(account) {
+		host.SignedIn, host.Account = true, account
+	}
+	return host
 }

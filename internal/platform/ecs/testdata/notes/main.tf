@@ -418,7 +418,7 @@ resource "aws_ecs_service" "check-runner" {
     assign_public_ip = false
   }
   # A deployment that does not become healthy stops. It goes back to the version
-  # before it on its own: the chart says its migration can be undone.
+  # before it on its own: the chart has no migration, or says it can be undone.
   deployment_circuit_breaker {
     enable   = true
     rollback = true
@@ -450,7 +450,7 @@ resource "aws_ecs_service" "check-web" {
     assign_public_ip = false
   }
   # A deployment that does not become healthy stops. It goes back to the version
-  # before it on its own: the chart says its migration can be undone.
+  # before it on its own: the chart has no migration, or says it can be undone.
   deployment_circuit_breaker {
     enable   = true
     rollback = true

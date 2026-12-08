@@ -55,8 +55,8 @@ func stackFacts(ctx context.Context, m *manifest.Manifest, chartOf func(stack st
 	facts.OpenSandbox = m.Runtime != nil && m.Runtime.OpenSandbox
 	facts.ClusterOnly = func(stack string) string {
 		// What only a cluster keeps in this build holds the stack there,
-		// before any chart is read: a version range is resolved against
-		// what is installed, which needs the platform first.
+		// before any chart is read. A range's chart is read at the newest
+		// version the range allows (newestInRange).
 		if why := onlyOnACluster(m.Stacks[stack]); why != "" {
 			return why
 		}

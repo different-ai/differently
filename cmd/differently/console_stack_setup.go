@@ -280,6 +280,9 @@ func checkRunsOnChange(f *consoleStackFile, e consoleStackEntry, d consoleStackD
 		if why := onlyOnACluster(e.Stack); why != "" {
 			return nil, fmt.Errorf("runsOn: %s cannot run this stack: %s", n, why)
 		}
+		if why := updaterNeedsACluster(e.Stack, n); why != "" {
+			return nil, fmt.Errorf("runsOn: %s cannot run this stack: %s", n, why)
+		}
 		if why := containerNeeds(e.Stack); why != "" {
 			return nil, fmt.Errorf("runsOn: %s cannot run this stack: %s", n, why)
 		}
@@ -566,6 +569,10 @@ func setupPlaces(m *manifest.Manifest, name string, s chart.Stack, cloud string,
 		p.Off, p.Coming = "Coming in a later version of Differently.", true
 	case onlyOnACluster(s) != "":
 		p.consoleRefusal = keptOnACluster(m, name, onlyOnACluster(s), clusterOnlyChange(s))
+	case updaterNeedsACluster(s, service) != "":
+		// Not held on a cluster: refused, with the way to run it here.
+		p.consoleRefusal = consoleRefusal{Off: "Not for this stack: " + updaterNeedsACluster(s, service) + ".",
+			Change: "To run it here, set updates.runner: external."}
 	case containerNeeds(s) != "":
 		p.consoleRefusal = keptOnACluster(m, name, containerNeeds(s), containerNeedsChange(s))
 	default:
