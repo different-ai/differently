@@ -302,7 +302,7 @@ func TestPracticeHoldsTheContainerServicesAsFakes(t *testing.T) {
 		}
 	}
 	// Practice reaches no cloud: it holds a fake even for a built service.
-	for n, built := range map[platform.Name]bool{platform.ECS: true, platform.CloudRun: false, platform.ContainerApps: true} {
+	for n, built := range map[platform.Name]bool{platform.ECS: true, platform.CloudRun: true, platform.ContainerApps: true} {
 		if platformBuilt(n) != built {
 			t.Errorf("%s: built is %v, want %v", n, platformBuilt(n), built)
 		}
