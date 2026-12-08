@@ -540,12 +540,21 @@ func cloudRunRecipe(ctx context.Context, w *stackWork, connections map[string]ch
 // writeCloudRunFiles writes main.tf and backend.hcl where the stack's
 // configuration is planned: the setup file's cache.
 func writeCloudRunFiles(w *stackWork, main []byte) (tfrun.Config, error) {
+	cfg, err := cloudRunConfig(w)
+	if err != nil {
+		return cfg, err
+	}
+	return cfg, writeTFFiles(cfg, main)
+}
+
+// cloudRunConfig is the stack's configuration on Cloud Run, planned in
+// the setup file's cache.
+func cloudRunConfig(w *stackWork) (tfrun.Config, error) {
 	cache, err := manifest.CacheDir(w.file)
 	if err != nil {
 		return tfrun.Config{}, err
 	}
-	cfg := w.at.Cloud.tf(w.name, filepath.Join(cache, "stacks", w.stack.Target, w.name, "cloud-run"))
-	return cfg, writeTFFiles(cfg, main)
+	return w.at.Cloud.tf(w.name, filepath.Join(cache, "stacks", w.stack.Target, w.name, "cloud-run")), nil
 }
 
 func writeTFFiles(cfg tfrun.Config, main []byte) error {
@@ -553,13 +562,11 @@ func writeTFFiles(cfg tfrun.Config, main []byte) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(cfg.Dir, 0o700); err != nil {
+	files, err := applyStackEdits(cfg.Key, map[string][]byte{tfrun.MainFile: main, tfrun.BackendFile: backend})
+	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(cfg.Dir, tfrun.BackendFile), backend, 0o600); err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(cfg.Dir, tfrun.MainFile), main, 0o600)
+	return writeConfigFiles(cfg.Dir, files)
 }
 
 // cloudRunConnections are the connections Diff renders the chart with:

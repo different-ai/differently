@@ -160,6 +160,12 @@ type Engine struct {
 	// HTTP asks a bucket's endpoint whether it accepts a key
 	// (CheckAccessKey). Default: a client with a timeout.
 	HTTP *http.Client
+	// Edit, when set, is given the files of each configuration this
+	// engine plans (the needs' and each part's), by the key of its state,
+	// and returns the files to plan instead: differently apply --from's
+	// edits of a rendered configuration. Render and the outputs read the
+	// files as rendered.
+	Edit func(key string, files map[string][]byte) (map[string][]byte, error)
 }
 
 // Refusal is an error a person can act on: what was refused and the one

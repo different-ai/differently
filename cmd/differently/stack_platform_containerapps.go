@@ -138,7 +138,7 @@ func (p containerAppsPlatform) Locate(ctx context.Context, m *manifest.Manifest,
 		return stackPlace{}, err
 	}
 	found := &caFound{target: t, file: file,
-		engine: &needs.Engine{CacheDir: cache, Run: toolRunner, Tool: cliTerraformTool(), Progress: stackProgress},
+		engine: &needs.Engine{CacheDir: cache, Run: toolRunner, Tool: cliTerraformTool(), Progress: stackProgress, Edit: editsHook},
 		req: needs.Request{Installation: m.Installation, Stack: name, Platform: platform.ContainerApps,
 			Target: needs.Target{Name: t.Name, Cloud: t.Cloud, Account: t.Account, Location: t.Location, ResourceGroup: t.ResourceGroup, Tenant: t.Tenant}},
 		env: containerapps.Environment{Name: containerapps.EnvironmentName(t.Name), ResourceGroup: t.ResourceGroup},

@@ -285,18 +285,7 @@ type ecsTerraformer interface {
 type engineTerraform struct{}
 
 func writeConfig(dir string, files map[string][]byte) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	for name, b := range files {
-		if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil {
-			return err
-		}
-	}
-	if _, ok := files[ecsServingFile]; !ok {
-		os.Remove(filepath.Join(dir, ecsServingFile))
-	}
-	return nil
+	return writeConfigFiles(dir, files)
 }
 
 func (engineTerraform) Plan(ctx context.Context, cfg tfrun.Config, files map[string][]byte, create bool) (tfrun.Plan, error) {
@@ -336,6 +325,10 @@ func servingFile(serving map[string]string) []byte {
 // applyConfig plans a configuration and applies it when it changes
 // anything.
 func applyConfig(ctx context.Context, cfg tfrun.Config, files map[string][]byte, create bool, say func(string, ...any)) error {
+	files, err := applyStackEdits(cfg.Key, files)
+	if err != nil {
+		return err
+	}
 	plan, err := ecsTerraform.Plan(ctx, cfg, files, create)
 	if err != nil {
 		return err

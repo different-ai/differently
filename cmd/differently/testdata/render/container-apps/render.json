@@ -1,0 +1,26 @@
+{
+  "stack": "notes",
+  "runsOn": "container-apps",
+  "why": "runsOn",
+  "where": "target prod (Azure Container Apps, environment differently-prod)",
+  "chart": {
+    "name": "notes",
+    "version": "1.4.2",
+    "release": "./notes"
+  },
+  "images": {
+    "registry.example.com/notes@sha256:4f2a8c1d9e3b7a6055c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2": "registry.example.com/notes@sha256:4f2a8c1d9e3b7a6055c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2"
+  },
+  "standIns": [
+    "terraform/container-apps"
+  ],
+  "files": {
+    "steps.yaml": "738cfcd992c52db1a3a8a933ecdd91accf8b17456af0352a0549e60eac032559",
+    "terraform/container-apps/backend.hcl": "dc243234c0d7a7614755107447f678fd4dae9b8190cbfb1ffe0d6fc59f282597",
+    "terraform/container-apps/main.tf": "c649d6433b20ad72fe0649171d483207408559ebda53f153c9a284155eb99465",
+    "terraform/needs/backend.hcl": "f29ff66cdfdca9e3bd61afa6092c95696273dae744beb801d8bf78ca4a29b0b1",
+    "terraform/needs/main.tf": "be6145169f34a13a48011c971c8e7bec9e14036e0e1a30425a72521a988685eb",
+    "terraform/shared/container-apps-environment/backend.hcl": "ccdec0da5131330fbc1cad95a9ea083dd210fc946f14928e32571c61d8a6cdbf",
+    "terraform/shared/container-apps-environment/main.tf": "0cbbb6e306df47cd5f5baa0367cff93d0a17a0047537f245525355656bcd14b3"
+  }
+}

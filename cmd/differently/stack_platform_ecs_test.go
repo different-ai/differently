@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -43,6 +44,7 @@ type fakeECS struct {
 
 	// The tool's side: each configuration's main.tf, serving and revision.
 	main     map[string]string
+	planned  map[string][]string // the names of the files each configuration was last planned with
 	serving  map[string]map[string]string
 	revision int
 	applies  map[string]int
@@ -71,7 +73,7 @@ const ecsClients = "sg-0clients0000001"
 
 func newFakeECS(t *testing.T) *fakeECS {
 	f := &fakeECS{t: t, objects: map[string]string{}, secrets: map[string]string{}, certificate: "ISSUED", migration: "0", rollout: "COMPLETED",
-		main: map[string]string{}, serving: map[string]map[string]string{}, applies: map[string]int{}, recorded: ecsRecorded}
+		main: map[string]string{}, planned: map[string][]string{}, serving: map[string]map[string]string{}, applies: map[string]int{}, recorded: ecsRecorded}
 	oldRun, oldTF, oldHelm, oldNet, oldLook, oldRunner := toolRun, ecsTerraform, ecsHelmTemplate, ecsNetwork, toolLook, toolRunner
 	oldInfra, oldFetch := infraTerraformRunner, fetchCertificate
 	toolRunner = ecsNeedsRunner{f: f, next: oldRunner}
@@ -400,6 +402,7 @@ func (f *fakeECS) Plan(ctx context.Context, cfg tfrun.Config, files map[string][
 	if len(files[tfrun.MainFile]) == 0 || len(files[tfrun.BackendFile]) == 0 {
 		f.t.Errorf("%s: planned with no main.tf or backend.hcl", cfg.Key)
 	}
+	f.planned[cfg.Key] = slices.Sorted(maps.Keys(files))
 	plan := tfrun.Plan{Tool: tfrun.ToolInfo{Product: "OpenTofu", Version: "1.11.1"}, Changes: []tfrun.ResourceChange{{Address: "x", Action: "create"}}}
 	plan.Changes[0].Address = cfg.Key + "\x00" + string(files[tfrun.MainFile]) + "\x00" + string(files[ecsServingFile])
 	return plan, nil

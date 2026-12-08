@@ -1,0 +1,43 @@
+# What differently apply does for stack notes on Amazon ECS on AWS Fargate, in order.
+# Written by differently render; differently apply --from <this folder> runs
+# these steps with the files beside this one. Steps are what apply does, not
+# an input: edit the configurations or the values, never the steps.
+#
+# To run a step yourself (docs/stacks/render.md, no support promise):
+#   tofu -chdir=terraform/NAME init -backend-config=backend.hcl
+#   tofu -chdir=terraform/NAME apply -var differently_tool=tofu
+stack: notes
+runsOn: ecs
+steps:
+  - do: Create the ECS cluster acme-prod for the target's stacks, with Container Insights
+    when: the cluster is not ACTIVE
+  - do: Apply the stack's security group, which its needs let in, and a certificate per host
+    config: terraform/ecs-base
+  - do: 'Wait until each host''s certificate is issued: its DNS validation record, in the base configuration''s certificates output, must be in place'
+  - do: 'Apply the needs: the stack identity arn:aws:iam::123456789012:role/acme-prod-notes-app'
+    config: terraform/needs
+  - do: 'Apply the services'' configuration with every service and schedule on the task definition it runs now: the new task definitions are registered beside them'
+    config: terraform/ecs
+  - do: Write the stack's Secrets as one Secrets Manager secret, each key named SECRET/KEY
+    when: a value or the record of generated keys changed
+    secrets:
+      - name: notes
+        store: Secrets Manager secret differently/acme/prod/notes
+        keys:
+          - key: DATABASE_URL
+            from: the url of need database
+          - key: ENCRYPTION_KEY
+            from: generated once and kept
+          - key: SESSION_SECRET
+            from: generated once and kept
+  - do: Run the migration once as a task of task definition migrate and wait for it to stop; a failure leaves the version before serving
+    vars:
+      task definition: the services configuration's task_definitions output, key migrate
+  - do: Apply the services' configuration again with every service and schedule on its new task definition
+    config: terraform/ecs
+    vars:
+      serving.auto.tfvars.json: 'serving, from the task_definitions output: notes-web = task_definitions.notes-web'
+  - do: Restart each service whose task definition stayed the same, so it reads the secret's new values
+    when: the secret's values changed
+  - do: Wait until every service's deployment completes
+  - do: Record version 1.4.2, the values and the task definitions serving in s3://differently-acme-prod-123456789012-state/stacks/notes/ecs-release.json

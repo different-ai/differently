@@ -66,6 +66,7 @@ at [Use Differently with a coding agent](guides/agents.md).
 | [Verifying stacks on real accounts](stacks/verification.md) | The runbook for the first real run: each step's commands, what success looks like, its cost, how to remove it, and what has never been run |
 | [Deploy an application from its chart](stacks/deploy.md) | `stacks` in the setup file: what `differently apply` does with a chart in order, how a database is given to it, updates and a failed migration, and what is not built |
 | [Where a stack runs](stacks/platforms.md) | A stack on its target's Kubernetes cluster or, with no cluster, on ECS with Fargate, Cloud Run or Container Apps: how the platform is chosen, what a chart may contain, how each object becomes the platform's own resource, and what is built |
+| [Render a stack](stacks/render.md) | `differently render`, which writes what `apply` would do for a stack as OpenTofu configurations, Helm's values and ordered steps, with no secret value; `differently apply --from`, which applies that folder after an edit; and taking the folder over, with no support promise |
 | [Store drivers](adapters/stores.md) | Where Differently keeps its own records, the drivers in a build and the contract for adding one |
 | [Maintaining and improving Differently](maintaining.md) | For agents and maintainers: where to change what, the verification ladder, recorded runtimes, performance, traps |
 | [Placement policy](scheduling/placement-policy.md) | Merge rules, strategies, overflow, quotas, fairness |

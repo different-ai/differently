@@ -1,0 +1,57 @@
+# What differently apply does for stack notes on Google Cloud Run, in order.
+# Written by differently render; differently apply --from <this folder> runs
+# these steps with the files beside this one. Steps are what apply does, not
+# an input: edit the configurations or the values, never the steps.
+#
+# To run a step yourself (docs/stacks/render.md, no support promise):
+#   tofu -chdir=terraform/NAME init -backend-config=backend.hcl
+#   tofu -chdir=terraform/NAME apply -var differently_tool=tofu
+stack: notes
+runsOn: cloud-run
+steps:
+  - do: 'Apply the needs: the stack identity dfy-app-e5323edfddc9@acme-prod.iam.gserviceaccount.com'
+    config: terraform/needs
+  - do: 'Turn on the Google Cloud APIs the stack uses in project acme-prod: artifactregistry.googleapis.com, compute.googleapis.com, run.googleapis.com, secretmanager.googleapis.com'
+  - do: Apply the stack's secrets and who may read them
+    config: terraform/cloud-run
+    targets:
+      - google_secret_manager_secret.key
+      - google_secret_manager_secret_iam_member.key
+  - do: Write each key of the stack's Secrets as a new version of its Secret Manager secret, when it differs from the latest
+    secrets:
+      - name: notes
+        store: Secret Manager, project acme-prod, one secret per key
+        keys:
+          - key: DATABASE_URL
+            from: the url of need database
+            storedAs: notes-notes-DATABASE_URL
+          - key: ENCRYPTION_KEY
+            from: generated once and kept
+            storedAs: notes-notes-ENCRYPTION_KEY
+          - key: SESSION_SECRET
+            from: generated once and kept
+            storedAs: notes-notes-SESSION_SECRET
+  - do: Record the version of each secret the services read in gs://differently-acme-prod-acme-prod-state/stacks/notes/cloud-run/release.json
+  - do: 'Apply everything but the services, with each secret at the version just written: the jobs, schedules, storage and load balancer'
+    config: terraform/cloud-run
+    targets:
+      - google_secret_manager_secret.key
+      - google_secret_manager_secret_iam_member.key
+      - google_artifact_registry_repository.repository_notes_registry_example_com_7205
+      - google_cloud_run_v2_job.notes_migrate
+      - google_compute_global_address.lb
+      - google_compute_managed_ssl_certificate.lb
+      - google_compute_region_network_endpoint_group.notes_web
+      - google_compute_backend_service.notes_web
+      - google_compute_url_map.lb
+      - google_compute_target_https_proxy.lb
+      - google_compute_global_forwarding_rule.https
+      - google_compute_url_map.http
+      - google_compute_target_http_proxy.http
+      - google_compute_global_forwarding_rule.http
+    vars:
+      secret versions: the versions written in the step before
+  - do: Run the migration, Cloud Run job notes-migrate, and wait for it; a failure leaves the services on the version before
+  - do: Apply the services, and wait until each is ready
+    config: terraform/cloud-run
+  - do: Record the values the release was given in gs://differently-acme-prod-acme-prod-state/stacks/notes/cloud-run/release.json

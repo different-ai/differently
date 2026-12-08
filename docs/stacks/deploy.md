@@ -87,6 +87,11 @@ Before step 3, `apply` resolves every image again, and stops if one is no
 longer the digest the plan was made with. A change that needs
 [downtime](#downtime) is made only once a person accepts it.
 
+To see these steps written down before they run, review them in a pull
+request, or change a setting the setup file does not have,
+`differently render` writes them into a folder and `differently apply --from`
+applies it ([render](render.md)).
+
 ### Images by digest
 
 `diff`, `apply` and `update` render the chart with the stack's own values

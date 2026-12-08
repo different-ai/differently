@@ -8,6 +8,17 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- `differently render STACK --out DIR` writes what `differently apply`
+  would do for one stack, on whichever platform it runs on: each OpenTofu
+  configuration with its variables filled in, Helm's values and manifests
+  on a cluster, and `steps.yaml`, the steps in order with what OpenTofu
+  cannot do alone (the Secrets to the store, the migration between two
+  applies, the record of the version). No file holds a secret value, and
+  the same stack renders the same bytes. `differently apply --from DIR`
+  applies the folder, edited or not, in apply's order and with its checks:
+  it refuses a folder the stack no longer renders to, and carries each edit
+  onto what apply renders at each step. Tested against fakes of the cloud
+  CLIs and OpenTofu ([render](docs/stacks/render.md)).
 - The console prices a stack on Google Cloud Run. Its services are priced
   from the chart as Helm renders it, at Cloud Run's instance-based rates:
   each service's fewest instances times its instance size, all month,

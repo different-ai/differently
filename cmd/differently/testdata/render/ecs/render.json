@@ -1,0 +1,27 @@
+{
+  "stack": "notes",
+  "runsOn": "ecs",
+  "why": "runsOn",
+  "where": "target prod (ECS cluster acme-prod in eu-west-1)",
+  "chart": {
+    "name": "notes",
+    "version": "1.4.2",
+    "release": "./notes"
+  },
+  "images": {
+    "registry.example.com/notes@sha256:4f2a8c1d9e3b7a6055c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2": "registry.example.com/notes@sha256:4f2a8c1d9e3b7a6055c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2"
+  },
+  "standIns": [
+    "terraform/ecs"
+  ],
+  "files": {
+    "steps.yaml": "1b34a90460f77e6246a1ac14c17f03cf8124124a188731f05f216d4df5e702a0",
+    "terraform/ecs-base/backend.hcl": "5e20ab87003c4a2432dd31ee814424b31228806436f6ed146e5bed3a8c563ec4",
+    "terraform/ecs-base/main.tf": "f0b588bc68ebe0078cf15e0617f9e7eda29065843fb6ae53abcae1660c18439d",
+    "terraform/ecs/backend.hcl": "344cfb63405342ac7bb16d4a0da7869146b73d12b7d6c024c34f7e8cbde08783",
+    "terraform/ecs/main.tf": "d55d54f9c416d2a40b1b8f35e9560632fbcc2c06e0d835d76fc899f27aa3b478",
+    "terraform/ecs/serving.auto.tfvars.json": "14a5c0292e3f377cf7a339c67d6ad1884e313e59821585252a391b47499ef783",
+    "terraform/needs/backend.hcl": "9594b6f0a21f7a606ffd51d1ef9b9c2e9e47a553f6bf25531aa65d3cea0b8835",
+    "terraform/needs/main.tf": "ce061b776e6bbc26ba63c12913b108dfe9414f43c372146262bfcb395b3f6cd9"
+  }
+}
