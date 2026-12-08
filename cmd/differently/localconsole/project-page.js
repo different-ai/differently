@@ -566,6 +566,8 @@ function configuration(page, ctx) {
     fixedWhere: "Where this project runs, above.",
     // The project's name has where its stack runs, and why, under it.
     runsOnAbove: true,
+    // The review says what the project is estimated to cost.
+    cost: page.costs ? totalText(page.costs.proposed) : "",
     written: refresh,
     // Once Apply starts, the project's pages follow the new revision.
     applying: () => ctx.go(tabHref(ctx.project, "deployments")),

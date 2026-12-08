@@ -8,6 +8,15 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- The console's stack review is short. It leads with three or four plain
+  lines: what it deploys (the chart, its version, a first install or an
+  update), where it runs, what it creates or changes, with whether
+  anything in it is risky, and what it costs when that is known (the
+  project's estimate, or the cloud's own services it bills for). Then
+  Apply, with what it does in one line. The chart values, grouped by where
+  each comes from and in words before their keys, the images, the
+  registry sign-in and the keys, and what `differently diff` prints wait
+  behind details, closed.
 - A stack in the local console opens on the choices Differently made for
   it, each with one reason: where it runs, the services it uses (the
   profile's), its network and its cloud identity. What is still missing

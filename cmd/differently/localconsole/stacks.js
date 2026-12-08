@@ -186,30 +186,64 @@ export function stacksEditor(box, hooks = {}) {
     return `<ul class="stack-images">${list.map((i) => `<li><code>${esc(i.image)}</code> → <code title="${esc(i.digest)}">${esc(short(i.digest))}</code>${i.pinned ? ` <span class="tag">pinned by the chart</span>` : ""}${i.platform ? ` <span class="tag">${esc(i.platform)}</span>` : ""}${(i.where || []).length ? `<div class="tag">${esc(i.where.join(", "))}</div>` : ""}</li>`).join("")}</ul>`;
   }
 
+  // The review leads with its answer: what it deploys, where it runs, what
+  // it creates or changes and whether any of it is risky, and its cost when
+  // known. Then Apply. Everything else waits behind details, closed.
   function review(s, u) {
     const p = u.plan;
     if (!p) return "";
+    const r = p.review;
     const refused = p.refusals.length > 0;
     const nothing = !refused && p.new.length + p.changes.length + p.restarts.length === 0;
     const part = (title, list, body) => list.length ? `<h4>${esc(title)} (${list.length})</h4>${body}` : "";
+    const more = (summary, body) => `<details class="stack-more"><summary>${summary}</summary>${body}</details>`;
     const billed = p.new.filter((i) => i.billed).length;
     const stale = u.planFor !== s.digest;
     const own = p.sample ? "The sample engine's own output" : "What differently diff prints for this stack";
-    return `<section class="stack-review" aria-label="Review of ${esc(s.name)}"><h3>Review</h3>
-      ${p.runsOn ? `<p class="tag">${esc(p.runsOn)}</p>` : ""}
-      ${refused ? `<div class="notice stack-refused"><strong>This cannot be applied yet.</strong><ul>${p.refusals.map((r) => `<li>${esc(r.problem)} <span class="stack-fix">${esc(r.fix)}</span></li>`).join("")}</ul></div>` : ""}
-      ${nothing ? `<p>Nothing to do: the stack is already as the setup file says.</p>` : ""}
-      ${part(`What a first install does${billed ? `, ${billed} billed` : ""}`, p.new, items(p.new))}
+    const answer = r && !refused && !nothing ? answerLines(r) : "";
+    // Without a review of its own (the sample engine), the lists are the review.
+    const lists = r ? "" : `${part(`What a first install does${billed ? `, ${billed} billed` : ""}`, p.new, items(p.new))}
       ${part("What changes", p.changes, items(p.changes))}
-      ${part("What restarts", p.restarts, items(p.restarts))}
-      ${part("Images it deploys, by digest", p.images || [], images(p.images || []))}
+      ${part("What restarts", p.restarts, items(p.restarts))}`;
+    const count = (r?.settings || []).reduce((n, g) => n + g.items.length, 0);
+    const apply = r ? esc(r.apply) : `Runs exactly what is listed here, in this order: ${esc(p.steps.filter((x) => !x.skip).map((x) => x.title.toLowerCase()).join(", "))}.`;
+    return `<section class="stack-review" aria-label="Review of ${esc(s.name)}"><h3>Review</h3>
+      ${refused ? `<div class="notice stack-refused"><strong>This cannot be applied yet.</strong><ul>${p.refusals.map((x) => `<li>${esc(x.problem)} <span class="stack-fix">${esc(x.fix)}</span></li>`).join("")}</ul></div>` : ""}
+      ${nothing ? `<p>Nothing to do: the stack is already as the setup file says.</p>` : ""}
+      ${answer}${lists}
       ${part("What cannot be undone", p.irreversible, `<ul class="stack-forever">${p.irreversible.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`)}
-      <details class="stack-more" ${p.sample ? "" : "open"}><summary>${own}</summary><pre>${esc(p.raw || (nothing ? "It prints nothing for this stack: there is nothing to change." : "It printed nothing."))}</pre></details>
       ${stale ? `<p class="warn">The setup file changed since this review. Review again.</p>` : ""}
       ${refused || nothing || stale ? "" : `${p.irreversible.length ? `<label class="check"><input type="checkbox" data-understood> I have read what cannot be undone.</label>` : ""}
         <p class="cloud-actions"><button type="button" class="primary" data-act="apply" ${p.irreversible.length ? "disabled" : ""}>Apply</button>
-        <span class="tag">Runs exactly what is listed here${p.command ? `, for this stack alone. From a terminal, <code>${esc(p.command)}</code> applies the whole file` : `, in this order: ${esc(p.steps.filter((x) => !x.skip).map((x) => x.title.toLowerCase()).join(", "))}`}.</span></p>`}
+        <span class="tag">${apply}</span></p>`}
+      <div class="review-more">
+        ${count ? more(`${esc(r.settingsTitle)} (${count})`, settingGroups(r.settings)) : ""}
+        ${p.images?.length ? more(esc(r?.images || `${p.images.length} images, by digest`), images(p.images)) : ""}
+        ${r?.also?.length ? more(`What else it sets up (${r.also.length})`, `<ul class="review-also">${r.also.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`) : ""}
+        ${more(own, `<pre>${esc(p.raw || (nothing ? "It prints nothing for this stack: there is nothing to change." : "It printed nothing."))}</pre>
+          ${p.command ? `<p class="tag">From a terminal, <code>${esc(p.command)}</code> applies the whole file.</p>` : ""}`)}
+      </div>
     </section>`;
+  }
+
+  // answerLines are the review's answer. A project's page knows the
+  // project's estimated cost, which it gives through hooks.cost.
+  function answerLines(r) {
+    const lines = r.answer.map((l) => ({ ...l }));
+    if (hooks.cost) {
+      const cost = lines.find((l) => l.id === "cost");
+      const line = { id: "cost", title: "What it costs", text: hooks.cost, why: cost ? `${cost.text}. The project's estimate, from its Costs tab.` : "The project's estimate, from its Costs tab." };
+      if (cost) Object.assign(cost, line); else lines.push(line);
+    }
+    return `<dl class="review-answer">${lines.map((l) => `<div class="review-line${l.warn ? " warn" : ""}" data-line="${esc(l.id)}">
+      <dt>${esc(l.title)}</dt><dd><strong>${esc(l.text)}</strong>${l.why ? `<small>${esc(l.why)}</small>` : ""}</dd></div>`).join("")}</dl>`;
+  }
+
+  // settingGroups are the chart values, by where each comes from, in words
+  // first and with the key the chart reads beneath.
+  function settingGroups(groups) {
+    return groups.map((g) => `<h4>${esc(g.title)}</h4><dl class="review-settings">${g.items.map((x) => `<dt>${esc(x.label)}</dt>
+      <dd>${esc(x.value)}<small><code>${esc(x.key)}</code>${x.from ? ` · from ${esc(x.from)}` : ""}</small></dd>`).join("")}</dl>`).join("");
   }
 
   const STEP = { pending: "not started", running: "running…", done: "done", failed: "failed", skipped: "not needed" };

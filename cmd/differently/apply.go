@@ -171,6 +171,8 @@ type planned struct {
 	// only when a person accepts it.
 	Downtime []downtimeReason `json:"downtime,omitempty"`
 	steps    []step
+	// work is what diff read of a stack, for the console's review.
+	work *stackWork
 	// checks run before any step of any item, and stop the apply before
 	// anything changes: each stack's images resolved again.
 	checks []func(context.Context) error

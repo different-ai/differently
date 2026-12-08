@@ -135,7 +135,7 @@ func planStacks(ctx context.Context, m *manifest.Manifest, file string, srv *sta
 		item := planned{Kind: "stack", Name: name}
 		w, details, err := readStack(ctx, m, file, name, srv)
 		if err == nil {
-			item.RunsOn = &w.choice
+			item.RunsOn, item.work = &w.choice, w
 			var egress *stackEgressChange
 			egress, err = readStackEgress(ctx, w)
 			if egress != nil {
