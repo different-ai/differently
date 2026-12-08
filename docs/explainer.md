@@ -1,8 +1,10 @@
 # Differently explained
 
-Differently is the open-source control plane for sandboxes. Your applications
-and agents use one API. You choose where their code can run. To try it on
-your own machine, start with the [quickstart](guides/quickstart.md).
+Differently is open-source infrastructure you control. Your applications and
+agents use one API for sandboxes, and you choose where their code can run.
+It also deploys your applications from their Helm chart into your own cloud
+account. To try it on your own machine, start with the
+[quickstart](guides/quickstart.md).
 
 ## The problem
 
