@@ -10,7 +10,7 @@ export const nav: NavGroup[] = [
   { label: 'Infrastructure', items: [
     { id: 'snapshots', label: 'Snapshots', href: 'snapshots/', icon: 'layers' },
     { id: 'providers', label: 'Providers', href: 'providers/', icon: 'server' },
-    { id: 'stacks', label: 'Stacks', href: 'stacks/', icon: 'box' },
+    { id: 'stacks', label: 'Watched stacks', href: 'stacks/', icon: 'box' },
   ] },
   { label: 'Access & policy', items: [
     { id: 'api-keys', label: 'API keys', href: 'api-keys/', icon: 'key' },

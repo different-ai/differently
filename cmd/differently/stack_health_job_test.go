@@ -135,7 +135,7 @@ func TestHealthJobOnECS(t *testing.T) {
 	timeNow = func() time.Time { return time.Now().Add(2 * time.Hour) }
 	out, _, err := runCLI(t, "", "status", "-f", file)
 	timeNow = old
-	if err == nil || !strings.Contains(out, "it has stopped writing") || !strings.Contains(out, "/differently/INSTALLATION/TARGET/health") {
+	if err == nil || !strings.Contains(out, "it has stopped writing") || !strings.Contains(out, "the CloudWatch log group /differently/acme/prod/health") {
 		t.Errorf("a stale reading: %v\n%s", err, out)
 	}
 

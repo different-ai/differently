@@ -146,7 +146,7 @@ func readStatus(ctx context.Context, m *manifest.Manifest, file, name string, no
 	}
 	if r == nil {
 		s.State = "no-reading"
-		s.Text = fmt.Sprintf("no reading yet: the health job of target %s writes one every %d minutes once differently apply made it", at.Target, healthjob.EveryMinutes)
+		s.Text = noReadingWords(at.Target)
 		return s
 	}
 	s.Checked, s.Services = r.Checked, r.Services
@@ -157,10 +157,33 @@ func readStatus(ctx context.Context, m *manifest.Manifest, file, name string, no
 	}
 	if stale {
 		s.State = "stale"
-		s.Text = fmt.Sprintf("the last reading is %s old, and the health job runs every %d minutes: it has stopped writing (its runs are in %s). It said: %s",
-			durationWords(age), r.EveryMinutes, jobRunsWhere(at.Platform), healthWords(*r))
+		s.Text = staleWords(age, *r, m.Installation, at) + ". It said: " + healthWords(*r)
 	}
 	return s
+}
+
+// noReadingWords and staleWords are what `differently status` and the
+// console's Health tab both say of a health job that has written nothing,
+// or has stopped writing: one sentence each, so the two cannot differ.
+func noReadingWords(target string) string {
+	return fmt.Sprintf("no reading yet: the health job of target %s writes one every %d minutes once differently apply made it", target, healthjob.EveryMinutes)
+}
+
+func staleWords(age time.Duration, r healthRecord, installation string, at stackPlace) string {
+	return fmt.Sprintf("the last reading is %s old, and the health job runs every %d minutes: it has stopped writing (its runs are in %s)",
+		durationWords(age), r.EveryMinutes, jobRunsWhere(at.Platform, installation, at.Target))
+}
+
+// sentence is words from a status line as a sentence of a page.
+func sentence(words string) string {
+	if words == "" {
+		return ""
+	}
+	words = strings.ToUpper(words[:1]) + words[1:]
+	if !strings.HasSuffix(words, ".") {
+		words += "."
+	}
+	return words
 }
 
 // recordState is a record's state, before its age is weighed.
@@ -178,11 +201,12 @@ func recordState(r healthRecord) string {
 	return "healthy"
 }
 
-// jobRunsWhere is where a person finds the job's runs and logs.
-func jobRunsWhere(p platform.Name) string {
+// jobRunsWhere is where a person finds the job's runs and logs. The log
+// group is the one the job's Terraform names (healthjob).
+func jobRunsWhere(p platform.Name, installation, target string) string {
 	switch p {
 	case platform.ECS:
-		return "the ECS cluster's stopped tasks and the CloudWatch log group /differently/INSTALLATION/TARGET/health"
+		return "the ECS cluster's stopped tasks and the CloudWatch log group /differently/" + installation + "/" + target + "/health"
 	case platform.CloudRun:
 		return "the Cloud Run job's executions"
 	case platform.ContainerApps:
@@ -246,7 +270,7 @@ func healthJobLines(ctx context.Context, file string, at *stackPlace, now time.T
 	case err != nil:
 		return &pageState{"idle", "What the health job last wrote could not be read: " + firstLine(err.Error())}, nil
 	case r == nil:
-		return &pageState{"idle", fmt.Sprintf("The health job of target %s has written nothing for this stack yet. differently apply makes it, and it reads every %d minutes.", at.Target, healthjob.EveryMinutes)}, nil
+		return &pageState{"idle", sentence(noReadingWords(at.Target))}, nil
 	}
 	age, stale := healthAge(r, now)
 	if !stale && r.Refused == "" {
@@ -257,12 +281,13 @@ func healthJobLines(ctx context.Context, file string, at *stackPlace, now time.T
 			update = &pageState{"warn", updateProblemWords(r.UpdateProblem)}
 		}
 	}
-	text := fmt.Sprintf("The health job read it %s ago: %s.", durationWords(age), healthWords(*r))
+	// The words are `differently status`'s: what the job said, then when.
+	text := fmt.Sprintf("%s Read by the health job %s ago.", sentence(healthWords(*r)), durationWords(age))
 	switch {
 	case stale:
-		return &pageState{"warn", fmt.Sprintf("The health job last wrote %s ago and runs every %d minutes: it has stopped. Its runs are in %s.", durationWords(age), r.EveryMinutes, jobRunsWhere(at.Platform))}, nil
+		return &pageState{"warn", sentence(staleWords(age, *r, m.Installation, *at))}, nil
 	case r.Refused != "":
-		return &pageState{"bad", "The health job stopped: " + r.Refused}, nil
+		return &pageState{"bad", sentence(healthWords(*r))}, nil
 	case recordState(*r) == "healthy" || recordState(*r) == "none":
 		return &pageState{"good", text}, update
 	}

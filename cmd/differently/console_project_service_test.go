@@ -236,11 +236,11 @@ func TestHealthOfAStackOnECS(t *testing.T) {
 
 	// Beside what it reads now, the tab says what the target's health job
 	// last wrote: nothing yet, then what it read.
-	if h.Job == nil || h.Job.Tone != "idle" || !strings.Contains(h.Job.Text, "health job of target aws has written nothing for this stack yet") {
+	if h.Job == nil || h.Job.Tone != "idle" || h.Job.Text != "No reading yet: the health job of target aws writes one every 15 minutes once differently apply made it." {
 		t.Errorf("job = %+v", h.Job)
 	}
 	aws.health = healthJobWrote(t, 5*time.Minute, "", serviceHealth{Name: "openwork-web", Ready: 1, Desired: 2}, serviceHealth{Name: "openwork-worker", Ready: 1, Desired: 1})
-	if h := a.projectHealth(context.Background(), "shop", p); h.Job == nil || *h.Job != (pageState{"warn", "The health job read it 5 minutes ago: not healthy: openwork-web (1 of 2 ready)."}) {
+	if h := a.projectHealth(context.Background(), "shop", p); h.Job == nil || *h.Job != (pageState{"warn", "Not healthy: openwork-web (1 of 2 ready). Read by the health job 5 minutes ago."}) {
 		t.Errorf("job = %+v", h.Job)
 	}
 
@@ -248,7 +248,7 @@ func TestHealthOfAStackOnECS(t *testing.T) {
 	aws.health = healthJobWrote(t, 5*time.Minute, "", serviceHealth{Name: "openwork-web", Ready: 2, Desired: 2}, serviceHealth{Name: "openwork-worker", Ready: 1, Desired: 1})
 	if h := a.projectHealth(context.Background(), "shop", p); h.Level != "healthy" || h.Verdict.Text != "Healthy: every service runs all the tasks it asks for." {
 		t.Errorf("all running: %+v", h.Verdict)
-	} else if h.Job == nil || *h.Job != (pageState{"good", "The health job read it 5 minutes ago: healthy: 2 services, all ready."}) {
+	} else if h.Job == nil || *h.Job != (pageState{"good", "Healthy: 2 services, all ready. Read by the health job 5 minutes ago."}) {
 		t.Errorf("job = %+v", h.Job)
 	}
 	aws.services = `[["openwork-web",0,2],["openwork-worker",1,1]]`
@@ -457,7 +457,7 @@ func TestHealthOfAStackOnContainerApps(t *testing.T) {
 	az.health = healthJobWrote(t, time.Minute, "it needs rights nobody approved")
 	if h := a.projectHealth(context.Background(), "shop", p); h.Level != "healthy" || h.Verdict.Text != "Healthy: every container app has the replicas it keeps ready." {
 		t.Errorf("all ready: %+v", h.Verdict)
-	} else if h.Job == nil || *h.Job != (pageState{"bad", "The health job stopped: it needs rights nobody approved"}) {
+	} else if h.Job == nil || *h.Job != (pageState{"bad", "Not read: the health job stopped, because it needs rights nobody approved."}) {
 		t.Errorf("job = %+v", h.Job)
 	}
 	az.revisions["openwork-web--v1"] = caRevisionJSON(2, "Unhealthy", "Degraded")
@@ -669,7 +669,7 @@ func TestHealthOfAStackOnCloudRun(t *testing.T) {
 	}
 	g.health = healthJobWrote(t, 2*time.Hour, "", serviceHealth{Name: "openwork-web", Ready: 1, Desired: 1})
 	if h := a.projectHealth(context.Background(), "shop", p); h.Job == nil || h.Job.Tone != "warn" ||
-		h.Job.Text != "The health job last wrote 2 hours ago and runs every 15 minutes: it has stopped. Its runs are in the Cloud Run job's executions." {
+		h.Job.Text != "The last reading is 2 hours old, and the health job runs every 15 minutes: it has stopped writing (its runs are in the Cloud Run job's executions)." {
 		t.Errorf("job = %+v", h.Job)
 	}
 
