@@ -452,6 +452,67 @@ func TestRenderRefusesToReplaceEdits(t *testing.T) {
 	}
 }
 
+// TestRenderTouchesNothingOutsideTheFolder renders again over a folder
+// whose render.json was changed by hand to name files outside it, and over
+// a link out of it: render refuses, and the files outside are as they were.
+func TestRenderTouchesNothingOutsideTheFolder(t *testing.T) {
+	ecsSetup(t)
+	file := besideChart(t, func(release string) string { return ecsNotesFile(release, "") })
+	base := t.TempDir()
+	dir := filepath.Join(base, "notes")
+	outside := filepath.Join(base, "outside.txt")
+	if err := os.WriteFile(outside, []byte("not the render's\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stillThere := func(what string) {
+		t.Helper()
+		if b, err := os.ReadFile(outside); err != nil || string(b) != "not the render's\n" {
+			t.Errorf("%s: the file outside the folder is %q, %v", what, b, err)
+		}
+	}
+	for _, key := range []string{"../outside.txt", outside, "terraform/../../outside.txt", "helm/../steps.yaml"} {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Fatal(err)
+		}
+		mustCLI(t, "render", "notes", "--out", dir, "-f", file)
+		path := filepath.Join(dir, renderManifestFile)
+		var m map[string]any
+		if err := json.Unmarshal([]byte(readTree(t, dir)[renderManifestFile]), &m); err != nil {
+			t.Fatal(err)
+		}
+		m["files"].(map[string]any)[key] = "0000"
+		b, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = runCLI(t, "", "render", "notes", "--out", dir, "-f", file, "--overwrite")
+		if err == nil || !strings.Contains(err.Error(), "changed by hand") || !strings.Contains(err.Error(), fmt.Sprintf("%q", key)) {
+			t.Errorf("render.json naming %s: %v", key, err)
+		}
+		stillThere(key)
+	}
+
+	// A link inside the folder to a file outside it is not written through.
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	mustCLI(t, "render", "notes", "--out", dir, "-f", file)
+	main := filepath.Join(dir, "terraform", "ecs", "main.tf")
+	if err := os.Remove(main); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, main); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := runCLI(t, "", "render", "notes", "--out", dir, "-f", file, "--overwrite"); err == nil {
+		t.Error("render wrote through a link out of the folder")
+	}
+	stillThere("a link out of the folder")
+}
+
 func TestMergeEdit(t *testing.T) {
 	lines := func(s ...string) []byte { return []byte(strings.Join(s, "\n") + "\n") }
 	rendered := lines("a", "b", "c", "d", "e", "f", "g", "h", "i", "j")

@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -487,6 +488,9 @@ func (r *stackRendering) all() map[string][]byte {
 // earlier render of the same stack. A file an earlier render wrote and
 // this one does not is removed; a file edited since the earlier render is
 // replaced only with overwrite; a file no render wrote is left alone.
+// Every file is read, written and removed through dir as a root, so
+// nothing outside it is touched: not by a path in a render.json changed by
+// hand, and not through a link inside the folder.
 func (r *stackRendering) write(dir string, overwrite bool) error {
 	files := r.all()
 	m := r.manifest()
@@ -496,8 +500,16 @@ func (r *stackRendering) write(dir string, overwrite bool) error {
 	}
 	files[renderManifestFile] = append(mb, '\n')
 
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
 	var old *renderManifest
-	if b, err := os.ReadFile(filepath.Join(dir, renderManifestFile)); err == nil {
+	if b, err := root.ReadFile(renderManifestFile); err == nil {
 		old = &renderManifest{}
 		if err := json.Unmarshal(b, old); err != nil {
 			return fmt.Errorf("%s: %s is not a render's: %w", dir, renderManifestFile, err)
@@ -505,15 +517,20 @@ func (r *stackRendering) write(dir string, overwrite bool) error {
 		if old.Stack != r.w.name {
 			return fmt.Errorf("%s holds a render of stack %s; render stack %s into another folder", dir, old.Stack, r.w.name)
 		}
+		if err := checkRenderPaths(dir, old); err != nil {
+			return err
+		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%s: %w", dir, err)
+	} else if entries, err := os.ReadDir(dir); err != nil {
 		return err
-	} else if entries, err := os.ReadDir(dir); err == nil && len(entries) > 0 {
+	} else if len(entries) > 0 {
 		return fmt.Errorf("%s is not empty and holds no render: name an empty folder", dir)
 	}
 	if old != nil {
 		var edited []string
 		for path, sum := range old.Files {
-			b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(path)))
+			b, err := root.ReadFile(filepath.FromSlash(path))
 			if err == nil && fileHash(b) != sum && !bytes.Equal(b, files[path]) {
 				edited = append(edited, path)
 			}
@@ -524,22 +541,44 @@ func (r *stackRendering) write(dir string, overwrite bool) error {
 		}
 		for path := range old.Files {
 			if _, still := files[path]; !still {
-				if err := os.Remove(filepath.Join(dir, filepath.FromSlash(path))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				if err := root.Remove(filepath.FromSlash(path)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 					return err
 				}
 			}
 		}
 	}
 	for _, path := range sortedKeysOf(files) {
-		full := filepath.Join(dir, filepath.FromSlash(path))
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		name := filepath.FromSlash(path)
+		if err := root.MkdirAll(filepath.Dir(name), 0o755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(full, files[path], 0o644); err != nil {
+		if err := root.WriteFile(name, files[path], 0o644); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// renderLayoutRE is the shape of every file a render writes but
+// render.json: steps.yaml, Helm's two files, and the files of each
+// configuration under terraform/.
+var renderLayoutRE = regexp.MustCompile(`^(steps\.yaml|helm/(values|manifests)\.yaml|terraform/(shared/)?[a-z0-9-]+/[A-Za-z0-9_][A-Za-z0-9_.-]*)$`)
+
+// checkRenderPaths refuses an earlier render whose render.json names a
+// file a render does not write, such as one outside the folder: its paths
+// are read and removed when the stack is rendered again.
+func checkRenderPaths(dir string, old *renderManifest) error {
+	var bad []string
+	for path := range old.Files {
+		if !renderLayoutRE.MatchString(path) || !filepath.IsLocal(filepath.FromSlash(path)) {
+			bad = append(bad, fmt.Sprintf("%q", path))
+		}
+	}
+	if len(bad) == 0 {
+		return nil
+	}
+	sort.Strings(bad)
+	return fmt.Errorf("%s: %s names %s, which a render does not write (steps.yaml, helm/, terraform/): it was changed by hand. Nothing was changed; restore %s from version control, or render into an empty folder", dir, renderManifestFile, strings.Join(bad, ", "), renderManifestFile)
 }
 
 // checkNoSecrets refuses a render that holds a value apply would write to
