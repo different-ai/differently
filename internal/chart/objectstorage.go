@@ -33,8 +33,24 @@ const (
 	APIAzureBlob = "azure-blob"
 )
 
-// azureBlobFields are the fields only Azure Blob Storage's protocol gives.
-var azureBlobFields = map[string]bool{"accountURL": true, "container": true}
+// azureBlobFields are the fields only Azure Blob Storage's protocol gives,
+// and s3Fields those only S3 gives.
+var (
+	azureBlobFields = map[string]bool{"accountURL": true, "container": true}
+	s3Fields        = map[string]bool{"endpoint": true, "bucket": true, "region": true, "accessKey": true, "secretKey": true}
+)
+
+// otherProtocol reports whether field is one the protocol a bucket is
+// handed out over leaves empty: an S3 field when it is given as Azure Blob
+// Storage, an Azure Blob field when it is given over S3. A chart that
+// speaks both reads the fields of the protocol api names; the others are
+// written empty, never refused.
+func (c Connection) otherProtocol(field string) bool {
+	if c.API == APIAzureBlob {
+		return s3Fields[field]
+	}
+	return azureBlobFields[field]
+}
 
 // APIs are the protocols an application can reach its bucket with. A
 // description writes one name or a list; none means s3.

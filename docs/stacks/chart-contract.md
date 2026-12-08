@@ -317,19 +317,26 @@ values:
   storage.azure.container: {need: files, field: container}
 ```
 
-On Azure, where the platform attaches the stack identity to the
-application (Container Apps), such an application is given the storage
-account itself, with no gateway and no key: `api` is `azure-blob`,
-`accountURL` and `container` say where the files are, and the application
-signs in as the stack identity (Azure's `DefaultAzureCredential` finds
-it). The S3 fields are then empty. Everywhere else `api` is `s3`, and
-`accountURL` and `container` are empty. So the application reads `api` to
-know which it was given, and a description that lists `azure-blob` must
-take `api`, `accountURL` and `container`. On an Azure cluster the
-application is given S3 through the gateway for now: its own pods would
-need the label `azure.workload.identity/use`, and Differently does not yet
-check the chart's pods for it. On Container Apps, which attaches the
-stack identity to every app, it is given the storage account.
+On Azure, where the application takes the stack identity itself, such an
+application is given the storage account, with no gateway and no key:
+`api` is `azure-blob`, `accountURL` and `container` say where the files
+are, and the application signs in as the stack identity (Azure's
+`DefaultAzureCredential` finds it). The S3 fields are then empty, and a
+Secret key that takes one is written empty. Everywhere else `api` is
+`s3`, and `accountURL` and `container` are empty. So the application reads
+`api` to know which it was given, and a description that lists
+`azure-blob` must take `api`, `accountURL` and `container`.
+
+Container Apps attaches the stack identity to every app, so there it is
+always given the storage account. On an AKS cluster it is given the
+account only when every pod the chart renders, its Jobs and CronJobs
+included, runs as the service account the description names in
+`serviceAccount` and carries the label
+`azure.workload.identity/use: "true"`, which Microsoft Entra Workload ID
+needs; otherwise it is given S3 through the gateway, and `diff` names the
+pod that keeps it there. That is checked against the chart rendered with
+the stack's values, not by `differently chart check`, and it cannot see
+whether the application signs in with the identity.
 
 ### The application's service account
 
@@ -348,7 +355,10 @@ the chart must not make one of the same name. On a cluster it federates the
 **stack identity** to it and to no other: the one identity on the cloud
 that each managed need grants on its own resource (an IAM role through EKS
 Pod Identity on AWS, a Google service account through Workload Identity
-Federation for GKE on Google Cloud). A pod that runs as it can then reach
+Federation for GKE on Google Cloud, and on Azure a managed identity through
+Microsoft Entra Workload ID when the chart speaks Azure Blob and every pod
+carries the label `azure.workload.identity/use: "true"`,
+[above](#a-bucket)). A pod that runs as it can then reach
 the stack's buckets with the cloud's own SDK and default credentials,
 besides the key it is handed ([the stack identity](deploy.md#a-bucket)).
 It is optional: a chart that leaves it out is handed what its needs give,

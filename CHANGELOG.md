@@ -8,6 +8,18 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- Native Azure Blob on AKS. A chart that lists `azure-blob` is given the
+  storage account itself on an AKS cluster, with no gateway and no key,
+  when every pod it renders with the stack's values runs as the service
+  account its description names and carries the label
+  `azure.workload.identity/use: "true"`: the stack identity is federated
+  to that service account, which names the identity's client ID once
+  `apply` made it, before Helm starts a pod. One pod that does not keeps
+  the bucket behind the S3 gateway, and `diff` names it. A Secret key of
+  the protocol the bucket is not given over, such as `accessKey` for one
+  given as Azure Blob, is written empty instead of refused. Tested with
+  the real Helm and a fake cluster and cloud; not run on AKS
+  ([without a gateway](docs/stacks/deploy.md#a-bucket-on-azure-without-a-gateway)).
 - The console's project page on ECS. The plan cards and costs describe the
   stack where the rules run it: the Fargate service in the ECS cluster
   apply creates or the target names, the load balancer (its own for a

@@ -112,7 +112,7 @@ func overrides(s chart.StackNeed) map[string]any {
 // with no managed need returns nil, unless it runs on a container service:
 // that platform attaches the stack identity to every task, service and job,
 // so the identity is planned on its own, in the needs' state.
-func readNeeds(ctx context.Context, m *manifest.Manifest, file, name, version string, dep *chart.Deployment, s chart.Stack, on platform.Name) (*stackNeeds, error) {
+func readNeeds(ctx context.Context, m *manifest.Manifest, file, name, version string, dep *chart.Deployment, s chart.Stack, on platform.Name, form *chart.Portable) (*stackNeeds, error) {
 	managed := managedNeeds(dep)
 	attached := on != "" && on != platform.Cluster
 	if len(managed) == 0 {
@@ -197,18 +197,30 @@ func readNeeds(ctx context.Context, m *manifest.Manifest, file, name, version st
 		}
 	}
 	// On a cluster the application's service account takes the stack
-	// identity; a container service attaches it instead. On Azure the
-	// application's pods do not take it: the S3 gateway of each managed
-	// bucket does, as its own service account in the stack's namespace.
+	// identity; a container service attaches it instead. On Azure the S3
+	// gateway of each managed bucket takes it, as its own service account
+	// in the stack's namespace, and the application's service account only
+	// when the chart speaks Azure Blob and every pod of it may take the
+	// identity: then that bucket is the application's, with no gateway.
 	if bucket := azureBucket(managed); !attached && target.Cloud == "azure" && bucket != "" {
 		facts, why, err := workloadFacts(ctx, n, dep.Namespace, "")
 		if err != nil {
 			return nil, err
 		}
 		if why != "" {
-			return nil, fmt.Errorf("needs.%s: a managed bucket on Azure is served over S3 by a gateway that signs in as the stack identity through Microsoft Entra Workload ID, and %s", bucket, why)
+			return nil, fmt.Errorf("needs.%s: a managed bucket on Azure is reached as the stack identity through Microsoft Entra Workload ID, by its S3 gateway or by the application, and %s", bucket, why)
 		}
 		n.req.Gateway = &needs.Workload{Namespace: dep.Namespace, Issuer: facts.Issuer}
+		if speaksAzureBlob(managed) {
+			if why := azurePodsWhy(form, dep.ServiceAccount); why != "" {
+				n.unfederated = why
+			} else {
+				n.req.Application = &needs.Workload{Namespace: dep.Namespace, ServiceAccount: dep.ServiceAccount, Issuer: facts.Issuer}
+			}
+		}
+		if !n.anyGateway() {
+			n.req.Gateway = nil
+		}
 	} else if !attached && dep.ServiceAccount != "" && n.res.GrantsToStack(target.Cloud) {
 		facts, why, err := workloadFacts(ctx, n, dep.Namespace, dep.ServiceAccount)
 		if err != nil {
@@ -299,6 +311,74 @@ func azureBucket(managed []chart.NeedUse) string {
 		}
 	}
 	return ""
+}
+
+// speaksAzureBlob reports whether a managed bucket's chart lists azure-blob.
+func speaksAzureBlob(managed []chart.NeedUse) bool {
+	for _, n := range managed {
+		if n.Type == chart.ObjectStorage && slices.Contains(n.API, needs.APIAzureBlob) {
+			return true
+		}
+	}
+	return false
+}
+
+// anyGateway reports whether a managed bucket on Azure is served through
+// an S3 gateway, which then takes the stack identity.
+func (n *stackNeeds) anyGateway() bool {
+	for role := range n.req.Needs {
+		if path, ok := n.engine.BucketPath(n.req, role); ok && path.Gateway != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// azurePodsWhy says why the chart's pods cannot take the stack identity
+// through Microsoft Entra Workload ID on an AKS cluster, "" when every one
+// of them can: each runs as account, the service account the identity is
+// federated to and Differently annotates, and carries the label AKS's
+// webhook reads. form is the chart rendered with the stack's values. Any
+// doubt keeps a bucket behind its gateway, which always works.
+func azurePodsWhy(form *chart.Portable, account string) string {
+	if account == "" {
+		return "its chart names no service account (serviceAccount in stack.yaml) for the stack identity to be federated to"
+	}
+	if form == nil {
+		return "its chart's pods were not read"
+	}
+	pods := 0
+	for _, o := range form.Objects {
+		w := o.Workload
+		if w == nil {
+			continue
+		}
+		pods++
+		if w.Identity != account {
+			runs := "the namespace's default service account"
+			if w.Identity != "" {
+				runs = "service account " + w.Identity
+			}
+			return fmt.Sprintf("%s runs as %s, not %s, which takes the stack identity", o, runs, account)
+		}
+		if !w.AzureWorkloadIdentity {
+			return fmt.Sprintf("%s does not carry the label %s: \"true\", so AKS gives it no token for the stack identity", o, chart.AzureWorkloadIdentityLabel)
+		}
+	}
+	if pods == 0 {
+		return "its chart runs no pod"
+	}
+	return ""
+}
+
+// applicationIdentity is what the application's service account carries
+// to take the stack identity, with the client ID on Azure once an apply
+// made the identity; ok is false with none to take.
+func (n *stackNeeds) applicationIdentity(ctx context.Context) (needs.Identity, bool, error) {
+	if n == nil {
+		return needs.Identity{}, false, nil
+	}
+	return n.engine.ApplicationIdentity(ctx, n.req)
 }
 
 func addManaged(n *stackNeeds, managed []chart.NeedUse) {

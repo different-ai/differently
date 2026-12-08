@@ -354,6 +354,126 @@ func editChart(t *testing.T, dir, name, old, new string) {
 	}
 }
 
+// notesSpeakingAzureBlob is the notes chart with a bucket it reads over
+// Azure Blob as well as over S3, every pod of it running as the service
+// account the stack names. labeled says every pod also carries the label
+// AKS's Microsoft Entra Workload ID webhook reads; otherwise the migration
+// Job lacks it.
+func notesSpeakingAzureBlob(t *testing.T, labeled bool) string {
+	t.Helper()
+	dir := notesWithFilesAndServiceAccount(t)
+	editChart(t, dir, "stack.yaml", "files: {type: objectStorage}", "files: {type: objectStorage, api: [s3, azure-blob]}")
+	editChart(t, dir, "stack.yaml", "  storage.pathStyle: {need: files, field: pathStyle}\n",
+		"  storage.pathStyle: {need: files, field: pathStyle}\n  storage.api: {need: files, field: api}\n  storage.accountUrl: {need: files, field: accountURL}\n  storage.container: {need: files, field: container}\n")
+	editChart(t, dir, "values.yaml", "storage:\n", "storage:\n  api: \"\"\n  accountUrl: \"\"\n  container: \"\"\n")
+	editChart(t, dir, "templates/web.yaml", "            - name: S3_ENDPOINT\n",
+		"            - name: STORAGE_API\n              value: {{ .Values.storage.api | quote }}\n"+
+			"            - name: AZURE_STORAGE_ACCOUNT_URL\n              value: {{ .Values.storage.accountUrl | quote }}\n"+
+			"            - name: AZURE_STORAGE_CONTAINER\n              value: {{ .Values.storage.container | quote }}\n"+
+			"            - name: S3_ENDPOINT\n")
+	account := "{{ .Values.serviceAccount.name | default \"default\" }}"
+	editChart(t, dir, "templates/migrate.yaml", "      restartPolicy: Never\n", "      restartPolicy: Never\n      serviceAccountName: "+account+"\n")
+	editChart(t, dir, "templates/runner.yaml", "    spec:\n      {{- with .Values.imagePullSecrets }}", "    spec:\n      serviceAccountName: "+account+"\n      {{- with .Values.imagePullSecrets }}")
+	label := "        azure.workload.identity/use: \"true\"\n"
+	editChart(t, dir, "templates/web.yaml", "        {{- include \"notes.labels\" . | nindent 8 }}\n", "        {{- include \"notes.labels\" . | nindent 8 }}\n"+label)
+	editChart(t, dir, "templates/runner.yaml", "        {{- include \"notes.labels\" . | nindent 8 }}\n", "        {{- include \"notes.labels\" . | nindent 8 }}\n"+label)
+	if labeled {
+		editChart(t, dir, "templates/migrate.yaml", "        app.kubernetes.io/component: migrate\n", "        app.kubernetes.io/component: migrate\n"+label)
+	}
+	return dir
+}
+
+// On an AKS cluster a bucket whose chart speaks Azure Blob is the
+// application's own when every pod of the chart runs as the stack's service
+// account with Entra Workload ID's label: the stack identity is federated
+// to that account, which names the identity's client ID once apply made it,
+// and the application is given the account's address with no gateway and
+// no key. One pod without the label keeps the bucket behind the gateway,
+// and diff names the pod.
+func TestABucketOnAKSIsNativeWhenEveryPodTakesTheIdentity(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "differently-prod", "differently")
+	cloud := &azureBucketCloud{fakeCloud: newFakeCloud(t, f)}
+	toolRunner = cloud
+	cloud.cloud, cloud.bucket, cloud.cluster = "azure", true, azureBucketCluster
+	t.Setenv("NOTES_DATABASE_URL", "mysql://notes:hunter2@db.acme.internal:3306/notes")
+	file := setup(t, azureBucketFile(notesSpeakingAzureBlob(t, true)))
+
+	out := mustCLI(t, "diff", "-f", file)
+	for _, want := range []string{
+		"native Azure Blob, signed in as the stack identity with no key",
+		"service account notes: made for the application, taking the stack identity",
+		"through Microsoft Entra Workload ID",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("diff lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "Versity Gateway") {
+		t.Errorf("diff runs a gateway for a bucket the application reaches itself:\n%s", out)
+	}
+	planned := strings.Join(strings.Fields(cloud.planned), " ")
+	if !strings.Contains(planned, `subject = "system:serviceaccount:notes:notes"`) || !strings.Contains(planned, `role_definition_name = "Storage Blob Data Contributor"`) ||
+		strings.Contains(planned, "gateway_files") || strings.Contains(planned, "notes-files\"") {
+		t.Errorf("the identity is not federated to the application alone:\n%s", cloud.planned)
+	}
+
+	var said strings.Builder
+	stackProgress = &said
+	applied, errOut, err := runCLI(t, "", "apply", "-f", file)
+	if err != nil {
+		t.Fatalf("apply: %v\n%s%s", err, applied, errOut)
+	}
+	var account struct {
+		Metadata struct {
+			Annotations map[string]string `json:"annotations"`
+		} `json:"metadata"`
+	}
+	if err := json.Unmarshal([]byte(f.objects["ServiceAccount notes/notes"]), &account); err != nil {
+		t.Fatal(err)
+	}
+	if account.Metadata.Annotations["azure.workload.identity/client-id"] != azureBucketClientID {
+		t.Errorf("the application's service account carries %v", account.Metadata.Annotations)
+	}
+	for _, object := range []string{"Deployment notes/notes-files", "ServiceAccount notes/notes-files", "Secret notes/notes-files"} {
+		if slices.Contains(f.applied, object) {
+			t.Errorf("%s was applied for a bucket the application reaches itself", object)
+		}
+	}
+	storage, _ := f.release["storage"].(map[string]any)
+	if storage["api"] != "azure-blob" || storage["accountUrl"] != "https://"+azureBucketAccount+".blob.core.windows.net/" || storage["container"] != "files" {
+		t.Errorf("values.storage = %v", storage)
+	}
+	if !strings.Contains(said.String(), "Service account notes takes the stack identity") {
+		t.Errorf("apply said:\n%s", said.String())
+	}
+	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out, "matches") {
+		t.Errorf("diff after apply:\n%s", out)
+	}
+
+	// The migration Job without the label: the gateway, and why.
+	g := newFakeCluster(t, "differently-prod", "differently")
+	other := &azureBucketCloud{fakeCloud: newFakeCloud(t, g)}
+	toolRunner = other
+	other.cloud, other.bucket, other.cluster = "azure", true, azureBucketCluster
+	file = setup(t, azureBucketFile(notesSpeakingAzureBlob(t, false)))
+	out = mustCLI(t, "diff", "-f", file)
+	why := `Job check-migrate does not carry the label azure.workload.identity/use: "true", so AKS gives it no token for the stack identity`
+	for _, want := range []string{
+		"gateway: " + why + ", so Versity Gateway notes-files serves it over S3",
+		"service account notes: made for the application, not taking the stack identity: " + why,
+	} {
+		if !strings.Contains(strings.Join(strings.Fields(out), " "), want) {
+			t.Errorf("diff lacks %q:\n%s", want, out)
+		}
+	}
+	planned = strings.Join(strings.Fields(other.planned), " ")
+	if !strings.Contains(planned, "gateway_files") || strings.Contains(planned, `subject = "system:serviceaccount:notes:notes"`) {
+		t.Errorf("the identity is federated to the application whose pods do not take it:\n%s", other.planned)
+	}
+}
+
 // notesWithFilesAndServiceAccount is notesWithFiles whose description also
 // names the chart value of the pods' service account, which Differently
 // makes and the stack identity is federated to.
@@ -665,6 +785,22 @@ func (c *azureBucketCloud) Run(ctx context.Context, cmd needs.Command) ([]byte, 
 	return c.fakeCloud.Run(ctx, cmd)
 }
 
+// azureBucketCluster is the recorded outputs of an AKS target with its OIDC
+// issuer on and the blob zone in its network.
+const azureBucketCluster = `{"cluster":{"value":{"name":"differently","resource_group":"acme-prod","oidc_issuer_url":"https://westeurope.oic.prod-aks.azure.com/7e2a/1b2c/"}},"network":{"value":{` +
+	`"network_id":"/subscriptions/3f2a0000-0000-4000-8000-000000000001/resourceGroups/acme-prod/providers/Microsoft.Network/virtualNetworks/differently",` +
+	`"nodes_subnet_id":"/subscriptions/3f2a0000-0000-4000-8000-000000000001/resourceGroups/acme-prod/providers/Microsoft.Network/virtualNetworks/differently/subnets/nodes",` +
+	`"private_endpoint_subnet_id":"/subscriptions/3f2a0000-0000-4000-8000-000000000001/resourceGroups/acme-prod/providers/Microsoft.Network/virtualNetworks/differently/subnets/endpoints",` +
+	`"private_dns_zones":{"privatelink.blob.core.windows.net":"/subscriptions/3f2a0000-0000-4000-8000-000000000001/resourceGroups/acme-prod/providers/Microsoft.Network/privateDnsZones/privatelink.blob.core.windows.net"}}}}`
+
+// azureBucketFile is the setup file of the notes stack from chartDir on
+// that AKS target, with a database you have.
+func azureBucketFile(chartDir string) string {
+	azure := `prod: {cloud: azure, account: 3f2a0000-0000-4000-8000-000000000001, location: westeurope, resourceGroup: acme-prod, tenant: 7e2a0000-0000-4000-8000-0000000000aa}`
+	return strings.Replace(managedFile(chartDir, "    needs:\n      database: {existing: env:NOTES_DATABASE_URL}\n"),
+		`prod: {cloud: aws, account: "123456789012", location: eu-west-1}`, azure, 1)
+}
+
 // A managed bucket on Azure is a storage account that takes no key. The
 // application, which speaks S3, is given Versity Gateway in front of it:
 // diff says which path and why, apply runs the gateway as its own service
@@ -677,15 +813,9 @@ func TestABucketOnAzureIsServedOverS3ByAGateway(t *testing.T) {
 	cloud := &azureBucketCloud{fakeCloud: newFakeCloud(t, f)}
 	toolRunner = cloud
 	cloud.cloud, cloud.bucket = "azure", true
-	cloud.cluster = `{"cluster":{"value":{"name":"differently","resource_group":"acme-prod","oidc_issuer_url":"https://westeurope.oic.prod-aks.azure.com/7e2a/1b2c/"}},"network":{"value":{` +
-		`"network_id":"/subscriptions/3f2a0000-0000-4000-8000-000000000001/resourceGroups/acme-prod/providers/Microsoft.Network/virtualNetworks/differently",` +
-		`"nodes_subnet_id":"/subscriptions/3f2a0000-0000-4000-8000-000000000001/resourceGroups/acme-prod/providers/Microsoft.Network/virtualNetworks/differently/subnets/nodes",` +
-		`"private_endpoint_subnet_id":"/subscriptions/3f2a0000-0000-4000-8000-000000000001/resourceGroups/acme-prod/providers/Microsoft.Network/virtualNetworks/differently/subnets/endpoints",` +
-		`"private_dns_zones":{"privatelink.blob.core.windows.net":"/subscriptions/3f2a0000-0000-4000-8000-000000000001/resourceGroups/acme-prod/providers/Microsoft.Network/privateDnsZones/privatelink.blob.core.windows.net"}}}}`
+	cloud.cluster = azureBucketCluster
 	t.Setenv("NOTES_DATABASE_URL", "mysql://notes:hunter2@db.acme.internal:3306/notes")
-	azure := `prod: {cloud: azure, account: 3f2a0000-0000-4000-8000-000000000001, location: westeurope, resourceGroup: acme-prod, tenant: 7e2a0000-0000-4000-8000-0000000000aa}`
-	file := setup(t, strings.Replace(managedFile(notesWithFiles(t), "    needs:\n      database: {existing: env:NOTES_DATABASE_URL}\n"),
-		`prod: {cloud: aws, account: "123456789012", location: eu-west-1}`, azure, 1))
+	file := setup(t, azureBucketFile(notesWithFiles(t)))
 
 	out := mustCLI(t, "diff", "-f", file)
 	for _, want := range []string{
