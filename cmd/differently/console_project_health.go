@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/different-ai/differently/internal/chart"
+	"github.com/different-ai/differently/internal/platform"
 )
 
 // The Health tab of a project's page answers one question for one
@@ -117,6 +118,9 @@ type healthComponent struct {
 	Ready       int               `json:"ready"`
 	Desired     int               `json:"desired"`
 	Containers  []healthContainer `json:"containers"`
+	// Services are a component's services on a container service, which
+	// has no pods or containers to list.
+	Services []healthService `json:"services"`
 }
 
 type healthNode struct {
@@ -157,6 +161,9 @@ type healthMetrics struct {
 type projectHealth struct {
 	Environment string    `json:"environment"`
 	At          time.Time `json:"at"`
+	// Platform is the container service it was read from, in words; unset
+	// on a cluster.
+	Platform string `json:"platform,omitempty"`
 	// Level is healthy, strain, failing, unmeasured (nothing wrong in what
 	// could be read, and something could not be), none (nothing deployed)
 	// or unknown (the cluster could not be read).
@@ -516,22 +523,40 @@ func (a *localConsole) projectHealth(ctx context.Context, name string, p environ
 		parts = p.Outline.Parts
 	}
 	o, workloads := observePlanDetail(ctx, p)
+	onECS := outlinePlatform(p) == platform.ECS
+	gaps := func(inCluster map[string]bool) []healthGap {
+		if onECS {
+			return ecsHealthGaps(parts)
+		}
+		return healthGaps(p, parts, inCluster)
+	}
+	if onECS {
+		_, stack := planRelease(p)
+		h.Platform, h.Rules, h.Commands = o.Platform, ecsHealthRules(), ecsHealthCommands(o, stack, workloads)
+	}
 	switch o.Deployment {
 	case "unknown":
 		h.Level, h.SignIn = "unknown", o.SignIn
 		tone := "warn"
-		if o.Reason == "no-context" && p.Cloud != "" {
+		if o.Reason == "no-context" && p.Cloud != "" || o.Reason == "platform" {
 			tone = "idle"
 		}
 		h.Verdict = pageState{tone, whyUnknown(p, o)}
-		h.NotMeasured = healthGaps(p, parts, nil)
+		h.NotMeasured = gaps(nil)
 		return h
 	case "none":
 		h.Level = "none"
 		h.Verdict = pageState{"idle", "Not deployed. Nothing from this plan is running, so there is nothing to measure."}
 		h.Next = "Deploy the plan first. Health is read from what runs in the cluster."
-		h.NotMeasured = healthGaps(p, parts, nil)
+		if onECS {
+			h.Next = "Deploy the plan first. Health is read from its services on " + o.Platform + "."
+		}
+		h.NotMeasured = gaps(nil)
 		return h
+	}
+	if onECS {
+		h.NotMeasured = gaps(nil)
+		return ecsHealth(h, parts, o, workloads)
 	}
 	r := readHealth(ctx, p)
 	h.Metrics.Available = r.podUseErr == nil

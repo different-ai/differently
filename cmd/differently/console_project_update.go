@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/different-ai/differently/internal/manifest"
+	"github.com/different-ai/differently/internal/platform"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -59,15 +60,20 @@ func environmentOf(plan savedPlan) pageEnvironment {
 }
 
 // environmentLocked says whether where the project runs can still change:
-// not once its cluster exists from here or Helm has deployed it.
+// not once its cluster exists from here or it has been deployed. On a
+// container service nothing exists before the first deployment, but a
+// record that could not be read may say there was one.
 func environmentLocked(p environmentPlan, st pageStatus, events []activityEvent) (bool, string) {
 	deployed := st.Running != nil || st.Deployment == "deployed" || st.Deployment == "failed" || st.Deployment == "in-progress" ||
 		slices.ContainsFunc(events, func(e activityEvent) bool { return e.Kind == "deployment" })
+	onCluster := outlinePlatform(p) == platform.Cluster
 	switch {
 	case deployed:
 		return true, "It has been deployed there, so where it runs is fixed. To run it somewhere else, start a new project."
-	case p.Cloud != "" && (st.Deployment != "unknown" || st.Reason == "unreachable"):
+	case onCluster && p.Cloud != "" && (st.Deployment != "unknown" || st.Reason == "unreachable"):
 		return true, "Its cluster exists now, so where it runs is fixed. To run it somewhere else, start a new project."
+	case !onCluster && st.Reason == "unreachable":
+		return true, "Whether it is deployed on " + st.Platform + " could not be read, so where it runs stays fixed until it can be."
 	}
 	return false, ""
 }
@@ -87,8 +93,12 @@ func environmentLine(env pageEnvironment, p environmentPlan, st pageStatus, onCl
 		return "Deployed to " + place
 	case env.Locked && st.Latest != nil:
 		return "Deploying to " + place + " · nothing is running there yet"
-	case env.Locked:
+	case env.Locked && onCluster:
 		return "Its cluster is ready in " + place + " · nothing is deployed on it yet"
+	case env.Locked && st.Deployment == "unknown":
+		return "Planned for " + place + " · what runs there could not be read"
+	case env.Locked:
+		return "Planned for " + place + " · nothing is deployed there now"
 	}
 	return "Planned for " + place
 }
@@ -238,24 +248,26 @@ func pendingChanges(st pageStatus, events []activityEvent, parts []snapshotPart,
 	if st.Running == nil {
 		out.Text = "Nothing from this plan is running, so there is nothing to compare it with."
 		if st.Latest != nil && st.Latest.Status == "failed" {
-			out.Text = fmt.Sprintf("The first deployment, revision %d, failed. Nothing from this plan is running.", st.Latest.Revision)
+			out.Text = fmt.Sprintf("The first deployment, %s, failed. Nothing from this plan is running.", releaseName(*st.Latest))
 		}
 		return out
 	}
 	out.Revision = st.Running.Revision
-	if st.Latest != nil && st.Latest.Status == "failed" && st.Latest.Revision > st.Running.Revision {
-		out.Failed = st.Latest.Revision
+	failed := ""
+	if st.Latest != nil && st.Latest.Status == "failed" && (st.Latest.Revision > st.Running.Revision || st.Latest.Revision == 0) {
+		out.Failed, failed = st.Latest.Revision, releaseName(*st.Latest)
 	}
 	var deployed *activityEvent
 	for i := len(events) - 1; i >= 0; i-- {
-		if e := events[i]; e.Kind == "deployment" && e.Outcome == "deployed" && e.Revision == st.Running.Revision {
+		if e := events[i]; e.Kind == "deployment" && e.Outcome == "deployed" && sameRelease(e, *st.Running) {
 			deployed = &events[i]
 			break
 		}
 	}
+	running := releaseName(*st.Running)
 	if deployed == nil {
 		out.State = "unknown"
-		out.Text = fmt.Sprintf("Revision %d is running, but this machine has no record of the setup file it was deployed from, so whether the saved plan matches it is not known.", st.Running.Revision)
+		out.Text = releaseTitle(*st.Running) + " is running, but this machine has no record of the setup file it was deployed from, so whether the saved plan matches it is not known."
 		return out
 	}
 	out.Changes = updateChanges(deployed, parts, settings)
@@ -264,7 +276,7 @@ func pendingChanges(st pageStatus, events []activityEvent, parts []snapshotPart,
 	}
 	if len(out.Changes) == 0 {
 		out.State = "matches"
-		out.Text = fmt.Sprintf("The saved plan matches revision %d, which is running.", st.Running.Revision)
+		out.Text = fmt.Sprintf("The saved plan matches %s, which is running.", running)
 		return out
 	}
 	out.State, out.Difference = "changed", difference
@@ -272,9 +284,9 @@ func pendingChanges(st pageStatus, events []activityEvent, parts []snapshotPart,
 	if len(out.Changes) > 1 {
 		n = fmt.Sprintf("%d changes", len(out.Changes))
 	}
-	out.Text = fmt.Sprintf("%s saved but not deployed yet. Revision %d is still what runs.", n, st.Running.Revision)
-	if out.Failed > 0 {
-		out.Text = fmt.Sprintf("%s saved but not deployed: revision %d tried and failed. Revision %d is still what runs.", n, out.Failed, st.Running.Revision)
+	out.Text = fmt.Sprintf("%s saved but not deployed yet. %s is still what runs.", n, releaseTitle(*st.Running))
+	if failed != "" {
+		out.Text = fmt.Sprintf("%s saved but not deployed: %s tried and failed. %s is still what runs.", n, failed, releaseTitle(*st.Running))
 	}
 	return out
 }

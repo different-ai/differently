@@ -8,6 +8,15 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- The console reads a stack on Amazon ECS. The project page's status,
+  **Deployments**, timeline and the lock on where it runs come from the
+  release record apply keeps beside the stack's state and each ECS
+  service's running tasks, read with the `aws` CLI as `diff` reads them: a
+  release is named by its chart version, and a failed update keeps the
+  version still serving in view. **Health** counts each service's running
+  tasks against what it asks for and names what it does not read (CPU and
+  memory, stopped tasks, logs), which are in Amazon CloudWatch. Where it
+  runs stays open until the record shows a deployment.
 - Stacks on Google Cloud Run. A stack on a Google Cloud target with
   `runsOn: cloud-run`, or one the rules put there, deploys from the same
   chart: each Deployment becomes a Cloud Run service running as the stack's

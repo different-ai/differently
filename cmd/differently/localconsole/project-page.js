@@ -20,6 +20,9 @@ const money = (monthly, currency = "USD") => `${currency} ${Number(monthly).toLo
 const outcomeWords = { deployed: "Deployed", superseded: "Replaced by a later revision", failed: "Failed", "in-progress": "In progress", uninstalled: "Removed" };
 const outcomeTone = { deployed: "good", superseded: "idle", failed: "bad", "in-progress": "wait" };
 const revisionOutcome = r => r.status.startsWith("pending") ? "in-progress" : r.status;
+// A release is a Helm revision on a cluster, a version on a container service.
+const releaseLabel = r => r.revision ? `Revision ${r.revision}` : `Version ${r.version}`;
+const readyWords = (st, o) => `${o.ready} of ${o.desired} ${st.platform ? "tasks running" : "replicas ready"}`;
 
 // The address of a tab, with anything asked of the tab.
 export function tabHref(project, view, extra) {
@@ -139,7 +142,9 @@ function componentRow(page, ctx, c) {
   const more = el("details", "", "pp-more");
   more.append(el("summary", "How it is set up"), el("p", c.notes[0]));
   if (c.cost.basis) more.append(el("p", "Price basis: " + c.cost.basis));
-  if (c.workloads.length) {
+  if (c.workloads.length && page.status.platform) {
+    more.append(el("p", `On ${page.status.platform}: ` + c.workloads.map(w => `service ${w.name} (${w.ready} of ${w.desired} tasks running)`).join(", ") + "."));
+  } else if (c.workloads.length) {
     more.append(el("p", "In the cluster: " + c.workloads.map(w => `${w.kind.toLowerCase()}/${w.name} (${w.ready} of ${w.desired} ready)`).join(", ") + "."));
     more.append(link("Recent events and logs", tabHref(ctx.project, "activity", { component: c.id }), "btn btn-small"));
   }
@@ -152,10 +157,10 @@ function overview(page, ctx) {
   const st = page.status, costs = page.costs;
   const strip = el("div", "", "pp-strip");
   const seen = el("small", "Checked " + when(st.at));
-  if (st.lastSeen) seen.textContent = `Last answer ${when(st.lastSeen.at)}: ${st.lastSeen.deployment === "none" ? "not deployed" : `${st.lastSeen.ready} of ${st.lastSeen.desired} replicas ready`}`;
+  if (st.lastSeen) seen.textContent = `Last answer ${when(st.lastSeen.at)}: ${st.lastSeen.deployment === "none" ? "not deployed" : readyWords(st, st.lastSeen)}`;
   const cost = costs.deployed || costs.proposed;
   const latest = st.latest
-    ? [status(outcomeTone[revisionOutcome(st.latest)] || "idle", `Revision ${st.latest.revision} · ${outcomeWords[revisionOutcome(st.latest)] || st.latest.status}`), el("small", when(st.latest.updated))]
+    ? [status(outcomeTone[revisionOutcome(st.latest)] || "idle", `${releaseLabel(st.latest)} · ${outcomeWords[revisionOutcome(st.latest)] || st.latest.status}`), el("small", when(st.latest.updated))]
     : [status("idle", st.deployment === "unknown" && st.reason !== "no-context" ? "Not known" : "None yet")];
   strip.append(
     fact("Status", status(st.headline.tone, st.headline.text), seen),
@@ -169,13 +174,14 @@ function overview(page, ctx) {
   if (st.signIn) {
     const alert = el("div", "", "plan-alert");
     alert.setAttribute("role", "status");
-    alert.append(el("p", "Sign in to read this cluster."), signInButton(st.signIn, ctx.redraw));
+    alert.append(el("p", st.platform ? `Sign in to read what runs on ${st.platform}.` : "Sign in to read this cluster."), signInButton(st.signIn, ctx.redraw));
     box.append(alert);
   }
   if (st.latest && revisionOutcome(st.latest) === "failed") {
     const alert = el("div", "", "plan-alert");
     alert.setAttribute("role", "status");
-    alert.append(el("p", `Revision ${st.latest.revision} failed.`), link("See what failed", tabHref(ctx.project, "activity", { revision: st.latest.revision }), "btn btn-small"));
+    alert.append(el("p", st.latest.revision ? `Revision ${st.latest.revision} failed.` : st.latest.description));
+    if (st.latest.revision) alert.append(link("See what failed", tabHref(ctx.project, "activity", { revision: st.latest.revision }), "btn btn-small"));
     box.append(alert);
   }
   if (costs.deployed && costs.difference && page.pending?.state !== "changed") {
@@ -232,10 +238,10 @@ function deployments(page, ctx) {
   const st = page.status, env = page.environment;
   const strip = el("div", "", "pp-strip");
   const attempt = st.latest
-    ? [status(outcomeTone[revisionOutcome(st.latest)] || "idle", `Revision ${st.latest.revision} · ${outcomeWords[revisionOutcome(st.latest)] || st.latest.status}`), el("small", [when(st.latest.updated), st.latest.description].filter(Boolean).join(" · "))]
+    ? [status(outcomeTone[revisionOutcome(st.latest)] || "idle", `${releaseLabel(st.latest)} · ${outcomeWords[revisionOutcome(st.latest)] || st.latest.status}`), el("small", [when(st.latest.updated), st.latest.description].filter(Boolean).join(" · "))]
     : [status("idle", st.deployment === "unknown" ? "Not known" : "No deployment yet")];
   const running = st.running
-    ? [status("good", `Revision ${st.running.revision}`), el("small", [st.running.chart, "since " + when(st.running.updated)].filter(Boolean).join(" · "))]
+    ? [status("good", releaseLabel(st.running)), el("small", [st.running.chart, st.running.updated ? "since " + when(st.running.updated) : ""].filter(Boolean).join(" · "))]
     : [status("idle", st.deployment === "unknown" ? "Not known" : "Nothing running")];
   strip.append(
     fact("Where it runs", el("strong", env.where), el("small", env.title)),
@@ -247,10 +253,11 @@ function deployments(page, ctx) {
   const run = runAlert(page, ctx);
   if (run) box.append(run);
   box.append(status(st.headline.tone, st.headline.text));
-  if (st.lastSeen) box.append(note(`The last look that got an answer was ${when(st.lastSeen.at)}: ${st.lastSeen.deployment === "none" ? "not deployed" : `${st.lastSeen.deployment}, ${st.lastSeen.ready} of ${st.lastSeen.desired} replicas ready`}${st.lastSeen.revision ? `, revision ${st.lastSeen.revision}` : ""}.`));
-  if (st.latest && st.running && st.latest.revision !== st.running.revision && revisionOutcome(st.latest) === "failed") {
+  if (st.lastSeen) box.append(note(`The last look that got an answer was ${when(st.lastSeen.at)}: ${st.lastSeen.deployment === "none" ? "not deployed" : `${st.lastSeen.deployment}, ${readyWords(st, st.lastSeen)}`}${st.lastSeen.revision ? `, revision ${st.lastSeen.revision}` : st.lastSeen.version ? `, version ${st.lastSeen.version}` : ""}.`));
+  if (st.latest && st.running && revisionOutcome(st.latest) === "failed") {
     const alert = el("div", "", "plan-alert");
-    alert.append(el("p", `Revision ${st.latest.revision} failed. Revision ${st.running.revision} is still the running release.`), link("See what failed", tabHref(ctx.project, "activity", { revision: st.latest.revision }), "btn btn-small"));
+    alert.append(el("p", `${releaseLabel(st.latest)} failed. ${releaseLabel(st.running)} is still the running release.`));
+    if (st.latest.revision) alert.append(link("See what failed", tabHref(ctx.project, "activity", { revision: st.latest.revision }), "btn btn-small"));
     box.append(alert);
   }
 
@@ -258,14 +265,22 @@ function deployments(page, ctx) {
   ready.append(el("h2", "Component readiness"));
   ready.append(table(["Component", page.runsOn && !page.runsOn.kubernetes ? "Running" : "In the cluster", "State"], page.components.map(c => [
     c.title,
-    c.workloads.length ? c.workloads.map(w => `${w.kind.toLowerCase()}/${w.name}`).join(", ") : "—",
+    c.workloads.length ? c.workloads.map(w => st.platform ? `service ${w.name}` : `${w.kind.toLowerCase()}/${w.name}`).join(", ") : "—",
     c.state.text ? status(c.state.tone, c.state.text) : "—",
   ])));
   box.append(ready);
 
   const history = el("section", "", "ph-section");
-  history.append(el("h2", "Revisions"));
-  if (st.revisions.length) {
+  history.append(el("h2", st.platform ? "Releases" : "Revisions"));
+  if (st.revisions.length && st.platform) {
+    history.append(note(`What the release record on ${st.platform} holds: the version the last apply tried, and the one serving. It keeps no older history; the timeline under Activity keeps what this machine saw.`));
+    history.append(table(["Version", "When", "Outcome", "What apply recorded"], st.revisions.map(r => [
+      r.version + (st.running?.version === r.version && revisionOutcome(r) === "deployed" ? " · running" : ""),
+      when(r.updated),
+      status(outcomeTone[revisionOutcome(r)] || "idle", outcomeWords[revisionOutcome(r)] || r.status),
+      r.description || "—",
+    ])));
+  } else if (st.revisions.length) {
     history.append(note(`What Helm records for the release ${st.release}. A revision is one install or update.`));
     history.append(table(["Revision", "When", "Outcome", "Chart", "What Helm said", ""], st.revisions.map(r => [
       String(r.revision) + (st.running?.revision === r.revision ? " · running" : ""),
@@ -276,7 +291,7 @@ function deployments(page, ctx) {
       link(revisionOutcome(r) === "failed" ? "See what failed" : "Events and logs", tabHref(ctx.project, "activity", { revision: r.revision }), "btn btn-small"),
     ])));
   } else {
-    history.append(note(st.deployment === "unknown" ? "The cluster could not be read, so its revisions are not known." : "Nothing has been deployed from this plan yet."));
+    history.append(note(st.deployment === "unknown" ? (st.reason === "platform" ? `This page does not read ${st.platform} yet.` : st.platform ? `${st.platform} could not be read, so what is deployed there is not known.` : "The cluster could not be read, so its revisions are not known.") : "Nothing has been deployed from this plan yet."));
   }
   box.append(history);
   return box;
@@ -355,7 +370,7 @@ function evidenceView(ev) {
   const box = el("div", "", "pp-evidence");
   if (ev.unavailable) {
     box.append(status("warn", ev.unavailable));
-    if (ev.lastSeen) box.append(note(`Last answer ${when(ev.lastSeen.at)}: ${ev.lastSeen.deployment === "none" ? "not deployed" : `${ev.lastSeen.deployment}, ${ev.lastSeen.ready} of ${ev.lastSeen.desired} replicas ready`}.`));
+    if (ev.lastSeen) box.append(note(`Last answer ${when(ev.lastSeen.at)}: ${ev.lastSeen.deployment === "none" ? "not deployed" : `${ev.lastSeen.deployment}, ${ev.lastSeen.ready} of ${ev.lastSeen.desired} ready`}.`));
     return box;
   }
   const lines = (title, items, empty) => {
@@ -390,17 +405,21 @@ function activity(page, ctx) {
       viewer.replaceChildren(el("h2", "Events and logs · " + (ev.title || label)), note("Read from the cluster just now. Nothing here is stored."), evidenceView(ev));
     } catch { viewer.replaceChildren(el("h2", "Events and logs · " + label), status("warn", "Couldn’t read this. Try again.")); }
   }
+  const st = page.status;
   const pick = el("div", "", "ph-actions pp-pick");
   pick.append(el("span", "Open:", "pp-label"));
-  for (const c of page.components.filter(c => c.workloads.length)) pick.append(button(c.title, () => show({ component: c.id }, c.title), "btn btn-small"));
-  for (const r of page.status.revisions.slice(0, 3)) pick.append(button("Revision " + r.revision, () => show({ revision: r.revision }, "Revision " + r.revision), "btn btn-small"));
+  if (!st.platform) {
+    for (const c of page.components.filter(c => c.workloads.length)) pick.append(button(c.title, () => show({ component: c.id }, c.title), "btn btn-small"));
+    for (const r of st.revisions.slice(0, 3)) pick.append(button("Revision " + r.revision, () => show({ revision: r.revision }, "Revision " + r.revision), "btn btn-small"));
+  }
   if (pick.childElementCount > 1) box.append(pick);
+  else if (st.platform) box.append(note(`The logs of a stack on ${st.platform} are in its cloud’s own logging, which this page does not read yet.`));
   else box.append(note("Events and logs appear here once something from this plan runs in a cluster this machine can read."));
   box.append(viewer);
   if (asked) show(asked, asked.revision ? "Revision " + asked.revision : page.components.find(c => c.id === asked.component)?.title || "Component");
 
   const timeline = el("section", "", "ph-section");
-  timeline.append(el("h2", "Timeline"), note("Kept on this machine beside the plan: each change to the plan, and each deployment Helm reports."));
+  timeline.append(el("h2", "Timeline"), note(`Kept on this machine beside the plan: each change to the plan, and each deployment ${st.platform ? "the release record shows" : "Helm reports"}.`));
   const list = el("ol", "", "pp-timeline");
   for (const e of page.activity) {
     const item = el("li");
@@ -411,7 +430,7 @@ function activity(page, ctx) {
     item.append(head);
     if (e.detail) item.append(el("p", e.detail));
     if (e.changes?.length) item.append(changeList(e.changes));
-    if (e.kind === "deployment") item.append(button(e.outcome === "failed" ? "See what failed" : "Events and logs", () => { show({ revision: e.revision }, "Revision " + e.revision); viewer.scrollIntoView({ block: "start" }); }, "btn btn-small"));
+    if (e.kind === "deployment" && e.revision) item.append(button(e.outcome === "failed" ? "See what failed" : "Events and logs", () => { show({ revision: e.revision }, "Revision " + e.revision); viewer.scrollIntoView({ block: "start" }); }, "btn btn-small"));
     list.append(item);
   }
   if (!page.activity.length) timeline.append(note("Nothing recorded yet."));
@@ -431,7 +450,7 @@ function activity(page, ctx) {
 function nextStep(page, ctx) {
   const st = page.status;
   if (st.deployment === "deployed" || st.deployment === "failed" || st.deployment === "in-progress") return null;
-  const cluster = page.environment.next === "infrastructure" && st.deployment === "unknown" && (st.reason === "no-context" || st.reason === "platform");
+  const cluster = page.environment.next === "infrastructure" && (st.platform || st.deployment === "unknown" && st.reason === "no-context");
   if (cluster) return link("Review infrastructure", planHref(ctx.plan), "btn-primary");
   if (ctx.plan.preset === "sandboxes") return null;
   if (ctx.plan.preset === "openwork") return link("Review and deploy", tabHref(ctx.project, "configuration", { review: "1" }), "btn-primary");
@@ -511,7 +530,9 @@ function pendingPanel(page) {
   if (pd?.state === "changed") {
     box.append(el("h3", "What this update changes"), el("p", pd.text), changeList(pd.changes));
     box.append(note(pd.difference ? `Monthly cost: ${pd.difference} / month once deployed.` : "Monthly cost: no change."));
-    box.append(note("Review below shows what Helm would change. Apply deploys it to " + page.environment.where + " as a new revision."));
+    box.append(note(!page.runsOn || page.runsOn.kubernetes
+      ? "Review below shows what Helm would change. Apply deploys it to " + page.environment.where + " as a new revision."
+      : "Review below shows what apply would change. Apply deploys it to " + page.environment.where + "."));
     return box;
   }
   box.append(el("h3", "Saved and deployed"));

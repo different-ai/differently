@@ -63,7 +63,7 @@ ${1}  listenerPriorities: 1000-1099`)
 // On ECS the project page describes the ECS service, the load balancer and
 // the managed services: no cluster, no node and no Kubernetes word. Its
 // costs price the managed services and name what they leave out, and its
-// status says the page does not read ECS rather than guessing.
+// status says why ECS could not be read rather than guessing.
 func TestProjectPageOnECSDescribesNoCluster(t *testing.T) {
 	a, p, post := ecsPlanFixture(t, false)
 	fakeTools(t, nil, nil)
@@ -81,10 +81,10 @@ func TestProjectPageOnECSDescribesNoCluster(t *testing.T) {
 		if c.Supply != want.supply || c.Purpose == "" || c.SupplyText == "" {
 			t.Errorf("%s: %+v", id, c)
 		}
-		// The status says once that the page does not read ECS; a part
-		// on it has no state of its own to show.
-		if c.State != (pageState{}) {
-			t.Errorf("%s has a state on a platform the page does not read: %+v", id, c.State)
+		// Only the application's services are read on ECS: the other
+		// parts have no state of their own to show.
+		if want := (pageState{"idle", "Not checked: Amazon ECS could not be read"}); id == "app" && c.State != want || id != "app" && c.State != (pageState{}) {
+			t.Errorf("%s has the state %+v", id, c.State)
 		}
 	}
 	for _, c := range page.Components {
@@ -144,8 +144,9 @@ func TestProjectPageOnECSDescribesNoCluster(t *testing.T) {
 		}
 	}
 
-	// Status: no kubectl is asked; the page says why nothing is read.
-	if st := page.Status; st.Deployment != "unknown" || st.Reason != "platform" || st.Headline.Tone != "idle" || !strings.Contains(st.Headline.Text, "Amazon ECS on AWS Fargate") {
+	// Status: ECS is read with the aws CLI, which this machine lacks; no
+	// kubectl is asked.
+	if st := page.Status; st.Deployment != "unknown" || st.Reason != "no-tools" || st.Headline.Text != "Couldn’t check: the aws CLI is needed on this machine to read Amazon ECS on AWS Fargate." {
 		t.Errorf("status = %+v", st)
 	}
 	if page.Environment.Line != "Planned for AWS · us-east-1" {

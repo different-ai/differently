@@ -88,6 +88,20 @@ function containerRestarts(row) {
   return [el("span", String(row.restarts)), el("small", [row.lastRestart ? "last " + when(row.lastRestart) : "", reason].filter(Boolean).join(" · "))];
 }
 
+// A component on a container service: its services and their tasks, with
+// no pods, containers or limits to show.
+function serviceCard(c, card) {
+  const facts = el("div", "", "pp-component-facts");
+  facts.append(fact("Tasks", el("strong", `${c.ready} of ${c.desired} running`), el("small", c.services.length === 1 ? "1 service" : `${c.services.length} services`)));
+  card.append(facts);
+  if (c.services.length) {
+    card.append(table(`${c.title}: each service`, ["Service", "State", "Tasks running"], c.services.map(s => [
+      s.name, status(s.state.tone, s.state.text), `${s.ready} of ${s.desired}`,
+    ])));
+  }
+  return card;
+}
+
 function componentCard(c, near) {
   const card = el("article", "", "pp-component hp-component");
   card.dataset.component = c.id;
@@ -95,6 +109,7 @@ function componentCard(c, near) {
   const head = el("div", "", "hp-component-head");
   head.append(el("h3", c.title), status(c.state.tone, c.state.text));
   card.append(head);
+  if (c.services) return serviceCard(c, card);
   if (!c.containers.length && !c.desired) return card;
 
   const facts = el("div", "", "pp-component-facts");
@@ -144,7 +159,7 @@ function draw(h, ctx) {
   if (h.nextComponent) actions.append(link("Open its events and logs", ctx.href(ctx.project, "activity", { component: h.nextComponent }), "btn-primary"));
   if (h.signIn) actions.append(signInButton(h.signIn, ctx.again));
   actions.append(button("Check again", ctx.again, "btn btn-small"));
-  const read = el("small", `Read from the cluster at ${clock(h.at)}. Nothing here is stored.`, "hp-read");
+  const read = el("small", `Read from ${h.platform || "the cluster"} at ${clock(h.at)}. Nothing here is stored.`, "hp-read");
   verdict.append(actions, read);
   parts.push(verdict);
 
@@ -173,7 +188,7 @@ function draw(h, ctx) {
 
   if (h.components.length) {
     const section = el("section", "", "ph-section");
-    section.append(el("h2", "Components in the cluster"));
+    section.append(el("h2", h.platform ? `Components on ${h.platform}` : "Components in the cluster"));
     for (const c of h.components) section.append(componentCard(c, h.near.limit));
     parts.push(section);
   }
@@ -209,7 +224,7 @@ function draw(h, ctx) {
   rules.append(el("summary", "How the verdict is decided"));
   const ruleList = el("ul", "", "pp-points");
   for (const text of h.rules) ruleList.append(el("li", text));
-  rules.append(ruleList, el("p", "Read with standard kubectl, the same on every cloud and nothing else:"));
+  rules.append(ruleList, el("p", h.platform ? "Read with the aws CLI and nothing else:" : "Read with standard kubectl, the same on every cloud and nothing else:"));
   for (const command of h.commands) rules.append(el("code", command));
   parts.push(rules);
   return parts;

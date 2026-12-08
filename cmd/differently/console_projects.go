@@ -141,12 +141,16 @@ type planObservation struct {
 	// Workloads says the replica counts were read.
 	Workloads bool `json:"workloads"`
 	// Reason says why nothing could be read: no-tools, no-context,
-	// unreachable, or platform when the stack runs on a container service,
-	// which this page does not read yet. SignIn names the cloud to sign in
-	// to when that is why; Platform is the container service in words.
+	// unreachable, or platform when the stack runs on a container service
+	// this page does not read yet. SignIn names the cloud to sign in to
+	// when that is why; Platform is the container service in words.
 	Reason   string `json:"reason,omitempty"`
 	SignIn   string `json:"signIn,omitempty"`
 	Platform string `json:"platform,omitempty"`
+	// ecs is the release record of a stack on Amazon ECS, and ecsAt where
+	// it was read.
+	ecs   *ecsRelease
+	ecsAt *ecsPlace
 }
 
 func cloudSignedIn(ctx context.Context, cloud string) bool {
@@ -177,7 +181,11 @@ func observePlan(ctx context.Context, p environmentPlan) planObservation {
 // observePlanDetail is observePlan with each workload it counted.
 func observePlanDetail(ctx context.Context, p environmentPlan) (planObservation, []planWorkload) {
 	o := planObservation{Deployment: "unknown"}
-	if on := outlinePlatform(p); on != platform.Cluster {
+	switch on := outlinePlatform(p); on {
+	case platform.Cluster:
+	case platform.ECS:
+		return observeECS(ctx, p)
+	default:
 		// No cluster holds it: kubectl and Helm have nothing to say.
 		o.Reason, o.Platform = "platform", on.Title()
 		return o, nil
