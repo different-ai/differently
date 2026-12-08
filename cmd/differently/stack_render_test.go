@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/different-ai/differently/internal/platform/ecs"
+	"github.com/different-ai/differently/internal/platform/healthjob"
 )
 
 // Goldens of a render per platform, refreshed with
@@ -295,6 +296,23 @@ func TestApplyFromCarriesAnEdit(t *testing.T) {
 	mustCLI(t, "apply", "-f", file)
 	if got := f.planned[ecs.StateKey("notes")]; len(got) == 0 || slices.Contains(got, "alarms.tf") {
 		t.Errorf("a plain apply still plans the file apply --from added: %v", got)
+	}
+}
+
+// apply --from deploys one stack and plans nothing else: no target's
+// health job, which a plain apply plans from all of a target's stacks.
+func TestApplyFromPlansNoHealthJob(t *testing.T) {
+	f := ecsSetup(t)
+	t.Setenv("DIFFERENTLY_UPDATER_IMAGE", healthImage)
+	file := besideChart(t, func(release string) string { return ecsNotesFile(release, "") })
+	dir := filepath.Join(t.TempDir(), "notes")
+	mustCLI(t, "render", "notes", "--out", dir, "-f", file)
+	out := mustCLI(t, "apply", "--from", dir, "-f", file)
+	if _, made := f.main[healthjob.StateKey]; made || strings.Contains(out, "health job") {
+		t.Fatalf("apply --from planned the target's health job:\n%s", out)
+	}
+	if out := mustCLI(t, "apply", "-f", file); !strings.Contains(out, "health job/prod") || f.main[healthjob.StateKey] == "" {
+		t.Errorf("the next plain apply makes the job:\n%s", out)
 	}
 }
 

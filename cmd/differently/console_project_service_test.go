@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/different-ai/differently/internal/manifest"
 	"github.com/different-ai/differently/internal/needs"
@@ -21,8 +22,11 @@ import (
 // is refused and noted: the page must not ask kubectl or Helm.
 type ecsAccount struct {
 	record, services string
-	signedIn         bool
-	others           []string
+	// health is what the target's health job wrote of the stack: "" when
+	// it wrote nothing.
+	health   string
+	signedIn bool
+	others   []string
 }
 
 func newECSAccount(t *testing.T) *ecsAccount {
@@ -45,6 +49,11 @@ func newECSAccount(t *testing.T) *ecsAccount {
 				return "", errors.New(strings.TrimPrefix(f.record, "ERR:"))
 			}
 			return f.record, nil
+		case strings.HasPrefix(line, "aws s3 cp s3://") && strings.Contains(line, "/stacks/openwork/health.json - "):
+			if f.health == "" {
+				return "", errors.New(strings.TrimPrefix(ecsNotFound, "ERR:"))
+			}
+			return f.health, nil
 		case strings.HasPrefix(line, "aws ecs describe-services --cluster shared-apps --services "):
 			return f.services, nil
 		case strings.HasPrefix(line, "aws sts get-caller-identity"):
@@ -57,6 +66,18 @@ func newECSAccount(t *testing.T) *ecsAccount {
 		return "", errors.New("fake: no answer for " + line)
 	}
 	return f
+}
+
+// healthJobWrote is a record the target's health job wrote of the stack
+// openwork, ago before now.
+func healthJobWrote(t *testing.T, ago time.Duration, refused string, services ...serviceHealth) string {
+	t.Helper()
+	b, err := json.Marshal(healthRecord{Format: 1, Stack: "openwork", Checked: time.Now().UTC().Add(-ago).Format(time.RFC3339),
+		Release: "0.18.75", EveryMinutes: 15, Services: services, Refused: refused})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }
 
 const ecsNotFound = "ERR:fatal error: An error occurred (404) when calling the HeadObject operation: Not Found"
@@ -213,9 +234,22 @@ func TestHealthOfAStackOnECS(t *testing.T) {
 		t.Errorf("not measured %v, nodes %+v", gaps, h.Nodes)
 	}
 
+	// Beside what it reads now, the tab says what the target's health job
+	// last wrote: nothing yet, then what it read.
+	if h.Job == nil || h.Job.Tone != "idle" || !strings.Contains(h.Job.Text, "health job of target aws has written nothing for this stack yet") {
+		t.Errorf("job = %+v", h.Job)
+	}
+	aws.health = healthJobWrote(t, 5*time.Minute, "", serviceHealth{Name: "openwork-web", Ready: 1, Desired: 2}, serviceHealth{Name: "openwork-worker", Ready: 1, Desired: 1})
+	if h := a.projectHealth(context.Background(), "shop", p); h.Job == nil || *h.Job != (pageState{"warn", "The health job read it 5 minutes ago: not healthy: openwork-web (1 of 2 ready)."}) {
+		t.Errorf("job = %+v", h.Job)
+	}
+
 	aws.services = `[["openwork-web",2,2],["openwork-worker",1,1]]`
+	aws.health = healthJobWrote(t, 5*time.Minute, "", serviceHealth{Name: "openwork-web", Ready: 2, Desired: 2}, serviceHealth{Name: "openwork-worker", Ready: 1, Desired: 1})
 	if h := a.projectHealth(context.Background(), "shop", p); h.Level != "healthy" || h.Verdict.Text != "Healthy: every service runs all the tasks it asks for." {
 		t.Errorf("all running: %+v", h.Verdict)
+	} else if h.Job == nil || *h.Job != (pageState{"good", "The health job read it 5 minutes ago: healthy: 2 services, all ready."}) {
+		t.Errorf("job = %+v", h.Job)
 	}
 	aws.services = `[["openwork-web",0,2],["openwork-worker",1,1]]`
 	if h := a.projectHealth(context.Background(), "shop", p); h.Level != "failing" || h.Components[0].Services[0].State.Tone != "bad" {
@@ -243,8 +277,11 @@ type azureAccount struct {
 	record string
 	// revisions are each revision's properties as az shows them, by name.
 	revisions map[string]string
-	signedIn  bool
-	others    []string
+	// health is what the target's health job wrote of the stack: "" when
+	// it wrote nothing.
+	health   string
+	signedIn bool
+	others   []string
 }
 
 func newAzureAccount(t *testing.T) *azureAccount {
@@ -263,6 +300,11 @@ func newAzureAccount(t *testing.T) *azureAccount {
 				return out, nil
 			}
 			return "", errors.New("ERROR: (ResourceNotFound) the revision was not found")
+		case strings.HasPrefix(line, "az storage blob download ") && argAfter(args, "--name") == "stacks/openwork/health.json":
+			if f.health == "" {
+				return "", errors.New("ERROR: The specified blob does not exist. ErrorCode: BlobNotFound")
+			}
+			return "", os.WriteFile(argAfter(args, "--file"), []byte(f.health), 0o600)
 		case strings.HasPrefix(line, "az account get-access-token"):
 			if !f.signedIn {
 				return "", errors.New("ERROR: Please run 'az login' to setup account.")
@@ -412,8 +454,11 @@ func TestHealthOfAStackOnContainerApps(t *testing.T) {
 	}
 
 	az.revisions["openwork-web--v1"] = caRevisionJSON(2, "Healthy", "Running")
+	az.health = healthJobWrote(t, time.Minute, "it needs rights nobody approved")
 	if h := a.projectHealth(context.Background(), "shop", p); h.Level != "healthy" || h.Verdict.Text != "Healthy: every container app has the replicas it keeps ready." {
 		t.Errorf("all ready: %+v", h.Verdict)
+	} else if h.Job == nil || *h.Job != (pageState{"bad", "The health job stopped: it needs rights nobody approved"}) {
+		t.Errorf("job = %+v", h.Job)
 	}
 	az.revisions["openwork-web--v1"] = caRevisionJSON(2, "Unhealthy", "Degraded")
 	if h := a.projectHealth(context.Background(), "shop", p); h.Level != "failing" || h.Components[0].Services[0].State != (pageState{"bad", "No replica ready"}) {
@@ -468,6 +513,9 @@ type googleProject struct {
 	// that report they are not ready.
 	versions map[string]string
 	notReady map[string]bool
+	// health is what the target's health job wrote of the stack: "" when
+	// it wrote nothing.
+	health   string
 	signedIn bool
 	others   []string
 }
@@ -497,6 +545,11 @@ func newGoogleProject(t *testing.T) *googleProject {
 			return "", errors.New("ERROR: (gcloud) There was a problem refreshing your current auth tokens: Reauthentication failed.")
 		case line == "gcloud projects describe acme-prod --format=value(projectNumber) --project=acme-prod --quiet":
 			return "123456789012\n", nil
+		case strings.HasPrefix(line, "gcloud storage cat gs://") && strings.Contains(line, "/stacks/openwork/health.json "):
+			if f.health == "" {
+				return "", errors.New("ERROR: (gcloud.storage.cat) The following URLs matched no objects or files: No URLs matched")
+			}
+			return f.health, nil
 		case strings.HasPrefix(line, "gcloud run services list ") && mine:
 			return f.list("services"), nil
 		case strings.HasPrefix(line, "gcloud run revisions list ") && mine:
@@ -613,6 +666,11 @@ func TestHealthOfAStackOnCloudRun(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(gaps, ","), "Instances") {
 		t.Errorf("not measured %v", gaps)
+	}
+	g.health = healthJobWrote(t, 2*time.Hour, "", serviceHealth{Name: "openwork-web", Ready: 1, Desired: 1})
+	if h := a.projectHealth(context.Background(), "shop", p); h.Job == nil || h.Job.Tone != "warn" ||
+		h.Job.Text != "The health job last wrote 2 hours ago and runs every 15 minutes: it has stopped. Its runs are in the Cloud Run job's executions." {
+		t.Errorf("job = %+v", h.Job)
 	}
 
 	g.notReady["openwork-worker"] = true

@@ -2,15 +2,17 @@
 // data a release declares, and the comparison of what a release needs with
 // what a person approved.
 //
-// Two identities act without a person at the moment they act: the
+// Three identities act without a person at the moment they act: the
 // bootstrap's runner, which deploys a target from inside its cloud account
-// (docs/architecture/install-from-a-browser.md), and a stack's updater
-// (docs/stacks/updates.md). A person approves each one's rights once: by
-// deploying the bootstrap's template, or by running differently apply. Each
-// release of Differently declares the rights its runner and its updater
-// need. Before either acts, it compares what its release needs with what
+// (docs/architecture/install-from-a-browser.md), a stack's updater
+// (docs/stacks/updates.md), and a target's health job, which reads its
+// stacks' health on a container service (docs/stacks/platforms.md). A
+// person approves each one's rights once: by deploying the bootstrap's
+// template, or by running differently apply. Each release of Differently
+// declares the rights its runner, its updater and its health job need.
+// Before any of them acts, it compares what its release needs with what
 // the approval recorded, and when the release needs more it stops before
-// changing anything and hands a person a new approval. Neither ever grants
+// changing anything and hands a person a new approval. None ever grants
 // itself a right.
 //
 // The comparison is cloud-neutral and literal: a grant is covered only by an
@@ -46,6 +48,10 @@ const (
 	// Updater is a stack's updater, which updates the stack within a
 	// version range without a person.
 	Updater = "updater"
+	// Health is a target's health job, which reads the health of the
+	// target's stacks on its container service and writes it into the
+	// target's state bucket.
+	Health = "health"
 )
 
 // ResourceGroup is the scope of an Azure target's resource group, the only
@@ -54,7 +60,7 @@ const (
 const ResourceGroup = "resourceGroup"
 
 var (
-	holders = []string{Runner, Updater}
+	holders = []string{Runner, Updater, Health}
 	clouds  = []string{"aws", "azure", "gcp"}
 )
 

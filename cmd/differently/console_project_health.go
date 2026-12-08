@@ -187,8 +187,11 @@ type projectHealth struct {
 	// NodesNote says why the nodes are not listed, or that some are left out.
 	NodesNote   string      `json:"nodesNote,omitempty"`
 	NotMeasured []healthGap `json:"notMeasured"`
-	Rules       []string    `json:"rules"`
-	Commands    []string    `json:"commands"`
+	// Job is what the target's health job last wrote of a stack on a
+	// container service, beside its state; nil on a cluster.
+	Job      *pageState `json:"job,omitempty"`
+	Rules    []string   `json:"rules"`
+	Commands []string   `json:"commands"`
 	// Near is the percent at which a container or a node counts as near
 	// its bound, for the page's bars.
 	Near struct {
@@ -564,7 +567,9 @@ func (a *localConsole) projectHealth(ctx context.Context, name string, p environ
 	}
 	if onService {
 		h.NotMeasured = gaps(nil)
-		return containerHealth(cs, h, parts, o, workloads)
+		h = containerHealth(cs, h, parts, o, workloads)
+		h.Job = healthJobLine(ctx, p.File, o.at, now)
+		return h
 	}
 	r := readHealth(ctx, p)
 	h.Metrics.Available = r.podUseErr == nil

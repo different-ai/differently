@@ -130,20 +130,32 @@ func (e errUpdateFrom) Error() string {
 // sandboxes need: a stack without one is planned and deployed with no
 // server at all.
 func planStacks(ctx context.Context, m *manifest.Manifest, file string, srv *stackServer) []planned {
-	var items []planned
-	for _, name := range manifest.Names(m.Stacks) {
-		if item, ok := planStack(ctx, m, file, name, srv, false); ok {
-			items = append(items, item)
-		}
-	}
+	items, _ := planStackWork(ctx, m, file, srv)
 	return items
 }
 
+// planStackWork is planStacks, and what it read of every stack: its work,
+// or nil for a stack that could not be planned. The health jobs are
+// planned from all of them (planHealthJobs).
+func planStackWork(ctx context.Context, m *manifest.Manifest, file string, srv *stackServer) ([]planned, map[string]*stackWork) {
+	var items []planned
+	works := map[string]*stackWork{}
+	for _, name := range manifest.Names(m.Stacks) {
+		item, w, ok := planStack(ctx, m, file, name, srv, false)
+		works[name] = w
+		if ok {
+			items = append(items, item)
+		}
+	}
+	return items, works
+}
+
 // planStack compares one stack with where it runs: ok is false when
-// nothing would change. force deploys the stack even when the platform
+// nothing would change. w is what it read of the stack, nil when the stack
+// could not be planned. force deploys the stack even when the platform
 // finds nothing to change: apply --from, whose edits only apply sees.
-func planStack(ctx context.Context, m *manifest.Manifest, file, name string, srv *stackServer, force bool) (planned, bool) {
-	item := planned{Kind: "stack", Name: name}
+func planStack(ctx context.Context, m *manifest.Manifest, file, name string, srv *stackServer, force bool) (item planned, w *stackWork, ok bool) {
+	item = planned{Kind: "stack", Name: name}
 	w, details, err := readStack(ctx, m, file, name, srv)
 	if err == nil && details == nil && force {
 		details = []string{"no change Differently sees: applied for the rendered folder's edits"}
@@ -160,6 +172,7 @@ func planStack(ctx context.Context, m *manifest.Manifest, file, name string, srv
 	if err != nil {
 		item.Action, item.Details = actBlocked, strings.Split(err.Error(), "\n")
 		item.steps = nil
+		w = nil
 	} else {
 		if details != nil {
 			if w.versionLine != "" {
@@ -185,7 +198,7 @@ func planStack(ctx context.Context, m *manifest.Manifest, file, name string, srv
 			record, rerr := readStackRecord(ctx, w, m.Stacks[name])
 			if rerr != nil {
 				item.Action, item.Details, item.steps = actBlocked, []string{rerr.Error()}, nil
-				return item, true
+				return item, nil, true
 			}
 			if record != nil {
 				item.Details = append(item.Details, record.details...)
@@ -200,21 +213,21 @@ func planStack(ctx context.Context, m *manifest.Manifest, file, name string, srv
 		}
 		if uerr != nil {
 			item.Action, item.Details, item.steps = actBlocked, strings.Split(uerr.Error(), "\n"), nil
-			return item, true
+			return item, nil, true
 		}
 		if updater != nil {
 			item.Details = append(item.Details, updater.details...)
 			item.steps = append(item.steps, step{run: updater.apply})
 		}
 		if len(item.steps) == 0 {
-			return item, false
+			return item, w, false
 		}
 		item.Action = actCreate
 		if w.installed != "" {
 			item.Action = actChange
 		}
 	}
-	return item, true
+	return item, w, true
 }
 
 // readStack works out what deploying one stack takes and what differs from

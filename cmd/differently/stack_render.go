@@ -685,7 +685,7 @@ func applyFrom(cmd *cobra.Command, file, dir string, acceptDowntime bool) error 
 	stackEdits = edits
 	defer func() { stackEdits = nil }()
 	out := cmd.OutOrStdout()
-	item, _ := planStack(cx, d.manifest, file, was.Stack, srv, true)
+	item, _, _ := planStack(cx, d.manifest, file, was.Stack, srv, true)
 	items := []planned{item}
 	if item.Action == actBlocked {
 		printPlan(out, items)

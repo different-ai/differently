@@ -1,0 +1,242 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/different-ai/differently/internal/manifest"
+	"github.com/different-ai/differently/internal/platform"
+	"github.com/different-ai/differently/internal/platform/healthjob"
+)
+
+// differently status says how each stack is doing. A stack on a container
+// service is read from what the target's health job last wrote beside its
+// state; a stack on a cluster is read from the cluster, as update reads it.
+
+// stackStatus is one stack's line of status.
+type stackStatus struct {
+	Stack    string        `json:"stack"`
+	Platform platform.Name `json:"platform,omitempty"`
+	Where    string        `json:"where,omitempty"`
+	// Source is where the health was read: "health job" or "live".
+	Source string `json:"source,omitempty"`
+	// State is healthy, not-healthy, none (nothing deployed), stale (the
+	// job stopped writing), no-reading (the job never wrote), refused (the
+	// job stopped for rights) or unknown (it could not be read).
+	State    string          `json:"state"`
+	Text     string          `json:"text"`
+	Checked  string          `json:"checked,omitempty"`
+	Services []serviceHealth `json:"services,omitempty"`
+}
+
+func statusCmd() *cobra.Command {
+	var file string
+	cmd := &cobra.Command{
+		Use:   "status [STACK...]",
+		Short: "Say how each stack is doing, from its health job or its cluster",
+		Long: `Say how each stack in the setup file is doing: each service's ready and
+desired replicas, and when that was read.
+
+A stack on a container service (Amazon ECS, Cloud Run, Container Apps) is read
+from what its target's health job last wrote beside the stack's state, in the
+target's state bucket: the job runs every ` + fmt.Sprint(healthjob.EveryMinutes) + ` minutes once differently apply
+made it. Reading it takes only read access to that bucket. A reading three runs
+old is called stale. A stack on a cluster is read from the cluster.
+
+It changes nothing, and exits 1 when a stack is not healthy or could not be
+read.
+
+` + docsBase + `stacks/platforms/#health-rollback-and-status`,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			file, err := setupFilePath(cmd, "file")
+			if err != nil {
+				return err
+			}
+			d, err := readApplyFile(file)
+			if err != nil {
+				return err
+			}
+			if d.manifest == nil || len(d.manifest.Stacks) == 0 {
+				return fmt.Errorf("%s has no stacks", file)
+			}
+			for _, a := range args {
+				if _, ok := d.manifest.Stacks[a]; !ok {
+					return fmt.Errorf("%s has no stack %s", file, a)
+				}
+			}
+			out := readStatuses(cmd.Context(), d.manifest, file, args, timeNow())
+			if flagOutput == "json" {
+				enc := json.NewEncoder(cmd.OutOrStdout())
+				enc.SetIndent("", "  ")
+				if err := enc.Encode(out); err != nil {
+					return err
+				}
+			} else {
+				printStatuses(cmd.OutOrStdout(), out)
+			}
+			var bad []string
+			for _, s := range out {
+				if s.State != "healthy" && s.State != "none" {
+					bad = append(bad, s.Stack)
+				}
+			}
+			if len(bad) > 0 {
+				cmd.SilenceUsage = true
+				return fmt.Errorf("not healthy, or not read: %s", strings.Join(bad, ", "))
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVarP(&file, "file", "f", defaultApplyFile, "the setup file (default: the installation's differently.yaml)")
+	return cmd
+}
+
+// readStatuses reads each stack, or those named, in the file's order.
+func readStatuses(ctx context.Context, m *manifest.Manifest, file string, only []string, now time.Time) []stackStatus {
+	var out []stackStatus
+	for _, name := range manifest.Names(m.Stacks) {
+		if len(only) > 0 && !slices.Contains(only, name) {
+			continue
+		}
+		out = append(out, readStatus(ctx, m, file, name, now))
+	}
+	return out
+}
+
+func readStatus(ctx context.Context, m *manifest.Manifest, file, name string, now time.Time) stackStatus {
+	s := stackStatus{Stack: name}
+	p, at, err := locateStack(ctx, m, file, name)
+	if err != nil {
+		s.State, s.Text = "unknown", "could not be located: "+firstLine(err.Error())
+		return s
+	}
+	s.Platform, s.Where = at.Platform, at.Where
+	if !onContainerService(at.Platform) {
+		s.Source = "live"
+		h, err := p.Health(ctx, at)
+		if err != nil {
+			s.State, s.Text = "unknown", "could not be read: "+firstLine(err.Error())
+			return s
+		}
+		r := healthRecord{Services: h.Services}
+		s.Services, s.State, s.Text = h.Services, recordState(r), healthWords(r)
+		return s
+	}
+	s.Source = "health job"
+	r, err := readHealthRecord(ctx, m, at)
+	if err != nil {
+		s.State, s.Text = "unknown", firstLine(err.Error())
+		return s
+	}
+	if r == nil {
+		s.State = "no-reading"
+		s.Text = fmt.Sprintf("no reading yet: the health job of target %s writes one every %d minutes once differently apply made it", at.Target, healthjob.EveryMinutes)
+		return s
+	}
+	s.Checked, s.Services = r.Checked, r.Services
+	age, stale := healthAge(r, now)
+	s.State, s.Text = recordState(*r), healthWords(*r)
+	if stale {
+		s.State = "stale"
+		s.Text = fmt.Sprintf("the last reading is %s old, and the health job runs every %d minutes: it has stopped writing (its runs are in %s). It said: %s",
+			durationWords(age), r.EveryMinutes, jobRunsWhere(at.Platform), healthWords(*r))
+	}
+	return s
+}
+
+// recordState is a record's state, before its age is weighed.
+func recordState(r healthRecord) string {
+	switch {
+	case r.Refused != "":
+		return "refused"
+	case r.Problem != "":
+		return "unknown"
+	case len(r.Services) == 0:
+		return "none"
+	case len((stackHealth{Services: r.Services}).Down()) > 0:
+		return "not-healthy"
+	}
+	return "healthy"
+}
+
+// jobRunsWhere is where a person finds the job's runs and logs.
+func jobRunsWhere(p platform.Name) string {
+	switch p {
+	case platform.ECS:
+		return "the ECS cluster's stopped tasks and the CloudWatch log group /differently/INSTALLATION/TARGET/health"
+	case platform.CloudRun:
+		return "the Cloud Run job's executions"
+	case platform.ContainerApps:
+		return "the Container Apps job's execution history"
+	}
+	return "the platform"
+}
+
+// durationWords says a duration to the nearest sensible unit.
+func durationWords(d time.Duration) string {
+	switch {
+	case d < time.Minute:
+		return "under a minute"
+	case d < time.Hour:
+		return plural(int(d/time.Minute), "minute", "minutes")
+	case d < 48*time.Hour:
+		return plural(int(d/time.Hour), "hour", "hours")
+	}
+	return plural(int(d/(24*time.Hour)), "day", "days")
+}
+
+func printStatuses(w io.Writer, out []stackStatus) {
+	for _, s := range out {
+		where := ""
+		if s.Where != "" {
+			where = " on " + s.Where
+		}
+		fmt.Fprintf(w, "%s%s: %s\n", s.Stack, where, s.Text)
+		if s.Checked != "" {
+			if at, err := time.Parse(time.RFC3339, s.Checked); err == nil {
+				fmt.Fprintf(w, "  read by the health job %s ago, at %s\n", durationWords(timeNow().Sub(at)), at.UTC().Format("2006-01-02 15:04 UTC"))
+			}
+		}
+		for _, svc := range s.Services {
+			fmt.Fprintf(w, "  %s: %d of %d ready\n", svc.Name, min(svc.Ready, svc.Desired), svc.Desired)
+		}
+	}
+}
+
+// healthJobLine is what the target's health job last wrote of a stack, as
+// the project page's Health tab says it under its own reading: nil when
+// the stack could not be located or the bucket read.
+func healthJobLine(ctx context.Context, file string, at *stackPlace, now time.Time) *pageState {
+	if at == nil || !onContainerService(at.Platform) {
+		return nil
+	}
+	m, err := manifest.Load(file)
+	if err != nil {
+		return nil
+	}
+	r, err := readHealthRecord(ctx, m, *at)
+	switch {
+	case err != nil:
+		return &pageState{"idle", "What the health job last wrote could not be read: " + firstLine(err.Error())}
+	case r == nil:
+		return &pageState{"idle", fmt.Sprintf("The health job of target %s has written nothing for this stack yet. differently apply makes it, and it reads every %d minutes.", at.Target, healthjob.EveryMinutes)}
+	}
+	age, stale := healthAge(r, now)
+	text := fmt.Sprintf("The health job read it %s ago: %s.", durationWords(age), healthWords(*r))
+	switch {
+	case stale:
+		return &pageState{"warn", fmt.Sprintf("The health job last wrote %s ago and runs every %d minutes: it has stopped. Its runs are in %s.", durationWords(age), r.EveryMinutes, jobRunsWhere(at.Platform))}
+	case r.Refused != "":
+		return &pageState{"bad", "The health job stopped: " + r.Refused}
+	case recordState(*r) == "healthy" || recordState(*r) == "none":
+		return &pageState{"good", text}
+	}
+	return &pageState{"warn", text}
+}
