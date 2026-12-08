@@ -542,3 +542,53 @@ func TestCloudRunNeverPutsOnePodsClaimInABucket(t *testing.T) {
 		})
 	}
 }
+
+// On ECS a task that runs once reaches no Service by its name, so a
+// migration that calls one is refused there. A helm test hook that calls one
+// is not: only `helm test` runs it, on a cluster, and it is no rewrite.
+func TestOnlyJobsThatRunOffAClusterMustReachAService(t *testing.T) {
+	const app = `kind: Deployment
+apiVersion: apps/v1
+metadata: {name: api}
+spec:
+  selector: {matchLabels: {app: api}}
+  template:
+    metadata: {labels: {app: api}}
+    spec:
+      containers: [{name: api, image: x:1.0, ports: [{name: http, containerPort: 8080}]}]
+---
+kind: Service
+apiVersion: v1
+metadata: {name: api}
+spec: {selector: {app: api}, ports: [{name: http, port: 8080}]}
+`
+	job := func(hook string) string {
+		return `---
+kind: Job
+apiVersion: batch/v1
+metadata: {name: probe, annotations: {helm.sh/hook: ` + hook + `}}
+spec:
+  template:
+    spec:
+      restartPolicy: Never
+      containers: [{name: probe, image: x:1.0, env: [{name: API_URL, value: "http://api:8080"}]}]
+`
+	}
+	p, err := PortableOf([]byte(app+job("test")), "check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := p.Fit(platform.ECS); !f.Runs {
+		t.Errorf("a test hook keeps the chart off ECS: %v", f.Reasons)
+	}
+	if len(p.Rewrites) != 0 {
+		t.Errorf("a test hook's value is rewritten: %+v", p.Rewrites)
+	}
+	p, err = PortableOf([]byte(app+job("pre-install,pre-upgrade")), "check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := p.Fit(platform.ECS); f.Runs || !strings.Contains(strings.Join(f.Reasons, "\n"), "Job probe, container probe, env API_URL") {
+		t.Errorf("a migration that calls a Service by name runs on ECS: %v", f.Reasons)
+	}
+}

@@ -1335,6 +1335,7 @@ and `differently chart check` says whether a chart runs on ECS and why
 not. One rule is ECS's own: a Job or CronJob that calls one of the chart's
 Services by name cannot run there, because a one-off task cannot reach
 Service Connect names; give it the application's public address instead.
+A helm test hook is not one of them: only `helm test` runs it, on a cluster.
 
 ## What is not built
 

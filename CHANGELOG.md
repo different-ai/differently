@@ -373,6 +373,10 @@ All notable changes are recorded here. The format follows
   `config.features.workbotDifferently` and `headlessRunner.differently`,
   which 0.18.75's chart rejects, so the example could not render with the
   version it named. The 0.18.75 install walkthroughs are unchanged.
+- A helm test hook no longer keeps a chart off ECS. Its values are not
+  read for Service addresses, since only `helm test` runs it, on a
+  cluster; OpenWork's `env-probe` test, which calls the gateway's Service,
+  had made ECS refuse the chart with the `gateway` part on.
 - A managed bucket's new access key is made before the old ones go. When
   the stack's Secret has lost the key or the cloud no longer accepts it,
   `apply` makes the new key (an IAM user's on AWS, the stack identity's HMAC

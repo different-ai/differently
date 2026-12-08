@@ -1218,10 +1218,14 @@ func (b *builder) rewrite(value, service string, services map[string]bool) strin
 }
 
 // values are every value of the chart a Service's address may be in, with
-// where each is.
+// where each is. A helm test hook's are left out: only `helm test` runs it,
+// on a cluster, so no container service has to reach a Service from it.
 func (b *builder) values() [][2]string {
 	var out [][2]string
 	for _, o := range b.objects {
+		if hasHook(o.Annotations["helm.sh/hook"], "test") {
+			continue
+		}
 		switch o.Kind {
 		case "ConfigMap":
 			data := asMap(o.raw["data"])
