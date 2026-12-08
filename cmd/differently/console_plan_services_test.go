@@ -392,7 +392,7 @@ func TestFargateEstimateCountsEachServicesTasks(t *testing.T) {
 		{Key: "idle", Desired: 0, Task: ecs.Task{CPU: 4096, Memory: 8192}},
 	}}
 	e := fargateEstimate(tr)
-	if e == nil || e.Monthly != "72.08" || e.Quantity != "3 tasks · 2 vCPU, 4 GB" || e.Rate != "USD 0.04048/vCPU-hour + USD 0.004445/GB-hour" {
+	if e == nil || e.Monthly != "72.08" || e.Quantity != "3 tasks · 2 vCPU, 4 GB in all" || e.Rate != "USD 0.04048/vCPU-hour + USD 0.004445/GB-hour" {
 		t.Fatalf("estimate = %+v", e)
 	}
 	for _, want := range []string{"web 2 × 0.5 vCPU, 1 GB; api 1 × 1 vCPU, 2 GB", "counted at its fewest tasks", "us-east-1 reference rates", "CloudWatch Logs extra"} {
@@ -504,7 +504,7 @@ func TestProjectPageOnECSPricesTheChartsTasks(t *testing.T) {
 	t.Cleanup(func() { ecsTasksOf = was })
 	page := a.projectPage(context.Background(), "prj_one")
 	service := pageComponentByID(t, page, "service")
-	if service.Cost.Monthly != "54.06" || service.Cost.Missing != "" || service.Cost.Quantity != "2 tasks · 1.5 vCPU, 3 GB" {
+	if service.Cost.Monthly != "54.06" || service.Cost.Missing != "" || service.Cost.Quantity != "2 tasks · 1.5 vCPU, 3 GB in all" {
 		t.Errorf("the tasks are priced: %+v", service.Cost)
 	}
 	if len(page.Costs.Proposed.Missing) != 0 || !strings.Contains(page.Costs.Note, "On Amazon ECS on AWS Fargate it leaves out CloudWatch Logs, which AWS bills by use.") {
