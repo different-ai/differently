@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -18,32 +19,42 @@ import (
 // test pulls it when Helm can, and is skipped when it cannot.
 const openWorkChart = "oci://ghcr.io/different-ai/charts/openwork-ee"
 
-// TestOpenWorkPublishedChart renders OpenWork's published chart with its
-// description in examples/stacks/openwork, every part on, and translates it:
-// the application's Ingress (web, chat, API) and the model gateway's share
-// one load balancer, one URL map and one certificate, and every host gets a
-// DNS record. DIFFERENTLY_OPENWORK_VERSION picks the release (0.18.75 by
-// default); DIFFERENTLY_OPENWORK_CHART names a folder holding the chart's
+// TestOpenWorkPublishedChart renders OpenWork's published chart, at the
+// version examples/stacks/openwork/differently.yaml deploys, with its
+// description there, and translates every render for Cloud Run. With every
+// part on, the application's Ingress (web, chat, API) and the model
+// gateway's share one load balancer, one URL map and one certificate, and
+// every host gets a DNS record. DIFFERENTLY_OPENWORK_VERSION picks another
+// release; DIFFERENTLY_OPENWORK_CHART names a folder holding the chart's
 // source instead, such as packaging/helm/openwork-ee in a checkout of
-// OpenWork. It is skipped when Helm cannot pull the chart, when that release
-// does not meet the contract with this description, or when its chart cannot
-// run on Cloud Run, each with the reason.
+// OpenWork. The chart is private: the test runs where helm is signed in to
+// ghcr.io (helm registry login ghcr.io) and is skipped elsewhere. Once it
+// has the chart, a release that misses the contract or cannot run on Cloud
+// Run fails it.
 func TestOpenWorkPublishedChart(t *testing.T) {
 	needsHelm(t)
 	version := os.Getenv("DIFFERENTLY_OPENWORK_VERSION")
 	if version == "" {
-		version = "0.18.75"
+		setup, err := os.ReadFile("../../../examples/stacks/openwork/differently.yaml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := regexp.MustCompile(`release: ` + regexp.QuoteMeta(openWorkChart) + `\s+version: (\S+)`).FindSubmatch(setup)
+		if m == nil {
+			t.Fatal("examples/stacks/openwork/differently.yaml names no openwork-ee version")
+		}
+		version = string(m[1])
 	}
 	dir := os.Getenv("DIFFERENTLY_OPENWORK_CHART")
 	if dir != "" {
 		version = dir
 	} else {
 		tmp := t.TempDir()
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		out, err := exec.CommandContext(ctx, "helm", "pull", openWorkChart, "--version", version, "--untar", "--destination", tmp).CombinedOutput()
 		if err != nil {
-			t.Skipf("helm cannot pull %s %s: %s", openWorkChart, version, firstLineOf(string(out)))
+			t.Skipf("helm cannot pull %s %s (it is private; helm registry login ghcr.io): %s", openWorkChart, version, firstLineOf(string(out)))
 		}
 		dir = filepath.Join(tmp, "openwork-ee")
 	}
@@ -54,13 +65,19 @@ func TestOpenWorkPublishedChart(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !r.Met {
-		t.Skipf("openwork-ee %s does not meet the contract with examples/stacks/openwork/stack.yaml: %+v", version, r.Items)
+		t.Fatalf("openwork-ee %s does not meet the contract with examples/stacks/openwork/stack.yaml: %+v", version, r.Items)
+	}
+	if fit := r.Fit(platform.CloudRun); !fit.Runs {
+		t.Fatalf("openwork-ee %s cannot run on Cloud Run:\n- %s", version, strings.Join(fit.Reasons, "\n- "))
 	}
 	label := r.Renders[0]
 	for _, l := range r.Renders {
+		p := r.Portable[l]
+		if _, err := Translate(p, pinned(t, p, settings("openwork"))); err != nil {
+			t.Errorf("%s: %v", l, err)
+		}
 		if strings.Contains(l, " and parts ") && strings.Contains(l, "gateway") {
 			label = l
-			break
 		}
 	}
 	p := r.Portable[label]
@@ -78,9 +95,6 @@ func TestOpenWorkPublishedChart(t *testing.T) {
 		}
 	}
 	slices.Sort(hosts)
-	if fit := r.Fit(platform.CloudRun); !fit.Runs {
-		t.Skipf("openwork-ee %s, whose Ingresses name %v, cannot run on Cloud Run: %s", version, hosts, strings.Join(fit.Reasons, "; "))
-	}
 
 	res, err := Translate(p, pinned(t, p, settings("openwork")))
 	if err != nil {
