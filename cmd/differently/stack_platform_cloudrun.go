@@ -2,9 +2,7 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -405,12 +403,18 @@ func readSecretVersion(ctx context.Context, at stackPlace, id, version string) (
 }
 
 // cloudRunIdentity is the stack identity's email: the Google service
-// account internal/needs makes for each stack and names the same way, which
-// every service and job runs as.
-var cloudRunIdentity = func(ctx context.Context, w *stackWork) (string, error) {
-	sum := sha256.Sum256([]byte(w.m.Installation + "/" + w.stack.Target + "/" + w.name))
-	email := "dfy-app-" + hex.EncodeToString(sum[:])[:12] + "@" + w.at.Cloud.Target.Account + ".iam.gserviceaccount.com"
-	return email, nil
+// account the stack's needs make for every stack on Cloud Run, which every
+// service and job runs as. A stack whose needs give none is refused, never
+// run as the project's default service account.
+func cloudRunIdentity(w *stackWork) (string, error) {
+	id, ok, err := w.needs.stackIdentity()
+	if err != nil {
+		return "", err
+	}
+	if !ok || id.Name == "" {
+		return "", fmt.Errorf("stack %s has no stack identity on target %s to run as on Cloud Run, and Cloud Run would run it as the project's default service account", w.name, w.stack.Target)
+	}
+	return id.Name, nil
 }
 
 // cloudRunNetwork is the network and subnet Direct VPC egress uses: the
@@ -495,7 +499,7 @@ func cloudRunRecipe(ctx context.Context, w *stackWork, connections map[string]ch
 	if s.Network, s.Subnet, err = cloudRunNetwork(ctx, w); err != nil {
 		return nil, s, nil, err
 	}
-	if s.Identity, err = cloudRunIdentity(ctx, w); err != nil {
+	if s.Identity, err = cloudRunIdentity(w); err != nil {
 		return nil, s, nil, err
 	}
 	if w.stack.Registry != nil {

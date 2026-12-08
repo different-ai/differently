@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/different-ai/differently/internal/chart"
+	"github.com/different-ai/differently/internal/needs"
 	"github.com/different-ai/differently/internal/platform"
 	"github.com/different-ai/differently/internal/tfrun"
 )
@@ -44,9 +46,14 @@ type fakeGoogle struct {
 	// service report it is not ready.
 	failMigration, notReady bool
 	// apiOff makes Cloud Run answer that its API is off in the project.
-	apiOff  bool
-	lastRun string // "succeeded" or "failed"
-	now     time.Time
+	apiOff bool
+	// needsBucket, identity and needsPlanned are the stack's needs: their
+	// state bucket, whether apply made the stack identity, and the last
+	// configuration planned.
+	needsBucket, identity bool
+	needsPlanned          string
+	lastRun               string // "succeeded" or "failed"
+	now                   time.Time
 }
 
 type fakeRunService struct{ serving, latest string }
@@ -62,10 +69,11 @@ func newFakeGoogle(t *testing.T) *fakeGoogle {
 	t.Helper()
 	g := &fakeGoogle{t: t, secrets: map[string][]string{}, services: map[string]*fakeRunService{}, jobs: map[string]string{},
 		now: time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)}
-	oldRun, oldExec, oldTF, oldNet, oldProgress := toolRun, runInstallCommand, infraTerraformRunner, cloudRunNetwork, stackProgress
+	oldRun, oldExec, oldTF, oldNet, oldProgress, oldTools := toolRun, runInstallCommand, infraTerraformRunner, cloudRunNetwork, stackProgress, toolRunner
 	t.Cleanup(func() {
-		toolRun, runInstallCommand, infraTerraformRunner, cloudRunNetwork, stackProgress = oldRun, oldExec, oldTF, oldNet, oldProgress
+		toolRun, runInstallCommand, infraTerraformRunner, cloudRunNetwork, stackProgress, toolRunner = oldRun, oldExec, oldTF, oldNet, oldProgress, oldTools
 	})
+	toolRunner = fakeGoogleNeeds{g}
 	toolRun = func(_ context.Context, name string, args ...string) (string, error) { return g.read(name, args) }
 	runInstallCommand = func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
 		out, err := g.change(name, args)
@@ -217,6 +225,75 @@ func (g *fakeGoogle) change(name string, args []string) (string, error) {
 		return "", nil
 	}
 	return "", fmt.Errorf("unexpected %s", command)
+}
+
+// fakeGoogleNeeds answers what the stack's needs run: on Cloud Run they
+// make the stack identity, a service account, even with no managed need.
+type fakeGoogleNeeds struct{ g *fakeGoogle }
+
+var tfAccountRE = regexp.MustCompile(`account_id\s*=\s*"(dfy-app-[0-9a-f]{12})"`)
+
+func (f fakeGoogleNeeds) LookPath(name string) (string, error) {
+	if name == "terraform" {
+		return "", errors.New("not installed")
+	}
+	return "/fake/" + name, nil
+}
+
+func (f fakeGoogleNeeds) Run(_ context.Context, cmd needs.Command) ([]byte, []byte, error) {
+	g := f.g
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	line := filepath.Base(cmd.Name) + " " + strings.Join(cmd.Args, " ")
+	g.ran = append(g.ran, line)
+	has := func(words string) bool { return strings.Contains(line, words) }
+	switch {
+	case has("tofu version"):
+		return []byte(`{"terraform_version":"1.13.11"}`), nil, nil
+	case has("storage buckets describe"):
+		if !g.needsBucket {
+			return notFound("bucket")
+		}
+		return nil, nil, nil
+	case has("storage buckets create"), has("storage buckets update"):
+		g.needsBucket = true
+		return nil, nil, nil
+	case has("storage objects describe"):
+		if !g.identity {
+			return notFound("gs object")
+		}
+		return []byte("default.tfstate\n"), nil, nil
+	case has("auth print-access-token"):
+		return []byte("ya29.fake\n"), nil, nil
+	case has("services enable"), has("tofu init"):
+		return nil, nil, nil
+	case has("tofu plan"):
+		b, err := os.ReadFile(filepath.Join(cmd.Dir, "main.tf"))
+		if err != nil {
+			return nil, []byte(err.Error()), err
+		}
+		g.needsPlanned = string(b)
+		return nil, nil, os.WriteFile(strings.TrimPrefix(argWith(cmd.Args, "-out="), "-out="), []byte("plan"), 0o600)
+	case has("tofu show -json"):
+		if g.identity {
+			return []byte(`{"resource_changes":[]}`), nil, nil
+		}
+		return []byte(`{"resource_changes":[{"address":"google_service_account.differently_application","mode":"managed","type":"google_service_account","name":"differently_application","change":{"actions":["create"],"after":{"account_id":"dfy-app"}}}]}`), nil, nil
+	case has("tofu apply"):
+		if !g.needsBucket {
+			return nil, []byte("no state bucket"), errors.New("exit status 1")
+		}
+		g.identity = true
+		g.steps = append(g.steps, "apply needs")
+		return nil, nil, nil
+	case has("tofu output -json"):
+		m := tfAccountRE.FindStringSubmatch(g.needsPlanned)
+		if !g.identity || m == nil {
+			return []byte(`{}`), nil, nil
+		}
+		return []byte(`{"stack_identity":{"value":{"email":"` + m[1] + `@acme-prod.iam.gserviceaccount.com"}}}`), nil, nil
+	}
+	return nil, []byte("the fake needs do not run " + line), errors.New("exit status 1")
 }
 
 // fakeTofu answers OpenTofu, and the gcloud calls internal/tfrun makes for
@@ -434,10 +511,16 @@ func TestCloudRunRollsOutInOrder(t *testing.T) {
 	file := setup(t, cloudRunFile(chartDir))
 
 	out := mustCLI(t, "diff", "-f", file)
-	for _, want := range []string{"runs on: cloud-run (runsOn)", "cloud run: create google_cloud_run_v2_service.notes_web", "addresses: notes.acme.com"} {
+	// The stack has no managed need, and its needs still make the stack
+	// identity it runs as.
+	for _, want := range []string{"runs on: cloud-run (runsOn)", "cloud run: create google_cloud_run_v2_service.notes_web", "addresses: notes.acme.com",
+		"needs.shared: + google_service_account", "stack identity dfy-app-", "before you apply: whoever deploys the stack needs iam.serviceAccounts.actAs"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("diff lacks %q:\n%s", want, out)
 		}
+	}
+	if g.identity {
+		t.Fatal("diff made the stack identity")
 	}
 	g.stepsSoFar()
 
@@ -445,9 +528,24 @@ func TestCloudRunRollsOutInOrder(t *testing.T) {
 	stackProgress = &progress
 	out = mustCLI(t, "apply", "-f", file) + progress.String()
 	steps := g.stepsSoFar()
-	want := regexp.MustCompile(`^apply secrets; (secret notes-[^;]+; )+record; apply resources; migration notes-migrate; apply services; record$`)
+	want := regexp.MustCompile(`^apply needs; apply secrets; (secret notes-[^;]+; )+record; apply resources; migration notes-migrate; apply services; record$`)
 	if !want.MatchString(steps) {
 		t.Fatalf("rollout steps:\n%s", steps)
+	}
+	// Every service and job runs as the identity the needs made.
+	account := tfAccountRE.FindStringSubmatch(g.needsPlanned)
+	if account == nil {
+		t.Fatalf("the needs planned no stack identity:\n%s", g.needsPlanned)
+	}
+	email := account[1] + "@acme-prod.iam.gserviceaccount.com"
+	accounts := regexp.MustCompile(`service_account\s+= "([^"]+)"`).FindAllStringSubmatch(g.applied, -1)
+	if len(accounts) == 0 {
+		t.Errorf("no service or job names the account it runs as:\n%s", g.applied)
+	}
+	for _, a := range accounts {
+		if a[1] != email {
+			t.Errorf("a service or job runs as %s, not the stack identity %s", a[1], email)
+		}
 	}
 	if !strings.Contains(out, "notes.acme.com A 203.0.113.7") {
 		t.Errorf("apply does not print the DNS record:\n%s", out)
@@ -631,5 +729,14 @@ func TestCloudRunWithItsAPIOffHasNothingInstalled(t *testing.T) {
 	rel, err := cloudRunPlatform{}.Installed(context.Background(), cloudRunPlaceForTest(), "notes")
 	if err != nil || rel != nil {
 		t.Fatalf("installed with the API off: %+v, %v", rel, err)
+	}
+}
+
+// A stack whose needs give no stack identity is refused: Cloud Run would
+// run it as the project's default service account.
+func TestCloudRunWithoutAStackIdentityIsRefused(t *testing.T) {
+	_, err := cloudRunIdentity(&stackWork{name: "notes", stack: chart.Stack{Target: "prod"}})
+	if err == nil || !strings.Contains(err.Error(), "no stack identity") || !strings.Contains(err.Error(), "default service account") {
+		t.Errorf("err %v", err)
 	}
 }

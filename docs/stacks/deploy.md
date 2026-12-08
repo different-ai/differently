@@ -981,8 +981,9 @@ What each rendered object becomes:
 `diff` shows what the chart changes, as on a cluster, then what OpenTofu or
 Terraform would create, change or destroy in the project. `apply` then:
 
-1. takes a snapshot of each managed database, applies the needs and writes
-   the stack's Secret data, as on a cluster;
+1. takes a snapshot of each managed database, applies the needs, which make
+   the stack identity every service and job runs as even with no managed
+   need, and writes the stack's Secret data, as on a cluster;
 2. turns on the APIs the stack uses, applies the secrets, writes each
    secret's value as a new version when it changed, then applies everything
    but the services: the jobs and schedules on the new version, the
@@ -1017,9 +1018,6 @@ Not built on Cloud Run yet:
   `runsOn: cloud-run` they are refused.
 - A `container` need: give it `provider: managed`, or `existing:`.
 - A ConfigMap mounted as files.
-- The stack identity of a stack with no managed need: its needs make it, and
-  until they do for every stack, `apply` fails when a service would run as an
-  account that does not exist.
 
 Checked without Google Cloud: the recipes of `examples/stacks/notes`,
 `test/stacks/hello` and `test/stacks/platforms` are golden files that
@@ -1041,7 +1039,7 @@ one.
 | A second stack with a managed MySQL in one Azure resource group, on a cluster Differently did not create | The zone comes from a cluster `differently cloud apply` created. On another cluster each stack creates the private DNS zone itself, and a resource group holds one, so the second `apply` fails at the zone. |
 | A managed bucket on Azure | Refused until the S3 gateway decided on 2026-12-02 is built; it is the next change. Use `existing:` with an S3-compatible service ([a bucket](#a-bucket)). |
 | A managed bucket created on a real account | The AWS and Google Cloud recipes are tested against fakes and their files pass `validate`; neither has created a bucket. |
-| The stack identity without a cluster | Made for a stack on ECS, Cloud Run or Container Apps, with the platform's trust and its output, and tested against fakes; attaching it comes with each platform, and none is built yet. |
+| The stack identity without a cluster | Made for a stack on ECS, Cloud Run or Container Apps, with the platform's trust and its output, and tested against fakes. Cloud Run runs every service and job as it; ECS and Container Apps attach it when each is built. |
 | Installing a runtime for an application's sandboxes | A stack with a `sandboxes` need on an installation with no pool is refused, with the command to run. |
 | Templates declared by the chart | The description cannot say which templates the application uses, their images or where each was verified to run. The person installing names one existing template. |
 | Rotating an application's key on a schedule | The key has no expiry. Revoke it on the server and apply: a new one is made. |
