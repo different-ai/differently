@@ -73,9 +73,10 @@ All notable changes are recorded here. The format follows
   database recipes give it no role on their vaults
   (`needs.Request.SecretsRoleHeld`). A stack is carried only when the
   runner needs nothing beside its entry (an `oci://` chart with a version;
-  no files, secrets, registry credentials, updates or egress). Dormant
-  until targets without a cluster and the Container Apps platform merge:
-  every target gets a cluster in this build. Tested against fakes; not
+  no files, secrets, registry credentials, updates or egress). The
+  bootstrap asks the rules `cloud apply` follows, and the cloud for a
+  cluster the target already has; until the Container Apps platform
+  merges, those rules give every Azure target a cluster. Tested against fakes; not
   deployed, and no ARM validator ran
   ([design](docs/architecture/install-from-a-browser.md#a-target-without-a-cluster)).
 - Re-approval when rights grow. Each release declares what a bootstrap's

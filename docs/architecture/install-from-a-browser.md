@@ -233,10 +233,12 @@ state, then `differently apply` for the stacks. The job's environment can
 later run the same release on a schedule, which is where updates of stacks
 without a cluster belong (not built).
 
-Until [targets without a cluster](../stacks/platforms.md) and the Container
-Apps platform are merged, every target gets a cluster and
-`differently cloud bootstrap` makes the cluster's link; the Container Apps
-runner, its template and its tests are in place for them. Its limits: the
+`differently cloud bootstrap` decides as `cloud apply` does: a target gets
+the cluster's link when [a rule](../stacks/platforms.md) gives it a cluster
+or it has one already (or the cloud cannot say), and the Container Apps
+link otherwise. Until the Container Apps platform is merged, the rules give
+every Azure target a cluster; the Container Apps runner, its template and
+its tests are in place for it. Its limits: the
 runner may attach any user-assigned identity in the resource group to what
 it deploys, so an identity with more rights does not belong in a target's
 resource group; it reaches the target's network only in the target's own
