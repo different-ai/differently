@@ -15,6 +15,7 @@ import (
 	githubactions "github.com/different-ai/differently/deploy/github-actions"
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/manifest"
+	"github.com/different-ai/differently/internal/platform/healthjob"
 )
 
 // The goldens of differently setup ci github, one per cloud. Refresh them
@@ -841,5 +842,56 @@ func TestShellDoubleQuotedLeavesOnlyTheProjectNumber(t *testing.T) {
 		if got := shellDoubleQuoted(in); got != want {
 			t.Errorf("%q: got %s, want %s", in, got, want)
 		}
+	}
+}
+
+// diff and apply --stack plan no health job: a target's job is planned
+// from all of its stacks, so a CI job for some of them leaves it to the
+// next plain apply, which plans it from every stack.
+func TestAStackApplyLeavesTheHealthJobAlone(t *testing.T) {
+	f := ecsSetup(t)
+	t.Setenv("DIFFERENTLY_UPDATER_IMAGE", healthImage)
+	chartDir := notesChart(t)
+	file := setup(t, ecsNotesFile(chartDir, "")+"  wiki:\n    target: prod\n    runsOn: ecs\n    release: "+chartDir+"\n"+
+		"    profile: small\n    inputs: {address: wiki.acme.com}\n    needs:\n      database: {existing: env:NOTES_DATABASE_URL}\n")
+
+	for _, name := range []string{"notes", "wiki"} {
+		if out := mustCLI(t, "diff", "-f", file, "--stack", name); strings.Contains(out, "health job") {
+			t.Errorf("diff --stack %s planned the health job:\n%s", name, out)
+		}
+		if out := mustCLI(t, "apply", "-f", file, "--stack", name); strings.Contains(out, "health job") {
+			t.Errorf("apply --stack %s planned the health job:\n%s", name, out)
+		}
+	}
+	if main := f.main[healthjob.StateKey]; main != "" {
+		t.Fatalf("apply --stack made the health job:\n%s", main)
+	}
+
+	// The plain apply plans it, from both stacks.
+	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out, "+ health job/prod") || !strings.Contains(out, "/stacks/notes/health.json") || !strings.Contains(out, "/stacks/wiki/health.json") {
+		t.Fatalf("the plain diff does not plan the job from both stacks:\n%s", out)
+	}
+	mustCLI(t, "apply", "-f", file)
+	job := f.main[healthjob.StateKey]
+	_, approval := objectEnding(t, f.objects, "/"+healthjob.ApprovalKey)
+	var a healthApproval
+	if err := json.Unmarshal([]byte(approval), &a); err != nil || !slices.Equal(a.Stacks, []string{"notes", "wiki"}) {
+		t.Fatalf("the job's approval: %v\n%s", err, approval)
+	}
+
+	// A later apply --stack of one stack leaves the job, and its rights,
+	// as the plain apply made them.
+	changed := strings.Replace(string(mustRead(t, file)), "inputs: {address: notes.acme.com}", "inputs: {address: notes2.acme.com}", 1)
+	if err := os.WriteFile(file, []byte(changed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out := mustCLI(t, "apply", "-f", file, "--stack", "notes"); strings.Contains(out, "health job") {
+		t.Errorf("apply --stack notes touched the health job:\n%s", out)
+	}
+	if f.main[healthjob.StateKey] != job {
+		t.Error("apply --stack changed the health job's configuration")
+	}
+	if _, after := objectEnding(t, f.objects, "/"+healthjob.ApprovalKey); after != approval {
+		t.Errorf("apply --stack changed the job's approval:\n%s", after)
 	}
 }

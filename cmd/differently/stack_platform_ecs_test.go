@@ -330,6 +330,9 @@ func (f *fakeECS) aws(args []string) (string, error) {
 		return "", nil
 	case strings.HasPrefix(command, "ecs describe-services") && strings.Contains(command, "rolloutState"):
 		serving := f.serving[ecs.StateKey("notes")]
+		if strings.Contains(command, "acme-prod-wiki-") {
+			serving = f.serving[ecs.StateKey("wiki")]
+		}
 		var out []map[string]any
 		for _, name := range args[5:] {
 			if strings.HasPrefix(name, "--") {
@@ -456,8 +459,13 @@ func (f *fakeECS) Outputs(ctx context.Context, cfg tfrun.Config, files map[strin
 		return nil, nil
 	}
 	out := map[string]json.RawMessage{}
+	// Any of the tests' stacks: most have notes alone, and some a wiki too.
+	stack := "notes"
+	if strings.Contains(cfg.Key, "/wiki/") {
+		stack = "wiki"
+	}
 	switch cfg.Key {
-	case ecs.BaseKey("notes"):
+	case ecs.BaseKey(stack):
 		out["security_group"] = json.RawMessage(`"sg-0stack"`)
 		certs := map[string]any{}
 		for _, h := range regexp.MustCompile(`domain_name\s+= "([^"]+)"`).FindAllStringSubmatch(main, -1) {
@@ -466,7 +474,7 @@ func (f *fakeECS) Outputs(ctx context.Context, cfg tfrun.Config, files map[strin
 		}
 		b, _ := json.Marshal(certs)
 		out["certificates"] = b
-	case ecs.StateKey("notes"):
+	case ecs.StateKey(stack):
 		defs := map[string]string{}
 		for _, m := range taskDefinitionRE.FindAllStringSubmatch(main, -1) {
 			defs[m[1]] = fmt.Sprintf("arn:aws:ecs:eu-west-1:123456789012:task-definition/%s:%d", m[1], f.revision)
