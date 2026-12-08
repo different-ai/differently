@@ -66,6 +66,8 @@ type consoleStackDescription struct {
 	// Feed is the signed update feed the chart's description names, ""
 	// when it names none.
 	Feed string `json:"-"`
+	// setup is what the stack's setup lines read of the chart.
+	setup stackSetupFacts
 }
 
 // consoleStackChart is the chart a stack deploys and the six items of the

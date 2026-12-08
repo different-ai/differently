@@ -696,3 +696,36 @@ func TestNewAccessKeyReplacesTheOnesBefore(t *testing.T) {
 		t.Errorf("signed out: %v", err)
 	}
 }
+
+// What the local console says before any cluster is read: a stack gets its
+// identity when a bucket grants to it; on AWS only when the chart names a
+// service account to take it, on Google Cloud either way, because the
+// identity holds the bucket's key.
+func TestStackIdentityOnClusterFromWhatTheStackUses(t *testing.T) {
+	e := &Engine{CacheDir: t.TempDir()}
+	aws, err := e.Resolve(bucketRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	gcp, err := e.Resolve(gcsBucketRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		res            Resolution
+		cloud          string
+		serviceAccount bool
+		want           bool
+	}{
+		{aws, "aws", true, true},
+		{aws, "aws", false, false},
+		{gcp, "gcp", true, true},
+		{gcp, "gcp", false, true},
+		{Resolution{}, "gcp", true, false},
+		{Resolution{}, "aws", true, false},
+	} {
+		if got := c.res.StackIdentityOnCluster(c.cloud, c.serviceAccount); got != c.want {
+			t.Errorf("%s with a service account %v: %v, want %v", c.cloud, c.serviceAccount, got, c.want)
+		}
+	}
+}

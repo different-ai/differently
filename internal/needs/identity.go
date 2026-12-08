@@ -471,3 +471,21 @@ func title(s string) string {
 	}
 	return string(s[0]-'a'+'A') + s[1:]
 }
+
+// StackIdentityOnCluster reports whether a stack on a cluster gets its
+// identity, from what it uses alone: a need grants to it and, on AWS and
+// Azure, the chart names a Kubernetes service account to take it. On Google
+// Cloud the identity holds its buckets' key, so it is made either way. It
+// runs nothing and reads no cluster: whether the cluster lets the service
+// account take the identity is known only when the cluster is read.
+func (r Resolution) StackIdentityOnCluster(cloud string, serviceAccount bool) bool {
+	if !r.GrantsToStack(cloud) {
+		return false
+	}
+	req := Request{Target: Target{Cloud: cloud}}
+	if serviceAccount {
+		req.Application = &Workload{}
+	}
+	_, ok := stackIdentity(req)
+	return ok
+}

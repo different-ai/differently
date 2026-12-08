@@ -42,3 +42,24 @@
 .stack-updates-days, .stack-updates-inline { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; font-weight: 400; }
 .stack-updates-inline label { font-weight: 400; }
 .stack-updates ol { margin: 6px 0 0; padding-left: 20px; }
+/* How a stack runs: the choices made for the person, each with its reason. */
+.stack-setup { border: 1px solid var(--line); border-radius: 8px; padding: 4px 14px 10px; background: var(--bg); }
+.setup-lines { margin: 0; }
+.setup-line { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 2px 16px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.setup-line dt { color: var(--muted); font-weight: 500; }
+.setup-line dd { margin: 0; display: grid; gap: 2px; overflow-wrap: anywhere; }
+.setup-line dd small { color: var(--muted); }
+.setup-line.problem dd strong { color: var(--bad); } .setup-line.unknown dd strong { color: var(--warn); }
+.setup-actions { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; padding-top: 10px; }
+.setup-actions .stack-more { margin-top: 0; } .setup-actions .stack-more .facts { margin-top: 8px; }
+.stack-customize { border-left: 3px solid var(--line); padding: 2px 0 2px 16px; margin: 14px 0; }
+.stack-places { border: 0; padding: 0; margin: 10px 0 0; display: grid; gap: 8px; }
+.stack-places legend { font-weight: 600; font-size: 15px; margin-bottom: 6px; padding: 0; }
+.stack-place { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 10px; align-items: start; font-weight: 400; cursor: pointer; }
+.stack-place input { margin-top: 3px; accent-color: var(--accent); }
+.stack-place > span { display: grid; gap: 1px; justify-items: start; } .stack-place small { color: var(--muted); }
+.stack-place.off { cursor: default; } .stack-place.off strong { color: var(--muted); }
+.stack-todo { border-left: 3px solid var(--warn); padding: 0 0 4px 14px; margin-top: 16px; }
+.stack-todo h3 { margin-top: 6px; } .stack-todo-needs { margin: 6px 0 0; padding-left: 18px; } .stack-todo-needs li { padding: 3px 0; }
+.stack-coming, .stack-scaling { margin: 4px 0; padding-left: 20px; color: var(--muted); } .stack-scaling { color: var(--fg); }
+@media (max-width: 640px) { .setup-line { grid-template-columns: 1fr; } }

@@ -86,6 +86,9 @@ type consoleStackView struct {
 	// Updates is the stack's updates block, for the switch that keeps it
 	// up to date.
 	Updates *consoleStackUpdates `json:"updates,omitempty"`
+	// Setup is how it runs, chosen for the person, and what Customize
+	// offers (console_stack_setup.go).
+	Setup *consoleStackSetup `json:"setup,omitempty"`
 }
 
 // consoleStackRun is one apply, while it runs and after.
@@ -129,7 +132,9 @@ func targetDetail(t consoleStackTarget) string {
 	return strings.TrimSpace(strings.Trim(name+" "+t.Account+", "+t.Location, ", "))
 }
 
-func (a *localConsole) stackView(ctx context.Context, f *consoleStackFile, e consoleStackEntry) consoleStackView {
+// stackView is one stack for the page. m is the setup file as its loader
+// reads it, nil when loadErr says why it does not load.
+func (a *localConsole) stackView(ctx context.Context, f *consoleStackFile, e consoleStackEntry, m *manifest.Manifest, loadErr error) consoleStackView {
 	v := consoleStackView{Name: e.Name, File: e.File, Line: e.Line, Digest: e.Digest, Release: e.Release, Version: e.Version,
 		Target: e.Target, Context: e.Stack.Context, Profile: e.Profile, Problem: e.Problem}
 	if t, ok := f.Targets[e.Target]; ok {
@@ -137,6 +142,9 @@ func (a *localConsole) stackView(ctx context.Context, f *consoleStackFile, e con
 	}
 	v.consoleStackDescription = a.stackEngine().Describe(ctx, f, e)
 	v.Run = a.stacks.run(e.Name)
+	if e.Problem == "" {
+		v.Setup = stackSetupOf(ctx, m, loadErr, f.Root, e, v.consoleStackDescription)
+	}
 	if strings.HasPrefix(e.Release, "oci://") {
 		chartVersion := ""
 		if v.Chart != nil {
@@ -205,8 +213,10 @@ func (a *localConsole) stacksState(ctx context.Context) consoleStacksState {
 	for _, name := range sortedMapKeys(f.Targets) {
 		st.Targets = append(st.Targets, f.Targets[name])
 	}
+	// Where a stack runs is chosen from the whole file, as diff reads it.
+	m, loadErr := manifest.Load(f.Root)
 	for _, e := range f.Stacks {
-		st.Stacks = append(st.Stacks, a.stackView(ctx, f, e))
+		st.Stacks = append(st.Stacks, a.stackView(ctx, f, e, m, loadErr))
 	}
 	return st
 }
@@ -234,7 +244,7 @@ func oneLine(v any) (string, bool) {
 // the setup file's loader and the planner accept is checked on the changed
 // entry itself (stackEntryProblem). It never puts a refused value into its
 // message.
-func checkStackChange(f *consoleStackFile, d consoleStackDescription, c stackChange) ([]stackChange, error) {
+func checkStackChange(f *consoleStackFile, e consoleStackEntry, d consoleStackDescription, c stackChange) ([]stackChange, error) {
 	str, isStr := oneLine(c.Value)
 	set := func(v any) []stackChange { return []stackChange{{c.Path, v}} }
 	text := func(what string) ([]stackChange, error) {
@@ -276,6 +286,8 @@ func checkStackChange(f *consoleStackFile, d consoleStackDescription, c stackCha
 			}
 		}
 		return set(str), nil
+	case len(c.Path) == 1 && c.Path[0] == "runsOn":
+		return checkRunsOnChange(f, e, d, c.Value)
 	case len(c.Path) >= 2 && c.Path[0] == "updates":
 		return checkUpdatesChange(c, set)
 	case len(c.Path) == 1 && c.Path[0] == "parts":
@@ -690,7 +702,7 @@ func (a *localConsole) stackRoutes(mux *http.ServeMux) {
 		d := a.stackEngine().Describe(r.Context(), f, e)
 		var edits []stackChange
 		for _, c := range req.Changes {
-			more, err := checkStackChange(f, d, c)
+			more, err := checkStackChange(f, e, d, c)
 			if err != nil {
 				refuseJSON(w, http.StatusBadRequest, err.Error())
 				return
