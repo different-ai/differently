@@ -282,11 +282,15 @@ func ciRefusals(m *manifest.Manifest, names []string, repo string, move bool) er
 			lines = append(lines, fmt.Sprintf("stack %s is deployed from GitHub Actions in %s (its ci): remove that first, or set it up from that repository", n, c.GitHub))
 		}
 		if s.Updates != nil && s.Updates.Auto && !move {
-			runner := "the updater in its cluster"
+			// The updater is the updater wherever it runs: a CronJob beside
+			// the stack, or differently update --due on a schedule of the
+			// person's own, a scheduled GitHub workflow included.
+			runner, after := "the updater in its cluster", "the workflow's first apply removes the updater from the cluster"
 			if s.Updates.RunnerOf() == chart.RunnerExternal {
-				runner = "the updater (differently update --due, run outside the cluster)"
+				runner = "the updater (differently update --due, run on a schedule of yours: updates.runner: external)"
+				after = "differently update --due leaves a stack without it alone, so the job that runs it stops moving this stack once it reads the file; remove that job if no other stack needs it"
 			}
-			lines = append(lines, fmt.Sprintf("stack %s is kept up to date by %s (updates.auto), and a stack is deployed by CI or by the updater, not both. To move it to CI, run this again with --move: it takes updates.auto out of the setup file, and the workflow's first apply removes the updater", n, runner))
+			lines = append(lines, fmt.Sprintf("stack %s is kept up to date by %s (updates.auto), and a stack is deployed by CI or by the updater, not both. To move it to CI, run this again with --move: it takes updates.auto out of the setup file, and %s", n, runner, after))
 		}
 	}
 	if len(lines) > 0 {

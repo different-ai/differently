@@ -284,8 +284,19 @@ func TestSetupCIRefusesAStackTheUpdaterKeeps(t *testing.T) {
 		"    version: ^0.3.1\n    # Kept up to date at night.\n    updates:\n      auto: true\n      window: {days: [sat], start: \"02:00\", hours: 3, timeZone: UTC}\n", 1)
 	dir, file := ciRepo(t, body)
 	out, err := setupCI(t, dir, file)
-	if err == nil || !strings.Contains(err.Error(), "stack board is kept up to date by the updater in its cluster (updates.auto)") || !strings.Contains(err.Error(), "--move") {
+	if err == nil || !strings.Contains(err.Error(), "stack board is kept up to date by the updater in its cluster (updates.auto)") || !strings.Contains(err.Error(), "--move: it takes updates.auto out of the setup file, and the workflow's first apply removes the updater from the cluster") {
 		t.Fatalf("not refused (%v):\n%s", err, out)
+	}
+	// An updater of the person's own, such as a scheduled workflow that runs
+	// differently update --due, is the updater too. Nothing in a cluster is
+	// left to remove: the runner leaves a stack without updates.auto alone.
+	external := strings.Replace(body, "      auto: true\n", "      auto: true\n      runner: external\n", 1)
+	extDir, extFile := ciRepo(t, external)
+	if out, err := setupCI(t, extDir, extFile); err == nil ||
+		!strings.Contains(err.Error(), "stack board is kept up to date by the updater (differently update --due, run on a schedule of yours: updates.runner: external) (updates.auto)") ||
+		!strings.Contains(err.Error(), "differently update --due leaves a stack without it alone, so the job that runs it stops moving this stack once it reads the file") ||
+		strings.Contains(err.Error(), "cluster") {
+		t.Errorf("an external updater (%v):\n%s", err, out)
 	}
 	if readFile(t, file) != body {
 		t.Error("a refusal changed the setup file")
@@ -463,7 +474,7 @@ func TestDiffSaysWhatDeploysAStack(t *testing.T) {
 	if line := deploysLine(manifestStack(t, "    version: ^1.4.2\n    updates: {auto: true}\n")); !strings.Contains(line, "the updater in the cluster moves it within ^1.4.2") {
 		t.Errorf("the updater's line: %q", line)
 	}
-	if line := deploysLine(manifestStack(t, "    version: ^1.4.2\n    updates: {auto: true, runner: external}\n")); !strings.Contains(line, "differently update --due run outside the cluster") {
+	if line := deploysLine(manifestStack(t, "    version: ^1.4.2\n    updates: {auto: true, runner: external}\n")); line != "deploys: the updater, differently update --due run on a schedule of yours (updates.runner: external), moves it within ^1.4.2 in its window (updates.auto); not from a repository" {
 		t.Errorf("the external updater's line: %q", line)
 	}
 }
