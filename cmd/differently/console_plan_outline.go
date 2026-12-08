@@ -21,7 +21,7 @@ import (
 // planPart is one thing the plan includes or leaves out.
 type planPart struct {
 	// ID is app, database, cache, compute (a cluster's nodes), service (a
-	// container service that runs the application), balancer or
+	// container service that runs the application), balancer, ingress or
 	// sandboxes.
 	ID    string `json:"id"`
 	Title string `json:"title"`
@@ -299,8 +299,8 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest, on platform.Name) *pla
 		app.Summary = fmt.Sprintf("Runs %s from chart release %s %s. %s", runs, s.Version, service.runs, reach)
 	}
 	o.Parts = append(o.Parts, app)
-	if on != platform.Cluster && service.balancer != nil {
-		o.Parts = append(o.Parts, service.balancer(m.Targets[s.Target], host))
+	if on != platform.Cluster && service.public != nil {
+		o.Parts = append(o.Parts, service.public(m.Targets[s.Target], host))
 	}
 
 	sources := map[string]string{} // need name → where its connection comes from
@@ -324,6 +324,9 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest, on platform.Name) *pla
 		}
 		part := planPart{ID: n.Name, Title: needTitle(n), Kind: n.Type, Group: needGroup(n.Type)}
 		needNotes(&part, n.How, cloud, on)
+		if on != platform.Cluster && service.needNotes != nil {
+			part.Notes = append(part.Notes, service.needNotes(n)...)
+		}
 		titles[n.Name] = part.Title
 		product := needProduct(n)
 		switch {
@@ -357,7 +360,7 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest, on platform.Name) *pla
 	store := func(name string) string { return "the Kubernetes Secret " + name }
 	alone := " No other workload receives it."
 	if on != platform.Cluster {
-		kept := service.secret(m.Installation, s.Target, "openwork")
+		kept := service.secret(m.Installation, s.Target, m.Targets[s.Target], "openwork")
 		store = func(string) string { return kept }
 		alone = ""
 	}
@@ -410,7 +413,7 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest, on platform.Name) *pla
 			s.Registry.Username, s.Registry.Password, dep.PullSecret))
 	case dep.PullSecret != "" && s.Registry != nil:
 		o.Details = append(o.Details, fmt.Sprintf("The chart and its images are pulled with the registry sign-in from %s and %s, kept in %s.",
-			s.Registry.Username, s.Registry.Password, service.registry(m.Installation, s.Target, "openwork")))
+			s.Registry.Username, s.Registry.Password, service.registry(m.Installation, s.Target, m.Targets[s.Target], "openwork")))
 	}
 	return o
 }

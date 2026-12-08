@@ -1158,7 +1158,10 @@ cannot disagree:
   or nodes, and no cluster in **Where it runs**. The managed services are
   priced as `diff` resolves them; what Fargate, the load balancer, a NAT
   gateway and CloudWatch Logs cost is named as unpriced, not guessed. On
-  Container Apps the cards say the platform in general words for now. The
+  Container Apps the cards are the container apps in the environment
+  apply creates or the target names, and the environment's ingress for a
+  public address, which adds no load balancer; what the apps use, the Log
+  Analytics workspace and Key Vault are named as unpriced. The
   page does not read a container service yet, so its status says so
   instead of reading a cluster.
 - The inputs are asked with the description's own words, the optional parts

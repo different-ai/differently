@@ -8,8 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/manifest"
 	"github.com/different-ai/differently/internal/platform"
+	"github.com/different-ai/differently/internal/platform/containerapps"
 )
 
 // ecsPlanFixture saves an OpenWork plan on AWS for a project and rewrites
@@ -259,5 +261,120 @@ func TestProjectPageOnECSKeepsTheSandboxCluster(t *testing.T) {
 	}
 	if app := pageComponentByID(t, page, "app"); strings.Contains(strings.Join(app.Notes, " "), "cluster") {
 		t.Errorf("the application on ECS names a cluster: %+v", app.Notes)
+	}
+}
+
+// containerAppsPlanFixture saves an OpenWork plan on Azure for a project
+// and rewrites its setup file to run on Container Apps with a public
+// address, without the OpenSandbox runtime. existing names a Container Apps
+// environment of the customer's for the target, "" for none.
+func containerAppsPlanFixture(t *testing.T, existing string) (*localConsole, environmentPlan) {
+	t.Helper()
+	isolate(t)
+	t.Setenv(homeEnv, t.TempDir())
+	server := fakeProjectServer(t, "inst_one", "prj_one")
+	a, base := startLocalConsole(t, settings{URL: server.URL, APIKey: "local-test"})
+	c := signedIn(t, a, base)
+	var p environmentPlan
+	req := change{"name": "shop", "preset": "openwork", "destination": "azure", "account": "00000000-0000-0000-0000-000000000000", "location": "eastus",
+		"adminEmail": "owner@example.test", "database": "managed", "cache": "off", "installation": "inst_one", "projectId": "prj_one"}
+	if code, msg := postStack(t, c, base+"/local/environment/save", req, &p); code != 200 {
+		t.Fatalf("save: %d %s", code, msg)
+	}
+	file, err := os.ReadFile(p.File)
+	if err != nil {
+		t.Fatal(err)
+	}
+	where := "${1}location: eastus"
+	if !strings.Contains(string(file), "resourceGroup:") {
+		where += "\n${1}resourceGroup: differently"
+	}
+	if existing != "" {
+		where += "\n${1}network:\n${1}  resourceGroup: network\n${1}  virtualNetwork: corp-eastus\n${1}  endpointSubnet: private-endpoints\n${1}  mysqlSubnet: mysql" +
+			"\n${1}existing:\n${1}  containerAppsEnvironment: " + existing
+	}
+	next := regexp.MustCompile(`(?m)^(\s+)location: eastus$`).ReplaceAllString(string(file), where)
+	next = regexp.MustCompile(`(?m)^(\s+)target: (\S+)$`).ReplaceAllString(next, "${1}target: $2\n${1}runsOn: container-apps")
+	next = regexp.MustCompile(`(?m)^(\s+)adminEmail: (\S+)$`).ReplaceAllString(next, "${1}adminEmail: $2\n${1}address: shop.example.test")
+	next = regexp.MustCompile(`(?m)^runtime:\n(\s+.*\n)+`).ReplaceAllString(next, "")
+	if err := os.WriteFile(p.File, []byte(next), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manifest.Load(p.File); err != nil {
+		t.Fatalf("the Container Apps setup file does not load: %v\n%s", err, next)
+	}
+	return a, p
+}
+
+// On Container Apps the project page says the environment the apps run in,
+// the environment's ingress as the public address, the stack's Key Vault
+// and what stays unpriced, with no cluster and no Kubernetes word.
+func TestProjectPageOnContainerAppsSaysItsOwnWords(t *testing.T) {
+	a, p := containerAppsPlanFixture(t, "")
+	fakeTools(t, nil, nil)
+	page := a.projectPage(context.Background(), "prj_one")
+	if page.RunsOn == nil || page.RunsOn.Platform != "container-apps" || page.RunsOn.Kubernetes {
+		t.Fatalf("runs on = %+v", page.RunsOn)
+	}
+	service := pageComponentByID(t, page, "service")
+	if service.Supply != "create" || service.Notes[0] != "Runs the application’s services as container apps, in the Container Apps environment differently-"+p.Target+", which apply creates for the target, on its serverless Consumption profile. There are no servers to look after." ||
+		service.Cost.Missing != "what the apps use" || !strings.Contains(strings.Join(service.Notes, " "), "Log Analytics workspace") {
+		t.Errorf("compute = %+v", service)
+	}
+	ingress := pageComponentByID(t, page, "ingress")
+	if ingress.Title != "Public address" || ingress.Supply != "create" || ingress.Cost.Included == "" || ingress.Cost.Missing != "" ||
+		!strings.Contains(ingress.Notes[0], "https://shop.example.test on the environment’s own ingress") {
+		t.Errorf("ingress = %+v", ingress)
+	}
+	if app := pageComponentByID(t, page, "app"); !strings.Contains(app.Notes[0], "as container apps on Azure Container Apps") {
+		t.Errorf("app = %+v", app.Notes)
+	}
+	said, _ := json.Marshal(page.Components)
+	for _, word := range []string{"Kubernetes", "namespace", "pod", "Helm", "node", "cluster", "load balancer of yours", "Fargate"} {
+		if strings.Contains(string(said), word) {
+			t.Errorf("the components name %q on Container Apps: %s", word, said)
+		}
+	}
+	m, err := manifest.Load(p.File)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vault := containerapps.VaultName(m.Installation, p.Target, m.Targets[p.Target].Account, "openwork")
+	if details := strings.Join(outlinePlan(p, m, platform.ContainerApps).Details, " "); !strings.Contains(details, "the stack’s Key Vault "+vault) || strings.Contains(details, "Kubernetes") {
+		t.Errorf("details say the stack's Key Vault: %s", details)
+	}
+	if !strings.Contains(page.Costs.Note, "leaves out what the apps use, the Log Analytics workspace and Key Vault, which Azure bills by use") {
+		t.Errorf("costs note = %q", page.Costs.Note)
+	}
+	if st := page.Status; st.Reason != "platform" || !strings.Contains(st.Headline.Text, "Azure Container Apps") {
+		t.Errorf("status = %+v", st)
+	}
+}
+
+// An environment the target names is the customer's: the apps join it and
+// its logs are its own.
+func TestProjectPageOnContainerAppsJoinsTheTargetsEnvironment(t *testing.T) {
+	a, _ := containerAppsPlanFixture(t, "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/apps/providers/Microsoft.App/managedEnvironments/shared")
+	fakeTools(t, nil, nil)
+	page := a.projectPage(context.Background(), "prj_one")
+	service := pageComponentByID(t, page, "service")
+	if service.Supply != "existing" || !strings.Contains(service.Notes[0], "in your Container Apps environment shared,") || strings.Contains(strings.Join(service.Notes, " "), "Log Analytics") {
+		t.Errorf("compute in the target's environment = %+v", service)
+	}
+}
+
+// A managed bucket a chart reaches over S3 is served on Container Apps by a
+// gateway that is one more app of the stack; a chart that speaks Azure Blob
+// is given the account itself.
+func TestContainerAppsSaysABucketsGateway(t *testing.T) {
+	notes := servicePlans[platform.ContainerApps].needNotes
+	if got := notes(chart.NeedUse{Name: "files", Type: chart.ObjectStorage, How: chart.Managed, API: chart.APIs{"s3"}}); len(got) != 1 || !strings.Contains(got[0], "gateway that runs as one more app of the stack") {
+		t.Errorf("an S3 bucket = %v", got)
+	}
+	if got := notes(chart.NeedUse{Name: "files", Type: chart.ObjectStorage, How: chart.Managed, API: chart.APIs{"s3", "azure-blob"}}); got != nil {
+		t.Errorf("a chart that speaks Azure Blob gets no gateway: %v", got)
+	}
+	if got := notes(chart.NeedUse{Name: "database", Type: "mysql", How: chart.Managed}); got != nil {
+		t.Errorf("a database gets no gateway: %v", got)
 	}
 }
