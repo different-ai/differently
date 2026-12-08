@@ -8,6 +8,22 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- Updates of a stack on a container service. A stack on ECS, Cloud Run or
+  Container Apps with a version range is updated by `differently update`,
+  or by `differently update --due` with `updates.runner: external`, through
+  the same steps as on a cluster: the signed feed and the chart's digest in
+  it, the range and the window, a person's word for downtime, the
+  platform's own rollout and health watch, and its rollback when the
+  chart has no migration or says it can be undone. Its update record is
+  kept beside the stack's state in the target's bucket
+  (`stacks/<stack>/updates.json`), which `apply` writes too. A version range no longer holds a stack on a
+  cluster, so a target without one gets none for it: the rules read the
+  chart at the version installed on the container service, or the newest
+  the range allows. Differently runs nothing in the account that updates
+  such a stack, so `updates.auto` with the default `runner: cluster` is
+  refused there with the two ways on (`runner: external`, or `runsOn:
+  cluster`) instead of being given a cluster. Checked with the fake
+  container service and a fake state bucket on each cloud.
 - A health job on each target whose stacks run on a container service:
   an EventBridge Scheduler task on ECS, a Cloud Run job started by Cloud
   Scheduler, and a Container Apps job with a schedule trigger, which
@@ -540,6 +556,14 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- Rollback reads a chart the same way on every platform: going back is
+  safe when the chart has no migration (it has no database) or says its
+  migration can be undone. ECS's circuit breaker and Container Apps'
+  rollback read a chart with no migration as one that could not be undone.
+  ECS's record also keeps the chart version that ran before an update, and
+  a rollback says that version is installed again instead of the newer
+  one. Reading a missing object from a GCP state bucket is no longer an
+  error: `gcloud storage` says the URL "matched no objects".
 - A managed service that keeps one day of backups or old versions says
   **1 day**, not **1 days**, in `diff`, the console and the rendered
   Terraform's comments. A trial's database on any cloud keeps one.

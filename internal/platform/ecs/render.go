@@ -685,9 +685,9 @@ func (r *renderer) renderService(w *hcl, s Service) {
 	w.close()
 	w.comment("A deployment that does not become healthy stops. It goes back to the version")
 	if r.in.Reversible {
-		w.comment("before it on its own: the chart says its migration can be undone.")
+		w.comment("before it on its own: the chart has no migration, or says it can be undone.")
 	} else {
-		w.comment("before it only when the chart says its migration can be undone, and this one's cannot.")
+		w.comment("before it only when the chart has no migration or says it can be undone, and this one's cannot.")
 	}
 	w.open("deployment_circuit_breaker")
 	w.attr("enable", true)

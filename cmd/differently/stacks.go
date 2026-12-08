@@ -186,16 +186,16 @@ func planStack(ctx context.Context, m *manifest.Manifest, file, name string, srv
 				if err := deployStack(ctx, w); err != nil {
 					return err
 				}
-				if wantsRecord(entry, w) && w.onCluster() {
-					return recordApplied(ctx, w)
+				if wantsRecord(entry, w) {
+					return recordApplied(ctx, m, w)
 				}
 				return nil
 			}})
 		}
-		if details == nil && w.installed != "" && w.onCluster() {
+		if details == nil && w.installed != "" {
 			// Nothing to deploy, but the record of what the installed
 			// version trusts and asks may be missing or out of date.
-			record, rerr := readStackRecord(ctx, w, m.Stacks[name])
+			record, rerr := readStackRecord(ctx, m, w, m.Stacks[name])
 			if rerr != nil {
 				item.Action, item.Details, item.steps = actBlocked, []string{rerr.Error()}, nil
 				return item, nil, true
@@ -261,6 +261,9 @@ func readStackAt(ctx context.Context, m *manifest.Manifest, file, name string, s
 		return nil, nil, fmt.Errorf("the stack runs on %s (%s), and %s: on %s that is not built yet. %s says how each platform is being built",
 			p.Name().Title(), choice.Why, why, p.Name().Title(), platform.Design)
 	}
+	if why := updaterNeedsACluster(m.Stacks[name], p.Name()); why != "" {
+		return nil, nil, fmt.Errorf("the stack runs on %s (%s), and %s", p.Name().Title(), choice.Why, why)
+	}
 	var at *stackPlace
 	locate := func() (stackPlace, error) {
 		if at == nil {
@@ -317,15 +320,25 @@ func deployStack(ctx context.Context, w *stackWork) error {
 }
 
 // onlyOnACluster is what a stack asks that only a cluster keeps in this
-// build, "" when it asks none of it.
+// build, "" when it asks none of it: rule 3 keeps such a stack on its
+// target's cluster.
 func onlyOnACluster(s chart.Stack) string {
-	switch {
-	case s.Egress != nil:
+	if s.Egress != nil {
 		return "its egress is kept by a NetworkPolicy, which only a cluster has"
-	case chart.IsRange(s.Version) || s.Updates != nil:
-		return "its updates keep their record and their runner in the cluster"
 	}
 	return ""
+}
+
+// updaterNeedsACluster is why a stack on a container service cannot have
+// the updater it asks for, "" when it can: updates.auto with the default
+// runner is the updater in the cluster, and the container service's own
+// scheduled updater is not built. Such a stack is refused, never given a
+// cluster it did not ask for.
+func updaterNeedsACluster(s chart.Stack, on platform.Name) string {
+	if on == "" || on == platform.Cluster || !s.Updates.InCluster() {
+		return ""
+	}
+	return fmt.Sprintf("updates.auto runs its updater in a cluster (updates.runner: cluster, the default), which a stack on %s has none of: the updater as %s's scheduled job is not built yet. Set updates.runner: external and run differently update --due on a schedule of yours, or runsOn: cluster to run the stack on a cluster", on.Title(), on.Title())
 }
 
 // onCluster says whether the stack runs on a Kubernetes cluster.
@@ -347,7 +360,11 @@ func readStackChart(ctx context.Context, m *manifest.Manifest, file, name string
 	case pin != nil:
 		s.Version, w.digest = pin.version, pin.digest
 	case chart.IsRange(s.Version) && p == nil:
-		return nil, fmt.Errorf("version %s is a range, which is resolved against what is installed where the stack runs", s.Version)
+		// Where the stack runs is not chosen yet: the rules read the chart
+		// to see whether it can run on the target's container service.
+		if s.Version, w.digest, err = rangeForChoice(ctx, m, name, s); err != nil {
+			return nil, err
+		}
 	case chart.IsRange(s.Version):
 		if s.Version, w.digest, w.versionLine, err = resolveStackRange(ctx, m, name, s, p, locate); err != nil {
 			return nil, err

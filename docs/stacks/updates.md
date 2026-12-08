@@ -330,6 +330,16 @@ jobs:
 It acts only on stacks with `auto: true` and `runner: external`, only inside
 their windows, and only from a signed feed.
 
+This is also how a stack on a container service (ECS, Cloud Run or
+Container Apps) is updated: its record is kept beside its state in the
+target's bucket, `stacks/<stack>/updates.json`, and the platform's own
+rollout, watch and rollback take the place of Helm's. Differently runs
+nothing in the account that updates such a stack: a person runs
+`differently update`, or a schedule of theirs runs `differently update
+--due` as above. The scheduled updater with deploy rights of its own is not
+built, so `runner: cluster` is refused there
+([where a stack runs](platforms.md#updates)).
+
 ## What is trusted
 
 An update that runs without a person is code from somewhere else running in
@@ -479,6 +489,7 @@ new key alone.
 | A newer version in `diff` when nothing else changed | `diff` shows the line only beside another change; `differently update --check` always shows it. |
 | Pod restarts in the watch | The watch reads readiness only: a pod that restarts and comes back ready passes. |
 | Updating Differently itself | Covers stacks only. |
+| The updater as a container service's scheduled job, with deploy rights | A stack on ECS, Cloud Run or Container Apps is updated by a person or by `runner: external` on a schedule of theirs; `runner: cluster` is refused there, with those two ways on. |
 
 ## How it was checked
 

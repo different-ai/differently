@@ -1302,8 +1302,11 @@ its secrets and its backup vault, as a cluster keeps a stack's Secrets.
 
 Not built on Cloud Run yet:
 
-- `egress`, `updates` and a version range keep a stack on a cluster; with
-  `runsOn: cloud-run` they are refused.
+- `egress` keeps a stack on a cluster; with `runsOn: cloud-run` it is
+  refused. `updates.auto` with the default `runner: cluster` is refused on
+  Cloud Run, as on every container service; a version range runs there,
+  and a person or `updates.runner: external`
+  [updates it](platforms.md#updates).
 - A `container` need: give it `provider: managed`, or `existing:`.
 - A ConfigMap mounted as files.
 
@@ -1406,13 +1409,14 @@ kept 30 days.
 
 **Going back.** A service whose new version does not become healthy is
 stopped by ECS's circuit breaker, which also rolls it back on its own when
-the chart says its migration can be undone (`update.migration.reversible:
-true`). Otherwise ECS stops the new deployment while the tasks of the
+the chart has no migration or says its migration can be undone
+(`update.migration.reversible: true`). Otherwise ECS stops the new deployment while the tasks of the
 version before keep serving, and apply reports it. When `differently
 update` watches a new version stop being ready and its migration can be
 undone, it puts each service and schedule back on the task definition it
-ran before. That works from any machine that can read the target's state
-bucket, because the record there holds the configuration to apply again.
+ran before, and its record says the version before is installed again.
+That works from any machine that can read the target's state bucket,
+because the record there holds the configuration to apply again.
 
 **Removing.** No command removes a stack yet ([what is not built](#what-is-not-built)).
 The ECS platform's remove, which that command will run, takes away the
@@ -1442,7 +1446,7 @@ A helm test hook is not one of them: only `helm test` runs it, on a cluster.
 | A snapshot of a database you run or a container | None is taken. |
 | A stack on Cloud Run in a real project | Built and tested against a fake `gcloud` and OpenTofu; its files pass `validate` with OpenTofu and Terraform. Nothing has run on Google Cloud. |
 | A stack on Container Apps on a real subscription | Built and tested against a fake `az` and `tofu` with the real Helm; its files pass `validate`. Nothing has run on Azure. |
-| Removing, or rolling back, a stack on Cloud Run or Container Apps from a command | The platform can do both, but no command calls them yet: taking a stack out of the file removes nothing, and a stack with `updates` stays on a cluster in this build. |
+| Removing a stack on Cloud Run or Container Apps from a command, or rolling one back outside an update | The platform can do both, but only an update that does not stay healthy calls the rollback: taking a stack out of the file removes nothing. |
 | Removing a stack | Taking a stack out of the file removes nothing. `helm uninstall` it yourself; the namespace, the Secret, an in-cluster database's disk and whatever was created on the cloud stay until you delete them. |
 | A credential stored in Differently (`secret:NAME`) for `existing:` and `secrets:` | Refused: the CLI cannot read a stored value back. Use `env:` or `file:`. |
 | An Ingress of a part's own | The description names one Ingress (`ingress.class`). A part with its own Ingress takes its class and certificate from a values file under `files`. |

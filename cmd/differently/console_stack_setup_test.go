@@ -177,7 +177,7 @@ func TestRunsOnIsWrittenOnlyWhereThisBuildCanRunIt(t *testing.T) {
 	if code, text, st = setStack(t, c, base, "openwork", st, []string{"updates", "auto"}, true); code != 200 {
 		t.Fatalf("updates: %d %s", code, text)
 	}
-	if code, text, _ = setStack(t, c, base, "openwork", st, []string{"runsOn"}, "ecs"); code != 400 || !strings.Contains(text, "keep their record and their runner in the cluster") {
+	if code, text, _ = setStack(t, c, base, "openwork", st, []string{"runsOn"}, "ecs"); code != 400 || !strings.Contains(text, "updates.auto runs its updater in a cluster (updates.runner: cluster, the default)") {
 		t.Errorf("runsOn ecs with updates: %d %s", code, text)
 	}
 }
@@ -389,11 +389,15 @@ func TestARefusedPlaceSaysWhatToChange(t *testing.T) {
 		want  string
 	}{
 		{"an exact version and nothing else", chart.Stack{Version: "0.18.46"}, ""},
-		{"a range", chart.Stack{Version: "^0.18.0"}, "set an exact version"},
-		{"the switch", chart.Stack{Version: "0.18.46", Updates: auto}, "turn off Keep it up to date"},
-		{"a range and the switch", chart.Stack{Version: "^0.18.0", Updates: auto}, "set an exact version and turn off Keep it up to date"},
-		{"an updates block with more in it", chart.Stack{Version: "0.18.46", Updates: &chart.StackUpdates{Auto: true, Channel: "beta"}}, "remove updates from the setup file"},
+		// A range and updates run on a container service: only egress holds
+		// a stack on a cluster. updates.auto with the default runner is
+		// refused there instead (updaterNeedsACluster), never held.
+		{"a range", chart.Stack{Version: "^0.18.0"}, ""},
+		{"the switch", chart.Stack{Version: "0.18.46", Updates: auto}, ""},
+		{"a range and the switch", chart.Stack{Version: "^0.18.0", Updates: auto}, ""},
+		{"an updates block with more in it", chart.Stack{Version: "0.18.46", Updates: &chart.StackUpdates{Auto: true, Channel: "beta"}}, ""},
 		{"egress", chart.Stack{Version: "0.18.46", Egress: &chart.StackEgress{}}, "remove egress from the setup file"},
+		{"a range, the switch and egress", chart.Stack{Version: "^0.18.0", Updates: auto, Egress: &chart.StackEgress{}}, "remove egress from the setup file"},
 	} {
 		got := clusterOnlyChange(c.stack)
 		if got != c.want {
@@ -406,20 +410,44 @@ func TestARefusedPlaceSaysWhatToChange(t *testing.T) {
 	}
 
 	ranged := strings.Replace(stackSetup, "version: 0.18.46", "version: ^0.18.0", 1)
+	with := func(entry string) string {
+		return strings.Replace(ranged, "    version: ^0.18.0\n", "    version: ^0.18.0\n"+entry, 1)
+	}
+	held := "Not for this stack: "
+	// A range alone runs on ECS: nothing refuses it.
 	c, base, _ := stackConsole(t, ranged, &sampleStackEngine{})
 	st, _ := getStacks(t, c, base)
-	p := placeOf(t, st.Stacks[0], "ecs")
-	if p.Off != "Not for this stack: "+onlyOnACluster(chart.Stack{Version: "^0.18.0"})+"." ||
-		p.Change != "To run it here, set an exact version." || p.Cost != "A cluster on this target is billed." {
+	if p := placeOf(t, st.Stacks[0], "ecs"); strings.HasPrefix(p.Off, held) || p.Change != "" || p.Cost != "" {
 		t.Errorf("ECS with a version range = %+v", p)
+	}
+	// The updater in a cluster is refused with the way to run it here, and
+	// no cluster is billed for it: none is given.
+	c, base, _ = stackConsole(t, with("    updates: {auto: true}\n"), &sampleStackEngine{})
+	st, _ = getStacks(t, c, base)
+	if p := placeOf(t, st.Stacks[0], "ecs"); p.Off != held+updaterNeedsACluster(chart.Stack{Updates: auto}, platform.ECS)+"." ||
+		p.Change != "To run it here, set updates.runner: external." || p.Cost != "" {
+		t.Errorf("ECS with updates.auto and the default runner = %+v", p)
+	}
+	c, base, _ = stackConsole(t, with("    updates: {auto: true, runner: external}\n"), &sampleStackEngine{})
+	st, _ = getStacks(t, c, base)
+	if p := placeOf(t, st.Stacks[0], "ecs"); strings.HasPrefix(p.Off, held) || p.Change != "" {
+		t.Errorf("ECS with an external runner = %+v", p)
+	}
+	// Egress holds it on a cluster, which is billed for it alone.
+	egress := with("    egress: {scope: namespace, allow: []}\n")
+	c, base, _ = stackConsole(t, egress, &sampleStackEngine{})
+	st, _ = getStacks(t, c, base)
+	if p := placeOf(t, st.Stacks[0], "ecs"); p.Off != held+onlyOnACluster(chart.Stack{Egress: &chart.StackEgress{}})+"." ||
+		p.Change != "To run it here, remove egress from the setup file." || p.Cost != "A cluster on this target is billed." {
+		t.Errorf("ECS with egress = %+v", p)
 	}
 
 	// With sandboxes the target has a cluster whatever the stack asks, so
 	// keeping the stack on it adds no cluster to the bill.
-	c, base, _ = stackConsole(t, ranged+"\nruntime:\n  opensandbox: true\ncluster:\n  name: acme\n", &sampleStackEngine{})
+	c, base, _ = stackConsole(t, egress+"\nruntime:\n  opensandbox: true\ncluster:\n  name: acme\n", &sampleStackEngine{})
 	st, _ = getStacks(t, c, base)
-	if p := placeOf(t, st.Stacks[0], "ecs"); p.Change != "To run it here, set an exact version." || p.Cost != "" {
-		t.Errorf("ECS with a version range beside sandboxes = %+v", p)
+	if p := placeOf(t, st.Stacks[0], "ecs"); p.Change != "To run it here, remove egress from the setup file." || p.Cost != "" {
+		t.Errorf("ECS with egress beside sandboxes = %+v", p)
 	}
 }
 

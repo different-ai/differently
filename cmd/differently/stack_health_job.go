@@ -147,7 +147,9 @@ func (s stateObjects) az(args ...string) []string {
 func (s stateObjects) read(ctx context.Context, key string) (data []byte, ok bool, err error) {
 	missing := func(err error) bool {
 		text := strings.ToLower(err.Error())
-		for _, said := range []string{"404", "not found", "nosuchkey", "nosuchbucket", "no urls matched", "blobnotfound", "containernotfound", "does not exist"} {
+		// gcloud storage says "The following URLs matched no objects or
+		// files"; gsutil said "No URLs matched".
+		for _, said := range []string{"404", "not found", "nosuchkey", "nosuchbucket", "no urls matched", "matched no objects", "blobnotfound", "containernotfound", "does not exist"} {
 			if strings.Contains(text, said) {
 				return true
 			}
