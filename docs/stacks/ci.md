@@ -143,7 +143,9 @@ differently diff -f differently.yaml --stack notes --no-state-lock
 ```
 
 It posts the result as one comment per target, and edits that comment on
-each new push. The job fails when `diff` fails. Pull requests from forks are
+each new push. A diff too long for a comment keeps its start and its end,
+where `diff` sums up, and the whole output is in the job's log. The job
+fails when `diff` fails. Pull requests from forks are
 not diffed, because GitHub gives them no OIDC token.
 
 `--no-state-lock` plans without taking each state's lock, so `diff` only

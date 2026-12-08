@@ -112,7 +112,16 @@ jobs:
             fi
             echo
             echo '````text'
-            head -c 60000 "$RUNNER_TEMP/diff.txt"
+            # A comment holds 65536 characters. A longer diff keeps its start
+            # and its end, where diff sums up and names what it did not
+            # compare; only whole lines are kept.
+            if (( $(wc -c < "$RUNNER_TEMP/diff.txt") <= 60000 )); then
+              cat "$RUNNER_TEMP/diff.txt"
+            else
+              head -c 48000 "$RUNNER_TEMP/diff.txt" | sed '$d'
+              echo "[... the middle is cut to fit a comment; the whole diff is in this job's log ...]"
+              tail -c 8000 "$RUNNER_TEMP/diff.txt" | sed '1d'
+            fi
             echo
             echo '````'
           } > "$body"
