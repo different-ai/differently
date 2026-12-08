@@ -82,7 +82,7 @@
 .pp-alternative-head div { display: grid; }
 .pp-alternative-head small { color: var(--muted); font-size: 12px; }
 .pp-total { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
-.pp-lines { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; margin: 0; font-size: 13px; }
+.pp-lines { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; margin: 0; font-size: 13px; }
 .pp-lines dt { color: var(--muted); }
 .pp-lines dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 

@@ -171,7 +171,7 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest, on platform.Name) *pla
 	service := planFor(on)
 	// hosting is what runs the application on a container service: there
 	// the cluster is in the plan only for the sandboxes, when it runs them.
-	var hosting *planPart
+	var hosting, network *planPart
 	cloud := ""
 	if p.Target != "" {
 		if infra, err := infraFromManifest(m); err == nil {
@@ -197,6 +197,9 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest, on platform.Name) *pla
 				if on != platform.Cluster {
 					part := service.compute(m.Installation, t.Name, m.Targets[t.Name])
 					hosting = &part
+					if service.network != nil {
+						network = service.network(m.Targets[t.Name])
+					}
 					compute.Title = "Sandbox cluster"
 					compute.Notes[0] = "Only the sandbox runtime runs on these nodes: the application runs on " + on.Title() + "."
 				}
@@ -213,6 +216,9 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest, on platform.Name) *pla
 	infraParts := []planPart{compute}
 	if hosting != nil {
 		infraParts = []planPart{*hosting}
+		if network != nil {
+			infraParts = append(infraParts, *network)
+		}
 		if m.Runtime != nil && m.Runtime.OpenSandbox {
 			infraParts = append(infraParts, compute)
 		}

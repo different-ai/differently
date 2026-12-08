@@ -29,6 +29,16 @@ All notable changes are recorded here. The format follows
   ([how-to](docs/stacks/deploy.md#on-cloud-run)). Checked with golden
   recipes validated by OpenTofu and Terraform and with a fake `gcloud` and
   OpenTofu; not yet run on Google Cloud.
+- The console prices a stack on ECS in full. The Fargate tasks are priced
+  from the chart as Helm renders it for the stack, the way `diff` reads
+  it: each service's task size, rounded up from its resource requests,
+  times its task count, at us-east-1 vCPU-hour and GB-hour rates. A
+  load balancer of the stack's own and the NAT gateway of a network
+  Differently creates, now a **Network** card, are priced by the hour. So
+  the comparison no longer sets a subtotal for ECS against fully priced
+  clusters. CloudWatch Logs is billed by use and left out, and without
+  Helm the tasks stay named as unpriced
+  ([what it costs](docs/stacks/platforms.md#what-it-costs)).
 - Native Azure Blob on AKS. A chart that lists `azure-blob` is given the
   storage account itself on an AKS cluster, with no gateway and no key,
   when every pod it renders with the stack's values runs as the service
@@ -476,6 +486,9 @@ All notable changes are recorded here. The format follows
 - A managed service that keeps one day of backups or old versions says
   **1 day**, not **1 days**, in `diff`, the console and the rendered
   Terraform's comments. A trial's database on any cloud keeps one.
+- In the console's comparison of clouds, a long amount such as **No
+  price: what Google Cloud Run bills** wraps beside its label instead of
+  running into it.
 
 ## [0.1.0-rc.6] — release candidate
 

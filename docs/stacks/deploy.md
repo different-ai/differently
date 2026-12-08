@@ -1173,8 +1173,12 @@ cannot disagree:
   listener the target names) and Compute, which is the Fargate tasks in
   the ECS cluster apply creates or the one the target names: no cluster
   or nodes, and no cluster in **Where it runs**. The managed services are
-  priced as `diff` resolves them; what Fargate, the load balancer, a NAT
-  gateway and CloudWatch Logs cost is named as unpriced, not guessed. On
+  priced as `diff` resolves them. The Fargate tasks are priced from the
+  chart as Helm renders it for the stack: each service's task size times
+  its task count. A load balancer of the stack's own and the NAT gateway
+  of a network Differently creates (a **Network** card) are priced by the
+  hour. CloudWatch Logs is billed by use and left out; without Helm the
+  tasks are named as unpriced, not guessed. On
   Container Apps the cards are the container apps in the environment
   apply creates or the target names, and the environment's ingress for a
   public address, which adds no load balancer; what the apps use, the Log

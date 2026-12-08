@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/different-ai/differently/internal/manifest"
 	"github.com/different-ai/differently/internal/platform"
 	"github.com/different-ai/differently/internal/platform/containerapps"
+	"github.com/different-ai/differently/internal/platform/ecs"
 )
 
 // ecsPlanFixture saves an OpenWork plan on AWS for a project and rewrites
@@ -376,5 +378,140 @@ func TestContainerAppsSaysABucketsGateway(t *testing.T) {
 	}
 	if got := notes(chart.NeedUse{Name: "database", Type: "mysql", How: chart.Managed}); got != nil {
 		t.Errorf("a database gets no gateway: %v", got)
+	}
+}
+
+// Fargate is priced from each service's task size and count: vCPU-hours
+// and GB-hours at the reference rates, a service that scales at its fewest
+// tasks. With no task to price there is no estimate, never a guess.
+func TestFargateEstimateCountsEachServicesTasks(t *testing.T) {
+	tr := &ecs.Translation{Services: []ecs.Service{
+		{Key: "web", Desired: 2, Task: ecs.Task{CPU: 512, Memory: 1024}},
+		{Key: "api", Desired: 1, Scale: &chart.PortableAutoscale{Min: 1, Max: 4}, Task: ecs.Task{CPU: 1024, Memory: 2048}},
+		{Key: "idle", Desired: 0, Task: ecs.Task{CPU: 4096, Memory: 8192}},
+	}}
+	e := fargateEstimate(tr)
+	if e == nil || e.Monthly != "72.08" || e.Quantity != "3 tasks · 2 vCPU, 4 GB" || e.Rate != "USD 0.04048/vCPU-hour + USD 0.004445/GB-hour" {
+		t.Fatalf("estimate = %+v", e)
+	}
+	for _, want := range []string{"web 2 × 0.5 vCPU, 1 GB; api 1 × 1 vCPU, 2 GB", "counted at its fewest tasks", "us-east-1 reference rates", "CloudWatch Logs extra"} {
+		if !strings.Contains(e.Basis, want) {
+			t.Errorf("basis lacks %q: %s", want, e.Basis)
+		}
+	}
+	if fargateEstimate(nil) != nil || fargateEstimate(&ecs.Translation{Services: []ecs.Service{{Key: "idle"}}}) != nil {
+		t.Error("nothing to price gives no estimate")
+	}
+}
+
+// ecsOwnNetwork takes the target's network and existing pieces out of an
+// ECS fixture's setup file: Differently then creates the VPC with its NAT
+// gateway, and a load balancer of the stack's own.
+func ecsOwnNetwork(t *testing.T, file string) {
+	t.Helper()
+	b, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := regexp.MustCompile(`(?m)^(\s+)(network|existing):\n(\s+\S.*\n)+?(\s+location|\s+existing:|stacks:|\S)`).ReplaceAllStringFunc(string(b), func(block string) string {
+		lines := strings.Split(block, "\n")
+		return lines[len(lines)-1]
+	})
+	next = regexp.MustCompile(`(?m)^\s+(vpc|privateSubnets|ecsCluster|listener|listenerPriorities):.*\n`).ReplaceAllString(next, "")
+	next = regexp.MustCompile(`(?m)^\s+(network|existing):\n`).ReplaceAllString(next, "")
+	if err := os.WriteFile(file, []byte(next), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manifest.Load(file); err != nil {
+		t.Fatalf("the setup file does not load: %v\n%s", err, next)
+	}
+}
+
+// When Differently creates the network and the load balancer, both are
+// priced: the NAT gateway and the load balancer by the hour. The tasks stay
+// named as unpriced while the chart cannot be rendered here.
+func TestProjectPageOnECSPricesTheNetworkAndLoadBalancer(t *testing.T) {
+	a, p, _ := ecsPlanFixture(t, false)
+	ecsOwnNetwork(t, p.File)
+	fakeTools(t, nil, nil)
+	page := a.projectPage(context.Background(), "prj_one")
+	network := pageComponentByID(t, page, "network")
+	if network.Supply != "create" || network.Cost.Monthly != "32.85" || network.Cost.Rate != "USD 0.045/hour" || !strings.Contains(network.Cost.Basis, "shared by the target’s stacks") {
+		t.Errorf("network = %+v", network)
+	}
+	balancer := pageComponentByID(t, page, "balancer")
+	if balancer.Supply != "create" || balancer.Cost.Monthly != "16.43" || !strings.Contains(balancer.Cost.Basis, "LCUs") {
+		t.Errorf("load balancer = %+v", balancer)
+	}
+	if c := pageComponentByID(t, page, "service"); c.Cost.Missing != "the Fargate tasks" {
+		t.Errorf("tasks the chart did not size stay unpriced: %+v", c.Cost)
+	}
+	if strings.Join(page.Costs.Proposed.Missing, ",") != "Compute" || !strings.Contains(page.Costs.Note, "leaves out the Fargate tasks and CloudWatch Logs") {
+		t.Errorf("costs = %+v, note %q", page.Costs.Proposed, page.Costs.Note)
+	}
+}
+
+// What ECS would run is the chart as the real Helm renders it for the
+// stack's values, read by the ECS recipe: the production profile's two web
+// tasks at the smallest Fargate size, kept until the chart or entry changes.
+func TestECSTasksAreTheChartRenderedForTheStack(t *testing.T) {
+	needHelm(t)
+	isolate(t)
+	t.Setenv(homeEnv, t.TempDir())
+	file := filepath.Join(t.TempDir(), "differently.yaml")
+	content := notesTargets + notesChart(t) + "\n    runsOn: ecs\n    profile: production\n    inputs:\n      address: notes.example.test\n"
+	if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, err := manifest.Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := startLocalConsole(t, settings{})
+	tr := a.ecsTasks(context.Background(), file, m, "notes")
+	if tr == nil {
+		t.Fatal("the notes chart gives no ECS tasks")
+	}
+	var web *ecs.Service
+	for i := range tr.Services {
+		if tr.Services[i].Key == "notes-web" {
+			web = &tr.Services[i]
+		}
+	}
+	if web == nil || web.Desired != 2 || web.Task.CPU != 256 || web.Task.Memory != 512 {
+		t.Fatalf("services = %+v", tr.Services)
+	}
+	if e := fargateEstimate(tr); e == nil || !strings.Contains(e.Basis, "notes-web 2 × 0.25 vCPU, 0.5 GB") {
+		t.Errorf("estimate = %+v", e)
+	}
+	if again := a.ecsTasks(context.Background(), file, m, "notes"); again != tr {
+		t.Error("the chart is rendered again although nothing changed")
+	}
+}
+
+// With the tasks known, the page prices them, and nothing in the total is
+// missing: only CloudWatch Logs, billed by use, is left out. The same plan
+// on AWS in the comparison is priced in full too.
+func TestProjectPageOnECSPricesTheChartsTasks(t *testing.T) {
+	a, p, _ := ecsPlanFixture(t, false)
+	ecsOwnNetwork(t, p.File)
+	fakeTools(t, nil, nil)
+	tr := &ecs.Translation{Services: []ecs.Service{{Key: "den-web", Desired: 1, Task: ecs.Task{CPU: 512, Memory: 1024}},
+		{Key: "den-api", Desired: 1, Task: ecs.Task{CPU: 1024, Memory: 2048}}}}
+	was := ecsTasksOf
+	ecsTasksOf = func(*localConsole, context.Context, string, *manifest.Manifest, string) *ecs.Translation { return tr }
+	t.Cleanup(func() { ecsTasksOf = was })
+	page := a.projectPage(context.Background(), "prj_one")
+	service := pageComponentByID(t, page, "service")
+	if service.Cost.Monthly != "54.06" || service.Cost.Missing != "" || service.Cost.Quantity != "2 tasks · 1.5 vCPU, 3 GB" {
+		t.Errorf("the tasks are priced: %+v", service.Cost)
+	}
+	if len(page.Costs.Proposed.Missing) != 0 || !strings.Contains(page.Costs.Note, "On Amazon ECS on AWS Fargate it leaves out CloudWatch Logs, which AWS bills by use.") {
+		t.Errorf("costs = %+v, note %q", page.Costs.Proposed, page.Costs.Note)
+	}
+	for _, alt := range page.Costs.Alternatives {
+		if alt.Cloud == "aws" && len(alt.Total.Missing) != 0 {
+			t.Errorf("the comparison's AWS card is priced in full: %+v", alt.Total)
+		}
 	}
 }
