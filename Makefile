@@ -172,6 +172,13 @@ e2e-down:
 stacks-check:
 	test/stacks/check.sh
 
+# The S3 gateway of a managed bucket on Azure, against Azurite, the Azure
+# Storage emulator: Versity Gateway as Differently runs it, in front of a
+# container, through S3 and the Blob API (test/buckets). Needs Docker.
+.PHONY: bucket-gateway-check
+bucket-gateway-check:
+	test/buckets/azure-gateway.sh
+
 # The docs and the screens use the words in docs/vocabulary.md.
 vocabulary:
 	test/vocabulary/check.sh

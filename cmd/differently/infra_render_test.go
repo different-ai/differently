@@ -235,7 +235,9 @@ func TestInfraRenderedModulesCarryTheFileShape(t *testing.T) {
 		"oidc_issuer_enabled       = true", "workload_identity_enabled = true", `automatic_upgrade_channel = "stable"`,
 		`output "network"`, "private_endpoint_subnet_id = azurerm_subnet.endpoints.id",
 		`resource "azurerm_private_dns_zone" "mysql"`, `"privatelink.mysql.database.azure.com" = azurerm_private_dns_zone.mysql.id`,
-		"private_dns_zone_id = azurerm_private_dns_zone.mysql.id", `variable "differently_tool"`,
+		"private_dns_zone_id = azurerm_private_dns_zone.mysql.id",
+		`resource "azurerm_private_dns_zone" "blob"`, `"privatelink.blob.core.windows.net"    = azurerm_private_dns_zone.blob.id`,
+		"private_dns_zone_id = azurerm_private_dns_zone.blob.id", `variable "differently_tool"`,
 		`--resource-group differently --name differently --subscription demo-subscription --only-show-errors --context differently-azure`,
 	} {
 		if !strings.Contains(aks, want) {

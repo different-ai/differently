@@ -36,6 +36,9 @@ type renderContext struct {
 	name    string // the name the role's resources share
 	recipe  *recipe
 	version string
+	// kin are the roles of the stack's managed needs of the same type,
+	// sorted: those that share something the first one makes.
+	kin []string
 }
 
 // Render writes the Terraform for the stack's managed needs into the cache
@@ -128,6 +131,9 @@ func checkNetwork(req Request, res Resolution) error {
 func renderFiles(req Request, res Resolution) (map[string][]byte, error) {
 	providers := map[string]providerPin{}
 	var contexts []renderContext
+	// blob is a storage account among the needs, which takes no key and
+	// has no public address.
+	blob := false
 	for _, n := range res.Needs {
 		if n.Provider != ProviderManaged {
 			continue
@@ -137,6 +143,15 @@ func renderFiles(req Request, res Resolution) (map[string][]byte, error) {
 			providers[name] = pin
 		}
 		contexts = append(contexts, renderContext{req: req, role: n.Role, need: n, name: r.nameOf(req, n.Role), recipe: r, version: n.Version})
+		blob = blob || (n.Type == ObjectStorage && req.Target.Cloud == "azure")
+	}
+	for i := range contexts {
+		for _, other := range contexts {
+			if other.need.Type == contexts[i].need.Type {
+				contexts[i].kin = append(contexts[i].kin, other.role)
+			}
+		}
+		sort.Strings(contexts[i].kin)
 	}
 
 	if len(contexts) == 0 {
@@ -182,7 +197,17 @@ func renderFiles(req Request, res Resolution) (map[string][]byte, error) {
 		w.attr("subscription_id", req.Target.Account)
 		// Registering every resource provider needs rights most people lack.
 		w.attr("resource_provider_registrations", "none")
-		w.raw(w.indent() + "features {}\n")
+		if blob {
+			w.comment("A storage account here takes no key and has no public address, so")
+			w.comment("Terraform reaches it through Azure Resource Manager alone.")
+			w.open("features")
+			w.open("storage")
+			w.attr("data_plane_available", false)
+			w.close()
+			w.close()
+		} else {
+			w.raw(w.indent() + "features {}\n")
+		}
 		w.close()
 		w.blank()
 		if _, ok := providers["azapi"]; ok {

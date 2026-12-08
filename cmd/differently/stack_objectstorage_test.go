@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -312,9 +313,8 @@ func TestAManagedBucketIsCreatedAndItsKeyKeptInTheSecret(t *testing.T) {
 	}
 }
 
-// A description that gives a managed bucket's key nowhere to be kept, and a
-// cloud whose own storage does not speak S3, are said plainly before
-// anything is changed.
+// A description that gives a managed bucket's key nowhere to be kept is
+// said plainly before anything is changed.
 func TestABucketThatCannotBeProvidedIsSaidPlainly(t *testing.T) {
 	needHelm(t)
 	realServer(t)
@@ -322,13 +322,6 @@ func TestABucketThatCannotBeProvidedIsSaidPlainly(t *testing.T) {
 	newFakeCloud(t, f)
 	t.Setenv("NOTES_DATABASE_URL", "mysql://notes:hunter2@db.acme.internal:3306/notes")
 	needsDB := "    needs:\n      database: {existing: env:NOTES_DATABASE_URL}\n"
-
-	azure := `prod: {cloud: azure, account: "00000000-0000-0000-0000-000000000000", location: westeurope}`
-	file := setup(t, strings.Replace(managedFile(notesWithFiles(t), needsDB), `prod: {cloud: aws, account: "123456789012", location: eu-west-1}`, azure, 1))
-	out := mustCLI(t, "diff", "-f", file)
-	if !strings.Contains(out, "! stack/notes") || !strings.Contains(out, "Azure Blob Storage does not speak the S3 protocol") || !strings.Contains(out, "Use `existing:` with an S3-compatible service") {
-		t.Errorf("a managed bucket on Azure:\n%s", out)
-	}
 
 	dir := notesWithFiles(t)
 	b, _ := os.ReadFile(filepath.Join(dir, "stack.yaml"))
@@ -340,7 +333,7 @@ func TestABucketThatCannotBeProvidedIsSaidPlainly(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "templates", "_helpers.tpl"), []byte(strings.Replace(string(h), ` "S3_ACCESS_KEY_ID"`, "", 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out = mustCLI(t, "diff", "-f", setup(t, managedFile(dir, needsDB)))
+	out := mustCLI(t, "diff", "-f", setup(t, managedFile(dir, needsDB)))
 	if !strings.Contains(out, "needs.files: a managed bucket's access key is kept in the stack's Secret, and the chart's description gives no Secret key its accessKey and its secretKey") {
 		t.Errorf("a description with nowhere to keep the key:\n%s", out)
 	}
@@ -633,5 +626,181 @@ func TestTheUpdaterUsesTheHMACKeyInTheSecretAndStopsWithoutIt(t *testing.T) {
 	}
 	if len(tools.ran) != 0 {
 		t.Errorf("the updater ran %v", tools.ran)
+	}
+}
+
+// azureBucketCloud is the fake cloud with a storage account in it: what the
+// tool plans and outputs for the Azure recipe, with the stack identity its
+// gateway signs in as.
+type azureBucketCloud struct{ *fakeCloud }
+
+const (
+	azureBucketAccount  = "notesfiles9f86d081884c7d659a"
+	azureBucketClientID = "0c1d2e3f-0000-4000-8000-00000000c11e"
+)
+
+func (c *azureBucketCloud) Run(ctx context.Context, cmd needs.Command) ([]byte, []byte, error) {
+	line := cmd.Name + " " + strings.Join(cmd.Args, " ")
+	has := func(words string) bool { return strings.Contains(line, words) }
+	c.mu.Lock()
+	applied := c.applied
+	c.mu.Unlock()
+	note := func() {
+		c.mu.Lock()
+		c.ran = append(c.ran, line)
+		c.mu.Unlock()
+	}
+	target := strings.Contains(cmd.Dir, "differently-target-outputs-")
+	switch {
+	case has("tofu show -json") && !applied && !strings.Contains(cmd.Dir, string(filepath.Separator)+"updaters"+string(filepath.Separator)):
+		note()
+		return []byte(`{"resource_changes":[
+			{"address":"azurerm_storage_account.files","mode":"managed","type":"azurerm_storage_account","name":"files","change":{"actions":["create"],"after":{"name":"` + azureBucketAccount + `"}}},
+			{"address":"azurerm_user_assigned_identity.stack","mode":"managed","type":"azurerm_user_assigned_identity","name":"stack","change":{"actions":["create"],"after":{"name":"acme-prod-notes-app"}}}]}`), nil, nil
+	case has("tofu output -json") && applied && !target:
+		note()
+		return []byte(`{"differently_tool":{"value":"tofu"},"files":{"value":{"account":"` + azureBucketAccount + `","container":"files","account_url":"https://` + azureBucketAccount + `.blob.core.windows.net/"}},` +
+			`"stack_identity":{"value":{"id":"/subscriptions/3f2a0000-0000-4000-8000-000000000001/resourceGroups/acme-prod/providers/Microsoft.ManagedIdentity/userAssignedIdentities/acme-prod-notes-app","client_id":"` + azureBucketClientID + `","principal_id":"9a8b0000-0000-4000-8000-0000000000bb"}}}`), nil, nil
+	}
+	return c.fakeCloud.Run(ctx, cmd)
+}
+
+// A managed bucket on Azure is a storage account that takes no key. The
+// application, which speaks S3, is given Versity Gateway in front of it:
+// diff says which path and why, apply runs the gateway as its own service
+// account, federated to the stack identity, and gives the application the
+// gateway's one access key, kept in a Secret and nowhere else.
+func TestABucketOnAzureIsServedOverS3ByAGateway(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "differently-prod", "differently")
+	cloud := &azureBucketCloud{fakeCloud: newFakeCloud(t, f)}
+	toolRunner = cloud
+	cloud.cloud, cloud.bucket = "azure", true
+	cloud.cluster = `{"cluster":{"value":{"name":"differently","resource_group":"acme-prod","oidc_issuer_url":"https://westeurope.oic.prod-aks.azure.com/7e2a/1b2c/"}},"network":{"value":{` +
+		`"network_id":"/subscriptions/3f2a0000-0000-4000-8000-000000000001/resourceGroups/acme-prod/providers/Microsoft.Network/virtualNetworks/differently",` +
+		`"nodes_subnet_id":"/subscriptions/3f2a0000-0000-4000-8000-000000000001/resourceGroups/acme-prod/providers/Microsoft.Network/virtualNetworks/differently/subnets/nodes",` +
+		`"private_endpoint_subnet_id":"/subscriptions/3f2a0000-0000-4000-8000-000000000001/resourceGroups/acme-prod/providers/Microsoft.Network/virtualNetworks/differently/subnets/endpoints",` +
+		`"private_dns_zones":{"privatelink.blob.core.windows.net":"/subscriptions/3f2a0000-0000-4000-8000-000000000001/resourceGroups/acme-prod/providers/Microsoft.Network/privateDnsZones/privatelink.blob.core.windows.net"}}}}`
+	t.Setenv("NOTES_DATABASE_URL", "mysql://notes:hunter2@db.acme.internal:3306/notes")
+	azure := `prod: {cloud: azure, account: 3f2a0000-0000-4000-8000-000000000001, location: westeurope, resourceGroup: acme-prod, tenant: 7e2a0000-0000-4000-8000-0000000000aa}`
+	file := setup(t, strings.Replace(managedFile(notesWithFiles(t), "    needs:\n      database: {existing: env:NOTES_DATABASE_URL}\n"),
+		`prod: {cloud: aws, account: "123456789012", location: eu-west-1}`, azure, 1))
+
+	out := mustCLI(t, "diff", "-f", file)
+	for _, want := range []string{
+		"files: Azure Blob Storage",
+		"gateway: the chart speaks S3 only, so Versity Gateway notes-files serves it over S3 to one access key, signed in to the account as the stack identity",
+		"needs.files: + azurerm_storage_account " + azureBucketAccount,
+		"values.storage.endpoint = (from the need, read at apply)",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("diff lacks %q:\n%s", want, out)
+		}
+	}
+	planned := strings.Join(strings.Fields(cloud.planned), " ")
+	for _, want := range []string{
+		`subject = "system:serviceaccount:notes:notes-files"`,
+		`issuer = "https://westeurope.oic.prod-aks.azure.com/7e2a/1b2c/"`,
+		`role_definition_name = "Storage Blob Data Contributor"`,
+		`shared_access_key_enabled = false`,
+		`private_dns_zone_ids = ["/subscriptions/3f2a0000-0000-4000-8000-000000000001/resourceGroups/acme-prod/providers/Microsoft.Network/privateDnsZones/privatelink.blob.core.windows.net"]`,
+	} {
+		if !strings.Contains(planned, want) {
+			t.Errorf("the rendered files lack %s:\n%s", want, cloud.planned)
+		}
+	}
+	if strings.Contains(cloud.planned, `resource "azurerm_private_dns_zone"`) {
+		t.Error("the stack makes the blob zone the target already has")
+	}
+	if cloud.did("tofu apply") != 0 || len(f.applied) != 0 {
+		t.Fatalf("diff changed something: %v %v", cloud.ran, f.applied)
+	}
+
+	var said strings.Builder
+	stackProgress = &said
+	applied, errOut, err := runCLI(t, "", "apply", "-f", file)
+	if err != nil {
+		t.Fatalf("apply: %v\n%s%s", err, applied, errOut)
+	}
+	for _, object := range []string{"Secret notes/notes-files", "ServiceAccount notes/notes-files", "NetworkPolicy notes/notes-files", "Service notes/notes-files", "Deployment notes/notes-files"} {
+		if !slices.Contains(f.applied, object) {
+			t.Errorf("%s was not applied: %v", object, f.applied)
+		}
+	}
+	var account, deployment struct {
+		Metadata struct {
+			Annotations map[string]string `json:"annotations"`
+		} `json:"metadata"`
+		Spec struct {
+			Template struct {
+				Metadata struct {
+					Labels map[string]string `json:"labels"`
+				} `json:"metadata"`
+				Spec struct {
+					ServiceAccountName string `json:"serviceAccountName"`
+					Containers         []struct {
+						Image           string   `json:"image"`
+						Args            []string `json:"args"`
+						SecurityContext struct {
+							RunAsNonRoot           bool `json:"runAsNonRoot"`
+							ReadOnlyRootFilesystem bool `json:"readOnlyRootFilesystem"`
+						} `json:"securityContext"`
+						Env []struct {
+							Name  string `json:"name"`
+							Value string `json:"value"`
+						} `json:"env"`
+					} `json:"containers"`
+				} `json:"spec"`
+			} `json:"template"`
+		} `json:"spec"`
+	}
+	if err := json.Unmarshal([]byte(f.objects["ServiceAccount notes/notes-files"]), &account); err != nil {
+		t.Fatal(err)
+	}
+	if account.Metadata.Annotations["azure.workload.identity/client-id"] != azureBucketClientID {
+		t.Errorf("the gateway's service account carries %v", account.Metadata.Annotations)
+	}
+	if err := json.Unmarshal([]byte(f.objects["Deployment notes/notes-files"]), &deployment); err != nil {
+		t.Fatal(err)
+	}
+	pod := deployment.Spec.Template
+	if pod.Metadata.Labels["azure.workload.identity/use"] != "true" || pod.Spec.ServiceAccountName != "notes-files" || len(pod.Spec.Containers) != 1 {
+		t.Fatalf("the gateway's pod: %+v", pod)
+	}
+	env := map[string]string{}
+	for _, e := range pod.Spec.Containers[0].Env {
+		env[e.Name] = e.Value
+	}
+	if env["AZ_ACCOUNT_NAME"] != azureBucketAccount || env["AZ_ENDPOINT"] != "https://"+azureBucketAccount+".blob.core.windows.net/" || env["ROOT_ACCESS_KEY"] != "notes-files" || env["ROOT_SECRET_KEY"] != "" ||
+		strings.Join(pod.Spec.Containers[0].Args, " ") != "--health /health azure" || !strings.HasPrefix(pod.Spec.Containers[0].Image, "versity/versitygw:") ||
+		!pod.Spec.Containers[0].SecurityContext.RunAsNonRoot || !pod.Spec.Containers[0].SecurityContext.ReadOnlyRootFilesystem {
+		t.Errorf("the gateway's container: %+v", pod.Spec.Containers[0])
+	}
+	made := f.secrets["notes/notes-files"]["password"]
+	secret := f.secrets["notes/notes"]
+	if made == "" || secret["S3_ACCESS_KEY_ID"] != "notes-files" || secret["S3_SECRET_ACCESS_KEY"] != made {
+		t.Errorf("the application's keys are not the gateway's: %q", secret["S3_ACCESS_KEY_ID"])
+	}
+	storage, _ := f.release["storage"].(map[string]any)
+	if storage["endpoint"] != "http://notes-files.notes.svc.cluster.local:7070" || storage["bucket"] != "files" || storage["region"] != "us-east-1" || storage["pathStyle"] != true {
+		t.Errorf("values.storage = %v", storage)
+	}
+	if !strings.Contains(said.String(), "Running the S3 gateway of files (deployment/notes-files), signed in as the stack identity") {
+		t.Errorf("apply said:\n%s", said.String())
+	}
+	for _, text := range append([]string{out, applied, errOut, said.String(), fmt.Sprint(f.release), cloud.planned}, append(f.ran, cloud.ran...)...) {
+		if strings.Contains(text, made) {
+			t.Fatalf("the gateway's secret key leaked: %s", text)
+		}
+	}
+
+	// Applying again keeps the key and restarts nothing.
+	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out, "matches") {
+		t.Errorf("diff after apply:\n%s", out)
+	}
+	mustCLI(t, "apply", "-f", file)
+	if f.secrets["notes/notes-files"]["password"] != made || f.restarts != 0 {
+		t.Errorf("the key was made again, or the services restarted (%d)", f.restarts)
 	}
 }

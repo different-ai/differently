@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Built: `differently diff` and `differently apply` deploy a stack from a chart that meets [the chart contract](chart-contract.md), with its database in a container in the cluster, one you already run, or one the cloud's own service runs (MySQL, PostgreSQL and Redis on AWS, Google Cloud and Azure), with a snapshot before each update. An application that starts sandboxes gets a project of its own on this installation and one key for it, and a chart may read more than one Secret. The stack may use an existing bucket, an in-cluster S3 gateway, or a managed bucket on AWS or Google Cloud, handed to the application as S3 credentials on every cloud; on Azure a managed bucket is refused until its S3 gateway is built. Removing a stack remains manual. [The list](#what-is-not-built). |
+| Status | Built: `differently diff` and `differently apply` deploy a stack from a chart that meets [the chart contract](chart-contract.md), with its database in a container in the cluster, one you already run, or one the cloud's own service runs (MySQL, PostgreSQL and Redis on AWS, Google Cloud and Azure), with a snapshot before each update. An application that starts sandboxes gets a project of its own on this installation and one key for it, and a chart may read more than one Secret. The stack may use an existing bucket, an in-cluster S3 gateway, or a managed bucket on AWS, Google Cloud or Azure, handed to the application as S3 credentials on every cloud; on Azure an S3 gateway Differently runs beside the stack serves the storage account's container. Removing a stack remains manual. [The list](#what-is-not-built). |
 | Checked on | On December 3, 2026, a kind 1.37 cluster and Helm 4.2.3 passed stack installation, updates, failed migration recovery, credential rotation and revocation, HTTP routing and self-signed TLS. The packaged RC.3 console deployed nginx and agreed with CLI diff before and after apply. A local registry served authenticated chart pulls. Provider schemas were validated offline. The [official OpenWork Den 0.18.75 release](../guides/openwork.md#deploy-den-with-the-product-cli) ran on kind, including migration and first-admin sign-in. Cloud database provisioning, backups, public DNS and publicly trusted certificates remain unverified. [Verification details](verification.md). |
 
 A **stack** is an application that runs beside the sandboxes: its services,
@@ -361,24 +361,27 @@ A need of type `objectStorage` is a bucket reached over the S3 protocol
 |---|---|---|
 | A container in the cluster | `provider: container`, or nothing with the `evaluation` profile | Differently runs [Versity Gateway](https://github.com/versity/versitygw) 1.11.0 in the stack's namespace: one pod that serves the S3 API over a 10 GiB disk, with one bucket named `<stack>-<need>`. Every request must be signed with its one access key, whose secret half is generated once and kept in the Secret `<stack>-<need>`; a NetworkPolicy lets in pods of the stack's namespace only, on a cluster whose network enforces policies. No backups, no TLS inside the cluster. Refused outside `evaluation`. |
 | One you already have | `existing:` as a mapping, below | Nothing is created. The two keys are read from your references and written into the Secret. |
-| The cloud's own service | `provider: managed`, or nothing with `small` and `production` | On AWS an Amazon S3 bucket, on Google Cloud a Cloud Storage bucket, both below. On Azure it is refused until the S3 gateway decided for it is built, below. |
+| The cloud's own service | `provider: managed`, or nothing with `small` and `production` | On AWS an Amazon S3 bucket, on Google Cloud a Cloud Storage bucket, on Azure a storage account's container served over S3 by a gateway Differently runs, all below. |
 
 Whichever way meets it, the application is handed the same six S3 fields
 on every cloud, which the chart's description gives to the same chart
 values and Secret keys, and `api`, which says `s3`. A chart whose need
-lists `azure-blob` in its [`api`](chart-contract.md#a-bucket) will be given
-the storage account itself on Azure, once that is built; everywhere else
-its `accountURL` and `container` are empty:
+lists `azure-blob` in its [`api`](chart-contract.md#a-bucket) is given the
+storage account itself on Azure where the platform attaches the stack
+identity to the application (Container Apps, once that platform is built):
+`api` says `azure-blob`, `accountURL` and `container` say where, and no
+gateway runs. Everywhere else, a cluster on Azure included, it is given S3
+and its `accountURL` and `container` are empty:
 
-| Field | A container in the cluster | One you already have | AWS | Google Cloud |
-|---|---|---|---|---|
-| `endpoint` | `http://<stack>-<need>.<namespace>.svc.cluster.local:7070` | Yours | `https://s3.<region>.amazonaws.com` | `https://storage.googleapis.com` |
-| `bucket` | `<stack>-<need>` | Yours | The bucket's name | The bucket's name |
-| `region` | `us-east-1` | Yours, or `us-east-1` | The bucket's region | The bucket's location, such as `europe-west1` |
-| `pathStyle` | `true` | Yours | `false` | `false` |
-| `accessKey`, `secretKey` | Generated once | Read from your references | The IAM user's access key | The stack identity's HMAC key |
-| `api` | `s3` | `s3` | `s3` | `s3` |
-| `accountURL`, `container` | Empty | Empty | Empty | Empty |
+| Field | A container in the cluster | One you already have | AWS | Google Cloud | Azure, through the gateway |
+|---|---|---|---|---|---|
+| `endpoint` | `http://<stack>-<need>.<namespace>.svc.cluster.local:7070` | Yours | `https://s3.<region>.amazonaws.com` | `https://storage.googleapis.com` | `http://<stack>-<need>.<namespace>.svc.cluster.local:7070` on a cluster |
+| `bucket` | `<stack>-<need>` | Yours | The bucket's name | The bucket's name | The container: the need's name, such as `files` |
+| `region` | `us-east-1` | Yours, or `us-east-1` | The bucket's region | The bucket's location, such as `europe-west1` | `us-east-1` |
+| `pathStyle` | `true` | Yours | `false` | `false` | `true` |
+| `accessKey`, `secretKey` | Generated once | Read from your references | The IAM user's access key | The stack identity's HMAC key | The gateway's, generated once |
+| `api` | `s3` | `s3` | `s3` | `s3` | `s3` |
+| `accountURL`, `container` | Empty | Empty | Empty | Empty | Empty |
 
 The two keys go in the stack's Secret only: never into Terraform's state or
 a plan file, a command line, a log or a chart value.
@@ -413,6 +416,8 @@ account on Google Cloud, a user-assigned managed identity on Azure. Each
 managed need grants on its own resource to it; today a bucket does, with
 the same rights as its key. On Google Cloud it always exists, because the
 HMAC key is its own; on AWS it exists when a service account takes it.
+On Azure the stack identity exists whenever a bucket does, and on a
+cluster the bucket's S3 gateway takes it, not the application.
 When the chart's description names a service account
 ([the contract](chart-contract.md#the-applications-service-account)),
 `apply` makes that Kubernetes service account in the stack's namespace
@@ -549,30 +554,73 @@ the bucket with it. When the key is missing from the Secret, or Cloud
 Storage refuses it, the update stops and says to run `differently apply`:
 a lost key is replaced by a person, with `differently apply`.
 
-**On Azure**, decided on 2026-12-02 and not built yet; it is the next
-change. Azure Blob Storage does not speak the S3 protocol, so the managed
-bucket there will be a storage account and a container, with an S3 gateway
-that Differently runs beside the stack: S3 towards the application, Azure
-Blob towards the storage account, an address inside the stack's network
-only, and no data of its own. The gateway is Versity Gateway, the server
-the `evaluation` container already is, which has an Azure Blob backend; it
-reaches the storage account as the stack identity, a managed identity with
-Storage Blob Data Contributor on the container, and never with an account
-key. The application is handed the same six fields as on the other clouds.
-Still to establish before it is built: that Versity Gateway reaches the
-storage account with the managed identity, and how faithful it is for
-multipart uploads, conditional writes, signed URLs and listing, which
-takes a run against a real storage account. Until then `diff` refuses a
-managed bucket on Azure:
+**On Azure** the managed bucket is a storage account with one container,
+in the target's resource group. Azure Blob Storage does not speak the S3
+protocol, so on a cluster Differently runs an S3 gateway beside the stack:
+[Versity Gateway](https://github.com/versity/versitygw) 1.11.0, the server
+the `evaluation` container already is, with its Azure Blob backend. It
+speaks S3 to the application and Azure Blob to the storage account, keeps
+no data of its own, and signs in to the account as the stack identity, a
+user-assigned managed identity with Storage Blob Data Contributor on this
+container only. The account takes no key at all: Shared Key authorization
+is off, so there is no account key to leak, rotate or keep, and nothing but
+Microsoft Entra ID signs in. It has no public address either: it is
+reached through a private endpoint in the target's network, whose name
+answers in the zone `privatelink.blob.core.windows.net` that
+`differently cloud apply` makes for the target, beside MySQL's.
+
+| Setting | `evaluation` | `small` | `production` | Says |
+|---|---|---|---|---|
+| `backupDays` | 0 | 7 | 30 | Days a deleted or overwritten blob, and a deleted container, can still be restored: blob versioning, and soft delete of blobs and containers. 0 to 365. |
+| `deletionProtection` | false | true | true | A `CanNotDelete` lock on the storage account, which also refuses to delete the resource group. |
+| `zoneRedundant` | false | false | true | Keep the three copies in three of the region's zones (ZRS) and not in one datacenter (LRS). Changing it may replace the account with a new, empty one. |
+
+On a cluster the gateway is a Deployment named `<stack>-<need>` in the
+stack's namespace, one replica, running as a Kubernetes service account of
+the same name. The needs' files federate the stack identity to that
+service account through Microsoft Entra Workload ID, so the cluster's OIDC
+issuer and workload identity must be on; `diff` stops and says how to turn
+them on when they are not. A Service of the same name gives it the address
+above, and a NetworkPolicy lets in pods of the stack's namespace only, on a
+cluster whose network enforces policies. Every request must be signed with
+the gateway's one access key: its ID is `<stack>-<need>`, and its secret
+half is generated once and kept in the Secret `<stack>-<need>`, and written
+into the stack's Secret for the application. `apply` runs the gateway
+after the needs' files are applied, since its service account carries the
+client ID Azure gives the identity, and waits for it before Helm runs.
+`diff` says which path the bucket takes and why:
 
 ```text
-! stack/notes
-    needs: stacks.notes.needs.files: Azure Blob Storage does not speak the S3 protocol, and the S3 gateway Differently will run in front of a storage account for it is not built yet, so Differently makes no bucket on Azure yet. Use `existing:` with an S3-compatible service you already have: its endpoint, bucket and two key references (Amazon S3, Cloud Storage with an HMAC key, or one you run). To try the application out, the evaluation profile runs one in the cluster (`provider: container`).
+files: Azure Blob Storage container, private, encrypted, deleted and old versions kept 7 days, reached as the stack identity; a CanNotDelete lock; gateway: the chart speaks S3 only, so Versity Gateway notes-files serves it over S3 to one access key, signed in to the account as the stack identity
 ```
 
-An application that speaks Azure Blob itself would be better served by the
-storage account directly, with the stack identity and no gateway; the
-contract will let a chart say so, with or right after the gateway.
+A chart that lists `azure-blob` gets the gateway on a cluster too, with
+`gateway: the chart's pods don't take the identity`: on Azure the
+application's own pods would need the label `azure.workload.identity/use`,
+which only the chart sets, and Differently does not check the chart's pods
+for it yet. On a container service, which attaches the stack identity to
+the application, such a chart is given the storage account itself, and an
+S3-only chart a gateway the platform runs as a service of its own; the
+container services are not built yet.
+
+The person applying needs, besides what Terraform needs to create the
+account, the container and the private endpoint, the right to assign a
+role on the resource group (Role Based Access Control Administrator, or
+Owner): the container's role goes to the stack identity. A bootstrap's
+runner may assign no role, so it refuses a managed bucket. The
+[updater in the cluster](updates.md#a-stack-with-managed-needs) gets no
+right for a bucket on Azure: there is no key to check or replace.
+
+What was checked, and what was not: the files the recipe writes pass
+OpenTofu's `validate` against `hashicorp/azurerm`, and
+`test/buckets/azure-gateway.sh` runs the gateway, at the image and with the
+arguments Differently gives it, against Azurite, the Azure Storage
+emulator: HeadBucket, PutObject, GetObject, ListObjectsV2, a multipart
+upload and DeleteObject, each object a plain blob of the same name, and
+unsigned or wrongly signed requests refused. Azurite takes no Entra token,
+so there the gateway signs in with the emulator's public development key;
+signing in as the stack identity, the role on the container and the
+private endpoint have not run against a real storage account.
 
 **Differently's own storage.** Differently has storage pools and
 per-project [storage allocations](../guides/storage-allocations.md) of its
@@ -955,8 +1003,9 @@ cluster.
 | Not built | What happens today |
 |---|---|
 | A second stack with a managed MySQL in one Azure resource group, on a cluster Differently did not create | The zone comes from a cluster `differently cloud apply` created. On another cluster each stack creates the private DNS zone itself, and a resource group holds one, so the second `apply` fails at the zone. |
-| A managed bucket on Azure | Refused until the S3 gateway decided on 2026-12-02 is built; it is the next change. Use `existing:` with an S3-compatible service ([a bucket](#a-bucket)). |
-| A managed bucket created on a real account | The AWS and Google Cloud recipes are tested against fakes and their files pass `validate`; neither has created a bucket. |
+| Native Azure Blob on a cluster | A chart that lists `azure-blob` still gets the S3 gateway on AKS: Differently does not yet check that the chart's pods carry `azure.workload.identity/use`, which the application's own sign-in needs ([on Azure](#a-bucket)). |
+| A managed bucket on Azure from a bootstrap's runner | Refused: the runner may assign no role, and the bucket gives the stack identity one. Apply it as a person. |
+| A managed bucket created on a real account | The AWS, Google Cloud and Azure recipes are tested against fakes and their files pass `validate`; none has created a bucket. Azure's S3 gateway runs against Azurite, and its sign-in as the stack identity has not run on Azure. |
 | The stack identity without a cluster | Made for a stack on ECS, Cloud Run or Container Apps, with the platform's trust and its output, and tested against fakes; attaching it comes with each platform, and none is built yet. |
 | Installing a runtime for an application's sandboxes | A stack with a `sandboxes` need on an installation with no pool is refused, with the command to run. |
 | Templates declared by the chart | The description cannot say which templates the application uses, their images or where each was verified to run. The person installing names one existing template. |

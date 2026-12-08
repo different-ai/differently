@@ -275,7 +275,10 @@ type NeedUse struct {
 	Existing string `json:"existing,omitempty"`
 	// Bucket is the customer's own bucket when How is existing and the need
 	// is object storage. Its two keys are references.
-	Bucket   *Bucket   `json:"bucket,omitempty"`
+	Bucket *Bucket `json:"bucket,omitempty"`
+	// API is what an objectStorage need's application speaks, as the
+	// description lists it: s3 when empty.
+	API      APIs      `json:"api,omitempty"`
 	Settings StackNeed `json:"settings,omitempty"`
 }
 
@@ -435,7 +438,7 @@ func (d *Description) Plan(name string, s Stack, on platform.Name) *Deployment {
 	for _, n := range sortedKeys(eff.Needs) {
 		def := eff.Needs[n]
 		ask, asked := s.Needs[n]
-		use := NeedUse{Name: n, Type: def.Type, Version: def.Version, Settings: ask}
+		use := NeedUse{Name: n, Type: def.Type, Version: def.Version, API: def.API, Settings: ask}
 		if !IsEdgeNeed(def.Type) && (ask.Cloudflare != nil || ask.Vercel != nil) {
 			bad("needs.%s: cloudflare and vercel settings belong to an edge need", n)
 		}

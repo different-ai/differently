@@ -299,8 +299,7 @@ own service meets keeps its key in the Secret, so both `accessKey` and
 `secretKey` must go to Secret keys. The contract is the S3 protocol, and
 the fields are the same on every cloud: Amazon S3 on AWS, Cloud Storage's
 S3-compatible XML API on Google Cloud, and on Azure an S3 gateway in front
-of a storage account, once it is built
-([what each gives](deploy.md#a-bucket)).
+of a storage account ([what each gives](deploy.md#a-bucket)).
 
 The need's `api` lists the protocols the application can use. It is `s3`
 when not written, and a list must hold `s3`, since every bucket Differently
@@ -318,16 +317,19 @@ values:
   storage.azure.container: {need: files, field: container}
 ```
 
-On Azure such an application is given the storage account itself, with no
-gateway and no key: `api` is `azure-blob`, `accountURL` and `container`
-say where the files are, and the application signs in as the stack
-identity (Azure's `DefaultAzureCredential` finds it). The S3 fields are
-then empty. Everywhere else `api` is `s3`, and `accountURL` and
-`container` are empty. So the application reads `api` to know which it
-was given, and a description that lists `azure-blob` must take `api`,
-`accountURL` and `container`. The managed bucket on Azure is not built
-yet (it is the next change); until then a chart that lists `azure-blob`
-is given S3 everywhere.
+On Azure, where the platform attaches the stack identity to the
+application (Container Apps), such an application is given the storage
+account itself, with no gateway and no key: `api` is `azure-blob`,
+`accountURL` and `container` say where the files are, and the application
+signs in as the stack identity (Azure's `DefaultAzureCredential` finds
+it). The S3 fields are then empty. Everywhere else `api` is `s3`, and
+`accountURL` and `container` are empty. So the application reads `api` to
+know which it was given, and a description that lists `azure-blob` must
+take `api`, `accountURL` and `container`. On an Azure cluster the
+application is given S3 through the gateway for now: its own pods would
+need the label `azure.workload.identity/use`, and Differently does not yet
+check the chart's pods for it. Container Apps is not built yet, so today
+a chart that lists `azure-blob` is given S3 everywhere.
 
 ### The application's service account
 

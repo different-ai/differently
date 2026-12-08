@@ -58,10 +58,21 @@ func TestTheContainerAppsRunnerMayAssignNoRole(t *testing.T) {
 			subscription = append(subscription, g.Actions...)
 		}
 	}
-	for _, namespace := range needs.AzureRegistrations() {
-		if !slices.Contains(group, namespace+"/*") || !slices.Contains(subscription, namespace+"/register/action") {
-			t.Errorf("a recipe creates in %s, which the runner may not use or register", namespace)
+	for _, namespace := range needs.AzureRunnerRegistrations() {
+		if !slices.Contains(group, namespace+"/*") {
+			t.Errorf("a recipe the runner applies creates in %s, which the runner may not use", namespace)
 		}
+	}
+	for _, namespace := range needs.AzureRegistrations() {
+		if !slices.Contains(subscription, namespace+"/register/action") {
+			t.Errorf("a recipe creates in %s, which the runner may not register", namespace)
+		}
+	}
+	// A managed bucket gives the stack identity a role, which the runner
+	// may not, so it is refused there and the runner gets nothing of
+	// Microsoft.Storage beyond reading the state account.
+	if slices.Contains(group, "Microsoft.Storage/*") {
+		t.Error("the runner may do anything with storage accounts, the state's among them")
 	}
 	if !slices.Contains(group, "Microsoft.Resources/deployments/read") {
 		t.Error("the runner cannot read its own approval")
