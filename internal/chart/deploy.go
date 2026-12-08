@@ -879,9 +879,10 @@ func (k KeyUse) fromNeed(c Connection) (string, error) {
 		return "", fmt.Errorf("%s: %w", k.Key, err)
 	}
 	// A need with no certificate authority of its own (a container, or a
-	// cloud whose certificates every trust store holds) gives none: the key
-	// is written empty.
-	if value == "" && k.Field != "caCertificate" {
+	// cloud whose certificates every trust store holds) gives none, and a
+	// bucket gives none of the other protocol's fields: the key is written
+	// empty.
+	if value == "" && k.Field != "caCertificate" && !c.otherProtocol(k.Field) {
 		return "", fmt.Errorf("%s: the need %s gives no %s", k.Key, k.Need, k.Field)
 	}
 	if k.Field == "url" {

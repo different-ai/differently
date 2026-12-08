@@ -375,4 +375,20 @@ func TestABucketSaysWhichProtocolItIsGiven(t *testing.T) {
 			t.Errorf("%s of %s = %q, %v; want %q", c.field, c.c.API, got, err, c.want)
 		}
 	}
+	// A Secret key of the other protocol is written empty; one of the
+	// protocol given that is empty is still refused.
+	for _, c := range []struct {
+		c     Connection
+		field string
+		ok    bool
+	}{
+		{blob, "accessKey", true}, {blob, "secretKey", true}, {blob, "endpoint", true},
+		{s3, "accountURL", true}, {s3, "container", true},
+		{Connection{API: APIAzureBlob}, "container", false}, {Connection{Endpoint: "https://s3.example"}, "accessKey", false},
+	} {
+		v, err := KeyUse{Key: "K", Need: "files", Field: c.field}.fromNeed(c.c)
+		if (err == nil) != c.ok || v != "" && c.ok {
+			t.Errorf("Secret key from %s of %q: %q, %v", c.field, c.c.API, v, err)
+		}
+	}
 }

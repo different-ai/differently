@@ -114,6 +114,11 @@ type PortableObject struct {
 
 func (o PortableObject) String() string { return o.Kind + " " + o.Name }
 
+// AzureWorkloadIdentityLabel is the pod label AKS's Microsoft Entra
+// Workload ID webhook reads: "true" gives the pod's containers a token for
+// the identity its service account names.
+const AzureWorkloadIdentityLabel = "azure.workload.identity/use"
+
 // PortableWorkload is what runs: a service, the migration, a schedule.
 type PortableWorkload struct {
 	// Replicas is the chart's count, nil when it leaves it out.
@@ -125,9 +130,16 @@ type PortableWorkload struct {
 	Hook      string             `json:"hook,omitempty"`
 	Schedule  string             `json:"schedule,omitempty"`
 	// TimeZone is the zone a CronJob's schedule is read in, "" for UTC.
-	TimeZone   string              `json:"timeZone,omitempty"`
-	Identity   string              `json:"identity,omitempty"`
-	Containers []PortableContainer `json:"containers"`
+	TimeZone string `json:"timeZone,omitempty"`
+	// Identity is the service account the pod runs as, "" for the
+	// namespace's default one.
+	Identity string `json:"identity,omitempty"`
+	// AzureWorkloadIdentity says the pod carries the label
+	// azure.workload.identity/use: "true", without which AKS's Microsoft
+	// Entra Workload ID webhook gives its containers no token for the
+	// service account's identity.
+	AzureWorkloadIdentity bool                `json:"azureWorkloadIdentity,omitempty"`
+	Containers            []PortableContainer `json:"containers"`
 	// Init are the containers that run to their end before the others.
 	Init        []PortableContainer `json:"init,omitempty"`
 	PullSecrets []string            `json:"pullSecrets,omitempty"`
@@ -675,7 +687,8 @@ func (b *builder) claimUsers(claim string) []string {
 }
 
 func (b *builder) workload(w *workload) *PortableWorkload {
-	pw := &PortableWorkload{Replicas: w.Replicas, Autoscale: b.scales[w.String()], Hook: w.Hook, Schedule: w.Schedule, TimeZone: w.TimeZone, Identity: w.Identity, PullSecrets: w.PullSecrets}
+	pw := &PortableWorkload{Replicas: w.Replicas, Autoscale: b.scales[w.String()], Hook: w.Hook, Schedule: w.Schedule, TimeZone: w.TimeZone, Identity: w.Identity, PullSecrets: w.PullSecrets,
+		AzureWorkloadIdentity: w.Labels[AzureWorkloadIdentityLabel] == "true"}
 	sources := map[string]string{}
 	items := map[string][]volumeItem{}
 	for _, v := range w.PodVolumes {

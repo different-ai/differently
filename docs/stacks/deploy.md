@@ -368,11 +368,13 @@ Whichever way meets it, the application is handed the same six S3 fields
 on every cloud, which the chart's description gives to the same chart
 values and Secret keys, and `api`, which says `s3`. A chart whose need
 lists `azure-blob` in its [`api`](chart-contract.md#a-bucket) is given the
-storage account itself on Azure where the platform attaches the stack
-identity to the application (Container Apps):
-`api` says `azure-blob`, `accountURL` and `container` say where, and no
-gateway runs. Everywhere else, a cluster on Azure included, it is given S3
-and its `accountURL` and `container` are empty:
+storage account itself on Azure where the application takes the stack
+identity itself: on Container Apps, which attaches it, and on an AKS
+cluster when every pod of the chart carries Microsoft Entra Workload ID's
+label ([below](#a-bucket-on-azure-without-a-gateway)). `api` says
+`azure-blob`, `accountURL` and `container` say where, and no gateway runs.
+Everywhere else it is given S3 and its `accountURL` and `container` are
+empty:
 
 | Field | A container in the cluster | One you already have | AWS | Google Cloud | Azure, through the gateway |
 |---|---|---|---|---|---|
@@ -418,7 +420,11 @@ managed need grants on its own resource to it; today a bucket does, with
 the same rights as its key. On Google Cloud it always exists, because the
 HMAC key is its own; on AWS it exists when a service account takes it.
 On Azure the stack identity exists whenever a bucket does, and on a
-cluster the bucket's S3 gateway takes it, not the application.
+cluster the bucket's S3 gateway takes it, or the application's service
+account when the chart speaks Azure Blob and every pod carries Microsoft
+Entra Workload ID's label; that service account then carries the
+annotation `azure.workload.identity/client-id`
+([without a gateway](#a-bucket-on-azure-without-a-gateway)).
 When the chart's description names a service account
 ([the contract](chart-contract.md#the-applications-service-account)),
 `apply` makes that Kubernetes service account in the stack's namespace
@@ -596,11 +602,39 @@ client ID Azure gives the identity, and waits for it before Helm runs.
 files: Azure Blob Storage container, private, encrypted, deleted and old versions kept 7 days, reached as the stack identity; a CanNotDelete lock; gateway: the chart speaks S3 only, so Versity Gateway notes-files serves it over S3 to one access key, signed in to the account as the stack identity
 ```
 
-A chart that lists `azure-blob` gets the gateway on a cluster too, with
-`gateway: the chart's pods don't take the identity`: on Azure the
-application's own pods would need the label `azure.workload.identity/use`,
-which only the chart sets, and Differently does not check the chart's pods
-for it yet.
+### A bucket on Azure without a gateway
+
+A chart that lists `azure-blob` is given the storage account itself on an
+AKS cluster when the cluster can hand the stack identity to its pods. That
+needs what the gateway needs, the cluster's OIDC issuer and workload
+identity on, and two things only the chart sets, which `diff` reads from
+the chart rendered with the stack's values: every pod it renders, its Jobs
+and CronJobs included, runs as the service account the description names
+in [`serviceAccount`](chart-contract.md#the-applications-service-account),
+and carries the label `azure.workload.identity/use: "true"`, without which
+Entra Workload ID's webhook gives the pod no token. Then the needs' files
+federate the stack identity to that service account instead of a gateway,
+`apply` writes the service account again with the identity's client ID
+once the needs made it and before Helm starts a pod, and no gateway runs
+for that bucket:
+
+```text
+files: Azure Blob Storage container, private, encrypted, deleted and old versions kept 7 days, reached as the stack identity; a CanNotDelete lock; native Azure Blob, signed in as the stack identity with no key
+```
+
+One pod that runs as another service account or lacks the label keeps the
+bucket behind the gateway, which always works, and `diff` names it:
+
+```text
+gateway: Job check-migrate does not carry the label azure.workload.identity/use: "true", so AKS gives it no token for the stack identity, so Versity Gateway notes-files serves it over S3 to one access key, signed in to the account as the stack identity
+```
+
+`diff` names the pod as the chart renders it for its check, with the
+release `check`. It reads the rendered pods only: it cannot see whether
+the application signs in with the identity it is given (Azure's
+`DefaultAzureCredential` does). A Secret key the chart takes from the
+other protocol's fields, `accessKey` for a bucket given as Azure Blob or
+`container` for one given over S3, is written empty.
 
 On [Container Apps](#on-azure-container-apps) the gateway is one more app
 of the stack, named `<stack>-<need>` (cut to Azure's 32 characters when
@@ -1255,7 +1289,7 @@ Service Connect names; give it the application's public address instead.
 | Not built | What happens today |
 |---|---|
 | A second stack with a managed MySQL in one Azure resource group, on a cluster Differently did not create | The zone comes from a cluster `differently cloud apply` created. On another cluster each stack creates the private DNS zone itself, and a resource group holds one, so the second `apply` fails at the zone. |
-| Native Azure Blob on a cluster | A chart that lists `azure-blob` still gets the S3 gateway on AKS: Differently does not yet check that the chart's pods carry `azure.workload.identity/use`, which the application's own sign-in needs ([on Azure](#a-bucket)). |
+| A gateway a bucket no longer uses | When a chart's pods come to take the stack identity on AKS, its bucket's gateway is no longer federated, and its Deployment, Service, service account and Secret stay in the namespace until you delete them ([without a gateway](#a-bucket-on-azure-without-a-gateway)). |
 | A managed bucket on Azure from a bootstrap's runner | Refused: the runner may assign only Key Vault Secrets User, and the bucket gives the stack identity Storage Blob Data Contributor. Apply it as a person. |
 | A managed bucket created on a real account | The AWS, Google Cloud and Azure recipes are tested against fakes and their files pass `validate`; none has created a bucket. Azure's S3 gateway runs against Azurite, and its sign-in as the stack identity has not run on Azure. |
 | The stack identity without a cluster | Made for a stack on ECS, Cloud Run or Container Apps, with the platform's trust and its output, and tested against fakes. ECS names it as every task definition's task role, and Container Apps attaches it to every app and job; attaching it on Cloud Run comes with that platform, which is not built yet. |

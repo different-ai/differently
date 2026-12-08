@@ -192,12 +192,12 @@ func azureBucketRequest() Request {
 // the stack identity, which has Storage Blob Data Contributor on that
 // container only. On a cluster the stack identity is federated to the S3
 // gateway's service account, one credential at a time; the application's
-// service account is not federated. The evaluation profile's container and
-// a bucket you have are unaffected.
+// service account is not, as the command line names none for a chart that
+// speaks S3 only. The evaluation profile's container and a bucket you have
+// are unaffected.
 func TestObjectStorageOnAzureIsAStorageAccountReachedAsTheStackIdentity(t *testing.T) {
 	e := &Engine{CacheDir: t.TempDir()}
 	req := azureBucketRequest()
-	req.Application = &Workload{Namespace: "openwork", ServiceAccount: "openwork", Issuer: req.Gateway.Issuer}
 	res, err := e.Resolve(req)
 	if err != nil {
 		t.Fatal(err)
@@ -364,6 +364,17 @@ func TestABucketOnAzureIsReachedNativelyOrThroughTheGateway(t *testing.T) {
 	if path, _ := e.BucketPath(req, "files"); path.Gateway == nil || path.API != APIS3 || path.Why != "gateway: the chart's pods don't take the identity" {
 		t.Errorf("an Azure Blob chart on a cluster: %+v", path)
 	}
+	// The command line names the application's service account only when
+	// every pod of the chart runs as it with Entra Workload ID's label.
+	req.Application = &Workload{Namespace: "openwork", ServiceAccount: "openwork", Issuer: req.Gateway.Issuer}
+	if path, _ := e.BucketPath(req, "files"); path.Gateway != nil || path.API != APIAzureBlob || path.Why != "native Azure Blob" {
+		t.Errorf("an Azure Blob chart whose pods take the identity on a cluster: %+v", path)
+	}
+	req.Needs["files"] = Need{Type: ObjectStorage, Provider: ProviderManaged}
+	if path, _ := e.BucketPath(req, "files"); path.Gateway == nil || path.Why != "gateway: the chart speaks S3 only" {
+		t.Errorf("an S3 chart whose pods take the identity on a cluster: %+v", path)
+	}
+	req.Application = nil
 
 	apps := azureRequest()
 	apps.Platform = platform.ContainerApps
@@ -385,6 +396,64 @@ func TestABucketOnAzureIsReachedNativelyOrThroughTheGateway(t *testing.T) {
 	}
 	if _, ok := e.BucketPath(req, "database"); ok {
 		t.Error("a need the stack does not have has a bucket path")
+	}
+}
+
+// On an AKS cluster whose chart speaks Azure Blob and whose pods all take
+// Entra Workload ID, the stack identity is federated to the application's
+// service account, the identity's client ID comes back as an output for
+// that account to name, and no gateway is federated for that bucket. A
+// second bucket the chart reads over S3 keeps its gateway, whose credential
+// waits for the application's: Azure writes one credential of an identity
+// at a time.
+func TestABucketOnAKSIsNativeWhenThePodsTakeTheIdentity(t *testing.T) {
+	e := &Engine{CacheDir: t.TempDir()}
+	req := azureBucketRequest()
+	req.Needs["files"] = Need{Type: ObjectStorage, Provider: ProviderManaged, APIs: []string{APIS3, APIAzureBlob}}
+	req.Application = &Workload{Namespace: "openwork", ServiceAccount: "openwork", Issuer: req.Gateway.Issuer}
+
+	id, ok, err := e.StackIdentity(req)
+	if err != nil || !ok || id.Made || id.Product != "Microsoft Entra Workload ID" || id.PodLabels["azure.workload.identity/use"] != "true" || len(id.Annotations) != 0 {
+		t.Fatalf("the application's identity: %+v %v %v", id, ok, err)
+	}
+	_, files, err := e.Render(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	main := strings.Join(strings.Fields(string(files[mainFile])), " ")
+	for _, want := range []string{
+		`resource "azurerm_federated_identity_credential" "differently_application" { name = "kubernetes"`,
+		`subject = "system:serviceaccount:openwork:openwork"`,
+		`role_definition_name = "Storage Blob Data Contributor" principal_id = azurerm_user_assigned_identity.differently_application.principal_id`,
+		`output "stack_identity"`,
+	} {
+		if !strings.Contains(main, want) {
+			t.Errorf("the files lack %s:\n%s", want, files[mainFile])
+		}
+	}
+	if strings.Contains(main, "gateway_files") || strings.Contains(main, "openwork-files") {
+		t.Errorf("a native bucket's gateway is federated:\n%s", files[mainFile])
+	}
+
+	req.Needs["media"] = Need{Type: ObjectStorage}
+	_, files, err = e.Render(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	main = strings.Join(strings.Fields(string(files[mainFile])), " ")
+	if !strings.Contains(main, `resource "azurerm_federated_identity_credential" "gateway_media" { name = "gateway-media"`) ||
+		!strings.Contains(main, `subject = "system:serviceaccount:openwork:openwork-media" depends_on = [azurerm_federated_identity_credential.differently_application]`) ||
+		strings.Contains(main, "gateway_files") {
+		t.Errorf("the S3 bucket's gateway is not federated after the application:\n%s", files[mainFile])
+	}
+
+	// Without the application named, every bucket keeps its gateway.
+	req.Application = nil
+	if _, ok, _ := e.StackIdentity(req); ok {
+		t.Error("the application takes the identity with no service account named")
+	}
+	if path, _ := e.BucketPath(req, "files"); path.Gateway == nil {
+		t.Errorf("an Azure Blob chart is native with no service account named: %+v", path)
 	}
 }
 

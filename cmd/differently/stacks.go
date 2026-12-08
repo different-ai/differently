@@ -449,7 +449,7 @@ func (clusterPlatform) Diff(ctx context.Context, w *stackWork) ([]string, error)
 	// The application's service account, and the stack identity it takes:
 	// shown when it is made or comes to take it.
 	if sa := w.dep.ServiceAccount; sa != "" {
-		_, id, err := w.serviceAccount()
+		_, id, err := w.serviceAccount(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -467,7 +467,7 @@ func (clusterPlatform) Diff(ctx context.Context, w *stackWork) ([]string, error)
 		switch {
 		case !found:
 			needLines = append(needLines, "service account "+sa+": made for the application"+takes)
-		case id != nil && !holds(there, id.Annotations):
+		case id != nil && (!id.Made || !holds(there, id.Annotations)):
 			needLines = append(needLines, "service account "+sa+": comes to take the stack identity"+takes)
 		}
 	}
@@ -1074,12 +1074,14 @@ func holds(have, want map[string]string) bool {
 
 // serviceAccount is the application's Kubernetes service account, with the
 // annotation that lets it take the stack identity, and that identity; nil
-// when there is none to take.
-func (w *stackWork) serviceAccount() (map[string]any, *needs.Identity, error) {
+// when there is none to take. On Azure the annotation names the identity's
+// client ID, which Azure gives it when it is made: until then id.Made is
+// false and the account carries no annotation.
+func (w *stackWork) serviceAccount(ctx context.Context) (map[string]any, *needs.Identity, error) {
 	meta := map[string]any{"name": w.dep.ServiceAccount, "namespace": w.dep.Namespace, "labels": map[string]any{
 		"app.kubernetes.io/managed-by": "differently", "differently.dev/stack": w.name}}
 	object := map[string]any{"apiVersion": "v1", "kind": "ServiceAccount", "metadata": meta}
-	id, ok, err := w.needs.stackIdentity()
+	id, ok, err := w.needs.applicationIdentity(ctx)
 	if err != nil || !ok {
 		return object, nil, err
 	}
@@ -1122,15 +1124,19 @@ func (clusterPlatform) Apply(ctx context.Context, w *stackWork) error {
 	}
 
 	// The application's service account, which the chart's pods run as and
-	// the stack identity is federated to.
+	// the stack identity is federated to. On Azure its client ID is known
+	// once the needs made the identity: the account is written again then,
+	// before Helm starts a pod.
+	nameLater := false
 	if p.ServiceAccount != "" {
-		object, id, err := w.serviceAccount()
+		object, id, err := w.serviceAccount(ctx)
 		if err != nil {
 			return err
 		}
-		if id != nil {
+		if id != nil && id.Made {
 			say("Service account %s takes the stack identity %s through %s", p.ServiceAccount, id.Name, id.Product)
 		}
+		nameLater = id != nil && !id.Made
 		if err := kubectlApply(ctx, "write the service account "+p.ServiceAccount, w.kube, object); err != nil {
 			return err
 		}
@@ -1159,6 +1165,19 @@ func (clusterPlatform) Apply(ctx context.Context, w *stackWork) error {
 		}
 		for role, c := range managed {
 			connections[role] = c
+		}
+	}
+	if nameLater {
+		object, id, err := w.serviceAccount(ctx)
+		if err != nil {
+			return err
+		}
+		if id == nil || !id.Made {
+			return fmt.Errorf("needs: the service account %s takes the stack identity, whose client ID could not be read after the needs were applied", p.ServiceAccount)
+		}
+		say("Service account %s takes the stack identity %s through %s", p.ServiceAccount, id.Name, id.Product)
+		if err := kubectlApply(ctx, "write the service account "+p.ServiceAccount, w.kube, object); err != nil {
+			return err
 		}
 	}
 	// The S3 gateways of managed buckets on Azure, once the stack identity
