@@ -248,13 +248,14 @@ ${link('sdks/python/', 'install, quickstart, streaming, errors')}
 ${link('sdks/go/', 'the Go client the CLI is built on')}
 ${link('guides/workspaces/', 'checkpoint sandbox files and reopen the workspace on a compatible pool')}
 ${link('stacks/deploy/', 'configure an application from its Helm chart and review the changes before applying')}
+${link('stacks/without-a-cluster/', 'deploy an application from its Helm chart with no Kubernetes cluster, on ECS on Fargate, Cloud Run or Azure Container Apps')}
 ${link('guides/openwork/', 'follow the OpenWork Den installation verified through first sign-in on local Kubernetes')}
 ${link('guides/baselines/', 'one template name for each provider\'s own image or snapshot, and what stays on its pool')}
 ${link('guides/organization-onboarding/', 'organizations, projects, quotas, scoped keys and policies')}
 ${link('guides/keys-and-providers/', 'storing provider keys, switching providers, rotating keys')}
 ${link('guides/installation/', 'one version-controlled differently.yaml as the source for clusters and setup, with differently init, open and installation')}
 ${link('guides/setup-file/', 'pools, policies, templates, organizations and quotas in a file, with differently diff and apply')}
-${link('guides/infrastructure-file/', 'one cluster shape for Google Cloud and Azure in infrastructure.yaml, with differently cloud diff and apply')}
+${link('guides/infrastructure-file/', 'the clusters and networks of AWS, Google Cloud and Azure targets in differently.yaml, with differently cloud diff and apply')}
 
 ## Deploy and operate
 

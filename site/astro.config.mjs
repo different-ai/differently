@@ -60,6 +60,7 @@ export default defineConfig({
         { label: 'Applications', items: [
           { label: 'The end state and the case for it', link: '/docs/stacks/overview/' },
           { label: 'Deploy an application', link: '/docs/stacks/deploy/' },
+          { label: 'Deploy with no cluster', link: '/docs/stacks/without-a-cluster/' },
           { label: 'Where a stack runs', link: '/docs/stacks/platforms/' },
           { label: 'Render and apply a folder', link: '/docs/stacks/render/' },
           { label: 'Automatic updates', link: '/docs/stacks/updates/' },

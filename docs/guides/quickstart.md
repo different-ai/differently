@@ -301,3 +301,11 @@ The chart registers the server as a pool named `opensandbox` with
 OpenSandbox supports are in [OpenSandbox pools](opensandbox-pools.md), and
 the [deployment overview](../deploy/README.md) says which paths have been
 tested.
+
+## Next: your own application
+
+Differently also deploys an application from its Helm chart into your own
+AWS, Google Cloud or Azure account, with the database, cache or bucket it
+needs: on a Kubernetes cluster ([deploy an application](../stacks/deploy.md))
+or with no cluster, on ECS on Fargate, Cloud Run or Container Apps
+([deploy an application with no cluster](../stacks/without-a-cluster.md)).

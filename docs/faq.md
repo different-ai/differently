@@ -144,6 +144,36 @@ on k3s, not yet on a managed cluster (EKS, GKE, AKS). A Docker host can run
 the whole stack without Kubernetes, from one downloaded file and published
 images ([One Docker host](deploy/docker.md)).
 
+### Do I need Kubernetes to deploy an application?
+
+No. An application deployed from its Helm chart runs on a Kubernetes
+cluster or, with no cluster, on the cloud's own container service: Amazon
+ECS on Fargate, Google Cloud Run or Azure Container Apps. The chart is the
+same one, and `differently chart check` says for each of the four whether
+it can run there ([deploy with no cluster](stacks/without-a-cluster.md)).
+Where it stops: a chart with an object only Kubernetes has, such as a
+StatefulSet, a DaemonSet or a custom resource, runs on a cluster, and so
+does a stack with `egress` rules or automatic updates. OpenSandbox, the
+private sandbox runtime, needs a cluster too. And none of the three
+container services has deployed a stack in a real cloud account: each is
+tested against fakes of its cloud's tools, with the real Helm
+([where a stack runs](stacks/platforms.md)).
+
+### Has deploying an application run in a real cloud account?
+
+Once, on a cluster. On 2026-12-04 OpenWork 0.18.76 was deployed from its
+published chart on Google Cloud: `differently cloud apply` created the GKE
+cluster, and `differently apply` created Cloud SQL for MySQL and
+Memorystore for Valkey, ran the migration and installed the chart, which
+answered over HTTPS with Let's Encrypt certificates
+([the run](stacks/verification.md#run-on-google-cloud-december-4-2026)).
+Where it stops: nothing has run on AWS or Azure. That run was before
+database connections verified the server's certificate, and before stacks
+ran with no cluster: verified TLS, the stack identity, managed buckets,
+ECS, Cloud Run and Container Apps are tested against fakes of each cloud's
+tools only. [Verifying stacks on real accounts](stacks/verification.md) is
+the order to prove the rest, with each step's cost.
+
 ### Does it slow things down?
 
 Commands and file transfers pass through Differently on their way to the

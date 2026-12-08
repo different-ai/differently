@@ -155,10 +155,17 @@ sandbox) needs the server to stay up.
 
 #### Optional: plan an application deployment
 
-Ask which application or chart the person wants to run and which Kubernetes
-cluster it belongs on. For a concrete example, the [OpenWork Den
+Ask which application or chart the person wants to run, and where: a
+Kubernetes cluster they have, or their AWS, Google Cloud or Azure account
+with no cluster, where the stack runs on ECS on Fargate, Cloud Run or
+Container Apps ([deploy an application with no cluster](../stacks/without-a-cluster.md)).
+For a concrete example on a cluster, the [OpenWork Den
 walkthrough](openwork.md#deploy-den-with-the-product-cli) uses a web service,
-an API, a MySQL database and a migration on an existing cluster.
+an API, a MySQL database and a migration on an existing cluster. Say plainly
+that the container services are tested against fakes of each cloud's tools
+and have not run in a real cloud account, and that `differently cloud apply`
+and `differently apply` create billable resources: show the plan and confirm
+first.
 
 1. Use **Create or open a setup file** or `differently open PATH` for an
    existing installation. For a new file, use `differently init PATH
@@ -168,8 +175,9 @@ an API, a MySQL database and a migration on an existing cluster.
    **Configuration** tab, choose the chart, version and target. Review the services
    the chart declares and how their database, cache, storage and secrets
    will be supplied. In the terminal, `differently chart check PATH` checks
-   a local chart. The [application deployment guide](../stacks/deploy.md)
-   shows the corresponding `stacks` entry.
+   a local chart, and says for each platform whether the chart can run
+   there. The [application deployment guide](../stacks/deploy.md) shows the
+   corresponding `stacks` entry.
 3. Use **Review** or `differently diff` from the setup folder and report the
    target and proposed changes. Stop at the review for a planning request.
    Apply the reviewed changes only when the person asks to deploy.

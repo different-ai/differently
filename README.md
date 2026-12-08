@@ -48,9 +48,14 @@ account with what it needs: a network, managed Postgres, MySQL or Redis over
 verified TLS, and buckets reached over S3 on all three (on Azure through an
 S3 gateway Differently runs beside the stack). `differently diff` checks
 every image by digest and says when a change needs downtime. Stacks run on a
-Kubernetes cluster, or on ECS on Fargate, Cloud Run or Azure Container Apps
-today. This half has run on a local cluster, and ECS, Cloud Run and Container
-Apps against fakes of their clouds' tools, not yet in a real cloud account.
+Kubernetes cluster or, [with no cluster](docs/stacks/without-a-cluster.md),
+on ECS on Fargate, Cloud Run or Azure Container Apps. On a cluster, one
+stack has run in a real cloud account: on Google Cloud on 2026-12-04, with a
+managed database and cache
+([the run](docs/stacks/verification.md#run-on-google-cloud-december-4-2026)).
+Nothing has run on AWS or Azure, and ECS, Cloud Run, Container Apps and
+managed buckets are tested against fakes of each cloud's tools, not in a
+real cloud account.
 
 Apache-2.0, fully self-hosted, no telemetry. Built by the
 [OpenWork](https://github.com/different-ai) team.
@@ -89,8 +94,8 @@ that layer.
 | **Keys stay with you** | Provider keys are stored sealed or by reference. Switch where new sandboxes go with one command. |
 | **Capacity that follows use** | Paused microVMs give their pool slot back, resumes queue on a full pool, and preemption and run limits keep pools from filling up. |
 | **Self-hosted, all of it** | API, dashboard and admin console, scheduler, queue, audit and metrics run on your infrastructure. No phone-home. |
-| **Application stacks** | Deploy a chart to Kubernetes with its services, database connections, credential references and migrations. |
-| **Reviewable infrastructure** | Discover existing cloud resources with your signed-in tools and inspect the generated Terraform for a cluster target. |
+| **Application stacks** | Deploy a chart with its services, database connections, credential references and migrations, to a Kubernetes cluster or to ECS on Fargate, Cloud Run or Azure Container Apps. |
+| **Reviewable infrastructure** | Discover existing cloud resources with your signed-in tools and inspect the generated Terraform for a target, with a cluster or without one. |
 
 ## Get started
 
@@ -210,7 +215,10 @@ The published **v0.1.0-rc.1** chart and images ran on a fresh Ubuntu arm64 VM wi
 **Not verified yet:**
 - Fast Sandbox on the release candidate (last exercised on October 29);
 - node drains, and more than one KVM node;
-- managed EKS, GKE and AKS;
+- managed EKS, GKE and AKS, beyond the one GKE run of 2026-12-04
+  ([what it covered](docs/stacks/verification.md#run-on-google-cloud-december-4-2026));
+- application stacks on AWS or Azure, and on ECS, Cloud Run or Container
+  Apps on any cloud: tested against fakes of each cloud's tools;
 - the other 12 provider adapters against live accounts: each is tested
   against a fake of its provider's published API. These 12,
   `agent-sandbox` and `groundbox` are experimental and not in the published
@@ -228,7 +236,10 @@ pre-releases are tagged `vX.Y.Z-alpha.N` or `-rc.N`, and images are
 
 The CLI reads the setup file and the application chart, checks the target and
 shows a plan. Applying a stack supplies the services its chart declares and
-installs it with Helm. [Application deployment](docs/stacks/deploy.md)
+installs it: with Helm on a cluster, or as the cloud's own container service
+resources translated from the same chart.
+[Application deployment](docs/stacks/deploy.md) ·
+[where a stack runs](docs/stacks/platforms.md)
 
 ### How a sandbox request reaches its pool
 
