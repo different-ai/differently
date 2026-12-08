@@ -295,6 +295,15 @@ func TestTheRunnerStartsItsJobAndWaitsForIt(t *testing.T) {
 		t.Fatalf("another group's job: %v\n%s", err, strings.Join(cloud.calls, "\n"))
 	}
 
+	// Azure ignores case in a resource ID: the same group, spelled as Azure
+	// keeps it, is the target's.
+	cloud = &fakeJobCloud{record: string(declared.JSON()), statuses: []string{"Succeeded"}}
+	cloud.install(t)
+	cased := strings.Replace(job, "/resourceGroups/"+tgt.ResourceGroup+"/", "/resourceGroups/"+strings.ToUpper(tgt.ResourceGroup)+"/", 1)
+	if _, out, err := runRunner(t, "--setup", setupFile, "--job", cased); err != nil || len(cloud.calls) != 3 {
+		t.Fatalf("the target's group in other case: %v\n%s\n%s", err, strings.Join(cloud.calls, "\n"), out)
+	}
+
 	// More than was approved: a new approval of this kind's template, and
 	// the job is never started.
 	narrower := *declared
@@ -516,10 +525,12 @@ func TestTheRunnerKeepsToTheTargetsResourceGroup(t *testing.T) {
 		!strings.Contains(err.Error(), "virtualNetworks/join/action") || !strings.Contains(err.Error(), "subnets/join/action on subnet private-endpoints") {
 		t.Fatalf("a network in another group: %v", err)
 	}
-	// The same network in the target's own group, or the group left out,
-	// is the runner's to join; a target with a cluster keeps its own rules.
+	// The same network in the target's own group (in any case, as Azure
+	// reads a group's name), or the group left out, is the runner's to
+	// join; a target with a cluster keeps its own rules.
 	for _, s := range []bootstrapSetup{
 		setup(runnerContainerApps, &manifest.Network{ResourceGroup: target.ResourceGroup, VirtualNetwork: "corp", EndpointSubnet: "private-endpoints"}),
+		setup(runnerContainerApps, &manifest.Network{ResourceGroup: strings.ToUpper(target.ResourceGroup), VirtualNetwork: "corp", EndpointSubnet: "private-endpoints"}),
 		setup(runnerContainerApps, &manifest.Network{VirtualNetwork: "corp", EndpointSubnet: "private-endpoints"}),
 		setup(runnerContainerApps, nil),
 		setup(runnerCluster, elsewhere),
