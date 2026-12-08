@@ -116,6 +116,10 @@ Files outside `terraform/` and `helm/`, and folders whose name starts with a
 dot (`.git`, `.terraform`), are left alone, so notes beside the render do
 not get in the way.
 
+`apply --from` deploys the one stack and plans nothing else, so it makes or
+changes no target's [health job](platforms.md#the-health-job): the next
+plain `differently apply` plans that from all of the target's stacks.
+
 ### How an edit is carried
 
 Apply renders a configuration more than once, with values only an earlier

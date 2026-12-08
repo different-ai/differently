@@ -1204,6 +1204,9 @@ cannot disagree:
   On Container Apps they come from the record apply keeps there and each
   app's serving revision, read with `az`; on Cloud Run from the stack's
   services and the version their revisions carry, read with `gcloud`.
+  On all three, **Health** also says what the target's
+  [health job](platforms.md#the-health-job) last wrote, which
+  `differently status` prints from a terminal.
 - The inputs are asked with the description's own words, the optional parts
   are switches, and each Secret key shows where its value comes from. A key
   only you have takes a credential reference. No value is shown, stored or

@@ -761,7 +761,9 @@ func loadPlan(ctx context.Context, c *client.Client, file string, prune bool) ([
 		for name := range d.manifest.Templates {
 			srv.templates[name] = true
 		}
-		items = append(items, planStacks(ctx, d.manifest, file, srv)...)
+		stackItems, works := planStackWork(ctx, d.manifest, file, srv)
+		items = append(items, stackItems...)
+		items = append(items, planHealthJobs(ctx, d.manifest, file, works)...)
 	}
 	return items, nil
 }

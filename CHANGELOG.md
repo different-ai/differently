@@ -8,6 +8,21 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- A health job on each target whose stacks run on a container service:
+  an EventBridge Scheduler task on ECS, a Cloud Run job started by Cloud
+  Scheduler, and a Container Apps job with a schedule trigger, which
+  `differently apply` makes. Every 15 minutes it reads each stack's health
+  through the platform and writes it to the target's state bucket under
+  the stack's own prefix; it reports to nothing outside the account. Its
+  identity may read the platform and write only those records. Its rights
+  are declared and recorded at apply, like the updater's: a job whose
+  release needs more stops and says so, and `diff` shows the grants under
+  `health job/<target>` until a person's `apply` approves them. The new
+  `differently status` prints each stack's health from those records, or
+  from the cluster, exits with an error when one is not healthy, and says
+  when the job has stopped writing; the console's **Health** tab shows the
+  same line. Checked with goldens and fake cloud CLIs; not run on a cloud,
+  and the job is neither removed nor made by a bootstrap's runner yet.
 - `differently render STACK --out DIR` writes what `differently apply`
   would do for one stack, on whichever platform it runs on: each OpenTofu
   configuration with its variables filled in, Helm's values and manifests

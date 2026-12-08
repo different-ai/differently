@@ -162,6 +162,11 @@ function draw(h, ctx) {
   actions.append(button("Check again", ctx.again, "btn btn-small"));
   const read = el("small", `Read from ${h.platform || "the cluster"} at ${clock(h.at)}. Nothing here is stored.`, "hp-read");
   verdict.append(actions, read);
+  if (h.job) {
+    const job = el("p", "", "hp-read hp-job");
+    job.append(status(h.job.tone, h.job.text));
+    verdict.append(job);
+  }
   parts.push(verdict);
 
   if (h.findings.length > 1) {
