@@ -8,6 +8,16 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- The local console on ECS. A stack's needs are planned for the platform
+  it runs on, as `diff` plans them: on ECS a trial takes the managed
+  database and a container is not offered, and `runsOn: ecs` is not
+  written for a stack whose entry puts a need in a container. The setup
+  lines say the IAM role every task runs as, and name the ECS cluster and
+  load balancer the target's `existing` gives, which are no longer listed
+  as coming; the project's line names a cluster only when the stack runs
+  on one. Tested with the real Helm, a fake AWS CLI and fake container
+  services, and clicked through in practice mode
+  ([guide](docs/stacks/deploy.md#from-the-local-console)).
 - ECS on Fargate. A stack's chart becomes
   ECS services from the same `helm template`: a task definition and
   service per Deployment, Service Connect names for its Services, the

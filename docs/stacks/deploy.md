@@ -983,7 +983,15 @@ cannot disagree:
   provided (and by what), not used, blocked with the reason, or missing.
   Its choices are the three above: the cloud's own service, a container
   Differently runs (the chart's bundled copy stays off), or one you already
-  run, given as a reference.
+  run, given as a reference. The needs are planned for where the stack
+  runs: on a container service a container is not offered, because only a
+  cluster runs one beside the application, and the `evaluation` profile
+  takes the managed one at its smallest tier, as `diff` plans it.
+- Where the stack runs, its services, its network and its cloud identity
+  are four lines, each with its reason. On ECS the identity is the stack's
+  own IAM role, which every task runs as, and the lines name the ECS
+  cluster and load balancer `targets.NAME.existing` gives; those two are
+  written in the setup file, not on the page.
 - The inputs are asked with the description's own words, the optional parts
   are switches, and each Secret key shows where its value comes from. A key
   only you have takes a credential reference. No value is shown, stored or

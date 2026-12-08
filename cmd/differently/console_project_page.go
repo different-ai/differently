@@ -922,7 +922,7 @@ func (a *localConsole) projectPage(ctx context.Context, project string) projectP
 	events := a.recordActivity(p, snapshot, settings, st)
 	page.Status = &st
 	env.Locked, env.LockedWhy = environmentLocked(p, st, events)
-	env.Line = environmentLine(env, p, st)
+	env.Line = environmentLine(env, p, st, onCluster)
 
 	costs := pageCosts{Rows: rows, Alternatives: []costAlternative{},
 		Note: "Estimates use public on-demand reference rates for one reference region per cloud, 730 hours a month. Discounts, tax, network traffic and usage-based charges are not included."}
