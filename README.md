@@ -24,11 +24,14 @@
   <b><a href="CONTRIBUTING.md">Contribute</a></b>
 </p>
 
-**Differently is the open-source control plane for sandboxes.** Install it on
-infrastructure you already run (any cloud, your own Kubernetes or bare
-metal), and your developers and agents get one sandbox API: create, exec,
-files, snapshots, fork. Differently decides where each sandbox runs and keeps
-account of it:
+**Differently is the open-source infrastructure you control.** It does two
+jobs, and keeps the setup of both in one file you review before it is
+applied.
+
+**Sandboxes.** Install it on infrastructure you already run (any cloud, your
+own Kubernetes or bare metal), and your developers and agents get one sandbox
+API: create, exec, files, snapshots, fork. Differently decides where each
+sandbox runs and keeps account of it:
 
 - by default on [OpenSandbox](https://github.com/opensandbox-group/OpenSandbox)
   on your own Docker hosts, Kubernetes clusters or microVM nodes;
@@ -38,6 +41,15 @@ account of it:
   from E2B and Vercel to the AWS, Azure and Google Cloud sandbox services,
   which are experimental: tested against fake servers and left out of the
   published build unless you compile them in.
+
+**Application stacks.** Bring an application's Helm chart, and Differently
+[deploys it](docs/stacks/deploy.md) into your own AWS, Google Cloud or Azure
+account with what it needs: a network, managed Postgres, MySQL or Redis over
+verified TLS, and buckets on AWS and Google Cloud. `differently diff` checks
+every image by digest and says when a change needs downtime. Stacks run on a
+Kubernetes cluster today; ECS on Fargate, Cloud Run and Container Apps are in
+progress. This half has run on a local cluster, not yet in a real cloud
+account.
 
 Apache-2.0, fully self-hosted, no telemetry. Built by the
 [OpenWork](https://github.com/different-ai) team.
