@@ -19,11 +19,15 @@ const (
 	// kvSecretLimit is a Key Vault secret's: letters, digits and hyphens,
 	// at most 127.
 	kvSecretLimit = 127
+	// routesNameLimit is a route configuration's: lower-case letters and
+	// digits, starting with a letter, 3 to 63.
+	routesNameLimit = 63
 )
 
 var (
 	appNameRE = regexp.MustCompile(`^[a-z]([a-z0-9-]*[a-z0-9])?$`)
 	notName   = regexp.MustCompile(`[^a-z0-9]+`)
+	routesRE  = regexp.MustCompile(`^[a-z][a-z0-9]{2,62}$`)
 )
 
 // appNameProblem says why name cannot be a container app's, "" when it can.
@@ -81,6 +85,18 @@ func VaultName(installation, target, subscription, stack string) string {
 // 24 lower-case letters and digits.
 func FilesAccount(installation, target, subscription, stack string) string {
 	return "dfyfiles" + sum("files/"+installation+"/"+target+"/"+subscription+"/"+stack, 16)
+}
+
+// RouteConfigName is the route configuration of one host of a stack: in
+// the environment every stack of the target shares, so made of both, as
+// letters and digits, and kept apart by a hash.
+func RouteConfigName(stack, host string) string {
+	tail := sum(stack+"\x00"+host, 8)
+	clean := notName.ReplaceAllString(strings.ToLower(stack+host), "")
+	if limit := routesNameLimit - len("routes") - len(tail); len(clean) > limit {
+		clean = clean[:limit]
+	}
+	return "routes" + clean + tail
 }
 
 // EnvironmentName is the target's own Container Apps environment.

@@ -176,6 +176,7 @@
           {
             "host": "web.check.example.com",
             "path": "/",
+            "pathType": "Prefix",
             "service": "check-web",
             "port": "http"
           }

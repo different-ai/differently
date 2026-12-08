@@ -946,6 +946,20 @@ Once both resolve, `diff` shows `host notes.acme.com: its DNS records are
 there; apply adds it to app notes-web with a managed certificate`, and
 `apply` adds it. Until then the app answers at its own address.
 
+A host whose paths go to more than one app, such as OpenWork's `api.`
+host, which sends `/v1/ai` to its gateway, is a route configuration of the environment
+([paths](platforms.md#public-addresses-and-certificates)). `diff` names it
+and where each path goes, the first rule that matches winning:
+
+```text
+  route configuration routesopenworkapiacmecomaa4f9b30: made for host api.acme.com, sending /v1/ai and below to app openwork-gateway, every other path to app openwork-api
+```
+
+Its records are an A record to the environment's static IP and the TXT
+record with the environment's verification ID, which `apply` prints the
+same way. Until the host is added, its paths answer nowhere: the apps keep
+their own addresses.
+
 **What it needs.** `az` signed in to the target's subscription, with the
 right to create resources and role assignments in its resource group
 (Owner, or Contributor with Role Based Access Control Administrator), and
