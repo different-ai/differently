@@ -285,6 +285,10 @@ type PlanOptions struct {
 	// missing. A diff leaves it false and changes nothing in the cloud; an
 	// apply sets it once the person has said yes.
 	CreateState bool
+	// Targets limits the plan to these resource addresses and what they
+	// depend on (the tool's -target), for a rollout that applies in steps.
+	// Empty plans everything.
+	Targets []string
 }
 
 // Plan asks the installed tool what applying the files in cfg.Dir would
@@ -334,7 +338,11 @@ func (e *Engine) Plan(ctx context.Context, cfg Config, opts PlanOptions) (Plan, 
 		return Plan{}, err
 	}
 	defer cleanup()
-	_, stderr, err := e.tool(ctx, cfg, tool, dir, "plan", "-input=false", "-lock-timeout=20s", "-out="+planFile, "-var", ToolVariable+"="+tool.Name)
+	args := []string{"plan", "-input=false", "-lock-timeout=20s", "-out=" + planFile, "-var", ToolVariable + "=" + tool.Name}
+	for _, target := range opts.Targets {
+		args = append(args, "-target="+target)
+	}
+	_, stderr, err := e.tool(ctx, cfg, tool, dir, args...)
 	if err != nil {
 		return Plan{}, toolProblem(cfg, tool, dir, "plan", stderr, err)
 	}

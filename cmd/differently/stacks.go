@@ -1142,32 +1142,13 @@ func (clusterPlatform) Apply(ctx context.Context, w *stackWork) error {
 		}
 	}
 
-	// A snapshot of each managed database, before anything of this update
-	// touches it: the cloud's changes below, then the migration. A trial
-	// has no data worth one.
-	snapshots := ""
-	if w.needs != nil && w.installed != "" && p.Profile != "evaluation" && (w.sourceChanged || w.installed != w.chartVersion || w.needs.changesDatabase()) {
-		taken, err := w.needs.snapshot(ctx, say)
-		if err != nil {
-			return err
+	// On Azure the account names the stack identity's client ID, which is
+	// known once the needs made the identity: it is written again then,
+	// before the gateways and Helm start a pod.
+	nameAccount := func() error {
+		if !nameLater {
+			return nil
 		}
-		for _, role := range sortedKeysOf(taken) {
-			snapshots += fmt.Sprintf(". The %s as it was before this update is in the snapshot %s", role, taken[role])
-		}
-	}
-
-	read := readCredential
-	connections := map[string]chart.Connection{}
-	if w.needs != nil {
-		managed, err := w.needs.apply(ctx, say, wantsCertificate(p))
-		if err != nil {
-			return fmt.Errorf("needs: %w%s", err, snapshots)
-		}
-		for role, c := range managed {
-			connections[role] = c
-		}
-	}
-	if nameLater {
 		object, id, err := w.serviceAccount(ctx)
 		if err != nil {
 			return err
@@ -1176,116 +1157,31 @@ func (clusterPlatform) Apply(ctx context.Context, w *stackWork) error {
 			return fmt.Errorf("needs: the service account %s takes the stack identity, whose client ID could not be read after the needs were applied", p.ServiceAccount)
 		}
 		say("Service account %s takes the stack identity %s through %s", p.ServiceAccount, id.Name, id.Product)
-		if err := kubectlApply(ctx, "write the service account "+p.ServiceAccount, w.kube, object); err != nil {
-			return err
-		}
+		return kubectlApply(ctx, "write the service account "+p.ServiceAccount, w.kube, object)
 	}
-	// The S3 gateways of managed buckets on Azure, once the stack identity
-	// they sign in as exists.
-	if err := w.runGateways(ctx, connections, say); err != nil {
-		return err
-	}
-	for _, n := range p.Needs {
-		switch n.How {
-		case "cloudflare", "vercel":
-			c, err := w.applyEdge(ctx, n, say)
-			if err != nil {
-				return err
-			}
-			connections[n.Name] = c
-		case chart.Existing:
-			c, err := existingConnection(n)
-			if err != nil {
-				return err
-			}
-			connections[n.Name] = c
-		case chart.Container:
-			c, err := runContainerNeed(ctx, w, n, say)
-			if err != nil {
-				return err
-			}
-			connections[n.Name] = c
-		}
-	}
-
-	// Every Secret as it is now, with the record of what was generated in
-	// it. Asked again here: a Secret may have changed since the plan.
-	type current struct {
-		data  map[string][]byte
-		notes map[string]string
-	}
-	now := map[string]current{}
-	for _, secret := range p.AllSecrets() {
-		data, notes, err := readSecretObject(ctx, w.kube, p.Namespace, secret.Name)
-		if err != nil {
-			return err
-		}
-		if lost := chart.Lost(secret.Keys, data, madeKeys(notes)); w.installed != "" && len(lost) > 0 && !(data == nil && w.newSecrets[secret.Name]) {
-			return fmt.Errorf("the Secret %s no longer holds %s, which the chart says must never be replaced (rotate: never). Nothing was changed", secret.Name, strings.Join(lost, ", "))
-		}
-		now[secret.Name] = current{data, notes}
-	}
-	readKey := func(slot bucketKeySlot) []byte { return now[slot.secret].data[slot.key] }
-	if err := w.needs.bucketKeys(ctx, p, readKey, connections, true, say); err != nil {
-		return err
-	}
-
-	// The application's own project and key on this installation.
-	provided, keyIDs, err := w.sandboxes.apply(ctx, say)
+	connections, secrets, changed, snapshots, err := w.applySecrets(ctx, w.clusterStack(), nameAccount, say)
 	if err != nil {
 		return err
 	}
-	for need, c := range provided {
-		connections[need] = c
-	}
-
-	var changed []string
-	for i, secret := range p.AllSecrets() {
-		have, notes := now[secret.Name].data, now[secret.Name].notes
-		if w.sandboxes != nil {
-			// A key that was revoked is not left in the Secret.
-			for _, k := range secret.Keys {
-				if _, gone := w.sandboxes.revoke[k.Need]; gone && k.From == chart.Empty && k.Field == "key" {
-					delete(have, k.Key)
-				}
-			}
+	for _, secret := range secrets {
+		if !secret.write {
+			continue
 		}
-		data, differs, err := chart.SecretData(secret.Keys, have, connections, read)
-		if err != nil {
+		object := secretObject(p.Namespace, secret.name, w.name, secret.data, secret.made...)
+		if secret.keyIDs != "" {
+			meta := object["metadata"].(map[string]any)
+			annotations, _ := meta["annotations"].(map[string]any)
+			if annotations == nil {
+				annotations = map[string]any{}
+			}
+			annotations[sandboxKeysAnnotation] = secret.keyIDs
+			meta["annotations"] = annotations
+		}
+		if len(secret.differs) > 0 || secret.created {
+			say("Writing Secret %s (%s)", secret.name, strings.Join(secret.differs, ", "))
+		}
+		if err := kubectlApply(ctx, "write the Secret "+secret.name, w.kube, object); err != nil {
 			return err
-		}
-		// Each Secret records the keys generated in it, by name. The main
-		// one also records which key each sandboxes need was given: the
-		// key's ID, which is not a secret.
-		record := chart.Made(secret.Keys, data)
-		object := secretObject(p.Namespace, secret.Name, w.name, data, record...)
-		recorded := !slices.Equal(record, madeKeys(notes))
-		if i == 0 && w.sandboxes != nil {
-			note := ""
-			if len(keyIDs) > 0 {
-				b, err := json.Marshal(keyIDs)
-				if err != nil {
-					return err
-				}
-				note = string(b)
-				meta := object["metadata"].(map[string]any)
-				annotations, _ := meta["annotations"].(map[string]any)
-				if annotations == nil {
-					annotations = map[string]any{}
-				}
-				annotations[sandboxKeysAnnotation] = note
-				meta["annotations"] = annotations
-			}
-			recorded = recorded || note != notes[sandboxKeysAnnotation]
-		}
-		changed = append(changed, differs...)
-		if len(differs) > 0 || have == nil || recorded {
-			if len(differs) > 0 || have == nil {
-				say("Writing Secret %s (%s)", secret.Name, strings.Join(differs, ", "))
-			}
-			if err := kubectlApply(ctx, "write the Secret "+secret.Name, w.kube, object); err != nil {
-				return err
-			}
 		}
 	}
 
@@ -1299,6 +1195,160 @@ func (clusterPlatform) Apply(ctx context.Context, w *stackWork) error {
 	}
 	// A bucket's old access keys go once the services run with the new one.
 	return w.needs.retireKeys(ctx, say)
+}
+
+// stackSecret is one of the stack's Secrets as apply leaves it, for the
+// platform to write where it keeps Secrets.
+type stackSecret struct {
+	name string
+	// data is what it holds; differs are the keys whose value changed,
+	// and created says it was not there.
+	data    map[string][]byte
+	differs []string
+	created bool
+	// made are the keys generated in it, which the platform records beside
+	// it (madeAnnotation); keyIDs, on the main Secret, the sandboxes needs'
+	// key IDs (sandboxKeysAnnotation), "" for none.
+	made   []string
+	keyIDs string
+	// write says the platform must write it: a value, the record or the
+	// key IDs changed, or it is new.
+	write bool
+}
+
+// applySecrets is the half of Apply that does not depend on where the
+// stack runs: a snapshot of each managed database before an update, the
+// needs, the edge functions, the existing and container needs, the
+// buckets' keys and the sandboxes' projects, then every Secret's data. r
+// reads the Secrets as the platform keeps them now. afterNeeds, when the
+// platform gives one, runs once the needs are applied and before anything
+// signs in as the stack identity. It returns the connections the chart's
+// values read, the Secrets, the keys that changed under a running release
+// and, after a snapshot, the words that name it for an error.
+func (w *stackWork) applySecrets(ctx context.Context, r stackReader, afterNeeds func() error, say func(string, ...any)) (connections map[string]chart.Connection, secrets []stackSecret, changed []string, snapshots string, err error) {
+	p := w.dep
+	// A snapshot of each managed database, before anything of this update
+	// touches it: the cloud's changes below, then the migration. A trial
+	// has no data worth one.
+	if w.needs != nil && w.installed != "" && p.Profile != "evaluation" && (w.sourceChanged || w.installed != w.chartVersion || w.needs.changesDatabase()) {
+		taken, err := w.needs.snapshot(ctx, say)
+		if err != nil {
+			return nil, nil, nil, "", err
+		}
+		for _, role := range sortedKeysOf(taken) {
+			snapshots += fmt.Sprintf(". The %s as it was before this update is in the snapshot %s", role, taken[role])
+		}
+	}
+
+	read := readCredential
+	connections = map[string]chart.Connection{}
+	if w.needs != nil {
+		managed, err := w.needs.apply(ctx, say, wantsCertificate(p))
+		if err != nil {
+			return nil, nil, nil, snapshots, fmt.Errorf("needs: %w%s", err, snapshots)
+		}
+		for role, c := range managed {
+			connections[role] = c
+		}
+	}
+	if afterNeeds != nil {
+		if err := afterNeeds(); err != nil {
+			return nil, nil, nil, snapshots, err
+		}
+	}
+	// The S3 gateways of managed buckets on Azure, once the stack identity
+	// they sign in as exists.
+	if err := w.runGateways(ctx, connections, say); err != nil {
+		return nil, nil, nil, snapshots, err
+	}
+	for _, n := range p.Needs {
+		switch n.How {
+		case "cloudflare", "vercel":
+			c, err := w.applyEdge(ctx, n, say)
+			if err != nil {
+				return nil, nil, nil, snapshots, err
+			}
+			connections[n.Name] = c
+		case chart.Existing:
+			c, err := existingConnection(n)
+			if err != nil {
+				return nil, nil, nil, snapshots, err
+			}
+			connections[n.Name] = c
+		case chart.Container:
+			c, err := runContainerNeed(ctx, w, n, say)
+			if err != nil {
+				return nil, nil, nil, snapshots, err
+			}
+			connections[n.Name] = c
+		}
+	}
+
+	// Every Secret as it is now, with the record of what was generated in
+	// it. Asked again here: a Secret may have changed since the plan.
+	type current struct {
+		data  map[string][]byte
+		notes map[string]string
+	}
+	now := map[string]current{}
+	for _, secret := range p.AllSecrets() {
+		data, notes, err := r.secret(ctx, secret.Name)
+		if err != nil {
+			return nil, nil, nil, snapshots, err
+		}
+		if lost := chart.Lost(secret.Keys, data, madeKeys(notes)); w.installed != "" && len(lost) > 0 && !(data == nil && w.newSecrets[secret.Name]) {
+			return nil, nil, nil, snapshots, fmt.Errorf("the Secret %s no longer holds %s, which the chart says must never be replaced (rotate: never). Nothing was changed", secret.Name, strings.Join(lost, ", "))
+		}
+		now[secret.Name] = current{data, notes}
+	}
+	readKey := func(slot bucketKeySlot) []byte { return now[slot.secret].data[slot.key] }
+	if err := w.needs.bucketKeys(ctx, p, readKey, connections, true, say); err != nil {
+		return nil, nil, nil, snapshots, err
+	}
+
+	// The application's own project and key on this installation.
+	provided, keyIDs, err := w.sandboxes.apply(ctx, say)
+	if err != nil {
+		return nil, nil, nil, snapshots, err
+	}
+	for need, c := range provided {
+		connections[need] = c
+	}
+
+	for i, secret := range p.AllSecrets() {
+		have, notes := now[secret.Name].data, now[secret.Name].notes
+		if w.sandboxes != nil {
+			// A key that was revoked is not left in the Secret.
+			for _, k := range secret.Keys {
+				if _, gone := w.sandboxes.revoke[k.Need]; gone && k.From == chart.Empty && k.Field == "key" {
+					delete(have, k.Key)
+				}
+			}
+		}
+		data, differs, err := chart.SecretData(secret.Keys, have, connections, read)
+		if err != nil {
+			return nil, nil, nil, snapshots, err
+		}
+		// Each Secret records the keys generated in it, by name. The main
+		// one also records which key each sandboxes need was given: the
+		// key's ID, which is not a secret.
+		out := stackSecret{name: secret.Name, data: data, differs: differs, created: have == nil, made: chart.Made(secret.Keys, data)}
+		recorded := !slices.Equal(out.made, madeKeys(notes))
+		if i == 0 && w.sandboxes != nil {
+			if len(keyIDs) > 0 {
+				b, err := json.Marshal(keyIDs)
+				if err != nil {
+					return nil, nil, nil, snapshots, err
+				}
+				out.keyIDs = string(b)
+			}
+			recorded = recorded || out.keyIDs != notes[sandboxKeysAnnotation]
+		}
+		changed = append(changed, differs...)
+		out.write = len(differs) > 0 || have == nil || recorded
+		secrets = append(secrets, out)
+	}
+	return connections, secrets, changed, snapshots, nil
 }
 
 // helmUpgrade installs or updates the release with Helm, then restarts the

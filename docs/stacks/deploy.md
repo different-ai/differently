@@ -25,7 +25,7 @@ stacks:
 ```text
 $ differently diff
 + stack/notes
-    runs on: cluster (rule 4 would choose cloud-run, Google Cloud Run, which is not built yet: the target's cluster, as before)
+    runs on: cluster (rule 3: target gcp-prod has GKE cluster differently in us-central1, so its stacks stay on it; runsOn: cloud-run moves this one)
     chart oci://registry.example.com/charts/notes 1.4.2 on kubectl context gke_acme-prod_us-central1_differently, namespace notes
     profile evaluation
     database: mysql 8.4 in a container in the cluster, for trying the application out: one pod, no backups
@@ -228,8 +228,8 @@ you: taking the key out is the act.
 | `version` | The chart version, for an `oci://` chart, or a range such as `^1.4.0` ([automatic updates](updates.md)). A folder's version is its `Chart.yaml`'s. |
 | `updates` | Whether and when the stack updates itself within its range, and who runs the updater. See [automatic updates](updates.md). |
 | `target` | One of the file's `targets`: the stack runs on that target's cluster. |
-| `runsOn` | The [platform](platforms.md): `cluster`, `ecs`, `cloud-run` or `container-apps`, a container service of the target's own cloud. Left out, [the rules](platforms.md#what-the-customer-writes) choose it, and `diff` prints the choice and the rule as `runs on: cluster (rule 1: …)`. `cluster`, `ecs` and `container-apps` are turned on: on an AWS target with no cluster the rules choose ECS ([on Amazon ECS](#on-amazon-ecs)), and on an Azure target with no cluster Container Apps ([on Azure Container Apps](#on-azure-container-apps)). A stack that names `cloud-run` is refused as not built yet. |
-| `storage.backupDays` | Off a cluster, how many days the daily backups of each claim's share are kept: 0 to 90, 7 when left out, 0 for none. On ECS the share is EFS, backed up by AWS Backup ([on Amazon ECS](#on-amazon-ecs)); on Container Apps it is an Azure file share, backed up by Azure Backup ([on Azure Container Apps](#on-azure-container-apps)). Refused on a cluster, where the volume is the chart's own claim. |
+| `runsOn` | The [platform](platforms.md): `cluster`, `ecs`, `cloud-run` or `container-apps`, a container service of the target's own cloud. Left out, [the rules](platforms.md#what-the-customer-writes) choose it, and `diff` prints the choice and the rule as `runs on: cluster (rule 1: …)`. All four are turned on: on a target with no cluster the rules choose ECS on AWS ([on Amazon ECS](#on-amazon-ecs)), Cloud Run on Google Cloud ([on Cloud Run](#on-cloud-run)) and Container Apps on Azure ([on Azure Container Apps](#on-azure-container-apps)). |
+| `storage.backupDays` | Off a cluster, how many days the daily backups of each claim's share are kept: 0 to 90, 7 when left out, 0 for none. On ECS the share is EFS, backed up by AWS Backup ([on Amazon ECS](#on-amazon-ecs)); on Cloud Run it is Filestore, backed up by Backup and DR ([on Cloud Run](#on-cloud-run)); on Container Apps it is an Azure file share, backed up by Azure Backup ([on Azure Container Apps](#on-azure-container-apps)). Refused on a cluster, where the volume is the chart's own claim. |
 | `context` | A kubectl context to use instead of a target, for a cluster Differently did not create. Give one or the other: with both, the chart and a managed need could land on different clusters. |
 | `namespace` | The Kubernetes namespace. The stack's name when left out. |
 | `profile` | `evaluation`, `small` or `production`: the sizes the chart describes. |
@@ -1181,6 +1181,103 @@ The page writes only to the setup file. Set
 `DIFFERENTLY_STACKS_ENGINE=sample` to try it with made-up answers and no
 cluster.
 
+## On Cloud Run
+
+A stack on a Google Cloud target runs on Cloud Run when it says
+`runsOn: cloud-run`, or when [the rules](platforms.md#what-the-customer-writes)
+choose it. The chart is the same one a cluster runs: Differently renders it
+with the stack's values and translates what it renders
+(`internal/platform/cloudrun`).
+
+```yaml
+targets:
+  prod: {cloud: gcp, account: acme-prod, location: us-central1}
+stacks:
+  notes:
+    target: prod
+    runsOn: cloud-run
+    release: oci://ghcr.io/acme/charts/notes
+    version: 1.4.2
+    inputs: {address: notes.acme.com}
+    storage: {backupDays: 14}
+```
+
+What each rendered object becomes:
+
+| In the chart | On Cloud Run |
+|---|---|
+| Deployment | A Cloud Run service running as the stack's identity, with Direct VPC egress into the target's subnet for all its traffic: the subnetwork `differently cloud apply` recorded for the target, with or without a cluster ([the network](platforms.md#the-network)). A target without a cluster that it has not applied has none, and the stack is refused until it does. One an Ingress reaches takes requests from the stack's load balancer only; every other takes internal requests only. Neither checks a token: the stack's services call each other as they do in a cluster. |
+| `replicas`, a HorizontalPodAutoscaler | Minimum and maximum instances: the replicas, or the autoscaler's minimum and maximum. Cloud Run scales on requests and on CPU near 60%, which no setting changes, so diff notes another CPU target. |
+| A value that names a Service | The Cloud Run service's address, `https://NAME-PROJECTNUMBER.REGION.run.app`. |
+| The Ingresses | One external Application Load Balancer: one URL map routing every host through a serverless network endpoint group per service, and one Google-managed certificate for every host. A wildcard host, a route with no host and more than 100 hosts are refused. |
+| The migration Job | A Cloud Run job that `apply` runs and waits for, never tried again by itself. |
+| A CronJob | A Cloud Run job that Cloud Scheduler starts, in UTC, as the stack's identity. |
+| Each key of each Secret | A Secret Manager secret, `STACK-SECRET-KEY`. OpenTofu creates it with no version; `apply` writes the value with `gcloud secrets versions add --data-file`, from a file only you can read, so no value is in the state, an argument or the output. Services and jobs read the version written, never `latest`, so a changed value alone makes a new revision that reads it. |
+| An image not on Artifact Registry or Docker Hub | Pulled through an Artifact Registry remote repository in front of its registry, which signs in with the stack's `registry` password, kept as a secret. |
+| A claim one pod writes | A Filestore basic HDD share over NFS (1 TiB at the least), backed up daily by Backup and DR and kept `storage.backupDays` days. Never a Cloud Storage bucket: it has no file locks, so nothing like SQLite may keep its files there. A claim larger than 63.9 TiB is refused. |
+| A ReadWriteMany claim several pods share | A Cloud Storage bucket, mounted with Cloud Storage FUSE. |
+| CPU and memory | The chart's limits, or its requests without them, rounded up to a pair Cloud Run takes (at least 512 MiB; 1, 2, 4, 6 or 8 CPU). More than 8 CPU or 32 GiB is refused. |
+| A Secret key mounted as a file, such as a need's certificate authority | A secret volume: the key's secret, at the version written, mounted in the file's directory. That directory holds the file alone, so what the image has there is hidden. A Secret mounted whole, two files in one directory and a file in `/dev`, `/proc` or `/sys` are refused. |
+| Every image | Its digest, as the registry gave it when the stack was read ([images by digest](#images-by-digest)): never a tag. |
+| Readiness, startup and liveness probes | Startup and liveness probes. A readiness probe is the startup probe when the chart gives none, with four minutes to pass. An exec probe, and a TCP liveness probe, become notes; an HTTPS probe is refused, because Cloud Run sends plain HTTP to a container. |
+
+`diff` shows what the chart changes, as on a cluster, then what OpenTofu or
+Terraform would create, change or destroy in the project. `apply` then:
+
+1. takes a snapshot of each managed database, applies the needs, which make
+   the stack identity every service and job runs as even with no managed
+   need, and writes the stack's Secret data, as on a cluster;
+2. turns on the APIs the stack uses, applies the secrets, writes each
+   secret's value as a new version when it changed, then applies everything
+   but the services: the jobs and schedules on the new version, the
+   storage, the remote repositories and the load balancer;
+3. runs the migration job and waits for it. When it fails, the services were
+   not changed and the old version still serves; the error names the
+   command that shows its log;
+4. applies the services, which make a revision on the new version and move
+   all traffic to it once it is ready, and records the values;
+5. prints the DNS record each host needs: the certificate is issued once they
+   point at the load balancer's address. `apply` does not wait for it;
+6. deletes a managed bucket's old access keys, now that every service runs on
+   a revision that reads the new one. A rollout that failed deletes none.
+
+The old revision serves until the new one is ready, so a rollout on Cloud
+Run needs no [downtime](#downtime) of its own; a migration that is not
+rolling and a move from another platform still do.
+
+The state is in the target's bucket, under `stacks/STACK/cloud-run`, with a
+record of the values the release was given, the keys generated in each
+Secret and the secret versions the services read. Nothing in it is a
+secret's value.
+
+What is installed is what the serving revisions say: each carries the
+chart, its version and its source as annotations. Health is each service's
+Ready condition. A rollback sends each service's traffic back to the revision
+it served before the last update; the jobs keep the new version until the
+next apply. Removing the stack destroys what it made on Cloud Run and leaves
+its secrets and its backup vault, as a cluster keeps a stack's Secrets.
+
+Not built on Cloud Run yet:
+
+- `egress`, `updates` and a version range keep a stack on a cluster; with
+  `runsOn: cloud-run` they are refused.
+- A `container` need: give it `provider: managed`, or `existing:`.
+- A ConfigMap mounted as files.
+
+Checked without Google Cloud: the recipes of `examples/stacks/notes`,
+`test/stacks/hello` and `test/stacks/platforms` are golden files that
+`make infra-validate` validates with OpenTofu and Terraform, and tests with a
+fake `gcloud` and OpenTofu prove the order above, a failed migration leaving
+the old revision serving, values written from files, images deployed by
+digest, health, rollback and remove. OpenWork's chart, at the commit
+`examples/stacks/openwork/stack.yaml` was written against and in the source
+of 0.18.76, the release the example pins, translates with every part on: its
+five services, its trust bundle as a secret volume and its hosts on one load
+balancer. `TestOpenWorkPublishedChart` pulls the published release the
+example pins and fails when it does not translate; the chart needs a sign-in
+to GHCR, so the test skips where it cannot pull it. No Google Cloud project was used: nothing here was applied to
+one.
+
 ## On Amazon ECS
 
 > Built, turned on and tested against fakes. Nothing here has run on an
@@ -1286,6 +1383,7 @@ and `differently chart check` says whether a chart runs on ECS and why
 not. One rule is ECS's own: a Job or CronJob that calls one of the chart's
 Services by name cannot run there, because a one-off task cannot reach
 Service Connect names; give it the application's public address instead.
+A helm test hook is not one of them: only `helm test` runs it, on a cluster.
 
 ## What is not built
 
@@ -1295,14 +1393,14 @@ Service Connect names; give it the application's public address instead.
 | A gateway a bucket no longer uses | When a chart's pods come to take the stack identity on AKS, its bucket's gateway is no longer federated, and its Deployment, Service, service account and Secret stay in the namespace until you delete them ([without a gateway](#a-bucket-on-azure-without-a-gateway)). |
 | A managed bucket on Azure from a bootstrap's runner | Refused: the runner may assign only Key Vault Secrets User, and the bucket gives the stack identity Storage Blob Data Contributor. Apply it as a person. |
 | A managed bucket created on a real account | The AWS, Google Cloud and Azure recipes are tested against fakes and their files pass `validate`; none has created a bucket. Azure's S3 gateway runs against Azurite, and its sign-in as the stack identity has not run on Azure. |
-| The stack identity without a cluster | Made for a stack on ECS, Cloud Run or Container Apps, with the platform's trust and its output, and tested against fakes. ECS names it as every task definition's task role, and Container Apps attaches it to every app and job; attaching it on Cloud Run comes with that platform, which is not built yet. |
+| The stack identity without a cluster | Made for a stack on ECS, Cloud Run or Container Apps, with the platform's trust and its output, and tested against fakes. ECS names it as every task definition's task role, Cloud Run as every service's and job's service account, and Container Apps attaches it to every app and job. |
 | Installing a runtime for an application's sandboxes | A stack with a `sandboxes` need on an installation with no pool is refused, with the command to run. |
 | Templates declared by the chart | The description cannot say which templates the application uses, their images or where each was verified to run. The person installing names one existing template. |
 | Rotating an application's key on a schedule | The key has no expiry. Revoke it on the server and apply: a new one is made. |
 | A snapshot of a database you run or a container | None is taken. |
-| A stack on Cloud Run (`runsOn: cloud-run`) | Refused as not built yet; it is being built. ECS ([on Amazon ECS](#on-amazon-ecs)) and Container Apps ([on Azure Container Apps](#on-azure-container-apps)) are built. [Where a stack runs](platforms.md#status) says how each stands. |
+| A stack on Cloud Run in a real project | Built and tested against a fake `gcloud` and OpenTofu; its files pass `validate` with OpenTofu and Terraform. Nothing has run on Google Cloud. |
 | A stack on Container Apps on a real subscription | Built and tested against a fake `az` and `tofu` with the real Helm; its files pass `validate`. Nothing has run on Azure. |
-| Removing, or rolling back, a stack on Container Apps from a command | The platform can do both, but no command calls them yet: taking a stack out of the file removes nothing, and a stack with `updates` stays on a cluster in this build. |
+| Removing, or rolling back, a stack on Cloud Run or Container Apps from a command | The platform can do both, but no command calls them yet: taking a stack out of the file removes nothing, and a stack with `updates` stays on a cluster in this build. |
 | Removing a stack | Taking a stack out of the file removes nothing. `helm uninstall` it yourself; the namespace, the Secret, an in-cluster database's disk and whatever was created on the cloud stay until you delete them. |
 | A credential stored in Differently (`secret:NAME`) for `existing:` and `secrets:` | Refused: the CLI cannot read a stored value back. Use `env:` or `file:`. |
 | An Ingress of a part's own | The description names one Ingress (`ingress.class`). A part with its own Ingress takes its class and certificate from a values file under `files`. |

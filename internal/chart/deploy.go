@@ -66,6 +66,15 @@ type Stack struct {
 	Updates *StackUpdates `json:"updates,omitempty"`
 }
 
+// StackStorage is how a container service keeps the files of the
+// chart's claims.
+type StackStorage struct {
+	// BackupDays is how many days the daily backups of each claim's share
+	// are kept, as a bucket's backupDays: 0 keeps none, and Differently's
+	// default is 7.
+	BackupDays *int `json:"backupDays,omitempty"`
+}
+
 // StackUpdates is how a stack is kept up to date.
 type StackUpdates struct {
 	// Auto updates without a person, inside the window, from a signed feed.
@@ -139,15 +148,6 @@ const (
 	// IssuerAnnotation is how an Ingress asks cert-manager for a certificate.
 	IssuerAnnotation = "cert-manager.io/cluster-issuer"
 )
-
-// StackStorage is how a container service keeps the files of the
-// chart's claims.
-type StackStorage struct {
-	// BackupDays is how many days the daily backups of each claim's share
-	// are kept, as a bucket's backupDays: 0 keeps none, and Differently's
-	// default is 7.
-	BackupDays *int `json:"backupDays,omitempty"`
-}
 
 // StackIngress replaces the cluster's own ingress class or issuer.
 type StackIngress struct {

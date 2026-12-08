@@ -1,6 +1,7 @@
 # OpenWork development configuration for the whole installation.
-# For a working 0.18.75 release install, use install/local/differently.yaml.
-# The published chart rejects the computers part in this development example.
+# It deploys openwork-ee 0.18.76, the first release whose chart has the
+# computers part's settings; 0.18.75's chart rejects them. For the 0.18.75
+# release install, use install/local/differently.yaml.
 #
 # OpenWork is the first application to use Differently both ways. Its Workbot
 # asks Differently for computers (sandboxes), and Differently deploys
@@ -83,7 +84,7 @@ organizations:
 stacks:
   openwork:
     release: oci://ghcr.io/different-ai/charts/openwork-ee
-    version: 0.18.75
+    version: 0.18.76
     # The chart and its images are private: a GitHub login and a token that
     # may read packages, each in an environment variable.
     registry:

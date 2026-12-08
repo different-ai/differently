@@ -639,7 +639,8 @@
         "size": "5Gi",
         "usedBy": [
           "Deployment check-worker"
-        ]
+        ],
+        "pods": 1
       },
       "on": {
         "cloud-run": {
@@ -898,7 +899,10 @@
     },
     {
       "platform": "cloud-run",
-      "runs": true
+      "runs": true,
+      "notes": [
+        "PersistentVolumeClaim check-files: ReadWriteOnce, used by one pod, so on Cloud Run it is a Filestore share over NFS, never a Cloud Storage bucket; Filestore's smallest instance holds 1 TiB, and the old and new revisions both mount it while an update moves traffic"
+      ]
     },
     {
       "platform": "container-apps",

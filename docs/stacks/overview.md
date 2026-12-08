@@ -695,7 +695,7 @@ cluster, has ever been run.
 | Removing a stack | Not built: taking it out of the file removes nothing | |
 | `secret:` references for a stack's secrets; External Secrets Operator | Not built | |
 | One command for the cluster and the application | Not built: `cloud apply`, then `apply` | |
-| An application on ECS, Cloud Run or Container Apps, with no cluster | ECS: pull request 354 ([on Amazon ECS](deploy.md#on-amazon-ecs)). Container Apps: pull request 355 ([on Azure Container Apps](deploy.md#on-azure-container-apps)). Cloud Run: designed ([where a stack runs](platforms.md)), not built | ECS: a fake AWS CLI and OpenTofu, and the rendered files validated. Container Apps: a fake `az` and `tofu` with the real Helm, and the recipe's files validated. Nothing run on a cloud. |
+| An application on ECS, Cloud Run or Container Apps, with no cluster | ECS: pull request 354 ([on Amazon ECS](deploy.md#on-amazon-ecs)). Cloud Run: pull request 353 ([on Cloud Run](deploy.md#on-cloud-run)). Container Apps: pull request 355 ([on Azure Container Apps](deploy.md#on-azure-container-apps)) | ECS: a fake AWS CLI and OpenTofu, and the rendered files validated. Cloud Run: a fake `gcloud` and OpenTofu, and the recipe's files validated. Container Apps: a fake `az` and `tofu` with the real Helm, and the recipe's files validated. Nothing run on a cloud. |
 | A managed need created on a real cloud | **Not run** | |
 | OpenWork deployed this way | **Not run.** Its published chart and images are private, and it ships no `stack.yaml`. | |
 

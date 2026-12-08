@@ -584,3 +584,27 @@ func TestAzureStateAndSignIn(t *testing.T) {
 		}
 	}
 }
+
+// A plan limited to some resources asks the tool for those and what they
+// depend on, and is applied as any plan is.
+func TestPlanWithTargets(t *testing.T) {
+	f := newFake(t, map[string]string{"tofu": "1.13.11"})
+	f.set("bucket", "")
+	e := &Engine{}
+	plan, err := e.Plan(t.Context(), f.cfg, PlanOptions{Targets: []string{`google_secret_manager_secret.key`, `google_cloud_run_v2_job.app_migrate`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if log := f.log(); !strings.Contains(log, "-var differently_tool=tofu -target=google_secret_manager_secret.key -target=google_cloud_run_v2_job.app_migrate [") {
+		t.Fatalf("the plan names no targets:\n%s", log)
+	}
+	if err := e.Apply(t.Context(), f.cfg, plan); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Plan(t.Context(), f.cfg, PlanOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if log := f.log(); strings.Contains(log, "-target") {
+		t.Fatalf("a plan of everything names a target:\n%s", log)
+	}
+}

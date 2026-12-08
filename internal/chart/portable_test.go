@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"flag"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -300,7 +302,7 @@ func TestWhatStaysOnACluster(t *testing.T) {
 		{"host path", "kind: Deployment\nmetadata: {name: h}\n" + pod("      volumes: [{name: v, hostPath: {path: /var/run}}]\n"+container), "mounts the node's path /var/run", nil},
 		{"block volume", "kind: PersistentVolumeClaim\nmetadata: {name: b}\nspec: {volumeMode: Block, accessModes: [ReadWriteOnce]}\n", "a block device", nil},
 		{"config as files", "kind: Deployment\nmetadata: {name: f}\n" + pod("      volumes: [{name: v, configMap: {name: settings}}]\n"+container), "mounts ConfigMap settings as files", nil},
-		{"secret as files", "kind: Deployment\nmetadata: {name: f}\n" + pod("      volumes: [{name: v, secret: {secretName: keys}}]\n"+container), "mounts Secret keys as files", []platform.Name{platform.CloudRun}},
+		{"whole secret as files", "kind: Deployment\nmetadata: {name: f}\n" + pod("      volumes: [{name: v, secret: {secretName: keys}}]\n      containers:\n        - {name: x, image: x:1.0, volumeMounts: [{name: v, mountPath: /etc/keys}]}\n"), "container x mounts every key of Secret keys in /etc/keys", []platform.Name{platform.CloudRun}},
 		{"load balancer", "kind: Service\nmetadata: {name: lb}\nspec: {type: LoadBalancer, ports: [{port: 80}]}\n", "a Service of type LoadBalancer", nil},
 		{"post-install hook", "kind: Job\napiVersion: batch/v1\nmetadata: {name: p, annotations: {helm.sh/hook: post-install}}\n" + pod(container), "a Job run by the Helm hook post-install", nil},
 		{"plain job", "kind: Job\napiVersion: batch/v1\nmetadata: {name: j}\n" + pod(container), "a Job that is not the migration hook", nil},
@@ -314,6 +316,7 @@ func TestWhatStaysOnACluster(t *testing.T) {
 		{"init container", "kind: Deployment\nmetadata: {name: i}\n" + pod("      initContainers: [{name: wait, image: x:1.0}]\n"+container), "has init containers (wait)", []platform.Name{platform.CloudRun}},
 		{"two listeners", "kind: Deployment\nmetadata: {name: s}\n" + pod("      containers:\n        - {name: a, image: x:1.0, ports: [{containerPort: 80}]}\n        - {name: b, image: x:1.0, ports: [{containerPort: 81}]}\n"), "has 2 containers that listen (a, b)", []platform.Name{platform.CloudRun, platform.ContainerApps}},
 		{"two ports", "kind: Service\nmetadata: {name: two}\nspec: {ports: [{port: 80}, {port: 9090}]}\n", "has 2 ports, and a Cloud Run service takes requests on one", []platform.Name{platform.CloudRun}},
+		{"filestore too big", "kind: PersistentVolumeClaim\nmetadata: {name: data}\nspec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 64Ti}}}\n---\nkind: Deployment\nmetadata: {name: one}\n" + pod("      volumes: [{name: d, persistentVolumeClaim: {claimName: data}}]\n"+container), "a Filestore share, which holds at most 63.9 TiB", []platform.Name{platform.CloudRun}},
 		{"shared volume", "kind: PersistentVolumeClaim\nmetadata: {name: data}\nspec: {accessModes: [ReadWriteOnce]}\n---\nkind: Deployment\nmetadata: {name: many}\nspec:\n  replicas: 3\n  selector: {matchLabels: {app: m}}\n  template:\n    metadata: {labels: {app: m}}\n    spec:\n      volumes: [{name: d, persistentVolumeClaim: {claimName: data}}]\n" + container, "is ReadWriteOnce and used by Deployment many", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -395,6 +398,66 @@ spec:
 	}
 }
 
+// Cloud Run mounts each key of a Secret on its own, in a directory that
+// holds that file alone: the mounts it cannot place are refused there.
+func TestCloudRunRefusesSecretFilesItCannotPlace(t *testing.T) {
+	pod := func(extra string) string {
+		return "spec:\n  replicas: 1\n  selector: {matchLabels: {app: x}}\n  template:\n    metadata: {labels: {app: x}}\n    spec:\n" + extra
+	}
+	for _, tc := range []struct{ name, manifest, says string }{
+		{"every key of a secret", "kind: Deployment\nmetadata: {name: f}\n" + pod("      volumes: [{name: v, secret: {secretName: app}}]\n      containers:\n        - {name: x, image: x:1.0, volumeMounts: [{name: v, mountPath: /etc/app}]}\n"), "mounts every key of Secret app in /etc/app, and Cloud Run mounts each key on its own"},
+		{"two keys in one directory", "kind: Deployment\nmetadata: {name: f}\n" + pod("      volumes: [{name: v, secret: {secretName: app, items: [{key: CA, path: ca.pem}, {key: KEY, path: key.pem}]}}]\n      containers:\n        - {name: x, image: x:1.0, volumeMounts: [{name: v, mountPath: /etc/app/tls}]}\n"), "puts key CA of Secret app and key KEY of Secret app in /etc/app/tls"},
+		{"a secret in /proc", "kind: Deployment\nmetadata: {name: f}\n" + pod("      volumes: [{name: v, secret: {secretName: app, items: [{key: CA, path: ca.pem}]}}]\n      containers:\n        - {name: x, image: x:1.0, volumeMounts: [{name: v, mountPath: /proc/app}]}\n"), "Cloud Run mounts no secret in /proc/app"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := PortableOf([]byte(tc.manifest), "check")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if f := p.Fit(platform.CloudRun); f.Runs || !strings.Contains(strings.Join(f.Reasons, "\n"), tc.says) {
+				t.Errorf("Cloud Run: runs %v, want refused saying %q; reasons: %v", f.Runs, tc.says, f.Reasons)
+			}
+		})
+	}
+}
+
+// Cloud Run mounts a Secret's named key as a file in a directory of its
+// own, and says that the image's own files there are hidden.
+func TestCloudRunMountsANamedSecretKey(t *testing.T) {
+	p, err := PortableOf([]byte(`kind: Deployment
+apiVersion: apps/v1
+metadata: {name: app}
+spec:
+  selector: {matchLabels: {app: app}}
+  template:
+    metadata: {labels: {app: app}}
+    spec:
+      containers:
+        - name: app
+          image: example/app:1
+          volumeMounts: [{name: ca, mountPath: /etc/app/ca/ca-bundle.pem, subPath: ca-bundle.pem}]
+      volumes:
+        - name: ca
+          secret: {secretName: app, items: [{key: CA_CERTIFICATE, path: ca-bundle.pem}]}
+`), "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := p.Fit(platform.CloudRun)
+	if !f.Runs {
+		t.Fatalf("refused on Cloud Run: %v", f.Reasons)
+	}
+	if !slices.ContainsFunc(f.Notes, func(n string) bool {
+		return strings.Contains(n, "key CA_CERTIFICATE of Secret app is the file /etc/app/ca/ca-bundle.pem; on Cloud Run /etc/app/ca holds that file alone")
+	}) {
+		t.Errorf("notes: %v", f.Notes)
+	}
+	// ECS writes the files itself; Container Apps mounts them from the vault.
+	if !p.Fit(platform.ECS).Runs || !p.Fit(platform.ContainerApps).Runs {
+		t.Errorf("ECS runs %v, Container Apps runs %v", p.Fit(platform.ECS).Runs, p.Fit(platform.ContainerApps).Runs)
+	}
+}
+
 // Probes and ports are read field by field, for a platform to map: a named
 // port resolved to its number, an exec probe's command, and Kubernetes's
 // defaults for the timings the chart leaves out.
@@ -431,5 +494,101 @@ spec:
 	wanted, _ := json.Marshal(want)
 	if string(got) != string(wanted) {
 		t.Errorf("checks:\n%s\nwant\n%s", got, wanted)
+	}
+}
+
+// Gap 5: a claim one pod writes, whatever its access mode, is a Filestore
+// share on Cloud Run and never a Cloud Storage bucket, which has no file
+// locks. Only a ReadWriteMany claim several pods share is a bucket.
+func TestCloudRunNeverPutsOnePodsClaimInABucket(t *testing.T) {
+	deployment := func(name string, replicas int) string {
+		return fmt.Sprintf("---\nkind: Deployment\nmetadata: {name: %s}\nspec:\n  replicas: %d\n  selector: {matchLabels: {app: %s}}\n  template:\n    metadata: {labels: {app: %s}}\n    spec:\n      volumes: [{name: d, persistentVolumeClaim: {claimName: data}}]\n      containers: [{name: x, image: x:1.0}]\n", name, replicas, name, name)
+	}
+	claim := func(mode string) string {
+		return "---\nkind: PersistentVolumeClaim\nmetadata: {name: data}\nspec: {accessModes: [" + mode + "], resources: {requests: {storage: 5Gi}}}\n"
+	}
+	for _, tc := range []struct {
+		name, manifest, storage string
+	}{
+		{"one pod, ReadWriteOnce", claim("ReadWriteOnce") + deployment("one", 1), CloudRunFilestore},
+		{"one pod, ReadWriteOncePod", claim("ReadWriteOncePod") + deployment("one", 1), CloudRunFilestore},
+		{"one pod, ReadWriteMany", claim("ReadWriteMany") + deployment("one", 1), CloudRunFilestore},
+		{"three pods, ReadWriteMany", claim("ReadWriteMany") + deployment("many", 3), CloudRunBucket},
+		{"two Deployments, ReadWriteMany", claim("ReadWriteMany") + deployment("a", 1) + deployment("b", 1), CloudRunBucket},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := PortableOf([]byte(tc.manifest), "check")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var v *PortableVolume
+			for _, o := range p.Objects {
+				if o.Volume != nil {
+					v = o.Volume
+				}
+			}
+			if got := v.CloudRunStorage(); got != tc.storage {
+				t.Errorf("Cloud Run storage %q, want %q", got, tc.storage)
+			}
+			f := p.Fit(platform.CloudRun)
+			if !f.Runs {
+				t.Fatalf("refused on Cloud Run: %v", f.Reasons)
+			}
+			notes := strings.Join(f.Notes, "\n")
+			want := map[string]string{CloudRunFilestore: "a Filestore share over NFS, never a Cloud Storage bucket", CloudRunBucket: "a Cloud Storage bucket mounted with Cloud Storage FUSE, which has no file locks"}[tc.storage]
+			if !strings.Contains(notes, want) {
+				t.Errorf("the notes do not say %q:\n%s", want, notes)
+			}
+		})
+	}
+}
+
+// On ECS a task that runs once reaches no Service by its name, so a
+// migration that calls one is refused there. A helm test hook that calls one
+// is not: only `helm test` runs it, on a cluster, and it is no rewrite.
+func TestOnlyJobsThatRunOffAClusterMustReachAService(t *testing.T) {
+	const app = `kind: Deployment
+apiVersion: apps/v1
+metadata: {name: api}
+spec:
+  selector: {matchLabels: {app: api}}
+  template:
+    metadata: {labels: {app: api}}
+    spec:
+      containers: [{name: api, image: x:1.0, ports: [{name: http, containerPort: 8080}]}]
+---
+kind: Service
+apiVersion: v1
+metadata: {name: api}
+spec: {selector: {app: api}, ports: [{name: http, port: 8080}]}
+`
+	job := func(hook string) string {
+		return `---
+kind: Job
+apiVersion: batch/v1
+metadata: {name: probe, annotations: {helm.sh/hook: ` + hook + `}}
+spec:
+  template:
+    spec:
+      restartPolicy: Never
+      containers: [{name: probe, image: x:1.0, env: [{name: API_URL, value: "http://api:8080"}]}]
+`
+	}
+	p, err := PortableOf([]byte(app+job("test")), "check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := p.Fit(platform.ECS); !f.Runs {
+		t.Errorf("a test hook keeps the chart off ECS: %v", f.Reasons)
+	}
+	if len(p.Rewrites) != 0 {
+		t.Errorf("a test hook's value is rewritten: %+v", p.Rewrites)
+	}
+	p, err = PortableOf([]byte(app+job("pre-install,pre-upgrade")), "check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := p.Fit(platform.ECS); f.Runs || !strings.Contains(strings.Join(f.Reasons, "\n"), "Job probe, container probe, env API_URL") {
+		t.Errorf("a migration that calls a Service by name runs on ECS: %v", f.Reasons)
 	}
 }

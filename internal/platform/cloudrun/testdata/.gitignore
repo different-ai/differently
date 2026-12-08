@@ -1,0 +1,3 @@
+# tofu init writes these when CI or make infra-validate checks the recipes.
+.terraform/
+.terraform.lock.hcl

@@ -2,6 +2,7 @@ package chart
 
 import (
 	"fmt"
+	"path"
 	"regexp"
 	"slices"
 	"sort"
@@ -167,10 +168,14 @@ type PortableContainer struct {
 	Probes  []string `json:"probes,omitempty"`
 	// Checks are the same probes, field by field, for a platform to map.
 	Checks []PortableProbe `json:"checks,omitempty"`
-	// CPU and Memory are the requests, as the chart writes them.
-	CPU    string          `json:"cpu,omitempty"`
-	Memory string          `json:"memory,omitempty"`
-	Mounts []PortableMount `json:"mounts,omitempty"`
+	// CPU and Memory are the requests, as the chart writes them, and
+	// CPULimit and MemoryLimit the limits: a platform that sizes an instance
+	// by what it may use reads the limit when there is one.
+	CPU         string          `json:"cpu,omitempty"`
+	Memory      string          `json:"memory,omitempty"`
+	CPULimit    string          `json:"cpuLimit,omitempty"`
+	MemoryLimit string          `json:"memoryLimit,omitempty"`
+	Mounts      []PortableMount `json:"mounts,omitempty"`
 }
 
 // PortableProbe is one probe of a container, with Kubernetes's defaults
@@ -303,6 +308,32 @@ type PortableVolume struct {
 	// Block says it is a block device, not a file system.
 	Block  bool     `json:"block,omitempty"`
 	UsedBy []string `json:"usedBy,omitempty"`
+	// Pods is how many pods mount it at once: each user's replicas, at its
+	// autoscaler's maximum, and one for a job.
+	Pods int `json:"pods,omitempty"`
+}
+
+// What a claim becomes on Cloud Run (docs/stacks/platforms.md). A claim
+// several pods share is ReadWriteMany, and becomes a Cloud Storage bucket
+// mounted with Cloud Storage FUSE. Every other claim, ReadWriteOnce or used
+// by one pod, is where something like SQLite keeps its files, and Cloud
+// Storage has no file locks and no partial writes: such a claim is a
+// Filestore share over NFS, and never a bucket.
+const (
+	CloudRunFilestore = "filestore"
+	CloudRunBucket    = "cloud storage"
+)
+
+// FilestoreLargest is the largest claim a Filestore basic HDD instance
+// holds, in bytes (63.9 TiB).
+const FilestoreLargest = 639 * (1 << 40) / 10
+
+// CloudRunStorage is what the claim becomes on Cloud Run.
+func (v *PortableVolume) CloudRunStorage() string {
+	if contains(v.AccessModes, "ReadWriteMany") && (len(v.UsedBy) > 1 || v.Pods > 1) {
+		return CloudRunBucket
+	}
+	return CloudRunFilestore
 }
 
 // Rewrite is one value that names a Service of the chart.
@@ -561,6 +592,7 @@ func (b *builder) object(o object) PortableObject {
 		po.Role = RoleVolume
 		v := &PortableVolume{AccessModes: asStrings(spec["accessModes"]), Size: asString(asMap(asMap(spec["resources"])["requests"])["storage"]),
 			Block: asString(spec["volumeMode"]) == "Block", UsedBy: b.claimUsers(o.Name)}
+		v.Pods = b.pods(v.UsedBy)
 		po.Volume, po.On = v, b.volumeFit(v)
 	case "ServiceAccount":
 		po.Role, po.On = RoleIdentity, runs()
@@ -717,7 +749,7 @@ func (b *builder) workload(w *workload) *PortableWorkload {
 	convert := func(cs []container) []PortableContainer {
 		var out []PortableContainer
 		for _, c := range cs {
-			pc := PortableContainer{Name: c.Name, Image: c.Image, Command: c.Command, Args: c.Args, Probes: c.Probes, CPU: c.CPU, Memory: c.Memory}
+			pc := PortableContainer{Name: c.Name, Image: c.Image, Command: c.Command, Args: c.Args, Probes: c.Probes, CPU: c.CPU, Memory: c.Memory, CPULimit: c.CPULimit, MemoryLimit: c.MemoryLimit}
 			for _, p := range c.Ports {
 				pc.Ports = append(pc.Ports, p.Port)
 				if p.Name != "" {
@@ -809,6 +841,7 @@ func (b *builder) workloadFit(w *workload) map[platform.Name]Fit {
 			refuse(fmt.Sprintf("mounts a %s volume, which Differently has no translation of", v.Kind))
 		}
 	}
+	b.secretFilesFit(w, refuse)
 	if len(w.Init) > 0 {
 		var names []string
 		for _, c := range w.Init {
@@ -830,6 +863,45 @@ func (b *builder) workloadFit(w *workload) map[platform.Name]Fit {
 		}
 	}
 	return on
+}
+
+// secretFilesFit refuses on Cloud Run the Secret files it cannot mount.
+// Cloud Run mounts each key of a Secret as a secret of its own, in a
+// directory that holds that file alone: so every key must be named (items
+// or subPath), each in a directory no other file or volume uses, and none
+// in the directories Cloud Run mounts nothing in.
+func (b *builder) secretFilesFit(w *workload, refuse func(string, ...platform.Name)) {
+	volumes := map[string]podVolume{}
+	for _, v := range w.PodVolumes {
+		volumes[v.Name] = v
+	}
+	for _, c := range w.all() {
+		dirs := map[string][]string{}
+		for _, m := range c.Mounts {
+			v := volumes[m.Volume]
+			if v.Kind != "secret" {
+				dirs[m.Path] = append(dirs[m.Path], "volume "+m.Volume)
+				continue
+			}
+			files := mountFiles(m, v.Items)
+			if len(files) == 0 {
+				refuse(fmt.Sprintf("container %s mounts every key of Secret %s in %s, and Cloud Run mounts each key on its own: name the keys it reads, with items or subPath", c.Name, v.Ref, m.Path), platform.CloudRun)
+				continue
+			}
+			for _, f := range files {
+				dir := path.Dir(f.Path)
+				if dir == "/" || slices.ContainsFunc([]string{"/dev", "/proc", "/sys"}, func(p string) bool { return dir == p || strings.HasPrefix(dir, p+"/") }) {
+					refuse(fmt.Sprintf("container %s mounts key %s of Secret %s at %s, and Cloud Run mounts no secret in %s", c.Name, f.Key, v.Ref, f.Path, dir), platform.CloudRun)
+				}
+				dirs[dir] = append(dirs[dir], fmt.Sprintf("key %s of Secret %s", f.Key, v.Ref))
+			}
+		}
+		for _, dir := range sortedKeys(dirs) {
+			if len(dirs[dir]) > 1 {
+				refuse(fmt.Sprintf("container %s puts %s in %s, and Cloud Run mounts one secret or volume in a directory", c.Name, strings.Join(dirs[dir], " and "), dir), platform.CloudRun)
+			}
+		}
+	}
 }
 
 // mountFiles are the files a Secret or ConfigMap volume puts in a
@@ -900,27 +972,25 @@ func (b *builder) dataFit(kind string, d *PortableData) map[platform.Name]Fit {
 
 // secretFilesNotYet are the container services that do not put a Secret
 // mounted as files in place yet. ECS writes the files into a task volume,
-// from the stack's secret, before the containers start; Container Apps
-// mounts them as a secret volume from the stack's vault.
+// from the stack's secret, before the containers start; Cloud Run mounts
+// each key as a secret volume of its own (secretFilesFit says where it
+// cannot); Container Apps mounts them as a secret volume from the stack's
+// vault.
 func secretFilesNotYet() []platform.Name {
 	var out []platform.Name
 	for _, n := range containerPlatforms() {
-		if n != platform.ECS && n != platform.ContainerApps {
+		if n != platform.ECS && n != platform.CloudRun && n != platform.ContainerApps {
 			out = append(out, n)
 		}
 	}
 	return out
 }
 
-func (b *builder) volumeFit(v *PortableVolume) map[platform.Name]Fit {
-	if v.Block {
-		return only("a block device (volumeMode: Block); a container service mounts file systems only")
-	}
-	if contains(v.AccessModes, "ReadWriteMany") {
-		return runs()
-	}
+// pods is how many pods the workloads run at once: each one's replicas, at
+// its autoscaler's maximum, or one.
+func (b *builder) pods(users []string) int {
 	pods := 0
-	for _, user := range v.UsedBy {
+	for _, user := range users {
 		w := b.ws[user]
 		switch {
 		case w == nil:
@@ -932,10 +1002,61 @@ func (b *builder) volumeFit(v *PortableVolume) map[platform.Name]Fit {
 			pods++
 		}
 	}
-	if len(v.UsedBy) > 1 || pods > 1 {
-		return only(fmt.Sprintf("is %s and used by %s; on a container service a volume is shared by every task, so it must be ReadWriteMany or used by one pod", strings.Join(v.AccessModes, ", "), strings.Join(v.UsedBy, ", ")))
+	return pods
+}
+
+func (b *builder) volumeFit(v *PortableVolume) map[platform.Name]Fit {
+	if v.Block {
+		return only("a block device (volumeMode: Block); a container service mounts file systems only")
 	}
-	return runs()
+	on := runs()
+	if !contains(v.AccessModes, "ReadWriteMany") && (len(v.UsedBy) > 1 || v.Pods > 1) {
+		on = only(fmt.Sprintf("is %s and used by %s; on a container service a volume is shared by every task, so it must be ReadWriteMany or used by one pod", strings.Join(v.AccessModes, ", "), strings.Join(v.UsedBy, ", ")))
+	}
+	if on[platform.CloudRun].Runs && v.CloudRunStorage() == CloudRunFilestore {
+		if size, ok := Quantity(v.Size); ok && size > FilestoreLargest {
+			on[platform.CloudRun] = Fit{Why: fmt.Sprintf("asks for %s, and on Cloud Run a claim one pod writes is a Filestore share, which holds at most 63.9 TiB", v.Size)}
+		}
+	}
+	return on
+}
+
+// cloudRunNotes say what each claim becomes on Cloud Run, and where each
+// Secret file hides what the image has.
+func (b *builder) cloudRunNotes() []string {
+	var notes []string
+	for _, o := range b.p.Objects {
+		if o.Workload == nil || !o.On[platform.CloudRun].Runs {
+			continue
+		}
+		for _, c := range o.Workload.Containers {
+			for _, m := range c.Mounts {
+				if !strings.HasPrefix(m.Source, "Secret ") {
+					continue
+				}
+				for _, f := range m.Files {
+					notes = append(notes, fmt.Sprintf("%s, container %s: key %s of %s is the file %s; on Cloud Run %s holds that file alone, and what the image has there is hidden", o, c.Name, f.Key, m.Source, f.Path, path.Dir(f.Path)))
+				}
+			}
+		}
+	}
+	for _, o := range b.p.Objects {
+		v := o.Volume
+		if v == nil || !o.On[platform.CloudRun].Runs {
+			continue
+		}
+		modes := strings.Join(v.AccessModes, ", ")
+		if modes == "" {
+			modes = "no access mode"
+		}
+		switch v.CloudRunStorage() {
+		case CloudRunBucket:
+			notes = append(notes, fmt.Sprintf("%s: %s and shared by %s, so on Cloud Run it is a Cloud Storage bucket mounted with Cloud Storage FUSE, which has no file locks: nothing like SQLite may keep its files there", o, modes, strings.Join(v.UsedBy, ", ")))
+		default:
+			notes = append(notes, fmt.Sprintf("%s: %s, used by one pod, so on Cloud Run it is a Filestore share over NFS, never a Cloud Storage bucket; Filestore's smallest instance holds 1 TiB, and the old and new revisions both mount it while an update moves traffic", o, modes))
+		}
+	}
+	return notes
 }
 
 // readAutoscale reads a HorizontalPodAutoscaler of autoscaling/v1 or v2
@@ -1110,10 +1231,14 @@ func (b *builder) rewrite(value, service string, services map[string]bool) strin
 }
 
 // values are every value of the chart a Service's address may be in, with
-// where each is.
+// where each is. A helm test hook's are left out: only `helm test` runs it,
+// on a cluster, so no container service has to reach a Service from it.
 func (b *builder) values() [][2]string {
 	var out [][2]string
 	for _, o := range b.objects {
+		if hasHook(o.Annotations["helm.sh/hook"], "test") {
+			continue
+		}
 		switch o.Kind {
 		case "ConfigMap":
 			data := asMap(o.raw["data"])
@@ -1179,7 +1304,8 @@ func (b *builder) fits() {
 				}
 			}
 		}
-		if n == platform.ECS {
+		switch n {
+		case platform.ECS:
 			f.Notes = b.ecsNotes()
 			// Service Connect gives names to ECS services only: a task run
 			// once, as the migration or a schedule is, has no name to call.
@@ -1188,6 +1314,8 @@ func (b *builder) fits() {
 					f.Reasons = append(f.Reasons, fmt.Sprintf("%s: %q calls Service %s, and on ECS a task that runs once reaches no service by its name: Service Connect names reach only from services. Call its public address, or keep the stack on a cluster", r.Where, r.Value, r.Service))
 				}
 			}
+		case platform.CloudRun:
+			f.Notes = b.cloudRunNotes()
 		}
 		if n != platform.Cluster {
 			f.Notes = append(f.Notes, b.notes...)

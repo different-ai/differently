@@ -4,7 +4,7 @@ For the published OpenWork EE **0.18.75**, use the [local Den walkthrough and ac
 
 ## Compatibility of the full-stack example
 
-The [full-stack description](stack.yaml) below describes an OpenWork development checkout at `cf47f55`. Its Workbot `computers` part needs a matching chart and runner build. Chart 0.18.75 rejects `config.features.workbotDifferently` during Helm schema validation. Use the release-specific walkthrough above for a working 0.18.75 install. The full-stack example records the intended cloud and runner configuration.
+The [full-stack description](stack.yaml) below was written against an OpenWork checkout at `cf47f55`, and [differently.yaml](differently.yaml) deploys openwork-ee **0.18.76**, the first release that contains it. Its Workbot `computers` part needs 0.18.76 or later: chart 0.18.75 rejects `config.features.workbotDifferently` during Helm schema validation and has no `headlessRunner.differently` settings. For 0.18.75, use the release-specific walkthrough above. The full-stack example records the intended cloud and runner configuration.
 
 ## The development configuration in one file
 
@@ -208,9 +208,9 @@ first.
 7. **The check passed on a checkout.** There the chart says version `0.2.0`
    and the application version is the placeholder `0.1.0`; the published
    chart carries OpenWork's release version in both. The checkout is 57
-   commits after `0.18.75`, the newest release and the one the examples
-   pin, so no published chart is exactly what was checked, and none was
-   pulled.
+   commits after `0.18.75`, the newest release then, so no published chart
+   was exactly what was checked, and none was pulled. The full-stack example
+   now pins `0.18.76`, the first release that contains the checkout.
 
 ### What the check could not see
 

@@ -22,6 +22,20 @@ type Renderer func(ctx context.Context, dir string, values map[string]any) ([]by
 // Helm renders with the helm on PATH. The values it is given are the check's
 // own made-up ones, never a real secret.
 func Helm(ctx context.Context, dir string, values map[string]any) ([]byte, error) {
+	return helmTemplate(ctx, dir, values, releaseName, releaseName)
+}
+
+// HelmAs renders as Helm installs the release in namespace, for a platform
+// that runs what the chart renders without Helm. values may hold what the
+// stack is given; they reach helm in a file only the user can read, which
+// is removed when it returns.
+func HelmAs(release, namespace string) Renderer {
+	return func(ctx context.Context, dir string, values map[string]any) ([]byte, error) {
+		return helmTemplate(ctx, dir, values, release, namespace)
+	}
+}
+
+func helmTemplate(ctx context.Context, dir string, values map[string]any, release, namespace string) ([]byte, error) {
 	b, err := yaml.Marshal(values)
 	if err != nil {
 		return nil, err
@@ -39,7 +53,7 @@ func Helm(ctx context.Context, dir string, values map[string]any) ([]byte, error
 		return nil, err
 	}
 	var out, errOut bytes.Buffer
-	cmd := exec.CommandContext(ctx, "helm", "template", releaseName, dir, "--namespace", releaseName, "--values", f.Name())
+	cmd := exec.CommandContext(ctx, "helm", "template", release, dir, "--namespace", namespace, "--values", f.Name())
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	if err := cmd.Run(); err != nil {
 		if msg := strings.TrimSpace(errOut.String()); msg != "" {

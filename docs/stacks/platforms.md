@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Status | **A design; its foundation is built, and ECS and Container Apps are built and turned on.** Written on 2026-12-07 to settle how an application deployed from its chart runs without Kubernetes. Built: `runsOn` and the rules, `runs on:` in `diff`, where a chart can run in `chart check`, the container services in `discover`, and the platform every stack's diff, apply and update now go through, with the cluster, ECS and Container Apps turned on. ECS on Fargate is tested against fakes and has not run on an AWS account ([what ECS settled](#settled-by-ecs)); Container Apps is tested against fakes and has not run on Azure ([what Container Apps settled](#settled-by-container-apps)). A stack runs on ECS when its target is on AWS and has no cluster, on Container Apps when its target is on Azure and has no cluster, or where its `runsOn` says; every other stack runs on a cluster. [The status table](#status) is kept current as the rest merges; [what the foundation settled](#settled-by-the-foundation) records where it differs from what follows. |
-| Checked on | Nothing on a cloud. The Terraform ECS and Container Apps write passes `validate` with OpenTofu and Terraform; their rollouts ran against fake AWS and Azure CLIs and a fake OpenTofu. The translations below come from each cloud's documentation and from OpenWork's own modules for ECS, Cloud Run and Container Apps (its `dev` branch, read on 2026-12-07). |
+| Status | **A design; its foundation is built, and ECS, Cloud Run and Container Apps are built and turned on.** Written on 2026-12-07 to settle how an application deployed from its chart runs without Kubernetes. Built: `runsOn` and the rules, `runs on:` in `diff`, where a chart can run in `chart check`, the container services in `discover`, and the platform every stack's diff, apply and update now go through, with the cluster, ECS, Cloud Run and Container Apps turned on. ECS on Fargate is tested against fakes and has not run on an AWS account ([what ECS settled](#settled-by-ecs)); Cloud Run is tested against fakes and has not run on Google Cloud ([Cloud Run](deploy.md#on-cloud-run)); Container Apps is tested against fakes and has not run on Azure ([what Container Apps settled](#settled-by-container-apps)). A stack runs on ECS when its target is on AWS and has no cluster, on Cloud Run when its target is on Google Cloud and has no cluster, on Container Apps when its target is on Azure and has no cluster, or where its `runsOn` says; every other stack runs on a cluster. [The status table](#status) is kept current as the rest merges; [what the foundation settled](#settled-by-the-foundation) records where it differs from what follows. |
+| Checked on | Nothing on a cloud. The Terraform ECS, Cloud Run and Container Apps write passes `validate` with OpenTofu and Terraform; their rollouts ran against fake AWS, Google Cloud and Azure CLIs and a fake OpenTofu. The translations below come from each cloud's documentation and from OpenWork's own modules for ECS, Cloud Run and Container Apps (its `dev` branch, read on 2026-12-07). |
 
 Until now a stack ran on a Kubernetes cluster, and only there. That made
 one chart the whole description of an application, but it also meant a
@@ -119,7 +119,7 @@ Job, a ConfigMap, the stack's Secret and one PersistentVolumeClaim.
 | CPU and memory requests | The task size, rounded up to a Fargate size | The service's CPU and memory | The app's CPU and memory, rounded up to an allowed pair |
 | `replicas` | The service's desired count | Minimum instances | Minimum replicas |
 | HorizontalPodAutoscaler on a Deployment, following the CPU | Application Auto Scaling on the service: the minimum, the maximum, and target tracking on CPU | Minimum and maximum instances | Minimum and maximum replicas, and a CPU scale rule |
-| One PersistentVolumeClaim, ReadWriteMany or used by one pod | EFS | Cloud Storage through its volume mount, or Filestore over NFS | Azure Files |
+| One PersistentVolumeClaim, ReadWriteMany or used by one pod | EFS | Filestore over NFS when one pod writes it, whatever its access mode, with daily backups kept `storage.backupDays` (7 by default); a Cloud Storage bucket through its volume mount only when it is ReadWriteMany and several pods share it, because a bucket has no file locks | Azure Files |
 | Image pull Secret | Registry credentials in Secrets Manager | An Artifact Registry remote repository in front of the registry | Registry credentials on the app |
 | The application's service account (`serviceAccount.value`) | The task role: the stack identity | The services' runtime service account: the stack identity | A user-assigned managed identity on the apps: the stack identity |
 
@@ -256,12 +256,10 @@ A container service gets the same file from the same chart:
 - Each platform mounts it by its own means. Container Apps mounts the keys
   as a secret volume on the app, each from the stack's vault at the path the
   chart gives ([settled by Container Apps](#settled-by-container-apps)).
-  Fargate mounts no secret as a file, so ECS writes it into a task volume
-  before the application's container starts
-  ([settled by ECS](#settled-by-ecs)). Cloud Run can mount a secret as a
-  file, and its pull request says how it does it. Until then the portable
-  form refuses a Secret mounted as files on Cloud Run, and such a chart
-  does not run there.
+  Cloud Run mounts each named key as a secret volume in the file's
+  directory. Fargate mounts no secret as a file, so ECS writes it into a
+  task volume before the application's container starts
+  ([settled by ECS](#settled-by-ecs)).
 
 ## The stack identity
 
@@ -342,7 +340,9 @@ on a cluster. The certificate is the cloud's managed one: ACM on AWS, a
 Google-managed certificate, a Container Apps managed certificate. Each needs
 the name to point at the load balancer or the app, and some need a
 validation record first. Differently does not create DNS records: it
-prints the records to create and waits for the certificate.
+prints the records to create. On Cloud Run `apply` does not wait for the
+certificate, which Google issues once the records point at the load
+balancer.
 
 On Container Apps each Ingress host is a custom domain on the app the
 Ingress routes to, with a free managed certificate
@@ -535,8 +535,8 @@ above:
   updates (a version range or `updates`), whose record and runner are in
   the cluster. Naming a container service for such a stack is refused with
   that reason, never deployed without it. The rules read a chart only when
-  the target's container service is built, so no chart is read for the
-  choice today.
+  the target's container service is built: on Google Cloud, now that Cloud
+  Run is.
 - **A `runsOn` that names a platform not built yet is refused by `diff` and
   `apply`, not by the loader.** The loader checks the name and that a
   container service is the target's cloud's, at the file and line; a later
@@ -547,10 +547,10 @@ above:
 - **A ServiceAccount** the pods run as becomes the platform's identity for
   them; it does not keep a chart on a cluster.
 - **A Secret read as files** runs on ECS, which writes the files before the
-  containers start ([settled by ECS](#settled-by-ecs)), and on Container
-  Apps, as a secret volume. Cloud Run refuses it until it mounts it. A
-  ConfigMap read as files
-  is refused on every container service.
+  containers start ([settled by ECS](#settled-by-ecs)), on Container Apps,
+  as a secret volume, and on Cloud Run when each key it mounts is named and
+  has a directory of its own. A ConfigMap read as files is refused on every
+  container service.
 - **An init container** keeps a chart off Cloud Run only: ECS orders
   containers with dependencies and Container Apps runs init containers.
   More than one container in a pod that listens on a port keeps it off
@@ -582,6 +582,18 @@ above:
   generated in them. What only a cluster has, the IngressClass, the image
   pull Secret as a Kubernetes Secret and the Helm release, stays in the
   cluster's own Diff.
+- **Cloud Run sizes an instance from the limits**, or from the requests
+  when the chart gives no limits, because a limit is what a container may
+  use. It refuses an HTTPS probe, which Cloud Run cannot send, and notes a
+  TCP liveness probe and an autoscaler's CPU target other than 60%, which
+  it cannot carry over.
+- **Cloud Run puts a claim one pod writes on Filestore**, whatever its
+  access mode, because a bucket has no file locks; only a ReadWriteMany
+  claim several pods share is a bucket. Filestore is backed up daily by
+  Backup and DR, kept `storage.backupDays` days (7 by default).
+- **Removing a stack from Cloud Run keeps its secrets and its backup
+  vault**, as a cluster keeps a stack's Secrets: the recipe says so with
+  OpenTofu's `removed` blocks.
 - **The local console chooses where a stack runs from the whole file**, as
   `diff` does, so rule 3 there sees the target's other stacks, and it plans
   the stack's needs for that platform: on a container service a trial
@@ -902,7 +914,7 @@ Building the Container Apps platform settled these:
 | The platform interface, the chart's portable form, `runsOn`, `chart check` per platform, `discover` | Foundation | Built: the cluster is the only platform; a fake one stands in for the container services in tests and practice mode. Checked in the tests, with the real Helm and fake clusters and clouds, and with `make stacks-check` on kind on 2026-12-07, where diff and apply ran through the cluster platform |
 | A target without a cluster: rule 3 sees a cluster, `cloud apply` gives the network alone and never removes a cluster, the network's fields per placement, existing pieces | Targets without a cluster | Built. Checked in the tests with fake cloud CLIs, a fake Terraform tool and fake container services; not run on any cloud |
 | ECS on Fargate | ECS | Built and turned on: rule 4 chooses it for an AWS target with no cluster, and `runsOn: ecs` moves a stack there. Checked with goldens that pass `validate` with OpenTofu and Terraform, and with a fake AWS CLI and OpenTofu for the rollout order, a failed migration, the secret, the circuit breaker, autoscaling, the backup, health, rollback and remove ([what ECS settled](#settled-by-ecs)). Not run on any AWS account |
-| Cloud Run | Cloud Run | Not built |
+| Cloud Run | Cloud Run | Built: `runsOn: cloud-run`, and rule 4 on a Google Cloud target with no cluster ([how-to](deploy.md#on-cloud-run)). Checked with golden recipes that `make infra-validate` validates with OpenTofu and Terraform, and with a fake `gcloud` and OpenTofu. Not run on Google Cloud. Images run by digest; a Secret's named keys mount as files; every service and job runs as the stack identity |
 | Container Apps | Container Apps | Built and turned on: rule 4 chooses it for an Azure target with no cluster, and `runsOn: container-apps` moves a stack there. Built against fakes: the platform, its recipe and its environment, on Differently's environment or one the target names, and a host's paths to several apps through a route configuration; checked with a fake `az` and `tofu`, the real Helm, and `validate` with OpenTofu and Terraform ([settled](#settled-by-container-apps)). Not run on Azure |
 | Needs on a container service's network, trials on managed tiers | Target network | Built: the needs join the target's recorded network with a cluster or without, ECS's tasks get the stack's own security group, an Azure MySQL server takes the delegated subnet, a trial on a container service is managed at the smallest tier and `provider: container` is refused there, and the sandboxes need names its pools. Checked in the tests with fake cloud CLIs, a fake Terraform tool and fake container services, and the needs' files with `validate`; no platform attaches the security group yet, and nothing ran on a cloud |
 | A bucket on Google Cloud, S3 credentials on every cloud, one stack identity | Buckets | Built against fakes, on a cluster: a Cloud Storage bucket granted to the stack identity, reached over S3 with its HMAC key, as Amazon S3 is with an IAM user's key; the stack identity is federated to the application's service account on EKS and GKE ([a bucket](deploy.md#a-bucket)) |
