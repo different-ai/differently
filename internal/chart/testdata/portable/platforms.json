@@ -513,24 +513,28 @@
           {
             "host": "web.check.example.com",
             "path": "/",
+            "pathType": "Prefix",
             "service": "check-web",
             "port": "http"
           },
           {
             "host": "chat.check.example.com",
             "path": "/",
+            "pathType": "Prefix",
             "service": "check-web",
             "port": "http"
           },
           {
             "host": "api.check.example.com",
             "path": "/v1/stream",
+            "pathType": "Prefix",
             "service": "check-api",
             "port": "http"
           },
           {
             "host": "api.check.example.com",
             "path": "/",
+            "pathType": "Prefix",
             "service": "check-api",
             "port": "http"
           }
@@ -561,6 +565,7 @@
           {
             "host": "models.check.example.com",
             "path": "/",
+            "pathType": "Prefix",
             "service": "check-router",
             "port": "http"
           }

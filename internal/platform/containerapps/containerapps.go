@@ -45,8 +45,14 @@ const (
 	appsAPI         = "Microsoft.App/containerApps@2025-01-01"
 	jobsAPI         = "Microsoft.App/jobs@2025-01-01"
 	certificatesAPI = "Microsoft.App/managedEnvironments/managedCertificates@2025-01-01"
-	storageAPI      = "Microsoft.Storage/storageAccounts@2023-05-01"
-	workspaceAPI    = "Microsoft.OperationalInsights/workspaces@2023-09-01"
+	// routesAPI is rule-based routing's, generally available since November
+	// 2025: the newest stable version, which azapi 2.14 knows.
+	routesAPI = "Microsoft.App/managedEnvironments/httpRouteConfigs@" + RoutesAPIVersion
+	// RoutesAPIVersion is the version Rollback reads and writes a route
+	// configuration with.
+	RoutesAPIVersion = "2026-07-01"
+	storageAPI       = "Microsoft.Storage/storageAccounts@2023-05-01"
+	workspaceAPI     = "Microsoft.OperationalInsights/workspaces@2023-09-01"
 	// EnvironmentStorageAPI is the API version Differently writes the
 	// volume's mount on the environment with, outside Terraform, because
 	// it carries the storage account's key.
@@ -57,7 +63,7 @@ const (
 const (
 	toolFloor       = "1.11.1"
 	azurermProvider = "~> 4.55"
-	azapiProvider   = "~> 2.12"
+	azapiProvider   = "~> 2.14"
 	timeProvider    = "~> 0.11"
 )
 
@@ -237,16 +243,48 @@ type Volume struct {
 	BackupDays int
 }
 
-// Route is one public host: the app it reaches and the DNS records it
+// Route is one public host: the app it reaches, or the route
+// configuration that sends its paths to their apps, and the DNS records it
 // needs.
 type Route struct {
 	Host string
-	App  string
+	// App takes every path of the host, "" when Config sends them.
+	App string
+	// Config is the route configuration (Container Apps' rule-based
+	// routing) that sends the host's paths to their apps, "" when App
+	// takes the host whole.
+	Config string
+	// Paths are what Config sends where, most specific first.
+	Paths []RoutePath
 	// Apex says the host is a domain's own name, which takes an A record
 	// to the environment instead of a CNAME to the app.
 	Apex bool
 	// Ready and Bound are the host's state as the spec gave it.
 	Ready, Bound bool
+}
+
+// RoutePath is one rule of a route configuration.
+type RoutePath struct {
+	// Path is matched by path segment, as Kubernetes matches a Prefix, or
+	// whole with Exact; "/" without Exact is every path.
+	Path  string
+	Exact bool
+	App   string
+}
+
+// ARecord says the host's DNS record is an A record to the environment's
+// address: a domain's own name, or a host a route configuration takes.
+func (r Route) ARecord() bool { return r.Apex || r.Config != "" }
+
+// RouteConfigs are the names of the recipe's route configurations.
+func (r *Recipe) RouteConfigs() []string {
+	var out []string
+	for _, route := range r.Routes {
+		if route.Config != "" {
+			out = append(out, route.Config)
+		}
+	}
+	return out
 }
 
 // stack's objects, read from the portable form.
@@ -263,6 +301,39 @@ type stack struct {
 	notes       []string
 	// used are the Key Vault secrets some app or job reads.
 	used map[string]VaultSecret
+	// hosts are the public hosts and their Ingress rules.
+	hosts map[string]*hostRoute
+}
+
+// hostRoute is one public host and the rules the Ingresses give it.
+type hostRoute struct {
+	host  string
+	rules []hostRule
+}
+
+// hostRule is one Ingress rule of a host, as a route configuration
+// matches it.
+type hostRule struct {
+	ingress string
+	path    string
+	exact   bool
+	svc     *service
+}
+
+// app is the one app that takes every path of the host, nil when its
+// paths go to more than one, or not every path goes anywhere.
+func (h *hostRoute) app() *deployment {
+	var whole bool
+	for _, r := range h.rules {
+		if r.svc.to != h.rules[0].svc.to {
+			return nil
+		}
+		whole = whole || (r.path == "/" && !r.exact)
+	}
+	if !whole {
+		return nil
+	}
+	return h.rules[0].svc.to
 }
 
 type service struct {
@@ -406,52 +477,98 @@ func (st *stack) read() {
 	st.routes()
 }
 
-// routes reads the Ingresses: which Services are public, and which host
-// reaches which. Container Apps sends every path of a host to one app, so
-// a host's paths may all go to one Service, its / among them; a host
-// routed to two Services, or whose / the chart does not route, is
-// refused rather than sent whole to one app.
+// routes reads the Ingresses: which Services are public, and which paths
+// of which host reach them. A host whose every path goes to one app is
+// that app's custom domain; any other becomes a route configuration, whose
+// rules Container Apps tries in order, so the most specific comes first.
 func (st *stack) routes() {
-	byHost := map[string]*service{}
-	rooted := map[string]bool{}
-	firstPath := map[string]string{}
-	var hosts []string
+	st.hosts = map[string]*hostRoute{}
 	for _, o := range st.p.Objects {
 		if o.Role != chart.RoleIngress || o.Route == nil {
 			continue
 		}
-		for _, path := range o.Route.Paths {
-			svc := st.services[strings.ToLower(path.Service)]
+		for _, p := range o.Route.Paths {
+			svc := st.services[strings.ToLower(p.Service)]
 			if svc == nil || svc.to == nil {
 				continue // refused above, or by the chart's fit
 			}
-			if path.Host == "" {
-				st.refuse("Ingress %s routes requests for any host to Service %s; on Container Apps each public address is a host the stack names", o.Name, path.Service)
+			if p.Host == "" {
+				st.refuse("Ingress %s routes requests for any host to Service %s; on Container Apps each public address is a host the stack names", o.Name, p.Service)
 				continue
 			}
-			was, ok := byHost[path.Host]
-			if ok && was != svc {
-				st.refuse("host %s is routed to Services %s and %s, and Container Apps sends a host to one app", path.Host, was.name, svc.name)
+			match, exact, why := ingressMatch(p)
+			if why != "" {
+				st.refuse("Ingress %s routes %s%s to Service %s, and %s", o.Name, p.Host, p.Path, p.Service, why)
 				continue
 			}
-			if !ok {
-				byHost[path.Host] = svc
-				firstPath[path.Host] = o.Name + " routes only " + path.Host + path.Path + " to Service " + path.Service
-				hosts = append(hosts, path.Host)
+			h := st.hosts[p.Host]
+			if h == nil {
+				h = &hostRoute{host: p.Host}
+				st.hosts[p.Host] = h
 			}
-			if p := strings.TrimRight(path.Path, "*"); p == "" || p == "/" {
-				rooted[path.Host] = true
+			same := false
+			for _, r := range h.rules {
+				if r.path == match && r.exact == exact {
+					same = true
+					if r.svc != svc {
+						st.refuse("Ingresses %s and %s route %s%s to Services %s and %s, and which one wins is left to each Ingress controller", r.ingress, o.Name, p.Host, p.Path, r.svc.name, svc.name)
+					}
+				}
 			}
+			if same {
+				continue
+			}
+			h.rules = append(h.rules, hostRule{ingress: o.Name, path: match, exact: exact, svc: svc})
+			svc.public, svc.to.public = true, true
 		}
 	}
-	for _, host := range hosts {
-		svc := byHost[host]
-		if !rooted[host] {
-			st.refuse("Ingress %s, and Container Apps sends every path of a host to one app; route the host's / to it", firstPath[host])
-			continue
-		}
-		svc.public, svc.to.public = true, true
+	for _, h := range st.hosts {
+		// Kubernetes takes the longest match, and an exact one before a
+		// prefix of the same length; Container Apps takes the first.
+		sort.SliceStable(h.rules, func(i, j int) bool {
+			a, b := h.rules[i], h.rules[j]
+			if len(a.path) != len(b.path) {
+				return len(a.path) > len(b.path)
+			}
+			return a.exact && !b.exact
+		})
 	}
+}
+
+// patternChars mark a path that is a pattern, which a route configuration
+// does not match.
+const patternChars = "*?[]()^$|{}+\\ "
+
+// ingressMatch is what a route configuration matches for an Ingress rule:
+// a Prefix by path segment, an Exact path whole, and "/" for every path.
+// An ImplementationSpecific path other than "/" is refused: each Ingress
+// controller reads it its own way.
+func ingressMatch(p chart.PortablePath) (path string, exact bool, why string) {
+	switch p.Path {
+	case "", "/", "/*":
+		return "/", p.PathType == "Exact" && p.Path != "/*", ""
+	}
+	if !strings.HasPrefix(p.Path, "/") || strings.ContainsAny(p.Path, patternChars) {
+		return "", false, "a route configuration matches a path, not a pattern"
+	}
+	switch p.PathType {
+	case "Exact":
+		return p.Path, true, ""
+	case "Prefix":
+		// Kubernetes ignores a Prefix's trailing slash.
+		if trimmed := strings.TrimRight(p.Path, "/"); trimmed != "" {
+			return trimmed, false, ""
+		}
+		return "/", false, ""
+	}
+	return "", false, fmt.Sprintf("its pathType, %s, is read by each Ingress controller its own way; say Prefix or Exact", orWord(p.PathType, "not given"))
+}
+
+func orWord(s, otherwise string) string {
+	if s == "" {
+		return otherwise
+	}
+	return s
 }
 
 func (st *stack) sortedDeployments() []*deployment {
@@ -531,6 +648,8 @@ func (st *stack) write(r *Recipe) string {
 		st.writeApp(w, r, d)
 	}
 	st.writeJobs(w, r)
+	r.Routes = st.routeList()
+	st.writeRouteConfigs(w, r)
 	st.writeDomains(w, r)
 	st.writeOutputs(w, r)
 	return w.String()
@@ -1183,59 +1302,120 @@ func (st *stack) writeJobs(w *hcl, r *Recipe) {
 func (st *stack) customDomains(d *deployment) []obj {
 	var out []obj
 	for _, route := range st.routeList() {
-		if route.App != d.app || !route.Ready {
-			continue
-		}
-		if route.Bound {
-			out = append(out, obj{{"name", route.Host}, {"bindingType", "SniEnabled"}, {"certificateId", expr(certificateAddress(route.Host) + ".id")}})
-		} else {
-			out = append(out, obj{{"name", route.Host}, {"bindingType", "Disabled"}})
+		if route.App == d.app && route.Ready {
+			out = append(out, domainBinding(route))
 		}
 	}
 	return out
+}
+
+// domainBinding is a host as an app or a route configuration takes it:
+// without a certificate until the managed one exists, then bound to it.
+func domainBinding(route Route) obj {
+	if route.Bound {
+		return obj{{"name", route.Host}, {"bindingType", "SniEnabled"}, {"certificateId", expr(certificateAddress(route.Host) + ".id")}}
+	}
+	return obj{{"name", route.Host}, {"bindingType", "Disabled"}}
 }
 
 func certificateAddress(host string) string {
 	return "azapi_resource.certificate_" + strings.ReplaceAll(host, ".", "_")
 }
 
-// routeList is every public host and its app, sorted.
+func routesAddress(host string) string {
+	return "azapi_resource.routes_" + strings.ReplaceAll(host, ".", "_")
+}
+
+// routeList is every public host and what takes it, sorted.
 func (st *stack) routeList() []Route {
 	state := map[string]Host{}
 	for _, h := range st.s.Hosts {
 		state[h.Name] = h
 	}
-	seen := map[string]bool{}
 	var out []Route
-	for _, o := range st.p.Objects {
-		if o.Role != chart.RoleIngress || o.Route == nil {
-			continue
-		}
-		for _, path := range o.Route.Paths {
-			svc := st.services[strings.ToLower(path.Service)]
-			if path.Host == "" || svc == nil || svc.to == nil || seen[path.Host] {
-				continue
+	for _, name := range sortedKeys(st.hosts) {
+		h := st.hosts[name]
+		state := state[name]
+		route := Route{Host: name, Apex: strings.Count(name, ".") == 1, Ready: state.Ready, Bound: state.Ready && state.Bound}
+		if d := h.app(); d != nil {
+			route.App = d.app
+		} else {
+			route.Config = RouteConfigName(st.s.Stack, name)
+			for _, r := range h.rules {
+				route.Paths = append(route.Paths, RoutePath{Path: r.path, Exact: r.exact, App: r.svc.to.app})
 			}
-			seen[path.Host] = true
-			h := state[path.Host]
-			out = append(out, Route{Host: path.Host, App: svc.to.app, Apex: strings.Count(path.Host, ".") == 1, Ready: h.Ready, Bound: h.Ready && h.Bound})
 		}
+		out = append(out, route)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Host < out[j].Host })
 	return out
 }
 
+// writeRouteConfigs writes a route configuration for each host whose
+// paths go to more than one app: its rules in order, each to the app that
+// runs the Service, and the host once its DNS records are there. While a
+// new revision starts, a rule sends to the revision serving, as the app's
+// own traffic does.
+func (st *stack) writeRouteConfigs(w *hcl, r *Recipe) {
+	addresses := map[string]string{}
+	for _, a := range r.Apps {
+		addresses[a.Name] = a.Address
+	}
+	for _, route := range r.Routes {
+		if route.Config == "" {
+			continue
+		}
+		var rules []obj
+		for _, p := range route.Paths {
+			match := obj{{"pathSeparatedPrefix", p.Path}}
+			switch {
+			case p.Exact:
+				match = obj{{"path", p.Path}}
+			case p.Path == "/":
+				match = obj{{"prefix", "/"}}
+			}
+			match = match.with("caseSensitive", true)
+			target := obj{{"containerApp", expr(addresses[p.App] + ".name")}}
+			if rev := st.s.Hold[p.App]; rev != "" {
+				target = target.with("revision", rev)
+			}
+			what := p.Path
+			if p.Exact {
+				what += " exactly"
+			} else if p.Path != "/" {
+				what += " and below"
+			} else {
+				what = "every other path"
+			}
+			rules = append(rules, obj{{"description", fmt.Sprintf("%s: %s to app %s", route.Host, what, p.App)}, {"routes", []obj{{{"match", match}}}}, {"targets", []obj{target}}})
+		}
+		domains := []obj{}
+		if route.Ready {
+			domains = append(domains, domainBinding(route))
+		}
+		w.comment("Host %s: its paths go to their apps, the first rule that matches winning.", route.Host)
+		w.open(`resource "azapi_resource" "` + strings.TrimPrefix(routesAddress(route.Host), "azapi_resource.") + `"`)
+		w.attr("type", routesAPI)
+		w.attr("name", route.Config)
+		w.attr("parent_id", expr("data.azurerm_container_app_environment.stack.id"))
+		w.attr("body", obj{{"properties", obj{{"customDomains", domains}, {"rules", rules}}}})
+		w.close()
+		w.blank()
+	}
+}
+
 func (st *stack) writeDomains(w *hcl, r *Recipe) {
-	r.Routes = st.routeList()
 	for _, route := range r.Routes {
 		if !route.Ready {
 			continue
 		}
-		validation := "CNAME"
-		if route.Apex {
+		validation, on, after := "CNAME", "app "+route.App, "azapi_resource.app_"+route.App
+		if route.ARecord() {
 			validation = "HTTP"
 		}
-		w.comment("The managed certificate for %s, on app %s.", route.Host, route.App)
+		if route.Config != "" {
+			on, after = "route configuration "+route.Config, routesAddress(route.Host)
+		}
+		w.comment("The managed certificate for %s, on %s.", route.Host, on)
 		w.open(`resource "azapi_resource" "` + strings.TrimPrefix(certificateAddress(route.Host), "azapi_resource.") + `"`)
 		w.attr("type", certificatesAPI)
 		w.attr("name", fit("cert-"+route.Host, 60))
@@ -1244,8 +1424,8 @@ func (st *stack) writeDomains(w *hcl, r *Recipe) {
 		w.attr("tags", expr("local.tags"))
 		w.attr("body", obj{{"properties", obj{{"subjectName", route.Host}, {"domainControlValidation", validation}}}})
 		if !route.Bound {
-			w.comment("Azure issues it only for a host already added to an app.")
-			w.attr("depends_on", []expr{expr("azapi_resource.app_" + route.App)})
+			w.comment("Azure issues it only for a host already added to %s.", on)
+			w.attr("depends_on", []expr{expr(after)})
 		}
 		w.close()
 		w.blank()
@@ -1272,6 +1452,7 @@ func (st *stack) writeOutputs(w *hcl, r *Recipe) {
 	w.raw(w.indent() + "  id             = data.azurerm_container_app_environment.stack.id\n")
 	w.raw(w.indent() + "  default_domain = data.azurerm_container_app_environment.stack.default_domain\n")
 	w.raw(w.indent() + "  static_ip      = data.azurerm_container_app_environment.stack.static_ip_address\n")
+	w.raw(w.indent() + "  verification   = data.azurerm_container_app_environment.stack.custom_domain_verification_id\n")
 	w.raw(w.indent() + "}\n")
 	w.close()
 	w.blank()
@@ -1293,9 +1474,15 @@ func (st *stack) writeOutputs(w *hcl, r *Recipe) {
 		w.attr("value", obj{})
 	} else {
 		w.raw(w.indent() + "value = {\n")
+		width := 0
 		for _, route := range r.Routes {
 			if route.Ready {
-				w.raw(fmt.Sprintf("%s  %s = %s.id\n", w.indent(), quote(route.Host), certificateAddress(route.Host)))
+				width = max(width, len(quote(route.Host)))
+			}
+		}
+		for _, route := range r.Routes {
+			if route.Ready {
+				w.raw(fmt.Sprintf("%s  %-*s = %s.id\n", w.indent(), width, quote(route.Host), certificateAddress(route.Host)))
 			}
 		}
 		w.raw(w.indent() + "}\n")

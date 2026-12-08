@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -127,6 +128,11 @@ func TestGoldens(t *testing.T) {
 	})
 	t.Run("secret-files", func(t *testing.T) {
 		golden(t, "secret-files", translate(t, withSecretFiles(t)).Main)
+	})
+	t.Run("openwork-routes", func(t *testing.T) {
+		s := withOpenWorkRoutes(t)
+		s.Hosts = []Host{{Name: "api.check.example.com", Ready: true, Bound: true}, {Name: "models.check.example.com", Ready: true}}
+		golden(t, "openwork-routes", translate(t, s).Main)
 	})
 	t.Run("environment", func(t *testing.T) {
 		s := specOf(t, "hello")
@@ -315,14 +321,33 @@ func TestRefusals(t *testing.T) {
 		}
 		refused(t, s, "asks for 6 vCPU", "at most 4 vCPU")
 	})
-	t.Run("a path of a host", func(t *testing.T) {
+	path := func(p, kind string) Spec {
 		s := specOf(t, "platforms")
 		for i := range s.Portable.Objects {
-			if o := &s.Portable.Objects[i]; o.Role == chart.RoleIngress {
-				o.Route.Paths[0].Path = "/api"
+			if o := &s.Portable.Objects[i]; o.Role == chart.RoleIngress && o.Name == "check" {
+				for j := range o.Route.Paths {
+					if r := &o.Route.Paths[j]; r.Path == "/v1/stream" {
+						r.Path, r.PathType = p, kind
+					}
+				}
 			}
 		}
-		refused(t, s, "routes only", "every path of a host to one app")
+		return s
+	}
+	t.Run("a path each controller reads its own way", func(t *testing.T) {
+		refused(t, path("/api", "ImplementationSpecific"), "Ingress check routes api.check.example.com/api to Service check-api, and its pathType, ImplementationSpecific, is read by each Ingress controller its own way")
+	})
+	t.Run("a path that is a pattern", func(t *testing.T) {
+		refused(t, path("/api/.*", "Prefix"), "a route configuration matches a path, not a pattern")
+	})
+	t.Run("one path to two Services", func(t *testing.T) {
+		s := withOpenWorkRoutes(t)
+		for i := range s.Portable.Objects {
+			if o := &s.Portable.Objects[i]; o.Role == chart.RoleIngress && o.Name == "check-gateway" {
+				o.Route.Paths[1].Path = "/"
+			}
+		}
+		refused(t, s, "Ingresses check-app and check-gateway route api.check.example.com/ to Services check-api and check-gateway, and which one wins is left to each Ingress controller")
 	})
 	t.Run("a Secret Differently does not write", func(t *testing.T) {
 		s := specOf(t, "platforms")
@@ -521,6 +546,158 @@ func TestSecretVersionsPinTheReferences(t *testing.T) {
 	}
 	if !strings.Contains(main, `secrets/`+SecretName("differently-check", "SESSION_SECRET")+`"`) {
 		t.Errorf("a secret with no version given is pinned:\n%s", main)
+	}
+}
+
+// withOpenWorkRoutes is the platforms chart with OpenWork's Ingresses: one
+// for the application's hosts, the front end at web. and chat. and the API
+// at api., and one for the model gateway, at models. and at the API host's
+// /v1/ai.
+func withOpenWorkRoutes(t *testing.T) Spec {
+	t.Helper()
+	s := specOf(t, "platforms")
+	var objects []chart.PortableObject
+	for _, o := range s.Portable.Objects {
+		if o.Role == chart.RoleIngress {
+			continue
+		}
+		objects = append(objects, o)
+		if o.Name == "check-router" && (o.Role == chart.RoleService || o.Role == chart.RoleAddress) {
+			// The gateway is another Deployment and its Service.
+			var g chart.PortableObject
+			b, err := json.Marshal(o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(b, &g); err != nil {
+				t.Fatal(err)
+			}
+			g.Name = "check-gateway"
+			if g.Address != nil {
+				g.Address.Workloads = []string{"Deployment check-gateway"}
+			}
+			objects = append(objects, g)
+		}
+	}
+	prefix := func(host, path, svc string) chart.PortablePath {
+		return chart.PortablePath{Host: host + ".check.example.com", Path: path, PathType: "Prefix", Service: svc, Port: "http"}
+	}
+	on := map[platform.Name]chart.Fit{platform.ContainerApps: {Runs: true}}
+	objects = append(objects,
+		chart.PortableObject{Kind: "Ingress", Name: "check-app", Role: chart.RoleIngress, On: on, Route: &chart.PortableRoute{TLS: true, Paths: []chart.PortablePath{
+			prefix("web", "/", "check-web"), prefix("chat", "/", "check-web"), prefix("api", "/", "check-api")}}},
+		chart.PortableObject{Kind: "Ingress", Name: "check-gateway", Role: chart.RoleIngress, On: on, Route: &chart.PortableRoute{TLS: true, Paths: []chart.PortablePath{
+			prefix("models", "/", "check-gateway"), prefix("api", "/v1/ai/", "check-gateway")}}},
+	)
+	s.Portable.Objects = objects
+	return s
+}
+
+// OpenWork's shape: the hosts each app takes whole are its custom domains,
+// and the API host, whose /v1/ai goes to the gateway, is a route
+// configuration whose most specific rule comes first.
+func TestHostPathsAreARouteConfiguration(t *testing.T) {
+	r := translate(t, withOpenWorkRoutes(t))
+	byHost := map[string]Route{}
+	for _, route := range r.Routes {
+		byHost[route.Host] = route
+	}
+	for host, app := range map[string]string{"web.check.example.com": "check-web", "chat.check.example.com": "check-web", "models.check.example.com": "check-gateway"} {
+		if got := byHost[host]; got.App != app || got.Config != "" {
+			t.Errorf("%s: %+v, want app %s", host, got, app)
+		}
+	}
+	api := byHost["api.check.example.com"]
+	want := []RoutePath{{Path: "/v1/ai", App: "check-gateway"}, {Path: "/", App: "check-api"}}
+	if api.App != "" || api.Config != RouteConfigName("check", "api.check.example.com") || !slices.Equal(api.Paths, want) || !api.ARecord() {
+		t.Errorf("api host: %+v, want paths %+v", api, want)
+	}
+	if got := r.RouteConfigs(); len(got) != 1 || got[0] != api.Config {
+		t.Errorf("route configurations: %v", got)
+	}
+	for _, name := range []string{api.Config, RouteConfigName(strings.Repeat("long-stack-", 6), "a.very.long.host.name.example.com")} {
+		if !routesRE.MatchString(name) {
+			t.Errorf("route configuration name %q is not lower-case letters and digits, 3 to 63", name)
+		}
+	}
+	main := squash(r.Main)
+	for _, want := range []string{
+		`type = "` + routesAPI + `"`,
+		`name = "` + api.Config + `"`,
+		`customDomains = []`,
+		"match = {\n pathSeparatedPrefix = \"/v1/ai\"\n caseSensitive = true",
+		"targets = [\n {\n containerApp = azapi_resource.app_check-gateway.name",
+		"match = {\n prefix = \"/\"\n caseSensitive = true",
+		"containerApp = azapi_resource.app_check-api.name",
+	} {
+		if !strings.Contains(main, want) {
+			t.Errorf("lacks %s:\n%s", want, main)
+		}
+	}
+	if strings.Index(main, "/v1/ai") > strings.Index(main, `prefix = "/"`) {
+		t.Errorf("the catch-all rule comes before /v1/ai:\n%s", main)
+	}
+	for _, a := range r.Apps {
+		if (a.Name == "check-api" || a.Name == "check-gateway") && !a.Public {
+			t.Errorf("app %s, which a route configuration sends to, is not public: %+v", a.Name, a)
+		}
+	}
+}
+
+// Kubernetes takes the longest match, and an exact path before a prefix of
+// its length; an Exact rule is matched whole.
+func TestRouteRulesTakeTheMostSpecificFirst(t *testing.T) {
+	s := withOpenWorkRoutes(t)
+	for i := range s.Portable.Objects {
+		if o := &s.Portable.Objects[i]; o.Name == "check-gateway" && o.Role == chart.RoleIngress {
+			o.Route.Paths = append(o.Route.Paths,
+				chart.PortablePath{Host: "api.check.example.com", Path: "/v1", PathType: "Prefix", Service: "check-router"},
+				chart.PortablePath{Host: "api.check.example.com", Path: "/v1", PathType: "Exact", Service: "check-gateway"},
+				chart.PortablePath{Host: "api.check.example.com", Path: "/v1/ai/", PathType: "Prefix", Service: "check-gateway"})
+		}
+	}
+	r := translate(t, s)
+	var api Route
+	for _, route := range r.Routes {
+		if route.Host == "api.check.example.com" {
+			api = route
+		}
+	}
+	want := []RoutePath{{Path: "/v1/ai", App: "check-gateway"}, {Path: "/v1", Exact: true, App: "check-gateway"}, {Path: "/v1", App: "check-router"}, {Path: "/", App: "check-api"}}
+	if !slices.Equal(api.Paths, want) {
+		t.Errorf("paths %+v, want %+v", api.Paths, want)
+	}
+	if main := squash(r.Main); !strings.Contains(main, "match = {\n path = \"/v1\"\n caseSensitive = true") {
+		t.Errorf("an exact path is not matched whole:\n%s", main)
+	}
+}
+
+// A route configuration's rule sends to the revision serving while a new
+// one starts, as the app's own traffic does, and its host is added, then
+// bound, as an app's is: an A record and a certificate Azure checks over
+// HTTP.
+func TestRouteConfigurationsHoldTrafficAndBindHosts(t *testing.T) {
+	s := withOpenWorkRoutes(t)
+	s.Hold = map[string]string{"check-api": "check-api--0000001"}
+	s.Hosts = []Host{{Name: "api.check.example.com", Ready: true}}
+	main := squash(translate(t, s).Main)
+	for _, want := range []string{
+		"containerApp = azapi_resource.app_check-api.name\n revision = \"check-api--0000001\"",
+		"customDomains = [\n {\n name = \"api.check.example.com\"\n bindingType = \"Disabled\"",
+		`domainControlValidation = "HTTP"`,
+		`depends_on = [azapi_resource.routes_api_check_example_com]`,
+	} {
+		if !strings.Contains(main, want) {
+			t.Errorf("lacks %s:\n%s", want, main)
+		}
+	}
+	if strings.Contains(main, "containerApp = azapi_resource.app_check-gateway.name\n revision") {
+		t.Errorf("an app that is not held is pinned:\n%s", main)
+	}
+	s.Hold, s.Hosts[0].Bound = nil, true
+	main = squash(translate(t, s).Main)
+	if !strings.Contains(main, "bindingType = \"SniEnabled\"\n certificateId = azapi_resource.certificate_api_check_example_com.id") || strings.Contains(main, "revision = ") {
+		t.Errorf("the host is not bound, or a rule is still pinned:\n%s", main)
 	}
 }
 

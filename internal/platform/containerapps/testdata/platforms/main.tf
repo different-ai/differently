@@ -4,7 +4,7 @@
 terraform {
   required_version = ">= 1.11.1"
   required_providers {
-    azapi   = { source = "azure/azapi", version = "~> 2.12" }
+    azapi   = { source = "azure/azapi", version = "~> 2.14" }
     azurerm = { source = "hashicorp/azurerm", version = "~> 4.55" }
     time    = { source = "hashicorp/time", version = "~> 0.11" }
   }
@@ -957,7 +957,7 @@ resource "azapi_resource" "certificate_api_check_example_com" {
       domainControlValidation = "CNAME"
     }
   }
-  # Azure issues it only for a host already added to an app.
+  # Azure issues it only for a host already added to app check-api.
   depends_on = [azapi_resource.app_check-api]
 }
 
@@ -1010,6 +1010,7 @@ output "environment" {
     id             = data.azurerm_container_app_environment.stack.id
     default_domain = data.azurerm_container_app_environment.stack.default_domain
     static_ip      = data.azurerm_container_app_environment.stack.static_ip_address
+    verification   = data.azurerm_container_app_environment.stack.custom_domain_verification_id
   }
 }
 

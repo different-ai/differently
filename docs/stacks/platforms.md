@@ -356,6 +356,22 @@ certificate, the two steps Azure documents. A host still waiting for its
 records changes nothing and keeps nothing waiting: the app is served at
 its own address meanwhile.
 
+A host whose paths go to more than one app, such as OpenWork's `api.`
+host, which sends `/v1/ai` to its gateway, is a route configuration of the
+environment instead: Container Apps' rule-based routing
+([rule-based routing](https://learn.microsoft.com/en-us/azure/container-apps/rule-based-routing)). Each such host gets one, named after the stack
+and the host, with a rule for each path, sent to the app that runs the
+Service the Ingress names. Kubernetes takes the longest matching path and
+Container Apps the first rule that matches, so the rules go longest
+first, an exact path before a prefix of the same length. A `Prefix` path
+matches by path segment, as on Kubernetes, an `Exact` path whole, and `/`
+every path. The host is the route configuration's custom domain, with a
+managed certificate in the same two steps; Azure checks an A record to the
+environment's static IP and a TXT record `asuid.HOST` with the
+environment's verification ID
+([custom domains with rule-based routing](https://learn.microsoft.com/en-us/azure/container-apps/rule-based-routing-custom-domain)). A host whose every path
+goes to one app stays that app's custom domain.
+
 ## Private images
 
 OpenWork's images are on ghcr.io and private.
@@ -808,10 +824,21 @@ Building the Container Apps platform settled these:
   above 10, the most Container Apps allows, becomes 10 with a longer
   period, so the probe waits as long as the chart says. An initial delay
   above 60 seconds becomes 60, noted.
-- **What is refused**, each named: an Ingress rule for any host, a host
-  routed to two apps, or a host with no route for `/` (a host whose every
-  path goes to one Service, `/` among them, is that app's custom domain,
-  because Container Apps sends every path of a host to one app); a Secret the chart reads
+- **Paths.** A host whose paths go to several apps is a route
+  configuration (`Microsoft.App/managedEnvironments/httpRouteConfigs`,
+  API version `2026-07-01`, generally available since November 2025),
+  in the stack's own state; see
+  [public addresses](#public-addresses-and-certificates). While an update
+  starts new revisions, each rule sends to the revision serving, as the
+  app's own traffic does, and moves to the latest with it; a rollback
+  points the rules back at the earlier revisions with `az rest`, as it
+  does the apps' traffic. A path that is a pattern, or whose `pathType`
+  is `ImplementationSpecific` (each Ingress controller reads that its own
+  way), is refused unless it is `/`, and so is one host and path sent to
+  two Services by two Ingresses.
+- **What is refused**, each named: an Ingress for any host; a path a route
+  configuration cannot match, or one host and path sent to two Services
+  (above); a Secret the chart reads
   that Differently does not write; an image pull Secret without a
   `registry` sign-in; a mysql, postgres or redis in a container; a second
   migration Job; more than five Service ports besides 80; and more than
@@ -869,7 +896,7 @@ Building the Container Apps platform settled these:
 | A target without a cluster: rule 3 sees a cluster, `cloud apply` gives the network alone and never removes a cluster, the network's fields per placement, existing pieces | Targets without a cluster | Built. Checked in the tests with fake cloud CLIs, a fake Terraform tool and fake container services; not run on any cloud |
 | ECS on Fargate | ECS | Built and turned on: rule 4 chooses it for an AWS target with no cluster, and `runsOn: ecs` moves a stack there. Checked with goldens that pass `validate` with OpenTofu and Terraform, and with a fake AWS CLI and OpenTofu for the rollout order, a failed migration, the secret, the circuit breaker, autoscaling, the backup, health, rollback and remove ([what ECS settled](#settled-by-ecs)). Not run on any AWS account |
 | Cloud Run | Cloud Run | Not built |
-| Container Apps | Container Apps | Built and turned on: rule 4 chooses it for an Azure target with no cluster, and `runsOn: container-apps` moves a stack there. Built against fakes: the platform, its recipe and its environment, on Differently's environment or one the target names; checked with a fake `az` and `tofu`, the real Helm, and `validate` with OpenTofu and Terraform ([settled](#settled-by-container-apps)). Not run on Azure |
+| Container Apps | Container Apps | Built and turned on: rule 4 chooses it for an Azure target with no cluster, and `runsOn: container-apps` moves a stack there. Built against fakes: the platform, its recipe and its environment, on Differently's environment or one the target names, and a host's paths to several apps through a route configuration; checked with a fake `az` and `tofu`, the real Helm, and `validate` with OpenTofu and Terraform ([settled](#settled-by-container-apps)). Not run on Azure |
 | Needs on a container service's network, trials on managed tiers | Target network | Built: the needs join the target's recorded network with a cluster or without, ECS's tasks get the stack's own security group, an Azure MySQL server takes the delegated subnet, a trial on a container service is managed at the smallest tier and `provider: container` is refused there, and the sandboxes need names its pools. Checked in the tests with fake cloud CLIs, a fake Terraform tool and fake container services, and the needs' files with `validate`; no platform attaches the security group yet, and nothing ran on a cloud |
 | A bucket on Google Cloud, S3 credentials on every cloud, one stack identity | Buckets | Built against fakes, on a cluster: a Cloud Storage bucket granted to the stack identity, reached over S3 with its HMAC key, as Amazon S3 is with an IAM user's key; the stack identity is federated to the application's service account on EKS and GKE ([a bucket](deploy.md#a-bucket)) |
 | The stack identity on a container service: made for every stack, with the platform's trust and the output `stack_identity` | Identity | Built against fakes, and its files pass `validate` with OpenTofu and Terraform; ECS and Container Apps attach it, Cloud Run not yet ([the stack identity](#the-stack-identity)) |
@@ -900,5 +927,8 @@ Building the Container Apps platform settled these:
   [ingress](https://learn.microsoft.com/en-us/azure/container-apps/ingress-overview),
   [revisions](https://learn.microsoft.com/en-us/azure/container-apps/revisions),
   [custom domains and managed certificates](https://learn.microsoft.com/en-us/azure/container-apps/custom-domains-managed-certificates),
+  [rule-based routing](https://learn.microsoft.com/en-us/azure/container-apps/rule-based-routing),
+  [custom domains with rule-based routing](https://learn.microsoft.com/en-us/azure/container-apps/rule-based-routing-custom-domain),
+  [the route configuration's ARM reference](https://learn.microsoft.com/en-us/azure/templates/microsoft.app/2026-07-01/managedenvironments/httprouteconfigs),
   [Azure Files mounts](https://learn.microsoft.com/en-us/azure/container-apps/storage-mounts),
   [managed identities](https://learn.microsoft.com/en-us/azure/container-apps/managed-identity).
