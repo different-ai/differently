@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/needs"
@@ -37,7 +38,13 @@ func (n *stackNeeds) pathWords(role string) string {
 	if path.Gateway == nil {
 		return path.Why + ", signed in as the stack identity with no key"
 	}
-	return fmt.Sprintf("%s, so Versity Gateway %s serves it over S3 to one access key, signed in to the account as the stack identity", path.Why, path.Gateway.Name)
+	why := path.Why
+	if n.unfederated != "" && slices.Contains(n.req.Needs[role].APIs, needs.APIAzureBlob) {
+		// The chart speaks Azure Blob, and this is why its pods do not
+		// take the identity.
+		why = "gateway: " + n.unfederated
+	}
+	return fmt.Sprintf("%s, so Versity Gateway %s serves it over S3 to one access key, signed in to the account as the stack identity", why, path.Gateway.Name)
 }
 
 // bucketPath is the connection of a managed bucket on Azure that the

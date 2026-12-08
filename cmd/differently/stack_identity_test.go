@@ -95,7 +95,7 @@ func TestAStackOnAContainerServiceGetsTheStackIdentityAlone(t *testing.T) {
 			dep := &chart.Deployment{Profile: "small", Namespace: "notes", ServiceAccount: "notes"}
 			s := chart.Stack{Target: "prod"}
 
-			n, err := readNeeds(t.Context(), m, file, "notes", "1.0.0", dep, s, tc.platform)
+			n, err := readNeeds(t.Context(), m, file, "notes", "1.0.0", dep, s, tc.platform, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -122,7 +122,7 @@ func TestAStackOnAContainerServiceGetsTheStackIdentityAlone(t *testing.T) {
 			}
 
 			ran := len(c.ran)
-			if n, err := readNeeds(t.Context(), m, file, "notes", "1.0.0", dep, s, platform.Cluster); n != nil || err != nil {
+			if n, err := readNeeds(t.Context(), m, file, "notes", "1.0.0", dep, s, platform.Cluster, nil); n != nil || err != nil {
 				t.Errorf("a stack with no need on a cluster: %+v, %v", n, err)
 			}
 			if len(c.ran) != ran {
@@ -142,7 +142,7 @@ func TestAStackOnAContainerServiceWithoutATargetIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = readNeeds(t.Context(), m, file, "notes", "1.0.0", &chart.Deployment{Profile: "small"}, chart.Stack{}, platform.ECS)
+	_, err = readNeeds(t.Context(), m, file, "notes", "1.0.0", &chart.Deployment{Profile: "small"}, chart.Stack{}, platform.ECS, nil)
 	if err == nil || !strings.Contains(err.Error(), "names no target") {
 		t.Errorf("err %v", err)
 	}

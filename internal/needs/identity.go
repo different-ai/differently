@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 
@@ -102,12 +103,11 @@ func stackIdentity(req Request) (cloudIdentity, bool) {
 	case "aws":
 		id.name = nameWithin(req, "app", 64)
 	case "azure":
-		// On a cluster the S3 gateways of the stack's buckets take it, not
-		// the application's service account: Entra Workload ID needs a
-		// label on the application's pods that only its chart can set.
+		// On a cluster the S3 gateways of the stack's buckets take it, and
+		// the application's service account when every pod of the chart
+		// carries Entra Workload ID's label (Request.Application).
 		id.name = nameWithin(req, "app", 60)
-		id.workload = nil
-		return id, req.attaches() || req.Gateway != nil
+		return id, req.attaches() || req.Gateway != nil || req.Application != nil
 	default:
 		return cloudIdentity{}, false
 	}
@@ -311,7 +311,7 @@ func gatewayRoles(req Request, res Resolution) []string {
 	}
 	var roles []string
 	for _, n := range res.Needs {
-		if n.Type == ObjectStorage && n.Provider == ProviderManaged {
+		if n.Type == ObjectStorage && n.Provider == ProviderManaged && !nativeBlob(req, req.Needs[n.Role]) {
 			roles = append(roles, n.Role)
 		}
 	}
@@ -365,6 +365,10 @@ func renderGatewayFederation(w *hcl, req Request, res Resolution, id cloudIdenti
 		return false
 	}
 	previous := ""
+	if id.workload != nil {
+		// The application's own credential is written first.
+		previous = id.resource
+	}
 	for _, role := range roles {
 		resource := "gateway_" + role
 		w.blank()
@@ -415,7 +419,9 @@ func renderStackIdentity(w *hcl, req Request, res Resolution) error {
 	renderIdentity(w, req, id)
 	renderFederation(w, req, id)
 	gateways := renderGatewayFederation(w, req, res, id)
-	if req.attaches() || gateways {
+	// On Azure the client ID a service account names is Azure's, known
+	// once the identity is made: the output gives it back.
+	if req.attaches() || gateways || (req.Target.Cloud == "azure" && id.workload != nil) {
 		renderAttached(w, id)
 	}
 	return nil
@@ -485,13 +491,41 @@ func (e *Engine) StackIdentity(req Request) (id Identity, ok bool, err error) {
 		// the cluster: the service account carries nothing.
 		id.Name = awsRoleARN(req, s.name)
 	case "azure":
-		// The buckets' S3 gateways take it on a cluster, not the
-		// application (stackIdentity).
-		return Identity{}, false, nil
+		// The pods already carry Entra Workload ID's label (the command
+		// line checked); the service account names the client ID, which
+		// Azure gives the identity when it is made (ApplicationIdentity).
+		id.Made = false
+		id.PodLabels = map[string]string{"azure.workload.identity/use": "true"}
 	default:
 		return Identity{}, false, refuse("", "The stack identity on cloud %q has no need that grants to it yet.", req.Target.Cloud)
 	}
 	return id, true, nil
+}
+
+// ApplicationIdentity is StackIdentity with, on an Azure cluster, the
+// client ID the application's service account names, read from the needs'
+// state once an apply made the identity. Before that Made is false and the
+// annotations are empty, as UpdaterIdentity's are. It changes nothing.
+func (e *Engine) ApplicationIdentity(ctx context.Context, req Request) (Identity, bool, error) {
+	id, ok, err := e.StackIdentity(req)
+	if err != nil || !ok || id.Made || req.Target.Cloud != "azure" || req.attaches() {
+		return id, ok, err
+	}
+	exists, err := e.stateExists(ctx, req)
+	if err != nil || !exists {
+		return id, ok, err
+	}
+	a, err := e.AttachedIdentity(ctx, req)
+	if refusal := (*Refusal)(nil); errors.As(err, &refusal) {
+		// Not made yet: the state holds no identity.
+		return id, ok, nil
+	}
+	if err != nil {
+		return id, ok, err
+	}
+	id.Annotations = map[string]string{"azure.workload.identity/client-id": a.ClientID}
+	id.Made = true
+	return id, ok, nil
 }
 
 // MakesStackIdentity reports whether the plan creates the stack identity.
@@ -527,7 +561,7 @@ type AttachedIdentity struct {
 // service accounts name. It needs the tool, or in the updater the cloud's
 // CLI, and a state an apply has written; it changes nothing.
 func (e *Engine) AttachedIdentity(ctx context.Context, req Request) (AttachedIdentity, error) {
-	gateway := req.Target.Cloud == "azure" && req.Gateway != nil
+	gateway := req.Target.Cloud == "azure" && (req.Gateway != nil || req.Application != nil)
 	if !req.attaches() && !gateway {
 		return AttachedIdentity{}, refuse("", "Stack %s runs on a cluster, where the stack identity is federated to the application's service account, not attached.", req.Stack)
 	}

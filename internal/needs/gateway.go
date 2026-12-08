@@ -11,8 +11,10 @@ import (
 // one of two ways, and BucketPath says which.
 //
 //   - Native Azure Blob Storage, when the chart lists azure-blob in the
-//     need's api and the platform attaches the stack identity to the
-//     application (Container Apps): the application is given the account's
+//     need's api and the application itself takes the stack identity: a
+//     container service attaches it (Container Apps), or on an AKS cluster
+//     the application's service account is federated to it
+//     (Request.Application). The application is given the account's
 //     address and the container, and signs in as the stack identity.
 //   - Through an S3 gateway otherwise: Versity Gateway runs beside the
 //     application as the stack identity, serves the container over S3 to one
@@ -21,10 +23,12 @@ import (
 //     a container service it is a service of the platform's own, which the
 //     platform attaches the identity to.
 //
-// On a cluster the application's own pods never take the identity on
-// Azure: Entra Workload ID needs a label on them that only the chart sets.
-// Going native there once the chart's rendered pods carry it is a later
-// change.
+// On a cluster, Entra Workload ID gives a pod the identity only when the
+// pod carries the label azure.workload.identity/use: "true", which only
+// the chart sets. The command line reads the chart's rendered pods and
+// names the application's service account in Request.Application only
+// when every one of them runs as it with that label; with none named the
+// bucket stays behind the gateway, which always works.
 
 // The protocols a bucket is given over, as a chart's objectStorage need
 // names them in api.
@@ -102,7 +106,7 @@ func (e *Engine) BucketPath(req Request, role string) (path BucketPath, ok bool)
 
 func bucketPath(req Request, role string, need Need, account, accountURL string) BucketPath {
 	speaksBlob := slices.Contains(need.APIs, APIAzureBlob)
-	if speaksBlob && req.attaches() {
+	if nativeBlob(req, need) {
 		return BucketPath{API: APIAzureBlob, Why: "native Azure Blob"}
 	}
 	why := gatewayS3Only
@@ -126,4 +130,19 @@ func bucketPath(req Request, role string, need Need, account, accountURL string)
 		Region:       GatewayRegion,
 		PathStyle:    true,
 	}}
+}
+
+// nativeBlob reports whether a managed bucket on Azure is given to the
+// application natively: its chart speaks Azure Blob, and the application
+// takes the stack identity itself.
+func nativeBlob(req Request, need Need) bool {
+	return slices.Contains(need.APIs, APIAzureBlob) && req.appTakesIdentity()
+}
+
+// appTakesIdentity reports whether the application's own containers take
+// the stack identity on Azure: a container service attaches it, and on a
+// cluster the application's service account is federated to it, which the
+// command line names only when every pod of the chart may take it.
+func (r Request) appTakesIdentity() bool {
+	return r.Target.Cloud == "azure" && (r.attaches() || r.Application != nil)
 }

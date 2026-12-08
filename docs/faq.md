@@ -113,7 +113,9 @@ is replaced by a person with `differently apply`. On Azure a bootstrap's
 runner refuses a managed bucket, since it may not assign the role the bucket
 gives the stack identity. On Container Apps the gateway runs as one more app
 of the stack, with its key in the stack's key vault, and a chart that lists
-`azure-blob` is given the storage account itself, with no gateway. See
+`azure-blob` is given the storage account itself, with no gateway, as it
+is on AKS when every pod of the chart carries Microsoft Entra Workload ID's
+label. See
 [a bucket](stacks/deploy.md#a-bucket).
 
 ### Is Differently another vendor in the path?

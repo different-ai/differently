@@ -42,7 +42,7 @@ type stackReader interface {
 // attaches (readNeeds). A need this build refuses is the error.
 func (w *stackWork) diffNeeds(ctx context.Context) ([]string, error) {
 	var err error
-	if w.needs, err = readNeeds(ctx, w.m, w.file, w.name, w.chartVersion, w.dep, w.stack, w.at.Platform); err != nil {
+	if w.needs, err = readNeeds(ctx, w.m, w.file, w.name, w.chartVersion, w.dep, w.stack, w.at.Platform, w.form); err != nil {
 		return nil, fmt.Errorf("needs: %w", err)
 	}
 	lines, refused := w.needs.details()

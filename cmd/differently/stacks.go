@@ -449,7 +449,7 @@ func (clusterPlatform) Diff(ctx context.Context, w *stackWork) ([]string, error)
 	// The application's service account, and the stack identity it takes:
 	// shown when it is made or comes to take it.
 	if sa := w.dep.ServiceAccount; sa != "" {
-		_, id, err := w.serviceAccount()
+		_, id, err := w.serviceAccount(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -467,7 +467,7 @@ func (clusterPlatform) Diff(ctx context.Context, w *stackWork) ([]string, error)
 		switch {
 		case !found:
 			needLines = append(needLines, "service account "+sa+": made for the application"+takes)
-		case id != nil && !holds(there, id.Annotations):
+		case id != nil && (!id.Made || !holds(there, id.Annotations)):
 			needLines = append(needLines, "service account "+sa+": comes to take the stack identity"+takes)
 		}
 	}
@@ -1074,12 +1074,14 @@ func holds(have, want map[string]string) bool {
 
 // serviceAccount is the application's Kubernetes service account, with the
 // annotation that lets it take the stack identity, and that identity; nil
-// when there is none to take.
-func (w *stackWork) serviceAccount() (map[string]any, *needs.Identity, error) {
+// when there is none to take. On Azure the annotation names the identity's
+// client ID, which Azure gives it when it is made: until then id.Made is
+// false and the account carries no annotation.
+func (w *stackWork) serviceAccount(ctx context.Context) (map[string]any, *needs.Identity, error) {
 	meta := map[string]any{"name": w.dep.ServiceAccount, "namespace": w.dep.Namespace, "labels": map[string]any{
 		"app.kubernetes.io/managed-by": "differently", "differently.dev/stack": w.name}}
 	object := map[string]any{"apiVersion": "v1", "kind": "ServiceAccount", "metadata": meta}
-	id, ok, err := w.needs.stackIdentity()
+	id, ok, err := w.needs.applicationIdentity(ctx)
 	if err != nil || !ok {
 		return object, nil, err
 	}
@@ -1122,21 +1124,42 @@ func (clusterPlatform) Apply(ctx context.Context, w *stackWork) error {
 	}
 
 	// The application's service account, which the chart's pods run as and
-	// the stack identity is federated to.
+	// the stack identity is federated to. On Azure its client ID is known
+	// once the needs made the identity: the account is written again then,
+	// before Helm starts a pod.
+	nameLater := false
 	if p.ServiceAccount != "" {
-		object, id, err := w.serviceAccount()
+		object, id, err := w.serviceAccount(ctx)
 		if err != nil {
 			return err
 		}
-		if id != nil {
+		if id != nil && id.Made {
 			say("Service account %s takes the stack identity %s through %s", p.ServiceAccount, id.Name, id.Product)
 		}
+		nameLater = id != nil && !id.Made
 		if err := kubectlApply(ctx, "write the service account "+p.ServiceAccount, w.kube, object); err != nil {
 			return err
 		}
 	}
 
-	connections, secrets, changed, snapshots, err := w.applySecrets(ctx, w.clusterStack(), say)
+	// On Azure the account names the stack identity's client ID, which is
+	// known once the needs made the identity: it is written again then,
+	// before the gateways and Helm start a pod.
+	nameAccount := func() error {
+		if !nameLater {
+			return nil
+		}
+		object, id, err := w.serviceAccount(ctx)
+		if err != nil {
+			return err
+		}
+		if id == nil || !id.Made {
+			return fmt.Errorf("needs: the service account %s takes the stack identity, whose client ID could not be read after the needs were applied", p.ServiceAccount)
+		}
+		say("Service account %s takes the stack identity %s through %s", p.ServiceAccount, id.Name, id.Product)
+		return kubectlApply(ctx, "write the service account "+p.ServiceAccount, w.kube, object)
+	}
+	connections, secrets, changed, snapshots, err := w.applySecrets(ctx, w.clusterStack(), nameAccount, say)
 	if err != nil {
 		return err
 	}
@@ -1197,11 +1220,12 @@ type stackSecret struct {
 // stack runs: a snapshot of each managed database before an update, the
 // needs, the edge functions, the existing and container needs, the
 // buckets' keys and the sandboxes' projects, then every Secret's data. r
-// reads the Secrets as the platform keeps them now. It returns the
-// connections the chart's values read, the Secrets, the keys that changed
-// under a running release and, after a snapshot, the words that name it
-// for an error.
-func (w *stackWork) applySecrets(ctx context.Context, r stackReader, say func(string, ...any)) (connections map[string]chart.Connection, secrets []stackSecret, changed []string, snapshots string, err error) {
+// reads the Secrets as the platform keeps them now. afterNeeds, when the
+// platform gives one, runs once the needs are applied and before anything
+// signs in as the stack identity. It returns the connections the chart's
+// values read, the Secrets, the keys that changed under a running release
+// and, after a snapshot, the words that name it for an error.
+func (w *stackWork) applySecrets(ctx context.Context, r stackReader, afterNeeds func() error, say func(string, ...any)) (connections map[string]chart.Connection, secrets []stackSecret, changed []string, snapshots string, err error) {
 	p := w.dep
 	// A snapshot of each managed database, before anything of this update
 	// touches it: the cloud's changes below, then the migration. A trial
@@ -1225,6 +1249,11 @@ func (w *stackWork) applySecrets(ctx context.Context, r stackReader, say func(st
 		}
 		for role, c := range managed {
 			connections[role] = c
+		}
+	}
+	if afterNeeds != nil {
+		if err := afterNeeds(); err != nil {
+			return nil, nil, nil, snapshots, err
 		}
 	}
 	// The S3 gateways of managed buckets on Azure, once the stack identity

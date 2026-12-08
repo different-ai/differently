@@ -84,7 +84,7 @@ func TestAManagedNeedOnAContainerServiceJoinsTheTargetsNetwork(t *testing.T) {
 			}
 			dep := &chart.Deployment{Profile: "evaluation", Namespace: "notes",
 				Needs: []chart.NeedUse{{Name: "database", Type: "mysql", How: chart.Managed}}}
-			n, err := readNeeds(t.Context(), m, file, "notes", "1.0.0", dep, chart.Stack{Target: "prod"}, tc.platform)
+			n, err := readNeeds(t.Context(), m, file, "notes", "1.0.0", dep, chart.Stack{Target: "prod"}, tc.platform, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -127,7 +127,7 @@ func TestAManagedNeedWithoutTheTargetsNetworkIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	dep := &chart.Deployment{Profile: "evaluation", Namespace: "notes", Needs: []chart.NeedUse{{Name: "database", Type: "mysql", How: chart.Managed}}}
-	_, err = readNeeds(t.Context(), m, file, "notes", "1.0.0", dep, chart.Stack{Target: "prod"}, platform.ECS)
+	_, err = readNeeds(t.Context(), m, file, "notes", "1.0.0", dep, chart.Stack{Target: "prod"}, platform.ECS, nil)
 	if err == nil || !strings.Contains(err.Error(), "creates the target's network") || !strings.Contains(err.Error(), "two private subnets") {
 		t.Errorf("err %v", err)
 	}

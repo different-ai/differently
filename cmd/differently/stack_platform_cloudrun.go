@@ -656,7 +656,7 @@ func (p cloudRunPlatform) Apply(ctx context.Context, w *stackWork) error {
 	if record.Secrets == nil {
 		record.Secrets = map[string]cloudRunSecret{}
 	}
-	connections, secrets, _, snapshots, err := w.applySecrets(ctx, cloudRunStack{w: w, at: w.at, record: record}, say)
+	connections, secrets, _, snapshots, err := w.applySecrets(ctx, cloudRunStack{w: w, at: w.at, record: record}, nil, say)
 	if err != nil {
 		return err
 	}
