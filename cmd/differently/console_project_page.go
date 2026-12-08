@@ -1013,6 +1013,9 @@ func (a *localConsole) projectPage(ctx context.Context, project string) projectP
 	if runsOn(platform.CloudRun, "gcp") {
 		sizes.run = cloudRunSizesOf(a, ctx, p.File, m, stack)
 	}
+	if runsOn(platform.ContainerApps, "azure") {
+		sizes.apps = containerAppsSizesOf(a, ctx, p.File, m, stack)
+	}
 	var snapshot []snapshotPart
 	var rows []costRow
 	for _, part := range p.Outline.Parts {

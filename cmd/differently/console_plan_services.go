@@ -64,8 +64,9 @@ type servicePlan struct {
 // stackSizes is what the chart would run on each container service, read
 // for the estimate: nil where it could not be read here.
 type stackSizes struct {
-	ecs *ecs.Translation
-	run []cloudrun.Service
+	ecs  *ecs.Translation
+	run  []cloudrun.Service
+	apps []containerapps.AppSize
 }
 
 // estimate is the price of the application's services on sp, nil when it
@@ -220,9 +221,13 @@ var servicePlans = map[platform.Name]servicePlan{
 			return "the secret " + containerapps.RegistrySecret + " in the stack’s Key Vault " + containerapps.VaultName(inst, target, t.Account, stack) + ", which Container Apps reads to pull the images"
 		},
 		taskCost: "what the apps use",
-		unpriced: func(bool) []string {
+		unpriced: func(priced bool) []string {
+			if priced {
+				return []string{"requests", "job executions", "the Log Analytics workspace", "Key Vault"}
+			}
 			return []string{"what the apps use", "the Log Analytics workspace", "Key Vault"}
 		},
+		price: func(s stackSizes) *cloudEstimate { return containerAppsEstimate(s.apps) },
 	},
 }
 

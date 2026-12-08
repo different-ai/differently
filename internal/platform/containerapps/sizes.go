@@ -1,10 +1,14 @@
 package containerapps
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
 	"strings"
+
+	"github.com/different-ai/differently/internal/chart"
+	"github.com/different-ai/differently/internal/platform"
 )
 
 // Container Apps gives an app CPU and memory in fixed pairs: 0.25 vCPU and
@@ -112,4 +116,48 @@ func gib(q string) (int, error) {
 		n = 1
 	}
 	return n, nil
+}
+
+// AppSize is one container app as Container Apps bills it, for an
+// estimate.
+type AppSize struct {
+	// Workload is the chart's Deployment it runs: "Deployment web".
+	Workload string
+	// MinReplicas and MaxReplicas are its scale, as Translate writes it.
+	MinReplicas, MaxReplicas int
+	// CPU is the vCPU one replica is given, its containers' shares summed.
+	CPU float64
+}
+
+// MemoryGiB is the memory one replica is given: twice its vCPU.
+func (a AppSize) MemoryGiB() float64 { return a.CPU * gibPerCPU }
+
+// Sizes are the chart's services as Container Apps would run them, for an
+// estimate: each app's replicas and what one replica is given, read from
+// the chart alone by the rules Translate follows. Nothing else of an app
+// is worked out, and nothing is asked of a cloud.
+func Sizes(p *chart.Portable) ([]AppSize, error) {
+	if fit := p.Fit(platform.ContainerApps); !fit.Runs {
+		return nil, errors.New(strings.Join(append([]string{"the chart cannot run on Azure Container Apps:"}, fit.Reasons...), "\n"))
+	}
+	var out []AppSize
+	for i := range p.Objects {
+		o := &p.Objects[i]
+		if o.Role != chart.RoleService || o.Workload == nil {
+			continue
+		}
+		min, max, _, err := scale(o.Workload)
+		if err != nil {
+			return nil, fmt.Errorf("%s %v", o, err)
+		}
+		cpu, err := replicaCPU(o)
+		if err != nil {
+			return nil, err
+		}
+		if cpu > maxCPU {
+			return nil, errors.New(tooBig(o, cpu))
+		}
+		out = append(out, AppSize{Workload: o.String(), MinReplicas: min, MaxReplicas: max, CPU: cpu})
+	}
+	return out, nil
 }

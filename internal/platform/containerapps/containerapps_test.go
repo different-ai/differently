@@ -731,3 +731,47 @@ func TestEnvironmentID(t *testing.T) {
 		t.Error("a site is taken for an environment")
 	}
 }
+
+// A replica is given its containers' shares, summed, and Sizes reads the
+// same scale and size from the chart alone that Translate writes.
+func TestSizesAreWhatAReplicaIsGiven(t *testing.T) {
+	s := specOf(t, "notes")
+	var web *chart.PortableObject
+	for i := range s.Portable.Objects {
+		if o := &s.Portable.Objects[i]; o.Name == "check-web" && o.Role == chart.RoleService {
+			web = o
+		}
+	}
+	three := 3
+	web.Workload.Replicas = &three
+	web.Workload.Containers[0].CPU, web.Workload.Containers[0].Memory = "300m", "1Gi"
+	side := web.Workload.Containers[0]
+	side.Name, side.CPU, side.Memory = "proxy", "", "500Mi"
+	web.Workload.Containers = append(web.Workload.Containers, side)
+	r, err := Translate(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sizes, err := Sizes(s.Portable)
+	if err != nil || len(sizes) != len(r.Apps) {
+		t.Fatalf("sizes = %+v, %v; apps %+v", sizes, err, r.Apps)
+	}
+	for _, a := range r.Apps {
+		i := slices.IndexFunc(sizes, func(z AppSize) bool { return z.Workload == "Deployment "+a.Deployment })
+		if i < 0 || sizes[i].MinReplicas != a.MinReplicas || sizes[i].MaxReplicas != a.MaxReplicas {
+			t.Errorf("app %+v, sizes %+v", a, sizes)
+		}
+	}
+	// 300m and 1Gi round up to 0.5 vCPU; 500Mi fits 0.25 vCPU and 0.5 GiB.
+	i := slices.IndexFunc(sizes, func(z AppSize) bool { return z.Workload == "Deployment check-web" })
+	if z := sizes[i]; z.MinReplicas != 3 || z.CPU != 0.75 || z.MemoryGiB() != 1.5 {
+		t.Errorf("web = %+v", z)
+	}
+	if main := string(r.Main); !strings.Contains(main, "cpu    = 0.5\n") || !strings.Contains(main, "memory = \"1Gi\"") || !strings.Contains(main, "minReplicas = 3") {
+		t.Error("the recipe does not give web the sizes Sizes priced")
+	}
+	web.Workload.Containers[0].CPU = "4"
+	if _, err := Sizes(s.Portable); err == nil || !strings.Contains(err.Error(), "at most 4 vCPU") {
+		t.Errorf("a replica larger than a container app gives no estimate: %v", err)
+	}
+}
