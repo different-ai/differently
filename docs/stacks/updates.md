@@ -70,7 +70,7 @@ Everything else has a default.
 | `updates.window` | every day, 02:00 for 3 hours, UTC | When an update may start. `days` (`mon` … `sun`), `start` (`HH:MM`), `hours` (1 to 24) and `timeZone` (an IANA name such as `Europe/Paris`). |
 | `updates.channel` | `stable` | The feed's channel to follow. Any other channel, such as `beta`, also takes `stable` releases. |
 | `updates.watch` | `5m` | How long the application must stay ready after an update, from 1m to 2h. |
-| `updates.runner` | `cluster` | Who runs the updater: `cluster` or `external`. |
+| `updates.runner` | `cluster` | Who runs the updater: `cluster` or `external`. A stack on a container service takes `external` only ([on a machine of yours](#on-a-machine-of-yours)). |
 | `updates.cluster` | | How the in-cluster updater runs: `image`, `serviceAccount.annotations`, `resources`, `nodeSelector`, `tolerations`. |
 | `updates.feed` | the chart's | Another address for the feed, such as a mirror inside your network. |
 | `updates.keys` | the chart's | The keys to trust instead of the chart's: see [trust](#what-is-trusted). |

@@ -322,9 +322,11 @@ a cluster only when something needs one:
 - the target has a cluster already.
 
 All three container services are built, so no target gets a cluster for
-want of one. A stack's fields that only Kubernetes keeps are `egress`, and
-`updates` or a version range such as `^1.4.0`: write an exact `version` for
-a stack that should run with no cluster
+want of one. The one field of a stack that only Kubernetes keeps is
+`egress`. A version range such as `^1.4.0` does not need a cluster. Nor
+does `updates.auto` bring one: with the default `updates.runner: cluster`
+it is refused on a stack that would run on a container service, and the
+refusal names `updates.runner: external` or `runsOn: cluster`
 ([what keeps a stack on a cluster](../stacks/platforms.md#settled-by-the-foundation)).
 
 Otherwise `differently cloud apply` gives the target its state bucket and a
