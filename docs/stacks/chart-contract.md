@@ -223,7 +223,7 @@ update:
 | `secret.value` | The chart value that takes the name of an existing Secret. |
 | `secret.keys` | Each key the chart reads from that Secret, and where it comes from. |
 | `secrets.<name>` | Another Secret the chart reads, written as `STACK-NAME`: `value` is the chart value that takes its name, `also` lists more chart values that take the same name, and `keys` are its keys, in the same forms as `secret.keys`. The name is lower-case, at most 20 characters, and not `pull`, `tls` or a need's name, which Differently uses itself. |
-| `needs.<name>` | Something the application needs: `type` is `mysql`, `postgres`, `redis`, `objectStorage`, `sandboxes`, `cloudflareWorker` or `vercelFunction`; `version` is the one it is tested with; `optional: true` when it runs without; `bundled.value` when the chart can run its own. A `sandboxes` need is met by the Differently installation that deploys the chart: [what it gives](#a-sandboxes-need). |
+| `needs.<name>` | Something the application needs: `type` is `mysql`, `postgres`, `redis`, `objectStorage`, `sandboxes`, `cloudflareWorker` or `vercelFunction`; `version` is the one it is tested with; `optional: true` when it runs without; `bundled.value` when the chart can run its own; for an `objectStorage` need, `api`: the protocols the application can reach its bucket with ([a bucket](#a-bucket)). A `sandboxes` need is met by the Differently installation that deploys the chart: [what it gives](#a-sandboxes-need). |
 | `inputs.<name>` | What the person installing must say, with the `description` they will read. `example` is what the check renders with. |
 | `addresses.<name>` | A public name the application answers on. The first has no `subdomain`. |
 | `values` | Chart values by dotted path, set as written or from one of the forms below. |
@@ -249,7 +249,7 @@ A chart value or a Secret key comes from one of these:
 | `{need: NAME, tlsQuery: sslaccept=strict}` | The URL of a `mysql` or `postgres` need, with this query in place of the one a managed need's URL carries (`sslmode=verify-full` for `postgres`, `sslaccept=strict` for `mysql`): how the application's driver is told to check the server, since each spells it differently. It must check the server's certificate and its name: `sslaccept=strict`, `sslmode=verify-full`, `ssl-mode=VERIFY_IDENTITY`, or Prisma's PostgreSQL form `sslmode=require&sslaccept=strict`. A form that only encrypts (`sslaccept=accept_invalid_certs`, `sslmode=require` alone, `verify-ca`, `ssl=true`) is refused. It may name the certificate authority file too, as `sslrootcert=/path` or `sslcert=/path`. A URL that already names one of its keys, as an existing database may, is written as it is. | `secret.keys` |
 | `{need: NAME, field: host}` | One part of it: `host`, `port`, `database`, `tls` in `values`; `username`, `password`, `url`, `caCertificate` in `secret.keys` only, because they are or carry a secret. `caCertificate` is a PEM file of the authorities that sign the server's certificate. Every managed database and cache has one ([where it comes from](deploy.md#a-database-on-your-cloud)); an existing need or a container writes the key empty. The chart mounts the key as a file. | both |
 | `{needs: [NAME, NAME], field: caCertificate}` | One PEM file of the authorities of every named need, each certificate once, for an application that trusts one extra file, such as Node's `NODE_EXTRA_CA_CERTS`. The needs are `mysql`, `postgres` or `redis`; one that a profile leaves out adds nothing. | `secret.keys` |
-| `{need: NAME, field: bucket}` | For an `objectStorage` need, a bucket that speaks the S3 protocol: `endpoint`, `bucket`, `region`, `pathStyle` in `values` or `secret.keys`; `accessKey`, `secretKey` in `secret.keys` only. It has no single URL, so a field is always named. | both |
+| `{need: NAME, field: bucket}` | For an `objectStorage` need, a bucket that speaks the S3 protocol: `endpoint`, `bucket`, `region`, `pathStyle`, `api` in `values` or `secret.keys`; `accessKey`, `secretKey` in `secret.keys` only; with `azure-blob` in the need's `api`, also `accountURL` and `container`. It has no single URL, so a field is always named. | both |
 | `{need: NAME, field: key}` | For a `sandboxes` need: `key` in a Secret's keys only; `url`, `organization`, `project` and `template` in `values` or a Secret. A field is always named. | both |
 | `{generate: 32-bytes, rotate: restart}` | A random value made once. `rotate: restart` means it is safe to replace and the pods restart; `rotate: never` means replacing it loses data, so nothing ever will. `differently apply` acts on it: a `restart` key taken out of the Secret is made again and the pods restart; a `never` key that is gone is not made again, and the stack is refused until it is put back ([replacing a generated value](deploy.md#replacing-a-generated-value)). | `secret.keys` |
 | nothing, or `{optional: true}` | The person installing supplies the key, as a credential reference under their stack's `secrets`; with `optional`, the application runs without it. | `secret.keys` |
@@ -288,6 +288,9 @@ values:
 | `region` | The region to sign requests with. `us-east-1` for a service that has none. | both |
 | `pathStyle` | `true` when the bucket is addressed as `endpoint/bucket` and not as `bucket.endpoint`: most services that are not Amazon S3, and the container Differently runs. | both |
 | `accessKey`, `secretKey` | The credential for that bucket. | `secret.keys` only |
+| `api` | The protocol the application is given: `s3`, or `azure-blob`. | both |
+| `accountURL` | With `azure-blob`: the storage account's address, such as `https://acmefiles.blob.core.windows.net/`. Only with `azure-blob` in the need's `api`. | both |
+| `container` | With `azure-blob`: the container in that account. Only with `azure-blob` in the need's `api`. | both |
 
 The application must take all of them from its configuration: an endpoint
 other than Amazon's, and path-style addressing, are what make it work with
@@ -296,9 +299,37 @@ own service meets keeps its key in the Secret, so both `accessKey` and
 `secretKey` must go to Secret keys. The contract is the S3 protocol, and
 the fields are the same on every cloud: Amazon S3 on AWS, Cloud Storage's
 S3-compatible XML API on Google Cloud, and on Azure an S3 gateway in front
-of a storage account, once it is built
-([what each gives](deploy.md#a-bucket)). An application that speaks only
-Azure Blob Storage's own protocol cannot declare its storage this way yet.
+of a storage account ([what each gives](deploy.md#a-bucket)).
+
+The need's `api` lists the protocols the application can use. It is `s3`
+when not written, and a list must hold `s3`, since every bucket Differently
+gives is reached over S3: one you already have, the container, Amazon S3,
+Cloud Storage and, on Azure, the gateway. An application that also speaks
+Azure Blob Storage's own protocol says so:
+
+```yaml
+needs:
+  files: {type: objectStorage, api: [s3, azure-blob]}
+
+values:
+  storage.api: {need: files, field: api}
+  storage.azure.accountUrl: {need: files, field: accountURL}
+  storage.azure.container: {need: files, field: container}
+```
+
+On Azure, where the platform attaches the stack identity to the
+application (Container Apps), such an application is given the storage
+account itself, with no gateway and no key: `api` is `azure-blob`,
+`accountURL` and `container` say where the files are, and the application
+signs in as the stack identity (Azure's `DefaultAzureCredential` finds
+it). The S3 fields are then empty. Everywhere else `api` is `s3`, and
+`accountURL` and `container` are empty. So the application reads `api` to
+know which it was given, and a description that lists `azure-blob` must
+take `api`, `accountURL` and `container`. On an Azure cluster the
+application is given S3 through the gateway for now: its own pods would
+need the label `azure.workload.identity/use`, and Differently does not yet
+check the chart's pods for it. Container Apps is not built yet, so today
+a chart that lists `azure-blob` is given S3 everywhere.
 
 ### The application's service account
 
@@ -424,9 +455,12 @@ A chart runs on a cluster whenever it renders. On a container service:
   PodDisruptionBudget, that Differently has no translation for; a pod
   on the host's network, PID or IPC; a privileged container; a variable
   from `fieldRef` or `resourceFieldRef`; a `hostPath`, block or unknown
-  volume; a ConfigMap, Secret or projected volume read as files; a
+  volume; a ConfigMap or projected volume read as files; a
   service-account token; a ReadWriteOnce claim used by more than one pod,
   counting an autoscaled Deployment at its maximum.
+- **Cloud Run and Container Apps:** a Secret read as files is refused
+  until they mount it; ECS writes the files into a task volume before the
+  containers start ([how](platforms.md#settled-by-ecs)).
 - **Cloud Run only:** an init container, more than one listening
   container in a pod (Container Apps too), and a Service with more than
   one port are refused. Every value that addresses one of the chart's

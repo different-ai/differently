@@ -66,6 +66,8 @@ type consoleStackDescription struct {
 	// Feed is the signed update feed the chart's description names, ""
 	// when it names none.
 	Feed string `json:"-"`
+	// setup is what the stack's setup lines read of the chart.
+	setup stackSetupFacts
 }
 
 // consoleStackChart is the chart a stack deploys and the six items of the
@@ -214,8 +216,11 @@ type consoleStackPlan struct {
 	// Downtime is why applying stops the stack serving, from diff.
 	Downtime []downtimeReason `json:"downtime"`
 	// RunsOn is where diff says the stack runs.
-	RunsOn string             `json:"runsOn,omitempty"`
-	Steps  []consoleStackStep `json:"steps"`
+	RunsOn string `json:"runsOn,omitempty"`
+	// Review is the answer in a few plain lines, and the rest sorted for
+	// details. Nil from an engine that reads no stack.
+	Review *consoleStackReview `json:"review,omitempty"`
+	Steps  []consoleStackStep  `json:"steps"`
 	// Raw is what `differently diff` prints for this stack.
 	Raw string `json:"raw"`
 	// Command is the command that applies the same plan from a terminal.

@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Status | **A design; its foundation and Cloud Run are built.** Written on 2026-12-07 to settle how an application deployed from its chart runs without Kubernetes. Built: `runsOn` and the rules, `runs on:` in `diff`, where a chart can run in `chart check`, the container services in `discover`, and the platform every stack's diff, apply and update now go through, and Cloud Run, the first container service. [The status table](#status) says what each was checked with; none has run on a cloud account yet. The table is kept current as the rest merges; [what the foundation settled](#settled-by-the-foundation) records where it differs from what follows. |
-| Checked on | Nothing yet. The translations below come from each cloud's documentation and from OpenWork's own modules for ECS, Cloud Run and Container Apps (its `dev` branch, read on 2026-12-07). |
+| Status | **A design; its foundation is built, and ECS and Cloud Run are built and turned on.** Written on 2026-12-07 to settle how an application deployed from its chart runs without Kubernetes. Built: `runsOn` and the rules, `runs on:` in `diff`, where a chart can run in `chart check`, the container services in `discover`, and the platform every stack's diff, apply and update now go through, with the cluster, ECS and Cloud Run turned on. ECS on Fargate and Cloud Run are tested against fakes and have not run on a cloud account ([what ECS settled](#settled-by-ecs), [Cloud Run](deploy.md#on-cloud-run)). A stack runs on ECS when its target is on AWS and has no cluster, on Cloud Run when its target is on Google Cloud and has no cluster, or where its `runsOn` says; every other stack runs on a cluster. [The status table](#status) is kept current as the rest merges; [what the foundation settled](#settled-by-the-foundation) records where it differs from what follows. |
+| Checked on | Nothing on a cloud. The Terraform ECS and Cloud Run write passes `validate` with OpenTofu and Terraform; their rollouts ran against a fake cloud CLI and a fake OpenTofu. The translations below come from each cloud's documentation and from OpenWork's own modules for ECS, Cloud Run and Container Apps (its `dev` branch, read on 2026-12-07). |
 
 Until now a stack ran on a Kubernetes cluster, and only there. That made
 one chart the whole description of an application, but it also meant a
@@ -232,10 +232,11 @@ A container service gets the same file from the same chart:
   other keys of the Secret are secrets.
 - Each platform mounts it by its own means: Cloud Run and Container Apps
   mount a secret as a file; Fargate cannot, so ECS writes it into a task
-  volume before the application's container starts. Each platform's pull
-  request says which. Cloud Run's does: each named key is a secret volume in
-  the file's directory. ECS and Container Apps still refuse a Secret
-  mounted as files, and such a chart does not run there.
+  volume before the application's container starts
+  ([settled by ECS](#settled-by-ecs)). Cloud Run mounts each named key as a
+  secret volume in the file's directory. Container Apps' pull request says
+  how it does it; until then the portable form refuses a Secret mounted as
+  files there, and such a chart does not run there.
 
 ## The stack identity
 
@@ -487,9 +488,11 @@ above:
   does `NAME:PORT` without a scheme.
 - **A ServiceAccount** the pods run as becomes the platform's identity for
   them; it does not keep a chart on a cluster.
-- **A Secret read as files** runs on Cloud Run when each key it mounts is
-  named and has a directory of its own, and is refused for now on ECS and
-  Container Apps. A ConfigMap read as files is refused on all three.
+- **A Secret read as files** runs on ECS, which writes the files before the
+  containers start ([settled by ECS](#settled-by-ecs)), and on Cloud Run
+  when each key it mounts is named and has a directory of its own. Container
+  Apps refuses it until it mounts it. A ConfigMap read as files is refused on
+  every container service.
 - **An init container** keeps a chart off Cloud Run only: ECS orders
   containers with dependencies and Container Apps runs init containers.
   More than one container in a pod that listens on a port keeps it off
@@ -566,6 +569,154 @@ Making a target without a cluster first-class settled these:
   They are validated at their line, read back with read-only calls before
   anything is created, and never changed.
 
+## Settled by ECS
+
+Building ECS on Fargate (`internal/platform/ecs` for the Terraform,
+`cmd/differently/stack_platform_ecs.go` for the rollout) settled these:
+
+- **Two configurations per stack**, in the target's state bucket beside the
+  needs: its base (`stacks/NAME/ecs-base.tfstate`: the security group its
+  tasks carry and an ACM certificate per host) and its services
+  (`stacks/NAME/ecs.tfstate`). The base is applied first, so each host's
+  certificate is issued before anything else changes. The base's group is
+  what the load balancer, the stack's other tasks and its volumes let in.
+- **The network** is the one `differently cloud apply` recorded for the
+  target (its `network` output: the VPC, the private subnets the tasks run
+  in and the public ones the load balancer goes in), which the needs read
+  too, so the tasks and the stack's databases are always in one network.
+  The file's `network` stands in only until cloud apply has recorded one;
+  with neither, the stack is refused.
+- **Two security groups on every task**: the base's, and the one the needs
+  make for a stack on ECS whose managed database or cache joins the
+  network (their `stack_clients` output, read after the needs are
+  applied). The database and the cache let in that group alone. A stack
+  with no such need carries the base's group only.
+- **The cluster** is the target's, named `INSTALLATION-TARGET`, made with
+  `aws ecs create-cluster` the first time a stack needs it, with Container
+  Insights on, and shared by the target's stacks. It is in no stack's
+  Terraform state, so removing a stack never removes it. A cluster the
+  target names is used as it is, never created or changed.
+- **The order of apply**: the cluster, the base (waiting until ACM issues
+  each host's certificate, with the DNS validation record printed), a
+  snapshot before an update, the needs, then the services' configuration
+  with every service still on the task definition it runs, the secret's
+  values, the migration, and the services' configuration again with each
+  service on its new task definition. Task definitions are kept when
+  replaced (`skip_destroy`), so the version before stays registered for a
+  rollback.
+- **The migration** is the chart's migration Job as a one-off task, started
+  with `aws ecs run-task` on the new task definition, in the stack's private
+  subnets and with both groups, waited for with `aws ecs wait tasks-stopped` for up to
+  an hour, and successful only when its container exited 0. A migration
+  that fails leaves every service on the version before, and the record
+  says the attempt failed.
+- **What runs is recorded** in `stacks/NAME/ecs-release.json`: the chart
+  version, the setup file's values, the task definition each service and
+  schedule runs now and ran before, the services' names, and the services'
+  configuration as it was applied. That configuration holds no secret
+  value, since the tasks read those by ARN, and lets a rollback run from
+  any machine.
+- **Secrets**: one Secrets Manager secret per stack,
+  `differently/INSTALLATION/TARGET/STACK`, a JSON object whose keys are
+  `SECRET/KEY` for every Kubernetes Secret the chart reads. A container
+  reads one key with `valueFrom` `ARN:SECRET/KEY::`. Terraform creates the
+  secret with no version; `apply` writes the values with `aws
+  secretsmanager put-secret-value --secret-string file://…` from a file
+  only the current user may read, deleted at once. The AWS CLI reads no
+  secret string from its standard input, so a file stands in for it. The
+  registry sign-in is a second secret, `…/registry`, that the execution
+  role reads to pull the images.
+- **A Secret mounted as files**, such as the certificate authorities
+  OpenWork's chart mounts with `customCa`: Fargate mounts no secret as a
+  file, so every task that mounts one gets a first container,
+  `differently-files`, before the chart's own (busybox from Amazon ECR
+  Public, by digest, for amd64 and arm64). It reads each key it mounts from
+  the stack's secret, with `valueFrom` like any variable, writes it into a
+  task volume of its own (a bind mount on the task's storage) and ends. The
+  chart's containers wait for it to end well (`dependsOn` `SUCCESS`) and
+  mount that volume read-only where the chart mounts the Secret, so the
+  file is at the path the chart names. No value is in the task definition,
+  an image or Terraform's state, and the container prints nothing. A
+  migration whose container never started because it did not end well
+  fails like one that exited non-zero. A Secret mounted as one file alone
+  (`subPath`) is refused, since a task volume is a folder: mount the
+  Secret's folder instead. So is a Secret that is not one of the stack's,
+  a key the stack's Secret does not have, and a container the chart
+  itself names `differently-files`. The tasks pull busybox from
+  `public.ecr.aws`, through the network's NAT gateway like the chart's own
+  images.
+- **Images** are deployed by the digest `diff` resolved
+  ([images by digest](deploy.md#images-by-digest)). An image that was not
+  resolved stops the apply; no task definition names a tag.
+- **Names between services**: each Service is a Service Connect name in a
+  namespace of the stack's own, at the Service's port. A one-off task, the
+  migration or a schedule, is not a Service Connect client, so a Job or
+  CronJob whose values call one of the chart's Services keeps the chart
+  off ECS, named by `chart check`. Calling the application's public
+  address works.
+- **Public addresses**: the stack's own Application Load Balancer, HTTPS
+  only, with one certificate per host and a rule per Ingress path; plain
+  HTTP is redirected. On a listener the target names, the rules take free
+  priorities in the range it gives, and a priority another rule holds is
+  never taken. `apply` prints the load balancer's address to point the
+  hosts at. Differently makes no DNS record, the validation records
+  included.
+- **Health checks**: a public service's readiness probe becomes its target
+  group's health check. A probe that runs a command becomes the
+  container's health check; an HTTP probe on a service with no public
+  address has none, so ECS counts the task healthy while it runs.
+- **A changed secret**: a task reads the secret's values when it starts,
+  so a service that keeps its task definition while they changed is
+  restarted (`aws ecs update-service --force-new-deployment`) before the
+  wait for every service. A managed bucket's old access keys are deleted
+  only after that wait and the record, so no task holds a deleted key.
+- **Rollback**: the circuit breaker is on for every service, and rolls
+  back on its own only when the chart says its migration can be undone.
+  `Rollback` puts each service and schedule back on the task definition
+  the record says it ran before.
+- **Autoscaling**: a HorizontalPodAutoscaler becomes Application Auto
+  Scaling on the service, with its minimum, its maximum and target
+  tracking on the service's average CPU.
+- **Schedules**: each CronJob is an EventBridge Scheduler schedule that
+  runs its task, in the CronJob's `timeZone` (UTC when it gives none). The
+  schedule is translated to EventBridge's six fields: a day of the week
+  with a step, or both a day of the month and of the week, is refused.
+- **Volumes**: a PersistentVolumeClaim becomes an encrypted EFS file
+  system with a mount target per private subnet, reachable only from the
+  stack's group and over TLS, and backed up daily by AWS Backup, kept 7
+  days unless the stack's `storage.backupDays` says otherwise (0 for
+  none: the vault and the copies already in it stay).
+- **Sizes**: each task is the containers' requests together, rounded up to
+  the nearest Fargate size; a task above 16 vCPU or 120 GiB is refused with
+  its size.
+- **Logs**: one CloudWatch log group per stack,
+  `/differently/INSTALLATION/TARGET/STACK`, kept 30 days, a stream prefix
+  per workload.
+- **Identity**: every task definition names the stack identity as its task
+  role: the role the needs make for a stack on a container service,
+  trusting ECS tasks in the target's account, with no Pod Identity
+  association. A stack with no managed need gets it too. `apply` applies
+  the needs after the base and before the services, so the role exists
+  before a task definition names it.
+- **Remove**, which no command runs yet, applies a configuration with
+  only what holds data: the
+  secret, the volume with its backups, and the log group. The services,
+  schedules, load balancer, roles and Service Connect namespace go. The
+  base, the needs, the cluster, and anything the target names stay, and
+  the record is forgotten.
+- **Not yet**: a certificate authority file mounted from the stack's
+  secret (an init container that writes it into a task volume), DNS
+  validation records made through the stack's Cloudflare need, and the
+  updater as a scheduled task. A stack that needs one of them stays on a
+  cluster.
+- **Turned on after targets without a cluster.** Rule 4 chooses ECS only
+  for an AWS target that has no cluster: rule 3 keeps the stacks of a
+  target that has one on it, and a cluster that cannot be read counts as
+  one. The target's own ECS cluster and HTTPS listener come from
+  `targets.NAME.existing` (`ecsCluster`, `listener`,
+  `listenerPriorities`); the stacks join them and Differently changes
+  neither.
+
 ## Status
 
 | Piece | Pull request | State |
@@ -573,13 +724,13 @@ Making a target without a cluster first-class settled these:
 | This design, and the reversal of "Kubernetes only" | This page | Written |
 | The platform interface, the chart's portable form, `runsOn`, `chart check` per platform, `discover` | Foundation | Built: the cluster is the only platform; a fake one stands in for the container services in tests and practice mode. Checked in the tests, with the real Helm and fake clusters and clouds, and with `make stacks-check` on kind on 2026-12-07, where diff and apply ran through the cluster platform |
 | A target without a cluster: rule 3 sees a cluster, `cloud apply` gives the network alone and never removes a cluster, the network's fields per placement, existing pieces | Targets without a cluster | Built. Checked in the tests with fake cloud CLIs, a fake Terraform tool and fake container services; not run on any cloud |
-| ECS on Fargate | ECS | Not built |
+| ECS on Fargate | ECS | Built and turned on: rule 4 chooses it for an AWS target with no cluster, and `runsOn: ecs` moves a stack there. Checked with goldens that pass `validate` with OpenTofu and Terraform, and with a fake AWS CLI and OpenTofu for the rollout order, a failed migration, the secret, the circuit breaker, autoscaling, the backup, health, rollback and remove ([what ECS settled](#settled-by-ecs)). Not run on any AWS account |
 | Cloud Run | Cloud Run | Built: `runsOn: cloud-run`, and rule 4 on a Google Cloud target with no cluster ([how-to](deploy.md#on-cloud-run)). Checked with golden recipes that `make infra-validate` validates with OpenTofu and Terraform, and with a fake `gcloud` and OpenTofu. Not run on Google Cloud. Images run by digest; a Secret's named keys mount as files; every service and job runs as the stack identity |
 | Container Apps | Container Apps | Not built |
 | Needs on a container service's network, trials on managed tiers | Target network | Built: the needs join the target's recorded network with a cluster or without, ECS's tasks get the stack's own security group, an Azure MySQL server takes the delegated subnet, a trial on a container service is managed at the smallest tier and `provider: container` is refused there, and the sandboxes need names its pools. Checked in the tests with fake cloud CLIs, a fake Terraform tool and fake container services, and the needs' files with `validate`; no platform attaches the security group yet, and nothing ran on a cloud |
 | A bucket on Google Cloud, S3 credentials on every cloud, one stack identity | Buckets | Built against fakes, on a cluster: a Cloud Storage bucket granted to the stack identity, reached over S3 with its HMAC key, as Amazon S3 is with an IAM user's key; the stack identity is federated to the application's service account on EKS and GKE ([a bucket](deploy.md#a-bucket)) |
 | The stack identity on a container service: made for every stack, with the platform's trust and the output `stack_identity` | Identity | Built against fakes, and its files pass `validate` with OpenTofu and Terraform; no platform attaches it yet ([the stack identity](#the-stack-identity)) |
-| A bucket on Azure: a storage account and a container behind Versity Gateway | Buckets on Azure | Not built; the next change |
+| A bucket on Azure: a storage account and a container behind Versity Gateway | Buckets on Azure | Built on a cluster, against fakes: a storage account that takes no key, behind a private endpoint, with Storage Blob Data Contributor on its container for the stack identity, which the gateway's Kubernetes service account takes; the gateway runs as a Deployment ([a bucket](deploy.md#a-bucket)). Its files pass `validate`, and the gateway runs against Azurite (`make bucket-gateway-check`); not run on a real account. On Container Apps the needs give the gateway's spec (`needs.Gateway`), or the account itself to a chart that lists `azure-blob`; that platform runs neither yet |
 | Verified TLS to every managed database and cache, and their protection against deletion | Managed databases | Built for every platform's needs: strict TLS and the certificate authority file, protection on by default in small and production, an Azure MySQL server in a delegated subnet. The file reaches the application on a cluster; on a container service it waits for that platform ([certificate authority files](#certificate-authority-files)). Checked with fakes, goldens and `validate`; not run on a real account |
 | The console: where a project runs, estimates, health, practice mode | Console | Not built |
 | Images resolved to a digest for the platform's architecture, and downtime shown before apply | Safe updates | Built for every platform: the cluster shows the digests and still pulls by tag; each container service deploys `w.pinnedImage` and reports its own downtime when it is built. Tested against a fake registry and the fake platform |

@@ -252,6 +252,11 @@ func (w *stackWork) knownConnections(ctx context.Context, r stackReader, have ma
 		if err := w.needs.bucketKeys(ctx, w.dep, readKey, known, false, nil); err != nil {
 			return nil, err
 		}
+		// A bucket on Azure served through a gateway: known once the
+		// gateway's key is made.
+		if err := w.knownGateways(ctx, r, known); err != nil {
+			return nil, err
+		}
 	}
 	for _, n := range w.dep.Needs {
 		switch n.How {

@@ -33,6 +33,19 @@ func withPlatform(t *testing.T, p stackPlatform) {
 	})
 }
 
+// withoutPlatform takes a built platform out for one test, to show what a
+// platform that is not built does.
+func withoutPlatform(t *testing.T, n platform.Name) {
+	t.Helper()
+	old, had := stackPlatforms[n]
+	delete(stackPlatforms, n)
+	t.Cleanup(func() {
+		if had {
+			stackPlatforms[n] = old
+		}
+	})
+}
+
 func TestDiffSaysWhereAStackRunsAndWhy(t *testing.T) {
 	needHelm(t)
 	realServer(t)
@@ -42,8 +55,9 @@ func TestDiffSaysWhereAStackRunsAndWhy(t *testing.T) {
 		t.Errorf("diff does not say where the stack runs first:\n%s", out)
 	}
 
-	// A target on AWS: rule 4 would choose ECS, which is not built, so the
-	// stack stays on the target's cluster and diff says why.
+	// A target on AWS in a build without ECS: rule 4 would choose it, so
+	// the stack stays on the target's cluster and diff says why.
+	withoutPlatform(t, platform.ECS)
 	out = mustCLI(t, "diff", "-f", setup(t, awsStack(notesChart(t), "")))
 	if !strings.Contains(out, "runs on: cluster (rule 4 would choose ecs, Amazon ECS on AWS Fargate, which is not built yet: the target's cluster, as before)") {
 		t.Errorf("diff on an AWS target:\n%s", out)
@@ -63,6 +77,7 @@ func TestAStackThatNamesAnUnbuiltPlatformIsRefused(t *testing.T) {
 	needHelm(t)
 	realServer(t)
 	f := newFakeCluster(t, "differently-prod")
+	withoutPlatform(t, platform.ECS)
 	out, _, err := runCLI(t, "", "apply", "-f", setup(t, awsStack(notesChart(t), "    runsOn: ecs\n")))
 	if err == nil {
 		t.Fatalf("apply must refuse a stack on a platform that is not built:\n%s", out)
@@ -282,9 +297,8 @@ func TestPracticeHoldsTheContainerServicesAsFakes(t *testing.T) {
 		if p, ok := got[n]; !ok || p.Name() != n {
 			t.Errorf("%s: %v", n, p)
 		}
-		// Cloud Run is built; practice still holds a fake of it.
-		if platformBuilt(n) != (n == platform.CloudRun) {
-			t.Errorf("%s: built %v", n, platformBuilt(n))
+		if _, fake := stackPlatforms[n].(*fakePlatform); fake {
+			t.Errorf("practice made its fake %s a built platform", n)
 		}
 	}
 }

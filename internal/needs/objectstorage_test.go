@@ -3,6 +3,7 @@ package needs
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +11,9 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/different-ai/differently/internal/buckets"
+	"github.com/different-ai/differently/internal/platform"
 )
 
 func bucketRequest() Request {
@@ -174,24 +178,146 @@ func TestObjectStorageOnAWSGrantsTheStackIdentity(t *testing.T) {
 	}
 }
 
-// Azure documents no S3 endpoint for Blob Storage, and the S3 gateway
-// Differently will run in front of a storage account is not built yet: a
-// managed bucket is refused, saying so, with what to use meanwhile. The
-// evaluation profile's container and a bucket you have are unaffected.
-func TestObjectStorageOnAzureIsRefusedUntilTheGateway(t *testing.T) {
-	e := &Engine{CacheDir: t.TempDir()}
+// azureBucketRequest is a managed bucket on an Azure cluster whose OIDC
+// issuer is known, so its S3 gateway can take the stack identity.
+func azureBucketRequest() Request {
 	req := azureRequest()
 	req.Needs = map[string]Need{"files": {Type: ObjectStorage}}
-	_, err := e.Resolve(req)
-	r := refusal(t, err, "does not speak the S3 protocol")
-	if !strings.HasPrefix(r.Message, "stacks.openwork.needs.files: Azure Blob Storage does not speak the S3 protocol") ||
-		!strings.Contains(r.Message, "S3 gateway") || !strings.Contains(r.Message, "not built yet") ||
-		strings.Contains(r.Message, "no recipe yet") || !strings.Contains(r.Fix, "Use `existing:` with an S3-compatible service") {
-		t.Errorf("refusal %q, fix %q", r.Message, r.Fix)
+	req.Gateway = &Workload{Namespace: "openwork", Issuer: "https://westeurope.oic.prod-aks.azure.com/11111111-2222-3333-4444-555555555555/66666666-7777-8888-9999-000000000000/"}
+	return req
+}
+
+// A managed bucket on Azure is a storage account and a container that take
+// no key and have no public address, reached through a private endpoint as
+// the stack identity, which has Storage Blob Data Contributor on that
+// container only. On a cluster the stack identity is federated to the S3
+// gateway's service account, one credential at a time; the application's
+// service account is not federated. The evaluation profile's container and
+// a bucket you have are unaffected.
+func TestObjectStorageOnAzureIsAStorageAccountReachedAsTheStackIdentity(t *testing.T) {
+	e := &Engine{CacheDir: t.TempDir()}
+	req := azureBucketRequest()
+	req.Application = &Workload{Namespace: "openwork", ServiceAccount: "openwork", Issuer: req.Gateway.Issuer}
+	res, err := e.Resolve(req)
+	if err != nil {
+		t.Fatal(err)
 	}
-	req.Needs["files"] = Need{Type: ObjectStorage, Provider: ProviderManaged, Overrides: map[string]any{"backupDays": 7}}
-	if _, err := e.Resolve(req); err == nil || !strings.Contains(err.Error(), "does not speak the S3 protocol") {
-		t.Errorf("with overrides: %v", err)
+	n := res.Needs[0]
+	if n.Product != "Azure Blob Storage" || n.Summary != "Azure Blob Storage container, private, encrypted, deleted and old versions kept 30 days, zone-redundant, reached as the stack identity" {
+		t.Errorf("product %q, summary %q", n.Product, n.Summary)
+	}
+	account := azureStorageAccountName(req, "files")
+	if !regexp.MustCompile(`^[a-z0-9]{24}$`).MatchString(account) || !strings.HasPrefix(account, "openworkfile") {
+		t.Errorf("storage account name %q", account)
+	}
+	other := azureBucketRequest()
+	other.Target.Name = "staging"
+	if azureStorageAccountName(other, "files") == account {
+		t.Error("two targets share a storage account")
+	}
+	for role, want := range map[string]string{"files": "files", "f": "f-files", "Media_Files": "media-files", "a--b": "a-b"} {
+		if got := azureContainerName(role); got != want {
+			t.Errorf("container of %q = %q, want %q", role, got, want)
+		}
+	}
+	if !res.GrantsToStack("azure") || !res.StackIdentityOnCluster("azure", false) {
+		t.Error("an Azure bucket does not grant to the stack identity")
+	}
+	if _, ok, err := e.StackIdentity(req); ok || err != nil {
+		t.Errorf("the application's service account takes the stack identity on Azure: %v", err)
+	}
+
+	_, files, err := e.Render(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkNeedsGolden(t, "objectstorage-azure-production", files)
+	main := strings.Join(strings.Fields(string(files[mainFile])), " ")
+	for _, want := range []string{
+		"shared_access_key_enabled = false",
+		"public_network_access_enabled = false",
+		"default_to_oauth_authentication = true",
+		"data_plane_available = false",
+		`account_replication_type = "ZRS"`,
+		`storage_account_id = azurerm_storage_account.files.id`,
+		`scope = azurerm_storage_container.files.id role_definition_name = "Storage Blob Data Contributor" principal_id = azurerm_user_assigned_identity.differently_application.principal_id`,
+		`subresource_names = ["blob"]`,
+		`name = "privatelink.blob.core.windows.net"`,
+		`resource "azurerm_federated_identity_credential" "gateway_files" { name = "gateway-files"`,
+		`subject = "system:serviceaccount:openwork:openwork-files"`,
+		`lock_level = "CanNotDelete"`,
+		`output "stack_identity"`,
+		`account_url = azurerm_storage_account.files.primary_blob_endpoint`,
+	} {
+		if !strings.Contains(main, want) {
+			t.Errorf("the files lack %s:\n%s", want, files[mainFile])
+		}
+	}
+	for _, refused := range []string{"system:serviceaccount:openwork:openwork\"", "primary_access_key", "connection_string", "sas", "azurerm_storage_account_network_rules"} {
+		if strings.Contains(main, refused) {
+			t.Errorf("the files hold %s:\n%s", refused, files[mainFile])
+		}
+	}
+
+	// Two buckets: Azure writes one credential of an identity at a time.
+	two := azureBucketRequest()
+	two.Needs["media"] = Need{Type: ObjectStorage}
+	_, files, err = e.Render(two)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if main := strings.Join(strings.Fields(string(files[mainFile])), " "); !strings.Contains(main, `subject = "system:serviceaccount:openwork:openwork-media" depends_on = [azurerm_federated_identity_credential.gateway_files]`) {
+		t.Errorf("the second credential does not wait for the first:\n%s", files[mainFile])
+	}
+	// They share one private DNS zone, the target's when it has one.
+	if main := string(files[mainFile]); strings.Count(main, `resource "azurerm_private_dns_zone" `) != 1 || !strings.Contains(main, "private_dns_zone_ids = [azurerm_private_dns_zone.files.id]") || strings.Contains(main, "azurerm_private_dns_zone.media") {
+		t.Errorf("two buckets do not share one zone:\n%s", main)
+	}
+	zone := "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/differently/providers/Microsoft.Network/privateDnsZones/privatelink.blob.core.windows.net"
+	two.Network.PrivateDNSZones = map[string]string{"privatelink.blob.core.windows.net": zone}
+	_, files, err = e.Render(two)
+	if main := string(files[mainFile]); err != nil || strings.Contains(main, `resource "azurerm_private_dns_zone"`) || strings.Count(main, `private_dns_zone_ids = ["`+zone+`"]`) != 2 {
+		t.Errorf("the target's zone is not used: %v\n%s", err, main)
+	}
+
+	// A cluster whose issuer is not known cannot run the gateway.
+	none := azureBucketRequest()
+	none.Gateway = nil
+	if _, _, err := e.Render(none); !strings.Contains(refusalFix(err), "--enable-oidc-issuer --enable-workload-identity") {
+		t.Errorf("no issuer: %v", err)
+	}
+	// Whoever may assign no role cannot give the stack identity its role.
+	runner := azureBucketRequest()
+	runner.SecretsRoleHeld = true
+	refusal(t, func() error { _, _, err := e.Render(runner); return err }(), "may assign no role")
+
+	// On Container Apps the identity is attached: no credential, and the
+	// role and the outputs are the same.
+	attached := azureBucketRequest()
+	attached.Gateway = nil
+	attached.Platform = platform.ContainerApps
+	_, files, err = e.Render(attached)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if main := string(files[mainFile]); strings.Contains(main, "azurerm_federated_identity_credential") || !strings.Contains(main, `role_definition_name = "Storage Blob Data Contributor"`) || !strings.Contains(main, `output "stack_identity"`) {
+		t.Errorf("a bucket on Container Apps:\n%s", main)
+	}
+	attached.Gateway = &Workload{Namespace: "openwork", Issuer: req.Gateway.Issuer}
+	if _, _, err := e.Render(attached); err == nil {
+		t.Error("a gateway on a cluster was federated for a stack on Container Apps")
+	}
+
+	// The outputs give the account and its container, and no key.
+	c, err := findRecipe(ObjectStorage, "azure").connection(map[string]any{"account": account, "container": "files", "account_url": "https://" + account + ".blob.core.windows.net/"})
+	if err != nil || c.Bucket != "files" || c.Account != account || c.AccountURL != "https://"+account+".blob.core.windows.net/" || c.AccessKeyUser != "" {
+		t.Errorf("connection %+v, %v", c, err)
+	}
+
+	// backupDays is soft delete: 0 to 365.
+	req.Needs["files"] = Need{Type: ObjectStorage, Provider: ProviderManaged, Overrides: map[string]any{"backupDays": 400}}
+	if _, err := e.Resolve(req); err == nil {
+		t.Error("400 days of soft delete were taken")
 	}
 	req.Profile = ProfileEvaluation
 	req.Needs["files"] = Need{Type: ObjectStorage}
@@ -202,6 +328,63 @@ func TestObjectStorageOnAzureIsRefusedUntilTheGateway(t *testing.T) {
 	req.Needs["files"] = Need{Type: ObjectStorage, Existing: "env:FILES"}
 	if _, err := e.Resolve(req); err != nil {
 		t.Errorf("existing on Azure: %v", err)
+	}
+}
+
+// How the application reaches a managed bucket on Azure: through the S3
+// gateway on a cluster, whatever the chart speaks, with the reason diff
+// shows; natively where the platform attaches the stack identity and the
+// chart speaks Azure Blob Storage. The gateway's spec is what both a
+// cluster and a container service run, and its key is the platform's.
+func TestABucketOnAzureIsReachedNativelyOrThroughTheGateway(t *testing.T) {
+	e := &Engine{CacheDir: t.TempDir()}
+	req := azureBucketRequest()
+	req.Needs["files"] = Need{Type: ObjectStorage, Provider: ProviderManaged}
+	account := azureStorageAccountName(req, "files")
+
+	path, ok := e.BucketPath(req, "files")
+	if !ok || path.API != APIS3 || path.Why != "gateway: the chart speaks S3 only" || path.Gateway == nil {
+		t.Fatalf("an S3 chart on a cluster: %+v %v", path, ok)
+	}
+	g := *path.Gateway
+	env := map[string]string{}
+	for _, v := range g.Env {
+		env[v.Name] = v.Value
+	}
+	if g.Name != "openwork-files" || g.Image != buckets.GatewayImage || strings.Join(g.Args, " ") != "--health /health azure" || g.Port != 7070 || g.HealthPath != "/health" ||
+		g.Bucket != "files" || g.Region != "us-east-1" || !g.PathStyle || g.SecretKeyEnv != "ROOT_SECRET_KEY" ||
+		env["ROOT_ACCESS_KEY"] != "openwork-files" || env["AZ_ACCOUNT_NAME"] != account || env["AZ_ENDPOINT"] != "https://"+account+".blob.core.windows.net/" || len(env) != 3 {
+		t.Errorf("the gateway: %+v", g)
+	}
+	if g.Name != GatewayAccount(req.Stack, "files") {
+		t.Errorf("the gateway is %s and its federated service account %s", g.Name, GatewayAccount(req.Stack, "files"))
+	}
+
+	req.Needs["files"] = Need{Type: ObjectStorage, Provider: ProviderManaged, APIs: []string{APIS3, APIAzureBlob}}
+	if path, _ := e.BucketPath(req, "files"); path.Gateway == nil || path.API != APIS3 || path.Why != "gateway: the chart's pods don't take the identity" {
+		t.Errorf("an Azure Blob chart on a cluster: %+v", path)
+	}
+
+	apps := azureRequest()
+	apps.Platform = platform.ContainerApps
+	apps.Needs = map[string]Need{"files": {Type: ObjectStorage, Provider: ProviderManaged, APIs: []string{APIS3, APIAzureBlob}}}
+	if path, _ := e.BucketPath(apps, "files"); path.Gateway != nil || path.API != APIAzureBlob || path.Why != "native Azure Blob" {
+		t.Errorf("an Azure Blob chart on Container Apps: %+v", path)
+	}
+	apps.Needs["files"] = Need{Type: ObjectStorage, Provider: ProviderManaged}
+	if path, _ := e.BucketPath(apps, "files"); path.Gateway == nil || path.API != APIS3 {
+		t.Errorf("an S3 chart on Container Apps: %+v", path)
+	}
+
+	// Anything else is not a bucket on Azure.
+	for name, other := range map[string]Request{"aws": request(), "gcp": gcsBucketRequest()} {
+		other.Needs = map[string]Need{"files": {Type: ObjectStorage, Provider: ProviderManaged}}
+		if _, ok := e.BucketPath(other, "files"); ok {
+			t.Errorf("%s has a bucket path", name)
+		}
+	}
+	if _, ok := e.BucketPath(req, "database"); ok {
+		t.Error("a need the stack does not have has a bucket path")
 	}
 }
 
@@ -466,17 +649,21 @@ func TestObjectStoragePlanApplyAndOutputsOnGoogleCloud(t *testing.T) {
 	}
 }
 
-// The HMAC key is made by gcloud and returned, never written: the keys the
-// service account had are deactivated and deleted first, and the secret is
-// in no command line, no error and no file of the cache.
-func TestNewAccessKeyOnGoogleCloudReplacesTheOnesBefore(t *testing.T) {
+// The HMAC key is made by gcloud and returned, never written, and the keys
+// the service account had stay: RetireAccessKeys, which apply calls once the
+// services run with the new key, deactivates and deletes them, never the one
+// kept. Only at the limit of ten keys is one deleted first, an inactive one
+// or else the oldest. The secret is in no command line, no error and no file
+// of the cache.
+func TestNewAccessKeyOnGoogleCloudIsMadeBeforeTheOnesBeforeGo(t *testing.T) {
 	dir := fake(t, "gcloud")
 	req := gcsBucketRequest()
 	account := stackAccountEmail(req)
-	put(t, dir, "out-storage-hmac-list", `[
- {"accessId": "GOOG1EOLDACTIVE0000000000", "state": "ACTIVE", "serviceAccountEmail": "`+account+`"},
- {"accessId": "GOOG1EOLDINACTIVE00000000", "state": "INACTIVE", "serviceAccountEmail": "`+account+`"},
- {"accessId": "GOOG1EOLDDELETED000000000", "state": "DELETED", "serviceAccountEmail": "`+account+`"}]`)
+	before := `
+ {"accessId": "GOOG1EOLDACTIVE0000000000", "state": "ACTIVE", "serviceAccountEmail": "` + account + `"},
+ {"accessId": "GOOG1EOLDINACTIVE00000000", "state": "INACTIVE", "serviceAccountEmail": "` + account + `"},
+ {"accessId": "GOOG1EOLDDELETED000000000", "state": "DELETED", "serviceAccountEmail": "` + account + `"}`
+	put(t, dir, "out-storage-hmac-list", "["+before+"]")
 	put(t, dir, "out-storage-hmac-create", `{"kind": "storage#hmacKey", "metadata": {"accessId": "GOOG1ENEWKEY0000000000000", "state": "ACTIVE", "serviceAccountEmail": "`+account+`"}, "secret": "bGoa+NewSecret"}`)
 	e := &Engine{CacheDir: t.TempDir()}
 
@@ -491,25 +678,87 @@ func TestNewAccessKeyOnGoogleCloudReplacesTheOnesBefore(t *testing.T) {
 	log := calls(t, dir)
 	for _, want := range []string{
 		"gcloud storage hmac list --service-account " + account + " --format json --project acme-prod-1234",
-		"gcloud storage hmac update GOOG1EOLDACTIVE0000000000 --deactivate --project acme-prod-1234",
-		"gcloud storage hmac delete GOOG1EOLDACTIVE0000000000 --project acme-prod-1234",
-		"gcloud storage hmac delete GOOG1EOLDINACTIVE00000000 --project acme-prod-1234",
 		"gcloud storage hmac create " + account + " --format json --project acme-prod-1234",
 	} {
 		if !strings.Contains(log, want) {
 			t.Errorf("the calls lack %q:\n%s", want, log)
 		}
 	}
-	if strings.Contains(log, "update GOOG1EOLDINACTIVE") || strings.Contains(log, "GOOG1EOLDDELETED") {
-		t.Errorf("an inactive key was deactivated or a deleted one touched:\n%s", log)
-	}
-	if strings.Index(log, "hmac update GOOG1EOLDACTIVE") > strings.Index(log, "hmac delete GOOG1EOLDACTIVE") {
-		t.Error("a key was deleted before it was deactivated")
+	if strings.Contains(log, "hmac update") || strings.Contains(log, "hmac delete") {
+		t.Errorf("a key was deleted before the new one was in use:\n%s", log)
 	}
 	if strings.Contains(log, "bGoa+NewSecret") {
 		t.Error("the secret is in a command line")
 	}
 	noSecretInCache(t, e.CacheDir, "bGoa+NewSecret")
+
+	// The new key is in use: the others go, an active one deactivated
+	// first, and the deleted one and the kept one are not touched.
+	put(t, dir, "out-storage-hmac-list", "["+before+`,
+ {"accessId": "GOOG1ENEWKEY0000000000000", "state": "ACTIVE", "serviceAccountEmail": "`+account+`"}]`)
+	put(t, dir, "log", "")
+	gone, err := e.RetireAccessKeys(t.Context(), req, account, "GOOG1ENEWKEY0000000000000")
+	if err != nil || strings.Join(gone, ",") != "GOOG1EOLDACTIVE0000000000,GOOG1EOLDINACTIVE00000000" {
+		t.Fatalf("retired %v, %v", gone, err)
+	}
+	log = calls(t, dir)
+	for _, want := range []string{
+		"gcloud storage hmac update GOOG1EOLDACTIVE0000000000 --deactivate --project acme-prod-1234",
+		"gcloud storage hmac delete GOOG1EOLDACTIVE0000000000 --project acme-prod-1234",
+		"gcloud storage hmac delete GOOG1EOLDINACTIVE00000000 --project acme-prod-1234",
+	} {
+		if !strings.Contains(log, want) {
+			t.Errorf("the calls lack %q:\n%s", want, log)
+		}
+	}
+	if strings.Contains(log, "update GOOG1EOLDINACTIVE") || strings.Contains(log, "GOOG1EOLDDELETED") || strings.Contains(log, "GOOG1ENEWKEY") {
+		t.Errorf("an inactive key was deactivated, or the deleted or the kept one touched:\n%s", log)
+	}
+	if strings.Index(log, "hmac update GOOG1EOLDACTIVE") > strings.Index(log, "hmac delete GOOG1EOLDACTIVE") {
+		t.Error("a key was deleted before it was deactivated")
+	}
+
+	// A key to keep that is not an active one of the account's deletes
+	// nothing: the stack would be left with none.
+	for _, keep := range []string{"GOOG1EELSEWHERE0000000000", "GOOG1EOLDINACTIVE00000000"} {
+		put(t, dir, "log", "")
+		if _, err := e.RetireAccessKeys(t.Context(), req, account, keep); err == nil || strings.Contains(calls(t, dir), "hmac delete") {
+			t.Errorf("keeping %s: %v\n%s", keep, err, calls(t, dir))
+		}
+	}
+
+	// At the limit of ten keys, one is deleted before the new one is made:
+	// an inactive one, or else the oldest.
+	full := func(inactive int) string {
+		var keys []string
+		for i := range 10 {
+			state, day := "ACTIVE", 20-i
+			if i == inactive {
+				state = "INACTIVE"
+			}
+			keys = append(keys, fmt.Sprintf(`{"accessId": "GOOG1EFULL%015d", "state": %q, "timeCreated": "2026-11-%02dT10:00:00.000Z"}`, i, state, day))
+		}
+		return "[" + strings.Join(keys, ",") + "]"
+	}
+	for _, c := range []struct {
+		inactive int
+		deleted  string
+		update   bool
+	}{{inactive: 3, deleted: "GOOG1EFULL000000000000003"}, {inactive: -1, deleted: "GOOG1EFULL000000000000009", update: true}} {
+		put(t, dir, "out-storage-hmac-list", full(c.inactive))
+		put(t, dir, "log", "")
+		if _, _, err := e.NewAccessKey(t.Context(), req, account); err != nil {
+			t.Fatal(err)
+		}
+		log := calls(t, dir)
+		if strings.Count(log, "hmac delete") != 1 || !strings.Contains(log, "hmac delete "+c.deleted) || strings.Contains(log, "hmac update") != c.update {
+			t.Errorf("at the limit, with key %d inactive:\n%s", c.inactive, log)
+		}
+		if strings.Index(log, "hmac delete") > strings.Index(log, "hmac create") {
+			t.Errorf("the room was made after the key:\n%s", log)
+		}
+	}
+	put(t, dir, "out-storage-hmac-list", "["+before+"]")
 
 	// The form the API documents at the top level is read too.
 	put(t, dir, "out-storage-hmac-create", `{"accessId": "GOOG1ETOPLEVEL00000000000", "secret": "bGoa+TopSecret"}`)
@@ -562,6 +811,10 @@ func TestTheUpdaterInTheClusterMakesNoBucketKey(t *testing.T) {
 		dir := fake(t, "aws", "gcloud")
 		e := &Engine{CacheDir: t.TempDir(), InCluster: true}
 		r := refusal(t, func() error { _, _, err := e.NewAccessKey(t.Context(), req, user); return err }(), "the updater in the cluster makes none")
+		if !strings.Contains(r.Fix, "differently apply") {
+			t.Errorf("%s: fix %q", req.Target.Cloud, r.Fix)
+		}
+		r = refusal(t, func() error { _, err := e.RetireAccessKeys(t.Context(), req, user, "AKIAKEPT"); return err }(), "deletes no access key")
 		if !strings.Contains(r.Fix, "differently apply") {
 			t.Errorf("%s: fix %q", req.Target.Cloud, r.Fix)
 		}
@@ -655,10 +908,13 @@ func TestCheckAccessKeyAsksTheBucket(t *testing.T) {
 	}
 }
 
-// The access key is made by the AWS CLI and returned, never written.
-func TestNewAccessKeyReplacesTheOnesBefore(t *testing.T) {
+// The access key is made by the AWS CLI and returned, never written, and
+// the key the user had stays until RetireAccessKeys deletes it, once the
+// services run with the new one. A user holds two keys at most: at the
+// limit one is deleted first, an inactive one or else the oldest.
+func TestNewAccessKeyIsMadeBeforeTheOnesBeforeGo(t *testing.T) {
 	dir := fake(t, "aws")
-	put(t, dir, "access-keys", `{"AccessKeyMetadata":[{"AccessKeyId":"AKIAOLD1","Status":"Active"},{"AccessKeyId":"AKIAOLD2","Status":"Inactive"}]}`)
+	put(t, dir, "access-keys", `{"AccessKeyMetadata":[{"AccessKeyId":"AKIAOLD1","Status":"Active"}]}`)
 	put(t, dir, "new-access-key", `{"AccessKey":{"UserName":"u","AccessKeyId":"AKIANEW","SecretAccessKey":"wJalrNewSecret","Status":"Active"}}`)
 	e := &Engine{CacheDir: t.TempDir()}
 	req := bucketRequest()
@@ -673,18 +929,47 @@ func TestNewAccessKeyReplacesTheOnesBefore(t *testing.T) {
 		t.Fatalf("new key %q, %v", id, err)
 	}
 	log := calls(t, dir)
-	for _, want := range []string{
-		"aws iam delete-access-key --user-name acme-prod-openwork-files --access-key-id AKIAOLD1 --region eu-west-1 --profile acme",
-		"aws iam delete-access-key --user-name acme-prod-openwork-files --access-key-id AKIAOLD2",
-		"aws iam create-access-key --user-name acme-prod-openwork-files --output json",
-	} {
-		if !strings.Contains(log, want) {
-			t.Errorf("the calls lack %q:\n%s", want, log)
-		}
+	if !strings.Contains(log, "aws iam create-access-key --user-name acme-prod-openwork-files --output json --region eu-west-1 --profile acme") || strings.Contains(log, "delete-access-key") {
+		t.Errorf("the calls:\n%s", log)
 	}
 	if strings.Contains(log, "wJalrNewSecret") {
 		t.Error("the secret key is in a command line")
 	}
+
+	// The new key is in use: the old one goes, the new one stays.
+	put(t, dir, "access-keys", `{"AccessKeyMetadata":[{"AccessKeyId":"AKIAOLD1","Status":"Active"},{"AccessKeyId":"AKIANEW","Status":"Active"}]}`)
+	put(t, dir, "log", "")
+	gone, err := e.RetireAccessKeys(t.Context(), req, "acme-prod-openwork-files", "AKIANEW")
+	if err != nil || strings.Join(gone, ",") != "AKIAOLD1" {
+		t.Fatalf("retired %v, %v", gone, err)
+	}
+	if log := calls(t, dir); !strings.Contains(log, "aws iam delete-access-key --user-name acme-prod-openwork-files --access-key-id AKIAOLD1 --region eu-west-1 --profile acme") || strings.Contains(log, "AKIANEW") {
+		t.Errorf("the calls:\n%s", log)
+	}
+	// A key to keep that is not the user's deletes nothing.
+	put(t, dir, "log", "")
+	if _, err := e.RetireAccessKeys(t.Context(), req, "acme-prod-openwork-files", "AKIAELSEWHERE"); err == nil || strings.Contains(calls(t, dir), "delete-access-key") {
+		t.Errorf("keeping a key the user lacks: %v", err)
+	}
+
+	// At the limit, one key goes before the new one is made: an inactive
+	// one, or else the oldest.
+	for listed, deleted := range map[string]string{
+		`{"AccessKeyId":"AKIAOLD1","Status":"Active","CreateDate":"2026-11-02T10:00:00+00:00"},{"AccessKeyId":"AKIAOLD2","Status":"Inactive","CreateDate":"2026-11-03T10:00:00+00:00"}`: "AKIAOLD2",
+		`{"AccessKeyId":"AKIAOLD1","Status":"Active","CreateDate":"2026-11-02T10:00:00+00:00"},{"AccessKeyId":"AKIAOLD2","Status":"Active","CreateDate":"2026-11-01T10:00:00+00:00"}`:   "AKIAOLD2",
+		`{"AccessKeyId":"AKIAOLD1","Status":"Active","CreateDate":"2026-11-01T10:00:00+00:00"},{"AccessKeyId":"AKIAOLD2","Status":"Active","CreateDate":"2026-11-02T10:00:00+00:00"}`:   "AKIAOLD1",
+	} {
+		put(t, dir, "access-keys", `{"AccessKeyMetadata":[`+listed+`]}`)
+		put(t, dir, "log", "")
+		if _, _, err := e.NewAccessKey(t.Context(), req, "acme-prod-openwork-files"); err != nil {
+			t.Fatal(err)
+		}
+		log := calls(t, dir)
+		if strings.Count(log, "delete-access-key") != 1 || !strings.Contains(log, "--access-key-id "+deleted+" ") || strings.Index(log, "delete-access-key") > strings.Index(log, "create-access-key") {
+			t.Errorf("at the limit, %s should go first:\n%s", deleted, log)
+		}
+	}
+	put(t, dir, "access-keys", `{"AccessKeyMetadata":[]}`)
 
 	// An answer that is not a key never repeats what it held.
 	put(t, dir, "new-access-key", `{"AccessKey":{"SecretAccessKey":"wJalrHalf"}}`)
@@ -694,5 +979,38 @@ func TestNewAccessKeyReplacesTheOnesBefore(t *testing.T) {
 	put(t, dir, "fail-iam-create-access-key", "An error occurred (ExpiredToken) when calling the CreateAccessKey operation")
 	if _, _, err := e.NewAccessKey(t.Context(), req, "acme-prod-openwork-files"); err == nil || !strings.Contains(err.Error(), "aws sso login --profile acme") {
 		t.Errorf("signed out: %v", err)
+	}
+}
+
+// What the local console says before any cluster is read: a stack gets its
+// identity when a bucket grants to it; on AWS only when the chart names a
+// service account to take it, on Google Cloud either way, because the
+// identity holds the bucket's key.
+func TestStackIdentityOnClusterFromWhatTheStackUses(t *testing.T) {
+	e := &Engine{CacheDir: t.TempDir()}
+	aws, err := e.Resolve(bucketRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	gcp, err := e.Resolve(gcsBucketRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		res            Resolution
+		cloud          string
+		serviceAccount bool
+		want           bool
+	}{
+		{aws, "aws", true, true},
+		{aws, "aws", false, false},
+		{gcp, "gcp", true, true},
+		{gcp, "gcp", false, true},
+		{Resolution{}, "gcp", true, false},
+		{Resolution{}, "aws", true, false},
+	} {
+		if got := c.res.StackIdentityOnCluster(c.cloud, c.serviceAccount); got != c.want {
+			t.Errorf("%s with a service account %v: %v, want %v", c.cloud, c.serviceAccount, got, c.want)
+		}
 	}
 }

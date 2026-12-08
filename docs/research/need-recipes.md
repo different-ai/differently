@@ -35,7 +35,7 @@ the engine's tests plan and read outputs against a stand-in for the tool.
 | `mysql` 8.4 | Validated | Validated | Validated |
 | `postgres` 17, 18, 16 | Validated | Validated | Validated |
 | `redis` 7.2 | Validated | Validated | Validated |
-| `objectStorage` | Validated | Validated | Refused until the S3 gateway is built ([why](#object-storage)) |
+| `objectStorage` | Validated | Validated | Validated, behind an S3 gateway ([why](#object-storage)) |
 
 Legend: **Verified** = read in the provider's current documentation on
 2026-12-02, with the link beside it; **Unverified** = not found, or the page
@@ -296,9 +296,9 @@ same policy on each bucket as the IAM user whose key the application is
 handed, taken through EKS Pod Identity by the application's service account
 in one cluster. It is made only when the chart names a service account,
 because the key is the user's. On Azure it is a user-assigned managed
-identity federated through Microsoft Entra Workload ID; no need on Azure
-grants to it until the bucket's gateway is built. The updater's identity
-already uses both patterns.
+identity, which the bucket's S3 gateway takes through Microsoft Entra
+Workload ID on a cluster. The updater's identity already uses both
+patterns.
 
 The bucket itself, and its key:
 
@@ -315,7 +315,7 @@ The bucket itself, and its key:
 | **Unfinished uploads** | Removed after 7 days | Removed after 7 days (`AbortIncompleteMultipartUpload`, condition `age`); the XML API's multipart uploads are compatible with S3's. [Verified](https://docs.cloud.google.com/storage/docs/lifecycle), [multipart](https://docs.cloud.google.com/storage/docs/multipart-uploads) | — |
 | **Name** | Installation, target, stack, need and account; 63 characters | Installation, target, stack, need and project; 63 characters. A name may not contain `google`, which a project ID never does. [Verified](https://docs.cloud.google.com/storage/docs/bucket-naming) | — |
 
-**Azure: a gateway, not built yet.** Microsoft's guide for AWS users maps
+**Azure: a gateway.** Microsoft's guide for AWS users maps
 S3 to Blob Storage by purpose, not by protocol, and its pages on S3
 workloads move the data (Storage Mover, AzCopy, Data Factory) to be used
 through Azure's own API
@@ -327,10 +327,17 @@ generally available or in preview. So the managed bucket on Azure, decided
 on 2026-12-02, is a storage account and a container with Versity Gateway in
 front, which Differently runs beside the stack, reaching the account as
 the stack identity with Storage Blob Data Contributor on the container and
-never with an account key. Until it is built, a managed bucket is refused
-on Azure, with `existing:` as the way to use an S3-compatible service. The
-Azure updates page and the Azure Storage blog could not be searched from
-here, so an announcement there is **unchecked**.
+never with an account key. It is built: the account has Shared Key
+authorization off and public network access off, a private endpoint in the
+target's network, versioning and soft delete for `backupDays`, and a
+`CanNotDelete` lock with `deletionProtection`
+([Verified](https://learn.microsoft.com/en-us/azure/storage/common/shared-key-authorization-prevent),
+[private endpoints](https://learn.microsoft.com/en-us/azure/storage/common/storage-private-endpoints),
+[soft delete](https://learn.microsoft.com/en-us/azure/storage/blobs/soft-delete-blob-overview));
+the gateway is checked against Azurite, not against a real account
+([a bucket](../stacks/deploy.md#a-bucket)). The Azure updates page and the
+Azure Storage blog could not be searched from here, so an announcement of
+an S3 endpoint there is **unchecked**.
 
 **As built.** The Google Cloud recipe is the bucket,
 `google_storage_bucket_iam_member` for the stack identity, the stack

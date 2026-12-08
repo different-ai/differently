@@ -597,7 +597,12 @@ func made(d *Description, s Source) (value any, traced string) {
 			return v, v
 		case "pathStyle":
 			return true, ""
-		case "database", "organization", "project", "template", "bucket", "region":
+		case "api":
+			return APIS3, APIS3
+		case "accountURL":
+			v := "https://" + strings.ToLower(s.Need) + "check.blob.core.windows.net/"
+			return v, v
+		case "database", "organization", "project", "template", "bucket", "region", "container":
 			v := "check-" + strings.ToLower(s.Need) + "-" + s.Field
 			return v, v
 		}

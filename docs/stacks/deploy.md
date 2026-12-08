@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Built: `differently diff` and `differently apply` deploy a stack from a chart that meets [the chart contract](chart-contract.md), with its database in a container in the cluster, one you already run, or one the cloud's own service runs (MySQL, PostgreSQL and Redis on AWS, Google Cloud and Azure), with a snapshot before each update. An application that starts sandboxes gets a project of its own on this installation and one key for it, and a chart may read more than one Secret. The stack may use an existing bucket, an in-cluster S3 gateway, or a managed bucket on AWS or Google Cloud, handed to the application as S3 credentials on every cloud; on Azure a managed bucket is refused until its S3 gateway is built. Removing a stack remains manual. [The list](#what-is-not-built). |
+| Status | Built: `differently diff` and `differently apply` deploy a stack from a chart that meets [the chart contract](chart-contract.md), with its database in a container in the cluster, one you already run, or one the cloud's own service runs (MySQL, PostgreSQL and Redis on AWS, Google Cloud and Azure), with a snapshot before each update. An application that starts sandboxes gets a project of its own on this installation and one key for it, and a chart may read more than one Secret. The stack may use an existing bucket, an in-cluster S3 gateway, or a managed bucket on AWS, Google Cloud or Azure, handed to the application as S3 credentials on every cloud; on Azure an S3 gateway Differently runs beside the stack serves the storage account's container. Removing a stack remains manual. [The list](#what-is-not-built). |
 | Checked on | On December 3, 2026, a kind 1.37 cluster and Helm 4.2.3 passed stack installation, updates, failed migration recovery, credential rotation and revocation, HTTP routing and self-signed TLS. The packaged RC.3 console deployed nginx and agreed with CLI diff before and after apply. A local registry served authenticated chart pulls. Provider schemas were validated offline. The [official OpenWork Den 0.18.75 release](../guides/openwork.md#deploy-den-with-the-product-cli) ran on kind, including migration and first-admin sign-in. Cloud database provisioning, backups, public DNS and publicly trusted certificates remain unverified. [Verification details](verification.md). |
 
 A **stack** is an application that runs beside the sandboxes: its services,
@@ -228,7 +228,8 @@ you: taking the key out is the act.
 | `version` | The chart version, for an `oci://` chart, or a range such as `^1.4.0` ([automatic updates](updates.md)). A folder's version is its `Chart.yaml`'s. |
 | `updates` | Whether and when the stack updates itself within its range, and who runs the updater. See [automatic updates](updates.md). |
 | `target` | One of the file's `targets`: the stack runs on that target's cluster. |
-| `runsOn` | The [platform](platforms.md): `cluster`, `ecs`, `cloud-run` or `container-apps`, a container service of the target's own cloud. Left out, [the rules](platforms.md#what-the-customer-writes) choose it, and `diff` prints the choice and the rule as `runs on: cluster (rule 1: …)`. `cluster` and `cloud-run` are built ([on Cloud Run](#on-cloud-run)); a stack that names `ecs` or `container-apps` is refused as not built. |
+| `runsOn` | The [platform](platforms.md): `cluster`, `ecs`, `cloud-run` or `container-apps`, a container service of the target's own cloud. Left out, [the rules](platforms.md#what-the-customer-writes) choose it, and `diff` prints the choice and the rule as `runs on: cluster (rule 1: …)`. `cluster`, `ecs` and `cloud-run` are turned on: on a target with no cluster the rules choose ECS on AWS ([on Amazon ECS](#on-amazon-ecs)) and Cloud Run on Google Cloud ([on Cloud Run](#on-cloud-run)). A stack that names `container-apps` is refused as not built yet. |
+| `storage.backupDays` | Off a cluster, how many days the daily backups of each claim's share are kept: 0 to 90, 7 when left out, 0 for none. On ECS the share is EFS, backed up by AWS Backup ([on Amazon ECS](#on-amazon-ecs)); on Cloud Run it is Filestore, backed up by Backup and DR ([on Cloud Run](#on-cloud-run)). |
 | `context` | A kubectl context to use instead of a target, for a cluster Differently did not create. Give one or the other: with both, the chart and a managed need could land on different clusters. |
 | `namespace` | The Kubernetes namespace. The stack's name when left out. |
 | `profile` | `evaluation`, `small` or `production`: the sizes the chart describes. |
@@ -241,7 +242,6 @@ you: taking the key out is the act.
 | `description` | A description file for a chart that carries none. |
 | `ingress` | The cluster's own ingress class and certificate issuer, when they are not Differently's. See [how the application is reached](#how-the-application-is-reached). |
 | `registry` | The sign-in to a private registry. See [a private registry](#a-private-registry). |
-| `storage.backupDays` | Off a cluster, how many days the daily backups of each claim's share are kept: 0 to 90, 7 when left out, 0 for none. On Cloud Run the share is Filestore ([on Cloud Run](#on-cloud-run)). |
 
 A stack's name is also the Helm release's name and the Secret's.
 
@@ -362,19 +362,27 @@ A need of type `objectStorage` is a bucket reached over the S3 protocol
 |---|---|---|
 | A container in the cluster | `provider: container`, or nothing with the `evaluation` profile | Differently runs [Versity Gateway](https://github.com/versity/versitygw) 1.11.0 in the stack's namespace: one pod that serves the S3 API over a 10 GiB disk, with one bucket named `<stack>-<need>`. Every request must be signed with its one access key, whose secret half is generated once and kept in the Secret `<stack>-<need>`; a NetworkPolicy lets in pods of the stack's namespace only, on a cluster whose network enforces policies. No backups, no TLS inside the cluster. Refused outside `evaluation`. |
 | One you already have | `existing:` as a mapping, below | Nothing is created. The two keys are read from your references and written into the Secret. |
-| The cloud's own service | `provider: managed`, or nothing with `small` and `production` | On AWS an Amazon S3 bucket, on Google Cloud a Cloud Storage bucket, both below. On Azure it is refused until the S3 gateway decided for it is built, below. |
+| The cloud's own service | `provider: managed`, or nothing with `small` and `production` | On AWS an Amazon S3 bucket, on Google Cloud a Cloud Storage bucket, on Azure a storage account's container served over S3 by a gateway Differently runs, all below. |
 
-Whichever way meets it, the application is handed the same six fields on
-every cloud, which the chart's description gives to the same chart values
-and Secret keys:
+Whichever way meets it, the application is handed the same six S3 fields
+on every cloud, which the chart's description gives to the same chart
+values and Secret keys, and `api`, which says `s3`. A chart whose need
+lists `azure-blob` in its [`api`](chart-contract.md#a-bucket) is given the
+storage account itself on Azure where the platform attaches the stack
+identity to the application (Container Apps, once that platform is built):
+`api` says `azure-blob`, `accountURL` and `container` say where, and no
+gateway runs. Everywhere else, a cluster on Azure included, it is given S3
+and its `accountURL` and `container` are empty:
 
-| Field | A container in the cluster | One you already have | AWS | Google Cloud |
-|---|---|---|---|---|
-| `endpoint` | `http://<stack>-<need>.<namespace>.svc.cluster.local:7070` | Yours | `https://s3.<region>.amazonaws.com` | `https://storage.googleapis.com` |
-| `bucket` | `<stack>-<need>` | Yours | The bucket's name | The bucket's name |
-| `region` | `us-east-1` | Yours, or `us-east-1` | The bucket's region | The bucket's location, such as `europe-west1` |
-| `pathStyle` | `true` | Yours | `false` | `false` |
-| `accessKey`, `secretKey` | Generated once | Read from your references | The IAM user's access key | The stack identity's HMAC key |
+| Field | A container in the cluster | One you already have | AWS | Google Cloud | Azure, through the gateway |
+|---|---|---|---|---|---|
+| `endpoint` | `http://<stack>-<need>.<namespace>.svc.cluster.local:7070` | Yours | `https://s3.<region>.amazonaws.com` | `https://storage.googleapis.com` | `http://<stack>-<need>.<namespace>.svc.cluster.local:7070` on a cluster |
+| `bucket` | `<stack>-<need>` | Yours | The bucket's name | The bucket's name | The container: the need's name, such as `files` |
+| `region` | `us-east-1` | Yours, or `us-east-1` | The bucket's region | The bucket's location, such as `europe-west1` | `us-east-1` |
+| `pathStyle` | `true` | Yours | `false` | `false` | `true` |
+| `accessKey`, `secretKey` | Generated once | Read from your references | The IAM user's access key | The stack identity's HMAC key | The gateway's, generated once |
+| `api` | `s3` | `s3` | `s3` | `s3` | `s3` |
+| `accountURL`, `container` | Empty | Empty | Empty | Empty | Empty |
 
 The two keys go in the stack's Secret only: never into Terraform's state or
 a plan file, a command line, a log or a chart value.
@@ -409,6 +417,8 @@ account on Google Cloud, a user-assigned managed identity on Azure. Each
 managed need grants on its own resource to it; today a bucket does, with
 the same rights as its key. On Google Cloud it always exists, because the
 HMAC key is its own; on AWS it exists when a service account takes it.
+On Azure the stack identity exists whenever a bucket does, and on a
+cluster the bucket's S3 gateway takes it, not the application.
 When the chart's description names a service account
 ([the contract](chart-contract.md#the-applications-service-account)),
 `apply` makes that Kubernetes service account in the stack's namespace
@@ -454,8 +464,13 @@ key in its state and in every later plan. `apply` makes it with
 `aws iam create-access-key` and writes it into the stack's Secret, and that
 is the only place it is kept. AWS shows a secret key once: when the Secret
 no longer holds the key, or the key was deleted in AWS, `diff` says so and
-`apply` deletes the user's keys, makes a new one and restarts the services.
-The person applying needs `iam:ListAccessKeys`, `iam:CreateAccessKey` and
+`apply` makes a new one, writes it into the Secret and restarts the
+services, and only then deletes the user's other keys, so a step that fails
+leaves the stack the key it had. A user holds two keys at most: when it
+already has two, `apply` deletes one before making the new one, an inactive
+one or else the older. A key that is left over because a step failed
+after the new one was made shows in `diff`, and the next `apply` deletes
+it. The person applying needs `iam:ListAccessKeys`, `iam:CreateAccessKey` and
 `iam:DeleteAccessKey` on that user, besides what Terraform needs (with a
 service account, that includes creating the role and the EKS Pod Identity
 association).
@@ -518,10 +533,13 @@ create` for the stack identity and writes it into the stack's Secret, and
 that is the only place it is kept. One key serves every bucket of the
 stack, since they are all granted to the same account. Cloud Storage shows
 a secret once: when the Secret no longer holds the key, or the key was
-deleted, `diff` says so and `apply` deactivates and deletes the account's
-keys, makes a new one and restarts the services. A new key can take up to
-a minute to be accepted, so the first requests after a new key may be
-refused. `apply` turns on the Cloud Storage and IAM APIs first. The person
+deleted, `diff` says so and `apply` makes a new one, writes it into the
+Secret and restarts the services, and only then deactivates and deletes
+the account's other keys, so a step that fails leaves the stack the key it
+had. A service account holds ten keys at most, inactive ones included:
+when it has ten, `apply` deletes one first, an inactive one or else the
+oldest. A new key can take up to a minute to be accepted, so the first
+requests after a new key may be refused. `apply` turns on the Cloud Storage and IAM APIs first. The person
 applying needs the Storage HMAC Key Admin role (`storage.hmacKeys.*`) on
 the project, besides what Terraform needs to create the bucket, the
 service account and the bucket's roles (and, with a service account in the
@@ -537,30 +555,73 @@ the bucket with it. When the key is missing from the Secret, or Cloud
 Storage refuses it, the update stops and says to run `differently apply`:
 a lost key is replaced by a person, with `differently apply`.
 
-**On Azure**, decided on 2026-12-02 and not built yet; it is the next
-change. Azure Blob Storage does not speak the S3 protocol, so the managed
-bucket there will be a storage account and a container, with an S3 gateway
-that Differently runs beside the stack: S3 towards the application, Azure
-Blob towards the storage account, an address inside the stack's network
-only, and no data of its own. The gateway is Versity Gateway, the server
-the `evaluation` container already is, which has an Azure Blob backend; it
-reaches the storage account as the stack identity, a managed identity with
-Storage Blob Data Contributor on the container, and never with an account
-key. The application is handed the same six fields as on the other clouds.
-Still to establish before it is built: that Versity Gateway reaches the
-storage account with the managed identity, and how faithful it is for
-multipart uploads, conditional writes, signed URLs and listing, which
-takes a run against a real storage account. Until then `diff` refuses a
-managed bucket on Azure:
+**On Azure** the managed bucket is a storage account with one container,
+in the target's resource group. Azure Blob Storage does not speak the S3
+protocol, so on a cluster Differently runs an S3 gateway beside the stack:
+[Versity Gateway](https://github.com/versity/versitygw) 1.11.0, the server
+the `evaluation` container already is, with its Azure Blob backend. It
+speaks S3 to the application and Azure Blob to the storage account, keeps
+no data of its own, and signs in to the account as the stack identity, a
+user-assigned managed identity with Storage Blob Data Contributor on this
+container only. The account takes no key at all: Shared Key authorization
+is off, so there is no account key to leak, rotate or keep, and nothing but
+Microsoft Entra ID signs in. It has no public address either: it is
+reached through a private endpoint in the target's network, whose name
+answers in the zone `privatelink.blob.core.windows.net` that
+`differently cloud apply` makes for the target, beside MySQL's.
+
+| Setting | `evaluation` | `small` | `production` | Says |
+|---|---|---|---|---|
+| `backupDays` | 0 | 7 | 30 | Days a deleted or overwritten blob, and a deleted container, can still be restored: blob versioning, and soft delete of blobs and containers. 0 to 365. |
+| `deletionProtection` | false | true | true | A `CanNotDelete` lock on the storage account, which also refuses to delete the resource group. |
+| `zoneRedundant` | false | false | true | Keep the three copies in three of the region's zones (ZRS) and not in one datacenter (LRS). Changing it may replace the account with a new, empty one. |
+
+On a cluster the gateway is a Deployment named `<stack>-<need>` in the
+stack's namespace, one replica, running as a Kubernetes service account of
+the same name. The needs' files federate the stack identity to that
+service account through Microsoft Entra Workload ID, so the cluster's OIDC
+issuer and workload identity must be on; `diff` stops and says how to turn
+them on when they are not. A Service of the same name gives it the address
+above, and a NetworkPolicy lets in pods of the stack's namespace only, on a
+cluster whose network enforces policies. Every request must be signed with
+the gateway's one access key: its ID is `<stack>-<need>`, and its secret
+half is generated once and kept in the Secret `<stack>-<need>`, and written
+into the stack's Secret for the application. `apply` runs the gateway
+after the needs' files are applied, since its service account carries the
+client ID Azure gives the identity, and waits for it before Helm runs.
+`diff` says which path the bucket takes and why:
 
 ```text
-! stack/notes
-    needs: stacks.notes.needs.files: Azure Blob Storage does not speak the S3 protocol, and the S3 gateway Differently will run in front of a storage account for it is not built yet, so Differently makes no bucket on Azure yet. Use `existing:` with an S3-compatible service you already have: its endpoint, bucket and two key references (Amazon S3, Cloud Storage with an HMAC key, or one you run). To try the application out, the evaluation profile runs one in the cluster (`provider: container`).
+files: Azure Blob Storage container, private, encrypted, deleted and old versions kept 7 days, reached as the stack identity; a CanNotDelete lock; gateway: the chart speaks S3 only, so Versity Gateway notes-files serves it over S3 to one access key, signed in to the account as the stack identity
 ```
 
-An application that speaks Azure Blob itself would be better served by the
-storage account directly, with the stack identity and no gateway; the
-contract will let a chart say so, with or right after the gateway.
+A chart that lists `azure-blob` gets the gateway on a cluster too, with
+`gateway: the chart's pods don't take the identity`: on Azure the
+application's own pods would need the label `azure.workload.identity/use`,
+which only the chart sets, and Differently does not check the chart's pods
+for it yet. On a container service, which attaches the stack identity to
+the application, such a chart is given the storage account itself, and an
+S3-only chart a gateway the platform runs as a service of its own; the
+container services are not built yet.
+
+The person applying needs, besides what Terraform needs to create the
+account, the container and the private endpoint, the right to assign a
+role on the resource group (Role Based Access Control Administrator, or
+Owner): the container's role goes to the stack identity. A bootstrap's
+runner may assign no role, so it refuses a managed bucket. The
+[updater in the cluster](updates.md#a-stack-with-managed-needs) gets no
+right for a bucket on Azure: there is no key to check or replace.
+
+What was checked, and what was not: the files the recipe writes pass
+OpenTofu's `validate` against `hashicorp/azurerm`, and
+`test/buckets/azure-gateway.sh` runs the gateway, at the image and with the
+arguments Differently gives it, against Azurite, the Azure Storage
+emulator: HeadBucket, PutObject, GetObject, ListObjectsV2, a multipart
+upload and DeleteObject, each object a plain blob of the same name, and
+unsigned or wrongly signed requests refused. Azurite takes no Entra token,
+so there the gateway signs in with the emulator's public development key;
+signing in as the stack identity, the role on the container and the
+private endpoint have not run against a real storage account.
 
 **Differently's own storage.** Differently has storage pools and
 per-project [storage allocations](../guides/storage-allocations.md) of its
@@ -672,8 +733,10 @@ key `{need: database, field: caCertificate}` holds one need's authorities;
 in one bundle, for an application that takes one file (Node's
 `NODE_EXTRA_CA_CERTS`). The chart mounts the key as a file and points the
 application or its driver at it; OpenWork's chart does that with
-`customCa`. `apply` reads the authorities each time it writes the Secret,
-from these places only:
+`customCa`. On ECS, which mounts no secret as a file, a container that
+starts first writes the file into a task volume where the chart mounts it
+([how](platforms.md#settled-by-ecs)). `apply` reads the authorities each
+time it writes the Secret, from these places only:
 
 | Service | Authorities | Read from |
 |---|---|---|
@@ -1032,19 +1095,126 @@ folder; the published chart needs a sign-in to GHCR, so the test skips
 without one). No Google Cloud project was used: nothing here was applied to
 one.
 
+## On Amazon ECS
+
+> Built, turned on and tested against fakes. Nothing here has run on an
+> AWS account. [Where a stack runs](platforms.md#settled-by-ecs) has the
+> design and what building it settled.
+
+A stack on an AWS target can run on ECS on Fargate instead of a cluster,
+from the same chart:
+
+```yaml
+targets:
+  aws-prod:
+    cloud: aws
+    account: "123456789012"
+    location: eu-west-1
+    network:                     # optional: Differently's network otherwise
+      vpc: vpc-0123456789abcdef0
+      privateSubnets: [subnet-0aaaaaaaaaaaaaaa1, subnet-0bbbbbbbbbbbbbbb2]
+      publicSubnets: [subnet-0ccccccccccccccc3, subnet-0ddddddddddddddd4]
+    existing:                    # optional: an ECS cluster and HTTPS listener you run
+      ecsCluster: acme-prod
+      listener: arn:aws:elasticloadbalancing:eu-west-1:123456789012:listener/app/web/50dc6c495c0c9188/f2f7dc8efc522ab2
+      listenerPriorities: 1000-1099
+
+stacks:
+  notes:
+    release: oci://registry.example.com/charts/notes
+    version: 1.4.2
+    target: aws-prod
+    runsOn: ecs                  # left out, rule 4 chooses ECS on a target with no cluster
+    profile: small
+    inputs: {address: notes.acme.com}
+    needs:
+      database: {existing: env:NOTES_DATABASE_URL}
+    storage: {backupDays: 14}    # only for a chart with a volume; 0 for no backups
+```
+
+You need `aws` signed in to the target's account and `tofu` or `terraform`
+installed; `helm` renders the chart, and no `kubectl` is needed.
+
+```text
+$ differently diff
++ stack/notes
+    runs on: ecs (runsOn)
+    chart oci://registry.example.com/charts/notes 1.4.2 on target aws-prod (ECS cluster acme-aws-prod in eu-west-1), namespace notes
+    …
+    ECS cluster acme-aws-prod: (none) → created, for the target's stacks
+    host notes.acme.com: a certificate is requested from ACM, issued once its DNS record is in place
+    ECS service acme-aws-prod-notes-web: 0.25 vCPU, 512 MiB, 1 task(s)
+    migration: a task of 0.25 vCPU and 512 MiB, run once before the services move
+    hosts notes.acme.com: on a load balancer of the stack's own
+1 to apply.
+```
+
+`apply` then, in order:
+
+1. Creates the target's ECS cluster, `INSTALLATION-TARGET`, if it is not
+   there yet. A cluster the target names is used as it is.
+2. Applies the stack's base: the security group its tasks carry and an ACM
+   certificate for each host. It prints each certificate's DNS validation
+   record and waits, up to 40 minutes, until ACM issues it. Create the
+   records in your DNS; Differently makes none.
+3. Snapshots each managed database before an update, then creates or
+   updates the needs: a managed database or cache with a security group of
+   the stack's own, the only one it lets in, which every task also
+   carries; and the stack identity, the IAM role every task runs as.
+4. Registers the new task definitions with every service still on the
+   version it runs, and writes the secret's values to Secrets Manager.
+5. Runs the migration as a one-off task and waits for it. If it fails,
+   nothing moves: every service keeps the version before, and `diff` says
+   the last update failed.
+6. Moves each service to its new task definition and waits until every one
+   is stable, then records the version in the target's state bucket. A
+   service that keeps its task definition while the secret's values
+   changed is restarted, because a task reads them when it starts. It
+   prints the load balancer's address: point each host at it.
+7. Deletes a managed bucket's old access keys, now that every service runs
+   with the new one. A rollout that failed deletes none.
+
+Images run by the digest `diff` showed, never by tag. The application's
+logs are in the CloudWatch log group `/differently/INSTALLATION/TARGET/STACK`,
+kept 30 days.
+
+**Going back.** A service whose new version does not become healthy is
+stopped by ECS's circuit breaker, which also rolls it back on its own when
+the chart says its migration can be undone (`update.migration.reversible:
+true`). Otherwise ECS stops the new deployment while the tasks of the
+version before keep serving, and apply reports it. When `differently
+update` watches a new version stop being ready and its migration can be
+undone, it puts each service and schedule back on the task definition it
+ran before. That works from any machine that can read the target's state
+bucket, because the record there holds the configuration to apply again.
+
+**Removing.** No command removes a stack yet ([what is not built](#what-is-not-built)).
+The ECS platform's remove, which that command will run, takes away the
+stack's services, schedules, load balancer, roles and Service Connect
+namespace. Its data stays: the secret, the volume with its backups, and
+the logs. So do its needs, its security group, the cluster and anything
+the target names.
+
+**What the chart may hold** is in [where a stack runs](platforms.md#what-a-chart-may-contain),
+and `differently chart check` says whether a chart runs on ECS and why
+not. One rule is ECS's own: a Job or CronJob that calls one of the chart's
+Services by name cannot run there, because a one-off task cannot reach
+Service Connect names; give it the application's public address instead.
+
 ## What is not built
 
 | Not built | What happens today |
 |---|---|
 | A second stack with a managed MySQL in one Azure resource group, on a cluster Differently did not create | The zone comes from a cluster `differently cloud apply` created. On another cluster each stack creates the private DNS zone itself, and a resource group holds one, so the second `apply` fails at the zone. |
-| A managed bucket on Azure | Refused until the S3 gateway decided on 2026-12-02 is built; it is the next change. Use `existing:` with an S3-compatible service ([a bucket](#a-bucket)). |
-| A managed bucket created on a real account | The AWS and Google Cloud recipes are tested against fakes and their files pass `validate`; neither has created a bucket. |
-| The stack identity without a cluster | Made for a stack on ECS, Cloud Run or Container Apps, with the platform's trust and its output, and tested against fakes. Cloud Run runs every service and job as it; ECS and Container Apps attach it when each is built. |
+| Native Azure Blob on a cluster | A chart that lists `azure-blob` still gets the S3 gateway on AKS: Differently does not yet check that the chart's pods carry `azure.workload.identity/use`, which the application's own sign-in needs ([on Azure](#a-bucket)). |
+| A managed bucket on Azure from a bootstrap's runner | Refused: the runner may assign no role, and the bucket gives the stack identity one. Apply it as a person. |
+| A managed bucket created on a real account | The AWS, Google Cloud and Azure recipes are tested against fakes and their files pass `validate`; none has created a bucket. Azure's S3 gateway runs against Azurite, and its sign-in as the stack identity has not run on Azure. |
+| The stack identity without a cluster | Made for a stack on ECS, Cloud Run or Container Apps, with the platform's trust and its output, and tested against fakes. ECS names it as every task definition's task role and Cloud Run as every service's and job's service account; attaching it on Container Apps comes with that platform, which is not built yet. |
 | Installing a runtime for an application's sandboxes | A stack with a `sandboxes` need on an installation with no pool is refused, with the command to run. |
 | Templates declared by the chart | The description cannot say which templates the application uses, their images or where each was verified to run. The person installing names one existing template. |
 | Rotating an application's key on a schedule | The key has no expiry. Revoke it on the server and apply: a new one is made. |
 | A snapshot of a database you run or a container | None is taken. |
-| A stack on ECS or Container Apps (`runsOn: ecs`, `container-apps`) | Refused as not built yet. [Where a stack runs](platforms.md#status) says how each is being built. Cloud Run is built: [on Cloud Run](#on-cloud-run). |
+| A stack on Container Apps (`runsOn: container-apps`) | Refused as not built yet; it is being built. ECS and Cloud Run are built ([on Amazon ECS](#on-amazon-ecs), [on Cloud Run](#on-cloud-run)). [Where a stack runs](platforms.md#status) says how each stands. |
 | Removing a stack | Taking a stack out of the file removes nothing. `helm uninstall` it yourself; the namespace, the Secret, an in-cluster database's disk and whatever was created on the cloud stay until you delete them. |
 | A credential stored in Differently (`secret:NAME`) for `existing:` and `secrets:` | Refused: the CLI cannot read a stored value back. Use `env:` or `file:`. |
 | An Ingress of a part's own | The description names one Ingress (`ingress.class`). A part with its own Ingress takes its class and certificate from a values file under `files`. |

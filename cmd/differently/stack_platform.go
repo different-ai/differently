@@ -76,9 +76,11 @@ type stackPlace struct {
 	// manifest built for linux and it; an image without one is refused.
 	// A cluster leaves it empty, and its nodes each pull their own.
 	Arch string
-	// Cloud is where on the target's cloud a stack off a cluster runs,
-	// nil on a cluster.
+	// Cloud is where on Google Cloud a stack on Cloud Run runs, nil
+	// elsewhere.
 	Cloud *cloudPlace
+	// ECS is where the stack runs on Amazon ECS, nil elsewhere.
+	ECS *ecsPlace
 }
 
 // stackHealth is how a stack's services are doing.
@@ -145,6 +147,7 @@ func (r stackRollout) run(ctx context.Context) error {
 // is refused.
 var stackPlatforms = map[platform.Name]stackPlatform{
 	platform.Cluster:  clusterPlatform{},
+	platform.ECS:      ecsPlatform{},
 	platform.CloudRun: cloudRunPlatform{},
 }
 

@@ -368,6 +368,7 @@ func (c *chartStackEngine) Describe(ctx context.Context, f *consoleStackFile, e 
 			out.Chart.Check = ""
 		}
 	}
+	out.setup.report = r.report
 	d := r.desc
 	if d == nil {
 		out.Note = "The chart's description could not be read, so this shows only what the setup file says. The needs, the questions and the Secret keys appear once the chart and its stack.yaml can be read."
@@ -379,6 +380,8 @@ func (c *chartStackEngine) Describe(ctx context.Context, f *consoleStackFile, e 
 	dep := d.Plan(e.Name, e.Stack, platform.Cluster)
 	problems, _ := stackProblems(dep, e.Stack, r.root)
 	eff := d.With(dep.Parts)
+	out.setup.read, out.setup.profile, out.setup.serviceAccount, out.setup.parts = true, dep.Profile, dep.ServiceAccount, dep.Parts
+	out.setup.grants, out.setup.identity, out.setup.identityProblem = stackIdentityFacts(f, e, dep)
 
 	if len(d.Profiles) > 0 {
 		out.Profiles = sortedMapKeys(d.Profiles)
@@ -520,6 +523,7 @@ func (c *chartStackEngine) Plan(ctx context.Context, f *consoleStackFile, e cons
 	if item.RunsOn != nil {
 		p.RunsOn = item.RunsOn.Line()
 	}
+	p.Review = reviewOf(item)
 	for _, line := range item.Details {
 		switch {
 		case item.Action == actBlocked:

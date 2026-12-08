@@ -194,7 +194,7 @@ func azureContainerAppsActions() []string {
 		"Microsoft.Resources/subscriptions/resourceGroups/resources/read",
 		"Microsoft.Storage/storageAccounts/read",
 	}
-	for _, namespace := range needs.AzureRegistrations() {
+	for _, namespace := range needs.AzureRunnerRegistrations() {
 		actions = append(actions, namespace+"/*")
 	}
 	slices.Sort(actions)

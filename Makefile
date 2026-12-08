@@ -103,14 +103,13 @@ verify: fmt-check vet vocabulary test test-stores experimental sdk-test helm-lin
 # cloud) and validate against the pinned providers. Needs OpenTofu; not part
 # of verify. The Go tests already check that the committed files match what
 # the example renders.
-# The Cloud Run recipes of the stack charts (internal/platform/cloudrun's
-# goldens) get the same check.
-INFRA_MODULES = $(sort $(dir $(wildcard examples/infrastructure/infra*/*/main.tf examples/infrastructure/*/infra/*/main.tf internal/platform/cloudrun/testdata/*/main.tf)))
+# The recipes of the stack charts on ECS and Cloud Run (internal/platform/ecs's
+# and internal/platform/cloudrun's goldens) get the same check.
+INFRA_MODULES = $(sort $(dir $(wildcard examples/infrastructure/infra*/*/main.tf examples/infrastructure/*/infra/*/main.tf internal/platform/ecs/testdata/*/main.tf internal/platform/cloudrun/testdata/*/main.tf)))
 # TF_TOOL=terraform runs the same check with Terraform.
 TF_TOOL ?= tofu
 infra-validate:
-	tofu fmt -check -recursive examples/infrastructure
-	tofu fmt -check -recursive internal/platform/cloudrun/testdata
+	tofu fmt -check -recursive examples/infrastructure internal/platform/ecs/testdata internal/platform/cloudrun/testdata
 	for dir in $(INFRA_MODULES); do \
 		$(TF_TOOL) -chdir=$$dir init -backend=false -input=false -no-color >/dev/null && \
 		$(TF_TOOL) -chdir=$$dir validate -no-color || exit 1; \
@@ -174,6 +173,13 @@ e2e-down:
 .PHONY: stacks-check
 stacks-check:
 	test/stacks/check.sh
+
+# The S3 gateway of a managed bucket on Azure, against Azurite, the Azure
+# Storage emulator: Versity Gateway as Differently runs it, in front of a
+# container, through S3 and the Blob API (test/buckets). Needs Docker.
+.PHONY: bucket-gateway-check
+bucket-gateway-check:
+	test/buckets/azure-gateway.sh
 
 # The docs and the screens use the words in docs/vocabulary.md.
 vocabulary:

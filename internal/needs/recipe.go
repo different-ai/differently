@@ -128,12 +128,24 @@ func register(r *recipe) { recipes = append(recipes, r) }
 // AzureRegistrations are the Azure resource providers every Azure recipe
 // uses, sorted: what an identity that applies any of them must be able to
 // register, and whose resources it creates (a bootstrap's runner).
-func AzureRegistrations() []string {
+func AzureRegistrations() []string { return azureRegistrations(false) }
+
+// AzureRunnerRegistrations are the resource providers of the Azure recipes
+// a bootstrap's runner may apply, sorted: whose resources it creates. A
+// recipe that grants the stack identity a role is not one, since the runner
+// may assign none (checkBlobRole), so nothing of its own provider is given
+// to the runner for it.
+func AzureRunnerRegistrations() []string { return azureRegistrations(true) }
+
+func azureRegistrations(runner bool) []string {
 	seen := map[string]bool{}
 	var out []string
 	for _, r := range recipes {
+		if r.cloud != "azure" || (runner && r.grantsStack) {
+			continue
+		}
 		for _, namespace := range r.registrations {
-			if r.cloud == "azure" && !seen[namespace] {
+			if !seen[namespace] {
 				seen[namespace] = true
 				out = append(out, namespace)
 			}

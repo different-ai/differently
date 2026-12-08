@@ -17,7 +17,10 @@ import (
 // is made here, when a person applies the stack, and kept in the stack's
 // Kubernetes Secret and nowhere else: not in Terraform's state, not in the
 // cache, not in the cloud's secret store. The cloud shows a secret once, so
-// a key the Secret no longer holds is replaced by a new one.
+// a key the Secret no longer holds is replaced by a new one. The new key is
+// made first, written into the Secret, and the identity's other keys are
+// deleted only once the services run with it: a failed step leaves the
+// stack the key it had.
 //
 // The updater in the cluster makes no key. On Google Cloud it does not list
 // them either, which takes a permission on the whole project: it asks the
@@ -59,6 +62,9 @@ func (n *stackNeeds) keyLines() []string {
 	for _, role := range n.keysGone {
 		lines = append(lines, fmt.Sprintf("needs.%s: the access key in the Secret is no longer one its user has; apply makes a new one and the services restart to read it", role))
 	}
+	for _, roles := range n.keysExtra {
+		lines = append(lines, fmt.Sprintf("needs.%s: its user has other active access keys than the one in the Secret; apply deletes them", strings.Join(roles, ", ")))
+	}
 	return lines
 }
 
@@ -89,6 +95,12 @@ type heldKey struct{ id, secret, in string }
 
 func (h heldKey) whole() bool { return h.id != "" && h.secret != "" }
 
+// keptKey is the key apply keeps for an identity, and the buckets it serves.
+type keptKey struct {
+	id    string
+	roles []string
+}
+
 // bucketKeys gives each managed bucket in connections its access key. read
 // returns the bytes currently held in the named Secret. Buckets whose
 // identity is the same share its one key. With mint off nothing is changed:
@@ -96,7 +108,8 @@ func (h heldKey) whole() bool { return h.id != "" && h.secret != "" }
 // connections, as not known, and so is one whose key the cloud no longer
 // accepts (keysGone). With mint on, a key the Secret lacks, or one the
 // cloud no longer accepts, is made anew; the caller writes it into the
-// Secret in the same run.
+// Secret in the same run, and calls retireKeys once the services run with
+// it.
 func (n *stackNeeds) bucketKeys(ctx context.Context, dep *chart.Deployment, read func(bucketKeySlot) []byte, connections map[string]chart.Connection, mint bool, say func(string, ...any)) error {
 	if n == nil {
 		return nil
@@ -127,6 +140,7 @@ func (n *stackNeeds) bucketKeys(ctx context.Context, dep *chart.Deployment, read
 			return err
 		}
 		if !mint {
+			extra := false
 			for _, role := range roles {
 				h, ok := held[role]
 				switch {
@@ -138,7 +152,11 @@ func (n *stackNeeds) bucketKeys(ctx context.Context, dep *chart.Deployment, read
 					c := connections[role]
 					c.AccessKey, c.SecretKey = h.id, h.secret
 					connections[role] = c
+					extra = extra || othersActive(valid, h.id)
 				}
+			}
+			if extra && !n.engine.InCluster {
+				n.keysExtra = append(n.keysExtra, roles)
 			}
 			continue
 		}
@@ -149,6 +167,7 @@ func (n *stackNeeds) bucketKeys(ctx context.Context, dep *chart.Deployment, read
 				break
 			}
 		}
+		made := false
 		if !keep.whole() {
 			if n.listsNoKeys() {
 				return n.keyMissing(roles[0], held[roles[0]])
@@ -159,11 +178,53 @@ func (n *stackNeeds) bucketKeys(ctx context.Context, dep *chart.Deployment, read
 				return fmt.Errorf("needs.%s: making its access key: %w", roles[0], err)
 			}
 			keep = heldKey{id: id, secret: secret}
+			made = true
+		}
+		// The identity's other keys go after the services run with this
+		// one; the updater in the cluster deletes none.
+		if !n.engine.InCluster && (made || othersActive(valid, keep.id)) {
+			if n.retire == nil {
+				n.retire = map[string]keptKey{}
+			}
+			n.retire[user] = keptKey{id: keep.id, roles: roles}
 		}
 		for _, role := range roles {
 			c := connections[role]
 			c.AccessKey, c.SecretKey = keep.id, keep.secret
 			connections[role] = c
+		}
+	}
+	return nil
+}
+
+// othersActive says the identity has an active key besides id: valid holds
+// every active key when a person lists them.
+func othersActive(valid map[string]bool, id string) bool {
+	for other := range valid {
+		if other != id {
+			return true
+		}
+	}
+	return false
+}
+
+// retireKeys deletes the keys each managed bucket's identity has besides
+// the one apply wrote into the stack's Secret. Apply calls it once the
+// services run with that key, so nothing still running loses the key it
+// reads. A key whose deletion failed is still the identity's, and the next
+// `differently apply` deletes it if it is still active.
+func (n *stackNeeds) retireKeys(ctx context.Context, say func(string, ...any)) error {
+	if n == nil {
+		return nil
+	}
+	for _, user := range sortedKeysOf(n.retire) {
+		kept := n.retire[user]
+		gone, err := n.engine.RetireAccessKeys(ctx, n.req, user, kept.id)
+		if len(gone) > 0 {
+			say("Deleted the old access keys of %s: %s", strings.Join(kept.roles, ", "), strings.Join(gone, ", "))
+		}
+		if err != nil {
+			return fmt.Errorf("needs.%s: the services run with the access key in the Secret, and deleting its user's other keys failed: %w. The next `differently apply` deletes those still active", kept.roles[0], err)
 		}
 	}
 	return nil

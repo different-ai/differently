@@ -302,7 +302,7 @@ func TestWhatStaysOnACluster(t *testing.T) {
 		{"host path", "kind: Deployment\nmetadata: {name: h}\n" + pod("      volumes: [{name: v, hostPath: {path: /var/run}}]\n"+container), "mounts the node's path /var/run", nil},
 		{"block volume", "kind: PersistentVolumeClaim\nmetadata: {name: b}\nspec: {volumeMode: Block, accessModes: [ReadWriteOnce]}\n", "a block device", nil},
 		{"config as files", "kind: Deployment\nmetadata: {name: f}\n" + pod("      volumes: [{name: v, configMap: {name: settings}}]\n"+container), "mounts ConfigMap settings as files", nil},
-		{"secret as files", "kind: Deployment\nmetadata: {name: f}\n" + pod("      volumes: [{name: v, secret: {secretName: app, items: [{key: CA, path: ca.pem}]}}]\n      containers:\n        - {name: x, image: x:1.0, volumeMounts: [{name: v, mountPath: /etc/app/ca}]}\n"), "mounts Secret app as files", []platform.Name{platform.ECS, platform.ContainerApps}},
+		{"secret as files", "kind: Deployment\nmetadata: {name: f}\n" + pod("      volumes: [{name: v, secret: {secretName: app, items: [{key: CA, path: ca.pem}]}}]\n      containers:\n        - {name: x, image: x:1.0, volumeMounts: [{name: v, mountPath: /etc/app/ca}]}\n"), "mounts Secret app as files", []platform.Name{platform.ContainerApps}},
 		{"load balancer", "kind: Service\nmetadata: {name: lb}\nspec: {type: LoadBalancer, ports: [{port: 80}]}\n", "a Service of type LoadBalancer", nil},
 		{"post-install hook", "kind: Job\napiVersion: batch/v1\nmetadata: {name: p, annotations: {helm.sh/hook: post-install}}\n" + pod(container), "a Job run by the Helm hook post-install", nil},
 		{"plain job", "kind: Job\napiVersion: batch/v1\nmetadata: {name: j}\n" + pod(container), "a Job that is not the migration hook", nil},
@@ -383,12 +383,18 @@ spec:
 		}
 	}
 	want := []PortableMount{
-		{Path: "/etc/app/ca", Source: "Secret app", Files: []PortableFile{{Key: "CA_CERTIFICATE", Path: "/etc/app/ca/ca-bundle.pem"}}},
-		{Path: "/etc/app/all", Source: "ConfigMap app-config"},
-		{Path: "/etc/app/root.pem", Source: "ConfigMap app-roots", Files: []PortableFile{{Key: "ROOT", Path: "/etc/app/root.pem"}}},
+		{Path: "/etc/app/ca", Volume: "ca", Source: "Secret app", Files: []PortableFile{{Key: "CA_CERTIFICATE", Path: "/etc/app/ca/ca-bundle.pem"}}},
+		{Path: "/etc/app/all", Volume: "all", Source: "ConfigMap app-config"},
+		{Path: "/etc/app/root.pem", Volume: "one", Source: "ConfigMap app-roots", SubPath: "root.pem", Files: []PortableFile{{Key: "ROOT", Path: "/etc/app/root.pem"}}},
 	}
 	if !reflect.DeepEqual(mounts, want) {
 		t.Errorf("mounts\n%+v\nwant\n%+v", mounts, want)
+	}
+	// The key it mounts is one the chart reads from the Secret.
+	for _, o := range p.Objects {
+		if o.Kind == "Secret" && o.Name == "app" && (o.Data == nil || !reflect.DeepEqual(o.Data.Keys, []string{"CA_CERTIFICATE"})) {
+			t.Errorf("Secret app reads keys %+v, want CA_CERTIFICATE", o.Data)
+		}
 	}
 }
 
@@ -446,8 +452,9 @@ spec:
 	}) {
 		t.Errorf("notes: %v", f.Notes)
 	}
-	if p.Fit(platform.ECS).Runs || p.Fit(platform.ContainerApps).Runs {
-		t.Error("ECS or Container Apps take a Secret as files")
+	// ECS writes the files itself; Container Apps does not take them yet.
+	if !p.Fit(platform.ECS).Runs || p.Fit(platform.ContainerApps).Runs {
+		t.Errorf("ECS runs %v, Container Apps runs %v", p.Fit(platform.ECS).Runs, p.Fit(platform.ContainerApps).Runs)
 	}
 }
 

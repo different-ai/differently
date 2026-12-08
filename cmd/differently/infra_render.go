@@ -386,9 +386,10 @@ func renderAKS(f infraFile, t infraTarget) string {
 		renderAzureEndpointSubnet(w)
 	}
 
-	w.comment("The name a stack's managed MySQL answers to inside this network. A resource")
-	w.comment("group holds one zone of a name, so it belongs to the cluster, not to a stack.")
-	renderAzureMySQLZone(w, f, networkID)
+	w.comment("The names a stack's managed MySQL and storage accounts answer to inside this")
+	w.comment("network. A resource group holds one zone of a name, so they belong to the")
+	w.comment("cluster, not to a stack.")
+	renderAzureZones(w, f, networkID)
 
 	identity := "azurerm_user_assigned_identity.cluster"
 	if t.Network != nil {
@@ -501,7 +502,7 @@ func renderAKS(f infraFile, t infraTarget) string {
 	w.attrs(outputs...)
 	w.comment("Private DNS zones already linked to the network, by zone name.")
 	w.open("private_dns_zones =")
-	w.attrs(hkv(`"`+infraAKSMySQLZone+`"`, "azurerm_private_dns_zone.mysql.id"))
+	w.attrs(azureZoneOutputs()...)
 	w.close()
 	w.close()
 	w.close()
@@ -571,26 +572,47 @@ func renderAzureEndpointSubnet(w *hclWriter) {
 	w.blank()
 }
 
-// renderAzureMySQLZone writes the private DNS zone a stack's managed MySQL
-// answers to, linked to the target's network.
-func renderAzureMySQLZone(w *hclWriter, f infraFile, networkID string) {
-	w.open(`resource "azurerm_private_dns_zone" "mysql"`)
-	w.attrs(
-		hkv("name", hclString(infraAKSMySQLZone)),
-		hkv("resource_group_name", "local.group"),
-		hkv("tags", "local.tags"),
-	)
-	w.close()
-	w.blank()
-	w.open(`resource "azurerm_private_dns_zone_virtual_network_link" "mysql"`)
-	w.attrs(
-		hkv("name", hclString(f.Cluster.Name)),
-		hkv("private_dns_zone_id", "azurerm_private_dns_zone.mysql.id"),
-		hkv("virtual_network_id", networkID),
-		hkv("tags", "local.tags"),
-	)
-	w.close()
-	w.blank()
+// infraAzureZones are the private DNS zones the target makes for its
+// stacks' needs, by the resource name each is written under: a stack's
+// managed MySQL and a stack's storage accounts answer to them. A resource
+// group holds one zone of a name, so they belong to the target, not to a
+// stack. internal/needs knows them by the same names.
+var infraAzureZones = []struct{ resource, name string }{
+	{"mysql", infraAKSMySQLZone},
+	{"blob", infraAzureBlobZone},
+}
+
+// renderAzureZones writes the private DNS zones of infraAzureZones, each
+// linked to the target's network.
+func renderAzureZones(w *hclWriter, f infraFile, networkID string) {
+	for _, z := range infraAzureZones {
+		w.open(fmt.Sprintf(`resource "azurerm_private_dns_zone" %q`, z.resource))
+		w.attrs(
+			hkv("name", hclString(z.name)),
+			hkv("resource_group_name", "local.group"),
+			hkv("tags", "local.tags"),
+		)
+		w.close()
+		w.blank()
+		w.open(fmt.Sprintf(`resource "azurerm_private_dns_zone_virtual_network_link" %q`, z.resource))
+		w.attrs(
+			hkv("name", hclString(f.Cluster.Name)),
+			hkv("private_dns_zone_id", "azurerm_private_dns_zone."+z.resource+".id"),
+			hkv("virtual_network_id", networkID),
+			hkv("tags", "local.tags"),
+		)
+		w.close()
+		w.blank()
+	}
+}
+
+// azureZoneOutputs are the zones as the network output gives them.
+func azureZoneOutputs() []hclPair {
+	var out []hclPair
+	for _, z := range infraAzureZones {
+		out = append(out, hkv(`"`+z.name+`"`, "azurerm_private_dns_zone."+z.resource+".id"))
+	}
+	return out
 }
 
 // infraContainerAppsProviders are the resource providers an Azure target
@@ -661,9 +683,10 @@ func renderAKSTargetNetwork(f infraFile, t infraTarget) string {
 		w.blank()
 	}
 
-	w.comment("The name a stack's managed MySQL answers to inside this network. A resource")
-	w.comment("group holds one zone of a name, so it belongs to the target, not to a stack.")
-	renderAzureMySQLZone(w, f, networkID)
+	w.comment("The names a stack's managed MySQL and storage accounts answer to inside this")
+	w.comment("network. A resource group holds one zone of a name, so they belong to the")
+	w.comment("target, not to a stack.")
+	renderAzureZones(w, f, networkID)
 
 	w.open(`output "network"`)
 	w.attrs(hkv("description", hclString("The target's network, for the stacks on Container Apps and their databases and caches.")))
@@ -675,7 +698,7 @@ func renderAKSTargetNetwork(f infraFile, t infraTarget) string {
 	w.attrs(outputs...)
 	w.comment("Private DNS zones already linked to the network, by zone name.")
 	w.open("private_dns_zones =")
-	w.attrs(hkv(`"`+infraAKSMySQLZone+`"`, "azurerm_private_dns_zone.mysql.id"))
+	w.attrs(azureZoneOutputs()...)
 	w.close()
 	w.close()
 	w.close()
@@ -690,6 +713,10 @@ const infraAKSNodePool = "nodepool1"
 // infraAKSMySQLZone is the private DNS zone of Azure Database for MySQL's
 // private endpoints. internal/needs knows it by the same name.
 const infraAKSMySQLZone = "privatelink.mysql.database.azure.com"
+
+// infraAzureBlobZone is the private DNS zone of a storage account's blob
+// endpoint reached through a private endpoint.
+const infraAzureBlobZone = "privatelink.blob.core.windows.net"
 
 // renderOutputs ends every module with the cluster's ID and the command that
 // connects kubectl to it, which is what `differently cloud apply` runs next.

@@ -1,13 +1,11 @@
-{{- /* The Ingresses have OpenWork's shape: one for the application's
-hosts, the front end at the address and at chat., the API at api., and one
-for the model gateway, at its own host and at the API host's /v1/ai. */}}
 {{- if .Values.ingress.enabled }}
-{{- range $name, $rules := dict "app" (list (list "web" "/" "web") (list "chat" "/" "web") (list "api" "/" "api")) "gateway" (list (list "gateway" "/" "gateway") (list "api" "/v1/ai" "gateway")) }}
+{{- /* OpenWork's shape: one Ingress for the application's hosts, and one for the AI gateway, which also takes one path of the api host. */}}
+{{- range $ingress := list (dict "name" $.Release.Name "hosts" (list (dict "host" $.Values.ingress.web.host "paths" (list (list "/" "web"))) (dict "host" $.Values.ingress.chat.host "paths" (list (list "/" "web"))) (dict "host" $.Values.ingress.api.host "paths" (list (list "/v1/stream" "api") (list "/" "api"))))) (dict "name" (printf "%s-gateway" $.Release.Name) "hosts" (list (dict "host" $.Values.ingress.gateway.host "paths" (list (list "/" "gateway"))) (dict "host" $.Values.ingress.api.host "paths" (list (list "/v1/ai" "gateway"))))) }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: {{ $.Release.Name }}-{{ $name }}
+  name: {{ $ingress.name }}
   labels:
     {{- include "platforms.labels" $ | nindent 4 }}
   {{- with $.Values.ingress.annotations }}
@@ -23,17 +21,19 @@ spec:
     {{- toYaml . | nindent 4 }}
   {{- end }}
   rules:
-    {{- range $rules }}
-    - host: {{ (index $.Values.ingress (index . 0)).host | quote }}
+    {{- range $ingress.hosts }}
+    - host: {{ .host | quote }}
       http:
         paths:
-          - path: {{ index . 1 }}
+          {{- range .paths }}
+          - path: {{ index . 0 }}
             pathType: Prefix
             backend:
               service:
-                name: {{ $.Release.Name }}-{{ index . 2 }}
+                name: {{ $.Release.Name }}-{{ index . 1 }}
                 port:
                   name: http
+          {{- end }}
     {{- end }}
 {{- end }}
 {{- end }}

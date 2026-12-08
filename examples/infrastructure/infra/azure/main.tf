@@ -63,8 +63,9 @@ resource "azurerm_subnet" "endpoints" {
   address_prefixes     = ["10.225.0.0/24"]
 }
 
-# The name a stack's managed MySQL answers to inside this network. A resource
-# group holds one zone of a name, so it belongs to the cluster, not to a stack.
+# The names a stack's managed MySQL and storage accounts answer to inside this
+# network. A resource group holds one zone of a name, so they belong to the
+# cluster, not to a stack.
 resource "azurerm_private_dns_zone" "mysql" {
   name                = "privatelink.mysql.database.azure.com"
   resource_group_name = local.group
@@ -74,6 +75,19 @@ resource "azurerm_private_dns_zone" "mysql" {
 resource "azurerm_private_dns_zone_virtual_network_link" "mysql" {
   name                = "differently"
   private_dns_zone_id = azurerm_private_dns_zone.mysql.id
+  virtual_network_id  = azurerm_virtual_network.network.id
+  tags                = local.tags
+}
+
+resource "azurerm_private_dns_zone" "blob" {
+  name                = "privatelink.blob.core.windows.net"
+  resource_group_name = local.group
+  tags                = local.tags
+}
+
+resource "azurerm_private_dns_zone_virtual_network_link" "blob" {
+  name                = "differently"
+  private_dns_zone_id = azurerm_private_dns_zone.blob.id
   virtual_network_id  = azurerm_virtual_network.network.id
   tags                = local.tags
 }
@@ -176,6 +190,7 @@ output "network" {
     # Private DNS zones already linked to the network, by zone name.
     private_dns_zones = {
       "privatelink.mysql.database.azure.com" = azurerm_private_dns_zone.mysql.id
+      "privatelink.blob.core.windows.net"    = azurerm_private_dns_zone.blob.id
     }
   }
 }

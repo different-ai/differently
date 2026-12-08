@@ -90,7 +90,7 @@ func newFakeGoogle(t *testing.T) *fakeGoogle {
 	return g
 }
 
-func arg(args []string, prefix string) string {
+func argValue(args []string, prefix string) string {
 	for _, a := range args {
 		if v, ok := strings.CutPrefix(a, prefix); ok {
 			return v
@@ -120,13 +120,13 @@ func (g *fakeGoogle) read(name string, args []string) (string, error) {
 		}
 		return g.record, nil
 	case strings.HasPrefix(command, "gcloud secrets versions access latest"):
-		v := g.secrets[arg(args, "--secret=")]
+		v := g.secrets[argValue(args, "--secret=")]
 		if len(v) == 0 {
 			return "", errors.New("ERROR: (gcloud.secrets.versions.access) NOT_FOUND: Secret Version [latest] not found.")
 		}
 		return v[len(v)-1], nil
 	case strings.HasPrefix(command, "gcloud secrets versions describe latest"):
-		id := arg(args, "--secret=")
+		id := argValue(args, "--secret=")
 		return fmt.Sprintf("projects/123456789012/secrets/%s/versions/%d\n", id, len(g.secrets[id])), nil
 	case strings.HasPrefix(command, "gcloud run services list") && g.apiOff:
 		return "", errors.New("ERROR: (gcloud.run.services.list) PERMISSION_DENIED: Cloud Run Admin API has not been used in project 123456789012 before or it is disabled. This command is authenticated as deploy@acme-prod.iam.gserviceaccount.com. [SERVICE_DISABLED]")
@@ -211,7 +211,7 @@ func (g *fakeGoogle) change(name string, args []string) (string, error) {
 		return "", nil
 	case strings.HasPrefix(command, "gcloud secrets versions add "):
 		id := args[3]
-		g.secrets[id] = append(g.secrets[id], g.readPrivate(arg(args, "--data-file=")))
+		g.secrets[id] = append(g.secrets[id], g.readPrivate(argValue(args, "--data-file=")))
 		g.steps = append(g.steps, "secret "+id)
 		return fmt.Sprintf("Created version [%d] of the secret [%s].\nprojects/123456789012/secrets/%s/versions/%d\n", len(g.secrets[id]), id, id, len(g.secrets[id])), nil
 	case strings.HasPrefix(command, "gcloud storage cp "):
@@ -227,7 +227,7 @@ func (g *fakeGoogle) change(name string, args []string) (string, error) {
 		g.lastRun = "succeeded"
 		return "", nil
 	case strings.HasPrefix(command, "gcloud run services update-traffic "):
-		to, _, _ := strings.Cut(arg(args, "--to-revisions="), "=")
+		to, _, _ := strings.Cut(argValue(args, "--to-revisions="), "=")
 		g.services[args[3]].serving = to
 		g.steps = append(g.steps, "traffic "+args[3]+" "+to)
 		return "", nil
@@ -398,7 +398,7 @@ func (f fakeTofu) Run(_ context.Context, cmd tfrun.Command) ([]byte, []byte, err
 			p.Changes = append(p.Changes, "google_secret_manager_secret.key")
 		}
 		b, _ := json.Marshal(p)
-		out := arg(cmd.Args, "-out=")
+		out := argValue(cmd.Args, "-out=")
 		return nil, nil, os.WriteFile(out, b, 0o600)
 	case "show":
 		b, _ := os.ReadFile(cmd.Args[len(cmd.Args)-1])

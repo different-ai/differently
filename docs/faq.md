@@ -101,12 +101,18 @@ stack's Kubernetes Secret, never in Terraform state, a plan, a command line
 or a log. When the chart also names the service account its pods run as,
 that service account takes the same identity on the cloud (EKS Pod
 Identity, Workload Identity Federation for GKE), so the application may
-use the cloud's own SDK instead of the key. Where it stops: both recipes
-are tested against fakes and have not created a bucket in a real account;
-the updater in the cluster never makes a key, and on Google Cloud a lost
-key is replaced by a person with `differently apply`; on Azure a managed
-bucket is refused until the S3 gateway decided for it, in front of a
-storage account, is built. See [a bucket](stacks/deploy.md#a-bucket).
+use the cloud's own SDK instead of the key. On Azure the bucket is a
+storage account that takes no key at all: Differently runs Versity Gateway
+beside the stack, signed in to the account as the stack identity, and the
+application is handed the gateway's own access key, kept the same way.
+Where it stops: the three recipes are tested against fakes and none has
+created a bucket in a real account, and the Azure gateway has run against
+Azurite, the Azure Storage emulator, not a real storage account. The
+updater in the cluster never makes a key, and on Google Cloud a lost key
+is replaced by a person with `differently apply`. On Azure a bootstrap's
+runner, which may assign no role, refuses a managed bucket, and a stack on
+Container Apps gets one once that platform is built. See
+[a bucket](stacks/deploy.md#a-bucket).
 
 ### Is Differently another vendor in the path?
 

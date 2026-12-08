@@ -523,9 +523,11 @@ function configuration(page, ctx) {
   head.append(el("h2", "Configuration"));
   const next = nextStep(page, ctx);
   if (next && plan.preset !== "openwork") head.append(next);
-  const lead = el("p", "", "pp-note");
-  lead.append("Everything set for this project is written in one setup file on this machine: ", el("code", env.file), ". Changing a setting changes that file; nothing is deployed until you review and apply it.");
-  panel.append(head, lead, wherePanel(page, ctx));
+  const lead = el("p", "Everything set for this project is written in one setup file on this machine. Changing a setting changes that file; nothing is deployed until you review and apply it.", "pp-note");
+  const file = el("details", "", "pp-more");
+  file.append(el("summary", "Where the setup file is"), el("p", "", "pp-note"));
+  file.lastChild.append(el("code", env.file));
+  panel.append(head, lead, file, wherePanel(page, ctx));
 
   const set = el("dl", "", "pp-config-facts");
   for (const c of page.components) set.append(el("dt", c.title), el("dd", c.supplyText + " · " + c.where));
@@ -552,6 +554,9 @@ function configuration(page, ctx) {
     const fresh = pendingPanel(next);
     pending.replaceWith(fresh);
     pending = fresh;
+    // Where it runs, under the project's name, follows Run it on below.
+    const runsOn = document.querySelector(".pp-runs-on");
+    if (runsOn && next.runsOn) runsOn.replaceWith(runsOnLine(next.runsOn));
   }
   async function refresh() {
     redrawPending(await json("/local/projects/page?" + new URLSearchParams({ project: ctx.project })).catch(() => null));
@@ -559,6 +564,10 @@ function configuration(page, ctx) {
   ctx.changed = redrawPending;
   const hooks = {
     fixedWhere: "Where this project runs, above.",
+    // The project's name has where its stack runs, and why, under it.
+    runsOnAbove: true,
+    // The review says what the project is estimated to cost.
+    cost: page.costs ? totalText(page.costs.proposed) : "",
     written: refresh,
     // Once Apply starts, the project's pages follow the new revision.
     applying: () => ctx.go(tabHref(ctx.project, "deployments")),

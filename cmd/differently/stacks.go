@@ -135,7 +135,7 @@ func planStacks(ctx context.Context, m *manifest.Manifest, file string, srv *sta
 		item := planned{Kind: "stack", Name: name}
 		w, details, err := readStack(ctx, m, file, name, srv)
 		if err == nil {
-			item.RunsOn = &w.choice
+			item.RunsOn, item.work = &w.choice, w
 			var egress *stackEgressChange
 			egress, err = readStackEgress(ctx, w)
 			if egress != nil {
@@ -539,7 +539,11 @@ func (w *stackWork) describe(where string, values map[string]string, pending map
 		case chart.Container:
 			lines = append(lines, fmt.Sprintf("%s: %s in a container in the cluster, for trying the application out: one pod, no backups", n.Name, what))
 		case chart.Managed:
-			lines = append(lines, fmt.Sprintf("%s: %s", n.Name, w.needs.words[n.Name]))
+			line := fmt.Sprintf("%s: %s", n.Name, w.needs.words[n.Name])
+			if path := w.needs.pathWords(n.Name); path != "" {
+				line += "; " + path
+			}
+			lines = append(lines, line)
 		case "cloudflare", "vercel":
 			if st := w.edges[n.Name].status; st.Change == "" {
 				lines = append(lines, fmt.Sprintf("%s: %s ready at %s", n.Name, st.Target, st.URL))
@@ -1158,9 +1162,13 @@ func (clusterPlatform) Apply(ctx context.Context, w *stackWork) error {
 	// The rollout. Helm keeps its three steps in one helm upgrade: it applies
 	// the chart, runs the migration hook and waits for it before the
 	// Deployments change, then waits for them.
-	return stackRollout{Services: func(ctx context.Context) error {
+	if err := (stackRollout{Services: func(ctx context.Context) error {
 		return w.helmUpgrade(ctx, connections, changed, snapshots, say)
-	}}.run(ctx)
+	}}).run(ctx); err != nil {
+		return err
+	}
+	// A bucket's old access keys go once the services run with the new one.
+	return w.needs.retireKeys(ctx, say)
 }
 
 // stackSecret is one of the stack's Secrets as apply leaves it, for the
@@ -1215,6 +1223,11 @@ func (w *stackWork) applySecrets(ctx context.Context, r stackReader, say func(st
 		for role, c := range managed {
 			connections[role] = c
 		}
+	}
+	// The S3 gateways of managed buckets on Azure, once the stack identity
+	// they sign in as exists.
+	if err := w.runGateways(ctx, connections, say); err != nil {
+		return nil, nil, nil, snapshots, err
 	}
 	for _, n := range p.Needs {
 		switch n.How {

@@ -20,13 +20,99 @@ All notable changes are recorded here. The format follows
   bucket; each Secret key is a Secret Manager secret whose value `apply`
   writes from a file, never into the state, and a key the chart mounts as a
   file, such as a need's certificate authority, is a secret volume. Every
-  image runs by its digest. `apply` applies everything but
-  the services, runs the migration and leaves the old revision serving when
-  it fails, then moves traffic to the new revisions; health, rollback and
-  remove read and change the services' revisions
+  image runs by its digest, and the services and jobs read the secret
+  versions `apply` wrote, so a changed secret makes a new revision. `apply`
+  applies everything but the services, runs the migration and leaves the
+  old revision serving when it fails, then moves traffic to the new
+  revisions, and only then retires a managed bucket's old access keys;
+  health, rollback and remove read and change the services' revisions
   ([how-to](docs/stacks/deploy.md#on-cloud-run)). Checked with golden
   recipes validated by OpenTofu and Terraform and with a fake `gcloud` and
   OpenTofu; not yet run on Google Cloud.
+- ECS on Fargate. A stack's chart becomes
+  ECS services from the same `helm template`: a task definition and
+  service per Deployment, Service Connect names for its Services, the
+  stack's own Application Load Balancer with an ACM certificate per host
+  (or rules on the listener `targets.NAME.existing` names, in the
+  priorities it gives),
+  EventBridge Scheduler for its CronJobs in their time zone, Application
+  Auto Scaling from a HorizontalPodAutoscaler, EFS with a daily AWS Backup
+  for its volume (`storage.backupDays`, 7 by default), CloudWatch logs,
+  and the stack identity's role ARN as every task's role. `apply` creates
+  the target's ECS cluster, applies the stack's security group and
+  certificates before the needs, gives every task the security group the
+  needs make for a managed database or cache, writes the secret's values to one Secrets
+  Manager secret from a file only the user may read, runs the migration
+  as a one-off task, and moves the services only once it exited 0, by
+  image digest. A service whose task definition stays the same while the
+  secret changed is restarted to read it, and a managed bucket's old
+  access keys go only after every service runs with the new one. A
+  Secret the chart mounts as files, such as OpenWork's certificate
+  authorities (`customCa`), is written into a task volume by a container
+  that starts first and reads the keys from the stack's secret; the
+  chart's containers mount it read-only where the chart says. The
+  circuit breaker rolls back on its own only when the
+  chart's migration can be undone. The rules choose ECS for an AWS target
+  with no cluster, and `runsOn: ecs` moves a stack there. Checked with
+  goldens that pass `validate` with OpenTofu and Terraform and with a fake
+  AWS CLI and OpenTofu; not run on any AWS account
+  ([guide](docs/stacks/deploy.md#on-amazon-ecs),
+  [design](docs/stacks/platforms.md#settled-by-ecs)).
+- A managed bucket on Azure. The bucket is a storage account with one
+  container in the target's resource group. The account takes no key at
+  all (Shared Key authorization is off) and has no public address: it is
+  reached through a private endpoint in the target's network. Its settings
+  are `backupDays` (blob versioning and soft delete, 0 to 365),
+  `deletionProtection` (a `CanNotDelete` lock) and `zoneRedundant` (ZRS,
+  on in `production`). The stack identity gets Storage Blob Data
+  Contributor on that container only.
+  - On a cluster, Differently runs an S3 gateway beside the stack:
+    Versity Gateway 1.11.0 as a Deployment `<stack>-<need>`, not root, on
+    a read-only file system. It runs as its own service account, which the
+    stack identity is federated to through Microsoft Entra Workload ID.
+    Only the stack's namespace reaches it.
+  - The application gets the S3 fields as on every other cloud. The key
+    is the gateway's one access key, generated once and kept in the
+    Secret `<stack>-<need>` and in the stack's Secret.
+  - `diff` says which path the bucket takes and why, such as
+    `gateway: the chart speaks S3 only`.
+  - `differently cloud apply` now also makes the target's
+    `privatelink.blob.core.windows.net` zone, beside MySQL's, so a
+    target's stacks share it.
+  - A bootstrap's runner, which may assign no role, refuses a managed
+    bucket, and gets no right on storage accounts for it.
+  - Checks so far: the files pass `validate`, and
+    `make bucket-gateway-check` (CI's `bucket gateway against Azurite`)
+    runs the gateway against Azurite, the Azure Storage emulator. Nothing
+    has run against a real storage account.
+- A chart's `objectStorage` need may say which protocols the application
+  can reach its bucket with: `api: s3`, the default, or a list that holds
+  s3, such as `api: [s3, azure-blob]`. The need gives three more fields:
+  `api` (the protocol it was given), and with `azure-blob` listed,
+  `accountURL` and `container`. A description that lists `azure-blob` must
+  take all three, and `differently chart check` says so. On Azure such an
+  application is given the storage account itself, with the stack identity
+  and no key, where the platform attaches the identity to it (Container
+  Apps, not built yet); everywhere else it is given S3.
+- The console's stack review is short. It leads with three or four plain
+  lines: what it deploys (the chart, its version, a first install or an
+  update), where it runs, what it creates or changes, with whether
+  anything in it is risky, and what it costs when that is known (the
+  project's estimate, or the cloud's own services it bills for). Then
+  Apply, with what it does in one line. The chart values, grouped by where
+  each comes from and in words before their keys, the images, the
+  registry sign-in and the keys, and what `differently diff` prints wait
+  behind details, closed.
+- A stack in the local console opens on the choices Differently made for
+  it, each with one reason: where it runs, the services it uses (the
+  profile's), its network and its cloud identity. What is still missing
+  comes next, under "What it needs from you". One Customize click shows the
+  same settings as the stack's entry in `differently.yaml` and writes each
+  change there: Run it on (`runsOn`), offered only where this build can
+  deploy the stack, the profile, inputs, services, keys and updates.
+  Scaling is shown as the chart sets it. Settings this build does not have
+  yet, such as an ECS cluster or Container Apps environment of yours, are
+  listed as coming, never offered. Paths and file lines stay under details.
 - The console's stack review, on a project's Configuration tab and the
   setup-file page, lists each image the stack deploys with the digest diff
   resolved it to, and says where the stack runs. Practice mode gives a
@@ -222,12 +308,17 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
-- A managed bucket on Azure is refused with what to do meanwhile: Azure
-  Blob Storage does not speak the S3 protocol, and the S3 gateway decided
-  for it on 2026-12-02 (Versity Gateway in front of a storage account,
-  reaching it as the stack identity) is not built yet; it is the next
-  change. `differently diff` says to use `existing:` with an S3-compatible
-  service, or the evaluation profile's container.
+- A managed bucket's new access key is made before the old ones go. When
+  the stack's Secret has lost the key or the cloud no longer accepts it,
+  `apply` makes the new key (an IAM user's on AWS, the stack identity's HMAC
+  key on Google Cloud), writes it into the Secret and restarts the
+  services, and only then deletes the identity's other keys. Before, it
+  deleted them first, so a failed create left the stack with no key until
+  the next apply. An identity already at its cloud's limit (two keys on
+  AWS, ten on Google Cloud) has one key deleted first, an inactive one or
+  else the oldest. A key left over by a step that failed shows in
+  `differently diff`, and the next `apply` deletes it. The updater in the
+  cluster still makes and deletes no key.
 - A stack's bucket and the server's workspace storage read the same rules from
   one place: seven days of soft delete or old versions when nobody chose,
   unfinished uploads removed after seven days, Cloud Storage's soft delete

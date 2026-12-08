@@ -46,6 +46,17 @@ type stackNeeds struct {
 	// keysGone are the buckets whose key in the Secret the cloud no longer
 	// has, found while reading for `diff`.
 	keysGone []string
+	// keysExtra are the buckets whose identity holds active keys besides
+	// the one in the Secret, found while reading for `diff`, by roles.
+	keysExtra [][]string
+	// retire is, by identity, the key apply wrote into the Secret, whose
+	// identity's other keys go once the services run with it (retireKeys).
+	retire map[string]keptKey
+	// gateways are the S3 gateways of the managed buckets on Azure that the
+	// application reaches through one, by need, found by connections: the
+	// platform runs each and gives the application its connection
+	// (stack_gateway.go).
+	gateways map[string]needs.Gateway
 	// unfederated says why the application's service account does not take
 	// the stack identity, "" when it does or there is none to take: a
 	// cluster with the cloud's workload identity off.
@@ -186,8 +197,19 @@ func readNeeds(ctx context.Context, m *manifest.Manifest, file, name, version st
 		}
 	}
 	// On a cluster the application's service account takes the stack
-	// identity; a container service attaches it instead.
-	if !attached && dep.ServiceAccount != "" && n.res.GrantsToStack(target.Cloud) {
+	// identity; a container service attaches it instead. On Azure the
+	// application's pods do not take it: the S3 gateway of each managed
+	// bucket does, as its own service account in the stack's namespace.
+	if bucket := azureBucket(managed); !attached && target.Cloud == "azure" && bucket != "" {
+		facts, why, err := workloadFacts(ctx, n, dep.Namespace, "")
+		if err != nil {
+			return nil, err
+		}
+		if why != "" {
+			return nil, fmt.Errorf("needs.%s: a managed bucket on Azure is served over S3 by a gateway that signs in as the stack identity through Microsoft Entra Workload ID, and %s", bucket, why)
+		}
+		n.req.Gateway = &needs.Workload{Namespace: dep.Namespace, Issuer: facts.Issuer}
+	} else if !attached && dep.ServiceAccount != "" && n.res.GrantsToStack(target.Cloud) {
 		facts, why, err := workloadFacts(ctx, n, dep.Namespace, dep.ServiceAccount)
 		if err != nil {
 			return nil, err
@@ -268,9 +290,20 @@ func (n *stackNeeds) identityLines() []string {
 	}
 }
 
+// azureBucket is the first managed bucket among managed, "" for none: on
+// Azure it is served through a gateway on a cluster.
+func azureBucket(managed []chart.NeedUse) string {
+	for _, n := range managed {
+		if n.Type == chart.ObjectStorage {
+			return n.Name
+		}
+	}
+	return ""
+}
+
 func addManaged(n *stackNeeds, managed []chart.NeedUse) {
 	for _, need := range managed {
-		n.req.Needs[need.Name] = needs.Need{Type: need.Type, Version: need.Version, Provider: needs.ProviderManaged, Overrides: overrides(need.Settings)}
+		n.req.Needs[need.Name] = needs.Need{Type: need.Type, Version: need.Version, Provider: needs.ProviderManaged, Overrides: overrides(need.Settings), APIs: need.API}
 	}
 }
 
@@ -298,6 +331,9 @@ type pinnedNeeds struct {
 	// Application is the application's service account, which the needs'
 	// files federate the stack identity to.
 	Application *needs.Workload `json:"application,omitempty"`
+	// Gateway is where the S3 gateways of managed buckets on Azure run,
+	// which the needs' files federate the stack identity to too.
+	Gateway     *needs.Workload `json:"gateway,omitempty"`
 	Fingerprint string          `json:"fingerprint"`
 	// Needs are what each need came to, as diff says it.
 	Needs map[string]string `json:"needs"`
@@ -324,7 +360,7 @@ func (n *stackNeeds) pin() (pinnedNeeds, error) {
 	approved.Release = version.Version
 	t := n.req.Target
 	t.CLIProfile = "" // this machine's, never the cluster's
-	return pinnedNeeds{Target: t, Network: n.req.Network, Application: n.req.Application, Fingerprint: fp, Needs: n.words, Approved: approved}, nil
+	return pinnedNeeds{Target: t, Network: n.req.Network, Application: n.req.Application, Gateway: n.req.Gateway, Fingerprint: fp, Needs: n.words, Approved: approved}, nil
 }
 
 // readPinnedNeeds is readNeeds in the updater's pod: the target and network
@@ -348,7 +384,7 @@ func readPinnedNeeds(m *manifest.Manifest, file, name, version string, dep *char
 		engine: &needs.Engine{CacheDir: cache, Run: toolRunner, Progress: stackProgress, InCluster: true},
 		req: needs.Request{
 			Installation: m.Installation, Stack: name, StackVersion: version, Profile: dep.Profile,
-			Target: p.Target, Network: p.Network, Application: p.Application, Needs: map[string]needs.Need{},
+			Target: p.Target, Network: p.Network, Application: p.Application, Gateway: p.Gateway, Needs: map[string]needs.Need{},
 		},
 		words: map[string]string{},
 	}
@@ -561,6 +597,12 @@ func (n *stackNeeds) connections(ctx context.Context, wantsCertificate map[strin
 	}
 	connections := map[string]chart.Connection{}
 	for role, c := range outputs {
+		if c.Path != nil {
+			if conn, ok := n.bucketPath(role, c); ok {
+				connections[role] = conn
+			}
+			continue
+		}
 		if c.AccessKeyUser != "" {
 			connections[role] = n.bucket(role, c)
 			continue

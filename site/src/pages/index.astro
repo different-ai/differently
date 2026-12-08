@@ -17,6 +17,57 @@ const releases = `${repo}/releases`;
 const yc = 'https://www.ycombinator.com/companies/openwork';
 const version = 'v0.1.0-rc.6';
 
+// The hero line: the first part, then the muted turn. Pick one by index.
+const taglines = [
+  ['Your cloud.', 'Run it Differently.'],
+  ['The control plane', 'you control.'],
+  ['Everyone rents you a platform.', 'We hand you the controls.'],
+];
+const [taglineLead, taglineTurn] = taglines[0];
+
+// Where a stack runs. Set built: true when a platform's pull request merges;
+// the card's chip and the status section's "In progress" list follow.
+const platforms = [
+  { name: 'Kubernetes', where: 'EKS · GKE · AKS', built: true },
+  { name: 'ECS on Fargate', where: 'AWS', built: true },
+  { name: 'Cloud Run', where: 'Google Cloud', built: false },
+  { name: 'Container Apps', where: 'Azure', built: false },
+];
+
+// The two jobs, in a few plain lines each.
+const jobs = [
+  {
+    kicker: 'Sandboxes',
+    title: 'Where your agents run code',
+    body: 'One API to create, run, snapshot and fork. Policy picks where each sandbox runs, and records why.',
+    points: [
+      'OpenSandbox on your own hosts, by default',
+      'Daytona and Freestyle only where policy allows',
+      'Quotas per organization and project',
+      'A tamper-evident audit log',
+    ],
+    state: 'Run on real OpenSandbox, Daytona and Freestyle.',
+    live: true,
+    href: '/docs/guides/quickstart/',
+    cta: 'Try a sandbox',
+  },
+  {
+    kicker: 'Application stacks',
+    title: 'Your apps, in your cloud account',
+    body: 'Bring a Helm chart. Differently sets up what it needs on AWS, Google Cloud or Azure, then deploys it.',
+    points: [
+      'A network of its own, or one you already have',
+      'Managed Postgres, MySQL and Redis over verified TLS',
+      'Buckets over S3 on AWS, Google Cloud and Azure',
+      'Images checked by digest; downtime shown before you apply',
+    ],
+    state: 'Ran on a local cluster. Not yet run in a real cloud account.',
+    live: false,
+    href: '/docs/stacks/deploy/',
+    cta: 'Deploy an application',
+  },
+];
+
 const samples = [
   {
     id: 'ts',
@@ -149,10 +200,11 @@ const notVerified = [
   'Fast Sandbox on v0.1.0-rc.1 (last exercised on 2026-10-29)',
   'Node drains, and more than one KVM node',
   'Managed EKS, GKE and AKS clusters, including install-wizard deployments to AKS and GKE',
+  'Application stacks in a real AWS, Google Cloud or Azure account: the network, managed databases, caches, buckets, ECS on Fargate and the Azure browser install are tested against fakes of each cloud’s tools',
   'A live Cloudflare custom domain set up through the install wizard',
   'The other 12 provider adapters against live accounts; each is tested against a fake of its published API, is experimental and is left out of the published build',
 ];
-const inProgress: string[] = [];
+const inProgress = platforms.filter((p) => !p.built).map((p) => `Stacks without a cluster on ${p.where}: ${p.name}`);
 
 const site = 'https://different-ai.github.io/differently';
 const installCmd = `curl -fsSL ${site}/install.sh | sh`;
@@ -160,9 +212,8 @@ const tryIt = `${installCmd}
 differently run -- echo hello
 differently console`;
 const brewCmd = 'brew install different-ai/tap/differently';
-const agentPrompt = `Read ${site}/agents.txt. Install Differently,
-open the local console, and help me try my first sandbox. Then show me what
-else I can do with it.`;
+// One paragraph: the box wraps it, so hard newlines would break lines raggedly.
+const agentPrompt = `Read ${site}/agents.txt. Install Differently, open the local console, and help me try my first sandbox. Then show me what else I can do with it.`;
 
 // Concerns people raise first, answered with where Differently stops. The
 // full list is docs/faq.md; keep these in step with it.
@@ -296,8 +347,8 @@ const compare = [
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Differently · Open-source sandbox orchestration</title>
-    <meta name="description" content="Open-source, self-hosted control plane for sandboxes: one API, quotas, policy-based placement and audit across OpenSandbox, Daytona, Freestyle and plugins." />
+    <title>Differently · Open-source infrastructure you control</title>
+    <meta name="description" content="Open-source, self-hosted infrastructure you control: sandboxes placed by policy across OpenSandbox, Daytona, Freestyle and plugins, and applications deployed from their Helm chart into your own AWS, Google Cloud or Azure account." />
     <link rel="icon" href={`${base}/favicon.svg`} type="image/svg+xml" />
     <link rel="alternate" type="text/plain" title="llms.txt" href={`${base}/llms.txt`} />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -341,13 +392,13 @@ const compare = [
         <div class="hero-badges">
           <a class="pill" href={releases}>{version} · pre-release<span class="sr-only">: release notes on GitHub</span></a>
         </div>
-        <p class="eyebrow">Open source · Apache-2.0 · Self-hosted orchestration</p>
-        <h1>Everyone builds sandboxes.<br /><em>We orchestrate them.</em></h1>
+        <p class="eyebrow">Open source · Apache-2.0 · Self-hosted</p>
+        <h1>{taglineLead}<br /><em>{taglineTurn}</em></h1>
         <p class="yc-under"><a class="yc" href={yc}><span class="yc-mark" aria-hidden="true">Y</span>Backed by Y Combinator</a></p>
         <p class="lede">
-          Differently is an open-source control plane for sandboxes. It runs on any cloud or on bare metal
-          and places each sandbox on OpenSandbox, Daytona, Freestyle or a plugin,
-          according to placement policy. Applications use one API. The control plane enforces quotas and records every placement decision.
+          Differently is open-source infrastructure you run yourself, on your cloud or your own machines.
+          It places your agents’ sandboxes where your policy allows, and deploys your apps from their Helm chart
+          into your AWS, Google Cloud or Azure account.
         </p>
         <div class="ctas">
           <button class="btn primary" type="button" id="copy-start-prompt">Copy prompt to get started</button>
@@ -364,10 +415,43 @@ const compare = [
         </div>
         <p class="install-note">Installs the CLI and server. <a href="#start">Shell installer and local quickstart</a></p>
         <ul class="pillars">
-          <li><b>One API.</b> Applications request the resources and capabilities each sandbox needs.</li>
-          <li><b>Many backends.</b> Self-hosted runtimes and managed providers behind one adapter contract.</li>
-          <li><b>Policy and audit.</b> Quotas, placement rules and a tamper-evident audit log.</li>
+          <li><b>Yours to run.</b> Self-hosted, no telemetry, nothing to sign up for. Keys stay with you.</li>
+          <li><b>Review, then apply.</b> <code>differently diff</code> shows what would change, downtime included, before <code>apply</code> does it.</li>
+          <li><b>Every decision on record.</b> Each sandbox placement is explained, and admin actions are audited.</li>
         </ul>
+      </section>
+
+      <section class="jobs wrap" id="what">
+        <div class="section-head">
+          <p class="eyebrow">What it does</p>
+          <h2>Two jobs, one setup file.</h2>
+          <p>Pools, policies and stacks live in <code>differently.yaml</code>. Review a change in the terminal or the local console, then apply it.</p>
+        </div>
+        <div class="halves">
+          {jobs.map((j) => (
+            <article>
+              <p class="k">{j.kicker}</p>
+              <h3>{j.title}</h3>
+              <p>{j.body}</p>
+              <ul>{j.points.map((p) => <li>{p}</li>)}</ul>
+              <p class={`state ${j.live ? 'live' : ''}`}>{j.state}</p>
+              <a href={`${base}${j.href}`}>{j.cta} →</a>
+            </article>
+          ))}
+        </div>
+        <div class="runs-on">
+          <h3>Where a stack runs</h3>
+          <ul>
+            {platforms.map((p) => (
+              <li class={p.built ? 'built' : 'soon'}>
+                <b>{p.name}</b>
+                <span class="where">{p.where}</span>
+                <span class={`chip ${p.built ? 'built' : 'soon'}`}>{p.built ? 'Built' : 'In progress'}</span>
+              </li>
+            ))}
+          </ul>
+          <p class="note">One chart for all four. <code>differently chart check</code> says where yours can run. <a href={`${base}/docs/stacks/platforms/`}>Where a stack runs →</a></p>
+        </div>
       </section>
 
       <section class="simtease wrap" id="simulator">
@@ -645,7 +729,7 @@ const compare = [
       </section>
 
       <section class="cta wrap">
-        <h2>Run sandboxes differently.</h2>
+        <h2>Own what you run.</h2>
         <p>Apache-2.0, developed in the open by the OpenWork team and backed by Y Combinator. Issues and pull requests are welcome.</p>
         <div class="ctas">
           <a class="btn primary" href={`${base}/docs/`}>Browse the docs</a>

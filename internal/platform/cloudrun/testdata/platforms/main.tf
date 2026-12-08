@@ -881,7 +881,7 @@ resource "google_cloud_run_v2_job" "check_sync" {
 
         env {
           name  = "API_URL"
-          value = "https://check-api-123456789012.us-central1.run.app"
+          value = "https://api.check.example.com"
         }
 
         env {
@@ -991,7 +991,7 @@ resource "google_cloud_run_v2_job" "check_migrate" {
 }
 
 # One external Application Load Balancer for every host the Ingresses name:
-# api.check.example.com, chat.check.example.com, gateway.check.example.com,
+# api.check.example.com, chat.check.example.com, models.check.example.com,
 # web.check.example.com. Point each at the address below; the certificate is
 # issued once they do.
 resource "google_compute_global_address" "lb" {
@@ -1001,10 +1001,10 @@ resource "google_compute_global_address" "lb" {
 # Its domains cannot change, so a new host makes a new certificate before the
 # old one goes.
 resource "google_compute_managed_ssl_certificate" "lb" {
-  name = "check-lb-5acf1f73"
+  name = "check-lb-593de108"
 
   managed {
-    domains = ["api.check.example.com", "chat.check.example.com", "gateway.check.example.com", "web.check.example.com"]
+    domains = ["api.check.example.com", "chat.check.example.com", "models.check.example.com", "web.check.example.com"]
   }
 
   lifecycle {
@@ -1091,8 +1091,8 @@ resource "google_compute_url_map" "lb" {
   }
 
   host_rule {
-    hosts        = ["gateway.check.example.com"]
-    path_matcher = "gateway-check-example-com-6725"
+    hosts        = ["models.check.example.com"]
+    path_matcher = "models-check-example-com-6485"
   }
 
   host_rule {
@@ -1109,6 +1109,12 @@ resource "google_compute_url_map" "lb" {
       paths   = ["/v1/ai", "/v1/ai/*"]
       service = google_compute_backend_service.check_gateway.id
     }
+
+    # A prefix, as an Ingress path is.
+    path_rule {
+      paths   = ["/v1/stream", "/v1/stream/*"]
+      service = google_compute_backend_service.check_api.id
+    }
   }
 
   path_matcher {
@@ -1117,7 +1123,7 @@ resource "google_compute_url_map" "lb" {
   }
 
   path_matcher {
-    name            = "gateway-check-example-com-6725"
+    name            = "models-check-example-com-6485"
     default_service = google_compute_backend_service.check_gateway.id
   }
 

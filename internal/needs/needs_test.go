@@ -974,12 +974,26 @@ func validateWith(t *testing.T, tool ToolInfo) {
 		req := base
 		req.Platform, req.Needs = p, map[string]Need{}
 		cases[name+" identity alone"] = req
-		if p != platform.ContainerApps {
-			bucket := base
-			bucket.Platform, bucket.Needs = p, map[string]Need{"files": {Type: ObjectStorage}}
-			cases[name+" objectstorage"] = bucket
-		}
+		bucket := base
+		bucket.Platform, bucket.Needs = p, map[string]Need{"files": {Type: ObjectStorage}}
+		cases[name+" objectstorage"] = bucket
 	}
+	// On an Azure cluster the S3 gateway takes the stack identity: one
+	// bucket in each profile, two beside a database sharing the zone they
+	// make, and one in the zone the target made.
+	for _, profile := range []string{ProfileEvaluation, ProfileSmall, ProfileProduction} {
+		req := azureBucketRequest()
+		req.Profile = profile
+		req.Needs["files"] = Need{Type: ObjectStorage, Provider: ProviderManaged}
+		cases["azure objectstorage "+profile] = req
+	}
+	azureBoth := azureBucketRequest()
+	azureBoth.Needs["exports"] = Need{Type: ObjectStorage}
+	azureBoth.Needs["database"] = Need{Type: "mysql"}
+	cases["azure mysql and objectstorage"] = azureBoth
+	zoned := azureBucketRequest()
+	zoned.Network.PrivateDNSZones = map[string]string{azureBlobZone: "/subscriptions/3f2a/resourceGroups/acme-prod/providers/Microsoft.Network/privateDnsZones/" + azureBlobZone}
+	cases["azure objectstorage in the target's zone"] = zoned
 	// DIFFERENTLY_VALIDATE_ONLY=redis runs the cases whose name contains it.
 	only := os.Getenv("DIFFERENTLY_VALIDATE_ONLY")
 	for profile, req := range cases {
@@ -1536,7 +1550,7 @@ func TestTheRunnerGetsNoRoleFromTheAzureRecipes(t *testing.T) {
 			t.Errorf("%s: the password is still written:\n%s", name, files[mainFile])
 		}
 	}
-	if got := AzureRegistrations(); !slices.Equal(got, []string{"Microsoft.Cache", "Microsoft.DBforMySQL", "Microsoft.DBforPostgreSQL", "Microsoft.KeyVault", "Microsoft.Network"}) {
+	if got := AzureRegistrations(); !slices.Equal(got, []string{"Microsoft.Cache", "Microsoft.DBforMySQL", "Microsoft.DBforPostgreSQL", "Microsoft.KeyVault", "Microsoft.Network", "Microsoft.Storage"}) {
 		t.Errorf("registrations: %v", got)
 	}
 }

@@ -10,7 +10,7 @@ nothing fits, this page says what the word means and why it is kept.
    people reach for. Differently does not use them.
 2. **One word, one thing.** A word that is used for two things is always
    written with its qualifier: *storage pool*, *Google Cloud project*,
-   *browser gateway*.
+   *browser gateway*, *S3 gateway*.
 3. **Borrow before inventing.** Prefer the word Kubernetes, the cloud
    providers or Compose already taught people. Invent a word only for
    something no one else has, and define it here first.
@@ -91,12 +91,13 @@ column appears in the docs, on a screen or in the CLI's help
 | **Server config** | What the server reads when it starts. Generated from the setup file. | A daemon's config file. | setup file |
 | **Target** | One cloud account and location that receives a cluster. | A deployment target. | environment |
 | **Stack** | An application running beside the sandboxes, such as an OpenWork installation: a group of services Differently [deploys from a chart](stacks/deploy.md), watches for health, or both. The local console configures a project’s stack on the project’s **Configuration** tab, and calls it an application. | A Compose or CloudFormation stack. | app, deployment |
-| **Platform** | Where a stack's containers run: its target's Kubernetes cluster, ECS on Fargate, Cloud Run or Container Apps. A stack's `runsOn` sets it, or rules choose it; only the cluster is built so far ([where a stack runs](stacks/platforms.md)). | A compute platform; GitHub Actions' `runs-on`. | runtime (that isolates a sandbox) |
+| **Platform** | Where a stack's containers run: its target's Kubernetes cluster, ECS on Fargate, Cloud Run or Container Apps. A stack's `runsOn` sets it, or rules choose it; the cluster and ECS are turned on so far ([where a stack runs](stacks/platforms.md)). | A compute platform; GitHub Actions' `runs-on`. | runtime (that isolates a sandbox) |
 | **Chart** | A Helm chart: how an application for a stack is packaged. The [chart contract](stacks/chart-contract.md) is what a chart must do before Differently can deploy it. | Helm chart. | package, bundle |
 | **Portable form** | What `differently chart check` reads a rendered chart into before any platform: each object, the role it plays (a service, the migration, a schedule) and whether each platform can run it, with the reason when not. | | translated chart, manifest |
 | **Description** | `stack.yaml` beside a chart's `Chart.yaml`: what the application needs, which Secret keys it reads and what an update involves. The only file in a chart that is Differently's own. | | manifest, metadata |
 | **Need** | Something an application needs from outside its own containers: a database, a cache, a bucket. | A Compose `depends_on`; a service binding. | dependency, add-on |
-| **Stack identity** | The one identity on the target's cloud that a stack has, which each of its managed needs grants on its own resource: an IAM role, a Google service account or a user-assigned managed identity. On a cluster it is federated to the application's Kubernetes service account; a container service attaches it to the application. | Workload Identity Federation for GKE, EKS Pod Identity, Microsoft Entra Workload ID; an ECS task role, a Cloud Run service identity. | application identity, service principal, cloud credentials |
+| **Stack identity** | The one identity on the target's cloud that a stack has, which each of its managed needs grants on its own resource: an IAM role, a Google service account or a user-assigned managed identity. On a cluster it is federated to the application's Kubernetes service account, and on Azure to the S3 gateway's instead; a container service attaches it to the application. | Workload Identity Federation for GKE, EKS Pod Identity, Microsoft Entra Workload ID; an ECS task role, a Cloud Run service identity. | application identity, service principal, cloud credentials |
+| **S3 gateway** | The server Differently runs beside a stack to serve a bucket over the S3 protocol where the storage does not speak it: Versity Gateway in front of an Azure storage account's container, signed in as the stack identity, with one access key for the application. Always two words. | Versity Gateway; a protocol gateway. | proxy, adapter, gateway |
 | **Version range** | A stack's `version` written as npm writes one, such as `^0.18.0`: the versions it may run. | npm and Cargo ranges. | constraint, version pin |
 | **Update feed** | The signed list of a chart's releases, published by its author, that [automatic updates](stacks/updates.md) follow. Always signed; *feed* alone when the subject is clear. | Sparkle's appcast, Electron's update server. | manifest, catalog, appcast |
 | **Update window** | When an automatic update may start: days, a start time, a length and a time zone. *Window* alone when the subject is clear. | A maintenance window. | schedule, slot |

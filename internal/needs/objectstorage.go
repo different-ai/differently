@@ -20,7 +20,9 @@ const ObjectStorage = "objectStorage"
 // holds: an IAM user's access key on AWS, the stack identity's HMAC key on
 // Google Cloud. Neither is a Terraform resource, which would keep the secret in
 // state; both are made here when the stack is applied and handed to the
-// caller, who keeps them in the stack's Kubernetes Secret only.
+// caller, who keeps them in the stack's Kubernetes Secret only. A new key is
+// made before the old ones are deleted, so the stack is never left without
+// one.
 
 // gcpServiceAccountRE is the form of a service account's email.
 var gcpServiceAccountRE = regexp.MustCompile(`^[a-z][-a-z0-9]{4,28}[a-z0-9]@[a-z][-a-z0-9]{4,28}[a-z0-9]\.iam\.gserviceaccount\.com$`)
@@ -45,10 +47,14 @@ func (e *Engine) AccessKeys(ctx context.Context, req Request, user string) ([]st
 	return nil, refuse("", "There is no managed bucket on cloud %q.", req.Target.Cloud)
 }
 
-// NewAccessKey replaces the access keys of a managed bucket's identity with
-// a new one and returns it. The cloud shows a secret once, so the caller
-// must keep it. The secret is in no argument, and not written to the cache,
-// to Progress or into an error.
+// NewAccessKey makes a new access key of a managed bucket's identity and
+// returns it. It leaves the keys the identity had, so that a failed make, or
+// a failed write into the stack's Secret, leaves the stack the key it had:
+// the caller retires them with RetireAccessKeys once the services run with
+// the new one. Only an identity at its cloud's limit has one deleted first.
+// The cloud shows a secret once, so the caller must keep it. The secret is
+// in no argument, and not written to the cache, to Progress or into an
+// error.
 func (e *Engine) NewAccessKey(ctx context.Context, req Request, user string) (id, secret string, err error) {
 	if e.InCluster {
 		return "", "", refuse("Run `differently apply`: it makes a new one.", "The access key of %s is not in the stack's Secret, and the updater in the cluster makes none.", user)
@@ -63,6 +69,69 @@ func (e *Engine) NewAccessKey(ctx context.Context, req Request, user string) (id
 		return e.newGCSAccessKey(ctx, req, user)
 	}
 	return "", "", refuse("", "There is no managed bucket on cloud %q.", req.Target.Cloud)
+}
+
+// RetireAccessKeys deletes every access key of a managed bucket's identity
+// but keep, the one the stack's Secret holds, and returns the IDs it
+// deleted. On Google Cloud an active key is deactivated before it is
+// deleted. It deletes nothing when keep is not one of the identity's keys:
+// that would leave the stack none. The updater in the cluster deletes no
+// key.
+func (e *Engine) RetireAccessKeys(ctx context.Context, req Request, user, keep string) ([]string, error) {
+	if e.InCluster {
+		return nil, refuse("Run `differently apply`: it deletes the old ones.", "The updater in the cluster deletes no access key of %s.", user)
+	}
+	switch req.Target.Cloud {
+	case "aws":
+		return e.retireAWSAccessKeys(ctx, req, user, keep)
+	case "gcp":
+		if !gcpServiceAccountRE.MatchString(user) {
+			return nil, fmt.Errorf("%q is not a service account", user)
+		}
+		return e.retireGCSAccessKeys(ctx, req, user, keep)
+	}
+	return nil, refuse("", "There is no managed bucket on cloud %q.", req.Target.Cloud)
+}
+
+// listedKey is one of an identity's access keys as its cloud lists it: the
+// ID, checked to be one, whether it signs, and when it was made, in the
+// cloud's own RFC 3339 form.
+type listedKey struct {
+	id      string
+	active  bool
+	created string
+}
+
+// roomFor is the key deleted to make room for a new one at the cloud's
+// limit: an inactive one, which signs nothing, or else the oldest.
+func roomFor(keys []listedKey) listedKey {
+	pick := keys[0]
+	for _, k := range keys[1:] {
+		switch {
+		case pick.active && !k.active:
+			pick = k
+		case pick.active == k.active && madeBefore(k, pick):
+			pick = k
+		}
+	}
+	return pick
+}
+
+func madeBefore(a, b listedKey) bool {
+	ta, errA := time.Parse(time.RFC3339, a.created)
+	tb, errB := time.Parse(time.RFC3339, b.created)
+	return errA == nil && errB == nil && ta.Before(tb)
+}
+
+// keepsOne refuses to retire an identity's keys unless the one to keep is
+// among them and active.
+func keepsOne(keys []listedKey, keep, user string) error {
+	for _, k := range keys {
+		if k.id == keep && k.active {
+			return nil
+		}
+	}
+	return fmt.Errorf("the access key in the stack's Secret is not an active key of %s, so none of its keys was deleted", user)
 }
 
 // ErrKeyRejected is a bucket's access key the cloud no longer accepts.

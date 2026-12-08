@@ -662,6 +662,9 @@ func (p *practice) aws(ctx context.Context, args []string) (string, error) {
 			return "", toolFails("An error occurred (404) when calling the HeadObject operation: Not Found")
 		}
 		return "{}", nil
+	case hasArgs(args, "s3", "cp") && slices.Contains(args, "-") && slices.ContainsFunc(args, func(a string) bool { return strings.HasSuffix(a, "/"+ecsReleaseKey) }):
+		// Practice deploys nothing on ECS, so no stack has a record there.
+		return "", toolFails("fatal error: An error occurred (404) when calling the HeadObject operation: Key does not exist")
 	case hasArgs(args, "secretsmanager", "get-secret-value"):
 		return practiceSecretValue(flagValue(args, "--secret-id")) + "\n", nil
 	case hasArgs(args, "rds", "wait"):

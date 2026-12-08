@@ -82,6 +82,7 @@
       "role": "schedule",
       "workload": {
         "schedule": "30 4 * * 0",
+        "timeZone": "Europe/Paris",
         "containers": [
           {
             "name": "prune",
@@ -133,7 +134,7 @@
             "env": [
               {
                 "name": "API_URL",
-                "value": "http://check-api:8080"
+                "value": "https://api.check.example.com"
               },
               {
                 "name": "DATABASE_URL",
@@ -511,6 +512,7 @@
             "mounts": [
               {
                 "path": "/data",
+                "volume": "files",
                 "source": "PersistentVolumeClaim check-files"
               }
             ]
@@ -562,7 +564,7 @@
     },
     {
       "kind": "Ingress",
-      "name": "check-app",
+      "name": "check",
       "role": "ingress",
       "route": {
         "paths": [
@@ -576,6 +578,12 @@
             "host": "chat.check.example.com",
             "path": "/",
             "service": "check-web",
+            "port": "http"
+          },
+          {
+            "host": "api.check.example.com",
+            "path": "/v1/stream",
+            "service": "check-api",
             "port": "http"
           },
           {
@@ -609,7 +617,7 @@
       "route": {
         "paths": [
           {
-            "host": "gateway.check.example.com",
+            "host": "models.check.example.com",
             "path": "/",
             "service": "check-gateway",
             "port": "http"
@@ -943,12 +951,6 @@
       "value": "http://check-router.check:8000",
       "service": "check-router",
       "to": "https://{check-router}"
-    },
-    {
-      "where": "CronJob check-sync, container sync, env API_URL",
-      "value": "http://check-api:8080",
-      "service": "check-api",
-      "to": "https://{check-api}"
     },
     {
       "where": "Deployment check-api, container api, env WORKER_URL",
