@@ -231,12 +231,14 @@ func renderObjectStorageGCP(w *hcl, c renderContext) {
 // gcsHMACKey is one key as `gcloud storage hmac` prints it: the API's
 // metadata, alone or under `metadata` beside the secret.
 type gcsHMACKey struct {
-	AccessID string `json:"accessId"`
-	State    string `json:"state"`
-	Secret   string `json:"secret"`
-	Metadata *struct {
-		AccessID string `json:"accessId"`
-		State    string `json:"state"`
+	AccessID    string `json:"accessId"`
+	State       string `json:"state"`
+	TimeCreated string `json:"timeCreated"`
+	Secret      string `json:"secret"`
+	Metadata    *struct {
+		AccessID    string `json:"accessId"`
+		State       string `json:"state"`
+		TimeCreated string `json:"timeCreated"`
 	} `json:"metadata"`
 }
 
@@ -252,6 +254,14 @@ func (k gcsHMACKey) state() string {
 		return k.Metadata.State
 	}
 	return k.State
+}
+
+func (k gcsHMACKey) listed() listedKey {
+	created := k.TimeCreated
+	if k.Metadata != nil && k.Metadata.TimeCreated != "" {
+		created = k.Metadata.TimeCreated
+	}
+	return listedKey{id: k.id(), active: k.state() == "ACTIVE", created: created}
 }
 
 // gcsAccessIDRE is the form of an HMAC access ID: GOOG and capitals and
@@ -298,26 +308,31 @@ func (e *Engine) gcsAccessKeys(ctx context.Context, req Request, account string)
 	return ids, nil
 }
 
-// newGCSAccessKey makes the HMAC key of the stack identity and returns it.
-// Cloud Storage shows a secret once, and a service account holds ten keys
-// at most, so the ones it had are deleted first: the account is this
-// stack's alone. A key is deactivated before it is deleted, which
-// Cloud Storage requires. The secret is returned and nothing else: it is in
-// no argument, and not written to the cache, to Progress or into an error.
-// A new key can take up to a minute to be accepted.
+// gcsHMACKeyLimit is how many HMAC keys a service account holds at most;
+// a deleted key does not count, an inactive one does.
+const gcsHMACKeyLimit = 10
+
+// newGCSAccessKey makes an HMAC key of the stack identity and returns it,
+// leaving the keys the account had (RetireAccessKeys deletes them once the
+// new one is in use). A service account holds ten keys at most: at the
+// limit one is deleted first, an inactive one or else the oldest, as the
+// caller holds none of them when it asks for a new key. Cloud Storage shows
+// a secret once, so the caller must keep it. The secret is returned and
+// nothing else: it is in no argument, and not written to the cache, to
+// Progress or into an error. A new key can take up to a minute to be
+// accepted.
 func (e *Engine) newGCSAccessKey(ctx context.Context, req Request, account string) (id, secret string, err error) {
 	keys, err := e.gcsHMACKeys(ctx, req, account)
 	if err != nil {
 		return "", "", err
 	}
-	for _, k := range keys {
-		if k.state() == "ACTIVE" {
-			if _, stderr, err := e.cli(ctx, req, "gcloud", "storage", "hmac", "update", k.id(), "--deactivate"); err != nil {
-				return "", "", gcpProblem(req, string(stderr), err)
-			}
+	if len(keys) >= gcsHMACKeyLimit {
+		listed := make([]listedKey, len(keys))
+		for i, k := range keys {
+			listed[i] = k.listed()
 		}
-		if _, stderr, err := e.cli(ctx, req, "gcloud", "storage", "hmac", "delete", k.id()); err != nil {
-			return "", "", gcpProblem(req, string(stderr), err)
+		if err := e.deleteGCSAccessKey(ctx, req, roomFor(listed)); err != nil {
+			return "", "", err
 		}
 	}
 	stdout, stderr, err := e.cli(ctx, req, "gcloud", "storage", "hmac", "create", account, "--format", "json")
@@ -334,4 +349,45 @@ func (e *Engine) newGCSAccessKey(ctx context.Context, req Request, account strin
 		return "", "", fmt.Errorf("gcloud storage hmac create did not return a key for service account %s", account)
 	}
 	return made.id(), made.Secret, nil
+}
+
+// deleteGCSAccessKey deletes one HMAC key, deactivating it first, which
+// Cloud Storage requires.
+func (e *Engine) deleteGCSAccessKey(ctx context.Context, req Request, k listedKey) error {
+	if k.active {
+		if _, stderr, err := e.cli(ctx, req, "gcloud", "storage", "hmac", "update", k.id, "--deactivate"); err != nil {
+			return gcpProblem(req, string(stderr), err)
+		}
+	}
+	if _, stderr, err := e.cli(ctx, req, "gcloud", "storage", "hmac", "delete", k.id); err != nil {
+		return gcpProblem(req, string(stderr), err)
+	}
+	return nil
+}
+
+// retireGCSAccessKeys deletes every HMAC key of the stack identity but
+// keep, and returns their access IDs.
+func (e *Engine) retireGCSAccessKeys(ctx context.Context, req Request, account, keep string) ([]string, error) {
+	keys, err := e.gcsHMACKeys(ctx, req, account)
+	if err != nil {
+		return nil, err
+	}
+	listed := make([]listedKey, len(keys))
+	for i, k := range keys {
+		listed[i] = k.listed()
+	}
+	if err := keepsOne(listed, keep, account); err != nil {
+		return nil, err
+	}
+	var gone []string
+	for _, k := range listed {
+		if k.id == keep {
+			continue
+		}
+		if err := e.deleteGCSAccessKey(ctx, req, k); err != nil {
+			return gone, err
+		}
+		gone = append(gone, k.id)
+	}
+	return gone, nil
 }

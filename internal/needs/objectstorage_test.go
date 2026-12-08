@@ -3,6 +3,7 @@ package needs
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -466,17 +467,21 @@ func TestObjectStoragePlanApplyAndOutputsOnGoogleCloud(t *testing.T) {
 	}
 }
 
-// The HMAC key is made by gcloud and returned, never written: the keys the
-// service account had are deactivated and deleted first, and the secret is
-// in no command line, no error and no file of the cache.
-func TestNewAccessKeyOnGoogleCloudReplacesTheOnesBefore(t *testing.T) {
+// The HMAC key is made by gcloud and returned, never written, and the keys
+// the service account had stay: RetireAccessKeys, which apply calls once the
+// services run with the new key, deactivates and deletes them, never the one
+// kept. Only at the limit of ten keys is one deleted first, an inactive one
+// or else the oldest. The secret is in no command line, no error and no file
+// of the cache.
+func TestNewAccessKeyOnGoogleCloudIsMadeBeforeTheOnesBeforeGo(t *testing.T) {
 	dir := fake(t, "gcloud")
 	req := gcsBucketRequest()
 	account := stackAccountEmail(req)
-	put(t, dir, "out-storage-hmac-list", `[
- {"accessId": "GOOG1EOLDACTIVE0000000000", "state": "ACTIVE", "serviceAccountEmail": "`+account+`"},
- {"accessId": "GOOG1EOLDINACTIVE00000000", "state": "INACTIVE", "serviceAccountEmail": "`+account+`"},
- {"accessId": "GOOG1EOLDDELETED000000000", "state": "DELETED", "serviceAccountEmail": "`+account+`"}]`)
+	before := `
+ {"accessId": "GOOG1EOLDACTIVE0000000000", "state": "ACTIVE", "serviceAccountEmail": "` + account + `"},
+ {"accessId": "GOOG1EOLDINACTIVE00000000", "state": "INACTIVE", "serviceAccountEmail": "` + account + `"},
+ {"accessId": "GOOG1EOLDDELETED000000000", "state": "DELETED", "serviceAccountEmail": "` + account + `"}`
+	put(t, dir, "out-storage-hmac-list", "["+before+"]")
 	put(t, dir, "out-storage-hmac-create", `{"kind": "storage#hmacKey", "metadata": {"accessId": "GOOG1ENEWKEY0000000000000", "state": "ACTIVE", "serviceAccountEmail": "`+account+`"}, "secret": "bGoa+NewSecret"}`)
 	e := &Engine{CacheDir: t.TempDir()}
 
@@ -491,25 +496,87 @@ func TestNewAccessKeyOnGoogleCloudReplacesTheOnesBefore(t *testing.T) {
 	log := calls(t, dir)
 	for _, want := range []string{
 		"gcloud storage hmac list --service-account " + account + " --format json --project acme-prod-1234",
-		"gcloud storage hmac update GOOG1EOLDACTIVE0000000000 --deactivate --project acme-prod-1234",
-		"gcloud storage hmac delete GOOG1EOLDACTIVE0000000000 --project acme-prod-1234",
-		"gcloud storage hmac delete GOOG1EOLDINACTIVE00000000 --project acme-prod-1234",
 		"gcloud storage hmac create " + account + " --format json --project acme-prod-1234",
 	} {
 		if !strings.Contains(log, want) {
 			t.Errorf("the calls lack %q:\n%s", want, log)
 		}
 	}
-	if strings.Contains(log, "update GOOG1EOLDINACTIVE") || strings.Contains(log, "GOOG1EOLDDELETED") {
-		t.Errorf("an inactive key was deactivated or a deleted one touched:\n%s", log)
-	}
-	if strings.Index(log, "hmac update GOOG1EOLDACTIVE") > strings.Index(log, "hmac delete GOOG1EOLDACTIVE") {
-		t.Error("a key was deleted before it was deactivated")
+	if strings.Contains(log, "hmac update") || strings.Contains(log, "hmac delete") {
+		t.Errorf("a key was deleted before the new one was in use:\n%s", log)
 	}
 	if strings.Contains(log, "bGoa+NewSecret") {
 		t.Error("the secret is in a command line")
 	}
 	noSecretInCache(t, e.CacheDir, "bGoa+NewSecret")
+
+	// The new key is in use: the others go, an active one deactivated
+	// first, and the deleted one and the kept one are not touched.
+	put(t, dir, "out-storage-hmac-list", "["+before+`,
+ {"accessId": "GOOG1ENEWKEY0000000000000", "state": "ACTIVE", "serviceAccountEmail": "`+account+`"}]`)
+	put(t, dir, "log", "")
+	gone, err := e.RetireAccessKeys(t.Context(), req, account, "GOOG1ENEWKEY0000000000000")
+	if err != nil || strings.Join(gone, ",") != "GOOG1EOLDACTIVE0000000000,GOOG1EOLDINACTIVE00000000" {
+		t.Fatalf("retired %v, %v", gone, err)
+	}
+	log = calls(t, dir)
+	for _, want := range []string{
+		"gcloud storage hmac update GOOG1EOLDACTIVE0000000000 --deactivate --project acme-prod-1234",
+		"gcloud storage hmac delete GOOG1EOLDACTIVE0000000000 --project acme-prod-1234",
+		"gcloud storage hmac delete GOOG1EOLDINACTIVE00000000 --project acme-prod-1234",
+	} {
+		if !strings.Contains(log, want) {
+			t.Errorf("the calls lack %q:\n%s", want, log)
+		}
+	}
+	if strings.Contains(log, "update GOOG1EOLDINACTIVE") || strings.Contains(log, "GOOG1EOLDDELETED") || strings.Contains(log, "GOOG1ENEWKEY") {
+		t.Errorf("an inactive key was deactivated, or the deleted or the kept one touched:\n%s", log)
+	}
+	if strings.Index(log, "hmac update GOOG1EOLDACTIVE") > strings.Index(log, "hmac delete GOOG1EOLDACTIVE") {
+		t.Error("a key was deleted before it was deactivated")
+	}
+
+	// A key to keep that is not an active one of the account's deletes
+	// nothing: the stack would be left with none.
+	for _, keep := range []string{"GOOG1EELSEWHERE0000000000", "GOOG1EOLDINACTIVE00000000"} {
+		put(t, dir, "log", "")
+		if _, err := e.RetireAccessKeys(t.Context(), req, account, keep); err == nil || strings.Contains(calls(t, dir), "hmac delete") {
+			t.Errorf("keeping %s: %v\n%s", keep, err, calls(t, dir))
+		}
+	}
+
+	// At the limit of ten keys, one is deleted before the new one is made:
+	// an inactive one, or else the oldest.
+	full := func(inactive int) string {
+		var keys []string
+		for i := range 10 {
+			state, day := "ACTIVE", 20-i
+			if i == inactive {
+				state = "INACTIVE"
+			}
+			keys = append(keys, fmt.Sprintf(`{"accessId": "GOOG1EFULL%015d", "state": %q, "timeCreated": "2026-11-%02dT10:00:00.000Z"}`, i, state, day))
+		}
+		return "[" + strings.Join(keys, ",") + "]"
+	}
+	for _, c := range []struct {
+		inactive int
+		deleted  string
+		update   bool
+	}{{inactive: 3, deleted: "GOOG1EFULL000000000000003"}, {inactive: -1, deleted: "GOOG1EFULL000000000000009", update: true}} {
+		put(t, dir, "out-storage-hmac-list", full(c.inactive))
+		put(t, dir, "log", "")
+		if _, _, err := e.NewAccessKey(t.Context(), req, account); err != nil {
+			t.Fatal(err)
+		}
+		log := calls(t, dir)
+		if strings.Count(log, "hmac delete") != 1 || !strings.Contains(log, "hmac delete "+c.deleted) || strings.Contains(log, "hmac update") != c.update {
+			t.Errorf("at the limit, with key %d inactive:\n%s", c.inactive, log)
+		}
+		if strings.Index(log, "hmac delete") > strings.Index(log, "hmac create") {
+			t.Errorf("the room was made after the key:\n%s", log)
+		}
+	}
+	put(t, dir, "out-storage-hmac-list", "["+before+"]")
 
 	// The form the API documents at the top level is read too.
 	put(t, dir, "out-storage-hmac-create", `{"accessId": "GOOG1ETOPLEVEL00000000000", "secret": "bGoa+TopSecret"}`)
@@ -562,6 +629,10 @@ func TestTheUpdaterInTheClusterMakesNoBucketKey(t *testing.T) {
 		dir := fake(t, "aws", "gcloud")
 		e := &Engine{CacheDir: t.TempDir(), InCluster: true}
 		r := refusal(t, func() error { _, _, err := e.NewAccessKey(t.Context(), req, user); return err }(), "the updater in the cluster makes none")
+		if !strings.Contains(r.Fix, "differently apply") {
+			t.Errorf("%s: fix %q", req.Target.Cloud, r.Fix)
+		}
+		r = refusal(t, func() error { _, err := e.RetireAccessKeys(t.Context(), req, user, "AKIAKEPT"); return err }(), "deletes no access key")
 		if !strings.Contains(r.Fix, "differently apply") {
 			t.Errorf("%s: fix %q", req.Target.Cloud, r.Fix)
 		}
@@ -655,10 +726,13 @@ func TestCheckAccessKeyAsksTheBucket(t *testing.T) {
 	}
 }
 
-// The access key is made by the AWS CLI and returned, never written.
-func TestNewAccessKeyReplacesTheOnesBefore(t *testing.T) {
+// The access key is made by the AWS CLI and returned, never written, and
+// the key the user had stays until RetireAccessKeys deletes it, once the
+// services run with the new one. A user holds two keys at most: at the
+// limit one is deleted first, an inactive one or else the oldest.
+func TestNewAccessKeyIsMadeBeforeTheOnesBeforeGo(t *testing.T) {
 	dir := fake(t, "aws")
-	put(t, dir, "access-keys", `{"AccessKeyMetadata":[{"AccessKeyId":"AKIAOLD1","Status":"Active"},{"AccessKeyId":"AKIAOLD2","Status":"Inactive"}]}`)
+	put(t, dir, "access-keys", `{"AccessKeyMetadata":[{"AccessKeyId":"AKIAOLD1","Status":"Active"}]}`)
 	put(t, dir, "new-access-key", `{"AccessKey":{"UserName":"u","AccessKeyId":"AKIANEW","SecretAccessKey":"wJalrNewSecret","Status":"Active"}}`)
 	e := &Engine{CacheDir: t.TempDir()}
 	req := bucketRequest()
@@ -673,18 +747,47 @@ func TestNewAccessKeyReplacesTheOnesBefore(t *testing.T) {
 		t.Fatalf("new key %q, %v", id, err)
 	}
 	log := calls(t, dir)
-	for _, want := range []string{
-		"aws iam delete-access-key --user-name acme-prod-openwork-files --access-key-id AKIAOLD1 --region eu-west-1 --profile acme",
-		"aws iam delete-access-key --user-name acme-prod-openwork-files --access-key-id AKIAOLD2",
-		"aws iam create-access-key --user-name acme-prod-openwork-files --output json",
-	} {
-		if !strings.Contains(log, want) {
-			t.Errorf("the calls lack %q:\n%s", want, log)
-		}
+	if !strings.Contains(log, "aws iam create-access-key --user-name acme-prod-openwork-files --output json --region eu-west-1 --profile acme") || strings.Contains(log, "delete-access-key") {
+		t.Errorf("the calls:\n%s", log)
 	}
 	if strings.Contains(log, "wJalrNewSecret") {
 		t.Error("the secret key is in a command line")
 	}
+
+	// The new key is in use: the old one goes, the new one stays.
+	put(t, dir, "access-keys", `{"AccessKeyMetadata":[{"AccessKeyId":"AKIAOLD1","Status":"Active"},{"AccessKeyId":"AKIANEW","Status":"Active"}]}`)
+	put(t, dir, "log", "")
+	gone, err := e.RetireAccessKeys(t.Context(), req, "acme-prod-openwork-files", "AKIANEW")
+	if err != nil || strings.Join(gone, ",") != "AKIAOLD1" {
+		t.Fatalf("retired %v, %v", gone, err)
+	}
+	if log := calls(t, dir); !strings.Contains(log, "aws iam delete-access-key --user-name acme-prod-openwork-files --access-key-id AKIAOLD1 --region eu-west-1 --profile acme") || strings.Contains(log, "AKIANEW") {
+		t.Errorf("the calls:\n%s", log)
+	}
+	// A key to keep that is not the user's deletes nothing.
+	put(t, dir, "log", "")
+	if _, err := e.RetireAccessKeys(t.Context(), req, "acme-prod-openwork-files", "AKIAELSEWHERE"); err == nil || strings.Contains(calls(t, dir), "delete-access-key") {
+		t.Errorf("keeping a key the user lacks: %v", err)
+	}
+
+	// At the limit, one key goes before the new one is made: an inactive
+	// one, or else the oldest.
+	for listed, deleted := range map[string]string{
+		`{"AccessKeyId":"AKIAOLD1","Status":"Active","CreateDate":"2026-11-02T10:00:00+00:00"},{"AccessKeyId":"AKIAOLD2","Status":"Inactive","CreateDate":"2026-11-03T10:00:00+00:00"}`: "AKIAOLD2",
+		`{"AccessKeyId":"AKIAOLD1","Status":"Active","CreateDate":"2026-11-02T10:00:00+00:00"},{"AccessKeyId":"AKIAOLD2","Status":"Active","CreateDate":"2026-11-01T10:00:00+00:00"}`:   "AKIAOLD2",
+		`{"AccessKeyId":"AKIAOLD1","Status":"Active","CreateDate":"2026-11-01T10:00:00+00:00"},{"AccessKeyId":"AKIAOLD2","Status":"Active","CreateDate":"2026-11-02T10:00:00+00:00"}`:   "AKIAOLD1",
+	} {
+		put(t, dir, "access-keys", `{"AccessKeyMetadata":[`+listed+`]}`)
+		put(t, dir, "log", "")
+		if _, _, err := e.NewAccessKey(t.Context(), req, "acme-prod-openwork-files"); err != nil {
+			t.Fatal(err)
+		}
+		log := calls(t, dir)
+		if strings.Count(log, "delete-access-key") != 1 || !strings.Contains(log, "--access-key-id "+deleted+" ") || strings.Index(log, "delete-access-key") > strings.Index(log, "create-access-key") {
+			t.Errorf("at the limit, %s should go first:\n%s", deleted, log)
+		}
+	}
+	put(t, dir, "access-keys", `{"AccessKeyMetadata":[]}`)
 
 	// An answer that is not a key never repeats what it held.
 	put(t, dir, "new-access-key", `{"AccessKey":{"SecretAccessKey":"wJalrHalf"}}`)

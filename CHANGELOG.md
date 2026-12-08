@@ -213,6 +213,17 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- A managed bucket's new access key is made before the old ones go. When
+  the stack's Secret has lost the key or the cloud no longer accepts it,
+  `apply` makes the new key (an IAM user's on AWS, the stack identity's HMAC
+  key on Google Cloud), writes it into the Secret and restarts the
+  services, and only then deletes the identity's other keys. Before, it
+  deleted them first, so a failed create left the stack with no key until
+  the next apply. An identity already at its cloud's limit (two keys on
+  AWS, ten on Google Cloud) has one key deleted first, an inactive one or
+  else the oldest. A key left over by a step that failed shows in
+  `differently diff`, and the next `apply` deletes it. The updater in the
+  cluster still makes and deletes no key.
 - A managed bucket on Azure is refused with what to do meanwhile: Azure
   Blob Storage does not speak the S3 protocol, and the S3 gateway decided
   for it on 2026-12-02 (Versity Gateway in front of a storage account,
