@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | **A desired end state, partly built.** This page says where deploying applications with Differently is going and why. Each piece is marked as merged, in an open pull request, or not built in [the status table](#status), dated 2026-12-02. The December 2 tables record the review before integration. The [RC.3 changelog](https://github.com/different-ai/differently/blob/pre-release/CHANGELOG.md) and [deployment guide](deploy.md) describe the candidate. |
-| Checked on | A local Kubernetes cluster (kind) with a test chart of public images, and on kind the cluster's ingress together with a chart that uses it. The [OpenWork Den 0.18.75 evaluation](../guides/openwork.md#deploy-den-with-the-product-cli) also ran on kind. Cloud application and managed database deployment remain unverified. |
+| Checked on | A local Kubernetes cluster (kind) with a test chart of public images, and on kind the cluster's ingress together with a chart that uses it. The [OpenWork Den 0.18.75 evaluation](../guides/openwork.md#deploy-den-with-the-product-cli) also ran on kind. One stack has since run in a real cloud account: OpenWork 0.18.76 on Google Cloud on 2026-12-04, on a cluster, with a managed database and cache ([the run](verification.md#run-on-google-cloud-december-4-2026)). Nothing has run on AWS or Azure, and an application with no cluster is tested against fakes of each cloud's tools only. |
 
 Differently places and governs sandboxes. It is being grown to deploy the
 whole application that uses those sandboxes, beside them, in the customer's
@@ -654,16 +654,19 @@ closes a door on purpose.
 
 ## Status
 
-As of **2026-12-02**. "Merged" means on the `pre-release` branch, in no
-release yet. Pull requests are in
+As of **2026-12-02**, with the rows that changed since brought up to date
+and marked with what changed them. "Merged" means on the `pre-release`
+branch, in no release yet. Pull requests are in
 [different-ai/differently](https://github.com/different-ai/differently/pulls).
 The pages [deploy](deploy.md) and [chart contract](chart-contract.md)
 describe the code in the open pull requests as built, because they travel
 with it. Pull requests 249, 260, 263, 267, 269, 271, 272, 273 and 274 are one
 chain, each stacked on the one before; 279 and 280 are stacked on its end.
 [Verify on real accounts](verification.md) is the runbook for proving all of
-this for real, cheapest step first. Only its first step, a stack on a local
-cluster, has ever been run.
+this for real, cheapest step first. Its local steps have run, and its cluster
+and managed database steps ran once, on Google Cloud on 2026-12-04
+([the run](verification.md#run-on-google-cloud-december-4-2026)); no step has
+run on AWS or Azure.
 
 | Piece | State | Proven on |
 |---|---|---|
@@ -684,20 +687,20 @@ cluster, has ever been run.
 | A context per Azure target and a target's Entra tenant | Pull request 278 | Fakes; rendered files validated |
 | The local console's application editor | Merged: writes choices to the file and shows recipes. Does not read the chart's description and does not apply. | Tests, and the page in a browser with sample data |
 | The console's page built from the chart's description: add a chart, the contract check, each need's state, review, apply | Pull request 279 | Tests against the example chart; not on a cloud |
-| The `sandboxes` need | Not built: the type is accepted and the stack refused | |
+| The `sandboxes` need | Built: `apply` makes the project and a key for it alone, and writes the key into the stack's Secret ([sandboxes for the application](deploy.md#sandboxes-for-the-application)) | Tests against the control plane in process; on GKE with OpenWork's runner on 2026-12-04 ([the run](verification.md#run-on-google-cloud-december-4-2026)) |
 | The `objectStorage` need: the contract | Pull request 274, where `apply` refuses the stack | `chart check` with real Helm |
 | The `objectStorage` need: an existing bucket, a container, an S3 bucket on AWS | Pull request 280 | Fakes; the rendered files validated. No bucket created. |
 | The `objectStorage` need: a Cloud Storage bucket on Google Cloud over S3, the stack identity | The buckets change | Fakes, and `chart check` with real Helm; the rendered files validated. No bucket created. |
 | The `objectStorage` need on Azure: Versity Gateway in front of a storage account | Pull request 364, on a cluster; on Container Apps the gateway is one more app of the stack, or a chart that lists `azure-blob` is given the account (pull request 355), as it is on AKS when every pod of the chart takes the stack identity. Refused from a bootstrap's runner, which may not assign the bucket's role | Fakes; the rendered files validated; the gateway against Azurite (`make bucket-gateway-check`). No storage account created. |
 | PostgreSQL recipes on AWS, Google Cloud and Azure | Pull request 275 | A fake tool; the rendered files validated. Nothing created. |
-| Redis on Google Cloud and Azure | Not built | |
-| Several Secrets for one chart | Not built. OpenWork's runner and Workbot each read their own. | |
+| Redis on Google Cloud and Azure | Built: Memorystore for Valkey and Azure Managed Redis | A fake tool; the rendered files validated. Memorystore was created once, on 2026-12-04 ([the run](verification.md#run-on-google-cloud-december-4-2026)); nothing created on Azure. |
+| Several Secrets for one chart | Built: a part of the description names a Secret of its own (`parts.NAME.secrets`), as OpenWork's runner, Workbot and computers do | A fake cluster with real `helm template`; on GKE on 2026-12-04, where `apply` wrote `openwork-computers` |
 | Removing a stack | Not built: taking it out of the file removes nothing | |
 | `secret:` references for a stack's secrets; External Secrets Operator | Not built | |
 | One command for the cluster and the application | Not built: `cloud apply`, then `apply` | |
 | An application on ECS, Cloud Run or Container Apps, with no cluster | ECS: pull request 354 ([on Amazon ECS](deploy.md#on-amazon-ecs)). Cloud Run: pull request 353 ([on Cloud Run](deploy.md#on-cloud-run)). Container Apps: pull request 355 ([on Azure Container Apps](deploy.md#on-azure-container-apps)) | ECS: a fake AWS CLI and OpenTofu, and the rendered files validated. Cloud Run: a fake `gcloud` and OpenTofu, and the recipe's files validated. Container Apps: a fake `az` and `tofu` with the real Helm, and the recipe's files validated. Nothing run on a cloud. |
-| A managed need created on a real cloud | **Not run** | |
-| OpenWork deployed this way | **Not run.** Its published chart and images are private, and it ships no `stack.yaml`. | |
+| A managed need created on a real cloud | Run once, on Google Cloud on 2026-12-04: Cloud SQL for MySQL and Memorystore for Valkey ([the run](verification.md#run-on-google-cloud-december-4-2026)). **Not run** on AWS or Azure, and no bucket has been created on any cloud. | |
+| OpenWork deployed this way | Run once, on a cluster: OpenWork 0.18.76 from its published chart on GKE on 2026-12-04, with the description in [`examples/stacks/openwork`](../../examples/stacks/openwork/README.md) ([the run](verification.md#run-on-google-cloud-december-4-2026)). **Not run** on AWS or Azure, or with no cluster. OpenWork ships no `stack.yaml` of its own. | |
 
 ## Open questions
 

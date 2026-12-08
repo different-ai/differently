@@ -468,10 +468,15 @@ A chart runs on a cluster whenever it renders. On a container service:
   volume; a ConfigMap or projected volume read as files; a
   service-account token; a ReadWriteOnce claim used by more than one pod,
   counting an autoscaled Deployment at its maximum.
-- **Cloud Run only, for now:** a Secret read as files is refused until it
-  mounts it. ECS writes the files into a task volume before the containers
-  start ([how](platforms.md#settled-by-ecs)); Container Apps mounts them as
-  a secret volume ([how](platforms.md#settled-by-container-apps)).
+- **A Secret read as files** runs on all three, each by its own means. ECS
+  writes the files into a task volume before the containers start
+  ([how](platforms.md#settled-by-ecs)), and refuses a Secret mounted as one
+  file alone (`subPath`). Container Apps mounts them as a secret volume
+  ([how](platforms.md#settled-by-container-apps)). Cloud Run mounts each
+  key as a secret of its own, so it takes a Secret whose keys the chart
+  names (`items` or `subPath`), each file in a directory of its own, and
+  refuses a Secret mounted whole, two files in one directory and a file in
+  `/dev`, `/proc` or `/sys`.
 - **Cloud Run only:** an init container, more than one listening
   container in a pod (Container Apps too), and a Service with more than
   one port are refused. Every value that addresses one of the chart's
@@ -491,9 +496,10 @@ A chart runs on a cluster whenever it renders. On a container service:
 
 What it cannot see: whether the images run without root or a writable
 root filesystem, whether a service listens where its probe says, and a
-Service address built at run time from parts. A container platform is
-checked against what it will be given, before it is built
-([status](platforms.md#status)).
+Service address built at run time from parts. The check reads the chart
+with its default values and each profile; `differently diff` reads it again
+with the stack's own values, and that is the answer a deployment goes by
+([what is built and how it was checked](platforms.md#status)).
 
 ## What the check does not prove
 
