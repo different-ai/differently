@@ -189,7 +189,7 @@ func TestHealthOfAStackOnECS(t *testing.T) {
 		t.Fatalf("health = %+v", h)
 	}
 	c := h.Components[0]
-	if c.ID != "app" || c.Ready != 2 || c.Desired != 3 || len(c.Services) != 2 || c.Services[0].State != (pageState{"warn", "1 of 2 tasks running"}) {
+	if c.ID != "app" || c.Ready != 2 || c.Desired != 3 || len(c.Services) != 2 || c.Services[0].State != (pageState{"warn", "Not all running"}) {
 		t.Errorf("component = %+v", c)
 	}
 	if !strings.HasSuffix(h.Verdict.Text, "has 1 of the 2 tasks of its service openwork-web running.") || h.NextComponent != "" {

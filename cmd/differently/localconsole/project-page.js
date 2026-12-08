@@ -177,11 +177,12 @@ function overview(page, ctx) {
     alert.append(el("p", st.platform ? `Sign in to read what runs on ${st.platform}.` : "Sign in to read this cluster."), signInButton(st.signIn, ctx.redraw));
     box.append(alert);
   }
-  if (st.latest && revisionOutcome(st.latest) === "failed") {
+  // The status already says it failed; the alert is for the way to its
+  // events and logs, which a container service's release has none of here.
+  if (st.latest?.revision && revisionOutcome(st.latest) === "failed") {
     const alert = el("div", "", "plan-alert");
     alert.setAttribute("role", "status");
-    alert.append(el("p", st.latest.revision ? `Revision ${st.latest.revision} failed.` : st.latest.description));
-    if (st.latest.revision) alert.append(link("See what failed", tabHref(ctx.project, "activity", { revision: st.latest.revision }), "btn btn-small"));
+    alert.append(el("p", `Revision ${st.latest.revision} failed.`), link("See what failed", tabHref(ctx.project, "activity", { revision: st.latest.revision }), "btn btn-small"));
     box.append(alert);
   }
   if (costs.deployed && costs.difference && page.pending?.state !== "changed") {
@@ -254,10 +255,9 @@ function deployments(page, ctx) {
   if (run) box.append(run);
   box.append(status(st.headline.tone, st.headline.text));
   if (st.lastSeen) box.append(note(`The last look that got an answer was ${when(st.lastSeen.at)}: ${st.lastSeen.deployment === "none" ? "not deployed" : `${st.lastSeen.deployment}, ${readyWords(st, st.lastSeen)}`}${st.lastSeen.revision ? `, revision ${st.lastSeen.revision}` : st.lastSeen.version ? `, version ${st.lastSeen.version}` : ""}.`));
-  if (st.latest && st.running && revisionOutcome(st.latest) === "failed") {
+  if (st.latest?.revision && st.running && revisionOutcome(st.latest) === "failed") {
     const alert = el("div", "", "plan-alert");
-    alert.append(el("p", `${releaseLabel(st.latest)} failed. ${releaseLabel(st.running)} is still the running release.`));
-    if (st.latest.revision) alert.append(link("See what failed", tabHref(ctx.project, "activity", { revision: st.latest.revision }), "btn btn-small"));
+    alert.append(el("p", `Revision ${st.latest.revision} failed. Revision ${st.running.revision} is still the running release.`), link("See what failed", tabHref(ctx.project, "activity", { revision: st.latest.revision }), "btn btn-small"));
     box.append(alert);
   }
 

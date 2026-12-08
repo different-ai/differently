@@ -229,12 +229,12 @@ func ecsHealth(h projectHealth, parts []planPart, o planObservation, workloads [
 				Text: fmt.Sprintf("has none of the %s of its service %s running", plural(w.Desired, "task", "tasks"), w.Name),
 				Next: "Open the service in the Amazon ECS console: its events and stopped tasks say why a task does not stay running."})
 		case w.Ready < w.Desired:
-			s.State = pageState{"warn", fmt.Sprintf("%d of %d tasks running", w.Ready, w.Desired)}
+			s.State = pageState{"warn", "Not all running"}
 			h.Findings = append(h.Findings, healthFinding{Level: "strain", Subject: c.Title,
 				Text: fmt.Sprintf("has %d of the %d tasks of its service %s running", w.Ready, w.Desired, w.Name),
 				Next: "Open the service in the Amazon ECS console: its events say why a task is not running."})
 		default:
-			s.State = pageState{"good", fmt.Sprintf("%d of %d tasks running", w.Ready, w.Desired)}
+			s.State = pageState{"good", "Running"}
 		}
 		c.Services = append(c.Services, s)
 		c.Ready, c.Desired = c.Ready+w.Ready, c.Desired+w.Desired
