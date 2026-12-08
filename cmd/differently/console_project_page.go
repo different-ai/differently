@@ -63,14 +63,18 @@ type pageComponent struct {
 	// Purpose is what the component does for this project.
 	Purpose string `json:"purpose"`
 	// Supply is create, shared or existing; SupplyText says it in words.
-	Supply     string         `json:"supply"`
-	SupplyText string         `json:"supplyText"`
-	Where      string         `json:"where"`
-	State      pageState      `json:"state"`
-	Notes      []string       `json:"notes"`
-	Unknown    []string       `json:"unknown"`
-	Cost       pageCost       `json:"cost"`
-	Workloads  []planWorkload `json:"workloads"`
+	Supply     string    `json:"supply"`
+	SupplyText string    `json:"supplyText"`
+	Where      string    `json:"where"`
+	State      pageState `json:"state"`
+	// Summary is how it is set up; Notes are shown on its card, Details
+	// under How it is set up with the summary (planPart).
+	Summary   string         `json:"summary"`
+	Notes     []string       `json:"notes"`
+	Details   []string       `json:"details"`
+	Unknown   []string       `json:"unknown"`
+	Cost      pageCost       `json:"cost"`
+	Workloads []planWorkload `json:"workloads"`
 }
 
 // pageRevision is one revision of the release, as Helm records it, or on
@@ -1035,9 +1039,11 @@ func (a *localConsole) projectPage(ctx context.Context, project string) projectP
 		}
 		c := pageComponent{ID: part.ID, Title: part.Title, Group: part.Group, Purpose: partPurpose(p.Preset, part, on),
 			Supply: part.Supply, SupplyText: supplyWords[part.Supply], Where: where, State: partState(p, part, st, own),
-			Notes: append([]string{part.Summary}, part.Notes...), Unknown: part.Unknown, Cost: cost, Workloads: own}
-		if c.Unknown == nil {
-			c.Unknown = []string{}
+			Summary: part.Summary, Notes: part.Notes, Details: part.Details, Unknown: part.Unknown, Cost: cost, Workloads: own}
+		for _, list := range []*[]string{&c.Notes, &c.Details, &c.Unknown} {
+			if *list == nil {
+				*list = []string{}
+			}
 		}
 		if part.Supply == "create" && part.Group == "databases" {
 			c.Unknown = append(c.Unknown, "Whether backups are kept: read the managed service’s settings under Configuration.")

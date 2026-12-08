@@ -119,5 +119,6 @@
 .pp-runs-on strong { color: var(--text); font-weight: 600; }
 .pp-runs-on details { margin-top: 2px; }
 .pp-runs-on summary { cursor: pointer; font-size: 12px; }
+.pp-runs-on details p { margin-top: 4px; }
 .pp-runs-on code { display: block; margin-top: 4px; font-size: 12px; }
 .pp-runs-on-refused strong { color: var(--bad); }

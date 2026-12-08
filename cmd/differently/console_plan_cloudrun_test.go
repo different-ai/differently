@@ -111,9 +111,10 @@ func TestProjectPageOnCloudRunPricesTheServicesAndLoadBalancer(t *testing.T) {
 	if service.Cost.Monthly != "102.49" || service.Cost.Missing != "" || service.Cost.Quantity != "2 instances · 2 vCPU, 1.5 GiB in all" {
 		t.Errorf("the services are priced: %+v", service.Cost)
 	}
-	if !strings.Contains(strings.Join(service.Notes, " "), "Cloud Run bills each instance") || strings.Contains(strings.Join(service.Notes, " "), "namespace") {
-		t.Errorf("compute notes = %q", service.Notes)
+	if !strings.Contains(strings.Join(service.Details, " "), "Cloud Run bills each instance") || strings.Contains(service.Summary+strings.Join(service.Details, " "), "namespace") {
+		t.Errorf("compute = %q %q", service.Summary, service.Details)
 	}
+	notesLeaveBillingToDetails(t, page)
 	balancer := pageComponentByID(t, page, "balancer")
 	if balancer.Supply != "create" || balancer.Cost.Monthly != "18.25" || balancer.Cost.Rate != "USD 0.025/hour for up to 5" {
 		t.Errorf("load balancer = %+v", balancer)

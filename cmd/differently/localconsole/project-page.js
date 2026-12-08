@@ -134,7 +134,7 @@ function componentRow(page, ctx, c) {
   row.append(facts);
 
   const points = el("ul", "", "pp-points");
-  for (const text of c.notes.slice(1)) points.append(el("li", text));
+  for (const text of c.notes) points.append(el("li", text));
   for (const text of c.unknown) {
     const item = el("li", "", "pp-unknown");
     item.append(el("strong", "Not known: "), text);
@@ -143,7 +143,8 @@ function componentRow(page, ctx, c) {
   if (points.childElementCount) row.append(points);
 
   const more = el("details", "", "pp-more");
-  more.append(el("summary", "How it is set up"), el("p", c.notes[0]));
+  more.append(el("summary", "How it is set up"), el("p", c.summary));
+  for (const text of c.details) more.append(el("p", text));
   if (c.cost.basis) more.append(el("p", "Price basis: " + c.cost.basis));
   if (c.workloads.length && page.status.unit) {
     more.append(el("p", `On ${page.status.platform}: ` + c.workloads.map(w => serviceWords(page.status, w)).join(", ") + "."));
@@ -162,14 +163,11 @@ function overview(page, ctx) {
   const seen = el("small", "Checked " + when(st.at));
   if (st.lastSeen) seen.textContent = `Last answer ${when(st.lastSeen.at)}: ${st.lastSeen.deployment === "none" ? "not deployed" : readyWords(st, st.lastSeen)}`;
   const cost = costs.deployed || costs.proposed;
-  const latest = st.latest
-    ? [status(outcomeTone[revisionOutcome(st.latest)] || "idle", `${releaseLabel(st.latest)} · ${outcomeWords[revisionOutcome(st.latest)] || st.latest.status}`), el("small", when(st.latest.updated))]
-    : [status("idle", st.deployment === "unknown" && st.reason !== "no-context" ? "Not known" : "None yet")];
+  // The status says how the latest deployment went; Deployments has the rest.
   strip.append(
     fact("Status", status(st.headline.tone, st.headline.text), seen),
     savedFact(page),
     fact("Estimated monthly cost", el("strong", totalText(cost)), el("small", costs.deployed ? "For what is deployed now" : "If this plan is deployed. Nothing is billed for it yet.")),
-    fact("Latest deployment", ...latest),
   );
   box.append(strip);
   for (const alert of [runAlert(page, ctx), pendingAlert(page, ctx)]) if (alert) box.append(alert);
@@ -239,7 +237,7 @@ function table(headers, rows, cls = "pp-table") {
 
 function deployments(page, ctx) {
   const box = el("div", "", "pp-panel");
-  const st = page.status, env = page.environment;
+  const st = page.status;
   const strip = el("div", "", "pp-strip");
   const attempt = st.latest
     ? [status(outcomeTone[revisionOutcome(st.latest)] || "idle", `${releaseLabel(st.latest)} · ${outcomeWords[revisionOutcome(st.latest)] || st.latest.status}`), el("small", [when(st.latest.updated), st.latest.description].filter(Boolean).join(" · "))]
@@ -248,7 +246,6 @@ function deployments(page, ctx) {
     ? [status("good", releaseLabel(st.running)), el("small", [st.running.chart, st.running.updated ? "since " + when(st.running.updated) : ""].filter(Boolean).join(" · "))]
     : [status("idle", st.deployment === "unknown" ? "Not known" : "Nothing running")];
   strip.append(
-    fact("Where it runs", el("strong", env.where), el("small", env.title)),
     savedFact(page),
     fact("Last attempt", ...attempt),
     fact("Running release", ...running),
@@ -256,7 +253,10 @@ function deployments(page, ctx) {
   box.append(strip);
   const run = runAlert(page, ctx);
   if (run) box.append(run);
-  box.append(status(st.headline.tone, st.headline.text));
+  // The cards say what was tried and what runs; the headline is said here
+  // only when it is why they say Not known.
+  const unknown = st.deployment === "unknown";
+  if (unknown) box.append(status(st.headline.tone, st.headline.text));
   if (st.lastSeen) box.append(note(`The last look that got an answer was ${when(st.lastSeen.at)}: ${st.lastSeen.deployment === "none" ? "not deployed" : `${st.lastSeen.deployment}, ${readyWords(st, st.lastSeen)}`}${st.lastSeen.revision ? `, revision ${st.lastSeen.revision}` : st.lastSeen.version ? `, version ${st.lastSeen.version}` : ""}.`));
   if (st.latest?.revision && st.running && revisionOutcome(st.latest) === "failed") {
     const alert = el("div", "", "plan-alert");
@@ -264,25 +264,28 @@ function deployments(page, ctx) {
     box.append(alert);
   }
 
-  const ready = el("section", "", "ph-section");
-  ready.append(el("h2", "Component readiness"));
-  ready.append(table(["Component", page.runsOn && !page.runsOn.kubernetes ? "Running" : "In the cluster", "State"], page.components.map(c => [
-    c.title,
-    c.workloads.length ? c.workloads.map(w => st.unit ? `${w.kind} ${w.name}` : `${w.kind.toLowerCase()}/${w.name}`).join(", ") : "—",
-    c.state.text ? status(c.state.tone, c.state.text) : "—",
-  ])));
-  box.append(ready);
+  // A component with nothing read for it, and a page that could read
+  // nothing, would only repeat the line above in every row.
+  const read = page.components.filter(c => c.workloads.length || c.state.text);
+  if (!unknown && read.length) {
+    const ready = el("section", "", "ph-section");
+    ready.append(el("h2", "Component readiness"));
+    ready.append(table(["Component", page.runsOn && !page.runsOn.kubernetes ? "Running" : "In the cluster", "State"], read.map(c => [
+      c.title,
+      c.workloads.length ? c.workloads.map(w => st.unit ? `${w.kind} ${w.name}` : `${w.kind.toLowerCase()}/${w.name}`).join(", ") : "—",
+      c.state.text ? status(c.state.tone, c.state.text) : "—",
+    ])));
+    box.append(ready);
+  }
+  if (unknown) return box;
 
   const history = el("section", "", "ph-section");
   history.append(el("h2", st.platform ? "Releases" : "Revisions"));
   if (st.revisions.length && st.platform) {
-    history.append(note(`What ${st.platform} says of the release: the version the last apply tried, and the one serving. It keeps no older history here; the timeline under Activity keeps what this machine saw.`));
-    history.append(table(["Version", "When", "Outcome", "Detail"], st.revisions.map(r => [
-      r.version + (st.running?.version === r.version && revisionOutcome(r) === "deployed" ? " · running" : ""),
-      r.updated ? when(r.updated) : "—",
-      status(outcomeTone[revisionOutcome(r)] || "idle", outcomeWords[revisionOutcome(r)] || r.status),
-      r.description || "—",
-    ])));
+    // Its record holds only the two releases the cards above show.
+    const line = el("p", `${st.platform} keeps no older releases. The timeline keeps each deployment this machine saw. `, "pp-note");
+    line.append(link("Open the timeline", tabHref(ctx.project, "activity")));
+    history.append(line);
   } else if (st.revisions.length) {
     history.append(note(`What Helm records for the release ${st.release}. A revision is one install or update.`));
     history.append(table(["Revision", "When", "Outcome", "Chart", "What Helm said", ""], st.revisions.map(r => [
@@ -294,7 +297,7 @@ function deployments(page, ctx) {
       link(revisionOutcome(r) === "failed" ? "See what failed" : "Events and logs", tabHref(ctx.project, "activity", { revision: r.revision }), "btn btn-small"),
     ])));
   } else {
-    history.append(note(st.deployment === "unknown" ? (st.reason === "platform" ? `This page does not read ${st.platform} yet.` : st.platform ? `${st.platform} could not be read, so what is deployed there is not known.` : "The cluster could not be read, so its revisions are not known.") : "Nothing has been deployed from this plan yet."));
+    history.append(note("Nothing has been deployed from this plan yet."));
   }
   box.append(history);
   return box;
@@ -332,10 +335,7 @@ function costs(page) {
   const basis = el("details", "", "pp-more");
   basis.append(el("summary", "Pricing basis"));
   for (const r of c.rows) if (r.proposed.basis) basis.append(el("p", `${r.title}: ${r.proposed.basis}`));
-  basis.append(el("p", !page.runsOn || page.runsOn.kubernetes
-    ? "Shared infrastructure is counted once, under Compute: components that run on the cluster’s nodes add nothing of their own."
-    : "What the application’s services use is counted once, under Compute."));
-  by.append(basis);
+  if (basis.childElementCount > 1) by.append(basis);
   box.append(by);
 
   if (c.alternatives.length) {
@@ -541,7 +541,6 @@ function pendingPanel(page) {
   box.append(el("h3", "Saved and deployed"));
   const [tone, text] = pendingWords[pd?.state] || pendingWords.unknown;
   box.append(status(tone, text), note(pd?.text || "Not known."));
-  if (pd?.state === "matches") box.append(note("Change a setting below to start an update. Nothing is deployed until you review and apply it."));
   return box;
 }
 
@@ -561,7 +560,9 @@ function configuration(page, ctx) {
   panel.append(head, lead, file, wherePanel(page, ctx));
 
   const set = el("dl", "", "pp-config-facts");
-  for (const c of page.components) set.append(el("dt", c.title), el("dd", c.supplyText + " · " + c.where));
+  // Where it runs is said once, above: a part says only what it adds.
+  const own = where => where.startsWith(env.where) ? where.slice(env.where.length).replace(/^ · /, "") : where;
+  for (const c of page.components) set.append(el("dt", c.title), el("dd", [c.supplyText, own(c.where)].filter(Boolean).join(" · ")));
   panel.append(set);
 
   if (plan.preset !== "openwork") {
@@ -577,7 +578,7 @@ function configuration(page, ctx) {
   const section = el("section", "", "ph-section");
   const box = el("div", "", "pp-config");
   box.append(el("p", "Opening this project’s setup file…", "tag"));
-  section.append(el("h3", "Application settings"), note(`The questions come from the application’s own chart. Review shows what ${!page.runsOn || page.runsOn.kubernetes ? "Helm" : "apply"} would change; Apply deploys it.`), box);
+  section.append(el("h3", "Application settings"), note("The questions come from the application’s own chart."), box);
   panel.append(section);
   // A setting written below changes what the update would do: say so above.
   function redrawPending(next) {
@@ -648,12 +649,13 @@ export function runsOnLine(r) {
     box.classList.add("pp-runs-on-refused");
     head.append(el("strong", r.title), el("span", " · " + r.why));
   } else {
-    head.append(el("span", "Runs on ", "pp-runs-on-label"), el("strong", r.title));
+    head.append(el("span", "Runs on ", "pp-runs-on-label"), el("strong", r.kubernetes ? r.title.replace(/^Your /, "your ") : r.title));
     if (r.joins) head.append(el("span", ", " + r.joins));
-    head.append(el("span", " · " + r.why));
   }
   const more = el("details", "");
-  more.append(el("summary", r.refused ? "As differently apply says it" : "As differently diff says it"), el("code", r.refused ? r.refusal : r.line));
+  more.append(el("summary", r.refused ? "As differently apply says it" : "Why it runs there"));
+  if (!r.refused) more.append(el("p", r.why));
+  more.append(el("code", r.refused ? r.refusal : r.line));
   box.append(head, more);
   return box;
 }

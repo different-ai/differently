@@ -82,15 +82,16 @@ func TestProjectPageExplainsThePlanBeforeDeployment(t *testing.T) {
 			t.Errorf("%s has a price without its quantity, rate and basis: %+v", id, c.Cost)
 		}
 	}
-	if db := pageComponentByID(t, page, "database"); !strings.Contains(strings.Join(db.Notes, " "), "No backups are configured") || !strings.Contains(strings.Join(db.Notes, " "), "10 GiB volume") {
-		t.Errorf("an in-cluster database says where its data is and that it has no backups: %v", db.Notes)
+	if db := pageComponentByID(t, page, "database"); !strings.Contains(strings.Join(db.Notes, " "), "No backups are configured") || !strings.Contains(strings.Join(db.Details, " "), "10 GiB volume") {
+		t.Errorf("an in-cluster database says that it has no backups, and under details where its data is: %q %q", db.Notes, db.Details)
 	}
-	if s := pageComponentByID(t, page, "sandboxes"); !strings.Contains(strings.Join(s.Notes, " "), "Idle capacity still costs money") {
-		t.Errorf("sandboxes say whether idle capacity costs money: %v", s.Notes)
+	if s := pageComponentByID(t, page, "sandboxes"); !strings.Contains(strings.Join(s.Details, " "), "Idle capacity still costs money") {
+		t.Errorf("sandboxes say under details whether idle capacity costs money: %v", s.Details)
 	}
 	if app := pageComponentByID(t, page, "app"); !strings.Contains(strings.Join(app.Notes, " "), "No public endpoint") {
 		t.Errorf("the application says how it is reached: %v", app.Notes)
 	}
+	notesLeaveBillingToDetails(t, page)
 	st, costs := page.Status, page.Costs
 	if st.Deployment != "unknown" || st.Reason != "no-context" || st.Headline.Tone != "idle" || st.Running != nil {
 		t.Fatalf("nothing is deployed and the page must not guess: %+v", st)
@@ -273,4 +274,18 @@ func page2plan(t *testing.T, a *localConsole, project, name string) environmentP
 	}
 	t.Fatalf("no plan %s for %s", name, project)
 	return environmentPlan{}
+}
+
+// notesLeaveBillingToDetails checks that no card says on its face how it is
+// billed: the price beside it says what it adds, and how the cloud bills it
+// is under How it is set up.
+func notesLeaveBillingToDetails(t *testing.T, page projectPage) {
+	t.Helper()
+	for _, c := range page.Components {
+		for _, n := range c.Notes {
+			if strings.Contains(n, "bill") || strings.Contains(n, "charge") {
+				t.Errorf("%s says how it is billed on its card: %q", c.ID, n)
+			}
+		}
+	}
 }
