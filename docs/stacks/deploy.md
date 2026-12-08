@@ -1254,7 +1254,7 @@ What each rendered object becomes:
 | A value that names a Service | The Cloud Run service's address, `https://NAME-PROJECTNUMBER.REGION.run.app`. |
 | The Ingresses | One external Application Load Balancer: one URL map routing every host through a serverless network endpoint group per service, and one Google-managed certificate for every host. A wildcard host, a route with no host and more than 100 hosts are refused. |
 | The migration Job | A Cloud Run job that `apply` runs and waits for, never tried again by itself. |
-| A CronJob | A Cloud Run job that Cloud Scheduler starts, in UTC, as the stack's identity. |
+| A CronJob | A Cloud Run job that Cloud Scheduler starts, in the CronJob's `timeZone` (UTC when it gives none), as the stack's identity. A suspended one (`suspend: true`) keeps its scheduler job, paused. |
 | Each key of each Secret | A Secret Manager secret, `STACK-SECRET-KEY`. OpenTofu creates it with no version; `apply` writes the value with `gcloud secrets versions add --data-file`, from a file only you can read, so no value is in the state, an argument or the output. Services and jobs read the version written, never `latest`, so a changed value alone makes a new revision that reads it. |
 | An image not on Artifact Registry or Docker Hub | Pulled through an Artifact Registry remote repository in front of its registry, which signs in with the stack's `registry` password, kept as a secret. |
 | A claim one pod writes | A Filestore basic HDD share over NFS (1 TiB at the least), backed up daily by Backup and DR and kept `storage.backupDays` days. Never a Cloud Storage bucket: it has no file locks, so nothing like SQLite may keep its files there. A claim larger than 63.9 TiB is refused. |

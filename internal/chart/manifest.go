@@ -2,6 +2,7 @@ package chart
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -41,6 +42,8 @@ type workload struct {
 	// Schedule is a CronJob's, and TimeZone the zone it is read in, ""
 	// for the cluster's own (UTC on every managed one).
 	Schedule, TimeZone string
+	// Suspended says a CronJob is suspended: its schedule starts nothing.
+	Suspended bool
 	// Identity is the pod's serviceAccountName.
 	Identity string
 	// PodVolumes are every volume of the pod, in order.
@@ -103,7 +106,8 @@ type container struct {
 	Probes []string
 	// Checks are the same probes, read field by field.
 	Checks []probe
-	// CPU and Memory are the requests, CPULimit and MemoryLimit the limits.
+	// CPU and Memory are the requests, which are the limits when the chart
+	// gives a limit alone; CPULimit and MemoryLimit are the limits.
 	CPU, Memory           string
 	CPULimit, MemoryLimit string
 	Mounts                []mount
@@ -252,6 +256,7 @@ func (w *workload) readPod(o object, spec map[string]any) {
 	case "CronJob":
 		w.Schedule = asString(top["schedule"])
 		w.TimeZone = asString(top["timeZone"])
+		w.Suspended, _ = top["suspend"].(bool)
 	}
 	template := asMap(top["template"])
 	if o.Kind == "CronJob" {
@@ -397,9 +402,12 @@ func readContainer(c map[string]any) container {
 		}
 	}
 	requests := asMap(asMap(c["resources"])["requests"])
-	out.CPU, out.Memory = asString(requests["cpu"]), asString(requests["memory"])
 	limits := asMap(asMap(c["resources"])["limits"])
 	out.CPULimit, out.MemoryLimit = asString(limits["cpu"]), asString(limits["memory"])
+	// A container that gives a limit and no request asks for the limit:
+	// Kubernetes takes it so, and a platform that sizes by the request
+	// must not give such a container its smallest size.
+	out.CPU, out.Memory = cmp.Or(asString(requests["cpu"]), out.CPULimit), cmp.Or(asString(requests["memory"]), out.MemoryLimit)
 	for _, m := range asList(c["volumeMounts"]) {
 		mm := asMap(m)
 		out.Mounts = append(out.Mounts, mount{Volume: asString(mm["name"]), Path: asString(mm["mountPath"]), SubPath: asString(mm["subPath"])})

@@ -338,7 +338,7 @@ func TestRefusals(t *testing.T) {
 		refused(t, path("/api", "ImplementationSpecific"), "Ingress check routes api.check.example.com/api to Service check-api, and its pathType, ImplementationSpecific, is read by each Ingress controller its own way")
 	})
 	t.Run("a path that is a pattern", func(t *testing.T) {
-		refused(t, path("/api/.*", "Prefix"), "a route configuration matches a path, not a pattern")
+		refused(t, path("/api/.*", "Prefix"), "its path is a pattern, which a container service does not match")
 	})
 	t.Run("one path to two Services", func(t *testing.T) {
 		s := withOpenWorkRoutes(t)

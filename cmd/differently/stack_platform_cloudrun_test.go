@@ -671,6 +671,43 @@ func TestCloudRunRollsOutInOrder(t *testing.T) {
 	}
 }
 
+// A note of the translation explains a change and is never one: a chart
+// whose autoscaler Cloud Run follows in its own way says so with the first
+// diff, and once the stack is applied its diff is empty.
+func TestCloudRunNotesAreNoChange(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	newFakeCluster(t)
+	newFakeGoogle(t)
+	t.Setenv("NOTES_DATABASE_URL", "mysql://notes:hunter2-secret@db.acme.internal:3306/notes")
+	chartDir := notesChart(t)
+	autoscaler := `apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "notes.name" . }}-web
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: {{ include "notes.name" . }}-web}
+  minReplicas: 1
+  maxReplicas: 3
+  metrics:
+    - type: Resource
+      resource: {name: cpu, target: {type: Utilization, averageUtilization: 80}}
+`
+	if err := os.WriteFile(filepath.Join(chartDir, "templates", "autoscaler.yaml"), []byte(autoscaler), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	file := setup(t, cloudRunFile(chartDir))
+
+	note := "note: Deployment notes-web: its autoscaler keeps CPU near 80%"
+	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out, note) {
+		t.Fatalf("the first diff lacks %q:\n%s", note, out)
+	}
+	mustCLI(t, "apply", "-f", file)
+	if out := mustCLI(t, "diff", "-f", file); strings.Contains(out, "stack/notes") || strings.Contains(out, "note: ") {
+		t.Errorf("a note alone made a diff after apply:\n%s", out)
+	}
+}
+
 func cloudRunPlaceForTest() stackPlace {
 	return stackPlace{Platform: platform.CloudRun, Stack: "notes", Target: "prod",
 		Cloud: &cloudPlace{Installation: "acme", Target: tfrun.Target{Name: "prod", Cloud: "gcp", Account: "acme-prod", Location: "us-central1"},

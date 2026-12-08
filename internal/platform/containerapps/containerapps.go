@@ -76,8 +76,9 @@ const consumption = "Consumption"
 const (
 	// DefaultBackupDays is how long a daily backup of the volume is kept.
 	DefaultBackupDays = 7
-	// jobTimeout is how long a job's run may take, in seconds.
-	jobTimeout = 1800
+	// jobTimeout is how long a job's run may take, in seconds: the hour a
+	// migration is given on every platform.
+	jobTimeout = 3600
 	// maxPorts is how many additional ports an app may expose.
 	maxPorts = 5
 	// probeFailures is the most failures in a row a probe may wait for.
@@ -340,6 +341,9 @@ type service struct {
 	name   string
 	ports  []chart.PortablePort
 	public bool
+	// ingressPort is the Service port an Ingress routes to, 0 when none
+	// says: the port the app takes requests from outside on.
+	ingressPort int
 	// to is the Deployment it sends to.
 	to *deployment
 }
@@ -496,10 +500,27 @@ func (st *stack) routes() {
 				st.refuse("Ingress %s routes requests for any host to Service %s; on Container Apps each public address is a host the stack names", o.Name, p.Service)
 				continue
 			}
-			match, exact, why := ingressMatch(p)
+			match, exact, why := p.Match()
 			if why != "" {
 				st.refuse("Ingress %s routes %s%s to Service %s, and %s", o.Name, p.Host, p.Path, p.Service, why)
 				continue
+			}
+			if p.Port != "" {
+				port := 0
+				for _, sp := range svc.ports {
+					if sp.Name == p.Port || strconv.Itoa(sp.Port) == p.Port {
+						port = sp.Port
+					}
+				}
+				switch {
+				case port == 0:
+					st.refuse("Ingress %s routes to port %s of Service %s, which it does not have", o.Name, p.Port, p.Service)
+					continue
+				case svc.ingressPort != 0 && svc.ingressPort != port:
+					st.refuse("the Ingresses route to ports %d and %d of Service %s, and a container app takes requests from outside on one port", svc.ingressPort, port, p.Service)
+					continue
+				}
+				svc.ingressPort = port
 			}
 			h := st.hosts[p.Host]
 			if h == nil {
@@ -533,42 +554,6 @@ func (st *stack) routes() {
 			return a.exact && !b.exact
 		})
 	}
-}
-
-// patternChars mark a path that is a pattern, which a route configuration
-// does not match.
-const patternChars = "*?[]()^$|{}+\\ "
-
-// ingressMatch is what a route configuration matches for an Ingress rule:
-// a Prefix by path segment, an Exact path whole, and "/" for every path.
-// An ImplementationSpecific path other than "/" is refused: each Ingress
-// controller reads it its own way.
-func ingressMatch(p chart.PortablePath) (path string, exact bool, why string) {
-	switch p.Path {
-	case "", "/", "/*":
-		return "/", p.PathType == "Exact" && p.Path != "/*", ""
-	}
-	if !strings.HasPrefix(p.Path, "/") || strings.ContainsAny(p.Path, patternChars) {
-		return "", false, "a route configuration matches a path, not a pattern"
-	}
-	switch p.PathType {
-	case "Exact":
-		return p.Path, true, ""
-	case "Prefix":
-		// Kubernetes ignores a Prefix's trailing slash.
-		if trimmed := strings.TrimRight(p.Path, "/"); trimmed != "" {
-			return trimmed, false, ""
-		}
-		return "/", false, ""
-	}
-	return "", false, fmt.Sprintf("its pathType, %s, is read by each Ingress controller its own way; say Prefix or Exact", orWord(p.PathType, "not given"))
-}
-
-func orWord(s, otherwise string) string {
-	if s == "" {
-		return otherwise
-	}
-	return s
 }
 
 func (st *stack) sortedDeployments() []*deployment {
@@ -834,6 +819,17 @@ func (st *stack) ingress(d *deployment) obj {
 		return nil
 	}
 	svc := d.services[0]
+	// The port requests from outside reach: the one the Ingress routes to.
+	// Inside, the app's name answers on port 80 at that same port, so a
+	// Service that also has a port 80 must be routed to there.
+	if svc.ingressPort != 0 && svc.ingressPort != 80 {
+		for _, p := range svc.ports {
+			if p.Port == 80 {
+				st.refuse("Service %s: an Ingress routes to its port %d, and it also has port 80, the one a container app takes requests on; route the Ingress to port 80", svc.name, svc.ingressPort)
+				return nil
+			}
+		}
+	}
 	target, mapped := 0, map[int]int{}
 	for i, p := range svc.ports {
 		cp, ok := st.containerPort(d, p)
@@ -841,7 +837,7 @@ func (st *stack) ingress(d *deployment) obj {
 			st.refuse("Service %s port %d sends to the port named %s, which no container of %s names", svc.name, p.Port, p.Target, d.o)
 			return nil
 		}
-		if p.Port == 80 || (i == 0 && target == 0) {
+		if p.Port == 80 || p.Port == svc.ingressPort || (i == 0 && target == 0 && svc.ingressPort == 0) {
 			target = cp
 		}
 		if p.Port != 80 {
@@ -1044,10 +1040,16 @@ func (st *stack) containers(o *chart.PortableObject, initial bool) (out []obj, s
 				mounts = append(mounts, obj{{"volumeName", "files"}, {"mountPath", m.Path}})
 				volumes = mergeVolumes(volumes, []obj{{{"name", "files"}, {"storageType", "AzureFile"}, {"storageName", fit("files-"+st.s.Stack, appNameLimit)}}})
 			case m.Source == "emptyDir":
+				// The pod's own name for the volume: an init container and
+				// the one it prepares files for mount one emptyDir, and two
+				// emptyDirs stay two.
 				scratch++
-				name := fmt.Sprintf("scratch-%d", scratch)
-				if initial {
-					name = fmt.Sprintf("init-scratch-%d", scratch)
+				name := fit("scratch-"+m.Volume, appNameLimit)
+				if m.Volume == "" {
+					name = fmt.Sprintf("scratch-%d", scratch)
+					if initial {
+						name = fmt.Sprintf("init-scratch-%d", scratch)
+					}
 				}
 				mounts = append(mounts, obj{{"volumeName", name}, {"mountPath", m.Path}})
 				volumes = mergeVolumes(volumes, []obj{{{"name", name}, {"storageType", "EmptyDir"}}})
@@ -1259,6 +1261,14 @@ func (st *stack) writeJobs(w *hcl, r *Recipe) {
 		if o.Workload == nil || (o.Role != chart.RoleMigration && o.Role != chart.RoleSchedule) {
 			continue
 		}
+		if o.Role == chart.RoleSchedule && o.Workload.Suspended {
+			// A schedule cannot be paused here, and a job's trigger cannot
+			// change once made: a suspended CronJob has no job until the
+			// chart stops suspending it.
+			w.comment("%s is suspended (suspend: true): Container Apps cannot pause a schedule, so its job is made once the chart no longer suspends it.", o)
+			w.blank()
+			continue
+		}
 		name := fit(o.Name, appNameLimit)
 		containers, secrets, volumes := st.containers(o, false)
 		init, initSecrets, initVolumes := st.containers(o, true)
@@ -1275,6 +1285,9 @@ func (st *stack) writeJobs(w *hcl, r *Recipe) {
 			job.Schedule = o.Workload.Schedule
 			config = append(obj{{"triggerType", "Schedule"}}, config...).with("scheduleTriggerConfig", append(obj{{"cronExpression", o.Workload.Schedule}}, once...))
 			w.comment("%s: on its schedule, in UTC.", o)
+			if zone := o.Workload.TimeZone; zone != "" && zone != "UTC" && zone != "Etc/UTC" {
+				st.notes = append(st.notes, fmt.Sprintf("%s: the chart reads its schedule %q in %s (timeZone), and Container Apps reads a job's schedule in UTC", o, o.Workload.Schedule, zone))
+			}
 		}
 		config = st.secretsAndRegistry(config, o.Workload, secrets)
 		template := obj{}

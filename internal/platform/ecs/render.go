@@ -436,7 +436,7 @@ func (r *renderer) renderLoadBalancer(w *hcl) {
 		w.attr("values", []string{rt.Host})
 		w.close()
 		w.close()
-		if patterns := pathPatterns(rt.Path); patterns != nil {
+		if patterns := pathPatterns(rt.Match, rt.Exact); patterns != nil {
 			w.open("condition")
 			w.open("path_pattern")
 			w.attr("values", patterns)
@@ -448,14 +448,14 @@ func (r *renderer) renderLoadBalancer(w *hcl) {
 	}
 }
 
-// pathPatterns are the load balancer's patterns for an Ingress prefix: the
-// path itself and what is under it; none for the whole host.
-func pathPatterns(path string) []string {
+// pathPatterns are the load balancer's patterns for an Ingress path: an
+// exact one alone; a prefix and what is under it; none for the whole host.
+func pathPatterns(path string, exact bool) []string {
 	switch {
-	case path == "" || path == "/":
+	case exact:
+		return []string{path}
+	case path == "/":
 		return nil
-	case strings.HasSuffix(path, "/"):
-		return []string{path + "*"}
 	}
 	return []string{path, path + "/*"}
 }
@@ -816,6 +816,10 @@ func (r *renderer) renderSchedules(w *hcl) {
 		w.attr("name", s.Name)
 		w.attr("schedule_expression", s.Expression)
 		w.attr("schedule_expression_timezone", s.TimeZone)
+		if s.Suspended {
+			// The CronJob is suspended: the schedule stays and starts nothing.
+			w.attr("state", "DISABLED")
+		}
 		w.open("flexible_time_window")
 		w.attr("mode", "OFF")
 		w.close()

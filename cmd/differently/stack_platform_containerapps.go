@@ -68,8 +68,9 @@ var (
 	} = net.DefaultResolver
 	// caEvery is how often a revision or a job's run is read while waiting.
 	caEvery = 10 * time.Second
-	// How long a migration, and a revision becoming healthy, may take.
-	caMigrationTimeout = 35 * time.Minute
+	// How long a migration, and a revision becoming healthy, may take: the
+	// job's own timeout is an hour, as on every platform.
+	caMigrationTimeout = 65 * time.Minute
 	caRevisionTimeout  = 10 * time.Minute
 )
 

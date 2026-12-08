@@ -582,7 +582,8 @@ resource "google_cloud_run_v2_service" "check_worker" {
   depends_on = [google_secret_manager_secret_iam_member.key, google_artifact_registry_repository.repository_check_registry_example_com_0e28]
 }
 
-# CronJob check-audit: Cloud Scheduler starts it on "0 3 * * *", in UTC.
+# CronJob check-audit: Cloud Scheduler starts it on "0 3 * * *", read in
+# Etc/UTC.
 resource "google_cloud_run_v2_job" "check_audit" {
   name                = "check-audit"
   location            = "us-central1"
@@ -669,7 +670,8 @@ resource "google_cloud_scheduler_job" "check_audit" {
   depends_on = [google_cloud_run_v2_job_iam_member.check_audit]
 }
 
-# CronJob check-prune: Cloud Scheduler starts it on "30 4 * * 0", in UTC.
+# CronJob check-prune: Cloud Scheduler starts it on "30 4 * * 0", read in
+# Europe/Paris.
 resource "google_cloud_run_v2_job" "check_prune" {
   name                = "check-prune"
   location            = "us-central1"
@@ -741,7 +743,7 @@ resource "google_cloud_scheduler_job" "check_prune" {
   name      = "check-prune"
   region    = "us-central1"
   schedule  = "30 4 * * 0"
-  time_zone = "Etc/UTC"
+  time_zone = "Europe/Paris"
 
   http_target {
     http_method = "POST"
@@ -756,7 +758,8 @@ resource "google_cloud_scheduler_job" "check_prune" {
   depends_on = [google_cloud_run_v2_job_iam_member.check_prune]
 }
 
-# CronJob check-sync: Cloud Scheduler starts it on "*/15 * * * *", in UTC.
+# CronJob check-sync: Cloud Scheduler starts it on "*/15 * * * *", read in
+# Etc/UTC.
 resource "google_cloud_run_v2_job" "check_sync" {
   name                = "check-sync"
   location            = "us-central1"
