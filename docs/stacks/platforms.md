@@ -497,10 +497,16 @@ Balancer a public address gets, by the hour; and the NAT gateway of a
 network Differently creates. CloudWatch Logs, LCUs and data processed are
 billed by use and left out. Where the chart cannot be rendered (no Helm,
 practice mode) the tasks are named as unpriced and the total says it is a
-subtotal. On Container Apps and Cloud Run the service's own charges are
-named as unpriced, not guessed. The step for each platform in
-[verification](verification.md) gives the exact list before anything is
-run.
+subtotal. On Cloud Run it prices each service's fewest instances times
+its instance size, all month, because Differently keeps each one's CPU
+allocated, and the load balancer's forwarding rules by the hour; the free
+tier is named, not subtracted, and Cloud Logging is left out. On Container
+Apps it prices each app's fewest replicas times its replica size at the
+active rates, all month, and says how low that goes if every replica sits
+idle; the free grant is named, not subtracted, and requests, job
+executions, the Log Analytics workspace and Key Vault are left out. The
+step for each platform in [verification](verification.md) gives the exact
+list before anything is run.
 
 ## Compared with OpenWork's own modules
 

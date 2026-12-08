@@ -92,65 +92,26 @@ func thousands(n int) string {
 var cloudRunSizesOf = (*localConsole).cloudRunSizes
 
 // cloudRunSizes is what Cloud Run would run for stack name of the setup
-// file: the chart rendered with Helm for the stack's values, as diff
-// renders it, with stand-ins for the needs' connections, which change no
-// instance's size. Nothing is asked of a cloud. Nil when the chart cannot
-// be read or rendered here (no helm, practice mode, a chart that does not
-// fit Cloud Run): the services are then named as unpriced, never guessed.
-func (a *localConsole) cloudRunSizes(ctx context.Context, file string, m *manifest.Manifest, name string) []cloudrun.Service {
-	eng, ok := a.stackEngine().(*chartStackEngine)
-	if !ok || practiceRun != nil {
+// file (renderedForSizes). Nil when the chart cannot be read or rendered
+// here, or does not fit Cloud Run: the services are then named as
+// unpriced, never guessed.
+func (a *localConsole) cloudRunSizes(ctx context.Context, file string, _ *manifest.Manifest, name string) []cloudrun.Service {
+	eng, key, render := a.renderedForSizes(ctx, file, name)
+	if eng == nil {
 		return nil
 	}
-	f, err := readConsoleStacks(file)
-	if err != nil {
-		return nil
-	}
-	var e *consoleStackEntry
-	for i := range f.Stacks {
-		if f.Stacks[i].Name == name && f.Stacks[i].Problem == "" {
-			e = &f.Stacks[i]
-		}
-	}
-	if e == nil {
-		return nil
-	}
-	r := eng.read(ctx, f, *e)
-	if r.desc == nil || r.report == nil || !r.report.Met {
-		return nil
-	}
-	entry, err := json.Marshal(e.Stack)
-	if err != nil {
-		return nil
-	}
-	key := chartFingerprint(r.dir, r.report.Description) + "\n" + string(entry)
 	eng.mu.Lock()
 	sizes, ok := eng.runs[key]
 	eng.mu.Unlock()
 	if ok {
 		return sizes
 	}
-	dep := r.desc.Plan(name, e.Stack, platform.CloudRun)
-	problems, files := stackProblems(dep, e.Stack, r.root)
-	if len(problems) > 0 {
+	form := render(platform.CloudRun)
+	if form == nil {
 		return nil
 	}
-	values, err := dep.HelmValues(standInConnections(dep))
+	sizes, err := cloudrun.Sizes(form)
 	if err != nil {
-		return nil
-	}
-	if err := mergeValueFiles(values, files); err != nil {
-		return nil
-	}
-	rendered, err := stackRender(name, dep.Namespace)(ctx, r.dir, values)
-	if err != nil {
-		return nil
-	}
-	form, err := chart.PortableOf(rendered, dep.Namespace)
-	if err != nil {
-		return nil
-	}
-	if sizes, err = cloudrun.Sizes(form); err != nil {
 		return nil
 	}
 	eng.mu.Lock()
@@ -160,4 +121,64 @@ func (a *localConsole) cloudRunSizes(ctx context.Context, file string, m *manife
 	eng.runs[key] = sizes
 	eng.mu.Unlock()
 	return sizes
+}
+
+// renderedForSizes finds stack name of the setup file for an estimate:
+// the engine that keeps sizes, the key they are kept under (the chart's
+// files and the stack's entry, so a change to either reads them again),
+// and render, which renders the chart with Helm for the stack's values as
+// diff renders it for platform on, with stand-ins for the needs'
+// connections, which change no size. Nothing is asked of a cloud. eng is
+// nil when the chart cannot be read here (no helm, practice mode, an entry
+// with a problem); render returns nil when it cannot be rendered.
+func (a *localConsole) renderedForSizes(ctx context.Context, file, name string) (eng *chartStackEngine, key string, render func(on platform.Name) *chart.Portable) {
+	eng, ok := a.stackEngine().(*chartStackEngine)
+	if !ok || practiceRun != nil {
+		return nil, "", nil
+	}
+	f, err := readConsoleStacks(file)
+	if err != nil {
+		return nil, "", nil
+	}
+	var e *consoleStackEntry
+	for i := range f.Stacks {
+		if f.Stacks[i].Name == name && f.Stacks[i].Problem == "" {
+			e = &f.Stacks[i]
+		}
+	}
+	if e == nil {
+		return nil, "", nil
+	}
+	r := eng.read(ctx, f, *e)
+	if r.desc == nil || r.report == nil || !r.report.Met {
+		return nil, "", nil
+	}
+	entry, err := json.Marshal(e.Stack)
+	if err != nil {
+		return nil, "", nil
+	}
+	render = func(on platform.Name) *chart.Portable {
+		dep := r.desc.Plan(name, e.Stack, on)
+		problems, files := stackProblems(dep, e.Stack, r.root)
+		if len(problems) > 0 {
+			return nil
+		}
+		values, err := dep.HelmValues(standInConnections(dep))
+		if err != nil {
+			return nil
+		}
+		if err := mergeValueFiles(values, files); err != nil {
+			return nil
+		}
+		rendered, err := stackRender(name, dep.Namespace)(ctx, r.dir, values)
+		if err != nil {
+			return nil
+		}
+		form, err := chart.PortableOf(rendered, dep.Namespace)
+		if err != nil {
+			return nil
+		}
+		return form
+	}
+	return eng, chartFingerprint(r.dir, r.report.Description) + "\n" + string(entry), render
 }

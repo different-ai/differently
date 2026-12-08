@@ -890,30 +890,20 @@ func (st *stack) writeApp(w *hcl, r *Recipe, d *deployment) {
 	if wl == nil {
 		return
 	}
-	min, max := 1, 1
-	if wl.Replicas != nil {
-		min, max = *wl.Replicas, *wl.Replicas
-	}
-	if min == 0 {
-		st.refuse("%s asks for 0 replicas, and Container Apps would start one at the first request; leave the part out instead", d.o)
+	min, max, raised, err := scale(wl)
+	if err != nil {
+		st.refuse("%s %v", d.o, err)
 		return
+	}
+	if raised {
+		st.notes = append(st.notes, fmt.Sprintf("%s: its HorizontalPodAutoscaler allows 0 replicas, and on Container Apps a CPU scale rule keeps at least 1", d.o))
 	}
 	var rules []obj
 	if a := wl.Autoscale; a != nil {
-		min, max = a.Min, a.Max
-		if min < 1 {
-			// A CPU rule cannot wake an app that runs no replica.
-			st.notes = append(st.notes, fmt.Sprintf("%s: its HorizontalPodAutoscaler allows 0 replicas, and on Container Apps a CPU scale rule keeps at least 1", d.o))
-			min = 1
-		}
 		rules = append(rules, obj{{"name", "cpu"}, {"custom", obj{
 			{"type", "cpu"},
 			{"metadata", obj{{"type", "Utilization"}, {"value", strconv.Itoa(a.CPU)}}},
 		}}})
-	}
-	if max > 1000 {
-		st.refuse("%s may run %d replicas, and a container app runs at most 1000", d.o, max)
-		return
 	}
 	ingress := st.ingress(d)
 	containers, secrets, volumes := st.containers(d.o, false)
@@ -1079,19 +1069,56 @@ func (st *stack) containers(o *chart.PortableObject, initial bool) (out []obj, s
 		out = append(out, co)
 	}
 	if !initial {
-		var total float64
-		for _, co := range out {
-			for _, f := range co {
-				if f.k == "resources" {
-					total += f.v.(obj)[0].v.(float64)
-				}
-			}
-		}
-		if total > maxCPU {
-			st.refuse("%s asks for %s vCPU and %s across its containers, rounded up to Container Apps' sizes, and a container app on the Consumption profile has at most 4 vCPU and 8Gi", o, strconv.FormatFloat(total, 'f', -1, 64), memoryOf(total))
+		if total, err := replicaCPU(o); err == nil && total > maxCPU {
+			st.refuse("%s", tooBig(o, total))
 		}
 	}
 	return out, secrets, volumes
+}
+
+// scale is the replicas a Deployment runs as a container app: its count,
+// or its HorizontalPodAutoscaler's range. raised says the autoscaler
+// allows 0 and the app keeps 1, since a CPU rule cannot wake an app that
+// runs no replica. The error, said after the Deployment, is why it cannot
+// run at all.
+func scale(wl *chart.PortableWorkload) (min, max int, raised bool, err error) {
+	min, max = 1, 1
+	if wl.Replicas != nil {
+		min, max = *wl.Replicas, *wl.Replicas
+	}
+	if min == 0 {
+		return 0, 0, false, errors.New("asks for 0 replicas, and Container Apps would start one at the first request; leave the part out instead")
+	}
+	if a := wl.Autoscale; a != nil {
+		min, max = a.Min, a.Max
+		if min < 1 {
+			min, raised = 1, true
+		}
+	}
+	if max > 1000 {
+		return 0, 0, false, fmt.Errorf("may run %d replicas, and a container app runs at most 1000", max)
+	}
+	return min, max, raised, nil
+}
+
+// replicaCPU is the vCPU one replica of o is given: each container's
+// requests rounded up to an allowed share (sizeOf), summed. The replica
+// gets twice that in GiB.
+func replicaCPU(o *chart.PortableObject) (float64, error) {
+	var total float64
+	for _, c := range o.Workload.Containers {
+		cpu, err := sizeOf(c.CPU, c.Memory)
+		if err != nil {
+			return 0, fmt.Errorf("%s, container %s: %v", o, c.Name, err)
+		}
+		total += cpu
+	}
+	return total, nil
+}
+
+// tooBig says that o asks for more than one container app is given.
+func tooBig(o *chart.PortableObject, total float64) string {
+	return fmt.Sprintf("%s asks for %s vCPU and %s across its containers, rounded up to Container Apps' sizes, and a container app on the Consumption profile has at most 4 vCPU and 8Gi", o, strconv.FormatFloat(total, 'f', -1, 64), memoryOf(total))
 }
 
 // env is a container's variables: the ConfigMaps and Secrets it takes

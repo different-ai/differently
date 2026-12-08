@@ -20,6 +20,7 @@ import (
 	"github.com/different-ai/differently/internal/needs"
 	"github.com/different-ai/differently/internal/platform"
 	"github.com/different-ai/differently/internal/platform/cloudrun"
+	"github.com/different-ai/differently/internal/platform/containerapps"
 	"github.com/different-ai/differently/internal/platform/ecs"
 	"github.com/different-ai/differently/pkg/client"
 )
@@ -38,9 +39,10 @@ type chartStackEngine struct {
 	// tasks keeps what ECS would run for a stack (ecsTasks) until its
 	// chart or its entry changes.
 	tasks map[string]*ecs.Translation
-	// runs keeps what Cloud Run would run for a stack (cloudRunSizes) the
-	// same way.
+	// runs and apps keep what Cloud Run (cloudRunSizes) and Container Apps
+	// (containerAppsSizes) would run for a stack the same way.
 	runs   map[string][]cloudrun.Service
+	apps   map[string][]containerapps.AppSize
 	client func() *client.Client
 	// applying is held while one stack is applied.
 	applying sync.Mutex

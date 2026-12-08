@@ -1181,8 +1181,12 @@ cannot disagree:
   tasks are named as unpriced, not guessed. On
   Container Apps the cards are the container apps in the environment
   apply creates or the target names, and the environment's ingress for a
-  public address, which adds no load balancer; what the apps use, the Log
-  Analytics workspace and Key Vault are named as unpriced. On Cloud Run
+  public address, which adds no load balancer. The apps are priced from
+  the chart as Helm renders it: each app's fewest replicas times its
+  replica size at the active rates, all month, and the basis says how low
+  that goes if every replica sits idle. The free grant is named, not
+  subtracted. Requests, job executions, the Log Analytics workspace and
+  Key Vault are billed by use and left out. On Cloud Run
   the cards are the Cloud Run services and, for a public address, the
   external Application Load Balancer. The services are priced from the
   chart as Helm renders it: each service's fewest instances times its
