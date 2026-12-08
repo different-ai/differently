@@ -31,6 +31,7 @@
 package cloudrun
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"math"
@@ -144,6 +145,9 @@ type Service struct {
 	// autoscaler's, not the replicas.
 	Min, Max   int
 	Autoscaled bool
+	// CPU and MemoryMiB are what one instance is billed for: its
+	// containers' sizes as Cloud Run takes them, summed.
+	CPU, MemoryMiB int
 }
 
 // cloudRunCPU is the CPU use Cloud Run scales a service to keep.
@@ -485,27 +489,71 @@ func (t *translation) services() {
 		}
 		svc := Service{Name: t.runName[o.String()], Workload: o.String(), Public: len(public[o.String()]) > 0}
 		svc.Host = Host(svc.Name, t.s.ProjectNumber, t.s.Region)
-		replicas := 1
-		if o.Workload.Replicas != nil {
-			replicas = *o.Workload.Replicas
+		svc.Min, svc.Max, svc.Autoscaled = instances(o)
+		if a := o.Workload.Autoscale; a != nil && a.CPU != cloudRunCPU {
+			t.r.Notes = append(t.r.Notes, fmt.Sprintf("%s: its autoscaler keeps CPU near %d%%, and Cloud Run scales near %d%% and on the requests each instance has; only the minimum and maximum are carried over", o, a.CPU, cloudRunCPU))
 		}
-		if a := o.Workload.Autoscale; a != nil {
-			// Its autoscaler's minimum and maximum are the instances'.
-			// Cloud Run scales on requests and on CPU near 60%, which no
-			// setting changes.
-			svc.Min, svc.Max, svc.Autoscaled = a.Min, a.Max, true
-			if a.CPU != cloudRunCPU {
-				t.r.Notes = append(t.r.Notes, fmt.Sprintf("%s: its autoscaler keeps CPU near %d%%, and Cloud Run scales near %d%% and on the requests each instance has; only the minimum and maximum are carried over", o, a.CPU, cloudRunCPU))
-			}
-		} else {
-			// Without an autoscaler a Deployment runs exactly its replicas.
-			svc.Min, svc.Max = replicas, replicas
-		}
+		// A size Cloud Run has not is refused where the container is
+		// written.
+		svc.CPU, svc.MemoryMiB, _ = instanceSize(o)
 		if svc.Max < 1 {
 			t.problem("%s runs at most %d replicas, and a Cloud Run service with no instances is not one that stays stopped", o, svc.Max)
 		}
 		t.r.Services = append(t.r.Services, svc)
 	}
+}
+
+// instances are a service's fewest and most instances. An autoscaler's
+// minimum and maximum are the instances': Cloud Run scales on requests and
+// on CPU near 60%, which no setting changes. Without an autoscaler a
+// Deployment runs exactly its replicas.
+func instances(o chart.PortableObject) (min, max int, autoscaled bool) {
+	if a := o.Workload.Autoscale; a != nil {
+		return a.Min, a.Max, true
+	}
+	replicas := 1
+	if o.Workload.Replicas != nil {
+		replicas = *o.Workload.Replicas
+	}
+	return replicas, replicas, false
+}
+
+// instanceSize is what one instance of a service is billed for: each
+// container's limits, or its requests when it gives none, rounded up to a
+// size Cloud Run takes, summed over the containers.
+func instanceSize(o chart.PortableObject) (cpus, mib int, err error) {
+	for _, c := range o.Workload.Containers {
+		n, m, err := size(cmp.Or(c.CPULimit, c.CPU), cmp.Or(c.MemoryLimit, c.Memory))
+		if err != nil {
+			return 0, 0, fmt.Errorf("%s, container %s %w", o, c.Name, err)
+		}
+		cpus, mib = cpus+n, mib+m
+	}
+	return cpus, mib, nil
+}
+
+// Sizes are the chart's services as Cloud Run would run them, for an
+// estimate: each one's instances and what one instance is billed for,
+// read from the chart alone. Nothing else of a Service is filled in, and
+// nothing is asked of a cloud.
+func Sizes(p *chart.Portable) ([]Service, error) {
+	if fit := p.Fit(platform.CloudRun); !fit.Runs {
+		return nil, errors.New(strings.Join(append([]string{"the chart cannot run on Cloud Run:"}, fit.Reasons...), "\n"))
+	}
+	var out []Service
+	for _, o := range p.Objects {
+		if o.Role != chart.RoleService {
+			continue
+		}
+		svc := Service{Workload: o.String()}
+		svc.Min, svc.Max, svc.Autoscaled = instances(o)
+		var err error
+		if svc.CPU, svc.MemoryMiB, err = instanceSize(o); err != nil {
+			return nil, err
+		}
+		out = append(out, svc)
+	}
+	return out, nil
 }
 
 func (t *translation) jobs() {

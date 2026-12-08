@@ -9,7 +9,9 @@ import (
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/manifest"
 	"github.com/different-ai/differently/internal/platform"
+	"github.com/different-ai/differently/internal/platform/cloudrun"
 	"github.com/different-ai/differently/internal/platform/containerapps"
+	"github.com/different-ai/differently/internal/platform/ecs"
 )
 
 // A stack that runs on a cloud's container service has no cluster and no
@@ -48,9 +50,31 @@ type servicePlan struct {
 	// t, nil when the target names its own or the service needs none.
 	network func(t manifest.Target) *planPart
 	// unpriced names what the estimate leaves out on this service, in the
-	// order the costs note lists it. tasks is true when the services
-	// themselves are priced (fargateEstimate).
-	unpriced func(tasks bool) []string
+	// order the costs note lists it. priced is true when the services
+	// themselves are priced (price).
+	unpriced func(priced bool) []string
+	// price prices the application's services from what the chart would
+	// run there, nil when nothing does or it is not known.
+	price func(s stackSizes) *cloudEstimate
+	// balancer prices the load balancer the public card creates, nil when
+	// it creates none.
+	balancer func() *cloudEstimate
+}
+
+// stackSizes is what the chart would run on each container service, read
+// for the estimate: nil where it could not be read here.
+type stackSizes struct {
+	ecs *ecs.Translation
+	run []cloudrun.Service
+}
+
+// estimate is the price of the application's services on sp, nil when it
+// is not known.
+func (sp servicePlan) estimate(s stackSizes) *cloudEstimate {
+	if sp.price == nil {
+		return nil
+	}
+	return sp.price(s)
 }
 
 var servicePlans = map[platform.Name]servicePlan{
@@ -110,12 +134,51 @@ var servicePlans = map[platform.Name]servicePlan{
 			return "the Secrets Manager secret differently/" + inst + "/" + target + "/" + stack + "/registry, which ECS reads to pull the images"
 		},
 		taskCost: "the Fargate tasks",
-		unpriced: func(tasks bool) []string {
-			if tasks {
+		unpriced: func(priced bool) []string {
+			if priced {
 				return []string{"CloudWatch Logs"}
 			}
 			return []string{"the Fargate tasks", "CloudWatch Logs"}
 		},
+		price:    func(s stackSizes) *cloudEstimate { return fargateEstimate(s.ecs) },
+		balancer: balancerEstimate,
+	},
+	platform.CloudRun: {
+		compute: func(_, _ string, t manifest.Target) planPart {
+			return planPart{ID: "service", Title: "Compute", Group: "infrastructure", Billable: true, State: "Google Cloud Run", Supply: "create",
+				Summary: "Runs the application’s services as Cloud Run services in the project " + t.Account + ", each reaching the target’s network directly. There are no servers to look after.",
+				Notes: []string{"Cloud Run bills each instance for the vCPU and memory it is given, by the second, for as long as it runs: each service keeps its CPU between requests, for its background work.",
+					"Logs go to Cloud Logging, which bills for what it takes in past its free allotment."}}
+		},
+		runs: "as services on Google Cloud Run",
+		public: func(_ manifest.Target, host string) planPart {
+			part := planPart{ID: "balancer", Title: "Load balancer", Group: "infrastructure"}
+			if host == "" {
+				part.State, part.Off = "Not in this plan", true
+				part.Summary = "No public address: nothing is put behind a load balancer, and the services take requests only from inside the target’s network."
+				return part
+			}
+			part.State, part.Supply, part.Billable = "New external Application Load Balancer", "create", true
+			part.Summary = "Creates an external Application Load Balancer that answers https://" + host + " and sends each request to the service it is for. Your cloud bills for it once it exists."
+			part.Notes = []string{"Billed for every hour its forwarding rules exist, plus the data it processes.",
+				"Its TLS certificate is a Google-managed certificate, issued once the host’s DNS records point at the load balancer."}
+			return part
+		},
+		secret: func(_, _ string, t manifest.Target, stack string) string {
+			return "Secret Manager in the project " + t.Account + ", one secret per key, each named " + stack + "-<secret>-<key>"
+		},
+		registry: func(_, _ string, t manifest.Target, stack string) string {
+			return "the Secret Manager secret " + cloudrun.RegistrySecret(stack) + " in the project " + t.Account + ", which the Artifact Registry repository in front of the registry reads to pull the images"
+		},
+		taskCost: "the Cloud Run services",
+		unpriced: func(priced bool) []string {
+			if priced {
+				return []string{"Cloud Logging"}
+			}
+			return []string{"the Cloud Run services", "Cloud Logging"}
+		},
+		price:    func(s stackSizes) *cloudEstimate { return cloudRunEstimate(s.run) },
+		balancer: cloudRunBalancerEstimate,
 	},
 	platform.ContainerApps: {
 		compute: func(_, target string, t manifest.Target) planPart {

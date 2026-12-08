@@ -18,7 +18,6 @@ import (
 	"github.com/different-ai/differently/internal/manifest"
 	"github.com/different-ai/differently/internal/needs"
 	"github.com/different-ai/differently/internal/platform"
-	"github.com/different-ai/differently/internal/platform/ecs"
 )
 
 // The project page answers, for one project and one of its environments:
@@ -317,13 +316,14 @@ func costOf(e *cloudEstimate) pageCost {
 
 // partCost is what one part adds to the month on one cloud target, for a
 // stack that runs on on. cloud is "" for a cluster the plan did not
-// create. tasks is what ECS would run for the stack, nil when it is not
-// known: a charge nothing prices is named as missing, never guessed.
-func partCost(m *manifest.Manifest, p environmentPlan, part planPart, t infraTarget, infra infraFile, needsByRole map[string]chart.NeedUse, on platform.Name, tasks *ecs.Translation) pageCost {
+// create. sizes is what the chart would run on each container service,
+// nil where it is not known: a charge nothing prices is named as missing,
+// never guessed.
+func partCost(m *manifest.Manifest, p environmentPlan, part planPart, t infraTarget, infra infraFile, needsByRole map[string]chart.NeedUse, on platform.Name, sizes stackSizes) pageCost {
 	service := on != "" && on != platform.Cluster
 	switch {
-	case part.ID == "service" && on == platform.ECS && fargateEstimate(tasks) != nil:
-		return costOf(fargateEstimate(tasks))
+	case part.ID == "service" && planFor(on).estimate(sizes) != nil:
+		return costOf(planFor(on).estimate(sizes))
 	case part.ID == "service":
 		return pageCost{Missing: planFor(on).taskCost}
 	case part.ID == "network":
@@ -332,8 +332,8 @@ func partCost(m *manifest.Manifest, p environmentPlan, part planPart, t infraTar
 		return pageCost{Included: "No charge of its own: it runs on the sandbox cluster’s nodes, counted once under Sandbox cluster."}
 	case part.ID == "balancer" && part.Supply == "existing":
 		return pageCost{Included: "Creates no load balancer: the rules go on yours, which you already pay for."}
-	case part.ID == "balancer":
-		return costOf(balancerEstimate())
+	case part.ID == "balancer" && planFor(on).balancer != nil:
+		return costOf(planFor(on).balancer())
 	case part.ID == "ingress":
 		return pageCost{Included: "No charge of its own: the requests it serves are billed with the apps, under Compute."}
 	case service && part.ID == "app":
@@ -996,18 +996,25 @@ func (a *localConsole) projectPage(ctx context.Context, project string) projectP
 			byPart[id] = append(byPart[id], w)
 		}
 	}
-	// What ECS would run is read only when the plan, or the same plan on
-	// AWS, runs there: it renders the chart.
-	var tasks *ecs.Translation
-	if on == platform.ECS || (target.Cloud != "" && alternativePlatform(on, "aws") == platform.ECS) {
-		tasks = ecsTasksOf(a, ctx, p.File, m, stack)
+	// What a container service would run is read only when the plan, or
+	// the same plan on that service's cloud, runs there: it renders the
+	// chart.
+	var sizes stackSizes
+	runsOn := func(service platform.Name, cloud string) bool {
+		return on == service || (target.Cloud != "" && alternativePlatform(on, cloud) == service)
+	}
+	if runsOn(platform.ECS, "aws") {
+		sizes.ecs = ecsTasksOf(a, ctx, p.File, m, stack)
+	}
+	if runsOn(platform.CloudRun, "gcp") {
+		sizes.run = cloudRunSizesOf(a, ctx, p.File, m, stack)
 	}
 	var snapshot []snapshotPart
 	var rows []costRow
 	for _, part := range p.Outline.Parts {
 		cost := pageCost{}
 		if !part.Off {
-			cost = partCost(m, p, part, target, infra, needsByRole, on, tasks)
+			cost = partCost(m, p, part, target, infra, needsByRole, on, sizes)
 		}
 		snapshot = append(snapshot, snapshotPart{ID: part.ID, Title: part.Title, State: part.State, Cost: cost})
 		if part.Off {
@@ -1047,7 +1054,7 @@ func (a *localConsole) projectPage(ctx context.Context, project string) projectP
 	costs := pageCosts{Rows: rows, Alternatives: []costAlternative{},
 		Note: "Estimates use public on-demand reference rates for one reference region per cloud, 730 hours a month. Discounts, tax, network traffic and usage-based charges are not included."}
 	if on != platform.Cluster && target.Cloud != "" {
-		costs.Note += " " + unpricedNote(on, target.Cloud, planFor(on).unpriced(on == platform.ECS && fargateEstimate(tasks) != nil))
+		costs.Note += " " + unpricedNote(on, target.Cloud, planFor(on).unpriced(planFor(on).estimate(sizes) != nil))
 	}
 	costs.Proposed = total(rows, func(r costRow) *pageCost { return &r.Proposed })
 	costs.DeployedNote = "Nothing from this plan is deployed, so nothing is being billed for it yet."
@@ -1117,7 +1124,7 @@ func (a *localConsole) projectPage(ctx context.Context, project string) projectP
 				RunsOn: alternativeWords(altOn, cloud)}
 			for _, part := range outline.Parts {
 				if !part.Off {
-					alt.Rows = append(alt.Rows, costRow{ID: part.ID, Title: part.Title, Proposed: partCost(m, p, part, t, infra, altNeeds, altOn, tasks)})
+					alt.Rows = append(alt.Rows, costRow{ID: part.ID, Title: part.Title, Proposed: partCost(m, p, part, t, infra, altNeeds, altOn, sizes)})
 				}
 			}
 			alt.Total = total(alt.Rows, func(r costRow) *pageCost { return &r.Proposed })
