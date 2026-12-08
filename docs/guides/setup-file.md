@@ -71,9 +71,9 @@ organizations:
   ([organization onboarding](organization-onboarding.md)). See
   [Organizations and projects](#organizations-and-projects).
 
-A file may also hold **`stacks`**: applications to deploy from their Helm
-charts beside the sandboxes
-([deploy an application from its chart](../stacks/deploy.md)). A stack can use [S3-compatible object storage](../stacks/deploy.md#a-bucket). A file with
+A file may also hold **`targets`** and **`stacks`**: cloud accounts, and
+the applications to deploy into them from their Helm charts
+([targets and stacks](#targets-and-stacks) lists their fields). A stack can use [S3-compatible object storage](../stacks/deploy.md#a-bucket). A file with
 only `stacks` and `targets` is applied without a Differently server. An
 application that starts sandboxes gets its own project and key on this
 installation; name that project under `organizations` in the same file to
@@ -134,6 +134,76 @@ within its organization.
 
 A quota of active sandboxes does not refuse the next one: it waits in the
 queue until one ends.
+
+## Targets and stacks
+
+A version 2 file may also say where applications run and which ones: a
+**target** is a cloud account and a location, and a **stack** is an
+application deployed there from its Helm chart.
+
+```yaml
+version: 2
+installation: acme
+
+targets:
+  prod:
+    cloud: aws
+    account: "123456789012"
+    location: us-east-1
+
+stacks:
+  notes:
+    release: oci://registry.example.com/charts/notes
+    version: 1.4.2
+    target: prod
+    profile: small
+    inputs:
+      address: notes.acme.com
+```
+
+`differently cloud diff` and `cloud apply` read the targets and give each
+one its network and, when something needs one, a cluster
+([keep the clusters in a file](infrastructure-file.md)). `differently diff`
+and `apply` read the stacks and deploy them
+([deploy an application](../stacks/deploy.md), or
+[with no cluster](../stacks/without-a-cluster.md)). Each field is explained
+on one page:
+
+| In a target | Means | Explained in |
+|---|---|---|
+| `cloud`, `account`, `location` | `aws`, `gcp` or `azure`; the account ID, project ID or subscription ID; the region, or a zone on Google Cloud | [The file](infrastructure-file.md#the-file) |
+| `resourceGroup`, `tenant` | On Azure: the resource group the target's resources are made in, and the Entra tenant | [The file](infrastructure-file.md#the-file) |
+| `profile`, `identity` | The AWS CLI profile, or the `gcloud` account, to act as when it is not the active one | [State, sign-in and what runs](infrastructure-file.md#state-sign-in-and-what-runs) |
+| `machineType` | The cluster's machine type on this target, in place of the size class | [The file](infrastructure-file.md#the-file) |
+| `network` | A network you already have, joined instead of one made for the target. AWS: `vpc`, `privateSubnets`, `publicSubnets`. Google Cloud: `hostProject`, `network`, `subnetwork`, `podRange`, `serviceRange`. Azure: `resourceGroup`, `virtualNetwork`, `nodeSubnet`, `endpointSubnet`, `podCIDR`, `serviceCIDR`, `containerAppsSubnet`, `mysqlSubnet` | [An existing network](infrastructure-file.md#an-existing-network), [its own network or an existing one](infrastructure-file.md#its-own-network-or-an-existing-one) |
+| `existing` | Pieces a stack with no cluster joins instead of making its own. AWS: `ecsCluster`, `listener`, `listenerPriorities`. Azure: `containerAppsEnvironment` | [Existing pieces](infrastructure-file.md#existing-pieces) |
+
+| In a stack | Means | Explained in |
+|---|---|---|
+| `release`, `version`, `description` | The chart, its version (exact, or a range such as `^1.4.0`), and a description file for a chart that carries none | [The entry](../stacks/deploy.md#the-entry) |
+| `registry` | The sign-in to a private registry | [A private registry](../stacks/deploy.md#a-private-registry) |
+| `target` | One of the file's targets | [The entry](../stacks/deploy.md#the-entry) |
+| `runsOn` | The platform, when you choose it yourself: `cluster`, `ecs`, `cloud-run` or `container-apps`. Left out, the rules choose and `diff` says which rule | [Where a stack runs](../stacks/platforms.md#what-the-customer-writes) |
+| `context`, `namespace` | A kubectl context in place of a target, for a cluster Differently did not create; the Kubernetes namespace | [The entry](../stacks/deploy.md#the-entry) |
+| `profile`, `parts`, `inputs` | `evaluation`, `small` or `production`; the optional parts to turn on; the answers the chart asks for | [The entry](../stacks/deploy.md#the-entry) |
+| `values`, `files`, `secrets` | Chart values by dotted path, Helm values files, and the Secret keys left to you, each as an `env:` or `file:` reference | [The entry](../stacks/deploy.md#the-entry) |
+| `needs.NAME` | How one need is met: `provider` (`managed`, `container` or a recipe's name) or `existing` (a credential reference), and for a managed one `size`, `storageGiB`, `backupDays`, `highAvailability`, `deletionProtection`, `maintenanceWindow`. A `sandboxes` need takes `organization`, `project`, `template`, `url` | [Needs](../stacks/deploy.md#needs), [a database on your cloud](../stacks/deploy.md#a-database-on-your-cloud), [a bucket](../stacks/deploy.md#a-bucket), [sandboxes for the application](../stacks/deploy.md#sandboxes-for-the-application) |
+| `storage.backupDays` | With no cluster, how many days the daily backups of the chart's volumes are kept: 0 to 90, 7 when left out | [The entry](../stacks/deploy.md#the-entry) |
+| `ingress` | On a cluster, its own ingress class and certificate issuer when they are not Differently's | [How the application is reached](../stacks/deploy.md#how-the-application-is-reached) |
+| `egress` | Outbound rules for the application's pods. A cluster keeps them | [Control outbound traffic](../stacks/deploy.md#control-outbound-traffic-from-application-pods) |
+| `updates` | Whether and when the stack updates itself within its range, and who runs the updater | [Automatic updates](../stacks/updates.md) |
+
+Two things people look for here are the chart's to say, not the file's:
+
+- **Autoscaling.** A HorizontalPodAutoscaler in the chart becomes each
+  platform's own scaling rule; the setup file has no field for it
+  ([what a chart may contain](../stacks/platforms.md#what-a-chart-may-contain)).
+- **A bucket's protocols.** The need in the chart's description lists
+  them, `api: [s3, azure-blob]`, and the application reads which one it
+  was given ([a bucket](../stacks/chart-contract.md#a-bucket)).
+
+A file with only `targets` and `stacks` is applied without a Differently
+server. An unknown field is an error with its file and line.
 
 ## What cannot be applied
 

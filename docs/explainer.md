@@ -82,14 +82,26 @@ own image [one name](guides/baselines.md).
 Take OpenWork Den. Its web service and API need MySQL, and a migration must
 run before the new version starts serving requests. The author ships a Helm
 chart and describes those requirements in `stack.yaml`. The operator picks
-the chart version, target cluster and database in `differently.yaml`.
+the chart version, the target (a cloud account and location) and the
+database in `differently.yaml`.
 
 The CLI and the local console show the proposed changes. When the operator
 applies them, Differently connects or provisions the database, writes the
-Kubernetes Secret the chart expects, and installs or upgrades the application
-with Helm. Cluster Terraform can be previewed locally. The [OpenWork
+secrets the chart expects, runs the migration and then starts the new
+version. Where the application runs is the operator's choice, from the same
+chart:
+
+- on a Kubernetes cluster, where Differently installs or upgrades it with
+  Helm;
+- with no cluster, on the cloud's own container service: Amazon ECS on AWS
+  Fargate, Google Cloud Run or Azure Container Apps
+  ([deploy an application with no cluster](stacks/without-a-cluster.md)).
+
+The Terraform for a target can be previewed locally. The [OpenWork
 walkthrough](guides/openwork.md#deploy-den-with-the-product-cli) follows a
-real installation through its first administrator sign-in.
+real installation on a cluster through its first administrator sign-in.
+The container services are tested against fakes of each cloud's tools and
+have not run in a real cloud account.
 
 ## What you need
 
@@ -132,6 +144,7 @@ beyond the default, quotas, the admin console and the experimental adapters.
 | Run it now | [Quickstart](guides/quickstart.md) |
 | Have a coding agent set it up | [Use Differently with an agent](guides/agents.md) |
 | Put it on a server for a team | [Deployment overview](deploy/README.md) |
+| Deploy your application into your cloud account | [With no cluster](stacks/without-a-cluster.md), or [on a cluster](stacks/deploy.md) |
 | See it route load in a browser | [Load simulator](https://different-ai.github.io/differently/simulator/) |
 | Use the same image on every provider | [One baseline on every provider](guides/baselines.md) |
 | Check a concern before you commit | [Questions people ask](faq.md) |
