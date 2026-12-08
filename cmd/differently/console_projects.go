@@ -140,6 +140,9 @@ type planObservation struct {
 	Ready   int    `json:"ready"`
 	Desired int    `json:"desired"`
 	Unit    string `json:"unit,omitempty"`
+	// Logs is where a container service's logs are, which the page does
+	// not read.
+	Logs string `json:"logs,omitempty"`
 	// Workloads says the replica counts were read.
 	Workloads bool `json:"workloads"`
 	// Reason says why nothing could be read: no-tools, no-context,

@@ -355,6 +355,9 @@ func TestProjectPageReadsAStackOnContainerApps(t *testing.T) {
 	if st.Headline != (pageState{"bad", "Update failed at version 0.18.76. Version 0.18.75 is still the running release: 1 of 3 replicas ready."}) {
 		t.Errorf("headline = %+v", st.Headline)
 	}
+	if app := pageComponentByID(t, page, "app"); app.State != (pageState{"warn", "Not all ready · 1 of 3 replicas ready"}) {
+		t.Errorf("app = %+v", app.State)
+	}
 	if got := strings.Join(activityTitles(page.Activity), " | "); got != "Azure Container Apps: Update failed · version 0.18.76 | Azure Container Apps: Deployed · version 0.18.75" {
 		t.Errorf("timeline = %s", got)
 	}

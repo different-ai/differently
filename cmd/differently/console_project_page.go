@@ -659,7 +659,7 @@ func partState(p environmentPlan, part planPart, st pageStatus, own []planWorklo
 		case part.Supply == "blocked":
 			return pageState{"warn", "Cannot run where the stack runs, as asked"}
 		case part.ID == "app" && o.Unit != "":
-			return servicePartState(o, own)
+			return servicePartState(containerReads[outlinePlatform(p)], o, own)
 		}
 		return pageState{}
 	}

@@ -416,7 +416,7 @@ function activity(page, ctx) {
     for (const r of st.revisions.slice(0, 3)) pick.append(button("Revision " + r.revision, () => show({ revision: r.revision }, "Revision " + r.revision), "btn btn-small"));
   }
   if (pick.childElementCount > 1) box.append(pick);
-  else if (st.platform) box.append(note(`The logs of a stack on ${st.platform} are in its cloud’s own logging, which this page does not read yet.`));
+  else if (st.platform) box.append(note(`The logs of a stack on ${st.platform} are in ${st.logs || "its cloud’s own logging"}, which this page does not read yet.`));
   else box.append(note("Events and logs appear here once something from this plan runs in a cluster this machine can read."));
   box.append(viewer);
   if (asked) show(asked, asked.revision ? "Revision " + asked.revision : page.components.find(c => c.id === asked.component)?.title || "Component");

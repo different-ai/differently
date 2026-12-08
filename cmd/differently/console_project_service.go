@@ -123,7 +123,7 @@ var containerReads = map[platform.Name]containerRead{
 	},
 	platform.CloudRun: {impl: cloudRunPlatform{}, cloud: "gcp", tool: "gcloud", toolTitle: "the gcloud CLI", source: "Google Cloud Run",
 		kind: "Cloud Run service", prefix: "service/", unit: "services ready",
-		running: "Ready", down: "Not ready",
+		running: "Ready", short: "Not all ready", down: "Not ready",
 		monitoring: "Cloud Monitoring and Cloud Logging", console: "the Google Cloud console",
 		rules: []string{
 			"Failing: a Cloud Run service is not ready.",
@@ -178,7 +178,7 @@ func ecsCommands(at *stackPlace, stack string, services []string) []string {
 // container service. What could not be read is said, never guessed.
 func observeService(ctx context.Context, p environmentPlan, on platform.Name) (planObservation, []planWorkload) {
 	cs := containerReads[on]
-	o := planObservation{Deployment: "unknown", Platform: on.Title(), Unit: cs.unit}
+	o := planObservation{Deployment: "unknown", Platform: on.Title(), Unit: cs.unit, Logs: cs.monitoring}
 	if _, err := toolLook(cs.tool); err != nil {
 		o.Reason = "no-tools"
 		return o, nil
@@ -319,7 +319,7 @@ func deploymentKey(revision int, version, outcome string, at time.Time) string {
 
 // servicePartState is the state of the application on a container
 // service: its services. Its other parts are not read one by one.
-func servicePartState(o planObservation, own []planWorkload) pageState {
+func servicePartState(cs containerRead, o planObservation, own []planWorkload) pageState {
 	switch {
 	case o.Deployment == "unknown":
 		return pageState{"idle", "Not checked: " + o.Platform + " could not be read"}
@@ -341,7 +341,7 @@ func servicePartState(o planObservation, own []planWorkload) pageState {
 	case ready == desired:
 		return pageState{"good", "Running · " + text}
 	}
-	return pageState{"warn", "Not ready · " + text}
+	return pageState{"warn", cs.short + " · " + text}
 }
 
 // healthService is one service of a component on a container service.
@@ -381,7 +381,7 @@ func containerHealth(cs containerRead, h projectHealth, parts []planPart, o plan
 			c.Title = part.Title
 		}
 	}
-	next := "Open the " + cs.kind + " in " + cs.console + ": it says why it is not running."
+	next := "Open the " + cs.kind + " in " + cs.console + ": it says why."
 	for _, w := range workloads {
 		s := healthService{Name: w.Name, Ready: w.Ready, Desired: w.Desired}
 		switch {
