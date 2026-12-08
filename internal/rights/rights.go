@@ -48,6 +48,10 @@ const (
 	Updater = "updater"
 )
 
+// ResourceGroup is the scope of an Azure target's resource group, the only
+// scope where a grant may name a whole resource provider's actions.
+const ResourceGroup = "resourceGroup"
+
 var (
 	holders = []string{Runner, Updater}
 	clouds  = []string{"aws", "azure", "gcp"}
@@ -176,8 +180,12 @@ func (s Set) Digest() string {
 }
 
 // Validate refuses a set a release could not mean: an unknown holder or
-// cloud, a grant with no scope or nothing in it, and any wildcard. A
-// declared set names every action and role it holds.
+// cloud, a grant with no scope or nothing in it, and any wildcard but one
+// that ends an action of a grant at resource-group scope and names a whole
+// resource provider or resource type ("Microsoft.App/*") outside
+// Microsoft.Authorization. A declared set names every role it holds and
+// every provider whose actions it takes; the comparison is literal, so
+// "Microsoft.App/*" covers only itself.
 func (s Set) Validate() error {
 	if s.Format != Format {
 		return fmt.Errorf("rights format %d is not %d", s.Format, Format)
@@ -196,8 +204,12 @@ func (s Set) Validate() error {
 			return fmt.Errorf("the grant on %s gives no role and no action", g.Scope)
 		}
 		for _, v := range append(append([]string{g.Role}, g.Actions...), g.Assigns...) {
-			if strings.Contains(v, "*") {
-				return fmt.Errorf("the grant on %s holds the wildcard %q: a declared set names every action and role", g.Scope, v)
+			if !strings.Contains(v, "*") {
+				continue
+			}
+			whole, ok := strings.CutSuffix(v, "/*")
+			if !ok || g.Scope != ResourceGroup || !slices.Contains(g.Actions, v) || whole == "" || strings.Contains(whole, "*") || strings.EqualFold(strings.SplitN(whole, "/", 2)[0], "Microsoft.Authorization") {
+				return fmt.Errorf("the grant on %s holds the wildcard %q: a declared set names every role, and every action but a whole resource provider's outside Microsoft.Authorization, at resource-group scope (%s)", g.Scope, v, ResourceGroup)
 			}
 		}
 	}

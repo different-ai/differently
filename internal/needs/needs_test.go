@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -1503,5 +1504,39 @@ func TestAResourceBelongsToTheNeedOfItsModule(t *testing.T) {
 				t.Fatalf("%s: role %q, want %q", c.address, got, c.want)
 			}
 		}
+	}
+}
+
+// A bootstrap's runner holds Key Vault Secrets Officer by its approval and
+// may assign no role: the Azure recipes it applies give it none, and wait
+// for none.
+func TestTheRunnerGetsNoRoleFromTheAzureRecipes(t *testing.T) {
+	for name, req := range map[string]Request{"mysql": azureRequest(), "postgres": postgres(azureRequest()), "redis": cache(azureRequest())} {
+		e := &Engine{CacheDir: t.TempDir()}
+		_, files, err := e.Render(req)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if name != "redis" && !strings.Contains(string(files[mainFile]), `resource "azurerm_role_assignment"`) {
+			t.Fatalf("%s: a person who applies is given the vault's role:\n%s", name, files[mainFile])
+		}
+		req.SecretsRoleHeld = true
+		_, files, err = e.Render(req)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		for file, b := range files {
+			for _, refused := range []string{"azurerm_role_assignment", "azurerm_role_definition", "azurerm_user_assigned_identity", "time_sleep"} {
+				if strings.Contains(string(b), refused) {
+					t.Errorf("%s: %s renders %s for a runner that may assign no role:\n%s", name, file, refused, b)
+				}
+			}
+		}
+		if name != "redis" && !strings.Contains(string(files[mainFile]), `resource "azurerm_key_vault_secret"`) {
+			t.Errorf("%s: the password is still written:\n%s", name, files[mainFile])
+		}
+	}
+	if got := AzureRegistrations(); !slices.Equal(got, []string{"Microsoft.Cache", "Microsoft.DBforMySQL", "Microsoft.DBforPostgreSQL", "Microsoft.KeyVault", "Microsoft.Network"}) {
+		t.Errorf("registrations: %v", got)
 	}
 }

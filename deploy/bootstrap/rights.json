@@ -37,6 +37,62 @@
             "why": "registers the resource providers the cluster needs"
           }
         ]
+      },
+      "container-apps": {
+        "format": 1,
+        "holder": "runner",
+        "cloud": "azure",
+        "grants": [
+          {
+            "scope": "resourceGroup",
+            "actions": [
+              "Microsoft.App/*",
+              "Microsoft.Authorization/locks/read",
+              "Microsoft.Authorization/locks/write",
+              "Microsoft.Cache/*",
+              "Microsoft.DBforMySQL/*",
+              "Microsoft.DBforPostgreSQL/*",
+              "Microsoft.KeyVault/*",
+              "Microsoft.ManagedIdentity/userAssignedIdentities/assign/action",
+              "Microsoft.ManagedIdentity/userAssignedIdentities/delete",
+              "Microsoft.ManagedIdentity/userAssignedIdentities/read",
+              "Microsoft.ManagedIdentity/userAssignedIdentities/write",
+              "Microsoft.Network/*",
+              "Microsoft.OperationalInsights/*",
+              "Microsoft.Resources/deployments/read",
+              "Microsoft.Resources/subscriptions/resourceGroups/read",
+              "Microsoft.Resources/subscriptions/resourceGroups/resources/read",
+              "Microsoft.Storage/storageAccounts/read"
+            ],
+            "why": "creates the stacks' Container Apps, their identities and logs, and what the needs' recipes create, in the target's resource group"
+          },
+          {
+            "scope": "resourceGroup",
+            "role": "Key Vault Secrets Officer",
+            "why": "writes the passwords the needs' recipes generate into the Key Vaults they create there"
+          },
+          {
+            "scope": "stateAccount",
+            "role": "Storage Blob Data Contributor",
+            "why": "keeps cloud apply's state and the needs' state"
+          },
+          {
+            "scope": "subscription",
+            "actions": [
+              "Microsoft.App/register/action",
+              "Microsoft.Cache/register/action",
+              "Microsoft.DBforMySQL/register/action",
+              "Microsoft.DBforPostgreSQL/register/action",
+              "Microsoft.KeyVault/register/action",
+              "Microsoft.ManagedIdentity/register/action",
+              "Microsoft.Network/register/action",
+              "Microsoft.OperationalInsights/register/action",
+              "Microsoft.Resources/subscriptions/providers/read",
+              "Microsoft.Storage/register/action"
+            ],
+            "why": "registers the resource providers the stacks and their needs use"
+          }
+        ]
       }
     }
   }

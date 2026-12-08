@@ -125,6 +125,24 @@ var recipes []*recipe
 
 func register(r *recipe) { recipes = append(recipes, r) }
 
+// AzureRegistrations are the Azure resource providers every Azure recipe
+// uses, sorted: what an identity that applies any of them must be able to
+// register, and whose resources it creates (a bootstrap's runner).
+func AzureRegistrations() []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, r := range recipes {
+		for _, namespace := range r.registrations {
+			if r.cloud == "azure" && !seen[namespace] {
+				seen[namespace] = true
+				out = append(out, namespace)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 // decline is a need a cloud's own services cannot meet, or one Differently
 // does not meet there yet, as against one whose recipe is simply missing:
 // the refusal says why and what to do instead.

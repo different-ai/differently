@@ -109,15 +109,7 @@ var infraGKEAPIs = []string{"container.googleapis.com", "compute.googleapis.com"
 // and one node pool.
 func renderGKE(f infraFile, t infraTarget) string {
 	w := &hclWriter{}
-	renderTerraformBlock(w, "google", "hashicorp/google", infraGoogleProvider, "gcs")
-
-	w.open(`provider "google"`)
-	w.attrs(hkv("project", hclString(t.Account)))
-	w.blank()
-	w.comment("A person's sign-in names no quota project: bill API calls to this one.")
-	w.attrs(hkv("user_project_override", "true"), hkv("billing_project", hclString(t.Account)))
-	w.close()
-	w.blank()
+	renderGKEProvider(w, t)
 
 	region := infraZone.ReplaceAllString(t.Location, "")
 	network, subnetwork := "google_compute_network.network.id", "google_compute_subnetwork.nodes.id"
@@ -136,28 +128,7 @@ func renderGKE(f infraFile, t infraTarget) string {
 	} else {
 		w.comment("The cluster's own network, so nothing depends on the project's default")
 		w.comment("network, which an organization may not create.")
-		w.open(`resource "google_compute_network" "network"`)
-		w.attrs(hkv("name", hclString(f.Cluster.Name)), hkv("auto_create_subnetworks", "false"))
-		w.close()
-		w.blank()
-		w.open(`resource "google_compute_subnetwork" "nodes"`)
-		w.attrs(
-			hkv("name", hclString(f.Cluster.Name)),
-			hkv("region", hclString(region)),
-			hkv("network", "google_compute_network.network.id"),
-			hkv("ip_cidr_range", hclString("10.42.0.0/20")),
-			hkv("private_ip_google_access", "true"),
-		)
-		w.blank()
-		w.open("secondary_ip_range")
-		w.attrs(hkv("range_name", hclString("pods")), hkv("ip_cidr_range", hclString("10.44.0.0/14")))
-		w.close()
-		w.blank()
-		w.open("secondary_ip_range")
-		w.attrs(hkv("range_name", hclString("services")), hkv("ip_cidr_range", hclString("10.43.0.0/20")))
-		w.close()
-		w.close()
-		w.blank()
+		renderGKEOwnNetwork(w, f, region)
 	}
 
 	w.comment("Nodes run as their own service account with the one role GKE nodes need.")
@@ -264,6 +235,93 @@ func renderGKE(f infraFile, t infraTarget) string {
 	return w.String()
 }
 
+// renderGKEProvider opens a Google Cloud target's configuration: the tool
+// floor and the provider in the target's project.
+func renderGKEProvider(w *hclWriter, t infraTarget) {
+	renderTerraformBlock(w, "google", "hashicorp/google", infraGoogleProvider, "gcs")
+
+	w.open(`provider "google"`)
+	w.attrs(hkv("project", hclString(t.Account)))
+	w.blank()
+	w.comment("A person's sign-in names no quota project: bill API calls to this one.")
+	w.attrs(hkv("user_project_override", "true"), hkv("billing_project", hclString(t.Account)))
+	w.close()
+	w.blank()
+}
+
+// renderGKEOwnNetwork writes the network Differently creates in a Google
+// Cloud target. A target with a cluster and one without render the same
+// network and subnetwork at the same addresses, ranges for pods and services
+// included, so a cluster added later joins them unchanged.
+func renderGKEOwnNetwork(w *hclWriter, f infraFile, region string) {
+	w.open(`resource "google_compute_network" "network"`)
+	w.attrs(hkv("name", hclString(f.Cluster.Name)), hkv("auto_create_subnetworks", "false"))
+	w.close()
+	w.blank()
+	w.open(`resource "google_compute_subnetwork" "nodes"`)
+	w.attrs(
+		hkv("name", hclString(f.Cluster.Name)),
+		hkv("region", hclString(region)),
+		hkv("network", "google_compute_network.network.id"),
+		hkv("ip_cidr_range", hclString("10.42.0.0/20")),
+		hkv("private_ip_google_access", "true"),
+	)
+	w.blank()
+	w.open("secondary_ip_range")
+	w.attrs(hkv("range_name", hclString("pods")), hkv("ip_cidr_range", hclString("10.44.0.0/14")))
+	w.close()
+	w.blank()
+	w.open("secondary_ip_range")
+	w.attrs(hkv("range_name", hclString("services")), hkv("ip_cidr_range", hclString("10.43.0.0/20")))
+	w.close()
+	w.close()
+	w.blank()
+}
+
+// infraCloudRunAPIs are the APIs a Google Cloud target without a cluster
+// needs for its network, turned on before the first apply.
+var infraCloudRunAPIs = []string{"compute.googleapis.com"}
+
+// renderGKETargetNetwork writes a Google Cloud target without a cluster: its
+// network alone, for Cloud Run's direct VPC egress and the stacks' needs,
+// with no cluster, node pool or node account.
+func renderGKETargetNetwork(f infraFile, t infraTarget) string {
+	w := &hclWriter{}
+	renderGKEProvider(w, t)
+
+	region := infraZone.ReplaceAllString(t.Location, "")
+	network, subnetwork := "google_compute_network.network.id", "google_compute_subnetwork.nodes.id"
+	if n := t.Network; n != nil {
+		networkPath, subnetworkPath := gkeNetworkPaths(t.Account, t.Location, n)
+		network, subnetwork = "local.network", "local.subnetwork"
+		w.open("locals")
+		w.comment("An existing network, named by its path: this configuration never changes")
+		w.comment("the network or its subnetwork. Cloud Run sends the stacks' traffic")
+		w.comment("into the subnetwork through direct VPC egress.")
+		w.attrs(hkv("network", hclString(networkPath)), hkv("subnetwork", hclString(subnetworkPath)))
+		w.close()
+		w.blank()
+	} else {
+		w.comment("A target without a cluster: its stacks run on Cloud Run, which sends their")
+		w.comment("traffic into this network through direct VPC egress.")
+		renderGKEOwnNetwork(w, f, region)
+	}
+
+	w.open(`output "network"`)
+	w.attrs(hkv("description", hclString("The target's network, for the stacks on Cloud Run and their databases and caches.")))
+	w.open("value =")
+	w.attrs(
+		hkv("network", network),
+		hkv("subnetwork", subnetwork),
+		hkv("region", hclString(region)),
+	)
+	w.close()
+	w.close()
+	w.blank()
+	renderToolVariable(w)
+	return w.String()
+}
+
 // infraGKENodePool is the node pool the configuration creates.
 const infraGKENodePool = "differently"
 
@@ -293,30 +351,7 @@ func infraAKSIdentity(cluster string) string { return cluster + "-cluster" }
 // shared keeps its tags.
 func renderAKS(f infraFile, t infraTarget) string {
 	w := &hclWriter{}
-	renderTerraformBlock(w, "azurerm", "hashicorp/azurerm", infraAzurermProvider, "azurerm")
-
-	w.open(`provider "azurerm"`)
-	if t.Tenant != "" {
-		w.attrs(hkv("subscription_id", hclString(t.Account)), hkv("tenant_id", hclString(t.Tenant)))
-	} else {
-		w.attrs(hkv("subscription_id", hclString(t.Account)))
-	}
-	w.blank()
-	w.comment("Registered once with `az provider register`, before the first apply.")
-	w.attrs(hkv("resource_provider_registrations", hclString("none")))
-	w.blank()
-	w.open("features")
-	w.close()
-	w.close()
-	w.blank()
-
-	w.open("locals")
-	w.comment("The resource group exists before this configuration: its state is there.")
-	w.attrs(hkv("group", hclString(t.ResourceGroup)), hkv("location", hclString(t.Location)))
-	w.blank()
-	w.mapAttr("tags", f.labels())
-	w.close()
-	w.blank()
+	renderAzureProvider(w, f, t)
 
 	networkID, nodesID, endpointsID := "azurerm_virtual_network.network.id", "azurerm_subnet.nodes.id", "azurerm_subnet.endpoints.id"
 	// The cluster's identity may change only what it needs: its own network,
@@ -329,21 +364,16 @@ func renderAKS(f infraFile, t infraTarget) string {
 		w.comment("changes the network or its subnets. Pods and services use overlay ranges")
 		w.comment("outside it.")
 		w.open("locals")
-		w.attrs(hkv("network_id", hclString(vnet)), hkv("nodes_subnet_id", hclString(nodes)), hkv("endpoints_subnet_id", hclString(endpoints)))
+		pairs := []hclPair{hkv("network_id", hclString(vnet)), hkv("nodes_subnet_id", hclString(nodes)), hkv("endpoints_subnet_id", hclString(endpoints))}
+		if mysql := mysqlSubnetID(t.Account, t.ResourceGroup, n); mysql != "" {
+			pairs = append(pairs, hkv("mysql_subnet_id", hclString(mysql)))
+		}
+		w.attrs(pairs...)
 		w.close()
 		w.blank()
 	} else {
 		w.comment("The cluster's own network. Pods and services use overlay ranges outside it.")
-		w.open(`resource "azurerm_virtual_network" "network"`)
-		w.attrs(
-			hkv("name", hclString(f.Cluster.Name)),
-			hkv("location", "local.location"),
-			hkv("resource_group_name", "local.group"),
-			hkv("address_space", `["10.224.0.0/12"]`),
-			hkv("tags", "local.tags"),
-		)
-		w.close()
-		w.blank()
+		renderAzureOwnNetwork(w, f)
 		w.open(`resource "azurerm_subnet" "nodes"`)
 		w.attrs(
 			hkv("name", hclString("nodes")),
@@ -353,37 +383,12 @@ func renderAKS(f infraFile, t infraTarget) string {
 		)
 		w.close()
 		w.blank()
-		w.comment("Private endpoints of a stack's managed database or cache go here.")
-		w.open(`resource "azurerm_subnet" "endpoints"`)
-		w.attrs(
-			hkv("name", hclString("private-endpoints")),
-			hkv("resource_group_name", "local.group"),
-			hkv("virtual_network_name", "azurerm_virtual_network.network.name"),
-			hkv("address_prefixes", `["10.225.0.0/24"]`),
-		)
-		w.close()
-		w.blank()
+		renderAzureEndpointSubnet(w)
 	}
 
 	w.comment("The name a stack's managed MySQL answers to inside this network. A resource")
 	w.comment("group holds one zone of a name, so it belongs to the cluster, not to a stack.")
-	w.open(`resource "azurerm_private_dns_zone" "mysql"`)
-	w.attrs(
-		hkv("name", hclString(infraAKSMySQLZone)),
-		hkv("resource_group_name", "local.group"),
-		hkv("tags", "local.tags"),
-	)
-	w.close()
-	w.blank()
-	w.open(`resource "azurerm_private_dns_zone_virtual_network_link" "mysql"`)
-	w.attrs(
-		hkv("name", hclString(f.Cluster.Name)),
-		hkv("private_dns_zone_id", "azurerm_private_dns_zone.mysql.id"),
-		hkv("virtual_network_id", networkID),
-		hkv("tags", "local.tags"),
-	)
-	w.close()
-	w.blank()
+	renderAzureMySQLZone(w, f, networkID)
 
 	identity := "azurerm_user_assigned_identity.cluster"
 	if t.Network != nil {
@@ -489,11 +494,185 @@ func renderAKS(f infraFile, t infraTarget) string {
 	w.open(`output "network"`)
 	w.attrs(hkv("description", hclString("The cluster's private network, for a database or cache that joins it.")))
 	w.open("value =")
+	outputs := []hclPair{hkv("network_id", networkID), hkv("nodes_subnet_id", nodesID), hkv("private_endpoint_subnet_id", endpointsID)}
+	if mysqlSubnetID(t.Account, t.ResourceGroup, t.Network) != "" {
+		outputs = append(outputs, hkv("mysql_subnet_id", "local.mysql_subnet_id"))
+	}
+	w.attrs(outputs...)
+	w.comment("Private DNS zones already linked to the network, by zone name.")
+	w.open("private_dns_zones =")
+	w.attrs(hkv(`"`+infraAKSMySQLZone+`"`, "azurerm_private_dns_zone.mysql.id"))
+	w.close()
+	w.close()
+	w.close()
+	w.blank()
+	renderToolVariable(w)
+	return w.String()
+}
+
+// renderAzureProvider opens an Azure target's configuration: the tool floor,
+// the provider in the target's subscription, and the resource group,
+// location and tags every resource takes.
+func renderAzureProvider(w *hclWriter, f infraFile, t infraTarget) {
+	renderTerraformBlock(w, "azurerm", "hashicorp/azurerm", infraAzurermProvider, "azurerm")
+
+	w.open(`provider "azurerm"`)
+	if t.Tenant != "" {
+		w.attrs(hkv("subscription_id", hclString(t.Account)), hkv("tenant_id", hclString(t.Tenant)))
+	} else {
+		w.attrs(hkv("subscription_id", hclString(t.Account)))
+	}
+	w.blank()
+	w.comment("Registered once with `az provider register`, before the first apply.")
+	w.attrs(hkv("resource_provider_registrations", hclString("none")))
+	w.blank()
+	w.open("features")
+	w.close()
+	w.close()
+	w.blank()
+
+	w.open("locals")
+	w.comment("The resource group exists before this configuration: its state is there.")
+	w.attrs(hkv("group", hclString(t.ResourceGroup)), hkv("location", hclString(t.Location)))
+	w.blank()
+	w.mapAttr("tags", f.labels())
+	w.close()
+	w.blank()
+}
+
+// renderAzureOwnNetwork writes the virtual network Differently creates in an
+// Azure target, the same with a cluster and without one, so a cluster added
+// later joins it unchanged.
+func renderAzureOwnNetwork(w *hclWriter, f infraFile) {
+	w.open(`resource "azurerm_virtual_network" "network"`)
 	w.attrs(
-		hkv("network_id", networkID),
-		hkv("nodes_subnet_id", nodesID),
-		hkv("private_endpoint_subnet_id", endpointsID),
+		hkv("name", hclString(f.Cluster.Name)),
+		hkv("location", "local.location"),
+		hkv("resource_group_name", "local.group"),
+		hkv("address_space", `["10.224.0.0/12"]`),
+		hkv("tags", "local.tags"),
 	)
+	w.close()
+	w.blank()
+}
+
+// renderAzureEndpointSubnet writes the subnet of Differently's own network
+// that private endpoints go in.
+func renderAzureEndpointSubnet(w *hclWriter) {
+	w.comment("Private endpoints of a stack's managed database or cache go here.")
+	w.open(`resource "azurerm_subnet" "endpoints"`)
+	w.attrs(
+		hkv("name", hclString("private-endpoints")),
+		hkv("resource_group_name", "local.group"),
+		hkv("virtual_network_name", "azurerm_virtual_network.network.name"),
+		hkv("address_prefixes", `["10.225.0.0/24"]`),
+	)
+	w.close()
+	w.blank()
+}
+
+// renderAzureMySQLZone writes the private DNS zone a stack's managed MySQL
+// answers to, linked to the target's network.
+func renderAzureMySQLZone(w *hclWriter, f infraFile, networkID string) {
+	w.open(`resource "azurerm_private_dns_zone" "mysql"`)
+	w.attrs(
+		hkv("name", hclString(infraAKSMySQLZone)),
+		hkv("resource_group_name", "local.group"),
+		hkv("tags", "local.tags"),
+	)
+	w.close()
+	w.blank()
+	w.open(`resource "azurerm_private_dns_zone_virtual_network_link" "mysql"`)
+	w.attrs(
+		hkv("name", hclString(f.Cluster.Name)),
+		hkv("private_dns_zone_id", "azurerm_private_dns_zone.mysql.id"),
+		hkv("virtual_network_id", networkID),
+		hkv("tags", "local.tags"),
+	)
+	w.close()
+	w.blank()
+}
+
+// infraContainerAppsProviders are the resource providers an Azure target
+// without a cluster needs, registered before the first apply.
+var infraContainerAppsProviders = []string{"Microsoft.Network", "Microsoft.App", "Microsoft.Storage"}
+
+// infraContainerAppsSubnet is the range of the subnet Differently's own
+// network gives Container Apps: a /23, which every environment accepts
+// (workload profiles need a /27 at least, consumption-only environments a
+// /23), and outside the ranges a cluster added later takes.
+const infraContainerAppsSubnet = "10.226.0.0/23"
+
+// renderAKSTargetNetwork writes an Azure target without a cluster: its
+// network with a subnet for private endpoints and one delegated to
+// Container Apps (or the IDs of an existing network and its subnets), and
+// the private DNS zone of a stack's managed MySQL, with no cluster or
+// cluster identity.
+func renderAKSTargetNetwork(f infraFile, t infraTarget) string {
+	w := &hclWriter{}
+	renderAzureProvider(w, f, t)
+
+	networkID, endpointsID, appsID := "azurerm_virtual_network.network.id", "azurerm_subnet.endpoints.id", "azurerm_subnet.container_apps.id"
+	if n := t.Network; n != nil {
+		vnet, endpoints, apps := containerAppsNetworkIDs(t.Account, t.ResourceGroup, n)
+		networkID, endpointsID, appsID = "local.network_id", "local.endpoints_subnet_id", "local.container_apps_subnet_id"
+		if apps == "" {
+			// The existing environment is in the network already.
+			appsID = "null"
+		}
+		w.comment("An existing virtual network, named by its ID: this configuration never")
+		w.comment("changes the network or its subnets.")
+		w.open("locals")
+		pairs := []hclPair{hkv("network_id", hclString(vnet)), hkv("endpoints_subnet_id", hclString(endpoints))}
+		if apps != "" {
+			pairs = append(pairs, hkv("container_apps_subnet_id", hclString(apps)))
+		}
+		if mysql := mysqlSubnetID(t.Account, t.ResourceGroup, n); mysql != "" {
+			pairs = append(pairs, hkv("mysql_subnet_id", hclString(mysql)))
+		}
+		w.attrs(pairs...)
+		w.close()
+		w.blank()
+	} else {
+		w.comment("A target without a cluster: its stacks run on Azure Container Apps, in an")
+		w.comment("environment in this network.")
+		renderAzureOwnNetwork(w, f)
+		renderAzureEndpointSubnet(w)
+		w.comment("Container Apps alone may use this subnet, so it holds nothing else.")
+		w.open(`resource "azurerm_subnet" "container_apps"`)
+		w.attrs(
+			hkv("name", hclString("container-apps")),
+			hkv("resource_group_name", "local.group"),
+			hkv("virtual_network_name", "azurerm_virtual_network.network.name"),
+			hkv("address_prefixes", `["`+infraContainerAppsSubnet+`"]`),
+		)
+		w.blank()
+		w.open("delegation")
+		w.attrs(hkv("name", hclString("container-apps")))
+		w.blank()
+		w.open("service_delegation")
+		w.attrs(
+			hkv("name", hclString("Microsoft.App/environments")),
+			hkv("actions", `["Microsoft.Network/virtualNetworks/subnets/join/action"]`),
+		)
+		w.close()
+		w.close()
+		w.close()
+		w.blank()
+	}
+
+	w.comment("The name a stack's managed MySQL answers to inside this network. A resource")
+	w.comment("group holds one zone of a name, so it belongs to the target, not to a stack.")
+	renderAzureMySQLZone(w, f, networkID)
+
+	w.open(`output "network"`)
+	w.attrs(hkv("description", hclString("The target's network, for the stacks on Container Apps and their databases and caches.")))
+	w.open("value =")
+	outputs := []hclPair{hkv("network_id", networkID), hkv("private_endpoint_subnet_id", endpointsID), hkv("container_apps_subnet_id", appsID)}
+	if mysqlSubnetID(t.Account, t.ResourceGroup, t.Network) != "" {
+		outputs = append(outputs, hkv("mysql_subnet_id", "local.mysql_subnet_id"))
+	}
+	w.attrs(outputs...)
 	w.comment("Private DNS zones already linked to the network, by zone name.")
 	w.open("private_dns_zones =")
 	w.attrs(hkv(`"`+infraAKSMySQLZone+`"`, "azurerm_private_dns_zone.mysql.id"))
@@ -747,10 +926,15 @@ in the directory differ from what the file renders, for CI.`,
 					return err
 				}
 			}
+			f, placed, err := renderPlacement(cmd.Context(), f, target)
+			if err != nil {
+				return err
+			}
 			files, notes, err := renderInfra(f, source, target)
 			if err != nil {
 				return err
 			}
+			notes = append(placed, notes...)
 			out := cmd.OutOrStdout()
 			for _, n := range notes {
 				fmt.Fprintln(cmd.ErrOrStderr(), n)
@@ -812,7 +996,9 @@ func planInfraFiles(ctx context.Context, f infraFile, base infraPlan, opts infra
 		}
 		if p.Problem == "" {
 			// The tool's plan says whether anything changes, not diff's reading.
-			planTerraformTarget(ctx, f, targets[p.Target], &p, base.Targets[i].Actions, opts)
+			t := targets[p.Target]
+			t.clusterless = p.clusterless
+			planTerraformTarget(ctx, f, t, &p, base.Targets[i].Actions, opts)
 		}
 		out.Targets = append(out.Targets, p)
 	}

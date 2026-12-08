@@ -145,6 +145,9 @@ func readNeeds(ctx context.Context, m *manifest.Manifest, file, name, version st
 			Installation: m.Installation, Stack: name, StackVersion: version, Profile: dep.Profile,
 			Target: needs.Target{Name: target.Name, Cloud: target.Cloud, Account: target.Account, Location: target.Location, CLIProfile: target.Profile, ResourceGroup: target.ResourceGroup, Tenant: target.Tenant},
 			Needs:  map[string]needs.Need{},
+			// A Container Apps runner's job holds the vaults' role by its
+			// approval and may assign none.
+			SecretsRoleHeld: stackApplierHoldsSecretsRole,
 		},
 		words:       map[string]string{},
 		applied:     appliedNeedsFile(file, s.Target, name),

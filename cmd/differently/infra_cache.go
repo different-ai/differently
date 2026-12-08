@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -38,6 +39,11 @@ func loadInfra(path string, warn io.Writer) (infraFile, string, error) {
 			return infraFile{}, "", err
 		}
 		f, err := infraFromManifest(m)
+		// The rules say which targets need a cluster; they read the stacks
+		// and, when a container service is built, their charts.
+		f.clusterNeed = func(ctx context.Context, t infraTarget) (bool, string) {
+			return targetClusterNeed(ctx, m, path, t)
+		}
 		return f, manifest.FileName, err
 	}
 	if filepath.Base(manifest.RootFile(path)) == manifest.FileName {

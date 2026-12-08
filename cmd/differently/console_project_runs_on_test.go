@@ -48,3 +48,14 @@ func TestRunsOnRefused(t *testing.T) {
 		t.Errorf("cluster refused: %+v", ok)
 	}
 }
+
+// A platform the rules chose and this build cannot deploy gives the rule's
+// reason, never "the setup file asks for".
+func TestRunsOnRefusedByRule(t *testing.T) {
+	s := platform.Stack{Target: "prod", Cloud: "aws"}
+	none := func(platform.Name) bool { return false }
+	r := runsOnOf(platform.Choice{Platform: platform.Cluster, Rule: 3, Why: "rule 3: this stack can only run on Kubernetes: a DaemonSet"}, s, none)
+	if !r.Refused || strings.Contains(r.Why, "setup file asks") || !strings.HasPrefix(r.Why, "This stack can only run on Kubernetes: a DaemonSet.") || !strings.Contains(r.Why, "Write runsOn") {
+		t.Errorf("rule 3 refusal: %+v", r)
+	}
+}

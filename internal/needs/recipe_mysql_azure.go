@@ -165,6 +165,46 @@ func azureVaultName(req Request, name string) string {
 // azureDays is Azure's numbering of the days of the week.
 var azureDays = map[string]string{"sun": "0", "mon": "1", "tue": "2", "wed": "3", "thu": "4", "fri": "5", "sat": "6"}
 
+// renderAzureVaultSecret writes the password into the need's vault. Whoever
+// applies is given Key Vault Secrets Officer on the vault first, and the
+// secret waits for that to take effect, unless the request says the applier
+// holds that role already: a bootstrap's runner, whose approval gives it the
+// role on the target's resource group and no right to assign any role, so
+// the files give it none.
+func renderAzureVaultSecret(w *hcl, c renderContext) {
+	if !c.req.SecretsRoleHeld {
+		w.open(fmt.Sprintf("resource \"azurerm_role_assignment\" %q", c.role))
+		w.attr("scope", expr("azurerm_key_vault."+c.role+".id"))
+		w.attr("role_definition_name", "Key Vault Secrets Officer")
+		w.attr("principal_id", expr("data.azurerm_client_config."+c.role+".object_id"))
+		w.close()
+		w.blank()
+		w.open(fmt.Sprintf("resource \"azurerm_key_vault_secret\" %q", c.role))
+		w.attr("name", "password")
+		w.attr("key_vault_id", expr("azurerm_key_vault."+c.role+".id"))
+		w.attr("value_wo", expr("ephemeral.random_password."+c.role+".result"))
+		w.attr("value_wo_version", 1)
+		w.attr("depends_on", []expr{expr("time_sleep." + c.role)})
+		w.close()
+		w.blank()
+		w.comment("A new role assignment takes a while to take effect; writing the secret at once is refused.")
+		w.open(fmt.Sprintf("resource \"time_sleep\" %q", c.role))
+		w.attr("create_duration", "120s")
+		w.attr("depends_on", []expr{expr("azurerm_role_assignment." + c.role)})
+		w.close()
+		w.blank()
+		return
+	}
+	w.comment("Whoever applies holds Key Vault Secrets Officer on the resource group already (a bootstrap's runner, by its approval).")
+	w.open(fmt.Sprintf("resource \"azurerm_key_vault_secret\" %q", c.role))
+	w.attr("name", "password")
+	w.attr("key_vault_id", expr("azurerm_key_vault."+c.role+".id"))
+	w.attr("value_wo", expr("ephemeral.random_password."+c.role+".result"))
+	w.attr("value_wo_version", 1)
+	w.close()
+	w.blank()
+}
+
 func renderMySQLAzure(w *hcl, c renderContext) {
 	v := values(c.need.Values)
 	database := c.req.Needs[c.role].Database
@@ -200,26 +240,7 @@ func renderMySQLAzure(w *hcl, c renderContext) {
 	w.attr("tags", labels(c.req))
 	w.close()
 	w.blank()
-	w.open(fmt.Sprintf("resource \"azurerm_role_assignment\" %q", c.role))
-	w.attr("scope", expr("azurerm_key_vault."+c.role+".id"))
-	w.attr("role_definition_name", "Key Vault Secrets Officer")
-	w.attr("principal_id", expr("data.azurerm_client_config."+c.role+".object_id"))
-	w.close()
-	w.blank()
-	w.open(fmt.Sprintf("resource \"azurerm_key_vault_secret\" %q", c.role))
-	w.attr("name", "password")
-	w.attr("key_vault_id", expr("azurerm_key_vault."+c.role+".id"))
-	w.attr("value_wo", expr("ephemeral.random_password."+c.role+".result"))
-	w.attr("value_wo_version", 1)
-	w.attr("depends_on", []expr{expr("time_sleep." + c.role)})
-	w.close()
-	w.blank()
-	w.comment("A new role assignment takes a while to take effect; writing the secret at once is refused.")
-	w.open(fmt.Sprintf("resource \"time_sleep\" %q", c.role))
-	w.attr("create_duration", "120s")
-	w.attr("depends_on", []expr{expr("azurerm_role_assignment." + c.role)})
-	w.close()
-	w.blank()
+	renderAzureVaultSecret(w, c)
 
 	server := azureServerName(c.req, c.name)
 	delegated := c.req.Network.DelegatedSubnets[azureMySQLDelegation]

@@ -171,6 +171,13 @@ export function stacksEditor(box, hooks = {}) {
     return `<ul>${list.map((i) => `<li>${esc(i.what)}${i.billed ? ` <span class="tag">billed while it exists</span>` : ""}${i.detail ? `<div class="tag">${esc(i.detail)}</div>` : ""}</li>`).join("")}</ul>`;
   }
 
+  // Each image the stack runs and the digest diff resolved it to: what is
+  // deployed, never the tag alone.
+  function images(list) {
+    const short = (d) => d ? d.replace(/^sha256:/, "").slice(0, 12) : "";
+    return `<ul class="stack-images">${list.map((i) => `<li><code>${esc(i.image)}</code> → <code title="${esc(i.digest)}">${esc(short(i.digest))}</code>${i.pinned ? ` <span class="tag">pinned by the chart</span>` : ""}${i.platform ? ` <span class="tag">${esc(i.platform)}</span>` : ""}${(i.where || []).length ? `<div class="tag">${esc(i.where.join(", "))}</div>` : ""}</li>`).join("")}</ul>`;
+  }
+
   function review(s, u) {
     const p = u.plan;
     if (!p) return "";
@@ -181,11 +188,13 @@ export function stacksEditor(box, hooks = {}) {
     const stale = u.planFor !== s.digest;
     const own = p.sample ? "The sample engine's own output" : "What differently diff prints for this stack";
     return `<section class="stack-review" aria-label="Review of ${esc(s.name)}"><h3>Review</h3>
+      ${p.runsOn ? `<p class="tag">${esc(p.runsOn)}</p>` : ""}
       ${refused ? `<div class="notice stack-refused"><strong>This cannot be applied yet.</strong><ul>${p.refusals.map((r) => `<li>${esc(r.problem)} <span class="stack-fix">${esc(r.fix)}</span></li>`).join("")}</ul></div>` : ""}
       ${nothing ? `<p>Nothing to do: the stack is already as the setup file says.</p>` : ""}
       ${part(`What a first install does${billed ? `, ${billed} billed` : ""}`, p.new, items(p.new))}
       ${part("What changes", p.changes, items(p.changes))}
       ${part("What restarts", p.restarts, items(p.restarts))}
+      ${part("Images it deploys, by digest", p.images || [], images(p.images || []))}
       ${part("What cannot be undone", p.irreversible, `<ul class="stack-forever">${p.irreversible.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`)}
       <details class="stack-more" ${p.sample ? "" : "open"}><summary>${own}</summary><pre>${esc(p.raw || (nothing ? "It prints nothing for this stack: there is nothing to change." : "It printed nothing."))}</pre></details>
       ${stale ? `<p class="warn">The setup file changed since this review. Review again.</p>` : ""}

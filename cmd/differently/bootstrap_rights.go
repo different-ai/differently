@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/different-ai/differently/internal/platform"
 	"github.com/different-ai/differently/internal/rights"
 	"github.com/different-ai/differently/internal/version"
 )
@@ -36,22 +37,29 @@ const bootstrapRightsFile = "deploy/bootstrap/rights.json"
 // Scopes the declared sets name, which each cloud's template resolves.
 const (
 	// scopeResourceGroup is the target's resource group (Azure).
-	scopeResourceGroup = "resourceGroup"
+	scopeResourceGroup = rights.ResourceGroup
 	// scopeStateAccount is the target's state storage account (Azure).
 	scopeStateAccount = "stateAccount"
 	// scopeSubscription is the target's subscription (Azure).
 	scopeSubscription = "subscription"
 )
 
-// Kinds of target a runner deploys.
+// Kinds of target a runner deploys, named for where the target's work runs
+// (internal/platform). Each kind has its own declared rights, template,
+// identity and record, so a target that changes kind is approved again.
 const (
 	// runnerCluster is a target with a cluster: the runner runs
 	// differently cloud apply.
-	runnerCluster = "cluster"
+	runnerCluster = string(platform.Cluster)
+	// runnerContainerApps is an Azure target with no cluster, whose stacks
+	// run on Container Apps: the runner is a Container Apps job that runs
+	// differently cloud apply for the target's network and state, then
+	// differently apply for its stacks.
+	runnerContainerApps = string(platform.ContainerApps)
 )
 
-// runnerKind is what the runner deploys on target t.
-func runnerKind(t infraTarget) string { return runnerCluster }
+// runnerKinds are every kind, in the order the declarations list them.
+var runnerKinds = []string{runnerCluster, runnerContainerApps}
 
 // runnerRights is what this release's runner needs on a cloud for a kind
 // of target, nil when there is no runner there.
@@ -69,6 +77,20 @@ func runnerRights(cloud, kind string) *rights.Set {
 			{Scope: scopeSubscription, Actions: azureRegisterActions(),
 				Why: "registers the resource providers the cluster needs"},
 		}
+	case "azure/" + runnerContainerApps:
+		// No role that assigns roles, and no Contributor: the resource
+		// providers the stacks and their needs use, in the target's resource
+		// group, and the data roles the needs' state and passwords take.
+		grants = []rights.Grant{
+			{Scope: scopeResourceGroup, Actions: azureContainerAppsActions(),
+				Why: "creates the stacks' Container Apps, their identities and logs, and what the needs' recipes create, in the target's resource group"},
+			{Scope: scopeResourceGroup, Role: "Key Vault Secrets Officer",
+				Why: "writes the passwords the needs' recipes generate into the Key Vaults they create there"},
+			{Scope: scopeStateAccount, Role: "Storage Blob Data Contributor",
+				Why: "keeps cloud apply's state and the needs' state"},
+			{Scope: scopeSubscription, Actions: azureProviderActions(azureContainerAppsProviders()),
+				Why: "registers the resource providers the stacks and their needs use"},
+		}
 	default:
 		return nil
 	}
@@ -76,11 +98,12 @@ func runnerRights(cloud, kind string) *rights.Set {
 	return &s
 }
 
-// runnerRightsFor is what this release's runner needs on target t.
-func runnerRightsFor(t infraTarget) (rights.Set, error) {
-	s := runnerRights(t.Cloud, runnerKind(t))
+// runnerRightsFor is what this release's runner needs on target t, for a
+// kind of target.
+func runnerRightsFor(t infraTarget, kind string) (rights.Set, error) {
+	s := runnerRights(t.Cloud, kind)
 	if s == nil {
-		return rights.Set{}, fmt.Errorf("target %s is on %s, where this release has no bootstrap runner", t.Name, t.Cloud)
+		return rights.Set{}, fmt.Errorf("target %s is on %s, where this release has no bootstrap runner for a target of kind %s", t.Name, t.Cloud, kind)
 	}
 	out := *s
 	out.Release = "v" + strings.TrimPrefix(version.Version, "v")
@@ -92,7 +115,7 @@ func runnerRightsFor(t infraTarget) (rights.Set, error) {
 func bootstrapRightsDocument() []byte {
 	doc := map[string]map[string]map[string]rights.Set{rights.Runner: {}}
 	for _, cloud := range []string{"aws", "azure", "gcp"} {
-		for _, kind := range []string{runnerCluster} {
+		for _, kind := range runnerKinds {
 			if s := runnerRights(cloud, kind); s != nil {
 				if doc[rights.Runner][cloud] == nil {
 					doc[rights.Runner][cloud] = map[string]rights.Set{}
@@ -172,29 +195,41 @@ type approvalForm interface {
 
 var approvalForms = map[string]approvalForm{"azure": azureApprovalForm{}}
 
-// azureApprovalForm: an approval is a deployment of the template, which
-// records the rights it granted as the outputs of its nested state
-// deployment, differently-<target>-state in the target's resource group.
+// azureApprovalForm: an approval is a deployment of the kind's template,
+// which records the rights it granted as the outputs of its nested state
+// deployment in the target's resource group: differently-<target>-state
+// for a cluster, differently-<target>-apps-state on Container Apps.
 type azureApprovalForm struct{}
 
-// azureBootstrapDeployment is the name of one of the template's nested
-// deployments, as the template names it (take(name, 40)).
-func azureBootstrapDeployment(target, step string) string {
-	if len(target) > 40 {
-		target = target[:40]
+// azureBootstrapDeployment is the name of one of a kind's nested
+// deployments, as its template names them, at most 64 characters.
+func azureBootstrapDeployment(target, kind, step string) string {
+	take, infix := azureDeploymentNaming(kind)
+	if len(target) > take {
+		target = target[:take]
 	}
-	return "differently-" + target + "-" + step
+	return "differently-" + target + "-" + infix + step
+}
+
+// azureDeploymentNaming is how many characters of the target's name a
+// kind's deployment names keep, and what follows them.
+func azureDeploymentNaming(kind string) (take int, infix string) {
+	if kind == runnerContainerApps {
+		return 35, "apps-"
+	}
+	return 40, ""
 }
 
 func (azureApprovalForm) approved(ctx context.Context, s bootstrapSetup) (rights.Set, error) {
 	t := s.File.Targets[0]
+	record := azureBootstrapDeployment(t.Name, s.Kind, "state")
 	out, err := toolRun(ctx, "az", "deployment", "group", "show", "--subscription", t.Account, "--resource-group", t.ResourceGroup,
-		"--name", azureBootstrapDeployment(t.Name, "state"), "--query", "properties.outputs.rights.value", "--output", "json")
+		"--name", record, "--query", "properties.outputs.rights.value", "--output", "json")
 	if err != nil {
 		if strings.Contains(err.Error(), "DeploymentNotFound") || strings.Contains(err.Error(), "could not be found") {
 			return rights.Set{}, nil
 		}
-		return rights.Set{}, fmt.Errorf("could not read what the approval of target %s gave the runner (deployment %s): %w", t.Name, azureBootstrapDeployment(t.Name, "state"), err)
+		return rights.Set{}, fmt.Errorf("could not read what the approval of target %s gave the runner (deployment %s): %w", t.Name, record, err)
 	}
 	raw := strings.TrimSpace(out)
 	if raw == "" || raw == "null" {
@@ -207,7 +242,7 @@ func (azureApprovalForm) request(s bootstrapSetup, missing []string) *bootstrapA
 	t := s.File.Targets[0]
 	return &bootstrapApproval{
 		Target: t.Name, Cloud: t.Cloud, Release: s.Release, Missing: missing,
-		Link: azureBootstrapLink(t.Tenant, s.Release), Setup: s.encode(),
+		Link: azureBootstrapLink(t.Tenant, s.Release, s.Kind), Setup: s.encode(),
 		Steps: []string{
 			"Sign in: open the link as someone who may assign roles in subscription " + t.Account + ". It opens the template of " + s.Release + ", which grants the rights above.",
 			"Review: choose subscription " + t.Account + " and region " + t.Location + ", paste the same setup into Setup, and read the role assignments.",
@@ -235,6 +270,9 @@ func readBootstrapSetup(b []byte) (bootstrapSetup, error) {
 	if len(s.File.Targets) != 1 {
 		return bootstrapSetup{}, fmt.Errorf("the setup holds %d targets, and a bootstrap carries one", len(s.File.Targets))
 	}
+	if err := s.checkWork(); err != nil {
+		return bootstrapSetup{}, err
+	}
 	return s, nil
 }
 
@@ -244,7 +282,7 @@ func readBootstrapSetup(b []byte) (bootstrapSetup, error) {
 // approval gives that this release no longer uses are notes.
 func checkRunnerRights(ctx context.Context, s bootstrapSetup) (notes []string, err error) {
 	t := s.File.Targets[0]
-	needed, err := runnerRightsFor(t)
+	needed, err := runnerRightsFor(t, s.Kind)
 	if err != nil {
 		return nil, err
 	}
@@ -294,7 +332,8 @@ func runnerCloudApply(cmd *cobra.Command, file, target string) error {
 // bootstrapRunCmd is what a bootstrap's runner runs inside the cloud
 // account, as the runner's identity.
 func bootstrapRunCmd() *cobra.Command {
-	var setupFile string
+	var setupFile, job string
+	var inJob bool
 	cmd := &cobra.Command{
 		Use:   "run",
 		Short: "What a bootstrap's runner runs in the cloud account: check its approval, then deploy the target",
@@ -308,8 +347,16 @@ approval link for a person, the template of this release with the same
 setup. The runner never widens its own rights. Otherwise it runs
 differently cloud apply --yes for the setup's one target.
 
+A target with no cluster, whose stacks run on Container Apps, has a
+Container Apps job as its runner. The deployment script runs this with
+--job JOB: it checks the approval, starts the job and waits for it. The
+job runs this with --in-job: it checks the approval again, runs
+differently cloud apply for the target's network and state, then
+differently apply for the stacks the setup carries.
+
 On Azure the approval's record is the outputs of the deployment
-differently-<target>-state in the target's resource group.`,
+differently-<target>-state (differently-<target>-apps-state on Container
+Apps) in the target's resource group.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			b, err := os.ReadFile(setupFile)
@@ -324,12 +371,24 @@ differently-<target>-state in the target's resource group.`,
 				return fmt.Errorf("this is Differently %s, and the setup names %s; the runner runs the release the setup names", own, s.Release)
 			}
 			t := s.File.Targets[0]
+			switch {
+			case s.Kind == runnerCluster && (job != "" || inJob):
+				return fmt.Errorf("target %s gets a cluster, and its runner is the deployment script: it has no job", t.Name)
+			case s.Kind == runnerContainerApps && (job == "") == !inJob:
+				return fmt.Errorf("target %s runs its stacks on Container Apps: its runner runs this with --job JOB (the deployment script, which starts the job) or with --in-job (the job)", t.Name)
+			}
 			notes, err := checkRunnerRights(cmd.Context(), s)
 			if err != nil {
 				return err
 			}
 			for _, n := range notes {
 				fmt.Fprintln(cmd.ErrOrStderr(), n)
+			}
+			switch {
+			case job != "":
+				return runnerStartJob(cmd, s, job)
+			case inJob:
+				return runnerInJob(cmd, s, filepath.Dir(setupFile))
 			}
 			file := filepath.Join(filepath.Dir(setupFile), "infrastructure.yaml")
 			raw, err := json.Marshal(s.File)
@@ -343,6 +402,8 @@ differently-<target>-state in the target's resource group.`,
 		},
 	}
 	cmd.Flags().StringVar(&setupFile, "setup", "", "the setup the approval carries, in a file")
+	cmd.Flags().StringVar(&job, "job", "", "on Container Apps: start this job, the runner, and wait for it (its resource ID)")
+	cmd.Flags().BoolVar(&inJob, "in-job", false, "on Container Apps: this is the runner's job; deploy the target and its stacks")
 	_ = cmd.MarkFlagRequired("setup")
 	return cmd
 }

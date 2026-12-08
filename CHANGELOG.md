@@ -8,6 +8,12 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- The console's stack review, on a project's Configuration tab and the
+  setup-file page, lists each image the stack deploys with the digest diff
+  resolved it to, and says where the stack runs. Practice mode gives a
+  simulated image a stable made-up digest and reaches no registry. When a
+  platform the rules chose cannot be deployed yet, the project page gives
+  the rule's own reason instead of blaming the setup file.
 - Where a project runs, in the local console. Under the project's name a
   line says what runs its stack (its Kubernetes cluster, or the cloud's
   container service) and why, in plain words, from the same rules
@@ -52,6 +58,26 @@ All notable changes are recorded here. The format follows
   `iam.serviceAccounts.actAs` or the identity's assign action. The cluster
   is unchanged. Tested against fakes and with `validate`; no platform
   attaches it yet ([the stack identity](docs/stacks/platforms.md#the-stack-identity)).
+- A bootstrap for a target without a cluster. An Azure target that gets no
+  cluster, whose stacks run on Container Apps, has its own Deploy to Azure
+  template (`deploy/bootstrap/azure-container-apps.json`): the setup also
+  carries the target's stacks, and the runner is a Container Apps job that
+  runs `differently cloud apply` for the target's network and state, then
+  `differently apply` for the stacks. Its identity,
+  `differently-<target>-runner`, is apart from every stack's and may assign
+  no role: a custom role in the target's resource group with the resource
+  providers of Container Apps and of every Azure recipe and the locks a
+  protected need's recipe adds (read and write, never delete), Key Vault
+  Secrets Officer there, and the state account's blob role, declared in
+  `deploy/bootstrap/rights.json` like the cluster runner's. The Azure
+  database recipes give it no role on their vaults
+  (`needs.Request.SecretsRoleHeld`). A stack is carried only when the
+  runner needs nothing beside its entry (an `oci://` chart with a version;
+  no files, secrets, registry credentials, updates or egress). Dormant
+  until targets without a cluster and the Container Apps platform merge:
+  every target gets a cluster in this build. Tested against fakes; not
+  deployed, and no ARM validator ran
+  ([design](docs/architecture/install-from-a-browser.md#a-target-without-a-cluster)).
 - Re-approval when rights grow. Each release declares what a bootstrap's
   runner and a stack's updater may do on a cloud, as data
   (`deploy/bootstrap/rights.json`, and each recipe's grants for the
@@ -140,6 +166,21 @@ All notable changes are recorded here. The format follows
   through EKS Pod Identity or Workload Identity Federation for GKE, so the
   application may use the cloud's own SDK instead of the key. It is
   optional, and `chart check` asks that some pod run as it.
+- A target without a cluster ([guide](docs/guides/infrastructure-file.md#a-target-without-a-cluster)).
+  A target gets a cluster only when something needs one: OpenSandbox, a
+  stack that runs on the cluster, a cloud whose container service is not
+  built (every cloud today), or a cluster it already has, which the cloud
+  says with one read-only call and which keeps its stacks on it unless their
+  `runsOn` says otherwise. Otherwise `differently cloud apply` gives the
+  target its state bucket and network, Differently's own or the customer's,
+  and no cluster; `cloud diff` says which a target gets and why. Apply never
+  removes a cluster: it keeps one no rule needs and refuses a plan that
+  would remove one. A network's fields follow: a cluster's own fields are
+  refused without one, and Azure gains `containerAppsSubnet` and
+  `mysqlSubnet`. A target may name existing pieces under `existing` (an ECS
+  cluster, an HTTPS listener and its rule priorities, a Container Apps
+  environment), which diff reads back before anything is created and
+  Differently never changes.
 
 ### Changed
 

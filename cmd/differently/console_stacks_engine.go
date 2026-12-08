@@ -209,7 +209,13 @@ type consoleStackPlan struct {
 	Changes      []consoleStackItem    `json:"changes"`
 	Restarts     []consoleStackItem    `json:"restarts"`
 	Irreversible []string              `json:"irreversible"`
-	Steps        []consoleStackStep    `json:"steps"`
+	// Images are what the stack deploys, each by the digest diff resolved.
+	Images []stackImage `json:"images"`
+	// Downtime is why applying stops the stack serving, from diff.
+	Downtime []downtimeReason `json:"downtime"`
+	// RunsOn is where diff says the stack runs.
+	RunsOn string             `json:"runsOn,omitempty"`
+	Steps  []consoleStackStep `json:"steps"`
 	// Raw is what `differently diff` prints for this stack.
 	Raw string `json:"raw"`
 	// Command is the command that applies the same plan from a terminal.

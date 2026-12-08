@@ -182,37 +182,72 @@ Each stack's platform resources come from a recipe that `differently apply`
 plans and applies.
 
 This does not change the recommendation. The bootstrap, the release check
-and the state stay as they are. Three things differ.
+and the state stay as they are. Three things differ. Azure's is built
+(below); AWS and Google Cloud are designed.
 
 - **The runner runs `differently apply` too.** On a target without a
   cluster, nothing a person can use exists until the stacks' recipes have
   run. So after `cloud apply`, the runner runs `differently apply` for that
-  target's stacks, which the setup then carries as well. That is the second
-  phase (decision 4): a target without a cluster cannot use a bootstrap
-  until it is built.
-- **The runner identity gets the platform's rights instead of the
-  cluster's.** It is still limited to the installation: resources named
-  after it or tagged `differently-installation`, and on Azure only in the
-  target's resource group.
+  target's stacks, which the setup carries as well. A setup carries a
+  stack only when everything it needs is in its entry: a chart at an
+  `oci://` address with a version, needs that Differently creates, and no
+  files, secrets, registry credentials, updates or egress rules, which the
+  runner in the cloud could not read. `differently cloud bootstrap` refuses
+  any other stack before it writes a link.
+- **The runner is a separate identity with the platform's rights.** It is
+  still limited to the installation, and on Azure to the target's resource
+  group. It is a deploy-time identity, apart from the identity each stack
+  runs as.
 
   | | Creates | May grant |
   |---|---|---|
-  | AWS | ECS clusters, services and task definitions; a load balancer; ACM certificates; Secrets Manager secrets; EventBridge Scheduler schedules; EFS file systems | `iam:PassRole` only on the task roles it creates, each under the permissions boundary the bootstrap makes |
-  | Google Cloud | Cloud Run services and jobs; Cloud Scheduler jobs; an external load balancer with a Google-managed certificate; Secret Manager secrets; an Artifact Registry remote repository | Only the roles the recipe gives a stack's service account (reading its own secrets and repository), named in the IAM condition |
-  | Azure | A Container Apps environment, apps and jobs, and a Key Vault, in the target's resource group (Contributor there already covers them) | Key Vault Secrets User to the apps' identities, added to the assign-only condition. The runner itself gets Key Vault Secrets Officer in the resource group, because it writes each secret through the Azure CLI |
+  | AWS (designed) | ECS clusters, services and task definitions; a load balancer; ACM certificates; Secrets Manager secrets; EventBridge Scheduler schedules; EFS file systems | `iam:PassRole` only on the task roles it creates, each under the permissions boundary the bootstrap makes |
+  | Google Cloud (designed) | Cloud Run services and jobs; Cloud Scheduler jobs; an external load balancer with a Google-managed certificate; Secret Manager secrets; an Artifact Registry remote repository | Only the roles the recipe gives a stack's service account (reading its own secrets and repository), named in the IAM condition |
+  | Azure (built) | Whatever the resource providers of Container Apps, Log Analytics and every Azure recipe hold (`Microsoft.App/*`, `Microsoft.KeyVault/*`, `Microsoft.DBforMySQL/*` and the rest), user-assigned identities without federated credentials, in the target's resource group, through a custom role; the CanNotDelete lock a protected need's recipe adds (it may read and write locks, never delete one); Key Vault Secrets Officer there, to write the passwords the recipes generate | Nothing: no role assignment at all, so not to itself either |
 
-- **The template keeps its parameters.** The setup carries the target as
-  `differently.yaml` describes it, with a cluster or without one. So the
-  link and its one pasted value stay the same. The template picks the
-  identity's rights from the setup: an ARM `condition` on Azure, a
-  CloudFormation `Condition` on AWS, the Cloud Shell command's flags on
-  Google Cloud. Today the Azure template names the runner identity and its
-  outputs after the cluster; without a cluster, it would name them after
-  the target.
+  The Azure set is derived from the recipes' own lists of resource
+  providers, so a release whose recipe uses a new provider declares more
+  and asks for a [new approval](#when-a-release-needs-more-rights). The
+  database recipes, which give whoever applies Key Vault Secrets Officer on
+  their vault, give the runner none: it holds the role by its approval. A
+  stack that needs a role given to its own identity on Container Apps (Key
+  Vault Secrets User, say) is a grant with `assigns` added to the
+  declaration, which the template conditions as it does the cluster's
+  Network Contributor, never to the runner itself.
+- **Each kind has its own template.** The setup carries the target's kind,
+  `cluster` or `container-apps`, decided by `differently cloud bootstrap`
+  from `differently.yaml`. A target without a cluster has its own link
+  (`deploy/bootstrap/azure-container-apps.json`), its own runner identity
+  `differently-<target>-runner` and its own record
+  (`differently-<target>-apps-state`), so a target that changes kind is
+  approved again, and the identity that holds the cluster's assign-only
+  role never runs a target that should not have it. The design first had
+  one template choosing the rights with an ARM `condition`; that would
+  leave the old kind's rights on the one identity.
 
-The first slice is cluster-only. Every target in `differently.yaml` has a
-cluster today, and the Azure template's runner identity holds only the
-cluster's rights.
+On Azure the runner is a Container Apps job beside a Log Analytics
+workspace that keeps its log. The template's deployment script checks the
+approval as on a cluster, then starts the job and waits for it; the job
+checks the approval again, runs `cloud apply` for the target's network and
+state, then `differently apply` for the stacks. The job's environment can
+later run the same release on a schedule, which is where updates of stacks
+without a cluster belong (not built).
+
+Until [targets without a cluster](../stacks/platforms.md) and the Container
+Apps platform are merged, every target gets a cluster and
+`differently cloud bootstrap` makes the cluster's link; the Container Apps
+runner, its template and its tests are in place for them. Its limits: the
+runner may attach any user-assigned identity in the resource group to what
+it deploys, so an identity with more rights does not belong in a target's
+resource group; it reaches the target's network only in the target's own
+resource group, so `differently cloud bootstrap` refuses a target whose
+`network` names another one, with the two rights joining it needs there
+(`virtualNetworks/join/action`, and `subnets/join/action` on the endpoint
+subnet), for a person to deploy it with the CLI instead; and its right to write locks, which the recipes use only for
+their own CanNotDelete locks, would also let a compromised runner turn a
+person's ReadOnly lock in the resource group into CanNotDelete. It can
+never delete a lock, so a protected database or cache stays protected
+from it.
 
 ## First slice: Azure
 
@@ -235,8 +270,12 @@ the template at `deploy/bootstrap/azure.json` (generated from the declared
 rights, checked by tests: its parameter, the identity's scope, no Owner or
 administrator role, nothing the runner may give itself), the
 [re-approval](#when-a-release-needs-more-rights) when a release needs more,
-and the wizard's **Create from the Azure portal** step. Nothing has been
-created in a real Azure subscription. What only a live approval can prove:
+the wizard's **Create from the Azure portal** step, and the
+[Container Apps runner](#a-target-without-a-cluster) of a target without a
+cluster, with its template at `deploy/bootstrap/azure-container-apps.json`
+(an identity that may assign no role, the job, the deployment script that
+starts it, all checked by tests against fakes). Nothing has been created in
+a real Azure subscription, and no ARM validator ran on either template. What only a live approval can prove:
 that Azure accepts the `PrincipalId ... GuidNotEquals` clause in the
 assign-only condition (consistent with Microsoft's documented condition
 format, though no documented example uses it), and that deploying a newer
@@ -253,6 +292,7 @@ template updates the condition of an existing role assignment in place.
    the Differently server, so the result is an API address and a key, and
    no CLI is needed at all. It also deploys the stacks of a
    [target without a cluster](#a-target-without-a-cluster), which needs
-   this phase.
+   this phase: that part is built for Azure, against fakes; the server is
+   not.
 5. A live approval in a test subscription, which bills two AKS nodes while
    it runs.

@@ -114,7 +114,9 @@ type Ingress struct {
 	Email string `json:"email,omitempty"`
 }
 
-// Target is a cloud account and location a cluster is created in.
+// Target is a cloud account and location: a cluster is created in it when
+// a stack or the runtime needs one, and otherwise the network the cloud's
+// container service runs the stacks in.
 type Target struct {
 	Name          string `json:"name,omitempty"`
 	Cloud         string `json:"cloud"`
@@ -127,9 +129,13 @@ type Target struct {
 	Profile string `json:"profile,omitempty"`
 	// Tenant is the Entra tenant (azure targets).
 	Tenant string `json:"tenant,omitempty"`
-	// Network is an existing network the cluster joins; without it,
-	// `differently cloud apply` creates the cluster's own (network.go).
+	// Network is an existing network the cluster or the stacks join;
+	// without it, `differently cloud apply` creates the target's own
+	// (network.go).
 	Network *Network `json:"network,omitempty"`
+	// Existing names pieces of the cloud the stacks on its container
+	// service join, beyond the network (existing.go).
+	Existing *Existing `json:"existing,omitempty"`
 }
 
 // Template names each pool's own image. A field left out is not managed.

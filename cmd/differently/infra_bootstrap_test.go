@@ -30,21 +30,24 @@ const azureBootstrapCommitted = "../../" + bootstrapAzureFile
 const exampleSum = "1111111111111111111111111111111111111111111111111111111111111111"
 
 func TestAzureBootstrapTemplateIsCommitted(t *testing.T) {
-	want := azureBootstrapTemplate()
-	if os.Getenv("DIFFERENTLY_UPDATE_GOLDEN") != "" {
-		if err := os.WriteFile(azureBootstrapCommitted, want, 0o644); err != nil {
+	for _, kind := range runnerKinds {
+		committed := "../../" + bootstrapAzureTemplateFile(kind)
+		want := azureBootstrapTemplate(kind)
+		if os.Getenv("DIFFERENTLY_UPDATE_GOLDEN") != "" {
+			if err := os.WriteFile(committed, want, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := os.ReadFile(committed)
+		if err != nil {
 			t.Fatal(err)
 		}
-	}
-	got, err := os.ReadFile(azureBootstrapCommitted)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(got, want) {
-		t.Fatalf("%s is out of date (rerun with DIFFERENTLY_UPDATE_GOLDEN=1)", bootstrapAzureFile)
-	}
-	if !bytes.Equal(azureBootstrapTemplate(), want) {
-		t.Fatal("the template is not deterministic")
+		if !bytes.Equal(got, want) {
+			t.Fatalf("%s is out of date (rerun with DIFFERENTLY_UPDATE_GOLDEN=1)", bootstrapAzureTemplateFile(kind))
+		}
+		if !bytes.Equal(azureBootstrapTemplate(kind), want) {
+			t.Fatal("the template is not deterministic")
+		}
 	}
 }
 
@@ -62,10 +65,14 @@ func armWalk(t *testing.T, template map[string]any, holder map[string]any, visit
 	}
 }
 
-func readAzureTemplate(t *testing.T) map[string]any {
+func readAzureTemplate(t *testing.T, kind ...string) map[string]any {
 	t.Helper()
+	of := runnerCluster
+	if len(kind) > 0 {
+		of = kind[0]
+	}
 	var template map[string]any
-	if err := json.Unmarshal(azureBootstrapTemplate(), &template); err != nil {
+	if err := json.Unmarshal(azureBootstrapTemplate(of), &template); err != nil {
 		t.Fatal(err)
 	}
 	return template
@@ -268,7 +275,7 @@ func TestAzureBootstrapIdentityIsLimitedToTheInstallation(t *testing.T) {
 }
 
 func TestAzureRunnerScriptChecksBeforeItRuns(t *testing.T) {
-	script := azureRunnerScript()
+	script := azureRunnerScript(runnerCluster)
 	if bash, err := exec.LookPath("bash"); err == nil {
 		cmd := exec.Command(bash, "-n")
 		cmd.Stdin = strings.NewReader(script)
@@ -354,7 +361,7 @@ func TestAzureRunnerScriptAgainstFakes(t *testing.T) {
 	tools = append(tools, bootstrapTool{Name: "kubectl", URL: "https://example.test/kubectl", SHA256: sum(filepath.Join(files, "kubectl"))})
 	old := bootstrapTools
 	bootstrapTools = tools
-	script := azureRunnerScript()
+	script := azureRunnerScript(runnerCluster)
 	bootstrapTools = old
 
 	// curl writes the file named by the URL's last element.
@@ -375,7 +382,8 @@ case "$1 $2" in
 esac
 `, 0o755)
 
-	setup := `{"version":1,"release":"v9.9.9"}`
+	setup := `{"version":2,"release":"v9.9.9","kind":"cluster"}`
+	kind := runnerCluster
 	run := func(subscription, digest string) (string, error) {
 		_ = os.Remove(record)
 		cmd := exec.Command("bash", "-c", script)
@@ -383,7 +391,8 @@ esac
 			"PATH="+fake+":"+os.Getenv("PATH"),
 			"FAKE_SUBSCRIPTION="+subscription,
 			"DIFFERENTLY_SUBSCRIPTION=sub-1",
-			"DIFFERENTLY_SETUP_VERSION=1",
+			"DIFFERENTLY_SETUP_VERSION=2",
+			"DIFFERENTLY_KIND="+kind,
 			"DIFFERENTLY_SETUP="+setup,
 			"DIFFERENTLY_CLUSTER=differently",
 			"DIFFERENTLY_RELEASE="+release,
@@ -418,6 +427,12 @@ esac
 	if err == nil || strings.Contains(out, "curl ") || !strings.Contains(out, "not sub-1") {
 		t.Fatalf("the wrong subscription downloaded or ran:\n%s", out)
 	}
+	// A setup of the other kind is refused before anything is downloaded.
+	kind = runnerContainerApps
+	out, err = run("sub-1", releaseSum)
+	if err == nil || strings.Contains(out, "curl ") || !strings.Contains(out, "this template deploys a target of kind cluster") {
+		t.Fatalf("a setup of another kind downloaded or ran:\n%s", out)
+	}
 }
 
 func exampleInfra(t *testing.T) infraFile {
@@ -436,7 +451,7 @@ func TestBootstrapSetupCarriesTheTargetAsCloudApplyReadsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	target.Tenant = "00000000-0000-0000-0000-0000000000aa"
-	setup, err := makeBootstrapSetup(f, target, "v0.1.0-rc.7", exampleSum)
+	setup, err := makeBootstrapSetup(f, target, bootstrapWork{Kind: runnerCluster}, "v0.1.0-rc.7", exampleSum)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -470,7 +485,7 @@ func TestBootstrapSetupCarriesTheTargetAsCloudApplyReadsIt(t *testing.T) {
 		t.Fatal("the setup is one line to paste")
 	}
 	for _, bad := range []struct{ release, sum string }{{"latest", exampleSum}, {"v0.1.0", "abc"}, {"v0.1.0;rm", exampleSum}} {
-		if _, err := makeBootstrapSetup(f, target, bad.release, bad.sum); err == nil {
+		if _, err := makeBootstrapSetup(f, target, bootstrapWork{Kind: runnerCluster}, bad.release, bad.sum); err == nil {
 			t.Errorf("accepted %+v", bad)
 		}
 	}
@@ -479,7 +494,7 @@ func TestBootstrapSetupCarriesTheTargetAsCloudApplyReadsIt(t *testing.T) {
 func TestBootstrapLinkOpensTheTemplateInTheTargetsDirectory(t *testing.T) {
 	f := exampleInfra(t)
 	target, _ := bootstrapTarget(f, "azure")
-	plan, err := makeBootstrapPlan(f, target, "v0.1.0-rc.7", exampleSum)
+	plan, err := makeBootstrapPlan(f, target, bootstrapWork{Kind: runnerCluster}, "v0.1.0-rc.7", exampleSum)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -488,7 +503,7 @@ func TestBootstrapLinkOpensTheTemplateInTheTargetsDirectory(t *testing.T) {
 		t.Fatalf("link %s", plan.Link)
 	}
 	target.Tenant = "00000000-0000-0000-0000-0000000000aa"
-	plan, _ = makeBootstrapPlan(f, target, "v0.1.0-rc.7", exampleSum)
+	plan, _ = makeBootstrapPlan(f, target, bootstrapWork{Kind: runnerCluster}, "v0.1.0-rc.7", exampleSum)
 	if !strings.HasPrefix(plan.Link, "https://portal.azure.com/#@00000000-0000-0000-0000-0000000000aa/create/Microsoft.Template/uri/https%3A%2F%2F") {
 		t.Fatalf("Entra directory: %s", plan.Link)
 	}
@@ -500,7 +515,7 @@ func TestBootstrapLinkOpensTheTemplateInTheTargetsDirectory(t *testing.T) {
 	}
 	for _, name := range []string{"aws", "gcp"} {
 		other, _ := bootstrapTarget(f, name)
-		if _, err := makeBootstrapPlan(f, other, "v0.1.0-rc.7", exampleSum); err == nil || !strings.Contains(err.Error(), "built for Azure targets so far") {
+		if _, err := makeBootstrapPlan(f, other, bootstrapWork{Kind: runnerCluster}, "v0.1.0-rc.7", exampleSum); err == nil || !strings.Contains(err.Error(), "built for Azure targets so far") {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -559,7 +574,7 @@ func TestBootstrapCommandWritesTheTemplateAndPrintsTheLink(t *testing.T) {
 		t.Fatalf("output:\n%s", out)
 	}
 	written, err := os.ReadFile(filepath.Join(dir, "azure", "azure.json"))
-	if err != nil || !bytes.Equal(written, azureBootstrapTemplate()) {
+	if err != nil || !bytes.Equal(written, azureBootstrapTemplate(runnerCluster)) {
 		t.Fatalf("template written: %v", err)
 	}
 	out, err = run("-f", infraExampleFile, "--target", "azure", "--dir", dir, "-o", "json", "--release", "v0.1.0-rc.6", "--sha256", strings.Repeat("3", 64))
