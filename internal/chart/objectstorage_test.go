@@ -54,6 +54,29 @@ func TestValidateObjectStorage(t *testing.T) {
 	if bad := bucketDescription(t, nil).Validate("1.4.2"); len(bad) != 0 {
 		t.Fatalf("a description with a bucket should be valid: %v", bad)
 	}
+	// An application that also speaks Azure Blob Storage lists it, writes
+	// api as one name or a list, and takes the fields that protocol gives.
+	for _, api := range []string{"api: s3", "api: [s3]", "api: [s3, azure-blob]"} {
+		d := bucketDescription(t, func(s string) string {
+			s = strings.Replace(s, "type: objectStorage}", "type: objectStorage, "+api+"}", 1)
+			return strings.Replace(s, "  storage.forcePathStyle: {need: files, field: pathStyle}\n",
+				"  storage.forcePathStyle: {need: files, field: pathStyle}\n  storage.api: {need: files, field: api}\n  storage.accountUrl: {need: files, field: accountURL}\n  storage.container: {need: files, field: container}\n", 1)
+		})
+		if bad := d.Validate("1.4.2"); strings.Contains(api, "azure-blob") && len(bad) != 0 {
+			t.Errorf("%s: %v", api, bad)
+		} else if !strings.Contains(api, "azure-blob") && !slices.Contains(bad, "values.storage.accountUrl: accountURL is Azure Blob Storage's, and this need's api does not list azure-blob") {
+			t.Errorf("%s took accountURL: %v", api, bad)
+		}
+		if n := d.Needs["files"]; !n.API.Speaks(APIS3) || n.API.Speaks(APIAzureBlob) != strings.Contains(api, "azure-blob") {
+			t.Errorf("%s read as %v", api, n.API)
+		}
+	}
+	if (APIs{}).Speaks(APIAzureBlob) || !(APIs{}).Speaks(APIS3) {
+		t.Error("no api is not s3 alone")
+	}
+	if _, err := Parse([]byte("needs:\n  files: {type: objectStorage, api: {s3: true}}\n")); err == nil || !strings.Contains(err.Error(), "api: write s3, or a list such as [s3, azure-blob]") {
+		t.Errorf("an api that is a mapping: %v", err)
+	}
 	swap := func(old, new string) func(string) string {
 		return func(s string) string {
 			if !strings.Contains(s, old) {
@@ -68,9 +91,9 @@ func TestValidateObjectStorage(t *testing.T) {
 		want string
 	}{
 		{"no url form", swap("S3_ACCESS_KEY_ID: {need: files, field: accessKey}", "S3_URL: {need: files}"),
-			"secret.keys.S3_URL: object storage has no single connection URL; name a field: endpoint, bucket, region, pathStyle, accessKey or secretKey"},
+			"secret.keys.S3_URL: object storage has no single connection URL; name a field: endpoint, bucket, region, pathStyle, accessKey, secretKey, api, accountURL or container"},
 		{"a database's field", swap("{need: files, field: region}", "{need: files, field: host}"),
-			"values.storage.region: object storage gives endpoint, bucket, region, pathStyle, accessKey or secretKey, not host"},
+			"values.storage.region: object storage gives endpoint, bucket, region, pathStyle, accessKey, secretKey, api, accountURL or container, not host"},
 		{"a bucket's field of a database", swap("DATABASE_URL: {need: database}", "DATABASE_URL: {need: database, field: bucket}"),
 			"secret.keys.DATABASE_URL: only an objectStorage need gives bucket; this one is mysql"},
 		{"a key in a chart value", swap("{need: files, field: bucket}", "{need: files, field: secretKey}"),
@@ -85,6 +108,18 @@ func TestValidateObjectStorage(t *testing.T) {
 		}, "needs.files: nothing takes its bucket; add, for example, S3_BUCKET: {need: files, field: bucket} and a key for each of endpoint, accessKey and secretKey"},
 		{"a type that is not one", swap("type: objectStorage", "type: s3"),
 			`needs.files.type: "s3" is not one of mysql, postgres, redis, objectStorage, sandboxes, cloudflareWorker, vercelFunction`},
+		{"an api without s3", swap("type: objectStorage}", "type: objectStorage, api: [azure-blob]}"),
+			"needs.files.api: list s3: every bucket Differently gives is reached over S3, and azure-blob is used only on Azure, where the application can take the stack identity"},
+		{"an api that is not one", swap("type: objectStorage}", "type: objectStorage, api: [s3, gcs]}"),
+			`needs.files.api: "gcs" is not one of s3, azure-blob`},
+		{"an api twice", swap("type: objectStorage}", "type: objectStorage, api: [s3, s3]}"),
+			"needs.files.api: s3 is listed twice"},
+		{"an api on a database", swap(`{type: mysql, version: "8.4"}`, `{type: mysql, version: "8.4", api: s3}`),
+			"needs.database.api: only an objectStorage need has an api; this one is mysql"},
+		{"azure-blob's fields without azure-blob", swap("{need: files, field: region}", "{need: files, field: accountURL}"),
+			"values.storage.region: accountURL is Azure Blob Storage's, and this need's api does not list azure-blob"},
+		{"azure-blob with nothing to take its fields", swap("type: objectStorage}", "type: objectStorage, api: [s3, azure-blob]}"),
+			"needs.files: its api lists azure-blob, and nothing takes its api, accountURL, container; the application is given either S3 or Azure Blob Storage, and reads api to know which"},
 	} {
 		bad := bucketDescription(t, c.edit).Validate("1.4.2")
 		if !slices.Contains(bad, c.want) {
@@ -317,6 +352,27 @@ func TestTheApplicationsServiceAccountIsOptional(t *testing.T) {
 		d := bucketDescription(t, func(s string) string { return strings.Replace(s, "needs:\n", edit, 1) })
 		if got := strings.Join(d.Validate("1.4.2"), "\n"); !strings.Contains(got, name) {
 			t.Errorf("want %q in:\n%s", name, got)
+		}
+	}
+}
+
+// A bucket's connection says which protocol the application is given: s3
+// unless the bucket is handed out as Azure Blob Storage, whose two fields
+// are empty otherwise, as the S3 fields are then.
+func TestABucketSaysWhichProtocolItIsGiven(t *testing.T) {
+	s3 := Connection{Endpoint: "https://s3.eu-west-1.amazonaws.com", Bucket: "acme-files", Region: "eu-west-1", AccessKey: "AKIA", SecretKey: "wJalr"}
+	blob := Connection{API: APIAzureBlob, AccountURL: "https://acmefiles.blob.core.windows.net/", Container: "files"}
+	for _, c := range []struct {
+		c     Connection
+		field string
+		want  string
+	}{
+		{s3, "api", "s3"}, {s3, "accountURL", ""}, {s3, "container", ""}, {s3, "endpoint", "https://s3.eu-west-1.amazonaws.com"},
+		{blob, "api", "azure-blob"}, {blob, "accountURL", "https://acmefiles.blob.core.windows.net/"}, {blob, "container", "files"},
+		{blob, "endpoint", ""}, {blob, "accessKey", ""}, {blob, "secretKey", ""},
+	} {
+		if got, err := c.c.Field(c.field); err != nil || got != c.want {
+			t.Errorf("%s of %s = %q, %v; want %q", c.field, c.c.API, got, err, c.want)
 		}
 	}
 }

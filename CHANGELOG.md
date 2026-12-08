@@ -8,6 +8,15 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- A chart's `objectStorage` need may say which protocols the application
+  can reach its bucket with: `api: s3`, the default, or a list that holds
+  s3, such as `api: [s3, azure-blob]`. The need gives three more fields:
+  `api` (the protocol it was given), and with `azure-blob` listed,
+  `accountURL` and `container`. A description that lists `azure-blob` must
+  take all three, and `differently chart check` says so. Every bucket is
+  still given over S3 for now: the managed bucket on Azure, which will hand
+  such an application the storage account itself with the stack identity
+  and no key, is the next change.
 - The console's stack review is short. It leads with three or four plain
   lines: what it deploys (the chart, its version, a first install or an
   update), where it runs, what it creates or changes, with whether

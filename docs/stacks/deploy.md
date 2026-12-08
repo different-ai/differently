@@ -363,9 +363,12 @@ A need of type `objectStorage` is a bucket reached over the S3 protocol
 | One you already have | `existing:` as a mapping, below | Nothing is created. The two keys are read from your references and written into the Secret. |
 | The cloud's own service | `provider: managed`, or nothing with `small` and `production` | On AWS an Amazon S3 bucket, on Google Cloud a Cloud Storage bucket, both below. On Azure it is refused until the S3 gateway decided for it is built, below. |
 
-Whichever way meets it, the application is handed the same six fields on
-every cloud, which the chart's description gives to the same chart values
-and Secret keys:
+Whichever way meets it, the application is handed the same six S3 fields
+on every cloud, which the chart's description gives to the same chart
+values and Secret keys, and `api`, which says `s3`. A chart whose need
+lists `azure-blob` in its [`api`](chart-contract.md#a-bucket) will be given
+the storage account itself on Azure, once that is built; everywhere else
+its `accountURL` and `container` are empty:
 
 | Field | A container in the cluster | One you already have | AWS | Google Cloud |
 |---|---|---|---|---|
@@ -374,6 +377,8 @@ and Secret keys:
 | `region` | `us-east-1` | Yours, or `us-east-1` | The bucket's region | The bucket's location, such as `europe-west1` |
 | `pathStyle` | `true` | Yours | `false` | `false` |
 | `accessKey`, `secretKey` | Generated once | Read from your references | The IAM user's access key | The stack identity's HMAC key |
+| `api` | `s3` | `s3` | `s3` | `s3` |
+| `accountURL`, `container` | Empty | Empty | Empty | Empty |
 
 The two keys go in the stack's Secret only: never into Terraform's state or
 a plan file, a command line, a log or a chart value.

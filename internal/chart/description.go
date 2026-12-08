@@ -130,6 +130,10 @@ type Need struct {
 	Type     string `json:"type"`
 	Version  string `json:"version,omitempty"`
 	Optional bool   `json:"optional,omitempty"`
+	// API is, for an objectStorage need, the protocols the application can
+	// reach its bucket with: s3 when none is written, or a list that holds
+	// s3, such as [s3, azure-blob].
+	API APIs `json:"api,omitempty"`
 	// Bundled is set when the chart can run this itself: the chart value
 	// that turns its own copy on and off.
 	Bundled *Bundled `json:"bundled,omitempty"`
@@ -287,6 +291,30 @@ func (s Source) kind() string {
 	return "several"
 }
 
+// takesField says whether a chart value or a Secret key takes the field of
+// the need.
+func (d *Description) takesField(need, field string) bool {
+	takes := func(s Source) bool { return s.Need == need && s.Field == field }
+	for _, s := range d.Secret.Keys {
+		if takes(s) {
+			return true
+		}
+	}
+	for _, sec := range d.Secrets {
+		for _, s := range sec.Keys {
+			if takes(s) {
+				return true
+			}
+		}
+	}
+	for _, s := range d.Values {
+		if takes(s) {
+			return true
+		}
+	}
+	return false
+}
+
 // Parse reads a description and rejects fields it does not know.
 func Parse(b []byte) (*Description, error) {
 	var d Description
@@ -304,9 +332,9 @@ var (
 	profileNames  = map[string]bool{"evaluation": true, "small": true, "production": true}
 	// What a need hands out. A source with no field is the whole connection.
 	needFields = map[string]bool{"url": true, "host": true, "port": true, "database": true, "username": true, "password": true, "caCertificate": true, "tls": true, "key": true, "organization": true, "project": true, "template": true,
-		"endpoint": true, "bucket": true, "region": true, "pathStyle": true, "accessKey": true, "secretKey": true}
+		"endpoint": true, "bucket": true, "region": true, "pathStyle": true, "accessKey": true, "secretKey": true, "api": true, "accountURL": true, "container": true}
 	plainFields = map[string]bool{"host": true, "port": true, "database": true, "tls": true, "organization": true, "project": true, "template": true,
-		"endpoint": true, "bucket": true, "region": true, "pathStyle": true}
+		"endpoint": true, "bucket": true, "region": true, "pathStyle": true, "api": true, "accountURL": true, "container": true}
 	// What a sandboxes need hands out: this installation's address, a key
 	// for the application's own project, and the names it works under. Only
 	// the key is a secret.
@@ -449,6 +477,9 @@ func (d *Description) Validate(chartVersion string) []string {
 		case databaseTypes[n.Type] && n.Version == "":
 			add("needs.%s.version: say which %s version the application is tested with", name, n.Type)
 		}
+		for _, problem := range apiProblems(n.Type, n.API) {
+			add("needs.%s.api: %s", name, problem)
+		}
 		if n.Bundled != nil && !pathForm.MatchString(n.Bundled.Value) {
 			add("needs.%s.bundled.value: name the chart value that turns the bundled copy on and off", name)
 		}
@@ -498,7 +529,7 @@ func (d *Description) Validate(chartVersion string) []string {
 				break
 			}
 			// Object storage has fields of its own and no URL form.
-			if problem := objectStorageSource(n.Type, ok, s.Field); problem != "" {
+			if problem := objectStorageSource(n, ok, s.Field); problem != "" {
 				add("%s: %s", where, problem)
 				break
 			}
@@ -686,6 +717,19 @@ func (d *Description) Validate(chartVersion string) []string {
 			add("needs.%s: nothing takes its bucket; add, for example, S3_BUCKET: {need: %s, field: bucket} and a key for each of endpoint, accessKey and secretKey", name, name)
 		default:
 			add("needs.%s: no Secret key takes its connection; add one, for example DATABASE_URL: {need: %s}", name, name)
+		}
+		// An application given its bucket over Azure Blob Storage's protocol
+		// must be told which protocol it was given, and where the account is.
+		if n := all.Needs[name]; used && n.Type == ObjectStorage && n.API.Speaks(APIAzureBlob) {
+			var missing []string
+			for _, field := range []string{"api", "accountURL", "container"} {
+				if !all.takesField(name, field) {
+					missing = append(missing, field)
+				}
+			}
+			if len(missing) > 0 {
+				add("needs.%s: its api lists azure-blob, and nothing takes its %s; the application is given either S3 or Azure Blob Storage, and reads api to know which", name, strings.Join(missing, ", "))
+			}
 		}
 	}
 

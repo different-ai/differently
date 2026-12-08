@@ -16,10 +16,83 @@ const ObjectStorage = "objectStorage"
 
 // What an objectStorage need hands out. It has no single URL: an S3 client
 // is configured with these, one by one. The two keys are the credential and
-// go in the Secret only.
-var objectStorageFields = map[string]bool{"endpoint": true, "bucket": true, "region": true, "pathStyle": true, "accessKey": true, "secretKey": true}
+// go in the Secret only. api says which protocol the application is given;
+// accountURL and container are Azure Blob Storage's, for an application
+// that lists azure-blob in the need's api.
+var objectStorageFields = map[string]bool{"endpoint": true, "bucket": true, "region": true, "pathStyle": true, "accessKey": true, "secretKey": true, "api": true, "accountURL": true, "container": true}
 
-const objectStorageFieldNames = "endpoint, bucket, region, pathStyle, accessKey or secretKey"
+const objectStorageFieldNames = "endpoint, bucket, region, pathStyle, accessKey, secretKey, api, accountURL or container"
+
+// The protocols a bucket can be reached with, as a need's api lists them.
+// Every bucket speaks S3: an existing one, the container Differently runs,
+// Amazon S3, Cloud Storage's XML API, and on Azure the gateway in front of
+// the storage account. Azure Blob Storage's own protocol is the storage
+// account reached directly, with the stack identity and no key.
+const (
+	APIS3        = "s3"
+	APIAzureBlob = "azure-blob"
+)
+
+// azureBlobFields are the fields only Azure Blob Storage's protocol gives.
+var azureBlobFields = map[string]bool{"accountURL": true, "container": true}
+
+// APIs are the protocols an application can reach its bucket with. A
+// description writes one name or a list; none means s3.
+type APIs []string
+
+// UnmarshalJSON reads `api: s3` as well as `api: [s3, azure-blob]`.
+func (a *APIs) UnmarshalJSON(b []byte) error {
+	var one string
+	if err := json.Unmarshal(b, &one); err == nil {
+		*a = APIs{one}
+		return nil
+	}
+	var list []string
+	if err := json.Unmarshal(b, &list); err != nil {
+		return fmt.Errorf("api: write s3, or a list such as [s3, azure-blob]")
+	}
+	*a = list
+	return nil
+}
+
+// Speaks says whether the list holds api; none speaks s3 alone.
+func (a APIs) Speaks(api string) bool {
+	if len(a) == 0 {
+		return api == APIS3
+	}
+	for _, x := range a {
+		if x == api {
+			return true
+		}
+	}
+	return false
+}
+
+// apiProblems says what is wrong with a need's api, each a whole sentence
+// after the field's name.
+func apiProblems(needType string, a APIs) []string {
+	if len(a) == 0 {
+		return nil
+	}
+	if needType != ObjectStorage {
+		return []string{fmt.Sprintf("only an objectStorage need has an api; this one is %s", needType)}
+	}
+	var bad []string
+	seen := map[string]bool{}
+	for _, x := range a {
+		switch {
+		case x != APIS3 && x != APIAzureBlob:
+			bad = append(bad, fmt.Sprintf("%q is not one of s3, azure-blob", x))
+		case seen[x]:
+			bad = append(bad, fmt.Sprintf("%s is listed twice", x))
+		}
+		seen[x] = true
+	}
+	if !seen[APIS3] {
+		bad = append(bad, "list s3: every bucket Differently gives is reached over S3, and azure-blob is used only on Azure, where the application can take the stack identity")
+	}
+	return bad
+}
 
 // DefaultRegion is the region given when a bucket has none of its own: an
 // S3 client signs with some region, and a server that has none accepts this.
@@ -28,14 +101,16 @@ const DefaultRegion = "us-east-1"
 // objectStorageSource says what is wrong with a {need, field} source as far
 // as object storage goes, "" when nothing is. known is whether the need is
 // declared at all.
-func objectStorageSource(needType string, known bool, field string) string {
+func objectStorageSource(n Need, known bool, field string) string {
 	switch {
-	case known && needType == ObjectStorage && field == "":
+	case known && n.Type == ObjectStorage && field == "":
 		return "object storage has no single connection URL; name a field: " + objectStorageFieldNames
-	case known && needType == ObjectStorage && !objectStorageFields[field]:
+	case known && n.Type == ObjectStorage && !objectStorageFields[field]:
 		return fmt.Sprintf("object storage gives %s, not %s", objectStorageFieldNames, field)
-	case known && needType != ObjectStorage && objectStorageFields[field]:
-		return fmt.Sprintf("only an objectStorage need gives %s; this one is %s", field, needType)
+	case known && n.Type == ObjectStorage && azureBlobFields[field] && !n.API.Speaks(APIAzureBlob):
+		return fmt.Sprintf("%s is Azure Blob Storage's, and this need's api does not list azure-blob", field)
+	case known && n.Type != ObjectStorage && objectStorageFields[field]:
+		return fmt.Sprintf("only an objectStorage need gives %s; this one is %s", field, n.Type)
 	}
 	return ""
 }
@@ -136,6 +211,15 @@ func (c Connection) objectStorageField(name string) (string, bool) {
 		return c.AccessKey, true
 	case "secretKey":
 		return c.SecretKey, true
+	case "api":
+		if c.API == "" {
+			return APIS3, true
+		}
+		return c.API, true
+	case "accountURL":
+		return c.AccountURL, true
+	case "container":
+		return c.Container, true
 	}
 	return "", false
 }
