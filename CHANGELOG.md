@@ -13,9 +13,10 @@ All notable changes are recorded here. The format follows
   the signature, expiry and sequence as `differently update` does, and
   writes the newest release it may take now (within the range and the
   channel, not held, its rollout reached) in the stack's health record.
-  `differently status` and the console's Health tab say **update ready:
-  1.5.0 (1.4.2 runs) … differently update takes it, and nothing takes it
-  on its own**. The job has no deploy rights: it reads the stack's update
+  `differently status` and the console's Health tab say the same sentence,
+  **Update ready: 1.5.0 (1.4.2 runs) … differently update takes it, and
+  nothing takes it on its own.**, and a feed that cannot be fetched or
+  trusted is the reason, never "up to date". The job has no deploy rights: it reads the stack's update
   record and never writes it, and that read is one more declared right,
   which stops the job until a person's `apply` approves it. Checked with
   the fake container service, a signed feed and a fake state bucket; not
@@ -535,6 +536,12 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- A bootstrap's runner on Container Apps carries a stack with a version
+  range, or with `updates.runner: external`: the runner only applies, and
+  a person or a schedule of theirs runs `differently update`. It refused
+  any `updates` block, from before updates on a container service were
+  built. `updates.auto` with the runner in a cluster is refused in the
+  words `apply` uses.
 - The full-stack OpenWork example (`examples/stacks/openwork/differently.yaml`)
   pins openwork-ee 0.18.76, the first release that contains the commit its
   description was written against. Its `computers` part sets

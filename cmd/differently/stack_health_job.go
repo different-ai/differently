@@ -139,9 +139,17 @@ type healthUpdate struct {
 }
 
 // words says an update that is ready, and that nothing takes it unless
-// someone runs differently update.
+// someone runs differently update: the one sentence the job, differently
+// status and the console's Health tab say.
 func (u healthUpdate) words() string {
-	return fmt.Sprintf("update ready: %s (%s runs), offered by its signed feed; differently update takes it, and nothing takes it on its own", u.Version, u.Installed)
+	return fmt.Sprintf("Update ready: %s (%s runs), offered by its signed feed; differently update takes it, and nothing takes it on its own.", u.Version, u.Installed)
+}
+
+// updateProblemWords says why the job could not read a stack's update
+// feed, in the job, differently status and the console alike. It never
+// says the stack is up to date.
+func updateProblemWords(problem string) string {
+	return "The health job could not read the stack's update feed: " + strings.TrimSuffix(problem, ".") + "."
 }
 
 func onContainerService(n platform.Name) bool {
@@ -710,7 +718,7 @@ func runHealthJob(ctx context.Context, raw string) error {
 			fmt.Fprintf(os.Stdout, "%s: %s\n", st.Name, r.Update.words())
 		}
 		if r.UpdateProblem != "" {
-			fmt.Fprintf(os.Stdout, "%s: its update feed could not be read: %s\n", st.Name, r.UpdateProblem)
+			fmt.Fprintf(os.Stdout, "%s: %s\n", st.Name, updateProblemWords(r.UpdateProblem))
 		}
 	}
 	if len(failed) > 0 {

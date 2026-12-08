@@ -68,7 +68,9 @@ func (s bootstrapSetup) checkWork() error {
 // carryStack says whether a setup can carry stack name to a runner in the
 // cloud: everything it needs must be in the stack's entry and its chart's
 // registry, because the runner has no setup folder, no local credentials
-// and no person to ask.
+// and no person to ask. A version range, and updates with runner:
+// external, are carried: the runner only applies, and a person or a
+// schedule of theirs updates.
 func carryStack(name string, s chart.Stack, target string) error {
 	refuse := func(why string) error {
 		return fmt.Errorf("stack %s cannot be carried to the runner of target %s: %s. Deploy it with differently apply from a machine that has the setup folder", name, target, why)
@@ -86,8 +88,8 @@ func carryStack(name string, s chart.Stack, target string) error {
 		return refuse("it signs in to a registry with credentials the runner does not have")
 	case len(s.Secrets) > 0:
 		return refuse("its secrets are references the runner cannot read")
-	case s.Updates != nil:
-		return refuse("updates of a stack without a cluster are not built")
+	case updaterNeedsACluster(s, platform.ContainerApps) != "":
+		return refuse(updaterNeedsACluster(s, platform.ContainerApps))
 	case s.Egress != nil:
 		return refuse("egress rules are kept on a cluster")
 	}

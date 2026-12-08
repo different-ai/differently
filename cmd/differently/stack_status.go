@@ -223,7 +223,7 @@ func printStatuses(w io.Writer, out []stackStatus) {
 			fmt.Fprintf(w, "  %s\n", s.Update.words())
 		}
 		if s.UpdateProblem != "" {
-			fmt.Fprintf(w, "  its update feed could not be read by the health job: %s\n", s.UpdateProblem)
+			fmt.Fprintf(w, "  %s\n", updateProblemWords(s.UpdateProblem))
 		}
 	}
 }
@@ -252,9 +252,9 @@ func healthJobLines(ctx context.Context, file string, at *stackPlace, now time.T
 	if !stale && r.Refused == "" {
 		switch {
 		case r.Update != nil:
-			update = &pageState{"idle", "Update ready: " + strings.TrimPrefix(r.Update.words(), "update ready: ") + "."}
+			update = &pageState{"idle", r.Update.words()}
 		case r.UpdateProblem != "":
-			update = &pageState{"warn", "The health job could not read the stack's update feed: " + r.UpdateProblem}
+			update = &pageState{"warn", updateProblemWords(r.UpdateProblem)}
 		}
 	}
 	text := fmt.Sprintf("The health job read it %s ago: %s.", durationWords(age), healthWords(*r))

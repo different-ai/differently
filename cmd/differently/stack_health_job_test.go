@@ -483,7 +483,7 @@ func TestTheHealthJobSaysAnUpdateIsReady(t *testing.T) {
 
 	// status and the console say it is ready, and who takes it.
 	out := mustCLI(t, "status", "-f", file)
-	if !strings.Contains(out, "  update ready: 1.5.0 (1.4.2 runs), offered by its signed feed; differently update takes it, and nothing takes it on its own") {
+	if !strings.Contains(out, "  Update ready: 1.5.0 (1.4.2 runs), offered by its signed feed; differently update takes it, and nothing takes it on its own.") {
 		t.Errorf("status:\n%s", out)
 	}
 	if out := mustCLI(t, "status", "notes", "-f", file, "-o", "json"); !strings.Contains(out, `"version": "1.5.0"`) {
@@ -515,7 +515,8 @@ func TestTheHealthJobSaysAnUpdateIsReady(t *testing.T) {
 		t.Errorf("a held version: update %+v, problem %q, %v", r.Update, r.UpdateProblem, err)
 	}
 
-	// A feed signed by another key says nothing is ready.
+	// A feed signed by another key is written as the reason, with no
+	// version.
 	other := job
 	pub, _, _ := updates.GenerateKey()
 	other.Stacks = []healthStack{job.Stacks[0]}
@@ -526,17 +527,32 @@ func TestTheHealthJobSaysAnUpdateIsReady(t *testing.T) {
 	if err != nil || r.Update != nil || !strings.Contains(r.UpdateProblem, "the update feed "+testFeedAddress) {
 		t.Errorf("a feed signed by another key: update %+v, problem %q, %v", r.Update, r.UpdateProblem, err)
 	}
-	if out := mustCLI(t, "status", "-f", file); !strings.Contains(out, "its update feed could not be read by the health job: the update feed "+testFeedAddress) || strings.Contains(out, "update ready") {
+	if out := mustCLI(t, "status", "-f", file); !strings.Contains(out, "  The health job could not read the stack's update feed: the update feed "+testFeedAddress) || strings.Contains(out, "Update ready") {
 		t.Errorf("status with a feed it does not trust:\n%s", out)
 	}
+
+	// A feed that cannot be fetched is the reason too, never an update and
+	// never "up to date".
+	oldFetch := feedFetch
+	t.Cleanup(func() { feedFetch = oldFetch })
+	feedFetch = func(ctx context.Context, address string) ([]byte, error) {
+		return nil, fmt.Errorf("could not read the feed %s: context deadline exceeded", address)
+	}
+	r, err = run(job)
+	if err != nil || r.Update != nil || !strings.Contains(r.UpdateProblem, "could not read the feed "+testFeedAddress) {
+		t.Errorf("a feed that cannot be fetched: update %+v, problem %q, %v", r.Update, r.UpdateProblem, err)
+	}
+	if out := mustCLI(t, "status", "-f", file); !strings.Contains(out, "  The health job could not read the stack's update feed: could not read the feed "+testFeedAddress) ||
+		strings.Contains(out, "Update ready") || strings.Contains(out, "up to date") {
+		t.Errorf("status with a feed it cannot fetch:\n%s", out)
+	}
+	feedFetch = oldFetch
 
 	// An approval without the read of the update record stops the job
 	// before it fetches the feed.
 	narrower := job
 	narrower.Approved.Grants = slices.DeleteFunc(slices.Clone(job.Approved.Grants), func(g rights.Grant) bool { return strings.HasSuffix(g.Scope, "/updates.json") })
 	fetched := false
-	oldFetch := feedFetch
-	t.Cleanup(func() { feedFetch = oldFetch })
 	feedFetch = func(ctx context.Context, address string) ([]byte, error) {
 		fetched = true
 		return oldFetch(ctx, address)

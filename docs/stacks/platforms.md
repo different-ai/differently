@@ -457,9 +457,12 @@ failed update, and where the release's rollout has reached this
 installation. It writes that version in the same health record. It reads
 the stack's update record and never writes it, fetches no chart, and
 changes nothing: the chart's digest, its own update rules and any
-downtime are checked by the update that takes it. A feed it cannot read or
-trust is written as the reason, with no version. The feed is the one place
-it calls outside the account.
+downtime are checked by the update that takes it. A feed it cannot fetch
+or trust is written as the reason, with no version, and never as up to
+date. The feed is the one place it calls outside the account: one host per
+stack, the address the setup file's `updates.feed` gives or else the one
+the chart's description names, over https, with no redirect off https and
+a 30-second timeout.
 
 `differently status` prints each stack's health: from that record on a
 container service, from the cluster on a cluster. It exits with an error
@@ -470,9 +473,10 @@ has stopped: `status` and the console say so, and where its runs are
 Run job's executions, the Container Apps job's executions).
 
 When the job found an update ready, `status` adds a line such as
-`update ready: 1.5.0 (1.4.2 runs), offered by its signed feed; differently
-update takes it, and nothing takes it on its own`, and the console's Health
-tab says the same under the job's reading. Nothing in the account acts on
+`Update ready: 1.5.0 (1.4.2 runs), offered by its signed feed; differently
+update takes it, and nothing takes it on its own.`, and the console's
+Health tab says the same sentence under the job's reading. A feed it could
+not read is one sentence in both too, with the reason. Nothing in the account acts on
 it: a person or a schedule of theirs takes it with `differently update`
 ([updates](#updates)).
 
@@ -494,9 +498,12 @@ Its identity can read the platform and write only the stacks' records:
 For each stack with a version range it may also read that stack's update
 record, `stacks/<stack>/updates.json`, for the versions held: `s3:GetObject`
 on ECS, Storage Object Viewer under a condition naming the object on Cloud
-Run, and Storage Blob Data Reader on the blob on Container Apps. On ECS its
-task may reach port 443 anywhere, the AWS APIs and the feeds; Cloud Run and
-Container Apps jobs reach the internet by default.
+Run, and Storage Blob Data Reader on the blob on Container Apps. Outside
+the account the job then calls one host per such stack, its feed's, and
+nothing else. A security group cannot name a host, so on ECS its task may
+reach port 443 anywhere, which also reaches the AWS APIs; Cloud Run and
+Container Apps jobs reach the internet by default. With no stack on a
+version range the job calls nothing outside the account.
 
 These are declared rights, like [the updater's](updates.md#when-the-updater-needs-more-rights):
 `apply` gives the identity exactly these grants and records them in the

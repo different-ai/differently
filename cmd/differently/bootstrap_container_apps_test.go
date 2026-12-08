@@ -490,6 +490,28 @@ func TestABootstrapCarriesStacksOnlyToATargetWithoutACluster(t *testing.T) {
 		}
 	}
 
+	// A version range, and updates a person or a schedule of theirs runs,
+	// are carried: the runner only applies. The updater in a cluster is
+	// refused in the words apply uses.
+	for stack, version := range map[string]string{
+		"    release: oci://ghcr.io/example/charts/notes\n    version: ^1.2.0\n    target: azure\n":                                                         "^1.2.0",
+		"    release: oci://ghcr.io/example/charts/notes\n    version: ^1.2.0\n    target: azure\n    updates:\n      auto: true\n      runner: external\n": "^1.2.0",
+	} {
+		write(stack)
+		if work, err := bootstrapWorkFor(context.Background(), file, target); err != nil || work.Stacks["notes"].Version != version {
+			t.Errorf("%q: %+v %v", stack, work, err)
+		}
+	}
+	write("    release: oci://ghcr.io/example/charts/notes\n    version: ^1.2.0\n    target: azure\n    updates:\n      auto: true\n")
+	m, err := manifest.Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	why := updaterNeedsACluster(m.Stacks["notes"], platform.ContainerApps)
+	if _, err := bootstrapWorkFor(context.Background(), file, target); why == "" || err == nil || !strings.Contains(err.Error(), "cannot be carried") || !strings.Contains(err.Error(), why) {
+		t.Errorf("updates.auto with the runner in a cluster: %v", err)
+	}
+
 	// A setup is read only as its kind allows.
 	s, err := makeBootstrapSetup(f, target, bootstrapWork{Kind: runnerCluster}, "v0.1.0-rc.7", exampleSum)
 	if err != nil {
