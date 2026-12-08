@@ -178,7 +178,8 @@ func finishEnvironmentPlan(p environmentPlan, m *manifest.Manifest) (environment
 	}
 	p.File = filepath.Join(managedInstallationsDir(), m.Installation, manifest.FileName)
 	p.YAML = managedNote + string(b)
-	p.Outline = outlinePlan(p, m)
+	_, stack := planRelease(p)
+	p.Outline = outlinePlan(p, m, filePlatform(m, stack))
 	return p, nil
 }
 

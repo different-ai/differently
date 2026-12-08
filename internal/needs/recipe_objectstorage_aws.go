@@ -66,8 +66,8 @@ func init() {
 		},
 		summary: func(v values, _ string) string {
 			parts := []string{"Amazon S3 bucket, private, encrypted"}
-			if days := v.num("backupDays"); days > 0 {
-				parts = append(parts, fmt.Sprintf("old versions kept %d days", days))
+			if n := v.num("backupDays"); n > 0 {
+				parts = append(parts, "old versions kept "+days(n))
 			} else {
 				parts = append(parts, "no old versions")
 			}

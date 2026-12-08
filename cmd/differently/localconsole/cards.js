@@ -143,10 +143,12 @@ export function planFacts(plan, observation) {
     "no-tools": "Couldn’t check: kubectl and helm are needed to read the cluster",
     "no-context": plan.cloud ? "Not deployed: this machine has no connection to the planned cluster yet" : "Couldn’t check: kubectl has no context named " + plan.context + " on this machine",
     unreachable: observation.signIn ? "Couldn’t check: sign-in needed" : "Couldn’t check: " + where + " did not answer",
+    platform: "Not read: it runs on " + observation.platform + ", which this console does not read yet",
   }[observation.reason];
   if (observation.deployment === "unknown") {
     const none = observation.reason === "no-context" && plan.cloud;
-    facts.deployed = [none ? "idle" : "warn", unknown || "Couldn’t check the cluster"];
+    const quiet = none || observation.reason === "platform";
+    facts.deployed = [quiet ? "idle" : "warn", unknown || "Couldn’t check the cluster"];
     facts.running = ["idle", none ? "Nothing running from this plan" : "Not checked"];
     return facts;
   }

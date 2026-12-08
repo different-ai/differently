@@ -122,7 +122,7 @@ function componentRow(page, ctx, c) {
   const facts = el("div", "", "pp-component-facts");
   facts.append(
     fact("Deploying this plan", el("strong", c.supplyText)),
-    fact("Where and state", el("span", c.where), status(c.state.tone, c.state.text)),
+    fact("Where and state", el("span", c.where), ...(c.state.text ? [status(c.state.tone, c.state.text)] : [])),
     fact("Adds to the month", el("strong", costText(c.cost)), ...(c.cost.included ? [el("small", c.cost.included)] : c.cost.quantity ? [el("small", c.cost.quantity)] : [])),
   );
   row.append(facts);
@@ -259,7 +259,7 @@ function deployments(page, ctx) {
   ready.append(table(["Component", page.runsOn && !page.runsOn.kubernetes ? "Running" : "In the cluster", "State"], page.components.map(c => [
     c.title,
     c.workloads.length ? c.workloads.map(w => `${w.kind.toLowerCase()}/${w.name}`).join(", ") : "—",
-    status(c.state.tone, c.state.text),
+    c.state.text ? status(c.state.tone, c.state.text) : "—",
   ])));
   box.append(ready);
 
@@ -314,7 +314,9 @@ function costs(page) {
   const basis = el("details", "", "pp-more");
   basis.append(el("summary", "Pricing basis"));
   for (const r of c.rows) if (r.proposed.basis) basis.append(el("p", `${r.title}: ${r.proposed.basis}`));
-  basis.append(el("p", "Shared infrastructure is counted once, under Compute: components that run on the cluster’s nodes add nothing of their own."));
+  basis.append(el("p", !page.runsOn || page.runsOn.kubernetes
+    ? "Shared infrastructure is counted once, under Compute: components that run on the cluster’s nodes add nothing of their own."
+    : "What the application’s services use is counted once, under Compute."));
   by.append(basis);
   box.append(by);
 
@@ -330,6 +332,7 @@ function costs(page) {
       name.append(el("strong", a.title), el("small", a.region + (a.current ? " · this plan" : " · reference region")));
       head.append(mark(a.cloud), name);
       card.append(head, el("p", totalText(a.total), "pp-total"));
+      if (a.runsOn) card.append(el("small", a.runsOn, "pp-source"));
       const list = el("dl", "", "pp-lines");
       for (const r of a.rows) list.append(el("dt", r.title), el("dd", costText(r.proposed)));
       card.append(list);
@@ -420,13 +423,15 @@ function activity(page, ctx) {
 // The page for a project with its environment. ctx carries the project's id,
 // the tab, the query, the plan, a function that draws the page again and one
 // that goes to another address.
-// The one step that deploys what the plan still lacks: the cluster first,
-// then what runs on it. Nothing once it is deployed, or when the plan has
-// nothing to put on its cluster.
+// The one step that deploys what the plan still lacks: the cluster or the
+// network first, then what runs there. Nothing once it is deployed, or when
+// the plan has nothing to put on its cluster. A stack on a container service
+// is not read here, and apply needs the target's network first, so its first
+// step is the infrastructure, which says when there is nothing to change.
 function nextStep(page, ctx) {
   const st = page.status;
   if (st.deployment === "deployed" || st.deployment === "failed" || st.deployment === "in-progress") return null;
-  const cluster = page.environment.next === "infrastructure" && st.deployment === "unknown" && st.reason === "no-context";
+  const cluster = page.environment.next === "infrastructure" && st.deployment === "unknown" && (st.reason === "no-context" || st.reason === "platform");
   if (cluster) return link("Review infrastructure", planHref(ctx.plan), "btn-primary");
   if (ctx.plan.preset === "sandboxes") return null;
   if (ctx.plan.preset === "openwork") return link("Review and deploy", tabHref(ctx.project, "configuration", { review: "1" }), "btn-primary");
@@ -456,12 +461,14 @@ function wherePanel(page, ctx) {
     section.append(el("p", env.line), note("This plan names no cluster of its own: where it runs is set in its setup file."));
     return section;
   }
+  // A stack on a container service has no cluster to name.
+  const onCluster = !page.runsOn || page.runsOn.kubernetes;
   section.append(note(env.cloud
-    ? `Until something is created there, the account, region and cluster can change. The cloud stays ${cloudWords[env.cloud] || env.cloud}: for another cloud, start a new project from the same template.`
+    ? `Until something is created there, the ${onCluster ? "account, region and cluster" : "account and region"} can change. The cloud stays ${cloudWords[env.cloud] || env.cloud}: for another cloud, start a new project from the same template.`
     : "Until something is deployed there, the cluster can change. Once deployed, where it runs is fixed."));
   const form = el("form", "", "pp-where-form");
   const fields = env.cloud
-    ? [["account", accountWords[env.cloud] || "Account", env.account], ["location", "Region", env.location], ["cluster", "Cluster name", env.cluster]]
+    ? [["account", accountWords[env.cloud] || "Account", env.account], ["location", "Region", env.location], ...(onCluster ? [["cluster", "Cluster name", env.cluster]] : [])]
     : [["context", "kubectl context", env.context]];
   for (const [name, label, value] of fields) {
     const row = el("label", "", "pp-where-field");
@@ -546,7 +553,7 @@ function configuration(page, ctx) {
   const section = el("section", "", "ph-section");
   const box = el("div", "", "pp-config");
   box.append(el("p", "Opening this project’s setup file…", "tag"));
-  section.append(el("h3", "Application settings"), note("The questions come from the application’s own chart. Review shows what Helm would change; Apply deploys it."), box);
+  section.append(el("h3", "Application settings"), note(`The questions come from the application’s own chart. Review shows what ${!page.runsOn || page.runsOn.kubernetes ? "Helm" : "apply"} would change; Apply deploys it.`), box);
   panel.append(section);
   // A setting written below changes what the update would do: say so above.
   function redrawPending(next) {

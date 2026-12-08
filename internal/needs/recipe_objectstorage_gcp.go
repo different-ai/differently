@@ -110,8 +110,8 @@ func init() {
 		},
 		summary: func(v values, _ string) string {
 			parts := []string{"Cloud Storage bucket, private, encrypted"}
-			if days := v.num("backupDays"); days > 0 {
-				parts = append(parts, fmt.Sprintf("deleted objects kept %d days", days))
+			if n := v.num("backupDays"); n > 0 {
+				parts = append(parts, "deleted objects kept "+days(n))
 			} else {
 				parts = append(parts, "no soft delete")
 			}

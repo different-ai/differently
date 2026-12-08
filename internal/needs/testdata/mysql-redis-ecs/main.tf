@@ -122,7 +122,7 @@ output "cache" {
   }
 }
 
-# database: Amazon RDS for MySQL 8.4, db.t4g.medium, 20 GiB, one zone, backups kept 1 days
+# database: Amazon RDS for MySQL 8.4, db.t4g.medium, 20 GiB, one zone, backups kept 1 day
 resource "aws_security_group" "database" {
   name        = "acme-prod-openwork-database"
   description = "MySQL for openwork, from the stack's tasks only"

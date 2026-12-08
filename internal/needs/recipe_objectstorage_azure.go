@@ -102,8 +102,8 @@ func init() {
 		},
 		summary: func(v values, _ string) string {
 			parts := []string{"Azure Blob Storage container, private, encrypted"}
-			if days := v.num("backupDays"); days > 0 {
-				parts = append(parts, fmt.Sprintf("deleted and old versions kept %d days", days))
+			if n := v.num("backupDays"); n > 0 {
+				parts = append(parts, "deleted and old versions kept "+days(n))
 			} else {
 				parts = append(parts, "no soft delete")
 			}

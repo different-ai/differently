@@ -480,12 +480,19 @@ refused rather than ignored.
 
 ## What it costs
 
-`differently cloud estimate` and the console's estimate add each platform's
-list prices. A stack on a container service has no nodes to pay for when
-it is idle, but it does pay for the load balancer or environment, the
-always-running instances of its services, and the managed needs. A trial
-of OpenWork at its smallest is expected to cost well under a dollar an
-hour on each cloud. The step for each platform in
+A stack on a container service has no nodes to pay for when it is idle,
+but it does pay for the load balancer or environment, the always-running
+instances of its services, and the managed needs. A trial of OpenWork at
+its smallest is expected to cost well under a dollar an hour on each
+cloud.
+
+What is priced today: `differently cloud estimate` prices a cluster's
+nodes at public reference rates. The console's project page prices a
+cluster's nodes and each managed need as `diff` resolves it, for the
+platform the stack runs on. On a container service it does not guess the
+service's own charges: the Fargate tasks, a load balancer the plan
+creates, the NAT gateway of a network Differently creates and CloudWatch
+Logs are named as unpriced, and the total says it is a subtotal. The step for each platform in
 [verification](verification.md) gives the exact list before anything is
 run.
 
@@ -914,7 +921,7 @@ Building the Container Apps platform settled these:
 | The stack identity on a container service: made for every stack, with the platform's trust and the output `stack_identity` | Identity | Built against fakes, and its files pass `validate` with OpenTofu and Terraform; ECS and Container Apps attach it, Cloud Run not yet ([the stack identity](#the-stack-identity)) |
 | A bucket on Azure: a storage account and a container behind Versity Gateway | Buckets on Azure | Built on a cluster, against fakes: a storage account that takes no key, behind a private endpoint, with Storage Blob Data Contributor on its container for the stack identity, which the gateway's Kubernetes service account takes; the gateway runs as a Deployment ([a bucket](deploy.md#a-bucket)). Its files pass `validate`, and the gateway runs against Azurite (`make bucket-gateway-check`); not run on a real account. On Container Apps the gateway is one more app of the stack, or a chart that lists `azure-blob` is given the account itself; tested against fakes |
 | Verified TLS to every managed database and cache, and their protection against deletion | Managed databases | Built for every platform's needs: strict TLS and the certificate authority file, protection on by default in small and production, an Azure MySQL server in a delegated subnet. The file reaches the application on a cluster, on ECS through a task volume written before the containers start, and on Container Apps as a secret volume; on Cloud Run it waits for that platform ([certificate authority files](#certificate-authority-files)). Checked with fakes, goldens and `validate`; not run on a real account |
-| The console: where a project runs, estimates, health, practice mode | Console | Partly built: the project page and the application editor say where a stack runs and why, in the rules' words; on ECS they plan its needs as ECS does, say the IAM role every task runs as, and name the ECS cluster and load balancer the target gives (`existing`). Checked in the tests with the real Helm, a fake AWS CLI and fake container services, and in practice mode with `runsOn: ecs` written in the file. On Container Apps the same lines use its words, the managed identity every app and job carries and the environment the target gives, checked in a unit test only. Not built: the estimate and health of a stack on a container service, and the project page's plan cards, which still describe a cluster's nodes. Practice mode renders no chart, so its check never fits a container service and rule 4 never chooses one there |
+| The console: where a project runs, estimates, health, practice mode | Console | Partly built: the project page and the application editor say where a stack runs and why, in the rules' words; on ECS they plan its needs as ECS does, say the IAM role every task runs as, and name the ECS cluster and load balancer the target gives (`existing`). Checked in the tests with the real Helm, a fake AWS CLI and fake container services, and in practice mode with `runsOn: ecs` written in the file. On Container Apps the same lines use its words, the managed identity every app and job carries and the environment the target gives, checked in a unit test only. The project page's plan cards and costs describe it where it runs: on ECS the Fargate service, the load balancer (its own, or rules on the target's listener) and the managed needs, with no cluster or nodes unless the installation runs OpenSandbox, which keeps a cluster for the sandboxes alone. The managed needs are priced; the tasks, the load balancer, a NAT gateway and CloudWatch Logs are named as unpriced. On Container Apps the cards say the platform in general words until it has its own entry. Not built: pricing a container service's own charges, and reading a deployed stack there, so status, Deployments, Health and the lock on where it runs still come from a cluster. Practice mode renders no chart, so its check never fits a container service and rule 4 never chooses one there |
 | Images resolved to a digest for the platform's architecture, and downtime shown before apply | Safe updates | Built for every platform: the cluster shows the digests and still pulls by tag; each container service deploys `w.pinnedImage` and reports its own downtime when it is built. Tested against a fake registry and the fake platform |
 | The updater as the platform's scheduled job | Updater | Not built |
 | A run on a real account | Verification | Not run on any cloud |
