@@ -474,6 +474,112 @@ func TestABucketOnAKSIsNativeWhenEveryPodTakesTheIdentity(t *testing.T) {
 	}
 }
 
+// When a bucket's pods come to take the stack identity on an installed
+// stack, the gateway it used stays until Helm's rollout of the native
+// values succeeds. diff names each object apply deletes, a rollout that
+// fails deletes none, and only the objects Differently labelled as that
+// gateway's go.
+func TestAGatewayABucketNoLongerUsesGoesAfterTheRollout(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "differently-prod", "differently")
+	cloud := &azureBucketCloud{fakeCloud: newFakeCloud(t, f)}
+	toolRunner = cloud
+	cloud.cloud, cloud.bucket, cloud.cluster = "azure", true, azureBucketCluster
+	t.Setenv("NOTES_DATABASE_URL", "mysql://notes:hunter2@db.acme.internal:3306/notes")
+	chartDir := notesSpeakingAzureBlob(t, false)
+	file := setup(t, azureBucketFile(chartDir))
+
+	// The migration Job lacks the label: the bucket is behind its gateway.
+	if out, errOut, err := runCLI(t, "", "apply", "-f", file); err != nil {
+		t.Fatalf("apply: %v\n%s%s", err, out, errOut)
+	}
+	gateway := []string{"Deployment notes/notes-files", "Service notes/notes-files", "NetworkPolicy notes/notes-files", "ServiceAccount notes/notes-files", "Secret notes/notes-files"}
+	for _, object := range gateway {
+		if f.labels[object]["app.kubernetes.io/instance"] != "notes-files" {
+			t.Fatalf("%s was not applied as the gateway's: %v", object, f.labels[object])
+		}
+	}
+	if storage, _ := f.release["storage"].(map[string]any); storage["api"] != "s3" {
+		t.Fatalf("values.storage = %v", storage)
+	}
+	// A Service of the gateway's name that is no longer Differently's: a
+	// person took it over.
+	delete(f.labels["Service notes/notes-files"], "app.kubernetes.io/managed-by")
+
+	// Every pod comes to carry the label.
+	editChart(t, chartDir, "templates/migrate.yaml", "        app.kubernetes.io/component: migrate\n",
+		"        app.kubernetes.io/component: migrate\n        azure.workload.identity/use: \"true\"\n")
+	out := strings.Join(strings.Fields(mustCLI(t, "diff", "-f", file)), " ")
+	for _, want := range []string{
+		"service account notes: comes to take the stack identity",
+		"gateway notes-files: no longer used, files is native Azure Blob; apply deletes deployment.apps/notes-files, networkpolicy.networking.k8s.io/notes-files, serviceaccount/notes-files and secret/notes-files once Helm's rollout succeeds",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("diff lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "service/notes-files") {
+		t.Errorf("diff deletes a Service Differently no longer labels as the gateway's:\n%s", out)
+	}
+	if slices.ContainsFunc(f.ran, func(c string) bool { return strings.Contains(c, " delete ") }) {
+		t.Fatalf("diff deleted something: %v", f.ran)
+	}
+
+	// A rollout that fails leaves the gateway the running services use.
+	f.helmFail = "Error: UPGRADE FAILED: context deadline exceeded"
+	if out, errOut, err := runCLI(t, "", "apply", "-f", file); err == nil {
+		t.Fatalf("apply did not stop at the failed rollout:\n%s%s", out, errOut)
+	}
+	for _, object := range gateway {
+		if f.labels[object] == nil {
+			t.Errorf("%s was deleted though the rollout failed", object)
+		}
+	}
+
+	f.helmFail = ""
+	var said strings.Builder
+	stackProgress = &said
+	if out, errOut, err := runCLI(t, "", "apply", "-f", file); err != nil {
+		t.Fatalf("apply: %v\n%s%s", err, out, errOut)
+	}
+	upgraded, deleted := -1, -1
+	for i, c := range f.ran {
+		if strings.HasPrefix(c, "helm upgrade") {
+			upgraded = i
+		}
+		if strings.Contains(c, " delete ") && strings.Contains(c, "notes-files") {
+			deleted = i
+		}
+	}
+	if upgraded < 0 || deleted < upgraded {
+		t.Errorf("the gateway was not deleted after the rollout: %v", f.ran)
+	}
+	for _, object := range gateway {
+		if object == "Service notes/notes-files" {
+			if f.labels[object] == nil {
+				t.Errorf("the Service a person took over was deleted")
+			}
+			continue
+		}
+		if f.labels[object] != nil {
+			t.Errorf("%s stays", object)
+		}
+	}
+	if _, kept := f.secrets["notes/notes-files"]; kept {
+		t.Error("the gateway's Secret stays")
+	}
+	if storage, _ := f.release["storage"].(map[string]any); storage["api"] != "azure-blob" || storage["container"] != "files" {
+		t.Errorf("values.storage = %v", storage)
+	}
+	if !strings.Contains(said.String(), "Deleting the S3 gateway notes-files, which files no longer uses: deployment.apps/notes-files,") {
+		t.Errorf("apply said:\n%s", said.String())
+	}
+	if out := mustCLI(t, "diff", "-f", file); strings.Contains(out, "gateway notes-files") || !strings.Contains(out, "matches") {
+		t.Errorf("diff after apply:\n%s", out)
+	}
+}
+
 // notesWithFilesAndServiceAccount is notesWithFiles whose description also
 // names the chart value of the pods' service account, which Differently
 // makes and the stack identity is federated to.

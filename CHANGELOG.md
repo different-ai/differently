@@ -38,8 +38,12 @@ All notable changes are recorded here. The format follows
   `apply` made it, before Helm starts a pod. One pod that does not keeps
   the bucket behind the S3 gateway, and `diff` names it. A Secret key of
   the protocol the bucket is not given over, such as `accessKey` for one
-  given as Azure Blob, is written empty instead of refused. Tested with
-  the real Helm and a fake cluster and cloud; not run on AKS
+  given as Azure Blob, is written empty instead of refused. On an
+  installed stack, `apply` deletes the gateway the bucket used once Helm's
+  rollout of the native values succeeds: only the objects of that name
+  carrying every label Differently gave the gateway, each named by `diff`
+  first. Tested with the real Helm and a fake cluster and cloud; not run
+  on AKS
   ([without a gateway](docs/stacks/deploy.md#a-bucket-on-azure-without-a-gateway)).
 - The console's project page on Container Apps. The plan cards describe
   the container apps in the environment apply creates or the one the

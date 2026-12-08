@@ -56,6 +56,9 @@ type fakeCluster struct {
 	// objects are the ConfigMaps and CronJobs applied, as JSON:
 	// "Kind namespace/name" → the object.
 	objects map[string]string
+	// labels are the labels of every object applied and not deleted, by
+	// "Kind namespace/name": what kubectl get --selector answers from.
+	labels map[string]map[string]string
 	// archives are the chart archives helm pull --destination writes, by
 	// version; a version not here is the example chart packaged.
 	archives map[string][]byte
@@ -70,7 +73,7 @@ type fakeCluster struct {
 func newFakeCluster(t *testing.T, contexts ...string) *fakeCluster {
 	t.Helper()
 	f := &fakeCluster{contexts: contexts, secrets: map[string]map[string]string{}, notes: map[string]map[string]string{}, ingressClasses: []string{"differently"},
-		objects: map[string]string{}, archives: map[string][]byte{},
+		objects: map[string]string{}, labels: map[string]map[string]string{}, archives: map[string][]byte{},
 		// The chart labels nothing the way a selector would hope for.
 		manifest: "---\napiVersion: v1\nkind: Service\nmetadata:\n  name: notes\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: notes-web\n"}
 	oldLook, oldRun, oldExec, oldProgress := toolLook, toolRun, runInstallCommand, stackProgress
@@ -158,6 +161,28 @@ func (f *fakeCluster) read(name string, args []string) (string, error) {
 		return f.objects["ServiceAccount "+flag(args, "--namespace")+"/"+args[len(args)-4]], nil
 	case name == "kubectl" && strings.Contains(command, " get cronjob "):
 		return f.objects["CronJob "+flag(args, "--namespace")+"/"+args[len(args)-4]], nil
+	case name == "kubectl" && strings.Contains(command, " get "+gatewayKinds+" "):
+		// The objects of those kinds that carry every label asked for, in
+		// the order of the kinds, as -o name prints them.
+		var out []string
+		for _, kubectlKind := range strings.Split(gatewayKinds, ",") {
+			kind := fakeKinds[kubectlKind]
+			for _, key := range sortedKeysOf(f.labels) {
+				id, found := strings.CutPrefix(key, kind+" "+flag(args, "--namespace")+"/")
+				if !found {
+					continue
+				}
+				matches := true
+				for _, pair := range strings.Split(flag(args, "--selector"), ",") {
+					k, v, _ := strings.Cut(pair, "=")
+					matches = matches && f.labels[key][k] == v
+				}
+				if matches {
+					out = append(out, fakeKubectlNames[kind]+"/"+id)
+				}
+			}
+		}
+		return strings.Join(out, "\n"), nil
 	case name == "kubectl" && strings.Contains(command, " get namespace "):
 		return "6f1d0c1e-namespace-uid", nil
 	case name == "kubectl" && strings.Contains(command, " get deployment/"):
@@ -191,6 +216,7 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 				Metadata struct {
 					Name, Namespace string
 					Annotations     map[string]string
+					Labels          map[string]string
 				} `json:"metadata"`
 				Data       map[string]string `json:"data"`
 				StringData map[string]string `json:"stringData"`
@@ -206,6 +232,7 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 		for i, it := range list.Items {
 			id := it.Metadata.Namespace + "/" + it.Metadata.Name
 			f.applied = append(f.applied, it.Kind+" "+id)
+			f.labels[it.Kind+" "+id] = it.Metadata.Labels
 			if it.Kind == "ConfigMap" || it.Kind == "CronJob" || it.Kind == "ServiceAccount" || it.Kind == "Deployment" {
 				f.objects[it.Kind+" "+id] = string(raw.Items[i])
 			}
@@ -251,6 +278,27 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 	case name == "helm" && args[0] == "rollback":
 		f.rollbacks++
 		f.version = f.previous
+		return nil
+	case name == "kubectl" && strings.Contains(command, " delete ") && strings.Contains(args[len(args)-1], "/"):
+		// Objects named as kind/name.
+		namespace := flag(args, "--namespace")
+		for _, a := range args {
+			kubectlName, objectName, found := strings.Cut(a, "/")
+			if !found {
+				continue
+			}
+			for kind, n := range fakeKubectlNames {
+				if n == kubectlName {
+					key := kind + " " + namespace + "/" + objectName
+					delete(f.objects, key)
+					delete(f.labels, key)
+					if kind == "Secret" {
+						delete(f.secrets, namespace+"/"+objectName)
+						delete(f.notes, namespace+"/"+objectName)
+					}
+				}
+			}
+		}
 		return nil
 	case name == "kubectl" && strings.Contains(command, " delete "):
 		for k := range f.objects {
@@ -302,6 +350,15 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 	}
 	return fmt.Errorf("the fake cluster does not do %q", command)
 }
+
+// fakeKinds are the kinds kubectl get is asked for, by the word it is
+// asked with; fakeKubectlNames are how -o name prints each kind.
+var (
+	fakeKinds = map[string]string{"deployment": "Deployment", "service": "Service", "networkpolicy": "NetworkPolicy",
+		"serviceaccount": "ServiceAccount", "secret": "Secret"}
+	fakeKubectlNames = map[string]string{"Deployment": "deployment.apps", "Service": "service",
+		"NetworkPolicy": "networkpolicy.networking.k8s.io", "ServiceAccount": "serviceaccount", "Secret": "secret"}
+)
 
 func copyDir(from, to string) error {
 	return filepath.Walk(from, func(path string, info os.FileInfo, err error) error {
