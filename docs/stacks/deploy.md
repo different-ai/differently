@@ -1182,8 +1182,14 @@ cannot disagree:
   Container Apps the cards are the container apps in the environment
   apply creates or the target names, and the environment's ingress for a
   public address, which adds no load balancer; what the apps use, the Log
-  Analytics workspace and Key Vault are named as unpriced. On ECS the
-  status, **Deployments**, **Health** and the lock on where it runs come
+  Analytics workspace and Key Vault are named as unpriced. On Cloud Run
+  the cards are the Cloud Run services and, for a public address, the
+  external Application Load Balancer. The services are priced from the
+  chart as Helm renders it: each service's fewest instances times its
+  instance size, all month, because each keeps its CPU allocated. The
+  free tier is named, not subtracted. The load balancer is priced by its
+  forwarding rules' hour; Cloud Logging is billed by use and left out. On
+  ECS the status, **Deployments**, **Health** and the lock on where it runs come
   from the release record apply keeps beside the stack's state and each
   service's running tasks, read with the `aws` CLI as `diff` reads them.
   On Container Apps they come from the record apply keeps there and each

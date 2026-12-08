@@ -443,6 +443,23 @@ var cloudRunNetwork = func(ctx context.Context, w *stackWork) (network, subnet s
 	return "", "", fmt.Errorf("target %s is not one of the file's targets", w.stack.Target)
 }
 
+// mergeValueFiles merges the stack's values files into values, in order,
+// as Helm's --values does.
+func mergeValueFiles(values map[string]any, files []string) error {
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return err
+		}
+		var more map[string]any
+		if err := yaml.Unmarshal(b, &more); err != nil {
+			return fmt.Errorf("%s: %w", f, err)
+		}
+		mergeValues(values, more)
+	}
+	return nil
+}
+
 // stackRender renders the chart with the stack's values, as Helm would
 // install it: the release is the stack's name, in its namespace.
 var stackRender = func(release, namespace string) chart.Renderer { return chart.HelmAs(release, namespace) }
@@ -455,16 +472,8 @@ func cloudRunRecipe(ctx context.Context, w *stackWork, connections map[string]ch
 	if err != nil {
 		return nil, cloudrun.Settings{}, nil, err
 	}
-	for _, f := range w.files {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			return nil, cloudrun.Settings{}, nil, err
-		}
-		var more map[string]any
-		if err := yaml.Unmarshal(b, &more); err != nil {
-			return nil, cloudrun.Settings{}, nil, fmt.Errorf("%s: %w", f, err)
-		}
-		mergeValues(values, more)
+	if err := mergeValueFiles(values, w.files); err != nil {
+		return nil, cloudrun.Settings{}, nil, err
 	}
 	rendered, err := stackRender(w.name, w.dep.Namespace)(ctx, w.chartDir, values)
 	if err != nil {

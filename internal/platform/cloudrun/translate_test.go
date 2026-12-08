@@ -340,6 +340,29 @@ func TestLimitsSizeTheInstance(t *testing.T) {
 	}
 }
 
+// An instance is billed for its containers' sizes, summed, and Sizes reads
+// the same numbers from the chart alone, without a project or an image
+// digest.
+func TestSizesAreWhatAnInstanceIsBilledFor(t *testing.T) {
+	manifests := strings.Replace(deployment("api", `          resources: {requests: {cpu: 100m, memory: 128Mi}, limits: {cpu: "2", memory: 3Gi}}
+        - name: proxy
+          image: ghcr.io/example/proxy:1.0.0
+          resources: {requests: {cpu: 250m, memory: 256Mi}}
+`, ""), "replicas: 1", "replicas: 2", 1)
+	r := translate(t, manifests)
+	if s := r.Services[0]; s.CPU != 3 || s.MemoryMiB != 3584 || s.Min != 2 {
+		t.Errorf("recipe service = %+v", s)
+	}
+	sizes, err := Sizes(fromYAML(t, manifests))
+	if err != nil || len(sizes) != 1 || sizes[0].Workload != r.Services[0].Workload || sizes[0].CPU != 3 || sizes[0].MemoryMiB != 3584 || sizes[0].Min != 2 || sizes[0].Max != 2 {
+		t.Errorf("sizes = %+v, %v", sizes, err)
+	}
+	if _, err := Sizes(fromYAML(t, deployment("big", `          resources: {requests: {cpu: "16"}}
+`, ""))); err == nil || !strings.Contains(err.Error(), "at most 8") {
+		t.Errorf("a size Cloud Run has not gives no estimate: %v", err)
+	}
+}
+
 // Min and max instances are the replicas without an autoscaler.
 func TestInstancesFollowReplicas(t *testing.T) {
 	r := translate(t, strings.Replace(deployment("web", "", ""), "replicas: 1", "replicas: 3", 1))

@@ -8,6 +8,16 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- The console prices a stack on Google Cloud Run. Its services are priced
+  from the chart as Helm renders it, at Cloud Run's instance-based rates:
+  each service's fewest instances times its instance size, all month,
+  because Differently keeps each service's CPU allocated. The free tier is
+  named with its worth and not subtracted, since every project on the
+  billing account shares it. A public address adds the external
+  Application Load Balancer, priced by its forwarding rules. The project
+  page now describes a stack on Cloud Run in its own words (Cloud Run
+  services, the load balancer, Secret Manager), and the same plan on
+  Google Cloud in an ECS plan's comparison is priced the same way.
 - The console reads a stack on Amazon ECS. The project page's status,
   **Deployments**, timeline and the lock on where it runs come from the
   release record apply keeps beside the stack's state and each ECS
