@@ -828,6 +828,11 @@ type Connection struct {
 	Endpoint, Bucket, Region string
 	PathStyle                bool
 	AccessKey, SecretKey     string
+	// API is the protocol the application is given for the bucket, s3
+	// when empty. With azure-blob it reaches the storage account at
+	// AccountURL and its Container with the stack identity, and the S3
+	// fields are empty.
+	API, AccountURL, Container string
 }
 
 // ParseConnection reads a connection URL such as
