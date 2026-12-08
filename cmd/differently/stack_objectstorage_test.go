@@ -288,8 +288,7 @@ func TestABucketThatCannotBeProvidedIsSaidPlainly(t *testing.T) {
 	f := newFakeCluster(t, "differently-prod", "differently")
 	newFakeCloud(t, f)
 	t.Setenv("NOTES_DATABASE_URL", "mysql://notes:hunter2@db.acme.internal:3306/notes")
-	// The target has a cluster, which the stack stays on.
-	needsDB := "    runsOn: cluster\n    needs:\n      database: {existing: env:NOTES_DATABASE_URL}\n"
+	needsDB := "    needs:\n      database: {existing: env:NOTES_DATABASE_URL}\n"
 
 	azure := `prod: {cloud: azure, account: "00000000-0000-0000-0000-000000000000", location: westeurope}`
 	file := setup(t, strings.Replace(managedFile(notesWithFiles(t), needsDB), `prod: {cloud: aws, account: "123456789012", location: eu-west-1}`, azure, 1))
@@ -415,8 +414,7 @@ func TestABucketOnGoogleCloudIsTheStackIdentitysOverS3(t *testing.T) {
 	toolRunner = cloud
 	t.Setenv("NOTES_DATABASE_URL", "mysql://notes:hunter2@db.acme.internal:3306/notes")
 	gcp := `prod: {cloud: gcp, account: acme-prod-1234, location: europe-west1}`
-	// The stack names the cluster: its chart could run on Cloud Run too.
-	file := setup(t, strings.Replace(managedFile(notesWithFilesAndServiceAccount(t), "    runsOn: cluster\n    needs:\n      database: {existing: env:NOTES_DATABASE_URL}\n"),
+	file := setup(t, strings.Replace(managedFile(notesWithFilesAndServiceAccount(t), "    needs:\n      database: {existing: env:NOTES_DATABASE_URL}\n"),
 		`prod: {cloud: aws, account: "123456789012", location: eu-west-1}`, gcp, 1))
 
 	out := mustCLI(t, "diff", "-f", file)
