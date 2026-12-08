@@ -92,12 +92,16 @@ func TestProjectPageOnECSDescribesNoCluster(t *testing.T) {
 			t.Errorf("a stack on ECS with no sandboxes has no cluster: %+v", c)
 		}
 	}
-	if s := pageComponentByID(t, page, "service").Notes[0]; !strings.Contains(s, "tasks on AWS Fargate, in your ECS cluster shared-apps") {
+	if s := pageComponentByID(t, page, "service").Summary; !strings.Contains(s, "tasks on AWS Fargate, in your ECS cluster shared-apps") {
 		t.Errorf("compute summary %q", s)
 	}
-	if s := pageComponentByID(t, page, "balancer").Notes[0]; s != "Adds rules for https://shop.example.test to the HTTPS listener of your load balancer web, at priorities 1000–1099. It changes nothing else there." {
+	if s := pageComponentByID(t, page, "balancer").Summary; s != "Adds rules for https://shop.example.test to the HTTPS listener of your load balancer web, at priorities 1000–1099. It changes nothing else there." {
 		t.Errorf("load balancer summary %q", s)
 	}
+	if c := pageComponentByID(t, page, "service"); len(c.Notes) != 0 || !strings.Contains(strings.Join(c.Details, " "), "Fargate bills each running task") {
+		t.Errorf("how Fargate bills is under details, not on the card: %q %q", c.Notes, c.Details)
+	}
+	notesLeaveBillingToDetails(t, page)
 	said, _ := json.Marshal(page.Components)
 	for _, word := range []string{"Kubernetes", "namespace", "pod", "Helm", "node", "cluster’s", "New cluster", "port forward"} {
 		if strings.Contains(string(said), word) {
@@ -256,14 +260,14 @@ func TestProjectPageOnECSKeepsTheSandboxCluster(t *testing.T) {
 	fakeTools(t, nil, nil)
 	page := a.projectPage(context.Background(), "prj_one")
 	service, cluster, sandboxes := pageComponentByID(t, page, "service"), pageComponentByID(t, page, "compute"), pageComponentByID(t, page, "sandboxes")
-	if service.Title != "Compute" || cluster.Title != "Sandbox cluster" || cluster.Cost.Monthly == "" || !strings.Contains(cluster.Notes[1], "Only the sandbox runtime runs on these nodes") {
+	if service.Title != "Compute" || cluster.Title != "Sandbox cluster" || cluster.Cost.Monthly == "" || !strings.Contains(cluster.Details[0], "Only the sandbox runtime runs on these nodes") {
 		t.Errorf("service %+v\ncluster %+v", service, cluster)
 	}
-	if !strings.Contains(strings.Join(sandboxes.Notes, " "), "The application runs on Amazon ECS on AWS Fargate, apart from them.") || sandboxes.Cost.Included == "" {
+	if !strings.Contains(strings.Join(sandboxes.Details, " "), "The application runs on Amazon ECS on AWS Fargate, apart from them.") || sandboxes.Cost.Included == "" {
 		t.Errorf("sandboxes %+v", sandboxes)
 	}
-	if app := pageComponentByID(t, page, "app"); strings.Contains(strings.Join(app.Notes, " "), "cluster") {
-		t.Errorf("the application on ECS names a cluster: %+v", app.Notes)
+	if app := pageComponentByID(t, page, "app"); strings.Contains(app.Summary+strings.Join(app.Notes, " "), "cluster") {
+		t.Errorf("the application on ECS names a cluster: %q %q", app.Summary, app.Notes)
 	}
 }
 
@@ -320,18 +324,19 @@ func TestProjectPageOnContainerAppsSaysItsOwnWords(t *testing.T) {
 		t.Fatalf("runs on = %+v", page.RunsOn)
 	}
 	service := pageComponentByID(t, page, "service")
-	if service.Supply != "create" || service.Notes[0] != "Runs the application’s services as container apps, in the Container Apps environment differently-"+p.Target+", which apply creates for the target, on its serverless Consumption profile. There are no servers to look after." ||
-		service.Cost.Missing != "what the apps use" || !strings.Contains(strings.Join(service.Notes, " "), "Log Analytics workspace") {
+	if service.Supply != "create" || service.Summary != "Runs the application’s services as container apps, in the Container Apps environment differently-"+p.Target+", which apply creates for the target, on its serverless Consumption profile. There are no servers to look after." ||
+		service.Cost.Missing != "what the apps use" || !strings.Contains(strings.Join(service.Details, " "), "Log Analytics workspace") {
 		t.Errorf("compute = %+v", service)
 	}
 	ingress := pageComponentByID(t, page, "ingress")
 	if ingress.Title != "Public address" || ingress.Supply != "create" || ingress.Cost.Included == "" || ingress.Cost.Missing != "" ||
-		!strings.Contains(ingress.Notes[0], "https://shop.example.test on the environment’s own ingress") {
+		!strings.Contains(ingress.Summary, "https://shop.example.test on the environment’s own ingress") {
 		t.Errorf("ingress = %+v", ingress)
 	}
-	if app := pageComponentByID(t, page, "app"); !strings.Contains(app.Notes[0], "as container apps on Azure Container Apps") {
-		t.Errorf("app = %+v", app.Notes)
+	if app := pageComponentByID(t, page, "app"); !strings.Contains(app.Summary, "as container apps on Azure Container Apps") {
+		t.Errorf("app = %q", app.Summary)
 	}
+	notesLeaveBillingToDetails(t, page)
 	said, _ := json.Marshal(page.Components)
 	for _, word := range []string{"Kubernetes", "namespace", "pod", "Helm", "node", "cluster", "load balancer of yours", "Fargate"} {
 		if strings.Contains(string(said), word) {
@@ -361,7 +366,7 @@ func TestProjectPageOnContainerAppsJoinsTheTargetsEnvironment(t *testing.T) {
 	fakeTools(t, nil, nil)
 	page := a.projectPage(context.Background(), "prj_one")
 	service := pageComponentByID(t, page, "service")
-	if service.Supply != "existing" || !strings.Contains(service.Notes[0], "in your Container Apps environment shared,") || strings.Contains(strings.Join(service.Notes, " "), "Log Analytics") {
+	if service.Supply != "existing" || !strings.Contains(service.Summary, "in your Container Apps environment shared,") || strings.Contains(strings.Join(service.Details, " "), "Log Analytics") {
 		t.Errorf("compute in the target's environment = %+v", service)
 	}
 }
@@ -370,7 +375,7 @@ func TestProjectPageOnContainerAppsJoinsTheTargetsEnvironment(t *testing.T) {
 // gateway that is one more app of the stack; a chart that speaks Azure Blob
 // is given the account itself.
 func TestContainerAppsSaysABucketsGateway(t *testing.T) {
-	notes := servicePlans[platform.ContainerApps].needNotes
+	notes := servicePlans[platform.ContainerApps].needDetails
 	if got := notes(chart.NeedUse{Name: "files", Type: chart.ObjectStorage, How: chart.Managed, API: chart.APIs{"s3"}}); len(got) != 1 || !strings.Contains(got[0], "gateway that runs as one more app of the stack") {
 		t.Errorf("an S3 bucket = %v", got)
 	}

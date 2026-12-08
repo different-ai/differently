@@ -42,9 +42,13 @@ type planPart struct {
 	Supply string `json:"supply,omitempty"`
 	// Kind is the service a need asks for: mysql, redis.
 	Kind string `json:"kind,omitempty"`
-	// Notes are the practical consequences of how the part is supplied.
-	// Unknown names each thing neither the plan nor the cluster can say.
+	// Notes are the consequences of how the part is supplied that someone
+	// deciding should see: how it is reached, what happens to its data.
+	// Details are the rest, such as how it is billed and where its logs
+	// go; the project page keeps them under How it is set up. Unknown names
+	// each thing neither the plan nor the cluster can say.
 	Notes   []string `json:"notes,omitempty"`
+	Details []string `json:"details,omitempty"`
 	Unknown []string `json:"unknown,omitempty"`
 }
 
@@ -57,33 +61,30 @@ func needGroup(kind string) string {
 }
 
 // needNotes are the consequences of supplying a database or cache one way,
-// for a stack that runs on on.
+// for a stack that runs on on. What its card already says (that it is
+// managed, that it adds no charge, that it is yours) is not said again.
 func needNotes(part *planPart, how, cloud string, on platform.Name) {
-	cache := part.Kind == "redis"
-	apart, outside := " bills it separately from the cluster.", "Its data persists in the managed service, outside the cluster."
+	apart, outside := " runs it and bills it separately from the cluster.", "Its data persists in the managed service, outside the cluster."
 	if on != platform.Cluster {
-		apart, outside = " bills it separately.", "Its data persists in the managed service."
+		apart, outside = " runs it and bills it separately.", "Its data persists in the managed service."
 	}
 	switch how {
 	case chart.Container:
 		part.Supply = "shared"
-		if cache {
-			part.Notes = []string{"Shares the cluster’s compute: it adds no separate charge.", "Kept in memory: a restart empties it."}
+		if part.Kind == "redis" {
+			part.Notes = []string{"Kept in memory: a restart empties it."}
 			return
 		}
-		part.Notes = []string{"In the cluster, not a managed service: it runs as one pod on the cluster’s nodes.",
-			"Its data persists on a 10 GiB volume from the cluster’s default storage class.",
-			"No backups are configured. Losing the volume loses the data."}
+		part.Notes = []string{"No backups are configured. Losing the volume loses the data."}
+		part.Details = []string{"Its data persists on a 10 GiB volume from the cluster’s default storage class."}
 	case chart.Managed:
 		part.Supply = "create"
-		if cache {
-			part.Notes = []string{"A managed service: " + cloudTitles[cloud] + apart}
-		} else {
-			part.Notes = []string{"A managed service: " + cloudTitles[cloud] + " runs it and" + apart, outside}
+		part.Details = []string{cloudTitles[cloud] + apart}
+		if part.Kind != "redis" {
+			part.Details = append(part.Details, outside)
 		}
 	case chart.Existing:
 		part.Supply = "existing"
-		part.Notes = []string{"Deploying creates nothing: it connects to the one you already run."}
 		part.Unknown = []string{"Where it runs and how it is backed up: it is yours, outside this plan."}
 	}
 }
@@ -190,7 +191,7 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest, on platform.Name) *pla
 				o.Provider, o.Next = t.Cloud, "infrastructure"
 				o.Where = cloudTitles[t.Cloud] + " · " + t.Location
 				compute.State, compute.Billable, compute.Supply = "New cluster · "+nodes, true, "create"
-				compute.Notes = []string{"Everything in the cluster shares these nodes: the application, the in-cluster services and the sandbox runtime.",
+				compute.Details = []string{"Everything in the cluster shares these nodes: the application, the in-cluster services and the sandbox runtime.",
 					"The nodes are billed for every hour they exist, busy or idle."}
 				compute.Summary = fmt.Sprintf("Creates the %s cluster %s in %s with %s of type %s. Your cloud bills for the nodes once they exist.",
 					clusterKinds[t.Cloud], infra.Cluster.Name, t.Location, nodes, infra.machineType(t))
@@ -201,7 +202,7 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest, on platform.Name) *pla
 						network = service.network(m.Targets[t.Name])
 					}
 					compute.Title = "Sandbox cluster"
-					compute.Notes[0] = "Only the sandbox runtime runs on these nodes: the application runs on " + on.Title() + "."
+					compute.Details[0] = "Only the sandbox runtime runs on these nodes: the application runs on " + on.Title() + "."
 				}
 			}
 		}
@@ -210,7 +211,6 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest, on platform.Name) *pla
 		o.Where = "Existing cluster · " + p.Context
 		compute.State = "Existing cluster"
 		compute.Summary = "Uses the cluster behind the kubectl context " + p.Context + ". This plan creates no nodes."
-		compute.Notes = []string{"Deploying adds workloads to a cluster you already pay for. It creates no nodes."}
 		compute.Unknown = []string{"The cluster’s own cost: this plan did not create it, so its size and price are not in the setup file."}
 	}
 	infraParts := []planPart{compute}
@@ -231,7 +231,7 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest, on platform.Name) *pla
 		if hosting != nil {
 			beside = "They run on the new cluster’s nodes. The application runs on " + on.Title() + ", apart from them."
 		}
-		sandboxes.Notes = []string{"A sandbox starts when the application, or anything with this project’s key, asks Differently for one.",
+		sandboxes.Details = []string{"A sandbox starts when the application, or anything with this project’s key, asks Differently for one.",
 			beside, "Idle capacity still costs money: the nodes are billed whether or not a sandbox is running. The runtime adds no charge of its own."}
 		sandboxes.Summary = "Installs the OpenSandbox runtime on the new cluster. That is planned capacity, not running sandboxes: nothing is placed there until the runtime is connected to Differently as a pool."
 	}
@@ -240,8 +240,8 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest, on platform.Name) *pla
 		o.Title, o.Template = t.Title, p.Template
 		sandboxes.Summary = fmt.Sprintf("Installs the OpenSandbox runtime on the new cluster and records the template %s: %s. That is planned capacity, not running sandboxes: nothing is placed there until the runtime is connected to Differently as a pool and the template has an image.",
 			p.Template, t.Runs)
-		sandboxes.Notes = []string{"Each sandbox asks for " + t.size() + ".",
-			"A sandbox starts when something with this project’s key asks Differently for the template " + p.Template + ".",
+		sandboxes.Notes = []string{"Each sandbox asks for " + t.size() + "."}
+		sandboxes.Details = []string{"A sandbox starts when something with this project’s key asks Differently for the template " + p.Template + ".",
 			"Idle capacity still costs money: the nodes are billed whether or not a sandbox is running. The runtime adds no charge of its own."}
 		sandboxes.Unknown = t.Missing
 		o.Parts = append(o.Parts, sandboxes, compute)
@@ -298,10 +298,8 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest, on platform.Name) *pla
 		app.Notes = []string{"Public endpoint: https://" + host + ", once DNS and TLS are in place."}
 	}
 	if on == platform.Cluster {
-		app.Notes = append(app.Notes, "Runs on the cluster’s nodes: it adds no separate charge.")
 		app.Summary = fmt.Sprintf("Runs %s from chart release %s in the namespace %s. %s", runs, s.Version, dep.Namespace, reach)
 	} else {
-		app.Notes = append(app.Notes, "What its services use is billed under Compute.")
 		app.Summary = fmt.Sprintf("Runs %s from chart release %s %s. %s", runs, s.Version, service.runs, reach)
 	}
 	o.Parts = append(o.Parts, app)
@@ -330,8 +328,8 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest, on platform.Name) *pla
 		}
 		part := planPart{ID: n.Name, Title: needTitle(n), Kind: n.Type, Group: needGroup(n.Type)}
 		needNotes(&part, n.How, cloud, on)
-		if on != platform.Cluster && service.needNotes != nil {
-			part.Notes = append(part.Notes, service.needNotes(n)...)
+		if on != platform.Cluster && service.needDetails != nil {
+			part.Details = append(part.Details, service.needDetails(n)...)
 		}
 		titles[n.Name] = part.Title
 		product := needProduct(n)

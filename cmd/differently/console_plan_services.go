@@ -34,9 +34,9 @@ type servicePlan struct {
 	// service's own ingress (part ingress). Nil when the plan says nothing
 	// of it.
 	public func(t manifest.Target, host string) planPart
-	// needNotes are what the service adds to a need's card, nil for
-	// nothing.
-	needNotes func(n chart.NeedUse) []string
+	// needDetails are what the service adds to a need's details, nil
+	// for nothing.
+	needDetails func(n chart.NeedUse) []string
 	// secret is where the stack's settings and credentials are kept on
 	// target, for the details: "the Secrets Manager secret …".
 	secret func(inst, target string, t manifest.Target, stack string) string
@@ -88,7 +88,7 @@ var servicePlans = map[platform.Name]servicePlan{
 				where = "in your ECS cluster " + t.Existing.ECSCluster
 			}
 			part.Summary = "Runs the application’s services as tasks on AWS Fargate, " + where + ". There are no servers to look after."
-			part.Notes = []string{"Fargate bills each running task for the vCPU and memory it asks for, by the second. An ECS cluster costs nothing of its own.",
+			part.Details = []string{"Fargate bills each running task for the vCPU and memory it asks for, by the second. An ECS cluster costs nothing of its own.",
 				"Logs go to CloudWatch Logs, which bills for what it stores."}
 			return part
 		},
@@ -98,7 +98,7 @@ var servicePlans = map[platform.Name]servicePlan{
 			}
 			return &planPart{ID: "network", Title: "Network", Group: "infrastructure", Billable: true, State: "New VPC · 1 NAT gateway", Supply: "create",
 				Summary: "A VPC across two zones with public and private subnets and one NAT gateway, which cloud apply creates for the target. The target’s stacks share it.",
-				Notes:   []string{"The NAT gateway is billed for every hour it exists and for the data it processes. The VPC and subnets cost nothing of their own."}}
+				Details: []string{"The NAT gateway is billed for every hour it exists and for the data it processes. The VPC and subnets cost nothing of their own."}}
 		},
 		runs: "as tasks on AWS Fargate",
 		public: func(t manifest.Target, host string) planPart {
@@ -117,12 +117,11 @@ var servicePlans = map[platform.Name]servicePlan{
 				if from, to, ok := t.Existing.Priorities(); ok {
 					part.Summary = fmt.Sprintf("Adds rules for https://%s to the HTTPS listener of your load balancer %s, at priorities %d–%d. It changes nothing else there.", host, name, from, to)
 				}
-				part.Notes = []string{"Deploying creates no load balancer: the rules go on yours, which you already pay for.",
-					"Its TLS certificate comes from AWS Certificate Manager, validated through DNS, and is added to your listener."}
+				part.Details = []string{"Its TLS certificate comes from AWS Certificate Manager, validated through DNS, and is added to your listener."}
 			default:
 				part.State, part.Supply, part.Billable = "New Application Load Balancer", "create", true
 				part.Summary = "Creates an Application Load Balancer that answers https://" + host + " and sends each request to the service it is for. Your cloud bills for it once it exists."
-				part.Notes = []string{"Billed for every hour it exists, plus capacity units for the traffic it carries.",
+				part.Details = []string{"Billed for every hour it exists, plus capacity units for the traffic it carries.",
 					"Its TLS certificate comes from AWS Certificate Manager, validated through DNS."}
 			}
 			return part
@@ -147,7 +146,7 @@ var servicePlans = map[platform.Name]servicePlan{
 		compute: func(_, _ string, t manifest.Target) planPart {
 			return planPart{ID: "service", Title: "Compute", Group: "infrastructure", Billable: true, State: "Google Cloud Run", Supply: "create",
 				Summary: "Runs the application’s services as Cloud Run services in the project " + t.Account + ", each reaching the target’s network directly. There are no servers to look after.",
-				Notes: []string{"Cloud Run bills each instance for the vCPU and memory it is given, by the second, for as long as it runs: each service keeps its CPU between requests, for its background work.",
+				Details: []string{"Cloud Run bills each instance for the vCPU and memory it is given, by the second, for as long as it runs: each service keeps its CPU between requests, for its background work.",
 					"Logs go to Cloud Logging, which bills for what it takes in past its free allotment."}}
 		},
 		runs: "as services on Google Cloud Run",
@@ -160,7 +159,7 @@ var servicePlans = map[platform.Name]servicePlan{
 			}
 			part.State, part.Supply, part.Billable = "New external Application Load Balancer", "create", true
 			part.Summary = "Creates an external Application Load Balancer that answers https://" + host + " and sends each request to the service it is for. Your cloud bills for it once it exists."
-			part.Notes = []string{"Billed for every hour its forwarding rules exist, plus the data it processes.",
+			part.Details = []string{"Billed for every hour its forwarding rules exist, plus the data it processes.",
 				"Its TLS certificate is a Google-managed certificate, issued once the host’s DNS records point at the load balancer."}
 			return part
 		},
@@ -185,12 +184,12 @@ var servicePlans = map[platform.Name]servicePlan{
 			part := planPart{ID: "service", Title: "Compute", Group: "infrastructure", Billable: true,
 				State: "Azure Container Apps", Supply: "create"}
 			where := fmt.Sprintf("in the Container Apps environment %s, which apply creates for the target", containerapps.EnvironmentName(target))
-			part.Notes = []string{"Container Apps bills each app for the vCPU and memory it is given while it runs, and for the requests it serves.",
+			part.Details = []string{"Container Apps bills each app for the vCPU and memory it is given while it runs, and for the requests it serves.",
 				"Logs go to a Log Analytics workspace, which bills for what it takes in."}
 			if t.Existing != nil && t.Existing.ContainerAppsEnvironment != "" {
 				part.State, part.Supply = "Your Container Apps environment", "existing"
 				where = "in your Container Apps environment " + path.Base(t.Existing.ContainerAppsEnvironment)
-				part.Notes = part.Notes[:1]
+				part.Details = part.Details[:1]
 			}
 			part.Summary = "Runs the application’s services as container apps, " + where + ", on its serverless Consumption profile. There are no servers to look after."
 			return part
@@ -205,10 +204,10 @@ var servicePlans = map[platform.Name]servicePlan{
 			}
 			part.State, part.Supply = "Container Apps ingress", "create"
 			part.Summary = "Answers https://" + host + " on the environment’s own ingress and sends each path to the app it is for. It adds no load balancer of its own."
-			part.Notes = []string{"Its TLS certificate is a managed certificate that Container Apps issues and renews, once the host’s DNS records point at the environment."}
+			part.Details = []string{"Its TLS certificate is a managed certificate that Container Apps issues and renews, once the host’s DNS records point at the environment."}
 			return part
 		},
-		needNotes: func(n chart.NeedUse) []string {
+		needDetails: func(n chart.NeedUse) []string {
 			if n.Type == chart.ObjectStorage && n.How == chart.Managed && !slices.Contains(n.API, chart.APIAzureBlob) {
 				return []string{"Served over S3 by a gateway that runs as one more app of the stack, reachable only inside the environment."}
 			}
@@ -243,7 +242,7 @@ func genericServicePlan(n platform.Name) servicePlan {
 		compute: func(_, _ string, t manifest.Target) planPart {
 			return planPart{ID: "service", Title: "Compute", Group: "infrastructure", Billable: true, State: n.Title(), Supply: "create",
 				Summary: fmt.Sprintf("Runs the application’s services on %s, %s’s managed container service. There are no servers to look after.", n.Title(), platform.CloudTitle(t.Cloud)),
-				Notes:   []string{n.Title() + " bills for what the services use while they run."}}
+				Details: []string{n.Title() + " bills for what the services use while they run."}}
 		},
 		runs: "on " + n.Title(),
 		secret: func(_, _ string, _ manifest.Target, _ string) string {
@@ -310,7 +309,7 @@ func blockedNeed(part *planPart, on platform.Name) {
 	part.State, part.Supply = "Cannot run here", "blocked"
 	part.Summary = fmt.Sprintf("A %s in a container runs beside the application only on a cluster, and this stack runs on %s. Choose the managed one, or give your own, under Configuration.",
 		strings.ToLower(part.Title), on.Title())
-	part.Notes = nil
+	part.Notes, part.Details = nil, nil
 }
 
 // managedOn is where a managed need is created, ending a sentence.

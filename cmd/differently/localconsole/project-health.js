@@ -210,8 +210,8 @@ function draw(h, ctx) {
     parts.push(section);
   }
 
-  const gaps = el("section", "", "ph-section");
-  gaps.append(el("h2", "What this view does not measure"));
+  const gaps = el("details", "", "pp-more");
+  gaps.append(el("summary", "What this view does not measure"));
   const list = el("ul", "", "pp-points hp-gaps");
   for (const g of h.notMeasured) {
     const item = el("li");
