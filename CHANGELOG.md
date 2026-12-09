@@ -193,7 +193,10 @@ in a real cloud account.
     stack's secrets or its registry sign-in, `diff` compares everything
     else and ends with **secrets of NAMES were not compared: this identity
     may not read them; apply compares them** (`secretsNotCompared` in
-    `-o json`). `apply` as such an identity changes nothing and says so.
+    `-o json`), and `setup ci github` says so when it writes the workflow.
+    `apply` as such an identity changes nothing and says so. The diff job
+    is given the references of a stack's registry sign-in on every cloud,
+    because `diff` compares it with what the platform keeps.
   - **CI or the updater, not both.** The file refuses a stack with both
     `ci` and `updates.auto`, `setup ci github` refuses a stack the updater
     keeps unless given `--move`, and `diff` says which deploys each stack
@@ -276,6 +279,8 @@ in a real cloud account.
   - The review leads with what it deploys, where, what it creates or
     changes and what it costs, then Apply. The values, the images with
     their digests and what `differently diff` prints wait behind details.
+    A saved plan on a container service is offered **Review
+    infrastructure** first, until that review finds nothing to change.
   - The project page describes a stack in its platform's own words and
     reads a deployed one on ECS, Cloud Run and Container Apps: its status,
     deployments, timeline and health, with what the page does not read
@@ -285,6 +290,10 @@ in a real cloud account.
     balancer and the NAT gateway on ECS; Cloud Run's instances all month
     and its load balancer; on Container Apps a range, from every replica
     idle to active all month. Free tiers are named and not subtracted.
+  - Practice mode (`differently console --practice`) has a notes example
+    to start a project from, and deploys it to a container service through
+    the same review and apply as a normal run: ECS on AWS and Cloud Run on
+    Google Cloud. On Azure it stops where the product stops.
   - The page says each fact once and keeps how a part is billed under
     details ([guide](docs/stacks/deploy.md#from-the-local-console)).
 
