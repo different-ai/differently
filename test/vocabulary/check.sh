@@ -7,7 +7,7 @@
 set -eu
 cd "$(dirname "$0")/../.."
 
-paths="docs README.md install.sh site/src site/scripts cmd
+paths="docs README.md install.sh skills site/src site/scripts cmd
 internal/dashboard/static console/src console/README.md sdk/typescript/README.md
 sdk/python/README.md deploy/helm/differently/values.yaml"
 
