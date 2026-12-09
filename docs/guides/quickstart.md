@@ -115,6 +115,15 @@ CLIs that are not installed, expired sign-ins, a deployment the cluster
 refuses, and replicas that never become ready. **Start over** there clears the
 plans and what was deployed.
 
+To see an application run with no cluster, start a project from **Notes
+example**, which only a practice run offers: a small web app with a MySQL
+database, from the example chart in Differently's repository. Practice keeps
+that chart's check on record, so it can place it on a container service and
+deploy it there through the same review and apply as a normal run: ECS on
+AWS, Cloud Run on Google Cloud, Container Apps on Azure. For a chart
+practice has no copy of, such as OpenWork's, the place with no cluster
+stays off and the page says why.
+
 What it keeps apart: plans, generated output, the CLI's settings and the
 practice server's data live in `~/.differently/practice`. A normal run never
 reads that folder, and practice mode never reads your real plans, your cloud
@@ -126,15 +135,20 @@ What it cannot tell you:
 - whether your real account has the permissions, quota or billing the plan
   needs, or what it will cost
 - whether a chart meets the [chart contract](../stacks/chart-contract.md):
-  the chart is not downloaded or rendered, so the six items read "not checked"
+  the chart is not downloaded or rendered, so the six items read "not
+  checked". The notes example is the one exception: its check was made with
+  the real Helm and is on record in the command
 - whether your registry token, database or cache address works: practice
   values stand in for them
 - how long anything takes: a cluster appears in seconds
 - what runs in a sandbox: a sandbox on simulated capacity runs no code
-- anything about a managed database or cache (practice mode does not offer
-  one), DNS, connecting a provider as a pool, or the install wizard's own
-  deploy step: these are not simulated, and the console says so instead of
-  running the real step
+- whether a managed database or cache would come up as planned: their
+  review, apply and connection values are simulated, with made-up values
+- a stack's health on a container service: practice makes no health job, and
+  the Health tab says so
+- anything about DNS, connecting a provider as a pool, or the install
+  wizard's own deploy step: these are not simulated, and the console says so
+  instead of running the real step
 
 ## Launch a sandbox interactively
 
