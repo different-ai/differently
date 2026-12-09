@@ -167,7 +167,10 @@ The reasons:
   the migrated schema.
 - **A move between platforms.** A stack that runs on its target's cluster
   and is deployed on a container service, or the other way round, is a new
-  deployment, not an update in place.
+  deployment, not an update in place. A `dns:` line under the stack names
+  each DNS entry that names it, whose records still point at the old
+  deployment until they are repointed
+  ([when a stack moves](../guides/dns.md#when-a-stack-moves-or-is-taken-down)).
 - **A platform's own rollout** that cannot keep the old version serving
   until the new one is ready, or a service that starts scaling to zero.
   Each platform reports these from its own plan. On ECS a Deployment whose

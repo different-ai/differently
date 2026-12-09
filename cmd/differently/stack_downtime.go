@@ -3,8 +3,11 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
+	"github.com/different-ai/differently/internal/manifest"
 	"github.com/different-ai/differently/internal/platform"
 )
 
@@ -86,9 +89,28 @@ func (w *stackWork) neutralDowntime(ctx context.Context) error {
 		return err
 	}
 	if from != "" {
+		w.movedDNS = movedDNSLines(w.m, w.name, from)
 		w.addDowntime(downtimePlatform, fmt.Sprintf("version %s runs on %s and this deploys the stack anew on %s: moving between platforms is a new deployment, not an update in place, and the application's address reaches the new one only once its DNS points there. The one on %s keeps running, and is billed, until you take it down there: Differently has no command that removes a stack yet", version, from.Title(), w.platform.Name().Title(), from.Title()))
 	}
 	return nil
+}
+
+// movedDNSLines say, for each DNS entry naming the stack, that its records
+// point at the deployment on from until they are repointed, and how: the
+// address a released deployment leaves behind can be given to someone
+// else, and Differently never deletes a record.
+func movedDNSLines(m *manifest.Manifest, stack string, from platform.Name) []string {
+	if m == nil {
+		return nil
+	}
+	var lines []string
+	for _, name := range slices.Sorted(maps.Keys(m.DNS)) {
+		if m.DNS[name].Stack != stack {
+			continue
+		}
+		lines = append(lines, fmt.Sprintf("dns: DNS entry %s names this stack, so the records cloud dns apply wrote for it point at the deployment on %s. After this apply, differently cloud dns diff %s names each one to repoint, with its current value for the entry's replace list; a record of another type is removed with the provider's own tools first, since Differently never deletes one. Left pointing at the old deployment once it is taken down, they lead to an address its platform may give to someone else", name, from.Title(), name))
+	}
+	return lines
 }
 
 // recreateDowntime adds a reason for each Deployment whose strategy is

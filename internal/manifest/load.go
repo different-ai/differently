@@ -547,7 +547,7 @@ func (m *Manifest) validate() error {
 		if err := d.Validate(); err != nil {
 			bad("dns/"+name, "%v", err)
 		} else if _, ok := m.Stacks[d.Stack]; d.Stack != "" && !ok {
-			bad("dns/"+name, "stack %s is not a stack of the setup file", d.Stack)
+			bad("dns/"+name, "stack %s is not a stack of the setup file. If it was taken down, the records cloud dns apply wrote for this entry still point at its old address, which may be given to someone else: Differently never deletes a record, so remove them with the provider's own tools, and this entry from the file", d.Stack)
 		}
 	}
 	for _, name := range sortedKeys(m.Stacks) {

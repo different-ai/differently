@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/different-ai/differently/internal/platform"
 	"github.com/different-ai/differently/internal/platform/ecs"
 )
 
@@ -254,6 +255,68 @@ func TestClusterDNSEntryPointsAtTheIngress(t *testing.T) {
 	if err != nil || !strings.Contains(text, "not written: notes.acme.com: the ingress controller has given Ingress notes no address yet") {
 		t.Fatalf("%v\n%s", err, text)
 	}
+
+	// The stack is taken down by hand: its Ingress is gone, and the
+	// records the entry wrote stay, pointing at the address it had.
+	ingresses := toolRun
+	toolRun = func(ctx context.Context, name string, args ...string) (string, error) {
+		if name == "kubectl" && strings.Contains(strings.Join(args, " "), "get ingress") {
+			return `{"items":[{"metadata":{"name":"other","annotations":{"meta.helm.sh/release-name":"wiki"}},"spec":{"rules":[{"host":"wiki.acme.com"}]}}]}`, nil
+		}
+		return ingresses(ctx, name, args...)
+	}
+	_, _, err = dnsCLI(t, file, "diff", "acme")
+	if err == nil || !strings.Contains(err.Error(), "stack notes has no Ingress") ||
+		!strings.Contains(err.Error(), "If cloud dns apply wrote records for DNS entry acme before, they still point at the address stack notes had") ||
+		!strings.Contains(err.Error(), "remove them in zone acme.com with the Route 53 console or a DELETE change with aws route53 change-resource-record-sets") {
+		t.Fatalf("a stack taken down: %v", err)
+	}
+	if zones.writes != 4 || zones.sets["Z1"]["notes.acme.com"]["A"] == nil {
+		t.Errorf("the records of a stack taken down were changed: %d writes", zones.writes)
+	}
+	// A cluster kubectl cannot reach says nothing of the records.
+	toolRun = func(ctx context.Context, name string, args ...string) (string, error) {
+		if name == "kubectl" && strings.Contains(strings.Join(args, " "), "get ingress") {
+			return "", errors.New("Unable to connect to the server")
+		}
+		return ingresses(ctx, name, args...)
+	}
+	if _, _, err = dnsCLI(t, file, "diff", "acme"); err == nil || strings.Contains(err.Error(), "still point at") {
+		t.Fatalf("an unreachable cluster: %v", err)
+	}
+}
+
+// A stack that moves between platforms leaves the records of each DNS entry
+// naming it pointing at the old deployment: diff and apply say which entry,
+// and how its records are repointed. An entry for another name is not
+// mentioned, and an update in place says nothing of DNS.
+func TestAMoveNamesTheDNSEntriesToRepoint(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "differently-prod")
+	ecs := newFakePlatform(platform.ECS)
+	withPlatform(t, ecs)
+	ecs.stacks["notes"] = &fakeStack{version: "1.4.2", down: map[string]bool{}}
+	dns := "dns:\n  acme: {provider: route53, zoneId: Z1, zone: acme.com, stack: notes}\n" +
+		"  www: {provider: route53, zoneId: Z1, zone: acme.com, host: www.acme.com, address: 192.0.2.1}\n"
+	file := setup(t, awsStack(notesChart(t), "    runsOn: cluster\n"+dns))
+	want := "    dns: DNS entry acme names this stack, so the records cloud dns apply wrote for it point at the deployment on Amazon ECS on AWS Fargate. " +
+		"After this apply, differently cloud dns diff acme names each one to repoint, with its current value for the entry's replace list"
+	out := mustCLI(t, "diff", "-f", file)
+	if !strings.Contains(out, want) || strings.Contains(out, "DNS entry www") {
+		t.Errorf("diff of a move:\n%s", out)
+	}
+	if !strings.Contains(out, "an address its platform may give to someone else") {
+		t.Errorf("diff does not say why the records matter:\n%s", out)
+	}
+	if out := mustCLI(t, "apply", "-f", file, "--accept-downtime"); !strings.Contains(out, want) || f.upgrades != 1 {
+		t.Errorf("apply of a move, %d upgrades:\n%s", f.upgrades, out)
+	}
+	// Installed on the cluster now: the next change is an update in place.
+	file = setup(t, awsStack(newerNotes(t, "1.5.0", ""), "    runsOn: cluster\n"+dns))
+	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out, "1.5.0") || strings.Contains(out, "dns:") {
+		t.Errorf("an update in place mentions DNS:\n%s", out)
+	}
 }
 
 // withRoute53 sends the AWS CLI's Route 53 commands to zones and every
@@ -307,8 +370,13 @@ func TestCloudRunDNSEntryPointsAtTheLoadBalancer(t *testing.T) {
 	g.mu.Lock()
 	g.record = strings.Replace(g.record, `"hosts":["notes.acme.com"]`, `"hosts":null`, 1)
 	g.mu.Unlock()
-	if _, _, err := dnsCLI(t, file, "diff", "acme"); err == nil || !strings.Contains(err.Error(), "the next differently apply that changes it records them") {
+	_, _, err = dnsCLI(t, file, "diff", "acme")
+	if err == nil || !strings.Contains(err.Error(), "the next differently apply that changes it records them") ||
+		!strings.Contains(err.Error(), "they still point at the address stack notes had, which its platform may give to someone else. Differently never deletes a record") {
 		t.Fatalf("a record without hosts: %v", err)
+	}
+	if zones.writes != 1 {
+		t.Errorf("%d writes", zones.writes)
 	}
 }
 
@@ -334,9 +402,10 @@ func TestContainerAppsDNSEntryWritesTheVerificationAndTheCNAME(t *testing.T) {
 		"    profile: production\n    inputs: {address: notes.acme.com}\n    needs:\n      database: {existing: env:NOTES_DATABASE_URL}\n"+
 		"dns:\n  acme: {provider: route53, zoneId: Z1, zone: acme.com, stack: notes}\n")
 
-	// Before the stack is applied there is nothing to point at.
-	if _, _, err := dnsCLI(t, file, "diff", "acme"); err == nil {
-		t.Fatal("a DNS entry for a stack not yet applied has records")
+	// Before the stack is applied there is nothing to point at, and the
+	// diff cannot tell a stack not applied yet from one taken down.
+	if _, _, err := dnsCLI(t, file, "diff", "acme"); err == nil || !strings.Contains(err.Error(), "If cloud dns apply wrote records for DNS entry acme before") {
+		t.Fatalf("a DNS entry for a stack not yet applied: %v", err)
 	}
 	mustCLI(t, "apply", "-f", file)
 	p, text, err := dnsCLI(t, file, "diff", "acme")

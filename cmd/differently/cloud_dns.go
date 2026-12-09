@@ -50,6 +50,9 @@ func cloudDNSCmd() *cobra.Command {
 			switch {
 			case s.Stack != "":
 				r, err := stackDNSRecords(ctx, m, file, s.Stack)
+				if errors.As(err, new(stackGone)) {
+					return fmt.Errorf("%w\n%s", err, danglingWords(args[0], s))
+				}
 				if err != nil {
 					return err
 				}

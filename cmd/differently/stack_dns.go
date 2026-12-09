@@ -37,6 +37,28 @@ type stackRecords struct {
 	Next string
 }
 
+// stackGone is a platform that holds nothing of a stack to point at: no
+// Ingress of its release, no state, no record of its hosts. That is a
+// stack not applied yet, or one taken down or moved, whose records an
+// earlier cloud dns apply may have written: they still point at the
+// address it had, which its platform may give to someone else.
+type stackGone struct{ error }
+
+func (g stackGone) Unwrap() error { return g.error }
+
+// danglingWords say what a DNS entry naming a stack that is gone leaves
+// behind, and what removes it: Differently never deletes a record.
+func danglingWords(entry string, s dnsrecord.Spec) string {
+	tools := map[string]string{
+		"cloudflare": "the Cloudflare dashboard or its DNS API",
+		"vercel":     "the Vercel dashboard or vercel dns rm",
+		"route53":    "the Route 53 console or a DELETE change with aws route53 change-resource-record-sets",
+		"google":     "the Cloud DNS console or gcloud dns record-sets delete",
+		"azure":      "the Azure portal or az network dns record-set (a, aaaa, cname or txt) delete",
+	}[s.Provider]
+	return fmt.Sprintf("If cloud dns apply wrote records for DNS entry %s before, they still point at the address stack %s had, which its platform may give to someone else. Differently never deletes a record: remove them in zone %s with %s.", entry, s.Stack, s.Zone, tools)
+}
+
 // stackDNSRecords locates a stack, as update does, and asks its platform
 // for its records.
 func stackDNSRecords(ctx context.Context, m *manifest.Manifest, file, stack string) (stackRecords, error) {
@@ -144,7 +166,7 @@ func (clusterPlatform) Records(ctx context.Context, at stackPlace) (stackRecords
 		}
 	}
 	if !found {
-		return r, fmt.Errorf("stack %s has no Ingress on %s: nothing reaches it from outside the cluster", at.Stack, at.Where)
+		return r, stackGone{fmt.Errorf("stack %s has no Ingress on %s: nothing reaches it from outside the cluster", at.Stack, at.Where)}
 	}
 	return r, nil
 }
@@ -164,7 +186,7 @@ func (ecsPlatform) Records(ctx context.Context, at stackPlace) (stackRecords, er
 		return r, err
 	}
 	if len(base.Certificates) == 0 {
-		return r, fmt.Errorf("stack %s has no certificate on ECS yet: differently apply requests one for each host, then cloud dns diff shows its validation record", at.Stack)
+		return r, stackGone{fmt.Errorf("stack %s has no certificate on ECS yet: differently apply requests one for each host, then cloud dns diff shows its validation record", at.Stack)}
 	}
 	var lb struct {
 		DNS  string `json:"dns_name"`
@@ -236,7 +258,7 @@ func (cloudRunPlatform) Records(ctx context.Context, at stackPlace) (stackRecord
 		return r, err
 	}
 	if len(rec.Hosts) == 0 {
-		return r, fmt.Errorf("stack %s has no address recorded on Cloud Run: the next differently apply that changes it records them, with the load balancer's address", at.Stack)
+		return r, stackGone{fmt.Errorf("stack %s has no address recorded on Cloud Run: the next differently apply that changes it records them, with the load balancer's address", at.Stack)}
 	}
 	for _, h := range rec.Hosts {
 		if rec.Address == "" {
@@ -262,7 +284,7 @@ func (containerAppsPlatform) Records(ctx context.Context, at stackPlace) (stackR
 		return r, err
 	}
 	if rec == nil || len(rec.Hosts) == 0 {
-		return r, fmt.Errorf("stack %s has no address recorded on Container Apps: the next differently apply that changes it records them once its apps exist", at.Stack)
+		return r, stackGone{fmt.Errorf("stack %s has no address recorded on Container Apps: the next differently apply that changes it records them once its apps exist", at.Stack)}
 	}
 	outputs, err := f.engine.PartOutputs(ctx, f.req, f.part(nil))
 	if err != nil {

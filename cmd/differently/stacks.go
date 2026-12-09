@@ -93,6 +93,10 @@ type stackWork struct {
 	// downtime is why applying the stack stops it serving, nil when it
 	// does not (stack_downtime.go).
 	downtime []downtimeReason
+	// movedDNS says, for each DNS entry naming the stack, that a move
+	// between platforms leaves its records pointing at the old deployment
+	// (stack_downtime.go).
+	movedDNS []string
 	// secretsDenied says the cloud refused this identity the values of the
 	// stack's secrets, so diff did not compare them (errSecretsDenied).
 	// apply, which writes them, refuses.
@@ -200,6 +204,7 @@ func planStack(ctx context.Context, m *manifest.Manifest, file, name string, srv
 				item.Details = append(item.Details, w.versionLine)
 			}
 			item.Details = append(item.Details, details...)
+			item.Details = append(item.Details, w.movedDNS...)
 			item.Images, item.Downtime = w.imageList(), w.downtime
 			item.checks = append(item.checks, w.checkImages)
 			entry := m.Stacks[name]
@@ -322,7 +327,7 @@ func readStackAt(ctx context.Context, m *manifest.Manifest, file, name string, s
 	}
 	if details == nil {
 		// Nothing is deployed, so nothing stops.
-		w.downtime = nil
+		w.downtime, w.movedDNS = nil, nil
 		return w, nil, nil
 	}
 	if err := w.neutralDowntime(ctx); err != nil {
