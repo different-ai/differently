@@ -102,10 +102,13 @@ creates: the first `apply` finds out from the cloud.
 ## What a chart may contain
 
 `differently chart check` reports, for each platform, whether the chart can
-run there and why not. A chart that uses only the objects below runs on
-every platform. OpenWork's chart, at every part, renders only these: four
-Deployments, four Services, two Ingresses, three CronJobs, the migration
-Job, a ConfigMap, the stack's Secret and one PersistentVolumeClaim.
+run there and why not. A chart that uses only the objects below, within
+[what each container service takes](#what-each-container-service-does-not-take),
+runs on every platform. OpenWork's chart, at every part, renders only
+these: four Deployments, four Services, two Ingresses, three CronJobs, the
+migration Job, a ConfigMap, the stack's Secret and one
+PersistentVolumeClaim. Its runner part meets one of those limits, as the
+next paragraph says.
 
 `chart check` answers for the chart with every part on. A stack is judged
 with its own profile and parts: a part that only some platforms can run
@@ -144,6 +147,39 @@ another container beyond what the platform allows, and an init container
 that must finish before the main one on a platform that cannot order them.
 Differently does not imitate Kubernetes where the platform has no
 equivalent.
+
+### What each container service does not take
+
+A chart made of the objects above can still ask for something one
+container service cannot keep. Each such ask is named with its object, and
+none is ignored. There are two kinds:
+
+- **What `chart check` finds** keeps the stack off that service. With
+  `runsOn` left out the stack runs on a cluster instead, by rule 3, and
+  `differently cloud apply` plans a cluster for its target; `diff` says so
+  on the `runs on:` line. With `runsOn` naming the service, the stack is
+  refused.
+- **What only `diff` finds**, when the platform translates the rendered
+  chart, is refused either way, with what to change.
+
+| On | `chart check` says the chart cannot run there | `diff` refuses |
+|---|---|---|
+| Every container service | A ConfigMap or a projected volume mounted as files: give its keys as variables. A native sidecar (an init container with `restartPolicy: Always`). A claim that is not ReadWriteMany and is used by more than one pod, and a block volume. What only a node gives: its network, process or IPC namespace, a privileged container, a `hostPath`, a variable from a pod field (`fieldRef`), a service account token | A second migration Job. An Ingress rule with no host. A Service in front of more than one Deployment |
+| ECS on Fargate | One folder of a claim or an emptyDir (`subPath`): a volume is mounted whole. A Job or CronJob that calls one of the chart's Services by name: Service Connect names reach only from services | A second PersistentVolumeClaim: a stack has one volume, on EFS. A Secret mounted as one file alone (`subPath`): mount its folder |
+| Cloud Run | Init containers. More than one container in a pod that listens on a port. A Service with more than one port. `strategy: Recreate` on a Deployment that mounts a claim. One folder of a claim or an emptyDir (`subPath`). A Secret mounted with all its keys instead of named ones, and two mounts in one directory. A value that names a Service in a form Cloud Run cannot rewrite ([names](#how-services-find-each-other)) | A Deployment that listens on no port, or on several when no Service says which. `replicas: 0`. A probe over HTTPS. `$(NAME)` in a command, an argument or a variable's value, which Kubernetes fills in and Cloud Run does not. A wildcard host, and more than 100 hosts |
+| Container Apps | More than one container in a pod that listens on a port. `strategy: Recreate` on a Deployment that mounts a claim | A second PersistentVolumeClaim: a stack has one Azure file share. An exec or gRPC probe: probes are HTTP or TCP. Containers of one pod that together ask for more than 4 vCPU or 8 GiB. A Service with more than 5 ports besides 80. A Secret or an image pull Secret the chart renders itself: Differently writes the stack's secrets to Key Vault |
+
+The table has what a chart's author is most likely to meet; `chart check`
+and `diff` print every reason.
+
+Some asks are kept in another form, with a note in `diff`: an exec probe
+on Cloud Run becomes a check that the port listens, and `strategy:
+Recreate` without a claim on Cloud Run and Container Apps runs with the old
+and the new revision side by side. On ECS `strategy: Recreate` is kept as
+written, and every change to such a stack is
+[downtime](deploy.md#downtime) a person accepts.
+[What the foundation settled](#settled-by-the-foundation) has the reason
+for each.
 
 ## How one deployment works on a container service
 
@@ -676,7 +712,7 @@ leaves out, and what this design takes from them.
 |---|---|---|
 | Where the application is described | Once per cloud, beside the chart | The chart, once |
 | Scheduled jobs (usage audit, GitHub reconcile, inference retention) | Left out on all three clouds | Translated from the chart's CronJobs |
-| Workers and sandboxes | A stub provisioner on Cloud Run and Container Apps; the gateway and automations off on Cloud Run | The `sandboxes` need, the same on every platform |
+| Workers and sandboxes | A stub provisioner on Cloud Run and Container Apps; the gateway and automations off on Cloud Run | The `sandboxes` need, the same on every platform. OpenWork's runner part, which uses it, runs on a cluster or on ECS only ([why](#what-a-chart-may-contain)) |
 | The network | The customer's, given as inputs (none made on AWS) | The customer's when named, otherwise one Differently makes |
 | The database | Made by the module; public IP on Cloud SQL by default | The needs' recipes, private to the stack's network |
 | DNS | Route 53 records on AWS; listed for the customer on the others | Listed for the customer on every cloud |

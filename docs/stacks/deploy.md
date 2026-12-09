@@ -1313,8 +1313,10 @@ What is installed is what the serving revisions say: each carries the
 chart, its version and its source as annotations. Health is each service's
 Ready condition. A rollback sends each service's traffic back to the revision
 it served before the last update; the jobs keep the new version until the
-next apply. Removing the stack destroys what it made on Cloud Run and leaves
-its secrets and its backup vault, as a cluster keeps a stack's Secrets.
+next apply. Removing the stack takes away what it made to run on Cloud Run
+and leaves what holds its data: its secrets, its Filestore shares and
+buckets, and their backups. No command removes a stack yet
+([what is not built](#what-is-not-built)).
 
 What Cloud Run does not take:
 
@@ -1331,14 +1333,16 @@ Checked without Google Cloud: the recipes of `examples/stacks/notes`,
 `make infra-validate` validates with OpenTofu and Terraform, and tests with a
 fake `gcloud` and OpenTofu prove the order above, a failed migration leaving
 the old revision serving, values written from files, images deployed by
-digest, health, rollback and remove. OpenWork's chart, at the commit
-`examples/stacks/openwork/stack.yaml` was written against and in the source
-of 0.18.76, the release the example pins, translates with every part on: its
-five services, its trust bundle as a secret volume and its hosts on one load
-balancer. `TestOpenWorkPublishedChart` pulls the published release the
-example pins and fails when it does not translate; the chart needs a sign-in
-to GHCR, so the test skips where it cannot pull it. No Google Cloud project was used: nothing here was applied to
-one.
+digest, health, rollback and remove. OpenWork's chart, at 0.18.76, the
+release the example pins, translates with every part but the runner's: its
+services, its trust bundle as a secret volume and its hosts on one load
+balancer. A stack with the runner part, or with Workbot or its computers,
+which need it, is refused on Cloud Run: the runner's Deployment says
+`strategy: Recreate` and keeps its conversations on a volume
+([what a chart may contain](platforms.md#what-a-chart-may-contain)).
+`TestOpenWorkPublishedChart` pulls the published release and pins both;
+the chart needs a sign-in to GHCR, so the test skips where it cannot pull
+it. No Google Cloud project was used: nothing here was applied to one.
 
 ## On Amazon ECS
 
@@ -1464,8 +1468,8 @@ A helm test hook is not one of them: only `helm test` runs it, on a cluster.
 | A stack on ECS in a real account | Built and tested against a fake AWS CLI and OpenTofu; its files pass `validate` with OpenTofu and Terraform. Nothing has run on AWS. |
 | A stack on Cloud Run in a real project | Built and tested against a fake `gcloud` and OpenTofu; its files pass `validate` with OpenTofu and Terraform. Nothing has run on Google Cloud. |
 | A stack on Container Apps on a real subscription | Built and tested against a fake `az` and `tofu` with the real Helm; its files pass `validate`. Nothing has run on Azure. |
-| Removing a stack on Cloud Run or Container Apps from a command, or rolling one back outside an update | The platform can do both, but only an update that does not stay healthy calls the rollback: taking a stack out of the file removes nothing. |
-| Removing a stack | Taking a stack out of the file removes nothing. `helm uninstall` it yourself; the namespace, the Secret, an in-cluster database's disk and whatever was created on the cloud stay until you delete them. |
+| Removing a stack on a container service from a command, or rolling one back outside an update | Each platform can do both, but only an update that does not stay healthy calls the rollback: taking a stack out of the file removes nothing. The removal each platform has, which no command calls yet, keeps what holds the stack's data: its secrets, its volumes and shares with their backups, its buckets and its logs ([where a stack runs](platforms.md#settled-by-the-foundation)). |
+| Removing a stack | Taking a stack out of the file removes nothing. On a cluster, `helm uninstall` it yourself: that deletes the chart's own PersistentVolumeClaims, and their volumes with them unless the volumes' reclaim policy is `Retain`, so set it first for data you want to keep. The namespace, the Secret, an in-cluster database's disk and whatever was created on the cloud stay until you delete them. `differently remove STACK` is [planned](../roadmap.md). |
 | A credential stored in Differently (`secret:NAME`) for `existing:` and `secrets:` | Refused: the CLI cannot read a stored value back. Use `env:` or `file:`. |
 | An Ingress of a part's own | The description names one Ingress (`ingress.class`). A part with its own Ingress takes its class and certificate from a values file under `files`. |
 | Images in more than one private registry | One `registry` sign-in, for one host. |

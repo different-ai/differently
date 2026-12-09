@@ -297,7 +297,9 @@ step and what goes where.
   ([on a machine of yours](updates.md#on-a-machine-of-yours)).
 - **Is it healthy?** `differently status` prints each stack's health and
   exits with an error when one is not. It reads what the target's health
-  job wrote, every 15 minutes, to the target's state bucket
+  job wrote, every 15 minutes, to the target's state bucket. For a stack
+  with a range whose chart has a signed feed, the job also says when an
+  update is ready; it takes none
   ([the health job](platforms.md#the-health-job)).
 - **See the steps before they run.** `differently render notes --out DIR`
   writes what `apply` would do as a folder, with no secret value
@@ -324,7 +326,10 @@ step and what goes where.
   show ([what was checked](platforms.md#status)).
 - **A chart must translate.** A StatefulSet, a DaemonSet, a custom
   resource and the other objects only Kubernetes has keep a chart on a
-  cluster; `chart check` names each one.
+  cluster; `chart check` names each one. Each container service also
+  refuses a few things of its own, such as init containers on Cloud Run and
+  exec probes on Container Apps
+  ([the list](platforms.md#what-each-container-service-does-not-take)).
 - **Differently runs no updater in the account.** A person runs
   `differently update`, or a schedule of yours runs `differently update
   --due`, with that person's or that schedule's access. The updater as the
