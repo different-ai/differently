@@ -19,23 +19,23 @@
     <a class="ask-openwork" data-ask-screen="Project setup" title="Open a draft question in OpenWork">Ask OpenWork</a>
   </div>
   <div class="environment ph">
-    <div class="ph-head"><div><h1 id="title" tabindex="-1">New project</h1><p id="subtitle">Name it, then choose how to start.</p></div></div>
+    <div class="ph-head"><div><h1 id="title" tabindex="-1">New project</h1><p id="subtitle">A project holds an application, or sandboxes for your agents. Name it and choose how to start. Nothing is created until you have reviewed the plan.</p></div></div>
     <ol class="progress" id="progress" aria-label="Project setup steps"><li aria-current="step">Start</li><li>Provider</li><li>Configuration</li><li>Review</li></ol>
     <form id="setup-form">
       <section id="start-step" class="panel">
         <div id="name-fields">
-          <label>Project name<input name="projectName" required maxlength="80" pattern=".*\S.*" title="Enter a project name." autocomplete="off" placeholder="e.g. Acme support"></label>
+          <label>Project name<input name="projectName" required maxlength="80" pattern=".*\S.*" title="Enter a project name." autocomplete="off" placeholder="Acme support"></label>
           <label id="org-field" hidden>Organization<select name="org"></select></label>
           <p id="org-note" hidden>This server has no organization yet. One named <strong>default</strong> is created to hold the project.</p>
         </div>
         <p id="no-server" class="plan-alert" hidden></p>
         <fieldset class="choice-grid" id="start-choices"><legend id="start-legend">How do you want to start?</legend>
           <p class="choice-group">From a template</p>
-          <label class="choice-card"><input type="radio" name="start" value="openwork" required><span class="mark" data-icon="app" aria-hidden="true"></span><strong>Self-host OpenWork</strong><small>The OpenWork web app and API, with a MySQL database, an optional Redis cache and sandboxes for its jobs. Every part can be changed.</small></label>
-          <label class="choice-card"><input type="radio" name="start" value="android"><span class="mark" data-icon="sandboxes" aria-hidden="true"></span><strong>Android sandboxes</strong><small>A cluster with the sandbox runtime, sized for Android emulators that open in the browser.</small></label>
-          <label class="choice-card"><input type="radio" name="start" value="omarchy"><span class="mark" data-icon="sandboxes" aria-hidden="true"></span><strong>Omarchy sandboxes</strong><small>A cluster with the sandbox runtime, sized for Arch Linux desktops with Hyprland.</small></label>
+          <label class="choice-card"><input type="radio" name="start" value="openwork" required><span class="mark" data-icon="app" aria-hidden="true"></span><strong>Self-host OpenWork</strong><small>Deploys the OpenWork web app and API with a MySQL database, an optional Redis cache and sandboxes for its jobs. You can change every part.</small></label>
+          <label class="choice-card"><input type="radio" name="start" value="android"><span class="mark" data-icon="sandboxes" aria-hidden="true"></span><strong>Android sandboxes</strong><small>Creates a cluster with the sandbox runtime, sized for Android emulators that open in the browser.</small></label>
+          <label class="choice-card"><input type="radio" name="start" value="omarchy"><span class="mark" data-icon="sandboxes" aria-hidden="true"></span><strong>Omarchy sandboxes</strong><small>Creates a cluster with the sandbox runtime, sized for Arch Linux desktops with Hyprland.</small></label>
           <p class="choice-group">Without a template</p>
-          <label class="choice-card"><input type="radio" name="start" value="sandboxes"><span class="mark" data-icon="sandboxes" aria-hidden="true"></span><strong>Run sandboxes</strong><small>Run a sandbox on available capacity, or set up a provider if this project needs capacity.</small></label>
+          <label class="choice-card"><input type="radio" name="start" value="sandboxes"><span class="mark" data-icon="sandboxes" aria-hidden="true"></span><strong>Run sandboxes</strong><small>Starts a sandbox on capacity you already have, or sets up a provider when the project needs capacity.</small></label>
           <label class="choice-card"><input type="radio" name="start" value="custom"><span class="mark" data-icon="database" aria-hidden="true"></span><strong>Custom environment</strong><small>Choose individual services, such as a database or cache, for your own application.</small></label>
         </fieldset>
         <p class="choice-more">Have a setup file with a stack of your own? <a href="/settings/installation">Open the setup file</a> to configure and deploy it.</p>
@@ -51,14 +51,14 @@
       <section id="provider-step" class="panel" hidden>
         <h2 tabindex="-1">Where should it run?</h2>
         <fieldset class="choice-grid" id="provider-choices"><legend class="visually-hidden">Provider</legend>
-          <label class="choice-card"><input type="radio" name="destination" value="gcp" required><span class="mark" aria-hidden="true"><img src="/gcp.png" alt=""></span><strong>Google Cloud</strong><small>A new GKE cluster</small><span data-connection="gcp"></span></label>
-          <label class="choice-card"><input type="radio" name="destination" value="azure"><span class="mark" aria-hidden="true"><img src="/azure.png" alt=""></span><strong>Microsoft Azure</strong><small>A new AKS cluster</small><span data-connection="azure"></span></label>
-          <label class="choice-card"><input type="radio" name="destination" value="aws"><span class="mark" aria-hidden="true"><img src="/aws.png" alt=""></span><strong>AWS</strong><small>A new EKS cluster</small><span data-connection="aws"></span></label>
-          <label class="choice-card"><input type="radio" name="destination" value="context"><span class="mark" aria-hidden="true"><img src="/kubernetes.png" alt=""></span><strong>Kubernetes</strong><small>A cluster you already run</small><span data-connection="kubernetes"></span></label>
+          <label class="choice-card"><input type="radio" name="destination" value="gcp" required><span class="mark" aria-hidden="true"><img src="/gcp.png" alt=""></span><strong>Google Cloud</strong><small>Creates a new GKE cluster.</small><span data-connection="gcp"></span></label>
+          <label class="choice-card"><input type="radio" name="destination" value="azure"><span class="mark" aria-hidden="true"><img src="/azure.png" alt=""></span><strong>Microsoft Azure</strong><small>Creates a new AKS cluster.</small><span data-connection="azure"></span></label>
+          <label class="choice-card"><input type="radio" name="destination" value="aws"><span class="mark" aria-hidden="true"><img src="/aws.png" alt=""></span><strong>AWS</strong><small>Creates a new EKS cluster.</small><span data-connection="aws"></span></label>
+          <label class="choice-card"><input type="radio" name="destination" value="context"><span class="mark" aria-hidden="true"><img src="/kubernetes.png" alt=""></span><strong>Kubernetes</strong><small>Uses a cluster you already run.</small><span data-connection="kubernetes"></span></label>
         </fieldset>
         <p id="provider-note" hidden>A sandbox template plans a cluster of its own, so it needs a cloud. To use a cluster you already run, start with Run sandboxes.</p>
         <div id="context-fields" hidden>
-          <label>Cluster (kubectl context)<input name="context" list="contexts" placeholder="e.g. kind-team" required autocomplete="off"></label><datalist id="contexts"></datalist>
+          <label>The cluster's kubectl context<input name="context" list="contexts" placeholder="kind-team" required autocomplete="off"></label><datalist id="contexts"></datalist>
           <p id="context-note"></p>
         </div>
         <div id="cloud-fields" hidden>
@@ -76,7 +76,7 @@
           <div>
             <h2 tabindex="-1">Configuration</h2>
             <div class="field-row field-row-wide">
-              <label>Environment name<input name="name" aria-describedby="name-error" required pattern="[a-z][a-z0-9\-]{0,38}[a-z0-9]" maxlength="40" autocomplete="off" title="Use 2–40 lowercase letters, digits or hyphens. Start with a letter and end with a letter or digit."></label>
+              <label>Environment name<input name="name" aria-describedby="name-error" required pattern="[a-z][a-z0-9\-]{0,38}[a-z0-9]" maxlength="40" autocomplete="off" title="Use 2 to 40 lowercase letters, digits or hyphens. Start with a letter and end with a letter or digit."></label>
               <label id="admin-field">First administrator email<input type="email" name="adminEmail" required placeholder="you@company.com"></label>
             </div>
             <p id="name-error" role="alert" hidden></p>
@@ -84,13 +84,13 @@
               <fieldset class="option-list" data-kind="database"><legend><span class="mark mark-small" data-icon="database" aria-hidden="true"></span>MySQL database <span class="optional">Required</span></legend>
                 <p class="option-why" data-managed-why></p>
                 <label><input type="radio" name="database" value="managed"><span class="mark mark-small" data-managed-mark aria-hidden="true"></span><span><strong><span data-managed-title>Managed service</span> <span class="tag-pick" data-managed-pick hidden>Recommended for production</span></strong><small data-managed-note>Your cloud creates and bills a managed MySQL.</small></span></label>
-                <label><input type="radio" name="database" value="container" checked><span class="mark mark-small" aria-hidden="true"><img src="/kubernetes.png" alt=""></span><span><strong>In the cluster <span class="tag-plain">For trying it out</span></strong><small>One MySQL 8.4 pod with a 10 GiB volume beside <span data-app>OpenWork</span>. Quick to start and costs nothing extra; no backups or failover.</small></span></label>
+                <label><input type="radio" name="database" value="container" checked><span class="mark mark-small" aria-hidden="true"><img src="/kubernetes.png" alt=""></span><span><strong>In the cluster <span class="tag-plain">For trying it out</span></strong><small>Runs one MySQL 8.4 pod with a 10 GiB volume beside <span data-app>OpenWork</span>. It starts quickly and costs nothing extra, and it has no backups or failover.</small></span></label>
                 <label><input type="radio" name="database" value="existing"><span class="mark mark-small" data-icon="link" aria-hidden="true"></span><span><strong>Your own database</strong><small>Connects to a MySQL 8 you already run. Nothing is created.</small></span></label>
               </fieldset>
               <fieldset class="option-list" data-kind="cache"><legend><span class="mark mark-small" data-icon="cache" aria-hidden="true"></span>Redis cache <span class="optional">Optional</span></legend>
                 <p class="option-why">OpenWork runs without one. A cache keeps sessions and queues fast with many people.</p>
                 <label><input type="radio" name="cache" value="off" checked><span class="mark mark-small" data-icon="off" aria-hidden="true"></span><span><strong>Off</strong><small>OpenWork runs without a cache.</small></span></label>
-                <label><input type="radio" name="cache" value="container"><span class="mark mark-small" aria-hidden="true"><img src="/kubernetes.png" alt=""></span><span><strong>In the cluster <span class="tag-plain">For trying it out</span></strong><small>One password-protected Redis kept in memory, beside OpenWork.</small></span></label>
+                <label><input type="radio" name="cache" value="container"><span class="mark mark-small" aria-hidden="true"><img src="/kubernetes.png" alt=""></span><span><strong>In the cluster <span class="tag-plain">For trying it out</span></strong><small>Runs one password-protected Redis beside OpenWork and keeps its data in memory.</small></span></label>
                 <label><input type="radio" name="cache" value="managed"><span class="mark mark-small" data-managed-mark aria-hidden="true"></span><span><strong><span data-managed-title>Managed service</span></strong><small data-managed-note>Your cloud creates and bills a managed Redis.</small></span></label>
                 <label><input type="radio" name="cache" value="existing"><span class="mark mark-small" data-icon="link" aria-hidden="true"></span><span><strong>Your own cache</strong><small>Connects to a Redis you already run. Nothing is created.</small></span></label>
               </fieldset>
@@ -112,11 +112,11 @@
             </div>
             <div id="sandbox-fields" hidden>
               <p id="sandbox-note"></p>
-              <p>There is nothing else to choose here. The plan creates the cluster and installs the sandbox runtime; the panel beside this says what it leaves to you.</p>
+              <p>There is nothing else to choose here. The plan creates the cluster and installs the sandbox runtime. The panel beside this says what it leaves to you.</p>
             </div>
             <fieldset class="option-list" id="custom-fields" hidden><legend>Services</legend>
-              <label><input type="checkbox" name="mysql" checked><span class="mark mark-small" data-icon="database" aria-hidden="true"></span><span><strong>MySQL database</strong><small>One MySQL 8.4 pod with a 10 GiB volume, private to the cluster.</small></span></label>
-              <label><input type="checkbox" name="redis"><span class="mark mark-small" data-icon="cache" aria-hidden="true"></span><span><strong>Redis cache</strong><small>One password-protected Redis kept in memory, private to the cluster.</small></span></label>
+              <label><input type="checkbox" name="mysql" checked><span class="mark mark-small" data-icon="database" aria-hidden="true"></span><span><strong>MySQL database</strong><small>Runs one MySQL 8.4 pod with a 10 GiB volume, private to the cluster.</small></span></label>
+              <label><input type="checkbox" name="redis"><span class="mark mark-small" data-icon="cache" aria-hidden="true"></span><span><strong>Redis cache</strong><small>Runs one password-protected Redis in memory, private to the cluster.</small></span></label>
             </fieldset>
             <p class="ph-actions"><button type="button" class="btn" data-back>Back</button><button type="submit" class="btn-primary">Review</button></p>
           </div>

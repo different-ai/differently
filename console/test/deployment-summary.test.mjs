@@ -244,6 +244,20 @@ test('a project shows the configured hosting cloud only for a matching OpenSandb
   assert.equal(activity.has('other'),false);
 });
 
+test('the home page says what Differently does until a project holds something', async () => {
+  const {nothingYet} = await import('../../cmd/differently/localconsole/project-activity.js');
+  const projects = [{id:'default'}, {id:'shop'}];
+  const idle = new Map();
+  // No project at all, and a server that starts with an empty one, are both a first visit.
+  assert.equal(nothingYet({projects:[], activity:null, plans:[]}), true);
+  assert.equal(nothingYet({projects, activity:idle, plans:[]}), true);
+  // A saved plan or a running sandbox is something, in any project.
+  assert.equal(nothingYet({projects, activity:idle, plans:[{project:{projectId:'shop'}}]}), false);
+  assert.equal(nothingYet({projects, activity:new Map([['shop', {count:1}]]), plans:[]}), false);
+  // Sandboxes that could not be read may be running, so it does not say nothing is here.
+  assert.equal(nothingYet({projects, activity:null, plans:[]}), false);
+});
+
 test('deployment costs need an amount for every component in one currency', async () => {
   const {monthlyEstimate, componentStatus} = await import('../../cmd/differently/localconsole/deployment-readings.js');
   const quoted = (amount,currency='USD') => ({estimate:{monthly:amount,currency}});

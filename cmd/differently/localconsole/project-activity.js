@@ -44,3 +44,11 @@ export function activityLabel(activity, available) {
   const count = activity.count === 1 ? "1 running sandbox" : activity.count + " running sandboxes";
   return count + " · " + [...activity.providers].sort().join(", ");
 }
+
+// A console whose projects hold nothing yet, no saved plan and no running
+// sandbox, is still a first visit: the home page says what Differently does.
+// Activity that could not be read says nothing either way.
+export function nothingYet({ projects, activity, plans }) {
+  if (!projects.length) return true;
+  return Boolean(activity) && !plans.length && !projects.some(p => activity.get(p.id));
+}

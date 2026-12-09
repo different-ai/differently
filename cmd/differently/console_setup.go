@@ -133,10 +133,10 @@ func (a *localConsole) applySetup(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusConflict, st.Problem)
 		return
 	case st.Plan != req.Plan:
-		refuse(http.StatusConflict, "the file or the server changed since this page read them; look again before applying")
+		refuse(http.StatusConflict, "the file or the server changed since this page read them, so look again before applying")
 		return
 	case st.Blocked > 0:
-		refuse(http.StatusConflict, "the file asks for something that cannot be applied; nothing was changed")
+		refuse(http.StatusConflict, "the file asks for something that cannot be applied, and nothing was changed")
 		return
 	}
 	// The apply outlives a closed tab: stopping part-way would leave the

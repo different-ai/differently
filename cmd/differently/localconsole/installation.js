@@ -18,7 +18,7 @@ export function installationPage({ esc, table }) {
   function renderRows(r) {
     if (!r.render?.length) return `<p class="tag">Rendered output: ${esc(r.renderNote || "none")}</p>`;
     return table(["Rendered target", "State", "Written"], r.render.map((s) => [`<code>${esc(s.target)}</code>`,
-      s.stale ? `<span class="warn">stale: older than the setup file</span>` : "current", esc(new Date(s.at).toLocaleString())]));
+      s.stale ? `<span class="warn">stale, older than the setup file</span>` : "current", esc(new Date(s.at).toLocaleString())]));
   }
 
   async function previewTerraform(button, file) {
@@ -52,7 +52,7 @@ export function installationPage({ esc, table }) {
       : `<p class="tag">This file names no cloud or cluster yet. Add a target to <code>differently.yaml</code> to preview its Terraform. <a href="https://different-ai.github.io/differently/docs/guides/infrastructure-file/" target="_blank" rel="noreferrer">See an example target</a></p>`;
     box.innerHTML = `<ul class="file-list"><li><div><strong>${esc(folderOf(p.file))}</strong><small>${esc(p.file)}</small></div>
         <button type="button" class="btn btn-small" id="installation-close">Open another</button></li></ul>
-      ${p.managed ? `<div class="notice"><strong>Kept in Differently’s own folder.</strong> This copy is not under version control. Move it to a folder of yours to commit it.</div>` : ""}
+      ${p.managed ? `<div class="notice"><strong>Kept in Differently's own folder.</strong> This copy is not under version control. Move it to a folder of yours to commit it.</div>` : ""}
       ${state.pinned ? `<p class="tag">Setup file shows <code>${esc(state.pinned)}</code>, named with <code>-f</code>.</p>` : ""}
       ${(r.problems || []).map((w) => `<div class="notice"><strong>Problem.</strong> ${esc(w)}</div>`).join("")}
       <h2>Where it deploys</h2>
@@ -81,7 +81,7 @@ export function installationPage({ esc, table }) {
   function showPicker() {
     const recent = state.recent.length
       ? `<h2>Recently opened</h2><ul class="file-list">${state.recent.map((p) => `<li><div><strong>${esc(folderOf(p.file))}</strong>
-          <small>${esc(p.file)}${p.managed ? " · kept in Differently’s own folder" : ""}</small></div>
+          <small>${esc(p.file)}${p.managed ? " · kept in Differently's own folder" : ""}</small></div>
           <button type="button" class="btn btn-small" data-dir="${esc(p.file)}" aria-label="Open ${esc(folderOf(p.file))}">Open</button></li>`).join("")}</ul>`
       : `<div class="empty-card"><strong>No setup file opened yet</strong>
           <p>Saving a plan from a project writes one for you. Open one you already have, or create an empty one, below.</p></div>`;

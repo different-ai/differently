@@ -251,7 +251,7 @@ func TestProjectHealthReadsWhatTheClusterReports(t *testing.T) {
 		delete(c.use, "openwork-api-6c9f7d-y3lrq api")
 		c.ready["openwork-api"] = 1
 		h := readHealthOf(t, a, c)
-		if h.Level != "strain" || !strings.Contains(h.Verdict.Text, "OpenWork server has a pod waiting for a node: no node has room for openwork-api-6c9f7d-y3lrq. The scheduler said: 0/2 nodes are available: 2 Insufficient memory.") {
+		if h.Level != "strain" || !strings.Contains(h.Verdict.Text, "OpenWork server has a pod waiting for a node. No node has room for openwork-api-6c9f7d-y3lrq. The scheduler said: 0/2 nodes are available: 2 Insufficient memory.") {
 			t.Fatalf("verdict %q (%s)", h.Verdict.Text, h.Level)
 		}
 		app := healthComponentByID(t, h, "app")
@@ -325,7 +325,7 @@ func TestProjectHealthReadsWhatTheClusterReports(t *testing.T) {
 	t.Run("an unreachable cluster", func(t *testing.T) {
 		fakeTools(t, []string{"kubectl", "helm"}, map[string]string{run["contexts"]: p.Context})
 		h := a.projectHealth(context.Background(), "shop", page2plan(t, a, "prj_one", "shop"))
-		if h.Level != "unknown" || h.Verdict.Tone != "warn" || !strings.HasPrefix(h.Verdict.Text, "Couldn’t check: ") || len(h.Components) != 0 || len(h.Nodes) != 0 || len(h.NotMeasured) == 0 {
+		if h.Level != "unknown" || h.Verdict.Tone != "warn" || !strings.HasPrefix(h.Verdict.Text, "Couldn't check") || len(h.Components) != 0 || len(h.Nodes) != 0 || len(h.NotMeasured) == 0 {
 			t.Fatalf("a cluster that does not answer says why, as the other tabs do: %+v", h)
 		}
 		// No connection to a planned cloud cluster: nothing is deployed.

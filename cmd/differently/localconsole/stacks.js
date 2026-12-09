@@ -66,7 +66,7 @@ export function stacksEditor(box, hooks = {}) {
       const fields = [["url", "Differently API URL", "https://sandboxes.example.com"], ["organization", "Differently organization", "applications"], ["project", "Differently project", s.name], ["template", "Computer template", "workbot-computer"]];
       return `<form class="stack-editor" data-form="sandbox" data-need="${esc(n.role)}">
         ${fields.map(([key,label,hint]) => `<label class="stack-field">${esc(label)}<input data-sandbox="${key}" value="${esc(n.sandbox[key] || "")}" placeholder="${esc(hint)}" spellcheck="false"></label>`).join("")}
-        <p class="tag">Use the address the application can reach. Workbot requires HTTPS. Apply supplies a project-scoped key through the chart’s Secret.</p>
+        <p class="tag">Use the address the application can reach. Workbot requires HTTPS. Apply supplies a project-scoped key through the chart's Secret.</p>
         <div class="cloud-actions"><button type="submit" class="primary">Save connection</button><button type="button" data-act="cancel">Cancel</button></div></form>`;
     }
     const settable = (n.overrides || []).filter((o) => o.type !== "written");
@@ -76,7 +76,7 @@ export function stacksEditor(box, hooks = {}) {
     const now = n.existing || (n.how === "existing") ? "existing" : providers.includes(n.how) ? n.how : providers.includes(n.providerDefault) ? n.providerDefault : "existing";
     const body = {
       managed: (now === "managed" ? settable.map(field).join("") + fixed : "") || `<p class="tag">Its size, storage and backups can be adjusted once this is saved.</p>`,
-      container: `<p class="tag">One pod and no backups, in the stack's namespace. A database in a container is for the evaluation profile only. The chart's own bundled copy stays switched off: this one is Differently's, so its connection is known and written into the Secret.</p>`,
+      container: `<p class="tag">One pod and no backups, in the stack's namespace. A database in a container is for the evaluation profile only. The chart's own bundled copy stays switched off. This one is Differently's, so its connection is known and written into the Secret.</p>`,
     };
     const choice = (value, label, inner) => `<label class="check"><input type="radio" name="how" value="${esc(value)}" ${now === value ? "checked" : ""}> ${esc(label)}${value === n.providerDefault ? ` <span class="tag">the profile's choice</span>` : ""}</label>
       <div class="stack-how" data-how="${esc(value)}" ${now === value ? "" : "hidden"}>${inner}</div>`;
@@ -88,7 +88,7 @@ export function stacksEditor(box, hooks = {}) {
         + `<label class="check"><input type="checkbox" data-bucket="pathStyle" ${n.bucket?.pathStyle ? "checked" : ""}> Use path-style addressing</label>`
       : `<div class="stack-field"><label for="need-existing">Where its connection is</label>
           <input id="need-existing" value="${esc(n.existing || "")}" placeholder="env:${esc((s.name + "_" + n.role).toUpperCase().replace(/[^A-Z0-9]/g, "_"))}_URL" spellcheck="false" autocapitalize="off" autocomplete="off">
-          <small>A credential reference: ${reference}. Never the address or the password itself. Differently creates nothing for this need.</small></div>`;
+          <small>Give a credential reference, ${reference}, never the address or the password itself. Differently creates nothing for this need.</small></div>`;
     return `<form class="stack-editor" data-form="need" data-need="${esc(n.role)}">
       ${providers.map((p) => choice(p, providerWords(s, p), body[p] || "")).join("")}
       ${choice("existing", "One I already run", existing)}
@@ -139,7 +139,7 @@ export function stacksEditor(box, hooks = {}) {
         from = `<form class="cloud-actions" data-form="text" data-what="${esc(what)}">
           <input id="stack-text" aria-label="Where ${esc(x.key)} is" value="${esc(x.source === "reference" ? x.from : "")}" placeholder="env:${esc(x.key)}" spellcheck="false" autocapitalize="off" autocomplete="off">
           <button class="primary" type="submit">Save</button><button type="button" data-act="cancel">Cancel</button></form>
-          <div class="tag">A credential reference: ${reference}. Never the value.</div>`;
+          <div class="tag">Give a credential reference, ${reference}, never the value.</div>`;
       } else if (asked.has(x.key)) {
         from += ` <span class="tag">asked above</span>`;
       } else if (can) {
@@ -148,7 +148,7 @@ export function stacksEditor(box, hooks = {}) {
       return `<tr><td><code>${esc(x.key)}</code>${x.help ? `<div class="tag">${esc(x.help)}</div>` : ""}</td><td>${from}</td>${readBy ? `<td>${x.services?.length ? esc(x.services.join(", ")) : "—"}</td>` : ""}</tr>`;
     }).join("");
     return `<div class="scroll"><table><tr><th>Key</th><th>Comes from</th>${readBy ? "<th>Read by</th>" : ""}</tr>${rows}</table></div>
-      <p class="tag">The keys of the one Secret the chart reads, and where each value comes from. A value is never shown here and never written to the setup file: the ones only you have are given as references.</p>`;
+      <p class="tag">The keys of the one Secret the chart reads, and where each value comes from. A value is never shown here and never written to the setup file. You give the ones only you have as references.</p>`;
   }
 
   // contract shows the chart and the six items of the chart contract, as
@@ -183,7 +183,7 @@ export function stacksEditor(box, hooks = {}) {
   // deployed, never the tag alone.
   function images(list) {
     const short = (d) => d ? d.replace(/^sha256:/, "").slice(0, 12) : "";
-    return `<ul class="stack-images">${list.map((i) => `<li><code>${esc(i.image)}</code> → <code title="${esc(i.digest)}">${esc(short(i.digest))}</code>${i.pinned ? ` <span class="tag">pinned by the chart</span>` : ""}${i.platform ? ` <span class="tag">${esc(i.platform)}</span>` : ""}${(i.where || []).length ? `<div class="tag">${esc(i.where.join(", "))}</div>` : ""}</li>`).join("")}</ul>`;
+    return `<ul class="stack-images">${list.map((i) => `<li><code>${esc(i.image)}</code> at <code title="${esc(i.digest)}">${esc(short(i.digest))}</code>${i.pinned ? ` <span class="tag">pinned by the chart</span>` : ""}${i.platform ? ` <span class="tag">${esc(i.platform)}</span>` : ""}${(i.where || []).length ? `<div class="tag">${esc(i.where.join(", "))}</div>` : ""}</li>`).join("")}</ul>`;
   }
 
   // The review leads with its answer: what it deploys, where it runs, what
@@ -209,7 +209,7 @@ export function stacksEditor(box, hooks = {}) {
     const apply = r ? esc(r.apply) : `Runs exactly what is listed here, in this order: ${esc(p.steps.filter((x) => !x.skip).map((x) => x.title.toLowerCase()).join(", "))}.`;
     return `<section class="stack-review" aria-label="Review of ${esc(s.name)}"><h3>Review</h3>
       ${refused ? `<div class="notice stack-refused"><strong>This cannot be applied yet.</strong><ul>${p.refusals.map((x) => `<li>${esc(x.problem)} <span class="stack-fix">${String(x.fix).split("\n").map(esc).join("<br>")}</span></li>`).join("")}</ul></div>` : ""}
-      ${nothing ? `<p>Nothing to do: the stack is already as the setup file says.</p>` : ""}
+      ${nothing ? `<p>Nothing to do. The stack is already as the setup file says.</p>` : ""}
       ${answer}${lists}
       ${part("What cannot be undone", p.irreversible, `<ul class="stack-forever">${p.irreversible.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`)}
       ${stale ? `<p class="warn">The setup file changed since this review. Review again.</p>` : ""}
@@ -221,7 +221,7 @@ export function stacksEditor(box, hooks = {}) {
         ${count ? more(`${esc(r.settingsTitle)} (${count})`, settingGroups(r.settings)) : ""}
         ${p.images?.length ? more(esc(r?.images || `${p.images.length} images, by digest`), images(p.images)) : ""}
         ${r?.also?.length ? more(`What else it sets up (${r.also.length})`, `<ul class="review-also">${r.also.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`) : ""}
-        ${more(own, `<pre>${esc(p.raw || (nothing ? "It prints nothing for this stack: there is nothing to change." : "It printed nothing."))}</pre>
+        ${more(own, `<pre>${esc(p.raw || (nothing ? "It prints nothing for this stack, because there is nothing to change." : "It printed nothing."))}</pre>
           ${p.command ? `<p class="tag">From a terminal, <code>${esc(p.command)}</code> applies the whole file.</p>` : ""}`)}
       </div>
     </section>`;
@@ -276,7 +276,7 @@ export function stacksEditor(box, hooks = {}) {
       return `<dt><code>${esc(x.key)}</code></dt><dd><form class="cloud-actions" data-form="text" data-what="${esc(what)}">
         <input id="stack-text" aria-label="Where ${esc(x.key)} is" value="" placeholder="env:${esc(x.key)}" spellcheck="false" autocapitalize="off" autocomplete="off">
         <button class="primary" type="submit">Save</button><button type="button" data-act="cancel">Cancel</button></form>
-        <div class="tag">A credential reference: ${reference}. Never the value.</div></dd>`;
+        <div class="tag">Give a credential reference, ${reference}, never the value.</div></dd>`;
     }
     return `<dt><code>${esc(x.key)}</code></dt><dd><span class="warn">not given</span>${x.help ? ` <span class="tag">${esc(x.help)}</span>` : ""}
       <button type="button" class="link" data-act="edit" data-what="${esc(what)}" aria-label="Give where ${esc(x.key)} comes from">Give</button>
@@ -285,7 +285,7 @@ export function stacksEditor(box, hooks = {}) {
 
   function targetRow(s) {
     const targets = state.targets.some((t) => t.name === s.target) ? state.targets : [{ name: s.target }, ...state.targets];
-    if (s.context) return `<dt>Cluster</dt><dd>kubectl context <code>${esc(s.context)}</code> <span class="tag">a cluster Differently did not create; change it in the setup file</span></dd>`;
+    if (s.context) return `<dt>Cluster</dt><dd>kubectl context <code>${esc(s.context)}</code> <span class="tag">Differently did not create this cluster. Change it in the setup file.</span></dd>`;
     if (hooks.fixedWhere) return `<dt>Target</dt><dd>${esc(s.targetDetail || s.target)} <span class="tag">${esc(hooks.fixedWhere)}</span></dd>`;
     return `<dt><label for="target-${esc(s.name)}">Target</label></dt><dd><select id="target-${esc(s.name)}" data-choose="target">${targets.map((t) => `<option value="${esc(t.name)}" ${t.name === s.target ? "selected" : ""}>${esc(t.name || "not set")}</option>`).join("")}</select>
       <span class="tag">${s.targetDetail ? esc(s.targetDetail) : `<span class="warn">not one of this setup file's targets</span>`}</span></dd>`;
@@ -348,7 +348,7 @@ export function stacksEditor(box, hooks = {}) {
     const oci = String(s.release || "").startsWith("oci://");
     const net = st.network;
     return `<section class="stack-customize" id="customize-${esc(s.name)}" aria-label="Settings of ${esc(s.name)}">
-      <p class="tag">The same settings as this stack's entry in the setup file. Each change is written there at once; nothing is deployed until you review and apply it.</p>
+      <p class="tag">These are the settings of this stack's entry in the setup file. Each change is written there at once, and nothing is deployed until you review and apply it.</p>
       ${places(s)}
       <h3>Application</h3>
       <dl class="facts stack-facts">
@@ -360,14 +360,14 @@ export function stacksEditor(box, hooks = {}) {
       </dl>
       ${parts(s)}
       <h3>Services</h3>
-      ${s.needs?.length ? `<ul class="stack-needs">${s.needs.map((n) => needRow(s, n, u)).join("")}</ul>` : `<p class="tag">${s.chart && !s.chart.problem ? "The chart declares none: it needs nothing from outside its own containers." : "Shown once the chart's description can be read."}</p>`}
+      ${s.needs?.length ? `<ul class="stack-needs">${s.needs.map((n) => needRow(s, n, u)).join("")}</ul>` : `<p class="tag">${s.chart && !s.chart.problem ? "The chart declares none. It needs nothing from outside its own containers." : "Shown once the chart's description can be read."}</p>`}
       <h3>Secret keys</h3>
       ${secrets(s, u)}
       ${net ? `<h3>Network</h3><p>${esc(net.text)}</p><p class="tag">${esc(net.why)}</p>
         ${net.detail ? `<details class="stack-more"><summary>Where it is set</summary><p class="tag">${esc(net.detail)}, before the target's infrastructure is created. It is fixed after that.</p></details>` : ""}` : ""}
       <h3>Scaling</h3>
       ${st.scaling?.length ? `<ul class="stack-scaling">${st.scaling.map((x) => `<li>${esc(x)}</li>`).join("")}</ul><p class="tag">${esc(st.scalingNote)}</p>`
-        : `<p class="tag">${s.chart?.items?.length && s.chart.items.every((it) => it.status !== "not checked") ? "The chart sets no number of copies: one of each service runs." : "Shown once the chart is checked."}</p>`}
+        : `<p class="tag">${s.chart?.items?.length && s.chart.items.every((it) => it.status !== "not checked") ? "The chart sets no number of copies, so one of each service runs." : "Shown once the chart is checked."}</p>`}
       ${st.files ? `<h3>Files</h3>
         <div class="stack-field"><label for="files-days-${esc(s.name)}">Daily backups kept</label><span class="stack-updates-inline"><input id="files-days-${esc(s.name)}" type="number" min="0" max="${st.files.max}" step="1" data-files-days value="${st.files.set ? st.files.days : ""}" placeholder="${st.files.days}"> days</span>
           <small>Of the files the app keeps on disk. 0 keeps none.</small></div>` : ""}
@@ -385,7 +385,7 @@ export function stacksEditor(box, hooks = {}) {
     const busy = s.run?.state === "running";
     return `<article class="stack" data-stack="${esc(s.name)}">
       <h2>${esc(s.name)} <span class="tag">${esc(s.status || "")}</span></h2>
-      ${s.sample ? `<div class="notice"><strong>Sample data.</strong> The recipes, the review and the apply below are made up to try this page: nothing is created. Changes are still written to the setup file.</div>` : ""}
+      ${s.sample ? `<div class="notice"><strong>Sample data.</strong> The recipes, the review and the apply below are made up to try this page, and nothing is created. Changes are still written to the setup file.</div>` : ""}
       ${s.note ? `<div class="notice">${esc(s.note)}</div>` : ""}
       ${s.update ? `<p class="stack-update"><strong>Update available: ${esc(s.update.version)}.</strong> ${esc(s.update.note || "")}
         <button type="button" data-act="update" data-version="${esc(s.update.version)}" ${busy ? "disabled" : ""}>Set the version and review</button>
@@ -411,12 +411,12 @@ export function stacksEditor(box, hooks = {}) {
     if (!up) return "";
     const signed = up.feed
       ? `Its author publishes a signed update feed${up.pinned ? ", checked against the keys in the setup file" : ""}. Each new version is checked against that signature, and against the chart's sha256, before anything is installed.`
-      : "Its chart publishes no signed update feed, so it cannot update without a person. Ask its author for one; until then, change the version above and review.";
+      : "Its chart publishes no signed update feed, so it cannot update without a person. Ask its author for one. Until then, change the version above and review.";
     const exact = String(s.version || "").replace(/^v/, "");
     const upTo = exact.startsWith("0.") ? `${exact.split(".").slice(0, 2).join(".")}.x` : `${exact.split(".")[0]}.x`;
     const off = up.ranged
-      ? `The version <code>${esc(s.version)}</code> is a range. A newer version in it waits for you: <code>differently update</code> takes it, through the same review.`
-      : exact ? `Turning this on writes the version as <code>^${esc(exact)}</code>: newer ${esc(upTo)} releases are taken, never the next major version.` : "";
+      ? `The version <code>${esc(s.version)}</code> is a range. A newer version in it waits for you. <code>differently update</code> takes it, through the same review.`
+      : exact ? `Turning this on writes the version as <code>^${esc(exact)}</code>, which takes newer ${esc(upTo)} releases and never the next major version.` : "";
     if (!up.auto && up.off) {
       // Its repository deploys it: the loader takes one or the other.
       return `<section class="stack-updates"><h3>Updates</h3>
@@ -460,7 +460,7 @@ export function stacksEditor(box, hooks = {}) {
         <li>Runs the same steps as Apply: the database snapshot, the migration, the rolling restart.</li>
         <li>Watches the services, and rolls back if they do not stay ready and the migration can be undone. Otherwise it stops there and waits for you.</li>
       </ol></details>
-      <p class="tag">Changes here are written to the setup file; Review and Apply install or change the updater.</p></section>`;
+      <p class="tag">Changes here are written to the setup file. Review and Apply install or change the updater.</p></section>`;
   }
 
   function localZone() {
@@ -475,7 +475,7 @@ export function stacksEditor(box, hooks = {}) {
       ${targets.length ? "" : `<div class="notice">The setup file has no <code>targets</code> yet, and a stack runs on one. Add a cloud target to <code>differently.yaml</code> and reopen Applications, or open a setup file that already names a target.</div>`}
       <form class="stack-editor" data-form="add">
         <div class="stack-field"><label for="add-name">Name</label><input id="add-name" name="name" required placeholder="openwork" spellcheck="false" autocapitalize="off" autocomplete="off">
-          <small>What it creates is named for it: lower-case letters, digits and hyphens, at most 40 characters.</small></div>
+          <small>What it creates is named for it. Use lower-case letters, digits and hyphens, at most 40 characters.</small></div>
         <div class="stack-field"><label for="add-release">Chart</label><input id="add-release" name="release" required placeholder="oci://ghcr.io/acme/charts/notes" spellcheck="false" autocapitalize="off" autocomplete="off">
           <small>The chart's <code>oci://</code> address, or a chart's folder beside the setup file.</small></div>
         <div class="stack-field"><label for="add-version">Version</label><input id="add-version" name="version" placeholder="1.4.2" spellcheck="false" autocomplete="off">
@@ -504,7 +504,7 @@ export function stacksEditor(box, hooks = {}) {
       return;
     }
     const none = state.stacks.length ? "" : `<p><code>${esc(state.file)}</code> has no <code>stacks</code> yet.</p>
-        <p class="tag">A stack is an application deployed from its Helm chart, such as OpenWork. Add one by its chart's address; the page then reads the chart's description and asks what it needs.</p>`;
+        <p class="tag">A stack is an application deployed from its Helm chart, such as OpenWork. Add one by its chart's address. The page then reads the chart's description and asks what it needs.</p>`;
     box.innerHTML = none + state.stacks.map(stack).join("") + addForm();
     for (const s of state.stacks) if (s.run?.state === "running") watch(s.name);
   }

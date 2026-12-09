@@ -231,11 +231,11 @@ func stackSetupOf(m *manifest.Manifest, loadErr error, e consoleStackEntry, d co
 	switch {
 	case m == nil && loadErr != nil:
 		runs.Unknown, runs.Problem = true, true
-		runs.Text = "Not known: the setup file does not load"
+		runs.Text = "Not known, because the setup file does not load"
 		runs.Why = firstLine(loadErr.Error())
 	case c == nil:
 		runs.Unknown, runs.Problem = true, true
-		runs.Text = "Not known: the setup file's loader does not read this stack"
+		runs.Text = "Not known, because the setup file's loader does not read this stack"
 		runs.Why = "Where it runs is chosen from the setup file as differently diff reads it."
 	default:
 		runs = runsLine(m, e.Name, *c)
@@ -348,9 +348,9 @@ func checkRunsOnChange(f *consoleStackFile, e consoleStackEntry, d consoleStackD
 		if r := d.setup.report; r != nil && !r.StackFit(n).Runs {
 			why := strings.Join(r.StackFit(n).Reasons, "; ")
 			if len(d.setup.partsOff) > 0 {
-				return nil, fmt.Errorf("runsOn: %s: %s", partsKeepOnACluster(d.setup.partsOff), why)
+				return nil, fmt.Errorf("runsOn: %s, because %s", partsKeepOnACluster(d.setup.partsOff), why)
 			}
-			return nil, fmt.Errorf("runsOn: the chart cannot run on %s: %s", n.Title(), why)
+			return nil, fmt.Errorf("runsOn: the chart cannot run on %s, because %s", n.Title(), why)
 		}
 	}
 	return []stackChange{{path, string(n)}}, nil
@@ -421,7 +421,7 @@ func servicesLine(d consoleStackDescription) *consoleSetupLine {
 	if len(d.Needs) == 0 {
 		if !d.setup.read {
 			line.Unknown = true
-			line.Text = "Not known: the chart's description has not been read"
+			line.Text = "Not known, because the chart's description has not been read"
 			line.Why = "Its needs are read from the stack.yaml the chart carries."
 			return line
 		}
@@ -458,7 +458,7 @@ func servicesLine(d consoleStackDescription) *consoleSetupLine {
 	if list := by[chart.Container]; len(list) > 0 {
 		// The needs are planned for where it runs, and only a cluster runs
 		// a container beside it.
-		parts = append(parts, andList(list)+" in containers in its cluster, for trying it out: no backups")
+		parts = append(parts, andList(list)+" in containers in its cluster, for trying it out, with no backups")
 	}
 	if list := by[chart.Existing]; len(list) > 0 {
 		parts = append(parts, "your own "+andList(list))
@@ -467,7 +467,7 @@ func servicesLine(d consoleStackDescription) *consoleSetupLine {
 		parts = append(parts, "sandboxes from this installation")
 	}
 	if len(parts) == 0 && len(blocked) == 0 {
-		line.Text = "None: every service it can use is optional and left out"
+		line.Text = "None, because every service it can use is optional and left out"
 	} else if len(parts) > 0 {
 		line.Text = strings.ToUpper(parts[0][:1]) + parts[0][1:]
 		if len(parts) > 1 {
@@ -552,7 +552,7 @@ func networkLine(m *manifest.Manifest, s chart.Stack, on platform.Name) *console
 // managed need grants on its own resource to. on is where it runs, "" when
 // that is not known.
 func identityLine(f stackSetupFacts, s chart.Stack, cloud string, on platform.Name) *consoleSetupLine {
-	line := &consoleSetupLine{ID: "identity", Title: "Cloud identity", Detail: "One identity per stack: each managed service grants on its own resource to it."}
+	line := &consoleSetupLine{ID: "identity", Title: "Cloud identity", Detail: "Each stack has one identity, and each managed service grants on its own resource to it."}
 	switch {
 	case s.Target == "" || cloud == "" || on == "":
 		return nil
@@ -572,12 +572,12 @@ func identityLine(f stackSetupFacts, s chart.Stack, cloud string, on platform.Na
 		return line
 	case !f.read:
 		line.Unknown = true
-		line.Text = "Not known: the chart's description has not been read"
+		line.Text = "Not known, because the chart's description has not been read"
 		line.Why = "Whether it gets one depends on the services it uses."
 		return line
 	case f.identityProblem != "":
 		line.Unknown = true
-		line.Text = "Not known: its managed services are not ready"
+		line.Text = "Not known, because its managed services are not ready"
 		line.Why = "Whether it gets one depends on the services it uses."
 		line.Detail = f.identityProblem
 		return line
@@ -586,7 +586,7 @@ func identityLine(f stackSetupFacts, s chart.Stack, cloud string, on platform.Na
 		line.Why = "Nothing it uses is reached through a cloud identity."
 		return line
 	case !f.identity:
-		line.Text = "None: it reaches its bucket with S3 keys"
+		line.Text = "None, because it reaches its bucket with S3 keys"
 		line.Why = "The chart names no service account for an identity to be linked to."
 		return line
 	}
@@ -596,7 +596,7 @@ func identityLine(f stackSetupFacts, s chart.Stack, cloud string, on platform.Na
 		line.Why = fmt.Sprintf("What it uses grants access to it, and its pods take it through the chart's service account %s.", f.serviceAccount)
 		line.Detail += " Whether the cluster lets the service account take it is read when you review."
 	default:
-		line.Why = "It holds the key its bucket hands out as S3 credentials; the chart names no service account to link it to."
+		line.Why = "It holds the key its bucket hands out as S3 credentials. The chart names no service account to link it to."
 	}
 	return line
 }
@@ -629,7 +629,7 @@ func setupPlaces(m *manifest.Manifest, name string, s chart.Stack, cloud string,
 	p := consoleSetupPlace{Value: string(service), Title: service.Title(), Note: "No cluster to create, run or pay for."}
 	if why := targetKeepsACluster(m, name); why != "" && platformBuilt(service) {
 		// The stack leaves the cluster; the target does not lose it.
-		p.Note = "No cluster for this stack. Target " + s.Target + " keeps its cluster: " + why + "."
+		p.Note = "No cluster for this stack. Target " + s.Target + " keeps its cluster, because " + why + "."
 	}
 	switch {
 	case !platformBuilt(service):
@@ -638,7 +638,7 @@ func setupPlaces(m *manifest.Manifest, name string, s chart.Stack, cloud string,
 		p.consoleRefusal = keptOnACluster(m, name, onlyOnACluster(s), clusterOnlyChange(s))
 	case updaterNeedsACluster(s, service) != "":
 		// Not held on a cluster: refused, with the way to run it here.
-		p.consoleRefusal = consoleRefusal{Off: "Not for this stack: " + updaterNeedsACluster(s, service) + ".",
+		p.consoleRefusal = consoleRefusal{Off: "Not for this stack, because " + updaterNeedsACluster(s, service) + ".",
 			Change: "To run it here, set updates.runner: external."}
 	case containerNeeds(s) != "":
 		p.consoleRefusal = keptOnACluster(m, name, containerNeeds(s), containerNeedsChange(s))
@@ -647,8 +647,8 @@ func setupPlaces(m *manifest.Manifest, name string, s chart.Stack, cloud string,
 		// Practice renders no chart, so it checked none but the notes
 		// example's, whose check is on record (practice_notes.go).
 		if report := facts.report; practiceRun != nil && report != nil && !slices.ContainsFunc(report.Platforms, func(f chart.PlatformFit) bool { return f.Platform == service }) {
-			p.consoleRefusal = consoleRefusal{Off: "Not in practice: practice has no copy of this chart to check.",
-				Change: "The notes example shows it here; a real run checks the chart."}
+			p.consoleRefusal = consoleRefusal{Off: "Not in practice mode, which has no copy of this chart to check.",
+				Change: "The notes example shows it here, and a normal run checks the chart."}
 		}
 	}
 	return append(places, p)
@@ -659,7 +659,7 @@ func setupPlaces(m *manifest.Manifest, name string, s chart.Stack, cloud string,
 // one setting that lifts it; and that the cluster is billed, when the
 // setup file gives the target one for this stack alone.
 func keptOnACluster(m *manifest.Manifest, name, why, change string) consoleRefusal {
-	r := consoleRefusal{Off: "Not for this stack: " + why + "."}
+	r := consoleRefusal{Off: "Not for this stack, because " + why + "."}
 	if change != "" {
 		r.Change = "To run it here, " + change + "."
 	}
@@ -821,9 +821,9 @@ func chartKeepsOff(f stackSetupFacts, n platform.Name) consoleRefusal {
 		if len(f.partsOff) > 1 {
 			change = "To run it here, turn off the " + andList(f.partsOff) + " parts."
 		}
-		return consoleRefusal{Off: "Not for this stack: " + partsKeepOnACluster(f.partsOff) + ": " + why + ".", Change: change}
+		return consoleRefusal{Off: "Not for this stack. " + sentence(partsKeepOnACluster(f.partsOff)+", because "+why), Change: change}
 	}
-	return consoleRefusal{Off: "Its chart cannot run there: " + why + "."}
+	return consoleRefusal{Off: "Its chart cannot run there, because " + why + "."}
 }
 
 // targetKeepsACluster is why the stack's target has a cluster whether or

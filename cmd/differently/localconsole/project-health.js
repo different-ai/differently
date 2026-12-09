@@ -206,7 +206,7 @@ function draw(h, ctx) {
 
   if (h.nodes.length || h.nodesNote) {
     const section = el("section", "", "ph-section");
-    section.append(el("h2", "Cluster nodes"), note("Every node of the cluster, with everything that runs on it, this project’s or not."));
+    section.append(el("h2", "Cluster nodes"), note("Every node of the cluster, with everything that runs on it, this project's or not."));
     if (h.nodes.length) {
       section.append(table("Cluster nodes", ["Node", "State", "Memory", "CPU", "Conditions"], h.nodes.map(n => [
         n.name,
@@ -255,7 +255,7 @@ export function health(page, ctx, href) {
       box.replaceChildren(...draw(h, { ...ctx, href, again: read }));
     } catch {
       const failed = el("section", "", "hp-verdict");
-      failed.append(status("warn", "Couldn’t read the health of this project. The console did not answer."), button("Check again", read, "btn btn-small"));
+      failed.append(status("warn", "Couldn't read the health of this project. The console did not answer."), button("Check again", read, "btn btn-small"));
       box.replaceChildren(failed);
     }
     box.removeAttribute("aria-busy");

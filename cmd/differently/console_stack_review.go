@@ -151,7 +151,7 @@ func reviewOf(item *planned) *consoleStackReview {
 		}
 		change.Text = capitalizeFirst(reviewList(parts))
 		if len(parts) == 0 {
-			change.Text = "Nothing it runs: only what Differently keeps beside it"
+			change.Text = "Nothing it runs, only what Differently keeps beside it"
 		}
 		if len(item.Downtime) == 0 {
 			change.Why = "It needs no downtime."
@@ -159,7 +159,7 @@ func reviewOf(item *planned) *consoleStackReview {
 	}
 	if irreversible > 0 {
 		change.Warn = true
-		change.Why = strings.TrimSpace(change.Why + " " + fmt.Sprintf("%s cannot be undone: read it below before you apply.", plural(irreversible, "step", "steps")))
+		change.Why = strings.TrimSpace(change.Why + " " + fmt.Sprintf("%s cannot be undone. Read below before you apply.", plural(irreversible, "step", "steps")))
 	}
 	r.Answer = append(r.Answer, change)
 
@@ -227,7 +227,7 @@ func reviewCreates(w *stackWork) string {
 			}
 			made = append(made, s)
 		case chart.Container:
-			made = append(made, what+" in a container "+beside+", for trying it out: no backups")
+			made = append(made, what+" in a container "+beside+", for trying it out, with no backups")
 		}
 	}
 	if len(made) == 0 {
@@ -427,7 +427,7 @@ func reviewAlso(w *stackWork, line string, first bool) string {
 	case strings.HasPrefix(line, "image pull Secret "):
 		host := w.stack.RegistryHost()
 		if strings.Contains(rest, "changed") {
-			return "The sign-in to " + host + " changed: the new registry credentials are written"
+			return "The sign-in to " + host + " changed, so the new registry credentials are written"
 		}
 		return "Signs in to " + host + " with the registry credentials (registry.username and registry.password)"
 	case strings.HasPrefix(line, "Secret ") && strings.Contains(rest, " keys ("):

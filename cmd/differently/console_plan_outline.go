@@ -73,11 +73,11 @@ func needNotes(part *planPart, how, cloud string, on platform.Name) {
 	case chart.Container:
 		part.Supply = "shared"
 		if part.Kind == "redis" {
-			part.Notes = []string{"Kept in memory: a restart empties it."}
+			part.Notes = []string{"It is kept in memory, so a restart empties it."}
 			return
 		}
 		part.Notes = []string{"No backups are configured. Losing the volume loses the data."}
-		part.Details = []string{"Its data persists on a 10 GiB volume from the cluster’s default storage class."}
+		part.Details = []string{"Its data persists on a 10 GiB volume from the cluster's default storage class."}
 	case chart.Managed:
 		part.Supply = "create"
 		part.Details = []string{cloudTitles[cloud] + apart}
@@ -86,7 +86,7 @@ func needNotes(part *planPart, how, cloud string, on platform.Name) {
 		}
 	case chart.Existing:
 		part.Supply = "existing"
-		part.Unknown = []string{"Where it runs and how it is backed up: it is yours, outside this plan."}
+		part.Unknown = []string{"Where it runs and how it is backed up are not known here. It is yours, outside this plan."}
 	}
 }
 
@@ -222,7 +222,7 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest, on platform.Name) *pla
 				o.Provider, o.Next = t.Cloud, "infrastructure"
 				o.Where = cloudTitles[t.Cloud] + " · " + t.Location
 				compute.State, compute.Billable, compute.Supply = "New cluster · "+nodes, true, "create"
-				compute.Details = []string{"Everything in the cluster shares these nodes: the application, the in-cluster services and the sandbox runtime.",
+				compute.Details = []string{"The application, the in-cluster services and the sandbox runtime share these nodes.",
 					"The nodes are billed for every hour they exist, busy or idle."}
 				compute.Summary = fmt.Sprintf("Creates the %s cluster %s in %s with %s of type %s. Your cloud bills for the nodes once they exist.",
 					clusterKinds[t.Cloud], infra.Cluster.Name, t.Location, nodes, infra.machineType(t))
@@ -233,7 +233,7 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest, on platform.Name) *pla
 						network = service.network(m.Targets[t.Name])
 					}
 					compute.Title = "Sandbox cluster"
-					compute.Details[0] = "Only the sandbox runtime runs on these nodes: the application runs on " + on.Title() + "."
+					compute.Details[0] = "Only the sandbox runtime runs on these nodes. The application runs on " + on.Title() + "."
 				}
 			}
 		}
@@ -242,7 +242,7 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest, on platform.Name) *pla
 		o.Where = "Existing cluster · " + p.Context
 		compute.State = "Existing cluster"
 		compute.Summary = "Uses the cluster behind the kubectl context " + p.Context + ". This plan creates no nodes."
-		compute.Unknown = []string{"The cluster’s own cost: this plan did not create it, so its size and price are not in the setup file."}
+		compute.Unknown = []string{"The cluster's own cost is not known. This plan did not create it, so its size and price are not in the setup file."}
 	}
 	infraParts := []planPart{compute}
 	if hosting != nil {
@@ -258,22 +258,22 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest, on platform.Name) *pla
 		Summary: "Adds no sandbox capacity. Sandboxes in this project keep using the pools it can already reach."}
 	if m.Runtime != nil && m.Runtime.OpenSandbox {
 		sandboxes.State, sandboxes.Off, sandboxes.Supply = "Planned capacity", false, "shared"
-		beside := "They run on the new cluster’s nodes, beside the application."
+		beside := "They run on the new cluster's nodes, beside the application."
 		if hosting != nil {
-			beside = "They run on the new cluster’s nodes. The application runs on " + on.Title() + ", apart from them."
+			beside = "They run on the new cluster's nodes. The application runs on " + on.Title() + ", apart from them."
 		}
-		sandboxes.Details = []string{"A sandbox starts when the application, or anything with this project’s key, asks Differently for one.",
-			beside, "Idle capacity still costs money: the nodes are billed whether or not a sandbox is running. The runtime adds no charge of its own."}
-		sandboxes.Summary = "Installs the OpenSandbox runtime on the new cluster. That is planned capacity, not running sandboxes: nothing is placed there until the runtime is connected to Differently as a pool."
+		sandboxes.Details = []string{"A sandbox starts when the application, or anything with this project's key, asks Differently for one.",
+			beside, "Idle capacity still costs money, because the nodes are billed whether or not a sandbox is running. The runtime adds no charge of its own."}
+		sandboxes.Summary = "Installs the OpenSandbox runtime on the new cluster. That is planned capacity, not running sandboxes. Nothing is placed there until the runtime is connected to Differently as a pool."
 	}
 
 	if t, ok := sandboxTemplates[p.Template]; ok && p.Preset == "sandboxes" {
 		o.Title, o.Template = t.Title, p.Template
-		sandboxes.Summary = fmt.Sprintf("Installs the OpenSandbox runtime on the new cluster and records the template %s: %s. That is planned capacity, not running sandboxes: nothing is placed there until the runtime is connected to Differently as a pool and the template has an image.",
+		sandboxes.Summary = fmt.Sprintf("Installs the OpenSandbox runtime on the new cluster and records the template %s, %s. That is planned capacity, not running sandboxes. Nothing is placed there until the runtime is connected to Differently as a pool and the template has an image.",
 			p.Template, t.Runs)
 		sandboxes.Notes = []string{"Each sandbox asks for " + t.size() + "."}
-		sandboxes.Details = []string{"A sandbox starts when something with this project’s key asks Differently for the template " + p.Template + ".",
-			"Idle capacity still costs money: the nodes are billed whether or not a sandbox is running. The runtime adds no charge of its own."}
+		sandboxes.Details = []string{"A sandbox starts when something with this project's key asks Differently for the template " + p.Template + ".",
+			"Idle capacity still costs money, because the nodes are billed whether or not a sandbox is running. The runtime adds no charge of its own."}
 		sandboxes.Unknown = t.Missing
 		o.Parts = append(o.Parts, sandboxes, compute)
 		o.Details = append(o.Details, "The setup file records the template by name and what it is for. It maps no image, so nothing can start from it until you add one.")
@@ -282,7 +282,7 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest, on platform.Name) *pla
 	if p.Preset == "custom" {
 		var secrets []string
 		for _, svc := range []struct{ id, kind, how, summary string }{
-			{"database", "mysql", p.Database, "One MySQL 8.4 pod with a 10 GiB volume, private to the namespace " + p.Namespace + ". Sized for evaluation: no backups."},
+			{"database", "mysql", p.Database, "One MySQL 8.4 pod with a 10 GiB volume, private to the namespace " + p.Namespace + ". It is sized for evaluation and has no backups."},
 			{"cache", "redis", p.Cache, "One password-protected Redis kept in memory, private to the namespace " + p.Namespace + "."},
 		} {
 			part := planPart{ID: svc.id, Title: needTitles[svc.kind], State: "Off", Off: true, Summary: "Not part of this plan.", Kind: svc.kind, Group: needGroup(svc.kind)}
@@ -325,15 +325,15 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest, on platform.Name) *pla
 		runs += ", with the runner that starts Workbot computers"
 	}
 	host := s.Inputs[chart.AddressInput]
-	reach := "It gets no public address: first sign-in goes through a private port forward from this machine."
+	reach := "It gets no public address. The first sign-in goes through a private port forward from this machine."
 	app.Notes = []string{"No public endpoint. It is reached through a private port forward from a machine that can reach the cluster."}
 	if on != platform.Cluster {
-		reach = "It gets no public address: it is reachable only inside the target’s network."
-		app.Notes = []string{"No public endpoint. It is reachable only inside the target’s network."}
+		reach = "It gets no public address, and it is reachable only inside the target's network."
+		app.Notes = []string{"No public endpoint. It is reachable only inside the target's network."}
 	}
 	if host != "" {
 		reach = "It answers at https://" + host + " once DNS and TLS are in place."
-		app.Notes = []string{"Public endpoint: https://" + host + ", once DNS and TLS are in place."}
+		app.Notes = []string{"Its public address is https://" + host + ", once DNS and TLS are in place."}
 	}
 	if on == platform.Cluster {
 		app.Summary = fmt.Sprintf("Runs %s from chart release %s in the namespace %s. %s", runs, version, dep.Namespace, reach)
@@ -360,7 +360,7 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest, on platform.Name) *pla
 	})
 	for _, n := range needs {
 		if n.How == chart.Provided {
-			sandboxes.Summary += fmt.Sprintf(" "+words.name+"’s runner is given the project %s in the organization %s, with a key of its own, at %s. Apply creates the project and the key.",
+			sandboxes.Summary += fmt.Sprintf(" "+words.name+"'s runner is given the project %s in the organization %s, with a key of its own, at %s. Apply creates the project and the key.",
 				n.Settings.Project, n.Settings.Organization, n.Settings.URL)
 			continue
 		}
@@ -378,20 +378,20 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest, on platform.Name) *pla
 			part.State = "In the cluster"
 			part.Summary = "One password-protected " + product + " deployed by Differently in the namespace " + dep.Namespace + ", kept in memory."
 			if n.Type != "redis" {
-				part.Summary = "One " + product + " pod with a 10 GiB volume, deployed by Differently in the namespace " + dep.Namespace + ". Sized for evaluation: no backups."
+				part.Summary = "One " + product + " pod with a 10 GiB volume, deployed by Differently in the namespace " + dep.Namespace + ". It is sized for evaluation and has no backups."
 			}
-			sources[n.Name] = "the password Differently generates for the in-cluster service, kept in that service’s own Secret, " + stack + "-" + n.Name
+			sources[n.Name] = "the password Differently generates for the in-cluster service, kept in that service's own Secret, " + stack + "-" + n.Name
 		case n.How == chart.Managed:
 			part.State, part.Billable = "Managed service", true
 			part.Summary = "Creates a managed " + product + " service on " + cloudTitles[cloud] + ", " + managedOn(on) + ". Your cloud bills for it once it exists."
-			sources[n.Name] = "the managed service’s connection, read once the service exists"
+			sources[n.Name] = "the managed service's connection, read once the service exists"
 		case n.How == chart.Existing:
 			part.State = "Your own"
 			part.Summary = "Connects to a " + product + " you already run. Nothing is created."
 			sources[n.Name] = "your reference " + n.Existing
 		default:
 			part.State, part.Off = "Off", true
-			part.Summary = words.name + " runs without it. It is optional: turn it on under Configuration."
+			part.Summary = words.name + " runs without it. To add it, turn it on under Configuration."
 		}
 		o.Parts = append(o.Parts, part)
 	}
@@ -448,7 +448,7 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest, on platform.Name) *pla
 		o.Details = append(o.Details, fmt.Sprintf("Differently generates %s once and keeps them in %s.", strings.Join(generated, ", "), store(dep.Secret)))
 	}
 	if s.Values["redis.allowInsecureInternal"] == true && on == platform.Cluster {
-		o.Details = append(o.Details, "Because Redis runs inside the cluster, the plan lets "+words.name+" connect to it without TLS on the cluster’s private network.")
+		o.Details = append(o.Details, "Because Redis runs inside the cluster, the plan lets "+words.name+" connect to it without TLS on the cluster's private network.")
 	}
 	switch {
 	case dep.PullSecret != "" && s.Registry != nil && on == platform.Cluster:

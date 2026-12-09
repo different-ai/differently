@@ -311,7 +311,7 @@ func connectionSteps(ctx context.Context, provider string) ([]setupStep, error) 
 	if kube {
 		current, err := toolRun(ctx, "kubectl", "config", "view", "-o", "jsonpath={.current-context}")
 		if err != nil || strings.TrimSpace(current) == "" {
-			account.Detail = "kubectl has no current context. Connect a cluster with your cloud’s CLI, or choose one you already have."
+			account.Detail = "kubectl has no current context. Connect a cluster with your cloud's CLI, or choose one you already have."
 			account.Command = "kubectl config use-context NAME"
 			return steps(), nil
 		}
@@ -339,7 +339,7 @@ func connectionSteps(ctx context.Context, provider string) ([]setupStep, error) 
 	}
 	account.State, account.Detail, account.Command, account.SignIn = "done", "An account is selected in "+g.tool+".", "", false
 	access.State, access.Command, access.SignIn = "failed", g.login, signIn
-	access.Detail = g.name + " did not accept it: the sign-in has expired, was revoked, or this machine could not reach " + g.name + ". Sign in again, then check again."
+	access.Detail = g.name + " did not accept it. The sign-in has expired or was revoked, or this machine could not reach " + g.name + ". Sign in again, then check again."
 	return steps(), nil
 }
 

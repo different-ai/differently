@@ -10,10 +10,10 @@ import { visit } from "./routes.js";
 
 // The ways to start, in the words project setup uses: the templates first.
 export const starts = [
-  ["openwork", "Self-host OpenWork", "The OpenWork web app and API, with a MySQL database, an optional Redis cache and sandboxes for its jobs.", "app"],
-  ["android", "Android sandboxes", "A cluster with the sandbox runtime, sized for Android emulators that open in the browser.", "sandboxes"],
-  ["omarchy", "Omarchy sandboxes", "A cluster with the sandbox runtime, sized for Arch Linux desktops with Hyprland.", "sandboxes"],
-  ["sandboxes", "Run sandboxes", "Run a sandbox on available capacity, or set up a provider if this project needs capacity.", "sandboxes"],
+  ["openwork", "Self-host OpenWork", "Deploys the OpenWork web app and API with a MySQL database, an optional Redis cache and sandboxes for its jobs.", "app"],
+  ["android", "Android sandboxes", "Creates a cluster with the sandbox runtime, sized for Android emulators that open in the browser.", "sandboxes"],
+  ["omarchy", "Omarchy sandboxes", "Creates a cluster with the sandbox runtime, sized for Arch Linux desktops with Hyprland.", "sandboxes"],
+  ["sandboxes", "Run sandboxes", "Starts a sandbox on capacity you already have, or sets up a provider when the project needs capacity.", "sandboxes"],
   ["custom", "Custom environment", "Choose individual services, such as a database or cache, for your own application.", "database"],
 ];
 
@@ -44,7 +44,7 @@ function sandboxList(project, pools) {
       more.textContent = "Show more";
       if (nextCursor) query.set("cursor", nextCursor);
     } catch {
-      message.textContent = "Could not read this project’s sandboxes.";
+      message.textContent = "Could not read this project's sandboxes.";
       more.hidden = false; more.textContent = "Retry";
     } finally { more.disabled = false; }
   }
@@ -72,7 +72,7 @@ function projectDetails(project, scopes) {
         const used = data.projectUsage[field], max = data.projectQuota?.[cap];
         facts.append(el("dt", label), el("dd", Number.isFinite(used) ? String(used) + (max > 0 ? " of " + max : "") : "Unavailable"));
       }
-    } catch { read = false; details.append(el("p", "Project usage unavailable. Reopen to retry.")); }
+    } catch { read = false; details.append(el("p", "Project usage could not be read. Reopen this to try again.")); }
   };
   return details;
 }
@@ -100,7 +100,7 @@ const shown = page => JSON.stringify([page.environment?.line, page.environment?.
 
 function follow(root, id, first, ctx, checked) {
   let last = shown(first), timer = 0;
-  const say = at => { checked.textContent = at ? "Checked " + new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }) : "Couldn’t check just now"; };
+  const say = at => { checked.textContent = at ? "Checked " + new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }) : "Couldn't check just now"; };
   say(first.status?.at);
   async function tick() {
     clearTimeout(timer);
@@ -121,7 +121,7 @@ function follow(root, id, first, ctx, checked) {
 }
 
 async function showProject(root, server, id, query, redraw) {
-  root.append(link("← Projects", "/projects", "ph-back"));
+  root.append(link("Back to Projects", "/projects", "ph-back"));
   let project, activity, saved, page;
   const scopes = server.scopes || [];
   const view = query.get("view") || "";
@@ -133,7 +133,7 @@ async function showProject(root, server, id, query, redraw) {
       json("/local/projects/page?" + new URLSearchParams({ project: id })).catch(() => null),
     ]);
   } catch {
-    root.append(el("p", "Couldn’t open this project. Check which projects are visible to your key.", "ph-note"));
+    root.append(el("p", "Couldn't open this project. Check which projects are visible to your key.", "ph-note"));
     return;
   }
   const running = activity?.get(id);
@@ -197,7 +197,7 @@ export async function openProjects(section, query, quiet) {
   if (!(old || root).isConnected) return;
   if (id) {
     if (!server?.authenticated) {
-      root.append(link("← Projects", "/projects", "ph-back"), serverMessage(server));
+      root.append(link("Back to Projects", "/projects", "ph-back"), serverMessage(server));
       return;
     }
     await showProject(root, server, id, query, again => openProjects(section, query, again));
@@ -228,7 +228,7 @@ export async function openProjects(section, query, quiet) {
       const list = el("section", "", "ph-section");
       list.append(read.projects.length ? projectGrid(read) : firstProject(server));
       root.append(list);
-    } catch { root.append(el("p", "Couldn’t read projects. Refresh to try again.", "ph-note")); }
+    } catch { root.append(el("p", "Couldn't read projects. Refresh to try again.", "ph-note")); }
   }
   const loose = looseFiles(read);
   if (loose) root.append(loose);

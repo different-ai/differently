@@ -54,8 +54,8 @@ func healthRuleWords() []string {
 		fmt.Sprintf("Failing: a container is in a restart loop now (Kubernetes reports CrashLoopBackOff), or has restarted %d or more times with the last restart in the last %d hours; or a component has none of its replicas ready.", r.RestartLoop, hours),
 		fmt.Sprintf("Under strain: a container uses %d%% or more of its memory limit or its CPU limit; a container restarted or was killed for running out of memory in the last %d hours; a pod is waiting for a node; a component has fewer replicas ready than it asks for; a node uses %d%% or more of the CPU or memory it can allocate, reports memory, disk or process pressure, or is not ready.", r.NearLimit, hours, r.NodeFull),
 		"Healthy: none of the above, and every number could be read. When a number is missing the verdict says which one, and is never Healthy.",
-		"Kubernetes keeps only the last stop of each container. Restarts are counted since the container’s pod started and dated by the last one.",
-		"A container with no limit has no percentage: nothing caps it but the node it runs on.",
+		"Kubernetes keeps only the last stop of each container. Restarts are counted since the container's pod started and dated by the last one.",
+		"A container with no limit has no percentage, because nothing caps it but the node it runs on.",
 	}
 }
 
@@ -485,13 +485,13 @@ func healthGaps(p environmentPlan, parts []planPart, inCluster map[string]bool) 
 		switch {
 		case part.Off:
 		case part.Kind != "" && part.Supply == "create":
-			detail := "A managed service outside the cluster. Its CPU, memory, connections and slow queries are not read here: read them in " + where + "."
+			detail := "A managed service outside the cluster. Its CPU, memory, connections and slow queries are not read here. Read them in " + where + "."
 			if inCluster[part.ID] {
-				detail = "The plan asks for a managed service outside the cluster, which is not read here: its load is in " + where + ". The in-cluster one that is still running is measured above."
+				detail = "The plan asks for a managed service outside the cluster, which is not read here. Its load is in " + where + ". The in-cluster one that is still running is measured above."
 			}
 			gaps = append(gaps, healthGap{Title: part.Title, Detail: detail})
 		case part.Kind != "" && part.Supply == "existing":
-			gaps = append(gaps, healthGap{Title: part.Title, Detail: "One you already run, outside this plan. Its load is not read here: read it in the monitoring of wherever it runs."})
+			gaps = append(gaps, healthGap{Title: part.Title, Detail: "One you already run, outside this plan. Its load is not read here. Read it in the monitoring of wherever it runs."})
 		case part.ID == "sandboxes":
 			gaps = append(gaps, healthGap{Title: part.Title, Detail: "The sandbox runtime and the sandboxes it starts run in namespaces of their own, so their pods are not listed here. The nodes they run on are."})
 		}
@@ -502,7 +502,7 @@ func healthGaps(p environmentPlan, parts []planPart, inCluster map[string]bool) 
 // metricsProblem says why `kubectl top` gave no numbers.
 func metricsProblem(p environmentPlan, err error) healthMetrics {
 	if !strings.Contains(strings.ToLower(err.Error()), "metrics api not available") {
-		return healthMetrics{Note: "The cluster’s metrics source did not answer, so CPU and memory in use are not known. It needs a minute after it starts: check again shortly."}
+		return healthMetrics{Note: "The cluster's metrics source did not answer, so CPU and memory in use are not known. It needs a minute after it starts, so check again shortly."}
 	}
 	m := healthMetrics{
 		Note: "This cluster has no metrics source, so CPU and memory in use are not known. Restarts, out-of-memory kills, pods waiting for a node and node conditions are still read.",
@@ -517,7 +517,7 @@ func metricsProblem(p environmentPlan, err error) healthMetrics {
 	case "azure":
 		m.HowTo = append(m.HowTo, "AKS installs it with the cluster. If it is missing here, check that the system pods in the kube-system namespace are running before installing another.")
 	case "aws":
-		m.HowTo = append(m.HowTo, "EKS does not install it with the cluster: add the metrics-server add-on to the cluster, or apply the manifest above.")
+		m.HowTo = append(m.HowTo, "EKS does not install it with the cluster. Add the metrics-server add-on to the cluster, or apply the manifest above.")
 	default:
 		m.HowTo = append(m.HowTo, "On a local cluster such as kind, the Metrics Server also needs the --kubelet-insecure-tls argument.")
 	}
@@ -575,7 +575,7 @@ func (a *localConsole) projectHealth(ctx context.Context, name string, p environ
 		h.Job, h.Update = healthJobLines(ctx, p.File, o.at, now)
 		if practiceRun != nil {
 			// Practice makes no health job, so nothing writes a reading.
-			h.Job, h.Update = &pageState{"idle", fmt.Sprintf("Practice: no health job is made here, so there is no reading of its own. On a real target the health job writes one every %d minutes.", healthjob.EveryMinutes)}, nil
+			h.Job, h.Update = &pageState{"idle", fmt.Sprintf("Practice mode makes no health job, so there is no reading of its own. On a real target the health job writes one every %d minutes.", healthjob.EveryMinutes)}, nil
 		}
 		return h
 	}
@@ -583,17 +583,17 @@ func (a *localConsole) projectHealth(ctx context.Context, name string, p environ
 	h.Metrics.Available = r.podUseErr == nil
 	if r.podUseErr != nil {
 		h.Metrics = metricsProblem(p, r.podUseErr)
-		h.Missing = append(h.Missing, "CPU and memory in use: the cluster has no metrics source that answered")
+		h.Missing = append(h.Missing, "CPU and memory in use, because the cluster has no metrics source that answered")
 	}
 	use := podUse(r.podUse)
 
 	var pods struct{ Items []healthPod }
 	podsRead := r.podsErr == nil && json.Unmarshal([]byte(r.pods), &pods) == nil
 	if !podsRead {
-		h.Missing = append(h.Missing, "restarts, limits and scheduling: the pods of the namespace "+p.Namespace+" could not be read")
+		h.Missing = append(h.Missing, "restarts, limits and scheduling, because the pods of the namespace "+p.Namespace+" could not be read")
 	}
 	if !o.Workloads {
-		h.Missing = append(h.Missing, "which workloads belong to this plan: its Deployments and StatefulSets could not be read")
+		h.Missing = append(h.Missing, "which workloads belong to this plan, because its Deployments and StatefulSets could not be read")
 	}
 
 	// Each pod goes to the component its workload belongs to.
@@ -673,7 +673,7 @@ func (a *localConsole) projectHealth(ctx context.Context, name string, p environ
 		}
 		c.State = healthLevels[c.Level]
 		if c.Level == "idle" {
-			c.State.Text = "Scaled to zero: nothing to measure"
+			c.State.Text = "Scaled to zero, so there is nothing to measure."
 		}
 		if c.Level == "unmeasured" && h.Metrics.Available && podsRead {
 			h.Missing = append(h.Missing, part.Title+": a container has no reading yet")
@@ -761,7 +761,7 @@ func componentHealth(now time.Time, c *healthComponent, pods []healthPod, use ma
 					reason = "the scheduler gave no reason"
 				}
 				c.Pending = append(c.Pending, healthPending{Pod: pod.Metadata.Name, Reason: reason})
-				findings = append(findings, healthFinding{Level: "strain", Text: "has a pod waiting for a node: no node has room for " + pod.Metadata.Name + ". The scheduler said: " + strings.TrimSuffix(reason, "."),
+				findings = append(findings, healthFinding{Level: "strain", Text: "has a pod waiting for a node. No node has room for " + pod.Metadata.Name + ". The scheduler said: " + strings.TrimSuffix(reason, "."),
 					Next: "Add a node to the cluster, or lower what this pod requests so it fits on one."})
 			}
 		}
@@ -776,12 +776,12 @@ func componentHealth(now time.Time, c *healthComponent, pods []healthPod, use ma
 			row.CPU = measure("CPU", u.cpu, measured, reqCPU, limCPU, cpuWords)
 			row.Memory = measure("memory", u.memory, measured, reqMem, limMem, memoryWords)
 			if !measured {
-				why := "Not measured: the cluster has no metrics source that answered"
+				why := "Not measured, because the cluster has no metrics source that answered."
 				switch {
 				case !scheduled:
-					why = "Not running: the pod is waiting for a node"
+					why = "Not running, because the pod is waiting for a node."
 				case metrics:
-					why = "No reading yet: the container is not running, or started in the last minute"
+					why = "No reading yet. The container is not running, or started in the last minute."
 				}
 				row.CPU.Unmeasured, row.Memory.Unmeasured = why, why
 			}
@@ -818,7 +818,7 @@ func componentHealth(now time.Time, c *healthComponent, pods []healthPod, use ma
 				}
 				next := "Open its events and logs to see why it stops."
 				if oom {
-					next = "Raise this container’s memory limit, or read its logs for what was holding memory when it was killed."
+					next = "Raise this container's memory limit, or read its logs for what was holding memory when it was killed."
 				}
 				switch {
 				case waiting == "CrashLoopBackOff" || recent && st.RestartCount >= healthRules.RestartLoop:
@@ -840,8 +840,8 @@ func componentHealth(now time.Time, c *healthComponent, pods []healthPod, use ma
 				of   healthMeasure
 				next string
 			}{
-				{"memory", row.Memory, "Raise this container’s memory limit before Kubernetes kills it, or read its logs for what is holding memory."},
-				{"CPU", row.CPU, "Raise this container’s CPU limit or add a replica. At its CPU limit a container is slowed down, not stopped."},
+				{"memory", row.Memory, "Raise this container's memory limit before Kubernetes kills it, or read its logs for what is holding memory."},
+				{"CPU", row.CPU, "Raise this container's CPU limit or add a replica. At its CPU limit a container is slowed down, not stopped."},
 			} {
 				if m.of.Percent != nil && *m.of.Percent >= healthRules.NearLimit {
 					findings = append(findings, healthFinding{Level: "strain", Next: m.next,
@@ -866,9 +866,9 @@ func componentHealth(now time.Time, c *healthComponent, pods []healthPod, use ma
 		case s.measured == s.total:
 			m.Used = s.words(s.used)
 		case !metrics:
-			m.Unmeasured = "Not measured: the cluster has no metrics source that answered"
+			m.Unmeasured = "Not measured, because the cluster has no metrics source that answered."
 		case s.measured == 0:
-			m.Unmeasured = "No reading yet: its containers are not running, or started in the last minute"
+			m.Unmeasured = "No reading yet. Its containers are not running, or started in the last minute."
 		default:
 			m.Used = s.words(s.used)
 			m.Unmeasured = fmt.Sprintf("%d of %s has no reading yet", s.total-s.measured, plural(s.total, "container", "containers"))
@@ -914,7 +914,7 @@ var nodeConditionWords = map[string]string{
 	"MemoryPressure":     "Memory pressure: the node is short of memory",
 	"DiskPressure":       "Disk pressure: the node is short of disk space",
 	"PIDPressure":        "Process pressure: the node is short of process IDs",
-	"NetworkUnavailable": "Network unavailable: the node’s network is not set up",
+	"NetworkUnavailable": "Network unavailable: the node's network is not set up",
 }
 
 // nodesHealth fills the nodes of the answer and returns what is wrong with
@@ -922,8 +922,8 @@ var nodeConditionWords = map[string]string{
 func nodesHealth(p environmentPlan, r healthReadings, h *projectHealth) (findings []healthFinding, missing []string) {
 	var list struct{ Items []healthNodeItem }
 	if r.nodesErr != nil || json.Unmarshal([]byte(r.nodes), &list) != nil {
-		h.NodesNote = "The cluster’s nodes could not be read. Your kubectl access may not include listing nodes."
-		return nil, []string{"the nodes: they could not be listed with this kubectl access"}
+		h.NodesNote = "The cluster's nodes could not be read. Your kubectl access may not include listing nodes."
+		return nil, []string{"the nodes, because they could not be listed with this kubectl access"}
 	}
 	use := nodeUse(r.nodeUse)
 	measured := r.nodeUseErr == nil
@@ -942,7 +942,7 @@ func nodesHealth(p environmentPlan, r healthReadings, h *projectHealth) (finding
 		// A node has no request or limit: what it can allocate is its bound.
 		n.CPU.Unset, n.Memory.Unset = "", ""
 		if !ok {
-			why := "Not measured: the cluster has no metrics source that answered"
+			why := "Not measured, because the cluster has no metrics source that answered."
 			if measured {
 				why = "No reading yet for this node"
 				unread++
@@ -990,7 +990,7 @@ func nodesHealth(p environmentPlan, r healthReadings, h *projectHealth) (finding
 	if !measured {
 		// One line for all nodes: the pods' reading already said why.
 		if r.podUseErr == nil {
-			missing = append(missing, "CPU and memory in use on the nodes: the metrics source did not answer for them")
+			missing = append(missing, "CPU and memory in use on the nodes, because the metrics source did not answer for them")
 		}
 	} else if unread > 0 {
 		missing = append(missing, plural(unread, "node has", "nodes have")+" no CPU and memory reading yet")

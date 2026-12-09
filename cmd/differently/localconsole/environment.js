@@ -21,7 +21,7 @@ if (practice) {
   slot.dataset.icon = "app"; slot.setAttribute("aria-hidden", "true");
   const title = el("strong", "Notes example ");
   title.append(el("span", "Practice only", "tag-plain"));
-  card.append(input, slot, title, el("small", "A small web app with a MySQL database, from the example chart in Differently’s repository. Practice can run it on a container service as well as on a cluster."));
+  card.append(input, slot, title, el("small", "Deploys a small web app with a MySQL database from the example chart in Differently's repository. Practice mode can deploy it to a container service or to a cluster."));
   form.querySelector('input[name="start"][value="omarchy"]').closest("label").after(card);
   $("advanced").before(notesNote);
 }
@@ -106,12 +106,12 @@ function header() {
   if (project) {
     $("title").textContent = project.name;
     // A project has one environment: this flow sets it up.
-    $("subtitle").textContent = at !== "start" && startTitles[start] ? startTitles[start] + " · where it runs and what it includes" : "Choose how this project starts.";
+    $("subtitle").textContent = at !== "start" && startTitles[start] ? startTitles[start] + ". Choose where it runs and what it includes." : "Choose how this project starts.";
     back.textContent = project.name;
     back.href = projectHref(project.id);
   } else if (server?.authenticated) {
     $("title").textContent = "New project";
-    $("subtitle").textContent = "Name it, then choose how to start.";
+    $("subtitle").textContent = "A project holds an application, or sandboxes for your agents. Name it and choose how to start. Nothing is created until you have reviewed the plan.";
   } else {
     $("title").textContent = "New plan";
     $("subtitle").textContent = at === "start" ? "Choose what to plan." : startTitles[start];
@@ -129,7 +129,7 @@ const managedServices = {
   },
   cache: {
     gcp: ["Memorystore for Valkey", "Google runs Valkey for you. It speaks the Redis protocol OpenWork uses."],
-    azure: ["Azure Managed Redis", "The Redis service Microsoft recommends; Azure Cache for Redis takes no new caches."],
+    azure: ["Azure Managed Redis", "Microsoft recommends this Redis service. Azure Cache for Redis takes no new caches."],
     aws: ["Amazon ElastiCache for Valkey", "AWS runs Valkey for you. It speaks the Redis protocol OpenWork uses, and costs less than Redis OSS there."],
   },
 };
@@ -151,13 +151,13 @@ function showManaged(set, kind, cloud, offered) {
   if (pick) pick.hidden = !offered;
   const note = set.querySelector("[data-managed-note]");
   const what = kind === "database" ? "MySQL" : "Redis";
-  note.textContent = !cloud ? `Needs a cloud provider: a cluster you already run has no managed ${what} to create.`
-    : practice ? `${reason} Practice: simulated, so nothing is created or billed. In a normal run ${providerNames[cloud]} bills it to your account.`
-    : `${reason} ${providerNames[cloud]} bills it to your account; the review shows the monthly estimate.`;
+  note.textContent = !cloud ? `This needs a cloud provider, because a cluster you already run has no managed ${what} to create.`
+    : practice ? `${reason} Practice mode simulates it, so nothing is created or billed. In a normal run ${providerNames[cloud]} bills it to your account.`
+    : `${reason} ${providerNames[cloud]} bills it to your account, and the review shows the monthly estimate.`;
   const why = set.querySelector("[data-managed-why]");
   const app = appName();
   if (why) why.textContent = cloud
-    ? `For people relying on it, use ${product}: ${app} keeps its data there. In the cluster is quicker for trying it out.`
+    ? `For people relying on it, use ${product}, because ${app} keeps its data there. A database in the cluster is quicker for trying it out.`
     : `${app[0].toUpperCase()}${app.slice(1)} keeps its data here.`;
 }
 
@@ -291,8 +291,8 @@ async function checkAccess() {
         if (current() && host?.account && !field("account").value) { field("account").value = host.account; remember(); }
       }
       if (state !== "verified" && practice) box.append(el("p", "You can keep planning. Deploying needs a sign-in."), signIn("aws", checkAccess, { label: "Sign in to AWS", again: true, alive: current }));
-      else if (state !== "verified") box.append(el("p", "You can keep planning. To deploy, sign in with the AWS CLI (for IAM Identity Center, aws sso login), then check again."), again());
-    } catch { if (current()) box.replaceChildren(status("warn", "Couldn’t verify access"), again()); }
+      else if (state !== "verified") box.append(el("p", "You can keep planning. To deploy, sign in with the AWS CLI, using aws sso login for IAM Identity Center, then check again."), again());
+    } catch { if (current()) box.replaceChildren(status("warn", "Couldn't verify access"), again()); }
     return;
   }
   box.append(status("wait", `Checking your ${providerNames[destination]} sign-in…`));
@@ -305,7 +305,7 @@ async function checkAccess() {
     connectionStates = { ...connectionStates, [destination]: !host.installed ? "missing" : !host.signedIn || host.signInExpired ? "no-account" : host.ready ? "verified" : "selected" };
     showConnections();
     if (!host.installed) {
-      box.append(status("idle", `CLI not installed (${cli[destination]})`), el("p", "You can keep planning. Deploying needs the CLI on this machine."), setupStepsToggle(destination));
+      box.append(status("idle", `The ${cli[destination]} CLI is not installed`), el("p", "You can keep planning. Deploying needs the CLI on this machine."), setupStepsToggle(destination));
       return;
     }
     if (!host.signedIn || host.signInExpired) {
@@ -313,7 +313,7 @@ async function checkAccess() {
       // The control follows the sign-in and checks again when the CLI is done.
       const actions = el("p", "", "ph-actions");
       actions.append(signIn(destination, checkAccess, { label: "Sign in to " + providerNames[destination], again: true, alive: current }));
-      box.append(el("p", "You can keep planning without signing in: your choices here are kept. Deploying needs it."), actions);
+      box.append(el("p", "You can keep planning without signing in, and your choices here are kept. Deploying needs a sign-in."), actions);
       return;
     }
     box.append(status(host.ready ? "good" : "idle", host.ready ? "Connected" : "Signed in, access to this account not confirmed"),
@@ -333,12 +333,12 @@ async function checkAccess() {
             await new Promise(resolve => setTimeout(resolve, 1500));
           }
         } catch (e) {
-          if (current()) progress.textContent = e.message + " Check the account’s permission to enable this service, then check again.";
+          if (current()) progress.textContent = e.message + " Check the account's permission to enable this service, then check again.";
         }
       }, "btn btn-small");
       box.append(el("p", fix.detail), action);
     }
-  } catch (e) { if (current()) box.replaceChildren(status("warn", "Couldn’t verify access"), el("p", e.message + " You can keep planning and check access later."), again()); }
+  } catch (e) { if (current()) box.replaceChildren(status("warn", "Couldn't verify access"), el("p", e.message + " You can keep planning and check access later."), again()); }
 }
 
 // Included in this plan: asked of the server on every change, from the same
@@ -369,7 +369,7 @@ function renderReview() {
     ? "Next you review the infrastructure. The cluster is created, and billed, only when you apply that review."
     : "Next you review the services against the cluster. They are deployed only when you confirm that review.";
   $("save-note").replaceChildren(el("strong", "Save plan writes files on this machine. Nothing is created yet. "), next);
-  if (practice) $("save-note").append(el("p", "Practice: a normal run saves the same plan. Here it is saved in the practice folder, and the cloud and the cluster it names are simulated.", "practice-note"));
+  if (practice) $("save-note").append(el("p", "A normal run saves the same plan. Practice mode saves it in the practice folder, and the cloud and the cluster it names are simulated.", "practice-note"));
   const needs = [];
   const needTool = name => { if (!local.tools[name]) needs.push("Install " + name + " on this machine."); };
   needTool("helm"); needTool("kubectl");
@@ -401,14 +401,14 @@ function sandboxesStep() {
   const pools = (server?.pools || []).filter(p => p.enabled && !p.draining && p.health === "healthy");
   const names = [...new Set(pools.map(p => providerNames[p.cloud] || providerNames[p.adapter] || p.adapter))];
   const setups = el("div", "", "choice-grid");
-  for (const [id, name, detail] of [["gcp", "Google Cloud", "A new GKE cluster"], ["azure", "Microsoft Azure", "A new AKS cluster"], ["opensandbox", "OpenSandbox", "On a cluster you run"], ["daytona", "Daytona", "Hosted sandboxes"], ["freestyle", "Freestyle", "Hosted sandboxes"]]) {
+  for (const [id, name, detail] of [["gcp", "Google Cloud", "Creates a new GKE cluster."], ["azure", "Microsoft Azure", "Creates a new AKS cluster."], ["opensandbox", "OpenSandbox", "Runs on a cluster you run."], ["daytona", "Daytona", "An external provider runs the sandboxes."], ["freestyle", "Freestyle", "An external provider runs the sandboxes."]]) {
     const choice = link("", "/local/provider/setup?provider=" + id, "choice-card");
     choice.append(mark(id), el("strong", name), el("small", detail));
     setups.append(choice);
   }
   if (!server?.authenticated) {
     $("sandboxes-title").textContent = "Sandboxes need the Differently server";
-    body.replaceChildren(el("p", "Sandboxes are placed by your Differently server, which isn’t answering. Start it and return to this project."));
+    body.replaceChildren(el("p", "Sandboxes are placed by your Differently server, which isn't answering. Start it and return to this project."));
   } else if (pools.length) {
     $("sandboxes-title").textContent = "Capacity is available";
     const text = `${pools.length === 1 ? "1 pool" : pools.length + " pools"} can take a sandbox now, on ${names.join(", ")}. Next you choose where it runs and its size, then review before it starts.`;
@@ -435,7 +435,7 @@ function showSaved(plan, focus = true) {
   // The project's name comes from the server now, not from when the plan was saved.
   const owner = plan.project && project?.id === plan.project.projectId ? project : undefined;
   $("title").textContent = owner ? owner.name : plan.name;
-  $("subtitle").textContent = owner ? "Saved plan" : plan.project ? "Saved for a project this console can’t read right now." : "Saved on this machine. No project is recorded for this plan.";
+  $("subtitle").textContent = owner ? "Saved plan" : plan.project ? "Saved for a project this console can't read right now." : "Saved on this machine. No project is recorded for this plan.";
   $("crumb-project").hidden = !owner;
   $("back").textContent = owner ? owner.name : "Summary";
   $("back").href = owner ? projectHref(owner.id) : paths.summary;
@@ -472,7 +472,7 @@ function showSaved(plan, focus = true) {
         how.append(el("summary", "Create it from your terminal"), el("pre", "differently cloud apply --yes -f " + quote(plan.file)));
         const count = Number.isInteger(review.actions) ? (review.actions === 1 ? "1 change" : review.actions + " changes") + " to review. " : "";
         const expired = review.problem && /sign in|log ?in|reauth/i.test(review.problem) && ["gcp", "azure"].includes(plan.cloud);
-        result.replaceChildren(el("strong", expired ? `Sign in to ${providerNames[plan.cloud]} to review this cluster.` : review.problem ? "The infrastructure review needs attention" : (practice ? "Practice: " : "") + "Infrastructure review complete"),
+        result.replaceChildren(el("strong", expired ? `Sign in to ${providerNames[plan.cloud]} to review this cluster.` : review.problem ? "The infrastructure review needs attention" : (practice ? "Simulated infrastructure review complete" : "Infrastructure review complete")),
           el("p", review.problem || count + (practice ? "Nothing has been created. In a normal run your cloud bills for these resources once you apply them, from a terminal. Here the apply is simulated and runs from this page."
             : "Nothing has been created. Your cloud bills for these resources once you apply them.")));
         if (expired) result.append(signInButton(plan.cloud, act));
@@ -493,11 +493,11 @@ function showSaved(plan, focus = true) {
           const watching = setInterval(() => card.observe(1), 2000);
           try {
             await call("/local/environment/deploy-services", { file: plan.file, digest: review.digest });
-            result.replaceChildren(el("p", (practice ? "Practice: the simulated Helm" : "Helm") + " finished the deployment. The facts above are read from the cluster again."));
+            result.replaceChildren(el("p", (practice ? "The simulated Helm" : "Helm") + " finished the deployment. The facts above are read from the cluster again."));
           } catch (e) { result.replaceChildren(el("p", e.message)); }
           finally { clearInterval(watching); card.observe(); }
         }, "btn-primary");
-        result.replaceChildren(el("p", (practice ? "Practice: nothing is installed on a real cluster. " : "") + review.description), deploy);
+        result.replaceChildren(el("p", (practice ? "Practice mode installs nothing on a real cluster. " : "") + review.description), deploy);
       }
     } catch (e) { result.replaceChildren(el("p", e.message)); }
     finally { primary.disabled = false; }
@@ -526,8 +526,8 @@ function showSaved(plan, focus = true) {
         const done = el("div");
         // A plan with no cluster made a network and nothing kubectl connects to.
         const cluster = (plan.outline?.parts || []).some(part => part.id === "compute" && part.billable);
-        done.append(el("strong", cluster ? "Practice: the simulated cluster is ready" : "Practice: the simulated infrastructure is ready"),
-          el("p", "Nothing was created or billed. " + (cluster ? "This machine now has the cluster’s kubectl context, in the simulation only. " : "") + "Next, review the services."));
+        done.append(el("strong", cluster ? "The simulated cluster is ready" : "The simulated infrastructure is ready"),
+          el("p", "Nothing was created or billed. " + (cluster ? "This machine now has the cluster's kubectl context, in the simulation only. " : "") + "Next, review the services."));
         result.replaceChildren(done, steps);
         settled = true;
         await card.observe();
@@ -550,7 +550,7 @@ function showSaved(plan, focus = true) {
   // A stack on a container service has no cluster to forward a port from.
   if (plan.preset === "openwork" && !plan.address && plan.outline?.secret) {
     details.append(el("h4", "First sign-in, after deployment"),
-      el("p", "It has no public address: open /setup on its web service from inside the target’s network, or give it an address under Configuration. Use your administrator email with the DEN_INITIAL_ADMIN_BOOTSTRAP_CODE key of " + plan.outline.secret + "."));
+      el("p", "It has no public address. Open /setup on its web service from inside the target's network, or give it an address under Configuration. Use your administrator email with the DEN_INITIAL_ADMIN_BOOTSTRAP_CODE key of " + plan.outline.secret + "."));
   } else if (plan.preset === "openwork" && !plan.address) {
     const forward = "kubectl --context " + quote(plan.context) + " -n " + quote(plan.namespace) + " port-forward --address 127.0.0.1 svc/openwork-den-";
     const guide = link("First sign-in and verification", "https://different-ai.github.io/differently/docs/guides/openwork/#deploy-den-with-the-product-cli");
@@ -561,13 +561,13 @@ function showSaved(plan, focus = true) {
   }
   if (plan.address) {
     details.append(el("h4", "Sign-in, after deployment"), el("p", "Once DNS, TLS and the application are ready, open https://" + plan.address + "/setup. " +
-      (plan.computers ? "Sign in to your OpenWork organization and start a Workbot computer, then check its placement in Differently." : "Connect a model and find your organization ID, then turn on computers in the project’s Configuration and review again.")));
+      (plan.computers ? "Sign in to your OpenWork organization and start a Workbot computer, then check its placement in Differently." : "Connect a model and find your organization ID, then turn on computers in the project's Configuration and review again.")));
   }
   if (plan.cloud) {
     const providers = ["azure", "gcp"].includes(plan.cloud)
       ? link("Connect the runtime as a pool", paths.providers + "?" + new URLSearchParams({ cloud: plan.cloud, account: plan.account, cluster: plan.cluster, ...(plan.project ? { project: plan.project.projectId, installation: plan.project.installation } : {}) }))
       : link("Set up Differently on EKS", "https://different-ai.github.io/differently/docs/deploy/aws/#4-install-differently");
-    details.append(el("h4", "Sandbox capacity"), el("p", "The new cluster’s runtime takes sandboxes once it is connected to Differently as a pool."), providers);
+    details.append(el("h4", "Sandbox capacity"), el("p", "The new cluster's runtime takes sandboxes once it is connected to Differently as a pool."), providers);
   }
   card.append(result, details);
   $("saved").replaceChildren(card);
@@ -719,7 +719,7 @@ async function open() {
     try { await openPlan(route.plan, route.project); }
     catch (e) {
       form.hidden = true; $("progress").hidden = true;
-      $("title").textContent = "This plan couldn’t be opened";
+      $("title").textContent = "This plan couldn't be opened";
       $("subtitle").textContent = e.message;
     }
     return;
@@ -730,7 +730,7 @@ async function open() {
     try {
       const found = await call("/v1/projects/" + encodeURIComponent(id));
       project = { id: found.id, name: found.name };
-    } catch { say("This project isn’t visible to your key. Choose one from Projects."); }
+    } catch { say("This project isn't visible to your key. Choose one from Projects."); }
   }
   // /plans is the plan that is open; with none, or a draft, it starts a plan.
   if (route.open && local?.saved && !sessionStorage.getItem(draftKey())) {
@@ -743,8 +743,8 @@ async function open() {
   if (["context", "azure", "gcp", "aws"].includes(provider)) { field("destination").value = provider; resume = ""; }
   if (!server?.authenticated) {
     $("no-server").hidden = false;
-    $("no-server").textContent = (server?.reachable ? "This console isn’t signed in to your Differently server" : "Your Differently server isn’t answering") +
-      ", so a project can’t be created now. You can still plan on this machine: the plan is listed under Setup files on this machine until a project owns it.";
+    $("no-server").textContent = (server?.reachable ? "This console isn't signed in to your Differently server" : "Your Differently server isn't answering") +
+      ", so a project can't be created now. You can still plan on this machine. The plan is listed under Setup files on this machine until a project owns it.";
     form.querySelector('[name="start"][value="sandboxes"]').dataset.unavailable = "true";
   } else if (!project && server.operator) {
     try {

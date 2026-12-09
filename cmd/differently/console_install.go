@@ -385,7 +385,7 @@ func (a *localConsole) installRoutes(mux *http.ServeMux) {
 			return
 		}
 		if practiceRun != nil {
-			installReply(w, 409, errors.New("practice mode does not simulate connecting a provider as a pool. The practice server already has simulated capacity: create a sandbox from a project"))
+			installReply(w, 409, errors.New("practice mode does not simulate connecting a provider as a pool. The practice server already has simulated capacity. Create a sandbox from a project"))
 			return
 		}
 		state.mu.Lock()

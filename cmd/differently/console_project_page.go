@@ -206,7 +206,7 @@ type projectPage struct {
 
 var supplyWords = map[string]string{
 	"create":   "Creates it",
-	"shared":   "Runs it on shared infrastructure: the cluster’s nodes",
+	"shared":   "Runs it on the cluster's nodes, which it shares",
 	"existing": "Connects to one that already exists",
 	"blocked":  "Cannot supply it where the stack runs",
 }
@@ -215,11 +215,11 @@ func partPurpose(preset string, part planPart, on platform.Name) string {
 	own := preset == "custom"
 	switch {
 	case part.ID == "app" && preset == practiceNotesPreset:
-		return "The application people open: the example’s web app."
+		return "The example's web app, which people open."
 	case part.ID == "app":
-		return "The application people sign in to: the web app and the API behind it."
+		return "The web app people sign in to, and the API behind it."
 	case part.ID == "service":
-		return "What runs the application’s services: " + on.Title() + ", with no machines to look after."
+		return on.Title() + " runs the application's services, with no machines to look after."
 	case part.ID == "compute" && on != "" && on != platform.Cluster:
 		return "The machines the sandboxes run on."
 	case part.ID == "compute":
@@ -233,13 +233,13 @@ func partPurpose(preset string, part planPart, on platform.Name) string {
 	case part.Group == "caches" && own:
 		return "A cache for your own application."
 	case part.Group == "caches":
-		return "The application’s cache: it speeds requests up and holds nothing that cannot be rebuilt."
+		return "The application's cache. It speeds requests up and holds nothing that cannot be rebuilt."
 	case own:
 		return "A database for your own application."
 	case preset == practiceNotesPreset:
-		return "Stores the application’s data: the notes people write."
+		return "Stores the notes people write."
 	}
-	return "Stores the application’s data: accounts, workspaces and their history."
+	return "Stores the application's data: accounts, workspaces and their history."
 }
 
 // planSummary says what the project is for, from the parts of its plan.
@@ -301,7 +301,7 @@ func planSummary(o *planOutline) string {
 		has = append(has, "a "+cache.Title)
 	}
 	if len(has) == 0 {
-		return "This project’s plan includes no services yet."
+		return "This project's plan includes no services yet."
 	}
 	return "This project runs supporting services for your own application: " + join(has) + "."
 }
@@ -341,35 +341,35 @@ func partCost(m *manifest.Manifest, p environmentPlan, part planPart, t infraTar
 	case part.ID == "network":
 		return costOf(natEstimate())
 	case service && part.ID == "sandboxes":
-		return pageCost{Included: "No charge of its own: it runs on the sandbox cluster’s nodes, counted once under Sandbox cluster."}
+		return pageCost{Included: "It adds no charge of its own. It runs on the sandbox cluster's nodes, counted once under Sandbox cluster."}
 	case part.ID == "balancer" && part.Supply == "existing":
-		return pageCost{Included: "Creates no load balancer: the rules go on yours, which you already pay for."}
+		return pageCost{Included: "It creates no load balancer. The rules go on yours, which you already pay for."}
 	case part.ID == "balancer" && planFor(on).balancer != nil:
 		return costOf(planFor(on).balancer())
 	case part.ID == "ingress":
-		return pageCost{Included: "No charge of its own: the requests it serves are billed with the apps, under Compute."}
+		return pageCost{Included: "It adds no charge of its own. The requests it serves are billed with the apps, under Compute."}
 	case service && part.ID == "app":
-		return pageCost{Included: "No charge of its own: what its services use is counted under Compute."}
+		return pageCost{Included: "It adds no charge of its own. What its services use is counted under Compute."}
 	case part.Supply == "blocked":
-		return pageCost{Included: "Adds nothing: apply refuses it where the stack runs, as asked."}
+		return pageCost{Included: "It adds nothing, because apply refuses it where the stack runs, as asked."}
 	case part.ID == "compute" && part.Supply == "create":
 		if e := infra.clusterEstimate(t); e != nil {
 			return costOf(e)
 		}
 		return pageCost{Missing: "the hourly rate of " + infra.machineType(t) + " nodes"}
 	case part.ID == "compute":
-		return pageCost{Included: "Adds nothing: the cluster already exists and this plan creates no nodes."}
+		return pageCost{Included: "It adds nothing, because the cluster already exists and this plan creates no nodes."}
 	case part.ID == "app" || part.ID == "sandboxes":
-		return pageCost{Included: "No charge of its own: it runs on the cluster’s nodes, counted once under Compute."}
+		return pageCost{Included: "It adds no charge of its own. It runs on the cluster's nodes, counted once under Compute."}
 	case part.Supply == "existing":
-		return pageCost{Included: "Adds nothing: you already run it. Its bill is outside this plan."}
+		return pageCost{Included: "It adds nothing, because you already run it. Its bill is outside this plan."}
 	case part.Supply == "shared" && part.Kind == "redis":
-		return pageCost{Included: "No charge of its own: it runs on the cluster’s nodes, counted once under Compute."}
+		return pageCost{Included: "It adds no charge of its own. It runs on the cluster's nodes, counted once under Compute."}
 	case part.Supply == "shared":
 		if e := databaseVolumeEstimate(t.Cloud); e != nil {
 			return costOf(e)
 		}
-		return pageCost{Missing: "the price of a 10 GiB volume on this cluster’s storage class"}
+		return pageCost{Missing: "the price of a 10 GiB volume on this cluster's storage class"}
 	}
 	// A managed service.
 	if name, s, ok := planStackIn(m); ok && t.Cloud != "" {
@@ -559,21 +559,21 @@ func whyUnknown(p environmentPlan, o planObservation) string {
 	}
 	switch {
 	case o.Reason == "platform":
-		return "Not read: this stack runs on " + o.Platform + ", which this page does not read yet."
+		return "Not read, because this stack runs on " + o.Platform + ", which this page does not read yet."
 	case o.Reason == "no-tools" && o.Platform != "":
-		return "Couldn’t check: " + containerReads[outlinePlatform(p)].toolTitle + " is needed on this machine to read " + o.Platform + "."
+		return "Couldn't check, because " + containerReads[outlinePlatform(p)].toolTitle + " is needed on this machine to read " + o.Platform + "."
 	case o.Reason == "no-tools":
-		return "Couldn’t check: kubectl and helm are needed on this machine to read the cluster."
+		return "Couldn't check, because kubectl and helm are needed on this machine to read the cluster."
 	case o.Reason == "no-context" && p.Cloud != "":
-		return "Not deployed: this machine has no connection to the planned cluster yet."
+		return "Not deployed. This machine has no connection to the planned cluster yet."
 	case o.Reason == "no-context":
-		return "Couldn’t check: kubectl has no context named " + p.Context + " on this machine."
+		return "Couldn't check, because kubectl has no context named " + p.Context + " on this machine."
 	case o.SignIn != "" && o.Platform != "":
-		return "Couldn’t check: sign in to " + cloudTitles[o.SignIn] + " to read " + o.Platform + "."
+		return "Couldn't check. Sign in to " + cloudTitles[o.SignIn] + " to read " + o.Platform + "."
 	case o.SignIn != "":
-		return "Couldn’t check: sign in to " + cloudTitles[o.SignIn] + " to read this cluster."
+		return "Couldn't check. Sign in to " + cloudTitles[o.SignIn] + " to read this cluster."
 	}
-	return "Couldn’t check: " + where + " did not answer."
+	return "Couldn't check, because " + where + " did not answer."
 }
 
 func (a *localConsole) observeProjectPlan(ctx context.Context, p environmentPlan) (pageStatus, []planWorkload) {
@@ -626,7 +626,7 @@ func (a *localConsole) observeProjectPlan(ctx context.Context, p environmentPlan
 			}
 		}
 	}
-	unit, what := "replicas ready", "its services’ replicas"
+	unit, what := "replicas ready", "its services' replicas"
 	if o.Unit != "" {
 		unit, what = o.Unit, "its services"
 	}
@@ -674,7 +674,7 @@ func (a *localConsole) observeProjectPlan(ctx context.Context, p environmentPlan
 // partState is the observed state of one component.
 func partState(p environmentPlan, part planPart, st pageStatus, own []planWorkload) pageState {
 	o := st.planObservation
-	notRead := pageState{"idle", "Not checked: the cluster could not be read"}
+	notRead := pageState{"idle", "Not checked, because the cluster could not be read."}
 	if outlinePlatform(p) != platform.Cluster {
 		// On a container service only the application's services are
 		// read. Nothing else there is shown as running or missing: the
@@ -682,7 +682,7 @@ func partState(p environmentPlan, part planPart, st pageStatus, own []planWorklo
 		// of it alone.
 		switch {
 		case part.Supply == "existing" && part.Kind != "":
-			return pageState{"idle", "Not observed: it is outside this plan"}
+			return pageState{"idle", "Not observed, because it is outside this plan."}
 		case part.Supply == "blocked":
 			return pageState{"warn", "Cannot run where the stack runs, as asked"}
 		case part.ID == "app" && o.Unit != "":
@@ -700,15 +700,15 @@ func partState(p environmentPlan, part planPart, st pageStatus, own []planWorklo
 		}
 		return notRead
 	case part.Supply == "existing":
-		return pageState{"idle", "Not observed: it is outside this plan"}
+		return pageState{"idle", "Not observed, because it is outside this plan."}
 	case part.Supply == "create" && part.Kind != "" && len(own) > 0:
 		return pageState{"warn", "The in-cluster one is still running. The managed service this plan asks for is not observed"}
 	case part.Supply == "create" && part.Kind != "":
-		return pageState{"idle", "Not observed: this page reads the cluster, not the managed service"}
+		return pageState{"idle", "Not observed, because this page reads the cluster, not the managed service."}
 	case part.ID == "sandboxes":
 		switch {
 		case o.Deployment == "unknown" && o.Reason == "no-context":
-			return pageState{"idle", "Not installed: the cluster does not exist yet"}
+			return pageState{"idle", "Not installed, because the cluster does not exist yet."}
 		case o.Deployment == "unknown":
 			return notRead
 		case st.runtime == "installed":
@@ -1081,7 +1081,7 @@ func (a *localConsole) projectPage(ctx context.Context, project string) projectP
 			}
 		}
 		if part.Supply == "create" && part.Group == "databases" {
-			c.Unknown = append(c.Unknown, "Whether backups are kept: read the managed service’s settings under Configuration.")
+			c.Unknown = append(c.Unknown, "Whether backups are kept. Read the managed service's settings under Configuration.")
 		}
 		page.Components = append(page.Components, c)
 		rows = append(rows, costRow{ID: part.ID, Title: part.Title, Proposed: cost})
@@ -1128,7 +1128,7 @@ func (a *localConsole) projectPage(ctx context.Context, project string) projectP
 					row.Delta = signed(b - a)
 					for _, part := range p.Outline.Parts {
 						if part.ID == row.ID && part.State != old.State {
-							row.Change = old.State + " → " + part.State
+							row.Change = "Was " + old.State + ", now " + part.State
 						}
 					}
 				} else {
@@ -1218,7 +1218,7 @@ func (a *localConsole) planEvidence(ctx context.Context, p environmentPlan, comp
 	if cs, ok := containerReads[outlinePlatform(p)]; ok {
 		// Its services log to the cloud's own logging, which keeps their
 		// events too.
-		ev.Unavailable = "Not read: the logs of a stack on " + cs.source + " are in " + cs.monitoring + ", which this page does not read yet."
+		ev.Unavailable = "Not read, because the logs of a stack on " + cs.source + " are in " + cs.monitoring + ", which this page does not read yet."
 		return ev
 	}
 	st, workloads := a.observeProjectPlan(ctx, p)

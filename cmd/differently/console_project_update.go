@@ -389,7 +389,7 @@ func moveEnvironment(p environmentPlan, account, location, cluster, kubeContext 
 		set := map[string]string{"targets." + p.Target + ".account": account, "targets." + p.Target + ".location": location}
 		if cluster != "" {
 			if !installClusterName.MatchString(cluster) {
-				return errors.New("use 2–40 lowercase letters, digits or hyphens for the cluster name, starting with a letter and ending with a letter or digit")
+				return errors.New("use 2 to 40 lowercase letters, digits or hyphens for the cluster name, starting with a letter and ending with a letter or digit")
 			}
 			set["cluster.name"] = cluster
 		}

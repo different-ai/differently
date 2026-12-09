@@ -57,7 +57,7 @@ func fargateEstimate(t *ecs.Translation) *cloudEstimate {
 		counted = " A service that scales is counted at its fewest tasks."
 	}
 	e := referenceEstimate(730*(vcpu*fargateVCPUHour+gb*fargateGBHour), fmt.Sprintf(
-		"%s: %s vCPU and %s GB in all at USD %g/vCPU-hour and USD %g/GB-hour for 730 hours. Each task’s size is the chart’s resource requests, rounded up to a size Fargate runs.%s Uses us-east-1 reference rates (Dec 2026). The migration and scheduled tasks, ephemeral storage over 20 GB and CloudWatch Logs extra.",
+		"%s: %s vCPU and %s GB in all at USD %g/vCPU-hour and USD %g/GB-hour for 730 hours. Each task's size is the chart's resource requests, rounded up to a size Fargate runs.%s Uses us-east-1 reference rates (Dec 2026). The migration and scheduled tasks, ephemeral storage over 20 GB and CloudWatch Logs extra.",
 		strings.Join(each, "; "), amount(vcpu), amount(gb), fargateVCPUHour, fargateGBHour, counted))
 	e.Quantity = fmt.Sprintf("%s · %s vCPU, %s GB in all", plural(tasks, "task", "tasks"), amount(vcpu), amount(gb))
 	e.Rate = fmt.Sprintf("USD %g/vCPU-hour + USD %g/GB-hour", fargateVCPUHour, fargateGBHour)
@@ -75,7 +75,7 @@ func balancerEstimate() *cloudEstimate {
 // natEstimate prices the NAT gateway of the network Differently creates
 // for an AWS target without a cluster.
 func natEstimate() *cloudEstimate {
-	e := referenceEstimate(730*natHour, fmt.Sprintf("1 NAT gateway at USD %g/hour for 730 hours, shared by the target’s stacks. Uses us-east-1 reference rates (Dec 2026). The data it processes (USD 0.045/GB) and its public IPv4 address extra.", natHour))
+	e := referenceEstimate(730*natHour, fmt.Sprintf("1 NAT gateway at USD %g/hour for 730 hours, shared by the target's stacks. Uses us-east-1 reference rates (Dec 2026). The data it processes (USD 0.045/GB) and its public IPv4 address extra.", natHour))
 	e.Quantity, e.Rate = "1 NAT gateway", fmt.Sprintf("USD %g/hour", natHour)
 	return e
 }

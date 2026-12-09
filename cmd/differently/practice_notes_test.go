@@ -289,8 +289,8 @@ func TestPracticeGreysAContainerServiceForAnUncheckedChart(t *testing.T) {
 			place = &st.Stacks[0].Setup.Places[i]
 		}
 	}
-	if place == nil || place.Off != "Not in practice: practice has no copy of this chart to check." ||
-		place.Change != "The notes example shows it here; a real run checks the chart." {
+	if place == nil || place.Off != "Not in practice mode, which has no copy of this chart to check." ||
+		place.Change != "The notes example shows it here, and a normal run checks the chart." {
 		t.Fatalf("ECS for OpenWork in practice: %+v", place)
 	}
 	if code, text, _ := setStack(t, r.client, r.base, "openwork", st, []string{"runsOn"}, "ecs"); code == 200 {

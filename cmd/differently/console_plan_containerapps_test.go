@@ -26,8 +26,8 @@ func TestContainerAppsEstimateIsARange(t *testing.T) {
 	}
 	for _, want := range []string{"web 2 × 0.5 vCPU, 1 GiB; api 1 × 1 vCPU, 2 GiB", "at the active rates, USD 0.000024/vCPU-second and USD 0.000003/GiB-second",
 		"billed USD 0.000003/vCPU-second instead, so this is as low as USD 47.30 if every replica sits idle", "counted at its fewest replicas",
-		"180,000 vCPU-seconds, 360,000 GiB-seconds and 2 million requests a month per subscription", "is not subtracted: it is worth up to USD 5.40",
-		"no private endpoint or planned maintenance", "eastus reference rates", "Requests past the free 2 million (USD 0.40 a million), job executions and the Log Analytics workspace extra"} {
+		"180,000 vCPU-seconds, 360,000 GiB-seconds and 2 million requests a month per subscription", "is not subtracted. It is worth up to USD 5.40",
+		"no private endpoint or planned maintenance", "eastus reference rates", "Requests past the free 2 million, at USD 0.40 a million, job executions and the Log Analytics workspace are extra"} {
 		if !strings.Contains(e.Basis, want) {
 			t.Errorf("basis lacks %q: %s", want, e.Basis)
 		}

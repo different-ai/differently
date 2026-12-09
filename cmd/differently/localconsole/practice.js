@@ -68,7 +68,7 @@ function draw(state) {
   }, ""));
   panel.replaceChildren(
     el("h2", "Try what can go wrong"),
-    option("noCLI", "Cloud CLIs are not installed (gcloud, az, aws)"),
+    option("noCLI", "The cloud CLIs gcloud, az and aws are not installed"),
     option("failDeploy", "Deployments fail"),
     option("neverReady", "Replicas never become ready"),
     el("h2", "Cloud sign-ins"),

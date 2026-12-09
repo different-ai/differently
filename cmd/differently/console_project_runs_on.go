@@ -113,7 +113,7 @@ func runsOnWhy(c platform.Choice, s platform.Stack) string {
 		}
 		return fmt.Sprintf("%s has no container service Differently runs stacks on, so it needs a cluster.", cloud)
 	}
-	return fmt.Sprintf("Nothing here needs a cluster, so %s's managed container service runs it: no servers or cluster to look after.", cloud)
+	return fmt.Sprintf("Nothing here needs a cluster, so %s's managed container service runs it, with no servers or cluster to look after.", cloud)
 }
 
 func capitalize(s string) string {

@@ -79,7 +79,7 @@ type environmentPlan struct {
 func planEnvironment(req environmentRequest) (environmentPlan, error) {
 	var p environmentPlan
 	if !installClusterName.MatchString(req.Name) {
-		return p, errors.New("use 2–40 lowercase letters, digits or hyphens for the environment name, starting with a letter and ending with a letter or digit")
+		return p, errors.New("use 2 to 40 lowercase letters, digits or hyphens for the environment name, starting with a letter and ending with a letter or digit")
 	}
 	// Omitted by older clients, which only planned the OpenWork starter.
 	if req.Preset == "" {
@@ -150,7 +150,7 @@ func planEnvironment(req environmentRequest) (environmentPlan, error) {
 			s.Needs[need.role] = chart.StackNeed{Existing: "env:" + need.ref}
 		case chart.Managed, chart.Container:
 			if need.how == chart.Managed && s.Target == "" {
-				return p, errors.New("a managed service needs a cloud target; choose a cloud, an existing connection or an evaluation container")
+				return p, errors.New("a managed service needs a cloud target, so choose a cloud, an existing connection or an evaluation container")
 			}
 			s.Needs[need.role] = chart.StackNeed{Provider: need.how}
 		default:
@@ -579,7 +579,7 @@ func (a *localConsole) environmentRoutes(mux *http.ServeMux) {
 				// A project has one environment. Another place is another project.
 				if have, err := projectEnvironments(project); err == nil && len(have) > 0 && action == "save" {
 					writeLocalStatus(w, http.StatusConflict, map[string]string{"problem": "This project already has its environment, " + have[0].Name +
-						". A second region or a staging copy is a project of its own: start a new project for it."})
+						". A second region or a staging copy is a project of its own. Start a new project for it."})
 					return
 				}
 			}

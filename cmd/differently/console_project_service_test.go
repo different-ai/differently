@@ -150,7 +150,7 @@ func TestProjectPageReadsAStackOnECS(t *testing.T) {
 			break
 		}
 	}
-	if last.Title != "Update failed · version 0.18.76" || last.Detail != "Version 0.18.76 did not take over: version 0.18.75 kept serving." || last.Version != "0.18.76" {
+	if last.Title != "Update failed · version 0.18.76" || last.Detail != "Version 0.18.76 did not take over, and version 0.18.75 kept serving." || last.Version != "0.18.76" {
 		t.Errorf("newest event = %+v", last)
 	}
 
@@ -187,7 +187,7 @@ func TestProjectOnECSLocksWhereItRunsOnceDeployed(t *testing.T) {
 	aws.record, aws.signedIn = "ERR:An error occurred (ExpiredToken) when calling the GetObject operation", false
 	page = a.projectPage(context.Background(), "prj_one")
 	st := page.Status
-	if st.Deployment != "unknown" || st.SignIn != "aws" || st.Headline.Text != "Couldn’t check: sign in to AWS to read Amazon ECS on AWS Fargate." {
+	if st.Deployment != "unknown" || st.SignIn != "aws" || st.Headline.Text != "Couldn't check. Sign in to AWS to read Amazon ECS on AWS Fargate." {
 		t.Errorf("status = %+v", st)
 	}
 	if !page.Environment.Locked || !strings.Contains(page.Environment.LockedWhy, "could not be read") || page.Environment.Line != "Planned for AWS · us-east-1 · what runs there could not be read" {
@@ -414,7 +414,7 @@ func TestProjectPageReadsAStackOnContainerApps(t *testing.T) {
 	// Signed out: what is deployed is not known, and the page says so.
 	az.record, az.signedIn = "ERR:ERROR: AADSTS700082: The refresh token has expired.", false
 	page = a.projectPage(context.Background(), "prj_one")
-	if st := page.Status; st.Deployment != "unknown" || st.SignIn != "azure" || st.Headline.Text != "Couldn’t check: sign in to Microsoft Azure to read Azure Container Apps." {
+	if st := page.Status; st.Deployment != "unknown" || st.SignIn != "azure" || st.Headline.Text != "Couldn't check. Sign in to Microsoft Azure to read Azure Container Apps." {
 		t.Errorf("signed out: %+v", st)
 	}
 	if !page.Environment.Locked {
@@ -635,7 +635,7 @@ func TestProjectPageReadsAStackOnCloudRun(t *testing.T) {
 	// Signed out.
 	g.signedIn = false
 	page = a.projectPage(context.Background(), "prj_one")
-	if st := page.Status; st.Deployment != "unknown" || st.SignIn != "gcp" || st.Headline.Text != "Couldn’t check: sign in to Google Cloud to read Google Cloud Run." {
+	if st := page.Status; st.Deployment != "unknown" || st.SignIn != "gcp" || st.Headline.Text != "Couldn't check. Sign in to Google Cloud to read Google Cloud Run." {
 		t.Errorf("signed out: %+v", st)
 	}
 	if len(g.others) > 0 {
