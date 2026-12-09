@@ -100,6 +100,7 @@ export default defineConfig({
           { label: 'OpenSandbox spike', link: '/docs/research/opensandbox-spike/' },
           { label: 'Cloud integration standards', link: '/docs/research/cloud-integration-standards/' },
           { label: 'Need recipes', link: '/docs/research/need-recipes/' },
+          { label: 'Needs an organization runs', link: '/docs/research/integration-needs/' },
           { label: 'AWS readiness', link: '/docs/research/cloud-readiness-aws/' },
           { label: 'Azure readiness', link: '/docs/research/cloud-readiness-azure/' },
           { label: 'Google Cloud readiness', link: '/docs/research/cloud-readiness-gcp/' },
