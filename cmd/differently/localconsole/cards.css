@@ -89,6 +89,7 @@
 .project-card li:first-child { color: var(--fg); font-size: 14px; }
 .empty-card { display: grid; justify-items: start; gap: 10px; padding: clamp(20px, 4vw, 34px); border: 1px dashed var(--line); border-radius: 12px; background: var(--card); }
 .empty-card h3 { margin: 0; font-size: 18px; letter-spacing: -.02em; }
+.empty-card + .project-grid { margin-top: 14px; }
 .empty-card p { max-width: 56ch; margin: 0; color: var(--muted); }
 .empty-card ul { display: grid; gap: 6px; margin: 2px 0 6px; padding: 0; list-style: none; }
 .empty-card li strong { font-weight: 600; }

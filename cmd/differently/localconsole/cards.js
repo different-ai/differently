@@ -104,7 +104,7 @@ export function outlineView(outline, { connections = true } = {}) {
     links.setAttribute("aria-label", "Service connections");
     for (const c of outline.connections) {
       const item = el("li");
-      item.append(el("b", c.from), " → ", el("b", c.to), " · " + c.summary);
+      item.append(el("b", c.from), " to ", el("b", c.to), " · " + c.summary);
       links.append(item);
     }
     box.append(el("h3", "Service connections"), links);
@@ -140,24 +140,24 @@ export function planFacts(plan, observation) {
   const facts = { saved: ["good", "Plan saved locally"], deployed: ["wait", "Checking…"], running: ["wait", "Checking…"] };
   if (!observation) return facts;
   const unknown = {
-    "no-tools": "Couldn’t check: kubectl and helm are needed to read the cluster",
-    "no-context": plan.cloud ? "Not deployed: this machine has no connection to the planned cluster yet" : "Couldn’t check: kubectl has no context named " + plan.context + " on this machine",
-    unreachable: observation.signIn ? "Couldn’t check: sign-in needed" : "Couldn’t check: " + where + " did not answer",
-    platform: "Not read: it runs on " + observation.platform + ", which this console does not read yet",
+    "no-tools": "Couldn't check, because kubectl and helm are needed to read the cluster.",
+    "no-context": plan.cloud ? "Not deployed. This machine has no connection to the planned cluster yet." : "Couldn't check, because kubectl has no context named " + plan.context + " on this machine.",
+    unreachable: observation.signIn ? "Couldn't check. Sign in first." : "Couldn't check, because " + where + " did not answer.",
+    platform: "Not read, because it runs on " + observation.platform + ", which this console does not read yet.",
   }[observation.reason];
   if (observation.deployment === "unknown") {
     const none = observation.reason === "no-context" && plan.cloud;
     const quiet = none || observation.reason === "platform";
-    facts.deployed = [quiet ? "idle" : "warn", unknown || "Couldn’t check the cluster"];
+    facts.deployed = [quiet ? "idle" : "warn", unknown || "Couldn't check the cluster"];
     facts.running = ["idle", none ? "Nothing running from this plan" : "Not checked"];
     return facts;
   }
   facts.deployed = {
-    none: ["idle", "Not deployed"], deployed: ["good", "Deployed: Helm reports the release deployed"],
-    failed: ["bad", "Deployment failed: Helm reports a failed release"], "in-progress": ["wait", "Deployment in progress"],
+    none: ["idle", "Not deployed"], deployed: ["good", "Deployed. Helm reports the release deployed."],
+    failed: ["bad", "Deployment failed. Helm reports a failed release."], "in-progress": ["wait", "Deployment in progress"],
   }[observation.deployment];
   if (observation.deployment === "none") facts.running = ["idle", "Nothing running from this plan"];
-  else if (!observation.workloads) facts.running = ["warn", "Couldn’t read the services’ replicas"];
+  else if (!observation.workloads) facts.running = ["warn", "Couldn't read the services' replicas"];
   else if (!observation.desired) facts.running = ["idle", "Scaled to zero"];
   else {
     const all = observation.ready === observation.desired;
@@ -232,7 +232,7 @@ export function setupStepsToggle(provider) {
     try {
       const { steps } = await post("/local/connections/check", { provider });
       panel.replaceChildren(setupSteps(provider, steps, () => { panel.hidden = true; toggle.click(); }));
-    } catch { panel.replaceChildren(status("warn", "Couldn’t check this machine. Try again.")); }
+    } catch { panel.replaceChildren(status("warn", "Couldn't check this machine. Try again.")); }
   }, "btn btn-small");
   toggle.setAttribute("aria-expanded", "false");
   box.append(toggle, panel);
@@ -317,7 +317,7 @@ export function planCard(plan, { heading = "h3", action = true, onObserve } = {}
   const actions = el("div", "", "ph-actions");
   const open = link(nextLabel(plan), planHref(plan), "btn-primary");
   if (action) actions.append(open);
-  if (practice) card.append(el("p", "Practice: this plan is a file in the practice folder. Its cloud and its cluster are simulated.", "practice-note"));
+  if (practice) card.append(el("p", "In practice mode this plan is a file in the practice folder, and its cloud and its cluster are simulated.", "practice-note"));
   card.append(alert, list, actions);
   card.actions = actions;
   function draw(observation) {
@@ -379,8 +379,8 @@ export function connectionReading(provider, state) {
     case "context": return { tone: "idle", text: "Cluster selected, access not checked", action: "check" };
     case "no-account": return { tone: "warn", text: "Sign-in needed", action: provider === "aws" && !practice ? "steps" : "sign-in" };
     case "no-context": return { tone: "warn", text: "No cluster selected", action: "steps" };
-    case "missing": return { tone: "idle", text: `CLI not installed (${cli})`, action: "steps" };
+    case "missing": return { tone: "idle", text: `The ${cli} CLI is not installed`, action: "steps" };
     case "checking": return { tone: "wait", text: "Checking…" };
-    default: return { tone: "warn", text: "Couldn’t verify access", action: provider === "kubernetes" || provider === "aws" ? "check" : "sign-in", name };
+    default: return { tone: "warn", text: "Couldn't verify access", action: provider === "kubernetes" || provider === "aws" ? "check" : "sign-in", name };
   }
 }

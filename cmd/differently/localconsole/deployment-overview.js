@@ -16,7 +16,7 @@ function metric(title, mark) {
 
 function estimatesForm(inventory, update) {
   const details = el("details", "", "deployment-edit");
-  details.append(el("summary", "Edit monthly estimates"), el("p", "Estimates are saved on this machine. Enter each component’s share of the monthly cost. Use 0 if another component covers it. Leave the amount blank if you don’t know it."));
+  details.append(el("summary", "Edit monthly estimates"), el("p", "Estimates are saved on this machine. Enter each component's share of the monthly cost. Use 0 if another component covers it. Leave the amount blank if you don't know it."));
   const form = el("form");
   const select = el("select");
   for (const component of inventory.components) {

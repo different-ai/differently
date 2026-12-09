@@ -85,7 +85,7 @@ func TestStackSetupSaysHowItRunsAndWhy(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("set profile: %d %s", code, text)
 	}
-	if l := setupLine(t, st.Stacks[0], "services"); l.Text != "MySQL 8.4 in containers in its cluster, for trying it out: no backups" ||
+	if l := setupLine(t, st.Stacks[0], "services"); l.Text != "MySQL 8.4 in containers in its cluster, for trying it out, with no backups" ||
 		l.Why != "The evaluation profile's choice, for trying the application out cheaply." {
 		t.Errorf("services on evaluation = %+v", l)
 	}
@@ -230,7 +230,7 @@ func TestStackIdentityFactsFollowTheNeeds(t *testing.T) {
 		{"gcp-prod", "openwork", bucket, true, true, "Its own Google service account"},
 		{"gcp-prod", "", bucket, true, true, "Its own Google service account"},
 		{"aws-prod", "openwork", bucket, true, true, "Its own IAM role"},
-		{"aws-prod", "", bucket, true, false, "None: it reaches its bucket with S3 keys"},
+		{"aws-prod", "", bucket, true, false, "None, because it reaches its bucket with S3 keys"},
 		{"aws-prod", "openwork", nil, false, false, "None needed"},
 	} {
 		e := consoleStackEntry{Name: "openwork", Stack: chart.Stack{Target: c.target, Profile: "small"}}
@@ -373,7 +373,7 @@ func TestAContainerNeedHoldsTheStackOnACluster(t *testing.T) {
 	// The refusal says why, the one setting to change, and that the cluster
 	// this keeps it on is billed: nothing else on the target asks for one.
 	p := placeOf(t, st.Stacks[0], "ecs")
-	if p.Off != "Not for this stack: its database runs in a container, which needs a cluster." || p.Coming ||
+	if p.Off != "Not for this stack, because its database runs in a container, which needs a cluster." || p.Coming ||
 		p.Change != "To run it here, change its database under Services." || p.Cost != "A cluster on this target is billed." {
 		t.Errorf("ECS with a database in a container = %+v", p)
 	}
@@ -420,7 +420,7 @@ func TestARefusedPlaceSaysWhatToChange(t *testing.T) {
 	with := func(entry string) string {
 		return strings.Replace(ranged, "    version: ^0.18.0\n", "    version: ^0.18.0\n"+entry, 1)
 	}
-	held := "Not for this stack: "
+	held := "Not for this stack, because "
 	// A range alone runs on ECS: nothing refuses it.
 	c, base, _ := stackConsole(t, ranged, &sampleStackEngine{})
 	st, _ := getStacks(t, c, base)
@@ -461,7 +461,7 @@ func TestARefusedPlaceSaysWhatToChange(t *testing.T) {
 	// off the bill: its note says so when the target keeps one anyway.
 	c, base, _ = stackConsole(t, with("")+"\nruntime:\n  opensandbox: true\ncluster:\n  name: acme\n", &sampleStackEngine{})
 	st, _ = getStacks(t, c, base)
-	if p := placeOf(t, st.Stacks[0], "ecs"); p.Off != "" || p.Note != "No cluster for this stack. Target aws-prod keeps its cluster: this installation runs sandboxes on a cluster in every target." {
+	if p := placeOf(t, st.Stacks[0], "ecs"); p.Off != "" || p.Note != "No cluster for this stack. Target aws-prod keeps its cluster, because this installation runs sandboxes on a cluster in every target." {
 		t.Errorf("ECS beside sandboxes = %+v", p)
 	}
 	c, base, _ = stackConsole(t, with(""), &sampleStackEngine{})
@@ -524,7 +524,7 @@ func TestChartKeepsOffSaysWhetherItWasChecked(t *testing.T) {
 		t.Errorf("not checked = %+v", got)
 	}
 	cannot := &chart.Report{Platforms: []chart.PlatformFit{{Platform: platform.ECS, Reasons: []string{"its web Deployment mounts a hostPath"}}}}
-	if got := off(cannot); got.Off != "Its chart cannot run there: its web Deployment mounts a hostPath." || got.Change != "" {
+	if got := off(cannot); got.Off != "Its chart cannot run there, because its web Deployment mounts a hostPath." || got.Change != "" {
 		t.Errorf("cannot = %+v", got)
 	}
 	runs := &chart.Report{Platforms: []chart.PlatformFit{{Platform: platform.ECS, Runs: true}}}
@@ -533,11 +533,11 @@ func TestChartKeepsOffSaysWhetherItWasChecked(t *testing.T) {
 	}
 	// A part the stack turns on is named, with the one change that
 	// brings the platform back.
-	if got := off(cannot, "runner"); got.Off != "Not for this stack: the runner part keeps this stack on a cluster: its web Deployment mounts a hostPath." ||
+	if got := off(cannot, "runner"); got.Off != "Not for this stack. The runner part keeps this stack on a cluster, because its web Deployment mounts a hostPath." ||
 		got.Change != "To run it here, turn off the runner part." {
 		t.Errorf("one part = %+v", got)
 	}
-	if got := off(cannot, "disk", "runner"); !strings.HasPrefix(got.Off, "Not for this stack: the disk and runner parts keep this stack on a cluster: ") ||
+	if got := off(cannot, "disk", "runner"); !strings.HasPrefix(got.Off, "Not for this stack. The disk and runner parts keep this stack on a cluster, because ") ||
 		got.Change != "To run it here, turn off the disk and runner parts." {
 		t.Errorf("two parts = %+v", got)
 	}

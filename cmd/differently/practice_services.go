@@ -194,9 +194,9 @@ func (s *practiceService) Apply(ctx context.Context, w *stackWork) error {
 	delete(f.fail, "services")
 	switch {
 	case scenario.FailDeploy:
-		f.fail["services"] = errors.New("simulated: the practice option “fail the next deployments” is on, so the services were not moved")
+		f.fail["services"] = errors.New("simulated: the practice option \"Deployments fail\" is on, so the services were not moved")
 	case scenario.NeverReady:
-		f.fail["services"] = errors.New("simulated: the practice option “never ready” is on, so no service became ready and the version did not take over")
+		f.fail["services"] = errors.New("simulated: the practice option \"Replicas never become ready\" is on, so no service became ready and the version did not take over")
 	}
 	f.mu.Unlock()
 	// The needs first, as on every platform: the simulated cloud makes a

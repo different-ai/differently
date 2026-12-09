@@ -338,7 +338,7 @@ func checkStackChange(f *consoleStackFile, e consoleStackEntry, d consoleStackDe
 	case len(c.Path) == 3 && c.Path[0] == "needs":
 		return checkNeedChange(d, c)
 	}
-	return nil, errors.New("that is not a setting this page changes; edit the setup file for it")
+	return nil, errors.New("that is not a setting this page changes, so edit the setup file for it")
 }
 
 // stackPlaceKeeper is an engine that can say why a stack, as it would be
@@ -439,7 +439,7 @@ func checkNeedChange(d consoleStackDescription, c stackChange) ([]stackChange, e
 	}
 	if need.Type == "sandboxes" {
 		if !slices.Contains([]string{"url", "organization", "project", "template"}, key) {
-			return nil, errors.New("sandboxes use this installation’s API, organization, project and template")
+			return nil, errors.New("sandboxes use this installation's API, organization, project and template")
 		}
 		if c.Value == nil {
 			return []stackChange{c}, nil
@@ -509,7 +509,7 @@ func checkNeedChange(d consoleStackDescription, c stackChange) ([]stackChange, e
 			if what == "" {
 				what = need.Type
 			}
-			return nil, fmt.Errorf("provider: a %s in a container runs beside the application on its cluster, and this stack runs on none: use the managed one, or give existing", what)
+			return nil, fmt.Errorf("provider: a %s in a container runs beside the application on its cluster, and this stack runs on none. Use the managed one, or give an existing one", what)
 		}
 		return nil, fmt.Errorf("provider is one of %s", strings.Join(need.Providers, ", "))
 	}
@@ -536,7 +536,7 @@ func checkNeedChange(d consoleStackDescription, c stackChange) ([]stackChange, e
 		}
 	}
 	if len(names) == 0 {
-		return nil, fmt.Errorf("the need %q has no settings to change here; edit the setup file for them", role)
+		return nil, fmt.Errorf("the need %q has no settings to change here, so edit the setup file for them", role)
 	}
 	return nil, fmt.Errorf("%s is not a setting of need %q (settings: %s)", key, role, strings.Join(names, ", "))
 }
@@ -573,7 +573,7 @@ func checkOverride(o consoleStackOverride, v any) (any, error) {
 		}
 		return s, nil
 	}
-	return nil, fmt.Errorf("this build does not know how to check %s; edit the setup file for it", o.Name)
+	return nil, fmt.Errorf("this build does not know how to check %s, so edit the setup file for it", o.Name)
 }
 
 // reviewStack is the plan for one stack, as the engine says it.
@@ -882,7 +882,7 @@ func (a *localConsole) stackRoutes(mux *http.ServeMux) {
 			refuseJSON(w, http.StatusConflict, p.Refusals[0].Problem+" "+p.Refusals[0].Fix)
 			return
 		case p.empty():
-			refuseJSON(w, http.StatusConflict, "Nothing to apply: the stack is already as the setup file says.")
+			refuseJSON(w, http.StatusConflict, "Nothing to apply. The stack is already as the setup file says.")
 			return
 		case len(p.Irreversible) > 0 && !req.Understood:
 			refuseJSON(w, http.StatusBadRequest, "Confirm that you have read what cannot be undone, then apply.")

@@ -64,7 +64,7 @@ var containerReads = map[platform.Name]containerRead{
 		rules: []string{
 			"Failing: a service has none of its tasks running.",
 			"Under strain: a service has fewer tasks running than it asks for.",
-			"Healthy: every service runs all the tasks it asks for. Amazon ECS counts a task as running once its containers start, before the load balancer’s health check passes.",
+			"Healthy: every service runs all the tasks it asks for. Amazon ECS counts a task as running once its containers start, before the load balancer's health check passes.",
 		},
 		healthy: "Healthy: every service runs all the tasks it asks for.",
 		failing: func(name string, desired int) string {
@@ -73,7 +73,7 @@ var containerReads = map[platform.Name]containerRead{
 		strain: func(name string, ready, desired int) string {
 			return fmt.Sprintf("has %d of the %d tasks of its service %s running", ready, desired, name)
 		},
-		stopped: healthGap{Title: "Stopped tasks", Detail: "This view counts running tasks. Why a task stopped is in the service’s events and its stopped tasks, in the Amazon ECS console."},
+		stopped: healthGap{Title: "Stopped tasks", Detail: "This view counts running tasks. Why a task stopped is in the service's events and its stopped tasks, in the Amazon ECS console."},
 		release: func(ctx context.Context, at stackPlace) (*pageRevision, *pageRevision, error) {
 			r, err := at.ECS.release(ctx, at.Stack)
 			if err != nil || r == nil {
@@ -91,7 +91,7 @@ var containerReads = map[platform.Name]containerRead{
 		rules: []string{
 			"Failing: a container app has no replica ready.",
 			"Under strain: a container app has fewer replicas ready than the least it keeps.",
-			"Healthy: every container app’s serving revision is healthy and has at least the replicas it keeps ready. An app that keeps none counts as one.",
+			"Healthy: every container app's serving revision is healthy and has at least the replicas it keeps ready. An app that keeps none counts as one.",
 		},
 		healthy: "Healthy: every container app has the replicas it keeps ready.",
 		failing: func(name string, _ int) string {
@@ -100,14 +100,14 @@ var containerReads = map[platform.Name]containerRead{
 		strain: func(name string, ready, desired int) string {
 			return fmt.Sprintf("has %d of the %d replicas its container app %s keeps ready", ready, desired, name)
 		},
-		stopped: healthGap{Title: "Revisions and replicas that did not start", Detail: "This view reads each app’s serving revision. Why a revision or a replica failed is in the app’s revisions and log stream, in the Azure portal."},
+		stopped: healthGap{Title: "Revisions and replicas that did not start", Detail: "This view reads each app's serving revision. Why a revision or a replica failed is in the app's revisions and log stream, in the Azure portal."},
 		release: installedRevisions(containerAppsPlatform{}),
 		commands: func(at *stackPlace, stack string, apps []string) []string {
 			if len(apps) == 0 {
 				apps = []string{"<app>"}
 			}
 			if at == nil || at.ContainerApps == nil {
-				out := []string{"az storage blob download --account-name <the target’s state storage account> --container-name tfstate --name stacks/" + stack + "/" + containerAppsPart + ".json --auth-mode login --file <a temporary file>"}
+				out := []string{"az storage blob download --account-name <the target's state storage account> --container-name tfstate --name stacks/" + stack + "/" + containerAppsPart + ".json --auth-mode login --file <a temporary file>"}
 				for _, app := range apps {
 					out = append(out, "az containerapp revision show --name "+app+" --resource-group <resource group> --revision <its serving revision> --output json")
 				}
@@ -137,7 +137,7 @@ var containerReads = map[platform.Name]containerRead{
 		strain: func(name string, ready, desired int) string {
 			return "has its Cloud Run service " + name + " not fully ready"
 		},
-		stopped: healthGap{Title: "Instances", Detail: "Cloud Run starts and stops instances as requests come. This view reads whether each service is ready, not how many instances run or why one stopped: that is in the service’s logs and metrics, in the Google Cloud console."},
+		stopped: healthGap{Title: "Instances", Detail: "Cloud Run starts and stops instances as requests come. This view reads whether each service is ready, not how many instances run or why one stopped. That is in the service's logs and metrics, in the Google Cloud console."},
 		release: installedRevisions(cloudRunPlatform{}),
 		commands: func(at *stackPlace, stack string, _ []string) []string {
 			filter := "--filter=metadata.labels." + cloudrun.StackLabel + "=" + stack
@@ -162,10 +162,10 @@ type serviceRead struct {
 
 func ecsCommands(at *stackPlace, stack string, services []string) []string {
 	if len(services) == 0 {
-		services = []string{"<the stack’s services>"}
+		services = []string{"<the stack's services>"}
 	}
 	if at == nil || at.ECS == nil {
-		return []string{"aws s3 cp s3://<the target’s state bucket>/stacks/" + stack + "/" + ecsReleaseKey + " -",
+		return []string{"aws s3 cp s3://<the target's state bucket>/stacks/" + stack + "/" + ecsReleaseKey + " -",
 			"aws ecs describe-services --cluster <cluster> --services " + strings.Join(services, " ")}
 	}
 	pl := at.ECS
@@ -266,10 +266,10 @@ func releaseRevisions(version, attempt, status string) (latest pageRevision, run
 	}
 	switch {
 	case status == "failed" && version == latest.Version:
-		latest.Description = fmt.Sprintf("The last update of version %s did not take over: what ran before it kept serving.", version)
+		latest.Description = fmt.Sprintf("The last update of version %s did not take over, and what ran before it kept serving.", version)
 		running = &pageRevision{Version: version, Status: "deployed"}
 	case status == "failed" && version != "":
-		latest.Description = fmt.Sprintf("Version %s did not take over: version %s kept serving.", latest.Version, version)
+		latest.Description = fmt.Sprintf("Version %s did not take over, and version %s kept serving.", latest.Version, version)
 		running = &pageRevision{Version: version, Status: "deployed"}
 	case status == "failed":
 		latest.Description = fmt.Sprintf("Version %s did not take over, and no earlier version was serving.", latest.Version)
@@ -335,7 +335,7 @@ func deploymentKey(revision int, version, outcome string, at time.Time) string {
 func servicePartState(cs containerRead, o planObservation, own []planWorkload) pageState {
 	switch {
 	case o.Deployment == "unknown":
-		return pageState{"idle", "Not checked: " + o.Platform + " could not be read"}
+		return pageState{"idle", "Not checked, because " + o.Platform + " could not be read."}
 	case o.Deployment == "none":
 		return pageState{"idle", "Not deployed"}
 	case len(own) == 0 && !o.Workloads:
@@ -377,9 +377,9 @@ func containerHealthGaps(cs containerRead, title string, parts []planPart) []hea
 		switch {
 		case part.Off:
 		case part.Kind != "" && part.Supply == "create":
-			gaps = append(gaps, healthGap{Title: part.Title, Detail: "A managed service. Its load is not read here: read it in " + cs.monitoring + "."})
+			gaps = append(gaps, healthGap{Title: part.Title, Detail: "A managed service. Its load is not read here. Read it in " + cs.monitoring + "."})
 		case part.Kind != "" && part.Supply == "existing":
-			gaps = append(gaps, healthGap{Title: part.Title, Detail: "One you already run, outside this plan. Its load is not read here: read it in the monitoring of wherever it runs."})
+			gaps = append(gaps, healthGap{Title: part.Title, Detail: "One you already run, outside this plan. Its load is not read here. Read it in the monitoring of wherever it runs."})
 		}
 	}
 	return gaps
@@ -428,7 +428,7 @@ func containerHealth(cs containerRead, h projectHealth, parts []planPart, o plan
 	c.State = healthLevels[c.Level]
 	switch c.Level {
 	case "idle":
-		c.State.Text = "Scaled to zero: nothing to measure"
+		c.State.Text = "Scaled to zero, so there is nothing to measure."
 	case "unmeasured":
 		c.State.Text = "Its services could not be read"
 	}

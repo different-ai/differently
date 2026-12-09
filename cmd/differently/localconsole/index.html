@@ -43,7 +43,7 @@
         </div>
         <div class="tour-copy">
           <h1 tabindex="-1">Your cloud keys never reach us</h1>
-          <p>Generate Terraform on your machine without a cloud login. When you deploy to Azure, your CLI or GitHub Actions signs in directly with Microsoft.</p>
+          <p>Differently deploys your applications and places your agents' sandboxes on infrastructure you control. When you deploy, the cloud CLI on this machine signs in directly with your cloud provider.</p>
         </div>
       </div>
       <div class="tour-step" data-tour-step hidden>
@@ -64,7 +64,7 @@
         </div>
         <div class="tour-copy">
           <h1 tabindex="-1">Inspect the code and the plan</h1>
-          <p>Differently is <a href="https://github.com/different-ai/differently" target="_blank" rel="noreferrer">fully open source</a> under Apache 2.0. You can host it yourself and review the generated Terraform or Helm files before deploying.</p>
+          <p>Differently is <a href="https://github.com/different-ai/differently" target="_blank" rel="noreferrer">open source</a> under Apache 2.0. You can host it yourself and review the generated Terraform or Helm files before deploying.</p>
         </div>
       </div>
       <div class="tour-step" data-tour-step hidden>
@@ -72,7 +72,7 @@
           <svg viewBox="0 0 300 190" focusable="false"><use href="/tour-art.svg#deploy"></use></svg>
         </div>
         <div class="tour-copy">
-          <h1 tabindex="-1">Deploy when you’re ready</h1>
+          <h1 tabindex="-1">Deploy when you're ready</h1>
           <p>Apply the files yourself, or use the GitHub Actions kit. It checks the Helm plan on pull requests. You start the rollout.</p>
           <div class="tour-resources">
             <a href="https://github.com/different-ai/differently/tree/pre-release/deploy/github-actions" target="_blank" rel="noreferrer">GitHub Actions setup</a>
@@ -90,7 +90,7 @@
   <section id="summary" hidden></section>
   <section id="projects" hidden></section>
   <section id="launch" hidden>
-    <a href="/dashboard/#sandboxes">← Sandboxes</a><h1>Create sandbox</h1>
+    <a href="/dashboard/#sandboxes">Back to Sandboxes</a><h1>Create sandbox</h1>
     <ol class="launch-steps" aria-label="Launch progress"><li>Environment</li><li>Configuration</li><li>Review</li><li>Connect</li></ol>
     <div class="launch-panel"></div>
   </section>
@@ -131,7 +131,7 @@
     </details>
   </section>
   <section id="cloud-secrets" class="cloud-page" hidden>
-    <div class="ds-header"><div><h1>Cloud secrets</h1><p>Put one secret value into every cloud that needs it, without pasting it into each cloud’s console. Each destination gets a new version.</p></div></div>
+    <div class="ds-header"><div><h1>Cloud secrets</h1><p>Put one secret value into every cloud that needs it, without pasting it into each cloud's console. Each destination gets a new version.</p></div></div>
     <form id="publish-secret" autocomplete="off">
       <fieldset><legend>Secret</legend>
         <label>Name<input id="secret-name" required placeholder="sandbox-api-key" spellcheck="false" autocapitalize="off"></label>
@@ -149,7 +149,7 @@
           <div class="cloud-fields" id="aws-fields" hidden>
             <label>Account ID<input id="secret-aws-account" placeholder="123456789012" inputmode="numeric" required disabled></label>
             <label>Region<input id="secret-aws-region" placeholder="us-east-1" required disabled></label>
-            <p class="tag">The AWS CLI must be signed in to this account. New secrets are tagged for discovery; existing secrets keep their settings.</p></div></div>
+            <p class="tag">The AWS CLI must be signed in to this account. New secrets are tagged for discovery, and existing secrets keep their settings.</p></div></div>
         <div class="cloud-target"><label class="check"><input type="checkbox" id="use-gcp"> Google Secret Manager</label>
           <div class="cloud-fields" id="gcp-fields" hidden><label>Project ID or number<input id="secret-project" placeholder="team-sandbox" required disabled></label>
             <p class="tag">New secrets use automatic replication.</p></div></div>
@@ -169,7 +169,7 @@
     <section id="tools"></section>
     <section id="prerequisites"></section>
   </details>
-  <details id="commands-box" hidden><summary class="tag">Commands that were run (all read-only)</summary><pre id="commands"></pre></details>
+  <details id="commands-box" hidden><summary class="tag">Commands that were run. All of them only read.</summary><pre id="commands"></pre></details>
   </section>
 </main>
 <script src="/tools.js"></script>

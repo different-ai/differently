@@ -397,7 +397,7 @@ function refreshOptions() {
     : "Private OpenSandbox";
   document.getElementById("private-execution-note").textContent = fastSandbox
     ? "Fast Sandbox microVMs in the selected cloud"
-    : "Default · Kubernetes containers on the selected cloud’s VM-backed workers";
+    : "Default · Kubernetes containers on the selected cloud's VM-backed workers";
   document.getElementById("private-runtime-setting").hidden = !privatePool;
   document.getElementById("vm-template-setting").hidden = !fastSandbox;
   document.getElementById("execution-heading").textContent = existing
@@ -1124,7 +1124,7 @@ document.getElementById("openwork-copy").addEventListener("click", async () => {
     await navigator.clipboard.writeText(document.getElementById("openwork-setup-url").href);
     openWorkStatus.textContent = "OpenWork setup URL copied.";
   } catch {
-    openWorkStatus.textContent = "Use the link’s context menu to copy the setup URL.";
+    openWorkStatus.textContent = "Use the link's context menu to copy the setup URL.";
   }
 });
 

@@ -105,13 +105,13 @@ func TestWhereAStackRunsIsJudgedByItsOwnParts(t *testing.T) {
 		t.Fatalf("the disk part on a cluster: %d %s", code, text)
 	}
 	p := placeOf(t, st.Stacks[0], "cloud-run")
-	if !strings.HasPrefix(p.Off, "Not for this stack: the disk part keeps this stack on a cluster: "+why+", so its pods must stop before the new ones start; Cloud Run ") ||
+	if !strings.HasPrefix(p.Off, "Not for this stack. The disk part keeps this stack on a cluster, because "+why+", so its pods must stop before the new ones start; Cloud Run ") ||
 		!strings.HasSuffix(p.Off, ".") || p.Change != "To run it here, turn off the disk part." || p.Coming {
 		t.Errorf("Cloud Run with the part = %+v", p)
 	}
 	before := read(t, file)
 	if code, text, _ := setStack(t, c, base, "notes", st, []string{"runsOn"}, "cloud-run"); code != 400 ||
-		!strings.Contains(text, "runsOn: the disk part keeps this stack on a cluster: "+why) || read(t, file) != before {
+		!strings.Contains(text, "runsOn: the disk part keeps this stack on a cluster, because "+why) || read(t, file) != before {
 		t.Errorf("runsOn cloud-run with the part: %d %s", code, text)
 	}
 
@@ -120,7 +120,7 @@ func TestWhereAStackRunsIsJudgedByItsOwnParts(t *testing.T) {
 	if code, text, st = setStack(t, c, base, "notes", st, []string{"parts"}, []string{"banner", "disk"}); code != 200 {
 		t.Fatalf("both parts on a cluster: %d %s", code, text)
 	}
-	if p := placeOf(t, st.Stacks[0], "cloud-run"); !strings.HasPrefix(p.Off, "Not for this stack: the disk part keeps this stack on a cluster: ") || p.Change != "To run it here, turn off the disk part." {
+	if p := placeOf(t, st.Stacks[0], "cloud-run"); !strings.HasPrefix(p.Off, "Not for this stack. The disk part keeps this stack on a cluster, because ") || p.Change != "To run it here, turn off the disk part." {
 		t.Errorf("Cloud Run with both parts = %+v", p)
 	}
 
@@ -157,7 +157,7 @@ func TestAPartThatLeavesAContainerServiceIsRefusedBeforeTheWrite(t *testing.T) {
 	for _, parts := range [][]string{{"disk"}, {"banner", "disk"}} {
 		code, text, _ := setStack(t, c, base, "notes", st, []string{"parts"}, parts)
 		if code != 400 || read(t, file) != before ||
-			!strings.Contains(text, "the disk part keeps this stack on a cluster, and it runs on Google Cloud Run: Deployment check-disk: says strategy: Recreate") ||
+			!strings.Contains(text, "the disk part keeps this stack on a cluster, and it runs on Google Cloud Run, because Deployment check-disk: says strategy: Recreate") ||
 			!strings.Contains(text, `To turn it on, first choose the target's Kubernetes cluster under \"Run it on\"`) {
 			t.Errorf("parts %v on Cloud Run: %d %s", parts, code, text)
 		}

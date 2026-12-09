@@ -343,7 +343,7 @@ var sampleRecipes = map[string]sampleRecipe{
 		reason:  "Plain MySQL with the provider's backups, patching and failover."},
 	"cache": {typ: "redis", version: "8", port: "6379",
 		product: map[string]string{"aws": "Amazon ElastiCache for Valkey", "gcp": "Memorystore for Valkey", "azure": "Azure Managed Redis"},
-		reason:  "Speaks the Redis protocol; the provider's default for new caches."},
+		reason:  "It speaks the Redis protocol and is the provider's default for new caches."},
 }
 
 var sampleSizes = []consoleStackOpt{{"small", "2 vCPU, 4 GB"}, {"medium", "2 vCPU, 8 GB"}, {"large", "4 vCPU, 16 GB"}}
@@ -561,14 +561,14 @@ func (s *sampleStackEngine) Plan(ctx context.Context, f *consoleStackFile, e con
 				consoleStackItem{What: "A private network path from the cluster to it", Detail: "need " + n.Role})
 			raw = append(raw, "+ "+n.Type+"."+n.Role, "+ network."+n.Role)
 			if n.Type == "mysql" {
-				p.Irreversible = append(p.Irreversible, "The database's storage only grows: it can never be made smaller.",
+				p.Irreversible = append(p.Irreversible, "The database's storage only grows. It can never be made smaller.",
 					"Encryption at rest is set when the database is created.")
 			}
 		case !had:
 			p.New = append(p.New, consoleStackItem{What: n.Summary, Detail: "need " + n.Role})
 			raw = append(raw, "+ "+n.Type+"."+n.Role)
 		case before != n.Summary:
-			p.Changes = append(p.Changes, consoleStackItem{What: "Need " + n.Role, Detail: before + " → " + n.Summary})
+			p.Changes = append(p.Changes, consoleStackItem{What: "Need " + n.Role, Detail: "Was " + before + ", now " + n.Summary})
 			raw = append(raw, "~ "+n.Type+"."+n.Role)
 		}
 	}
@@ -578,9 +578,9 @@ func (s *sampleStackEngine) Plan(ctx context.Context, f *consoleStackFile, e con
 		p.New = append(p.New, consoleStackItem{What: "One Secret in the cluster holding the keys listed under Secrets", Detail: "written by this apply"},
 			consoleStackItem{What: "The services api and web, version " + e.Version, Detail: "release " + e.Release})
 		raw = append(raw, "+ secret."+e.Name, "+ release."+e.Name+" "+e.Version)
-		steps[2].Skip, steps[3].Skip = "First apply: there is no data to snapshot.", "First apply: the release creates its own tables."
+		steps[2].Skip, steps[3].Skip = "This is the first apply, so there is no data to snapshot.", "This is the first apply, so the release creates its own tables."
 	case versionChanged:
-		p.Changes = append(p.Changes, consoleStackItem{What: "Version", Detail: was.version + " → " + e.Version})
+		p.Changes = append(p.Changes, consoleStackItem{What: "Version", Detail: "From " + was.version + " to " + e.Version})
 		p.Restarts = append(p.Restarts, consoleStackItem{What: "api and web", Detail: "Stopped while the migration runs, then started on " + e.Version + "."})
 		p.Irreversible = append(p.Irreversible, "The migration cannot be reversed. To go back, restore the snapshot taken first into a new database.")
 		raw = append(raw, "~ release."+e.Name+" "+was.version+" -> "+e.Version)
@@ -617,11 +617,11 @@ func (s *sampleStackEngine) Apply(ctx context.Context, f *consoleStackFile, e co
 		report(st.ID, "running", "")
 		select {
 		case <-ctx.Done():
-			return &consoleStackFailure{Problem: "The local console stopped before this step finished.", Fix: "Open the console and review again: it shows what is left."}
+			return &consoleStackFailure{Problem: "The local console stopped before this step finished.", Fix: "Open the console and review again. It shows what is left."}
 		case <-time.After(s.Pause):
 		}
 		if st.ID == s.FailAt {
-			fail := &consoleStackFailure{Problem: "The " + strings.ToLower(st.Title) + " step failed (sample).", Fix: "Fix what it names, then review and apply again: the steps already done are not repeated."}
+			fail := &consoleStackFailure{Problem: "The " + strings.ToLower(st.Title) + " step failed (sample).", Fix: "Fix what it names, then review and apply again. The steps already done are not repeated."}
 			s.mu.Lock()
 			if was, ok := s.applied[e.Name]; ok {
 				fail.StillRunning = []string{"api and web on " + was.version + ", as before"}

@@ -88,7 +88,7 @@ var servicePlans = map[platform.Name]servicePlan{
 				part.State, part.Supply = "Your ECS cluster", "existing"
 				where = "in your ECS cluster " + t.Existing.ECSCluster
 			}
-			part.Summary = "Runs the application’s services as tasks on AWS Fargate, " + where + ". There are no servers to look after."
+			part.Summary = "Runs the application's services as tasks on AWS Fargate, " + where + ". There are no servers to look after."
 			part.Details = []string{"Fargate bills each running task for the vCPU and memory it asks for, by the second. An ECS cluster costs nothing of its own.",
 				"Logs go to CloudWatch Logs, which bills for what it stores."}
 			return part
@@ -98,7 +98,7 @@ var servicePlans = map[platform.Name]servicePlan{
 				return nil
 			}
 			return &planPart{ID: "network", Title: "Network", Group: "infrastructure", Billable: true, State: "New VPC · 1 NAT gateway", Supply: "create",
-				Summary: "A VPC across two zones with public and private subnets and one NAT gateway, which cloud apply creates for the target. The target’s stacks share it.",
+				Summary: "A VPC across two zones with public and private subnets and one NAT gateway, which cloud apply creates for the target. The target's stacks share it.",
 				Details: []string{"The NAT gateway is billed for every hour it exists and for the data it processes. The VPC and subnets cost nothing of their own."}}
 		},
 		runs: "as tasks on AWS Fargate",
@@ -107,7 +107,7 @@ var servicePlans = map[platform.Name]servicePlan{
 			switch {
 			case host == "":
 				part.State, part.Off = "Not in this plan", true
-				part.Summary = "No public address: nothing is put behind a load balancer, and the services are reachable only inside the target’s VPC."
+				part.Summary = "It has no public address. Nothing is put behind a load balancer, and the services are reachable only inside the target's VPC."
 			case t.Existing != nil && t.Existing.Listener != "":
 				part.State, part.Supply = "Your load balancer", "existing"
 				name := strings.TrimPrefix(existingOn(t, platform.ECS, func(w serviceWords) func(manifest.Existing) string { return w.behind }), "behind your load balancer ")
@@ -116,7 +116,7 @@ var servicePlans = map[platform.Name]servicePlan{
 				}
 				part.Summary = fmt.Sprintf("Adds rules for https://%s to the HTTPS listener of your load balancer %s. It changes nothing else there.", host, name)
 				if from, to, ok := t.Existing.Priorities(); ok {
-					part.Summary = fmt.Sprintf("Adds rules for https://%s to the HTTPS listener of your load balancer %s, at priorities %d–%d. It changes nothing else there.", host, name, from, to)
+					part.Summary = fmt.Sprintf("Adds rules for https://%s to the HTTPS listener of your load balancer %s, at priorities %d to %d. It changes nothing else there.", host, name, from, to)
 				}
 				part.Details = []string{"Its TLS certificate comes from AWS Certificate Manager, validated through DNS, and is added to your listener."}
 			default:
@@ -146,8 +146,8 @@ var servicePlans = map[platform.Name]servicePlan{
 	platform.CloudRun: {
 		compute: func(_, _ string, t manifest.Target) planPart {
 			return planPart{ID: "service", Title: "Compute", Group: "infrastructure", Billable: true, State: "Google Cloud Run", Supply: "create",
-				Summary: "Runs the application’s services as Cloud Run services in the project " + t.Account + ", each reaching the target’s network directly. There are no servers to look after.",
-				Details: []string{"Cloud Run bills each instance for the vCPU and memory it is given, by the second, for as long as it runs: each service keeps its CPU between requests, for its background work.",
+				Summary: "Runs the application's services as Cloud Run services in the project " + t.Account + ", each reaching the target's network directly. There are no servers to look after.",
+				Details: []string{"Cloud Run bills each instance for the vCPU and memory it is given, by the second, for as long as it runs. Each service keeps its CPU between requests, for its background work.",
 					"Logs go to Cloud Logging, which bills for what it takes in past its free allotment."}}
 		},
 		runs: "as services on Google Cloud Run",
@@ -155,13 +155,13 @@ var servicePlans = map[platform.Name]servicePlan{
 			part := planPart{ID: "balancer", Title: "Load balancer", Group: "infrastructure"}
 			if host == "" {
 				part.State, part.Off = "Not in this plan", true
-				part.Summary = "No public address: nothing is put behind a load balancer, and the services take requests only from inside the target’s network."
+				part.Summary = "It has no public address. Nothing is put behind a load balancer, and the services take requests only from inside the target's network."
 				return part
 			}
 			part.State, part.Supply, part.Billable = "New external Application Load Balancer", "create", true
 			part.Summary = "Creates an external Application Load Balancer that answers https://" + host + " and sends each request to the service it is for. Your cloud bills for it once it exists."
 			part.Details = []string{"Billed for every hour its forwarding rules exist, plus the data it processes.",
-				"Its TLS certificate is a Google-managed certificate, issued once the host’s DNS records point at the load balancer."}
+				"Its TLS certificate is a Google-managed certificate, issued once the host's DNS records point at the load balancer."}
 			return part
 		},
 		secret: func(_, _ string, t manifest.Target, stack string) string {
@@ -192,7 +192,7 @@ var servicePlans = map[platform.Name]servicePlan{
 				where = "in your Container Apps environment " + path.Base(t.Existing.ContainerAppsEnvironment)
 				part.Details = part.Details[:1]
 			}
-			part.Summary = "Runs the application’s services as container apps, " + where + ", on its serverless Consumption profile. There are no servers to look after."
+			part.Summary = "Runs the application's services as container apps, " + where + ", on its serverless Consumption profile. There are no servers to look after."
 			return part
 		},
 		runs: "as container apps on Azure Container Apps",
@@ -200,12 +200,12 @@ var servicePlans = map[platform.Name]servicePlan{
 			part := planPart{ID: "ingress", Title: "Public address", Group: "infrastructure"}
 			if host == "" {
 				part.State, part.Off = "Not in this plan", true
-				part.Summary = "No public address: the apps are reachable only inside the environment."
+				part.Summary = "It has no public address. The apps are reachable only inside the environment."
 				return part
 			}
 			part.State, part.Supply = "Container Apps ingress", "create"
-			part.Summary = "Answers https://" + host + " on the environment’s own ingress and sends each path to the app it is for. It adds no load balancer of its own."
-			part.Details = []string{"Its TLS certificate is a managed certificate that Container Apps issues and renews, once the host’s DNS records point at the environment."}
+			part.Summary = "Answers https://" + host + " on the environment's own ingress and sends each path to the app it is for. It adds no load balancer of its own."
+			part.Details = []string{"Its TLS certificate is a managed certificate that Container Apps issues and renews, once the host's DNS records point at the environment."}
 			return part
 		},
 		needDetails: func(n chart.NeedUse) []string {
@@ -215,10 +215,10 @@ var servicePlans = map[platform.Name]servicePlan{
 			return nil
 		},
 		secret: func(inst, target string, t manifest.Target, stack string) string {
-			return "the stack’s Key Vault " + containerapps.VaultName(inst, target, t.Account, stack)
+			return "the stack's Key Vault " + containerapps.VaultName(inst, target, t.Account, stack)
 		},
 		registry: func(inst, target string, t manifest.Target, stack string) string {
-			return "the secret " + containerapps.RegistrySecret + " in the stack’s Key Vault " + containerapps.VaultName(inst, target, t.Account, stack) + ", which Container Apps reads to pull the images"
+			return "the secret " + containerapps.RegistrySecret + " in the stack's Key Vault " + containerapps.VaultName(inst, target, t.Account, stack) + ", which Container Apps reads to pull the images"
 		},
 		taskCost: "what the apps use",
 		unpriced: func(priced bool) []string {
@@ -246,7 +246,7 @@ func genericServicePlan(n platform.Name) servicePlan {
 	return servicePlan{
 		compute: func(_, _ string, t manifest.Target) planPart {
 			return planPart{ID: "service", Title: "Compute", Group: "infrastructure", Billable: true, State: n.Title(), Supply: "create",
-				Summary: fmt.Sprintf("Runs the application’s services on %s, %s’s managed container service. There are no servers to look after.", n.Title(), platform.CloudTitle(t.Cloud)),
+				Summary: fmt.Sprintf("Runs the application's services on %s, %s's managed container service. There are no servers to look after.", n.Title(), platform.CloudTitle(t.Cloud)),
 				Details: []string{n.Title() + " bills for what the services use while they run."}}
 		},
 		runs: "on " + n.Title(),
@@ -320,9 +320,9 @@ func blockedNeed(part *planPart, on platform.Name) {
 // managedOn is where a managed need is created, ending a sentence.
 func managedOn(on platform.Name) string {
 	if on == platform.Cluster {
-		return "on the cluster’s network"
+		return "on the cluster's network"
 	}
-	return "in the target’s network, where " + on.Title() + " reaches it"
+	return "in the target's network, where " + on.Title() + " reaches it"
 }
 
 // unpricedNote says plainly what an estimate on container service on

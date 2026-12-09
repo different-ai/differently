@@ -26,7 +26,7 @@ func TestCloudRunEstimateCountsEachServicesInstances(t *testing.T) {
 		t.Fatalf("estimate = %+v", e)
 	}
 	for _, want := range []string{"web 2 × 1 vCPU, 0.5 GiB; api 1 × 2 vCPU, 2 GiB", "at USD 0.000018/vCPU-second and USD 0.000002/GiB-second", "busy or idle", "counted at its fewest instances",
-		"240,000 vCPU-seconds and 450,000 GiB-seconds a month per billing account", "is not subtracted: it is worth up to USD 5.22", "us-central1 reference rates", "Cloud Logging, extra"} {
+		"240,000 vCPU-seconds and 450,000 GiB-seconds a month per billing account", "is not subtracted. It is worth up to USD 5.22", "us-central1 reference rates", "Cloud Logging, are extra"} {
 		if !strings.Contains(e.Basis, want) {
 			t.Errorf("basis lacks %q: %s", want, e.Basis)
 		}

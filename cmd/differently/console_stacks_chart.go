@@ -267,10 +267,10 @@ func (c *chartStackEngine) leavesPlatform(ctx context.Context, f *consoleStackFi
 	}
 	why := strings.Join(r.report.StackFit(on).Reasons, "; ")
 	if parts := c.partsOff(ctx, f, changed, r, on); len(parts) > 0 {
-		return fmt.Sprintf("%s, and it runs on %s: %s. To turn %s on, first choose the target's Kubernetes cluster under \"Run it on\"",
+		return fmt.Sprintf("%s, and it runs on %s, because %s. To turn %s on, first choose the target's Kubernetes cluster under \"Run it on\"",
 			partsKeepOnACluster(parts), on.Title(), why, map[bool]string{true: "it", false: "them"}[len(parts) == 1])
 	}
-	return fmt.Sprintf("with the %s profile the stack cannot run on %s, where it runs: %s. To choose it, first choose the target's Kubernetes cluster under \"Run it on\"", after.Profile, on.Title(), why)
+	return fmt.Sprintf("with the %s profile the stack cannot run on %s, where it runs, because %s. To choose it, first choose the target's Kubernetes cluster under \"Run it on\"", after.Profile, on.Title(), why)
 }
 
 // partsKeepOnACluster says that the parts named keep the stack on a
@@ -387,7 +387,7 @@ func needView(f *consoleStackFile, e consoleStackEntry, d *chart.Description, de
 		v.Summary = fmt.Sprintf("Your own %s. Its connection is read from the reference; Differently creates nothing.", what)
 	case chart.Container:
 		v.Provider = chart.Container
-		v.Summary = fmt.Sprintf("%s in a container Differently runs in the cluster, for trying the application out: one pod, no backups.", what)
+		v.Summary = fmt.Sprintf("%s in a container Differently runs in the cluster, for trying the application out, with one pod and no backups.", what)
 		if def.Bundled != nil {
 			v.Reason = "The chart's own bundled copy stays switched off, so the connection is one Differently knows and writes into the Secret."
 		}
@@ -539,14 +539,14 @@ func (c *chartStackEngine) Describe(ctx context.Context, f *consoleStackFile, e 
 			case chart.FromNeed:
 				s.Source, s.From = "need", fmt.Sprintf("The %s need's connection (%s)", k.Need, k.Field)
 			case chart.FromInput:
-				s.Source, s.From = "input", "Set from the inputs; not a secret"
+				s.Source, s.From = "input", "Set from the inputs, and not a secret"
 			case chart.Supplied:
 				s.Source, s.From = "reference", shownReference(k.Ref)
 			default:
 				s.Source, s.From, s.Optional = "unset", "not set", src.Optional
 				if !src.Supplied() {
 					// An optional need this stack does without: nothing to give.
-					s.Source, s.From = "unused", fmt.Sprintf("Left empty: the %s need is not used", src.Need)
+					s.Source, s.From = "unused", fmt.Sprintf("Left empty, because the %s need is not used", src.Need)
 				}
 			}
 			s.Problem = strings.Join(about("secrets."+k.Key), " ")
@@ -687,7 +687,7 @@ func (c *chartStackEngine) Apply(ctx context.Context, _ *consoleStackFile, _ con
 		}
 		if err := st.run(ctx); err != nil {
 			return &consoleStackFailure{Problem: err.Error(),
-				Fix: "What was done before it stopped stays done. Review again: it shows what is left, and applying goes on from there."}
+				Fix: "What was done before it stopped stays done. Review again. It shows what is left, and applying goes on from there."}
 		}
 	}
 	report(step, "done", "The cluster matches the setup file for this stack.")

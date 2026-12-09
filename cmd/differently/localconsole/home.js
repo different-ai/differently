@@ -6,7 +6,7 @@ import { mountLocalSummary } from "/dashboard/summary.js";
 import { button, connectionReading, link, mark, post, projectHref, providerNames, planHref, setupHref, setupSteps, status } from "./cards.js";
 import { showDeployment } from "./deployment-overview.js";
 import { el, json } from "./local-dom.js";
-import { runningByProject } from "./project-activity.js";
+import { nothingYet, runningByProject } from "./project-activity.js";
 import { paths, visit } from "./routes.js";
 
 const clouds = [["gcp", "gcloud"], ["azure", "az"], ["aws", "aws"], ["kubernetes", "kubectl"]];
@@ -50,7 +50,7 @@ function showCloud(row, provider, base, seen) {
       const answer = { state: result.state, steps: result.steps, open: true, at: new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) };
       checked.set(provider, answer);
       showCloud(row, provider, base, answer);
-    } catch { row.show("warn", "Couldn’t verify access", button("Check access", check, small)); }
+    } catch { row.show("warn", "Couldn't verify access", button("Check access", check, small)); }
   }
   let control;
   if (seen?.steps) {
@@ -64,9 +64,9 @@ function showCloud(row, provider, base, seen) {
 }
 
 function showRuntime(row, provider, server) {
-  if (!server?.reachable) return row.show("idle", "Not checked: the Differently server isn’t answering");
-  if (!server.authenticated) return row.show("idle", "Not checked: sign in to the Differently server");
-  if (server.poolProblem) return row.show("warn", "Couldn’t verify access");
+  if (!server?.reachable) return row.show("idle", "Not checked, because the Differently server is not answering.");
+  if (!server.authenticated) return row.show("idle", "Not checked. Sign in to the Differently server first.");
+  if (server.poolProblem) return row.show("warn", "Couldn't verify access");
   const pools = (server.pools || []).filter(p => p.adapter === provider);
   if (!pools.length) {
     return row.show("idle", "Not set up", provider === "devhost" ? undefined : link("Set up", "/local/provider/setup?provider=" + provider, "btn btn-small"));
@@ -74,7 +74,7 @@ function showRuntime(row, provider, server) {
   const healthy = pools.filter(p => p.health === "healthy").length;
   const count = pools.length === 1 ? "1 pool" : pools.length + " pools";
   if (healthy === pools.length) return row.show("good", "Connected · " + count);
-  row.show("warn", healthy ? `${healthy} of ${count} healthy` : "Couldn’t verify access · " + count, link("View pools", "/dashboard/#pools", "btn btn-small"));
+  row.show("warn", healthy ? `${healthy} of ${count} healthy` : "Couldn't verify access · " + count, link("View pools", "/dashboard/#pools", "btn btn-small"));
 }
 
 function connections(server) {
@@ -94,7 +94,7 @@ function connections(server) {
       if (wanted === provider && !checked.has(provider)) { wanted = undefined; check(); }
     }
   }).catch(() => {
-    for (const [provider] of clouds) rows.get(provider).show("warn", "Couldn’t check this machine’s CLIs");
+    for (const [provider] of clouds) rows.get(provider).show("warn", "Couldn't check this machine's CLIs");
   });
   server.then(s => {
     for (const provider of runtimes) showRuntime(rows.get(provider), provider, s);
@@ -135,7 +135,7 @@ export function projectCard(project, activity, plans) {
     lines.append(el("li", `${plans.length} plans saved · ${[...new Set(plans.map(where))].join(", ")}`));
   }
   if (needs.length) lines.append(el("li", needs.join(" · ")));
-  if (!lines.childElementCount) lines.append(el("li", activity ? "Nothing here yet" : "No saved plans · sandbox activity unavailable"));
+  if (!lines.childElementCount) lines.append(el("li", activity ? "Nothing here yet" : "No saved plans. Sandbox activity could not be read."));
   const top = el("div", "", "project-card-top");
   top.append(el("h3", project.name), marks);
   card.append(top, lines);
@@ -145,8 +145,8 @@ export function projectCard(project, activity, plans) {
 export function serverMessage(server) {
   const box = el("div", "", "empty-card");
   if (!server?.reachable) {
-    box.append(el("h3", "Your Differently server isn’t answering"),
-      el("p", "Projects are kept on the server" + (server?.url ? " at " + server.url : "") + ". Start it, then refresh. Connections above are checked on this machine and don’t need it."));
+    box.append(el("h3", "Your Differently server isn't answering"),
+      el("p", "Projects are kept on the server" + (server?.url ? " at " + server.url : "") + ". Start it, then refresh. Connections above are checked on this machine and don't need it."));
     const how = el("details");
     how.append(el("summary", "How to start a local server"), el("pre", "differently-server --dev"));
     box.append(how);
@@ -163,9 +163,9 @@ export const canCreate = server => Boolean(server?.authenticated) && !server.pro
 
 export function firstProject(server) {
   const box = el("div", "", "empty-card");
-  box.append(el("h3", "Create your first project"), el("p", "A project holds what you run: sandboxes, a self-hosted OpenWork, or services for your own application. Name it, choose how to start, and review everything before anything is created."));
+  box.append(el("h3", "Create your first project"), el("p", "Differently deploys your applications and places your agents' sandboxes on infrastructure you control. A project holds one of them, and nothing is created until you have reviewed its plan."));
   if (canCreate(server)) box.append(link("New project", setupHref(), "btn-primary"));
-  else box.append(el("p", "This key can’t create projects. Ask an administrator for one, or sign in with a key that can."));
+  else box.append(el("p", "This key can't create projects. Ask an administrator for one, or sign in with a key that can."));
   return box;
 }
 
@@ -212,13 +212,13 @@ export function looseFiles({ loose, setupFiles }) {
       try {
         await post("/local/installation/open", { dir: file });
         visit(paths.installation);
-      } catch { open.disabled = false; open.textContent = "Couldn’t open. Retry"; }
+      } catch { open.disabled = false; open.textContent = "Try again"; }
     }, "btn btn-small");
     copy.append(el("strong", file.split(/[\\/]/).at(-2) || file), el("small", file));
     item.append(copy, open);
     list.append(item);
   }
-  section.append(head, el("p", "Found on this machine. Nothing here says which project they belong to, so they are listed apart.", "ph-note"), list);
+  section.append(head, el("p", "These files were found on this machine. None of them names a project, so they are listed apart.", "ph-note"), list);
   return section;
 }
 
@@ -300,11 +300,12 @@ export function mountHome(root, describe) {
       try {
         read = await readProjects(s);
         if (current !== run) return;
-        projBody.replaceChildren(read.projects.length ? projectGrid(read) : firstProject(s));
-        // The invitation carries the button when there is nothing else to show.
-        if (!read.projects.length) create.hidden = true;
+        // The invitation stays until a project holds something, and carries the button while it shows.
+        const first = nothingYet(read);
+        projBody.replaceChildren(...(first ? [firstProject(s)] : []), ...(read.projects.length ? [projectGrid(read)] : []));
+        if (first) create.hidden = true;
       } catch {
-        projBody.replaceChildren(el("p", "Couldn’t read projects. Refresh to try again.", "ph-note"));
+        projBody.replaceChildren(el("p", "Couldn't read projects. Refresh to try again.", "ph-note"));
       }
     }
     if (current !== run) return;

@@ -83,7 +83,7 @@ func TestProjectPageOnECSDescribesNoCluster(t *testing.T) {
 		}
 		// Only the application's services are read on ECS: the other
 		// parts have no state of their own to show.
-		if want := (pageState{"idle", "Not checked: Amazon ECS on AWS Fargate could not be read"}); id == "app" && c.State != want || id != "app" && c.State != (pageState{}) {
+		if want := (pageState{"idle", "Not checked, because Amazon ECS on AWS Fargate could not be read."}); id == "app" && c.State != want || id != "app" && c.State != (pageState{}) {
 			t.Errorf("%s has the state %+v", id, c.State)
 		}
 	}
@@ -95,7 +95,7 @@ func TestProjectPageOnECSDescribesNoCluster(t *testing.T) {
 	if s := pageComponentByID(t, page, "service").Summary; !strings.Contains(s, "tasks on AWS Fargate, in your ECS cluster shared-apps") {
 		t.Errorf("compute summary %q", s)
 	}
-	if s := pageComponentByID(t, page, "balancer").Summary; s != "Adds rules for https://shop.example.test to the HTTPS listener of your load balancer web, at priorities 1000–1099. It changes nothing else there." {
+	if s := pageComponentByID(t, page, "balancer").Summary; s != "Adds rules for https://shop.example.test to the HTTPS listener of your load balancer web, at priorities 1000 to 1099. It changes nothing else there." {
 		t.Errorf("load balancer summary %q", s)
 	}
 	if c := pageComponentByID(t, page, "service"); len(c.Notes) != 0 || !strings.Contains(strings.Join(c.Details, " "), "Fargate bills each running task") {
@@ -103,7 +103,7 @@ func TestProjectPageOnECSDescribesNoCluster(t *testing.T) {
 	}
 	notesLeaveBillingToDetails(t, page)
 	said, _ := json.Marshal(page.Components)
-	for _, word := range []string{"Kubernetes", "namespace", "pod", "Helm", "node", "cluster’s", "New cluster", "port forward"} {
+	for _, word := range []string{"Kubernetes", "namespace", "pod", "Helm", "node", "cluster's", "New cluster", "port forward"} {
 		if strings.Contains(string(said), word) {
 			t.Errorf("the components name %q off a cluster: %s", word, said)
 		}
@@ -150,7 +150,7 @@ func TestProjectPageOnECSDescribesNoCluster(t *testing.T) {
 
 	// Status: ECS is read with the aws CLI, which this machine lacks; no
 	// kubectl is asked.
-	if st := page.Status; st.Deployment != "unknown" || st.Reason != "no-tools" || st.Headline.Text != "Couldn’t check: the aws CLI is needed on this machine to read Amazon ECS on AWS Fargate." {
+	if st := page.Status; st.Deployment != "unknown" || st.Reason != "no-tools" || st.Headline.Text != "Couldn't check, because the aws CLI is needed on this machine to read Amazon ECS on AWS Fargate." {
 		t.Errorf("status = %+v", st)
 	}
 	if page.Environment.Line != "Planned for AWS · us-east-1" {
@@ -255,7 +255,7 @@ func TestPlanOutlineIsShapedByItsPlatform(t *testing.T) {
 
 	// A container service with no entry yet is said in general words.
 	generic := genericServicePlan(platform.CloudRun).compute("inst", "web", manifest.Target{Cloud: "gcp"})
-	if generic.State != "Google Cloud Run" || !strings.Contains(generic.Summary, "Google Cloud’s managed container service") || strings.Contains(generic.Summary, "cluster") {
+	if generic.State != "Google Cloud Run" || !strings.Contains(generic.Summary, "Google Cloud's managed container service") || strings.Contains(generic.Summary, "cluster") {
 		t.Errorf("generic compute = %+v", generic)
 	}
 }
@@ -332,13 +332,13 @@ func TestProjectPageOnContainerAppsSaysItsOwnWords(t *testing.T) {
 		t.Fatalf("runs on = %+v", page.RunsOn)
 	}
 	service := pageComponentByID(t, page, "service")
-	if service.Supply != "create" || service.Summary != "Runs the application’s services as container apps, in the Container Apps environment differently-"+p.Target+", which apply creates for the target, on its serverless Consumption profile. There are no servers to look after." ||
+	if service.Supply != "create" || service.Summary != "Runs the application's services as container apps, in the Container Apps environment differently-"+p.Target+", which apply creates for the target, on its serverless Consumption profile. There are no servers to look after." ||
 		service.Cost.Missing != "what the apps use" || !strings.Contains(strings.Join(service.Details, " "), "Log Analytics workspace") {
 		t.Errorf("compute = %+v", service)
 	}
 	ingress := pageComponentByID(t, page, "ingress")
 	if ingress.Title != "Public address" || ingress.Supply != "create" || ingress.Cost.Included == "" || ingress.Cost.Missing != "" ||
-		!strings.Contains(ingress.Summary, "https://shop.example.test on the environment’s own ingress") {
+		!strings.Contains(ingress.Summary, "https://shop.example.test on the environment's own ingress") {
 		t.Errorf("ingress = %+v", ingress)
 	}
 	if app := pageComponentByID(t, page, "app"); !strings.Contains(app.Summary, "as container apps on Azure Container Apps") {
@@ -356,13 +356,13 @@ func TestProjectPageOnContainerAppsSaysItsOwnWords(t *testing.T) {
 		t.Fatal(err)
 	}
 	vault := containerapps.VaultName(m.Installation, p.Target, m.Targets[p.Target].Account, "openwork")
-	if details := strings.Join(outlinePlan(p, m, platform.ContainerApps).Details, " "); !strings.Contains(details, "the stack’s Key Vault "+vault) || strings.Contains(details, "Kubernetes") {
+	if details := strings.Join(outlinePlan(p, m, platform.ContainerApps).Details, " "); !strings.Contains(details, "the stack's Key Vault "+vault) || strings.Contains(details, "Kubernetes") {
 		t.Errorf("details say the stack's Key Vault: %s", details)
 	}
 	if !strings.Contains(page.Costs.Note, "leaves out what the apps use, the Log Analytics workspace and Key Vault, which Azure bills by use") {
 		t.Errorf("costs note = %q", page.Costs.Note)
 	}
-	if st := page.Status; st.Reason != "no-tools" || st.Headline.Text != "Couldn’t check: the Azure CLI is needed on this machine to read Azure Container Apps." {
+	if st := page.Status; st.Reason != "no-tools" || st.Headline.Text != "Couldn't check, because the Azure CLI is needed on this machine to read Azure Container Apps." {
 		t.Errorf("status = %+v", st)
 	}
 }
@@ -450,7 +450,7 @@ func TestProjectPageOnECSPricesTheNetworkAndLoadBalancer(t *testing.T) {
 	fakeTools(t, nil, nil)
 	page := a.projectPage(context.Background(), "prj_one")
 	network := pageComponentByID(t, page, "network")
-	if network.Supply != "create" || network.Cost.Monthly != "32.85" || network.Cost.Rate != "USD 0.045/hour" || !strings.Contains(network.Cost.Basis, "shared by the target’s stacks") {
+	if network.Supply != "create" || network.Cost.Monthly != "32.85" || network.Cost.Rate != "USD 0.045/hour" || !strings.Contains(network.Cost.Basis, "shared by the target's stacks") {
 		t.Errorf("network = %+v", network)
 	}
 	balancer := pageComponentByID(t, page, "balancer")

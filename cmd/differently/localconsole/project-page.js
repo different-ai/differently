@@ -46,7 +46,7 @@ const clock = at => at ? new Date(at).toLocaleTimeString([], { hour: "numeric", 
 // What an update changes, one line each: settings, parts and the month.
 function changeList(changes) {
   const list = el("ul", "", "pp-points pp-changes");
-  for (const c of changes) list.append(el("li", `${c.title}: ${c.from || "—"} → ${c.to || "—"}${c.delta ? ` · ${c.delta} / month` : ""}`));
+  for (const c of changes) list.append(el("li", [c.title, c.from && "was " + c.from, c.to && "now " + c.to, c.delta && c.delta + " / month"].filter(Boolean).join(" · ")));
   return list;
 }
 
@@ -84,7 +84,7 @@ function runAlert(page, ctx) {
     const step = r.steps.find(x => x.state === "running");
     const done = r.steps.filter(x => x.state === "done" || x.state === "skipped").length;
     const at = step ? r.steps.indexOf(step) + 1 : done;
-    alert.append(el("p", `Deploying the saved changes to ${page.environment.where}: step ${Math.max(at, 1)} of ${r.steps.length}, ${(step || r.steps[0]).title.toLowerCase()}. ${(step?.detail || "")}`.trim()));
+    alert.append(el("p", `Deploying the saved changes to ${page.environment.where}. Step ${Math.max(at, 1)} of ${r.steps.length}, ${(step || r.steps[0]).title.toLowerCase()}. ${(step?.detail || "")}`.trim()));
     return alert;
   }
   const helmFailed = st.latest && revisionOutcome(st.latest) === "failed";
@@ -92,7 +92,7 @@ function runAlert(page, ctx) {
   const alert = el("div", "", "plan-alert");
   alert.setAttribute("role", "status");
   const stop = r.stopped || {};
-  alert.append(el("p", `The last update stopped${stop.title ? " at " + stop.title.toLowerCase() : ""}, before anything was deployed: ${stop.problem || "no reason was given."} ${stop.fix || ""}`.trim()),
+  alert.append(el("p", `The last update stopped${stop.title ? " at " + stop.title.toLowerCase() : ""}, before anything was deployed. ${stop.problem || "No reason was given."} ${stop.fix || ""}`.trim()),
     link("Open configuration", tabHref(ctx.project, "configuration"), "btn btn-small"));
   return alert;
 }
@@ -111,7 +111,7 @@ function totalText(total) {
 
 function missingNote(total) {
   if (!total.missing.length) return null;
-  return note(`A subtotal: no price is known for ${total.missing.join(" or ")}. The other amounts are counted.`, "pp-note pp-warn");
+  return note(`This is a subtotal, because no price is known for ${total.missing.join(" or ")}. The other amounts are counted.`, "pp-note pp-warn");
 }
 
 // ---- Overview
@@ -195,7 +195,7 @@ function overview(page, ctx) {
 
   const section = el("section", "", "ph-section");
   const head = el("div", "", "ph-section-head");
-  head.append(el("h2", "What you’re deploying"), nextStep(page, ctx) || link("Open configuration", tabHref(ctx.project, "configuration"), "btn"));
+  head.append(el("h2", "What you're deploying"), nextStep(page, ctx) || link("Open configuration", tabHref(ctx.project, "configuration"), "btn"));
   section.append(head);
   for (const [id, title, glyph] of groups) {
     const members = page.components.filter(c => c.group === id);
@@ -406,7 +406,7 @@ function activity(page, ctx) {
     try {
       const ev = await json("/local/projects/evidence?" + new URLSearchParams({ project: ctx.project, ...what }));
       viewer.replaceChildren(el("h2", "Events and logs · " + (ev.title || label)), note("Read from the cluster just now. Nothing here is stored."), evidenceView(ev));
-    } catch { viewer.replaceChildren(el("h2", "Events and logs · " + label), status("warn", "Couldn’t read this. Try again.")); }
+    } catch { viewer.replaceChildren(el("h2", "Events and logs · " + label), status("warn", "Couldn't read this. Try again.")); }
   }
   const st = page.status;
   const pick = el("div", "", "ph-actions pp-pick");
@@ -416,13 +416,13 @@ function activity(page, ctx) {
     for (const r of st.revisions.slice(0, 3)) pick.append(button("Revision " + r.revision, () => show({ revision: r.revision }, "Revision " + r.revision), "btn btn-small"));
   }
   if (pick.childElementCount > 1) box.append(pick);
-  else if (st.platform) box.append(note(`The logs of a stack on ${st.platform} are in ${st.logs || "its cloud’s own logging"}, which this page does not read yet.`));
+  else if (st.platform) box.append(note(`The logs of a stack on ${st.platform} are in ${st.logs || "its cloud's own logging"}, which this page does not read yet.`));
   else box.append(note("Events and logs appear here once something from this plan runs in a cluster this machine can read."));
   box.append(viewer);
   if (asked) show(asked, asked.revision ? "Revision " + asked.revision : page.components.find(c => c.id === asked.component)?.title || "Component");
 
   const timeline = el("section", "", "ph-section");
-  timeline.append(el("h2", "Timeline"), note(`Kept on this machine beside the plan: each change to the plan, and each deployment ${st.platform ? st.platform + " shows" : "Helm reports"}.`));
+  timeline.append(el("h2", "Timeline"), note(`Each change to the plan and each deployment ${st.platform ? st.platform + " shows" : "Helm reports"} is kept on this machine, beside the plan.`));
   const list = el("ol", "", "pp-timeline");
   for (const e of page.activity) {
     const item = el("li");
@@ -486,13 +486,13 @@ function wherePanel(page, ctx) {
     return section;
   }
   if (!env.cloud && !env.context) {
-    section.append(el("p", env.line), note("This plan names no cluster of its own: where it runs is set in its setup file."));
+    section.append(el("p", env.line), note("This plan names no cluster of its own. Where it runs is set in its setup file."));
     return section;
   }
   // A stack on a container service has no cluster to name.
   const onCluster = !page.runsOn || page.runsOn.kubernetes;
   section.append(note(env.cloud
-    ? `Until something is created there, the ${onCluster ? "account, region and cluster" : "account and region"} can change. The cloud stays ${cloudWords[env.cloud] || env.cloud}: for another cloud, start a new project from the same template.`
+    ? `Until something is created there, the ${onCluster ? "account, region and cluster" : "account and region"} can change. The cloud stays ${cloudWords[env.cloud] || env.cloud}. For another cloud, start a new project from the same template.`
     : "Until something is deployed there, the cluster can change. Once deployed, where it runs is fixed."));
   const form = el("form", "", "pp-where-form");
   const fields = env.cloud
@@ -533,12 +533,12 @@ function pendingPanel(page) {
   box.setAttribute("aria-live", "polite");
   const pd = page.pending;
   if (page.run?.state === "running") {
-    box.append(el("h3", "Deploying"), status("wait", "The saved changes are being deployed. The steps are below; the page follows them."));
+    box.append(el("h3", "Deploying"), status("wait", "The saved changes are being deployed. The steps are below, and the page follows them."));
     return box;
   }
   if (pd?.state === "changed") {
     box.append(el("h3", "What this update changes"), el("p", pd.text), changeList(pd.changes));
-    box.append(note(pd.difference ? `Monthly cost: ${pd.difference} / month once deployed.` : "Monthly cost: no change."));
+    box.append(note(pd.difference ? `The monthly cost changes by ${pd.difference} / month once deployed.` : "The monthly cost does not change."));
     box.append(note(!page.runsOn || page.runsOn.kubernetes
       ? "Review below shows what Helm would change. Apply deploys it to " + page.environment.where + " as a new revision."
       : "Review below shows what apply would change. Apply deploys it to " + page.environment.where + "."));
@@ -559,7 +559,7 @@ function configuration(page, ctx) {
   head.append(el("h2", "Configuration"));
   const next = nextStep(page, ctx);
   if (next && !hasApplication(plan)) head.append(next);
-  const lead = el("p", "Everything set for this project is written in one setup file on this machine. Changing a setting changes that file; nothing is deployed until you review and apply it.", "pp-note");
+  const lead = el("p", "Everything set for this project is written in one setup file on this machine. Changing a setting changes that file, and nothing is deployed until you review and apply it.", "pp-note");
   const file = el("details", "", "pp-more");
   file.append(el("summary", "Where the setup file is"), el("p", "", "pp-note"));
   file.lastChild.append(el("code", env.file));
@@ -574,7 +574,7 @@ function configuration(page, ctx) {
   if (!hasApplication(plan)) {
     const empty = el("div", "", "empty-card");
     empty.append(el("h3", "No application settings"), el("p", plan.preset === "sandboxes"
-      ? "This project came from a sandbox template: a cluster and the sandbox runtime. There is no application to configure. Its cluster is created from Review infrastructure."
+      ? "This project came from a sandbox template, which is a cluster and the sandbox runtime. There is no application to configure. Its cluster is created from Review infrastructure."
       : "This project runs supporting services chosen when its plan was saved. To run something different, start a new project."));
     panel.append(empty);
     return panel;
@@ -583,8 +583,8 @@ function configuration(page, ctx) {
   panel.append(pending);
   const section = el("section", "", "ph-section");
   const box = el("div", "", "pp-config");
-  box.append(el("p", "Opening this project’s setup file…", "tag"));
-  section.append(el("h3", "Application settings"), note("The questions come from the application’s own chart."), box);
+  box.append(el("p", "Opening this project's setup file…", "tag"));
+  section.append(el("h3", "Application settings"), note("The questions come from the application's own chart."), box);
   panel.append(section);
   // A setting written below changes what the update would do: say so above.
   function redrawPending(next) {
@@ -618,7 +618,7 @@ function configuration(page, ctx) {
       await editor.open();
       if (ctx.query.get("review")) editor.review();
     })
-    .catch(e => { box.replaceChildren(el("p", e.message || "Could not open this project’s setup file.", "ph-note")); });
+    .catch(e => { box.replaceChildren(el("p", e.message || "Could not open this project's setup file.", "ph-note")); });
   return panel;
 }
 

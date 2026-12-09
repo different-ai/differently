@@ -52,14 +52,14 @@ func containerAppsEstimate(apps []containerapps.AppSize) *cloudEstimate {
 	}
 	counted := ""
 	if scales {
-		counted = " An app that scales is counted at its fewest replicas: those it adds under load are billed at the active rates while they run."
+		counted = " An app that scales is counted at its fewest replicas. Those it adds under load are billed at the active rates while they run."
 	}
 	seconds := 730.0 * 3600
 	active := seconds * (vcpu*containerAppsActiveVCPUSecond + gib*containerAppsGiBSecond)
 	idle := seconds * (vcpu*containerAppsIdleVCPUSecond + gib*containerAppsGiBSecond)
 	free := containerAppsFreeVCPUSeconds*containerAppsActiveVCPUSecond + containerAppsFreeGiBSeconds*containerAppsGiBSecond
 	e := referenceEstimate(active, fmt.Sprintf(
-		"%s: %s vCPU and %s GiB in all at the active rates, USD %s/vCPU-second and USD %s/GiB-second, for 730 hours. A replica at its app’s minimum that serves no request, uses under 0.01 vCPU and receives under 1,000 bytes a second is billed USD %s/vCPU-second instead, so this is as low as USD %.2f if every replica sits idle. Each replica’s size is the chart’s requests rounded up to a size Container Apps gives.%s The free grant, %s vCPU-seconds, %s GiB-seconds and 2 million requests a month per subscription and shared with everything in it, is not subtracted: it is worth up to USD %.2f. The environment adds no charge of its own: it runs only the Consumption profile, with no private endpoint or planned maintenance. Uses eastus reference rates (Dec 2026). Requests past the free 2 million (USD %.2f a million), job executions and the Log Analytics workspace extra.",
+		"%s: %s vCPU and %s GiB in all at the active rates, USD %s/vCPU-second and USD %s/GiB-second, for 730 hours. A replica at its app's minimum that serves no request, uses under 0.01 vCPU and receives under 1,000 bytes a second is billed USD %s/vCPU-second instead, so this is as low as USD %.2f if every replica sits idle. Each replica's size is the chart's requests rounded up to a size Container Apps gives.%s The free grant, %s vCPU-seconds, %s GiB-seconds and 2 million requests a month per subscription and shared with everything in it, is not subtracted. It is worth up to USD %.2f. The environment adds no charge of its own, because it runs only the Consumption profile, with no private endpoint or planned maintenance. Uses eastus reference rates (Dec 2026). Requests past the free 2 million, at USD %.2f a million, job executions and the Log Analytics workspace are extra.",
 		strings.Join(each, "; "), amount(vcpu), amount(gib), decimal(containerAppsActiveVCPUSecond), decimal(containerAppsGiBSecond), decimal(containerAppsIdleVCPUSecond), idle, counted,
 		thousands(containerAppsFreeVCPUSeconds), thousands(containerAppsFreeGiBSeconds), free, containerAppsRequestsMillion))
 	e.Quantity = fmt.Sprintf("%s · %s vCPU, %s GiB in all", plural(replicas, "replica", "replicas"), amount(vcpu), amount(gib))

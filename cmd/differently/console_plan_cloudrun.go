@@ -59,7 +59,7 @@ func cloudRunEstimate(services []cloudrun.Service) *cloudEstimate {
 	seconds := 730.0 * 3600
 	free := cloudRunFreeVCPUSeconds*cloudRunVCPUSecond + cloudRunFreeGiBSeconds*cloudRunGiBSecond
 	e := referenceEstimate(seconds*(vcpu*cloudRunVCPUSecond+gib*cloudRunGiBSecond), fmt.Sprintf(
-		"%s: %s vCPU and %s GiB in all at USD %s/vCPU-second and USD %s/GiB-second for 730 hours. Differently keeps each service’s CPU allocated between requests, so Cloud Run bills an instance for its whole life, busy or idle. Each instance’s size is the chart’s limits, or its requests, rounded up to a size Cloud Run takes.%s The free tier, %s vCPU-seconds and %s GiB-seconds a month per billing account and shared by its projects, is not subtracted: it is worth up to USD %.2f. Uses us-central1 reference rates (Dec 2026). The migration and scheduled jobs, and Cloud Logging, extra.",
+		"%s: %s vCPU and %s GiB in all at USD %s/vCPU-second and USD %s/GiB-second for 730 hours. Differently keeps each service's CPU allocated between requests, so Cloud Run bills an instance for its whole life, busy or idle. Each instance's size is the chart's limits, or its requests, rounded up to a size Cloud Run takes.%s The free tier, %s vCPU-seconds and %s GiB-seconds a month per billing account and shared by its projects, is not subtracted. It is worth up to USD %.2f. Uses us-central1 reference rates (Dec 2026). The migration and scheduled jobs, and Cloud Logging, are extra.",
 		strings.Join(each, "; "), amount(vcpu), amount(gib), decimal(cloudRunVCPUSecond), decimal(cloudRunGiBSecond), counted,
 		thousands(cloudRunFreeVCPUSeconds), thousands(cloudRunFreeGiBSeconds), free))
 	e.Quantity = fmt.Sprintf("%s · %s vCPU, %s GiB in all", plural(instances, "instance", "instances"), amount(vcpu), amount(gib))
@@ -71,7 +71,7 @@ func cloudRunEstimate(services []cloudrun.Service) *cloudEstimate {
 // stack on Cloud Run gets for its public address: its two forwarding
 // rules, HTTPS and the HTTP one that redirects to it.
 func cloudRunBalancerEstimate() *cloudEstimate {
-	e := referenceEstimate(730*forwardingRulesHour, fmt.Sprintf("2 forwarding rules (HTTPS, and HTTP redirecting to it) at USD %g/hour for 730 hours: Google bills up to 5 forwarding rules in a project at that price together. Uses us-central1 reference rates (Dec 2026). The data it processes (USD 0.008/GiB in and out) extra; its IP address costs nothing while the rules use it.", forwardingRulesHour))
+	e := referenceEstimate(730*forwardingRulesHour, fmt.Sprintf("2 forwarding rules (HTTPS, and HTTP redirecting to it) at USD %g/hour for 730 hours. Google bills up to 5 forwarding rules in a project at that price together. Uses us-central1 reference rates (Dec 2026). The data it processes, USD 0.008/GiB in and out, is extra. Its IP address costs nothing while the rules use it.", forwardingRulesHour))
 	e.Quantity, e.Rate = "2 forwarding rules", fmt.Sprintf("USD %g/hour for up to 5", forwardingRulesHour)
 	return e
 }

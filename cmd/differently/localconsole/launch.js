@@ -50,7 +50,7 @@ export function launchWizard(root, project) {
   if (project) {
     const back = root.querySelector("a");
     back.href = projectPage;
-    back.textContent = "← Back to project";
+    back.textContent = "Back to project";
   }
   function remember() {
     try { sessionStorage.setItem(storageKey, JSON.stringify({session: catalog.session, attempt, sandboxID, review, draft, completed})); } catch {}

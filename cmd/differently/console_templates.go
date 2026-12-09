@@ -23,11 +23,11 @@ type sandboxTemplate struct {
 
 var sandboxTemplates = map[string]sandboxTemplate{
 	"gallery-android": {Title: "Android sandboxes", Runs: "Android emulators that open in the browser", CPU: 4, MemoryMiB: 8192, DiskGiB: 20,
-		Missing: []string{"Which image an Android sandbox starts from. None is published yet: map your own to the template gallery-android (pool: image) before one can start.",
+		Missing: []string{"Which image an Android sandbox starts from. None is published yet. Map your own to the template gallery-android, as pool: image, before one can start.",
 			"Whether these nodes give a container KVM, which the emulator needs. This plan does not set it, and it has not been checked on any cloud."}},
 	"gallery-omarchy": {Title: "Omarchy sandboxes", Runs: "Arch Linux desktops with Hyprland, streamed to the browser", CPU: 4, MemoryMiB: 8192, DiskGiB: 32,
-		Missing: []string{"Which image an Omarchy sandbox starts from. No prepared guest is published yet: map your own to the template gallery-omarchy (pool: image) before one can start.",
-			"Whether the desktop’s graphics and input work on these nodes. That has not been checked on any cloud."}},
+		Missing: []string{"Which image an Omarchy sandbox starts from. No prepared guest is published yet. Map your own to the template gallery-omarchy, as pool: image, before one can start.",
+			"Whether the desktop's graphics and input work on these nodes. That has not been checked on any cloud."}},
 }
 
 func (t sandboxTemplate) size() string {
@@ -44,7 +44,7 @@ func planSandboxes(req environmentRequest, p environmentPlan, m *manifest.Manife
 		return p, errors.New("choose a sandbox template")
 	}
 	if req.Destination == "context" {
-		return p, errors.New("a sandbox template plans a cluster of its own: choose a cloud")
+		return p, errors.New("a sandbox template plans a cluster of its own, so choose a cloud")
 	}
 	if req.ChartDir != "" || req.Computers || (req.Database != "" && req.Database != "off") || (req.Cache != "" && req.Cache != "off") {
 		return p, errors.New("a sandbox template has no application or services to configure")

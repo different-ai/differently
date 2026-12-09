@@ -63,7 +63,7 @@ func TestTheReviewLeadsWithItsAnswer(t *testing.T) {
 	if l := lines["runs"]; l.Text != "Your Kubernetes cluster" || !strings.Contains(l.Why, "kubectl context lab") {
 		t.Errorf("runs = %+v", l)
 	}
-	if l := lines["changes"]; l.Title != "What it creates" || l.Text != "The application, with MySQL 8.4 in a container in its cluster, for trying it out: no backups" ||
+	if l := lines["changes"]; l.Title != "What it creates" || l.Text != "The application, with MySQL 8.4 in a container in its cluster, for trying it out, with no backups" ||
 		l.Why != "Nothing of it exists yet, so nothing is replaced." || l.Warn {
 		t.Errorf("creates = %+v", l)
 	}
