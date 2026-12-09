@@ -9,8 +9,8 @@ All notable changes are recorded here. The format follows
 What ran, for everything below that touches a cloud: tests against fakes of
 each cloud's tools (`aws`, `gcloud`, `az`, OpenTofu) with the real Helm, and
 generated Terraform that passes `validate` with OpenTofu and Terraform. One
-stack has run in a real cloud account, on a cluster: OpenWork 0.18.76 on
-Google Cloud on 2026-12-04, before the changes below
+stack has run in a real cloud account, on a cluster. It was OpenWork
+0.18.76 on Google Cloud on 2026-12-04, before the changes below
 ([the run](docs/stacks/verification.md#run-on-google-cloud-december-4-2026)).
 Nothing here has run on AWS or Azure, and no stack has run with no cluster
 in a real cloud account.
@@ -20,7 +20,7 @@ in a real cloud account.
 - **An application with no Kubernetes cluster.** A stack runs on its
   target's cluster or, when the target has none, on the cloud's own
   container service: Amazon ECS on AWS Fargate, Google Cloud Run or Azure
-  Container Apps. The chart stays the one description of the application:
+  Container Apps. The chart stays the one description of the application.
   Differently renders it with Helm and turns what it renders into the
   service's own resources
   ([deploy with no cluster](docs/stacks/without-a-cluster.md),
@@ -35,7 +35,7 @@ in a real cloud account.
     A stack's `egress` keeps it on a cluster, and a version range does
     not. A stack is judged with its own profile and parts, so a part only
     some platforms can run keeps from the others the stacks that turn it
-    on, and no other stack: OpenWork's runner part, and Workbot and its
+    on, and no other stack. OpenWork's runner part, and Workbot and its
     computers, which need it, run on a cluster or on ECS and are refused on
     Cloud Run and Container Apps.
   - **What the chart becomes.** A Deployment is an ECS service, a Cloud Run
@@ -44,15 +44,16 @@ in a real cloud account.
     the old version serving. A CronJob is a schedule of the cloud's own,
     with its `timeZone` and `suspend`. A HorizontalPodAutoscaler on CPU is
     the service's own scaling. A volume one pod writes is EFS, Filestore or
-    an Azure file share, backed up daily and kept `storage.backupDays` days
-    (7 when left out); `diff` shows a change of the days. The chart's
-    Services keep their names inside the stack.
+    an Azure file share, backed up daily and kept `storage.backupDays`
+    days, 7 when left out, and `diff` shows a change of the days. The
+    chart's Services keep their names inside the stack.
   - **Addresses.** Every Ingress host gets a public address and a
-    certificate the cloud manages: an Application Load Balancer of the
-    stack's own with ACM, or rules on a listener the target names; one
-    external Application Load Balancer on Google Cloud; a custom domain on
-    Container Apps, with a route configuration when a host's paths go to
-    several apps. `apply` prints the DNS records to make and makes none.
+    certificate the cloud manages. On ECS that is an Application Load
+    Balancer of the stack's own with ACM, or rules on a listener the target
+    names. On Google Cloud it is one external Application Load Balancer. On
+    Container Apps it is a custom domain, with a route configuration when a
+    host's paths go to several apps. `apply` prints the DNS records to make
+    and makes none.
   - **Secrets.** A stack's Secret values go to Secrets Manager, Secret
     Manager or a key vault of the stack's own, written from a file only the
     user may read and never into Terraform's state, a command line or a
@@ -66,18 +67,18 @@ in a real cloud account.
     pod's containers, and a note of the translation is printed with a
     change and is never one. A path other than `/` whose `pathType` is
     neither `Prefix` nor `Exact` is refused. A container's `workingDir`
-    and an envFrom `prefix` are carried; Container Apps has no setting for
+    and an envFrom `prefix` are carried. Container Apps has no setting for
     a working directory and refuses one. A CronJob's
-    `concurrencyPolicy: Forbid` or `Replace` is noted, not kept: every
-    container service starts a scheduled run while the last one runs.
+    `concurrencyPolicy: Forbid` or `Replace` is noted, not kept, because
+    every container service starts a scheduled run while the last one runs.
     What a chart asks that a container service cannot keep is kept in
     another form or refused by name, never ignored
     ([the list](docs/stacks/platforms.md#what-each-container-service-does-not-take)).
     A volume mount's `subPath` is kept on Container Apps and refused on ECS
-    and Cloud Run; a native sidecar, a second migration Job and a stack's
+    and Cloud Run. A native sidecar, a second migration Job and a stack's
     `ingress` off a cluster are refused. A Deployment with `strategy:
     Recreate` is kept on ECS and shown as `downtime: rollout` on every
-    change, so a person accepts each one; on Cloud Run and Container Apps
+    change, so a person accepts each one. On Cloud Run and Container Apps
     it is refused when it mounts a PersistentVolumeClaim, and otherwise a
     note says old and new overlap.
   - **Removing.** No command removes a stack, and taking one out of the
@@ -89,14 +90,14 @@ in a real cloud account.
 - **A target without a cluster.** A target gets a cluster only when
   something needs one: OpenSandbox, a stack that runs on the cluster, or a
   cluster it already has. Otherwise `differently cloud apply` gives it its
-  state bucket and a network, its own or one the file names, and no cluster,
-  and `cloud diff` says which a target gets and why, and for a target that
-  gets one, what to take out of the file to stay off it (`offCluster` in
-  `-o json`). Apply never removes a cluster. On Azure a target's own
-  network has the Container Apps subnet with a cluster or without, so a
-  stack with `runsOn: container-apps` can run beside a cluster; a cluster
-  made earlier gains the subnet at its next `differently cloud apply`, and
-  `cloud diff` says so. A target may name pieces it already has under
+  state bucket and a network, its own or one the file names, and no cluster.
+  `cloud diff` says which a target gets and why. For a target that gets a
+  cluster, it says what to take out of the file to stay off one
+  (`offCluster` in `-o json`). Apply never removes a cluster. On Azure a
+  target's own network has the Container Apps subnet with a cluster or
+  without, so a stack with `runsOn: container-apps` can run beside a
+  cluster. A cluster made earlier gains the subnet at its next
+  `differently cloud apply`, and `cloud diff` says so. A target may name pieces it already has under
   `existing` (an ECS cluster, an HTTPS listener and its rule priorities, a
   Container Apps environment), which diff reads back before anything is
   created and Differently never changes
@@ -104,14 +105,14 @@ in a real cloud account.
 - **Databases, caches and buckets with no cluster.** A stack's managed
   needs join the network `cloud apply` recorded for the target, with a
   cluster or without one. On ECS the needs let in the stack's own security
-  group alone; on Azure a MySQL server goes in the subnet the target
+  group alone. On Azure a MySQL server goes in the subnet the target
   delegates to it (`network.mysqlSubnet`). A trial (`profile: evaluation`)
   on a container service takes each managed need at its smallest size, and
   `provider: container` is refused there with the reason
   ([the network](docs/stacks/platforms.md#the-network)).
-- **The stack identity.** Each stack has one identity on its target's cloud
-  (an IAM role, a Google service account, a user-assigned managed
-  identity), which each managed need grants on its own resource. A
+- **The stack identity.** Each stack has one identity on its target's
+  cloud, which each managed need grants on its own resource. It is an IAM
+  role, a Google service account or a user-assigned managed identity. A
   container service attaches it to everything the stack runs, and `diff`
   names the right whoever deploys needs on it. On a cluster it is federated
   to the service account the chart names (`serviceAccount.value` in
@@ -120,8 +121,8 @@ in a real cloud account.
   ([the stack identity](docs/stacks/platforms.md#the-stack-identity)).
 - **A health job and `differently status`.** `apply` puts one scheduled job
   on each target whose stacks run on a container service. Every 15 minutes
-  it reads each stack's health and writes it to the target's state bucket;
-  it reports to nothing outside the account, and its identity may read the
+  it reads each stack's health and writes it to the target's state bucket.
+  It reports to nothing outside the account, and its identity may read the
   platform and write only those records. For a stack with a version range
   it also fetches the stack's signed feed, checks it as `differently
   update` does, and says when an update is ready: **Update ready: 1.5.0
@@ -129,7 +130,7 @@ in a real cloud account.
   has no deploy rights and takes nothing, and a feed it cannot fetch or
   trust is the reason given, never "up to date". Its rights are declared,
   shown by `diff` under `health job/<target>` and approved by a person's
-  `apply`; a release that needs more stops and says so, and reading a
+  `apply`. A release that needs more stops and says so, and reading a
   stack's update record is one of them. `differently status` prints
   each stack's health from those records, or from the cluster, exits with
   an error when one is not healthy, and says when the job has stopped
@@ -145,9 +146,9 @@ in a real cloud account.
   no migration or says its migration can be undone. The update record is
   kept beside the stack's state in the target's bucket
   (`stacks/<stack>/updates.json`). Differently runs no updater in the
-  account: `updates.auto` with the default `runner: cluster` is refused on
-  a container service, naming `runner: external` or `runsOn: cluster`, and
-  is never given a cluster. The target's health job says when an update
+  account. `updates.auto` with the default `runner: cluster` is refused on
+  a container service, with `runner: external` and `runsOn: cluster` named
+  as the two ways on, and is never given a cluster. The target's health job says when an update
   is ready. Not built: the updater as the container service's own
   scheduled job
   ([updates](docs/stacks/platforms.md#updates)).
@@ -157,14 +158,14 @@ in a real cloud account.
   the architecture the platform runs. A missing image, an unreachable
   registry or a tag that moved between `diff` and `apply` stops the stack
   and names the image. ECS, Cloud Run and Container Apps deploy the
-  digest; on a cluster `diff` shows it and Helm still deploys the tag
+  digest. On a cluster `diff` shows it and Helm still deploys the tag
   ([guide](docs/stacks/deploy.md#images-by-digest)).
 - **Downtime is shown before apply.** `diff` says on a `downtime:` line,
   and in `-o json`, when a change stops the application for a while: a
   migration the chart marks `rolling: false`, a move between platforms, or
   a rollout that cannot keep the old version serving. `apply` asks at a
-  terminal and otherwise refuses without `--accept-downtime`; the local
-  console shows it and refuses; the updater never takes it. A stack whose
+  terminal and otherwise refuses without `--accept-downtime`. The local
+  console shows it and refuses, and the updater never takes it. A stack whose
   platform cannot say what runs is refused, not assumed new
   ([guide](docs/stacks/deploy.md#downtime)).
 - **`differently render` and `apply --from`.** `differently render STACK
@@ -179,22 +180,22 @@ in a real cloud account.
 - **Stacks deploy from GitHub Actions.** `differently setup ci github`
   marks each stack with `ci:` (one repository, and the branch whose merges
   are applied) and writes `.github/workflows/differently-stacks.yml`. A
-  pull request runs `differently diff` and posts it as a comment (the
-  start and the end of a diff too long for one), a merge runs
-  `differently apply`, and a change that needs downtime waits for a person
-  to run the workflow with **accept downtime**
+  pull request runs `differently diff` and posts it as a comment, or the
+  start and the end of a diff too long for one. A merge runs
+  `differently apply`. A change that needs downtime waits for a person to
+  run the workflow with **accept downtime**
   ([guide](docs/stacks/ci.md)).
   - **Signing in.** Each job signs in with GitHub's OIDC token, and no
-    cloud key is stored: diff as an identity that trusts the repository's
-    pull requests, apply as one that trusts only the branch, never a
-    wildcard. That is an IAM role on AWS, a workload identity pool and
+    cloud key is stored. Diff signs in as an identity that trusts the
+    repository's pull requests, and apply as one that trusts only the
+    branch, never a wildcard. That is an IAM role on AWS, a workload identity pool and
     service account on Google Cloud, and a managed identity with a
     federated credential on Azure. The command prints the trust, or creates
-    it with `--create`, and prints the rights to give; it grants none.
+    it with `--create`, and prints the rights to give. It grants none.
   - **The diff identity reads no secret value and writes nothing.**
     `differently diff --no-state-lock` plans without the state's lock, so
     it only reads the state bucket. A target whose stacks may run on its
-    cluster gets no diff job yet, because Helm's releases are Secrets; its
+    cluster gets no diff job yet, because Helm's releases are Secrets. Its
     merges are applied.
     On a container service, where the diff identity may not read a
     stack's secrets or its registry sign-in, `diff` compares everything
@@ -210,13 +211,14 @@ in a real cloud account.
     on a `deploys:` line. A scheduled `differently update --due` is the
     updater wherever it runs, a GitHub workflow included.
   - **In a GitHub Actions run** a stack is named or changed only when its
-    `ci` names that repository, and applied only from its branch; the
+    `ci` names that repository, and applied only from its branch. The
     refusal gives the `ci` block to add.
   - `differently diff --stack` and `apply --stack` plan or change only the
     named stacks, and `differently cloud connect` connects kubectl to a
     target's cluster.
-  - Checked with golden workflows linted by actionlint and fake cloud CLIs;
-    not run in a real GitHub repository or a real cloud account.
+  - It is checked with golden workflows that actionlint lints and with
+    fake cloud CLIs. It has not run in a real GitHub repository or a real
+    cloud account.
 - **Managed buckets on Google Cloud and Azure.** An `objectStorage` need is
   handed to the application as S3 fields on every cloud.
   - On Google Cloud it is a private Cloud Storage bucket granted to the
@@ -224,8 +226,9 @@ in a real cloud account.
     `apply` makes and keeps in the stack's Secret only.
   - On Azure it is a storage account that takes no key and has no public
     address, with one container. Differently runs Versity Gateway beside
-    the stack, signed in as the stack identity, to serve it over S3: a
-    Deployment on a cluster, one more app on Container Apps.
+    the stack, signed in as the stack identity, to serve it over S3. The
+    gateway is a Deployment on a cluster and one more app on Container
+    Apps.
   - A chart's need may list the protocols it speaks, `api: [s3,
     azure-blob]`. One that lists `azure-blob` is given the storage account
     itself, with no gateway and no key, on Container Apps and on AKS when
@@ -234,7 +237,7 @@ in a real cloud account.
   - The Azure gateway ran against Azurite, the Azure Storage emulator
     (`make bucket-gateway-check`). No bucket has been created in a real
     account ([a bucket](docs/stacks/deploy.md#a-bucket)).
-- **Deletion protection for managed caches**, as the databases have:
+- **Deletion protection for managed caches**, as the databases have. It is
   Memorystore's own flag and a `CanNotDelete` lock on Azure Managed Redis,
   on in the `small` and `production` profiles. `diff` says on each need's
   line whether it is protected and by what, and when a change lifts it.
@@ -254,11 +257,11 @@ in a real cloud account.
   runner that checks the Differently release by its SHA-256 and runs
   `differently cloud apply` inside the subscription, and the runner's
   identity. Its rights are in the target's resource group and on the state
-  account; in the subscription it may only register the resource providers
+  account. In the subscription it may only register the resource providers
   a target needs, Container Apps' (`Microsoft.App`) among them, with a
   cluster or without. The machine needs no cloud CLI, OpenTofu, kubectl or
   Helm.
-  - A target without a cluster has its own template: the runner is a
+  - A target without a cluster has its own template. The runner is a
     Container Apps job that applies the target and then its stacks, as an
     identity that may assign one role, Key Vault Secrets User, to service
     principals other than itself. It carries a stack whose entry holds
@@ -266,18 +269,18 @@ in a real cloud account.
   - Each release declares the runner's and the updater's rights as data
     (`deploy/bootstrap/rights.json`). A release that needs more than was
     approved stops before changing anything and gives the new approval
-    link; neither ever grants itself a right.
-  - Not deployed in a real subscription, and no ARM validator ran. AWS and
-    Google Cloud are designed, not built
+    link. Neither ever grants itself a right.
+  - It has not been deployed in a real subscription, and no ARM validator
+    ran. AWS and Google Cloud are designed, not built
     ([guide](docs/guides/infrastructure-file.md#install-a-target-from-a-browser),
     [design](docs/architecture/install-from-a-browser.md)).
 - **The updater in the cluster and managed needs.** A stack whose database,
-  cache or bucket the cloud runs can be updated by the in-cluster updater:
+  cache or bucket the cloud runs can be updated by the in-cluster updater.
   `apply` gives its service account an identity on the target's cloud,
   allowed only to read that stack's needs' state, snapshot its databases
   and read their passwords, and `diff` shows it on `updater:` lines. The
-  updater runs no Terraform and makes no bucket key: a version whose needs
-  would change waits for a person. A Memorystore cache is still refused
+  updater runs no Terraform and makes no bucket key, so a version whose
+  needs would change waits for a person. A Memorystore cache is still refused
   ([guide](docs/stacks/updates.md#a-stack-with-managed-needs)).
 - **The local console follows the stack to where it runs.**
   - A stack opens on the choices Differently made for it, each with one
@@ -303,10 +306,11 @@ in a real cloud account.
     deployments, timeline and health, with what the page does not read
     named. Its Health tab says the target's health job in the sentences
     `differently status` prints.
-  - Costs price a stack on each container service: Fargate tasks, the load
-    balancer and the NAT gateway on ECS; Cloud Run's instances all month
-    and its load balancer; on Container Apps a range, from every replica
-    idle to active all month. Free tiers are named and not subtracted.
+  - Costs price a stack on each container service. On ECS they count
+    Fargate tasks, the load balancer and the NAT gateway. On Cloud Run they
+    count its instances all month and its load balancer. On Container Apps
+    they give a range, from every replica idle to every replica active all
+    month. Free tiers are named and not subtracted.
   - Practice mode (`differently console --practice`) has a notes example
     to start a project from, and deploys it to a container service through
     the same review and apply as a normal run, on all three clouds.
@@ -322,7 +326,7 @@ in a real cloud account.
   not check the server is refused before the stack is deployed. `apply`
   reads each service's certificate authorities from the place its
   documentation names and writes them into a Secret key the chart mounts.
-  Not yet run against a real account
+  This has not yet run against a real account
   ([verified connections](docs/stacks/deploy.md#a-database-on-your-cloud)).
 - **Every `diff`, `apply` and `update` now reaches each image's registry**
   from where it runs, cluster stacks included, to resolve digests. The
