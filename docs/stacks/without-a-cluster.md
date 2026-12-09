@@ -132,8 +132,8 @@ target's `network` and `existing`
 
 ```text
 + stack/notes
-    runs on: ecs (rule 4: target prod has no cluster that rule 1, 2 or 3 needs, so AWS's container service)
-    chart oci://registry.example.com/charts/notes 1.4.2 on target prod (ECS cluster acme-prod in us-east-1), namespace notes
+    runs on: ecs (rule 4: no earlier rule puts target prod's stacks on a cluster, so they run on AWS's container service)
+    chart oci://registry.example.com/charts/notes 1.4.2 on target prod (ECS cluster acme-prod in us-east-1)
     …
     ECS cluster acme-prod: (none) → created, for the target's stacks
     host notes.acme.com: a certificate is requested from ACM, issued once its DNS record is in place
@@ -190,8 +190,8 @@ OpenTofu or Terraform would create in the project:
 
 ```text
 + stack/notes
-    runs on: cloud-run (rule 4: target prod has no cluster that rule 1, 2 or 3 needs, so Google Cloud's container service)
-    chart oci://registry.example.com/charts/notes 1.4.2 on target prod (Cloud Run, project acme-prod, us-central1), namespace notes
+    runs on: cloud-run (rule 4: no earlier rule puts target prod's stacks on a cluster, so they run on Google Cloud's container service)
+    chart oci://registry.example.com/charts/notes 1.4.2 on target prod (Cloud Run, project acme-prod, us-central1)
     …
     cloud run: create google_cloud_run_v2_service.notes_web
     cloud run: create google_cloud_run_v2_job.notes_migrate
@@ -249,8 +249,8 @@ them under the target's `network` and `existing`
 
 ```text
 + stack/notes
-    runs on: container-apps (rule 4: target prod has no cluster that rule 1, 2 or 3 needs, so Azure's container service)
-    chart oci://registry.example.com/charts/notes 1.4.2 on target prod (Azure Container Apps, environment differently-prod), namespace notes
+    runs on: container-apps (rule 4: no earlier rule puts target prod's stacks on a cluster, so they run on Azure's container service)
+    chart oci://registry.example.com/charts/notes 1.4.2 on target prod (Azure Container Apps, environment differently-prod)
     …
     Container Apps environment differently-prod: made for target prod in subnet …, shared by its stacks
     key vault dfy-567c01aa6d6366b22655: made for the stack's secrets, read by its apps through Key Vault references

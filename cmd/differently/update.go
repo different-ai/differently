@@ -28,31 +28,33 @@ func updateCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "update",
 		Short: "Move stacks to the newest version their range and signed feed allow",
-		Long: `Move each stack whose version is a range, such as ^1.4.0, to the newest version
-it allows, through the same steps as differently apply: the database snapshot,
-the Secret, the migration hook and the rolling restart. The application is then
-watched (updates.watch, 5m by default), and rolled back if it does not stay
-ready and its chart says the migration can be undone.
+		Long: `Moves each stack whose version is a range, such as ^1.4.0, to the newest
+version the range allows. It takes the same steps as differently apply: the
+database snapshot, the Secret, the migration hook and the rolling restart.
+It then watches the application for updates.watch, 5m by default. If the
+application does not stay ready and its chart says the migration can be
+undone, update rolls it back.
 
-The versions come from the chart's signed update feed when the stack trusts one,
-and else from the registry's tags. Run by a person, it takes a version that asks
-for something the installed one did not (a need, an input, a Secret key you
-supply), once the setup file gives it; the updater leaves such a version for a
-person.
+The versions come from the chart's signed update feed when the stack trusts
+one, and otherwise from the registry's tags. A new version may ask for
+something the installed one did not: a need, an input or a Secret key you
+supply. Run by a person, update takes such a version once the setup file
+gives what it asks for. The updater leaves it for a person.
 
---due makes it the updater: it acts only on stacks with updates.auto, only inside
-their window, and only from a signed feed. The CronJob that differently apply
-installs in the cluster runs it; anything that runs commands on a schedule can
-run it for stacks with updates.runner: external.
+With --due the command is the updater. It acts only on stacks with
+updates.auto, only inside their window, and only from a signed feed. The
+CronJob that differently apply installs in the cluster runs it. For a stack
+with updates.runner: external, anything that runs commands on a schedule
+can run it.
 
---check says what would be updated, and what the last update did, and changes
-nothing. --retry tries again a version an earlier update failed on, which is
-otherwise held.
+--check says what would be updated and what the last update did, and
+changes nothing. --retry tries again a version an earlier update failed on.
+Without --retry that version is held.
 
-A version that needs downtime (a migration the chart says the old version
-cannot run on, or a rollout that cannot keep it serving) waits for a person:
---due leaves it, and a person accepts it at a terminal or with
---accept-downtime.
+A version that needs downtime waits for a person. That is a migration the
+chart says the old version cannot run on, or a rollout that cannot keep the
+application serving. --due leaves such a version. A person accepts it at a
+terminal or with --accept-downtime.
 
 ` + docsBase + `stacks/updates/`,
 		Args: cobra.NoArgs,

@@ -126,8 +126,8 @@ into a folder, for whichever platform it runs on (a Kubernetes cluster,
 Amazon ECS, Google Cloud Run or Azure Container Apps):
 
   terraform/NAME/   each OpenTofu or Terraform configuration apply plans,
-                    with its variables filled in: the needs', and on a
-                    container service the platform's own
+                    with its variables filled in: the one that holds
+                    the needs and, on a container service, the platform's own
   helm/             on a cluster, the values Differently gives Helm and
                     the manifests Helm renders from them
   steps.yaml        the order apply takes, and what it does that Terraform
@@ -136,14 +136,14 @@ Amazon ECS, Google Cloud Run or Azure Container Apps):
   render.json       what the folder was rendered from, and each file's hash
 
 It reads what diff reads and changes nothing. No file holds a secret
-value: a Secret is written as its keys and where each value comes from.
+value. A Secret is written as its keys and where each value comes from.
 The same stack renders the same bytes, so the folder can be committed and
 reviewed.
 
-differently apply --from DIR applies the folder, possibly edited, in the
+differently apply --from DIR applies the folder, edited or not, in the
 same order and with the same checks. You may also take the folder over and
-run OpenTofu yourself, by steps.yaml: that is yours to keep working
-(docs/stacks/render.md).`,
+run OpenTofu yourself, in the order steps.yaml gives. From then on, keeping
+the stack working is yours (docs/stacks/render.md).`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if out == "" {

@@ -338,29 +338,32 @@ func bootstrapCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "bootstrap",
 		Short: "Write a target's bootstrap and the link that installs it from the cloud's console",
-		Long: `Write a target's bootstrap: what a person approves in the cloud's own console
-so the target gets its cluster with only a browser signed in. It creates the
-target's state bucket, an identity limited to the target, and a runner that
-downloads the Differently release checked by its SHA-256 and runs
-differently cloud apply for this target inside the account. Nothing runs on
-this machine and nothing is created until someone approves the link.
+		Long: `Writes a target's bootstrap, which is what a person approves in the cloud's
+own console so the target gets its cluster with only a browser signed in.
+It creates the target's state bucket, an identity limited to the target,
+and a runner. The runner downloads the Differently release, checks it by
+its SHA-256 and runs differently cloud apply for this target inside the
+account. Nothing runs on this machine and nothing is created until someone
+approves the link.
 
-Azure targets are built: the link opens Deploy to Azure with the template at
-deploy/bootstrap/azure.json of the release, in the target's Entra directory
-when it names a tenant. The portal fills in no parameters, so paste the
-setup value it prints into Setup. The person who approves needs to assign
-roles in the subscription; the runner gets Contributor on the target's
-resource group and nothing that could widen it. The rights it gets are this
-release's declaration (deploy/bootstrap/rights.json), which it prints. A
-later release that needs more stops before it changes anything and prints
-a new approval link: the runner never widens its own rights.
+So far a bootstrap is built for Azure targets. The link opens Deploy to
+Azure with the template at deploy/bootstrap/azure.json of the release, in
+the target's Entra directory when it names a tenant. The portal fills in no
+parameters, so paste the setup value this command prints into Setup. The
+person who approves needs to assign roles in the subscription. The runner
+gets Contributor on the target's resource group and nothing that could
+widen it. The rights it gets are this release's declaration
+(deploy/bootstrap/rights.json), which this command prints. A later release
+that needs more stops before it changes anything and prints a new approval
+link. The runner never widens its own rights.
 
 A target that gets no cluster, whose stacks run on Container Apps, has its
-own template (deploy/bootstrap/azure-container-apps.json): the setup also
-carries the target's stacks, and the runner is a Container Apps job, as an
-identity that may assign only Key Vault Secrets User in the group, to
-service principals other than itself, that runs differently cloud apply for the target's network and
-state and then differently apply for the stacks.
+own template (deploy/bootstrap/azure-container-apps.json). Its setup also
+carries the target's stacks, and its runner is a Container Apps job. The
+job runs differently cloud apply for the target's network and state, and
+then differently apply for the stacks. Its identity may assign only Key
+Vault Secrets User in the group, and only to service principals other than
+itself.
 
 The release is this CLI's own, or --release. Its SHA-256 comes from the
 release's checksums.txt, or --sha256. The files go to the setup folder's

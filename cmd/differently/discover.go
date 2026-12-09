@@ -519,15 +519,19 @@ func discoverCmd() *cobra.Command {
 helm, docker, az, aws), lists what they can see, and says which Differently
 setups are possible from here.
 
-It needs no Differently server and changes nothing: every command it runs
+It needs no Differently server and changes nothing. Every command it runs
 only reads, through each tool's own session, and --show-commands lists them.
-To preview the cluster infrastructure for a setup file, use differently cloud
-render from its folder. This writes local Terraform files without deploying them.
+
 Discovery lists GKE clusters in gcloud's current project, EKS clusters in the
 AWS CLI's current account and region, kubectl's contexts, the sandbox
 runtimes on the current context and the local Docker daemon. For each
 signed-in cloud it says whether its container service (ECS, Cloud Run,
-Container Apps) can be used: the API is on and the account may call it.`,
+Container Apps) can be used, which means the API is on and the account may
+call it.
+
+To preview the cluster infrastructure for a setup file, run differently
+cloud render from its folder. It writes Terraform files on this machine and
+deploys nothing.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			d := discover(cmd.Context())

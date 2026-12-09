@@ -389,31 +389,31 @@ func setupCIGitHubCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "github",
 		Short: "Write a GitHub Actions workflow that deploys stacks from this repository, and the cloud trust it signs in with",
-		Long: `Writes .github/workflows/differently-stacks.yml into the repository that holds
-the setup file, and the kit it uses beside it (deploy/github-actions): on a
-pull request it runs differently diff for the stacks and posts it as a
-comment; on a merge to the branch it runs differently apply. A change that
-needs downtime is applied only when a person runs the workflow with
-"accept downtime" ticked (apply --accept-downtime).
+		Long: `Writes .github/workflows/differently-stacks.yml into the repository that
+holds the setup file, and the kit it uses beside it (deploy/github-actions).
+On a pull request the workflow runs differently diff for the stacks and
+posts it as a comment. On a merge to the branch it runs differently apply.
+A change that needs downtime is applied only when a person runs the
+workflow with "accept downtime" ticked (apply --accept-downtime).
 
 Each target's jobs sign in with GitHub's OIDC token, so no cloud key is
-stored: diff as an identity that trusts the repository's pull requests,
-apply as one that trusts only the branch. The command prints that trust for
-each target's cloud: an AWS IAM role, a Google service account through
-Workload Identity Federation, or an Azure managed identity's federated
-credential, each naming the repository and branch, never a wildcard. With
---create it creates them with the cloud's CLI as you are signed in. It
-grants them no rights: it prints what to grant.
+stored. diff signs in as an identity that trusts the repository's pull
+requests, and apply as one that trusts only the branch. The command prints
+that trust for each target's cloud: an AWS IAM role, a Google service
+account through Workload Identity Federation, or an Azure managed
+identity's federated credential. Each names the repository and branch,
+never a wildcard. With --create it creates them with the cloud's CLI as you
+are signed in. It grants them no rights. It prints what to grant.
 
-A stack's credential references must be env:NAME; the workflow fills each
+A stack's credential references must be env:NAME. The workflow fills each
 from the repository's secret of the same name, never from a file.
 
 Each stack gets ci in the setup file, which differently diff then shows. A
-stack is deployed by CI or by the updater, not both: one with updates.auto
+stack is deployed by CI or by the updater, not both. One with updates.auto
 is refused unless --move takes it out.
 
-The workflow runs this CLI's release (or --release), checked by its SHA-256
-from the release's checksums.txt (or --sha256).`,
+The workflow runs this CLI's release, or the one --release names. It is
+checked by its SHA-256 from the release's checksums.txt, or by --sha256.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()

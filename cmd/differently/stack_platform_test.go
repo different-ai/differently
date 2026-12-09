@@ -128,7 +128,7 @@ func TestABuiltContainerServiceIsChosenByRule4(t *testing.T) {
 	file := setup(t, awsStack(notesChart(t), ""))
 	out := mustCLI(t, "diff", "-f", file)
 	for _, want := range []string{
-		"runs on: ecs (rule 4: target prod has no cluster that rule 1, 2 or 3 needs, so AWS's container service)",
+		"runs on: ecs (rule 4: no earlier rule puts target prod's stacks on a cluster, so they run on AWS's container service)",
 		"install notes 1.4.2 on target prod (Amazon ECS on AWS Fargate)",
 		"service/notes-web: started",
 	} {

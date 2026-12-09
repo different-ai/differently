@@ -174,7 +174,7 @@ func readyToRun(ctx context.Context, items []planned) error {
 		}
 	}
 	if len(refused) > 0 {
-		return fmt.Errorf("%s, which a person accepts: nothing was changed. differently apply asks at a terminal; elsewhere, such as in CI, give it --accept-downtime", strings.Join(refused, "; "))
+		return fmt.Errorf("%s, and nobody has accepted it, so nothing was changed. At a terminal differently apply asks. Elsewhere, such as in CI, give it --accept-downtime", strings.Join(refused, "; "))
 	}
 	for _, it := range items {
 		for _, check := range it.checks {

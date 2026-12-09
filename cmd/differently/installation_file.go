@@ -656,20 +656,21 @@ func initCmd() *cobra.Command {
 	var noDiscover bool
 	cmd := &cobra.Command{
 		Use:   "init [PATH]",
-		Short: "Start an installation: one differently.yaml to keep in version control",
-		Long: `Writes differently.yaml version 2: the installation, its cluster, runtime and
-targets, and empty pools and templates. It is what you write and commit
-(split into a folder later with differently config split); generated output
-lives in ~/.differently/cache. PATH is the file or its folder (default: here).
+		Short: "Start an installation by writing a differently.yaml to keep in version control",
+		Long: `Writes differently.yaml version 2 with the installation, its cluster,
+runtime and targets, and empty pools and templates. It is the file you write
+and commit. Split it into a folder later with differently config split.
+Generated output lives in ~/.differently/cache. PATH is the file or its
+folder, and the default is the current folder.
 
-With --managed NAME the file is kept in ~/.differently/installations/NAME instead;
-that copy is not under version control, and "differently installation move DIR"
-puts it in a folder of your own.
+With --managed NAME the file is kept in ~/.differently/installations/NAME
+instead. That copy is not under version control, and "differently
+installation move DIR" puts it in a folder of your own.
 
 init reads which clouds your CLIs are signed in to, as "differently discover"
-does, and writes a target for each it can (--no-discover skips that); add
-targets with --target NAME=CLOUD:ACCOUNT:LOCATION. It never touches a cloud
-and never replaces a file without --force.`,
+does, and writes a target for each it can. --no-discover skips that. Add
+targets with --target NAME=CLOUD:ACCOUNT:LOCATION. init never touches a
+cloud and never replaces a file without --force.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 1 {
@@ -713,7 +714,7 @@ and never replaces a file without --force.`,
 func openCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "open PATH",
-		Short: "Check a differently.yaml (or the folder holding it) and make it the current installation",
+		Short: "Check a differently.yaml, or the folder holding it, and make it the current installation",
 		Long: `Parses the setup file, reports any problem, shows whether rendered output
 is older than the file, and makes it the installation commands act on when
 they are not run below another differently.yaml. It changes no file and touches no
@@ -744,7 +745,7 @@ func installationCmd() *cobra.Command {
 		Short: "Show the current installation: its setup file, how it was found and what was generated from it",
 		Long: `Shows the setup file (differently.yaml) commands act on, how it was found,
 its targets, any problem in it, and whether the output generated from it is
-older than the file. The setup file is the source: edit it, review the change
+older than the file. The setup file is the source. Edit it, review the change
 with differently diff and differently cloud diff, and commit it. Generated
 output lives in ~/.differently/cache and can always be made again.
 

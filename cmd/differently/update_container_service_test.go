@@ -188,7 +188,7 @@ func TestUpdateAStackOnAContainerService(t *testing.T) {
 			file := setup(t, rangedOn(c, "^1.4.0", p.updatesBlock("      auto: true\n      runner: external\n      window: {days: [sun], start: \"03:00\", hours: 2}\n")))
 
 			out := mustCLI(t, "diff", "-f", file)
-			if c.on == platform.ECS && !strings.Contains(out, "runs on: ecs (rule 4: target prod has no cluster that rule 1, 2 or 3 needs, so AWS's container service)") {
+			if c.on == platform.ECS && !strings.Contains(out, "runs on: ecs (rule 4: no earlier rule puts target prod's stacks on a cluster, so they run on AWS's container service)") {
 				t.Fatalf("a ranged stack on a target without a cluster:\n%s", out)
 			}
 			out = mustCLI(t, "apply", "-f", file)
