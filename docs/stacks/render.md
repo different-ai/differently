@@ -31,7 +31,7 @@ repository.
 
 | Path | What it is |
 |---|---|
-| `steps.yaml` | What `apply` does, in order, including what OpenTofu cannot do alone: writing the Secrets to the secret store, running the migration between two applies, recording the version. |
+| `steps.yaml` | What `apply` does, in order ([with three differences](#what-is-not-built)), including what OpenTofu cannot do alone: writing the Secrets to the secret store, running the migration between two applies, recording the version. |
 | `terraform/NAME/` | Each OpenTofu configuration apply plans for the stack, with its variables filled in: `main.tf`, `backend.hcl` (where its state is kept) and, on ECS, the services' `serving.auto.tfvars.json`. `needs` holds the [needs](deploy.md#needs) and the stack identity. On a container service the platform's own configurations are here too: `ecs-base` and `ecs`, `cloud-run`, or `container-apps`. |
 | `terraform/shared/NAME/` | A configuration the target's stacks share, such as the Container Apps environment, when apply would create it. |
 | `helm/values.yaml` | On a cluster, the values Differently gives Helm, beside the setup file's own values files. |
@@ -181,5 +181,12 @@ file says.
   machines with different Helm versions may render it differently. The
   committed renders in the tests leave it out.
 - One stack per folder; there is no render of a whole setup file.
+- `steps.yaml` names every step `apply` runs but one, and not always in
+  apply's order. It lists a `sandboxes` need's project before the buckets'
+  access keys, where `apply` makes the keys first. On Container Apps it
+  lists the steps between the needs and the Secrets before the key vault,
+  where `apply` runs them after it. On a cluster it leaves out deleting an
+  S3 gateway a bucket no longer uses. `apply --from` follows apply's order,
+  not the file's.
 - An edit beside a stand-in is refused, not carried: make it after the first
   apply.

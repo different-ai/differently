@@ -113,6 +113,8 @@ next paragraph says.
 `chart check` answers for the chart with every part on. A stack is judged
 with its own profile and parts: a part that only some platforms can run
 keeps from the others the stacks that turn it on, and no other stack.
+`chart check` names each object a platform cannot run, not the part that
+renders it.
 OpenWork's runner part is one. Its Deployment says `strategy: Recreate` and
 keeps the runner's conversations on a volume, so a stack with the runner,
 or with Workbot or its computers, which need it, runs on a cluster or on
@@ -167,7 +169,7 @@ none is ignored. There are two kinds:
 | Every container service | A ConfigMap or a projected volume mounted as files: give its keys as variables. A native sidecar (an init container with `restartPolicy: Always`). A claim that is not ReadWriteMany and is used by more than one pod, and a block volume. What only a node gives: its network, process or IPC namespace, a privileged container, a `hostPath`, a variable from a pod field (`fieldRef`), a service account token | A second migration Job. An Ingress rule with no host. A Service in front of more than one Deployment |
 | ECS on Fargate | One folder of a claim or an emptyDir (`subPath`): a volume is mounted whole. A Job or CronJob that calls one of the chart's Services by name: Service Connect names reach only from services | A second PersistentVolumeClaim: a stack has one volume, on EFS. A Secret mounted as one file alone (`subPath`): mount its folder |
 | Cloud Run | Init containers. More than one container in a pod that listens on a port. A Service with more than one port. `strategy: Recreate` on a Deployment that mounts a claim. One folder of a claim or an emptyDir (`subPath`). A Secret mounted with all its keys instead of named ones, and two mounts in one directory. A value that names a Service in a form Cloud Run cannot rewrite ([names](#how-services-find-each-other)) | A Deployment that listens on no port, or on several when no Service says which. `replicas: 0`. A probe over HTTPS. `$(NAME)` in a command, an argument or a variable's value, which Kubernetes fills in and Cloud Run does not. A wildcard host, and more than 100 hosts |
-| Container Apps | More than one container in a pod that listens on a port. `strategy: Recreate` on a Deployment that mounts a claim | A second PersistentVolumeClaim: a stack has one Azure file share. An exec or gRPC probe: probes are HTTP or TCP. Containers of one pod that together ask for more than 4 vCPU or 8 GiB. A Service with more than 5 ports besides 80. A Secret or an image pull Secret the chart renders itself: Differently writes the stack's secrets to Key Vault |
+| Container Apps | More than one container in a pod that listens on a port. `strategy: Recreate` on a Deployment that mounts a claim. A container's `workingDir`: Container Apps has no setting for the directory a container starts in, so set `WORKDIR` in the image | A second PersistentVolumeClaim: a stack has one Azure file share. An exec or gRPC probe: probes are HTTP or TCP. Containers of one pod that together ask for more than 4 vCPU or 8 GiB. A Service with more than 5 ports besides 80. A Secret or an image pull Secret the chart renders itself: Differently writes the stack's secrets to Key Vault |
 
 The table has what a chart's author is most likely to meet; `chart check`
 and `diff` print every reason.
@@ -177,7 +179,15 @@ on Cloud Run becomes a check that the port listens, and `strategy:
 Recreate` without a claim on Cloud Run and Container Apps runs with the old
 and the new revision side by side. On ECS `strategy: Recreate` is kept as
 written, and every change to such a stack is
-[downtime](deploy.md#downtime) a person accepts.
+[downtime](deploy.md#downtime) a person accepts. A CronJob's
+`concurrencyPolicy: Forbid` or `Replace` is noted on all three: a container
+service starts a scheduled run whether or not the last one ended.
+
+Cloud Run's one load balancer also publishes more than the chart routes,
+where a cluster's ingress answers 404. A request for a name the stack does
+not give reaches the first host's service, which `diff` says at the first
+install. A path a host's rules do not name, when none of them is `/`,
+reaches that host's service, which `diff` notes with any change.
 [What the foundation settled](#settled-by-the-foundation) has the reason
 for each.
 
@@ -428,7 +438,9 @@ goes to one app stays that app's custom domain.
 OpenWork's images are on ghcr.io and private.
 
 - ECS and Container Apps pull them with the registry's credentials, kept in
-  the secret store.
+  the secret store. On ECS the credentials go only to the containers whose
+  image is on the registry the stack signs in to: the helper that writes a
+  Secret's files, and a sidecar from another registry, pull without them.
 - Cloud Run pulls only from Artifact Registry and Docker Hub. Differently
   creates an Artifact Registry remote repository in front of the registry,
   with the registry's credentials in Secret Manager as its upstream
