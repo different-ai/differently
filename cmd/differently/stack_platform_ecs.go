@@ -471,13 +471,15 @@ func (ecsPlatform) Diff(ctx context.Context, w *stackWork) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if r, err := pl.release(ctx, w.name); err == nil && r == nil {
+	r, rerr := pl.release(ctx, w.name)
+	installed := rerr == nil && r != nil && r.Version != ""
+	if rerr == nil && r == nil {
 		lines = append(lines, translationWords(t, pl)...)
-	} else if err == nil && r.Version != "" && t.Volume != "" {
+	} else if installed && t.Volume != "" {
 		lines = append(lines, backupDaysLines(r.BackupDays, t.BackupDays)...)
 	}
 	if w.dep.PullSecret != "" {
-		registry, err := w.registryLines(ctx, pl.registryKept(w.name))
+		registry, err := w.registryLines(ctx, installed, pl.registryKept(w.name))
 		if err != nil {
 			return nil, err
 		}

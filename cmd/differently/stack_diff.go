@@ -458,15 +458,25 @@ func backupDaysWords(days int) string {
 // registryLines say that the registry sign-in a container service keeps
 // is not the one the file gives now. A cluster keeps it in an image pull
 // Secret and compares that; a container service keeps it in the cloud's
-// secret store, where kept reads it: found is false when nothing is
-// written there yet, and user "" where the platform keeps the name
-// elsewhere. Without this a rotated token changed nothing in diff, no
-// apply wrote it, and the next pull failed. The comparison is in memory,
-// and a line names the registry alone. A secret the cloud refuses this
-// identity is one more that was not compared.
-func (w *stackWork) registryLines(ctx context.Context, kept func(context.Context) (user, password string, found bool, err error)) ([]string, error) {
+// secret store, where kept reads it: found is false when it is not there,
+// and user "" where the platform keeps the name elsewhere. Without this a
+// rotated token changed nothing in diff, no apply wrote it, and the next
+// pull failed.
+//
+// installed says the stack is deployed. Before that nothing is compared
+// and no reference is read, as for a need's connection or a key the person
+// supplies: the line says the sign-in is written. Once installed a
+// reference that cannot be read is the stack's problem, in the words a
+// need's has. The comparison is in memory, a line names the registry
+// alone, and a secret the cloud refuses this identity is one more that
+// was not compared.
+func (w *stackWork) registryLines(ctx context.Context, installed bool, kept func(context.Context) (user, password string, found bool, err error)) ([]string, error) {
 	if w.stack.Registry == nil {
 		return nil, nil
+	}
+	written := []string{fmt.Sprintf("registry sign-in: written for %s from registry.username and registry.password", w.stack.RegistryHost())}
+	if !installed {
+		return written, nil
 	}
 	host, user, password, err := registrySignIn(w.stack)
 	if err != nil {
@@ -479,7 +489,7 @@ func (w *stackWork) registryLines(ctx context.Context, kept func(context.Context
 	case err != nil:
 		return nil, err
 	case !found:
-		return []string{fmt.Sprintf("registry sign-in: written for %s from registry.username and registry.password", host)}, nil
+		return written, nil
 	case hadPassword != password || (hadUser != "" && hadUser != user):
 		return []string{fmt.Sprintf("registry sign-in: the sign-in to %s changed", host)}, nil
 	}

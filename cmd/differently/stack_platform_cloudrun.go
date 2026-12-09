@@ -638,7 +638,9 @@ func (cloudRunPlatform) Diff(ctx context.Context, w *stackWork) ([]string, error
 		if s.Registry == "" {
 			continue
 		}
-		registry, err := w.registryLines(ctx, func(ctx context.Context) (string, string, bool, error) {
+		// record.Registry is the version an apply wrote: none before the
+		// first one that had a sign-in to write.
+		registry, err := w.registryLines(ctx, record.Registry != "", func(ctx context.Context) (string, string, bool, error) {
 			kept, found, err := readSecretVersion(ctx, w.at, s.ID, "latest")
 			return "", string(kept), found, err
 		})

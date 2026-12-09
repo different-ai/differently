@@ -1147,3 +1147,40 @@ func TestECSDiffSeesARotatedRegistryToken(t *testing.T) {
 		t.Errorf("a diff after the new token was applied:\n%s", out)
 	}
 }
+
+// A registry password whose reference cannot be read where diff runs is
+// treated as a need's reference is, and no other way: before the first
+// install neither is read and diff describes the stack; once installed
+// each is the stack's problem, in the same words, and diff goes on to the
+// rest of the file.
+func TestECSAnUnreadableRegistryReferenceIsANeedsReference(t *testing.T) {
+	ecsSetup(t)
+	t.Setenv("REGISTRY_USER", "acme-bot")
+	t.Setenv("REGISTRY_TOKEN", "token-one")
+	database := os.Getenv("NOTES_DATABASE_URL")
+	file := setup(t, ecsNotesFile(notesChart(t), "    registry: {host: registry.example.com, username: env:REGISTRY_USER, password: env:REGISTRY_TOKEN}\n"))
+	unset := func(name, value string) string {
+		t.Helper()
+		t.Setenv(name, "")
+		out, _, _ := runCLI(t, "", "diff", "-f", file)
+		t.Setenv(name, value)
+		return out
+	}
+
+	for _, name := range []string{"NOTES_DATABASE_URL", "REGISTRY_TOKEN"} {
+		value := map[string]string{"NOTES_DATABASE_URL": database, "REGISTRY_TOKEN": "token-one"}[name]
+		if out := unset(name, value); !strings.Contains(out, "+ stack/notes") || !strings.Contains(out, registryWritten) || strings.Contains(out, "is empty") {
+			t.Errorf("before the first install, with %s unset:\n%s", name, out)
+		}
+	}
+	mustCLI(t, "apply", "-f", file)
+	for name, want := range map[string]string{
+		"NOTES_DATABASE_URL": "needs.database.existing: environment variable NOTES_DATABASE_URL is empty",
+		"REGISTRY_TOKEN":     "registry.password: environment variable REGISTRY_TOKEN is empty",
+	} {
+		value := map[string]string{"NOTES_DATABASE_URL": database, "REGISTRY_TOKEN": "token-one"}[name]
+		if out := unset(name, value); !strings.Contains(out, "! stack/notes") || !strings.Contains(out, want) || !strings.Contains(out, "1 that cannot be applied.") {
+			t.Errorf("installed, with %s unset, the diff lacks %q:\n%s", name, want, out)
+		}
+	}
+}

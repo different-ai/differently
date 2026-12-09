@@ -622,10 +622,7 @@ func (p containerAppsPlatform) Diff(ctx context.Context, w *stackWork) ([]string
 	// The registry's password, which the stack's vault keeps: the user
 	// name is in each app, and changes with it.
 	if w.dep.PullSecret != "" {
-		registry, err := w.registryLines(ctx, func(ctx context.Context) (string, string, bool, error) {
-			if rec == nil || rec.Vault == "" {
-				return "", "", false, nil
-			}
+		registry, err := w.registryLines(ctx, rec != nil && rec.Version != "" && rec.Vault != "", func(ctx context.Context) (string, string, bool, error) {
 			kept, found, err := f.vaultValue(ctx, rec.Vault, containerapps.RegistrySecret)
 			return "", kept, found, err
 		})
