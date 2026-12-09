@@ -6,6 +6,20 @@ targets:
     account: "123456789012"
     location: eu-west-1
     profile: alice
+dns:
+  # Read by the diff role: the same sign-in as the target.
+  acme:
+    provider: route53
+    profile: alice
+    zoneId: ZACME
+    zone: acme.com
+    stack: notes
+  # Read with a token: left out.
+  notes-io:
+    provider: cloudflare
+    zoneId: 023e105f4ecef8ad9ca31a8372d0c353
+    zone: notes.io
+    stack: notes
 stacks:
   # The notes application.
   notes:

@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 
@@ -35,46 +34,20 @@ func cloudDNSCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			s, ok := m.DNS[args[0]]
-			if !ok {
-				return fmt.Errorf("setup file has no dns entry %q", args[0])
+			s, err := dnsEntry(m, args[0])
+			if err != nil {
+				return err
 			}
 			ctx := cmd.Context()
 			client, err := dnsrecord.Connect(ctx, s, toolRun)
 			if err != nil {
 				return err
 			}
-			var wants []dnsrecord.Want
-			var waits []dnsrecord.Wait
-			var next string
-			switch {
-			case s.Stack != "":
-				r, err := stackDNSRecords(ctx, m, file, s.Stack)
-				if err != nil {
-					return err
-				}
-				wants, waits, next = r.Wants, r.Waits, r.Next
-			default:
-				address := s.Address
-				if s.IngressContext != "" {
-					var state ingressState
-					if err := state.readService(ctx, s.IngressContext); err != nil {
-						return err
-					}
-					if !state.loadBalancer || state.Address == "" {
-						return errors.New("ingress has no load balancer address; supply address for an independently reachable ingress")
-					}
-					if state.multipleAddresses {
-						return errors.New("ingress has multiple addresses; set address to the one this DNS record should use")
-					}
-					address = state.Address
-				}
-				w, err := s.AddressWant(address)
-				if err != nil {
-					return err
-				}
-				wants = []dnsrecord.Want{w}
+			r, err := dnsWants(ctx, m, file, s)
+			if err != nil {
+				return err
 			}
+			wants, waits, next := r.Wants, r.Waits, r.Next
 			var p dnsrecord.Plan
 			if action == "apply" {
 				p, err = client.Apply(ctx, s, wants, waits, approved)
@@ -118,19 +91,7 @@ func printDNSPlan(w io.Writer, p dnsrecord.Plan) {
 	scope, _ := json.Marshal(p.Spec)
 	fmt.Fprintf(w, "%s\n", scope)
 	for _, c := range p.Changes {
-		before := c.Before
-		if before == "" {
-			before = "(absent)"
-		}
-		ttl := fmt.Sprintf(" (TTL %d)", c.TTL)
-		if c.TTL == 0 {
-			ttl = ""
-		}
-		after := c.After
-		if c.AliasZone != "" {
-			after += " in hosted zone " + c.AliasZone
-		}
-		fmt.Fprintf(w, "%s %s %s: %s → %s%s\n", c.Action, c.Host, c.Type, before, after, ttl)
+		fmt.Fprintln(w, dnsChangeLine(c))
 		if c.Why != "" {
 			fmt.Fprintf(w, "  %s\n", c.Why)
 		}
@@ -138,4 +99,22 @@ func printDNSPlan(w io.Writer, p dnsrecord.Plan) {
 	for _, n := range p.Notes {
 		fmt.Fprintf(w, "not written: %s\n", n)
 	}
+}
+
+// dnsChangeLine is one record of a plan: what it does, its owner and type,
+// the value the provider holds and the one the entry wants.
+func dnsChangeLine(c dnsrecord.Change) string {
+	before := c.Before
+	if before == "" {
+		before = "(absent)"
+	}
+	ttl := fmt.Sprintf(" (TTL %d)", c.TTL)
+	if c.TTL == 0 {
+		ttl = ""
+	}
+	after := c.After
+	if c.AliasZone != "" {
+		after += " in hosted zone " + c.AliasZone
+	}
+	return fmt.Sprintf("%s %s %s: %s → %s%s", c.Action, c.Host, c.Type, before, after, ttl)
 }

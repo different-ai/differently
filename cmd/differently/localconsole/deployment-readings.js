@@ -9,8 +9,29 @@ export function monthlyEstimate(components) {
   return {value, detail};
 }
 
+// dnsStatus is a DNS entry's state as differently status says it: the
+// state's label, and the CLI's own sentence for it.
+export function dnsStatus(observation) {
+  const status = (label, detail, tone = "") => ({label, detail, tone});
+  if (!observation) return status("Checking…", "Reading the entry's records from its DNS provider, as differently cloud dns diff does.");
+  const text = observation.text ? observation.text[0].toUpperCase() + observation.text.slice(1) + "." : "";
+  switch (observation.state) {
+    case "matches": return status("Records match", text, "good");
+    case "differs": return status("Records differ", text, "warn");
+    case "waiting": return status("Waiting", text);
+  }
+  return status("Unknown", text || "The entry's records could not be read.");
+}
+
+// dnsRecordLine is one record as cloud dns diff prints it.
+export function dnsRecordLine(record) {
+  const after = record.after + (record.aliasZone ? " in hosted zone " + record.aliasZone : "");
+  return record.action + " " + record.host + " " + record.type + ": " + (record.before || "(absent)") + " → " + after;
+}
+
 export function componentStatus(component, observation) {
   const status = (label, detail, tone = "") => ({label, detail, tone});
+  if (component.dnsEntry) return dnsStatus(observation);
   if (component.clusterTarget) {
     if (!observation) return status("Checking…", "Checking the Kubernetes API for this target.");
     return observation.reachable

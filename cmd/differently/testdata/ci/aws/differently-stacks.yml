@@ -93,6 +93,26 @@ jobs:
           set -e
           cat "$RUNNER_TEMP/diff.txt"
           echo "code=$code" >> "$GITHUB_OUTPUT"
+      # The DNS entries of the target's stacks whose zone the diff identity
+      # reads with its own rights. A record that differs is reported, never
+      # written: cloud dns apply is a person's, with the review value.
+      - name: differently cloud dns diff
+        run: |
+          : > "$RUNNER_TEMP/dns.txt"
+          entries=(acme)
+          for entry in "${entries[@]}"; do
+            {
+              echo "dns entry $entry:"
+              if "$RUNNER_TEMP/differently" cloud dns diff "$entry" -f "$SETUP_FILE"; then
+                :
+              else
+                echo "not read (exit $?): the stack's diff above does not depend on it"
+              fi
+              echo
+            } >> "$RUNNER_TEMP/dns.txt" 2>&1
+          done
+          cat "$RUNNER_TEMP/dns.txt"
+      # DNS entry notes-io is not diffed here: Cloudflare is read with an API token, which the diff job would hold as a repository secret, and any pull request can read the job's secrets.
       - name: Post the diff on the pull request
         env:
           GH_TOKEN: ${{ github.token }}
@@ -124,6 +144,19 @@ jobs:
             fi
             echo
             echo '````'
+            if [[ -s "$RUNNER_TEMP/dns.txt" ]]; then
+              echo
+              echo "DNS entries, as \`differently cloud dns diff\` reads them now. A merge writes no record: a person runs \`cloud dns apply\` with the review value."
+              echo
+              echo '````text'
+              if (( $(wc -c < "$RUNNER_TEMP/dns.txt") <= 4000 )); then
+                cat "$RUNNER_TEMP/dns.txt"
+              else
+                head -c 4000 "$RUNNER_TEMP/dns.txt" | sed '$d'
+                echo "[... cut to fit a comment; the whole read is in this job's log ...]"
+              fi
+              echo '````'
+            fi
           } > "$body"
           id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
             --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | tail -n 1)

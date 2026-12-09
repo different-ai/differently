@@ -540,6 +540,16 @@ func orUnknown(t string) string {
 	return t
 }
 
+// DiffersError is a plan that read the provider and found a record the
+// entry does not write as it stands: a conflicting, managed or multi-value
+// record, or one with another value that replace does not name. The records
+// differ, and only a change to the entry or at the provider makes them
+// match. A plan's other errors leave the records unread.
+type DiffersError struct{ Err error }
+
+func (e *DiffersError) Error() string { return e.Err.Error() }
+func (e *DiffersError) Unwrap() error { return e.Err }
+
 // plan compares the wants with what the provider has, one owner at a time.
 func plan(ctx context.Context, s Spec, wants []Want, notes []string, read func(context.Context, Spec) ([]Record, error)) (Plan, error) {
 	p := Plan{Spec: s, Notes: notes}
@@ -563,7 +573,7 @@ func plan(ctx context.Context, s Spec, wants []Want, notes []string, read func(c
 		}
 		c, err := change(s, w, records)
 		if err != nil {
-			return p, err
+			return p, &DiffersError{err}
 		}
 		p.Changes = append(p.Changes, c)
 	}
@@ -572,13 +582,13 @@ func plan(ctx context.Context, s Spec, wants []Want, notes []string, read func(c
 	// every record already matches (the retry after the update).
 	for _, c := range p.Changes {
 		if c.Action == "update" && !slices.ContainsFunc(s.Replace, func(v string) bool { r, _ := normal(c.Type, v); return r == c.Before }) {
-			return p, fmt.Errorf("%s %s currently points to %s; add that value to replace to review an update", c.Host, c.Type, c.Before)
+			return p, &DiffersError{fmt.Errorf("%s %s currently points to %s; add that value to replace to review an update", c.Host, c.Type, c.Before)}
 		}
 	}
 	if !p.Matches() {
 		for _, v := range s.Replace {
 			if !slices.ContainsFunc(p.Changes, func(c Change) bool { r, _ := normal(c.Type, v); return c.previous != nil && r == c.Before }) {
-				return p, fmt.Errorf("replace names %s, and no record of this entry has it: expected an existing record to replace, found none", v)
+				return p, &DiffersError{fmt.Errorf("replace names %s, and no record of this entry has it: expected an existing record to replace, found none", v)}
 			}
 		}
 	}

@@ -286,6 +286,19 @@ test('deployment headline distinguishes a plan, unavailable readings and incompl
   assert.equal(componentStatus({clusterTarget:'west'}, {reachable:false}).label, 'Unverified');
 });
 
+test('a DNS entry says what differently status says of its records', async () => {
+  const {componentStatus, dnsRecordLine} = await import('../../cmd/differently/localconsole/deployment-readings.js');
+  const entry = {dnsEntry:'acme'};
+  assert.equal(componentStatus(entry).label, 'Checking…');
+  assert.deepEqual(componentStatus(entry, {state:'matches', text:'every record matches'}), {label:'Records match', detail:'Every record matches.', tone:'good'});
+  assert.equal(componentStatus(entry, {state:'differs', text:'1 of 2 records differ'}).tone, 'warn');
+  assert.equal(componentStatus(entry, {state:'waiting', text:'no record of the entry is known yet'}).label, 'Waiting');
+  // A provider the console cannot read is unknown, never a failure.
+  assert.deepEqual(componentStatus(entry, {state:'unknown', text:'the provider could not be read'}), {label:'Unknown', detail:'The provider could not be read.', tone:''});
+  assert.equal(dnsRecordLine({action:'create', host:'notes.acme.com', type:'A', after:'203.0.113.7'}), 'create notes.acme.com A: (absent) → 203.0.113.7');
+  assert.equal(dnsRecordLine({action:'update', host:'acme.com', type:'ALIAS', before:'old.elb.amazonaws.com', after:'new.elb.amazonaws.com', aliasZone:'Z2'}), 'update acme.com ALIAS: old.elb.amazonaws.com → new.elb.amazonaws.com in hosted zone Z2');
+});
+
 test('deployment help shares aggregate coverage for the selected setup', () => {
   const doc = {querySelector: () => ({dataset:{components:'4', priced:'3', filename:'private.yaml'}})};
   for (const screen of ['Summary']) {

@@ -47,9 +47,14 @@ func stackDNSRecords(ctx context.Context, m *manifest.Manifest, file, stack stri
 	if err != nil {
 		return stackRecords{}, err
 	}
+	return stackRecordsAt(ctx, p, at)
+}
+
+// stackRecordsAt asks a located stack's platform for its records.
+func stackRecordsAt(ctx context.Context, p stackPlatform, at stackPlace) (stackRecords, error) {
 	r, ok := p.(stackRecorder)
 	if !ok {
-		return stackRecords{}, fmt.Errorf("stack %s runs on %s, whose records cloud dns does not read; give each record as an address entry", stack, at.Platform.Title())
+		return stackRecords{}, fmt.Errorf("stack %s runs on %s, whose records cloud dns does not read; give each record as an address entry", at.Stack, at.Platform.Title())
 	}
 	return r.Records(ctx, at)
 }

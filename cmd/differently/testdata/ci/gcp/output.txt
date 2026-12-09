@@ -26,4 +26,8 @@ Rights for target data: the trust above grants none. Give each identity what its
   - dfy-ci-82d90a77-diff (diff): roles/viewer, and roles/storage.objectViewer on the target's state bucket, which roles/viewer does not read.
   Any pull request can sign in as the diff identity, so it is given no right to a secret value and none to write the state: the diff job plans with --no-state-lock. On a container service, diff compares everything but the stack's stored secrets and registry sign-in, which this identity may not read, and ends with a line naming the stacks whose secrets were not compared; the apply job compares them.
 
+DNS entries of target data's stacks. The diff job reads an entry's zone only with the rights above, and writes no record (not checked against a real account):
+  - data: the diff job runs differently cloud dns diff data and posts it under the diff. The diff identity reads the zone with roles/viewer on project acme-data, which reads managed zone acme (dns.managedZones.get, dns.resourceRecordSets.list).
+  - shared: not diffed on pull requests: its managed zone acme-io is in project acme-dns, and the diff identity of target data reads project acme-data. It would need roles/dns.reader on project acme-dns for dfy-ci-82d90a77-diff@acme-data.iam.gserviceaccount.com.
+
 Commit differently.yaml, .github/workflows/differently-stacks.yml and the kit, open a pull request, and its diff is posted on it.

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -39,6 +40,9 @@ type stackStatus struct {
 	// job could not read the feed.
 	Update        *healthUpdate `json:"update,omitempty"`
 	UpdateProblem string        `json:"updateProblem,omitempty"`
+	// DNS is each DNS entry that names the stack: whether its provider
+	// still holds every record, read as cloud dns diff reads it.
+	DNS []dnsEntryState `json:"dns,omitempty"`
 }
 
 func statusCmd() *cobra.Command {
@@ -60,8 +64,13 @@ For a stack with a version range the job also reads its signed feed, and
 status says when an update is ready. Status does not take the update.
 differently update does.
 
+For each DNS entry that names a stack, status reads the entry's provider as
+differently cloud dns diff does and says whether every record matches. A
+provider it cannot read, without its token or sign-in, is unknown, and never
+makes the stack fail.
+
 Status changes nothing. It exits 1 when a stack is not healthy or could not
-be read.
+be read, or when a DNS entry's records differ.
 
 ` + docsBase + `stacks/platforms/#health-rollback-and-status`,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -91,15 +100,26 @@ be read.
 			} else {
 				printStatuses(cmd.OutOrStdout(), out)
 			}
-			var bad []string
+			var bad, differ, problems []string
 			for _, s := range out {
 				if s.State != "healthy" && s.State != "none" {
 					bad = append(bad, s.Stack)
 				}
+				for _, d := range s.DNS {
+					if d.State == dnsDiffers {
+						differ = append(differ, d.Entry)
+					}
+				}
 			}
 			if len(bad) > 0 {
+				problems = append(problems, "not healthy, or not read: "+strings.Join(bad, ", "))
+			}
+			if len(differ) > 0 {
+				problems = append(problems, "DNS entries whose records differ: "+strings.Join(differ, ", "))
+			}
+			if len(problems) > 0 {
 				cmd.SilenceUsage = true
-				return fmt.Errorf("not healthy, or not read: %s", strings.Join(bad, ", "))
+				return errors.New(strings.Join(problems, "; "))
 			}
 			return nil
 		},
@@ -121,8 +141,49 @@ func readStatuses(ctx context.Context, m *manifest.Manifest, file string, only [
 }
 
 func readStatus(ctx context.Context, m *manifest.Manifest, file, name string, now time.Time) stackStatus {
-	s := stackStatus{Stack: name}
 	p, at, err := locateStack(ctx, m, file, name)
+	s := readStackHealth(ctx, m, name, p, at, err, now)
+	s.DNS = readStackDNS(ctx, m, name, func(ctx context.Context) (stackRecords, error) {
+		if err != nil {
+			return stackRecords{}, fmt.Errorf("the stack could not be located: %w", err)
+		}
+		return stackRecordsAt(ctx, p, at)
+	})
+	return s
+}
+
+// readStackDNS reads each DNS entry that names the stack, in the file's
+// order. The stack's records are read once, for all of them.
+func readStackDNS(ctx context.Context, m *manifest.Manifest, stack string, records func(context.Context) (stackRecords, error)) []dnsEntryState {
+	var read bool
+	var r stackRecords
+	var rerr error
+	once := func(ctx context.Context) (stackRecords, error) {
+		if !read {
+			read = true
+			r, rerr = records(ctx)
+		}
+		return r, rerr
+	}
+	var out []dnsEntryState
+	for _, name := range manifest.Names(m.DNS) {
+		if m.DNS[name].Stack != stack {
+			continue
+		}
+		s, err := dnsEntry(m, name)
+		if err != nil {
+			out = append(out, dnsEntryState{Entry: name, Stack: stack, Provider: s.Provider, Zone: s.Zone, State: dnsUnknown, Text: firstLine(err.Error())})
+			continue
+		}
+		out = append(out, readDNSState(ctx, name, s, once))
+	}
+	return out
+}
+
+// readStackHealth is a located stack's health: from the cluster on a cluster,
+// from the health job's record on a container service.
+func readStackHealth(ctx context.Context, m *manifest.Manifest, name string, p stackPlatform, at stackPlace, err error, now time.Time) stackStatus {
+	s := stackStatus{Stack: name}
 	if err != nil {
 		s.State, s.Text = "unknown", "could not be located: "+firstLine(err.Error())
 		return s
@@ -249,6 +310,19 @@ func printStatuses(w io.Writer, out []stackStatus) {
 		}
 		if s.UpdateProblem != "" {
 			fmt.Fprintf(w, "  %s\n", updateProblemWords(s.UpdateProblem))
+		}
+		for _, d := range s.DNS {
+			fmt.Fprintf(w, "  DNS entry %s (%s, zone %s): %s\n", d.Entry, d.Provider, d.Zone, d.Text)
+			for _, c := range d.Records {
+				if c.Action != "matches" {
+					fmt.Fprintf(w, "    %s\n", dnsChangeLine(c))
+				}
+			}
+			if d.State == dnsWaiting {
+				for _, n := range d.Notes {
+					fmt.Fprintf(w, "    not written: %s\n", n)
+				}
+			}
 		}
 	}
 }

@@ -45,6 +45,23 @@ written to a public zone, and no certificate issued through these records.
   OpenWork's description turns on Workbot's Ingress this way, checked
   against its chart at `3b12c56`. Its model gateway still has no Ingress in
   the chart.
+- **Whether a DNS entry's records still match.** `differently status` lists
+  each DNS entry that names a stack under that stack. It reads the entry as
+  `cloud dns diff` does, and says whether every record matches, differs,
+  waits for an address, or could not be read. It exits 1 when records
+  differ. A provider it cannot read, with no token or sign-in, is unknown,
+  and never a failure of the stack. The local console's component details
+  show each entry's records the same way, with the `cloud dns diff` and
+  `apply` commands to run, and write nothing. The diff job that
+  `differently setup ci github` writes runs `cloud dns diff` for each entry
+  whose zone its identity already reads: Route 53 with the target's
+  profile, Cloud DNS in the target's project, Azure DNS in its resource
+  group. It posts the result under the stack's diff. Cloudflare and Vercel
+  need a token any pull request could read, so they are left out, and the
+  command says what each left-out entry would need
+  ([see whether the records still match](docs/guides/dns.md#see-whether-the-records-still-match)).
+  Tested against a fake Route 53 and cluster. Not run against a real zone
+  or on GitHub.
 
 ### Changed
 
