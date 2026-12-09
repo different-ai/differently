@@ -24,9 +24,12 @@
   <b><a href="CONTRIBUTING.md">Contribute</a></b>
 </p>
 
-**Differently is the open-source infrastructure you control.** It does two
-jobs, and keeps the setup of both in one file you review before it is
-applied.
+Differently is open-source software for a team whose code must stay on
+infrastructure it controls, its own or a customer's. Such a team needs rules
+for where each agent's sandbox may run, and it builds each application's
+deployment again on every cloud. Differently does both from one file.
+`differently diff` shows what a change will do, and `differently apply`
+makes it.
 
 **Sandboxes.** Install Differently on infrastructure you already run, on any
 cloud, your own Kubernetes cluster or bare metal. Your developers and agents
