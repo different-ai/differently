@@ -59,12 +59,15 @@ in a real cloud account.
     log. A Secret the chart mounts as files, such as a need's certificate
     authority, is mounted by each service's own means. The stack's
     `registry` sign-in is kept in the same store, and `diff` says when it
-    is first written and when it changed, naming the registry alone.
+    is first written and when it changed, naming the registry alone. On
+    ECS it goes only to the containers whose image is on that registry.
   - **One reading on all three.** Limits alone size a container, a path
     with `pathType: Exact` is not a prefix, an emptyDir is shared by the
     pod's containers, and a note of the translation is printed with a
     change and is never one. A path other than `/` whose `pathType` is
-    neither `Prefix` nor `Exact` is refused. A CronJob's
+    neither `Prefix` nor `Exact` is refused. A container's `workingDir`
+    and an envFrom `prefix` are carried; Container Apps has no setting for
+    a working directory and refuses one. A CronJob's
     `concurrencyPolicy: Forbid` or `Replace` is noted, not kept: every
     container service starts a scheduled run while the last one runs.
     What a chart asks that a container service cannot keep is kept in
@@ -86,10 +89,14 @@ in a real cloud account.
 - **A target without a cluster.** A target gets a cluster only when
   something needs one: OpenSandbox, a stack that runs on the cluster, or a
   cluster it already has. Otherwise `differently cloud apply` gives it its
-  state bucket and a network, its own or one the file names, and no
-  cluster, and `cloud diff` says which a target gets and why, and for a
-  target that gets one, what to take out of the file to stay off it
-  (`offCluster` in `-o json`). Apply never removes a cluster. A target may name pieces it already has under
+  state bucket and a network, its own or one the file names, and no cluster,
+  and `cloud diff` says which a target gets and why, and for a target that
+  gets one, what to take out of the file to stay off it (`offCluster` in
+  `-o json`). Apply never removes a cluster. On Azure a target's own
+  network has the Container Apps subnet with a cluster or without, so a
+  stack with `runsOn: container-apps` can run beside a cluster; a cluster
+  made earlier gains the subnet at its next `differently cloud apply`, and
+  `cloud diff` says so. A target may name pieces it already has under
   `existing` (an ECS cluster, an HTTPS listener and its rule priorities, a
   Container Apps environment), which diff reads back before anything is
   created and Differently never changes
@@ -243,11 +250,14 @@ in a real cloud account.
   ([guide](docs/guides/infrastructure-file.md#an-existing-network)).
 - **Install an Azure target from a browser.** `differently cloud bootstrap`
   prints a Deploy to Azure link and one line of setup for a target.
-  Whoever approves it in the portal creates the target's state account, an
-  identity limited to its resource group, and a runner that checks the
-  Differently release by its SHA-256 and runs `differently cloud apply`
-  inside the subscription; the machine needs no cloud CLI, OpenTofu,
-  kubectl or Helm.
+  Whoever approves it in the portal creates the target's state account, a
+  runner that checks the Differently release by its SHA-256 and runs
+  `differently cloud apply` inside the subscription, and the runner's
+  identity. Its rights are in the target's resource group and on the state
+  account; in the subscription it may only register the resource providers
+  a target needs, Container Apps' (`Microsoft.App`) among them, with a
+  cluster or without. The machine needs no cloud CLI, OpenTofu, kubectl or
+  Helm.
   - A target without a cluster has its own template: the runner is a
     Container Apps job that applies the target and then its stacks, as an
     identity that may assign one role, Key Vault Secrets User, to service
@@ -292,8 +302,7 @@ in a real cloud account.
     idle to active all month. Free tiers are named and not subtracted.
   - Practice mode (`differently console --practice`) has a notes example
     to start a project from, and deploys it to a container service through
-    the same review and apply as a normal run: ECS on AWS and Cloud Run on
-    Google Cloud. On Azure it stops where the product stops.
+    the same review and apply as a normal run, on all three clouds.
   - The page says each fact once and keeps how a part is billed under
     details ([guide](docs/stacks/deploy.md#from-the-local-console)).
 
