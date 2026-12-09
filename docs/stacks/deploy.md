@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Status | Built: `differently diff` and `differently apply` deploy a stack from a chart that meets [the chart contract](chart-contract.md), with its database in a container in the cluster, one you already run, or one the cloud's own service runs (MySQL, PostgreSQL and Redis on AWS, Google Cloud and Azure), with a snapshot before each update. An application that starts sandboxes gets a project of its own on this installation and one key for it, and a chart may read more than one Secret. The stack may use an existing bucket, an in-cluster S3 gateway, or a managed bucket on AWS, Google Cloud or Azure, handed to the application as S3 credentials on every cloud; on Azure an S3 gateway Differently runs beside the stack serves the storage account's container. Removing a stack remains manual. [The list](#what-is-not-built). |
-| Checked on | On December 3, 2026, a kind 1.37 cluster and Helm 4.2.3 passed stack installation, updates, failed migration recovery, credential rotation and revocation, HTTP routing and self-signed TLS. The packaged RC.3 console deployed nginx and agreed with CLI diff before and after apply. A local registry served authenticated chart pulls. Provider schemas were validated offline. The [official OpenWork Den 0.18.75 release](../guides/openwork.md#deploy-den-with-the-product-cli) ran on kind, including migration and first-admin sign-in. Cloud database provisioning, backups, public DNS and publicly trusted certificates remain unverified. [Verification details](verification.md). |
+| Status | Built: `differently diff` and `differently apply` deploy a stack from a chart that meets [the chart contract](chart-contract.md), on a Kubernetes cluster or, with no cluster, on ECS on Fargate, Cloud Run or Azure Container Apps ([where a stack runs](platforms.md), [the short path with no cluster](without-a-cluster.md)), with its database in a container in the cluster, one you already run, or one the cloud's own service runs (MySQL, PostgreSQL and Redis on AWS, Google Cloud and Azure), with a snapshot before each update. An application that starts sandboxes gets a project of its own on this installation and one key for it, and a chart may read more than one Secret. The stack may use an existing bucket, an in-cluster S3 gateway, or a managed bucket on AWS, Google Cloud or Azure, handed to the application as S3 credentials on every cloud; on Azure an S3 gateway Differently runs beside the stack serves the storage account's container. Removing a stack remains manual. [The list](#what-is-not-built). |
+| Checked on | On December 3, 2026, a kind 1.37 cluster and Helm 4.2.3 passed stack installation, updates, failed migration recovery, credential rotation and revocation, HTTP routing and self-signed TLS. The packaged RC.3 console deployed nginx and agreed with CLI diff before and after apply. A local registry served authenticated chart pulls. Provider schemas were validated offline. The [official OpenWork Den 0.18.75 release](../guides/openwork.md#deploy-den-with-the-product-cli) ran on kind, including migration and first-admin sign-in. On 2026-12-04 OpenWork 0.18.76 ran on Google Cloud, on a GKE cluster `differently cloud apply` created, with Cloud SQL for MySQL and Memorystore for Valkey that `apply` created and Let's Encrypt certificates ([the run](verification.md#run-on-google-cloud-december-4-2026)). Nothing has run on AWS or Azure. ECS, Cloud Run, Container Apps, managed buckets, verified TLS to a managed database and the stack identity are tested against fakes of each cloud's tools only, and a snapshot before an update and public DNS remain unverified. [Verification details](verification.md). |
 
 A **stack** is an application that runs beside the sandboxes: its services,
 its database and its secrets. It arrives as a Helm chart. You add a few
@@ -45,9 +45,10 @@ applied with no Differently server at all: the server is read only when the
 file names something it keeps (a pool, the policy, a template, an
 organization) or a stack has a [`sandboxes` need](#sandboxes-for-the-application).
 
-You need `helm` and `kubectl` installed, and kubectl connected to the
-cluster. A database on a cloud also needs `tofu` or `terraform`, and that
-cloud's CLI signed in. `differently tools` says whether Helm is there and
+You need `helm` installed. For a stack on a cluster you also need
+`kubectl`, connected to the cluster. A database on a cloud, and a stack with
+no cluster, need `tofu` or `terraform` and that cloud's CLI signed in; a
+stack with no cluster needs no `kubectl`. `differently tools` says whether Helm is there and
 `differently tools install helm` shows how to install it.
 
 ## What apply does
@@ -238,7 +239,8 @@ you: taking the key out is the act.
 | `release` | The chart: `oci://…`, or a folder beside the setup file. |
 | `version` | The chart version, for an `oci://` chart, or a range such as `^1.4.0` ([automatic updates](updates.md)). A folder's version is its `Chart.yaml`'s. |
 | `updates` | Whether and when the stack updates itself within its range, and who runs the updater. See [automatic updates](updates.md). |
-| `target` | One of the file's `targets`: the stack runs on that target's cluster. |
+| `ci` | The repository, and the branch, whose GitHub Actions workflow deploys the stack; a stack has `ci` or `updates.auto`, never both. See [deploy stacks from GitHub Actions](ci.md#in-the-setup-file). |
+| `target` | One of the file's `targets`: the stack runs on that target's cluster or, when the target has none, on its cloud's container service ([where a stack runs](platforms.md#what-the-customer-writes)). |
 | `runsOn` | The [platform](platforms.md): `cluster`, `ecs`, `cloud-run` or `container-apps`, a container service of the target's own cloud. Left out, [the rules](platforms.md#what-the-customer-writes) choose it, and `diff` prints the choice and the rule as `runs on: cluster (rule 1: …)`. All four are turned on: on a target with no cluster the rules choose ECS on AWS ([on Amazon ECS](#on-amazon-ecs)), Cloud Run on Google Cloud ([on Cloud Run](#on-cloud-run)) and Container Apps on Azure ([on Azure Container Apps](#on-azure-container-apps)). |
 | `storage.backupDays` | Off a cluster, how many days the daily backups of each claim's share are kept: 0 to 90, 7 when left out, 0 for none. On ECS the share is EFS, backed up by AWS Backup ([on Amazon ECS](#on-amazon-ecs)); on Cloud Run it is Filestore, backed up by Backup and DR ([on Cloud Run](#on-cloud-run)); on Container Apps it is an Azure file share, backed up by Azure Backup ([on Azure Container Apps](#on-azure-container-apps)). Refused on a cluster, where the volume is the chart's own claim. |
 | `context` | A kubectl context to use instead of a target, for a cluster Differently did not create. Give one or the other: with both, the chart and a managed need could land on different clusters. |
@@ -459,8 +461,8 @@ need, and attached rather than federated: the task role on ECS, the service
 account Cloud Run runs the services as, a user-assigned managed identity on
 Container Apps ([the stack identity](platforms.md#the-stack-identity)).
 `diff` says so, with the right whoever deploys the stack needs on it.
-ECS names it as every task's role and Container Apps attaches it to every
-app and job; Cloud Run is not built yet.
+ECS names it as every task's role, Cloud Run runs every service and job as
+it, and Container Apps attaches it to every app and job.
 
 **On AWS** the managed bucket is private (public access blocked, ACLs
 disabled), encrypted at rest with S3 managed keys, and refuses a request
@@ -940,7 +942,8 @@ to set; giving one under `values` is refused.
 
 A stack on an Azure target can run on
 [Azure Container Apps](platforms.md) instead of a cluster. The chart and
-its description stay the same:
+its description stay the same. [Deploy with no cluster](without-a-cluster.md#on-azure-container-apps)
+is the short path; this section has the rest:
 
 ```yaml
 targets:
@@ -1242,6 +1245,8 @@ A stack on a Google Cloud target runs on Cloud Run when it says
 choose it. The chart is the same one a cluster runs: Differently renders it
 with the stack's values and translates what it renders
 (`internal/platform/cloudrun`).
+[Deploy with no cluster](without-a-cluster.md#on-google-cloud-cloud-run) is
+the short path; this section has the rest.
 
 ```yaml
 targets:
@@ -1311,7 +1316,7 @@ it served before the last update; the jobs keep the new version until the
 next apply. Removing the stack destroys what it made on Cloud Run and leaves
 its secrets and its backup vault, as a cluster keeps a stack's Secrets.
 
-Not built on Cloud Run yet:
+What Cloud Run does not take:
 
 - `egress` keeps a stack on a cluster; with `runsOn: cloud-run` it is
   refused. `updates.auto` with the default `runner: cluster` is refused on
@@ -1342,7 +1347,8 @@ one.
 > design and what building it settled.
 
 A stack on an AWS target can run on ECS on Fargate instead of a cluster,
-from the same chart:
+from the same chart. [Deploy with no cluster](without-a-cluster.md#on-aws-ecs-on-fargate)
+is the short path; this section has the rest:
 
 ```yaml
 targets:
@@ -1450,11 +1456,12 @@ A helm test hook is not one of them: only `helm test` runs it, on a cluster.
 | A second stack with a managed MySQL in one Azure resource group, on a cluster Differently did not create | The zone comes from a cluster `differently cloud apply` created. On another cluster each stack creates the private DNS zone itself, and a resource group holds one, so the second `apply` fails at the zone. |
 | A managed bucket on Azure from a bootstrap's runner | Refused: the runner may assign only Key Vault Secrets User, and the bucket gives the stack identity Storage Blob Data Contributor. Apply it as a person. |
 | A managed bucket created on a real account | The AWS, Google Cloud and Azure recipes are tested against fakes and their files pass `validate`; none has created a bucket. Azure's S3 gateway runs against Azurite, and its sign-in as the stack identity has not run on Azure. |
-| The stack identity without a cluster | Made for a stack on ECS, Cloud Run or Container Apps, with the platform's trust and its output, and tested against fakes. ECS names it as every task definition's task role, Cloud Run as every service's and job's service account, and Container Apps attaches it to every app and job. |
+| The stack identity without a cluster, in a real account | Built: made for a stack on ECS, Cloud Run or Container Apps, with the platform's trust and its output. ECS names it as every task definition's task role, Cloud Run as every service's and job's service account, and Container Apps attaches it to every app and job. Tested against fakes; nothing has run on a cloud. |
 | Installing a runtime for an application's sandboxes | A stack with a `sandboxes` need on an installation with no pool is refused, with the command to run. |
 | Templates declared by the chart | The description cannot say which templates the application uses, their images or where each was verified to run. The person installing names one existing template. |
 | Rotating an application's key on a schedule | The key has no expiry. Revoke it on the server and apply: a new one is made. |
 | A snapshot of a database you run or a container | None is taken. |
+| A stack on ECS in a real account | Built and tested against a fake AWS CLI and OpenTofu; its files pass `validate` with OpenTofu and Terraform. Nothing has run on AWS. |
 | A stack on Cloud Run in a real project | Built and tested against a fake `gcloud` and OpenTofu; its files pass `validate` with OpenTofu and Terraform. Nothing has run on Google Cloud. |
 | A stack on Container Apps on a real subscription | Built and tested against a fake `az` and `tofu` with the real Helm; its files pass `validate`. Nothing has run on Azure. |
 | Removing a stack on Cloud Run or Container Apps from a command, or rolling one back outside an update | The platform can do both, but only an update that does not stay healthy calls the rollback: taking a stack out of the file removes nothing. |
@@ -1468,7 +1475,7 @@ A helm test hook is not one of them: only `helm test` runs it, on a cluster.
 | External Secrets Operator instead of a Secret written by `apply` | Not offered. |
 | `differently diff --offline` | Checks the entry's shape only. |
 | In the local console's application editor | Removing a stack, `values`, `files`, `namespace`, `ingress` and a kubectl `context` are edited in the file. The page shows no status of a deployed stack beyond what Review prints, and its Apply runs one stack, not the whole file. |
-| An Azure MySQL server in a subnet delegated to `Microsoft.DBforMySQL/flexibleServers` | The recipe renders one, with a private DNS zone of its own, when the target's network gives the subnet; no target field names it yet. It comes with targets without a cluster. Until then the server has a private endpoint. |
+| An Azure MySQL server in a delegated subnet, on a real subscription | Built: when the target names `network.mysqlSubnet`, a subnet delegated to `Microsoft.DBforMySQL/flexibleServers`, the server goes in it, with a private DNS zone of its own; without it the server has a private endpoint ([an existing network](../guides/infrastructure-file.md#an-existing-network)). Tested against fakes; not run on Azure. |
 | Deleting a managed database or cache | Never done. A managed need that leaves the file blocks the stack until you put it back or delete it yourself, after lifting its protection against deletion. The note that it exists is kept on the machine that ran `apply`; from another machine, a need removed from the file is not noticed. |
 
 ## How it was checked

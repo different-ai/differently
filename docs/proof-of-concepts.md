@@ -26,7 +26,7 @@ Kubernetes distribution and CNI.
 | 9 | VM networking under real CNIs | Isolation rules untested; DNS undefined | Network isolation claims | ⛔ obsolete, see 12 and E19 |
 | 10 | Control-plane throughput on Postgres | Unknown scheduling limits | Capacity guidance | 📋 |
 | 11 | Fast Sandbox through the adapter | MicroVM isolation through Differently is unverified | Any microVM claim; `snapshots.memory` on OpenSandbox pools | 🟡 partial: ran on Azure under nested KVM (one KVM node); isolation probes not run |
-| 12 | OpenSandbox Kubernetes runtime | The Kubernetes runtime and in-cluster networking are unverified | Kubernetes deploy guidance | 🟡 partial: ran on single-node k3s on Azure; managed cluster and node drain not run |
+| 12 | OpenSandbox Kubernetes runtime | The Kubernetes runtime and in-cluster networking are unverified | Kubernetes deploy guidance | 🟡 partial: ran on single-node k3s on Azure; on GKE the chart was installed and one sandbox started, once, on 2026-12-04, without the end-to-end suite; EKS, AKS and a node drain not run |
 | 13 | OpenSandbox outage and recovery | Unknown behaviour when the OpenSandbox server is down, restarted or upgraded | Upgrade procedure, Scenario J and K claims | 📋 |
 
 ---

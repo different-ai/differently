@@ -2,13 +2,13 @@
 
 | | |
 |---|---|
-| Status | **A design; its foundation is built, and ECS, Cloud Run and Container Apps are built and turned on.** Written on 2026-12-07 to settle how an application deployed from its chart runs without Kubernetes. Built: `runsOn` and the rules, `runs on:` in `diff`, where a chart can run in `chart check`, the container services in `discover`, and the platform every stack's diff, apply and update now go through, with the cluster, ECS, Cloud Run and Container Apps turned on. ECS on Fargate is tested against fakes and has not run on an AWS account ([what ECS settled](#settled-by-ecs)); Cloud Run is tested against fakes and has not run on Google Cloud ([Cloud Run](deploy.md#on-cloud-run)); Container Apps is tested against fakes and has not run on Azure ([what Container Apps settled](#settled-by-container-apps)). A stack runs on ECS when its target is on AWS and has no cluster, on Cloud Run when its target is on Google Cloud and has no cluster, on Container Apps when its target is on Azure and has no cluster, or where its `runsOn` says; every other stack runs on a cluster. [The status table](#status) is kept current as the rest merges; [what the foundation settled](#settled-by-the-foundation) records where it differs from what follows. |
-| Checked on | Nothing on a cloud. The Terraform ECS, Cloud Run and Container Apps write passes `validate` with OpenTofu and Terraform; their rollouts ran against fake AWS, Google Cloud and Azure CLIs and a fake OpenTofu. The translations below come from each cloud's documentation and from OpenWork's own modules for ECS, Cloud Run and Container Apps (its `dev` branch, read on 2026-12-07). |
+| Status | **Built: a stack runs on its target's Kubernetes cluster, on Amazon ECS on AWS Fargate, on Google Cloud Run or on Azure Container Apps.** Built: `runsOn` and the rules, `runs on:` in `diff`, where a chart can run in `chart check`, the container services in `discover`, and the one platform interface every stack's diff, apply and update go through. A stack runs on a container service when its target has no cluster, or where its `runsOn` says: ECS on AWS ([what ECS settled](#settled-by-ecs)), Cloud Run on Google Cloud ([Cloud Run](deploy.md#on-cloud-run)), Container Apps on Azure ([what Container Apps settled](#settled-by-container-apps)). Every other stack runs on a cluster. This page was written on 2026-12-07 as the design, and still says why each choice was made: [the status table](#status) says what is built and how each piece was checked, and the "Settled by" sections record where the build differs from the design. To deploy, start with [deploy with no cluster](without-a-cluster.md). |
+| Checked on | No container service has run in a real cloud account. ECS, Cloud Run and Container Apps are tested against fakes of `aws`, `gcloud`, `az` and OpenTofu, with the real Helm, and the Terraform they write passes `validate` with OpenTofu and Terraform. On a cluster, one stack (OpenWork 0.18.76) ran on Google Cloud on 2026-12-04 ([the run](verification.md#run-on-google-cloud-december-4-2026)); nothing has run on AWS or Azure. The translations below come from each cloud's documentation and from OpenWork's own modules for ECS, Cloud Run and Container Apps (its `dev` branch, read on 2026-12-07). |
 
-Until now a stack ran on a Kubernetes cluster, and only there. That made
+A stack used to run on a Kubernetes cluster, and only there. That made
 one chart the whole description of an application, but it also meant a
-customer who would not run Kubernetes could not use stacks at all. This
-page changes that. A stack can run on any of four **platforms**:
+customer who would not run Kubernetes could not use stacks at all. A stack
+now runs on any of four **platforms**:
 
 | Platform | `runsOn` | Cloud |
 |---|---|---|
@@ -96,8 +96,8 @@ which do not move.
 
 `differently discover` says, for each signed-in account, which of the
 container services it may use: the API is on, and the identity may call
-it. Whether it may create what the recipe creates is checked by each
-platform's pull request, with its recipe.
+it. Nothing checks ahead whether it may create what a platform's recipe
+creates: the first `apply` finds out from the cloud.
 
 ## What a chart may contain
 
@@ -242,12 +242,12 @@ The stack's Secret and each part's Secret keep their keys. Where they live:
 | Container Apps | One Key Vault secret per key, in a vault of the stack's own | A Key Vault reference on the app, read with the stack identity, as a variable |
 
 A value reaches the store without passing through Terraform state or a
-command's arguments: through the cloud's CLI on its standard input, or
-through a write-only Terraform argument, which is how OpenWork's modules
-write theirs. Each platform's pull request says which it uses. Container
-Apps writes each value with `az keyvault secret set --file`, from a file
-only the user running `apply` can read, removed at once: the Azure CLI
-reads no value from its standard input.
+command's arguments. Each platform writes it with its cloud's CLI, from a
+file only the user running `apply` can read, removed at once: `aws
+secretsmanager put-secret-value --secret-string file://…` on ECS, `gcloud
+secrets versions add --data-file` on Cloud Run and `az keyvault secret set
+--file` on Container Apps. OpenWork's modules reach the same end with a
+write-only Terraform argument.
 Generated values, such as a database password, are made by Differently and
 written to the store, as they are written to a Kubernetes Secret today.
 A generated value that is lost is reported, never quietly made again.
@@ -404,7 +404,7 @@ rendered chart to the manifest built for linux and the architecture the
 platform's tasks run on, amd64 unless the platform says arm64, and refuses
 an image without one ([images by digest](deploy.md#images-by-digest)). A
 container service deploys that digest, never the tag, with no `latest`
-fallback. For a platform's pull request:
+fallback. What a platform's code is given:
 
 - `stackPlace.Arch`, set by `Locate`, is `arm64` for tasks on ARM, empty for
   amd64.
@@ -536,8 +536,10 @@ no health job, unless `DIFFERENTLY_UPDATER_IMAGE` names one by digest. An
 image named by tag alone is refused.
 
 Only a plain `differently apply` plans the job, from all of a target's
-stacks: `apply --from`, which deploys one stack from a
-[rendered folder](render.md), plans none and leaves the job as it was.
+stacks. `apply --stack`, which the
+[workflow for GitHub Actions](ci.md#what-the-workflow-does) runs, and
+`apply --from`, which deploys one stack from a
+[rendered folder](render.md), plan none and leave the job as it was.
 
 Not built yet:
 
@@ -710,12 +712,12 @@ above:
   is refused there, with the two ways on (`updates.runner: external`, or
   `runsOn: cluster`), and is never given a cluster it did not ask for
   ([updates](#updates)). The rules read a chart only when
-  the target's container service is built: on Google Cloud, now that Cloud
-  Run is.
-- **A `runsOn` that names a platform not built yet is refused by `diff` and
-  `apply`, not by the loader.** The loader checks the name and that a
-  container service is the target's cloud's, at the file and line; a later
-  build that has the platform takes the same file.
+  the target's container service is built, and all three are.
+- **A `runsOn` is checked twice.** The loader checks the name and that a
+  container service is the target's cloud's, at the file and line. `diff`
+  and `apply` refuse one that names a platform the build does not have,
+  which no longer happens: all four are built, and the refusal stays for a
+  platform added later.
 - **Cloud Run's rewrite** also takes `scheme://NAME` with no port. A value
   that is only a Service's name counts as a mention it cannot rewrite, as
   does `NAME:PORT` without a scheme.
@@ -740,13 +742,14 @@ above:
   Deployments, or shares its Deployment with a second one keeps the chart
   on a cluster, named. Its `behavior` is noted on each container service
   and not carried over. A ReadWriteOnce claim's Deployment counts at its
-  autoscaler's maximum. Each platform maps it in its own pull request.
+  autoscaler's maximum. Each platform maps it to its own scaling rule
+  ([what a chart may contain](#what-a-chart-may-contain)).
 - **`discover`** checks that the API is on and the account may call it,
   with read-only calls (`gcloud services list` and `gcloud run services
   list`, `aws ecs list-clusters`, `az provider show` and a GET of the
   subscription's Container Apps environments). Whether the account may
-  create what a recipe creates is left to each platform's pull request,
-  because the recipe defines what that is.
+  create what a recipe creates is not checked ahead: the first `apply`
+  finds out from the cloud.
 - **Diff has a half every platform shares.** The needs, the Cloudflare
   and Vercel functions, the chart values, the record of generated keys,
   the `rotate: never` refusals, the connections that can be read, which
@@ -983,11 +986,10 @@ Building ECS on Fargate (`internal/platform/ecs` for the Terraform,
   schedules, load balancer, roles and Service Connect namespace go. The
   base, the needs, the cluster, and anything the target names stay, and
   the record is forgotten.
-- **Not yet**: a certificate authority file mounted from the stack's
-  secret (an init container that writes it into a task volume), DNS
-  validation records made through the stack's Cloudflare need, and the
-  updater as a scheduled task. A stack that needs one of them stays on a
-  cluster.
+- **Not built**: DNS validation records made through the stack's
+  Cloudflare need, so `apply` prints each record and waits for ACM to
+  issue the certificate; and the updater as a scheduled task
+  ([updates](#updates)).
 - **Turned on after targets without a cluster.** Rule 4 chooses ECS only
   for an AWS target that has no cluster: rule 3 keeps the stacks of a
   target that has one on it, and a cluster that cannot be read counts as
@@ -1006,9 +1008,8 @@ Building the Container Apps platform settled these:
   logs in a Log Analytics workspace) in the target network's Container Apps
   subnet, in a state of its own in the target's bucket
   (`shared/container-apps-environment.tfstate`). A target that names its
-  own environment (`existing.containerAppsEnvironment`, from the targets
-  pull request) has its environment read back first, with `az containerapp
-  env show`: it must have succeeded, be in the target's region and have
+  own environment (`existing.containerAppsEnvironment`) has its
+  environment read back first, with `az containerapp env show`: it must have succeeded, be in the target's region and have
   the Consumption profile. Differently adds the stacks' apps to it and
   never changes it: its Terraform reads it with a data source. Removing a
   stack never touches either.
@@ -1136,22 +1137,22 @@ Building the Container Apps platform settled these:
 | Piece | Pull request | State |
 |---|---|---|
 | This design, and the reversal of "Kubernetes only" | This page | Written |
-| The platform interface, the chart's portable form, `runsOn`, `chart check` per platform, `discover` | Foundation | Built: the cluster is the only platform; a fake one stands in for the container services in tests and practice mode. Checked in the tests, with the real Helm and fake clusters and clouds, and with `make stacks-check` on kind on 2026-12-07, where diff and apply ran through the cluster platform |
+| The platform interface, the chart's portable form, `runsOn`, `chart check` per platform, `discover` | Foundation | Built: the cluster and the three container services sit behind one interface; a fake container service stands in for them in tests and practice mode. Checked in the tests, with the real Helm and fake clusters and clouds, and with `make stacks-check` on kind on 2026-12-07, where diff and apply ran through the cluster platform |
 | A target without a cluster: rule 3 sees a cluster, `cloud apply` gives the network alone and never removes a cluster, the network's fields per placement, existing pieces | Targets without a cluster | Built. Checked in the tests with fake cloud CLIs, a fake Terraform tool and fake container services; not run on any cloud |
 | ECS on Fargate | ECS | Built and turned on: rule 4 chooses it for an AWS target with no cluster, and `runsOn: ecs` moves a stack there. Checked with goldens that pass `validate` with OpenTofu and Terraform, and with a fake AWS CLI and OpenTofu for the rollout order, a failed migration, the secret, the circuit breaker, autoscaling, the backup, health, rollback and remove ([what ECS settled](#settled-by-ecs)). Not run on any AWS account |
 | Cloud Run | Cloud Run | Built: `runsOn: cloud-run`, and rule 4 on a Google Cloud target with no cluster ([how-to](deploy.md#on-cloud-run)). Checked with golden recipes that `make infra-validate` validates with OpenTofu and Terraform, and with a fake `gcloud` and OpenTofu. Not run on Google Cloud. Images run by digest; a Secret's named keys mount as files; every service and job runs as the stack identity |
 | Container Apps | Container Apps | Built and turned on: rule 4 chooses it for an Azure target with no cluster, and `runsOn: container-apps` moves a stack there. Built against fakes: the platform, its recipe and its environment, on Differently's environment or one the target names, and a host's paths to several apps through a route configuration; checked with a fake `az` and `tofu`, the real Helm, and `validate` with OpenTofu and Terraform ([settled](#settled-by-container-apps)). Not run on Azure |
-| Needs on a container service's network, trials on managed tiers | Target network | Built: the needs join the target's recorded network with a cluster or without, ECS's tasks get the stack's own security group, an Azure MySQL server takes the delegated subnet, a trial on a container service is managed at the smallest tier and `provider: container` is refused there, and the sandboxes need names its pools. Checked in the tests with fake cloud CLIs, a fake Terraform tool and fake container services, and the needs' files with `validate`; no platform attaches the security group yet, and nothing ran on a cloud |
+| Needs on a container service's network, trials on managed tiers | Target network | Built: the needs join the target's recorded network with a cluster or without, ECS's tasks get the stack's own security group, an Azure MySQL server takes the delegated subnet, a trial on a container service is managed at the smallest tier and `provider: container` is refused there, and the sandboxes need names its pools. Checked in the tests with fake cloud CLIs, a fake Terraform tool and fake container services, and the needs' files with `validate`; ECS attaches the stack's security group and its needs' to every task ([settled by ECS](#settled-by-ecs)). Nothing ran on a cloud |
 | A bucket on Google Cloud, S3 credentials on every cloud, one stack identity | Buckets | Built against fakes, on a cluster: a Cloud Storage bucket granted to the stack identity, reached over S3 with its HMAC key, as Amazon S3 is with an IAM user's key; the stack identity is federated to the application's service account on EKS and GKE ([a bucket](deploy.md#a-bucket)) |
-| The stack identity on a container service: made for every stack, with the platform's trust and the output `stack_identity` | Identity | Built against fakes, and its files pass `validate` with OpenTofu and Terraform; ECS and Container Apps attach it, Cloud Run not yet ([the stack identity](#the-stack-identity)) |
+| The stack identity on a container service: made for every stack, with the platform's trust and the output `stack_identity` | Identity | Built against fakes, and its files pass `validate` with OpenTofu and Terraform; ECS, Cloud Run and Container Apps each run the stack as it ([the stack identity](#the-stack-identity)) |
 | A bucket on Azure: a storage account and a container behind Versity Gateway | Buckets on Azure | Built on a cluster, against fakes: a storage account that takes no key, behind a private endpoint, with Storage Blob Data Contributor on its container for the stack identity, which the gateway's Kubernetes service account takes; the gateway runs as a Deployment ([a bucket](deploy.md#a-bucket)). Its files pass `validate`, and the gateway runs against Azurite (`make bucket-gateway-check`); not run on a real account. On Container Apps the gateway is one more app of the stack, or a chart that lists `azure-blob` is given the account itself, as it is on AKS when every pod of the chart runs as its service account with Entra Workload ID's label; tested against fakes |
-| Verified TLS to every managed database and cache, and their protection against deletion | Managed databases | Built for every platform's needs: strict TLS and the certificate authority file, protection on by default in small and production, an Azure MySQL server in a delegated subnet. The file reaches the application on a cluster, on ECS through a task volume written before the containers start, and on Container Apps as a secret volume; on Cloud Run it waits for that platform ([certificate authority files](#certificate-authority-files)). Checked with fakes, goldens and `validate`; not run on a real account |
+| Verified TLS to every managed database and cache, and their protection against deletion | Managed databases | Built for every platform's needs: strict TLS and the certificate authority file, protection on by default in small and production, an Azure MySQL server in a delegated subnet. The file reaches the application on a cluster, on ECS through a task volume written before the containers start, on Cloud Run as a secret volume for each named key, and on Container Apps as a secret volume ([certificate authority files](#certificate-authority-files)). Checked with fakes, goldens and `validate`; not run on a real account |
 | The console: where a project runs, estimates, health, practice mode | Console | Partly built: the project page and the application editor say where a stack runs and why, in the rules' words; on ECS they plan its needs as ECS does, say the IAM role every task runs as, and name the ECS cluster and load balancer the target gives (`existing`). Checked in the tests with the real Helm, a fake AWS CLI and fake container services, and in practice mode with `runsOn: ecs` written in the file. On Container Apps the same lines use its words, the managed identity every app and job carries and the environment the target gives, checked in a unit test only. The project page's plan cards and costs describe it where it runs: on ECS the Fargate service, the load balancer (its own, or rules on the target's listener) and the managed needs, with no cluster or nodes unless the installation runs OpenSandbox, which keeps a cluster for the sandboxes alone. The managed needs, the Fargate tasks (from the chart rendered with Helm), a load balancer of the stack's own and a NAT gateway Differently creates are priced; CloudWatch Logs is billed by use and left out. On Container Apps the cards are the container apps in the environment apply creates or the target names, the environment's ingress for a public address, and the gateway app that serves a managed bucket over S3 when the chart does not speak Azure Blob; the details name the stack's Key Vault, and what the apps use, the Log Analytics workspace and Key Vault are named as unpriced. Checked in the tests and in practice mode with `runsOn: container-apps` written in the file. On ECS the status, Deployments, Health and the lock on where it runs come from the release record apply keeps beside the stack's state and each service's running tasks, read with the `aws` CLI; on Container Apps from the record apply keeps there and each app's serving revision, read with `az`; on Cloud Run from the stack's services and their revisions' versions, read with `gcloud`. Checked in the tests with fake AWS, Azure and Google Cloud CLIs. On Cloud Run the cards are the Cloud Run services and the external Application Load Balancer; the services are priced at the instance-based rates from the chart rendered with Helm (each service's fewest instances, all month, the free tier named and not subtracted) and the load balancer by its forwarding rules, checked in the tests with the real Helm. Not built: pricing Container Apps' own charges; the services' logs, CPU and memory, which are in CloudWatch, Azure Monitor and Cloud Monitoring. Practice mode renders no chart, so its check never fits a container service and rule 4 never chooses one there |
-| Images resolved to a digest for the platform's architecture, and downtime shown before apply | Safe updates | Built for every platform: the cluster shows the digests and still pulls by tag; each container service deploys `w.pinnedImage` and reports its own downtime when it is built. Tested against a fake registry and the fake platform |
+| Images resolved to a digest for the platform's architecture, and downtime shown before apply | Safe updates | Built for every platform: the cluster shows the digests and still pulls by tag; each container service deploys the digest and reports its own downtime. Tested against a fake registry and the fake platform |
 | A health job per target on a container service, read by `differently status` and the console | Health job | Built against fakes: an EventBridge Scheduler task on ECS, a Cloud Run job with Cloud Scheduler, a Container Apps job with a schedule trigger, each writing every stack's health to the target's state bucket, and for a stack with a version range the update its signed feed has ready, after checking the signature, with declared rights that stop it when they grow ([the health job](#the-health-job)). Checked with goldens that `make infra-validate` validates and with fake AWS, Google Cloud and Azure CLIs; not run on any cloud. Not built: removing it, and making it from a bootstrap's runner |
 | Updates of a stack on a container service by a person or an external runner, with the record beside its state | Updates on container services | Built against fakes: `differently update` and `update --due` with `runner: external` take a stack on a container service through its platform's rollout, watch and rollback, and keep the record in the target's state bucket ([updates](#updates)). Checked with the fake container service and a fake state bucket; not run on any cloud. A version range no longer holds a stack on a cluster; `updates.auto` with the default runner is refused there, never given a cluster |
 | The updater as the platform's scheduled job | Updater | Not built |
-| A run on a real account | Verification | Not run on any cloud |
+| A run on a real account | Verification | No container service has run on any cloud. On a cluster, one stack ran on Google Cloud on 2026-12-04 ([the run](verification.md#run-on-google-cloud-december-4-2026)); nothing has run on AWS or Azure |
 
 ## Sources
 

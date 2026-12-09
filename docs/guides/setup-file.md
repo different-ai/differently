@@ -192,6 +192,7 @@ on one page:
 | `ingress` | On a cluster, its own ingress class and certificate issuer when they are not Differently's | [How the application is reached](../stacks/deploy.md#how-the-application-is-reached) |
 | `egress` | Outbound rules for the application's pods. Only a cluster keeps them, so a stack with `egress` runs on one | [Control outbound traffic](../stacks/deploy.md#control-outbound-traffic-from-application-pods) |
 | `updates` | Whether and when the stack updates itself within its range, and who runs the updater. With no cluster the runner is `external`, a schedule of yours: the default, the updater in a cluster, is refused there | [Automatic updates](../stacks/updates.md), [with no cluster](../stacks/platforms.md#updates) |
+| `ci` | The repository whose GitHub Actions workflow deploys the stack: `github` (one `OWNER/NAME`) and `branch` (one branch, `main` when left out), with no wildcard. `differently setup ci github` writes it. A stack has `ci` or `updates.auto`, never both | [Deploy stacks from GitHub Actions](../stacks/ci.md#in-the-setup-file) |
 
 Two things people look for here are the chart's to say, not the file's:
 

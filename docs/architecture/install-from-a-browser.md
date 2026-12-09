@@ -173,7 +173,7 @@ rendered EKS configuration, the permissions boundary, which a laptop's
 ## A target without a cluster
 
 [Where a stack runs](../stacks/platforms.md) lets a target have no cluster.
-Its stacks run on ECS with Fargate, Cloud Run or Container Apps. On such a
+Its stacks run on ECS on Fargate, Cloud Run or Container Apps. On such a
 target, `cloud apply` makes only two things:
 - the state bucket;
 - a network, unless the target names its own.
@@ -190,10 +190,12 @@ and the state stay as they are. Three things differ. Azure's is built
   run. So after `cloud apply`, the runner runs `differently apply` for that
   target's stacks, which the setup carries as well. A setup carries a
   stack only when everything it needs is in its entry: a chart at an
-  `oci://` address with a version, needs that Differently creates, and no
-  files, secrets, registry credentials, updates or egress rules, which the
-  runner in the cloud could not read. `differently cloud bootstrap` refuses
-  any other stack before it writes a link.
+  `oci://` address with a version, exact or a range, needs that
+  Differently creates, and no files, secrets, registry credentials or
+  egress rules, which the runner in the cloud could not read or keep, and
+  no updater in a cluster (`updates.auto` with the default runner), which a
+  target without a cluster has no place for. `differently cloud bootstrap`
+  refuses any other stack before it writes a link.
 - **The runner is a separate identity with the platform's rights.** It is
   still limited to the installation, and on Azure to the target's resource
   group. It is a deploy-time identity, apart from the identity each stack

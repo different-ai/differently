@@ -784,12 +784,14 @@ keeps the job's log. The deployment script checks the approval, starts the
 job and waits; the job runs `differently cloud apply` for the target's
 network and state, then `differently apply` for its stacks. A stack is
 carried only when the runner needs nothing beside its entry: an `oci://`
-chart with a version, and no files, secrets, registry credentials, updates
-or egress rules; and the target's `network`, when it names one, must be in
-the target's resource group, where the runner's rights end. This build
-gives every target a cluster, so the command
-makes the cluster's link until
-[targets without a cluster](../stacks/platforms.md) land
+chart with a version, exact or a range, and no files, secrets, registry
+credentials or egress rules, and no updater in a cluster (`updates.auto`
+with the default runner); and the target's `network`, when it names one,
+must be in
+the target's resource group, where the runner's rights end. The command
+decides as `cloud apply` does: a target gets the cluster's link when
+[a rule](../stacks/platforms.md#what-the-customer-writes) gives it a
+cluster or it has one already, and this link otherwise
 ([design](../architecture/install-from-a-browser.md#a-target-without-a-cluster)).
 
 The state is the same object `cloud apply` writes, so a machine with rights

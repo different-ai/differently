@@ -21,6 +21,12 @@ registry, the state of each configuration) and changes nothing. The same
 stack renders the same bytes, sorted and without dates, so the folder can
 be committed and the next render read as a diff.
 
+To have each pull request show `differently diff` and each merge apply it,
+see [deploy stacks from GitHub Actions](ci.md). That workflow posts the diff
+and neither writes nor checks a committed render. In a GitHub Actions run,
+`apply --from` takes a folder only for a stack whose `ci` names the
+repository.
+
 ## What is in the folder
 
 | Path | What it is |

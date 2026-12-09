@@ -13,7 +13,10 @@ documented.** Differently's chart has been installed on real clusters against
 a live OpenSandbox server: single-node k3s on Azure
 ([one Linux VM](single-vm.md), 2026-10-28 and 29) and two-node k3s on Azure
 ([azure-vms.md](azure-vms.md), 2026-10-29). Not run: this page's steps in
-this order, managed clusters (EKS, GKE, AKS) and node drains.
+this order, EKS, AKS and node drains. On GKE the chart from `v0.1.0-rc.4` was
+installed once, on 2026-12-04, on a cluster `differently cloud apply` had
+created, and one sandbox started through it ([the run](../stacks/verification.md#run-on-google-cloud-december-4-2026));
+the end-to-end suite has not run there.
 
 On November 30, the published **v0.1.0-rc.1** chart and images ran on local Ubuntu arm64 with k3s, OpenSandbox 1.2.0 and separate PostgreSQL. Both replicas became Ready. Upgrading a populated alpha.9 release and rolling it back preserved its running sandbox and data. [Release readiness](https://github.com/different-ai/differently/blob/pre-release/docs/release/v0.1.0-readiness.md)
 

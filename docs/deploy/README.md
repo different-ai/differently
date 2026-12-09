@@ -7,7 +7,7 @@
 | A laptop | [Quickstart](../guides/quickstart.md) (`differently-server --dev`, no isolation) | 2 minutes | tested |
 | Any Docker host | [One Docker host](docker.md): one Compose file with OpenSandbox and Differently from published images, and no database | 5 minutes | tested in CI |
 | One Linux VM: Azure, AWS, Google Cloud or bare metal | [One Linux VM on any cloud](single-vm.md): k3s, OpenSandbox's charts, Differently's chart | 30 minutes | tested on Azure, last on 2026-10-29 |
-| A Kubernetes cluster (EKS, GKE, AKS, k3s, RKE2) | [Kubernetes with Helm](kubernetes.md), then the notes for [AWS](aws.md), [Google Cloud](gcp.md), [Azure](azure.md) or [bare metal](bare-metal.md) | about an hour | Helm install tested on k3s, last on 2026-10-29; managed clusters documented |
+| A Kubernetes cluster (EKS, GKE, AKS, k3s, RKE2) | [Kubernetes with Helm](kubernetes.md), then the notes for [AWS](aws.md), [Google Cloud](gcp.md), [Azure](azure.md) or [bare metal](bare-metal.md) | about an hour | Helm install tested on k3s, last on 2026-10-29; managed clusters documented. On GKE the chart was installed once, on 2026-12-04, and one sandbox started through it; the end-to-end suite has not run there. Not run on EKS or AKS |
 | No internet access | [Air-gapped](air-gapped.md) | | documented |
 
 Not sure which row is yours? `differently discover` looks at the cloud tools
@@ -181,8 +181,12 @@ charts and its Kubernetes runtime ([one Linux VM](single-vm.md),
 2026-10-29). On the single node the end-to-end suite passed 14/14 (every
 test it then had), with stop/start, snapshots, fork, signed port URLs and
 egress policy. The published `v0.1.0-alpha.1` chart and images installed
-from public artifacts alone. Managed EKS, GKE and AKS clusters, node drains
-and more than one KVM node have not been run.
+from public artifacts alone. Node drains and more than one KVM node have
+not been run. Of the managed clusters, EKS and AKS have not been run. On
+GKE the Differently chart from `v0.1.0-rc.4` was installed once, on
+2026-12-04, on a cluster `differently cloud apply` had created with
+OpenSandbox 1.2.0, and `differently run` started one sandbox through it
+([the run](../stacks/verification.md#run-on-google-cloud-december-4-2026)); the end-to-end suite has not run on GKE.
 
 On November 30, the published **v0.1.0-rc.1** chart ran on a fresh Ubuntu arm64 VM with k3s and OpenSandbox 1.2.0. The single-server installation used embedded PostgreSQL. A second installation ran two replicas against separate PostgreSQL and retained a working sandbox through upgrade and rollback. Fast Sandbox was last exercised on October 29. [Release readiness](https://github.com/different-ai/differently/blob/pre-release/docs/release/v0.1.0-readiness.md)
 
@@ -209,7 +213,7 @@ test it then had.
 | OpenSandbox 1.2.0 with the Docker runtime (Docker Compose on Colima, arm64) | Containers on one Docker host | **tested** (end-to-end suite: 14/14 on Colima, 2026-10-29; in CI on every pull request on x86_64) | Checks the API contract, not isolation: containers share the host kernel |
 | The same stack from published images, [`deploy/compose/compose.yaml`](docker.md) (GitHub-hosted Ubuntu runner, x86_64) | Containers on one Docker host | **tested in CI** on every pull request since 2026-11-18 (Docker Engine 29.4.2, Compose 5.1.3): the file started alone in an empty directory, one sandbox created, used and deleted | Sandbox ports are published on the bridge gateway only. Not run on Docker Desktop, Colima, rootless Docker, Podman or arm64; the full end-to-end suite runs on the row above, not on this file |
 | Single-node k3s on an Azure VM, Differently's chart plus OpenSandbox's charts | OpenSandbox Kubernetes runtime (pods) | **tested** (end-to-end suite 14/14, 2026-10-29; not run since) | [single-vm.md](single-vm.md). Stop/start, snapshots, fork, port URLs and egress need the [Kubernetes runtime setup](../guides/opensandbox-pools.md#kubernetes-runtime-snapshot-registry-signed-ports-and-egress) |
-| Any conformant Kubernetes 1.29+, Differently's chart plus an OpenSandbox server | Whatever OpenSandbox runs | documented | [kubernetes.md](kubernetes.md); a two-node k3s cluster ran on Azure ([azure-vms.md](azure-vms.md)); managed clusters and node drains not yet run ([POC 12](../proof-of-concepts.md#poc-12-opensandbox-kubernetes-runtime)) |
+| Any conformant Kubernetes 1.29+, Differently's chart plus an OpenSandbox server | Whatever OpenSandbox runs | documented | [kubernetes.md](kubernetes.md); a two-node k3s cluster ran on Azure ([azure-vms.md](azure-vms.md)); node drains not yet run, and of the managed clusters only GKE, once, on 2026-12-04, where the chart was installed and one sandbox started and the end-to-end suite did not run ([the run](../stacks/verification.md#run-on-google-cloud-december-4-2026), [POC 12](../proof-of-concepts.md#poc-12-opensandbox-kubernetes-runtime)) |
 | OpenSandbox Fast Sandbox on KVM nodes | Firecracker microVMs | **ran live** on Azure (nested KVM), 2026-10-29: single-node k3s on Standard_D8s_v6, then two-node k3s with a Standard_D16s_v6 KVM node ([azure-vms.md](azure-vms.md)) | Recorded adapter scenario, the end-to-end suite on the microVM pool (14 of the 18 tests it then had ran, and passed), and Workbot's desktop through OpenWork's runner; node drains, bare metal and isolation probes not run. Needs an XFS reflink state root with room ([pools guide](../guides/opensandbox-pools.md#measured-on-a-workbot-desktop)). [POC 11](../proof-of-concepts.md#poc-11-fast-sandbox-through-the-adapter), [backlog E18](../backlog.md#e18-fast-sandbox-spike) |
 | AWS EKS, `.metal` node group (Fast Sandbox) | Bare metal | unverified | Matches Firecracker's tested platforms. The Terraform module is **unvalidated** |
 | AWS EKS, nested-virtualization node group (Fast Sandbox) | `NestedVirtualization` CPU option (M7i/M8i/C7i/C8i/R7i/R8i…) | unverified | EKS managed node group support was reported fixed in 2026. Firecracker calls nested a development setup |

@@ -164,7 +164,7 @@ const ways = [
     title: 'Existing Kubernetes',
     where: 'EKS · GKE · AKS · k3s · RKE2',
     what: 'Install the Helm chart on an existing cluster, next to an OpenSandbox server. A new install runs one SQLite-backed pod on a retained volume; shared Postgres is the choice for several replicas.',
-    detail: 'Tested with Helm on single-node and two-node k3s on Azure. Managed EKS, GKE and AKS are documented and have not been run yet.',
+    detail: 'Tested with Helm on single-node and two-node k3s on Azure. On GKE the chart was installed once, on 2026-12-04, and one sandbox started through it; the end-to-end suite has not run there. EKS and AKS are documented and have not been run yet.',
     status: 'Verified on k3s',
     kind: 'verified',
     href: `${base}/docs/deploy/kubernetes/`,

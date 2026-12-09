@@ -302,6 +302,12 @@ step and what goes where.
 - **See the steps before they run.** `differently render notes --out DIR`
   writes what `apply` would do as a folder, with no secret value
   ([render](render.md)).
+- **Deploy from a repository.** `differently setup ci github` writes a
+  GitHub Actions workflow that posts `differently diff` on each pull
+  request and runs `differently apply` on each merge. It signs in with
+  GitHub's OIDC token, so no cloud key is stored. A stack is deployed by CI
+  or kept current by `updates.auto`, never both
+  ([deploy stacks from GitHub Actions](ci.md)).
 - **In a browser.** `differently console` shows the same plan, its price
   and what is deployed ([from the local console](deploy.md#from-the-local-console)).
 - **More than this page says.** [Where a stack runs](platforms.md) has how
