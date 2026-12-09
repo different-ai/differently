@@ -23,20 +23,23 @@ type componentEstimate struct {
 }
 
 type deploymentComponent struct {
-	Configuration string             `json:"configuration,omitempty"`
-	ClusterTarget string             `json:"clusterTarget,omitempty"`
-	Dependency    bool               `json:"dependency,omitempty"`
-	ID            string             `json:"id"`
-	Name          string             `json:"name"`
-	Description   string             `json:"description,omitempty"`
-	Target        string             `json:"target,omitempty"`
-	Context       string             `json:"context,omitempty"`
-	Release       string             `json:"release,omitempty"`
-	Namespace     string             `json:"namespace,omitempty"`
-	Source        string             `json:"source,omitempty"`
-	Workload      string             `json:"workload,omitempty"`
-	External      bool               `json:"external,omitempty"`
-	Estimate      *componentEstimate `json:"estimate,omitempty"`
+	Configuration string `json:"configuration,omitempty"`
+	ClusterTarget string `json:"clusterTarget,omitempty"`
+	Dependency    bool   `json:"dependency,omitempty"`
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Description   string `json:"description,omitempty"`
+	Target        string `json:"target,omitempty"`
+	Context       string `json:"context,omitempty"`
+	Release       string `json:"release,omitempty"`
+	Namespace     string `json:"namespace,omitempty"`
+	Source        string `json:"source,omitempty"`
+	Workload      string `json:"workload,omitempty"`
+	External      bool   `json:"external,omitempty"`
+	// DNSEntry names the setup file's DNS entry this component is, whose
+	// records /local/environment/dns-status reads.
+	DNSEntry string             `json:"dnsEntry,omitempty"`
+	Estimate *componentEstimate `json:"estimate,omitempty"`
 }
 
 func componentKey(fields ...string) string {
@@ -103,7 +106,14 @@ func (v *environmentInventory) addInfrastructure(m *manifest.Manifest) {
 		add(key, "Execution pool · "+pool.Adapter, pool.Region)
 	}
 	for _, key := range manifest.Names(m.DNS) {
+		d := m.DNS[key]
 		add(key, "DNS entry", "")
+		entry := &v.Components[len(v.Components)-1]
+		entry.DNSEntry = key
+		entry.Description = "DNS entry · " + d.Provider + " zone " + d.Zone
+		if d.Stack != "" {
+			entry.Description += " · stack " + d.Stack
+		}
 	}
 }
 
@@ -217,6 +227,44 @@ func writeComponentEstimate(path string, estimate componentEstimate) error {
 		return err
 	}
 	return os.Rename(f.Name(), path)
+}
+
+// dnsStatus reads one DNS entry of the selected file as cloud dns diff
+// does, with this machine's provider token or sign-in, and says whether its
+// provider holds every record, with the commands that show and write them.
+// It writes nothing: the browser only reads.
+func (a *localConsole) dnsStatus(w http.ResponseWriter, r *http.Request) {
+	file, err := a.currentSetupFile()
+	if err != nil || file == "" || file != r.URL.Query().Get("file") {
+		refuseJSON(w, 409, "The open deployment changed. Refresh the overview.")
+		return
+	}
+	m, err := manifest.Load(file)
+	if err != nil {
+		refuseJSON(w, 409, "Could not read the current setup file.")
+		return
+	}
+	name := r.URL.Query().Get("entry")
+	if _, ok := m.DNS[name]; !ok {
+		refuseJSON(w, 404, "The setup does not include this DNS entry.")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	out := struct {
+		dnsEntryState
+		Commands []string `json:"commands"`
+	}{}
+	s, err := dnsEntry(m, name)
+	if err != nil {
+		out.dnsEntryState = dnsEntryState{Entry: name, State: dnsUnknown, Text: firstLine(err.Error())}
+	} else {
+		out.dnsEntryState = readDNSState(ctx, name, s, func(ctx context.Context) (stackRecords, error) {
+			return dnsWants(ctx, m, file, s)
+		})
+	}
+	out.Commands = dnsCommands(name, file, out.Review)
+	writeLocalJSON(w, out)
 }
 
 // Read the Kubernetes API readiness for the target named in the selected file.

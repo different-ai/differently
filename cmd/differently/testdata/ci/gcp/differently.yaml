@@ -6,6 +6,19 @@ targets:
     account: acme-data
     location: us-central1
     identity: alice@acme.com
+dns:
+  data:
+    provider: google
+    project: acme-data
+    managedZone: acme
+    zone: acme.com
+    stack: wiki
+  shared:
+    provider: google
+    project: acme-dns
+    managedZone: acme-io
+    zone: acme.io
+    stack: wiki
 stacks:
   wiki:
     target: data

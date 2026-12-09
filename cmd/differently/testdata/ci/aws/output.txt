@@ -21,4 +21,8 @@ Rights for target prod: the trust above grants none. Give each identity what its
   - differently-ci-82d90a77-diff (diff): the AWS managed policy ReadOnlyAccess, which reads the state bucket's objects and no secret value. Nothing more.
   Any pull request can sign in as the diff identity, so it is given no right to a secret value and none to write the state: the diff job plans with --no-state-lock. On a container service, diff compares everything but the stack's stored secrets and registry sign-in, which this identity may not read, and ends with a line naming the stacks whose secrets were not compared; the apply job compares them.
 
+DNS entries of target prod's stacks. The diff job reads an entry's zone only with the rights above, and writes no record (not checked against a real account):
+  - acme: the diff job runs differently cloud dns diff acme and posts it under the diff. The diff identity reads the zone with ReadOnlyAccess, which reads hosted zone ZACME in account 123456789012 (route53:GetHostedZone, route53:ListResourceRecordSets).
+  - notes-io: not diffed on pull requests: Cloudflare is read with an API token, which the diff job would hold as a repository secret, and any pull request can read the job's secrets. It would need a Cloudflare API token with Zone Read and DNS Read on zone notes.io alone, as a repository secret the diff job gets as CLOUDFLARE_API_TOKEN, accepting that any pull request can read the zone with it.
+
 Commit differently.yaml, .github/workflows/differently-stacks.yml and the kit, open a pull request, and its diff is posted on it.

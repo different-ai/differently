@@ -1,5 +1,5 @@
 import { el, glyph, json } from "./local-dom.js";
-import { componentStatus, deploymentStatus, monthlyEstimate } from "./deployment-readings.js";
+import { componentStatus, deploymentStatus, dnsRecordLine, monthlyEstimate } from "./deployment-readings.js";
 
 function link(text, href) {
   return Object.assign(el("a", text), {href});
@@ -73,6 +73,23 @@ function estimatesForm(inventory, update) {
   return details;
 }
 
+// dnsDetails are a DNS entry's records, what it does not write, and the
+// commands that show and write them: the console reads, the CLI writes.
+function dnsDetails(observation) {
+  const out = [];
+  if (observation.records?.length) {
+    const list = el("ul", "", "dns-records");
+    for (const record of observation.records) list.append(el("li", dnsRecordLine(record)));
+    out.push(list);
+  }
+  for (const text of observation.notes || []) out.push(el("p", "Not written: " + text));
+  if (observation.commands?.length) {
+    const words = observation.review ? "To write them from a terminal, review the diff, then apply with its review value:" : "The same read from a terminal:";
+    out.push(el("p", words), el("pre", observation.commands.join("\n")));
+  }
+  return out;
+}
+
 function releaseQuery(inventory, component) {
   return new URLSearchParams({
     file:inventory.file || "", release:component.release, namespace:component.namespace,
@@ -121,23 +138,27 @@ export async function showDeployment(panel) {
     header.append(th);
   }
   const rows = table.createTBody();
-  const checks = new Map(), clusterChecks = [], amounts = [];
+  const checks = new Map(), clusterChecks = [], dnsChecks = [], amounts = [];
   for (const component of inventory.components) {
     const row = rows.insertRow(), name = row.insertCell(), status = row.insertCell(), price = row.insertCell();
     name.append(el("strong", component.name), el("small", [component.description, component.target || component.context].filter(Boolean).join(" · ")));
     const explanation = el("details", "", "deployment-status");
-    const label = el("summary"), note = el("p");
-    explanation.append(label, note);
+    const label = el("summary"), note = el("p"), more = el("div");
+    explanation.append(label, note, more);
     status.append(explanation);
     function render(observation) {
       const state = componentStatus(component, observation);
       label.textContent = state.label;
       label.className = "ds-pill " + state.tone;
       note.textContent = [state.detail, component.configuration, component.release && [component.namespace, component.release].join("/")].filter(Boolean).join(" · ");
+      if (component.dnsEntry && observation) more.replaceChildren(...dnsDetails(observation));
       return state.tone;
     }
     render();
-    if (component.release) {
+    if (component.dnsEntry) {
+      const query = new URLSearchParams({file:inventory.file, entry:component.dnsEntry});
+      dnsChecks.push({query:"/local/environment/dns-status?" + query, rows:[render], dns:true});
+    } else if (component.release) {
       const key = "/local/environment/service-status?" + releaseQuery(inventory, component);
       if (!checks.has(key)) checks.set(key, {query:key, context:component.context, rows:[]});
       checks.get(key).rows.push(render);
@@ -176,13 +197,13 @@ export async function showDeployment(panel) {
     releases.detail.textContent = status.detail;
   }
   updateReleases();
-  const pending = Array.from(checks.values()).filter(check => check.context).concat(clusterChecks);
+  const pending = Array.from(checks.values()).filter(check => check.context).concat(clusterChecks, dnsChecks);
   async function observe() {
     while (pending.length && body.isConnected) {
       const check = pending.shift();
       let observation;
       try { observation = await json(check.query); }
-      catch { observation = {state:"Unknown"}; }
+      catch { observation = check.dns ? {state:"unknown", text:"the console could not read this entry"} : {state:"Unknown"}; }
       if (!body.isConnected) return;
       check.state = observation.state;
       const tones = check.rows.map(draw => draw(observation));

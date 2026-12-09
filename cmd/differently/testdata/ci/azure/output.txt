@@ -21,4 +21,8 @@ Rights for target eu: the trust above grants none. Give each identity what its j
   - differently-ci-82d90a77-diff (diff): Reader on the resource group acme-eu, and Storage Blob Data Reader on the target's state account, which Reader does not read.
   Any pull request can sign in as the diff identity, so it is given no right to a secret value and none to write the state: the diff job plans with --no-state-lock. On a container service, diff compares everything but the stack's stored secrets and registry sign-in, which this identity may not read, and ends with a line naming the stacks whose secrets were not compared; the apply job compares them.
 
+DNS entries of target eu's stacks. The diff job reads an entry's zone only with the rights above, and writes no record (not checked against a real account):
+  - apex: not diffed on pull requests: its zone is on Route 53, and the diff identity of target eu is on Azure. It would need an identity on AWS that the diff job also signs in as, with read access to the zone.
+  - eu: the diff job runs differently cloud dns diff eu and posts it under the diff. The diff identity reads the zone with Reader on resource group acme-eu, which reads the DNS zone acme.eu in it.
+
 Commit differently.yaml, .github/workflows/differently-stacks.yml and the kit, open a pull request, and its diff is posted on it.

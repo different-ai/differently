@@ -6,6 +6,18 @@ targets:
     account: 00000000-0000-0000-0000-000000000001
     location: westeurope
     resourceGroup: acme-eu
+dns:
+  eu:
+    provider: azure
+    subscription: 00000000-0000-0000-0000-000000000001
+    resourceGroup: acme-eu
+    zone: acme.eu
+    stack: board
+  apex:
+    provider: route53
+    zoneId: ZAPEX
+    zone: acme.com
+    stack: board
 stacks:
   board:
     target: eu

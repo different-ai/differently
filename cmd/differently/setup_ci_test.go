@@ -39,6 +39,20 @@ targets:
     account: "123456789012"
     location: eu-west-1
     profile: alice
+dns:
+  # Read by the diff role: the same sign-in as the target.
+  acme:
+    provider: route53
+    profile: alice
+    zoneId: ZACME
+    zone: acme.com
+    stack: notes
+  # Read with a token: left out.
+  notes-io:
+    provider: cloudflare
+    zoneId: 023e105f4ecef8ad9ca31a8372d0c353
+    zone: notes.io
+    stack: notes
 stacks:
   # The notes application.
   notes:
@@ -60,6 +74,19 @@ targets:
     account: acme-data
     location: us-central1
     identity: alice@acme.com
+dns:
+  data:
+    provider: google
+    project: acme-data
+    managedZone: acme
+    zone: acme.com
+    stack: wiki
+  shared:
+    provider: google
+    project: acme-dns
+    managedZone: acme-io
+    zone: acme.io
+    stack: wiki
 stacks:
   wiki:
     target: data
@@ -77,6 +104,18 @@ targets:
     account: 00000000-0000-0000-0000-000000000001
     location: westeurope
     resourceGroup: acme-eu
+dns:
+  eu:
+    provider: azure
+    subscription: 00000000-0000-0000-0000-000000000001
+    resourceGroup: acme-eu
+    zone: acme.eu
+    stack: board
+  apex:
+    provider: route53
+    zoneId: ZAPEX
+    zone: acme.com
+    stack: board
 stacks:
   board:
     target: eu
@@ -516,7 +555,7 @@ func TestSetupCIReadsTheRepositoryFromGit(t *testing.T) {
 }
 
 func TestACISignInLeavesOutAPersonsProfileAndAccount(t *testing.T) {
-	m, err := manifest.Load(setup(t, strings.Replace(ciSetupFiles["aws"], "stacks:\n", "  data: {cloud: gcp, account: acme-data, location: us-central1, identity: alice@acme.com}\nstacks:\n", 1)))
+	m, err := manifest.Load(setup(t, strings.Replace(ciSetupFiles["aws"], "dns:\n", "  data: {cloud: gcp, account: acme-data, location: us-central1, identity: alice@acme.com}\ndns:\n", 1)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -524,10 +563,17 @@ func TestACISignInLeavesOutAPersonsProfileAndAccount(t *testing.T) {
 	if err != nil || f.Targets[1].Profile != "alice" || f.Targets[0].Identity != "alice@acme.com" {
 		t.Fatalf("outside a workflow the sign-ins are kept: %+v %v", f.Targets, err)
 	}
+	if s, err := dnsEntry(m, "acme"); err != nil || s.Profile != "alice" {
+		t.Fatalf("outside a workflow a DNS entry keeps its profile: %+v %v", s, err)
+	}
 	t.Setenv(cloudSignInEnv, cloudSignInEnvironment)
 	f, err = infraFromManifest(m)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// A Route 53 entry's profile is a person's sign-in too.
+	if s, err := dnsEntry(m, "acme"); err != nil || s.Profile != "" || s.ZoneID != "ZACME" {
+		t.Errorf("in a workflow a DNS entry keeps a person's profile: %+v %v", s, err)
 	}
 	for _, tg := range f.Targets {
 		if tg.Profile != "" || tg.Identity != "" || tg.Account == "" {

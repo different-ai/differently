@@ -209,6 +209,51 @@ deleted by hand in the cloud's own console while its state remains still
 shows its records as matching. Remove a stack's records before you take it
 down.
 
+## See whether the records still match
+
+Nothing rewrites a record after `cloud dns apply`. When a stack's address
+changes, for example a cluster's ingress Service recreated with a new IP,
+its records keep the old value. Three places read each DNS entry as
+`cloud dns diff` does, and none of them writes a record:
+
+- `differently status` lists every DNS entry that names a stack under that
+  stack's line.
+- The local console lists every DNS entry under **Summary → Server and
+  capacity → Component details**, with its records.
+- On GitHub Actions, the diff job that
+  [`differently setup ci github`](../stacks/ci.md#dns-entries) writes runs
+  `cloud dns diff` for an entry whose zone its identity can read, and posts
+  it under the stack's diff.
+
+Each says one of four states:
+
+| State | What it means |
+| --- | --- |
+| matches | The provider holds every record the entry wants. |
+| differs | A record is missing or has another value, or the provider holds a record there that the entry does not write, such as a conflicting CNAME. `status` lists each record that differs and exits 1. |
+| waiting | No record of the entry in its zone is known yet, for example a load balancer that is not made yet. Each note says why. |
+| unknown | The provider could not be read, for example with no `CLOUDFLARE_API_TOKEN` or no sign-in in this shell. Or the stack's platform could not be read, or the entry could not be compared. The reason is given, and `status` does not fail on it. |
+
+```text
+$ differently status
+...
+  DNS entry acme-dev (route53, zone acme.dev): records differ: notes.acme.dev A currently points to 203.0.113.7. A record with another value changes only when the entry's replace names that value; to review the update, give the entry replace: ["203.0.113.7"]
+    update notes.acme.dev A: 203.0.113.7 → 203.0.113.9 (TTL 300)
+  DNS entry edge (cloudflare, zone acme.com): the provider could not be read: set CLOUDFLARE_API_TOKEN for cloudflare DNS
+```
+
+To make the records match again, edit the entry if needed. Above, that
+means adding the old address to `replace`. Then run `cloud dns diff` and
+`cloud dns apply` as usual. The console shows the same records and both
+commands, with the setup file's path. When the records differ and a review
+is possible, it shows the review value from its own read. `apply` reads the
+provider again and writes only if nothing changed since that read. The
+console has no button that writes a record.
+
+`status` and the console read the provider with the token or sign-in of
+the shell they run in. `-o json` adds each entry under its stack's `dns`,
+with the records as `cloud dns diff -o json` gives them.
+
 ## What the commands never do
 
 - `diff` changes nothing.
@@ -240,3 +285,12 @@ test has written to a public zone and resolved the result: that a
 certificate is issued and the address answers over HTTPS is not verified yet
 for any provider. No stack has moved between platforms in a real account
 with a DNS entry naming it.
+
+The states that `status` and the console give are tested against a fake
+Route 53 and a fake cluster. The tests cover records not written yet, the
+same records after `apply`, an Ingress whose address changed, a conflicting
+record, a provider that refuses the read, and Cloudflare with no token. The
+console was also checked by hand with fake `aws` and `kubectl` tools. No
+GitHub workflow has run `cloud dns diff`. That the diff identities read a
+zone with the rights [the CI guide](../stacks/ci.md#dns-entries) names has
+not been checked against a real account.

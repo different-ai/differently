@@ -21,6 +21,7 @@ import (
 
 	githubactions "github.com/different-ai/differently/deploy/github-actions"
 	"github.com/different-ai/differently/internal/chart"
+	"github.com/different-ai/differently/internal/dnsrecord"
 	"github.com/different-ai/differently/internal/manifest"
 	"github.com/different-ai/differently/internal/platform"
 )
@@ -88,6 +89,109 @@ type ciTarget struct {
 	// needs read every Secret of the stacks' namespaces, and no identity a
 	// pull request can sign in as may read a secret value.
 	NoDiff string
+	// DNS is each DNS entry that names one of the target's stacks: diffed
+	// by its diff job, or left out.
+	DNS []ciDNS
+}
+
+// ciDNS is a DNS entry of a stack the workflow deploys. The diff job runs
+// cloud dns diff for it only when the diff identity reads its zone with
+// the rights it already has; otherwise Out says why not and Needs what it
+// would take.
+type ciDNS struct {
+	Entry, Stack string
+	// Reads is what the diff identity reads the zone with, for an entry
+	// it diffs.
+	Reads string
+	Out   string
+	Needs string
+}
+
+// DiffedDNS are the entries the target's diff job diffs.
+func (ct ciTarget) DiffedDNS() []string {
+	var out []string
+	for _, d := range ct.DNS {
+		if d.Out == "" {
+			out = append(out, d.Entry)
+		}
+	}
+	return out
+}
+
+// ciDNSEntryName is a DNS entry's name the workflow can hold in a shell
+// word and a YAML comment as it is.
+var ciDNSEntryName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$`)
+
+// ciDNSRead says whether target t's diff identity reads a DNS entry's zone
+// with the rights setup ci github already tells a person to give it
+// (ciRights), and why not. A provider read with a token is left out: the
+// token would be a repository secret that any pull request can read, and
+// Vercel's tokens can also write.
+func ciDNSRead(m *manifest.Manifest, ct ciTarget, name string, s dnsrecord.Spec) ciDNS {
+	t := ct.Target
+	d := ciDNS{Entry: name, Stack: s.Stack}
+	cloud := map[string]string{"route53": "aws", "google": "gcp", "azure": "azure"}[s.Provider]
+	switch {
+	case !ciDNSEntryName.MatchString(name):
+		d.Out = "its name is not a plain word (letters, digits, '.', '_' and '-') that the workflow can hold as it is"
+		d.Needs = "a name of that form"
+	case ct.NoDiff != "":
+		d.Out = fmt.Sprintf("target %s has no diff job", t.Name)
+	case s.Provider == "cloudflare":
+		d.Out = "Cloudflare is read with an API token, which the diff job would hold as a repository secret, and any pull request can read the job's secrets"
+		d.Needs = fmt.Sprintf("a Cloudflare API token with Zone Read and DNS Read on zone %s alone, as a repository secret the diff job gets as CLOUDFLARE_API_TOKEN, accepting that any pull request can read the zone with it", s.Zone)
+	case s.Provider == "vercel":
+		d.Out = "Vercel is read with a token, and a Vercel token can also change the team's DNS; the diff job would hold it as a repository secret, which any pull request can read"
+		d.Needs = "a Vercel token that can only read DNS records, which Vercel does not offer"
+	case cloud != t.Cloud:
+		d.Out = fmt.Sprintf("its zone is on %s, and the diff identity of target %s is on %s", dnsProviderTitle(s.Provider), t.Name, cloudTitle(t.Cloud))
+		d.Needs = fmt.Sprintf("an identity on %s that the diff job also signs in as, with read access to the zone", cloudTitle(cloud))
+	case s.Provider == "route53":
+		have := ""
+		if mt, ok := m.Targets[t.Name]; ok {
+			have = mt.Profile
+		}
+		if s.Profile != have {
+			d.Out = fmt.Sprintf("the entry signs in with %s and target %s with %s, so its hosted zone %s may be in another account than %s, and a role reads only its own account's hosted zones", profileWords(s.Profile), t.Name, profileWords(have), s.ZoneID, t.Account)
+			d.Needs = fmt.Sprintf("the hosted zone in account %s, and the entry's profile the same as the target's; a zone in another account needs a role there with route53:GetHostedZone and route53:ListResourceRecordSets that the diff role may assume, which the workflow does not do", t.Account)
+			break
+		}
+		d.Reads = fmt.Sprintf("ReadOnlyAccess, which reads hosted zone %s in account %s (route53:GetHostedZone, route53:ListResourceRecordSets)", s.ZoneID, t.Account)
+	case s.Provider == "google":
+		if s.Project != t.Account {
+			d.Out = fmt.Sprintf("its managed zone %s is in project %s, and the diff identity of target %s reads project %s", s.ManagedZone, s.Project, t.Name, t.Account)
+			d.Needs = fmt.Sprintf("roles/dns.reader on project %s for %s", s.Project, ct.Plan.Name+"@"+t.Account+".iam.gserviceaccount.com")
+			break
+		}
+		d.Reads = fmt.Sprintf("roles/viewer on project %s, which reads managed zone %s (dns.managedZones.get, dns.resourceRecordSets.list)", t.Account, s.ManagedZone)
+	case s.Provider == "azure":
+		if !strings.EqualFold(s.Subscription, t.Account) || !strings.EqualFold(s.ResourceGroup, t.ResourceGroup) {
+			d.Out = fmt.Sprintf("its zone is in resource group %s of subscription %s, and the diff identity of target %s reads resource group %s of subscription %s", s.ResourceGroup, s.Subscription, t.Name, t.ResourceGroup, t.Account)
+			d.Needs = fmt.Sprintf("Reader on resource group %s of subscription %s for %s", s.ResourceGroup, s.Subscription, ct.Plan.Name)
+			break
+		}
+		d.Reads = fmt.Sprintf("Reader on resource group %s, which reads the DNS zone %s in it", t.ResourceGroup, s.Zone)
+	}
+	return d
+}
+
+func profileWords(p string) string {
+	if p == "" {
+		return "the default AWS credentials"
+	}
+	return "AWS profile " + p
+}
+
+func dnsProviderTitle(p string) string {
+	switch p {
+	case "route53":
+		return "Route 53"
+	case "google":
+		return "Cloud DNS"
+	case "azure":
+		return "Azure DNS"
+	}
+	return p
 }
 
 // identities are the target's identities: diff's, when it has a diff job,
@@ -599,6 +703,11 @@ func planCI(m *manifest.Manifest, names []string, repo, branch, file, version, s
 		ct := byTarget[name]
 		sort.Strings(ct.Stacks)
 		ct.NoDiff = ciNoDiff(m, ct.Stacks)
+		for _, entry := range manifest.Names(m.DNS) {
+			if d := m.DNS[entry]; d.Stack != "" && slices.Contains(ct.Stacks, d.Stack) {
+				ct.DNS = append(ct.DNS, ciDNSRead(m, *ct, entry, d))
+			}
+		}
 		ct.DiffEnv, ct.ApplyEnv = sortedUnique(ct.DiffEnv), sortedUnique(ct.ApplyEnv)
 		if ct.Target.Cloud == "gcp" {
 			// google.subject holds at most 127 bytes.
@@ -740,6 +849,30 @@ jobs:
           set -e
           cat "$RUNNER_TEMP/diff.txt"
           echo "code=$code" >> "$GITHUB_OUTPUT"
+{{- if $t.DiffedDNS}}
+      # The DNS entries of the target's stacks whose zone the diff identity
+      # reads with its own rights. A record that differs is reported, never
+      # written: cloud dns apply is a person's, with the review value.
+      - name: differently cloud dns diff
+        run: |
+          : > "$RUNNER_TEMP/dns.txt"
+          entries=({{range $i, $e := $t.DiffedDNS}}{{if $i}} {{end}}{{$e}}{{end}})
+          for entry in "${entries[@]}"; do
+            {
+              echo "dns entry $entry:"
+              if "$RUNNER_TEMP/differently" cloud dns diff "$entry" -f "$SETUP_FILE"; then
+                :
+              else
+                echo "not read (exit $?): the stack's diff above does not depend on it"
+              fi
+              echo
+            } >> "$RUNNER_TEMP/dns.txt" 2>&1
+          done
+          cat "$RUNNER_TEMP/dns.txt"
+{{- end}}
+{{- range $t.DNS}}{{if .Out}}
+      # DNS entry {{.Entry}} is not diffed here: {{.Out}}.
+{{- end}}{{end}}
       - name: Post the diff on the pull request
         env:
           GH_TOKEN: ${{"{{"}} github.token {{"}}"}}
@@ -771,6 +904,21 @@ jobs:
             fi
             echo
             echo '` + "````" + `'
+{{- if $t.DiffedDNS}}
+            if [[ -s "$RUNNER_TEMP/dns.txt" ]]; then
+              echo
+              echo "DNS entries, as \` + "`" + `differently cloud dns diff\` + "`" + ` reads them now. A merge writes no record: a person runs \` + "`" + `cloud dns apply\` + "`" + ` with the review value."
+              echo
+              echo '` + "````" + `text'
+              if (( $(wc -c < "$RUNNER_TEMP/dns.txt") <= 4000 )); then
+                cat "$RUNNER_TEMP/dns.txt"
+              else
+                head -c 4000 "$RUNNER_TEMP/dns.txt" | sed '$d'
+                echo "[... cut to fit a comment; the whole read is in this job's log ...]"
+              fi
+              echo '` + "````" + `'
+            fi
+{{- end}}
           } > "$body"
           id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
             --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | tail -n 1)
@@ -1276,6 +1424,20 @@ func printCIFollowUps(out io.Writer, s ciSetup, ct ciTarget) {
 		fmt.Fprintf(out, "  Any pull request can sign in as the diff identity, so it is given no right to a secret value and none to write the state: the diff job plans with --no-state-lock. On a container service, diff compares everything but the stack's stored secrets and registry sign-in, which this identity may not read, and ends with a line naming the stacks whose secrets were not compared; the apply job compares them.\n")
 	}
 	fmt.Fprintln(out)
+	if len(ct.DNS) > 0 {
+		fmt.Fprintf(out, "DNS entries of target %s's stacks. The diff job reads an entry's zone only with the rights above, and writes no record (not checked against a real account):\n", t.Name)
+		for _, d := range ct.DNS {
+			switch {
+			case d.Out == "":
+				fmt.Fprintf(out, "  - %s: the diff job runs differently cloud dns diff %s and posts it under the diff. The diff identity reads the zone with %s.\n", d.Entry, d.Entry, d.Reads)
+			case d.Needs == "":
+				fmt.Fprintf(out, "  - %s: not diffed on pull requests: %s.\n", d.Entry, d.Out)
+			default:
+				fmt.Fprintf(out, "  - %s: not diffed on pull requests: %s. It would need %s.\n", d.Entry, d.Out, d.Needs)
+			}
+		}
+		fmt.Fprintln(out)
+	}
 }
 
 // ciRights is what each identity needs, in the cloud's words: apply does

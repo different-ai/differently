@@ -191,6 +191,36 @@ the target's cluster, signed in as the job is. The apply job runs it. A
 target without a cluster runs its stacks on its container service. There it
 says so and does nothing.
 
+### DNS entries
+
+For each [DNS entry](../guides/dns.md) that names one of the target's
+stacks, the diff job runs `differently cloud dns diff NAME` after
+`differently diff`. It posts what it read under the diff, in the same
+comment. It writes no record. A merge applies the stacks, never a DNS
+entry: a person runs `cloud dns apply` with the review value, as at a
+terminal ([see whether the records still match](../guides/dns.md#see-whether-the-records-still-match)).
+An entry that cannot be read is said in the comment and does not fail the
+job. The job passes or fails on `differently diff` alone.
+
+The job reads an entry only when the diff identity can read its zone with
+the rights [it already has](#the-rights), with nothing new granted. The
+entry's name must also be only letters, digits, `.`, `_` and `-`:
+
+| `provider` | Diffed when | What it would need otherwise |
+| --- | --- | --- |
+| `route53` | The target is on AWS and the entry's `profile` is the target's, or neither has one. Then the hosted zone is in the target's account, and `ReadOnlyAccess` includes `route53:GetHostedZone` and `route53:ListResourceRecordSets`. | For a zone in another account, a role there that the diff role may assume. The workflow does not assume roles. |
+| `google` | The target is on Google Cloud and the entry's `project` is the target's. `roles/viewer` reads managed zones and their record sets. | `roles/dns.reader` on the zone's project for the diff service account. |
+| `azure` | The target is on Azure and the entry's `subscription` and `resourceGroup` are the target's. Reader on the resource group reads its DNS zones. | Reader on the zone's resource group for the diff identity. |
+| `cloudflare` | Never. | A token with Zone Read and DNS Read on the zone alone, as a repository secret. Any pull request can read the job's secrets, so it is not set up. |
+| `vercel` | Never. | A token that can only read DNS records, which Vercel does not offer. |
+
+A target with no diff job diffs no entry. `setup ci github` lists each
+entry, saying what reads it or why it is left out. The workflow carries
+that reason as a comment where the step would be. In the workflow,
+`DIFFERENTLY_CLOUD_SIGN_IN` leaves out a Route 53 entry's `profile`, as it
+does a target's. These rights have not been checked against a real
+account.
+
 ## Signing in
 
 The workflow signs in with the OIDC token GitHub gives each job. Each cloud exchanges the token for a short-lived credential through its own
@@ -434,6 +464,7 @@ in with the same `sign-in` action.
 | A diff job for a target with a cluster | No diff job; merges are applied. Next: a diff identity that trusts a GitHub environment with required reviewers ([a target with a cluster](#a-target-with-a-cluster)). |
 | Narrower rights | `setup ci github` prints recommendations and grants nothing. The broad defaults are yours to narrow. |
 | Kubernetes access for a cluster target | Printed as a recommendation (an EKS access entry, a GKE role, an AKS role), not created. |
+| `cloud dns diff` in the diff job for Cloudflare, Vercel, or a zone outside the diff identity's account, project or resource group | Left out, with the reason and what it would need ([DNS entries](#dns-entries)). `differently status` and the local console read every entry with your own sign-in. |
 | Setting up CI from the local console | The console shows the plan, including the `deploys:` line. Setting up runs from the terminal. |
 | Other CI systems | GitHub Actions only. |
 | Pull requests from forks | Not diffed: GitHub gives them no OIDC token. |
@@ -475,6 +506,12 @@ in with the same `sign-in` action.
 - **`--stack` and the health job**: an apply with `--stack` plans no health
   job item and narrows neither the job nor its rights; a plain apply plans
   it from all the target's stacks.
+- **DNS entries**: each cloud's golden holds an entry the diff job reads
+  (Route 53 with the target's profile, Cloud DNS in the target's project,
+  Azure DNS in its resource group) and one it leaves out (Cloudflare,
+  another project, another cloud). A unit test covers each rule, a target
+  with no diff job, and a name a shell would read. Another checks that
+  `DIFFERENTLY_CLOUD_SIGN_IN` leaves out a Route 53 entry's profile.
 
-Not run: a workflow on GitHub, and any sign-in, right or apply in a real
-cloud account.
+Not run: a workflow on GitHub, `cloud dns diff` in one, and any sign-in,
+right, DNS read or apply in a real cloud account.

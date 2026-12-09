@@ -535,7 +535,10 @@ when a stack is not healthy, so a script can use it, and `-o json` gives the
 same as data. A record older than three of the job's runs means the job
 has stopped: `status` and the console say so, and where its runs are
 (the ECS cluster's stopped tasks and its CloudWatch log group, the Cloud
-Run job's executions, the Container Apps job's executions).
+Run job's executions, the Container Apps job's executions). Under each
+stack, `status` also lists the DNS entries that name it, and whether their
+provider still holds every record
+([see whether the records still match](../guides/dns.md#see-whether-the-records-still-match)).
 
 When the job found an update ready, `status` adds a line such as
 `Update ready: 1.5.0 (1.4.2 runs), offered by its signed feed; differently

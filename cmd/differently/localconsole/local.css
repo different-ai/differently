@@ -228,6 +228,8 @@ body.is-touring { display: block; background: var(--rail); }
 .deployment-status summary::after { content: ""; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1px 1px 0; transform: rotate(45deg); margin: -2px 0 0 7px; }
 .deployment-status[open] summary::after { transform: rotate(225deg); margin-top: 3px; }
 .deployment-status p { margin: 7px 0 0; max-width: 29ch; overflow-wrap: anywhere; font-size: 12px; }
+.deployment-status .dns-records { margin: 7px 0 0; padding-left: 16px; max-width: 48ch; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.deployment-status pre { margin: 7px 0 0; max-width: 48ch; white-space: pre-wrap; word-break: break-all; font-size: 12px; user-select: all; }
 .deployment-overview .deployment-edit { margin-top: 12px; padding: 12px 8px; border-top: 1px solid var(--line); }
 .deployment-edit > summary { color: var(--accent); cursor: pointer; font-weight: 550; }
 .deployment-edit > summary::before { content: "+"; margin-right: 7px; }
