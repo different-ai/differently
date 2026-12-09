@@ -164,7 +164,8 @@ cloud's API in its `api` is handed the service itself and signs with the
 stack identity, which a container service attaches and a cluster federates
 to [the application's service account](../stacks/chart-contract.md#the-applications-service-account).
 An application that lists only wire protocols is never handed a cloud's
-API: it needs a model gateway in front.
+API. It takes a model gateway, or on AWS the address in the second point
+below.
 
 ```yaml
 # stack.yaml: the application speaks Amazon Bedrock's API as well
