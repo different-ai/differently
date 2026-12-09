@@ -84,3 +84,28 @@ test('a health reading says what is known and names what is not, never a zero', 
   assert.deepEqual(measureLines({ used: '5 GiB', limit: '13 GiB', percent: 38 }, 'node'), ['5 GiB in use', '38% of the 13 GiB it can allocate']);
   assert.deepEqual(measureLines({ limit: '13 GiB', unmeasured: 'No reading yet for this node' }, 'node'), ['No reading yet for this node', 'Can allocate 13 GiB']);
 });
+
+test('a plan on a container service is offered its infrastructure review before its services', async () => {
+  const { planStage } = await import('../../cmd/differently/localconsole/cards.js');
+  const cloud = { outline: { next: 'infrastructure' } };
+  // A container service is read from its target's state, which answers
+  // "not deployed" whether or not the target's network exists. Until the
+  // stack is deployed the infrastructure review leads: the stack's own
+  // review refuses before it, with nowhere to go from there.
+  for (const deployment of ['none', 'unknown']) {
+    assert.equal(planStage(cloud, { platform: 'ecs', deployment }), 'infrastructure', deployment);
+  }
+  for (const deployment of ['deployed', 'failed', 'in-progress']) {
+    assert.equal(planStage(cloud, { platform: 'cloud-run', deployment }), 'services', deployment);
+  }
+  // The infrastructure apply ends by connecting this machine to the
+  // target's cluster: with its context here, the services are next.
+  assert.equal(planStage(cloud, { platform: 'ecs', deployment: 'none', connected: true }), 'services');
+  // A cluster is as before: its services once this machine reaches it.
+  assert.equal(planStage(cloud, undefined), 'infrastructure');
+  assert.equal(planStage(cloud, { deployment: 'unknown' }), 'infrastructure');
+  assert.equal(planStage(cloud, { deployment: 'unknown', reason: 'unreachable' }), 'services');
+  assert.equal(planStage(cloud, { deployment: 'none' }), 'services');
+  // A plan with no infrastructure of its own has only its services.
+  assert.equal(planStage({ outline: { next: 'services' } }, { platform: 'ecs', deployment: 'none' }), 'services');
+});

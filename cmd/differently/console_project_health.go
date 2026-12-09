@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/different-ai/differently/internal/chart"
+	"github.com/different-ai/differently/internal/platform/healthjob"
 )
 
 // The Health tab of a project's page answers one question for one
@@ -572,6 +573,10 @@ func (a *localConsole) projectHealth(ctx context.Context, name string, p environ
 		h.NotMeasured = gaps(nil)
 		h = containerHealth(cs, h, parts, o, workloads)
 		h.Job, h.Update = healthJobLines(ctx, p.File, o.at, now)
+		if practiceRun != nil {
+			// Practice makes no health job, so nothing writes a reading.
+			h.Job, h.Update = &pageState{"idle", fmt.Sprintf("Practice: no health job is made here, so there is no reading of its own. On a real target the health job writes one every %d minutes.", healthjob.EveryMinutes)}, nil
+		}
 		return h
 	}
 	r := readHealth(ctx, p)

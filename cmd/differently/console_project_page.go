@@ -214,6 +214,8 @@ var supplyWords = map[string]string{
 func partPurpose(preset string, part planPart, on platform.Name) string {
 	own := preset == "custom"
 	switch {
+	case part.ID == "app" && preset == practiceNotesPreset:
+		return "The application people open: the example’s web app."
 	case part.ID == "app":
 		return "The application people sign in to: the web app and the API behind it."
 	case part.ID == "service":
@@ -234,6 +236,8 @@ func partPurpose(preset string, part planPart, on platform.Name) string {
 		return "The application’s cache: it speeds requests up and holds nothing that cannot be rebuilt."
 	case own:
 		return "A database for your own application."
+	case preset == practiceNotesPreset:
+		return "Stores the application’s data: the notes people write."
 	}
 	return "Stores the application’s data: accounts, workspaces and their history."
 }
@@ -262,8 +266,12 @@ func planSummary(o *planOutline) string {
 	product := func(part *planPart) string {
 		return strings.TrimSuffix(strings.TrimSuffix(part.Title, " database"), " cache")
 	}
+	words, known := planApps[o.Preset]
+	if !known {
+		words = planApps["openwork"]
+	}
 	var does []string
-	if sandboxes {
+	if sandboxes && (app == nil || words.jobs) {
 		does = append(does, "starts sandboxes for jobs")
 	}
 	if db != nil {
@@ -279,7 +287,7 @@ func planSummary(o *planOutline) string {
 		return strings.Join(items[:len(items)-1], ", ") + " and " + items[len(items)-1]
 	}
 	if app != nil {
-		first := "This project runs the OpenWork web app and API."
+		first := "This project runs " + words.purpose + "."
 		if len(does) == 0 {
 			return first
 		}
@@ -298,16 +306,16 @@ func planSummary(o *planOutline) string {
 	return "This project runs supporting services for your own application: " + join(has) + "."
 }
 
-// planNeeds are the needs the plan's OpenWork stack asks for, by role, on
-// the platform it runs on.
+// planNeeds are the needs the plan's stack asks for, by role, on the
+// platform it runs on.
 func planNeeds(file string, m *manifest.Manifest, on platform.Name) map[string]chart.NeedUse {
 	out := map[string]chart.NeedUse{}
-	s, ok := m.Stacks["openwork"]
+	name, s, ok := planStackIn(m)
 	if !ok {
 		return out
 	}
 	if d := planDescription(file, s); d != nil {
-		for _, n := range d.Plan("openwork", s, on).Needs {
+		for _, n := range d.Plan(name, s, on).Needs {
 			out[n.Name] = n
 		}
 	}
@@ -364,7 +372,7 @@ func partCost(m *manifest.Manifest, p environmentPlan, part planPart, t infraTar
 		return pageCost{Missing: "the price of a 10 GiB volume on this cluster’s storage class"}
 	}
 	// A managed service.
-	if s, ok := m.Stacks["openwork"]; ok && t.Cloud != "" {
+	if name, s, ok := planStackIn(m); ok && t.Cloud != "" {
 		n := needsByRole[part.ID]
 		ask, set := s.Needs[part.ID]
 		settings := &ask
@@ -372,7 +380,7 @@ func partCost(m *manifest.Manifest, p environmentPlan, part planPart, t infraTar
 		if !set || m.Targets[s.Target].Cloud != t.Cloud {
 			settings = nil
 		}
-		item, err := resolveManagedOn(m.Installation, "openwork", s, needs.Target{Name: s.Target, Cloud: t.Cloud, Account: t.Account, Location: t.Location},
+		item, err := resolveManagedOn(m.Installation, name, s, needs.Target{Name: s.Target, Cloud: t.Cloud, Account: t.Account, Location: t.Location},
 			chart.NeedUse{Name: part.ID, Type: n.Type, Version: n.Version}, settings)
 		if err == nil {
 			if e := managedServiceEstimate(t.Cloud, item); e != nil {
@@ -436,9 +444,24 @@ func planRelease(p environmentPlan) (release, stack string) {
 	case "sandboxes":
 		// A sandbox template deploys no application: there is no release.
 		return "", ""
+	case practiceNotesPreset:
+		return practiceNotesPreset, practiceNotesPreset
 	}
 	// Stacks deploys a stack as a Helm release of the stack's own name.
 	return "openwork", "openwork"
+}
+
+// planStackIn is the stack of a setup file the console planned from a
+// template that deploys one: OpenWork's, or in a practice run the notes
+// example's.
+func planStackIn(m *manifest.Manifest) (name string, s chart.Stack, ok bool) {
+	if s, ok := m.Stacks["openwork"]; ok {
+		return "openwork", s, true
+	}
+	if s, ok := m.Stacks[practiceNotesPreset]; ok && practiceRun != nil {
+		return practiceNotesPreset, s, true
+	}
+	return "", chart.Stack{}, false
 }
 
 // planWorkloads reads the replicas of the release's workloads and of the

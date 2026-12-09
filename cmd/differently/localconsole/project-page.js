@@ -445,18 +445,24 @@ function activity(page, ctx) {
 // The page for a project with its environment. ctx carries the project's id,
 // the tab, the query, the plan, a function that draws the page again and one
 // that goes to another address.
+// hasApplication says a plan's template deploys an application, which the
+// project configures and deploys: OpenWork, or in practice the notes example.
+const hasApplication = plan => plan.preset === "openwork" || plan.preset === "notes";
+
 // The one step that deploys what the plan still lacks: the cluster or the
 // network first, then what runs there. Nothing once it is deployed, or when
 // the plan has nothing to put on its cluster. A stack on a container service
-// is not read here, and apply needs the target's network first, so its first
-// step is the infrastructure, which says when there is nothing to change.
+// needs the target's network first, and its reading does not say whether
+// that exists: its first step is the infrastructure, which says when there
+// is nothing to change, until this machine has the context of the target's
+// cluster, which the infrastructure apply ends by making.
 function nextStep(page, ctx) {
   const st = page.status;
   if (st.deployment === "deployed" || st.deployment === "failed" || st.deployment === "in-progress") return null;
-  const cluster = page.environment.next === "infrastructure" && (st.platform || st.deployment === "unknown" && st.reason === "no-context");
+  const cluster = page.environment.next === "infrastructure" && (st.platform ? !st.connected : st.deployment === "unknown" && st.reason === "no-context");
   if (cluster) return link("Review infrastructure", planHref(ctx.plan), "btn-primary");
   if (ctx.plan.preset === "sandboxes") return null;
-  if (ctx.plan.preset === "openwork") return link("Review and deploy", tabHref(ctx.project, "configuration", { review: "1" }), "btn-primary");
+  if (hasApplication(ctx.plan)) return link("Review and deploy", tabHref(ctx.project, "configuration", { review: "1" }), "btn-primary");
   return link("Review services", planHref(ctx.plan), "btn-primary");
 }
 
@@ -552,7 +558,7 @@ function configuration(page, ctx) {
   const head = el("div", "", "ph-section-head");
   head.append(el("h2", "Configuration"));
   const next = nextStep(page, ctx);
-  if (next && plan.preset !== "openwork") head.append(next);
+  if (next && !hasApplication(plan)) head.append(next);
   const lead = el("p", "Everything set for this project is written in one setup file on this machine. Changing a setting changes that file; nothing is deployed until you review and apply it.", "pp-note");
   const file = el("details", "", "pp-more");
   file.append(el("summary", "Where the setup file is"), el("p", "", "pp-note"));
@@ -565,7 +571,7 @@ function configuration(page, ctx) {
   for (const c of page.components) set.append(el("dt", c.title), el("dd", [c.supplyText, own(c.where)].filter(Boolean).join(" · ")));
   panel.append(set);
 
-  if (plan.preset !== "openwork") {
+  if (!hasApplication(plan)) {
     const empty = el("div", "", "empty-card");
     empty.append(el("h3", "No application settings"), el("p", plan.preset === "sandboxes"
       ? "This project came from a sandbox template: a cluster and the sandbox runtime. There is no application to configure. Its cluster is created from Review infrastructure."

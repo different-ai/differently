@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -178,7 +179,14 @@ func ecsCommands(at *stackPlace, stack string, services []string) []string {
 // container service. What could not be read is said, never guessed.
 func observeService(ctx context.Context, p environmentPlan, on platform.Name) (planObservation, []planWorkload) {
 	cs := containerReads[on]
+	impl, release := cs.impl, cs.release
+	// A practice run holds its container services in memory: the page
+	// reads the one the practice deployment wrote to.
+	if held := practicePlatformFor(on); held != nil {
+		impl, release = held, installedRevisions(held)
+	}
 	o := planObservation{Deployment: "unknown", Platform: on.Title(), Unit: cs.unit, Logs: cs.monitoring}
+	o.Connected = p.Context != "" && slices.Contains(environmentContexts(ctx), p.Context)
 	if _, err := toolLook(cs.tool); err != nil {
 		o.Reason = "no-tools"
 		return o, nil
@@ -198,12 +206,12 @@ func observeService(ctx context.Context, p environmentPlan, on platform.Name) (p
 		}
 		return o, nil
 	}
-	at, err := cs.impl.Locate(ctx, m, stack, m.Stacks[stack])
+	at, err := impl.Locate(ctx, m, stack, m.Stacks[stack])
 	if err != nil {
 		return unreachable()
 	}
 	o.at = &at
-	latest, running, err := cs.release(ctx, at)
+	latest, running, err := release(ctx, at)
 	if err != nil {
 		return unreachable()
 	}
@@ -218,7 +226,7 @@ func observeService(ctx context.Context, p environmentPlan, on platform.Name) (p
 	default:
 		o.Deployment = "in-progress"
 	}
-	h, err := cs.impl.Health(ctx, at)
+	h, err := impl.Health(ctx, at)
 	if err != nil {
 		return o, nil
 	}

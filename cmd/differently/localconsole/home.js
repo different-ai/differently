@@ -130,7 +130,7 @@ export function projectCard(project, activity, plans) {
   const needs = [...new Set(plans.flatMap(plan => (plan.outline?.parts || []).filter(p => !p.off && p.id !== "sandboxes").map(p => p.id === "service" || p.id === "compute" && p.title === "Compute" ? p.state : p.title)))];
   plans.forEach(plan => addMark(plan.cloud || "kubernetes"));
   if (plans.length === 1) {
-    lines.append(el("li", `${plans[0].preset === "custom" ? "Custom" : "OpenWork"} plan saved · ${where(plans[0])} selected`));
+    lines.append(el("li", `${{ custom: "Custom", notes: "Notes example" }[plans[0].preset] || "OpenWork"} plan saved · ${where(plans[0])} selected`));
   } else if (plans.length) {
     lines.append(el("li", `${plans.length} plans saved · ${[...new Set(plans.map(where))].join(", ")}`));
   }

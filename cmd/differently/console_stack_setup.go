@@ -631,6 +631,12 @@ func setupPlaces(m *manifest.Manifest, name string, s chart.Stack, cloud string,
 		p.consoleRefusal = keptOnACluster(m, name, containerNeeds(s), containerNeedsChange(s))
 	default:
 		p.Off = chartKeepsOff(report, service)
+		// Practice renders no chart, so it checked none but the notes
+		// example's, whose check is on record (practice_notes.go).
+		if practiceRun != nil && report != nil && !slices.ContainsFunc(report.Platforms, func(f chart.PlatformFit) bool { return f.Platform == service }) {
+			p.consoleRefusal = consoleRefusal{Off: "Not in practice: practice has no copy of this chart to check.",
+				Change: "The notes example shows it here; a real run checks the chart."}
+		}
 	}
 	return append(places, p)
 }
