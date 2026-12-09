@@ -19,16 +19,15 @@ const version = 'v0.1.0-rc.7';
 
 // The hero line: the first part, then the muted turn. Pick one by index.
 const taglines = [
-  ['Your cloud.', 'Run it Differently.'],
-  ['The control plane', 'you control.'],
-  ['Everyone rents you a platform.', 'We hand you the controls.'],
+  ["Run your applications and your agents' sandboxes", 'on infrastructure you control.'],
+  ["Deploy your applications and place your agents' sandboxes", 'from one file you review first.'],
 ];
 const [taglineLead, taglineTurn] = taglines[0];
 
 // Where a stack runs. Set built: true when a platform's pull request merges;
 // the card's chip and the status section's "In progress" list follow.
 const platforms = [
-  { name: 'Kubernetes', where: 'EKS · GKE · AKS', built: true },
+  { name: 'Kubernetes', where: 'EKS, GKE or AKS', built: true },
   { name: 'ECS on Fargate', where: 'AWS', built: true },
   { name: 'Cloud Run', where: 'Google Cloud', built: true },
   { name: 'Container Apps', where: 'Azure', built: true },
@@ -39,29 +38,30 @@ const jobs = [
   {
     kicker: 'Sandboxes',
     title: 'Where your agents run code',
-    body: 'One API to create, run, snapshot and fork. Policy picks where each sandbox runs, and records why.',
+    body: 'With a second team or a second provider, nobody can say who may create a sandbox or where one ran. Your agents call one API to create, run, snapshot and fork a sandbox, whichever provider runs it. Differently places each sandbox where your policy allows and records why.',
     points: [
-      'OpenSandbox on your own hosts, by default',
-      'Daytona and Freestyle only where policy allows',
-      'Quotas per organization and project',
-      'A tamper-evident audit log',
+      'A sandbox runs on OpenSandbox on your own hosts by default.',
+      'Daytona and Freestyle get a sandbox only where your policy allows.',
+      'Each organization and each project has a quota.',
+      'Admin actions go into a tamper-evident audit log.',
     ],
-    state: 'Run on real OpenSandbox, Daytona and Freestyle.',
+    state: 'This has run on real OpenSandbox, Daytona and Freestyle.',
     live: true,
     href: '/docs/guides/quickstart/',
     cta: 'Try a sandbox',
   },
   {
     kicker: 'Application stacks',
-    title: 'Your apps, in your cloud account',
-    body: 'Bring a Helm chart. Differently sets up what it needs on AWS, Google Cloud or Azure, then deploys it.',
+    title: 'Your applications, in your own cloud account',
+    body: 'Putting an application into a cloud account means a network, a database, buckets, an identity and certificates, and the work differs on each cloud. Differently does that work from the application\'s Helm chart on AWS, Google Cloud or Azure, then deploys the chart.',
     points: [
-      'A network of its own, or one you already have',
-      'Managed Postgres, MySQL and Redis over verified TLS',
-      'Buckets over S3 on AWS, Google Cloud and Azure',
-      'Images checked by digest; downtime shown before you apply',
+      'Differently creates a network, or uses one you already have.',
+      'It creates managed Postgres, MySQL and Redis, and the application reaches them over verified TLS.',
+      'The application reaches its buckets over S3 on all three clouds.',
+      'differently diff checks every image by digest and says when a change needs downtime.',
+      'Updates come from a feed the chart\'s author signs, inside a window you set.',
     ],
-    state: 'Ran once in a real Google Cloud project, on a cluster. Not yet run on AWS or Azure, or with no cluster.',
+    state: 'One stack has run in a real cloud account, on a Google Cloud cluster on 2026-12-04. Nothing has run on AWS or Azure. The three container services are tested against fakes only.',
     live: false,
     href: '/docs/stacks/deploy/',
     cta: 'Deploy an application',
@@ -347,8 +347,8 @@ const compare = [
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Differently · Open-source infrastructure you control</title>
-    <meta name="description" content="Open-source, self-hosted infrastructure you control: sandboxes placed by policy across OpenSandbox, Daytona, Freestyle and plugins, and applications deployed from their Helm chart into your own AWS, Google Cloud or Azure account." />
+    <title>Differently: applications and agent sandboxes on infrastructure you control</title>
+    <meta name="description" content="Differently places your agents' sandboxes where your policy allows and deploys your applications from their Helm chart into your own AWS, Google Cloud or Azure account. It is open source and self-hosted, and you review every change in one file before it is made." />
     <link rel="icon" href={`${base}/favicon.svg`} type="image/svg+xml" />
     <link rel="alternate" type="text/plain" title="llms.txt" href={`${base}/llms.txt`} />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -390,15 +390,17 @@ const compare = [
     <main>
       <section class="hero wrap">
         <div class="hero-badges">
-          <a class="pill" href={releases}>{version} · pre-release<span class="sr-only">: release notes on GitHub</span></a>
+          <a class="pill" href={releases}>{version} pre-release<span class="sr-only">, release notes on GitHub</span></a>
         </div>
-        <p class="eyebrow">Open source · Apache-2.0 · Self-hosted</p>
+        <p class="eyebrow">Open source, Apache-2.0, self-hosted</p>
         <h1>{taglineLead}<br /><em>{taglineTurn}</em></h1>
         <p class="yc-under"><a class="yc" href={yc}><span class="yc-mark" aria-hidden="true">Y</span>Backed by Y Combinator</a></p>
         <p class="lede">
-          Differently is open-source infrastructure you run yourself, on your cloud or your own machines.
-          It places your agents’ sandboxes where your policy allows, and deploys your apps from their Helm chart
-          into your AWS, Google Cloud or Azure account.
+          Some code has to stay on infrastructure you control, your own or a customer's. Then you write rules
+          for where each agent's sandbox may run, and you rebuild each application's deployment for every cloud.
+          Differently puts both in one file, and you review every change before it is made. It places each
+          sandbox where your policy allows, and it deploys each application from its Helm chart into your own
+          AWS, Google Cloud or Azure account.
         </p>
         <div class="ctas">
           <button class="btn primary" type="button" id="copy-start-prompt">Copy prompt to get started</button>
@@ -407,7 +409,7 @@ const compare = [
         </div>
         <div class="start-prompt">
           <pre id="start-prompt">{agentPrompt}</pre>
-          <p class="install-note">Paste into your coding agent. <a href={`${base}/agents.txt`}>Agent instructions</a> · <a href={`${base}/llms.txt`}>Docs for LLMs</a></p>
+          <p class="install-note">Paste into your coding agent. It reads the <a href={`${base}/agents.txt`}>agent instructions</a> and the <a href={`${base}/llms.txt`}>docs for LLMs</a>.</p>
           <p id="copy-prompt-status" role="status" class="sr-only"></p>
         </div>
         <div class="install">
@@ -415,9 +417,9 @@ const compare = [
         </div>
         <p class="install-note">Installs the CLI and server. <a href="#start">Shell installer and local quickstart</a></p>
         <ul class="pillars">
-          <li><b>Yours to run.</b> Self-hosted, no telemetry, nothing to sign up for. Keys stay with you.</li>
-          <li><b>Review, then apply.</b> <code>differently diff</code> shows what would change, downtime included, before <code>apply</code> does it.</li>
-          <li><b>Every decision on record.</b> Each sandbox placement is explained, and admin actions are audited.</li>
+          <li><b>You run all of it.</b> There is nothing to sign up for, and Differently sends no telemetry. Your keys stay on your infrastructure.</li>
+          <li><b>Review, then apply.</b> <code>differently diff</code> shows what a change will do, downtime included. <code>differently apply</code> then makes it.</li>
+          <li><b>Every decision is recorded.</b> Each sandbox records why Differently placed it where it did, and admin actions go into the audit log.</li>
         </ul>
       </section>
 
@@ -425,7 +427,7 @@ const compare = [
         <div class="section-head">
           <p class="eyebrow">What it does</p>
           <h2>Two jobs, one setup file.</h2>
-          <p>Pools, policies and stacks live in <code>differently.yaml</code>. Review a change in the terminal or the local console, then apply it.</p>
+          <p>Pools, policies and stacks are in <code>differently.yaml</code>. Review a change in the terminal or the local console, then apply it.</p>
         </div>
         <div class="halves">
           {jobs.map((j) => (
@@ -435,7 +437,7 @@ const compare = [
               <p>{j.body}</p>
               <ul>{j.points.map((p) => <li>{p}</li>)}</ul>
               <p class={`state ${j.live ? 'live' : ''}`}>{j.state}</p>
-              <a href={`${base}${j.href}`}>{j.cta} →</a>
+              <a href={`${base}${j.href}`}>{j.cta}</a>
             </article>
           ))}
         </div>
@@ -450,7 +452,7 @@ const compare = [
               </li>
             ))}
           </ul>
-          <p class="note">One chart for all four. <code>differently chart check</code> says where yours can run. <a href={`${base}/docs/stacks/platforms/`}>Where a stack runs →</a> <a href={`${base}/docs/stacks/without-a-cluster/`}>Deploy with no cluster →</a></p>
+          <p class="note">One chart is the input for all four, so a team that will not run Kubernetes uses its cloud's container service. <code>differently chart check</code> says which of the four can run your chart. Read <a href={`${base}/docs/stacks/platforms/`}>where a stack runs</a> and <a href={`${base}/docs/stacks/without-a-cluster/`}>how to deploy with no cluster</a>.</p>
         </div>
       </section>
 
@@ -510,8 +512,8 @@ const compare = [
       <section class="case wrap" id="why-open">
         <div class="section-head">
           <p class="eyebrow">Why an open control plane</p>
-          <h2>Sandboxes are where agents act. Where they run is now a legal question.</h2>
-          <p>The layer that picks the machine, the provider and the country for each sandbox holds every provider key and every audit record. In Europe, the questions it answers are now in law. We think that layer should be open source and run by you.</p>
+          <h2>The software that decides where your code runs should be yours to read and to run.</h2>
+          <p>Differently picks the machine, the provider and the country for each sandbox, and it holds every provider key and every audit record. In Europe, the questions it answers are now in law. So Differently is Apache-2.0, you run it yourself, and what it creates is in your own account. The <a href="#status">project status</a> says, with dates, what has run in a real cloud account and what is tested against fakes only.</p>
         </div>
         <ul class="eu-strip" aria-label="European laws the case covers">
           <li><b>GDPR</b> residency and transfers</li>
@@ -523,8 +525,8 @@ const compare = [
         </ul>
         <div class="case-grid">
           <div><h3>Read every decision</h3><p>The placement code is Apache-2.0, and each sandbox records the pools considered, the ones excluded and why.</p></div>
-          <div><h3>Run it in your jurisdiction</h3><p>Your EU cloud, your cluster or an air-gapped network. Region rules, private-only data and no telemetry.</p></div>
-          <div><h3>Keep your exit open</h3><p>One API across providers. Drain a pool, add another, move a workspace; application code stays the same.</p></div>
+          <div><h3>Run it in your jurisdiction</h3><p>Run Differently in your EU cloud account, on your own cluster or on an air-gapped network. A policy can limit work to a region or to private pools, and Differently sends no telemetry.</p></div>
+          <div><h3>Leave a provider without changing code</h3><p>Every provider is behind one API. You can drain a pool, add another or move a workspace, and your application's code stays the same.</p></div>
         </div>
         <a class="btn primary" href={`${base}/why-open/`}>Read the case</a>
       </section>
