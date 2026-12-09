@@ -97,10 +97,10 @@ in a real cloud account.
   target's own network has the Container Apps subnet with a cluster or
   without, so a stack with `runsOn: container-apps` can run beside a
   cluster. A cluster made earlier gains the subnet at its next
-  `differently cloud apply`, and `cloud diff` says so. A target may name pieces it already has under
-  `existing` (an ECS cluster, an HTTPS listener and its rule priorities, a
-  Container Apps environment), which diff reads back before anything is
-  created and Differently never changes
+  `differently cloud apply`, and `cloud diff` says so. A target may name
+  pieces it already has under `existing` (an ECS cluster, an HTTPS listener
+  and its rule priorities, a Container Apps environment), which diff reads
+  back before anything is created and Differently never changes
   ([guide](docs/guides/infrastructure-file.md#a-target-without-a-cluster)).
 - **Databases, caches and buckets with no cluster.** A stack's managed
   needs join the network `cloud apply` recorded for the target, with a
@@ -148,9 +148,9 @@ in a real cloud account.
   (`stacks/<stack>/updates.json`). Differently runs no updater in the
   account. `updates.auto` with the default `runner: cluster` is refused on
   a container service, with `runner: external` and `runsOn: cluster` named
-  as the two ways on, and is never given a cluster. The target's health job says when an update
-  is ready. Not built: the updater as the container service's own
-  scheduled job
+  as the two ways on, and is never given a cluster. The target's health
+  job says when an update is ready. Not built: the updater as the
+  container service's own scheduled job
   ([updates](docs/stacks/platforms.md#updates)).
 - **Images by digest.** `differently diff`, `apply` and `update` resolve
   every image a stack's chart runs to a digest through the registry's API,
@@ -188,10 +188,11 @@ in a real cloud account.
   - **Signing in.** Each job signs in with GitHub's OIDC token, and no
     cloud key is stored. Diff signs in as an identity that trusts the
     repository's pull requests, and apply as one that trusts only the
-    branch, never a wildcard. That is an IAM role on AWS, a workload identity pool and
-    service account on Google Cloud, and a managed identity with a
-    federated credential on Azure. The command prints the trust, or creates
-    it with `--create`, and prints the rights to give. It grants none.
+    branch, never a wildcard. That is an IAM role on AWS, a workload
+    identity pool and service account on Google Cloud, and a managed
+    identity with a federated credential on Azure. The command prints the
+    trust, or creates it with `--create`, and prints the rights to give. It
+    grants none.
   - **The diff identity reads no secret value and writes nothing.**
     `differently diff --no-state-lock` plans without the state's lock, so
     it only reads the state bucket. A target whose stacks may run on its
