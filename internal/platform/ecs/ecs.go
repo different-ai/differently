@@ -164,8 +164,10 @@ type Translation struct {
 	Schedules []Schedule
 	// Hosts are every host the stack answers on, sorted.
 	Hosts []string
-	// Volume is the claim EFS stands for, "" when there is none.
-	Volume string
+	// Volume is the claim EFS stands for, "" when there is none, and
+	// BackupDays how many days its daily backups are kept, 0 for none.
+	Volume     string
+	BackupDays int
 	// Notes are worth saying and change nothing.
 	Notes []string
 }
@@ -375,7 +377,7 @@ func build(in Input) (*Translation, *renderer, error) {
 			}
 			v := o
 			r.volume = &v
-			r.t.Volume = o.Name
+			r.t.Volume, r.t.BackupDays = o.Name, r.in.backupDays()
 		case chart.RoleSecret:
 			if !o.Data.Given && len(o.Data.ReadBy) > 0 {
 				fail("Secret %s: the chart renders it itself, and it is read by %s; on ECS a container reads only the stack's Secrets, which Differently writes to Secrets Manager", o.Name, strings.Join(o.Data.ReadBy, "; "))
@@ -795,4 +797,12 @@ func weekdays(field string) (string, error) {
 		}
 	}
 	return strings.Join(out, ","), nil
+}
+
+// backupDays is how many days the volume's daily backups are kept.
+func (in Input) backupDays() int {
+	if in.BackupDays != nil {
+		return *in.BackupDays
+	}
+	return defaultBackupDays
 }

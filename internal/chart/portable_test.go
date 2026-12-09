@@ -800,3 +800,36 @@ spec:
 		}
 	}
 }
+
+// A CronJob's concurrencyPolicy is kept by a cluster alone: every container
+// service starts a scheduled run whether or not the last one ended. Each is
+// told so, for the CronJobs that say Forbid or Replace and no other: Allow
+// is what they do anyway.
+func TestAConcurrencyPolicyIsNotedOnEveryContainerService(t *testing.T) {
+	cronJob := func(name, policy string) string {
+		return "---\napiVersion: batch/v1\nkind: CronJob\nmetadata: {name: " + name + "}\nspec:\n  schedule: \"0 9 * * *\"\n" + policy +
+			"  jobTemplate:\n    spec:\n      template:\n        spec:\n          restartPolicy: Never\n          containers:\n            - {name: job, image: \"ghcr.io/example/job:1.0.0\"}\n"
+	}
+	p, err := PortableOf([]byte(cronJob("alone", "  concurrencyPolicy: Forbid\n")+cronJob("latest", "  concurrencyPolicy: Replace\n")+
+		cronJob("plain", "  concurrencyPolicy: Allow\n")+cronJob("silent", "")), "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []platform.Name{platform.ECS, platform.CloudRun, platform.ContainerApps} {
+		notes := strings.Join(p.Fit(n).Notes, "\n")
+		for _, want := range []string{
+			"CronJob alone: it says concurrencyPolicy: Forbid, and a container service starts a scheduled run whether or not the last one ended; only a cluster keeps the policy",
+			"CronJob latest: it says concurrencyPolicy: Replace, and a container service starts a scheduled run",
+		} {
+			if !strings.Contains(notes, want) {
+				t.Errorf("%s: the notes lack %q:\n%s", n, want, notes)
+			}
+		}
+		if strings.Contains(notes, "CronJob plain") || strings.Contains(notes, "CronJob silent") {
+			t.Errorf("%s: a CronJob that allows two runs is noted:\n%s", n, notes)
+		}
+	}
+	if notes := p.Fit(platform.Cluster).Notes; len(notes) != 0 {
+		t.Errorf("a cluster keeps the policy and is told: %v", notes)
+	}
+}

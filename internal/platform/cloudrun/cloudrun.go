@@ -118,8 +118,11 @@ type Recipe struct {
 	// registry each stands in front of.
 	Repositories map[string]string
 	// Hosts are the names the load balancer answers, which must point at its
-	// address; none when no Ingress is rendered.
-	Hosts []string
+	// address; none when no Ingress is rendered. A URL map needs a service
+	// for what it does not name, where a cluster answers 404: OtherHosts is
+	// the service a request for any other name reaches, "" with no host.
+	Hosts      []string
+	OtherHosts string
 	// APIs are the Google Cloud APIs the recipe uses, which must be on
 	// before it is applied.
 	APIs []string
@@ -276,12 +279,17 @@ func Translate(p *chart.Portable, s Settings) (*Recipe, error) {
 	if err := s.check(); err != nil {
 		return nil, err
 	}
-	if fit := p.Fit(platform.CloudRun); !fit.Runs {
+	fit := p.Fit(platform.CloudRun)
+	if !fit.Runs {
 		return nil, errors.New(strings.Join(append([]string{"the chart cannot run on Cloud Run:"}, fit.Reasons...), "\n"))
 	}
 	t := &translation{p: p, s: s, r: &Recipe{Repositories: map[string]string{}}, objects: map[string]*chart.PortableObject{},
 		runName: map[string]string{}, behind: map[string]string{}, rewrites: map[[2]string]string{}, secretIDs: map[[2]string]string{}, unpinned: map[string]bool{},
 		repos: map[string]string{}, volumes: map[string]*Volume{}, apis: map[string]bool{"run.googleapis.com": true, "compute.googleapis.com": true}}
+	// What the chart's check notes for Cloud Run, which a person who never
+	// ran chart check reads here: what a volume becomes and costs, and what
+	// may not keep its files there.
+	t.r.Notes = append(t.r.Notes, fit.Notes...)
 	for i := range p.Objects {
 		o := &p.Objects[i]
 		t.objects[o.String()] = o

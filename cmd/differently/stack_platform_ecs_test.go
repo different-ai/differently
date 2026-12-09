@@ -27,6 +27,12 @@ import (
 type fakeECS struct {
 	t  *testing.T
 	mu sync.Mutex
+	// denySecret makes Secrets Manager refuse every secret's value, as it
+	// does an identity that may read everything else; denyPassword only
+	// the database's password, which RDS keeps in a secret of its own.
+	denySecret, denyPassword bool
+	// secretFails is the error Secrets Manager answers a read with.
+	secretFails string
 
 	events []string
 	ran    []string
@@ -162,6 +168,9 @@ func (r ecsNeedsRunner) Run(ctx context.Context, cmd needs.Command) ([]byte, []b
 		f.event("delete access key %s", id)
 		return nil, nil, nil
 	case cmd.Name == "aws" && has("secretsmanager get-secret-value") && has("rds!db"):
+		if f.denySecret || f.denyPassword {
+			return nil, []byte("\nAn error occurred (AccessDeniedException) when calling the GetSecretValue operation: User: arn:aws:sts::123456789012:assumed-role/differently-ci-1a2b3c4d-diff/GitHubActions is not authorized to perform: secretsmanager:GetSecretValue on resource: rds!db-1 because no identity-based policy allows the secretsmanager:GetSecretValue action\n"), errors.New("exit status 254")
+		}
 		return []byte(`{"username":"notes","password":"` + fakePassword + `"}` + "\n"), nil, nil
 	case cmd.Name == "aws":
 		out, err := f.aws(cmd.Args)
@@ -298,6 +307,12 @@ func (f *fakeECS) aws(args []string) (string, error) {
 		}
 		return "", nil
 	case strings.HasPrefix(command, "secretsmanager get-secret-value"):
+		if f.denySecret {
+			return "", errors.New("An error occurred (AccessDeniedException) when calling the GetSecretValue operation: User: arn:aws:sts::123456789012:assumed-role/differently-ci-1a2b3c4d-diff/GitHubActions is not authorized to perform: secretsmanager:GetSecretValue on resource: " + arg(args, "--secret-id") + " because no identity-based policy allows the secretsmanager:GetSecretValue action")
+		}
+		if f.secretFails != "" {
+			return "", errors.New(f.secretFails)
+		}
 		v, ok := f.secrets[arg(args, "--secret-id")]
 		if !ok {
 			return "", errors.New("An error occurred (ResourceNotFoundException) when calling the GetSecretValue operation: Secrets Manager can't find the specified secret value")
@@ -990,5 +1005,182 @@ func TestECSARecreateDeploymentIsDowntime(t *testing.T) {
 	mustCLI(t, "apply", "-f", file, "--accept-downtime")
 	if got := f.events[len(f.events)-1]; got != "record deployed 1.5.0" {
 		t.Errorf("accepted, and the rollout ended with %q", got)
+	}
+}
+
+// The identity a pull request takes reads everything of a stack but its
+// secrets, the database's password included. diff goes on without them and
+// names the stack after its list of changes; apply refuses before anything
+// changes; and any other failure of the read still fails the diff.
+func TestECSDiffGoesOnWithoutTheSecrets(t *testing.T) {
+	f := ecsSetup(t)
+	f.managed = true
+	chartDir := notesChart(t)
+	file := setup(t, ecsTarget+"stacks:\n  notes:\n    target: prod\n    runsOn: ecs\n    release: "+chartDir+"\n"+
+		"    profile: small\n    inputs: {address: notes.acme.com}\n")
+
+	f.denySecret = true
+	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out, "+ stack/notes") || !strings.HasSuffix(out, secretsLine) {
+		t.Fatalf("the first diff does not plan the stack and end with the secrets line:\n%s", out)
+	}
+	f.denySecret = false
+	mustCLI(t, "apply", "-f", file)
+	if out := mustCLI(t, "diff", "-f", file); strings.Contains(out, "stack/notes") || strings.Contains(out, "were not compared") {
+		t.Fatalf("a diff after apply, as the identity that applied:\n%s", out)
+	}
+
+	// Nothing else differs: the stack is not a change, and diff says it
+	// did not look. The same when only the database's password is refused.
+	for _, deny := range []func(bool){func(on bool) { f.denySecret = on }, func(on bool) { f.denyPassword = on }} {
+		deny(true)
+		out := mustCLI(t, "diff", "-f", file)
+		if strings.Contains(out, "stack/notes") || !strings.Contains(out, "The server matches") || !strings.HasSuffix(out, secretsLine) {
+			t.Errorf("with nothing else changed, the diff is not \"matches\" followed by the secrets line:\n%s", out)
+		}
+		// What the CI job for pull requests runs.
+		if out := mustCLI(t, "diff", "-f", file, "--stack", "notes", "--no-state-lock"); strings.Contains(out, "stack/notes") || !strings.HasSuffix(out, secretsLine) {
+			t.Errorf("diff --stack notes --no-state-lock:\n%s", out)
+		}
+		deny(false)
+	}
+
+	// With something else to change the stack is listed for that alone,
+	// and apply refuses before anything changes.
+	f.denySecret = true
+	setChartVersion(t, chartDir, "1.5.0")
+	out := mustCLI(t, "diff", "-f", file)
+	if !strings.Contains(out, "~ stack/notes") || !strings.Contains(out, "1.5.0") || !strings.HasSuffix(out, secretsLine) || strings.Contains(out, fakePassword) {
+		t.Errorf("the update's diff:\n%s", out)
+	}
+	events := len(f.events)
+	if out, _, err := runCLI(t, "", "apply", "-f", file); err == nil || !strings.Contains(out, "may not read the secrets of stack notes on Amazon ECS on AWS Fargate, and only differently diff goes on without them") || len(f.events) != events {
+		t.Errorf("apply without the secrets: %v, changed %v\n%s", err, f.events[events:], out)
+	}
+
+	// Another failure is not a refusal: the diff fails with it.
+	f.denySecret = false
+	f.secretFails = "An error occurred (InternalServiceError) when calling the GetSecretValue operation (reached max retries: 2): An error occurred on the server side."
+	if out, _, err := runCLI(t, "", "diff", "-f", file); !strings.Contains(out, "InternalServiceError") || strings.Contains(out, "were not compared") {
+		t.Errorf("a failed read was taken for a refusal: %v\n%s", err, out)
+	}
+}
+
+// notesWithAVolume is the example chart with a part, "disk", that keeps
+// files on a volume and takes over as any Deployment does, so every
+// container service runs it.
+func notesWithAVolume(t *testing.T) string {
+	t.Helper()
+	dir := notesWithADiskPart(t)
+	editChart(t, dir, "templates/disk.yaml", "  strategy: {type: Recreate}\n", "")
+	return dir
+}
+
+// How long the volume's backups are kept is no chart value, so comparing
+// the values never showed a change to it: the old days stayed and diff had
+// nothing to say. The record keeps the days applied.
+func TestECSDiffSeesTheBackupDaysChange(t *testing.T) {
+	f := ecsSetup(t)
+	chartDir := notesWithAVolume(t)
+	file := setup(t, ecsNotesFile(chartDir, "    parts: [disk]\n"))
+	mustCLI(t, "apply", "-f", file)
+	if out := mustCLI(t, "diff", "-f", file); strings.Contains(out, "stack/notes") {
+		t.Fatalf("a diff after apply:\n%s", out)
+	}
+	for _, c := range []struct{ days, line, applied string }{
+		{"30", "storage.backupDays: 7 → 30", "delete_after = 30"},
+		{"0", "storage.backupDays: 30 → 0 (no backups)", "It is not backed up"},
+	} {
+		changed := setup(t, ecsNotesFile(chartDir, "    parts: [disk]\n    storage: {backupDays: "+c.days+"}\n"))
+		if out := mustCLI(t, "diff", "-f", changed); !strings.Contains(out, "~ stack/notes") || !strings.Contains(out, c.line) {
+			t.Errorf("backupDays %s, the diff lacks %q:\n%s", c.days, c.line, out)
+		}
+		mustCLI(t, "apply", "-f", changed)
+		if main := f.main[ecs.StateKey("notes")]; !strings.Contains(main, c.applied) {
+			t.Errorf("backupDays %s was not applied (%q):\n%s", c.days, c.applied, main)
+		}
+		if out := mustCLI(t, "diff", "-f", changed); strings.Contains(out, "stack/notes") {
+			t.Errorf("backupDays %s, a diff after apply:\n%s", c.days, out)
+		}
+	}
+}
+
+// What diff says of a registry sign-in on a container service.
+const (
+	registryWritten = "registry sign-in: written for registry.example.com from registry.username and registry.password"
+	registryChanged = "registry sign-in: the sign-in to registry.example.com changed"
+)
+
+// A rotated registry token is a change: the tasks pull with the sign-in
+// Secrets Manager keeps, which only an apply writes. Before, diff compared
+// it on a cluster alone, and on a container service the old token stayed
+// until a pull failed.
+func TestECSDiffSeesARotatedRegistryToken(t *testing.T) {
+	f := ecsSetup(t)
+	file := setup(t, ecsNotesFile(notesChart(t), "    registry: {host: registry.example.com, username: env:REGISTRY_USER, password: env:REGISTRY_TOKEN}\n"))
+
+	t.Setenv("REGISTRY_USER", "acme-bot")
+	t.Setenv("REGISTRY_TOKEN", "token-one")
+	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out, registryWritten) {
+		t.Errorf("the first diff lacks %q:\n%s", registryWritten, out)
+	}
+	mustCLI(t, "apply", "-f", file)
+	if out := mustCLI(t, "diff", "-f", file); strings.Contains(out, "stack/notes") {
+		t.Fatalf("a diff after apply:\n%s", out)
+	}
+
+	t.Setenv("REGISTRY_TOKEN", "token-two")
+	out := mustCLI(t, "diff", "-f", file)
+	if !strings.Contains(out, "~ stack/notes") || !strings.Contains(out, registryChanged) || strings.Contains(out, "token-") {
+		t.Errorf("the diff after the token was rotated:\n%s", out)
+	}
+	// An identity that may not read it says so, and the stack is no change.
+	f.denySecret = true
+	if out := mustCLI(t, "diff", "-f", file); strings.Contains(out, "stack/notes") || !strings.HasSuffix(out, secretsLine) {
+		t.Errorf("the diff without the right to read the sign-in:\n%s", out)
+	}
+	f.denySecret = false
+	mustCLI(t, "apply", "-f", file)
+	if kept := f.secrets["differently/acme/prod/notes/registry"]; !strings.Contains(kept, "token-two") {
+		t.Errorf("apply did not write the new token: %d bytes kept", len(kept))
+	}
+	if out := mustCLI(t, "diff", "-f", file); strings.Contains(out, "stack/notes") {
+		t.Errorf("a diff after the new token was applied:\n%s", out)
+	}
+}
+
+// A registry password whose reference cannot be read where diff runs is
+// treated as a need's reference is, and no other way: before the first
+// install neither is read and diff describes the stack; once installed
+// each is the stack's problem, in the same words, and diff goes on to the
+// rest of the file.
+func TestECSAnUnreadableRegistryReferenceIsANeedsReference(t *testing.T) {
+	ecsSetup(t)
+	t.Setenv("REGISTRY_USER", "acme-bot")
+	t.Setenv("REGISTRY_TOKEN", "token-one")
+	database := os.Getenv("NOTES_DATABASE_URL")
+	file := setup(t, ecsNotesFile(notesChart(t), "    registry: {host: registry.example.com, username: env:REGISTRY_USER, password: env:REGISTRY_TOKEN}\n"))
+	unset := func(name, value string) string {
+		t.Helper()
+		t.Setenv(name, "")
+		out, _, _ := runCLI(t, "", "diff", "-f", file)
+		t.Setenv(name, value)
+		return out
+	}
+
+	for _, name := range []string{"NOTES_DATABASE_URL", "REGISTRY_TOKEN"} {
+		value := map[string]string{"NOTES_DATABASE_URL": database, "REGISTRY_TOKEN": "token-one"}[name]
+		if out := unset(name, value); !strings.Contains(out, "+ stack/notes") || !strings.Contains(out, registryWritten) || strings.Contains(out, "is empty") {
+			t.Errorf("before the first install, with %s unset:\n%s", name, out)
+		}
+	}
+	mustCLI(t, "apply", "-f", file)
+	for name, want := range map[string]string{
+		"NOTES_DATABASE_URL": "needs.database.existing: environment variable NOTES_DATABASE_URL is empty",
+		"REGISTRY_TOKEN":     "registry.password: environment variable REGISTRY_TOKEN is empty",
+	} {
+		value := map[string]string{"NOTES_DATABASE_URL": database, "REGISTRY_TOKEN": "token-one"}[name]
+		if out := unset(name, value); !strings.Contains(out, "! stack/notes") || !strings.Contains(out, want) || !strings.Contains(out, "1 that cannot be applied.") {
+			t.Errorf("installed, with %s unset, the diff lacks %q:\n%s", name, want, out)
+		}
 	}
 }

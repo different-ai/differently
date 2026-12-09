@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/manifest"
 	"github.com/different-ai/differently/internal/platform"
 )
@@ -81,6 +82,76 @@ func targetClusterNeed(ctx context.Context, m *manifest.Manifest, file string, t
 		return readStackChart(ctx, m, file, stack, nil, nil, nil)
 	})
 	return platform.TargetNeed(t.Name, t.Cloud, facts)
+}
+
+// targetOffCluster is what to write so that a target gets no cluster, when
+// the only thing that needs one is what its stacks ask themselves (rule 3):
+// which stack, what to take out, and where the stacks then run. It is ""
+// when the installation or a runsOn asks for the cluster by name, and when
+// this build knows no change that lifts every ask. cloud diff and apply say
+// it under "gets a cluster" before the cluster is made: a cluster and its
+// nodes are billed, and the person asked for neither by name.
+func targetOffCluster(ctx context.Context, m *manifest.Manifest, file string, t infraTarget) string {
+	service := platform.Service(t.Cloud)
+	if (m.Runtime != nil && m.Runtime.OpenSandbox) || service == "" || !platformBuilt(service) {
+		return ""
+	}
+	var changes []string
+	for _, name := range sortedMapKeys(m.Stacks) {
+		s := m.Stacks[name]
+		switch {
+		case s.Target != t.Name || s.Context != "":
+			continue
+		case s.RunsOn == platform.Cluster:
+			return ""
+		case s.RunsOn != "":
+			continue
+		}
+		if onlyOnACluster(s) != "" {
+			change := offClusterChange(name, s)
+			if change == "" {
+				return ""
+			}
+			changes = append(changes, change)
+			continue
+		}
+		w, err := readStackChart(ctx, m, file, name, nil, nil, nil)
+		if err != nil {
+			return ""
+		}
+		if w.report.StackFit(service).Runs {
+			continue
+		}
+		// The chart itself: without the stack's parts it may run there.
+		bare := "default values"
+		if s.Profile != "" {
+			bare = "profile " + s.Profile
+		}
+		if p := w.report.Portable[bare]; len(s.Parts) == 0 || p == nil || !p.Fit(service).Runs {
+			return ""
+		}
+		changes = append(changes, fmt.Sprintf("take out of stack %s the parts whose objects that reason names (it has %s; without parts its chart runs on %s)", name, strings.Join(s.Parts, ", "), service.Title()))
+	}
+	if len(changes) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("to stay off a cluster, which is billed with its nodes while it exists: %s. The target's stacks then run on %s, and the target gets its network and no cluster",
+		strings.Join(changes, "; "), service.Title())
+}
+
+// offClusterChange is the change to a stack's entry after which nothing it
+// asks holds it on a cluster, in the file's words: "" when this build
+// knows none. It asks onlyOnACluster about the change instead of restating
+// its rule, so it follows when that rule moves.
+func offClusterChange(name string, s chart.Stack) string {
+	if s.Egress != nil {
+		without := s
+		without.Egress = nil
+		if onlyOnACluster(without) == "" {
+			return "take egress out of stack " + name
+		}
+	}
+	return ""
 }
 
 // clusterRead is what the cloud said of one target's cluster.

@@ -848,7 +848,9 @@ apply is writing the state can then be stale.`,
 			if offline {
 				return checkApplyFile(cmd.OutOrStdout(), file)
 			}
-			cx := ctx()
+			// A diff goes on without the secrets the cloud refuses its
+			// identity, and names those stacks after the list of changes.
+			cx, secrets := withSecretsReport(ctx())
 			if noStateLock {
 				cx = tfrun.WithoutStateLock(cx)
 			}
@@ -869,12 +871,19 @@ apply is writing the state can then be stale.`,
 				if items == nil {
 					items = []planned{}
 				}
-				if err := enc.Encode(map[string]any{"changes": items, "toApply": todo, "blocked": blocked}); err != nil {
+				answer := map[string]any{"changes": items, "toApply": todo, "blocked": blocked}
+				if stacks := secrets.notCompared(); len(stacks) > 0 {
+					answer["secretsNotCompared"] = stacks
+				}
+				if err := enc.Encode(answer); err != nil {
 					return err
 				}
 			} else {
 				printPlan(out, items)
 				fmt.Fprintln(out, summary(items, file, prune))
+				if line := secrets.line(); line != "" {
+					fmt.Fprintln(out, line)
+				}
 			}
 			if exitCode && todo+blocked > 0 {
 				return fmt.Errorf("the server does not match %s", file)

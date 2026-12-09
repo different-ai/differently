@@ -99,3 +99,52 @@ func TestRecreateWithoutAVolumeIsANote(t *testing.T) {
 		t.Errorf("a rolling Deployment has a note about Recreate: %s", notes)
 	}
 }
+
+// What the chart's check notes for Cloud Run is in the recipe's notes, so
+// diff says it: before, only someone who ran chart check learned what a
+// volume becomes and costs, or that a schedule may run twice at once.
+func TestTheChartsNotesReachTheRecipe(t *testing.T) {
+	r := translate(t, claim("files", "ReadWriteOnce", "5Gi")+deployment("worker", mountData, podClaim("files"))+
+		cronJob("alone", "  concurrencyPolicy: Forbid\n")+cronJob("plain", ""))
+	notes := strings.Join(r.Notes, "\n")
+	for _, want := range []string{
+		"PersistentVolumeClaim files: ReadWriteOnce, used by one pod, so on Cloud Run it is a Filestore share over NFS, never a Cloud Storage bucket; Filestore's smallest instance holds 1 TiB",
+		"CronJob alone: it says concurrencyPolicy: Forbid, and a container service starts a scheduled run whether or not the last one ended",
+	} {
+		if !strings.Contains(notes, want) {
+			t.Errorf("the notes lack %q:\n%s", want, notes)
+		}
+	}
+	if strings.Contains(notes, "CronJob plain") {
+		t.Errorf("a CronJob with no policy is noted:\n%s", notes)
+	}
+}
+
+// A URL map sends what it does not name to a service, where a cluster's
+// ingress answers 404. A host whose chart routes no path / is noted with
+// the service its other paths reach; a host that routes / is not. A request
+// for any other name reaches the first host's service, which the recipe
+// names for the first diff to say.
+func TestAHostWithoutARootPathIsNoted(t *testing.T) {
+	chart := deployment("web", "", "") + service("web") + deployment("api", "", "") + service("api")
+	r := translate(t, chart+ingress("app", "web.example.com=web", "hooks.example.com=api/hook"))
+	notes := strings.Join(r.Notes, "\n")
+	names := map[string]string{}
+	for _, svc := range r.Services {
+		names[svc.Workload] = svc.Name
+	}
+	want := "host hooks.example.com: the chart routes no path / for it, and a Cloud Run load balancer sends the paths it does not name to a service, where a cluster answers 404: they reach " + names["Deployment api"]
+	if !strings.Contains(notes, want) {
+		t.Errorf("the notes lack %q:\n%s", want, notes)
+	}
+	if strings.Contains(notes, "host web.example.com") {
+		t.Errorf("a host that routes / is noted:\n%s", notes)
+	}
+	// The first host by name is hooks.example.com.
+	if r.OtherHosts != names["Deployment api"] || !strings.Contains(string(r.Main), "default_service = google_compute_backend_service."+tfName(r.OtherHosts)+".id") {
+		t.Errorf("the service any other name reaches: %q", r.OtherHosts)
+	}
+	if none := translate(t, chart); none.OtherHosts != "" {
+		t.Errorf("a chart with no Ingress has a default service: %q", none.OtherHosts)
+	}
+}

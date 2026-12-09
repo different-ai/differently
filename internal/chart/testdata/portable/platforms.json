@@ -41,6 +41,7 @@
       "role": "schedule",
       "workload": {
         "schedule": "0 3 * * *",
+        "concurrency": "Forbid",
         "containers": [
           {
             "name": "audit",
@@ -83,6 +84,7 @@
       "workload": {
         "schedule": "30 4 * * 0",
         "timeZone": "Europe/Paris",
+        "concurrency": "Forbid",
         "containers": [
           {
             "name": "prune",
@@ -124,6 +126,7 @@
       "role": "schedule",
       "workload": {
         "schedule": "*/15 * * * *",
+        "concurrency": "Forbid",
         "containers": [
           {
             "name": "sync",
@@ -894,19 +897,30 @@
       "platform": "ecs",
       "runs": true,
       "notes": [
-        "Deployment check-worker, container worker: no Ingress reaches it, so on ECS its HTTP readiness probe becomes a container health check, which needs a program in the image to run; the chart gives none, so readiness falls back to the task staying up"
+        "Deployment check-worker, container worker: no Ingress reaches it, so on ECS its HTTP readiness probe becomes a container health check, which needs a program in the image to run; the chart gives none, so readiness falls back to the task staying up",
+        "CronJob check-audit: it says concurrencyPolicy: Forbid, and a container service starts a scheduled run whether or not the last one ended; only a cluster keeps the policy",
+        "CronJob check-sync: it says concurrencyPolicy: Forbid, and a container service starts a scheduled run whether or not the last one ended; only a cluster keeps the policy",
+        "CronJob check-prune: it says concurrencyPolicy: Forbid, and a container service starts a scheduled run whether or not the last one ended; only a cluster keeps the policy"
       ]
     },
     {
       "platform": "cloud-run",
       "runs": true,
       "notes": [
-        "PersistentVolumeClaim check-files: ReadWriteOnce, used by one pod, so on Cloud Run it is a Filestore share over NFS, never a Cloud Storage bucket; Filestore's smallest instance holds 1 TiB, and the old and new revisions both mount it while an update moves traffic"
+        "PersistentVolumeClaim check-files: ReadWriteOnce, used by one pod, so on Cloud Run it is a Filestore share over NFS, never a Cloud Storage bucket; Filestore's smallest instance holds 1 TiB, and the old and new revisions both mount it while an update moves traffic",
+        "CronJob check-audit: it says concurrencyPolicy: Forbid, and a container service starts a scheduled run whether or not the last one ended; only a cluster keeps the policy",
+        "CronJob check-sync: it says concurrencyPolicy: Forbid, and a container service starts a scheduled run whether or not the last one ended; only a cluster keeps the policy",
+        "CronJob check-prune: it says concurrencyPolicy: Forbid, and a container service starts a scheduled run whether or not the last one ended; only a cluster keeps the policy"
       ]
     },
     {
       "platform": "container-apps",
-      "runs": true
+      "runs": true,
+      "notes": [
+        "CronJob check-audit: it says concurrencyPolicy: Forbid, and a container service starts a scheduled run whether or not the last one ended; only a cluster keeps the policy",
+        "CronJob check-sync: it says concurrencyPolicy: Forbid, and a container service starts a scheduled run whether or not the last one ended; only a cluster keeps the policy",
+        "CronJob check-prune: it says concurrencyPolicy: Forbid, and a container service starts a scheduled run whether or not the last one ended; only a cluster keeps the policy"
+      ]
     }
   ]
 }

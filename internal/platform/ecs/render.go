@@ -462,10 +462,7 @@ func pathPatterns(path string, exact bool) []string {
 
 func (r *renderer) renderVolume(w *hcl) {
 	in := r.in
-	days := defaultBackupDays
-	if in.BackupDays != nil {
-		days = *in.BackupDays
-	}
+	days := in.backupDays()
 	backups := fmt.Sprintf("AWS Backup copies it daily and keeps %d days.", days)
 	if days == 0 {
 		backups = "It is not backed up (storage.backupDays: 0)."

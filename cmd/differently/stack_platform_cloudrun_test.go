@@ -18,6 +18,7 @@ import (
 	"github.com/different-ai/differently/internal/manifest"
 	"github.com/different-ai/differently/internal/needs"
 	"github.com/different-ai/differently/internal/platform"
+	"github.com/different-ai/differently/internal/platform/cloudrun"
 	"github.com/different-ai/differently/internal/tfrun"
 )
 
@@ -46,9 +47,12 @@ type fakeGoogle struct {
 	state, destroyed []string
 	// keepsNothing makes the tool destroy even what a removed block leaves.
 	keepsNothing bool
-	services     map[string]*fakeRunService
-	jobs         map[string]string // job → version
-	revisions    []fakeRevision
+	// denySecrets makes Secret Manager refuse every secret's value, as it
+	// does an identity that may read everything else.
+	denySecrets bool
+	services    map[string]*fakeRunService
+	jobs        map[string]string // job → version
+	revisions   []fakeRevision
 	// failMigration makes the next migration fail; notReady makes every
 	// service report it is not ready.
 	failMigration, notReady bool
@@ -134,6 +138,9 @@ func (g *fakeGoogle) read(name string, args []string) (string, error) {
 		}
 		return g.record, nil
 	case strings.HasPrefix(command, "gcloud secrets versions access latest"):
+		if g.denySecrets {
+			return "", errors.New("ERROR: (gcloud.secrets.versions.access) PERMISSION_DENIED: Permission 'secretmanager.versions.access' denied for resource 'projects/acme-prod/secrets/" + argValue(args, "--secret=") + "/versions/latest' (or it may not exist). This command is authenticated as dfy-ci-1a2b3c4d-diff@acme-prod.iam.gserviceaccount.com")
+		}
 		v := g.secrets[argValue(args, "--secret=")]
 		if len(v) == 0 {
 			return "", errors.New("ERROR: (gcloud.secrets.versions.access) NOT_FOUND: Secret Version [latest] not found.")
@@ -1108,5 +1115,121 @@ func TestCloudRunJudgesAStackByItsOwnParts(t *testing.T) {
 	}
 	if err == nil || len(g.steps) != steps {
 		t.Errorf("a stack with the part was applied: %v, %v", err, g.steps[steps:])
+	}
+}
+
+// secretsLine is what diff ends with when the cloud refused its identity
+// the secrets of stack notes.
+const secretsLine = "secrets of notes were not compared: this identity may not read them; apply compares them\n"
+
+// The identity a pull request takes reads everything of a stack but its
+// secrets. diff goes on without them: it compares the rest, lists the
+// stack only for what else differs, and names it after the list, so a
+// diff that found nothing reads differently from one that could not look.
+// apply needs them and refuses before anything changes.
+func TestCloudRunDiffGoesOnWithoutTheSecrets(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	newFakeCluster(t)
+	g := newFakeGoogle(t)
+	t.Setenv("NOTES_DATABASE_URL", "mysql://notes:hunter2-secret@db.acme.internal:3306/notes")
+	chartDir := notesChart(t)
+	file := setup(t, cloudRunFile(chartDir))
+
+	// Before anything is installed Secret Manager answers the same.
+	g.denySecrets = true
+	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out, "+ stack/notes") || !strings.HasSuffix(out, secretsLine) {
+		t.Fatalf("the first diff does not plan the stack and end with the secrets line:\n%s", out)
+	}
+	g.denySecrets = false
+	mustCLI(t, "apply", "-f", file)
+
+	// Only a secret differs: the stack is not a change, and diff says it
+	// did not look.
+	g.denySecrets = true
+	t.Setenv("NOTES_DATABASE_URL", "mysql://notes:rotated-secret@db.acme.internal:3306/notes")
+	out := mustCLI(t, "diff", "-f", file)
+	if strings.Contains(out, "stack/notes") || !strings.Contains(out, "The server matches") || !strings.HasSuffix(out, secretsLine) {
+		t.Errorf("with only a secret changed, the diff is not \"matches\" followed by the secrets line:\n%s", out)
+	}
+	if _, _, err := runCLI(t, "", "diff", "-f", file, "--exit-code"); err != nil {
+		t.Errorf("secrets that were not compared failed --exit-code: %v", err)
+	}
+	// What the CI job for pull requests runs.
+	if out := mustCLI(t, "diff", "-f", file, "--stack", "notes", "--no-state-lock"); strings.Contains(out, "stack/notes") || !strings.HasSuffix(out, secretsLine) {
+		t.Errorf("diff --stack notes --no-state-lock:\n%s", out)
+	}
+	asJSON, _, err := runCLI(t, "", "diff", "-f", file, "-o", "json")
+	var answer struct {
+		ToApply            int      `json:"toApply"`
+		SecretsNotCompared []string `json:"secretsNotCompared"`
+	}
+	if err != nil || json.Unmarshal([]byte(asJSON), &answer) != nil || answer.ToApply != 0 || !slices.Equal(answer.SecretsNotCompared, []string{"notes"}) {
+		t.Errorf("-o json: %v, %+v\n%s", err, answer, asJSON)
+	}
+
+	// With something else to change the stack is listed for that alone.
+	setChartVersion(t, chartDir, "1.5.0")
+	out = mustCLI(t, "diff", "-f", file)
+	if !strings.Contains(out, "~ stack/notes") || !strings.Contains(out, "1.5.0") || strings.Contains(out, "changed where they come from") || !strings.HasSuffix(out, secretsLine) {
+		t.Errorf("the update's diff:\n%s", out)
+	}
+	for _, leak := range []string{"hunter2-secret", "rotated-secret"} {
+		if strings.Contains(out, leak) {
+			t.Errorf("the diff holds %q", leak)
+		}
+	}
+
+	// apply compares and writes the secrets: it refuses, and changes nothing.
+	steps := len(g.steps)
+	if out, _, err := runCLI(t, "", "apply", "-f", file); err == nil || !strings.Contains(out, "may not read the secrets of stack notes on Google Cloud Run, and only differently diff goes on without them") || len(g.steps) != steps {
+		t.Errorf("apply without the secrets: %v, changed %v\n%s", err, g.steps[steps:], out)
+	}
+
+	// As an identity that may read them, diff compares them again.
+	g.denySecrets = false
+	out = mustCLI(t, "diff", "-f", file)
+	if !strings.Contains(out, "changed where they come from") || strings.Contains(out, "were not compared") {
+		t.Errorf("the diff as an identity that reads the secrets:\n%s", out)
+	}
+}
+
+// As on ECS: Secret Manager keeps the registry's password, and a rotated
+// token is a change diff shows.
+func TestCloudRunDiffSeesARotatedRegistryToken(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	newFakeCluster(t)
+	g := newFakeGoogle(t)
+	t.Setenv("NOTES_DATABASE_URL", "mysql://notes:hunter2-secret@db.acme.internal:3306/notes")
+	file := setup(t, cloudRunFile(notesChart(t))+"    registry: {host: registry.example.com, username: env:REGISTRY_USER, password: env:REGISTRY_TOKEN}\n")
+
+	t.Setenv("REGISTRY_USER", "acme-bot")
+	t.Setenv("REGISTRY_TOKEN", "token-one")
+	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out, registryWritten) {
+		t.Errorf("the first diff lacks %q:\n%s", registryWritten, out)
+	}
+	mustCLI(t, "apply", "-f", file)
+	if out := mustCLI(t, "diff", "-f", file); strings.Contains(out, "stack/notes") {
+		t.Fatalf("a diff after apply:\n%s", out)
+	}
+
+	t.Setenv("REGISTRY_TOKEN", "token-two")
+	out := mustCLI(t, "diff", "-f", file)
+	if !strings.Contains(out, "~ stack/notes") || !strings.Contains(out, registryChanged) || strings.Contains(out, "token-") {
+		t.Errorf("the diff after the token was rotated:\n%s", out)
+	}
+	// An identity that may not read it says so, and the stack is no change.
+	g.denySecrets = true
+	if out := mustCLI(t, "diff", "-f", file); strings.Contains(out, "stack/notes") || !strings.HasSuffix(out, secretsLine) {
+		t.Errorf("the diff without the right to read the sign-in:\n%s", out)
+	}
+	g.denySecrets = false
+	mustCLI(t, "apply", "-f", file)
+	if kept := strings.Join(g.secrets[cloudrun.RegistrySecret("notes")], " "); !strings.Contains(kept, "token-two") {
+		t.Errorf("apply did not write the new token: %d bytes kept", len(kept))
+	}
+	if out := mustCLI(t, "diff", "-f", file); strings.Contains(out, "stack/notes") {
+		t.Errorf("a diff after the new token was applied:\n%s", out)
 	}
 }

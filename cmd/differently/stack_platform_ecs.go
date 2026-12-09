@@ -17,6 +17,7 @@ import (
 
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/manifest"
+	"github.com/different-ai/differently/internal/needs"
 	"github.com/different-ai/differently/internal/platform"
 	"github.com/different-ai/differently/internal/platform/ecs"
 	"github.com/different-ai/differently/internal/tfrun"
@@ -134,7 +135,11 @@ type ecsRelease struct {
 	// no secret value (the tasks read those by ARN): a rollback applies it
 	// again from any machine.
 	Config string `json:"config,omitempty"`
-	At     string `json:"at"`
+	// BackupDays is how many days the volume's daily backups are kept as
+	// applied, nil when the stack has no volume: the file's
+	// storage.backupDays is no chart value, and diff compares it here.
+	BackupDays *int   `json:"backupDays,omitempty"`
+	At         string `json:"at"`
 }
 
 const ecsReleaseKey = "ecs-release.json"
@@ -466,8 +471,19 @@ func (ecsPlatform) Diff(ctx context.Context, w *stackWork) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if r, err := pl.release(ctx, w.name); err == nil && r == nil {
+	r, rerr := pl.release(ctx, w.name)
+	installed := rerr == nil && r != nil && r.Version != ""
+	if rerr == nil && r == nil {
 		lines = append(lines, translationWords(t, pl)...)
+	} else if installed && t.Volume != "" {
+		lines = append(lines, backupDaysLines(r.BackupDays, t.BackupDays)...)
+	}
+	if w.dep.PullSecret != "" {
+		registry, err := w.registryLines(ctx, installed, pl.registryKept(w.name))
+		if err != nil {
+			return nil, err
+		}
+		lines = append(lines, registry...)
 	}
 	details, err := w.diffInstalled(ctx, ecsStack{pl: pl, stack: w.name}, append(needLines, lines...))
 	if err != nil || len(details) == 0 {
@@ -607,20 +623,45 @@ const ecsNotes = ecs.NotesKey
 // readSecret reads the stack's secret: nil when it holds no value yet. The
 // values stay in memory.
 func (pl *ecsPlace) readSecret(ctx context.Context, stack string) (map[string]string, error) {
-	out, err := pl.aws(ctx, "secretsmanager", "get-secret-value", "--secret-id", pl.secretName(stack), "--query", "SecretString", "--output", "text")
+	return pl.readSecretNamed(ctx, stack, pl.secretName(stack))
+}
+
+// readSecretNamed reads one of the stack's secrets in Secrets Manager, a
+// JSON object of strings: nil when it is not there.
+func (pl *ecsPlace) readSecretNamed(ctx context.Context, stack, id string) (map[string]string, error) {
+	out, err := pl.aws(ctx, "secretsmanager", "get-secret-value", "--secret-id", id, "--query", "SecretString", "--output", "text")
 	if err != nil {
 		text := strings.ToLower(err.Error())
 		if strings.Contains(text, "resourcenotfoundexception") {
 			return nil, nil
 		}
+		if needs.AccessDenied("aws", err.Error()) {
+			return nil, fmt.Errorf("%w: aws secretsmanager get-secret-value on %s was refused: %s", errSecretsDenied, id, toolProblem(err))
+		}
 		return nil, fmt.Errorf("could not read the secret of %s: %s", stack, infraAWSProblem(err))
 	}
 	all := map[string]string{}
 	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &all); err != nil {
-		return nil, fmt.Errorf("the secret %s is not a JSON object of strings", pl.secretName(stack))
+		return nil, fmt.Errorf("the secret %s is not a JSON object of strings", id)
 	}
 	return all, nil
 }
+
+// registryKept is the registry sign-in the last apply wrote for ECS to
+// pull the stack's images with.
+func (pl *ecsPlace) registryKept(stack string) func(context.Context) (string, string, bool, error) {
+	return func(ctx context.Context) (string, string, bool, error) {
+		kept, err := pl.readSecretNamed(ctx, stack, pl.registrySecret(stack))
+		if err != nil || kept == nil {
+			return "", "", false, err
+		}
+		return kept["username"], kept["password"], true, nil
+	}
+}
+
+// registrySecret is the name of the secret that holds the registry
+// sign-in.
+func (pl *ecsPlace) registrySecret(stack string) string { return pl.secretName(stack) + "/registry" }
 
 // splitSecret is one Secret's keys of the stack's secret, and its notes.
 func splitSecret(all map[string]string, name string) (map[string][]byte, map[string]string, error) {
@@ -674,6 +715,9 @@ func putSecretFile(ctx context.Context, pl *ecsPlace, name string, b []byte) err
 // them to be issued), a snapshot before an update, the needs, the secret,
 // then the rollout.
 func (ecsPlatform) Apply(ctx context.Context, w *stackWork) error {
+	if err := w.secretsRead(); err != nil {
+		return err
+	}
 	p, pl := w.dep, w.at.ECS
 	say := func(format string, a ...any) { fmt.Fprintf(stackProgress, "  "+format+"\n", a...) }
 	n, err := ecsNetwork(ctx, pl)
@@ -967,6 +1011,9 @@ func (ecsPlatform) Apply(ctx context.Context, w *stackWork) error {
 			}
 			r := ecsRelease{Version: w.chartVersion, Attempt: w.chartVersion, Status: "deployed", Source: source, Values: values,
 				Serving: serving, Services: names, Previous: current, Config: string(files[tfrun.MainFile])}
+			if t.Volume != "" {
+				r.BackupDays = &t.BackupDays
+			}
 			if last != nil {
 				r.PreviousVersion = last.Version
 			}
@@ -1046,7 +1093,7 @@ func keep(current map[string]string, t *ecs.Translation) map[string]string {
 func (w *stackWork) ecsFailed(ctx context.Context, last *ecsRelease, values map[string]string) {
 	r := ecsRelease{Attempt: w.chartVersion, Status: "failed", Values: values}
 	if last != nil {
-		r.Version, r.Source, r.Values, r.Serving, r.Previous, r.PreviousVersion, r.Services, r.Config = last.Version, last.Source, last.Values, last.Serving, last.Previous, last.PreviousVersion, last.Services, last.Config
+		r.Version, r.Source, r.Values, r.Serving, r.Previous, r.PreviousVersion, r.Services, r.Config, r.BackupDays = last.Version, last.Source, last.Values, last.Serving, last.Previous, last.PreviousVersion, last.Services, last.Config, last.BackupDays
 	}
 	if err := w.at.ECS.record(ctx, w.name, r); err != nil {
 		fmt.Fprintf(stackProgress, "  %v\n", err)
@@ -1063,7 +1110,7 @@ func (w *stackWork) writeRegistry(ctx context.Context, pl *ecsPlace) error {
 	if err != nil {
 		return err
 	}
-	return putSecretFile(ctx, pl, pl.secretName(w.name)+"/registry", b)
+	return putSecretFile(ctx, pl, pl.registrySecret(w.name), b)
 }
 
 // ecsRender renders the chart as Helm would install it for the stack: its

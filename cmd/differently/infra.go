@@ -41,6 +41,9 @@ type infraFile struct {
 	// why (infra_clusterless.go). nil for the older infrastructure.yaml,
 	// which describes clusters and holds no stacks: each target has one.
 	clusterNeed func(ctx context.Context, t infraTarget) (bool, string)
+	// offCluster says what to write so that a target needs no cluster,
+	// when only what its stacks ask needs one: "" otherwise.
+	offCluster func(ctx context.Context, t infraTarget) string
 }
 
 // needsCluster is whether the rules give a target a cluster, and why.
@@ -337,6 +340,11 @@ type infraTargetPlan struct {
 	// read.
 	Gets string `json:"gets,omitempty"`
 	Why  string `json:"why,omitempty"`
+	// OffCluster is what to write so that the target gets no cluster, when
+	// the cluster is not there yet and only what a stack asks needs it: a
+	// cluster nobody asked for by name is said before it is made and
+	// billed.
+	OffCluster string `json:"offCluster,omitempty"`
 	// Status is missing, present or unknown (Problem says why) for the
 	// cluster, or none for a target without one.
 	Status  string   `json:"status"`
@@ -437,6 +445,9 @@ func planInfraTarget(ctx context.Context, f infraFile, t infraTarget) infraTarge
 				"). Its stacks stay on it unless their runsOn says otherwise. Once nothing runs on it, removing it is yours to do; apply then gives the target its network alone"
 		}
 		p.Gets, p.Why = "cluster", why
+		if need && missing && f.offCluster != nil {
+			p.OffCluster = f.offCluster(ctx, t)
+		}
 		if problems := t.networkProblems(manifest.WithCluster); len(problems) > 0 {
 			p.Status, p.Problem = "unknown", problems[0].String()
 			return p
@@ -917,6 +928,9 @@ func writeInfraPlan(w io.Writer, plan infraPlan) {
 			fmt.Fprintf(w, "%s (%s %s): cluster %s %s\n", t.Target, t.Cloud, t.Account, t.Cluster, t.Status)
 			if t.Why != "" {
 				fmt.Fprintf(w, "  gets a cluster: %s\n", t.Why)
+			}
+			if t.OffCluster != "" {
+				fmt.Fprintf(w, "  %s\n", t.OffCluster)
 			}
 		}
 		for _, n := range []struct {

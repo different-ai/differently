@@ -532,3 +532,59 @@ func TestCloudRenderPlacesTargetsWithoutReadingTheCloud(t *testing.T) {
 		t.Errorf("render with a cluster's field on a target without one: %v\n%s", err, out)
 	}
 }
+
+// A cluster that only a stack's own ask needs is said before it is made:
+// which stack, what to take out of it, and where the stacks then run. A
+// cluster a person asks for by name gets no such line, and neither does one
+// that is already there.
+func TestCloudDiffSaysHowToStayOffAClusterAStackAsksFor(t *testing.T) {
+	needHelm(t)
+	clouds := newFakeClouds(t)
+	newFakeTerraform(t, clouds)
+	t.Setenv("DIFFERENTLY_HOME", t.TempDir())
+	const stay = "  to stay off a cluster, which is billed with its nodes while it exists: "
+
+	withPlatform(t, newFakePlatform(platform.ECS))
+	dir := setupFolder(t, awsStack(notesChart(t), "    egress: {scope: namespace, allow: []}\n"))
+	out, _ := cloudRun(t, dir, "diff")
+	for _, want := range []string{
+		"prod (aws 123456789012): cluster differently missing",
+		"  gets a cluster: stack notes runs on the cluster (rule 3: this stack can only run on Kubernetes: its egress is kept by a NetworkPolicy, which only a cluster has)",
+		stay + "take egress out of stack notes. The target's stacks then run on Amazon ECS on AWS Fargate, and the target gets its network and no cluster\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the plan lacks %q:\n%s", want, out)
+		}
+	}
+	// What the line says is true: without it the target gets no cluster.
+	writeSetupFile(t, dir, awsStack(notesChart(t), ""))
+	if out, _ := cloudRun(t, dir, "diff"); !strings.Contains(out, "prod (aws 123456789012): no cluster") || strings.Contains(out, "to stay off") {
+		t.Errorf("without egress:\n%s", out)
+	}
+	// A cluster asked for by name is the person's choice.
+	writeSetupFile(t, dir, awsStack(notesChart(t), "    runsOn: cluster\n    egress: {scope: namespace, allow: []}\n"))
+	if out, _ := cloudRun(t, dir, "diff"); !strings.Contains(out, "  gets a cluster: stack notes runs on the cluster (runsOn)") || strings.Contains(out, "to stay off") {
+		t.Errorf("runsOn: cluster:\n%s", out)
+	}
+
+	// A part of the chart that the container service cannot run: the stack
+	// runs there without its parts, and the line says so.
+	withPlatform(t, newFakePlatform(platform.CloudRun))
+	chartDir := notesWithADiskPart(t)
+	google := "version: 2\ninstallation: acme\ntargets:\n  prod: {cloud: gcp, account: demo-project, location: us-central1}\n" +
+		"stacks:\n  notes:\n    target: prod\n    release: " + chartDir + "\n" + evaluation
+	writeSetupFile(t, dir, google+"    parts: [disk]\n")
+	out, _ = cloudRun(t, dir, "diff")
+	for _, want := range []string{
+		"  gets a cluster: stack notes runs on the cluster (rule 3: this stack can only run on Kubernetes: its chart cannot run on Google Cloud Run: Deployment check-disk: says strategy: Recreate",
+		stay + "take out of stack notes the parts whose objects that reason names (it has disk; without parts its chart runs on Google Cloud Run). The target's stacks then run on Google Cloud Run, and the target gets its network and no cluster\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the plan lacks %q:\n%s", want, out)
+		}
+	}
+	writeSetupFile(t, dir, google)
+	if out, _ := cloudRun(t, dir, "diff"); !strings.Contains(out, "prod (gcp demo-project): no cluster") {
+		t.Errorf("without the part:\n%s", out)
+	}
+}

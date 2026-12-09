@@ -93,6 +93,10 @@ type stackWork struct {
 	// downtime is why applying the stack stops it serving, nil when it
 	// does not (stack_downtime.go).
 	downtime []downtimeReason
+	// secretsDenied says the cloud refused this identity the values of the
+	// stack's secrets, so diff did not compare them (errSecretsDenied).
+	// apply, which writes them, refuses.
+	secretsDenied bool
 
 	// platform is where the stack runs, chosen by choice's rule, and at is
 	// where on it. kube is at.Kube, on a cluster.
