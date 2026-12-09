@@ -284,8 +284,15 @@ in a real cloud account.
     reason (where it runs, its services, its network, its identity), then
     what it needs from you. Customize writes each change to the stack's
     entry in `differently.yaml`, how long a container service keeps the
-    daily backups of a stack's files included; a place the stack cannot
-    run says why and what to change.
+    daily backups of a stack's files included.
+  - Where a stack can run is judged by the stack's own profile and parts,
+    as `diff` judges it. A part a container service cannot run keeps off
+    it only the stacks that turn the part on, and the card names the part
+    and the one change. A tick that would take a running stack's container
+    service away is refused before it is written.
+  - A stack its repository deploys (`ci`) says so on its card and before
+    Apply, and **Keep it up to date** is off for it. On a container
+    service that switch also writes `updates.runner: external`.
   - The review leads with what it deploys, where, what it creates or
     changes and what it costs, then Apply. The values, the images with
     their digests and what `differently diff` prints wait behind details.
