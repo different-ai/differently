@@ -91,8 +91,8 @@ There is nothing to ask first. This works on macOS and Linux, and on Windows thr
 
 2. On the person's machine, run the following command in a terminal session
    that will stay open. It picks a free loopback port and opens the onboarding tour
-   in a window of its own (a browser tab when no Chromium-family browser is
-   installed), including when the CLI already has a setup file.
+   in a window of its own, or in a browser tab when no Chromium-family browser
+   is installed. It opens the tour even when the CLI already has a setup file.
 
    ```bash
    differently console --start --port 0
@@ -226,8 +226,8 @@ with Differently().sandboxes.create() as sandbox:
     print(sandbox.exec("uname -sm").stdout)
 ```
 
-Go: `go get github.com/different-ai/differently/pkg/client`, then see the
-[Go SDK page](../../pkg/client).
+Go. Run `go get github.com/different-ai/differently/pkg/client`, then see
+the [Go SDK page](../../pkg/client).
 
 Plain HTTP, for any other language. Every call sends
 `Authorization: Bearer <key>`. A key that is not limited to one project,
@@ -291,9 +291,10 @@ whether they need a shared browser domain. Use an existing approved
 installation or plan when one is available.
 
 Do not improvise this from the dev-mode steps. A real installation needs a
-sandbox runtime (an OpenSandbox server by default) and somewhere to keep its
-records (files on a volume for one server, Postgres for several replicas),
-and dev mode is refused by the Helm chart. Follow one guide from start to finish:
+sandbox runtime, which is an OpenSandbox server by default. It also needs
+somewhere to keep its records, which is files on a volume for one server and
+Postgres for several replicas. The Helm chart refuses dev mode. Follow one
+guide from start to finish:
 
 - [One Docker host](../deploy/docker.md) runs OpenSandbox and Differently
   from published images, with no database to run, from one downloaded file
