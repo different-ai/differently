@@ -48,7 +48,7 @@ func deploysLine(s chart.Stack) string {
 	case s.Updates.InCluster():
 		return fmt.Sprintf("deploys: the updater in the cluster moves it within %s in its window (updates.auto); not from a repository", s.Version)
 	case s.Updates != nil && s.Updates.Auto:
-		return fmt.Sprintf("deploys: the updater, differently update --due run outside the cluster, moves it within %s (updates.auto); not from a repository", s.Version)
+		return fmt.Sprintf("deploys: the updater, differently update --due run on a schedule of yours (updates.runner: external), moves it within %s in its window (updates.auto); not from a repository", s.Version)
 	}
 	return ""
 }

@@ -143,7 +143,9 @@ differently diff -f differently.yaml --stack notes --no-state-lock
 ```
 
 It posts the result as one comment per target, and edits that comment on
-each new push. The job fails when `diff` fails. Pull requests from forks are
+each new push. A diff too long for a comment keeps its start and its end,
+where `diff` sums up, and the whole output is in the job's log. The job
+fails when `diff` fails. Pull requests from forks are
 not diffed, because GitHub gives them no OIDC token.
 
 `--no-state-lock` plans without taking each state's lock, so `diff` only
@@ -371,7 +373,11 @@ These are refused:
 A stack changes without a person at a terminal in one of two ways:
 
 - **The [updater](updates.md)** follows the chart's signed feed. It installs
-  new versions within your range, in your window.
+  new versions within your range, in your window. It runs in the cluster
+  beside the stack, or as `differently update --due` on a schedule of yours
+  (`updates.runner: external`), which is how a stack on a container service
+  is updated. A scheduled GitHub workflow that runs `update --due` is the
+  updater too, not CI.
 - **CI** follows your repository. It applies what merges.
 
 Use one or the other. `diff` says which one changes each stack:
@@ -384,12 +390,16 @@ Use one or the other. `diff` says which one changes each stack:
 `setup ci github` refuses a stack the updater keeps:
 
 ```text
-stack notes is kept up to date by the updater in its cluster (updates.auto), and a stack is deployed by CI or by the updater, not both. To move it to CI, run this again with --move: it takes updates.auto out of the setup file, and the workflow's first apply removes the updater
+stack notes is kept up to date by the updater in its cluster (updates.auto), and a stack is deployed by CI or by the updater, not both. To move it to CI, run this again with --move: it takes updates.auto out of the setup file, and the workflow's first apply removes the updater from the cluster
 ```
 
 `--move` removes `updates.auto` from the stack and keeps the rest of the
-file. The workflow's first apply removes the updater from the cluster. To go
-back, remove `ci` and turn on `updates.auto`.
+file. The workflow's first apply removes the updater from the cluster. With
+`updates.runner: external` there is nothing in a cluster to remove:
+`differently update --due` leaves a stack without `updates.auto` alone, so
+the job that runs it stops moving the stack once it reads the changed file.
+Remove that job if no other stack needs it. To go back, remove `ci` and turn
+on `updates.auto`.
 
 The rules for a GitHub Actions run, at the top of this page, hold for
 `apply --from` a [rendered folder](render.md) too, which names its one stack

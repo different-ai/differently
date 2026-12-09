@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"github.com/different-ai/differently/internal/needs"
 	"github.com/different-ai/differently/internal/platform/healthjob"
 	"github.com/different-ai/differently/internal/tfrun"
+	"sigs.k8s.io/yaml"
 )
 
 // The goldens of differently setup ci github, one per cloud. Refresh them
@@ -279,13 +281,98 @@ func TestTheTrustIsScopedToTheRepositoryAndBranch(t *testing.T) {
 	}
 }
 
+// The comment the diff job posts keeps diff's last line, where it sums up
+// and names the stacks whose secrets it did not compare, however long the
+// diff is: the step itself runs here in bash, with a fake gh.
+func TestTheDiffCommentKeepsTheLastLine(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("no bash")
+	}
+	dir, file := ciRepo(t, ciSetupFiles["aws"])
+	if out, err := setupCI(t, dir, file); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	var wf struct {
+		Jobs map[string]struct {
+			Steps []struct{ Name, Run string }
+		}
+	}
+	if err := yaml.Unmarshal([]byte(readFile(t, filepath.Join(dir, ciWorkflowPath))), &wf); err != nil {
+		t.Fatal(err)
+	}
+	script := ""
+	for _, st := range wf.Jobs["diff-prod"].Steps {
+		if st.Name == "Post the diff on the pull request" {
+			script = st.Run
+		}
+	}
+	if script == "" {
+		t.Fatal("the diff job has no step that posts the comment")
+	}
+	bin, tmp := t.TempDir(), t.TempDir()
+	posted := filepath.Join(tmp, "posted.md")
+	// gh api finds no earlier comment; gh pr comment keeps the body.
+	fakeGH := "#!/bin/sh\nif [ \"$1 $2\" = \"pr comment\" ]; then\n  while [ $# -gt 0 ]; do [ \"$1\" = --body-file ] && cp \"$2\" \"$POSTED\"; shift; done\nfi\n"
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(fakeGH), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	last := "secrets: not compared for stack notes, which this identity may not read; apply compares them"
+	for _, lines := range []int{3, 6000} {
+		var diff strings.Builder
+		for i := range lines {
+			fmt.Fprintf(&diff, "    ~ line %05d of what a merge applies, long enough to fill a comment\n", i)
+		}
+		diff.WriteString(last + "\n")
+		if err := os.WriteFile(filepath.Join(tmp, "diff.txt"), []byte(diff.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		os.Remove(posted)
+		cmd := exec.Command("bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script)
+		cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
+			"RUNNER_TEMP="+tmp, "POSTED="+posted, "GITHUB_REPOSITORY=acme/infra", "PR=7", "CODE=0", "GH_TOKEN=unused")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%d lines: the step failed: %v\n%s", lines, err, out)
+		}
+		body := readFile(t, posted)
+		if len(body) > 65536 || !strings.Contains(body, "\n"+last+"\n") || !strings.Contains(body, "    ~ line 00000 ") {
+			t.Errorf("%d lines: %d characters, without the first or last line:\n%.400s", lines, len(body), body)
+		}
+		// Every line in the fence is one diff wrote, or the note on the cut.
+		_, fenced, _ := strings.Cut(body, "````text\n")
+		fenced, _, _ = strings.Cut(fenced, "\n````")
+		cut := false
+		for _, l := range strings.Split(strings.TrimSuffix(fenced, "\n"), "\n") {
+			switch {
+			case strings.HasPrefix(l, "[... the middle is cut"):
+				cut = true
+			case l != last && !regexp.MustCompile(`^    ~ line \d{5} of what a merge applies, long enough to fill a comment$`).MatchString(l):
+				t.Errorf("%d lines: a line diff did not write: %q", lines, l)
+			}
+		}
+		if cut != (lines > 3) {
+			t.Errorf("%d lines: cut %v", lines, cut)
+		}
+	}
+}
+
 func TestSetupCIRefusesAStackTheUpdaterKeeps(t *testing.T) {
 	body := strings.Replace(ciSetupFiles["azure"], "    version: 0.3.1\n",
 		"    version: ^0.3.1\n    # Kept up to date at night.\n    updates:\n      auto: true\n      window: {days: [sat], start: \"02:00\", hours: 3, timeZone: UTC}\n", 1)
 	dir, file := ciRepo(t, body)
 	out, err := setupCI(t, dir, file)
-	if err == nil || !strings.Contains(err.Error(), "stack board is kept up to date by the updater in its cluster (updates.auto)") || !strings.Contains(err.Error(), "--move") {
+	if err == nil || !strings.Contains(err.Error(), "stack board is kept up to date by the updater in its cluster (updates.auto)") || !strings.Contains(err.Error(), "--move: it takes updates.auto out of the setup file, and the workflow's first apply removes the updater from the cluster") {
 		t.Fatalf("not refused (%v):\n%s", err, out)
+	}
+	// An updater of the person's own, such as a scheduled workflow that runs
+	// differently update --due, is the updater too. Nothing in a cluster is
+	// left to remove: the runner leaves a stack without updates.auto alone.
+	external := strings.Replace(body, "      auto: true\n", "      auto: true\n      runner: external\n", 1)
+	extDir, extFile := ciRepo(t, external)
+	if out, err := setupCI(t, extDir, extFile); err == nil ||
+		!strings.Contains(err.Error(), "stack board is kept up to date by the updater (differently update --due, run on a schedule of yours: updates.runner: external) (updates.auto)") ||
+		!strings.Contains(err.Error(), "differently update --due leaves a stack without it alone, so the job that runs it stops moving this stack once it reads the file") ||
+		strings.Contains(err.Error(), "cluster") {
+		t.Errorf("an external updater (%v):\n%s", err, out)
 	}
 	if readFile(t, file) != body {
 		t.Error("a refusal changed the setup file")
@@ -463,7 +550,7 @@ func TestDiffSaysWhatDeploysAStack(t *testing.T) {
 	if line := deploysLine(manifestStack(t, "    version: ^1.4.2\n    updates: {auto: true}\n")); !strings.Contains(line, "the updater in the cluster moves it within ^1.4.2") {
 		t.Errorf("the updater's line: %q", line)
 	}
-	if line := deploysLine(manifestStack(t, "    version: ^1.4.2\n    updates: {auto: true, runner: external}\n")); !strings.Contains(line, "differently update --due run outside the cluster") {
+	if line := deploysLine(manifestStack(t, "    version: ^1.4.2\n    updates: {auto: true, runner: external}\n")); line != "deploys: the updater, differently update --due run on a schedule of yours (updates.runner: external), moves it within ^1.4.2 in its window (updates.auto); not from a repository" {
 		t.Errorf("the external updater's line: %q", line)
 	}
 }

@@ -76,7 +76,10 @@ All notable changes are recorded here. The format follows
   those diff reads. A stack uses the updater or CI, not both: the file
   refuses both, `setup ci github` refuses a stack the updater keeps unless
   given `--move`, and `diff` says which deploys each stack on a `deploys:`
-  line. In a GitHub Actions run, `--stack` and `--from` name only a stack
+  line. The updater is the updater wherever it runs: with
+  `updates.runner: external`, a scheduled `differently update --due` (a
+  GitHub workflow included) leaves a moved stack alone once it reads the
+  file, and nothing in a cluster is removed. In a GitHub Actions run, `--stack` and `--from` name only a stack
   whose `ci` names that repository (the refusal gives the `ci` block to
   add), a stack whose `ci` names another repository is never touched, and
   apply changes a stack only from its branch. A whole-file `diff` or
