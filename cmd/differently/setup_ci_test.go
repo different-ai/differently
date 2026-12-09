@@ -412,6 +412,42 @@ func TestSetupCIRefusesAStackTheUpdaterKeeps(t *testing.T) {
 	}
 }
 
+// On a container service diff reads a stack's registry sign-in, to compare
+// it with what the platform keeps, so on every cloud the diff job gets the
+// registry's references, and they are not printed as apply only.
+func TestTheDiffJobGetsTheRegistrySignIn(t *testing.T) {
+	for cloud, target := range map[string]string{"aws": "prod", "gcp": "data", "azure": "eu"} {
+		body := ciSetupFiles[cloud]
+		if !strings.Contains(body, "    registry: ") {
+			body += "    registry: {username: env:GHCR_USER, password: env:GHCR_TOKEN}\n"
+		}
+		dir, file := ciRepo(t, body)
+		out, err := setupCI(t, dir, file)
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", cloud, err, out)
+		}
+		workflow := readFile(t, filepath.Join(dir, ciWorkflowPath))
+		diffJob, applyJob, ok := strings.Cut(workflow, "  apply-"+target+":")
+		if !ok || !strings.Contains(diffJob, "  diff-"+target+":") {
+			t.Fatalf("%s: no diff and apply jobs for %s:\n%s", cloud, target, workflow)
+		}
+		for _, env := range []string{"GHCR_USER", "GHCR_TOKEN"} {
+			fill := env + ": ${{ secrets." + env + " }}"
+			if !strings.Contains(diffJob, fill) || !strings.Contains(applyJob, fill) {
+				t.Errorf("%s: %s is not given to both jobs:\n%s", cloud, env, workflow)
+			}
+			for _, line := range strings.Split(out, "\n") {
+				if strings.HasPrefix(line, "gh secret set "+env+" ") && strings.Contains(line, "apply only") {
+					t.Errorf("%s: %q", cloud, line)
+				}
+			}
+			if !strings.Contains(out, "gh secret set "+env+" ") {
+				t.Errorf("%s: no gh secret set %s:\n%s", cloud, env, out)
+			}
+		}
+	}
+}
+
 func TestNoSecretValueInAnyGeneratedFile(t *testing.T) {
 	values := map[string]string{
 		"NOTES_DATABASE_URL":  "mysql://notes:db-value-7f3a@db.internal/notes",

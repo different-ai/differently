@@ -432,7 +432,6 @@ in with the same `sign-in` action.
 | A cloud secret store as a reference (AWS Secrets Manager, Secret Manager, Key Vault) | Only `env:` references, filled from repository secrets. |
 | Rendered files in the pull request | The workflow posts `diff` only. You can commit a stack's [render](render.md) beside the setup file, so a pull request shows the steps as files, but the workflow neither writes it nor checks it against the stack. |
 | A diff job for a target with a cluster | No diff job; merges are applied. Next: a diff identity that trusts a GitHub environment with required reviewers ([a target with a cluster](#a-target-with-a-cluster)). |
-| A diff that skips what it may not read | On a container service the diff job fails on the stack's stored secrets ([what the diff job reads](#what-the-diff-job-reads)). |
 | Narrower rights | `setup ci github` prints recommendations and grants nothing. The broad defaults are yours to narrow. |
 | Kubernetes access for a cluster target | Printed as a recommendation (an EKS access entry, a GKE role, an AKS role), not created. |
 | Setting up CI from the local console | The console shows the plan, including the `deploys:` line. Setting up runs from the terminal. |

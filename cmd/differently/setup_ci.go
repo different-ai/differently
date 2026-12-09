@@ -1273,7 +1273,7 @@ func printCIFollowUps(out io.Writer, s ciSetup, ct ciTarget) {
 	if ct.NoDiff != "" {
 		fmt.Fprintf(out, "  Target %s gets no diff job on pull requests: %s. On a cluster, the rights Helm needs to read its releases also read every Secret in the stacks' namespaces, and no identity that any pull request can sign in as may read a secret value. Give each of its stacks runsOn: %s to diff them on pull requests; merges are applied either way.\n", t.Name, ct.NoDiff, platform.Service(t.Cloud))
 	} else {
-		fmt.Fprintf(out, "  Any pull request can sign in as the diff identity, so it is given no right to a secret value and none to write the state: the diff job plans with --no-state-lock. On a container service, apply compares the stack's stored secrets and diff cannot; until a release of Differently has diff skip them when it is denied, the diff job fails there.\n")
+		fmt.Fprintf(out, "  Any pull request can sign in as the diff identity, so it is given no right to a secret value and none to write the state: the diff job plans with --no-state-lock. On a container service, diff compares everything but the stack's stored secrets and registry sign-in, which this identity may not read, and ends with a line naming the stacks whose secrets were not compared; the apply job compares them.\n")
 	}
 	fmt.Fprintln(out)
 }
