@@ -132,15 +132,22 @@ func helmTemplate(ctx context.Context, w *stackWork, values []byte) ([]byte, err
 const (
 	standInGroup   = "sg-0differentlystandin"
 	standInClients = "sg-0differentlyclients"
+	// standInBalancerGroup is the stack's load balancer's group until its
+	// configuration is applied; standInBalancer is its ARN.
+	standInBalancerGroup = "sg-0differentlybalancer"
 )
+
+func standInBalancer(pl *ecsPlace, stack string) string {
+	return "arn:aws:elasticloadbalancing:" + pl.target.Location + ":" + pl.target.Account + ":loadbalancer/app/differently-stand-in-" + stack + "/0"
+}
 
 func standInCertificate(pl *ecsPlace, host string) string {
 	return "arn:aws:acm:" + pl.target.Location + ":" + pl.target.Account + ":certificate/differently-stand-in-" + strings.NewReplacer(".", "-", "*", "star").Replace(host)
 }
 
-// Render writes, on ECS, the base configuration, the needs' and the
-// services', with apply's first serving file: every service on what it
-// runs now.
+// Render writes, on ECS, the base configuration, the load balancer's, the
+// needs' and the services', with apply's first serving file: every service
+// on what it runs now.
 func (ecsPlatform) Render(ctx context.Context, w *stackWork, r *stackRendering) error {
 	pl, p := w.at.ECS, w.dep
 	n, err := ecsNetwork(ctx, pl)
@@ -157,6 +164,17 @@ func (ecsPlatform) Render(ctx context.Context, w *stackWork, r *stackRendering) 
 	}
 	baseDir := r.config(baseCfg.Key, baseFiles, false)
 	r.step(renderStep{Do: "Apply the stack's security group, which its needs let in, and a certificate per host", Config: baseDir})
+	lbCfg := pl.loadBalancerConfig(w.name)
+	lbIn := w.ecsInput(nil, n, ecsBase{}, nil)
+	ownBalancer := ecs.HasLoadBalancer(lbIn, p.Hosts)
+	var lbFiles map[string][]byte
+	if ownBalancer {
+		if lbFiles, err = ecs.RenderLoadBalancer(lbIn, p.Hosts); err != nil {
+			return err
+		}
+		lbDir := r.config(lbCfg.Key, lbFiles, false)
+		r.step(renderStep{Do: "Apply the stack's load balancer, with no listener: it answers nothing until the services' configuration adds its listeners. Its load_balancer output is the address each host's DNS record points at", Config: lbDir})
+	}
 	if len(p.Hosts) > 0 {
 		r.step(renderStep{Do: "Wait until each host's certificate is issued: its DNS validation record, in the base configuration's certificates output, must be in place"})
 	}
@@ -184,6 +202,19 @@ func (ecsPlatform) Render(ctx context.Context, w *stackWork, r *stackRendering) 
 			base.Certificates[h] = c
 		}
 	}
+	var lb ecs.LoadBalancer
+	if ownBalancer {
+		out, err := ecsTerraform.Outputs(ctx, lbCfg, lbFiles)
+		if err != nil {
+			return err
+		}
+		if lb, err = readLoadBalancer(out); err != nil {
+			return err
+		}
+		if lb.ARN == "" || lb.SecurityGroup == "" {
+			lb.ARN, lb.SecurityGroup, standIn = standInBalancer(pl, w.name), standInBalancerGroup, true
+		}
+	}
 	r.snapshotStep()
 	if err := r.needs(); err != nil {
 		return err
@@ -203,6 +234,7 @@ func (ecsPlatform) Render(ctx context.Context, w *stackWork, r *stackRendering) 
 		return err
 	}
 	in := w.ecsInput(form, n, base, taken)
+	in.LoadBalancer = lb
 	if in.Images, err = w.ecsImages(form); err != nil {
 		return err
 	}
@@ -258,6 +290,19 @@ func (ecsPlatform) Render(ctx context.Context, w *stackWork, r *stackRendering) 
 	r.step(renderStep{Do: "Restart each service whose task definition stayed the same, so it reads the secret's new values", When: "the secret's values changed"})
 	r.step(renderStep{Do: "Wait until every service's deployment completes"})
 	r.step(renderStep{Do: fmt.Sprintf("Record version %s, the values and the task definitions serving in s3://%s/stacks/%s/%s", w.chartVersion, pl.bucket(), w.name, ecsReleaseKey)})
+	if !ownBalancer {
+		// A load balancer of the stack's own that nothing is on any more.
+		out, err := stateOutputs(ctx, lbCfg, ecsTerraform.Outputs)
+		if err != nil {
+			return err
+		}
+		if out["load_balancer"] != nil {
+			if lbFiles, err = ecs.RenderLoadBalancer(lbIn, nil); err != nil {
+				return err
+			}
+			r.step(renderStep{Do: "Apply the load balancer's configuration, which holds nothing now: the stack's load balancer goes, since no listener of the stack is on it any more", Config: r.config(lbCfg.Key, lbFiles, false)})
+		}
+	}
 	r.retireStep()
 	return nil
 }

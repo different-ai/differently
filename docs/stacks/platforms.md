@@ -907,12 +907,18 @@ Making a target without a cluster first-class settled these:
 Building ECS on Fargate (`internal/platform/ecs` for the Terraform,
 `cmd/differently/stack_platform_ecs.go` for the rollout) settled these:
 
-- **Two configurations per stack**, in the target's state bucket beside the
-  needs: its base (`stacks/NAME/ecs-base.tfstate`: the security group its
-  tasks carry and an ACM certificate per host) and its services
-  (`stacks/NAME/ecs.tfstate`). The base is applied first, so each host's
-  certificate is issued before anything else changes. The base's group is
-  what the load balancer, the stack's other tasks and its volumes let in.
+- **Three configurations per stack**, in the target's state bucket beside
+  the needs: its base (`stacks/NAME/ecs-base.tfstate`: the security group
+  its tasks carry and an ACM certificate per host), its load balancer
+  (`stacks/NAME/ecs-load-balancer.tfstate`: the stack's own Application
+  Load Balancer and its group, with no listener) and its services
+  (`stacks/NAME/ecs.tfstate`, with the listeners). The base is applied
+  first, so each host's certificate is issued before anything else
+  changes, and the load balancer right after it, so its address is known
+  while apply waits for the certificates. The base's group is what the
+  load balancer, the stack's other tasks and its volumes let in. On a
+  listener the target names, the load balancer's configuration holds
+  nothing.
 - **The network** is the one `differently cloud apply` recorded for the
   target (its `network` output: the VPC, the private subnets the tasks run
   in and the public ones the load balancer goes in), which the needs read
@@ -929,8 +935,9 @@ Building ECS on Fargate (`internal/platform/ecs` for the Terraform,
   Insights on, and shared by the target's stacks. It is in no stack's
   Terraform state, so removing a stack never removes it. A cluster the
   target names is used as it is, never created or changed.
-- **The order of apply**: the cluster, the base (waiting until ACM issues
-  each host's certificate, with the DNS validation record printed), a
+- **The order of apply**: the cluster, the base, the load balancer with no
+  listener, the wait until ACM issues each host's certificate (with the
+  DNS validation record and the load balancer's address printed), a
   snapshot before an update, the needs, then the services' configuration
   with every service still on the task definition it runs, the secret's
   values, the migration, and the services' configuration again with each
@@ -992,10 +999,14 @@ Building ECS on Fargate (`internal/platform/ecs` for the Terraform,
   [every container service reads it](#settled-by-the-foundation); plain HTTP is
   redirected. On a listener the target names, the rules take free
   priorities in the range it gives, and a priority another rule holds is
-  never taken. `apply` prints the load balancer's address to point the
-  hosts at, and a DNS entry that names the stack writes ACM's validation
-  records, then the records to the load balancer: a CNAME, or a Route 53
-  alias at a zone's apex.
+  never taken. The load balancer is made before the wait for the
+  certificates, with no listener, so it answers nothing until the services'
+  configuration adds the HTTPS listener with the issued certificates.
+  `apply` prints its address with the validation records, and a DNS entry
+  that names the stack writes both in one review: ACM's validation records
+  and the records to the load balancer, a CNAME or a Route 53 alias at a
+  zone's apex. The load balancer is billed from when it is made, also
+  while apply waits.
 - **Health checks**: a public service's readiness probe becomes its target
   group's health check. A probe that runs a command becomes the
   container's health check; an HTTP probe on a service with no public
@@ -1040,12 +1051,17 @@ Building ECS on Fargate (`internal/platform/ecs` for the Terraform,
 - **Remove**, which no command runs yet, applies a configuration with
   only what holds data: the
   secret, the volume with its backups, and the log group. The services,
-  schedules, load balancer, roles and Service Connect namespace go. The
-  base, the needs, the cluster, and anything the target names stay, and
-  the record is forgotten.
+  schedules, listeners, roles and Service Connect namespace go, then the
+  load balancer's configuration is applied holding nothing. The base, the
+  needs, the cluster, and anything the target names stay, and the record
+  is forgotten. An `apply` after which no listener of the stack is on its
+  own load balancer (it has no host any more, or its rules moved to a
+  listener the target names) empties that configuration the same way,
+  after the services' configuration.
 - **Not built**: the updater as a scheduled task ([updates](#updates)).
   `apply` still waits for ACM to issue each certificate; a DNS entry that
-  names the stack writes the validation records while it waits.
+  names the stack writes the validation records and the records to the
+  load balancer while it waits.
 - **Turned on after targets without a cluster.** Rule 4 chooses ECS only
   for an AWS target that has no cluster: rule 3 keeps the stacks of a
   target that has one on it, and a cluster that cannot be read counts as

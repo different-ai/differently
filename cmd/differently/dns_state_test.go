@@ -84,7 +84,7 @@ func TestStatusSaysWhetherEachDNSEntrysRecordsMatch(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	acme, edge := read[0].DNS[0], read[0].DNS[1]
-	if acme.Entry != "acme" || acme.State != dnsDiffers || !strings.Contains(acme.Text, "notes.acme.com A currently points to 203.0.113.7; add that value to replace") ||
+	if acme.Entry != "acme" || acme.State != dnsDiffers || !strings.Contains(acme.Text, `notes.acme.com A currently points to 203.0.113.7. A record with another value changes only when the entry's replace names that value; to review the update, give the entry replace: ["203.0.113.7"]`) ||
 		len(acme.Records) != 1 || acme.Records[0].Before != "203.0.113.7" || acme.Records[0].After != "203.0.113.9" || acme.Review != "" {
 		t.Errorf("acme: %+v", acme)
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/different-ai/differently/internal/dnsrecord"
 	"github.com/different-ai/differently/internal/manifest"
@@ -122,7 +123,8 @@ func readDNSState(ctx context.Context, name string, s dnsrecord.Spec, wants func
 	var held *dnsrecord.DiffersError
 	switch {
 	case err != nil && errors.As(err, &held):
-		st.State, st.Text = dnsDiffers, "records differ: "+firstLine(err.Error())
+		// Whole, on one line: its last line is the replace list to give.
+		st.State, st.Text = dnsDiffers, "records differ: "+strings.Join(strings.Fields(err.Error()), " ")
 	case err != nil && differ > 0:
 		verb := fmt.Sprintf("%d records differ", differ)
 		if differ == 1 {

@@ -47,7 +47,7 @@ What the entry writes depends on the stack's platform:
 | Platform | Records | Then |
 | --- | --- | --- |
 | The target's cluster | For each host of the Ingresses the stack's release made, an A and an AAAA record to the address the ingress controller gave it, or a CNAME to its host name. | cert-manager issues each host's certificate once its name resolves. |
-| ECS on Fargate | ACM's validation CNAME for each host. Once the load balancer exists, a CNAME to it, or at a zone's apex a Route 53 alias. | `differently apply` waits for ACM to issue the certificates, then makes the load balancer. Run `cloud dns diff` and `apply` again for its records. |
+| ECS on Fargate | ACM's validation CNAME for each host, and a CNAME to the load balancer, or at a zone's apex a Route 53 alias. `differently apply` makes the load balancer, with no listener, before it waits for the certificates, so one review writes both. | ACM issues each certificate once its validation record resolves; `differently apply` then adds the HTTPS listener, and each host answers. |
 | Cloud Run | For each host, an A record to the load balancer's address. | Google issues the load balancer's managed certificate once every host points there. |
 | Container Apps | For each host, `asuid.HOST` TXT with the verification ID Azure checks, and a CNAME to the app. A zone's apex, or a host a route configuration serves, gets an A record to the environment's address instead. | Run `differently apply` again: it adds each host to its app with a managed certificate. |
 
@@ -59,7 +59,9 @@ of one address only.
 
 On ECS on Fargate the first `differently apply` waits up to 40 minutes for
 ACM. Run `cloud dns diff` and `apply` in another terminal while it waits, or
-run `differently apply` again once the validation records are written.
+run `differently apply` again once the records are written. A diff run
+before `apply` has made the load balancer lists each host's record to it
+under `not written`.
 
 On Cloud Run and Container Apps the entry reads the hosts the last
 `differently apply` recorded. A stack an earlier release of Differently
@@ -150,11 +152,22 @@ dns:
     replace: [192.0.2.10, old-lb.eu-west-1.elb.amazonaws.com]
 ```
 
-Diff checks the current values and prints a fresh review, and apply reads the
-provider again and requires that review. A value in `replace` that no record
-of the entry has is refused, so a stale entry fails instead of passing
-silently. Once every record matches, another apply succeeds without a write.
-New records use a 300-second TTL, and updates keep the existing TTL.
+When a record has another value and `replace` does not name it, diff names
+each such record with its current value and prints the list that reviews
+them all, ready to paste into the entry:
+
+```text
+notes.acme.com CNAME currently points to old-lb.eu-west-1.elb.amazonaws.com. A record with another value changes only when the entry's replace names that value; to review the update, give the entry
+  replace: ["old-lb.eu-west-1.elb.amazonaws.com"]
+```
+
+Read each value before you paste it: a value you did not expect is a record
+someone else made. Diff checks the current values and prints a fresh review,
+and apply reads the provider again and requires that review. A value in
+`replace` that no record of the entry has is refused, so a stale entry fails
+instead of passing silently. Once every record matches, another apply
+succeeds without a write. New records use a 300-second TTL, and updates keep
+the existing TTL.
 
 Only a single simple record of the same type can be repointed. Other owners,
 and record types at this owner that do not conflict, stay in place, including
@@ -162,6 +175,39 @@ the apex's SOA, NS, MX and TXT. A conflicting record of another type, a
 provider-managed or proxied record, and a multi-value or routed set need the
 provider's own tools. So do zone registration, delegation, DNSSEC, record
 deletion and type conversion.
+
+## When a stack moves or is taken down
+
+A DNS entry that names a stack keeps pointing at the address the stack had.
+When the stack moves to another platform, or is taken down, that address is
+released: an IP address, a load balancer's name or an app's name. The
+platform can give it to someone else, and the records then send the
+application's visitors to them. Differently never deletes a record, so it
+says when this can happen:
+
+- **A move between platforms.** `differently diff` and `apply` show a
+  `dns:` line under the stack for each DNS entry that names it. After the
+  apply, `cloud dns diff` names each record to repoint with its current
+  value, for the entry's `replace` list. A record of another type, such as
+  the CNAME of a stack on ECS where Cloud Run needs an A record, is named
+  with its value: remove it with the provider's own tools, then run diff
+  again. The old deployment keeps running and keeps the address until you
+  take it down, so repoint the records before you do.
+- **A stack that is gone.** When the stack's platform holds nothing of it
+  (no Ingress of its release, no certificate on ECS, no recorded host on
+  Cloud Run or Container Apps), `cloud dns diff` says that the records an
+  earlier apply wrote may still point at the old address, and which of the
+  provider's tools remove them. Diff cannot tell a stack that was taken down
+  from one that is not applied yet, so it says so for both.
+- **A stack taken out of the setup file.** The file is refused while a DNS
+  entry still names the stack, with the same advice: remove the records with
+  the provider's own tools, and then the entry.
+
+On ECS on Fargate, Cloud Run and Container Apps the entry reads the stack's
+state and the record `apply` keeps, not the running services. A stack
+deleted by hand in the cloud's own console while its state remains still
+shows its records as matching. Remove a stack's records before you take it
+down.
 
 ## See whether the records still match
 
@@ -191,7 +237,7 @@ Each says one of four states:
 ```text
 $ differently status
 ...
-  DNS entry acme-dev (route53, zone acme.dev): records differ: notes.acme.dev A currently points to 203.0.113.7; add that value to replace to review an update
+  DNS entry acme-dev (route53, zone acme.dev): records differ: notes.acme.dev A currently points to 203.0.113.7. A record with another value changes only when the entry's replace names that value; to review the update, give the entry replace: ["203.0.113.7"]
     update notes.acme.dev A: 203.0.113.7 → 203.0.113.9 (TTL 300)
   DNS entry edge (cloudflare, zone acme.com): the provider could not be read: set CLOUDFLARE_API_TOKEN for cloudflare DNS
 ```
@@ -233,10 +279,12 @@ resolution and the application separately, for example with
 The records each platform needs, the providers' wire formats (quoted TXT
 values, Route 53 alias targets, Vercel's apex ALIAS, Cloudflare's DNS-only
 creation) and the review are tested against fakes of each provider's API and
-of each platform. Route 53 also runs through the real AWS CLI against a local
-endpoint. No test has written to a public zone and resolved the result: that
-a certificate is issued and the address answers over HTTPS is not verified
-yet for any provider.
+of each platform, and so are the warnings for a stack that moved or is gone.
+Route 53 also runs through the real AWS CLI against a local endpoint. No
+test has written to a public zone and resolved the result: that a
+certificate is issued and the address answers over HTTPS is not verified yet
+for any provider. No stack has moved between platforms in a real account
+with a DNS entry naming it.
 
 The states that `status` and the console give are tested against a fake
 Route 53 and a fake cluster. The tests cover records not written yet, the

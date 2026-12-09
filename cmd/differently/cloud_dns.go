@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 
@@ -44,6 +45,9 @@ func cloudDNSCmd() *cobra.Command {
 				return err
 			}
 			r, err := dnsWants(ctx, m, file, s)
+			if errors.As(err, new(stackGone)) {
+				return fmt.Errorf("%w\n%s", err, danglingWords(args[0], s))
+			}
 			if err != nil {
 				return err
 			}

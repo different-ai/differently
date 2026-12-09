@@ -37,6 +37,28 @@ type stackRecords struct {
 	Next string
 }
 
+// stackGone is a platform that holds nothing of a stack to point at: no
+// Ingress of its release, no state, no record of its hosts. That is a
+// stack not applied yet, or one taken down or moved, whose records an
+// earlier cloud dns apply may have written: they still point at the
+// address it had, which its platform may give to someone else.
+type stackGone struct{ error }
+
+func (g stackGone) Unwrap() error { return g.error }
+
+// danglingWords say what a DNS entry naming a stack that is gone leaves
+// behind, and what removes it: Differently never deletes a record.
+func danglingWords(entry string, s dnsrecord.Spec) string {
+	tools := map[string]string{
+		"cloudflare": "the Cloudflare dashboard or its DNS API",
+		"vercel":     "the Vercel dashboard or vercel dns rm",
+		"route53":    "the Route 53 console or a DELETE change with aws route53 change-resource-record-sets",
+		"google":     "the Cloud DNS console or gcloud dns record-sets delete",
+		"azure":      "the Azure portal or az network dns record-set (a, aaaa, cname or txt) delete",
+	}[s.Provider]
+	return fmt.Sprintf("If cloud dns apply wrote records for DNS entry %s before, they still point at the address stack %s had, which its platform may give to someone else. Differently never deletes a record: remove them in zone %s with %s.", entry, s.Stack, s.Zone, tools)
+}
+
 // stackDNSRecords locates a stack, as update does, and asks its platform
 // for its records.
 func stackDNSRecords(ctx context.Context, m *manifest.Manifest, file, stack string) (stackRecords, error) {
@@ -149,17 +171,20 @@ func (clusterPlatform) Records(ctx context.Context, at stackPlace) (stackRecords
 		}
 	}
 	if !found {
-		return r, fmt.Errorf("stack %s has no Ingress on %s: nothing reaches it from outside the cluster", at.Stack, at.Where)
+		return r, stackGone{fmt.Errorf("stack %s has no Ingress on %s: nothing reaches it from outside the cluster", at.Stack, at.Where)}
 	}
 	return r, nil
 }
 
 // Records on ECS: ACM's validation record for each host's certificate,
-// from the base configuration's state, then each host pointed at the load
-// balancer, the stack's own or the one whose listener the target names.
+// from the base configuration's state, and each host pointed at the load
+// balancer: the stack's own, from its configuration's state, which apply
+// makes before it waits for the certificates, or the one whose listener
+// the target names. Both are known while apply waits, so one review
+// writes them.
 func (ecsPlatform) Records(ctx context.Context, at stackPlace) (stackRecords, error) {
 	pl := at.ECS
-	r := stackRecords{Next: "ACM issues each certificate once its validation record resolves, and differently apply waits for it; then it makes the load balancer, whose records a diff after that apply shows."}
+	r := stackRecords{Next: "ACM issues each certificate once its validation record resolves, and differently apply waits for it; then it adds the HTTPS listener, and each host answers at the load balancer."}
 	out, err := stateOutputs(ctx, pl.config(at.Stack, ecs.BaseKey(at.Stack), "the security group and certificates"), ecsTerraform.Outputs)
 	if err != nil {
 		return r, err
@@ -169,27 +194,22 @@ func (ecsPlatform) Records(ctx context.Context, at stackPlace) (stackRecords, er
 		return r, err
 	}
 	if len(base.Certificates) == 0 {
-		return r, fmt.Errorf("stack %s has no certificate on ECS yet: differently apply requests one for each host, then cloud dns diff shows its validation record", at.Stack)
+		return r, stackGone{fmt.Errorf("stack %s has no certificate on ECS yet: differently apply requests one for each host, then cloud dns diff shows its validation record", at.Stack)}
 	}
-	var lb struct {
-		DNS  string `json:"dns_name"`
-		Zone string `json:"zone_id"`
-	}
+	var lb ecs.LoadBalancer
 	what := "the stack's load balancer"
 	if pl.pieces.Listener != "" {
 		what = "the load balancer of the listener the target names"
-		if lb.DNS, lb.Zone, err = pl.listenerBalancer(ctx); err != nil {
+		if lb.DNSName, lb.Zone, err = pl.listenerBalancer(ctx); err != nil {
 			return r, err
 		}
 	} else {
-		main, err := stateOutputs(ctx, pl.config(at.Stack, ecs.StateKey(at.Stack), "the services"), ecsTerraform.Outputs)
+		out, err := stateOutputs(ctx, pl.loadBalancerConfig(at.Stack), ecsTerraform.Outputs)
 		if err != nil {
 			return r, err
 		}
-		if raw := main["load_balancer"]; raw != nil {
-			if err := json.Unmarshal(raw, &lb); err != nil {
-				return r, fmt.Errorf("the services configuration's load_balancer output is unreadable: %w", err)
-			}
+		if lb, err = readLoadBalancer(out); err != nil {
+			return r, err
 		}
 	}
 	hosts := make([]string, 0, len(base.Certificates))
@@ -205,11 +225,11 @@ func (ecsPlatform) Records(ctx context.Context, at stackPlace) (stackRecords, er
 		for _, v := range c.Validation {
 			r.Wants = append(r.Wants, dnsrecord.Want{Host: v.Name, Type: v.Type, Value: v.Value, For: h, Why: "validates " + h + "'s ACM certificate"})
 		}
-		if lb.DNS == "" {
-			r.Waits = append(r.Waits, dnsrecord.Wait{For: h, Text: "the load balancer is made once its certificate is issued: run cloud dns diff again after differently apply"})
+		if lb.DNSName == "" {
+			r.Waits = append(r.Waits, dnsrecord.Wait{For: h, Text: "differently apply has not made the stack's load balancer yet; it does right after the certificates are requested, so run cloud dns diff again once it waits for them"})
 			continue
 		}
-		r.Wants = append(r.Wants, dnsrecord.Want{Host: h, Type: "CNAME", Value: lb.DNS, AliasZone: lb.Zone, For: h, Why: what})
+		r.Wants = append(r.Wants, dnsrecord.Want{Host: h, Type: "CNAME", Value: lb.DNSName, AliasZone: lb.Zone, For: h, Why: what})
 	}
 	return r, nil
 }
@@ -241,7 +261,7 @@ func (cloudRunPlatform) Records(ctx context.Context, at stackPlace) (stackRecord
 		return r, err
 	}
 	if len(rec.Hosts) == 0 {
-		return r, fmt.Errorf("stack %s has no address recorded on Cloud Run: the next differently apply that changes it records them, with the load balancer's address", at.Stack)
+		return r, stackGone{fmt.Errorf("stack %s has no address recorded on Cloud Run: the next differently apply that changes it records them, with the load balancer's address", at.Stack)}
 	}
 	for _, h := range rec.Hosts {
 		if rec.Address == "" {
@@ -267,7 +287,7 @@ func (containerAppsPlatform) Records(ctx context.Context, at stackPlace) (stackR
 		return r, err
 	}
 	if rec == nil || len(rec.Hosts) == 0 {
-		return r, fmt.Errorf("stack %s has no address recorded on Container Apps: the next differently apply that changes it records them once its apps exist", at.Stack)
+		return r, stackGone{fmt.Errorf("stack %s has no address recorded on Container Apps: the next differently apply that changes it records them once its apps exist", at.Stack)}
 	}
 	outputs, err := f.engine.PartOutputs(ctx, f.req, f.part(nil))
 	if err != nil {

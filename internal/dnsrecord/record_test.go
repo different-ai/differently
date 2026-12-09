@@ -222,9 +222,19 @@ func TestStackEntryReview(t *testing.T) {
 		t.Fatalf("the review must change with the zone: %+v %v", again, err)
 	}
 	records["asuid.notes.acme.com"][0].Value = "FFFF"
-	if _, err := plan(t.Context(), s, wants, nil, fakeRead(records)); err == nil || !strings.Contains(err.Error(), "add that value to replace") {
+	if _, err := plan(t.Context(), s, wants, nil, fakeRead(records)); err == nil || !strings.Contains(err.Error(), "asuid.notes.acme.com TXT currently points to FFFF") || !strings.Contains(err.Error(), `replace: ["FFFF"]`) {
 		t.Fatalf("a TXT record changed without replace: %v", err)
 	}
+	// A value replace cannot name is left for the provider's own tools.
+	records["asuid.notes.acme.com"][0].Value = `"v=old one"`
+	if _, err := plan(t.Context(), s, wants, nil, fakeRead(records)); err == nil || !strings.Contains(err.Error(), "v=old one is not a value replace can name") {
+		t.Fatalf("a TXT value with a space: %v", err)
+	}
+	records["asuid.notes.acme.com"][0].Value = "a&b<c>#d,e"
+	if _, err := plan(t.Context(), s, wants, nil, fakeRead(records)); err == nil || !strings.Contains(err.Error(), `replace: ["a&b<c>#d,e"]`) {
+		t.Fatalf("a TXT value with YAML's own characters: %v", err)
+	}
+	records["asuid.notes.acme.com"][0].Value = "FFFF"
 	s.Replace = []string{"FFFF", "192.0.2.9"}
 	if _, err := plan(t.Context(), s, wants, nil, fakeRead(records)); err == nil || !strings.Contains(err.Error(), "replace names 192.0.2.9") {
 		t.Fatalf("a replace no record has: %v", err)

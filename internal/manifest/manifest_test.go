@@ -395,4 +395,8 @@ func TestDNSEntryNamesAStack(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "stack wiki is not a stack of the setup file") {
 		t.Fatalf("a stack the file does not have: %v", err)
 	}
+	// A stack taken out of the file leaves the records the entry wrote.
+	if !strings.Contains(err.Error(), "still point at its old address") || !strings.Contains(err.Error(), "remove them with the provider's own tools") {
+		t.Errorf("the refusal does not say what the entry left: %v", err)
+	}
 }

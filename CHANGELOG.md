@@ -17,8 +17,8 @@ written to a public zone, and no certificate issued through these records.
 - **A DNS entry can name a stack.** `stack: NAME` in a `dns` entry writes
   every record the stack's public addresses need in that zone, read from
   where the stack runs: on a cluster the address each Ingress of the
-  release got, on ECS on Fargate ACM's validation records and then the
-  load balancer, on Cloud Run the load balancer's address, and on Container
+  release got, on ECS on Fargate ACM's validation records and the load
+  balancer, on Cloud Run the load balancer's address, and on Container
   Apps the `asuid` TXT record with Azure's verification ID and the CNAME to
   the app or the A record to the environment. `host` picks one of the
   stack's addresses, and a host outside the zone is listed with the
@@ -45,6 +45,19 @@ written to a public zone, and no certificate issued through these records.
   OpenWork's description turns on Workbot's Ingress this way, checked
   against its chart at `3b12c56`. Its model gateway still has no Ingress in
   the chart.
+- **Records left behind by a stack that moved or was taken down.** A DNS
+  entry that names a stack keeps pointing at the address the stack had, and
+  a released IP address, load balancer or app name can be given to someone
+  else. Differently still deletes no record, and now says so where it
+  matters. When a stack moves between platforms, `differently diff` and
+  `apply` name each DNS entry that names it, with how its records are
+  repointed. When a stack's platform holds nothing of it any more (no
+  Ingress of its release, no certificate on ECS, no recorded host on Cloud
+  Run or Container Apps), `cloud dns diff` says the entry's records may
+  still point at the old address and which of the provider's tools remove
+  them. The same applies when the stack is taken out of the setup file
+  while an entry still names it
+  ([when a stack moves or is taken down](docs/guides/dns.md#when-a-stack-moves-or-is-taken-down)).
 - **Whether a DNS entry's records still match.** `differently status` lists
   each DNS entry that names a stack under that stack. It reads the entry as
   `cloud dns diff` does, and says whether every record matches, differs,
@@ -65,10 +78,29 @@ written to a public zone, and no certificate issued through these records.
 
 ### Changed
 
+- **On ECS on Fargate one DNS review covers a stack's records.**
+  `differently apply` makes the stack's own Application Load Balancer with
+  no listener right after the base, before it waits for ACM, in a
+  configuration of its own (`stacks/NAME/ecs-load-balancer.tfstate`). It
+  prints the load balancer's address with the validation records, and a
+  DNS entry that names the stack writes both in one review while `apply`
+  waits. The HTTPS listener stays in the services' configuration and is
+  added once each certificate is issued, so nothing answers before then.
+  The load balancer is billed from when it is made. A stack with no host
+  left, or whose rules move to a listener the target names, loses its own
+  load balancer after the listeners come off it, and so does a removed
+  stack. A listener the target names is unchanged: there is no load
+  balancer of the stack's own
+  ([on Amazon ECS](docs/stacks/deploy.md#on-amazon-ecs)).
 - **A need may not be called `tls` or `pull`.** Its container's Secret,
   `<stack>-<need>`, would take the name of a Secret Differently writes.
 - **`replace` is a list** of the values existing records have now, one per
-  record the entry may change. A value no record has is refused.
+  record the entry may change. A value no record has is refused. When
+  records have other values, `cloud dns diff` names every one with its
+  current value and prints the `replace:` line that reviews them all,
+  ready to paste. A record of another type in the way, such as a CNAME
+  where the stack's new platform needs an A record, is named with its
+  value, for the provider's own tools to remove.
 - **Cloud Run and Container Apps record their hosts.** The record `apply`
   keeps beside the state now holds each host, and on Cloud Run the load
   balancer's address, which a DNS entry reads. A stack rc.7 applied has
