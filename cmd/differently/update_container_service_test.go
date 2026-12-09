@@ -317,7 +317,7 @@ func TestUpdatesOnATargetWithoutACluster(t *testing.T) {
 	for _, want := range []string{
 		"! stack/notes",
 		"the stack runs on Amazon ECS on AWS Fargate (rule 4: ",
-		"updates.auto runs its updater in a cluster (updates.runner: cluster, the default), which a stack on Amazon ECS on AWS Fargate has none of",
+		"updates.auto runs its updater in a cluster (updates.runner: cluster, the default), and a stack on Amazon ECS on AWS Fargate is not on a cluster",
 		"Set updates.runner: external and run differently update --due on a schedule of yours, or runsOn: cluster to run the stack on a cluster",
 	} {
 		if !strings.Contains(out, want) {

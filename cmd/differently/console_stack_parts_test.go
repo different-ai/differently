@@ -263,7 +263,7 @@ func TestKeepItUpToDateOnAContainerServiceWritesWhoRunsIt(t *testing.T) {
 	st, _ := getStacks(t, c, base)
 	up := st.Stacks[0].Updates
 	if up == nil || up.Auto || up.Off != "" || up.Service != "Amazon ECS on AWS Fargate" ||
-		!strings.HasPrefix(up.ClusterOff, "updates.auto runs its updater in a cluster (updates.runner: cluster, the default), which a stack on Amazon ECS on AWS Fargate has none of") ||
+		!strings.HasPrefix(up.ClusterOff, "updates.auto runs its updater in a cluster (updates.runner: cluster, the default), and a stack on Amazon ECS on AWS Fargate is not on a cluster") ||
 		!strings.HasSuffix(up.ClusterOff, "Set updates.runner: external and run differently update --due on a schedule of yours, or runsOn: cluster to run the stack on a cluster.") {
 		t.Fatalf("updates before = %+v", up)
 	}
@@ -291,7 +291,7 @@ func TestKeepItUpToDateOnAContainerServiceWritesWhoRunsIt(t *testing.T) {
 	// The reason the cluster is not offered is said without its advice,
 	// which the page has just followed.
 	if up := st.Stacks[0].Updates; !up.Auto || up.Runner != "external" || up.Service == "" ||
-		!strings.HasSuffix(up.ClusterOff, "the updater as Amazon ECS on AWS Fargate's scheduled job is not built yet.") {
+		!strings.HasSuffix(up.ClusterOff, "is not on a cluster. The updater as Amazon ECS on AWS Fargate's scheduled job is not built yet.") {
 		t.Errorf("updates after turning on = %+v", up)
 	}
 

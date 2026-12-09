@@ -359,7 +359,7 @@ func updaterNeedsACluster(s chart.Stack, on platform.Name) string {
 	if on == "" || on == platform.Cluster || !s.Updates.InCluster() {
 		return ""
 	}
-	return fmt.Sprintf("updates.auto runs its updater in a cluster (updates.runner: cluster, the default), which a stack on %s has none of: the updater as %s's scheduled job is not built yet. Set updates.runner: external and run differently update --due on a schedule of yours, or runsOn: cluster to run the stack on a cluster", on.Title(), on.Title())
+	return fmt.Sprintf("updates.auto runs its updater in a cluster (updates.runner: cluster, the default), and a stack on %s is not on a cluster. The updater as %s's scheduled job is not built yet. Set updates.runner: external and run differently update --due on a schedule of yours, or runsOn: cluster to run the stack on a cluster", on.Title(), on.Title())
 }
 
 // containerNeedOffACluster is the guard behind the planner's refusal of a
