@@ -1418,11 +1418,18 @@ $ differently diff
 1. Creates the target's ECS cluster, `INSTALLATION-TARGET`, if it is not
    there yet. A cluster the target names is used as it is.
 2. Applies the stack's base: the security group its tasks carry and an ACM
-   certificate for each host. It prints each certificate's DNS validation
-   record and waits, up to 40 minutes, until ACM issues it. Create the
-   records in your DNS, or run `differently cloud dns diff` and `apply`
-   for a DNS entry that names the stack while `apply` waits. Once `apply`
-   ends, the same two commands write the record to the load balancer.
+   certificate for each host. Then it makes the stack's own Application
+   Load Balancer with no listener, so it answers nothing yet. It prints
+   each certificate's DNS validation record and the load balancer's
+   address, and waits, up to 40 minutes, until ACM issues each
+   certificate. Create both records in your DNS, or, while `apply` waits,
+   run `differently cloud dns diff` and `apply` for a DNS entry that names
+   the stack: one review writes the validation records and the records to
+   the load balancer. On a listener the target names there is no load
+   balancer of the stack's own, and the records point at the load balancer
+   of that listener.
+   The load balancer is billed from then on, also while `apply` waits and
+   if the certificate is never issued.
 3. Snapshots each managed database before an update, then creates or
    updates the needs: a managed database or cache with a security group of
    the stack's own, the only one it lets in, which every task also
@@ -1435,8 +1442,10 @@ $ differently diff
 6. Moves each service to its new task definition and waits until every one
    is stable, then records the version in the target's state bucket. A
    service that keeps its task definition while the secret's values
-   changed is restarted, because a task reads them when it starts. It
-   prints the load balancer's address: point each host at it.
+   changed is restarted, because a task reads them when it starts. The
+   services' configuration adds the HTTPS listener, with each host's
+   certificate, and plain HTTP redirected to it, so each host answers only
+   now. It prints the load balancer's address again.
 7. Deletes a managed bucket's old access keys, now that every service runs
    with the new one. A rollout that failed deletes none.
 
@@ -1457,10 +1466,13 @@ because the record there holds the configuration to apply again.
 
 **Removing.** No command removes a stack yet ([what is not built](#what-is-not-built)).
 The ECS platform's remove, which that command will run, takes away the
-stack's services, schedules, load balancer, roles and Service Connect
-namespace. Its data stays: the secret, the volume with its backups, and
-the logs. So do its needs, its security group, the cluster and anything
-the target names.
+stack's services, schedules, listeners, roles and Service Connect
+namespace, then its load balancer. Its data stays: the secret, the volume
+with its backups, and the logs. So do its needs, its security group and
+certificates, the cluster and anything the target names. A stack that no
+longer has a host, or whose rules move to a listener the target names,
+loses its own load balancer the same way, at the end of the `apply` that
+took the listeners off it.
 
 **What the chart may hold** is in [where a stack runs](platforms.md#what-a-chart-may-contain),
 and `differently chart check` says whether a chart runs on ECS and why

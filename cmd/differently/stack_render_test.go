@@ -282,7 +282,7 @@ func TestApplyFromCarriesAnEdit(t *testing.T) {
 			kinds = append(kinds, strings.Join(strings.Fields(e)[:2], " "))
 		}
 	}
-	if want := []string{"apply ecs-base.tfstate", "apply services", "run migration", "apply services", "wait for", "record deployed"}; !slices.Equal(kinds, want) {
+	if want := []string{"apply ecs-base.tfstate", "apply ecs-load-balancer.tfstate", "apply services", "run migration", "apply services", "wait for", "record deployed"}; !slices.Equal(kinds, want) {
 		t.Errorf("apply --from took the steps:\n%s\nwant:\n%s", strings.Join(f.events, "\n"), strings.Join(want, "\n"))
 	}
 	// The services configuration was planned with the added file.
@@ -587,6 +587,7 @@ func TestRenderPathOfEachState(t *testing.T) {
 	for key, want := range map[string]string{
 		"stacks/notes/needs.tfstate":                "terraform/needs",
 		ecs.BaseKey("notes"):                        "terraform/ecs-base",
+		ecs.LoadBalancerKey("notes"):                "terraform/ecs-load-balancer",
 		"stacks/notes/container-apps.tfstate":       "terraform/container-apps",
 		"shared/container-apps-environment.tfstate": "terraform/shared/container-apps-environment",
 	} {

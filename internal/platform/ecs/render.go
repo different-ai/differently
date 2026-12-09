@@ -117,6 +117,84 @@ func RenderBase(in Input, hosts []string) (map[string][]byte, error) {
 	return map[string][]byte{tfrun.MainFile: []byte(w.String()), tfrun.BackendFile: backend}, nil
 }
 
+// HasLoadBalancer says the stack has a load balancer of its own: it has
+// hosts, and the target names no listener for them.
+func HasLoadBalancer(in Input, hosts []string) bool {
+	return len(hosts) > 0 && in.Existing.Listener == ""
+}
+
+// RenderLoadBalancer writes the configuration of the stack's own
+// Application Load Balancer, applied after the base and before apply waits
+// for the certificates: the load balancer, in the public subnets, and its
+// group, open on 443 and 80. It has no listener, so it answers nothing,
+// and its group sends nowhere: the stack's configuration adds the HTTPS
+// listener once each certificate is issued, and what the load balancer
+// sends to the tasks. Its outputs give its address before then, which DNS
+// is pointed at with the validation records.
+//
+// With no host, or on a listener the target names, the configuration
+// holds nothing: applied over a load balancer made before, it takes it
+// away.
+func RenderLoadBalancer(in Input, hosts []string) (map[string][]byte, error) {
+	w := &hcl{}
+	prefix := in.Installation + "-" + in.Target.Name + "-" + in.Stack
+	tags := map[string]string{"managed-by": "differently", "differently-installation": in.Installation, "differently-stack": in.Stack}
+	head(w, in, "The load balancer", tags)
+	if HasLoadBalancer(in, hosts) {
+		if len(in.Network.PublicSubnets) < 2 {
+			return nil, &Refusal{Reasons: []string{"the stack has hosts and the target's network has no public subnets in two zones for its load balancer"}}
+		}
+		w.comment("The load balancer of " + strings.Join(hosts, ", ") + ". It has no listener until each")
+		w.comment("host's certificate is issued: the stack's configuration adds them.")
+		w.open(`resource "aws_security_group" "lb"`)
+		w.attr("name", shorten(prefix+"-lb", 255))
+		w.attr("description", "The load balancer of stack "+in.Stack)
+		w.attr("vpc_id", in.Network.VPC)
+		w.close()
+		w.blank()
+		for _, p := range []struct {
+			key, cidr string
+			port      int
+		}{{"https_ipv4", "0.0.0.0/0", 443}, {"https_ipv6", "::/0", 443}, {"http_ipv4", "0.0.0.0/0", 80}, {"http_ipv6", "::/0", 80}} {
+			w.open(fmt.Sprintf("resource \"aws_vpc_security_group_ingress_rule\" \"lb_%s\"", p.key))
+			w.attr("security_group_id", expr("aws_security_group.lb.id"))
+			if strings.Contains(p.cidr, ":") {
+				w.attr("cidr_ipv6", p.cidr)
+			} else {
+				w.attr("cidr_ipv4", p.cidr)
+			}
+			w.attr("ip_protocol", "tcp")
+			w.attr("from_port", p.port)
+			w.attr("to_port", p.port)
+			w.close()
+			w.blank()
+		}
+		w.open(`resource "aws_lb" "stack"`)
+		w.attr("name", shorten(prefix, 32))
+		w.attr("load_balancer_type", "application")
+		w.attr("internal", false)
+		w.attr("subnets", in.Network.PublicSubnets)
+		w.attr("security_groups", expr("[aws_security_group.lb.id]"))
+		w.attr("drop_invalid_header_fields", true)
+		w.close()
+		w.blank()
+		w.comment("The load balancer the listeners go on, its group, and the address each host's")
+		w.comment("DNS record points at.")
+		w.open(`output "load_balancer"`)
+		w.attr("value", object{"arn": expr("aws_lb.stack.arn"), "security_group": expr("aws_security_group.lb.id"),
+			"dns_name": expr("aws_lb.stack.dns_name"), "zone_id": expr("aws_lb.stack.zone_id")})
+		w.close()
+	} else {
+		w.comment("No load balancer of the stack's own: it has no host, or its rules go on a")
+		w.comment("listener the target names.")
+	}
+	backend, err := backendFor(in, LoadBalancerKey(in.Stack))
+	if err != nil {
+		return nil, err
+	}
+	return map[string][]byte{tfrun.MainFile: []byte(strings.TrimRight(w.String(), "\n") + "\n"), tfrun.BackendFile: backend}, nil
+}
+
 // main is the stack's configuration.
 // taskGroups are the security groups every task carries: the stack's own,
 // and the one its needs let in when they made one.
@@ -268,7 +346,7 @@ func (r *renderer) renderNetwork(w *hcl) {
 	}
 	lbGroups := map[string]string{}
 	if in.Existing.Listener == "" {
-		lbGroups["lb"] = "aws_security_group.lb.id"
+		lbGroups["lb"] = quote(in.LoadBalancer.SecurityGroup)
 	} else {
 		for _, g := range in.Existing.LoadBalancerSecurityGroups {
 			lbGroups[label(g)] = quote(g)
@@ -307,48 +385,17 @@ func (r *renderer) renderLoadBalancer(w *hcl) {
 	listener := quote(in.Existing.Listener)
 	if in.Existing.Listener == "" {
 		listener = "aws_lb_listener.https.arn"
-		w.comment("The stack's load balancer: every host of the stack, on HTTPS.")
-		w.open(`resource "aws_security_group" "lb"`)
-		w.attr("name", shorten(r.prefix+"-lb", 255))
-		w.attr("description", "The load balancer of stack "+in.Stack)
-		w.attr("vpc_id", in.Network.VPC)
-		w.close()
-		w.blank()
-		for _, p := range []struct {
-			key, cidr string
-			port      int
-		}{{"https_ipv4", "0.0.0.0/0", 443}, {"https_ipv6", "::/0", 443}, {"http_ipv4", "0.0.0.0/0", 80}, {"http_ipv6", "::/0", 80}} {
-			w.open(fmt.Sprintf("resource \"aws_vpc_security_group_ingress_rule\" \"lb_%s\"", p.key))
-			w.attr("security_group_id", expr("aws_security_group.lb.id"))
-			if strings.Contains(p.cidr, ":") {
-				w.attr("cidr_ipv6", p.cidr)
-			} else {
-				w.attr("cidr_ipv4", p.cidr)
-			}
-			w.attr("ip_protocol", "tcp")
-			w.attr("from_port", p.port)
-			w.attr("to_port", p.port)
-			w.close()
-			w.blank()
-		}
+		w.comment("The stack's load balancer, from its own configuration: every host of the stack,")
+		w.comment("on HTTPS. It sends to the tasks alone.")
 		w.open(`resource "aws_vpc_security_group_egress_rule" "lb_to_tasks"`)
-		w.attr("security_group_id", expr("aws_security_group.lb.id"))
+		w.attr("security_group_id", in.LoadBalancer.SecurityGroup)
 		w.attr("referenced_security_group_id", expr("local.tasks"))
 		w.attr("ip_protocol", "-1")
 		w.close()
 		w.blank()
-		w.open(`resource "aws_lb" "stack"`)
-		w.attr("name", shorten(r.prefix, 32))
-		w.attr("load_balancer_type", "application")
-		w.attr("internal", false)
-		w.attr("subnets", in.Network.PublicSubnets)
-		w.attr("security_groups", expr("[aws_security_group.lb.id]"))
-		w.attr("drop_invalid_header_fields", true)
-		w.close()
-		w.blank()
 		first := r.t.Hosts[0]
 		w.open(`resource "aws_lb_listener" "https"`)
-		w.attr("load_balancer_arn", expr("aws_lb.stack.arn"))
+		w.attr("load_balancer_arn", in.LoadBalancer.ARN)
 		w.attr("port", 443)
 		w.attr("protocol", "HTTPS")
 		w.attr("ssl_policy", "ELBSecurityPolicy-TLS13-1-2-2021-06")
@@ -364,7 +411,7 @@ func (r *renderer) renderLoadBalancer(w *hcl) {
 		w.close()
 		w.blank()
 		w.open(`resource "aws_lb_listener" "http"`)
-		w.attr("load_balancer_arn", expr("aws_lb.stack.arn"))
+		w.attr("load_balancer_arn", in.LoadBalancer.ARN)
 		w.attr("port", 80)
 		w.attr("protocol", "HTTP")
 		w.open("default_action")
@@ -880,11 +927,4 @@ func (r *renderer) renderOutputs(w *hcl) {
 	w.open(`output "kept"`)
 	w.attr("value", object{"volume": r.volume != nil, "registry": r.in.PullSecret != ""})
 	w.close()
-	if len(r.routes) > 0 && r.in.Existing.Listener == "" {
-		w.blank()
-		w.comment("The address each host's DNS record points at.")
-		w.open(`output "load_balancer"`)
-		w.attr("value", object{"dns_name": expr("aws_lb.stack.dns_name"), "zone_id": expr("aws_lb.stack.zone_id")})
-		w.close()
-	}
 }

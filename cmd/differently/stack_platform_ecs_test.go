@@ -83,6 +83,10 @@ const ecsRecorded = `{"vpc_id":"vpc-0123456789abcdef0","private_subnets":["subne
 // ecsClients is the security group the fake needs make for the stack.
 const ecsClients = "sg-0clients0000001"
 
+// ecsBalancer is the stack's own load balancer, as its configuration's
+// output gives it.
+const ecsBalancer = "arn:aws:elasticloadbalancing:eu-west-1:123456789012:loadbalancer/app/acme-prod-notes/50dc6c495c0c9189"
+
 func newFakeECS(t *testing.T) *fakeECS {
 	f := &fakeECS{t: t, objects: map[string]string{}, secrets: map[string]string{}, certificate: "ISSUED", migration: "0", rollout: "COMPLETED",
 		main: map[string]string{}, planned: map[string][]string{}, serving: map[string]map[string]string{}, applies: map[string]int{}, recorded: ecsRecorded}
@@ -518,8 +522,9 @@ func (f *fakeECS) Outputs(ctx context.Context, cfg tfrun.Config, files map[strin
 		out["task_definitions"] = b
 		b, _ = json.Marshal(ecs.Kept{Volume: strings.Contains(main, `resource "aws_efs_file_system"`), Registry: strings.Contains(main, `"aws_secretsmanager_secret" "registry"`)})
 		out["kept"] = b
+	case ecs.LoadBalancerKey(stack):
 		if strings.Contains(main, `resource "aws_lb" "stack"`) {
-			out["load_balancer"] = json.RawMessage(`{"dns_name":"acme-prod-` + stack + `-1234567890.eu-west-1.elb.amazonaws.com","zone_id":"Z32O12XQLNTSW2"}`)
+			out["load_balancer"] = json.RawMessage(`{"arn":"` + ecsBalancer + `","security_group":"sg-0lb0000000000001","dns_name":"acme-prod-` + stack + `-1234567890.eu-west-1.elb.amazonaws.com","zone_id":"Z32O12XQLNTSW2"}`)
 		}
 	}
 	return out, nil
@@ -562,10 +567,15 @@ func TestECSRollsOutInOrder(t *testing.T) {
 		t.Fatalf("diff changed something: %v", f.events)
 	}
 
-	applied := mustCLI(t, "apply", "-f", file)
+	var progress strings.Builder
+	oldProgress := stackProgress
+	stackProgress = &progress
+	t.Cleanup(func() { stackProgress = oldProgress })
+	applied := mustCLI(t, "apply", "-f", file) + progress.String()
 	want := []string{
 		"create cluster acme-prod",
 		"apply ecs-base.tfstate",
+		"apply ecs-load-balancer.tfstate",
 		"apply the needs",
 		"apply services serving nothing",
 		"write secret differently/acme/prod/notes",
@@ -619,10 +629,19 @@ func TestECSRollsOutInOrder(t *testing.T) {
 		t.Errorf("the secret holds %v", sortedKeysOf(secret))
 	}
 	main := f.main[ecs.StateKey("notes")]
-	for _, want := range []string{`valueFrom = "${aws_secretsmanager_secret.stack.arn}:notes/DATABASE_URL::"`, `cluster_name = "acme-prod"`, "rollback = false"} {
+	for _, want := range []string{`valueFrom = "${aws_secretsmanager_secret.stack.arn}:notes/DATABASE_URL::"`, `cluster_name = "acme-prod"`, "rollback = false",
+		`load_balancer_arn = "` + ecsBalancer + `"`, `referenced_security_group_id = "sg-0lb0000000000001"`} {
 		if !strings.Contains(main, want) {
 			t.Errorf("the services configuration lacks %q", want)
 		}
+	}
+	// The load balancer is made before the wait for the certificate, with
+	// no listener; the listeners are the services configuration's.
+	if lb := f.main[ecs.LoadBalancerKey("notes")]; !strings.Contains(lb, `resource "aws_lb" "stack"`) || strings.Contains(lb, "aws_lb_listener") || strings.Contains(main, `resource "aws_lb" `) {
+		t.Errorf("the load balancer's configuration:\n%s", lb)
+	}
+	if !strings.Contains(applied, "Reached at acme-prod-notes-1234567890.eu-west-1.elb.amazonaws.com") {
+		t.Errorf("apply does not say where the stack is reached:\n%s", applied)
 	}
 	if strings.Contains(main, "hunter2") || strings.Contains(f.main[ecs.BaseKey("notes")], "hunter2") {
 		t.Error("a secret value is in a configuration, and so in its state")
@@ -633,6 +652,39 @@ func TestECSRollsOutInOrder(t *testing.T) {
 	f.events = nil
 	if out := mustCLI(t, "diff", "-f", file); strings.Contains(out, "stack/notes") && !strings.Contains(out, "no changes") && strings.Contains(out, "→") {
 		t.Errorf("diff after apply:\n%s", out)
+	}
+}
+
+// While ACM has not issued the certificate, apply has made the load
+// balancer with no listener, says its address beside the validation
+// record, and stops before the needs and the services.
+func TestECSMakesTheLoadBalancerBeforeTheCertificateIsIssued(t *testing.T) {
+	f := ecsSetup(t)
+	f.certificate = "PENDING_VALIDATION"
+	file := setup(t, ecsNotesFile(notesChart(t), ""))
+	var progress strings.Builder
+	oldProgress := stackProgress
+	stackProgress = &progress
+	t.Cleanup(func() { stackProgress = oldProgress })
+	out, errOut, err := runCLI(t, "", "apply", "-f", file)
+	said := out + errOut + progress.String()
+	if err == nil || !strings.Contains(err.Error(), "the certificate for notes.acme.com is not issued yet") {
+		t.Fatalf("apply with the certificate pending: %v\n%s", err, said)
+	}
+	if got := strings.Join(f.events, "; "); got != "create cluster acme-prod; apply ecs-base.tfstate; apply ecs-load-balancer.tfstate" {
+		t.Errorf("before the certificate is issued apply did: %s", got)
+	}
+	for _, want := range []string{
+		"waits for this DNS record: _x.notes.acme.com. CNAME _y.acm-validations.aws.",
+		"Point notes.acme.com at the load balancer acme-prod-notes-1234567890.eu-west-1.elb.amazonaws.com too",
+		"makes this record and the one to the load balancer in one review",
+	} {
+		if !strings.Contains(said, want) {
+			t.Errorf("apply does not say %q:\n%s", want, said)
+		}
+	}
+	if _, ok := f.main[ecs.StateKey("notes")]; ok {
+		t.Error("the services configuration, which holds the listeners, was applied before the certificate was issued")
 	}
 }
 
@@ -857,6 +909,9 @@ func TestECSJoinsAnExistingClusterAndListenerAndChangesNeither(t *testing.T) {
 	if f.created {
 		t.Error("a cluster was created, and the target names its own")
 	}
+	if f.applies[ecs.LoadBalancerKey("notes")] != 0 {
+		t.Errorf("a load balancer of the stack's own was made, and the target names a listener:\n%s", f.main[ecs.LoadBalancerKey("notes")])
+	}
 	main := f.main[ecs.StateKey("notes")]
 	for _, never := range []string{`resource "aws_lb" `, `resource "aws_lb_listener" `, `resource "aws_ecs_cluster"`} {
 		if strings.Contains(main, never) {
@@ -867,6 +922,39 @@ func TestECSJoinsAnExistingClusterAndListenerAndChangesNeither(t *testing.T) {
 	// 1001 is free for it.
 	if !strings.Contains(main, "priority     = 1001") || !strings.Contains(main, `cluster_name = "openwork-prod"`) || !strings.Contains(main, `listener_arn = "`+listener+`"`) {
 		t.Errorf("the rules on the customer's listener:\n%s", main)
+	}
+}
+
+// A stack whose rules move to a listener the target names takes its own
+// load balancer away, after the services' configuration took the
+// listeners off it.
+func TestECSRemovesItsLoadBalancerOnceNothingIsOnIt(t *testing.T) {
+	f := ecsSetup(t)
+	mustCLI(t, "apply", "-f", setup(t, ecsNotesFile(notesChart(t), "")))
+	if lb := f.main[ecs.LoadBalancerKey("notes")]; !strings.Contains(lb, `resource "aws_lb" "stack"`) {
+		t.Fatalf("no load balancer of the stack's own:\n%s", lb)
+	}
+	listener := "arn:aws:elasticloadbalancing:eu-west-1:123456789012:listener/app/web/50dc6c495c0c9188/f2f7dc8efc522ab2"
+	// An update, so apply has something to do on the stack.
+	file := strings.Replace(ecsNotesFile(newerNotes(t, "1.5.0", ""), ""), "stacks:\n",
+		"    existing: {listener: \""+listener+"\", listenerPriorities: 1000-1099}\nstacks:\n", 1)
+	f.events = nil
+	mustCLI(t, "apply", "-f", setup(t, file))
+	events := strings.Join(f.events, "; ")
+	if !strings.HasSuffix(events, "record deployed 1.5.0; apply ecs-load-balancer.tfstate") {
+		t.Errorf("the load balancer must go after the listeners on it: %s", events)
+	}
+	if lb := f.main[ecs.LoadBalancerKey("notes")]; strings.Contains(lb, "resource ") {
+		t.Errorf("the load balancer's configuration still makes:\n%s", lb)
+	}
+	// Once it is gone, the next update reads its state and changes nothing
+	// there.
+	file = strings.Replace(ecsNotesFile(newerNotes(t, "1.6.0", ""), ""), "stacks:\n",
+		"    existing: {listener: \""+listener+"\", listenerPriorities: 1000-1099}\nstacks:\n", 1)
+	f.events = nil
+	mustCLI(t, "apply", "-f", setup(t, file))
+	if events := strings.Join(f.events, "; "); !strings.Contains(events, "record deployed 1.6.0") || strings.Contains(events, "ecs-load-balancer") {
+		t.Errorf("an apply after it was gone applied it again: %v", f.events)
 	}
 }
 
@@ -960,8 +1048,12 @@ func TestECSHealthRollbackAndRemove(t *testing.T) {
 	if f.applies[ecs.BaseKey("notes")] != base {
 		t.Error("remove applied the base, which the needs let in")
 	}
-	if strings.Join(f.events, "; ") != "apply services serving nothing; forget the record" {
+	// The load balancer goes after the listeners on it.
+	if strings.Join(f.events, "; ") != "apply services serving nothing; apply ecs-load-balancer.tfstate; forget the record" {
 		t.Errorf("remove did %v", f.events)
+	}
+	if lb := f.main[ecs.LoadBalancerKey("notes")]; strings.Contains(lb, "resource ") {
+		t.Errorf("after remove the load balancer's configuration still makes:\n%s", lb)
 	}
 	if r, err := at.ECS.release(context.Background(), "notes"); r != nil || err != nil {
 		t.Errorf("the record after remove: %+v, %v", r, err)

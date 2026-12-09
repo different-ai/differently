@@ -30,12 +30,15 @@ import (
 // rollout takes between two applies (the migration, the wait for the
 // services) and the secret's values go through the AWS CLI.
 //
-// A stack has two configurations in the target's state bucket, beside its
-// needs: its base (ecs-base.tfstate: the group its tasks carry, which the
-// needs let in, and a certificate per host), applied before the needs, and
-// its services (ecs.tfstate). What was deployed is recorded beside them in
-// ecs-release.json: the version, the values, and the task definition each
-// service and schedule runs now and ran before.
+// A stack has three configurations in the target's state bucket, beside
+// its needs: its base (ecs-base.tfstate: the group its tasks carry, which
+// the needs let in, and a certificate per host), applied before the needs;
+// its load balancer (ecs-load-balancer.tfstate), made with no listener
+// before apply waits for the certificates, so DNS can point at it with the
+// validation records; and its services (ecs.tfstate), which hold the
+// listeners. What was deployed is recorded beside them in ecs-release.json:
+// the version, the values, and the task definition each service and
+// schedule runs now and ran before.
 type ecsPlatform struct{}
 
 // ecsPlace is where a stack runs on ECS.
@@ -356,6 +359,43 @@ type ecsBase struct {
 			Name, Type, Value string
 		} `json:"validation"`
 	} `json:"-"`
+}
+
+// readLoadBalancer reads the stack's own load balancer from its
+// configuration's outputs: empty when it has none.
+func readLoadBalancer(out map[string]json.RawMessage) (ecs.LoadBalancer, error) {
+	var lb ecs.LoadBalancer
+	if raw := out["load_balancer"]; raw != nil {
+		if err := json.Unmarshal(raw, &lb); err != nil {
+			return lb, fmt.Errorf("the load balancer configuration's load_balancer output is unreadable: %w", err)
+		}
+	}
+	return lb, nil
+}
+
+func (pl *ecsPlace) loadBalancerConfig(stack string) tfrun.Config {
+	return pl.config(stack, ecs.LoadBalancerKey(stack), "the load balancer")
+}
+
+// dropLoadBalancer takes away the stack's own load balancer once nothing
+// is on it: the stack has no host any more, its rules moved to a listener
+// the target names, or it is removed. It reads the configuration's state
+// alone, and changes nothing for a stack that has no load balancer there.
+func (pl *ecsPlace) dropLoadBalancer(ctx context.Context, in ecs.Input, say func(string, ...any)) error {
+	cfg := pl.loadBalancerConfig(in.Stack)
+	out, err := stateOutputs(ctx, cfg, ecsTerraform.Outputs)
+	if err != nil {
+		return err
+	}
+	if out["load_balancer"] == nil {
+		return nil
+	}
+	files, err := ecs.RenderLoadBalancer(in, nil)
+	if err != nil {
+		return err
+	}
+	say("Removing the stack's load balancer: no listener of the stack is on it any more")
+	return applyConfig(ctx, cfg, files, false, say)
 }
 
 func readBase(out map[string]json.RawMessage) (ecsBase, error) {
@@ -709,9 +749,9 @@ func putSecretFile(ctx context.Context, pl *ecsPlace, name string, b []byte) err
 }
 
 // Apply deploys the stack, in the design's order: the cluster when it is
-// the target's, the base (the group and the certificates, waiting for
-// them to be issued), a snapshot before an update, the needs, the secret,
-// then the rollout.
+// the target's, the base (the group and the certificates), the stack's own
+// load balancer with no listener, the wait for the certificates, a
+// snapshot before an update, the needs, the secret, then the rollout.
 func (ecsPlatform) Apply(ctx context.Context, w *stackWork) error {
 	if err := w.secretsRead(); err != nil {
 		return err
@@ -760,7 +800,34 @@ func (ecsPlatform) Apply(ctx context.Context, w *stackWork) error {
 	if base.SecurityGroup == "" {
 		return fmt.Errorf("the base configuration of %s gave no security group", w.name)
 	}
-	if err := pl.waitForCertificates(ctx, p.Hosts, base, say); err != nil {
+	// The stack's own load balancer, before the wait: it has no listener,
+	// so it answers nothing until the certificates are issued, and its
+	// address is known now, so one DNS review writes it with the
+	// validation records. On a listener the target names there is none.
+	lbIn := w.ecsInput(nil, n, base, nil)
+	ownBalancer := ecs.HasLoadBalancer(lbIn, p.Hosts)
+	var lb ecs.LoadBalancer
+	if ownBalancer {
+		lbCfg := pl.loadBalancerConfig(w.name)
+		lbFiles, err := ecs.RenderLoadBalancer(lbIn, p.Hosts)
+		if err != nil {
+			return err
+		}
+		if err := applyConfig(ctx, lbCfg, lbFiles, false, say); err != nil {
+			return err
+		}
+		out, err := ecsTerraform.Outputs(ctx, lbCfg, lbFiles)
+		if err != nil {
+			return err
+		}
+		if lb, err = readLoadBalancer(out); err != nil {
+			return err
+		}
+		if lb.ARN == "" || lb.SecurityGroup == "" || lb.DNSName == "" {
+			return fmt.Errorf("the load balancer configuration of %s gave no load balancer", w.name)
+		}
+	}
+	if err := pl.waitForCertificates(ctx, p.Hosts, base, lb, say); err != nil {
 		return err
 	}
 
@@ -894,6 +961,7 @@ func (ecsPlatform) Apply(ctx context.Context, w *stackWork) error {
 		return err
 	}
 	in := w.ecsInput(form, n, base, taken)
+	in.LoadBalancer = lb
 	if in.Images, err = w.ecsImages(form); err != nil {
 		return err
 	}
@@ -1022,15 +1090,8 @@ func (ecsPlatform) Apply(ctx context.Context, w *stackWork) error {
 			if err := pl.record(ctx, w.name, r); err != nil {
 				return err
 			}
-			if len(t.Hosts) > 0 && pl.pieces.Listener == "" {
-				if raw := outputsOf(ctx, cfg, files)["load_balancer"]; raw != nil {
-					var lb struct {
-						DNS string `json:"dns_name"`
-					}
-					if json.Unmarshal(raw, &lb) == nil && lb.DNS != "" {
-						say("Reached at %s: point the DNS of %s there (a CNAME, or an alias record; a dns entry that names the stack makes them)", lb.DNS, strings.Join(t.Hosts, ", "))
-					}
-				}
+			if len(t.Hosts) > 0 && lb.DNSName != "" {
+				say("Reached at %s: point the DNS of %s there (a CNAME, or an alias record; a dns entry that names the stack makes them)", lb.DNSName, strings.Join(t.Hosts, ", "))
 			}
 			return nil
 		},
@@ -1038,14 +1099,16 @@ func (ecsPlatform) Apply(ctx context.Context, w *stackWork) error {
 	if err != nil {
 		return err
 	}
+	// A load balancer of the stack's own that no listener of it is on any
+	// more goes once the services' configuration took the listeners off.
+	if !ownBalancer {
+		if err := pl.dropLoadBalancer(ctx, lbIn, say); err != nil {
+			return fmt.Errorf("%s is deployed, and its load balancer, which nothing is on any more, could not be removed: %w", w.name, err)
+		}
+	}
 	// A bucket's old access keys go once every service runs with the new
 	// one. Its error says so.
 	return w.needs.retireKeys(ctx, say)
-}
-
-func outputsOf(ctx context.Context, cfg tfrun.Config, files map[string][]byte) map[string]json.RawMessage {
-	o, _ := ecsTerraform.Outputs(ctx, cfg, files)
-	return o
 }
 
 func orAll(changed []string) []string {
@@ -1259,9 +1322,10 @@ func (pl *ecsPlace) takenPriorities(ctx context.Context, stack string) ([]int, e
 	return taken, nil
 }
 
-// waitForCertificates prints each host's validation record and waits
-// until ACM has issued its certificate.
-func (pl *ecsPlace) waitForCertificates(ctx context.Context, hosts []string, base ecsBase, say func(string, ...any)) error {
+// waitForCertificates prints each host's validation record, and the
+// stack's own load balancer when it has one, and waits until ACM has
+// issued its certificate.
+func (pl *ecsPlace) waitForCertificates(ctx context.Context, hosts []string, base ecsBase, lb ecs.LoadBalancer, say func(string, ...any)) error {
 	for _, h := range hosts {
 		c := base.Certificates[h]
 		status, err := pl.certificateStatus(ctx, c.ARN)
@@ -1272,7 +1336,10 @@ func (pl *ecsPlace) waitForCertificates(ctx context.Context, hosts []string, bas
 			continue
 		}
 		say("The certificate for %s waits for this DNS record%s", h, validationWords(c.Validation))
-		say("Waiting for ACM to issue it (up to 40 minutes). A dns entry that names the stack makes the record: differently cloud dns diff, then apply, in another terminal")
+		if lb.DNSName != "" {
+			say("Point %s at the load balancer %s too (a CNAME, or an alias record): it answers there once the certificate is issued", h, lb.DNSName)
+		}
+		say("Waiting for ACM to issue it (up to 40 minutes). A dns entry that names the stack makes this record and the one to the load balancer in one review: differently cloud dns diff, then apply, in another terminal")
 		if _, err := pl.aws(ctx, "acm", "wait", "certificate-validated", "--certificate-arn", c.ARN); err != nil {
 			return fmt.Errorf("the certificate for %s is not issued yet: make the DNS record%s, then apply again. Nothing of the services was changed", h, validationWords(c.Validation))
 		}
@@ -1445,8 +1512,8 @@ func (ecsPlatform) Rollback(ctx context.Context, at stackPlace) error {
 
 // Remove takes away the stack's services, schedules, load balancer and
 // roles. Its data stays: the secret, the volume with its backups, and the
-// logs. So do its base (the group the needs let in) and its needs, which
-// follow their own rules.
+// logs. So do its base (the group the needs let in, and the certificates)
+// and its needs, which follow their own rules.
 func (ecsPlatform) Remove(ctx context.Context, at stackPlace) error {
 	pl := at.ECS
 	cfg := pl.config(at.Stack, ecs.StateKey(at.Stack), "the services")
@@ -1472,6 +1539,11 @@ func (ecsPlatform) Remove(ctx context.Context, at stackPlace) error {
 	say := func(format string, a ...any) { fmt.Fprintf(stackProgress, "  "+format+"\n", a...) }
 	if err := applyConfig(ctx, cfg, files, false, say); err != nil {
 		return err
+	}
+	// The listeners went with the services' configuration; the load
+	// balancer they were on is a configuration of its own.
+	if err := pl.dropLoadBalancer(ctx, in, say); err != nil {
+		return fmt.Errorf("the services are gone, and the stack's load balancer could not be removed: %w", err)
 	}
 	if _, err := pl.aws(ctx, "s3", "rm", "s3://"+pl.bucket()+"/stacks/"+at.Stack+"/"+ecsReleaseKey); err != nil {
 		return fmt.Errorf("the services are gone, and the record of %s could not be removed: %s", at.Stack, infraAWSProblem(err))

@@ -127,7 +127,7 @@ var (
 
 // standInMarkers are in what render writes in place of what an earlier
 // step makes; an edit next to one cannot be carried onto the real value.
-var standInMarkers = []string{".differently.invalid", "differently-region", standInGroup, standInClients, "differently-stand-in", "(made at apply)"}
+var standInMarkers = []string{".differently.invalid", "differently-region", standInGroup, standInClients, standInBalancerGroup, "differently-stand-in", "(made at apply)"}
 
 // loadRenderEdits reads a rendered folder and checks it against the stack
 // rendered now: the same stack, platform, chart and images, every file as

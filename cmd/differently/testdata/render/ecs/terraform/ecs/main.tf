@@ -106,69 +106,23 @@ resource "aws_service_discovery_http_namespace" "stack" {
 
 resource "aws_vpc_security_group_ingress_rule" "tasks_from_lb_8080" {
   security_group_id            = local.tasks
-  referenced_security_group_id = aws_security_group.lb.id
+  referenced_security_group_id = "sg-0differentlybalancer"
   ip_protocol                  = "tcp"
   from_port                    = 8080
   to_port                      = 8080
   description                  = "The load balancer sends to port 8080"
 }
 
-# The stack's load balancer: every host of the stack, on HTTPS.
-resource "aws_security_group" "lb" {
-  name        = "acme-prod-notes-lb"
-  description = "The load balancer of stack notes"
-  vpc_id      = "vpc-0123456789abcdef0"
-}
-
-resource "aws_vpc_security_group_ingress_rule" "lb_https_ipv4" {
-  security_group_id = aws_security_group.lb.id
-  cidr_ipv4         = "0.0.0.0/0"
-  ip_protocol       = "tcp"
-  from_port         = 443
-  to_port           = 443
-}
-
-resource "aws_vpc_security_group_ingress_rule" "lb_https_ipv6" {
-  security_group_id = aws_security_group.lb.id
-  cidr_ipv6         = "::/0"
-  ip_protocol       = "tcp"
-  from_port         = 443
-  to_port           = 443
-}
-
-resource "aws_vpc_security_group_ingress_rule" "lb_http_ipv4" {
-  security_group_id = aws_security_group.lb.id
-  cidr_ipv4         = "0.0.0.0/0"
-  ip_protocol       = "tcp"
-  from_port         = 80
-  to_port           = 80
-}
-
-resource "aws_vpc_security_group_ingress_rule" "lb_http_ipv6" {
-  security_group_id = aws_security_group.lb.id
-  cidr_ipv6         = "::/0"
-  ip_protocol       = "tcp"
-  from_port         = 80
-  to_port           = 80
-}
-
+# The stack's load balancer, from its own configuration: every host of the stack,
+# on HTTPS. It sends to the tasks alone.
 resource "aws_vpc_security_group_egress_rule" "lb_to_tasks" {
-  security_group_id            = aws_security_group.lb.id
+  security_group_id            = "sg-0differentlybalancer"
   referenced_security_group_id = local.tasks
   ip_protocol                  = "-1"
 }
 
-resource "aws_lb" "stack" {
-  name                       = "acme-prod-notes"
-  load_balancer_type         = "application"
-  internal                   = false
-  subnets                    = ["subnet-0ccccccccccccccc3", "subnet-0ddddddddddddddd4"]
-  security_groups            = [aws_security_group.lb.id]
-  drop_invalid_header_fields = true
-}
-
 resource "aws_lb_listener" "https" {
-  load_balancer_arn = aws_lb.stack.arn
+  load_balancer_arn = "arn:aws:elasticloadbalancing:eu-west-1:123456789012:loadbalancer/app/differently-stand-in-notes/0"
   port              = 443
   protocol          = "HTTPS"
   ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-2021-06"
@@ -184,7 +138,7 @@ resource "aws_lb_listener" "https" {
 }
 
 resource "aws_lb_listener" "http" {
-  load_balancer_arn = aws_lb.stack.arn
+  load_balancer_arn = "arn:aws:elasticloadbalancing:eu-west-1:123456789012:loadbalancer/app/differently-stand-in-notes/0"
   port              = 80
   protocol          = "HTTP"
   default_action {
@@ -413,13 +367,5 @@ output "kept" {
   value = {
     registry = false
     volume   = false
-  }
-}
-
-# The address each host's DNS record points at.
-output "load_balancer" {
-  value = {
-    dns_name = aws_lb.stack.dns_name
-    zone_id  = aws_lb.stack.zone_id
   }
 }

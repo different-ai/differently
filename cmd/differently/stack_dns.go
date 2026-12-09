@@ -172,11 +172,14 @@ func (clusterPlatform) Records(ctx context.Context, at stackPlace) (stackRecords
 }
 
 // Records on ECS: ACM's validation record for each host's certificate,
-// from the base configuration's state, then each host pointed at the load
-// balancer, the stack's own or the one whose listener the target names.
+// from the base configuration's state, and each host pointed at the load
+// balancer: the stack's own, from its configuration's state, which apply
+// makes before it waits for the certificates, or the one whose listener
+// the target names. Both are known while apply waits, so one review
+// writes them.
 func (ecsPlatform) Records(ctx context.Context, at stackPlace) (stackRecords, error) {
 	pl := at.ECS
-	r := stackRecords{Next: "ACM issues each certificate once its validation record resolves, and differently apply waits for it; then it makes the load balancer, whose records a diff after that apply shows."}
+	r := stackRecords{Next: "ACM issues each certificate once its validation record resolves, and differently apply waits for it; then it adds the HTTPS listener, and each host answers at the load balancer."}
 	out, err := stateOutputs(ctx, pl.config(at.Stack, ecs.BaseKey(at.Stack), "the security group and certificates"), ecsTerraform.Outputs)
 	if err != nil {
 		return r, err
@@ -188,25 +191,20 @@ func (ecsPlatform) Records(ctx context.Context, at stackPlace) (stackRecords, er
 	if len(base.Certificates) == 0 {
 		return r, stackGone{fmt.Errorf("stack %s has no certificate on ECS yet: differently apply requests one for each host, then cloud dns diff shows its validation record", at.Stack)}
 	}
-	var lb struct {
-		DNS  string `json:"dns_name"`
-		Zone string `json:"zone_id"`
-	}
+	var lb ecs.LoadBalancer
 	what := "the stack's load balancer"
 	if pl.pieces.Listener != "" {
 		what = "the load balancer of the listener the target names"
-		if lb.DNS, lb.Zone, err = pl.listenerBalancer(ctx); err != nil {
+		if lb.DNSName, lb.Zone, err = pl.listenerBalancer(ctx); err != nil {
 			return r, err
 		}
 	} else {
-		main, err := stateOutputs(ctx, pl.config(at.Stack, ecs.StateKey(at.Stack), "the services"), ecsTerraform.Outputs)
+		out, err := stateOutputs(ctx, pl.loadBalancerConfig(at.Stack), ecsTerraform.Outputs)
 		if err != nil {
 			return r, err
 		}
-		if raw := main["load_balancer"]; raw != nil {
-			if err := json.Unmarshal(raw, &lb); err != nil {
-				return r, fmt.Errorf("the services configuration's load_balancer output is unreadable: %w", err)
-			}
+		if lb, err = readLoadBalancer(out); err != nil {
+			return r, err
 		}
 	}
 	hosts := make([]string, 0, len(base.Certificates))
@@ -222,11 +220,11 @@ func (ecsPlatform) Records(ctx context.Context, at stackPlace) (stackRecords, er
 		for _, v := range c.Validation {
 			r.Wants = append(r.Wants, dnsrecord.Want{Host: v.Name, Type: v.Type, Value: v.Value, For: h, Why: "validates " + h + "'s ACM certificate"})
 		}
-		if lb.DNS == "" {
-			r.Waits = append(r.Waits, dnsrecord.Wait{For: h, Text: "the load balancer is made once its certificate is issued: run cloud dns diff again after differently apply"})
+		if lb.DNSName == "" {
+			r.Waits = append(r.Waits, dnsrecord.Wait{For: h, Text: "differently apply has not made the stack's load balancer yet; it does right after the certificates are requested, so run cloud dns diff again once it waits for them"})
 			continue
 		}
-		r.Wants = append(r.Wants, dnsrecord.Want{Host: h, Type: "CNAME", Value: lb.DNS, AliasZone: lb.Zone, For: h, Why: what})
+		r.Wants = append(r.Wants, dnsrecord.Want{Host: h, Type: "CNAME", Value: lb.DNSName, AliasZone: lb.Zone, For: h, Why: what})
 	}
 	return r, nil
 }

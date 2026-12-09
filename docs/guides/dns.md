@@ -47,7 +47,7 @@ What the entry writes depends on the stack's platform:
 | Platform | Records | Then |
 | --- | --- | --- |
 | The target's cluster | For each host of the Ingresses the stack's release made, an A and an AAAA record to the address the ingress controller gave it, or a CNAME to its host name. | cert-manager issues each host's certificate once its name resolves. |
-| ECS on Fargate | ACM's validation CNAME for each host. Once the load balancer exists, a CNAME to it, or at a zone's apex a Route 53 alias. | `differently apply` waits for ACM to issue the certificates, then makes the load balancer. Run `cloud dns diff` and `apply` again for its records. |
+| ECS on Fargate | ACM's validation CNAME for each host, and a CNAME to the load balancer, or at a zone's apex a Route 53 alias. `differently apply` makes the load balancer, with no listener, before it waits for the certificates, so one review writes both. | ACM issues each certificate once its validation record resolves; `differently apply` then adds the HTTPS listener, and each host answers. |
 | Cloud Run | For each host, an A record to the load balancer's address. | Google issues the load balancer's managed certificate once every host points there. |
 | Container Apps | For each host, `asuid.HOST` TXT with the verification ID Azure checks, and a CNAME to the app. A zone's apex, or a host a route configuration serves, gets an A record to the environment's address instead. | Run `differently apply` again: it adds each host to its app with a managed certificate. |
 
@@ -59,7 +59,9 @@ of one address only.
 
 On ECS on Fargate the first `differently apply` waits up to 40 minutes for
 ACM. Run `cloud dns diff` and `apply` in another terminal while it waits, or
-run `differently apply` again once the validation records are written.
+run `differently apply` again once the records are written. A diff run
+before `apply` has made the load balancer lists each host's record to it
+under `not written`.
 
 On Cloud Run and Container Apps the entry reads the hosts the last
 `differently apply` recorded. A stack an earlier release of Differently
