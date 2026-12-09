@@ -200,6 +200,27 @@ type caRecord struct {
 	RouteConfigs []string `json:"routeConfigs,omitempty"`
 	// Environment is the environment's resource ID.
 	Environment string `json:"environment"`
+	// Hosts are the public hosts and what takes each, as the last apply
+	// translated them: what a DNS entry naming the stack makes records for.
+	Hosts []caHost `json:"hosts,omitempty"`
+}
+
+// caHost is one public host as the record keeps it: the app that takes it
+// whole, or the route configuration that sends its paths, and whether it
+// is a domain's own name, which takes an A record.
+type caHost struct {
+	Host   string `json:"host"`
+	App    string `json:"app,omitempty"`
+	Config string `json:"config,omitempty"`
+	Apex   bool   `json:"apex,omitempty"`
+}
+
+func caHostsOf(routes []containerapps.Route) []caHost {
+	var out []caHost
+	for _, r := range routes {
+		out = append(out, caHost{Host: r.Host, App: r.App, Config: r.Config, Apex: r.Apex})
+	}
+	return out
 }
 
 // caApp is one container app as the record keeps it.
@@ -505,7 +526,7 @@ func caDNS(routes []containerapps.Route, hosts []containerapps.Host, outputs map
 			lines = append(lines, fmt.Sprintf("host %s: its DNS records are known once %s exists; apply again after this one to see them", r.Host, what))
 			continue
 		}
-		lines = append(lines, fmt.Sprintf("host %s: make DNS records %s %s → %s and TXT asuid.%s → %s, then apply again to add the host and its managed certificate", r.Host, kind, r.Host, to, r.Host, verification))
+		lines = append(lines, fmt.Sprintf("host %s: make DNS records %s %s → %s and TXT asuid.%s → %s (a dns entry that names the stack makes them), then apply again to add the host and its managed certificate", r.Host, kind, r.Host, to, r.Host, verification))
 	}
 	return lines
 }
@@ -1252,6 +1273,7 @@ func (r *caRollout) services(ctx context.Context) error {
 		r.next.Apps[a.Name] = ca
 	}
 	r.next.RouteConfigs = moved.RouteConfigs()
+	r.next.Hosts = caHostsOf(moved.Routes)
 	if err := f.writeRecord(ctx, r.next); err != nil {
 		return err
 	}

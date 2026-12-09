@@ -85,29 +85,47 @@ func sameJSON(t *testing.T, got, want string) {
 		t.Errorf("body %s, want %s", got, want)
 	}
 }
+
+// addressPlan and addressApply plan and apply an address entry, as cloud dns
+// does.
+func addressPlan(t *testing.T, c *Client, s Spec) (Plan, error) {
+	t.Helper()
+	w, err := s.AddressWant(s.Address)
+	if err != nil {
+		return Plan{}, err
+	}
+	return c.Plan(t.Context(), s, []Want{w}, nil)
+}
+func addressApply(t *testing.T, c *Client, s Spec, review string) (Plan, error) {
+	t.Helper()
+	w, err := s.AddressWant(s.Address)
+	if err != nil {
+		return Plan{}, err
+	}
+	return c.Apply(t.Context(), s, []Want{w}, nil, review)
+}
 func exerciseChanges(t *testing.T, c *Client, s Spec, writes *int) {
 	t.Helper()
-	ctx := t.Context()
 	for i, to := range []string{"192.0.2.1", "192.0.2.2"} {
 		s.Address = to
 		if i == 1 {
-			if _, err := c.Plan(ctx, s); err == nil {
+			if _, err := addressPlan(t, c, s); err == nil {
 				t.Fatal("could repoint an existing record without replace")
 			}
-			s.Replace = "192.0.2.1"
+			s.Replace = []string{"192.0.2.1"}
 		}
-		p, err := c.Plan(ctx, s)
+		p, err := addressPlan(t, c, s)
 		if err != nil || p.Review == "" {
 			t.Fatalf("plan %+v %v", p, err)
 		}
-		if _, err := c.Apply(ctx, s, "stale"); err == nil || *writes != i {
+		if _, err := addressApply(t, c, s, "stale"); err == nil || *writes != i {
 			t.Fatalf("stale review allowed: %v", err)
 		}
-		if _, err := c.Apply(ctx, s, p.Review); err != nil {
+		if _, err := addressApply(t, c, s, p.Review); err != nil {
 			t.Fatal(err)
 		}
-		again, err := c.Apply(ctx, s, p.Review)
-		if err != nil || again.Action != "matches" || *writes != i+1 {
+		again, err := addressApply(t, c, s, p.Review)
+		if err != nil || !again.Matches() || *writes != i+1 {
 			t.Fatalf("retry %+v writes=%d err=%v", again, *writes, err)
 		}
 	}
@@ -331,11 +349,11 @@ func TestApexWireContracts(t *testing.T) {
 					}
 					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 				})
-				p, err := c.Plan(t.Context(), s)
+				p, err := addressPlan(t, c, s)
 				if err != nil {
 					t.Fatal(err)
 				}
-				if _, err = c.Apply(t.Context(), s, p.Review); err != nil || writes != 1 {
+				if _, err = addressApply(t, c, s, p.Review); err != nil || writes != 1 {
 					t.Fatalf("writes=%d, err=%v", writes, err)
 				}
 			})

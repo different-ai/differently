@@ -77,7 +77,36 @@ type IngressValues struct {
 	// TLS is the chart value that takes the Ingress's tls list:
 	// [{secretName: NAME, hosts: [HOST]}].
 	TLS string `json:"tls,omitempty"`
+	// TLSSecret is the chart value that takes the certificate Secret's name
+	// alone, for an Ingress whose tls entry the chart writes itself. A
+	// block names one of TLS and TLSSecret, never both.
+	TLSSecret string `json:"tlsSecret,omitempty"`
 }
+
+// certificate is the field and the chart value that take the Ingress's
+// certificate, in whichever form the block names; "" when it names none.
+func (in *IngressValues) certificate() (field, path string) {
+	switch {
+	case in == nil:
+		return "", ""
+	case in.TLS != "":
+		return "tls", in.TLS
+	case in.TLSSecret != "":
+		return "tlsSecret", in.TLSSecret
+	}
+	return "", ""
+}
+
+// fields are the block's chart values by field name, in a fixed order.
+func (in *IngressValues) fields() [][2]string {
+	return [][2]string{{"class", in.Class}, {"annotations", in.Annotations}, {"tls", in.TLS}, {"tlsSecret", in.TLSSecret}}
+}
+
+// partTLSSecret is the name of the certificate Secret of a part's own
+// Ingress: never the stack's own, STACK-tls, because cert-manager makes one
+// Certificate for each Secret name, and two Ingresses that ask for
+// different names under one Secret would take it from each other.
+func partTLSSecret(stack, part string) string { return stack + "-" + part + "-tls" }
 
 // PullSecrets names the chart value that takes a list of image pull
 // Secrets, as Kubernetes writes it: [{name: NAME}]. Every pod of the chart
@@ -177,6 +206,11 @@ type Part struct {
 	Needs     map[string]Need    `json:"needs,omitempty"`
 	Inputs    map[string]Input   `json:"inputs,omitempty"`
 	Addresses map[string]Address `json:"addresses,omitempty"`
+	// Ingress names the chart values of an Ingress the part renders
+	// beside the application's own, with the same fields as the
+	// description's ingress block. It names annotations and a certificate
+	// exactly when that block does, so every Ingress is treated the same.
+	Ingress *IngressValues `json:"ingress,omitempty"`
 }
 
 // Update is what an update from an older version involves.
@@ -428,15 +462,21 @@ func (d *Description) Validate(chartVersion string) []string {
 	case !pathForm.MatchString(d.Secret.Value):
 		add("secret.value: %q is not a chart value path such as secret.existingSecret", d.Secret.Value)
 	}
-	if in := d.Ingress; in != nil {
+	ingress := func(where string, in *IngressValues) {
 		if in.Class == "" {
-			add("ingress.class: name the chart value that takes the IngressClass, such as ingress.className")
+			add("%s.class: name the chart value that takes the IngressClass, such as ingress.className", where)
 		}
-		for field, v := range map[string]string{"class": in.Class, "annotations": in.Annotations, "tls": in.TLS} {
-			if v != "" && !pathForm.MatchString(v) {
-				add("ingress.%s: %q is not a chart value path such as ingress.className", field, v)
+		for _, f := range in.fields() {
+			if f[1] != "" && !pathForm.MatchString(f[1]) {
+				add("%s.%s: %q is not a chart value path such as ingress.className", where, f[0], f[1])
 			}
 		}
+		if in.TLS != "" && in.TLSSecret != "" {
+			add("%s: name tls or tlsSecret, not both: tls takes the whole tls list, tlsSecret the certificate Secret's name alone, for a chart that writes the list itself", where)
+		}
+	}
+	if d.Ingress != nil {
+		ingress("ingress", d.Ingress)
 	}
 	if v := d.PullSecrets.Value; v != "" && !pathForm.MatchString(v) {
 		add("pullSecrets.value: %q is not a chart value path such as imagePullSecrets", v)
@@ -688,6 +728,77 @@ func (d *Description) Validate(chartVersion string) []string {
 		values("parts."+name+".values", d.Parts[name].Values)
 		keys("parts."+name+".keys", d.Parts[name].Keys)
 		secrets("parts."+name+".secrets", d.Parts[name].Secrets)
+	}
+	// A need's container keeps its password in a Secret written as
+	// STACK-NEED, so a need may not take a name Differently writes a
+	// Secret of its own under.
+	for _, name := range sortedKeys(all.Needs) {
+		if reservedSecrets[name] {
+			add("needs.%s: a need's container keeps its password in a Secret written as STACK-%s, and Differently writes a Secret of its own under that name; choose another", name, name)
+		}
+	}
+
+	// A part's own Ingress: treated as the application's, with a
+	// certificate Secret of its own.
+	taken := map[string]string{} // chart value to the block that names it
+	if d.Ingress != nil {
+		for _, f := range d.Ingress.fields() {
+			if f[1] != "" {
+				taken[f[1]] = "ingress." + f[0]
+			}
+		}
+	}
+	for _, name := range sortedKeys(d.Parts) {
+		in := d.Parts[name].Ingress
+		if in == nil {
+			continue
+		}
+		where := "parts." + name + ".ingress"
+		top := d.Ingress
+		if top == nil {
+			add("%s: the description has no ingress block; name the chart values of the application's own Ingress there first", where)
+			continue
+		}
+		ingress(where, in)
+		switch {
+		case top.Annotations != "" && in.Annotations == "":
+			add("%s.annotations: the description's ingress block names annotations, so every Ingress takes the certificate issuer; name the chart value that takes this Ingress's annotations", where)
+		case top.Annotations == "" && in.Annotations != "":
+			add("%s.annotations: the description's ingress block names none, and every Ingress is treated the same; name them there too, or take them out here", where)
+		}
+		topField, _ := top.certificate()
+		field, _ := in.certificate()
+		switch {
+		case topField != "" && field == "":
+			add("%s: the description's ingress block names a certificate (%s), so every Ingress gets one; name the chart value that takes this Ingress's, as tls or tlsSecret", where, topField)
+		case topField == "" && field != "":
+			add("%s.%s: the description's ingress block names no certificate, and every Ingress is treated the same; name one there too, or take this out", where, field)
+		}
+		for _, f := range in.fields() {
+			if f[1] == "" {
+				continue
+			}
+			if other, ok := taken[f[1]]; ok {
+				add("%s.%s: %s already names the chart value %s; each Ingress takes chart values of its own", where, f[0], other, f[1])
+				continue
+			}
+			taken[f[1]] = where + "." + f[0]
+		}
+		if field == "" {
+			continue
+		}
+		// The certificate Secret is written as STACK-PART-tls.
+		id := name + "-tls"
+		if !secretNameForm.MatchString(name) {
+			add("parts.%s: its Ingress's certificate Secret is written as STACK-%s, so name the part in lower-case letters, digits and hyphens, at most 20 characters", name, id)
+			continue
+		}
+		if at, ok := named[id]; ok {
+			add("%s: STACK-%s is the certificate Secret of part %s's Ingress; choose another name", at, id, name)
+		}
+		if _, ok := all.Needs[id]; ok {
+			add("needs.%s: the need's container keeps its password in a Secret written as STACK-%s, the certificate Secret of part %s's Ingress; choose another name", id, id, name)
+		}
 	}
 
 	// A need nobody is given the connection of cannot be used. For

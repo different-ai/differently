@@ -1,10 +1,91 @@
 # Point a domain at an application
 
-Use an existing authoritative zone and an ingress that serves your application's host. The DNS commands run on the operator's machine. Each invocation reads or changes one named entry in the version 2 setup file.
+A DNS entry is one named entry under `dns:` in the setup file. It names a zone
+at one DNS provider and what to point at it: a stack, the cluster's ingress or
+one address. `differently cloud dns diff NAME` reads the zone and shows each
+record the entry wants, beside what the provider holds, with a review value.
+`differently cloud dns apply NAME --review VALUE` writes those records, and
+only when the zone still looks as it did for that review. The commands run on
+the operator's machine, with the provider's own API or CLI, one entry at a time.
 
-## Point the zone apex
+## Point a zone at a stack
 
-Set the hosted zone ID, profile and address for your installation. This example points the zone itself at an IPv4 address.
+An entry that names a stack writes every record the stack's public addresses
+need in that zone. Differently reads them from where the stack runs, so you
+write no address and no validation value by hand.
+
+```yaml
+version: 2
+stacks:
+  notes:
+    target: prod
+    release: oci://registry.example.com/charts/notes
+    version: 1.4.2
+    inputs: {address: notes.acme.com}
+dns:
+  acme:
+    provider: cloudflare
+    zoneId: 023e105f4ecef8ad9ca31a8372d0c353
+    zone: acme.com
+    stack: notes
+```
+
+```sh
+differently apply
+differently cloud dns diff acme
+# Read each record: owner, type, before → after, and why it is needed. Copy the review value.
+differently cloud dns apply acme --review "$REVIEW"
+differently cloud dns diff acme
+```
+
+The last diff says `Every record matches` once the provider serves the
+change from its API. Each diff ends with what happens next on the stack's
+platform, such as a certificate being issued or another `differently apply`.
+
+What the entry writes depends on the stack's platform:
+
+| Platform | Records | Then |
+| --- | --- | --- |
+| The target's cluster | For each host of the Ingresses the stack's release made, an A and an AAAA record to the address the ingress controller gave it, or a CNAME to its host name. | cert-manager issues each host's certificate once its name resolves. |
+| ECS on Fargate | ACM's validation CNAME for each host. Once the load balancer exists, a CNAME to it, or at a zone's apex a Route 53 alias. | `differently apply` waits for ACM to issue the certificates, then makes the load balancer. Run `cloud dns diff` and `apply` again for its records. |
+| Cloud Run | For each host, an A record to the load balancer's address. | Google issues the load balancer's managed certificate once every host points there. |
+| Container Apps | For each host, `asuid.HOST` TXT with the verification ID Azure checks, and a CNAME to the app. A zone's apex, or a host a route configuration serves, gets an A record to the environment's address instead. | Run `differently apply` again: it adds each host to its app with a managed certificate. |
+
+A stack's hosts can sit in several zones, and each zone is its own entry. The
+diff lists a host outside the entry's zone under `not written`, with the
+reason. It does the same for a record that is not known yet, such as a load
+balancer that is not made yet. Add `host: notes.acme.com` to write the records
+of one address only.
+
+On ECS on Fargate the first `differently apply` waits up to 40 minutes for
+ACM. Run `cloud dns diff` and `apply` in another terminal while it waits, or
+run `differently apply` again once the validation records are written.
+
+On Cloud Run and Container Apps the entry reads the hosts the last
+`differently apply` recorded. A stack an earlier release of Differently
+applied has none until an apply changes it.
+
+## The zone's apex
+
+A zone's apex holds SOA and NS records, so it cannot hold a CNAME. Where the
+address is a host name, the entry writes the provider's own form of an alias:
+
+| `provider` | At the apex |
+| --- | --- |
+| `cloudflare` | A CNAME, which Cloudflare flattens into the target's addresses ([CNAME flattening](https://developers.cloudflare.com/dns/cname-flattening/)). |
+| `vercel` | An ALIAS record. |
+| `route53` | An alias A record to the load balancer, by its hosted zone ([alias records](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/resource-record-sets-choosing-alias-non-alias.html)). A stack on ECS on Fargate gives the load balancer's hosted zone. An address entry names it with `aliasZone`. |
+| `google`, `azure` | Not written: a stack entry lists the record under `not written` and writes its others, and an address entry is refused. Cloud DNS has no alias to a host name, and an Azure alias record set points only at Azure resources. Use a subdomain, or a platform that gives an IP address. |
+
+A Route 53 apex on a cluster is not written either: the address an AWS load
+balancer gives an Ingress is a host name, and the cluster does not say its
+hosted zone. Point a subdomain at it, or write an address entry with
+`aliasZone`.
+
+## Point a name at one address
+
+An entry with `address` writes one record: an A record for an IPv4 address,
+AAAA for IPv6, or a CNAME for a host name.
 
 ```yaml
 version: 2
@@ -14,28 +95,32 @@ dns:
     profile: dns-operator
     zoneId: ZEXAMPLE
     zone: example.com
-    host: example.com
-    address: 192.0.2.10
+    host: www.example.com
+    address: lb-1234567890.eu-west-1.elb.amazonaws.com
 ```
 
-```sh
-differently cloud dns diff website -f differently.yaml
-# Inspect the zone, owner, type, TTL and before/after values. Copy the review value.
-differently cloud dns apply website -f differently.yaml --review "$REVIEW"
-differently cloud dns diff website -f differently.yaml
-```
+To publish both IP families, use two entries with the same host and one
+address each. A wildcard owner such as `"*.apps.example.com"` needs quotes in
+YAML. At the apex, give an IP address, or on Route 53 a load balancer's host
+name with `aliasZone`, its canonical hosted zone ID.
 
-The last diff should say `matches` once the provider serves the change from its management API. For machine-readable output, add `-o json`. Check public resolution and application routing separately, for example with `dig +short example.com A` and `curl https://example.com/`.
+To point a name at Differently's own ingress controller, replace `address`
+with `ingressContext: my-cluster`. Diff and apply read the address of its
+LoadBalancer Service with `kubectl` and the named context. A missing address,
+a NodePort Service, or several addresses need an explicit `address`. A local
+NodePort also needs a front end people can reach before public DNS points at
+it ([ingress and certificates](infrastructure-file.md#ingress-and-certificates)).
 
-An IPv6 address produces an AAAA record. To publish both families, use two entries with the same host and one address each. A subdomain can also point to a load-balancer hostname using CNAME. A wildcard owner such as `"*.apps.example.com"` needs quotes in YAML. At the apex, supply an IP address. An AWS alias, Azure alias, Cloudflare flattened CNAME or Vercel managed apex mapping needs the provider's own configuration.
-
-To read the address of Differently's Traefik LoadBalancer Service, replace `address` with `ingressContext: my-cluster`. Both diff and apply read the Service using `kubectl` and the named context. A missing address, a NodePort Service, or multiple advertised addresses requires an explicit `address`. A local NodePort also needs an independently reachable front end before pointing public DNS at it. [Ingress and certificates](infrastructure-file.md#ingress-and-certificates).
-
-For outbound connections from Helm workloads, configure the stack’s `egress` policy. For sandbox traffic, configure the pool and request the matching mode. [Application egress](../stacks/deploy.md#control-outbound-traffic-from-application-pods) and [sandbox egress](opensandbox-pools.md#isolation-egress-and-credentials).
+For outbound connections from Helm workloads, configure the stack's `egress`
+policy. For sandbox traffic, configure the pool and request the matching mode.
+[Application egress](../stacks/deploy.md#control-outbound-traffic-from-application-pods) and [sandbox egress](opensandbox-pools.md#isolation-egress-and-credentials).
 
 ## Provider access
 
-Set the credentials in the operator's environment. Restrict writes to the intended zone and record types or names where the provider supports it. The DNS commands use these provider interfaces directly.
+Set the credentials in the operator's environment. Restrict writes to the
+intended zone, and to record types or names where the provider supports it.
+A stack entry writes CNAME, A, AAAA and TXT records, and on Route 53 alias
+records, so allow the types its platform needs.
 
 | `provider` | Required scope in the entry | Operator access |
 | --- | --- | --- |
@@ -45,10 +130,65 @@ Set the credentials in the operator's environment. Restrict writes to the intend
 | `google` | `project`, `managedZone` | Sign in with `gcloud` as an identity that can get the managed zone and list its record sets. Apply also needs permission to create changes and create or update record sets in that zone. [Cloud DNS changes](https://cloud.google.com/dns/docs/reference/rest/v1/changes) |
 | `azure` | `subscription` (UUID), `resourceGroup` | Sign in with `az` to an identity that can list record sets in the zone and write the selected type. The access token and resource path use the named subscription. [Azure DNS record sets](https://learn.microsoft.com/en-us/rest/api/dns/record-sets/create-or-update?view=rest-dns-2018-05-01) |
 
+A stack entry also reads the stack where it runs: the cluster's Ingresses
+with `kubectl`, or the stack's state in the target's bucket and, on ECS on
+Fargate with a listener the target names, its load balancer with `aws`. It
+uses the target's own sign-in, as `differently diff` does.
+
 ## Repoint an existing record
 
-Set `replace: 192.0.2.10` to the current address and set `address` to the new address. Diff checks the current value and prints a fresh review. Apply reads the provider again and requires that review for a write. If the desired value already matches, another apply succeeds without a write. New records use a 300-second TTL. Updates preserve the existing TTL.
+A record that already exists with another value is changed only when the
+entry lists that value under `replace`:
 
-Only a single simple record of the same type can be repointed. Other owners and compatible record types at this owner stay in place, including apex SOA, NS, MX and TXT. Conflicting aliases, provider-managed or proxied records, and multi-value or routed sets require provider-specific management. Keep zone registration, delegation, DNSSEC, record deletion and type conversion in the provider's own workflow. Removing an entry from the file leaves the DNS record in place.
+```yaml
+dns:
+  acme:
+    provider: route53
+    zoneId: ZEXAMPLE
+    zone: acme.com
+    stack: notes
+    replace: [192.0.2.10, old-lb.eu-west-1.elb.amazonaws.com]
+```
 
-Route 53 and Cloud DNS apply a replacement atomically against the prior set. Azure uses an ETag on replacement and an absence precondition on creation. Cloudflare and Vercel re-read the owner before writing a specific record ID. Serialize other writers to the same owner on these two services because a competing write can arrive between the read and the mutation. A change accepted by the provider can take time to reach recursive resolvers.
+Diff checks the current values and prints a fresh review, and apply reads the
+provider again and requires that review. A value in `replace` that no record
+of the entry has is refused, so a stale entry fails instead of passing
+silently. Once every record matches, another apply succeeds without a write.
+New records use a 300-second TTL, and updates keep the existing TTL.
+
+Only a single simple record of the same type can be repointed. Other owners,
+and record types at this owner that do not conflict, stay in place, including
+the apex's SOA, NS, MX and TXT. A conflicting record of another type, a
+provider-managed or proxied record, and a multi-value or routed set need the
+provider's own tools. So do zone registration, delegation, DNSSEC, record
+deletion and type conversion.
+
+## What the commands never do
+
+- `diff` changes nothing.
+- `apply` never deletes a record. Removing an entry from the file leaves its
+  records in place.
+- No proxied, routed or provider-managed record is changed. New Cloudflare
+  records are DNS-only.
+- One review covers every record of the entry. If the provider refuses a
+  write partway, apply says how many records were written, and the next diff
+  gives a new review for the rest.
+
+Route 53 and Cloud DNS apply a replacement atomically against the prior set.
+Azure uses an ETag on replacement and an absence precondition on creation.
+Cloudflare and Vercel read the owner again before writing a specific record
+ID. Serialize other writers to the same owner on these two services, because a
+competing write can arrive between the read and the write. A change the
+provider accepted can take time to reach recursive resolvers. Check public
+resolution and the application separately, for example with
+`dig +short notes.acme.com` and `curl https://notes.acme.com/`.
+
+## What is verified
+
+The records each platform needs, the providers' wire formats (quoted TXT
+values, Route 53 alias targets, Vercel's apex ALIAS, Cloudflare's DNS-only
+creation) and the review are tested against fakes of each provider's API and
+of each platform. Route 53 also runs through the real AWS CLI against a local
+endpoint. No test has written to a public zone and resolved the result: that
+a certificate is issued and the address answers over HTTPS is not verified
+yet for any provider.

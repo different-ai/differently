@@ -56,19 +56,27 @@ func (c *Client) readGoogle(ctx context.Context, s Spec) ([]Record, error) {
 		query.Set("pageToken", list.NextPageToken)
 	}
 }
+
+// fqValue is a value as Route 53 and Cloud DNS write it: a host name fully
+// qualified, a TXT value as one quoted string.
 func fqValue(kind, value string) string {
-	if kind == "CNAME" {
+	switch kind {
+	case "CNAME":
 		return strings.TrimSuffix(value, ".") + "."
+	case "TXT":
+		return `"` + value + `"`
 	}
 	return value
 }
-func (c *Client) writeGoogle(ctx context.Context, p Plan) error {
-	add := googleSet{Name: p.Spec.Host + ".", Type: p.Type, TTL: p.TTL, Data: []string{fqValue(p.Type, p.After)}}
+func (c *Client) writeGoogle(ctx context.Context, s Spec, ch Change) error {
+	add := googleSet{Name: s.Host + ".", Type: ch.Type, TTL: ch.TTL, Data: []string{fqValue(ch.Type, ch.After)}}
 	change := map[string][]googleSet{"additions": {add}}
-	if p.previous != nil {
+	if ch.previous != nil {
+		// The set as Cloud DNS has it: a deletion must match it exactly.
 		old := add
-		old.Data = []string{p.previous.Value}
+		old.TTL = ch.previous.TTL
+		old.Data = []string{ch.previous.Value}
 		change["deletions"] = []googleSet{old}
 	}
-	return c.request(ctx, "POST", googleZone(p.Spec)+"/changes", change, nil, nil)
+	return c.request(ctx, "POST", googleZone(s)+"/changes", change, nil, nil)
 }

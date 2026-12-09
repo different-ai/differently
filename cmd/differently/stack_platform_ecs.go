@@ -1028,7 +1028,7 @@ func (ecsPlatform) Apply(ctx context.Context, w *stackWork) error {
 						DNS string `json:"dns_name"`
 					}
 					if json.Unmarshal(raw, &lb) == nil && lb.DNS != "" {
-						say("Reached at %s: point the DNS of %s there (a CNAME, or an alias record)", lb.DNS, strings.Join(t.Hosts, ", "))
+						say("Reached at %s: point the DNS of %s there (a CNAME, or an alias record; a dns entry that names the stack makes them)", lb.DNS, strings.Join(t.Hosts, ", "))
 					}
 				}
 			}
@@ -1272,7 +1272,7 @@ func (pl *ecsPlace) waitForCertificates(ctx context.Context, hosts []string, bas
 			continue
 		}
 		say("The certificate for %s waits for this DNS record%s", h, validationWords(c.Validation))
-		say("Waiting for ACM to issue it (up to 40 minutes)")
+		say("Waiting for ACM to issue it (up to 40 minutes). A dns entry that names the stack makes the record: differently cloud dns diff, then apply, in another terminal")
 		if _, err := pl.aws(ctx, "acm", "wait", "certificate-validated", "--certificate-arn", c.ARN); err != nil {
 			return fmt.Errorf("the certificate for %s is not issued yet: make the DNS record%s, then apply again. Nothing of the services was changed", h, validationWords(c.Validation))
 		}

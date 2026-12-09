@@ -315,8 +315,11 @@ func TestDNSCLIReviewsTheIngressAddressBeforeApplying(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var plan struct{ Review, After string }
-	if err := json.Unmarshal([]byte(out), &plan); err != nil || plan.Review == "" || plan.After != host || writes != 0 {
+	var plan struct {
+		Review  string
+		Records []struct{ After string }
+	}
+	if err := json.Unmarshal([]byte(out), &plan); err != nil || plan.Review == "" || len(plan.Records) != 1 || plan.Records[0].After != host || writes != 0 {
 		t.Fatalf("review: %s %v", out, err)
 	}
 	host = "2001:db8::b"

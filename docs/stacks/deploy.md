@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Built: `differently diff` and `differently apply` deploy a stack from a chart that meets [the chart contract](chart-contract.md), on a Kubernetes cluster or, with no cluster, on ECS on Fargate, Cloud Run or Azure Container Apps ([where a stack runs](platforms.md), [the short path with no cluster](without-a-cluster.md)), with its database in a container in the cluster, one you already run, or one the cloud's own service runs (MySQL, PostgreSQL and Redis on AWS, Google Cloud and Azure), with a snapshot before each update. An application that starts sandboxes gets a project of its own on this installation and one key for it, and a chart may read more than one Secret. The stack may use an existing bucket, an in-cluster S3 gateway, or a managed bucket on AWS, Google Cloud or Azure, handed to the application as S3 credentials on every cloud; on Azure an S3 gateway Differently runs beside the stack serves the storage account's container. Removing a stack remains manual. [The list](#what-is-not-built). |
-| Checked on | On December 3, 2026, a kind 1.37 cluster and Helm 4.2.3 passed stack installation, updates, failed migration recovery, credential rotation and revocation, HTTP routing and self-signed TLS. The packaged RC.3 console deployed nginx and agreed with CLI diff before and after apply. A local registry served authenticated chart pulls. Provider schemas were validated offline. The [official OpenWork Den 0.18.75 release](../guides/openwork.md#deploy-den-with-the-product-cli) ran on kind, including migration and first-admin sign-in. On 2026-12-04 OpenWork 0.18.76 ran on Google Cloud, on a GKE cluster `differently cloud apply` created, with Cloud SQL for MySQL and Memorystore for Valkey that `apply` created and Let's Encrypt certificates ([the run](verification.md#run-on-google-cloud-december-4-2026)). Nothing has run on AWS or Azure. ECS, Cloud Run, Container Apps, managed buckets, verified TLS to a managed database and the stack identity are tested against fakes of each cloud's tools only, and a snapshot before an update and public DNS remain unverified. [Verification details](verification.md). |
+| Checked on | On December 3, 2026, a kind 1.37 cluster and Helm 4.2.3 passed stack installation, updates, failed migration recovery, credential rotation and revocation, HTTP routing and self-signed TLS. The packaged RC.3 console deployed nginx and agreed with CLI diff before and after apply. A local registry served authenticated chart pulls. Provider schemas were validated offline. The [official OpenWork Den 0.18.75 release](../guides/openwork.md#deploy-den-with-the-product-cli) ran on kind, including migration and first-admin sign-in. On 2026-12-04 OpenWork 0.18.76 ran on Google Cloud, on a GKE cluster `differently cloud apply` created, with Cloud SQL for MySQL and Memorystore for Valkey that `apply` created and Let's Encrypt certificates ([the run](verification.md#run-on-google-cloud-december-4-2026)). Nothing has run on AWS or Azure. ECS, Cloud Run, Container Apps, managed buckets, verified TLS to a managed database, the stack identity and the DNS entries that name a stack are tested against fakes of each cloud's tools and DNS provider only, and a snapshot before an update and public DNS remain unverified. [Verification details](verification.md). |
 
 A **stack** is an application that runs beside the sandboxes: its services,
 its database and its secrets. It arrives as a Helm chart. You add a few
@@ -899,13 +899,15 @@ cluster's ingress controller, with a certificate that cert-manager issues.
 IngressClass `differently` and the ClusterIssuer `differently`.
 
 For a chart whose description has an `ingress` block and a stack with an
-address, `apply` sets three chart values:
+address, `apply` sets these chart values:
 
 | Chart value | Set to |
 |---|---|
 | the one named in `ingress.class` | `differently` |
 | the one named in `ingress.annotations` | `cert-manager.io/cluster-issuer: differently` |
 | the one named in `ingress.tls` | `[{secretName: <stack>-tls, hosts: [every address]}]` |
+| the one named in `ingress.tlsSecret`, in place of `ingress.tls` | `<stack>-tls`: the chart writes the `tls` entry itself. With `issuer: ""` the name is still set, since such a chart may not render without one, and nothing writes that Secret: put a certificate there yourself, or check what your controller serves for a Secret that is missing. |
+| the ones named in a part's own `ingress` block, while the part is on | The same, with the certificate Secret `<stack>-<part>-tls`, so each Ingress has a certificate of its own ([a part's own Ingress](chart-contract.md#a-parts-own-ingress)). |
 
 `diff` refuses a cluster that has no such IngressClass, before anything is
 installed: the application would run and nothing would route to it. After
@@ -913,11 +915,13 @@ Helm, `apply` waits up to two minutes for the Ingress's address and says
 where the DNS names must point:
 
 ```text
-  Reached at 203.0.113.7: point the DNS of notes.acme.com there
+  Reached at 203.0.113.7: point the DNS of notes.acme.com there (a dns entry that names the stack makes the records)
 ```
 
-Use a reviewed DNS entry for the zone to point the stack's host at the ingress.
-[Point a domain at an application](../guides/dns.md).
+A DNS entry that names the stack writes them: for each host of the
+Ingresses the stack's release made, an A and an AAAA record to the address
+the controller gave it, or a CNAME to its host name, in one review per zone
+([point a zone at a stack](../guides/dns.md#point-a-zone-at-a-stack)).
 
 The certificate is issued once the name resolves there. On a local cluster
 whose controller was installed to listen on node ports (`differently cloud
@@ -936,8 +940,9 @@ stacks:
 ```
 
 `issuer: ""` sets no annotation and no `tls`: the Ingress serves whatever
-certificate the controller has. These three chart values are Differently's
-to set; giving one under `values` is refused.
+certificate the controller has. A `tlsSecret` value is still set, as the
+table says. These chart values, a part's included while it is on, are
+Differently's to set; giving one under `values` is refused.
 
 ## On Azure Container Apps
 
@@ -1005,9 +1010,12 @@ stacks:
 before it issues the free managed certificate:
 
 ```text
-  host notes.acme.com: make DNS records CNAME notes.acme.com → notes-web.<environment>.westeurope.azurecontainerapps.io and TXT asuid.notes.acme.com → <verification ID>, then apply again to add the host and its managed certificate
+  host notes.acme.com: make DNS records CNAME notes.acme.com → notes-web.<environment>.westeurope.azurecontainerapps.io and TXT asuid.notes.acme.com → <verification ID> (a dns entry that names the stack makes them), then apply again to add the host and its managed certificate
 ```
 
+A DNS entry that names the stack writes both records, and the A record a
+route configuration's host or a zone's apex needs instead of the CNAME
+([point a zone at a stack](../guides/dns.md#point-a-zone-at-a-stack)).
 Once both resolve, `diff` shows `host notes.acme.com: its DNS records are
 there; apply adds it to app notes-web with a managed certificate`, and
 `apply` adds it. Until then the app answers at its own address.
@@ -1296,8 +1304,10 @@ Terraform would create, change or destroy in the project. `apply` then:
    command that shows its log;
 4. applies the services, which make a revision on the new version and move
    all traffic to it once it is ready, and records the values;
-5. prints the DNS record each host needs: the certificate is issued once they
-   point at the load balancer's address. `apply` does not wait for it;
+5. prints the DNS record each host needs, and records the hosts and the
+   load balancer's address for a DNS entry that names the stack: the
+   certificate is issued once they point at that address. `apply` does not
+   wait for it;
 6. deletes a managed bucket's old access keys, now that every service runs on
    a revision that reads the new one. A rollout that failed deletes none.
 
@@ -1407,7 +1417,9 @@ $ differently diff
 2. Applies the stack's base: the security group its tasks carry and an ACM
    certificate for each host. It prints each certificate's DNS validation
    record and waits, up to 40 minutes, until ACM issues it. Create the
-   records in your DNS; Differently makes none.
+   records in your DNS, or run `differently cloud dns diff` and `apply`
+   for a DNS entry that names the stack while `apply` waits. Once `apply`
+   ends, the same two commands write the record to the load balancer.
 3. Snapshots each managed database before an update, then creates or
    updates the needs: a managed database or cache with a security group of
    the stack's own, the only one it lets in, which every task also
@@ -1474,7 +1486,7 @@ A helm test hook is not one of them: only `helm test` runs it, on a cluster.
 | A change to a target's shared pieces, shown for a stack already installed | For a stack already installed on ECS or Container Apps, `differently diff` does not show a change to the target's shared pieces (the ECS cluster and listener, the Container Apps environment): they are shown at the first install. |
 | Naming the parts that keep a chart off a platform | `differently chart check` names each object a platform cannot run, not the part that renders it. A stack is judged with its own parts, so `diff` on the stack says whether it runs there ([what a chart may contain](platforms.md#what-a-chart-may-contain)). |
 | A credential stored in Differently (`secret:NAME`) for `existing:` and `secrets:` | Refused: the CLI cannot read a stored value back. Use `env:` or `file:`. |
-| An Ingress of a part's own | The description names one Ingress (`ingress.class`). A part with its own Ingress takes its class and certificate from a values file under `files`. |
+| A second Ingress of the application's own, outside a part | The description names one `ingress` block for the application and one for each part. A chart that renders two Ingresses from different chart values whatever parts are on can describe only one; `differently chart check` refuses the other, which takes no block's class. |
 | Images in more than one private registry | One `registry` sign-in, for one host. |
 | A cluster deploying by digest | `diff` shows the digest each tag gives and `apply` checks it again before it changes anything, but Helm deploys the chart as it is and the nodes pull the tag. |
 | Accepting downtime in the local console | The console shows it and refuses to apply; `differently apply` from a terminal, or with `--accept-downtime`, takes it. |

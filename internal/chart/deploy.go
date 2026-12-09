@@ -178,6 +178,8 @@ type StackIngress struct {
 	Class string `json:"class,omitempty"`
 	// Issuer is the cert-manager ClusterIssuer; default: differently. Set
 	// to "" for no certificate: no annotation and no tls on the Ingress.
+	// An Ingress whose chart writes its tls entry itself (tlsSecret) still
+	// names its certificate Secret, which nothing then writes.
 	Issuer *string `json:"issuer,omitempty"`
 }
 
@@ -278,8 +280,9 @@ type Deployment struct {
 	// ServiceAccount is the name of the Kubernetes service account written
 	// before Helm runs, "" when the description names none.
 	ServiceAccount string `json:"serviceAccount,omitempty"`
-	// IngressClass is the IngressClass the application's Ingress names,
-	// "" when the chart describes no ingress or the stack has no address.
+	// IngressClass is the IngressClass the application's Ingress names, and
+	// the Ingress of each part turned on that has one of its own; "" when
+	// the chart describes no ingress or the stack has no address.
 	// The cluster must have it.
 	IngressClass string `json:"ingressClass,omitempty"`
 	// Hosts are the names the application answers on, sorted.
@@ -636,22 +639,42 @@ func (d *Description) Plan(name string, s Stack, on platform.Name) *Deployment {
 			}
 		}
 		p.IngressClass = class
-		ingress[in.Class] = class
-		own[in.Class] = "the cluster's ingress class; change ingress.class in the stack instead"
-		if in.Annotations != "" {
-			own[in.Annotations] = "the certificate issuer; change ingress.issuer in the stack instead"
-			if issuer != "" {
-				ingress[in.Annotations] = map[string]any{IssuerAnnotation: issuer}
+		// Each Ingress the same way: the application's own, then that of
+		// each part turned on, each with a certificate Secret of its own.
+		set := func(in *IngressValues, of, secret string) {
+			ingress[in.Class] = class
+			own[in.Class] = "the cluster's ingress class" + of + "; change ingress.class in the stack instead"
+			if in.Annotations != "" {
+				own[in.Annotations] = "the certificate issuer" + of + "; change ingress.issuer in the stack instead"
+				if issuer != "" {
+					ingress[in.Annotations] = map[string]any{IssuerAnnotation: issuer}
+				}
+			}
+			if in.TLS != "" {
+				own[in.TLS] = "the certificate's names" + of + "; change ingress.issuer in the stack instead"
+				if issuer != "" {
+					hosts := make([]any, len(p.Hosts))
+					for i, h := range p.Hosts {
+						hosts[i] = h
+					}
+					ingress[in.TLS] = []any{map[string]any{"secretName": secret, "hosts": hosts}}
+				}
+			}
+			if in.TLSSecret != "" {
+				// The chart writes the tls entry itself and may not render
+				// the Ingress without a Secret's name (OpenWork's Workbot
+				// does not), so it is given one even with no issuer.
+				// Nothing then writes that Secret: the person puts a
+				// certificate there, or the controller serves what it
+				// serves for a Secret that is missing.
+				own[in.TLSSecret] = "the certificate's Secret" + of + "; change ingress.issuer in the stack instead"
+				ingress[in.TLSSecret] = secret
 			}
 		}
-		if in.TLS != "" {
-			own[in.TLS] = "the certificate's names; change ingress.issuer in the stack instead"
-			if issuer != "" {
-				hosts := make([]any, len(p.Hosts))
-				for i, h := range p.Hosts {
-					hosts[i] = h
-				}
-				ingress[in.TLS] = []any{map[string]any{"secretName": name + "-tls", "hosts": hosts}}
+		set(in, "", name+"-tls")
+		for _, part := range p.Parts {
+			if pin := d.Parts[part].Ingress; pin != nil {
+				set(pin, ", for part "+part+"'s Ingress", partTLSSecret(name, part))
 			}
 		}
 	}

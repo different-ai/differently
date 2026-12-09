@@ -3,6 +3,7 @@ package dnsrecord
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"path"
 	"strings"
@@ -28,6 +29,7 @@ type azureProperties struct {
 	ARecords       []struct{ IPv4Address string } `json:"ARecords"`
 	AAAARecords    []struct{ IPv6Address string } `json:"AAAARecords"`
 	CNAMERecord    struct{ Cname string }         `json:"CNAMERecord"`
+	TXTRecords     []struct{ Value []string }     `json:"TXTRecords"`
 }
 
 func (c *Client) readAzure(ctx context.Context, s Spec) ([]Record, error) {
@@ -69,6 +71,13 @@ func (c *Client) readAzure(ctx context.Context, s Spec) ([]Record, error) {
 				}
 			case "CNAME":
 				rec.Value = v.CNAMERecord.Cname
+			case "TXT":
+				// One TXT record, whose strings make one value.
+				if len(v.TXTRecords) == 1 {
+					rec.Value = strings.Join(v.TXTRecords[0].Value, "")
+				} else {
+					rec.Protected = true
+				}
 			}
 			all = append(all, rec)
 		}
@@ -81,23 +90,27 @@ func (c *Client) readAzure(ctx context.Context, s Spec) ([]Record, error) {
 		endpoint = list.NextLink
 	}
 }
-func (c *Client) writeAzure(ctx context.Context, p Plan) error {
-	props := map[string]any{"TTL": p.TTL}
-	switch p.Type {
+func (c *Client) writeAzure(ctx context.Context, s Spec, ch Change) error {
+	props := map[string]any{"TTL": ch.TTL}
+	switch ch.Type {
 	case "A":
-		props["ARecords"] = []map[string]string{{"ipv4Address": p.After}}
+		props["ARecords"] = []map[string]string{{"ipv4Address": ch.After}}
 	case "AAAA":
-		props["AAAARecords"] = []map[string]string{{"ipv6Address": p.After}}
+		props["AAAARecords"] = []map[string]string{{"ipv6Address": ch.After}}
 	case "CNAME":
-		props["CNAMERecord"] = map[string]string{"cname": p.After}
+		props["CNAMERecord"] = map[string]string{"cname": ch.After}
+	case "TXT":
+		props["TXTRecords"] = []map[string][]string{{"value": {ch.After}}}
+	default:
+		return fmt.Errorf("Azure DNS has no %s record", ch.Type)
 	}
 	headers := map[string]string{"If-None-Match": "*"}
-	if p.previous != nil {
-		headers = map[string]string{"If-Match": p.previous.ETag}
-		if p.previous.Metadata != nil {
-			props["metadata"] = p.previous.Metadata
+	if ch.previous != nil {
+		headers = map[string]string{"If-Match": ch.previous.ETag}
+		if ch.previous.Metadata != nil {
+			props["metadata"] = ch.previous.Metadata
 		}
 	}
-	endpoint := azureZone(p.Spec) + "/" + p.Type + "/" + url.PathEscape(azureRelative(p.Spec)) + azVersion
+	endpoint := azureZone(s) + "/" + ch.Type + "/" + url.PathEscape(azureRelative(s)) + azVersion
 	return c.request(ctx, "PUT", endpoint, map[string]any{"properties": props}, headers, nil)
 }

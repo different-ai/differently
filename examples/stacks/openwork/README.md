@@ -126,6 +126,12 @@ Rendered with profile evaluation; profile evaluation and parts computers, gatewa
 The chart meets the contract.
 ```
 
+Run again on 2026-12-09 against the chart on OpenWork's `dev` branch at
+`3b12c56`, with Workbot's Ingress turned on, the chart still meets all six
+items. Item 6 adds one note, that `parts.workbot.values.workbot.ingress.enabled`
+is not in the chart's values.yaml (the chart fills in Workbot's settings in
+its templates), and ECS no longer notes that no Ingress reaches Workbot.
+
 With the description from this folder, the chart as OpenWork ships it meets
 all six items. Without one, which is how the chart is today, items 1 and 2
 cannot be checked and item 6 is not met.
@@ -168,9 +174,10 @@ with the `mail` part only) and two more values, `fullnameOverride` and
 What stands between this chart and Differently deploying it, most important
 first.
 
-1. **The chart carries no description.** [stack.yaml](stack.yaml) is written
-   here, by reading the chart. OpenWork has to own it and ship it in the
-   chart.
+1. **The description is not OpenWork's yet.** [stack.yaml](stack.yaml) is
+   written here, by reading the chart. OpenWork's `dev` branch now ships a
+   `stack.yaml` of its own in the chart ([openwork#8079](https://github.com/different-ai/openwork/pull/8079)), without Workbot's
+   `ingress` block, so the two still differ until OpenWork adopts it.
 2. **Nobody has said what a migration does to running code.** The
    description answers `rolling: false` and `reversible: false` because that
    is the careful answer, not because OpenWork said so. The chart's
@@ -188,10 +195,13 @@ first.
    apply` gives the runner a project and a key on the installation that
    deploys it. What a real run takes:
    the runner's model alias and the OpenWork organization's ID exist only
-   once OpenWork is running, so the parts are added in a second apply;
-   Workbot's own Ingress (`workbot.ingress.*`) has a class and a
-   certificate Secret that a description cannot name, so it comes from a
-   values file; and the runner takes an `https` address for Differently.
+   once OpenWork is running, so the parts are added in a second apply,
+   and the runner takes an `https` address for Differently. Workbot's own
+   Ingress (`workbot.ingress.*`) is named in the `workbot` part's
+   `ingress` block, so `apply` sets its class, issuer and certificate
+   Secret (`openwork-workbot-tls`) as it does the application's. The
+   check passes with it against the chart on OpenWork's `dev` branch at
+   `3b12c56`; no cluster has run it yet.
 4. **The chart gives the gateway no public address.** Its Ingress routes the
    web and API hosts only, and its README says to provide the gateway's
    endpoint yourself. The `gateway` part therefore turns the gateway on,
@@ -200,8 +210,10 @@ first.
    tells OpenWork the public address `models.<address>`, and nothing sends
    that address to the gateway. Until the chart has an Ingress for it, route
    it to the Service `openwork-inference`, port 8791, with an Ingress of
-   your own, or give the Service a load balancer from a values file. A
-   description names one Ingress, so Differently cannot add this one.
+   your own, or give the Service a load balancer from a values file.
+   Differently sets the values of an Ingress the chart renders and adds
+   none of its own: once the chart has an Ingress for the gateway, the
+   `gateway` part names its values as the `workbot` part does.
 5. **Images are named by tag.** The published chart sets every tag to the
    release version, which meets item 5. A digest would make a moved tag
    impossible.
