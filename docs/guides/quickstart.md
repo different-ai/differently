@@ -1,6 +1,6 @@
 # Quickstart
 
-Run your first sandbox and see where it landed. The CLI and local console
+Run your first sandbox and see where Differently placed it. The CLI and local console
 work on a fresh machine without a cloud account, cluster or database. From
 there, explore browser demos, execution pools and portable workspaces.
 
@@ -19,22 +19,23 @@ curl -fsSL https://different-ai.github.io/differently/install.sh | sh
 ```
 
 This puts two programs in `~/.local/bin`: `differently` (the CLI) and
-`differently-server`. It works on macOS and Linux (on Windows, use WSL),
-checks the download against the release's checksums and does not use `sudo`.
+`differently-server`. It works on macOS and Linux, and on Windows through
+WSL. It checks the download against the release's checksums and does not use
+`sudo`.
 If the script says `~/.local/bin` is not on your `PATH`, run the `export`
 line it prints.
 
 Other ways to get them:
 
-- **Homebrew:** `brew install different-ai/tap/differently` installs both programs.
+- **Homebrew.** `brew install different-ai/tap/differently` installs both programs.
 
 - **By hand.** Download the archive for your machine from the
   [releases page](https://github.com/different-ai/differently/releases) and
   put its two programs anywhere on your `PATH`.
-- **From source** (needs Go 1.26 or newer):
+- **From source.** With Go 1.26 or newer, run
   `git clone https://github.com/different-ai/differently && cd differently && make build`.
-  The programs land in `./bin/`.
-- **A specific version or directory:** set `DIFFERENTLY_VERSION` or
+  The programs are written to `./bin/`.
+- **A specific version or directory.** Set `DIFFERENTLY_VERSION` or
   `DIFFERENTLY_INSTALL_DIR` before running the script.
 
 ## 2. Run something
@@ -64,22 +65,22 @@ differently console
 The local console opens in a window of its own, with a local server running
 until you stop the command with Ctrl-C. It uses the app mode of Chrome, Edge,
 Brave or Chromium when one is installed, and a tab in your default browser
-otherwise; `--window browser` asks for the tab, and `--no-open` prints the
-link instead ([how it opens, and its addresses](local-console.md)). Dev mode
-keeps its resources in memory.
+otherwise. `--window browser` asks for the tab, and `--no-open` prints the
+link instead. See [how it opens, and its addresses](local-console.md). Dev
+mode keeps its resources in memory.
 
 On your first visit, finish the four-step tour or choose **Skip tour** to open
 **Summary**. It lists the sandbox providers visible to your key. For your first
 provider, select its card under **Cloud or cluster** or **Sandbox runtime** to open setup.
 After deploying from provider setup, **Open provider summary** connects to the
-deployed server. Choose **Sandboxes → Create sandbox** to select a pool and review placement.
+deployed server. Choose **Create sandbox** under **Sandboxes** to select a pool and review placement.
 Under **Help**, **Try a sandbox** shows runnable examples and **Replay tour**
 returns to the first card. You can also run `differently console --start`.
 
 Under **Infrastructure**, choose **Set up providers** to review and export Helm
 configuration. Open a project and choose **Configuration** to configure its application, such as [OpenWork Den](openwork.md#deploy-den-with-the-product-cli). Under **Settings**,
 choose **Installation** to open a setup file and preview cluster Terraform.
-**Infrastructure → This machine** discovers targets through your existing CLI sign-ins.
+**This machine**, under **Infrastructure**, discovers targets through your existing CLI sign-ins.
 
 To keep a server running on its own, for other terminals, the SDKs or
 `differently run --keep`, start it yourself and leave it running:
@@ -102,30 +103,31 @@ differently console --practice
 Practice mode opens the same local console, with the same pages and the same
 plan files, and answers every cloud CLI, `kubectl`, `helm` and the Terraform
 tool from a simulation inside the command. It needs no cloud account, no
-cluster and no server: a Differently server runs inside the command with one
+cluster and no server. A Differently server runs inside the command with one
 pool of simulated capacity. A banner on every page says so, and each plan
 card is marked **Practice**.
 
-You can go from nothing to running: sign in to a cloud from **Connections**,
-save a plan, review its infrastructure, choose **Apply in practice** (a normal
-run leaves that apply to your terminal), review and deploy the services, watch
-the replicas become ready over a few seconds, and start a sandbox.
+You can go from nothing to running. Sign in to a cloud from **Connections**,
+save a plan and review its infrastructure. Choose **Apply in practice**, a
+step a normal run leaves to your terminal. Then review and deploy the
+services, watch the replicas become ready over a few seconds, and start a
+sandbox.
 **Practice options** in the banner makes things go wrong on purpose: cloud
 CLIs that are not installed, expired sign-ins, a deployment the cluster
 refuses, and replicas that never become ready. **Start over** there clears the
 plans and what was deployed.
 
 To see an application run with no cluster, start a project from **Notes
-example**, which only a practice run offers: a small web app with a MySQL
-database, from the example chart in Differently's repository. Practice keeps
-that chart's check on record, so it can place it on a container service and
-deploy it there through the same review and apply as a normal run: ECS on
-AWS, Cloud Run on Google Cloud, Container Apps on Azure. For a chart
-practice has no copy of, such as OpenWork's, the place with no cluster
-stays off and the page says why.
+example**, which only a practice run offers. It is a small web app with a
+MySQL database, from the example chart in Differently's repository. Practice
+keeps that chart's check on record, so it can place the chart on a container
+service and deploy it there through the same review and apply as a normal
+run. The container service is ECS on AWS, Cloud Run on Google Cloud and
+Container Apps on Azure. For a chart practice has no copy of, such as
+OpenWork's, the place with no cluster stays off and the page says why.
 
-What it keeps apart: plans, generated output, the CLI's settings and the
-practice server's data live in `~/.differently/practice`. A normal run never
+Practice keeps its files apart. Plans, generated output, the CLI's settings
+and the practice server's data are in `~/.differently/practice`. A normal run never
 reads that folder, and practice mode never reads your real plans, your cloud
 sign-ins or your kubeconfig. No real `gcloud`, `az`, `aws`, `kubectl`, `helm`,
 `tofu` or `terraform` process starts.
@@ -134,26 +136,26 @@ What it cannot tell you:
 
 - whether your real account has the permissions, quota or billing the plan
   needs, or what it will cost
-- whether a chart meets the [chart contract](../stacks/chart-contract.md):
-  the chart is not downloaded or rendered, so the six items read "not
-  checked". The notes example is the one exception: its check was made with
+- whether a chart meets the [chart contract](../stacks/chart-contract.md).
+  The chart is not downloaded or rendered, so the six items read "not
+  checked". The notes example is the one exception. Its check was made with
   the real Helm and is on record in the command
-- whether your registry token, database or cache address works: practice
+- whether your registry token, database or cache address works. Practice
   values stand in for them
-- how long anything takes: a cluster appears in seconds
-- what runs in a sandbox: a sandbox on simulated capacity runs no code
-- whether a managed database or cache would come up as planned: their
+- how long anything takes. A cluster appears in seconds
+- what runs in a sandbox. A sandbox on simulated capacity runs no code
+- whether a managed database or cache would come up as planned. Their
   review, apply and connection values are simulated, with made-up values
-- a stack's health on a container service: practice makes no health job, and
+- a stack's health on a container service. Practice makes no health job, and
   the Health tab says so
 - anything about DNS, connecting a provider as a pool, or the install
-  wizard's own deploy step: these are not simulated, and the console says so
+  wizard's own deploy step. These are not simulated, and the console says so
   instead of running the real step
 
 ## Launch a sandbox interactively
 
 With the v0.1.0-rc.2 CLI and server, run `differently sandbox launch` in a
-terminal, or run `differently console` and select **Sandboxes → Create sandbox**.
+terminal, or run `differently console` and select **Create sandbox** under **Sandboxes**.
 
 1. Pick a project and an execution pool. Each pool shows its adapter, trust,
    region when reported, and health. Azure and GCP appear here through pools
@@ -190,9 +192,9 @@ follow the [portable workspace guide](workspaces.md).
 ## Keep your setup in a file
 
 When you move past a trial, `differently init ~/code/my-infra` writes one
-[setup file](installation.md), `differently.yaml`: the clusters and the
-server setup, in one file or split into a folder, with credential references only, so it is safe to
-commit. `differently open PATH` picks up an existing one, and `differently
+[setup file](installation.md), `differently.yaml`. It holds the clusters and
+the server setup, in one file or split into a folder, with credential
+references only, so it is safe to commit. `differently open PATH` picks up an existing one, and `differently
 console` offers both under **Installation**.
 
 ## A longer tour
@@ -226,7 +228,7 @@ differently sandbox create --capability gpu
 `differently sandbox snapshot $ID` prints a snapshot ID, and
 `differently run --from-snapshot <snp-id> -- <command>` starts from it.
 Snapshots stay on the pool that took them, and each provider boots its own
-images: [one baseline on every provider](baselines.md) explains how one name
+images. [One baseline on every provider](baselines.md) explains how one name
 covers them all.
 
 Every command is in the [CLI reference](https://different-ai.github.io/differently/docs/reference/cli/).
@@ -240,7 +242,7 @@ differently-server --demo
 This starts a separate installation with six mock providers, two private
 and four external, each with a region, list prices, illustrative
 certifications and a monthly budget, and sends them generated traffic. The
-scheduler, policies, budgets, API and audit log are the real ones; only the
+scheduler, policies, budgets, API and audit log are the real ones. Only the
 sandboxes are simulated, and no real provider is called.
 
 It prints where to look. The presenter page at `/demo/` switches between
@@ -251,7 +253,7 @@ port 8080 like dev mode, so stop the dev server first or pass `--listen`.
 
 ## From your code
 
-Against the local server the SDKs need no key and no project: on this
+Against the local server the SDKs need no key and no project. On this
 machine they read the dev server's token and use `prj_default`, like the
 CLI.
 
@@ -276,24 +278,24 @@ with Differently().sandboxes.create() as sandbox:
 The SDKs are not on npm or PyPI yet. Each page says how to install it from
 the repository: [TypeScript](../../sdk/typescript/README.md),
 [Python](../../sdk/python/README.md), [Go](../../pkg/client/client.go). Any
-other language can use the [HTTP API](../../api/openapi.yaml) directly; a
+other language can use the [HTTP API](../../api/openapi.yaml) directly. A
 running server serves the contract at `/openapi.yaml`.
 
-Against any other server, set `DIFFERENTLY_URL` and `DIFFERENTLY_API_KEY`
-(and `DIFFERENTLY_PROJECT` when the key is not limited to one project), or
-run `differently login` once for the CLI.
+Against any other server, set `DIFFERENTLY_URL` and `DIFFERENTLY_API_KEY`,
+and `DIFFERENTLY_PROJECT` when the key is not limited to one project. For
+the CLI you can run `differently login` once instead.
 
 ## Next: a real backend
 
 Dev mode proves the API. To run code in real isolation, Differently needs a
-sandbox runtime to place work on. It does not run sandboxes itself: by
+sandbox runtime to place work on. It does not run sandboxes itself. By
 default it uses an
 [OpenSandbox](https://github.com/opensandbox-group/OpenSandbox) server that
 you install with its own chart or manifests.
 
 | You have | Follow | What you get |
 |---|---|---|
-| A Docker host | [One Docker host](../deploy/docker.md): download one file, `docker compose up -d --wait` | Differently and OpenSandbox from published images, with no database to run; sandboxes are containers |
+| A Docker host | [One Docker host](../deploy/docker.md). Download one file and run `docker compose up -d --wait` | Differently and OpenSandbox from published images, with no database to run. Sandboxes are containers |
 | One Linux VM | [One Linux VM on any cloud](../deploy/single-vm.md) | k3s, OpenSandbox and Differently from release artifacts |
 | A Kubernetes cluster | [Kubernetes](../deploy/kubernetes.md) | The Helm chart next to an OpenSandbox server |
 
@@ -320,6 +322,7 @@ tested.
 
 Differently also deploys an application from its Helm chart into your own
 AWS, Google Cloud or Azure account, with the database, cache or bucket it
-needs: on a Kubernetes cluster ([deploy an application](../stacks/deploy.md))
-or with no cluster, on ECS on Fargate, Cloud Run or Container Apps
+needs. The application runs on a Kubernetes cluster
+([deploy an application](../stacks/deploy.md)) or, with no cluster, on ECS on
+Fargate, Cloud Run or Container Apps
 ([deploy an application with no cluster](../stacks/without-a-cluster.md)).

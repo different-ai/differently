@@ -9,9 +9,9 @@ account. To try it on your own machine, start with the
 ## The problem
 
 Agents, CI jobs and "run this code" features need somewhere to run code that
-is not your laptop and not production. That place is a **sandbox**: a
-container or a small virtual machine you can start, run commands in, read
-files from and throw away.
+is not your laptop and not production. That place is a **sandbox**. It is a
+container or a small virtual machine that you can start, run commands in,
+read files from and delete.
 
 There are many ways to get one. Some you host yourself, such as
 [OpenSandbox](https://github.com/opensandbox-group/OpenSandbox) on your own
@@ -36,7 +36,7 @@ your commands and files through to that sandbox.
 
 ```mermaid
 flowchart LR
-  A[Your apps and agents] -->|one API| D[Differently<br/>keys · quotas · policy · audit]
+  A[Your apps and agents] -->|one API| D[Differently<br/>keys, quotas, policy, audit]
   D --> P1[OpenSandbox<br/>on your infrastructure]
   D -.->|only if policy allows| P2[Daytona]
   D -.->|only if policy allows| P3[Freestyle]
@@ -49,7 +49,7 @@ things that do, which is why it is called a control plane.
 
 | Word | Meaning |
 |---|---|
-| **Sandbox** | An isolated place to run commands: create it, run things, read and write files, snapshot or fork it, delete it. |
+| **Sandbox** | An isolated place to run commands. You create it, run commands in it, read and write its files, snapshot or fork it, and delete it. |
 | **Pool** | One backend Differently can place sandboxes on, such as an OpenSandbox server or a Daytona account. A pool is either *private* (you run it) or *external* (someone else does). |
 | **Policy** | The rules for where work may go. The default is private pools only. External pools get work only when an operator approves them. |
 | **Organization and project** | Who the work belongs to. Quotas, keys and policies attach to them. |
@@ -60,7 +60,7 @@ things that do, which is why it is called a control plane.
 1. Your key says which project the request is for.
 2. The request is checked against that project's quota. If the project is
    over its limit the request waits in a queue, and projects take turns so
-   one cannot starve the others.
+   that one cannot take every slot.
 3. The scheduler removes every pool the policies forbid, ranks the rest and
    picks one. It records why.
 4. Differently asks that pool's backend to create the sandbox.
@@ -73,7 +73,7 @@ size, a capability or "this data must stay private", and operators change
 where work goes without touching application code.
 
 The choice is made once. A sandbox stays on the pool it was created on, and
-so do its snapshots: nothing moves between providers afterwards. What you
+so do its snapshots. Nothing moves between providers afterwards. What you
 can share across providers is the starting point, by giving each provider's
 own image [one name](guides/baselines.md).
 
@@ -107,7 +107,7 @@ have not run in a real cloud account.
 
 To **try it**, you need one command to install it and nothing else: no
 account, no cluster, no database. See the [quickstart](guides/quickstart.md).
-This is *dev mode*: commands run directly on your machine with no isolation,
+This is *dev mode*. Commands run directly on your machine with no isolation,
 so it is for learning the API, not for running code you do not trust.
 
 To **run a team sandbox service**, you need:

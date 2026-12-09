@@ -1,8 +1,8 @@
 # Questions people ask
 
-Short, honest answers to the questions that come up when someone first hears
-"one API in front of many sandbox providers". Each answer says what
-Differently does about the concern and where it stops.
+These are the questions people ask when they first hear "one API in front
+of many sandbox providers". Each answer says what Differently does about the
+concern and where it stops.
 
 ## Images, snapshots and moving between providers
 
@@ -17,19 +17,19 @@ differently admin template set python --image opensandbox=registry.example.com/p
 ```
 
 Your code asks for that name, and Differently sends the request only to
-pools that have it, handing each backend its own image. Adding a provider
-later is the same command with one `--image`; nothing restarts. (The
-server's config file can declare templates too.) `differently templates`
+pools that have it, and gives each backend its own image. Adding a provider
+later is the same command with one `--image`, and nothing restarts. The
+server's config file can declare templates too. `differently templates`
 shows which pool has what, and a request for a baseline that no permitted
 pool has fails at once with that reason.
 [One baseline on every provider](guides/baselines.md) has the steps.
 
 ### Are snapshots portable between providers?
 
-No. A snapshot stays with the backend that took it. What you do not have to
-do is remember where: the snapshot's record names its pool, and a restore or
-a fork is sent there. If that pool is busy the new sandbox waits; if the
-request cannot run there, it is refused with the reason rather than started
+No. A snapshot stays with the backend that took it. You do not have to
+remember where. The snapshot's record names its pool, and a restore or a
+fork is sent there. If that pool is busy the new sandbox waits. If the
+request cannot run there, it is refused with the reason, not started
 somewhere it could not work.
 
 ### Can a running sandbox move to another provider?
@@ -42,9 +42,9 @@ of a sandbox, copy its files through the API into a new one.
 
 ### Do all providers do the same things?
 
-No, and Differently does not pretend they do. One backend takes memory
-snapshots, another cannot fork, a third has no stop and start.
-`differently capabilities` puts them side by side. When your code needs a
+No. One backend takes memory snapshots, another cannot fork, a third has no
+stop and start. `differently capabilities` lists them side by side. When
+your code needs a
 feature it says so, and only pools that have it are considered. If none
 does, you get `unsupported_capability` with the feature named, not a
 sandbox that fails later. The [provider catalog](providers/README.md) says
@@ -65,8 +65,8 @@ shows the commands.
 
 Differently checks each pool's health every few seconds. New sandboxes go to
 another pool that policy permits, or wait in the queue until one is ready.
-Sandboxes already on the unreachable pool are not moved: calls to them fail
-with `provider_unavailable` until it is back. A failure that belongs to one
+Sandboxes already on the unreachable pool are not moved. Calls to them fail
+with `provider_unavailable` until the pool is back. A failure that belongs to one
 sandbox, such as an image that cannot be pulled, fails that sandbox and
 leaves the pool in use for the others.
 
@@ -75,8 +75,8 @@ leaves the pool in use for the others.
 With one team and one backend, do that. Differently is for the point where
 there are several teams or more than one backend, and someone has to answer
 who may create sandboxes and how many, which data may leave your network,
-and where a given sandbox ran. [Differently explained](explainer.md) walks
-through it.
+and where a given sandbox ran. [Differently explained](explainer.md)
+explains it.
 
 ## Trust and control
 
@@ -86,15 +86,15 @@ Not unless an operator allows it. The default is private pools only. An
 external provider receives work only after an operator approves that pool
 in policy, and data classified `private-only` never leaves private pools
 whatever the policy says. Every sandbox keeps a record of which pools were
-considered and why it landed where it did. See
+considered and why it was placed where it was. See
 [placement policy](scheduling/placement-policy.md).
 
 ### Does an application deployed from its chart get a key to its bucket?
 
-Yes, on every cloud: a bucket an application declares in its chart is
+Yes, on every cloud. A bucket an application declares in its chart is
 handed to it over the S3 protocol, as an endpoint, a bucket, a region and
 an access key, under the same names everywhere. On AWS the key is an IAM
-user's for that bucket alone; on Google Cloud it is an HMAC key of the
+user's for that bucket alone. On Google Cloud it is an HMAC key of the
 stack's own service account, which each of the stack's buckets is granted
 to. The key is made when a person applies the stack and kept only in the
 stack's Kubernetes Secret, never in Terraform state, a plan, a command line
@@ -102,11 +102,12 @@ or a log. When the chart also names the service account its pods run as,
 that service account takes the same identity on the cloud (EKS Pod
 Identity, Workload Identity Federation for GKE), so the application may
 use the cloud's own SDK instead of the key. On Azure the bucket is a
-storage account that takes no key at all: Differently runs Versity Gateway
+storage account that takes no key at all. Differently runs Versity Gateway
 beside the stack, signed in to the account as the stack identity, and the
 application is handed the gateway's own access key, kept the same way.
-Where it stops: the three recipes are tested against fakes and none has
-created a bucket in a real account, and the Azure gateway has run against
+
+**Where it stops.** The three recipes are tested against fakes and none has
+created a bucket in a real account. The Azure gateway has run against
 Azurite, the Azure Storage emulator, not a real storage account. The
 updater in the cluster never makes a key, and on Google Cloud a lost key
 is replaced by a person with `differently apply`. On Azure a bootstrap's
@@ -120,8 +121,8 @@ label. See
 
 ### Is Differently another vendor in the path?
 
-No. It is software you run: Apache-2.0, self-hosted, no telemetry, nothing
-to sign up for. Provider keys are stored sealed in your installation or
+No. It is software you run. It is Apache-2.0 and self-hosted, it sends no
+telemetry, and there is nothing to sign up for. Provider keys are stored sealed in your installation or
 referenced from your own secret store, and are never returned by the API.
 
 ### Does it run the sandboxes?
@@ -135,14 +136,14 @@ reports it.
 
 ### Do I need Kubernetes?
 
-Not to try it: [three commands](guides/quickstart.md) on a laptop. For a
-team, the tested path is one Linux VM, where the
+Not to try it. [Three commands](guides/quickstart.md) run it on a laptop.
+For a team, the tested path is one Linux VM, where the
 [guide](deploy/single-vm.md) installs a single-node Kubernetes (k3s) for
-you; it ran on Azure, last on 2026-10-29. The Helm chart also
-installs on a [cluster you already have](deploy/kubernetes.md): that has run
-on k3s. Of the managed clusters, EKS and AKS have not been run; on GKE the
-chart was installed once, on 2026-12-04, and one sandbox started through it,
-and the end-to-end suite has not run there. A Docker host can run
+you. It ran on Azure, last on 2026-10-29. The Helm chart also installs on a
+[cluster you already have](deploy/kubernetes.md), which has run on k3s. Of
+the managed clusters, EKS and AKS have not been run. On GKE the chart was
+installed once, on 2026-12-04, and one sandbox started through it. The
+end-to-end suite has not run there. A Docker host can run
 the whole stack without Kubernetes, from one downloaded file and published
 images ([One Docker host](deploy/docker.md)).
 
@@ -153,29 +154,31 @@ cluster or, with no cluster, on the cloud's own container service: Amazon
 ECS on Fargate, Google Cloud Run or Azure Container Apps. The chart is the
 same one, and `differently chart check` says for each of the four whether
 it can run there ([deploy with no cluster](stacks/without-a-cluster.md)).
-Where it stops: a chart with an object only Kubernetes has, such as a
+
+**Where it stops.** A chart with an object only Kubernetes has, such as a
 StatefulSet, a DaemonSet or a custom resource, runs on a cluster, and so
 does a stack with `egress` rules. Differently runs no updater on a
-container service: a person runs `differently update`, or a schedule of
-yours runs `differently update --due`, and `updates.auto` with the default
+container service. A person runs `differently update`, or a schedule of
+yours runs `differently update --due`. `updates.auto` with the default
 updater, which runs in a cluster, is refused there
 ([updates](stacks/platforms.md#updates)). OpenSandbox, the
-private sandbox runtime, needs a cluster too. And none of the three
-container services has deployed a stack in a real cloud account: each is
+private sandbox runtime, needs a cluster too. None of the three
+container services has deployed a stack in a real cloud account. Each is
 tested against fakes of its cloud's tools, with the real Helm
 ([where a stack runs](stacks/platforms.md)).
 
 ### Has deploying an application run in a real cloud account?
 
 Once, on a cluster. On 2026-12-04 OpenWork 0.18.76 was deployed from its
-published chart on Google Cloud: `differently cloud apply` created the GKE
+published chart on Google Cloud. `differently cloud apply` created the GKE
 cluster, and `differently apply` created Cloud SQL for MySQL and
 Memorystore for Valkey, ran the migration and installed the chart, which
 answered over HTTPS with Let's Encrypt certificates
 ([the run](stacks/verification.md#run-on-google-cloud-december-4-2026)).
-Where it stops: nothing has run on AWS or Azure. That run was before
+
+**Where it stops.** Nothing has run on AWS or Azure. That run was before
 database connections verified the server's certificate, and before stacks
-ran with no cluster: verified TLS, the stack identity, managed buckets,
+ran with no cluster. Verified TLS, the stack identity, managed buckets,
 ECS, Cloud Run and Container Apps are tested against fakes of each cloud's
 tools only. [Verifying stacks on real accounts](stacks/verification.md) is
 the order to prove the rest, with each step's cost.

@@ -40,14 +40,15 @@ $ differently diff
 `diff` reads the chart, the cluster, the Secret's key names and each image's
 digest from its registry. It changes nothing and prints no secret value.
 
-A file that only has `stacks` (and the targets they run on) is planned and
-applied with no Differently server at all: the server is read only when the
-file names something it keeps (a pool, the policy, a template, an
-organization) or a stack has a [`sandboxes` need](#sandboxes-for-the-application).
+A file that has only `stacks` and the targets they run on is planned and
+applied with no Differently server at all. The server is read only when the
+file names something it keeps, such as a pool, the policy, a template or an
+organization, or when a stack has a
+[`sandboxes` need](#sandboxes-for-the-application).
 
 You need `helm` installed. For a stack on a cluster you also need
 `kubectl`, connected to the cluster. A database on a cloud, and a stack with
-no cluster, need `tofu` or `terraform` and that cloud's CLI signed in; a
+no cluster, need `tofu` or `terraform` and that cloud's CLI signed in. A
 stack with no cluster needs no `kubectl`. `differently tools` says whether Helm is there and
 `differently tools install helm` shows how to install it.
 
