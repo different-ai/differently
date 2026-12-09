@@ -279,11 +279,13 @@ differently diff -o json       # the same, for a script
 
 Run `diff --exit-code` on pull requests to see what a change would do, and
 `apply` on merge. `differently diff --offline` reads and checks the file
-with no server, for a pull request job that cannot reach one (not in a
-release yet: check `differently diff --help`). The
+with no server, for a pull request job that cannot reach one. The
 [GitHub Actions kit](../../deploy/github-actions/README.md) does both: it
 reads `infra/differently/differently.yaml` offline on pull requests and
-applies it after the Helm rollout.
+applies it after the Helm rollout. For stacks,
+`differently setup ci github` writes the workflow, with a diff on each pull
+request, an apply on each merge and no cloud key stored
+([deploy stacks from GitHub Actions](../stacks/ci.md)).
 
 ## What it does not cover yet
 

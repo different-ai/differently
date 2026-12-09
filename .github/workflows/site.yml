@@ -9,6 +9,8 @@ on:
       - api/openapi.yaml
       - sdk/*/README.md
       - console/README.md
+      - README.md
+      - skills/**
       - cmd/differently/**
       - install.sh
       - deploy/compose/**
@@ -25,6 +27,8 @@ on:
       - api/openapi.yaml
       - sdk/*/README.md
       - console/README.md
+      - README.md
+      - skills/**
       - cmd/differently/**
       - install.sh
       - deploy/compose/**

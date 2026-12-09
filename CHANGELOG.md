@@ -6,6 +6,30 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+### Added
+
+- **An agent knows how to adopt Differently.** The
+  [agents guide](docs/guides/agents.md) (`/agents.txt`) starts with which
+  option fits a person, what costs money and needs their yes, and what
+  each option needs from them as credential references. It has tasks with
+  checks for deploying a stack on a cluster or with no cluster, automatic
+  updates, a DNS entry for the stack's domain, and the GitHub Actions
+  workflow of `differently setup ci github`: when to use it, the trust and
+  repository secrets it needs, and what runs on a pull request and on a
+  merge. The same guidance is an
+  [Agent Skill](https://agentskills.io/specification),
+  [`skills/differently/SKILL.md`](skills/differently/SKILL.md), served at
+  `/skills/differently/SKILL.md` for people to add to Claude Code or any
+  agent that reads skills. The site build fails when one of these pages
+  names a `differently` command or flag the CLI's help does not list, or
+  when the skill breaks the specification.
+
+### Fixed
+
+- **The CLI reference lists every command.** It listed only
+  `differently` itself, since the top-level help groups its commands under
+  titles of their own; it now has all 182 pages of help.
+
 ## [0.1.0-rc.8] — release candidate
 
 What ran: tests against fakes of each DNS provider's API (Cloudflare,
@@ -77,7 +101,6 @@ written to a public zone, and no certificate issued through these records.
   ([see whether the records still match](docs/guides/dns.md#see-whether-the-records-still-match)).
   Tested against a fake Route 53 and cluster. Not run against a real zone
   or on GitHub.
-
 ### Changed
 
 - **On ECS on Fargate one DNS review covers a stack's records.**

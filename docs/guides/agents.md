@@ -24,10 +24,34 @@ and launch your first sandbox. Browse demos to see what that installation can ru
 inspect cloud resources, preview cluster Terraform and configure application
 stacks. Discovery uses your existing cloud sign-ins and only reads.
 
-Other things you can ask for the same way: "add Differently to this
-project", "deploy Differently on this VM", or "explain what Differently
-would change for us". Concerns such as snapshots across providers are
-answered in [questions people ask](../faq.md).
+Other things you can ask for the same way:
+
+- "Add Differently to this project", "deploy Differently on this VM", or
+  "explain what Differently would change for us".
+- "Deploy this Helm chart to our AWS account without a cluster."
+- "Keep our application updated automatically on weekends."
+- "Point notes.acme.com at our application."
+- "Show each change on a pull request and deploy it when it merges."
+
+Concerns such as snapshots across providers are answered in
+[questions people ask](../faq.md).
+
+**Teach your agent Differently once.** The same guidance is an
+[Agent Skill](https://agentskills.io/specification), a `SKILL.md` your
+agent loads by itself whenever you mention Differently, without the prompt
+above. For Claude Code, in every project:
+
+```bash
+mkdir -p ~/.claude/skills/differently
+curl -fsSL https://different-ai.github.io/differently/skills/differently/SKILL.md -o ~/.claude/skills/differently/SKILL.md
+```
+
+Use `.claude/skills/differently/` inside a repository instead to add it to
+that repository only. Another agent that reads Agent Skills takes the same
+`differently` folder in its own skills folder. The file is
+[`skills/differently/SKILL.md`](../../skills/differently/SKILL.md) in the
+repository, and it is updated with each release of these docs: fetch it
+again to update it.
 
 You can ask the agent to handle setup and management entirely in the
 terminal. For a visual walkthrough, ask it to open the local console with
@@ -39,22 +63,39 @@ also explain the current readings. See [Browser assistance](../../console/README
 
 ## If you are an agent
 
-Do the one task below that matches what you were asked. Run the commands as
-written. Every step has a check. If a check fails, stop and report the
-command and its output instead of guessing a fix.
+Find the option that fits in [choose what to set up](#choose-what-to-set-up),
+then do its task below. Run the commands as written. Every step has a check.
+If a check fails, stop and report the command and its output instead of
+guessing a fix.
 
 Rules that always apply:
 
+- **Ask before anything that costs money or changes something outside this
+  machine.** [What costs money](#what-costs-money-and-what-only-reads)
+  lists those commands. Show the plan first (a `diff`), name the account,
+  the location and what will be created, and run the command only after a
+  clear yes for that plan.
+- **Credentials are references, never values.** The setup file names
+  `env:NAME` or `file:/path` (and, for a pool, `secret:NAME`). Ask the
+  person to set the variable in their own shell, or to run
+  `gh secret set NAME` themselves. Never ask for a token in chat, write one
+  into a file, or print one.
 - Dev mode has no isolation. Never use it to run code the person does not
   trust.
 - The dev token is for this machine only. Never send it to another host,
   commit it, or print it.
 - Leave placement alone. Do not add external providers or change policies
   unless the person asked for exactly that.
-- Ask the person only for the things listed under "Ask first" in a task.
+- Ask the person for the things listed under "Ask first" in a task, and
+  for anything else only when a command needs it and the person has not
+  said it.
 - Explain the target and the result in plain language. Name the cloud and
   account or project, selected runtime and isolation, limits, current pool
   health, and any steps still pending. Report what the CLI actually verified.
+- Before a command you have not run in this session, read its
+  `differently COMMAND --help`. The installed CLI is right. If a command or
+  flag on this page is missing there, the installed release is older than
+  this page: say so, and offer to install the newest release.
 - Complete the task in the terminal if the person prefers. Offer to open
   `differently console` on their own machine so they can see the same status
   and make future changes there. If the browser cannot open automatically,
@@ -63,6 +104,86 @@ Rules that always apply:
   operator's local terminal. It grants access to that session and works on
   the machine running the console. For a remote agent, tell the operator
   how to connect their own CLI and run the console on their machine.
+
+### Choose what to set up
+
+Ask what the person wants to do, then pick the row. Rows combine: a stack
+can have a DNS entry, and either automatic updates or GitHub Actions.
+
+| The person wants to | Option | Task |
+|---|---|---|
+| Try sandboxes or the console on this machine | Dev mode: a local server the CLI starts | [A](#task-a-install-differently-and-open-the-management-console) |
+| Call sandboxes from their code | An SDK or plain HTTP, against dev mode or a server | [B](#task-b-call-it-from-code) |
+| Run isolated sandboxes on one machine they trust | One Docker host, from one Compose file | [C](#task-c-deploy-the-sandbox-service-for-a-team) |
+| Run a sandbox service for a team | One Linux VM, or a Kubernetes cluster they have or that `differently cloud apply` creates | [C](#task-c-deploy-the-sandbox-service-for-a-team) |
+| See or change an installation that runs already | Its URL and an operator key | [D](#task-d-inspect-or-manage-an-existing-installation) |
+| Deploy an application from its Helm chart into their cloud account | A stack, on the target's cluster or, with no cluster, on ECS on Fargate, Cloud Run or Container Apps | [E](#task-e-deploy-an-application-from-its-chart) |
+| Have new releases of that application install themselves | Automatic updates from the chart's signed update feed, inside a window | [F](#task-f-keep-a-stack-up-to-date-automatically) |
+| Reach the application at their own domain | A DNS entry that names the stack | [G](#task-g-point-a-domain-at-a-stack) |
+| Review each change on a pull request and deploy it on merge | The GitHub Actions workflow `differently setup ci github` writes | [H](#task-h-deploy-stacks-from-github-actions) |
+| Change Differently itself | | [I](#task-i-change-differently-itself) |
+
+Questions that decide between options:
+
+- **A cluster or not, for a stack?** A stack runs on a cluster when the
+  target has one, when the installation runs OpenSandbox there
+  (`runtime.opensandbox`), when it has `egress` rules, or when its chart
+  holds objects only Kubernetes runs, such as a StatefulSet
+  (`differently chart check` says). Otherwise it can run on the cloud's
+  container service, with no cluster to operate. When the person does not
+  want a cluster, write `runsOn: ecs`, `cloud-run` or `container-apps` in
+  the stack: a stack whose chart cannot run there is then refused with the
+  reason, instead of getting a cluster planned for it.
+- **Updates or GitHub Actions, for a stack?** Automatic updates install the
+  chart author's new releases inside a window, with no pull request. GitHub
+  Actions changes the stack only when a change to the setup file merges. A
+  stack has one or the other, never both.
+- **Unsure, or not ready to spend money?** `differently console --practice`
+  goes through setup and deployment against simulated clouds and clusters.
+  Nothing is created or billed, and the person's sign-ins are not used.
+
+### What costs money and what only reads
+
+These only read, or write only on this machine (the setup file, the cache
+in `~/.differently/cache`), and may run without asking:
+`differently --version`, `doctor`, `tools`, `discover`, `installation`,
+`open`, `init`, `fmt`, `chart check`, `diff`, `diff --offline`,
+`cloud diff`, `cloud render`, `cloud estimate`, `cloud inventory`,
+`render`, `status`, `update --check`, `cloud dns diff`,
+`cloud bootstrap` (it writes files and a link, and creates nothing until
+someone approves the link), `console` and `console --practice`.
+
+Ask first for each of these:
+
+| Command | What it does |
+|---|---|
+| `differently cloud apply --yes` | Creates or changes each target's network, NAT gateway, state bucket and, when one is needed, a cluster with its nodes. Billable. Show `differently cloud diff` first, and for a target that gets a cluster, `differently cloud estimate`, which prices the cluster's nodes only. |
+| `differently apply` | Deploys each stack: load balancers, running services, managed databases, caches and buckets, and on a container service the health job. Billable, and no command removes a stack afterwards: taking it out of the file removes nothing. It also writes the stack's secrets into the cloud's secret store, and changes the server's pools, policy and templates when the file names them. Show `differently diff` first. |
+| `differently update` | Moves a stack to a newer version: a database snapshot, the migration, then the new version. |
+| `differently cloud dns apply NAME --review VALUE` | Writes public DNS records in the person's zone. |
+| `differently setup ci github --create` | Creates identities in each target's cloud (IAM roles, a workload identity pool and service accounts, managed identities). Not billed, but it changes who may sign in to the account. |
+| `differently setup install prepare FIX --yes` | Runs a step that makes a cloud ready. `create-cluster` creates billable nodes and `install-opensandbox` installs cluster-wide CRDs. |
+| `differently setup connect PROVIDER` | Adds a Daytona or Freestyle account as a pool. It stays disabled for placement until the operator enables it. |
+| `differently tools install TOOL --yes`, or any command with `--install-tools` | Installs `tofu`, `terraform` or `helm` with its official command, without asking. |
+
+`differently setup ci github` without `--create` changes no cloud: it
+writes files into the repository. Show what it wrote, and commit or push
+only when the person says so. A workflow's runs count against the
+repository's GitHub Actions minutes.
+
+### What each option needs from the person
+
+| Option | Accounts and tools | Credentials, as references |
+|---|---|---|
+| Dev mode (A, B) | Nothing | The CLI reads the dev token from `~/.differently/dev/token` by itself. |
+| A server that exists (B, D) | Its URL and an API key | `DIFFERENTLY_URL`, `DIFFERENTLY_API_KEY`, and `DIFFERENTLY_PROJECT` when the key is not limited to one project, in the environment, or saved by `differently login`. |
+| One Docker host (C) | Docker Engine 25 or newer, Docker Compose 2.23.1 or newer | A `.env` beside the Compose file, generated by the guide's commands. Never print it. |
+| A VM or a cluster (C) | `kubectl` with a context, `helm`, the cloud's CLI for a cloud cluster | The OpenSandbox server's API key, as a Kubernetes Secret. |
+| An external provider (D) | A Daytona or Freestyle account | `--credential env:NAME` or `file:/path` (read by the server), `--api-key-stdin`, or `--secret NAME` for one stored before. |
+| A stack (E) | The cloud's CLI signed in (`aws`, `gcloud` or `az`), `helm`, `tofu` or `terraform` 1.11.1 or later, and `kubectl` for a cluster. Rights to create what `differently diff` lists. | A private registry's sign-in, a database you already run, and the chart's `secrets:`, each as `env:NAME` or `file:/path`. |
+| Automatic updates (F) | A chart whose author publishes a signed update feed. With no cluster, a schedule of the person's own that runs `differently update --due` with the same access as `apply`. | Nothing new: the keys that sign the feed come with the chart, or from `updates.keys`. |
+| A DNS entry (G) | A zone at Cloudflare, Vercel, Route 53, Cloud DNS or Azure DNS | Cloudflare: `CLOUDFLARE_API_TOKEN`. Vercel: `VERCEL_TOKEN`. Route 53, Cloud DNS and Azure DNS: the `aws`, `gcloud` or `az` sign-in. |
+| GitHub Actions (H) | The setup file in a GitHub repository, `gh` signed in, and rights to create identities in each target's cloud | No cloud key: each job signs in with GitHub's OIDC token. A repository secret of the same name for each `env:` reference, set with `gh secret set NAME`. |
 
 ### Task A: install Differently and open the management console
 
@@ -112,7 +233,8 @@ There is nothing to ask first. This works on macOS and Linux, and on Windows thr
    **Infrastructure** uses local CLI sessions for a read-only inventory. Open
    **Installation** under **Settings** for cluster Terraform or **Set up providers**
    for Helm configuration.
-   Offer application stacks when the person wants to deploy a whole application.
+   Offer application stacks ([Task E](#task-e-deploy-an-application-from-its-chart))
+   when the person wants to deploy a whole application.
 
 #### Optional: run a first sandbox locally
 
@@ -120,10 +242,10 @@ Use these steps if the person asks to try a sandbox locally, or needs a
 local server for Task B. Dev mode executes trusted commands directly on the
 machine with no isolation.
 
-From v0.1.0-rc.4, when no server is configured, `differently run` and
-`differently console` start a local dev server themselves for as long as
-they run. Skip step 1 unless something else (the SDKs in Task B, a `--keep`
-sandbox) needs the server to stay up.
+When no server is configured, `differently run` and `differently console`
+start a local dev server themselves for as long as they run. Skip step 1
+unless something else (the SDKs in Task B, a `--keep` sandbox) needs the
+server to stay up.
 
 1. Start a local server in the background and wait until it answers:
 
@@ -154,35 +276,6 @@ sandbox) needs the server to stay up.
    command exits. If you started a server in step 1, share its dashboard
    address (by default <http://localhost:8080/dashboard/>) and log path
    (`differently-dev.log`). Stop that process when you finish.
-
-#### Optional: plan an application deployment
-
-Ask which application or chart the person wants to run, and where: a
-Kubernetes cluster they have, or their AWS, Google Cloud or Azure account
-with no cluster, where the stack runs on ECS on Fargate, Cloud Run or
-Container Apps ([deploy an application with no cluster](../stacks/without-a-cluster.md)).
-For a concrete example on a cluster, the [OpenWork Den
-walkthrough](openwork.md#deploy-den-with-the-product-cli) uses a web service,
-an API, a MySQL database and a migration on an existing cluster. Say plainly
-that the container services are tested against fakes of each cloud's tools
-and have not run in a real cloud account, and that `differently cloud apply`
-and `differently apply` create billable resources. Show the plan and confirm
-first.
-
-1. Use **Create or open a setup file** or `differently open PATH` for an
-   existing installation. For a new file, use `differently init PATH
-   --no-discover` to start offline, or offer read-only discovery to suggest
-   targets from the person's cloud CLI sessions.
-2. Under **Applications in this setup file** on that page, or on a project's
-   **Configuration** tab, choose the chart, version and target. Review the services
-   the chart declares and how their database, cache, storage and secrets
-   will be supplied. In the terminal, `differently chart check PATH` checks
-   a local chart, and says for each platform whether the chart can run
-   there. The [application deployment guide](../stacks/deploy.md) shows the
-   corresponding `stacks` entry.
-3. Use **Review** or `differently diff` from the setup folder and report the
-   target and proposed changes. Stop at the review for a planning request.
-   Apply the reviewed changes only when the person asks to deploy.
 
 ### Task B: call it from code
 
@@ -319,26 +412,26 @@ run below it use it, and `-f` names a file for one command. Generated output goe
 `~/.differently/cache`, never into the repository.
 
 Run `differently --version` and check the relevant command's help before a deployment.
-The install wizard and provider, workspace storage and gateway setup commands are available in v0.1.0-rc.2.
 
-On a build that includes the [install wizard](install-wizard.md), run
-`differently setup install` to review inputs in the local browser. The same
-guide covers review and export from the terminal.
+`differently setup install` opens the [install wizard](install-wizard.md)
+to review inputs in the local browser. The same guide covers review and
+export from the terminal.
 
 If the cloud is not ready (the Kubernetes Engine API is off, AKS is not
 registered, the GKE auth plugin is missing, kubectl has no context for a
 cluster, there is no cluster at all, or the cluster has no OpenSandbox
 server), do not send the person to the cloud console or a manual chart
-install. The wizard offers each of these as a step, and
-`differently setup install prepare --cloud gcp|azure --account ID` prints
-the same steps as JSON from the terminal. Show the person the step and its
-commands (run it without `--yes` to print them), and confirm before
-`create-cluster`, which creates billable nodes, and before
-`install-opensandbox`, which installs cluster-wide CRDs. Then run it with `--yes`.
+install. The wizard offers each of these as a step.
+`differently setup install prepare --list --cloud gcp --account ID` (or
+`--cloud azure`) prints what discovery found and the steps it offers, as
+JSON. Show the person the step and its commands
+(`differently setup install prepare FIX --cloud gcp --account ID` without
+`--yes` prints them), and confirm before `create-cluster`, which creates
+billable nodes, and before `install-opensandbox`, which installs
+cluster-wide CRDs. Then run it with `--yes`.
 See [Get a cloud ready from the wizard](install-wizard.md#get-a-cloud-ready-from-the-wizard).
 
-On a build that has `differently cloud diff` (check its `--help`), when
-the person wants the clusters kept in their repository, or the same
+When the person wants the clusters kept in their repository, or the same
 cluster on more than one cloud, add `installation`, `cluster`, `runtime` and
 `targets` (keyed by name, one per project or subscription) to a version 2
 `differently.yaml` and run `differently cloud diff`. Show the plan, and
@@ -403,8 +496,7 @@ to save the current placement settings and `differently diff -f FILE` to
 review changes before applying them. Follow the [setup file guide](setup-file.md)
 for fields the live API can manage and fields owned by deployment configuration.
 
-For Daytona or Freestyle use `differently setup connect PROVIDER` on builds
-that include the command. For
+For Daytona or Freestyle use `differently setup connect PROVIDER`. For
 unattended setup, use `--non-interactive` with a stored secret reference,
 server-side credential reference, or key supplied on standard input. For a
 browser login the operator completes the provider's sign-in. Connecting a
@@ -417,7 +509,394 @@ Use the installed CLI's help to check command availability. Offer to open the
 local console so the operator can see the installation and results in their
 browser.
 
-### Task E: change Differently itself
+For deployed stacks, `differently status` says how each one is doing and
+whether its DNS entries still match, and exits 1 when one is not healthy.
+
+### Task E: deploy an application from its chart
+
+Ask first: the chart (an `oci://` address and a version, or a folder), and
+whether its registry needs a sign-in; the cloud (AWS, Google Cloud or
+Azure), the account or project and the region; whether a Kubernetes cluster
+runs there already, or whether they want none; the address people will
+reach the application at, and the DNS provider of its zone (Task G); the
+profile (`evaluation` to try it, `small`, or `production`); and for each
+database or cache whether the cloud should run it or one they run already
+should be used.
+
+What the profile means for needs: with `small` and `production`, each
+database, cache and bucket the chart needs is the cloud's own managed
+service. With `evaluation`, a cluster runs MySQL or Redis in a container
+beside the application, and a container service gets the managed service at
+its smallest size. A need written `existing: env:NAME` uses one the person
+runs, and creates nothing.
+
+Say plainly before you start: on a cluster, a stack has run on Google Cloud
+(GKE, on 2026-12-04) and on local kind clusters, and nothing has run on AWS
+or Azure. ECS on Fargate, Cloud Run and Container Apps are tested against
+fakes of each cloud's tools and have not deployed a stack in a real cloud
+account. `differently cloud apply --yes` and `differently apply` create
+billable resources.
+
+1. Check the tools and the sign-in:
+
+   ```bash
+   differently tools
+   differently discover
+   ```
+
+   Check: `tools` prints `[ok  ]` for `helm` and for `tofu` or `terraform`.
+   `discover` names the signed-in account and, for a stack with no cluster,
+   says the cloud's container service can be used. For a missing tool,
+   `differently tools install helm` shows the official install command;
+   run it with `--yes` only after the person agrees. For a cloud CLI that
+   is not signed in, ask the person to sign in themselves, for example with
+   `aws sso login`, `gcloud auth login` or `az login`.
+
+2. Check the chart. For an `oci://` chart, fetch it first:
+
+   ```bash
+   helm pull oci://registry.example.com/charts/notes --version 1.4.2 --untar --untardir charts
+   differently chart check charts/notes
+   ```
+
+   Check: it exits 0, and under "Where it can run" the platform the person
+   wants says `can run`. When an item is not met, the chart's author must
+   change the chart ([the chart contract](../stacks/chart-contract.md)):
+   report what `chart check` says, and do not edit the chart.
+
+3. Write the setup file in a folder of its own, to keep in version control.
+   With no cluster, it holds only the target and the stack:
+
+   ```yaml
+   version: 2
+   installation: acme
+   targets:
+     prod:
+       cloud: aws                 # aws, gcp or azure
+       account: "123456789012"    # the AWS account, Google Cloud project or Azure subscription
+       location: us-east-1
+       # resourceGroup: acme-prod # required on Azure
+   stacks:
+     notes:
+       release: oci://registry.example.com/charts/notes
+       version: 1.4.2             # or a range such as ^1.4.0 (Task F)
+       target: prod
+       runsOn: ecs                # ecs on aws, cloud-run on gcp, container-apps on azure
+       profile: small             # evaluation, small or production
+       inputs:
+         address: notes.acme.com
+       # needs:
+       #   database: {existing: env:NOTES_DATABASE_URL}
+       # secrets:
+       #   SMTP_PASSWORD: env:NOTES_SMTP_PASSWORD
+   ```
+
+   A chart in a private registry also needs the stack's `registry`, with
+   its sign-in as references
+   ([a private registry](../stacks/deploy.md#a-private-registry)).
+
+   For a cluster Differently creates, start with
+   `differently init DIR --no-discover --target prod=aws:123456789012:us-east-1`
+   and add the `stacks` entry. Its file has `cluster` and
+   `runtime.opensandbox`, which give the target a cluster, so leave both
+   out for a stack with no cluster, and write `runsOn: cluster` for a stack
+   that must run on the cluster. For a cluster that runs already, give the
+   stack `context: KUBECTL_CONTEXT` instead of `target`. Left out, `runsOn`
+   is chosen by rules and `diff` prints which one; GitHub Actions diffs pull
+   requests only for stacks whose `runsOn` names a container service
+   (Task H).
+
+   Check: `differently open DIR` reports no problem.
+
+4. Give the target what it needs (skip this for a stack with `context`):
+
+   ```bash
+   differently cloud diff
+   ```
+
+   Show the plan: a network, a NAT gateway and a state bucket, and a
+   cluster only when something needs one. For a target that gets a cluster,
+   `differently cloud estimate` prices its nodes at public reference rates;
+   it prices nothing else, so do not quote it for a target with no cluster.
+   The local console's **Costs** tab on a project prices the stack itself
+   at reference rates: its services, managed needs and, on ECS, its load
+   balancer and NAT gateway. After a yes:
+
+   ```bash
+   differently cloud apply --yes
+   ```
+
+   Check: it ends without an error, and a second `differently cloud diff`
+   says `Nothing to do.` for the target.
+
+5. Deploy the stack:
+
+   ```bash
+   differently diff
+   ```
+
+   Report the `runs on:` line and its rule, each need and how it is met,
+   each `downtime:` line, and on a container service the health job and the
+   rights its identity gets. After a yes:
+
+   ```bash
+   differently apply
+   ```
+
+   Without a terminal, `apply` refuses a change that needs downtime unless
+   it has `--accept-downtime`: add it only when the person accepts that
+   downtime. On ECS on Fargate, `apply` waits up to 40 minutes for ACM to
+   issue the certificate, until its validation record exists: run it in the
+   background or in a second terminal, and while it waits write the records
+   (Task G, or by hand from the lines `apply` prints). Each record it waits
+   for is printed before the wait.
+
+   Check: `apply` ends with the address the application is reached at, and
+   `differently status` exits 0. On a container service, `status` reads
+   what the health job writes every 15 minutes, so the first reading comes
+   after its first run.
+
+6. Point the address at it: the records `apply` prints, or a DNS entry
+   ([Task G](#task-g-point-a-domain-at-a-stack)). On Container Apps, run
+   `differently apply` again once the records exist, to add the host with
+   its certificate.
+
+The same steps are in the local console: open a project, then
+**Configuration**. Details: [deploy with no
+cluster](../stacks/without-a-cluster.md), [deploy an application from its
+chart](../stacks/deploy.md), [where a stack runs](../stacks/platforms.md),
+and [render](../stacks/render.md) for a folder of what `apply` would do.
+
+### Task F: keep a stack up to date automatically
+
+Ask first: which versions to accept (a range: the console writes `^` of the
+installed version), when updates may start (days, start time, hours and
+time zone), and, for a stack with no cluster, what will run the updater on a
+schedule.
+
+`updates.auto` needs a version range and a chart whose author publishes a
+signed update feed. A stack that has `ci` cannot have it (Task H).
+
+1. Edit the stack's entry:
+
+   ```yaml
+   stacks:
+     notes:
+       version: "^1.4.0"
+       updates:
+         auto: true
+         window: {days: [sat, sun], start: "02:00", hours: 3, timeZone: Europe/Paris}
+         # runner: external   # required for a stack with no cluster
+   ```
+
+   On a cluster, the updater runs there by default (`runner: cluster`). With
+   no cluster, add `runner: external`: Differently runs no updater in the
+   account, so a schedule of the person's own runs `differently update --due`
+   with the same setup file and the same cloud access as `apply`
+   ([on a machine of yours](../stacks/updates.md#on-a-machine-of-yours)).
+   `differently setup ci github` does not write that schedule. The job
+   needs the CLI, `helm`, `tofu` or `terraform`, the setup file, a sign-in
+   to the target's cloud with the rights `apply` uses, and every `env:`
+   value the stack references. `--due` does nothing outside the window, so
+   running it every 15 minutes is fine. Building that job is the person's
+   choice; help them write it for the scheduler they already run.
+
+2. Review and apply:
+
+   ```bash
+   differently diff
+   differently apply
+   ```
+
+   `diff` shows the stack's `deploys:` line and, on a cluster, the updater
+   it installs (a CronJob, its service account and a Role in the stack's
+   namespace), or the reason `auto` is refused. Apply after a yes.
+
+3. Check:
+
+   ```bash
+   differently update --check
+   ```
+
+   It says what the updater would do now, what the last update did and why
+   it skips each newer version.
+
+What waits for a person: a version that asks for something new (a need, an
+input or a Secret key), a version that needs downtime, and a version that
+failed. `differently update` takes such a version once the file gives what
+it asks for, `--accept-downtime` takes the downtime, and `--retry` tries a
+failed version again. A range without `auto` is also useful: a person runs
+`differently update` when they want the newest version it allows.
+
+A chart's author signs the feed with `differently feed keygen`, `add`,
+`sign`, `verify` and `yank`
+([what the chart's author ships](../stacks/updates.md#what-the-charts-author-ships)).
+Details: [automatic updates](../stacks/updates.md).
+
+### Task G: point a domain at a stack
+
+Ask first: the zone and its DNS provider, and the hosts to point (the
+stack's `inputs.address`, or `host` for one). Writing DNS records is
+public: show the review and confirm before `apply`.
+
+1. The person sets the provider's credentials in their own shell:
+
+   | `provider` | In the entry | Credentials |
+   |---|---|---|
+   | `cloudflare` | `zoneId` | `CLOUDFLARE_API_TOKEN`, with Zone Read and DNS Read for diff, and DNS Edit for apply, on this zone only |
+   | `vercel` | `teamId` | `VERCEL_TOKEN`, scoped to the team |
+   | `route53` | `zoneId`, optional `profile` | The AWS CLI's sign-in: `route53:GetHostedZone` and `route53:ListResourceRecordSets`, and `route53:ChangeResourceRecordSets` for apply |
+   | `google` | `project`, `managedZone` | The `gcloud` sign-in, which can read the managed zone and, for apply, change its record sets |
+   | `azure` | `subscription`, `resourceGroup` | The `az` sign-in, which can list and write the zone's record sets |
+
+2. Add the entry to the setup file. Cloudflare shows the zone ID on the
+   zone's Overview page; Route 53 shows the hosted zone ID in its list of
+   hosted zones.
+
+   ```yaml
+   dns:
+     acme:
+       provider: cloudflare
+       zoneId: 023e105f4ecef8ad9ca31a8372d0c353
+       zone: acme.com
+       stack: notes
+   ```
+
+3. Read the records and the review value, then write them after a yes:
+
+   ```bash
+   differently cloud dns diff acme
+   differently cloud dns apply acme --review VALUE
+   ```
+
+   Report each record: its owner, type, current and new value, and why it is
+   needed. `diff` lists a record it cannot write yet, such as one for a load
+   balancer `apply` has not made, under `not written`, with the reason.
+
+   Check: `differently cloud dns diff acme` says `Every record matches`.
+   Then `dig +short notes.acme.com` and `curl https://notes.acme.com/`
+   once the certificate is issued.
+
+The commands never delete a record. A record that exists with another
+value changes only when the entry's `replace` lists that value: `diff`
+prints the list to paste, and each value in it must be read first, since a
+value nobody expected is a record someone else made. `differently status`
+and the local console say whether each entry's records still match. The
+GitHub Actions diff job reads only Route 53, Cloud DNS and Azure DNS zones
+in the target's own account, project or resource group, never Cloudflare or
+Vercel: never put a DNS token in a repository secret. No test has written to
+a public zone yet. Details: [point a domain at an
+application](dns.md).
+
+### Task H: deploy stacks from GitHub Actions
+
+Use it when the setup file is in a GitHub repository and the team wants
+each pull request to show what would change and each merge to apply it.
+Do not use it for a stack that should take new releases by itself (Task F),
+for a setup file outside GitHub, or for a stack that runs on a kubectl
+`context`, which a GitHub job does not have. GitHub Actions is the only CI
+system.
+
+Ask first: the repository (`OWNER/NAME`, read from git's `origin` by
+default), the branch whose merges deploy (`main` by default), which stacks,
+and who creates the cloud identities: the person, from the commands
+printed, or this command with `--create` as the person is signed in.
+
+What the person must provide:
+
+- The setup file inside the repository, with every credential reference in
+  a deployed stack written as `env:NAME`. `file:` and `secret:` references
+  are refused, because a job has neither.
+- In each target's cloud, rights to create two identities: an IAM OIDC
+  provider and two roles on AWS, a workload identity pool, a provider and
+  two service accounts on Google Cloud, or two user-assigned managed
+  identities with federated credentials in the target's resource group on
+  Azure. Then rights to grant each one what its job does.
+- One repository secret for each `env:` reference, set with
+  `gh secret set NAME --repo OWNER/NAME`, which asks for the value. On
+  Google Cloud and Azure, repository variables too, printed as
+  `gh variable set` commands.
+- A ruleset or branch protection on the branch that requires a review:
+  anyone who can push to it deploys.
+- For a diff on each pull request, each stack's `runsOn` naming a container
+  service (`ecs`, `cloud-run` or `container-apps`). A target with a stack
+  that may run on its cluster, which includes one with `runsOn` left out,
+  gets an apply job and no diff job.
+
+Before the workflow's first apply, do Task E once from a terminal: the
+workflow applies stacks, never targets, so `differently cloud apply --yes`
+must have given each target its network and state bucket. Its plain
+`differently apply` also makes the health job, which the workflow's
+`apply --stack` leaves as it is, so `differently status` has something to
+read.
+
+1. From the repository:
+
+   ```bash
+   differently setup ci github
+   ```
+
+   Add `--stack NAME` (repeatable), `--branch NAME` or
+   `--repository OWNER/NAME` when the defaults are wrong. It adds `ci` to
+   each stack in the setup file, writes
+   `.github/workflows/differently-stacks.yml`,
+   `deploy/github-actions/sign-in/action.yml` and
+   `deploy/github-actions/fetch-release.sh`, and prints for each target the
+   commands that create the trust, the `gh variable set` and
+   `gh secret set` commands, the rights to grant and which DNS entries the
+   diff job reads.
+
+   Check: `git status` shows those files, and the output names one diff
+   identity and one apply identity for each target (only the apply identity
+   for a target whose stacks may run on its cluster).
+
+2. Create the trust: the person runs the printed commands, or, after their
+   yes, `differently setup ci github --create` creates it with the cloud's
+   CLI. It grants no rights, is not billed, and is safe to run again.
+
+3. The person grants the rights the output lists, as narrowly as they
+   know how. With nothing narrower:
+
+   | Cloud | apply identity | diff identity |
+   |---|---|---|
+   | AWS | `AdministratorAccess`; on a cluster, an EKS access entry with `AmazonEKSClusterAdminPolicy` | `ReadOnlyAccess` |
+   | Google Cloud | `roles/editor` and `roles/resourcemanager.projectIamAdmin` | `roles/viewer`, and `roles/storage.objectViewer` on the state bucket |
+   | Azure | Contributor and Role Based Access Control Administrator on the resource group, Storage Blob Data Contributor on the state account; on a cluster, Azure Kubernetes Service RBAC Cluster Admin | Reader on the resource group, and Storage Blob Data Reader on the state account |
+
+   The diff identity is never given a right to read a secret value or write
+   the state. None of these rights has been checked against a real account
+   yet.
+
+4. The person sets the repository variables and secrets with the printed
+   `gh` commands.
+
+5. Commit the files and open a pull request, when the person says so.
+
+   Check: the pull request gets a comment per target with the diff.
+
+What runs when:
+
+| Event | Job | Signs in as the identity that trusts | Runs |
+|---|---|---|---|
+| A pull request into the branch, not from a fork | diff, per target whose stacks all run on a container service | `repo:OWNER/NAME:pull_request` | `differently diff --stack NAME --no-state-lock`, and `cloud dns diff` for each DNS entry its identity can read. Posts one comment per target and edits it on each push. Writes nothing. |
+| A push to the branch, such as a merge | apply, per target | `repo:OWNER/NAME:ref:refs/heads/BRANCH` | `differently cloud connect`, then `differently apply --stack NAME`. Never takes downtime, never writes DNS. |
+| **Run workflow** on the branch, with **accept downtime** ticked | apply | the same | `differently apply --stack NAME --accept-downtime` |
+
+What to review on each pull request's comment: the `runs on:` line, each
+`downtime:` line (a merge applies nothing that needs downtime), versions and
+images, new needs, the `deploys:` line, and the DNS entries' state. A line
+saying a stack's secrets were not compared is expected: the diff identity
+may not read them, and the apply job compares them. In a public repository
+the comment is public.
+
+Run `differently setup ci github` again after adding a stack or a target, or
+renaming a credential. A stack the updater keeps is refused; `--move` takes
+`updates.auto` out of the setup file and hands the stack to CI. The
+workflow is checked with golden files and actionlint; it has not run on
+GitHub or signed in to a real cloud account yet. Details: [deploy stacks
+from GitHub Actions](../stacks/ci.md).
+
+### Task I: change Differently itself
 
 Read [`AGENTS.md`](../../AGENTS.md) in the repository. It says where to
 branch, what to run before pushing, and where each part of the code lives.
@@ -426,14 +905,19 @@ branch, what to run before pushing, and where each part of the code lives.
 
 | Thing | Value |
 |---|---|
-| Install | `curl -fsSL https://different-ai.github.io/differently/install.sh \| sh` (macOS, Linux; amd64, arm64) |
+| Install | `curl -fsSL https://different-ai.github.io/differently/install.sh \| sh` (macOS, Linux; amd64, arm64), or `brew install different-ai/tap/differently` |
+| First three commands | the install command, `differently run -- echo hello`, `differently console` |
 | Programs | `differently` (CLI) and `differently-server` |
-| Local server | Started by `differently run` and `differently console` when no server is configured (v0.1.0-rc.4 and later), or `differently-server --dev`. The API is at `http://localhost:8080` |
+| Agent skill | <https://different-ai.github.io/differently/skills/differently/SKILL.md> ([Agent Skills](https://agentskills.io/specification) format) |
+| Local server | Started by `differently run` and `differently console` when no server is configured, or `differently-server --dev`. The API is at `http://localhost:8080` |
 | Health check | `GET /healthz` (no key needed) |
 | Dev token | `~/.differently/dev/token`, an operator key, valid on this machine's server only |
 | Dev organization and project | `org_default`, `prj_default` |
 | Local console | `differently console` opens [its own window, or your browser](local-console.md). `differently console -o json` prints the installation summary in the terminal |
-| Environment variables | `DIFFERENTLY_URL`, `DIFFERENTLY_API_KEY`, `DIFFERENTLY_PROJECT` |
+| Practice mode | `differently console --practice`: simulated clouds and clusters, nothing created or billed |
+| Setup file | `differently.yaml`, found as git finds a repository: the nearest one above the current folder. `-f` names another |
+| Review, then change | `differently diff` and `apply` for the server and the stacks; `differently cloud diff` and `cloud apply --yes` for the targets; `differently cloud dns diff` and `cloud dns apply` for DNS |
+| Environment variables | `DIFFERENTLY_URL`, `DIFFERENTLY_API_KEY`, `DIFFERENTLY_PROJECT`, `DIFFERENTLY_SETUP_FILE` |
 | Default sandbox size | profile `small`: 1 CPU, 1024 MiB memory, 5 GiB disk |
 | Default placement | private pools only (`external: never`) |
 | What each pool can do | `differently capabilities` (features side by side) |
@@ -441,6 +925,7 @@ branch, what to run before pushing, and where each part of the code lives.
 | Give a baseline one name on a running server (operator key) | `differently admin template set NAME --image POOL=IMAGE` |
 | Portability | native sandbox resume and snapshot restore stay on their pool. Portable workspaces can restore a configured directory on an eligible pool |
 | State in dev mode | In memory, and gone when the server stops |
+| Every page as Markdown | add `index.md` to a docs page's address; [llms.txt](https://different-ai.github.io/differently/llms.txt) lists them |
 | License and telemetry | Apache-2.0, and no telemetry |
 | Source | <https://github.com/different-ai/differently> |
 

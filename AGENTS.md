@@ -154,11 +154,20 @@ that covers it, and say in the PR what did not run.
   served locally), `differently run` and the dev-mode welcome in `cmd/`,
   [docs/guides/quickstart.md](docs/guides/quickstart.md),
   [docs/explainer.md](docs/explainer.md) and
-  [docs/guides/agents.md](docs/guides/agents.md). The site build turns the
-  last into `/agents.txt`, lists the docs in `/llms.txt`, serves every docs
+  [docs/guides/agents.md](docs/guides/agents.md), and
+  [skills/differently/SKILL.md](skills/differently/SKILL.md), the same
+  guidance as an [Agent Skill](https://agentskills.io/specification) for
+  people's own agents (the skills in `.claude/skills` are for contributors).
+  The site build turns the agents guide into `/agents.txt`, serves each
+  folder of `skills/` at `/skills/<name>/` after checking its frontmatter
+  against the specification, lists the docs in `/llms.txt`, serves every docs
   page as Markdown at its address plus `index.md`, and copies `install.sh`
-  (`site/scripts/sync-docs.mjs`). Keep the three commands the same in the
-  README, the quickstart, the agents guide and the landing page.
+  (`site/scripts/sync-docs.mjs`). It also fails when one of these pages names
+  a `differently` command or flag that the CLI's help does not list
+  (`AGENT_PAGES`). A new command or option people choose gets a task in the
+  agents guide and a line in the skill. Keep the three commands the same in
+  the README, the quickstart, the agents guide, the skill and the landing
+  page.
 - Concerns people raise: [docs/faq.md](docs/faq.md) and, for images and
   snapshots across providers, [docs/guides/baselines.md](docs/guides/baselines.md)
   (`templates[].images`, `differently templates`, `differently capabilities`).

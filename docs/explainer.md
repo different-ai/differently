@@ -99,6 +99,13 @@ chart:
   Fargate, Google Cloud Run or Azure Container Apps
   ([deploy an application with no cluster](stacks/without-a-cluster.md)).
 
+After the first deploy, a stack can take its author's signed releases by
+itself inside a window ([automatic updates](stacks/updates.md)), or change
+only when a pull request merges, through a GitHub Actions workflow
+Differently writes ([deploy from GitHub Actions](stacks/ci.md)). A DNS
+entry points the stack's domain at it after you review the records
+([point a domain at an application](guides/dns.md)).
+
 The Terraform for a target can be previewed locally. The [OpenWork
 walkthrough](guides/openwork.md#deploy-den-with-the-product-cli) follows a
 real installation on a cluster through its first administrator sign-in.
@@ -125,6 +132,11 @@ them from one downloaded file, with sandboxes as containers.
 single machine for a team. The [deployment overview](deploy/README.md) lists
 the other ways and says which have been tested.
 
+To **deploy an application** into your cloud account, you need its Helm
+chart, the cloud's CLI signed in (`aws`, `gcloud` or `az`), `helm`, and
+`tofu` or `terraform`. With no cluster, nothing else: no Differently server
+and no database of Differently's own.
+
 Everything else can wait until you need it: external providers, policies
 beyond the default, quotas, the admin console and the experimental adapters.
 
@@ -144,9 +156,10 @@ beyond the default, quotas, the admin console and the experimental adapters.
 | You want to | Go to |
 |---|---|
 | Run it now | [Quickstart](guides/quickstart.md) |
-| Have a coding agent set it up | [Use Differently with an agent](guides/agents.md) |
+| Have a coding agent set it up, or give it the skill | [Use Differently with an agent](guides/agents.md) |
 | Put it on a server for a team | [Deployment overview](deploy/README.md) |
 | Deploy your application into your cloud account | [With no cluster](stacks/without-a-cluster.md), or [on a cluster](stacks/deploy.md) |
+| Keep it current, at your domain, from pull requests | [Automatic updates](stacks/updates.md), [DNS](guides/dns.md), [GitHub Actions](stacks/ci.md) |
 | See it route load in a browser | [Load simulator](https://different-ai.github.io/differently/simulator/) |
 | Use the same image on every provider | [One baseline on every provider](guides/baselines.md) |
 | Check a concern before you commit | [Questions people ask](faq.md) |

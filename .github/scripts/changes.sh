@@ -34,6 +34,7 @@ else
 		cmd/differently/localconsole/*) go=true ;;
 		docs/guides/setup-file.md) go=true ;;
 		docs/*) ;;
+		skills/*) ;; # served and checked by the site workflow, like docs/
 		.github/ISSUE_TEMPLATE/* | .github/PULL_REQUEST_TEMPLATE.md | .github/dependabot.yml) ;;
 		# Workflows ci.yml does not run. A change to ci.yml or this script is full.
 		.github/workflows/site.yml | .github/workflows/codeql.yml | .github/workflows/release.yml | \

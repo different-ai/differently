@@ -12,6 +12,9 @@ open the local console, and help me try my first sandbox. Then show me what
 else I can do with it.
 ```
 
+The same instructions are an [agent skill](agents.md#if-you-are-a-person)
+your agent can keep, so it knows Differently in every session.
+
 ## 1. Install
 
 ```bash
@@ -326,3 +329,18 @@ needs. The application runs on a Kubernetes cluster
 ([deploy an application](../stacks/deploy.md)) or, with no cluster, on ECS on
 Fargate, Cloud Run or Container Apps
 ([deploy an application with no cluster](../stacks/without-a-cluster.md)).
+
+Once it runs:
+
+- **New releases by themselves.** A version range and `updates.auto`
+  install the chart author's signed releases inside a window
+  ([automatic updates](../stacks/updates.md)).
+- **Your own domain.** A DNS entry that names the stack writes its records
+  at Cloudflare, Vercel, Route 53, Cloud DNS or Azure DNS after you review
+  them ([point a domain at an application](dns.md)).
+- **From pull requests.** `differently setup ci github` writes a GitHub
+  Actions workflow that posts `differently diff` on each pull request and
+  runs `differently apply` on each merge, with no cloud key stored
+  ([deploy stacks from GitHub Actions](../stacks/ci.md)).
+
+A stack takes new releases by itself or from merges, not both.

@@ -139,6 +139,18 @@ open the local console, and help me try my first sandbox. Then show me what
 else I can do with it.
 ```
 
+The [agent guide](docs/guides/agents.md) helps it choose among dev mode, a
+Docker host, Kubernetes and a stack on your cloud, says what costs money
+before it runs, and covers automatic updates, DNS and GitHub Actions. To
+have your agent know Differently without the prompt, add the
+[skill](skills/differently/SKILL.md), in the Agent Skills format. For
+Claude Code:
+
+```bash
+mkdir -p ~/.claude/skills/differently
+curl -fsSL https://different-ai.github.io/differently/skills/differently/SKILL.md -o ~/.claude/skills/differently/SKILL.md
+```
+
 **From your code**, in [TypeScript](sdk/typescript), [Python](sdk/python) or
 [Go](pkg/client). Against the local server the SDKs need no key and no
 project. They are not on npm or PyPI yet. Each README says how to install
