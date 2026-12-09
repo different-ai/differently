@@ -45,7 +45,7 @@ USER 65532:65532
 
 # Google Cloud: Google's own gcloud image, which takes Workload Identity
 # Federation for GKE from the GKE metadata server.
-FROM gcr.io/google.com/cloudsdktool/google-cloud-cli:594.0.1-alpine AS gcp
+FROM gcr.io/google.com/cloudsdktool/google-cloud-cli:595.0.0-alpine AS gcp
 COPY --from=build /out/differently /usr/local/bin/differently
 COPY --from=tools /tools/helm /tools/kubectl /usr/local/bin/
 USER 65532:65532
