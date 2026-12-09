@@ -19,6 +19,6 @@ gh secret set NOTES_SMTP_PASSWORD --repo acme/infra   # apply only
 Rights for target prod: the trust above grants none. Give each identity what its job does, as narrowly as you know how (none of this has been checked against a real account):
   - differently-ci-82d90a77-apply (apply): what your own differently apply uses in account 123456789012. With nothing narrower, the AWS managed policy AdministratorAccess, since apply creates IAM roles for each stack; on a cluster, an EKS access entry with AmazonEKSClusterAdminPolicy.
   - differently-ci-82d90a77-diff (diff): the AWS managed policy ReadOnlyAccess, which reads the state bucket's objects and no secret value. Nothing more.
-  Any pull request can sign in as the diff identity, so it is given no right to a secret value and none to write the state: the diff job plans with --no-state-lock. On a container service, apply compares the stack's stored secrets and diff cannot; until a release of Differently has diff skip them when it is denied, the diff job fails there.
+  Any pull request can sign in as the diff identity, so it is given no right to a secret value and none to write the state: the diff job plans with --no-state-lock. On a container service, diff compares everything but the stack's stored secrets and registry sign-in, which this identity may not read, and ends with a line naming the stacks whose secrets were not compared; the apply job compares them.
 
 Commit differently.yaml, .github/workflows/differently-stacks.yml and the kit, open a pull request, and its diff is posted on it.
