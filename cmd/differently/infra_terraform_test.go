@@ -51,6 +51,9 @@ type fakeState struct {
 	Cloud                                                   string
 	// Network is a target without a cluster: its network alone.
 	Network bool
+	// AppsSubnet says the files declare the subnet of Differently's own
+	// Azure network that Container Apps uses.
+	AppsSubnet bool
 	// described is the cluster as gcloud describes it once applied.
 	described map[string]any
 }
@@ -140,6 +143,7 @@ func (f *fakeTerraform) desired(dir string) fakeState {
 			f.t.Fatalf("a fixed node count:\n%s", b)
 		}
 	}
+	s.AppsSubnet = bytes.Contains(b, []byte(`resource "azurerm_subnet" "container_apps"`))
 	if bytes.Contains(b, []byte(remote)) {
 		backend, err := os.ReadFile(filepath.Join(dir, tfrun.BackendFile))
 		if err != nil {
@@ -343,10 +347,16 @@ func (f *fakeTerraform) Run(_ context.Context, c tfrun.Command) ([]byte, []byte,
 			change("azurerm_virtual_network", "network", create, nil, map[string]any{"name": want.Name})
 			change("azurerm_subnet", "nodes", create, nil, map[string]any{"name": "nodes"})
 			change("azurerm_subnet", "endpoints", create, nil, map[string]any{"name": "private-endpoints"})
+			if want.AppsSubnet {
+				change("azurerm_subnet", "container_apps", create, nil, map[string]any{"name": "container-apps", "address_prefixes": []any{"10.226.0.0/23"}})
+			}
 			change("azurerm_user_assigned_identity", "cluster", create, nil, map[string]any{})
 			change("azurerm_role_assignment", "cluster_network", create, nil, map[string]any{})
 		case want.Cloud == "azure" && (have.Nodes != want.Nodes || have.Machine != want.Machine):
 			change("azurerm_kubernetes_cluster", "cluster", []string{"update"}, map[string]any{"name": want.Name, "node_count": have.Nodes}, map[string]any{"name": want.Name, "node_count": want.Nodes})
+		case want.Cloud == "azure" && want.AppsSubnet && !have.AppsSubnet:
+			// A state written before the network had the subnet.
+			change("azurerm_subnet", "container_apps", []string{"create"}, nil, map[string]any{"name": "container-apps", "address_prefixes": []any{"10.226.0.0/23"}})
 		case want.Cloud == "azure":
 		case !applied:
 			create := []string{"create"}

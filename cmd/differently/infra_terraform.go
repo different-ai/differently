@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -200,6 +201,15 @@ func planTerraformTarget(ctx context.Context, f infraFile, t infraTarget, p *inf
 	}
 	p.Changes = infraPlanWords(plan.Changes)
 	p.deploy = true
+	if prepare == nil && t.Cloud == "azure" && slices.ContainsFunc(plan.Changes, addsContainerAppsSubnet) {
+		// A target made before its network had the Container Apps subnet
+		// gains it now, and its providers were registered without the one
+		// the subnet is delegated to.
+		prepare = &infraAction{
+			Description: "Register the resource provider " + infraContainerAppsProvider + ", which the new subnet is delegated to (it stays registered)",
+			Commands:    [][]string{azureRegisterNamespace(t.Account, infraContainerAppsProvider)},
+		}
+	}
 	if prepare != nil {
 		p.Actions = append(p.Actions, *prepare)
 	}
@@ -254,11 +264,41 @@ func infraTerraformPrepare(t infraTarget) *infraAction {
 	case "azure":
 		var commands [][]string
 		for _, namespace := range providers {
-			commands = append(commands, []string{"az", "provider", "register", "--namespace", namespace, "--subscription", t.Account, "--wait", "--only-show-errors"})
+			commands = append(commands, azureRegisterNamespace(t.Account, namespace))
 		}
 		return &infraAction{Description: "Register the resource providers " + what + " needs (they stay registered)", Commands: commands}
 	}
 	return nil
+}
+
+// azureRegisterNamespace registers one resource provider in a subscription
+// and waits for it. Registering one that is registered changes nothing.
+func azureRegisterNamespace(subscription, namespace string) []string {
+	return []string{"az", "provider", "register", "--namespace", namespace, "--subscription", subscription, "--wait", "--only-show-errors"}
+}
+
+// addsContainerAppsSubnet says a planned change creates the subnet of
+// Differently's own Azure network that Container Apps uses.
+func addsContainerAppsSubnet(c tfrun.ResourceChange) bool {
+	return c.Type == "azurerm_subnet" && c.Name == "container_apps" && c.Action == tfrun.ActionCreate
+}
+
+// containerAppsSubnetWords says that subnet in a plan: what it is for, its
+// range, and, when the plan holds nothing else, that nothing else changes,
+// which is the plan of a target made before its network had the subnet.
+func containerAppsSubnetWords(c tfrun.ResourceChange, alone bool) string {
+	name := cmp.Or(infraPlanName(c), infraContainerAppsSubnetName)
+	prefix := infraContainerAppsSubnet
+	if list, _ := c.After["address_prefixes"].([]any); len(list) == 1 {
+		if s, ok := list[0].(string); ok && s != "" {
+			prefix = s
+		}
+	}
+	line := fmt.Sprintf("create subnet %s (%s), the one Azure Container Apps uses: a stack of this target that runs there gets its environment in it", name, prefix)
+	if alone {
+		line += "; nothing else changes"
+	}
+	return line
 }
 
 // infraClusterTypes is each cloud's cluster resource in a Terraform plan.
@@ -387,6 +427,10 @@ func infraPlanWords(changes []tfrun.ResourceChange) []string {
 			for _, c := range group {
 				if len(group) > 3 {
 					break
+				}
+				if addsContainerAppsSubnet(c) {
+					lines = append(lines, containerAppsSubnetWords(c, len(changes) == 1))
+					continue
 				}
 				line := verb + " " + noun
 				if name := infraPlanName(c); name != "" {

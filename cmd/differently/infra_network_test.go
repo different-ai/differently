@@ -465,6 +465,12 @@ func TestInfraAddOnlyCreatesTheClusterInAnExistingNetwork(t *testing.T) {
 
 // Each requirement a cloud's documentation states, broken one at a time:
 // the target is refused, with the fix, and nothing is created.
+// withAppsSubnet names a Container Apps subnet in the Azure target's
+// existing network.
+func withAppsSubnet(body string) string {
+	return strings.Replace(body, "      endpointSubnet: private-endpoints\n      podCIDR", "      endpointSubnet: private-endpoints\n      containerAppsSubnet: apps\n      podCIDR", 1)
+}
+
 func TestInfraRefusesANetworkThatIsNotReady(t *testing.T) {
 	subnet := func(n *fakeNetworks, id string) map[string]any {
 		return n.subnets[slices.IndexFunc(n.subnets, func(s map[string]any) bool { return s["SubnetId"] == id })]
@@ -561,6 +567,17 @@ func TestInfraRefusesANetworkThatIsNotReady(t *testing.T) {
 		}, nil, "The cluster's podCIDR 100.64.0.0/16 overlaps 100.64.0.0/10 (virtual network corp-eastus). Set network.podCIDR to a range outside the network and anything peered with it, such as 192.168.0.0/16."},
 		{"services overlap a peering", "azure", nil, func(b string) string { return strings.Replace(b, "100.65.0.0/16", "10.100.0.0/16", 1) },
 			"The cluster's serviceCIDR 10.100.0.0/16 overlaps 10.100.0.0/16 (peering hub). Set network.serviceCIDR to a range outside the network and anything peered with it, such as 100.65.0.0/16."},
+		// A target with a cluster may name the subnet its stacks on
+		// Container Apps run in: it is checked as on a target without one.
+		{"no container apps subnet", "azure", nil, withAppsSubnet,
+			"Virtual network corp-eastus has no subnet apps (it has aks-nodes, private-endpoints). Check network.containerAppsSubnet."},
+		{"container apps subnet not delegated", "azure", func(n *fakeNetworks) {
+			n.vnet["subnets"] = append(n.vnet["subnets"].([]map[string]any), map[string]any{"name": "apps", "addressPrefix": "10.1.4.0/23"})
+		}, withAppsSubnet, "Subnet apps is not delegated, and a Container Apps environment needs its subnet delegated to Microsoft.App/environments alone. Its owner delegates it: az network vnet subnet update --resource-group network --vnet-name corp-eastus --name apps"},
+		{"container apps subnet too small", "azure", func(n *fakeNetworks) {
+			n.vnet["subnets"] = append(n.vnet["subnets"].([]map[string]any), map[string]any{"name": "apps", "addressPrefix": "10.1.4.0/28",
+				"delegations": []map[string]string{{"serviceName": "Microsoft.App/environments"}}})
+		}, withAppsSubnet, "Subnet apps (10.1.4.0/28) is smaller than the /27 a Container Apps environment with workload profiles needs"},
 	}
 	for _, c := range cases {
 		t.Run(c.target+"/"+c.name, func(t *testing.T) {

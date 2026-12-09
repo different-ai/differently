@@ -116,7 +116,7 @@ What each cloud gets:
 | --- | --- | --- | --- |
 | Cluster | GKE Standard, regular release channel, Dataplane V2 (NetworkPolicy), Workload Identity | AKS, Azure CNI overlay with Cilium (NetworkPolicy), no SSH key | EKS at its default Kubernetes version, VPC CNI with network policy, EKS Pod Identity |
 | Network | A network and subnetwork of its own, or [an existing one](#an-existing-network), Shared VPC included | A virtual network of its own, or [an existing one](#an-existing-network) in any resource group | A VPC of its own across two zones with one NAT gateway, or [an existing one](#an-existing-network) |
-| Before creating | Turns on the Kubernetes Engine, Compute Engine, IAM and Cloud Resource Manager APIs | Registers the `Microsoft.ContainerService`, `Network`, `Compute`, `ManagedIdentity` and `Storage` resource providers; creates the resource group only if it does not exist | Checks with `aws sts get-caller-identity` that the CLI is signed in to the target's account |
+| Before creating | Turns on the Kubernetes Engine, Compute Engine, IAM and Cloud Resource Manager APIs | Registers the `Microsoft.ContainerService`, `Network`, `Compute`, `ManagedIdentity`, `Storage` and `App` resource providers; creates the resource group only if it does not exist | Checks with `aws sts get-caller-identity` that the CLI is signed in to the target's account |
 | Ownership | GKE resource labels | Tags on the cluster, its network and identity, and on the resource group when apply creates it | Tags on the cluster, node group and network the configuration creates |
 | kubectl context | `gke_PROJECT_LOCATION_NAME` | `CLUSTER-TARGET`, such as `differently-azure` | `CLUSTER-TARGET`, such as `differently-aws` |
 | Node count | per zone: a regional cluster has `count` nodes in each of its zones | total | total, in one managed node group |
@@ -349,7 +349,13 @@ prod (aws 123456789012): no cluster
 
 The configuration keeps the cluster's state key and the same resource
 addresses, so a cluster added later, when a stack needs one, joins this
-network unchanged.
+network unchanged. It works the other way too: on Azure a target with a
+cluster has the same `container-apps` subnet in its own network, so a
+stack there with `runsOn: container-apps` has a subnet for its
+environment. In an existing network that subnet is the one
+`network.containerAppsSubnet` names, with a cluster as without; a target
+with a cluster may leave it out, and a stack that then asks for Container
+Apps is refused with the field's name.
 
 **A cluster is never removed as a side effect.** Whether a target has one
 is the cloud's answer to one read-only call (`aws eks describe-cluster`,
@@ -626,9 +632,13 @@ differently cloud apply --yes            # connects kubectl, installs OpenSandbo
   of a new state is tried again for up to four minutes.
 - **Resource providers on Azure.** Before the first plan with `--yes`, apply
   registers `Microsoft.ContainerService`, `Microsoft.Network`,
-  `Microsoft.Compute`, `Microsoft.ManagedIdentity` and `Microsoft.Storage`
-  with `az provider register --wait`; diff lists that step. The generated
-  provider block registers none itself.
+  `Microsoft.Compute`, `Microsoft.ManagedIdentity`, `Microsoft.Storage`
+  and `Microsoft.App` with `az provider register --wait`; diff lists that
+  step. `Microsoft.App` is for the `container-apps` subnet, which is
+  delegated to it. A cluster made before its network had that subnet gains
+  it at the next apply: diff says so, with the one registration, and
+  nothing else changes. The generated provider block registers none
+  itself.
 - **Apply runs the plan it showed.** With `--yes`, apply plans, prints the
   plan in plain words, and applies that saved plan; the tool refuses it if
   the state changed in between. An interrupt lets the tool finish and write
@@ -850,8 +860,9 @@ labels, and `--compare` reports drift against a saved copy.
   earlier release's ARM template or Infrastructure Manager deployment) into
   the state: apply refuses it as made elsewhere.
 - On a [target without a cluster](#a-target-without-a-cluster): an Azure
-  target that keeps a cluster gets no Container Apps subnet for a stack
-  that names `runsOn: container-apps`. The checks cannot see whether an existing
+  cluster made with `apply --add-only` gets no Container Apps subnet for a
+  stack that names `runsOn: container-apps`, because apply does not manage
+  its network; the stack runs on the cluster. The checks cannot see whether an existing
   listener's certificate covers the stacks' names, whether an existing
   environment has room for more apps, or whether a Google Cloud subnetwork
   has addresses free for Cloud Run's instances.

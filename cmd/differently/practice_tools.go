@@ -1541,8 +1541,10 @@ func practiceOutputs(c *practiceCluster) string {
 	case "azure":
 		out["cluster"] = value(map[string]string{"name": c.Name, "id": "/subscriptions/" + c.Account + "/practice/" + c.Name, "resource_group": c.Group,
 			"oidc_issuer_url": "https://oidc.practice.example/" + c.Name})
+		// A target with a cluster has the Container Apps subnet in its own
+		// network, as renderAKS outputs it.
 		out["network"] = value(map[string]any{"network_id": "/practice/network", "nodes_subnet_id": "/practice/nodes", "private_endpoint_subnet_id": "/practice/private-endpoints",
-			"private_dns_zones": map[string]string{}})
+			"container_apps_subnet_id": "/practice/container-apps", "private_dns_zones": map[string]string{}})
 	default:
 		out["cluster"] = value(map[string]string{"name": c.Name, "arn": "arn:aws:eks:" + c.Location + ":" + c.Account + ":cluster/" + c.Name,
 			"endpoint": "https://" + c.Endpoint, "oidc_provider_arn": "arn:aws:iam::" + c.Account + ":oidc-provider/practice"})
