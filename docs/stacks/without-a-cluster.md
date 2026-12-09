@@ -84,23 +84,24 @@ A stack runs with no cluster when all of this holds
 
 - the target has no Kubernetes cluster, and the installation does not run
   OpenSandbox (`runtime.opensandbox`), which needs one;
-- it has no `egress`: outbound rules are a NetworkPolicy, which only a
-  cluster keeps;
+- it has no `egress`, because outbound rules are a NetworkPolicy, which only
+  a cluster keeps;
 - its chart can run on the target's container service.
 
 Otherwise the stack runs on a cluster, and `differently cloud apply` plans
 one for the target. `diff` says which rule chose. To choose yourself, write
 `runsOn: ecs`, `cloud-run`, `container-apps` or `cluster` in the stack.
 
-One thing is refused, never given a cluster: `updates.auto` with the
-default `updates.runner: cluster`, which is an updater that runs in a
+One thing is refused and never given a cluster. It is `updates.auto` with
+the default `updates.runner: cluster`, which is an updater that runs in a
 cluster. The refusal names the two ways on, `updates.runner: external` or
 `runsOn: cluster` ([a new version](#after-the-first-deploy)).
 
 The `small` and `production` profiles give each database, cache and bucket
 the chart needs as the cloud's own managed service
 ([needs](deploy.md#needs)). So does `evaluation` here, at each service's
-smallest size: a container service runs no database beside the application.
+smallest size, because a container service runs no database beside the
+application.
 To use one you already run, give its connection as a reference:
 `needs: {database: {existing: env:NOTES_DATABASE_URL}}`.
 
@@ -213,7 +214,7 @@ OpenTofu or Terraform would create in the project:
 ```
 
 **DNS.** Create the A record. Google issues the certificate once it points
-at the load balancer; `apply` does not wait for it.
+at the load balancer, and `apply` does not wait for it.
 
 **You need** rights to create Cloud Run services and jobs, the load
 balancer, Secret Manager secrets and service accounts in the project, and
@@ -270,36 +271,36 @@ and prints the records Azure checks before it issues a certificate:
   host notes.acme.com: make DNS records CNAME notes.acme.com → notes-web.<environment>.westeurope.azurecontainerapps.io and TXT asuid.notes.acme.com → <verification ID>, then apply again to add the host and its managed certificate
 ```
 
-**DNS.** Create both records, then run `differently apply` again: it adds
+**DNS.** Create both records, then run `differently apply` again. It adds
 the host with a managed certificate.
 
 **You need** Owner on the resource group, or Contributor with Role Based
 Access Control Administrator, and Key Vault Secrets Officer on it, which
-Owner alone does not give: `apply` writes the stack's secrets to its vault.
+Owner alone does not give. `apply` writes the stack's secrets to its vault.
 [On Azure Container Apps](deploy.md#on-azure-container-apps) has every
 step and what goes where.
 
 ## After the first deploy
 
 - **A new version.** Change `version` and run `differently diff`, then
-  `differently apply`. The migration runs first; if it fails, the old
+  `differently apply`. The migration runs first. If it fails, the old
   version keeps serving. A change that stops the application for a while is
   shown on a `downtime:` line and applied only when you accept it
   ([downtime](deploy.md#downtime)).
 - **New versions without editing the file.** Write a
   [range](updates.md#choose-a-range) such as `^1.4.0`. The first `apply`
-  installs the newest version the range allows and later ones keep it;
+  installs the newest version the range allows and later ones keep it.
   `differently update` moves the stack to the newest one, through the same
   steps, then watches it and goes back when that is safe. To have a
   schedule of yours do it, set `updates.auto: true` with
-  `updates.runner: external` and run `differently update --due` there: it
+  `updates.runner: external` and run `differently update --due` there. It
   acts inside the stack's window and only from the chart's signed feed
   ([on a machine of yours](updates.md#on-a-machine-of-yours)).
 - **Is it healthy?** `differently status` prints each stack's health and
   exits with an error when one is not. It reads what the target's health
   job wrote, every 15 minutes, to the target's state bucket. For a stack
   with a range whose chart has a signed feed, the job also says when an
-  update is ready; it takes none
+  update is ready. It takes none
   ([the health job](platforms.md#the-health-job)).
 - **See the steps before they run.** `differently render notes --out DIR`
   writes what `apply` would do as a folder, with no secret value
@@ -326,7 +327,7 @@ step and what goes where.
   show ([what was checked](platforms.md#status)).
 - **A chart must translate.** A StatefulSet, a DaemonSet, a custom
   resource and the other objects only Kubernetes has keep a chart on a
-  cluster; `chart check` names each one. Each container service also
+  cluster, and `chart check` names each one. Each container service also
   refuses a few things of its own, such as init containers on Cloud Run and
   exec probes on Container Apps
   ([the list](platforms.md#what-each-container-service-does-not-take)).
@@ -341,5 +342,5 @@ step and what goes where.
   nothing ([what is not built](deploy.md#what-is-not-built)).
 - **DNS is yours.** Differently prints the records and creates none.
 - **Sandboxes.** An application that starts sandboxes gets them from the
-  installation's pools; OpenSandbox, the private runtime, needs a cluster
+  installation's pools. OpenSandbox, the private runtime, needs a cluster
   ([sandboxes](platforms.md#sandboxes)).

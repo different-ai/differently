@@ -15,11 +15,11 @@ const shifts = [
   },
   {
     k: 'Sandboxes multiply',
-    body: 'Your own cluster, Daytona, Freestyle, E2B, the clouds’ own sandbox services. Each has its own API, its own regions, its own terms and its own outages.',
+    body: 'A sandbox can run on your own cluster, on Daytona, Freestyle or E2B, or on a cloud\'s own sandbox service. Each has its own API, its own regions, its own terms and its own outages.',
   },
   {
     k: 'Rules arrive',
-    body: 'Europe now asks where data is processed, who can be compelled to hand it over, what was logged and how you would leave a supplier. The answers live in whatever decides where sandboxes run.',
+    body: 'Europe now asks where data is processed, who can be compelled to hand it over, what was logged and how you would leave a supplier. The answers are in whatever decides where sandboxes run.',
   },
 ];
 
@@ -42,21 +42,21 @@ const reasons = [
   {
     k: '02',
     title: 'Run it where your obligations are',
-    body: 'On a laptop, a VM in Frankfurt, your own Kubernetes cluster or an air-gapped network. Differently has no telemetry, update checks or phone-home code.',
+    body: 'Run it on a laptop, a VM in Frankfurt, your own Kubernetes cluster or an air-gapped network. Differently has no telemetry, update checks or phone-home code.',
     href: '/docs/deploy/air-gapped/',
     cta: 'Air-gapped install',
   },
   {
     k: '03',
     title: 'Hold your own keys and logs',
-    body: 'Provider credentials are references or values sealed in your store, and the API never returns them. The hash-chained audit log sits in your database, not in a vendor’s.',
+    body: 'Provider credentials are references or values sealed in your store, and the API never returns them. The hash-chained audit log is in your database, not in a vendor\'s.',
     href: '/docs/security/trust-model/',
     cta: 'Trust model',
   },
   {
     k: '04',
     title: 'Nobody changes the rules under you',
-    body: 'Policy fails closed. An external provider gets no work until your global policy allows it. A vendor’s price change, acquisition or new terms cannot move your workloads.',
+    body: 'Policy fails closed. An external provider gets no work until your global policy allows it. A vendor\'s price change, acquisition or new terms cannot move your workloads.',
     href: '/docs/guides/hybrid-overflow/',
     cta: 'Policy-gated overflow',
   },
@@ -89,31 +89,31 @@ const laws = [
     law: 'EU AI Act',
     when: 'High-risk duties from 2 Dec 2027',
     asks: 'High-risk systems must log events automatically (Art. 12), and deployers must keep those logs for at least six months (Art. 26). Transparency duties have applied since 2 August 2026.',
-    gives: 'Every sandbox create, exec, file read and write, port link and admin change lands in a tamper-evident audit chain in your store, beside the recorded reason each sandbox ran where it did.',
+    gives: 'Every sandbox create, exec, file read and write, port link and admin change goes into a tamper-evident audit chain in your store, beside the recorded reason each sandbox ran where it did.',
   },
   {
     law: 'DORA',
     when: 'Since 17 Jan 2025',
     asks: 'Financial entities must manage ICT third-party risk, keep exit strategies for critical providers and watch concentration on any one of them.',
-    gives: 'Several providers behind one API. Drain a pool and new work goes elsewhere policy allows. On 1 December 2026 a portable workspace moved from Azure to Google Cloud and back on real pools.',
+    gives: 'Several providers are behind one API. Drain a pool and new work goes elsewhere policy allows. On 1 December 2026 a portable workspace moved from Azure to Google Cloud and back on real pools.',
   },
   {
     law: 'NIS2',
     when: 'National laws since Oct 2024',
     asks: 'Essential and important entities must manage supply-chain security and know which suppliers touch their systems.',
-    gives: 'Source you can review, signed releases with an SBOM, and one trust report of every external endpoint, credential reference and external placement.',
+    gives: 'You can review the source. Releases are signed and have an SBOM, and one trust report lists every external endpoint, credential reference and external placement.',
   },
   {
     law: 'Data Act',
     when: 'Since 12 Sep 2025',
     asks: 'Cloud customers must be able to switch providers, and switching charges end on 12 January 2027.',
-    gives: 'The law makes switching cheaper; an abstraction makes it practical. Switching is a policy change that new sandboxes follow, with no change to application code.',
+    gives: 'The law makes switching cheaper, and one API makes it practical. Switching is a policy change that new sandboxes follow, with no change to application code.',
   },
   {
     law: 'Cyber Resilience Act',
     when: 'Reporting from 11 Sep 2026',
     asks: 'Products with digital elements need vulnerability handling and an SBOM, with full application on 11 December 2027.',
-    gives: 'A component you can account for: an SBOM and signed artifacts with every release, and a published security policy for reporting vulnerabilities.',
+    gives: 'Every release has an SBOM and signed artifacts, and a published security policy says how to report a vulnerability.',
   },
 ];
 
@@ -140,16 +140,16 @@ const notRegulation = [
   ['Price leverage', 'Provider prices move. The cost of switching is your negotiating position, and one API keeps it low.'],
   ['Outages', 'When a provider is down, new sandboxes go to another pool policy permits, or wait for one.'],
   ['Different strengths', 'One provider takes memory snapshots, another forks fast. Work that needs a feature is placed where it exists.'],
-  ['Agent security', 'Private pools first, egress rules per sandbox, and API keys scoped to one project.'],
+  ['Agent security', 'Work goes to private pools first, each sandbox has its own egress rules, and an API key is scoped to one project.'],
   ['Idle cost', 'Idle sandboxes stop or pause, and a paused microVM gives its pool slot back.'],
   ['Not building it yourself', 'Quotas, fair queueing, leader election, reconciliation and audit are the parts every in-house version needs. They exist here and are tested.'],
 ];
 
 const stops = [
   'Differently is not a sandbox runtime. Isolation comes from OpenSandbox or the provider you place work on.',
-  'A running sandbox never moves between providers. A portable workspace’s files can; memory and live processes cannot.',
-  'A pool’s region and attestations are what the operator records. Differently enforces them; it does not verify a provider’s own claims.',
-  `It is pre-release: ${version} is a release candidate. The project status lists what has run on real infrastructure.`,
+  'A running sandbox never moves between providers. A portable workspace\'s files can. Memory and live processes cannot.',
+  'A pool\'s region and attestations are what the operator records. Differently enforces them. It does not verify a provider\'s own claims.',
+  `Differently is pre-release. ${version} is a release candidate. The project status lists what has run on real infrastructure.`,
 ];
 
 ---
@@ -159,7 +159,7 @@ const stops = [
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Why an open-source control plane for sandboxes · Differently</title>
+    <title>Differently: why an open-source control plane for sandboxes</title>
     <meta name="description" content="Sandboxes are where AI agents act. The case for an open-source, self-hosted control plane that decides where they run, with GDPR, the EU AI Act, DORA, NIS2, the Data Act and the Cyber Resilience Act in mind." />
     <link rel="icon" href={`${base}/favicon.svg`} type="image/svg+xml" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -236,7 +236,7 @@ const stops = [
               <span class="k">{f.k}</span>
               <h3>{f.title}</h3>
               <p>{f.body}</p>
-              <a href={`${base}${f.href}`}>{f.cta} →</a>
+              <a href={`${base}${f.href}`}>{f.cta}</a>
             </article>
           ))}
         </div>
@@ -244,7 +244,7 @@ const stops = [
 
       <section class="wrap" id="europe">
         <div class="section-head">
-          <p class="eyebrow">Regulation · Europe</p>
+          <p class="eyebrow">Regulation in Europe</p>
           <h2>Six European laws ask questions only a control plane can answer.</h2>
           <p>
             If you operate in the EU, or sell to someone who does, these laws ask where work runs, what was recorded
@@ -265,7 +265,7 @@ const stops = [
             </tbody>
           </table>
         </div>
-        <p class="warn"><strong>Not legal advice.</strong> Differently enforces where work may run and records what happened. That is evidence for your compliance work; it does not make a system compliant on its own. Dates are as published in the EU’s official texts, with the AI Act’s high-risk dates as amended by Regulation (EU) 2026/1744.</p>
+        <p class="warn"><strong>Not legal advice.</strong> Differently enforces where work may run and records what happened. That is evidence for your compliance work. It does not make a system compliant on its own. Dates are as published in the EU's official texts, with the AI Act's high-risk dates as amended by Regulation (EU) 2026/1744.</p>
         <div class="policy-sample">
           <p class="eyebrow">What it looks like</p>
           <pre><code>{`policy:                        # every organization and project inherits it
@@ -275,7 +275,7 @@ classifications:
   - name: personal-data
     external: never            # only pools you run yourself
     requiredAttestations: [gdpr-dpa]`}</code></pre>
-          <p class="note">From the server config. Every sandbox goes to a pool whose region is <code>eu</code>, and one created with the <code>personal-data</code> classification also needs a private pool you recorded a data processing agreement for. If none qualifies, the sandbox is refused and the reason recorded. <a href={`${base}/docs/scheduling/placement-policy/`}>Placement policy →</a></p>
+          <p class="note">From the server config. Every sandbox goes to a pool whose region is <code>eu</code>, and one created with the <code>personal-data</code> classification also needs a private pool you recorded a data processing agreement for. If none qualifies, the sandbox is refused and the reason recorded. See the <a href={`${base}/docs/scheduling/placement-policy/`}>placement policy</a>.</p>
         </div>
       </section>
 
@@ -296,7 +296,7 @@ classifications:
 
       <section class="stack wrap" id="other">
         <div class="section-head">
-          <p class="eyebrow">Not only regulation</p>
+          <p class="eyebrow">Beyond regulation</p>
           <h2>Reasons that would hold without a single law</h2>
         </div>
         <div class="split one">
@@ -331,8 +331,8 @@ classifications:
     </main>
 
     <footer class="wrap">
-      <span>Differently · Apache-2.0 · by <a href="https://github.com/different-ai">OpenWork</a> · backed by <a href={yc}>Y Combinator</a></span>
-      <span><a href={`${repo}/releases`}>Releases</a> · <a href={`${repo}/blob/pre-release/SECURITY.md`}>Security policy</a></span>
+      <span>Differently, Apache-2.0, by <a href="https://github.com/different-ai">OpenWork</a>, backed by <a href={yc}>Y Combinator</a></span>
+      <span><a href={`${repo}/releases`}>Releases</a> and the <a href={`${repo}/blob/pre-release/SECURITY.md`}>security policy</a></span>
     </footer>
 
     <script>

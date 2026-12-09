@@ -19,7 +19,7 @@ else I can do with it.
 
 The agent installs the CLI and server, then opens the management console on
 your machine. You can explore the console before connecting an installation.
-After finishing or skipping the tour, open **Sandboxes → Create sandbox** to choose a pool, review placement
+After finishing or skipping the tour, open **Create sandbox** under **Sandboxes** to choose a pool, review placement
 and launch your first sandbox. Browse demos to see what that installation can run. You can also
 inspect cloud resources, preview cluster Terraform and configure application
 stacks. Discovery uses your existing cloud sign-ins and only reads.
@@ -34,13 +34,13 @@ terminal. For a visual walkthrough, ask it to open the local console with
 `differently console`. It opens in a window of its own, or in your browser, and shows your sandboxes, execution pools and installation. The [quickstart](quickstart.md) covers the local example.
 
 For help with a screen already open, give a WebMCP-capable browser agent access
-to that tab and ask “What does this screen show?” On Summary or Usage it can
+to that tab and ask "What does this screen show?" On Summary or Usage it can
 also explain the current readings. See [Browser assistance](../../console/README.md#browser-assistance).
 
 ## If you are an agent
 
 Do the one task below that matches what you were asked. Run the commands as
-written. Every step has a check: if a check fails, stop and report the
+written. Every step has a check. If a check fails, stop and report the
 command and its output instead of guessing a fix.
 
 Rules that always apply:
@@ -66,7 +66,7 @@ Rules that always apply:
 
 ### Task A: install Differently and open the management console
 
-Nothing to ask first. Works on macOS and Linux (on Windows, use WSL).
+There is nothing to ask first. This works on macOS and Linux, and on Windows through WSL.
 
 1. If `differently --version` and `differently-server version` already work,
    continue to step 2. If Homebrew is available, run
@@ -85,14 +85,14 @@ Nothing to ask first. Works on macOS and Linux (on Windows, use WSL).
    verifies it against the release's `checksums.txt`, and writes two files
    into `~/.local/bin`. It does not use `sudo`. If you may not pipe a script
    into a shell, read it first at the same address, or build from source
-   instead (needs Go 1.26 or newer): `git clone
+   instead, with Go 1.26 or newer: `git clone
    https://github.com/different-ai/differently && cd differently && make
    build`, then use `./bin/differently` and `./bin/differently-server`.
 
 2. On the person's machine, run the following command in a terminal session
    that will stay open. It picks a free loopback port and opens the onboarding tour
-   in a window of its own (a browser tab when no Chromium-family browser is
-   installed), including when the CLI already has a setup file.
+   in a window of its own, or in a browser tab when no Chromium-family browser
+   is installed. It opens the tour even when the CLI already has a setup file.
 
    ```bash
    differently console --start --port 0
@@ -106,10 +106,12 @@ Nothing to ask first. Works on macOS and Linux (on Windows, use WSL).
    open. A session on a remote agent's machine cannot open the person's local
    browser.
 
-3. For a first sandbox, open **Sandboxes → Create sandbox** and point out the selected
-   pool and resource limits before launch. **Help → Try a sandbox** shows runnable
-   examples for this installation. **Infrastructure → This machine** uses local
-   CLI sessions for a read-only inventory. Open **Settings → Installation** for cluster Terraform or **Set up providers** for Helm configuration.
+3. For a first sandbox, open **Create sandbox** under **Sandboxes** and point out the
+   selected pool and resource limits before launch. **Try a sandbox** under **Help**
+   shows runnable examples for this installation. **This machine** under
+   **Infrastructure** uses local CLI sessions for a read-only inventory. Open
+   **Installation** under **Settings** for cluster Terraform or **Set up providers**
+   for Helm configuration.
    Offer application stacks when the person wants to deploy a whole application.
 
 #### Optional: run a first sandbox locally
@@ -164,14 +166,14 @@ walkthrough](openwork.md#deploy-den-with-the-product-cli) uses a web service,
 an API, a MySQL database and a migration on an existing cluster. Say plainly
 that the container services are tested against fakes of each cloud's tools
 and have not run in a real cloud account, and that `differently cloud apply`
-and `differently apply` create billable resources: show the plan and confirm
+and `differently apply` create billable resources. Show the plan and confirm
 first.
 
 1. Use **Create or open a setup file** or `differently open PATH` for an
    existing installation. For a new file, use `differently init PATH
    --no-discover` to start offline, or offer read-only discovery to suggest
    targets from the person's cloud CLI sessions.
-2. Under **Applications in this setup file** on that page, or on a project’s
+2. Under **Applications in this setup file** on that page, or on a project's
    **Configuration** tab, choose the chart, version and target. Review the services
    the chart declares and how their database, cache, storage and secrets
    will be supplied. In the terminal, `differently chart check PATH` checks
@@ -187,7 +189,7 @@ first.
 Ask first: which language, and whether a Differently server already exists
 (its URL and a key) or the optional local dev server from Task A is enough.
 
-Against a local dev server the CLI and the SDKs need no configuration: on
+Against a local dev server the CLI and the SDKs need no configuration. On
 this machine they read the dev token from `~/.differently/dev/token` and use
 project `prj_default`. Against any other server, set `DIFFERENTLY_URL` and
 `DIFFERENTLY_API_KEY`, and `DIFFERENTLY_PROJECT` when the key is not limited
@@ -224,8 +226,8 @@ with Differently().sandboxes.create() as sandbox:
     print(sandbox.exec("uname -sm").stdout)
 ```
 
-Go: `go get github.com/different-ai/differently/pkg/client`, then see the
-[Go SDK page](../../pkg/client).
+Go. Run `go get github.com/different-ai/differently/pkg/client`, then see
+the [Go SDK page](../../pkg/client).
 
 Plain HTTP, for any other language. Every call sends
 `Authorization: Bearer <key>`. A key that is not limited to one project,
@@ -289,20 +291,21 @@ whether they need a shared browser domain. Use an existing approved
 installation or plan when one is available.
 
 Do not improvise this from the dev-mode steps. A real installation needs a
-sandbox runtime (an OpenSandbox server by default) and somewhere to keep its
-records (files on a volume for one server, Postgres for several replicas),
-and dev mode is refused by the Helm chart. Follow one guide from start to finish:
+sandbox runtime, which is an OpenSandbox server by default. It also needs
+somewhere to keep its records, which is files on a volume for one server and
+Postgres for several replicas. The Helm chart refuses dev mode. Follow one
+guide from start to finish:
 
-- [One Docker host](../deploy/docker.md): OpenSandbox and Differently
-  from published images and no database to run, with one downloaded file and
-  `docker compose up`. The quickest real stack, for one machine and code
-  the person trusts: sandboxes are containers. The guide lists the tested
-  Docker environments and release versions.
-- [One Linux VM on any cloud](../deploy/single-vm.md): k3s, OpenSandbox and
-  Differently on a single machine. Run end to end on Azure; the same steps
-  on other clouds have not been run.
-- [Kubernetes (existing cluster)](../deploy/kubernetes.md): the Helm chart
-  next to an OpenSandbox server.
+- [One Docker host](../deploy/docker.md) runs OpenSandbox and Differently
+  from published images, with no database to run, from one downloaded file
+  and `docker compose up`. It is the quickest real stack, for one machine
+  and code the person trusts, because sandboxes are containers. The guide
+  lists the tested Docker environments and release versions.
+- [One Linux VM on any cloud](../deploy/single-vm.md) runs k3s, OpenSandbox
+  and Differently on a single machine. It has run end to end on Azure. The
+  same steps on other clouds have not been run.
+- [Kubernetes (existing cluster)](../deploy/kubernetes.md) installs the Helm
+  chart next to an OpenSandbox server.
 - [Prerequisites](../deploy/prerequisites.md) and the
   [deployment overview](../deploy/README.md), which says what is tested,
   documented or unverified.
@@ -311,8 +314,8 @@ Keep the [installation in version control](installation.md) as one setup file:
 `differently init DIR --no-discover --target NAME=CLOUD:ACCOUNT:LOCATION`
 writes `differently.yaml` version 2 (installation, cluster, targets, empty
 pools and templates) without prompting or touching a cloud, and refuses to overwrite it
-without `--force`; `differently open PATH` checks an existing one. Commands
-run below it use it; `-f` names a file for one command. Generated output goes to
+without `--force`. `differently open PATH` checks an existing one. Commands
+run below it use it, and `-f` names a file for one command. Generated output goes to
 `~/.differently/cache`, never into the repository.
 
 Run `differently --version` and check the relevant command's help before a deployment.
@@ -343,11 +346,11 @@ confirm before `differently cloud apply --yes`, which creates billable
 clusters. Diff, and apply without `--yes`, show the plan in plain words.
 Apply deploys each target's generated Terraform
 files with the installed `tofu` or `terraform`, so a cluster that differs from the file
-is changed to match; `--add-only` only adds and reports drift instead.
+is changed to match. `--add-only` only adds and reports drift instead.
 See [Keep the clusters in a file](infrastructure-file.md). When the person
 has no cloud CLI or no rights to create a cluster and the target is on
 Azure, run `differently cloud bootstrap --target NAME -o json` and give them
-its `link`, `setup` and `steps`: someone who may assign roles approves it in
+its `link`, `setup` and `steps`. Someone who may assign roles approves it in
 the Azure portal, and Azure runs `cloud apply` for the target
 ([install from a browser](infrastructure-file.md#install-a-target-from-a-browser)).
 
@@ -416,8 +419,8 @@ browser.
 
 ### Task E: change Differently itself
 
-Read [`AGENTS.md`](../../AGENTS.md) in the repository: where to branch, what
-to run before pushing, and where each part of the code lives.
+Read [`AGENTS.md`](../../AGENTS.md) in the repository. It says where to
+branch, what to run before pushing, and where each part of the code lives.
 
 ## Facts for quick lookup
 
@@ -425,7 +428,7 @@ to run before pushing, and where each part of the code lives.
 |---|---|
 | Install | `curl -fsSL https://different-ai.github.io/differently/install.sh \| sh` (macOS, Linux; amd64, arm64) |
 | Programs | `differently` (CLI) and `differently-server` |
-| Local server | Started by `differently run` and `differently console` when no server is configured (v0.1.0-rc.4 and later), or `differently-server --dev`; API at `http://localhost:8080` |
+| Local server | Started by `differently run` and `differently console` when no server is configured (v0.1.0-rc.4 and later), or `differently-server --dev`. The API is at `http://localhost:8080` |
 | Health check | `GET /healthz` (no key needed) |
 | Dev token | `~/.differently/dev/token`, an operator key, valid on this machine's server only |
 | Dev organization and project | `org_default`, `prj_default` |
@@ -437,10 +440,10 @@ to run before pushing, and where each part of the code lives.
 | What each pool boots for a template | `differently templates` |
 | Give a baseline one name on a running server (operator key) | `differently admin template set NAME --image POOL=IMAGE` |
 | Portability | native sandbox resume and snapshot restore stay on their pool. Portable workspaces can restore a configured directory on an eligible pool |
-| State in dev mode | in memory; gone when the server stops |
-| License and telemetry | Apache-2.0; none |
+| State in dev mode | In memory, and gone when the server stops |
+| License and telemetry | Apache-2.0, and no telemetry |
 | Source | <https://github.com/different-ai/differently> |
 
 If something on this page does not match what the software does, the
-software is right: report the difference to the person and, if they agree,
+software is right. Report the difference to the person and, if they agree,
 [open an issue](https://github.com/different-ai/differently/issues).

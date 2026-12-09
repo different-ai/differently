@@ -1,9 +1,9 @@
 # Differently documentation
 
 New here? Read [Differently explained](explainer.md) for what it is in plain
-words, then run it with the [quickstart](guides/quickstart.md): three
-commands, no account or cluster. Working through a coding agent? Point it
-at [Use Differently with a coding agent](guides/agents.md).
+words, then run it with the [quickstart](guides/quickstart.md), which is
+three commands and needs no account or cluster. Working through a coding
+agent? Point it at [Use Differently with a coding agent](guides/agents.md).
 
 ## Use it
 
@@ -12,21 +12,21 @@ at [Use Differently with a coding agent](guides/agents.md).
 | [Differently explained](explainer.md) | What it is, the five words to know, what you need to start and what can wait |
 | [Vocabulary](vocabulary.md) | One word for each thing: what every term means, the familiar word it matches, and the words Differently does not use |
 | [Quickstart](guides/quickstart.md) | Install, a local server, the first sandbox, SDK snippets, the step up to a real backend |
-| [One baseline on every provider](guides/baselines.md) | One template name for each provider's own image or snapshot; what stays on its pool (sandboxes, snapshots) and how to see what each provider has and can do |
+| [One baseline on every provider](guides/baselines.md) | One template name for each provider's own image or snapshot, what stays on its pool (sandboxes and snapshots) and how to see what each provider has and can do |
 | [Questions people ask](faq.md) | Short answers on snapshots, switching providers, outages, trust and readiness |
-| [Use Differently with a coding agent](guides/agents.md) | A prompt to paste, and step-by-step instructions written for the agent (also served as `/agents.txt`) |
-| [Organization onboarding](guides/organization-onboarding.md) | One installation per organization vs shared; orgs, projects, quotas, scoped keys, policies |
+| [Use Differently with a coding agent](guides/agents.md) | A prompt to paste, and step-by-step instructions written for the agent, also served as `/agents.txt` |
+| [Organization onboarding](guides/organization-onboarding.md) | One installation per organization or a shared one, and organizations, projects, quotas, scoped keys and policies |
 | [Hybrid overflow](guides/hybrid-overflow.md) | Authorizing Daytona or Freestyle as policy-gated external capacity |
-| [OpenWork on Differently](guides/openwork.md) | OpenWork's sandbox contract mapped onto Differently; Workbot computers routed across OpenSandbox, Daytona and Freestyle |
+| [OpenWork on Differently](guides/openwork.md) | OpenWork's sandbox contract mapped onto Differently, and Workbot computers routed across OpenSandbox, Daytona and Freestyle |
 | [Keys and providers](guides/keys-and-providers.md) | Storing provider keys in Differently, switching providers for new sandboxes, rotating provider and API keys, the bootstrap token, backing up the secrets key |
 | [Keep an installation in version control](guides/installation.md) | One `differently.yaml` as the source of an installation: `differently init`, `open` and `installation`, how commands find the file, and where generated output goes |
 | [Keep the setup in a file](guides/setup-file.md) | `differently diff` and `differently apply`: pools, policies, templates, organizations, projects and quotas in a file in your repository |
 | [Keep the clusters in a file](guides/infrastructure-file.md) | `differently cloud diff` and `differently cloud apply`: one cluster shape for Google Cloud, Azure and AWS targets in `differently.yaml`, deployed as each cloud's native files through the signed-in cloud CLIs |
-| [OpenSandbox pools](guides/opensandbox-pools.md) | The default private runtime: registering an OpenSandbox server you (or someone else) run |
+| [OpenSandbox pools](guides/opensandbox-pools.md) | The default private runtime, and how to register an OpenSandbox server that you or someone else runs |
 | [The local console](guides/local-console.md) | How `differently console` opens its own window, the session link, and the address of every screen |
-| [Admin console](../console/README.md) | The separate admin app: static files on any host, or on Node with Better Auth sign-in; CORS and reaching a private Differently |
+| [Admin console](../console/README.md) | The separate admin app, as static files on any host or on Node with Better Auth sign-in, with CORS and how to reach a private Differently |
 | [Provider catalog](providers/README.md) | Every backend Differently can place sandboxes on, with its tested status, capabilities and configuration, and how to add one |
-| [API reference](../api/openapi.yaml) | OpenAPI 3.1 contract (also served at `/openapi.yaml`) |
+| [API reference](../api/openapi.yaml) | The OpenAPI 3.1 contract, also served at `/openapi.yaml` |
 | SDKs | [TypeScript](../sdk/typescript/README.md), [Python](../sdk/python/README.md), [Go](../pkg/client/client.go) |
 
 ## Deploy and operate it
@@ -34,13 +34,13 @@ at [Use Differently with a coding agent](guides/agents.md).
 | Guide | For |
 |---|---|
 | [Deployment overview and support matrix](deploy/README.md) | Where to run it, and what is tested, documented or unverified |
-| [One Docker host](deploy/docker.md) | The real stack from published images: one downloaded Compose file, then a first sandbox in a container |
-| [One Linux VM on any cloud](deploy/single-vm.md) | The quickest team setup: k3s, OpenSandbox and Differently on Azure, AWS, Google Cloud or bare metal |
+| [One Docker host](deploy/docker.md) | The real stack from published images, with one downloaded Compose file and a first sandbox in a container |
+| [One Linux VM on any cloud](deploy/single-vm.md) | The quickest team setup, with k3s, OpenSandbox and Differently on Azure, AWS, Google Cloud or bare metal |
 | [Azure VMs serving OpenWork](deploy/azure-vms.md) | A verified two-VM install with Fast Sandbox microVMs, managed Postgres, a registry and Key Vault, and Freestyle and Daytona as external pools |
 | [Google Cloud VMs](deploy/gcp-vms.md) | The same two-VM layout on Compute Engine with Cloud SQL, Artifact Registry and Secret Manager (documented, not run) |
 | [Prerequisites](deploy/prerequisites.md) | Cluster, Postgres and an OpenSandbox server (or another backend) |
 | [Kubernetes (existing cluster)](deploy/kubernetes.md) | Helm install to first sandbox |
-| [AWS](deploy/aws.md) · [GCP](deploy/gcp.md) · [Azure](deploy/azure.md) · [Bare metal](deploy/bare-metal.md) | Environment-specific notes |
+| [AWS](deploy/aws.md), [Google Cloud](deploy/gcp.md), [Azure](deploy/azure.md) and [bare metal](deploy/bare-metal.md) | Environment-specific notes |
 | [Air-gapped](deploy/air-gapped.md) | Mirroring artifacts, no-egress operation |
 | [Day-2 operations](deploy/day-2.md) | Upgrades, migrations, backups, drains, uninstall |
 | [Hardening checklist](security/hardening-checklist.md) | Before production |
@@ -49,7 +49,7 @@ at [Use Differently with a coding agent](guides/agents.md).
 
 | Document | Contents |
 |---|---|
-| [Feature parity](feature-parity.md) | Differently vs Boat, Daytona, Freestyle, E2B, OpenSandbox; backend capability matrix |
+| [Feature parity](feature-parity.md) | Differently compared with Boat, Daytona, Freestyle, E2B and OpenSandbox, and the backend capability matrix |
 | [Competitive landscape](competitive-landscape.md) | Ownership models and where Differently fits |
 | [OpenSandbox spike](research/opensandbox-spike.md) | What OpenSandbox offers as a backend or foundation, observed and read |
 | [Fast Sandbox pause time](research/fast-sandbox-pause-time.md) | Where a desktop's pause spends its time, what cut it, and the upstream patches for the rest |
@@ -76,14 +76,14 @@ at [Use Differently with a coding agent](guides/agents.md).
 | [Capacity](scheduling/capacity.md) | Pool slots, paused sandboxes that give theirs back, the resume queue, preemption and lifecycle limits, with a model of real usage |
 | [Storage and lifecycle](storage-and-lifecycle.md) | Persistence, snapshots, fork, portability limits |
 | [Reliability and performance](reliability-and-performance.md) | SLOs, benchmarks to run, chaos tests |
-| [Sandbox acid test](acid-test.md) | One incremental test for every sandbox provider, to publish real numbers and file issues upstream; levels 0–2 run today |
-| [Acceptance scenarios](acceptance-scenarios.md) | Scenarios A–L and the tests that cover them |
+| [Sandbox acid test](acid-test.md) | One incremental test for every sandbox provider, to publish real numbers and file issues upstream. Levels 0 to 2 run today |
+| [Acceptance scenarios](acceptance-scenarios.md) | Scenarios A to L and the tests that cover them |
 | [End-to-end suite](../test/e2e/README.md) | The real stack against an OpenSandbox server, and where it was verified |
 
 ## Plan it
 
 | Document | Contents |
 |---|---|
-| [Roadmap](roadmap.md) | Phases 0–4 with current status |
+| [Roadmap](roadmap.md) | Phases 0 to 4 with current status |
 | [Backlog](backlog.md) | Epics and tasks with acceptance criteria |
 | [Proofs of concept](proof-of-concepts.md) | Risks and the experiments that retire them |
