@@ -153,18 +153,19 @@ target's `network` and `existing`
 
 ```text
   The certificate for notes.acme.com waits for this DNS record: _3f2a….notes.acme.com CNAME _9c1e….acm-validations.aws
-  Waiting for ACM to issue it (up to 40 minutes). A dns entry that names the stack makes the record: differently cloud dns diff, then apply, in another terminal
+  Point notes.acme.com at the load balancer acme-prod-notes-1234567890.us-east-1.elb.amazonaws.com too (a CNAME, or an alias record): it answers there once the certificate is issued
+  Waiting for ACM to issue it (up to 40 minutes). A dns entry that names the stack makes this record and the one to the load balancer in one review: differently cloud dns diff, then apply, in another terminal
   …
   Running the migration
   Moving notes to 1.4.2
   Reached at acme-prod-notes-1234567890.us-east-1.elb.amazonaws.com: point the DNS of notes.acme.com there (a CNAME, or an alias record; a dns entry that names the stack makes them)
 ```
 
-**DNS.** Create the validation record while `apply` waits, then the CNAME
-or alias record once it ends. With a DNS entry that names the stack,
-`differently cloud dns diff` and `apply` write the validation record, and
-the same two commands after `apply` ends write the record to the load
-balancer, a Route 53 alias at a zone's apex.
+**DNS.** Create both records while `apply` waits: the validation record
+and the CNAME or alias record to the load balancer, which `apply` makes
+before it waits, with no listener until the certificate is issued. With a
+DNS entry that names the stack, `differently cloud dns diff` and `apply`
+write both in one review, a Route 53 alias at a zone's apex.
 
 **You need** rights to create the VPC, ECS, load balancer, IAM role, ACM,
 Secrets Manager and CloudWatch Logs resources in the account.

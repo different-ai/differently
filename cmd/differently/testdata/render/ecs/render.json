@@ -15,11 +15,13 @@
     "terraform/ecs"
   ],
   "files": {
-    "steps.yaml": "1b34a90460f77e6246a1ac14c17f03cf8124124a188731f05f216d4df5e702a0",
+    "steps.yaml": "f428b3ea53bc1799784ddb6934ca1f6fddf23da006e5fd3156d46ce9336bd000",
     "terraform/ecs-base/backend.hcl": "5e20ab87003c4a2432dd31ee814424b31228806436f6ed146e5bed3a8c563ec4",
     "terraform/ecs-base/main.tf": "f0b588bc68ebe0078cf15e0617f9e7eda29065843fb6ae53abcae1660c18439d",
+    "terraform/ecs-load-balancer/backend.hcl": "58f6304ffcd9ef595e4eaa89f47f8b4c5987dad90e9eaac3b7500f6d423747ac",
+    "terraform/ecs-load-balancer/main.tf": "a03455745334c9bd7f9ad522b6a306ea43b3afdd5823488b5e71f9900e5d5c4a",
     "terraform/ecs/backend.hcl": "344cfb63405342ac7bb16d4a0da7869146b73d12b7d6c024c34f7e8cbde08783",
-    "terraform/ecs/main.tf": "577a62dd71eea06d5696cb3b42c4d713cf3653c6522195762ab7f665e911767a",
+    "terraform/ecs/main.tf": "c6047ff5ca94a2129888441ddcc8f4fcb26cf7ef419f2e5ef7155a13c6a58f55",
     "terraform/ecs/serving.auto.tfvars.json": "14a5c0292e3f377cf7a339c67d6ad1884e313e59821585252a391b47499ef783",
     "terraform/needs/backend.hcl": "9594b6f0a21f7a606ffd51d1ef9b9c2e9e47a553f6bf25531aa65d3cea0b8835",
     "terraform/needs/main.tf": "ce061b776e6bbc26ba63c12913b108dfe9414f43c372146262bfcb395b3f6cd9"

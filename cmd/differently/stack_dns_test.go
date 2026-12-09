@@ -114,9 +114,9 @@ func dnsCLI(t *testing.T, file string, args ...string) (dnsPlan, string, error) 
 	return p, text, err
 }
 
-// On ECS a DNS entry naming the stack writes ACM's validation record, then
-// the CNAME to the stack's load balancer, and at a zone's apex an alias to
-// it; before the load balancer exists it says why its record waits.
+// On ECS a DNS entry naming the stack writes ACM's validation record and
+// the CNAME to the stack's load balancer in one review, while apply waits
+// for the certificate, and at a zone's apex an alias to the load balancer.
 func TestECSDNSEntryWritesTheStacksRecords(t *testing.T) {
 	f := ecsSetup(t)
 	zones := newFakeRoute53(t, map[string]string{"Z1": "acme.com", "Z2": "notes.acme.com"})
@@ -125,11 +125,13 @@ func TestECSDNSEntryWritesTheStacksRecords(t *testing.T) {
 	file := setup(t, ecsNotesFile(notesChart(t), "")+dns)
 	mustCLI(t, "apply", "-f", file)
 
-	// The services' configuration is not applied yet: the certificate's
-	// record is known, the load balancer's is not.
+	// As apply is just after the certificate was requested: the load
+	// balancer and the services' configuration are not applied yet, and the
+	// certificate's record is known alone.
 	f.mu.Lock()
-	main := f.main[ecs.StateKey("notes")]
+	main, lb := f.main[ecs.StateKey("notes")], f.main[ecs.LoadBalancerKey("notes")]
 	delete(f.main, ecs.StateKey("notes"))
+	delete(f.main, ecs.LoadBalancerKey("notes"))
 	f.mu.Unlock()
 	p, text, err := dnsCLI(t, file, "diff", "acme")
 	if err != nil {
@@ -138,32 +140,43 @@ func TestECSDNSEntryWritesTheStacksRecords(t *testing.T) {
 	if len(p.Changes) != 1 || p.Changes[0].Host != "_x.notes.acme.com" || p.Changes[0].Type != "CNAME" || p.Changes[0].After != "_y.acm-validations.aws" {
 		t.Fatalf("before the load balancer: %+v", p.Changes)
 	}
-	if !strings.Contains(text, "not written: notes.acme.com: the load balancer is made once its certificate is issued") || !strings.Contains(text, "validates notes.acme.com's ACM certificate") {
+	if !strings.Contains(text, "not written: notes.acme.com: differently apply has not made the stack's load balancer yet") {
 		t.Errorf("diff:\n%s", text)
 	}
-	if _, _, err := dnsCLI(t, file, "apply", "acme", "--review", p.Review); err != nil || zones.writes != 1 {
-		t.Fatalf("apply the validation record: %v, %d writes", err, zones.writes)
-	}
 
+	// As apply waits for the certificate: the load balancer is made, with
+	// no listener, so one review writes the validation record and the
+	// record to the load balancer.
 	f.mu.Lock()
-	f.main[ecs.StateKey("notes")] = main
+	f.main[ecs.LoadBalancerKey("notes")] = lb
 	f.mu.Unlock()
 	p, text, err = dnsCLI(t, file, "diff", "acme")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.Changes) != 2 || p.Changes[0].Action != "matches" || p.Changes[1].Action != "create" ||
-		p.Changes[1].After != "acme-prod-notes-1234567890.eu-west-1.elb.amazonaws.com" || p.Changes[1].Type != "CNAME" {
-		t.Fatalf("after the load balancer: %+v", p.Changes)
+	if len(p.Changes) != 2 || p.Changes[0].Host != "_x.notes.acme.com" || p.Changes[0].Action != "create" ||
+		p.Changes[1].Host != "notes.acme.com" || p.Changes[1].Action != "create" || p.Changes[1].Type != "CNAME" ||
+		p.Changes[1].After != "acme-prod-notes-1234567890.eu-west-1.elb.amazonaws.com" {
+		t.Fatalf("while apply waits: %+v", p.Changes)
 	}
-	if !strings.Contains(text, "ACM issues each certificate once its validation record resolves") {
-		t.Errorf("diff does not say what follows:\n%s", text)
+	if !strings.Contains(text, "validates notes.acme.com's ACM certificate") || !strings.Contains(text, "ACM issues each certificate once its validation record resolves") ||
+		strings.Contains(text, "not written") {
+		t.Errorf("diff:\n%s", text)
 	}
+	// Route 53 takes one change per record.
 	if _, _, err := dnsCLI(t, file, "apply", "acme", "--review", p.Review); err != nil || zones.writes != 2 {
-		t.Fatalf("apply: %v, %d writes", err, zones.writes)
+		t.Fatalf("apply both records: %v, %d writes", err, zones.writes)
 	}
 	if p, _, err := dnsCLI(t, file, "diff", "acme"); err != nil || !p.Matches() {
 		t.Fatalf("after apply: %+v %v", p, err)
+	}
+	// The services' configuration, applied once the certificate is issued,
+	// changes no record.
+	f.mu.Lock()
+	f.main[ecs.StateKey("notes")] = main
+	f.mu.Unlock()
+	if p, _, err := dnsCLI(t, file, "diff", "acme"); err != nil || !p.Matches() {
+		t.Fatalf("after the services: %+v %v", p, err)
 	}
 
 	// The stack's address is the zone's apex: an alias to the load

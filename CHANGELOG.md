@@ -17,8 +17,8 @@ written to a public zone, and no certificate issued through these records.
 - **A DNS entry can name a stack.** `stack: NAME` in a `dns` entry writes
   every record the stack's public addresses need in that zone, read from
   where the stack runs: on a cluster the address each Ingress of the
-  release got, on ECS on Fargate ACM's validation records and then the
-  load balancer, on Cloud Run the load balancer's address, and on Container
+  release got, on ECS on Fargate ACM's validation records and the load
+  balancer, on Cloud Run the load balancer's address, and on Container
   Apps the `asuid` TXT record with Azure's verification ID and the CNAME to
   the app or the A record to the environment. `host` picks one of the
   stack's addresses, and a host outside the zone is listed with the
@@ -48,6 +48,20 @@ written to a public zone, and no certificate issued through these records.
 
 ### Changed
 
+- **On ECS on Fargate one DNS review covers a stack's records.**
+  `differently apply` makes the stack's own Application Load Balancer with
+  no listener right after the base, before it waits for ACM, in a
+  configuration of its own (`stacks/NAME/ecs-load-balancer.tfstate`). It
+  prints the load balancer's address with the validation records, and a
+  DNS entry that names the stack writes both in one review while `apply`
+  waits. The HTTPS listener stays in the services' configuration and is
+  added once each certificate is issued, so nothing answers before then.
+  The load balancer is billed from when it is made. A stack with no host
+  left, or whose rules move to a listener the target names, loses its own
+  load balancer after the listeners come off it, and so does a removed
+  stack. A listener the target names is unchanged: there is no load
+  balancer of the stack's own
+  ([on Amazon ECS](docs/stacks/deploy.md#on-amazon-ecs)).
 - **A need may not be called `tls` or `pull`.** Its container's Secret,
   `<stack>-<need>`, would take the name of a Secret Differently writes.
 - **`replace` is a list** of the values existing records have now, one per

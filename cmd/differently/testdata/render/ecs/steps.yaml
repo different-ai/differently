@@ -13,6 +13,8 @@ steps:
     when: the cluster is not ACTIVE
   - do: Apply the stack's security group, which its needs let in, and a certificate per host
     config: terraform/ecs-base
+  - do: 'Apply the stack''s load balancer, with no listener: it answers nothing until the services'' configuration adds its listeners. Its load_balancer output is the address each host''s DNS record points at'
+    config: terraform/ecs-load-balancer
   - do: 'Wait until each host''s certificate is issued: its DNS validation record, in the base configuration''s certificates output, must be in place'
   - do: 'Apply the needs: the stack identity arn:aws:iam::123456789012:role/acme-prod-notes-app'
     config: terraform/needs

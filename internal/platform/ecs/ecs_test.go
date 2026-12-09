@@ -71,6 +71,7 @@ func input(p *chart.Portable) Input {
 		Existing:     Existing{Cluster: "acme-prod"},
 		Secrets:      secretsOf(p),
 		Certificates: map[string]string{},
+		LoadBalancer: LoadBalancer{ARN: "arn:aws:elasticloadbalancing:us-east-1:123456789012:loadbalancer/app/acme-prod-check/50dc6c495c0c9189", SecurityGroup: "sg-0lb00000000001"},
 	}
 	return in
 }
@@ -171,6 +172,11 @@ func TestGoldens(t *testing.T) {
 				t.Fatal(err)
 			}
 			writeGolden(t, c.name+"-base", base)
+			lb, err := RenderLoadBalancer(in, tr.Hosts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeGolden(t, c.name+"-load-balancer", lb)
 			removed, err := RenderRemoved(in, Kept{Volume: tr.Volume != "", Registry: in.PullSecret != ""})
 			if err != nil {
 				t.Fatal(err)
@@ -189,8 +195,20 @@ func TestSeveralHostsOnOneLoadBalancer(t *testing.T) {
 	if strings.Join(tr.Hosts, " ") != strings.Join(want, " ") {
 		t.Fatalf("hosts: %v, want %v", tr.Hosts, want)
 	}
-	if n := strings.Count(main, `resource "aws_lb" `); n != 1 {
+	lb, err := RenderLoadBalancer(in, tr.Hosts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(lb[tfrun.MainFile]), `resource "aws_lb" `); n != 1 {
 		t.Errorf("%d load balancers, want one for every host", n)
+	}
+	// The load balancer comes before the wait for the certificates, so it
+	// has no listener there: the stack's configuration adds them.
+	if strings.Contains(string(lb[tfrun.MainFile]), "aws_lb_listener") || strings.Contains(main, `resource "aws_lb" `) {
+		t.Errorf("the load balancer's configuration has a listener, or the stack's makes a load balancer:\n%s", lb[tfrun.MainFile])
+	}
+	if !strings.Contains(main, `load_balancer_arn = "`+in.LoadBalancer.ARN+`"`) || strings.Count(main, `resource "aws_lb_listener" `) != 2 {
+		t.Errorf("the listeners are not on the stack's load balancer:\n%s", main)
 	}
 	// The first host's certificate is the listener's; the others are added.
 	if n := strings.Count(main, `resource "aws_lb_listener_certificate"`); n != 3 {
@@ -215,11 +233,18 @@ func TestAnExistingClusterAndListenerAreNeverChanged(t *testing.T) {
 	listener := "arn:aws:elasticloadbalancing:us-east-1:123456789012:listener/app/web/50dc6c495c0c9188/f2f7dc8efc522ab2"
 	in.Existing = Existing{Cluster: "openwork-prod", Listener: listener, LoadBalancerSecurityGroups: []string{"sg-0webalb00000001"},
 		PriorityFrom: 1000, PriorityTo: 1099, Taken: []int{1000, 1001, 1003}}
-	main, _ := render(t, in)
+	main, tr := render(t, in)
 	for _, never := range []string{`resource "aws_ecs_cluster"`, `resource "aws_lb" `, `resource "aws_lb_listener" `, `resource "aws_security_group" "lb"`} {
 		if strings.Contains(main, never) {
 			t.Errorf("the configuration makes %s, and the target names its own", never)
 		}
+	}
+	lb, err := RenderLoadBalancer(in, tr.Hosts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(lb[tfrun.MainFile]), "resource ") {
+		t.Errorf("the load balancer's configuration makes something, and the target names a listener:\n%s", lb[tfrun.MainFile])
 	}
 	if !strings.Contains(main, `data "aws_ecs_cluster" "stacks"`) || !strings.Contains(main, `cluster_name = "openwork-prod"`) {
 		t.Error("the services must run in the cluster the target names, read as data")
@@ -345,9 +370,22 @@ func TestMissingPiecesAreRefusedBeforeRendering(t *testing.T) {
 		t.Fatalf("want refusals for the group and the certificates, got %v", err)
 	}
 	in = input(rendered(t, "../../../test/stacks/platforms"))
+	in.LoadBalancer = LoadBalancer{}
+	tr, err := Translate(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certify(&in, tr)
+	if _, _, err := Render(in); err == nil || !strings.Contains(err.Error(), "load balancer is not made yet") {
+		t.Fatalf("want the listeners refused until the load balancer is made, got %v", err)
+	}
+	in = input(rendered(t, "../../../test/stacks/platforms"))
 	in.Network.PublicSubnets = nil
 	if _, err := Translate(in); err == nil || !strings.Contains(err.Error(), "no public subnets") {
 		t.Fatalf("a load balancer of the stack's own needs public subnets, got %v", err)
+	}
+	if _, err := RenderLoadBalancer(in, []string{"web.check.example.com"}); err == nil || !strings.Contains(err.Error(), "no public subnets") {
+		t.Fatalf("the load balancer's configuration needs public subnets, got %v", err)
 	}
 }
 

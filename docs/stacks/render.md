@@ -32,7 +32,7 @@ repository.
 | Path | What it is |
 |---|---|
 | `steps.yaml` | What `apply` does, in order ([with three differences](#what-is-not-built)), including what OpenTofu cannot do alone: writing the Secrets to the secret store, running the migration between two applies, recording the version. |
-| `terraform/NAME/` | Each OpenTofu configuration apply plans for the stack, with its variables filled in: `main.tf`, `backend.hcl` (where its state is kept) and, on ECS, the services' `serving.auto.tfvars.json`. `needs` holds the [needs](deploy.md#needs) and the stack identity. On a container service the platform's own configurations are here too: `ecs-base` and `ecs`, `cloud-run`, or `container-apps`. |
+| `terraform/NAME/` | Each OpenTofu configuration apply plans for the stack, with its variables filled in: `main.tf`, `backend.hcl` (where its state is kept) and, on ECS, the services' `serving.auto.tfvars.json`. `needs` holds the [needs](deploy.md#needs) and the stack identity. On a container service the platform's own configurations are here too: `ecs-base`, `ecs-load-balancer` (for a stack with hosts and no listener the target names) and `ecs`, `cloud-run`, or `container-apps`. |
 | `terraform/shared/NAME/` | A configuration the target's stacks share, such as the Container Apps environment, when apply would create it. |
 | `helm/values.yaml` | On a cluster, the values Differently gives Helm, beside the setup file's own values files. |
 | `helm/manifests.yaml` | On a cluster, what Helm renders from the chart and those values, for review. |
@@ -77,7 +77,8 @@ sign-in) and refuses to write the folder if any file contains one.
 ### Stand-ins
 
 Before a stack's first apply, some values do not exist yet: the security
-group and certificates of the ECS base configuration, the identity a need
+group and certificates of the ECS base configuration, the ECS load
+balancer and its group, the identity a need
 makes, a database's address, the version of a secret just written. The
 folder holds a stand-in in their place, such as `sg-0differentlystandin` or
 a host under `.differently.invalid`, and `render.json` lists the
