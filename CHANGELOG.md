@@ -6,6 +6,8 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+## [0.1.0-rc.7] — release candidate
+
 What ran, for everything below that touches a cloud: tests against fakes of
 each cloud's tools (`aws`, `gcloud`, `az`, OpenTofu) with the real Helm, and
 generated Terraform that passes `validate` with OpenTofu and Terraform. One
