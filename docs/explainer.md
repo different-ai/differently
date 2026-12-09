@@ -1,10 +1,12 @@
 # Differently explained
 
-Differently is open-source infrastructure you control. Your applications and
-agents use one API for sandboxes, and you choose where their code can run.
-It also deploys your applications from their Helm chart into your own cloud
-account. To try it on your own machine, start with the
-[quickstart](guides/quickstart.md).
+Differently is open-source software for a team whose code must stay on
+infrastructure it controls, its own or a customer's. It does two jobs. It
+gives your applications and agents one API for sandboxes and places each
+sandbox where your policy allows. It deploys your applications from their
+Helm chart into your own AWS, Google Cloud or Azure account. Both are set up
+in one file that you review before anything changes. To try Differently on
+your own machine, start with the [quickstart](guides/quickstart.md).
 
 ## The problem
 
