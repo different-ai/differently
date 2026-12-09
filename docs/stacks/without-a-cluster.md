@@ -21,7 +21,9 @@ The steps are the same on every cloud:
    the services. It also puts one small scheduled job on the target, the
    [health job](platforms.md#the-health-job), which `diff` lists with every
    right its identity gets.
-4. Point your DNS at the address `apply` prints.
+4. Point your DNS at the address `apply` prints, or add a
+   [DNS entry](../guides/dns.md#point-a-zone-at-a-stack) that names the
+   stack and let `differently cloud dns apply` write its records.
 
 Every step creates billable resources in your account, such as a NAT
 gateway, a load balancer, always-running instances and managed databases.
@@ -151,15 +153,18 @@ target's `network` and `existing`
 
 ```text
   The certificate for notes.acme.com waits for this DNS record: _3f2a….notes.acme.com CNAME _9c1e….acm-validations.aws
-  Waiting for ACM to issue it (up to 40 minutes)
+  Waiting for ACM to issue it (up to 40 minutes). A dns entry that names the stack makes the record: differently cloud dns diff, then apply, in another terminal
   …
   Running the migration
   Moving notes to 1.4.2
-  Reached at acme-prod-notes-1234567890.us-east-1.elb.amazonaws.com: point the DNS of notes.acme.com there (a CNAME, or an alias record)
+  Reached at acme-prod-notes-1234567890.us-east-1.elb.amazonaws.com: point the DNS of notes.acme.com there (a CNAME, or an alias record; a dns entry that names the stack makes them)
 ```
 
 **DNS.** Create the validation record while `apply` waits, then the CNAME
-or alias record once it ends. Differently makes no DNS record.
+or alias record once it ends. With a DNS entry that names the stack,
+`differently cloud dns diff` and `apply` write the validation record, and
+the same two commands after `apply` ends write the record to the load
+balancer, a Route 53 alias at a zone's apex.
 
 **You need** rights to create the VPC, ECS, load balancer, IAM role, ACM,
 Secrets Manager and CloudWatch Logs resources in the account.
@@ -209,12 +214,13 @@ OpenTofu or Terraform would create in the project:
 ```text
   Running the migration notes-migrate and waiting for it
   …
-  Reached through the load balancer at 203.0.113.7. Make these DNS records; the certificate is issued once they point there:
+  Reached through the load balancer at 203.0.113.7. Make these DNS records (a dns entry that names the stack makes them); the certificate is issued once they point there:
     notes.acme.com A 203.0.113.7
 ```
 
-**DNS.** Create the A record. Google issues the certificate once it points
-at the load balancer, and `apply` does not wait for it.
+**DNS.** Create the A record, or let a DNS entry that names the stack
+write it. Google issues the certificate once it points at the load
+balancer, and `apply` does not wait for it.
 
 **You need** rights to create Cloud Run services and jobs, the load
 balancer, Secret Manager secrets and service accounts in the project, and
@@ -268,11 +274,12 @@ them under the target's `network` and `existing`
 and prints the records Azure checks before it issues a certificate:
 
 ```text
-  host notes.acme.com: make DNS records CNAME notes.acme.com → notes-web.<environment>.westeurope.azurecontainerapps.io and TXT asuid.notes.acme.com → <verification ID>, then apply again to add the host and its managed certificate
+  host notes.acme.com: make DNS records CNAME notes.acme.com → notes-web.<environment>.westeurope.azurecontainerapps.io and TXT asuid.notes.acme.com → <verification ID> (a dns entry that names the stack makes them), then apply again to add the host and its managed certificate
 ```
 
-**DNS.** Create both records, then run `differently apply` again. It adds
-the host with a managed certificate.
+**DNS.** Create both records, or let a DNS entry that names the stack
+write them, then run `differently apply` again. It adds the host with a
+managed certificate.
 
 **You need** Owner on the resource group, or Contributor with Role Based
 Access Control Administrator, and Key Vault Secrets Officer on it, which
@@ -340,7 +347,10 @@ step and what goes where.
 - **No `egress`.** A stack with outbound rules runs on a cluster.
 - **No command removes a stack.** Taking it out of the file removes
   nothing ([what is not built](deploy.md#what-is-not-built)).
-- **DNS is yours.** Differently prints the records and creates none.
+- **DNS writes are reviewed.** `apply` prints the records. A DNS entry
+  that names the stack writes them in a zone at Cloudflare, Vercel,
+  Route 53, Cloud DNS or Azure DNS, one review per zone, and never deletes
+  one ([point a domain at an application](../guides/dns.md)).
 - **Sandboxes.** An application that starts sandboxes gets them from the
   installation's pools. OpenSandbox, the private runtime, needs a cluster
   ([sandboxes](platforms.md#sandboxes)).

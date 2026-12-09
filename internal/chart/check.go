@@ -70,7 +70,8 @@ const (
 	// secretName stands for the Secret Differently writes before Helm runs.
 	secretName = "differently-check"
 	// What stands for the cluster's ingress class, certificate issuer and
-	// certificate Secret.
+	// certificate Secret. A part's own Ingress is given the same with the
+	// part's name in each (checkedIngresses).
 	ingressClassName = "differently-check"
 	issuerName       = "differently-check-issuer"
 	tlsSecretName    = "differently-check-tls"
@@ -549,7 +550,7 @@ func (k *checker) withDescription() {
 		k.secret(p.label, eff, objects, ws)
 		k.pullSecrets(p.label, ws)
 		k.serviceAccount(p.label, ws)
-		k.ingress(p.label, eff, objects)
+		k.ingress(p.label, eff, p.parts, objects)
 		k.bundledLeft(p.label, ws)
 		k.migration(p.label, ws, eff)
 		k.health(p.label, ws)
@@ -615,19 +616,23 @@ func (k *checker) values(eff *Description, profile string, parts []string, on st
 			}
 		}
 	}
-	if in := d.Ingress; in != nil {
+	for _, ci := range checkedIngresses(d, parts) {
+		in := ci.in
 		if pathForm.MatchString(in.Class) {
-			setPath(values, in.Class, ingressClassName)
+			setPath(values, in.Class, ci.class)
 		}
 		if pathForm.MatchString(in.Annotations) {
-			setPath(values, in.Annotations, map[string]any{IssuerAnnotation: issuerName})
+			setPath(values, in.Annotations, map[string]any{IssuerAnnotation: ci.issuer})
 		}
 		if pathForm.MatchString(in.TLS) {
 			var hosts []any
 			for _, h := range madeHosts(eff) {
 				hosts = append(hosts, h)
 			}
-			setPath(values, in.TLS, []any{map[string]any{"secretName": tlsSecretName, "hosts": hosts}})
+			setPath(values, in.TLS, []any{map[string]any{"secretName": ci.secret, "hosts": hosts}})
+		}
+		if pathForm.MatchString(in.TLSSecret) {
+			setPath(values, in.TLSSecret, ci.secret)
 		}
 	}
 	if pathForm.MatchString(d.PullSecrets.Value) {
@@ -871,17 +876,47 @@ func madeHosts(eff *Description) []string {
 	return hosts
 }
 
-// ingress checks the chart values the description names for the Ingress:
-// given the cluster's ingress class, every Ingress names it; given an
-// issuer and a certificate, each Ingress carries them; and no Service asks
-// the cloud for a load balancer of its own, which would be a second way in.
-func (k *checker) ingress(label string, eff *Description, objects []object) {
-	in := k.d.Ingress
-	if in == nil {
+// checkedIngress is one ingress block as the check renders it: the made-up
+// class, issuer and certificate Secret it gave the chart, each its own, so
+// a rendered Ingress can be matched to the block it took them from.
+type checkedIngress struct {
+	// where is the description's field: ingress, or parts.NAME.ingress.
+	where, part           string
+	in                    *IngressValues
+	class, issuer, secret string
+}
+
+// checkedIngresses are the description's ingress block and those of the
+// parts turned on, the application's own first.
+func checkedIngresses(d *Description, parts []string) []checkedIngress {
+	if d.Ingress == nil {
+		return nil
+	}
+	out := []checkedIngress{{"ingress", "", d.Ingress, ingressClassName, issuerName, tlsSecretName}}
+	for _, p := range parts {
+		if in := d.Parts[p].Ingress; in != nil {
+			out = append(out, checkedIngress{"parts." + p + ".ingress", p, in, ingressClassName + "-" + p, "differently-check-" + p + "-issuer", "differently-check-" + p + "-tls"})
+		}
+	}
+	return out
+}
+
+// ingress checks the chart values the description names for each
+// Ingress: given the cluster's ingress class, every Ingress names it;
+// given an issuer and a certificate, each Ingress carries them; a part
+// turned on whose block names its own Ingress renders it; and no Service
+// asks the cloud for a load balancer of its own, which would be a second
+// way in.
+func (k *checker) ingress(label string, eff *Description, parts []string, objects []object) {
+	blocks := checkedIngresses(k.d, parts)
+	if len(blocks) == 0 {
 		return
 	}
+	top := k.d.Ingress
+	certificate, _ := top.certificate()
 	hosts := madeHosts(eff)
 	found := false
+	reached := make([]bool, len(blocks))
 	for _, o := range objects {
 		spec := asMap(o.raw["spec"])
 		switch o.Kind {
@@ -891,37 +926,116 @@ func (k *checker) ingress(label string, eff *Description, objects []object) {
 			}
 		case "Ingress":
 			found = true
-			if got := asString(spec["ingressClassName"]); got != ingressClassName {
-				k.c.problem(6, label, "ingress.class: Ingress %s does not take its class from the chart value %s", o.Name, in.Class)
+			class, issuer := asString(spec["ingressClassName"]), o.Annotations[IssuerAnnotation]
+			var secrets, listed []string
+			for _, t := range asList(spec["tls"]) {
+				entry := asMap(t)
+				secrets = append(secrets, asString(entry["secretName"]))
+				for _, h := range asList(entry["hosts"]) {
+					listed = append(listed, asString(h))
+				}
 			}
-			if in.Annotations != "" && o.Annotations[IssuerAnnotation] != issuerName {
-				k.c.problem(6, label, "ingress.annotations: Ingress %s does not take its annotations from the chart value %s", o.Name, in.Annotations)
+			byClass, byIssuer, bySecret := -1, -1, -1
+			for i, b := range blocks {
+				if class == b.class {
+					byClass, reached[i] = i, true
+				}
+				if issuer == b.issuer {
+					byIssuer, reached[i] = i, true
+				}
+				if slices.Contains(secrets, b.secret) {
+					bySecret, reached[i] = i, true
+				}
 			}
-			if in.TLS != "" {
-				var listed []string
-				secret := false
-				for _, t := range asList(spec["tls"]) {
-					entry := asMap(t)
-					secret = secret || asString(entry["secretName"]) == tlsSecretName
-					for _, h := range asList(entry["hosts"]) {
-						listed = append(listed, asString(h))
+			// The block the Ingress took its values from, by its class, its
+			// certificate or its issuer. One it took none from is held to
+			// every block that is set.
+			took := byClass
+			if took < 0 {
+				took = bySecret
+			}
+			if took < 0 {
+				took = byIssuer
+			}
+			at := func(field string) (where, paths string) {
+				of := func(b checkedIngress) string {
+					if field == "certificate" {
+						f, _ := b.in.certificate()
+						return f
+					}
+					return field
+				}
+				if took >= 0 {
+					if b := blocks[took]; pathOf(b.in, of(b)) != "" {
+						return b.where + "." + of(b), pathOf(b.in, of(b))
 					}
 				}
-				if !secret {
-					k.c.problem(6, label, "ingress.tls: Ingress %s does not take its tls from the chart value %s", o.Name, in.TLS)
+				name := field
+				if name == "certificate" {
+					name = certificate
 				}
-				// Each Ingress asks for a certificate for the names it routes.
-				for _, r := range asList(spec["rules"]) {
-					if h := asString(asMap(r)["host"]); h != "" && slices.Contains(hosts, h) && secret && !slices.Contains(listed, h) {
-						k.c.problem(6, label, "ingress.tls: Ingress %s routes %s and its tls does not list it", o.Name, h)
+				var all []string
+				for _, b := range blocks {
+					if p := pathOf(b.in, of(b)); p != "" && !slices.Contains(all, p) {
+						all = append(all, p)
 					}
+				}
+				return "ingress." + name, strings.Join(all, " or ")
+			}
+			if byClass < 0 {
+				where, paths := at("class")
+				k.c.problem(6, label, "%s: Ingress %s does not take its class from the chart value %s", where, o.Name, paths)
+			}
+			if top.Annotations != "" && byIssuer < 0 {
+				where, paths := at("annotations")
+				k.c.problem(6, label, "%s: Ingress %s does not take its annotations from the chart value %s", where, o.Name, paths)
+			}
+			if certificate == "" {
+				continue
+			}
+			where, paths := at("certificate")
+			if bySecret < 0 {
+				what := "tls"
+				if strings.HasSuffix(where, ".tlsSecret") {
+					what = "certificate Secret"
+				}
+				k.c.problem(6, label, "%s: Ingress %s does not take its %s from the chart value %s", where, o.Name, what, paths)
+				continue
+			}
+			// Each Ingress asks for a certificate for the names it routes.
+			for _, r := range asList(spec["rules"]) {
+				if h := asString(asMap(r)["host"]); h != "" && slices.Contains(hosts, h) && !slices.Contains(listed, h) {
+					k.c.problem(6, label, "%s: Ingress %s routes %s and its tls does not list it", where, o.Name, h)
 				}
 			}
 		}
 	}
-	if !found && len(hosts) > 0 {
-		k.c.problem(6, label, "ingress: the description names the Ingress's chart values and the chart renders no Ingress; check that the description's values turn it on")
+	if len(hosts) == 0 {
+		return
 	}
+	if !found {
+		k.c.problem(6, label, "ingress: the description names the Ingress's chart values and the chart renders no Ingress; check that the description's values turn it on")
+		return
+	}
+	for i, b := range blocks {
+		switch {
+		case reached[i]:
+		case b.part == "":
+			k.c.problem(6, label, "ingress: no Ingress takes the chart values the description's ingress block names; check that the description's values turn the application's Ingress on")
+		default:
+			k.c.problem(6, label, "%s: part %s is on and no Ingress takes the chart values of its own Ingress; check that the part's values turn it on", b.where, b.part)
+		}
+	}
+}
+
+// pathOf is the chart value a block names for one field.
+func pathOf(in *IngressValues, field string) string {
+	for _, f := range in.fields() {
+		if f[0] == field {
+			return f[1]
+		}
+	}
+	return ""
 }
 
 // pullSecrets checks the chart value the description names for image pull

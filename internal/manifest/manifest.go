@@ -184,7 +184,7 @@ var collections = []kind{
 	{"templates", "template", "templates"},
 	{"organizations", "organization", "organizations"},
 	{"stacks", "stack", "stacks"},
-	{"dns", "dnsRecord", "dns"},
+	{"dns", "dns", "dns"},
 }
 
 var singletons = []kind{{"policy", "policy", "policy.yaml"}}

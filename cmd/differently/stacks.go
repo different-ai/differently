@@ -1495,7 +1495,7 @@ func (w *stackWork) helmUpgrade(ctx context.Context, connections map[string]char
 		say("The cluster's ingress controller listens on its nodes' ports %d and %d: %s is reached there, with no address of its own", clusterIngressHTTPPort, clusterIngressHTTPSPort, strings.Join(p.Hosts, ", "))
 	default:
 		if address := ingressAddress(ctx, w.kube, p.Namespace); address != "" {
-			say("Reached at %s: point the DNS of %s there", address, strings.Join(p.Hosts, ", "))
+			say("Reached at %s: point the DNS of %s there (a dns entry that names the stack makes the records)", address, strings.Join(p.Hosts, ", "))
 		} else {
 			say("The ingress controller has given %s no address yet: kubectl --context %s -n %s get ingress shows it once it has", strings.Join(p.Hosts, ", "), w.kube, p.Namespace)
 		}

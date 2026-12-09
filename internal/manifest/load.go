@@ -543,8 +543,11 @@ func (m *Manifest) validate() error {
 		}
 	}
 	for _, name := range sortedKeys(m.DNS) {
-		if err := m.DNS[name].Validate(); err != nil {
-			bad("dnsRecord/"+name, "%v", err)
+		d := m.DNS[name]
+		if err := d.Validate(); err != nil {
+			bad("dns/"+name, "%v", err)
+		} else if _, ok := m.Stacks[d.Stack]; d.Stack != "" && !ok {
+			bad("dns/"+name, "stack %s is not a stack of the setup file", d.Stack)
 		}
 	}
 	for _, name := range sortedKeys(m.Stacks) {

@@ -381,3 +381,18 @@ func TestRunsOnErrorsNameFileAndLine(t *testing.T) {
 		}
 	}
 }
+
+// A DNS entry may name a stack of the file, whose platform says its records.
+func TestDNSEntryNamesAStack(t *testing.T) {
+	dir := t.TempDir()
+	stack := "stacks:\n  notes:\n    context: lab\n    release: oci://registry.example.com/charts/notes\n    version: 1.4.2\n    inputs: {address: notes.acme.com}\n"
+	entry := "dns:\n  notes:\n    provider: route53\n    zoneId: Z1\n    zone: acme.com\n    stack: notes\n    replace: [192.0.2.1]\n"
+	m := load(t, write(t, dir, FileName, "version: 2\n"+stack+entry))
+	if d := m.DNS["notes"]; d.Stack != "notes" || len(d.Replace) != 1 {
+		t.Fatalf("%+v", d)
+	}
+	_, err := Load(write(t, t.TempDir(), FileName, "version: 2\n"+strings.Replace(entry, "stack: notes", "stack: wiki", 1)))
+	if err == nil || !strings.Contains(err.Error(), "stack wiki is not a stack of the setup file") {
+		t.Fatalf("a stack the file does not have: %v", err)
+	}
+}

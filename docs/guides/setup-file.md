@@ -80,9 +80,10 @@ installation; name that project under `organizations` in the same file to
 give it a quota and a placement policy
 ([sandboxes for the application](../stacks/deploy.md#sandboxes-for-the-application)).
 
-A version 2 file can also hold `dns` entries. Use `differently cloud dns diff NAME` and
-`differently cloud dns apply NAME --review VALUE` to point a domain at an address.
-[DNS providers and operator example](dns.md).
+A version 2 file can also hold DNS entries under `dns`. Use
+`differently cloud dns diff NAME` and `differently cloud dns apply NAME --review VALUE`
+to point a zone at a stack, whose records Differently reads from where it runs,
+or at one address ([point a domain at an application](dns.md)).
 
 Credentials are never in the file. A pool names an environment variable or
 a file on the server, or a secret stored in Differently

@@ -73,6 +73,8 @@ type fakeECS struct {
 	bucket bool
 	keys   []string
 	made   int
+	// route53 answers the DNS commands of a dns entry, when set.
+	route53 *fakeRoute53
 }
 
 // ecsRecorded is the network cloud apply recorded: the one the file names.
@@ -260,6 +262,9 @@ func (f *fakeECS) aws(args []string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	command := strings.Join(args, " ")
+	if args[0] == "route53" && f.route53 != nil {
+		return f.route53.aws(args)
+	}
 	f.ran = append(f.ran, command)
 	if arg(args, "--region") != "eu-west-1" {
 		f.t.Errorf("aws %s: not in the target's region", command)
@@ -377,6 +382,10 @@ func (f *fakeECS) aws(args []string) (string, error) {
 		}
 		b, _ := json.Marshal(rows)
 		return string(b), nil
+	case strings.HasPrefix(command, "elbv2 describe-listeners --listener-arns "):
+		return "arn:aws:elasticloadbalancing:eu-west-1:123456789012:loadbalancer/app/web/50dc6c495c0c9188\n", nil
+	case strings.HasPrefix(command, "elbv2 describe-load-balancers --load-balancer-arns arn:aws:elasticloadbalancing:eu-west-1:123456789012:loadbalancer/app/web/50dc6c495c0c9188 "):
+		return `["web-1234567890.eu-west-1.elb.amazonaws.com","Z32O12XQLNTSW2"]`, nil
 	case strings.HasPrefix(command, "elbv2 describe-rules"):
 		b, _ := json.Marshal(f.rules)
 		return string(b), nil
@@ -509,6 +518,9 @@ func (f *fakeECS) Outputs(ctx context.Context, cfg tfrun.Config, files map[strin
 		out["task_definitions"] = b
 		b, _ = json.Marshal(ecs.Kept{Volume: strings.Contains(main, `resource "aws_efs_file_system"`), Registry: strings.Contains(main, `"aws_secretsmanager_secret" "registry"`)})
 		out["kept"] = b
+		if strings.Contains(main, `resource "aws_lb" "stack"`) {
+			out["load_balancer"] = json.RawMessage(`{"dns_name":"acme-prod-` + stack + `-1234567890.eu-west-1.elb.amazonaws.com","zone_id":"Z32O12XQLNTSW2"}`)
+		}
 	}
 	return out, nil
 }

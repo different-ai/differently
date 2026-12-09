@@ -400,10 +400,11 @@ The `addresses` in `stack.yaml` and the stack's inputs give the names, as
 on a cluster. The certificate is the cloud's managed one: ACM on AWS, a
 Google-managed certificate, a Container Apps managed certificate. Each needs
 the name to point at the load balancer or the app, and some need a
-validation record first. Differently does not create DNS records: it
-prints the records to create. On Cloud Run `apply` does not wait for the
-certificate, which Google issues once the records point at the load
-balancer.
+validation record first. `apply` prints the records to create, and a
+[DNS entry](../guides/dns.md#point-a-zone-at-a-stack) that names the stack
+writes them in its zone, the validation records included. On Cloud Run
+`apply` does not wait for the certificate, which Google issues once the
+records point at the load balancer.
 
 On Container Apps each Ingress host is a custom domain on the app the
 Ingress routes to, with a free managed certificate
@@ -411,7 +412,8 @@ Ingress routes to, with a free managed certificate
 Azure checks two records before it issues one: a CNAME from the host to the
 app's address, or an A record to the environment's address for an apex
 name, and a TXT record `asuid.HOST` with the app's verification ID.
-`differently apply` prints both once the app exists. `diff` looks the
+`differently apply` prints both once the app exists, and a DNS entry that
+names the stack writes both. `diff` looks the
 records up; when both are there, apply adds the host and then binds the
 certificate, the two steps Azure documents. A host still waiting for its
 records changes nothing and keeps nothing waiting: the app is served at
@@ -730,7 +732,7 @@ leaves out, and what this design takes from them.
 | Workers and sandboxes | A stub provisioner on Cloud Run and Container Apps; the gateway and automations off on Cloud Run | The `sandboxes` need, the same on every platform. OpenWork's runner part, which uses it, runs on a cluster or on ECS only ([why](#what-a-chart-may-contain)) |
 | The network | The customer's, given as inputs (none made on AWS) | The customer's when named, otherwise one Differently makes |
 | The database | Made by the module; public IP on Cloud SQL by default | The needs' recipes, private to the stack's network |
-| DNS | Route 53 records on AWS; listed for the customer on the others | Listed for the customer on every cloud |
+| DNS | Route 53 records on AWS; listed for the customer on the others | Listed by `apply` on every cloud, and written by a DNS entry that names the stack, at any of five DNS providers |
 
 Taken from them: secret values written with write-only arguments, images
 pinned by digest, an Artifact Registry remote repository in front of ghcr
@@ -988,8 +990,9 @@ Building ECS on Fargate (`internal/platform/ecs` for the Terraform,
   redirected. On a listener the target names, the rules take free
   priorities in the range it gives, and a priority another rule holds is
   never taken. `apply` prints the load balancer's address to point the
-  hosts at. Differently makes no DNS record, the validation records
-  included.
+  hosts at, and a DNS entry that names the stack writes ACM's validation
+  records, then the records to the load balancer: a CNAME, or a Route 53
+  alias at a zone's apex.
 - **Health checks**: a public service's readiness probe becomes its target
   group's health check. A probe that runs a command becomes the
   container's health check; an HTTP probe on a service with no public
@@ -1037,10 +1040,9 @@ Building ECS on Fargate (`internal/platform/ecs` for the Terraform,
   schedules, load balancer, roles and Service Connect namespace go. The
   base, the needs, the cluster, and anything the target names stay, and
   the record is forgotten.
-- **Not built**: DNS validation records made through the stack's
-  Cloudflare need, so `apply` prints each record and waits for ACM to
-  issue the certificate; and the updater as a scheduled task
-  ([updates](#updates)).
+- **Not built**: the updater as a scheduled task ([updates](#updates)).
+  `apply` still waits for ACM to issue each certificate; a DNS entry that
+  names the stack writes the validation records while it waits.
 - **Turned on after targets without a cluster.** Rule 4 chooses ECS only
   for an AWS target that has no cluster: rule 3 keeps the stacks of a
   target that has one on it, and a cluster that cannot be read counts as

@@ -222,14 +222,15 @@ update:
 | `release` | The application's name. |
 | `secret.value` | The chart value that takes the name of an existing Secret. |
 | `secret.keys` | Each key the chart reads from that Secret, and where it comes from. |
-| `secrets.<name>` | Another Secret the chart reads, written as `STACK-NAME`: `value` is the chart value that takes its name, `also` lists more chart values that take the same name, and `keys` are its keys, in the same forms as `secret.keys`. The name is lower-case, at most 20 characters, and not `pull`, `tls` or a need's name, which Differently uses itself. |
-| `needs.<name>` | Something the application needs: `type` is `mysql`, `postgres`, `redis`, `objectStorage`, `sandboxes`, `cloudflareWorker` or `vercelFunction`; `version` is the one it is tested with; `optional: true` when it runs without; `bundled.value` when the chart can run its own; for an `objectStorage` need, `api`: the protocols the application can reach its bucket with ([a bucket](#a-bucket)). A `sandboxes` need is met by the Differently installation that deploys the chart: [what it gives](#a-sandboxes-need). |
+| `secrets.<name>` | Another Secret the chart reads, written as `STACK-NAME`: `value` is the chart value that takes its name, `also` lists more chart values that take the same name, and `keys` are its keys, in the same forms as `secret.keys`. The name is lower-case, at most 20 characters, and not `pull`, `tls`, a need's name or `PART-tls` for a part with an Ingress of its own, which Differently uses itself. |
+| `needs.<name>` | Something the application needs: `type` is `mysql`, `postgres`, `redis`, `objectStorage`, `sandboxes`, `cloudflareWorker` or `vercelFunction`; `version` is the one it is tested with; `optional: true` when it runs without; `bundled.value` when the chart can run its own; for an `objectStorage` need, `api`: the protocols the application can reach its bucket with ([a bucket](#a-bucket)). A `sandboxes` need is met by the Differently installation that deploys the chart: [what it gives](#a-sandboxes-need). A need is not called `tls` or `pull`: a container keeps its password in a Secret written as `STACK-NAME`, and Differently writes those two itself. |
 | `inputs.<name>` | What the person installing must say, with the `description` they will read. `example` is what the check renders with. |
 | `addresses.<name>` | A public name the application answers on. The first has no `subdomain`. |
 | `values` | Chart values by dotted path, set as written or from one of the forms below. |
 | `profiles.<name>` | What `evaluation`, `small` or `production` changes: more chart `values`, and the optional `needs` that size cannot do without. |
-| `parts.<name>` | An optional piece: its own `values`, `keys` (added to the main Secret), `secrets`, `needs`, `inputs` and `addresses`, and the parts it `requires`. |
+| `parts.<name>` | An optional piece: its own `values`, `keys` (added to the main Secret), `secrets`, `needs`, `inputs` and `addresses`, the parts it `requires`, and the chart values of an Ingress of its own under `ingress` ([a part's own Ingress](#a-parts-own-ingress)). |
 | `ingress.class` | The chart value that takes the IngressClass name. With `ingress.annotations` (a map) and `ingress.tls` (the Ingress's `tls` list), it lets Differently give every application the cluster's own way in and a certificate. Left out by a chart nobody reaches from outside. |
+| `ingress.tlsSecret` | In place of `ingress.tls`, for a chart that writes the Ingress's `tls` entry itself: the chart value that takes the certificate Secret's name alone. A block names one of the two. |
 | `pullSecrets.value` | The chart value that takes the image pull Secrets, as Kubernetes writes the list: `[{name: NAME}]`. Left out by a chart whose images are public. |
 | `serviceAccount.value` | The chart value that takes the name of the Kubernetes service account the application's pods run as; `also` lists more chart values that take the same name. Differently makes that service account, named after the stack, and federates the stack identity to it ([the application's service account](#the-applications-service-account)). Optional. |
 | `update.from` | The oldest installed version that may update to this chart, as `">=1.0.0"`. |
@@ -364,6 +365,45 @@ besides the key it is handed ([the stack identity](deploy.md#a-bucket)).
 It is optional: a chart that leaves it out is handed what its needs give,
 and nothing else changes.
 
+### A part's own Ingress
+
+A part that renders an Ingress beside the application's names that
+Ingress's chart values under `parts.<name>.ingress`, with the same fields
+as the `ingress` block. Differently sets them as it sets the
+application's, while the part is on
+([how the application is reached](deploy.md#how-the-application-is-reached)):
+
+```yaml
+parts:
+  bot:
+    addresses:
+      bot: {subdomain: bot}
+    values:
+      bot.enabled: true
+      bot.publicUrl: {address: bot}
+      bot.ingress.enabled: true
+    ingress:
+      class: bot.ingress.className
+      annotations: bot.ingress.annotations
+      tlsSecret: bot.ingress.tlsSecretName
+```
+
+Every Ingress is treated the same. A part's block needs the `ingress`
+block, names `annotations` exactly when that block does, and names `tls`
+or `tlsSecret` exactly when that block names one of them. Each block names
+chart values of its own.
+
+Each Ingress has a certificate Secret of its own: the application's is
+`STACK-tls`, a part's `STACK-NAME-tls`. cert-manager makes one
+Certificate for each Secret name, so two Ingresses that ask for different
+names under one Secret would take it from each other. The part's name is
+therefore lower-case letters, digits and hyphens, at most 20 characters,
+and no Secret under `secrets` and no need may be called `NAME-tls`.
+
+This is how OpenWork's Workbot is described: its chart writes the Ingress's
+`tls` entry itself and takes only the Secret's name
+([the description](../../examples/stacks/openwork/stack.yaml)).
+
 ### A sandboxes need
 
 An application that starts sandboxes declares `needs.<name>: {type:
@@ -413,11 +453,17 @@ fails for a chart value that changes nothing in the render: a misspelt path
 is silent in Helm.
 
 When the file has an `ingress` block, the chart is rendered with a made-up
-ingress class, issuer annotation and certificate. Every Ingress must name
-that class; when `annotations` and `tls` are named, every Ingress must carry
-them, and its `tls` must list each name it routes. No Service may be of type
-`LoadBalancer`: that is a second way in, beside the cluster's ingress
-controller, with no certificate.
+ingress class, issuer annotation and certificate Secret, and each part's
+`ingress` block, with the part on, with made-up values of its own, so each
+Ingress can be matched to the block it took them from. Every Ingress must
+name one of those classes. When `annotations` are named, every Ingress must
+carry one of those issuers. When `tls` or `tlsSecret` is named, every
+Ingress's `tls` must carry one of those Secrets and list each name it
+routes; with `tlsSecret` that is the entry the chart writes itself. The
+application's block, and each part's block with the part on, must reach an
+Ingress: one that nothing takes means the values do not turn that Ingress
+on. No Service may be of type `LoadBalancer`: that is a second way in,
+beside the cluster's ingress controller, with no certificate.
 
 When the file names `pullSecrets.value`, the chart is rendered with a
 made-up image pull Secret and **every pod must carry it**, the migration

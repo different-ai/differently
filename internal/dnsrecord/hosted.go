@@ -58,15 +58,20 @@ func (c *Client) readCloudflare(ctx context.Context, s Spec) ([]Record, error) {
 	}
 }
 
-func (c *Client) writeCloudflare(ctx context.Context, p Plan) error {
-	endpoint := cfZone(p.Spec) + "/dns_records"
+func (c *Client) writeCloudflare(ctx context.Context, s Spec, ch Change) error {
+	endpoint := cfZone(s) + "/dns_records"
 	method := "POST"
-	body := map[string]any{"name": p.Spec.Host, "type": p.Type, "content": p.After, "ttl": p.TTL}
-	if p.previous == nil {
+	content := ch.After
+	if ch.Type == "TXT" {
+		// Cloudflare reads a TXT record's content as quoted strings.
+		content = `"` + content + `"`
+	}
+	body := map[string]any{"name": s.Host, "type": ch.Type, "content": content, "ttl": ch.TTL}
+	if ch.previous == nil {
 		body["proxied"] = false
 	} else {
 		method = "PATCH"
-		endpoint += "/" + p.previous.ID
+		endpoint += "/" + ch.previous.ID
 	}
 	var response struct {
 		Success bool
@@ -124,17 +129,17 @@ func (c *Client) readVercel(ctx context.Context, s Spec) ([]Record, error) {
 		last = next
 	}
 }
-func (c *Client) writeVercel(ctx context.Context, p Plan) error {
-	endpoint := vercelDomain(p.Spec, "v2")
+func (c *Client) writeVercel(ctx context.Context, s Spec, ch Change) error {
+	endpoint := vercelDomain(s, "v2")
 	method := "POST"
-	body := map[string]any{"value": p.After}
-	if p.previous != nil {
+	body := map[string]any{"value": ch.After}
+	if ch.previous != nil {
 		method = "PATCH"
-		endpoint = "https://api.vercel.com/v1/domains/records/" + p.previous.ID
+		endpoint = "https://api.vercel.com/v1/domains/records/" + ch.previous.ID
 	} else {
-		body["name"] = relative(p.Spec)
-		body["type"] = p.Type
-		body["ttl"] = p.TTL
+		body["name"] = relative(s)
+		body["type"] = ch.Type
+		body["ttl"] = ch.TTL
 	}
-	return c.request(ctx, method, fmt.Sprintf("%s?teamId=%s", endpoint, p.Spec.TeamID), body, nil, nil)
+	return c.request(ctx, method, fmt.Sprintf("%s?teamId=%s", endpoint, s.TeamID), body, nil, nil)
 }

@@ -247,6 +247,11 @@ Success:
   `subPath` fix: `kubectl -n NAMESPACE logs statefulset/<stack>-database`
   shows `ready for connections`, not `the data directory has files in it`.
 - `apply` ends with `Reached at ADDRESS: point the DNS of NAME there`.
+- A DNS entry that names the stack, in the zone of NAME, writes the
+  records: `differently cloud dns diff ENTRY -f differently.yaml` lists an A
+  record (and AAAA) to ADDRESS, `apply ENTRY --review VALUE` writes them,
+  and a second `diff` says `Every record matches`. `dig +short NAME`
+  against a public resolver answers ADDRESS.
 - After the DNS record exists, `kubectl -n NAMESPACE get certificate` shows
   `<stack>-tls` ready within a few minutes, and `curl -sI https://NAME`
   answers with a certificate for that name.

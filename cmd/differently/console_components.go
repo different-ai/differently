@@ -103,7 +103,7 @@ func (v *environmentInventory) addInfrastructure(m *manifest.Manifest) {
 		add(key, "Execution pool · "+pool.Adapter, pool.Region)
 	}
 	for _, key := range manifest.Names(m.DNS) {
-		add(key, "DNS record", "")
+		add(key, "DNS entry", "")
 	}
 }
 

@@ -8,7 +8,10 @@
 # (config.features.workbotDifferently, headlessRunner.differently): 0.18.75's
 # chart rejects them. The examples pin 0.18.76, which is 93 commits after
 # cf47f55, so no published chart is exactly this source: check the version
-# you pin. The chart itself is not copied here: check it with
+# you pin. Workbot's Ingress (the workbot part's `ingress`) is the same at
+# cf47f55 and at 3b12c56, the newest commit on the chart's dev branch that
+# changes the chart, and was checked there. The chart itself is not copied
+# here: check it with
 #
 #   differently chart check PATH/TO/openwork/packaging/helm/openwork-ee \
 #     --description examples/stacks/openwork/stack.yaml
@@ -137,12 +140,16 @@ parts:
       SMTP_PASS: {description: The password of the mail server.}
 
   # The model gateway (the chart's `gateway`, whose Service keeps the older
-  # name `inference`). The chart creates no Ingress for it: its README at
-  # cf47f55 says to route the public address yourself. So turning this part
-  # on is not enough for desktop apps to reach it. Send the `models` address
-  # (models.<address>) to the Service openwork-inference, port 8791, with an
-  # Ingress of your own, or give the Service a load balancer in a values
-  # file under the stack's `files` (gateway.service.type: LoadBalancer).
+  # name `inference`). The chart creates no Ingress for it: on its dev
+  # branch at 3b12c56, the newest commit that changes the chart, its
+  # Ingresses route the web and API hosts and Workbot's, and its README
+  # says to route the gateway's public address yourself. So turning this
+  # part on is not enough for desktop apps to reach it. Send the `models`
+  # address (models.<address>) to the Service openwork-inference, port
+  # 8791, with an Ingress of your own, or give the Service a load balancer
+  # in a values file under the stack's `files` (gateway.service.type:
+  # LoadBalancer). Once the chart has an Ingress for the gateway, this part
+  # names its chart values under `ingress`, as the workbot part does.
   gateway:
     description: The model gateway, which gives every member the models you connect. Its public address is not routed by the chart.
     addresses:
@@ -195,10 +202,13 @@ parts:
           HEADLESS_GRANT_KEY: {generate: 32-bytes, rotate: never}
 
   # Workbot (the chart's workbot companion): the assistant members talk to,
-  # which works through the runner. Its own Ingress has a class, annotations
-  # and a certificate Secret of its own (workbot.ingress.*), and a
-  # description names one Ingress only, so that Ingress is not turned on
-  # here: give workbot.ingress in a values file under the stack's `files`.
+  # which works through the runner. The chart gives it an Ingress of its
+  # own, for the host of workbot.publicUrl, with a class, annotations and a
+  # certificate Secret of its own (workbot.ingress.*). Differently sets them
+  # as it does the application's. The chart writes that Ingress's tls entry
+  # itself and takes only the Secret's name, which it refuses to render
+  # without: tlsSecret names that value. The certificate is kept in the
+  # Secret openwork-workbot-tls, apart from the application's openwork-tls.
   workbot:
     description: Workbot, the assistant members talk to. It works through the runner.
     requires: [runner]
@@ -207,6 +217,11 @@ parts:
     values:
       workbot.enabled: true
       workbot.publicUrl: {address: workbot}
+      workbot.ingress.enabled: true
+    ingress:
+      class: workbot.ingress.className
+      annotations: workbot.ingress.annotations
+      tlsSecret: workbot.ingress.tlsSecretName
     secrets:
       # Written as openwork-workbot.
       workbot:

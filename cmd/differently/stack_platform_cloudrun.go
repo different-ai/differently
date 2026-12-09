@@ -136,6 +136,11 @@ type cloudRunRecord struct {
 	Secrets map[string]cloudRunSecret `json:"secrets,omitempty"`
 	// Registry is the version of the registry password's secret.
 	Registry string `json:"registry,omitempty"`
+	// Hosts are the names the load balancer answers, and Address its
+	// address, as the last apply left them: what a DNS entry naming the
+	// stack points at it.
+	Hosts   []string `json:"hosts,omitempty"`
+	Address string   `json:"address,omitempty"`
 }
 
 type cloudRunSecret struct {
@@ -791,21 +796,21 @@ func (p cloudRunPlatform) Apply(ctx context.Context, w *stackWork) error {
 				return err
 			}
 			record.Values = values
-			if err := writeCloudRunRecord(ctx, w.at, record); err != nil {
-				return err
-			}
+			record.Hosts, record.Address = recipe.Hosts, ""
 			if len(recipe.Hosts) > 0 {
 				outputs, err := engine.Outputs(ctx, cfg)
 				if err != nil {
 					return err
 				}
-				var address string
-				_ = json.Unmarshal(outputs["address"], &address)
-				if address != "" {
-					say("Reached through the load balancer at %s. Make these DNS records; the certificate is issued once they point there:", address)
-					for _, r := range recipe.Records(address) {
-						say("  %s", r)
-					}
+				_ = json.Unmarshal(outputs["address"], &record.Address)
+			}
+			if err := writeCloudRunRecord(ctx, w.at, record); err != nil {
+				return err
+			}
+			if record.Address != "" {
+				say("Reached through the load balancer at %s. Make these DNS records (a dns entry that names the stack makes them); the certificate is issued once they point there:", record.Address)
+				for _, r := range recipe.Records(record.Address) {
+					say("  %s", r)
 				}
 			}
 			return nil

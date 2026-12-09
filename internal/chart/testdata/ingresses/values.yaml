@@ -1,0 +1,18 @@
+secret:
+  existingSecret: ""
+publicUrl: ""
+image: registry.example.com/greeter@sha256:4f2a8c1d9e3b7a6055c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  host: ""
+  tls: []
+bot:
+  enabled: false
+  publicUrl: ""
+  ingress:
+    enabled: false
+    className: ""
+    annotations: {}
+    tlsSecretName: ""

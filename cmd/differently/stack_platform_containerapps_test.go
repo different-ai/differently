@@ -787,7 +787,7 @@ func TestContainerAppsRouteConfigurationHostDNS(t *testing.T) {
 		"certificates": json.RawMessage(`{}`),
 	}
 	hosts := []containerapps.Host{{Name: route.Host}}
-	if got := caDNS(routes, hosts, outputs); len(got) != 1 || got[0] != "host api.check.example.com: make DNS records A api.check.example.com → 20.1.2.3 and TXT asuid.api.check.example.com → ENVID, then apply again to add the host and its managed certificate" {
+	if got := caDNS(routes, hosts, outputs); len(got) != 1 || got[0] != "host api.check.example.com: make DNS records A api.check.example.com → 20.1.2.3 and TXT asuid.api.check.example.com → ENVID (a dns entry that names the stack makes them), then apply again to add the host and its managed certificate" {
 		t.Errorf("DNS lines: %q", got)
 	}
 	if got := caDNS(routes, hosts, map[string]json.RawMessage{}); len(got) != 1 || !strings.Contains(got[0], "known once route configuration routescheck1 exists") {

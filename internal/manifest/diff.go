@@ -71,7 +71,7 @@ func (m *Manifest) Resources() map[string]map[string]string {
 		add("organization/"+n, v)
 	}
 	for n, v := range m.DNS {
-		add("dnsRecord/"+n, v)
+		add("dns/"+n, v)
 	}
 	for n, v := range m.Stacks {
 		add("stack/"+n, v)

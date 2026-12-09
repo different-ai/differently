@@ -6,6 +6,57 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+What ran: tests against fakes of each DNS provider's API (Cloudflare,
+Vercel, Route 53, Cloud DNS, Azure DNS) and of each platform, and Route 53
+through the real AWS CLI against a local endpoint; the chart check against
+OpenWork's chart with the real Helm. No record has been
+written to a public zone, and no certificate issued through these records.
+
+### Added
+
+- **A DNS entry can name a stack.** `stack: NAME` in a `dns` entry writes
+  every record the stack's public addresses need in that zone, read from
+  where the stack runs: on a cluster the address each Ingress of the
+  release got, on ECS on Fargate ACM's validation records and then the
+  load balancer, on Cloud Run the load balancer's address, and on Container
+  Apps the `asuid` TXT record with Azure's verification ID and the CNAME to
+  the app or the A record to the environment. `host` picks one of the
+  stack's addresses, and a host outside the zone is listed with the
+  reason. `differently cloud dns diff` shows each record with why it is
+  needed and what happens next; one review covers them all, and `apply`
+  still reads the provider again, writes only with that review, never
+  deletes a record and leaves proxied and provider-managed records alone
+  ([point a zone at a stack](docs/guides/dns.md#point-a-zone-at-a-stack)).
+- **TXT records and the zone's apex.** An entry writes TXT records, quoted
+  as each provider stores them. At a zone's apex a host name becomes a
+  flattened CNAME on Cloudflare, an ALIAS record on Vercel, and an alias A
+  record to the load balancer on Route 53 (`aliasZone` for an address
+  entry); Cloud DNS and Azure DNS have no alias to a host name, and the
+  entry says so.
+- **A part's own Ingress.** A part names the chart values of an Ingress it
+  renders beside the application's under `parts.<name>.ingress`. Either
+  block may name `tlsSecret`, the value that takes only the certificate
+  Secret's name, for a chart that writes the `tls` entry itself.
+  Differently sets each Ingress the same way, with a certificate Secret of
+  its own (`<stack>-<part>-tls`), and refuses those values under the
+  stack's `values`. `differently chart check` matches each rendered Ingress
+  to its block and fails a part that is on and renders none
+  ([a part's own Ingress](docs/stacks/chart-contract.md#a-parts-own-ingress)).
+  OpenWork's description turns on Workbot's Ingress this way, checked
+  against its chart at `3b12c56`. Its model gateway still has no Ingress in
+  the chart.
+
+### Changed
+
+- **A need may not be called `tls` or `pull`.** Its container's Secret,
+  `<stack>-<need>`, would take the name of a Secret Differently writes.
+- **`replace` is a list** of the values existing records have now, one per
+  record the entry may change. A value no record has is refused.
+- **Cloud Run and Container Apps record their hosts.** The record `apply`
+  keeps beside the state now holds each host, and on Cloud Run the load
+  balancer's address, which a DNS entry reads. A stack rc.7 applied has
+  them once an apply changes it.
+
 ## [0.1.0-rc.7] — release candidate
 
 What ran, for everything below that touches a cloud: tests against fakes of
