@@ -24,10 +24,10 @@
   <b><a href="CONTRIBUTING.md">Contribute</a></b>
 </p>
 
-Differently is open-source software for a team whose code must stay on
-infrastructure it controls, its own or a customer's. Such a team needs rules
-for where each agent's sandbox may run, and it builds each application's
-deployment again on every cloud. Differently does both from one file.
+Differently is open-source software for a team whose code has to stay on
+infrastructure it controls, its own or a customer's. Such a team writes
+rules for where each agent's sandbox may run, and it rebuilds each
+application's deployment for every cloud. Differently puts both in one file.
 `differently diff` shows what a change will do, and `differently apply`
 makes it.
 
