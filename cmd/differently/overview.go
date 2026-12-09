@@ -167,10 +167,10 @@ func templatesCmd() *cobra.Command {
 image or snapshot that pool's backend boots for it. A dash means the pool has
 none, so a sandbox that asks for the template is never placed there.
 
-Each backend boots its own images: a template gives them one name. Set one
-on a running server with "differently admin template set", or declare it in
-the server's config file; SET BY says which. With -o json it prints the API
-response.`,
+Each backend boots its own images, and a template gives them one name. Set
+one on a running server with "differently admin template set", or declare it
+in the server's config file. SET BY says which. With -o json it prints the
+API response.`,
 		RunE: func(*cobra.Command, []string) error {
 			if flagOutput == "json" {
 				return raw("GET", "/v1/templates", nil)

@@ -254,6 +254,27 @@ func TestStartHint(t *testing.T) {
 	}
 }
 
+// Every command a person can run is in one of the groups differently --help
+// lists, so a new command is not left alone under "Additional Commands".
+func TestEveryCommandIsInAGroupOfHelp(t *testing.T) {
+	root := newRoot()
+	for _, g := range commandGroups {
+		for _, name := range g.commands {
+			if c, _, err := root.Find([]string{name}); err != nil || c.Name() != name {
+				t.Errorf("group %q names %q, which is not a command", g.title, name)
+			}
+		}
+	}
+	for _, c := range root.Commands() {
+		if c.Hidden || c.Name() == "help" || c.Name() == "completion" {
+			continue
+		}
+		if c.GroupID == "" {
+			t.Errorf("differently %s is in no group of differently --help: add it to commandGroups", c.Name())
+		}
+	}
+}
+
 // isolate gives the CLI an empty home and clears the variables that override
 // the config file, so a test reads and writes no real configuration.
 func isolate(t *testing.T) {

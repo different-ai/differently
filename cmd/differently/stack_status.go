@@ -46,21 +46,22 @@ func statusCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "status [STACK...]",
 		Short: "Say how each stack is doing, from its health job or its cluster",
-		Long: `Say how each stack in the setup file is doing: each service's ready and
+		Long: `Says how each stack in the setup file is doing: each service's ready and
 desired replicas, and when that was read.
 
-A stack on a container service (Amazon ECS, Cloud Run, Container Apps) is read
-from what its target's health job last wrote beside the stack's state, in the
-target's state bucket: the job runs every ` + fmt.Sprint(healthjob.EveryMinutes) + ` minutes once differently apply
-made it. Reading it takes only read access to that bucket. A reading three runs
-old is called stale. A stack on a cluster is read from the cluster.
+A stack on a cluster is read from the cluster. A stack on a container
+service (Amazon ECS, Cloud Run, Container Apps) is read from what its
+target's health job last wrote beside the stack's state, in the target's
+state bucket. differently apply makes that job, and it runs every ` + fmt.Sprint(healthjob.EveryMinutes) + `
+minutes. Reading its record takes only read access to the bucket. A reading
+three runs old is called stale.
 
 For a stack with a version range the job also reads its signed feed, and
-status says when an update is ready. Nothing takes it on its own:
+status says when an update is ready. Status does not take the update.
 differently update does.
 
-It changes nothing, and exits 1 when a stack is not healthy or could not be
-read.
+Status changes nothing. It exits 1 when a stack is not healthy or could not
+be read.
 
 ` + docsBase + `stacks/platforms/#health-rollback-and-status`,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -164,13 +165,13 @@ func readStatus(ctx context.Context, m *manifest.Manifest, file, name string, no
 
 // noReadingWords and staleWords are what `differently status` and the
 // console's Health tab both say of a health job that has written nothing,
-// or has stopped writing: one sentence each, so the two cannot differ.
+// or has stopped writing: the same words in both, so the two cannot differ.
 func noReadingWords(target string) string {
-	return fmt.Sprintf("no reading yet: the health job of target %s writes one every %d minutes once differently apply made it", target, healthjob.EveryMinutes)
+	return fmt.Sprintf("no reading yet from the health job of target %s, which writes one every %d minutes once differently apply has made it", target, healthjob.EveryMinutes)
 }
 
 func staleWords(age time.Duration, r healthRecord, installation string, at stackPlace) string {
-	return fmt.Sprintf("the last reading is %s old, and the health job runs every %d minutes: it has stopped writing (its runs are in %s)",
+	return fmt.Sprintf("the last reading is %s old, and the health job runs every %d minutes, so it has stopped writing. Its runs are in %s",
 		durationWords(age), r.EveryMinutes, jobRunsWhere(at.Platform, installation, at.Target))
 }
 

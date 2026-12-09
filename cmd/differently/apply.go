@@ -822,22 +822,29 @@ func diffCmd() *cobra.Command {
 	var prune, exitCode, offline, noStateLock bool
 	cmd := &cobra.Command{
 		Use:   "diff",
-		Short: "Show what differs between a setup file and the server",
-		Long: `Compares a setup file (differently.yaml: pools, the global placement
-policy, templates and organizations) with the server and prints what
-"differently apply" would do. It changes nothing.
+		Short: "Show what apply would change on the server and in the stacks, and change nothing",
+		Long: `Compares the setup file (differently.yaml) with what is there now and
+prints what "differently apply" would do. It changes nothing.
+
+Pools, the global placement policy, templates and organizations are compared
+with the server. Each stack is compared with the cluster or container
+service it runs on. For a stack, diff prints where it runs and why, the
+chart and its version, each need (a database, a cache, a bucket), the
+Secret's key names and every image by its digest. A change that stops the
+application for a while has a line that starts "downtime:" and gives the
+reason. No secret value is printed.
 
 A field the file leaves out is not compared. A pool or template on the
-server that the file does not name is listed and left alone; with --prune
+server that the file does not name is listed and left alone. With --prune
 it is shown as a deletion.
 
-With --offline it only reads and checks the file, with no server: for a
-pull request check before a rollout.
+With --offline it only reads and checks the file, with no server and no
+chart. Use it as a pull request check before a rollout.
 
 With --no-state-lock it plans each OpenTofu configuration without taking
-its state lock, so it needs only to read the target's state bucket: what a
-CI job for pull requests runs (docs/stacks/ci.md). A diff taken while an
-apply is writing the state can then be stale.`,
+its state lock, so it needs only to read the target's state bucket. A CI
+job for pull requests runs it this way (docs/stacks/ci.md). A diff taken
+while an apply is writing the state can then be stale.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			file, err := setupFilePath(cmd, "file")
@@ -946,11 +953,13 @@ func applyCmd() *cobra.Command {
 	var prune, acceptDowntime bool
 	cmd := &cobra.Command{
 		Use:   "apply",
-		Short: "Make the server match a setup file",
-		Long: `Reads a setup file (differently.yaml: pools, the global placement policy,
-templates and organizations) and changes the server to match, with the same
-admin API the other commands use. Applying the same file again changes
-nothing.
+		Short: "Change the server and deploy the stacks to match the setup file",
+		Long: `Reads the setup file (differently.yaml) and changes what is there to match.
+Pools, the global placement policy, templates and organizations are changed
+on the server, with the same admin API the other commands use. Each stack is
+deployed from its Helm chart to the cluster or container service it runs
+on, with the database, cache and buckets it needs. Applying the same file
+again changes nothing. Run "differently diff" first to see every change.
 
   pools:
     - name: daytona
@@ -970,36 +979,44 @@ nothing.
       projects:
         - name: default
           quota: {maxActiveSandboxes: 10}
+  stacks:
+    notes:
+      release: oci://registry.example.com/charts/notes
+      version: 1.4.2
+      target: prod
+      profile: evaluation
+      inputs:
+        address: notes.acme.com
 
 The file states what it names. A field it leaves out stays as the server has
-it; a pool or template it does not name is left alone unless --prune is
+it. A pool or template it does not name is left alone unless --prune is
 given. A pool's attestations, a template's images, a policy and a quota are
 exact when the file gives them, because each decides where work may run or
 how much of it. Organizations and projects are found by name, created when
 missing and never deleted.
 
-If something in the file cannot be applied (an existing pool's adapter,
-trust, labels or config, or anything the server's own config file
-declares), nothing is changed. Otherwise the changes are made in order: the
-policy, pools, templates, organizations and their projects, then deletions. They are separate API calls, not
-one transaction: if one fails, the ones before it stay, and applying again
-goes on from there. Credentials are never in the file: a pool names an
-environment variable, a file or a stored secret
-(differently admin secret).
+If something in the file cannot be applied, nothing is changed. That is an
+existing pool's adapter, trust, labels or config, or anything the server's
+own config file declares. Otherwise the changes are made in order: the
+policy, pools, templates, organizations and their projects, then deletions,
+then the stacks. They are separate calls, not one transaction. If one
+fails, the ones before it stay, and applying again goes on from there.
+Credentials are never in the file. A pool names an environment variable, a
+file or a stored secret (differently admin secret).
 
 Every image a stack's chart runs is resolved to a digest when the plan is
-made, and resolved again before anything changes: a missing image, a
+made, and resolved again before anything changes. A missing image, a
 registry that cannot be reached, or a tag that moved stops apply with the
-image named. A stack change that stops the application for a while (diff
-says "downtime:" and why) is applied only when a person accepts it: apply
-asks at a terminal, and elsewhere, such as in CI, it needs
---accept-downtime.
+image named. A stack change that stops the application for a while is
+applied only when a person accepts it. diff marks such a change with
+"downtime:" and the reason. apply asks at a terminal. Elsewhere, such as in
+CI, it needs --accept-downtime.
 
 With --from DIR it applies one stack from a folder "differently render"
-wrote, possibly edited: the same apply, in the same order and with the same
-checks, with the edits carried onto every configuration it plans and the
-values it gives Helm. The folder must describe the stack as it is now: if
-the stack renders differently than when the folder was rendered, nothing
+wrote, edited or not. It is the same apply, in the same order and with the
+same checks. The edits are carried onto every configuration it plans and
+the values it gives Helm. The folder must describe the stack as it is now.
+If the stack renders differently than when the folder was rendered, nothing
 changes (docs/stacks/render.md).`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {

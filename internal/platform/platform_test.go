@@ -78,7 +78,7 @@ func TestChooseAppliesTheRulesInOrder(t *testing.T) {
 				return ""
 			}
 		}, Cluster, 3, "rule 3: stack other on target prod can only run on Kubernetes: CustomResourceDefinition widgets.example.com"},
-		{"the container service", "app", func(f *Facts) { f.Built = builtOnly(ECS) }, ECS, 4, "rule 4: target prod has no cluster that rule 1, 2 or 3 needs, so AWS's container service"},
+		{"the container service", "app", func(f *Facts) { f.Built = builtOnly(ECS) }, ECS, 4, "rule 4: no earlier rule puts target prod's stacks on a cluster, so they run on AWS's container service"},
 		{"not built yet", "gcp", nil, Cluster, 4, "rule 4 would choose cloud-run, Google Cloud Run, which is not built yet: the target's cluster, as before"},
 		{"the target has a cluster", "app", func(f *Facts) {
 			f.Built = builtOnly(ECS)
@@ -89,7 +89,7 @@ func TestChooseAppliesTheRulesInOrder(t *testing.T) {
 		{"no cluster there", "app", func(f *Facts) {
 			f.Built = builtOnly(ECS)
 			f.HasCluster = func(string) (bool, string) { return false, "" }
-		}, ECS, 4, "rule 4: target prod has no cluster that rule 1, 2 or 3 needs"},
+		}, ECS, 4, "rule 4: no earlier rule puts target prod's stacks on a cluster"},
 		{"runsOn moves it off a cluster", "pinned", func(f *Facts) {
 			f.Built = builtOnly(ECS)
 			f.HasCluster = func(string) (bool, string) { return true, "EKS cluster differently" }

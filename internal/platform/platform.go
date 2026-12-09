@@ -216,7 +216,7 @@ func Choose(name string, f Facts) Choice {
 			}
 		}
 	}
-	return Choice{service, 4, fmt.Sprintf("rule 4: target %s has no cluster that rule 1, 2 or 3 needs, so %s's container service", s.Target, CloudTitle(s.Cloud))}
+	return Choice{service, 4, fmt.Sprintf("rule 4: no earlier rule puts target %s's stacks on a cluster, so they run on %s's container service", s.Target, CloudTitle(s.Cloud))}
 }
 
 // TargetNeed is whether a target needs a Kubernetes cluster, and why: what

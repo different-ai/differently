@@ -957,19 +957,22 @@ func infraRenderCmd() *cobra.Command {
 	var check bool
 	cmd := &cobra.Command{
 		Use:   "render",
-		Short: "Write the clusters in differently.yaml as the Terraform files cloud apply runs",
-		Long: `Write the clusters in differently.yaml (version 2: installation, cluster,
-runtime and targets), or an older infrastructure.yaml, as one directory of
-files per target: main.tf, a Terraform configuration, and backend.hcl, which
-says where its state lives. By default they go to the setup folder's cache,
-~/.differently/cache/<folder>/rendered/<target>, where <folder> is the
-folder's name and a hash of its path (DIFFERENTLY_HOME moves it), because
-differently.yaml is what you edit and commit; --dir writes them where you
-say instead, for teams that review the generated files too.
+		Short: "Write each target's cluster or network in differently.yaml as the Terraform files cloud apply runs",
+		Long: `Writes the clusters and networks of the targets in differently.yaml
+(version 2: installation, cluster, runtime and targets), or of an older
+infrastructure.yaml, as one directory of files per target. Each directory
+holds main.tf, a Terraform configuration, and backend.hcl, which says where
+its state lives.
+
+By default the files go to the setup folder's cache,
+~/.differently/cache/<folder>/rendered/<target>, because differently.yaml
+is what you edit and commit. <folder> is the folder's name and a hash of
+its path, and DIFFERENTLY_HOME moves the cache. --dir writes the files where
+you say instead, for teams that review the generated files too.
 
 differently cloud apply renders the same files and plans and applies them
 with the OpenTofu or Terraform you have installed, so you never run them by
-hand. Render prints the commands for doing that yourself; afterwards
+hand. Render prints the commands for doing that yourself. Afterwards
 differently cloud apply finds the clusters, connects kubectl and installs
 OpenSandbox.
 

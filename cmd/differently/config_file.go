@@ -25,7 +25,7 @@ func fmtCmd() *cobra.Command {
 	var check bool
 	cmd := &cobra.Command{
 		Use:   "fmt [PATH]",
-		Short: "Rewrite differently.yaml (and its resource files) in canonical form",
+		Short: "Rewrite differently.yaml and its resource files in canonical form",
 		Long: `Puts every key in its fixed order and every collection in name order,
 with two-space indentation, keeping comments. Running it twice changes
 nothing. With --check it writes nothing and fails when a file is not in
@@ -61,12 +61,13 @@ func argPath(args []string) string {
 func configCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "config",
-		Short: "Read, convert and generate from differently.yaml",
+		Short: "Show differently.yaml, convert it, and write the files generated from it",
 		Long: `differently.yaml (version 2) describes an installation as resources:
 installation, server, defaults, classifications, profiles, cluster, runtime,
-targets, pools, policy, templates and organizations. It is one file or a
-folder (differently.yaml plus pools/<name>.yaml, policy.yaml, ...); both
-mean the same. See docs/architecture/configuration.md.`,
+targets, pools, policy, templates, organizations, stacks and dns. It is one
+file, or a folder that holds differently.yaml plus a file for each resource,
+such as pools/<name>.yaml and policy.yaml. Both mean the same. See
+docs/architecture/configuration.md.`,
 	}
 	show := &cobra.Command{
 		Use: "show [PATH]", Short: "Print the effective configuration, with defaults filled in", Args: cobra.MaximumNArgs(1),

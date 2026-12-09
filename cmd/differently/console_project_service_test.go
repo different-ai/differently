@@ -236,7 +236,7 @@ func TestHealthOfAStackOnECS(t *testing.T) {
 
 	// Beside what it reads now, the tab says what the target's health job
 	// last wrote: nothing yet, then what it read.
-	if h.Job == nil || h.Job.Tone != "idle" || h.Job.Text != "No reading yet: the health job of target aws writes one every 15 minutes once differently apply made it." {
+	if h.Job == nil || h.Job.Tone != "idle" || h.Job.Text != "No reading yet from the health job of target aws, which writes one every 15 minutes once differently apply has made it." {
 		t.Errorf("job = %+v", h.Job)
 	}
 	aws.health = healthJobWrote(t, 5*time.Minute, "", serviceHealth{Name: "openwork-web", Ready: 1, Desired: 2}, serviceHealth{Name: "openwork-worker", Ready: 1, Desired: 1})
@@ -669,7 +669,7 @@ func TestHealthOfAStackOnCloudRun(t *testing.T) {
 	}
 	g.health = healthJobWrote(t, 2*time.Hour, "", serviceHealth{Name: "openwork-web", Ready: 1, Desired: 1})
 	if h := a.projectHealth(context.Background(), "shop", p); h.Job == nil || h.Job.Tone != "warn" ||
-		h.Job.Text != "The last reading is 2 hours old, and the health job runs every 15 minutes: it has stopped writing (its runs are in the Cloud Run job's executions)." {
+		h.Job.Text != "The last reading is 2 hours old, and the health job runs every 15 minutes, so it has stopped writing. Its runs are in the Cloud Run job's executions." {
 		t.Errorf("job = %+v", h.Job)
 	}
 

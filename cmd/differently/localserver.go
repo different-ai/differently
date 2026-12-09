@@ -73,8 +73,8 @@ func ensureLocalServer(ctx context.Context, w io.Writer) (*localServer, error) {
 	if err != nil {
 		return nil, err
 	}
-	fmt.Fprintf(w, "Started a local Differently server at %s for this session; it stops when this command ends.\n", defaultURL)
-	fmt.Fprintf(w, "Dev mode: sandboxes are folders on this machine and commands run as you, with no isolation. Log: %s\n", s.log)
+	fmt.Fprintf(w, "Started a local Differently server at %s. It stops when this command ends.\n", defaultURL)
+	fmt.Fprintf(w, "It runs in dev mode. Sandboxes are folders on this machine and commands run as you, with no isolation. Its log is %s\n", s.log)
 	return s, nil
 }
 

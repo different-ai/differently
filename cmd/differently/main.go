@@ -281,17 +281,18 @@ func raw(method, path string, body any) error {
 func newRoot() *cobra.Command {
 	root := &cobra.Command{
 		Use:   "differently",
-		Short: "Differently: the open-source control plane for sandboxes",
-		Long: `Run sandboxes on your own infrastructure and choose when a hosted provider
-can take work. Use the CLI directly or ask your agent to open the local console.
+		Short: "Deploy applications and place agents' sandboxes on infrastructure you control",
+		Long: `Differently deploys your applications and places your agents' sandboxes on
+infrastructure you control. One setup file, differently.yaml, names the pools
+sandboxes run on, the policy that places them and the applications to deploy.
+differently diff shows what would change, and differently apply changes it.
 
-  differently console --start    Open the guided first run in your browser
-  differently run -- echo hello  Run a command in a short-lived sandbox
-  differently sandbox launch     Choose a pool and review placement
-  differently discover           See what your signed-in cloud tools can reach
-
-To explore further, use differently cloud render to preview cluster Terraform
-or differently diff to review a configured application stack.
+Start here:
+  differently run -- echo hello  Run one command in a new sandbox, then delete the sandbox
+  differently console --start    Open the local console at its tour
+  differently sandbox launch     Choose a pool and see where the sandbox is placed
+  differently discover           List what your signed-in cloud tools can reach
+  differently diff               Show what apply would change, and change nothing
 
 End-to-end instructions for you or your agent:
 https://different-ai.github.io/differently/agents.txt`,
@@ -308,7 +309,35 @@ https://different-ai.github.io/differently/agents.txt`,
 		&cobra.Command{Use: "whoami", Short: "Show the current key", RunE: func(*cobra.Command, []string) error { return raw("GET", "/v1/me", nil) }},
 		capabilitiesCmd(), templatesCmd(), workspaceCmd(), storageCmd(), toolsCmd(),
 	)
+	groupCommands(root)
 	return root
+}
+
+// commandGroups is how differently --help lists the commands: by what a
+// person came to do, so the commands that deploy an application are found
+// without reading every line. A command named in no group is listed under
+// cobra's "Additional Commands".
+var commandGroups = []struct {
+	id, title string
+	commands  []string
+}{
+	{"sandboxes", "Use sandboxes:", []string{"run", "sandbox", "templates", "capabilities", "workspace", "storage", "demos", "gateway"}},
+	{"stacks", "Deploy applications from the setup file:", []string{"diff", "apply", "update", "status", "render", "chart", "feed"}},
+	{"installation", "Set up an installation and its clouds:", []string{"console", "discover", "init", "open", "installation", "cloud", "setup", "config", "fmt", "tools", "doctor"}},
+	{"access", "Keys, projects and operators:", []string{"login", "whoami", "key", "project", "usage", "admin"}},
+}
+
+func groupCommands(root *cobra.Command) {
+	in := map[string]string{}
+	for _, g := range commandGroups {
+		root.AddGroup(&cobra.Group{ID: g.id, Title: g.title})
+		for _, name := range g.commands {
+			in[name] = g.id
+		}
+	}
+	for _, c := range root.Commands() {
+		c.GroupID = in[c.Name()]
+	}
 }
 
 func main() {
@@ -341,8 +370,8 @@ func startHint(err error, url string) string {
 	if !errors.Is(err, syscall.ECONNREFUSED) || !isLoopbackURL(url) {
 		return ""
 	}
-	return "nothing is listening at " + url + ". Keep a local server running with: differently console\n" +
-		"(it starts one and stops it when you close it), or run: differently-server --dev"
+	return "nothing is listening at " + url + ". Start a local server with: differently console\n" +
+		"It stops when you close the console. Or run one yourself: differently-server --dev"
 }
 
 // reportError prints a failed command's error. API errors show their code and
@@ -1135,7 +1164,7 @@ func usageCmd() *cobra.Command {
 }
 
 func adminCmd() *cobra.Command {
-	cmd := &cobra.Command{Use: "admin", Short: "Operator commands (admin key)"}
+	cmd := &cobra.Command{Use: "admin", Short: "Run operator commands, which need an admin key"}
 	org := &cobra.Command{Use: "org", Short: "Organizations"}
 	var defaultProject string
 	createOrg := &cobra.Command{

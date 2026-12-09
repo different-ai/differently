@@ -1003,15 +1003,21 @@ func infraCmds() []*cobra.Command {
 		}
 		return planInfra(cmd.Context(), f, target)
 	}
-	diff := &cobra.Command{Use: "diff", Short: "Compare the clusters in differently.yaml with what the signed-in cloud CLIs can see", Args: cobra.NoArgs,
-		Long: `Read each target through the signed-in cloud CLI and list what apply would
-do: apply the rendered Terraform files of a cluster that is missing or
-differs from them (or, with --add-only, create what is missing), connect
-kubectl and install OpenSandbox and, with runtime.ingress, the ingress
-controller and certificate issuer. Once the ingress is there, diff reports
-the address to point DNS at. Diff changes nothing in the clouds. It writes
-the generated files into the cache and shows the plan of the installed
-OpenTofu or Terraform in plain words.`,
+	diff := &cobra.Command{Use: "diff", Short: "Compare each target's cluster or network in differently.yaml with what the signed-in cloud CLIs can see", Args: cobra.NoArgs,
+		Long: `Reads each target through the signed-in cloud CLI and lists what
+differently cloud apply would do. It changes nothing in the clouds.
+
+For a cluster that is missing or differs from its rendered Terraform files,
+apply would apply those files. With --add-only it would create what is
+missing and change nothing else. For a target whose stacks run on its
+cloud's container service, apply would create only the network they run
+in. Apply would then connect kubectl to each cluster and install
+OpenSandbox and, with runtime.ingress, the ingress controller and
+certificate issuer. Once the ingress is there, diff reports the address to
+point DNS at.
+
+Diff writes the generated files into the cache and shows the plan of the
+installed OpenTofu or Terraform in plain words.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			f, err := load(cmd)
 			if err != nil {
@@ -1044,33 +1050,39 @@ OpenTofu or Terraform in plain words.`,
 			writeInfraPlan(cmd.OutOrStdout(), plan)
 			return nil
 		}}
-	apply := &cobra.Command{Use: "apply", Short: "Deploy the clusters in differently.yaml from their rendered files, then connect kubectl and install OpenSandbox",
-		Long: `Make the clouds match the clusters in differently.yaml (version 2:
-installation, cluster, runtime and targets) or an older infrastructure.yaml:
-the cluster, the kubectl context and OpenSandbox.
+	apply := &cobra.Command{Use: "apply", Short: "Create or change each target's cluster or network from its rendered files, then connect kubectl and install OpenSandbox",
+		Long: `Makes the clouds match the targets in differently.yaml (version 2:
+installation, cluster, runtime and targets) or an older infrastructure.yaml.
+A target that needs a cluster gets the cluster, a kubectl context and
+OpenSandbox. A target whose stacks run on its cloud's container service
+gets only the network they run in.
 
-Apply renders each target's files into the setup folder's cache (as
-differently cloud render does) and plans and applies them with the OpenTofu
-or Terraform you have installed (1.11.1 or later; DIFFERENTLY_TERRAFORM or
-differently tools use chooses when both are), with its state in a private
-bucket per target that the first apply --yes creates.
-A target whose plan changes something is applied; the files own what they
-create, so a cluster that differs is changed to match. One whose plan is
-empty is not applied again. Apply then connects kubectl and installs
+Apply renders each target's files into the setup folder's cache, as
+differently cloud render does. It plans and applies them with the OpenTofu
+or Terraform you have installed, 1.11.1 or later. When both are installed,
+DIFFERENTLY_TERRAFORM or differently tools use chooses. The state is in a
+private bucket per target that the first apply --yes creates.
+
+A target whose plan changes something is applied. The files own what they
+create, so a cluster that differs is changed to match. A target whose plan
+is empty is not applied again. Apply then connects kubectl and installs
 OpenSandbox and, with runtime.ingress, the same ingress controller and
-certificate issuer on every cloud (differently cloud ingress --help). A cluster labelled for another installation, and one that is
-busy, failed, or not in this target's Terraform state, are left alone. An
-Azure resource group is created when it is missing and otherwise used as it
-is; its tags are never changed.
+certificate issuer on every cloud (differently cloud ingress --help).
+
+Apply leaves alone a cluster labelled for another installation, and one
+that is busy, failed, or not in this target's Terraform state. It creates
+an Azure resource group when it is missing and otherwise uses it as it is.
+It never changes the group's tags.
 
 Before anything is deployed, apply shows the tool's plan in plain words,
 with and without --yes. A target whose plan fails is not deployed, and
 apply runs exactly the plan it showed.
 
 With --add-only, apply creates what is missing with the cloud CLIs directly
-instead, and only adds: it never resizes, replaces or deletes, and never
-rewrites a resource group's tags; drift is reported, not changed. It cannot
-create an EKS cluster, which needs the rendered VPC, roles and node group.`,
+instead, and only adds. It never resizes, replaces or deletes, and never
+rewrites a resource group's tags. It reports drift and does not change it.
+It cannot create an EKS cluster, which needs the rendered VPC, roles and
+node group.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			f, err := load(cmd)
