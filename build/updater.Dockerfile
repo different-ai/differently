@@ -1,6 +1,6 @@
 # The updater a stack's CronJob runs in its cluster (docs/stacks/updates.md):
 # the differently CLI with Helm and kubectl, as a user that is not root.
-FROM --platform=$BUILDPLATFORM golang:1.26.11-bookworm AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.0-bookworm AS build
 ARG TARGETOS TARGETARCH VERSION=0.1.0-dev COMMIT=unknown
 WORKDIR /src
 COPY go.mod go.sum ./
