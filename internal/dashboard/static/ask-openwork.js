@@ -20,7 +20,7 @@ const questions = {
   "Audit log": "How can I use the audit log to understand a recent action?",
   Installation: "Where can I see how this installation is configured?",
   Applications: "How do I check an application’s configuration and deployment status?",
-  Stacks: "How do I check a stack’s configuration and deployment status?",
+  "Watched stacks": "How do I register a service for Differently to probe, and where is the status of a stack I deployed?",
   "Setup file": "How do I review the proposed changes to my setup file?",
   "Cloud secrets": "How do I configure a cloud credential reference for a provider?",
   "API keys": "How do I choose the right scopes for a new API key?",

@@ -275,7 +275,7 @@ ready), `unavailable` or `unknown` (not probed yet), with the version its
 health route reports. The stack's health is the worst of its components that
 are not `optional`. `GET /v1/admin/stacks` returns it all,
 `POST /v1/admin/stacks/{name}/check` probes at once, and the hosted console's
-**Stacks** page shows it. A status that holds for two probes
+**Watched stacks** page shows it. A status that holds for two probes
 is written to the audit log as `stack.health`, and
 `differently_stack_component_up{stack,component}` is 1 on `/metrics` while a
 component is healthy, for alerts.
