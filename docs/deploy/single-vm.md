@@ -158,7 +158,7 @@ Use the chart and images from the
 [latest release](https://github.com/different-ai/differently/releases):
 
 ```bash
-VERSION=0.1.0-rc.6
+VERSION=0.1.0-rc.7
 curl -fsSLO https://github.com/different-ai/differently/releases/download/v$VERSION/differently-$VERSION.tgz
 
 kubectl create namespace differently
@@ -204,7 +204,7 @@ Linux; the script is described in the
 [quickstart](../guides/quickstart.md#1-install)):
 
 ```bash
-curl -fsSL https://different-ai.github.io/differently/install.sh | DIFFERENTLY_VERSION=v0.1.0-rc.6 sh
+curl -fsSL https://different-ai.github.io/differently/install.sh | DIFFERENTLY_VERSION=v0.1.0-rc.7 sh
 ```
 
 ```bash
