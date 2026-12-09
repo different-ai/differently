@@ -53,7 +53,7 @@ ENTRYPOINT ["/usr/local/bin/differently"]
 
 # Azure: Microsoft's own Azure CLI image. The updater signs it in with the
 # token Microsoft Entra Workload ID projects into the pod.
-FROM mcr.microsoft.com/azure-cli:2.94.0 AS azure
+FROM mcr.microsoft.com/azure-cli:2.94.1 AS azure
 COPY --from=build /out/differently /usr/local/bin/differently
 COPY --from=tools /tools/helm /tools/kubectl /usr/local/bin/
 USER 65532:65532
