@@ -217,6 +217,9 @@ type consoleStackPlan struct {
 	Downtime []downtimeReason `json:"downtime"`
 	// RunsOn is where diff says the stack runs.
 	RunsOn string `json:"runsOn,omitempty"`
+	// Deploys says, for a stack its repository deploys (ci), that it does
+	// and what an apply from this machine is beside it.
+	Deploys string `json:"deploys,omitempty"`
 	// Review is the answer in a few plain lines, and the rest sorted for
 	// details. Nil from an engine that reads no stack.
 	Review *consoleStackReview `json:"review,omitempty"`

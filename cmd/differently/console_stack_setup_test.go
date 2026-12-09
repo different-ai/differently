@@ -174,8 +174,15 @@ func TestRunsOnIsWrittenOnlyWhereThisBuildCanRunIt(t *testing.T) {
 		l.Why != "Amazon ECS on AWS Fargate gives every stack one, whatever its services grant." || l.Unknown || strings.Contains(l.Why+l.Detail, "service account") {
 		t.Errorf("identity on ECS = %+v", l)
 	}
-	if code, text, st = setStack(t, c, base, "openwork", st, []string{"updates", "auto"}, true); code != 200 {
-		t.Fatalf("updates: %d %s", code, text)
+	// The updater in a cluster, turned on while the stack runs on one,
+	// keeps runsOn: ecs from being written. (Turned on while the stack
+	// runs on ECS, the switch writes updates.runner: external instead:
+	// TestKeepItUpToDateOnAContainerServiceWritesWhoRunsIt.)
+	if code, text, st = setStack(t, c, base, "openwork", st, []string{"runsOn"}, "cluster"); code != 200 {
+		t.Fatalf("back to a cluster: %d %s", code, text)
+	}
+	if code, text, st = setStack(t, c, base, "openwork", st, []string{"updates", "auto"}, true); code != 200 || strings.Contains(read(t, file), "runner:") {
+		t.Fatalf("updates on a cluster: %d %s", code, text)
 	}
 	if code, text, _ = setStack(t, c, base, "openwork", st, []string{"runsOn"}, "ecs"); code != 400 || !strings.Contains(text, "updates.auto runs its updater in a cluster (updates.runner: cluster, the default)") {
 		t.Errorf("runsOn ecs with updates: %d %s", code, text)
@@ -449,6 +456,19 @@ func TestARefusedPlaceSaysWhatToChange(t *testing.T) {
 	if p := placeOf(t, st.Stacks[0], "ecs"); p.Change != "To run it here, remove egress from the setup file." || p.Cost != "" {
 		t.Errorf("ECS with egress beside sandboxes = %+v", p)
 	}
+
+	// The container service takes the stack off a cluster, not the cluster
+	// off the bill: its note says so when the target keeps one anyway.
+	c, base, _ = stackConsole(t, with("")+"\nruntime:\n  opensandbox: true\ncluster:\n  name: acme\n", &sampleStackEngine{})
+	st, _ = getStacks(t, c, base)
+	if p := placeOf(t, st.Stacks[0], "ecs"); p.Off != "" || p.Note != "No cluster for this stack. Target aws-prod keeps its cluster: this installation runs sandboxes on a cluster in every target." {
+		t.Errorf("ECS beside sandboxes = %+v", p)
+	}
+	c, base, _ = stackConsole(t, with(""), &sampleStackEngine{})
+	st, _ = getStacks(t, c, base)
+	if p := placeOf(t, st.Stacks[0], "ecs"); p.Off != "" || p.Note != "No cluster to create, run or pay for." {
+		t.Errorf("ECS with nothing else on the target = %+v", p)
+	}
 }
 
 // Each container service attaches the stack identity to what it runs, and
@@ -494,19 +514,32 @@ func TestEnvironmentLineNamesAClusterOnlyOnOne(t *testing.T) {
 // A chart that was not checked for a platform keeps the stack off it, and
 // the page says so as such, not as a chart that cannot run there.
 func TestChartKeepsOffSaysWhetherItWasChecked(t *testing.T) {
-	if got := chartKeepsOff(nil, platform.ECS); got != "" {
-		t.Errorf("no check = %q", got)
+	off := func(r *chart.Report, parts ...string) consoleRefusal {
+		return chartKeepsOff(stackSetupFacts{report: r, partsOff: parts}, platform.ECS)
 	}
-	if got := chartKeepsOff(&chart.Report{}, platform.ECS); got != "Offered once its chart is checked for Amazon ECS on AWS Fargate." {
-		t.Errorf("not checked = %q", got)
+	if got := off(nil); got != (consoleRefusal{}) {
+		t.Errorf("no check = %+v", got)
+	}
+	if got := off(&chart.Report{}); got.Off != "Offered once its chart is checked for Amazon ECS on AWS Fargate." || got.Change != "" {
+		t.Errorf("not checked = %+v", got)
 	}
 	cannot := &chart.Report{Platforms: []chart.PlatformFit{{Platform: platform.ECS, Reasons: []string{"its web Deployment mounts a hostPath"}}}}
-	if got := chartKeepsOff(cannot, platform.ECS); got != "Its chart cannot run there: its web Deployment mounts a hostPath." {
-		t.Errorf("cannot = %q", got)
+	if got := off(cannot); got.Off != "Its chart cannot run there: its web Deployment mounts a hostPath." || got.Change != "" {
+		t.Errorf("cannot = %+v", got)
 	}
 	runs := &chart.Report{Platforms: []chart.PlatformFit{{Platform: platform.ECS, Runs: true}}}
-	if got := chartKeepsOff(runs, platform.ECS); got != "" {
-		t.Errorf("runs = %q", got)
+	if got := off(runs); got != (consoleRefusal{}) {
+		t.Errorf("runs = %+v", got)
+	}
+	// A part the stack turns on is named, with the one change that
+	// brings the platform back.
+	if got := off(cannot, "runner"); got.Off != "Not for this stack: the runner part keeps this stack on a cluster: its web Deployment mounts a hostPath." ||
+		got.Change != "To run it here, turn off the runner part." {
+		t.Errorf("one part = %+v", got)
+	}
+	if got := off(cannot, "disk", "runner"); !strings.HasPrefix(got.Off, "Not for this stack: the disk and runner parts keep this stack on a cluster: ") ||
+		got.Change != "To run it here, turn off the disk and runner parts." {
+		t.Errorf("two parts = %+v", got)
 	}
 }
 

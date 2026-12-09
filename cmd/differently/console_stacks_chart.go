@@ -157,12 +157,18 @@ func (c *chartStackEngine) read(ctx context.Context, f *consoleStackFile, e cons
 		r.desc = descriptionAlone(path, s.Version)
 		return r
 	}
-	key := r.dir + "\n" + description + "\n" + chartFingerprint(r.dir, description)
+	// Checked for this stack, as diff and apply check it: where it can run
+	// is judged with its own profile and parts (Report.StackFit), not with
+	// every part the chart has. One check is kept for each.
+	parts := slices.Clone(s.Parts)
+	slices.Sort(parts)
+	key := r.dir + "\n" + description + "\n" + chartFingerprint(r.dir, description) + "\n" + s.Profile + "\n" + strings.Join(parts, ",")
 	c.mu.Lock()
 	r.report = c.checks[key]
 	c.mu.Unlock()
 	if r.report == nil {
-		report, err := chartCheck(ctx, chart.Options{Dir: r.dir, Description: description, Render: chartRender})
+		report, err := chartCheck(ctx, chart.Options{Dir: r.dir, Description: description, Render: chartRender,
+			Stack: &chart.Selection{Profile: s.Profile, Parts: s.Parts}})
 		if err != nil {
 			r.problem = err.Error()
 			return r
@@ -194,6 +200,86 @@ func (c *chartStackEngine) read(ctx context.Context, f *consoleStackFile, e cons
 		r.desc, r.problem = nil, err.Error()
 	}
 	return r
+}
+
+// partsOff are the parts the stack turns on that keep it off platform n,
+// by name: nil when it runs there, when it turns none on, or when its
+// profile alone cannot run there, which is the chart's doing and no part's.
+// With one part on, that is the one. With several, each is checked alone,
+// and all are named when no single one is the reason.
+func (c *chartStackEngine) partsOff(ctx context.Context, f *consoleStackFile, e consoleStackEntry, r stackChartRead, n platform.Name) []string {
+	if r.report == nil || r.report.StackRender == "" || r.report.StackFit(n).Runs {
+		return nil
+	}
+	// The stack's render is labelled with its profile and the parts on,
+	// those a part requires included (chart.Check).
+	base, list, _ := strings.Cut(r.report.StackRender, " and parts ")
+	if list == "" {
+		return nil
+	}
+	if alone := r.report.Portable[base]; alone == nil || !alone.Fit(n).Runs {
+		return nil
+	}
+	parts := strings.Split(list, ", ")
+	if len(parts) == 1 {
+		return parts
+	}
+	var out []string
+	for _, part := range parts {
+		one := e
+		one.Stack.Parts = []string{part}
+		if alone := c.read(ctx, f, one); alone.report != nil && alone.report.StackRender != "" && !alone.report.StackFit(n).Runs {
+			out = append(out, part)
+		}
+	}
+	if len(out) == 0 {
+		return parts
+	}
+	return out
+}
+
+// leavesPlatform is why the stack, written as after, could no longer run
+// where it runs now, "" when it still can or when the change is not to its
+// profile or parts. A stack on a container service keeps to parts that
+// service can run: turning one on that it cannot would move a running
+// stack to a cluster, or leave it refused, as a side effect of a tick.
+func (c *chartStackEngine) leavesPlatform(ctx context.Context, f *consoleStackFile, e consoleStackEntry, after chart.Stack) string {
+	on := e.on()
+	same := func(a, b []string) bool {
+		a, b = slices.Clone(a), slices.Clone(b)
+		slices.Sort(a)
+		slices.Sort(b)
+		return slices.Equal(a, b)
+	}
+	if on == platform.Cluster || (after.Profile == e.Stack.Profile && same(after.Parts, e.Stack.Parts)) {
+		return ""
+	}
+	// A stack that could not run there before the change is diff's to
+	// refuse, and the page shows it: nothing here stops its repair.
+	if before := c.read(ctx, f, e); before.report == nil || !before.report.StackFit(on).Runs {
+		return ""
+	}
+	changed := e
+	changed.Stack.Profile, changed.Stack.Parts = after.Profile, after.Parts
+	r := c.read(ctx, f, changed)
+	if r.report == nil || r.report.StackRender == "" || r.report.StackFit(on).Runs {
+		return ""
+	}
+	why := strings.Join(r.report.StackFit(on).Reasons, "; ")
+	if parts := c.partsOff(ctx, f, changed, r, on); len(parts) > 0 {
+		return fmt.Sprintf("%s, and it runs on %s: %s. To turn %s on, first choose the target's Kubernetes cluster under \"Run it on\"",
+			partsKeepOnACluster(parts), on.Title(), why, map[bool]string{true: "it", false: "them"}[len(parts) == 1])
+	}
+	return fmt.Sprintf("with the %s profile the stack cannot run on %s, where it runs: %s. To choose it, first choose the target's Kubernetes cluster under \"Run it on\"", after.Profile, on.Title(), why)
+}
+
+// partsKeepOnACluster says that the parts named keep the stack on a
+// cluster, in the words the place card and a refused change share.
+func partsKeepOnACluster(parts []string) string {
+	if len(parts) == 1 {
+		return "the " + parts[0] + " part keeps this stack on a cluster"
+	}
+	return "the " + andList(parts) + " parts keep this stack on a cluster"
 }
 
 // descriptionAlone reads a description without its chart, for the form
@@ -380,6 +466,10 @@ func (c *chartStackEngine) Describe(ctx context.Context, f *consoleStackFile, e 
 		}
 	}
 	out.setup.report = r.report
+	// The parts that keep the stack off its cloud's container service.
+	if service := platform.Service(f.Targets[e.Stack.Target].Cloud); service != "" {
+		out.setup.partsOff = c.partsOff(ctx, f, e, r, service)
+	}
 	d := r.desc
 	if d == nil {
 		out.Note = "The chart's description could not be read, so this shows only what the setup file says. The needs, the questions and the Secret keys appear once the chart and its stack.yaml can be read."

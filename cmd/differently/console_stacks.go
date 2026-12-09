@@ -18,6 +18,7 @@ import (
 
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/manifest"
+	"github.com/different-ai/differently/internal/platform"
 )
 
 // Stacks in the local console. The page shows the stacks of the open setup
@@ -85,6 +86,9 @@ type consoleStackView struct {
 	// Updates is the stack's updates block, for the switch that keeps it
 	// up to date.
 	Updates *consoleStackUpdates `json:"updates,omitempty"`
+	// Deploys says what deploys the stack when its repository does (ci),
+	// as diff's deploys line says it.
+	Deploys string `json:"deploys,omitempty"`
 	// Setup is how it runs, chosen for the person, and what Customize
 	// offers (console_stack_setup.go).
 	Setup *consoleStackSetup `json:"setup,omitempty"`
@@ -153,6 +157,10 @@ func (a *localConsole) stackView(ctx context.Context, f *consoleStackFile, e con
 		}
 		u := consoleUpdatesOf(e, v.Feed, chartVersion)
 		v.Updates = &u
+	}
+	// What deploys it, when its repository does: diff's own line.
+	if e.Problem == "" && e.Stack.CI != nil {
+		v.Deploys = sentence(deploysLine(e.Stack))
 	}
 	return v
 }
@@ -290,7 +298,16 @@ func checkStackChange(f *consoleStackFile, e consoleStackEntry, d consoleStackDe
 	case len(c.Path) == 1 && c.Path[0] == "runsOn":
 		return checkRunsOnChange(f, e, d, c.Value)
 	case len(c.Path) >= 2 && c.Path[0] == "updates":
-		return checkUpdatesChange(c, set)
+		edits, err := checkUpdatesChange(c, set)
+		if err != nil {
+			return nil, err
+		}
+		// On a container service nothing runs the updater in a cluster, so
+		// the switch writes who does: a person, or a schedule of theirs.
+		if on, isOn := c.Value.(bool); len(c.Path) == 2 && c.Path[1] == "auto" && isOn && on && e.on() != platform.Cluster && e.Stack.Updates.RunnerOf() == chart.RunnerCluster {
+			edits = append(edits, stackChange{[]string{"updates", "runner"}, chart.RunnerExternal})
+		}
+		return edits, nil
 	case len(c.Path) == 2 && c.Path[0] == "storage" && c.Path[1] == "backupDays":
 		return checkBackupDaysChange(c)
 	case len(c.Path) == 1 && c.Path[0] == "parts":
@@ -324,6 +341,12 @@ func checkStackChange(f *consoleStackFile, e consoleStackEntry, d consoleStackDe
 	return nil, errors.New("that is not a setting this page changes; edit the setup file for it")
 }
 
+// stackPlaceKeeper is an engine that can say why a stack, as it would be
+// written, could no longer run on the platform it runs on now.
+type stackPlaceKeeper interface {
+	leavesPlatform(ctx context.Context, f *consoleStackFile, e consoleStackEntry, after chart.Stack) string
+}
+
 // stackProblemLister is an engine that can say why a stack, as it would be
 // written, cannot be deployed: the planner's own reasons.
 type stackProblemLister interface {
@@ -352,6 +375,25 @@ func stackEntryProblem(ctx context.Context, engine consoleStackEngine, f *consol
 	after, err := manifest.DecodeStack(entry, e.File)
 	if err != nil {
 		return err
+	}
+	// The loader's own rule on what deploys a stack, its repository or
+	// the updater: a change that breaks it would write a file that does
+	// not load.
+	had := manifest.StackCIProblems(e.Stack)
+	for _, p := range manifest.StackCIProblems(after) {
+		if !slices.Contains(had, p) {
+			return errors.New(p)
+		}
+	}
+	// On a container service the updater in the cluster has nowhere to
+	// run: diff refuses such a stack, so the page does not write one.
+	if why := updaterNeedsACluster(after, e.on()); why != "" && updaterNeedsACluster(e.Stack, e.on()) == "" {
+		return errors.New(why)
+	}
+	if keeper, ok := engine.(stackPlaceKeeper); ok {
+		if why := keeper.leavesPlatform(ctx, f, e, after); why != "" {
+			return errors.New(why)
+		}
 	}
 	lister, ok := engine.(stackProblemLister)
 	if !ok {
@@ -545,6 +587,11 @@ func (a *localConsole) reviewStack(ctx context.Context, f *consoleStackFile, e c
 		return p, err
 	}
 	p.Stack = e.Name
+	if e.Stack.CI != nil {
+		// Said before Apply: diff's line on what deploys the stack, and
+		// what docs/stacks/ci.md says of an apply at a person's terminal.
+		p.Deploys = sentence(deploysLine(e.Stack)) + " Applying from this machine still works, for example to fix something urgently. The next merge applies the file again."
+	}
 	p.Refusals = append(refusals, p.Refusals...)
 	for _, list := range []*[]consoleStackItem{&p.New, &p.Changes, &p.Restarts} {
 		if *list == nil {
