@@ -113,9 +113,13 @@ type stackSetupFacts struct {
 	// needs could not be resolved together.
 	grants, identity bool
 	identityProblem  string
-	// report is the chart's check, nil when it was not checked.
+	// report is the chart's check, made for the stack's own profile and
+	// parts; nil when it was not checked.
 	report *chart.Report
 	parts  []string
+	// partsOff are the parts the stack turns on that keep it off its
+	// cloud's container service, when a part is what does.
+	partsOff []string
 }
 
 var needWords = map[string]string{"mysql": "MySQL", "postgres": "PostgreSQL", "redis": "Redis", "objectStorage": "object storage", "sandboxes": "sandboxes"}
@@ -253,7 +257,7 @@ func stackSetupOf(m *manifest.Manifest, loadErr error, e consoleStackEntry, d co
 	if line := identityLine(d.setup, s, cloud, on); line != nil {
 		out.Lines = append(out.Lines, *line)
 	}
-	out.Places = setupPlaces(m, e.Name, s, cloud, d.setup.report)
+	out.Places = setupPlaces(m, e.Name, s, cloud, d.setup)
 	var scales bool
 	out.Scaling, scales = scalingWords(d.setup)
 	out.ScalingNote = "Set by the chart's own values."
@@ -340,8 +344,13 @@ func checkRunsOnChange(f *consoleStackFile, e consoleStackEntry, d consoleStackD
 		if why := containerNeeds(e.Stack); why != "" {
 			return nil, fmt.Errorf("runsOn: %s cannot run this stack: %s", n, why)
 		}
-		if r := d.setup.report; r != nil && !r.Fit(n).Runs {
-			return nil, fmt.Errorf("runsOn: the chart cannot run on %s: %s", n.Title(), strings.Join(r.Fit(n).Reasons, "; "))
+		// The stack's own profile and parts decide, as diff decides.
+		if r := d.setup.report; r != nil && !r.StackFit(n).Runs {
+			why := strings.Join(r.StackFit(n).Reasons, "; ")
+			if len(d.setup.partsOff) > 0 {
+				return nil, fmt.Errorf("runsOn: %s: %s", partsKeepOnACluster(d.setup.partsOff), why)
+			}
+			return nil, fmt.Errorf("runsOn: the chart cannot run on %s: %s", n.Title(), why)
 		}
 	}
 	return []stackChange{{path, string(n)}}, nil
@@ -595,7 +604,7 @@ func identityLine(f stackSetupFacts, s chart.Stack, cloud string, on platform.Na
 // setupPlaces are what runsOn can say for this stack: the rules, the
 // cluster, and its target's cloud's container service, which is offered
 // only once this build can run it.
-func setupPlaces(m *manifest.Manifest, name string, s chart.Stack, cloud string, report *chart.Report) []consoleSetupPlace {
+func setupPlaces(m *manifest.Manifest, name string, s chart.Stack, cloud string, facts stackSetupFacts) []consoleSetupPlace {
 	places := []consoleSetupPlace{{Value: "", Title: "Let Differently choose", Note: "Recommended. A cluster when the target needs one, otherwise the cloud's container service, once it is built."}}
 	if service := platform.Service(cloud); service != "" && platformBuilt(service) && s.Context == "" {
 		places[0].Note = "Recommended. " + service.Title() + ", or a cluster when the stack or its target needs one."
@@ -618,6 +627,10 @@ func setupPlaces(m *manifest.Manifest, name string, s chart.Stack, cloud string,
 		return places
 	}
 	p := consoleSetupPlace{Value: string(service), Title: service.Title(), Note: "No cluster to create, run or pay for."}
+	if why := targetKeepsACluster(m, name); why != "" && platformBuilt(service) {
+		// The stack leaves the cluster; the target does not lose it.
+		p.Note = "No cluster for this stack. Target " + s.Target + " keeps its cluster: " + why + "."
+	}
 	switch {
 	case !platformBuilt(service):
 		p.Off, p.Coming = "Coming in a later version of Differently.", true
@@ -630,10 +643,10 @@ func setupPlaces(m *manifest.Manifest, name string, s chart.Stack, cloud string,
 	case containerNeeds(s) != "":
 		p.consoleRefusal = keptOnACluster(m, name, containerNeeds(s), containerNeedsChange(s))
 	default:
-		p.Off = chartKeepsOff(report, service)
+		p.consoleRefusal = chartKeepsOff(facts, service)
 		// Practice renders no chart, so it checked none but the notes
 		// example's, whose check is on record (practice_notes.go).
-		if practiceRun != nil && report != nil && !slices.ContainsFunc(report.Platforms, func(f chart.PlatformFit) bool { return f.Platform == service }) {
+		if report := facts.report; practiceRun != nil && report != nil && !slices.ContainsFunc(report.Platforms, func(f chart.PlatformFit) bool { return f.Platform == service }) {
 			p.consoleRefusal = consoleRefusal{Off: "Not in practice: practice has no copy of this chart to check.",
 				Change: "The notes example shows it here; a real run checks the chart."}
 		}
@@ -756,6 +769,15 @@ func clusterForThisStackAlone(m *manifest.Manifest, name string) bool {
 	if !ok || s.Target == "" || s.Context != "" {
 		return false
 	}
+	need, _ := targetNeedWithout(m, name)
+	return !need
+}
+
+// targetNeedWithout is whether the target of stack name needs a cluster
+// when that stack asks for none, and the rule's reason: the installation's
+// sandboxes, or another stack there that runs on one.
+func targetNeedWithout(m *manifest.Manifest, name string) (bool, string) {
+	s := m.Stacks[name]
 	facts := platform.Facts{Stacks: map[string]platform.Stack{}, Built: platformBuilt,
 		OpenSandbox: m.Runtime != nil && m.Runtime.OpenSandbox,
 		ClusterOnly: func(stack string) string {
@@ -774,23 +796,56 @@ func clusterForThisStackAlone(m *manifest.Manifest, name string) bool {
 		}
 		facts.Stacks[n] = ps
 	}
-	need, _ := platform.TargetNeed(s.Target, m.Targets[s.Target].Cloud, facts)
-	return !need
+	return platform.TargetNeed(s.Target, m.Targets[s.Target].Cloud, facts)
 }
 
 // chartKeepsOff says why the chart's check keeps the stack off platform n:
-// it cannot run there, or it was not checked for it, which keeps it off
-// too. "" when it runs there, or no check was read at all.
-func chartKeepsOff(r *chart.Report, n platform.Name) string {
+// it was not checked for it, which keeps it off too, or the stack cannot
+// run there with its own profile and parts, as diff judges it (StackFit).
+// When a part the stack turns on is what keeps it off, the part is named
+// and turning it off is the way there. Nothing when it runs there, or no
+// check was read at all.
+func chartKeepsOff(f stackSetupFacts, n platform.Name) consoleRefusal {
+	r := f.report
 	switch {
 	case r == nil:
-		return ""
+		return consoleRefusal{}
 	case !slices.ContainsFunc(r.Platforms, func(f chart.PlatformFit) bool { return f.Platform == n }):
-		return "Offered once its chart is checked for " + n.Title() + "."
-	case !r.Fit(n).Runs:
-		return "Its chart cannot run there: " + strings.Join(r.Fit(n).Reasons, "; ") + "."
+		return consoleRefusal{Off: "Offered once its chart is checked for " + n.Title() + "."}
+	case r.StackFit(n).Runs:
+		return consoleRefusal{}
 	}
-	return ""
+	why := strings.Join(r.StackFit(n).Reasons, "; ")
+	if len(f.partsOff) > 0 {
+		change := "To run it here, turn off the " + f.partsOff[0] + " part."
+		if len(f.partsOff) > 1 {
+			change = "To run it here, turn off the " + andList(f.partsOff) + " parts."
+		}
+		return consoleRefusal{Off: "Not for this stack: " + partsKeepOnACluster(f.partsOff) + ": " + why + ".", Change: change}
+	}
+	return consoleRefusal{Off: "Its chart cannot run there: " + why + "."}
+}
+
+// targetKeepsACluster is why the stack's target has a cluster whether or
+// not this stack runs on one: "" when the target has one only for this
+// stack, or none. The sandboxes are said as the page says them elsewhere
+// (runsOnWhy); any other reason is the rule's own.
+func targetKeepsACluster(m *manifest.Manifest, name string) string {
+	if m == nil {
+		return ""
+	}
+	s, ok := m.Stacks[name]
+	if !ok || s.Target == "" || s.Context != "" {
+		return ""
+	}
+	need, why := targetNeedWithout(m, name)
+	if !need {
+		return ""
+	}
+	if m.Runtime != nil && m.Runtime.OpenSandbox {
+		return "this installation runs sandboxes on a cluster in every target"
+	}
+	return why
 }
 
 // scalingWords say how the chart scales its services, as its check read

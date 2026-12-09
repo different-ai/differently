@@ -6,6 +6,7 @@
 .stack-facts dd { overflow-wrap: anywhere; }
 .stack label.check { display: inline-flex; align-items: center; gap: 7px; font-weight: 400; }
 .stack-update { border-left: 3px solid var(--warn); padding: 6px 12px; }
+.stack-deploys { margin: 6px 0 12px; }
 .stack-needs { list-style: none; padding: 0; margin: 0; }
 .stack-need { border-top: 1px solid var(--line); padding: 10px 0; }
 .stack-need-line { display: grid; grid-template-columns: 120px 1fr auto; gap: 12px; align-items: start; }

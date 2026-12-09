@@ -213,7 +213,8 @@ export function stacksEditor(box, hooks = {}) {
       ${answer}${lists}
       ${part("What cannot be undone", p.irreversible, `<ul class="stack-forever">${p.irreversible.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`)}
       ${stale ? `<p class="warn">The setup file changed since this review. Review again.</p>` : ""}
-      ${refused || nothing || stale ? "" : `${p.irreversible.length ? `<label class="check"><input type="checkbox" data-understood> I have read what cannot be undone.</label>` : ""}
+      ${refused || nothing || stale ? "" : `${p.deploys ? `<p class="notice stack-deploys">${esc(p.deploys)}</p>` : ""}
+        ${p.irreversible.length ? `<label class="check"><input type="checkbox" data-understood> I have read what cannot be undone.</label>` : ""}
         <p class="cloud-actions"><button type="button" class="primary" data-act="apply" ${p.irreversible.length ? "disabled" : ""}>Apply</button>
         <span class="tag">${apply}</span></p>`}
       <div class="review-more">
@@ -389,6 +390,7 @@ export function stacksEditor(box, hooks = {}) {
       ${s.update ? `<p class="stack-update"><strong>Update available: ${esc(s.update.version)}.</strong> ${esc(s.update.note || "")}
         <button type="button" data-act="update" data-version="${esc(s.update.version)}" ${busy ? "disabled" : ""}>Set the version and review</button>
         <span class="tag">Nothing is applied until you have reviewed it.</span></p>` : ""}
+      ${s.deploys ? `<p class="stack-deploys">${esc(s.deploys)}</p>` : ""}
       ${setup(s, u)}
       ${u.customize ? customize(s, u) : ""}
       ${todo(s, u)}
@@ -415,10 +417,18 @@ export function stacksEditor(box, hooks = {}) {
     const off = up.ranged
       ? `The version <code>${esc(s.version)}</code> is a range. A newer version in it waits for you: <code>differently update</code> takes it, through the same review.`
       : exact ? `Turning this on writes the version as <code>^${esc(exact)}</code>: newer ${esc(upTo)} releases are taken, never the next major version.` : "";
+    if (!up.auto && up.off) {
+      // Its repository deploys it: the loader takes one or the other.
+      return `<section class="stack-updates"><h3>Updates</h3>
+        <label class="check"><input type="checkbox" data-updates="auto" disabled> Keep it up to date</label>
+        <p class="tag">Not for this stack. ${esc(up.off)}</p></section>`;
+    }
     if (!up.auto) {
+      // On a container service nothing runs the updater in a cluster.
+      const who = up.service ? `<p class="tag">On ${esc(up.service)} this also writes <code>updates.runner: external</code>: a person, or a schedule of yours, runs <code>differently update --due</code>.</p>` : "";
       return `<section class="stack-updates"><h3>Updates</h3>
         <label class="check"><input type="checkbox" data-updates="auto" ${up.feed ? "" : "disabled"}> Keep it up to date</label>
-        <p class="tag">${esc(signed)}</p><p class="tag">${off}</p></section>`;
+        <p class="tag">${esc(signed)}</p><p class="tag">${off}</p>${up.feed ? who : ""}</section>`;
     }
     const hours = [1, 2, 3, 4, 6, 8, 12, 24];
     const channels = ["stable", "beta"].includes(up.channel) ? ["stable", "beta"] : ["stable", "beta", up.channel];
@@ -436,11 +446,13 @@ export function stacksEditor(box, hooks = {}) {
       <div class="stack-field"><label for="updates-channel-${esc(s.name)}">Channel</label><select id="updates-channel-${esc(s.name)}" data-updates="channel">${channels.map((c) => `<option value="${esc(c)}" ${c === up.channel ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>
         <small>Beta also takes stable releases.</small></div>
       <div class="stack-field"><span>Runs</span><span role="radiogroup" aria-label="Who runs updates" class="cloud-actions">
-        <label class="check"><input type="radio" name="updates-runner-${esc(s.name)}" data-updates="runner" value="cluster" ${up.runner === "cluster" ? "checked" : ""}> In the cluster</label>
+        <label class="check"><input type="radio" name="updates-runner-${esc(s.name)}" data-updates="runner" value="cluster" ${up.runner === "cluster" ? "checked" : ""} ${up.service && up.runner !== "cluster" ? "disabled" : ""}> In the cluster</label>
         <label class="check"><input type="radio" name="updates-runner-${esc(s.name)}" data-updates="runner" value="external" ${up.runner === "external" ? "checked" : ""}> On a machine of yours</label></span>
-        <small>${up.runner === "external"
-          ? "Run <code>differently update --due</code> on a schedule (cron or CI) where this setup file and the cluster are reachable. It acts only inside the window."
-          : "Applying installs a small CronJob beside the application, limited to its namespace, that checks the feed when the window opens."}</small></div>
+        <small>${up.service
+          ? `${up.runner === "external" ? `Run <code>differently update --due</code> on a schedule of yours (cron or CI) where this setup file is and a sign-in can deploy to ${esc(up.service)}. It acts only inside the window. In the cluster is not offered: ` : ""}${esc(up.clusterOff || "")}`
+          : up.runner === "external"
+            ? "Run <code>differently update --due</code> on a schedule (cron or CI) where this setup file and the cluster are reachable. It acts only inside the window."
+            : "Applying installs a small CronJob beside the application, limited to its namespace, that checks the feed when the window opens."}</small></div>
       <details class="stack-more"><summary>What an update does</summary><ol class="tag">
         <li>Reads the feed and checks its signature, that it is current, and that it is for this chart.</li>
         <li>Takes the newest version in the range and the channel, and checks the chart's sha256.</li>
@@ -621,7 +633,8 @@ export function stacksEditor(box, hooks = {}) {
     if (t.dataset.part) {
       const written = find(name).parts.filter((p) => p.written).map((p) => p.name).filter((p) => p !== t.dataset.part);
       if (t.checked) written.push(t.dataset.part);
-      write(name, [{ path: ["parts"], value: written.length ? written : null }]);
+      // A refused part comes back unticked, with the reason in the status.
+      write(name, [{ path: ["parts"], value: written.length ? written : null }], null, true);
     }
     if (t.name === "how") for (const d of t.form.querySelectorAll("[data-how]")) d.hidden = d.dataset.how !== t.value;
     if ("understood" in t.dataset) article.querySelector("[data-act=apply]").disabled = !t.checked;

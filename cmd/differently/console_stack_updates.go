@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/different-ai/differently/internal/chart"
+	"github.com/different-ai/differently/internal/manifest"
+	"github.com/different-ai/differently/internal/platform"
 	"github.com/different-ai/differently/internal/updates"
 )
 
@@ -37,6 +39,37 @@ type consoleStackUpdates struct {
 	// Breaking is the first version past the chart's that npm's ^ counts
 	// as breaking, when the range takes it; "" when the range stops before.
 	Breaking string `json:"breaking,omitempty"`
+	// Off is why the switch cannot be turned on, in the loader's words:
+	// the stack is deployed from its repository (ci).
+	Off string `json:"off,omitempty"`
+	// Service is the container service the stack runs on, in words, ""
+	// on a cluster; ClusterOff is why its updater cannot run in a
+	// cluster there, in diff's words.
+	Service    string `json:"service,omitempty"`
+	ClusterOff string `json:"clusterOff,omitempty"`
+}
+
+// ciKeepsUpdatesOff is why a stack deployed from its repository cannot
+// also be kept up to date by the updater: what the setup file's loader
+// says of the stack with updates.auto on, "" when it would say nothing.
+func ciKeepsUpdatesOff(s chart.Stack) string {
+	if s.CI == nil {
+		return ""
+	}
+	on := chart.StackUpdates{}
+	if s.Updates != nil {
+		on = *s.Updates
+	}
+	on.Auto = true
+	with := s
+	with.Updates = &on
+	had := manifest.StackCIProblems(s)
+	for _, p := range manifest.StackCIProblems(with) {
+		if !slices.Contains(had, p) {
+			return sentence(strings.TrimPrefix(p, "ci: "))
+		}
+	}
+	return ""
 }
 
 // consoleUpdatesOf is the page's view of a stack's updates block. at is the
@@ -45,6 +78,28 @@ func consoleUpdatesOf(e consoleStackEntry, chartFeed, at string) consoleStackUpd
 	s := e.Stack
 	u := s.Updates
 	out := consoleStackUpdates{Ranged: chart.IsRange(s.Version), Channel: updates.Stable, Runner: chart.RunnerCluster, Feed: chartFeed}
+	if u == nil || !u.Auto {
+		out.Off = ciKeepsUpdatesOff(s)
+	}
+	if on := e.on(); on != platform.Cluster {
+		out.Service = on.Title()
+		// What diff says of the updater in a cluster for a stack there.
+		in := chart.StackUpdates{}
+		if u != nil {
+			in = *u
+		}
+		in.Auto, in.Runner = true, ""
+		with := s
+		with.Updates = &in
+		if why := updaterNeedsACluster(with, on); why != "" {
+			// With the runner already external the reason is said without
+			// its advice, which is to do just that.
+			if u.RunnerOf() == chart.RunnerExternal {
+				why, _, _ = strings.Cut(why, ". Set updates.runner: external")
+			}
+			out.ClusterOff = why + "."
+		}
+	}
 	if r, err := chart.ParseRange(s.Version); out.Ranged && err == nil && at != "" {
 		out.Breaking = r.Breaking(at)
 	}
