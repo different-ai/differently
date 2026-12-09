@@ -70,7 +70,7 @@ Everything else has a default.
 | `updates.window` | every day, 02:00 for 3 hours, UTC | When an update may start. `days` (`mon` … `sun`), `start` (`HH:MM`), `hours` (1 to 24) and `timeZone` (an IANA name such as `Europe/Paris`). |
 | `updates.channel` | `stable` | The feed's channel to follow. Any other channel, such as `beta`, also takes `stable` releases. |
 | `updates.watch` | `5m` | How long the application must stay ready after an update, from 1m to 2h. |
-| `updates.runner` | `cluster` | Who runs the updater: `cluster` or `external`. A stack on a container service takes `external` only ([on a machine of yours](#on-a-machine-of-yours)). |
+| `updates.runner` | `cluster` | Who runs the updater: `cluster` or `external`. With `auto: true`, a stack on a container service takes `external` only ([on a machine of yours](#on-a-machine-of-yours)). |
 | `updates.cluster` | | How the in-cluster updater runs: `image`, `serviceAccount.annotations`, `resources`, `nodeSelector`, `tolerations`. |
 | `updates.feed` | the chart's | Another address for the feed, such as a mirror inside your network. |
 | `updates.keys` | the chart's | The keys to trust instead of the chart's: see [trust](#what-is-trusted). |
@@ -138,7 +138,9 @@ Four things decide what code runs. Each can be pinned.
 
 `differently update --check` says what the updater would do now, what the
 last update did, and why it skips each newer version. The same lines are in
-the updater's job log and in the ConfigMap `<stack>-updates`.
+the updater's job log and in the stack's update record: the ConfigMap
+`<stack>-updates` on a cluster, and `stacks/<stack>/updates.json` in the
+target's bucket on a container service.
 
 | What it says | Why | What to do |
 |---|---|---|
@@ -154,8 +156,9 @@ the updater's job log and in the ConfigMap `<stack>-updates`.
 | `this release (…) needs rights the updater's identity on … was not given` | The updater's own release needs more on the cloud than the person's apply gave its identity ([below](#when-the-updater-needs-more-rights)). | `differently apply`, which shows the new grants on `updater:` lines and gives them. |
 
 To stop updates, turn the switch off (or remove `auto: true`) and apply:
-the CronJob goes and the record stays. To stop at one version, write it
-exactly.
+on a cluster the CronJob goes, an external runner leaves the stack alone
+once it reads the file, and the record stays. To stop at one version, write
+it exactly.
 
 ### Downtime
 
@@ -200,6 +203,13 @@ none. `--due --accept-downtime` is refused.
    the version is held.
 10. **Records** the result, the versions held and the reasons in the
     ConfigMap `<stack>-updates`.
+
+Steps 7 to 10 are written as they happen on a cluster. On a container
+service the platform's own rollout, with the migration first, takes the
+place of Helm's in step 7, its health is what step 8 watches, step 9 is its
+rollback under the same rule, and the record of step 10 is
+`stacks/<stack>/updates.json` in the target's bucket
+([on a machine of yours](#on-a-machine-of-yours)).
 
 ## The window
 
@@ -337,8 +347,8 @@ rollout, watch and rollback take the place of Helm's. Differently runs
 nothing in the account that updates such a stack: a person runs
 `differently update`, or a schedule of theirs runs `differently update
 --due` as above. The scheduled updater with deploy rights of its own is not
-built, so `runner: cluster` is refused there
-([where a stack runs](platforms.md#updates)). The target's
+built, so `updates.auto` with the default `runner: cluster` is refused
+there ([where a stack runs](platforms.md#updates)). The target's
 [health job](platforms.md#the-health-job) reads the stack's signed feed with
 the same checks and says when an update is ready, in `differently status`
 and the console, without deploy rights: it takes nothing.
@@ -368,8 +378,8 @@ your cluster. These are the ways that could go wrong, and what stops each.
 | The updater's identity is taken by another pod, or used against the cloud. | The cloud lets only `<stack>-updater` in that namespace on that cluster take it: Pod Identity's conditions on the cluster's ARN, the namespace and the service account; the one member `PROJECT.svc.id.goog[namespace/<stack>-updater]`; the federated credential's issuer and subject. Its grants name this stack's resources, with no wildcard and no administrator role: it can read the needs' state, snapshot the databases and read their passwords, and change nothing they are. |
 
 **Where the keys come from.** The first install is a person's: when they
-apply a chart, the keys in its `stack.yaml` are recorded in
-`<stack>-updates` and trusted from then on, as an app's own updater key
+apply a chart, the keys in its `stack.yaml` are recorded in the stack's
+update record and trusted from then on, as an app's own updater key
 arrives with the app. To decide the keys before the first install, write
 them in `updates.keys`.
 
@@ -492,12 +502,12 @@ new key alone.
 | A chart in a folder | Updates need an `oci://` release; a folder's version is whatever is in the folder. |
 | An exact version checked against the feed | An exact version is pulled as Helm pulls it; the sha256 check applies to versions taken from a range. |
 | More than one signature required (a threshold) | One trusted key's signature is enough. |
-| Notifications | The result is in `<stack>-updates`, `differently update --check` and the job's log. Nothing is sent. |
+| Notifications | The result is in the stack's update record (the ConfigMap `<stack>-updates` on a cluster, `stacks/<stack>/updates.json` in the target's bucket on a container service), `differently update --check` and the job's log. Nothing is sent. |
 | The last result on the console page | The page shows the switch and the window, not what the last update did. |
 | A newer version in `diff` when nothing else changed | `diff` shows the line only beside another change; `differently update --check` always shows it. |
 | Pod restarts in the watch | The watch reads readiness only: a pod that restarts and comes back ready passes. |
 | Updating Differently itself | Covers stacks only. |
-| The updater as a container service's scheduled job, with deploy rights | A stack on ECS, Cloud Run or Container Apps is updated by a person or by `runner: external` on a schedule of theirs; `runner: cluster` is refused there, with those two ways on. The health job says when an update is ready, and takes nothing. |
+| The updater as a container service's scheduled job, with deploy rights | A stack on ECS, Cloud Run or Container Apps is updated by a person or by `runner: external` on a schedule of theirs; `updates.auto` with the default `runner: cluster` is refused there, with those two ways on. The health job says when an update is ready, and takes nothing. |
 
 ## How it was checked
 
