@@ -430,7 +430,7 @@ func TestStackEntryOnEveryProvider(t *testing.T) {
 				t.Fatalf("retry %+v %v, %d writes", again, err, z.writes)
 			}
 			// The load balancer moved: the pointer changes only with replace.
-			if _, err := c.Plan(ctx, s, wants("lb-2.example.net"), nil); err == nil || !strings.Contains(err.Error(), "add that value to replace") {
+			if _, err := c.Plan(ctx, s, wants("lb-2.example.net"), nil); err == nil || !strings.Contains(err.Error(), `replace: ["lb-1.example.net"]`) {
 				t.Fatalf("repointed without replace: %v", err)
 			}
 			s.Replace = []string{"lb-1.example.net"}
@@ -449,6 +449,87 @@ func TestStackEntryOnEveryProvider(t *testing.T) {
 			}
 			if z.value("other.example.com", "TXT") == "" || z.sets["example.com"]["MX"] == nil {
 				t.Error("a record the entry does not name was touched")
+			}
+		})
+	}
+}
+
+// A stack that moved, or whose addresses changed, leaves each record it
+// wrote with its old value: the refusal names every one with its value, and
+// the replace list it prints, pasted into the entry, reviews them all. A
+// record of another type where the new platform needs one is named with its
+// value and left for the provider's own tools: nothing is deleted.
+func TestRepointAMovedStackOnEveryProvider(t *testing.T) {
+	scope := map[string]Spec{
+		"cloudflare": {ZoneID: zoneID},
+		"vercel":     {TeamID: "team_acme"},
+		"google":     {Project: "acme", ManagedZone: "test"},
+		"route53":    {ZoneID: "Z1"},
+		"azure":      {Subscription: sub, ResourceGroup: "r"},
+	}
+	records := func(verification, app string) []Want {
+		return []Want{
+			{Host: "asuid.app.example.com", Type: "TXT", Value: verification, For: "app.example.com"},
+			{Host: "app.example.com", Type: "CNAME", Value: app, For: "app.example.com"},
+		}
+	}
+	for _, provider := range []string{"cloudflare", "vercel", "google", "route53", "azure"} {
+		t.Run(provider, func(t *testing.T) {
+			z := newFakeZone(t, provider)
+			s := scope[provider]
+			s.Provider, s.Zone, s.Stack = provider, "example.com", "notes"
+			c := z.connect(t, s)
+			ctx := t.Context()
+			before := records("0A1B2C3D", "notes-web.happy.westeurope.azurecontainerapps.io")
+			p, err := c.Plan(ctx, s, before, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := c.Apply(ctx, s, before, nil, p.Review); err != nil || z.writes != 2 {
+				t.Fatalf("apply: %v, %d writes", err, z.writes)
+			}
+
+			moved := records("9F8E7D6C", "notes-web.calm.northeurope.azurecontainerapps.io")
+			_, err = c.Plan(ctx, s, moved, nil)
+			if err == nil {
+				t.Fatal("repointed without replace")
+			}
+			for _, want := range []string{
+				"asuid.app.example.com TXT currently points to 0A1B2C3D",
+				"app.example.com CNAME currently points to notes-web.happy.westeurope.azurecontainerapps.io",
+			} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("the refusal does not say %q:\n%v", want, err)
+				}
+			}
+			_, line, ok := strings.Cut(err.Error(), "\n  replace: ")
+			if !ok || json.Unmarshal([]byte(line), &s.Replace) != nil {
+				t.Fatalf("no replace list to paste:\n%v", err)
+			}
+			if !reflect.DeepEqual(s.Replace, []string{"0A1B2C3D", "notes-web.happy.westeurope.azurecontainerapps.io"}) {
+				t.Fatalf("replace: %q", s.Replace)
+			}
+			p, err = c.Plan(ctx, s, moved, nil)
+			if err != nil || p.Changes[0].Action != "update" || p.Changes[1].Action != "update" {
+				t.Fatalf("with the pasted replace: %+v %v", p, err)
+			}
+			if _, err := c.Apply(ctx, s, moved, nil, p.Review); err != nil || z.writes != 4 {
+				t.Fatalf("update: %v, %d writes", err, z.writes)
+			}
+			if got := z.value("app.example.com", "CNAME"); strings.TrimSuffix(got, ".") != "notes-web.calm.northeurope.azurecontainerapps.io" {
+				t.Errorf("the CNAME is %q", got)
+			}
+
+			// The stack moves on to a platform that gives an IP address:
+			// an A record cannot stand beside the CNAME, which stays.
+			s.Replace = nil
+			_, err = c.Plan(ctx, s, []Want{{Host: "app.example.com", Type: "A", Value: "203.0.113.7", For: "app.example.com"}}, nil)
+			if err == nil || !strings.Contains(err.Error(), "app.example.com already has a conflicting CNAME record, to notes-web.calm.northeurope.azurecontainerapps.io") ||
+				!strings.Contains(err.Error(), "remove that record with the provider's own tools") {
+				t.Fatalf("an A record over a CNAME: %v", err)
+			}
+			if z.writes != 4 || z.value("app.example.com", "CNAME") == "" {
+				t.Errorf("a conflicting record was changed: %d writes", z.writes)
 			}
 		})
 	}

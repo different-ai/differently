@@ -506,7 +506,14 @@ func change(s Spec, w Want, records []Record) (Change, error) {
 	}
 	for _, r := range records {
 		if conflicts(w.Type, r.Type, w.Host == s.Zone) {
-			return c, fmt.Errorf("%s already has a conflicting %s record", w.Host, orUnknown(r.Type))
+			// A stack that moved between platforms can need an A record
+			// where its old CNAME is: Differently converts no type, and
+			// says the old address so a person can remove the record.
+			v, err := normal(r.Type, r.Value)
+			if err != nil || r.Type == "TXT" {
+				return c, fmt.Errorf("%s already has a conflicting %s record", w.Host, orUnknown(r.Type))
+			}
+			return c, fmt.Errorf("%s already has a conflicting %s record, to %s, which the %s record to %s cannot stand beside. Differently never deletes a record: if %s is an old address, remove that record with the provider's own tools, then run cloud dns diff again", w.Host, r.Type, v, w.Type, w.Value, v)
 		}
 		if r.Type != w.Type {
 			continue
@@ -570,10 +577,8 @@ func plan(ctx context.Context, s Spec, wants []Want, notes []string, read func(c
 	// A record with another value changes only when the entry says which
 	// value it replaces; a value it names is one a record has now, unless
 	// every record already matches (the retry after the update).
-	for _, c := range p.Changes {
-		if c.Action == "update" && !slices.ContainsFunc(s.Replace, func(v string) bool { r, _ := normal(c.Type, v); return r == c.Before }) {
-			return p, fmt.Errorf("%s %s currently points to %s; add that value to replace to review an update", c.Host, c.Type, c.Before)
-		}
+	if err := unreplaced(s, p.Changes); err != nil {
+		return p, err
 	}
 	if !p.Matches() {
 		for _, v := range s.Replace {
@@ -591,6 +596,38 @@ func plan(ctx context.Context, s Spec, wants []Want, notes []string, read func(c
 		p.Review = fmt.Sprintf("%x", sha256.Sum256(b))
 	}
 	return p, nil
+}
+
+// unreplaced refuses updates whose current value the entry's replace does
+// not name. It says every such record with its value, and the replace list
+// that reviews them all, ready to paste: a stack that moved, or whose
+// address changed, leaves each record pointing at its old address.
+func unreplaced(s Spec, changes []Change) error {
+	var held, values []string
+	for _, c := range changes {
+		if c.Action != "update" {
+			continue
+		}
+		if !slices.Contains(values, c.Before) {
+			values = append(values, c.Before)
+		}
+		if !slices.ContainsFunc(s.Replace, func(v string) bool { r, _ := normal(c.Type, v); return r == c.Before }) {
+			held = append(held, fmt.Sprintf("%s %s currently points to %s", c.Host, c.Type, c.Before))
+		}
+	}
+	if len(held) == 0 {
+		return nil
+	}
+	quoted := make([]string, len(values))
+	for i, v := range values {
+		if !value(v) {
+			return fmt.Errorf("%s; %s is not a value replace can name, so change that record with the provider's own tools", strings.Join(held, ", "), v)
+		}
+		// A value replace can name holds no quote and no backslash, so a
+		// double-quoted YAML string holds it as it is.
+		quoted[i] = fmt.Sprintf("%q", v)
+	}
+	return fmt.Errorf("%s. A record with another value changes only when the entry's replace names that value; to review the update, give the entry\n  replace: [%s]", strings.Join(held, ", "), strings.Join(quoted, ", "))
 }
 
 type Run func(context.Context, string, ...string) (string, error)
