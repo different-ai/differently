@@ -6,6 +6,8 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+## [0.1.0-rc.8] — release candidate
+
 What ran: tests against fakes of each DNS provider's API (Cloudflare,
 Vercel, Route 53, Cloud DNS, Azure DNS) and of each platform, and Route 53
 through the real AWS CLI against a local endpoint; the chart check against
