@@ -17,6 +17,7 @@ import (
 
 	"github.com/different-ai/differently/internal/manifest"
 	"github.com/different-ai/differently/internal/needs"
+	"github.com/different-ai/differently/internal/platform"
 	"github.com/different-ai/differently/internal/platform/ecs"
 	"github.com/different-ai/differently/internal/tfrun"
 )
@@ -1182,5 +1183,32 @@ func TestECSAnUnreadableRegistryReferenceIsANeedsReference(t *testing.T) {
 		if out := unset(name, value); !strings.Contains(out, "! stack/notes") || !strings.Contains(out, want) || !strings.Contains(out, "1 that cannot be applied.") {
 			t.Errorf("installed, with %s unset, the diff lacks %q:\n%s", name, want, out)
 		}
+	}
+}
+
+// Off a cluster a stack is described without a cluster's words: no
+// namespace on its first line, and a stored secret is copied "to where the
+// application reads it", not "into the cluster". The guard behind the
+// planner's refusal of a need in a container says the platform by its
+// title.
+func TestECSDescribesAStackWithoutAClustersWords(t *testing.T) {
+	ecsSetup(t)
+	file := setup(t, ecsNotesFile(notesChart(t), ""))
+	out, _, err := runCLI(t, "", "diff", "-f", file)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if !strings.Contains(out, "on target prod (ECS cluster acme-prod in eu-west-1)\n") || strings.Contains(out, "namespace") {
+		t.Errorf("a stack on ECS has no namespace to name:\n%s", out)
+	}
+
+	stored := setup(t, strings.Replace(ecsNotesFile(notesChart(t), ""), "env:NOTES_DATABASE_URL", "secret:notes-db", 1))
+	out, _, _ = runCLI(t, "", "diff", "-f", stored)
+	if !strings.Contains(out, "a stored secret can be written to the server and never read back, so apply cannot copy it to where the application reads it") || strings.Contains(out, "into the cluster") {
+		t.Errorf("a stored secret on ECS:\n%s", out)
+	}
+
+	if got := containerNeedOffACluster("cache", "redis", platform.ECS).Error(); got != "needs.cache: a redis in a container runs beside the application on its Kubernetes cluster, and this stack runs on Amazon ECS on AWS Fargate" {
+		t.Errorf("the guard: %s", got)
 	}
 }

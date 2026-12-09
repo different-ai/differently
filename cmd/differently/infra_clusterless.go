@@ -14,8 +14,8 @@ import (
 
 // A target has a Kubernetes cluster only when something needs one
 // (docs/stacks/platforms.md, "What the customer writes"): the installation
-// runs OpenSandbox, the target's cloud has no container service built in
-// this build, or a stack on it runs on the cluster by the rules
+// runs OpenSandbox, the target's cloud has no container service Differently
+// knows, or a stack on it runs on the cluster by the rules
 // (platform.TargetNeed). Otherwise `differently cloud apply` gives it the
 // state bucket and a network, Differently's or the customer's, and the
 // cloud's container service runs its stacks there.

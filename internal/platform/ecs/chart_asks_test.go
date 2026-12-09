@@ -179,3 +179,95 @@ func TestWhatTerraformWouldRefuseIsRefusedFirst(t *testing.T) {
 		t.Errorf("a claim the chart does not render: want %q, got %v", want, err)
 	}
 }
+
+// starts is a pod whose container starts in a directory of its own and
+// reads a Secret's and a ConfigMap's keys under a prefix, beside a helper
+// whose image is on another registry. The Secret is the stack's.
+const starts = `
+kind: Deployment
+apiVersion: apps/v1
+metadata: {name: web}
+spec:
+  selector: {matchLabels: {app: web}}
+  template:
+    metadata: {labels: {app: web}}
+    spec:
+      imagePullSecrets: [{name: pull}]
+      containers:
+        - name: web
+          image: registry.example.com/acme/web:1
+          workingDir: /srv/app
+          envFrom:
+            - {prefix: APP_, secretRef: {name: keys}}
+            - {prefix: CFG_, configMapRef: {name: settings}}
+        - name: proxy
+          image: envoyproxy/envoy:v1.31
+---
+kind: ConfigMap
+apiVersion: v1
+metadata: {name: settings}
+data: {MODE: fast}
+`
+
+func startsInput(t *testing.T) Input {
+	t.Helper()
+	in := asksInput(t, starts)
+	in.PullSecret, in.RegistryHost = "pull", "registry.example.com"
+	in.Secrets = map[string][]string{"keys": {"TOKEN"}}
+	return in
+}
+
+// workingDir is the task definition's workingDirectory, and an envFrom
+// prefix goes before each name, as Kubernetes puts it: without either the
+// container started in the image's directory and read TOKEN where the
+// chart reads APP_TOKEN.
+func TestTheWorkingDirectoryAndAPrefixAreCarried(t *testing.T) {
+	main, _ := render(t, startsInput(t))
+	for _, want := range []string{`workingDirectory = "/srv/app"`, `name      = "APP_TOKEN"`, `:keys/TOKEN::"`, `name  = "CFG_MODE"`} {
+		if !strings.Contains(main, want) {
+			t.Errorf("the task definition lacks %q:\n%s", want, main)
+		}
+	}
+	for _, not := range []string{`name      = "TOKEN"`, `name  = "MODE"`} {
+		if strings.Contains(main, not) {
+			t.Errorf("the name without its prefix, %q, is set too:\n%s", not, main)
+		}
+	}
+}
+
+// ECS presents a container's repositoryCredentials to whatever registry
+// its image names, so only a container whose image is on the registry the
+// stack signs in to is given them: the helper from Docker Hub is not sent
+// another registry's password, and pulls as anyone does.
+func TestRegistryCredentialsGoOnlyToTheRegistrysImages(t *testing.T) {
+	main, _ := render(t, startsInput(t))
+	if n := strings.Count(main, "credentialsParameter = aws_secretsmanager_secret.registry.arn"); n != 1 {
+		t.Fatalf("%d containers are given the registry's credentials, want the one whose image is on it:\n%s", n, main)
+	}
+	web, proxy := strings.Index(main, `image     = "registry.example.com/acme/web:1"`), strings.Index(main, `image     = "envoyproxy/envoy:v1.31"`)
+	credentials := strings.Index(main, "credentialsParameter")
+	if web < 0 || proxy < 0 || !(web < credentials && credentials < proxy) {
+		t.Errorf("the credentials are not on container web:\n%s", main)
+	}
+
+	// Without the registry's host, every container of a pod that names the
+	// pull Secret has them, as before.
+	in := startsInput(t)
+	in.RegistryHost = ""
+	if main, _ := render(t, in); strings.Count(main, "credentialsParameter") != 2 {
+		t.Errorf("with no host to compare, both containers take the credentials:\n%s", main)
+	}
+	for ref, want := range map[string]string{
+		"registry.example.com/acme/web:1":           "registry.example.com",
+		"localhost:5000/web":                        "localhost:5000",
+		"localhost/web":                             "localhost",
+		"envoyproxy/envoy:v1.31":                    "docker.io",
+		"busybox":                                   "docker.io",
+		"busybox:1.37":                              "docker.io",
+		"public.ecr.aws/docker/library/x@sha256:00": "public.ecr.aws",
+	} {
+		if got := imageHost(ref); got != want {
+			t.Errorf("imageHost(%q) = %q, want %q", ref, got, want)
+		}
+	}
+}

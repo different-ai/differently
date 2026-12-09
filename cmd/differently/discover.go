@@ -586,7 +586,7 @@ func printDiscovery(out io.Writer, d discovery, showCommands bool) {
 			rows = append(rows, []string{s.Platform.Title(), s.Account, can, detail})
 		}
 		tableTo(out, "CONTAINER SERVICE\tACCOUNT\tCAN BE USED\tDETAIL", rows)
-		fmt.Fprintf(out, "A stack runs on its cloud's container service once that platform is built (%sstacks/platforms/).\n", docsBase)
+		fmt.Fprintf(out, "A stack runs on its cloud's container service unless something needs a cluster: runsOn: cluster, OpenSandbox, or what the stack or its chart asks (%sstacks/platforms/).\n", docsBase)
 	}
 
 	fmt.Fprintln(out, "\nPossible from here:")

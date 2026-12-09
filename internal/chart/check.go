@@ -158,7 +158,7 @@ func (r *Report) Fit(n platform.Name) PlatformFit {
 			return f
 		}
 	}
-	return PlatformFit{Platform: n, Reasons: []string{"the chart was not checked for " + string(n)}}
+	return PlatformFit{Platform: n, Reasons: []string{"the chart was not checked for " + n.Title()}}
 }
 
 // Item is one item of the contract.

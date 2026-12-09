@@ -18,6 +18,7 @@ type containerDef struct {
 	image   string
 	command []string // ECS entryPoint: the container's command
 	args    []string // ECS command: the container's args
+	dir     string   // ECS workingDirectory, "" for the image's own
 	ports   []int
 	named   map[string]int
 	env     map[string]string
@@ -80,7 +81,7 @@ func (r *renderer) task(key string, o chart.PortableObject, what string) (Task, 
 	initCPU, initMemory := 0, 0
 	var inits []string
 	add := func(pc chart.PortableContainer, init bool) {
-		c := containerDef{name: pc.Name, init: init, image: pc.Image, command: pc.Command, args: pc.Args, ports: pc.Ports,
+		c := containerDef{name: pc.Name, init: init, image: pc.Image, command: pc.Command, args: pc.Args, dir: pc.WorkingDir, ports: pc.Ports,
 			named: pc.NamedPorts, env: map[string]string{}, secrets: map[string]string{}, checks: pc.Checks}
 		if digest, ok := r.in.Images[pc.Image]; ok {
 			c.image = digest
@@ -99,6 +100,7 @@ func (r *renderer) task(key string, o chart.PortableObject, what string) (Task, 
 					continue
 				}
 				for k, v := range cm.Data.Values {
+					k = pc.EnvPrefix[from] + k
 					c.env[k], defined[k] = v, v
 					delete(c.secrets, k)
 				}
@@ -109,9 +111,10 @@ func (r *renderer) task(key string, o chart.PortableObject, what string) (Task, 
 					continue
 				}
 				for _, k := range keys {
-					c.secrets[k] = secretKey(name, k)
-					delete(c.env, k)
-					delete(defined, k)
+					as := pc.EnvPrefix[from] + k
+					c.secrets[as] = secretKey(name, k)
+					delete(c.env, as)
+					delete(defined, as)
 				}
 			}
 		}
@@ -462,6 +465,9 @@ func (r *renderer) definition(t *taskDef, c containerDef) object {
 	if len(c.args) > 0 {
 		d["command"] = strs(c.args)
 	}
+	if c.dir != "" {
+		d["workingDirectory"] = c.dir
+	}
 	ports := append([]int{}, c.ports...)
 	sort.Ints(ports)
 	var mappings list
@@ -502,10 +508,21 @@ func (r *renderer) definition(t *taskDef, c containerDef) object {
 		}
 		d["dependsOn"] = deps
 	}
-	if t.pull {
+	if t.pull && (r.in.RegistryHost == "" || imageHost(c.image) == r.in.RegistryHost) {
 		d["repositoryCredentials"] = object{"credentialsParameter": expr("aws_secretsmanager_secret.registry.arn")}
 	}
 	return d
+}
+
+// imageHost is the registry an image reference names: its first part when
+// that is a host (it has a dot or a port, or is localhost), else Docker
+// Hub, as every container runtime reads a reference.
+func imageHost(ref string) string {
+	first, _, more := strings.Cut(ref, "/")
+	if more && (strings.ContainsAny(first, ".:") || first == "localhost") {
+		return first
+	}
+	return "docker.io"
 }
 
 func strs(s []string) list {

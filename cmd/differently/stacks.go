@@ -362,6 +362,13 @@ func updaterNeedsACluster(s chart.Stack, on platform.Name) string {
 	return fmt.Sprintf("updates.auto runs its updater in a cluster (updates.runner: cluster, the default), which a stack on %s has none of: the updater as %s's scheduled job is not built yet. Set updates.runner: external and run differently update --due on a schedule of yours, or runsOn: cluster to run the stack on a cluster", on.Title(), on.Title())
 }
 
+// containerNeedOffACluster is the guard behind the planner's refusal of a
+// need in a container off a cluster (chart.Plan), which a person reads: no
+// platform is reached with one.
+func containerNeedOffACluster(name, kind string, on platform.Name) error {
+	return fmt.Errorf("needs.%s: a %s in a container runs beside the application on its Kubernetes cluster, and this stack runs on %s", name, kind, on.Title())
+}
+
 // onCluster says whether the stack runs on a Kubernetes cluster.
 func (w *stackWork) onCluster() bool {
 	return w.platform == nil || w.platform.Name() == platform.Cluster
@@ -560,12 +567,12 @@ func stackProblems(dep *chart.Deployment, s chart.Stack, root string) (problems,
 		case n.How == chart.Container && !chart.CanRunInCluster(n.Type):
 			problems = append(problems, fmt.Sprintf("needs.%s: Differently has no container for %s; give existing:", n.Name, n.Type))
 		case n.How == chart.Existing && strings.HasPrefix(n.Existing, "secret:"):
-			problems = append(problems, fmt.Sprintf("needs.%s.existing: a stored secret can be written to the server and never read back, so apply cannot copy it into the cluster. Use env:NAME or file:/path", n.Name))
+			problems = append(problems, fmt.Sprintf("needs.%s.existing: a stored secret can be written to the server and never read back, so apply cannot copy it to where the application reads it. Use env:NAME or file:/path", n.Name))
 		case n.How == chart.Existing && n.Bucket != nil:
 			refs := n.Bucket.References()
 			for _, field := range sortedKeysOf(refs) {
 				if strings.HasPrefix(refs[field], "secret:") {
-					problems = append(problems, fmt.Sprintf("needs.%s.existing.%s: a stored secret can be written to the server and never read back, so apply cannot copy it into the cluster. Use env:NAME or file:/path", n.Name, field))
+					problems = append(problems, fmt.Sprintf("needs.%s.existing.%s: a stored secret can be written to the server and never read back, so apply cannot copy it to where the application reads it. Use env:NAME or file:/path", n.Name, field))
 				}
 			}
 		}
@@ -574,7 +581,7 @@ func stackProblems(dep *chart.Deployment, s chart.Stack, root string) (problems,
 	for _, secret := range dep.AllSecrets() {
 		for _, k := range secret.Keys {
 			if k.From == chart.Supplied && strings.HasPrefix(k.Ref, "secret:") {
-				problems = append(problems, fmt.Sprintf("secrets.%s: a stored secret can be written to the server and never read back, so apply cannot copy it into the cluster. Use env:NAME or file:/path", k.Key))
+				problems = append(problems, fmt.Sprintf("secrets.%s: a stored secret can be written to the server and never read back, so apply cannot copy it to where the application reads it. Use env:NAME or file:/path", k.Key))
 			}
 		}
 	}
@@ -593,7 +600,12 @@ func stackProblems(dep *chart.Deployment, s chart.Stack, root string) (problems,
 func (w *stackWork) describe(where string, values map[string]string, pending map[string]bool) []string {
 	p := w.dep
 	version := w.chartVersion
-	lines := []string{fmt.Sprintf("chart %s %s on %s, namespace %s", w.stack.Release, version, where, p.Namespace)}
+	// A namespace is a cluster's: a container service has none to name.
+	first := fmt.Sprintf("chart %s %s on %s", w.stack.Release, version, where)
+	if w.onCluster() {
+		first += ", namespace " + p.Namespace
+	}
+	lines := []string{first}
 	size := "profile " + p.Profile
 	if p.Profile == "" {
 		size = "the chart's default size"

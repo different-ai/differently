@@ -396,6 +396,9 @@ func (w *stackWork) ecsInput(form *chart.Portable, n ecs.Network, base ecsBase, 
 	if st := w.stack.Storage; st != nil {
 		in.BackupDays = st.BackupDays
 	}
+	if w.stack.Registry != nil {
+		in.RegistryHost = w.stack.RegistryHost()
+	}
 	return in
 }
 
@@ -406,11 +409,6 @@ func (ecsPlatform) Diff(ctx context.Context, w *stackWork) ([]string, error) {
 	pl := w.at.ECS
 	if st := w.stack.Storage; st != nil && st.BackupDays != nil && (*st.BackupDays < 0 || *st.BackupDays > maxBackupDays) {
 		return nil, fmt.Errorf("storage.backupDays: %d; give 0 to keep no backups, or up to %d days", *st.BackupDays, maxBackupDays)
-	}
-	for _, n := range w.dep.Needs {
-		if n.How == chart.Container {
-			return nil, fmt.Errorf("needs.%s: a %s in a container runs in a cluster, and on Amazon ECS the stack has none. Use the managed one, or give existing: with one you run", n.Name, n.Type)
-		}
 	}
 	n, err := ecsNetwork(ctx, pl)
 	if err != nil {
@@ -802,7 +800,7 @@ func (ecsPlatform) Apply(ctx context.Context, w *stackWork) error {
 			}
 			connections[need.Name] = c
 		case chart.Container:
-			return fmt.Errorf("needs.%s: a %s in a container runs in a cluster, and on Amazon ECS the stack has none", need.Name, need.Type)
+			return containerNeedOffACluster(need.Name, need.Type, platform.ECS)
 		}
 	}
 

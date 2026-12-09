@@ -92,8 +92,14 @@ func (w workload) String() string { return w.Kind + " " + w.Name }
 type container struct {
 	Name, Image string
 	Ready       bool
-	// EnvFrom are the Secrets whose every key becomes a variable.
+	// EnvFrom are the Secrets whose every key becomes a variable, and
+	// Prefix what each envFrom entry puts before the names, by "Secret
+	// NAME" or "ConfigMap NAME".
 	EnvFrom []string
+	Prefix  map[string]string
+	// WorkingDir is the directory the container starts in, "" for the
+	// image's own.
+	WorkingDir string
 	// Refs are the variables read from one key of a Secret.
 	Refs []secretRef
 	// Plain are the variables given as a value in the manifest.
@@ -368,12 +374,24 @@ func itemKeys(secret map[string]any) []string {
 func readContainer(c map[string]any) container {
 	out := container{Name: asString(c["name"]), Image: asString(c["image"]), Ready: c["readinessProbe"] != nil, Plain: map[string]string{},
 		Sidecar: asString(c["restartPolicy"]) == "Always"}
+	out.WorkingDir = asString(c["workingDir"])
 	for _, e := range asList(c["envFrom"]) {
+		prefix := asString(asMap(e)["prefix"])
+		from := func(kind, name string) {
+			if prefix != "" {
+				if out.Prefix == nil {
+					out.Prefix = map[string]string{}
+				}
+				out.Prefix[kind+" "+name] = prefix
+			}
+		}
 		if name := asString(asMap(asMap(e)["secretRef"])["name"]); name != "" {
 			out.EnvFrom = append(out.EnvFrom, name)
+			from("Secret", name)
 		}
 		if name := asString(asMap(asMap(e)["configMapRef"])["name"]); name != "" {
 			out.ConfigFrom = append(out.ConfigFrom, name)
+			from("ConfigMap", name)
 		}
 	}
 	for _, e := range asList(c["env"]) {

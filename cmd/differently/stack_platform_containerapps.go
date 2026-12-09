@@ -570,11 +570,6 @@ func (p containerAppsPlatform) Diff(ctx context.Context, w *stackWork) ([]string
 	if st := w.stack.Storage; st != nil && st.BackupDays != nil && (*st.BackupDays < 0 || *st.BackupDays > maxBackupDays) {
 		return nil, fmt.Errorf("storage.backupDays: %d; give 0 to keep no backups, or up to %d days", *st.BackupDays, maxBackupDays)
 	}
-	for _, n := range w.dep.Needs {
-		if n.How == chart.Container {
-			return nil, fmt.Errorf("needs.%s: Differently runs a %s in a container on a cluster only; on Container Apps give it as managed, or existing: with a reference to one you run", n.Name, n.Type)
-		}
-	}
 	needLines, err := w.diffNeeds(ctx)
 	if err != nil {
 		return nil, err
@@ -908,7 +903,7 @@ func (p containerAppsPlatform) Apply(ctx context.Context, w *stackWork) error {
 			}
 			connections[n.Name] = c
 		case chart.Container:
-			return fmt.Errorf("needs.%s: Differently runs a %s in a container on a cluster only", n.Name, n.Type)
+			return containerNeedOffACluster(n.Name, n.Type, platform.ContainerApps)
 		}
 	}
 	// A managed bucket on Azure served through an S3 gateway: the

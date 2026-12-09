@@ -78,8 +78,14 @@ type Input struct {
 	// with every key: a container that reads a whole Secret gets each.
 	Secrets map[string][]string
 	// PullSecret is the image pull Secret the stack's registry sign-in
-	// becomes, "" when it has none.
-	PullSecret string
+	// becomes, "" when it has none, and RegistryHost the registry it signs
+	// in to: a container whose image is elsewhere (the helper that writes a
+	// Secret's files, a sidecar from another registry) is not given it,
+	// because ECS presents a container's credentials to whatever registry
+	// its image names. "" gives it to every container of a pod that names
+	// the pull Secret.
+	PullSecret   string
+	RegistryHost string
 	// TaskRole is the stack's cloud identity, the role every task runs as:
 	// what its needs grant to. "" when nothing is granted to one, and the
 	// tasks then have no role.

@@ -952,7 +952,7 @@ func TestContainerAppsDiffAndApplyTheNotesChart(t *testing.T) {
 	for _, want := range []string{
 		"+ stack/notes",
 		"runs on: container-apps (runsOn)",
-		"on target prod (Azure Container Apps, environment differently-prod), namespace notes",
+		"on target prod (Azure Container Apps, environment differently-prod)\n",
 		"stack identity /subscriptions/sub-1/resourceGroups/acme-prod/providers/Microsoft.ManagedIdentity/userAssignedIdentities/acme-prod-notes-app: made for the stack",
 		"Container Apps environment differently-prod: made for target prod in subnet",
 		"key vault dfy-",
