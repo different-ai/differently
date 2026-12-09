@@ -1,0 +1,2099 @@
+{
+  "report": {
+    "chart": "notes",
+    "version": "1.4.2",
+    "appVersion": "1.4.2",
+    "renders": [
+      "profile evaluation",
+      "profile evaluation and parts runner",
+      "profile production",
+      "profile production and parts runner",
+      "profile small",
+      "profile small and parts runner"
+    ],
+    "items": [
+      {
+        "number": 1,
+        "title": "Secrets come from an existing Secret",
+        "status": "met",
+        "summary": "5 keys read from 2 Secrets, each named in a chart value"
+      },
+      {
+        "number": 2,
+        "title": "A bundled database or cache can be switched off",
+        "status": "met",
+        "summary": "1 bundled need switched off",
+        "notes": [
+          "database: the chart's own copy is StatefulSet check-mysql, left out when mysql.enabled is false"
+        ]
+      },
+      {
+        "number": 3,
+        "title": "The migration runs before the upgrade",
+        "status": "met",
+        "summary": "Job check-migrate (pre-install, pre-upgrade)"
+      },
+      {
+        "number": 4,
+        "title": "Every service has a health check",
+        "status": "met",
+        "summary": "2 containers in 2 services"
+      },
+      {
+        "number": 5,
+        "title": "Images are pinned",
+        "status": "met",
+        "summary": "1 image, all by digest"
+      },
+      {
+        "number": 6,
+        "title": "The description file says the rest",
+        "status": "met",
+        "summary": "2 needs, 1 input, 3 profiles, 1 part"
+      }
+    ],
+    "met": true,
+    "platforms": [
+      {
+        "platform": "cluster",
+        "runs": true
+      },
+      {
+        "platform": "ecs",
+        "runs": true,
+        "notes": [
+          "Deployment check-runner, container runner: no Ingress reaches it, so on ECS its HTTP readiness probe becomes a container health check, which needs a program in the image to run; the chart gives none, so readiness falls back to the task staying up (with profile evaluation and parts runner; profile production and parts runner; profile small and parts runner)"
+        ]
+      },
+      {
+        "platform": "cloud-run",
+        "runs": true
+      },
+      {
+        "platform": "container-apps",
+        "runs": true
+      }
+    ]
+  },
+  "portable": {
+    "profile evaluation": {
+      "namespace": "check",
+      "objects": [
+        {
+          "kind": "Deployment",
+          "name": "check-web",
+          "role": "service",
+          "workload": {
+            "replicas": 1,
+            "containers": [
+              {
+                "name": "web",
+                "image": "registry.example.com/notes@sha256:4f2a8c1d9e3b7a6055c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2",
+                "ports": [
+                  8080
+                ],
+                "namedPorts": {
+                  "http": 8080
+                },
+                "env": [
+                  {
+                    "name": "PUBLIC_URL",
+                    "value": "https://web.check.example.com"
+                  },
+                  {
+                    "name": "DATABASE_URL",
+                    "secret": "differently-check",
+                    "key": "DATABASE_URL"
+                  },
+                  {
+                    "name": "SESSION_SECRET",
+                    "secret": "differently-check",
+                    "key": "SESSION_SECRET"
+                  },
+                  {
+                    "name": "ENCRYPTION_KEY",
+                    "secret": "differently-check",
+                    "key": "ENCRYPTION_KEY"
+                  }
+                ],
+                "probes": [
+                  "readiness http /ready on http",
+                  "liveness http /health on http"
+                ],
+                "checks": [
+                  {
+                    "kind": "readiness",
+                    "how": "http",
+                    "path": "/ready",
+                    "scheme": "HTTP",
+                    "port": 8080,
+                    "initialDelaySeconds": 0,
+                    "periodSeconds": 5,
+                    "timeoutSeconds": 1,
+                    "failureThreshold": 3
+                  },
+                  {
+                    "kind": "liveness",
+                    "how": "http",
+                    "path": "/health",
+                    "scheme": "HTTP",
+                    "port": 8080,
+                    "initialDelaySeconds": 20,
+                    "periodSeconds": 10,
+                    "timeoutSeconds": 1,
+                    "failureThreshold": 3
+                  }
+                ]
+              }
+            ],
+            "pullSecrets": [
+              "differently-check-pull"
+            ]
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        },
+        {
+          "kind": "Ingress",
+          "name": "check",
+          "role": "ingress",
+          "route": {
+            "paths": [
+              {
+                "host": "web.check.example.com",
+                "path": "/",
+                "pathType": "Prefix",
+                "service": "check-web",
+                "port": "http"
+              }
+            ],
+            "tls": true
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        },
+        {
+          "kind": "Job",
+          "name": "check-migrate",
+          "role": "migration",
+          "workload": {
+            "hook": "pre-install,pre-upgrade",
+            "containers": [
+              {
+                "name": "migrate",
+                "image": "registry.example.com/notes@sha256:4f2a8c1d9e3b7a6055c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2",
+                "args": [
+                  "migrate"
+                ],
+                "env": [
+                  {
+                    "name": "DATABASE_URL",
+                    "secret": "differently-check",
+                    "key": "DATABASE_URL"
+                  },
+                  {
+                    "name": "SESSION_SECRET",
+                    "secret": "differently-check",
+                    "key": "SESSION_SECRET"
+                  },
+                  {
+                    "name": "ENCRYPTION_KEY",
+                    "secret": "differently-check",
+                    "key": "ENCRYPTION_KEY"
+                  }
+                ]
+              }
+            ],
+            "pullSecrets": [
+              "differently-check-pull"
+            ]
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        },
+        {
+          "kind": "Secret",
+          "name": "differently-check",
+          "role": "secret",
+          "data": {
+            "keys": [
+              "DATABASE_URL",
+              "ENCRYPTION_KEY",
+              "SESSION_SECRET"
+            ],
+            "given": true,
+            "readBy": [
+              "Deployment check-web, as variables",
+              "Job check-migrate, as variables"
+            ]
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        },
+        {
+          "kind": "Secret",
+          "name": "differently-check-pull",
+          "role": "pull secret",
+          "data": {
+            "given": true,
+            "readBy": [
+              "Deployment check-web, to pull its images",
+              "Job check-migrate, to pull its images"
+            ]
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        },
+        {
+          "kind": "Service",
+          "name": "check-web",
+          "role": "address",
+          "address": {
+            "type": "ClusterIP",
+            "ports": [
+              {
+                "name": "http",
+                "port": 80,
+                "target": "http"
+              }
+            ],
+            "workloads": [
+              "Deployment check-web"
+            ]
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        }
+      ],
+      "platforms": [
+        {
+          "platform": "cluster",
+          "runs": true
+        },
+        {
+          "platform": "ecs",
+          "runs": true
+        },
+        {
+          "platform": "cloud-run",
+          "runs": true
+        },
+        {
+          "platform": "container-apps",
+          "runs": true
+        }
+      ]
+    },
+    "profile evaluation and parts runner": {
+      "namespace": "check",
+      "objects": [
+        {
+          "kind": "Deployment",
+          "name": "check-runner",
+          "role": "service",
+          "workload": {
+            "replicas": 1,
+            "containers": [
+              {
+                "name": "runner",
+                "image": "registry.example.com/notes@sha256:4f2a8c1d9e3b7a6055c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2",
+                "args": [
+                  "runner"
+                ],
+                "ports": [
+                  8081
+                ],
+                "namedPorts": {
+                  "http": 8081
+                },
+                "env": [
+                  {
+                    "name": "DIFFERENTLY_URL",
+                    "value": "https://sandboxes.check.example.com"
+                  },
+                  {
+                    "name": "DIFFERENTLY_PROJECT",
+                    "value": "check-sandboxes-project"
+                  },
+                  {
+                    "name": "DIFFERENTLY_TEMPLATE",
+                    "value": "check-sandboxes-template"
+                  },
+                  {
+                    "name": "DIFFERENTLY_API_KEY",
+                    "secret": "differently-check-runner",
+                    "key": "DIFFERENTLY_API_KEY"
+                  },
+                  {
+                    "name": "RUNNER_TOKEN",
+                    "secret": "differently-check-runner",
+                    "key": "RUNNER_TOKEN"
+                  }
+                ],
+                "probes": [
+                  "readiness http /ready on http"
+                ],
+                "checks": [
+                  {
+                    "kind": "readiness",
+                    "how": "http",
+                    "path": "/ready",
+                    "scheme": "HTTP",
+                    "port": 8081,
+                    "initialDelaySeconds": 0,
+                    "periodSeconds": 5,
+                    "timeoutSeconds": 1,
+                    "failureThreshold": 3
+                  }
+                ]
+              }
+            ],
+            "pullSecrets": [
+              "differently-check-pull"
+            ]
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        },
+        {
+          "kind": "Deployment",
+          "name": "check-web",
+          "role": "service",
+          "workload": {
+            "replicas": 1,
+            "containers": [
+              {
+                "name": "web",
+                "image": "registry.example.com/notes@sha256:4f2a8c1d9e3b7a6055c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2",
+                "ports": [
+                  8080
+                ],
+                "namedPorts": {
+                  "http": 8080
+                },
+                "env": [
+                  {
+                    "name": "PUBLIC_URL",
+                    "value": "https://web.check.example.com"
+                  },
+                  {
+                    "name": "DATABASE_URL",
+                    "secret": "differently-check",
+                    "key": "DATABASE_URL"
+                  },
+                  {
+                    "name": "SESSION_SECRET",
+                    "secret": "differently-check",
+                    "key": "SESSION_SECRET"
+                  },
+                  {
+                    "name": "ENCRYPTION_KEY",
+                    "secret": "differently-check",
+                    "key": "ENCRYPTION_KEY"
+                  }
+                ],
+                "probes": [
+                  "readiness http /ready on http",
+                  "liveness http /health on http"
+                ],
+                "checks": [
+                  {
+                    "kind": "readiness",
+                    "how": "http",
+                    "path": "/ready",
+                    "scheme": "HTTP",
+                    "port": 8080,
+                    "initialDelaySeconds": 0,
+                    "periodSeconds": 5,
+                    "timeoutSeconds": 1,
+                    "failureThreshold": 3
+                  },
+                  {
+                    "kind": "liveness",
+                    "how": "http",
+                    "path": "/health",
+                    "scheme": "HTTP",
+                    "port": 8080,
+                    "initialDelaySeconds": 20,
+                    "periodSeconds": 10,
+                    "timeoutSeconds": 1,
+                    "failureThreshold": 3
+                  }
+                ]
+              }
+            ],
+            "pullSecrets": [
+              "differently-check-pull"
+            ]
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        },
+        {
+          "kind": "Ingress",
+          "name": "check",
+          "role": "ingress",
+          "route": {
+            "paths": [
+              {
+                "host": "web.check.example.com",
+                "path": "/",
+                "pathType": "Prefix",
+                "service": "check-web",
+                "port": "http"
+              }
+            ],
+            "tls": true
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        },
+        {
+          "kind": "Job",
+          "name": "check-migrate",
+          "role": "migration",
+          "workload": {
+            "hook": "pre-install,pre-upgrade",
+            "containers": [
+              {
+                "name": "migrate",
+                "image": "registry.example.com/notes@sha256:4f2a8c1d9e3b7a6055c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2",
+                "args": [
+                  "migrate"
+                ],
+                "env": [
+                  {
+                    "name": "DATABASE_URL",
+                    "secret": "differently-check",
+                    "key": "DATABASE_URL"
+                  },
+                  {
+                    "name": "SESSION_SECRET",
+                    "secret": "differently-check",
+                    "key": "SESSION_SECRET"
+                  },
+                  {
+                    "name": "ENCRYPTION_KEY",
+                    "secret": "differently-check",
+                    "key": "ENCRYPTION_KEY"
+                  }
+                ]
+              }
+            ],
+            "pullSecrets": [
+              "differently-check-pull"
+            ]
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        },
+        {
+          "kind": "Secret",
+          "name": "differently-check",
+          "role": "secret",
+          "data": {
+            "keys": [
+              "DATABASE_URL",
+              "ENCRYPTION_KEY",
+              "SESSION_SECRET"
+            ],
+            "given": true,
+            "readBy": [
+              "Deployment check-web, as variables",
+              "Job check-migrate, as variables"
+            ]
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        },
+        {
+          "kind": "Secret",
+          "name": "differently-check-pull",
+          "role": "pull secret",
+          "data": {
+            "given": true,
+            "readBy": [
+              "Deployment check-runner, to pull its images",
+              "Deployment check-web, to pull its images",
+              "Job check-migrate, to pull its images"
+            ]
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        },
+        {
+          "kind": "Secret",
+          "name": "differently-check-runner",
+          "role": "secret",
+          "data": {
+            "keys": [
+              "DIFFERENTLY_API_KEY",
+              "RUNNER_TOKEN"
+            ],
+            "given": true,
+            "readBy": [
+              "Deployment check-runner, as variables"
+            ]
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        },
+        {
+          "kind": "Service",
+          "name": "check-web",
+          "role": "address",
+          "address": {
+            "type": "ClusterIP",
+            "ports": [
+              {
+                "name": "http",
+                "port": 80,
+                "target": "http"
+              }
+            ],
+            "workloads": [
+              "Deployment check-web"
+            ]
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        }
+      ],
+      "platforms": [
+        {
+          "platform": "cluster",
+          "runs": true
+        },
+        {
+          "platform": "ecs",
+          "runs": true,
+          "notes": [
+            "Deployment check-runner, container runner: no Ingress reaches it, so on ECS its HTTP readiness probe becomes a container health check, which needs a program in the image to run; the chart gives none, so readiness falls back to the task staying up"
+          ]
+        },
+        {
+          "platform": "cloud-run",
+          "runs": true
+        },
+        {
+          "platform": "container-apps",
+          "runs": true
+        }
+      ]
+    },
+    "profile production": {
+      "namespace": "check",
+      "objects": [
+        {
+          "kind": "Deployment",
+          "name": "check-web",
+          "role": "service",
+          "workload": {
+            "replicas": 2,
+            "containers": [
+              {
+                "name": "web",
+                "image": "registry.example.com/notes@sha256:4f2a8c1d9e3b7a6055c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2",
+                "ports": [
+                  8080
+                ],
+                "namedPorts": {
+                  "http": 8080
+                },
+                "env": [
+                  {
+                    "name": "PUBLIC_URL",
+                    "value": "https://web.check.example.com"
+                  },
+                  {
+                    "name": "DATABASE_URL",
+                    "secret": "differently-check",
+                    "key": "DATABASE_URL"
+                  },
+                  {
+                    "name": "SESSION_SECRET",
+                    "secret": "differently-check",
+                    "key": "SESSION_SECRET"
+                  },
+                  {
+                    "name": "ENCRYPTION_KEY",
+                    "secret": "differently-check",
+                    "key": "ENCRYPTION_KEY"
+                  }
+                ],
+                "probes": [
+                  "readiness http /ready on http",
+                  "liveness http /health on http"
+                ],
+                "checks": [
+                  {
+                    "kind": "readiness",
+                    "how": "http",
+                    "path": "/ready",
+                    "scheme": "HTTP",
+                    "port": 8080,
+                    "initialDelaySeconds": 0,
+                    "periodSeconds": 5,
+                    "timeoutSeconds": 1,
+                    "failureThreshold": 3
+                  },
+                  {
+                    "kind": "liveness",
+                    "how": "http",
+                    "path": "/health",
+                    "scheme": "HTTP",
+                    "port": 8080,
+                    "initialDelaySeconds": 20,
+                    "periodSeconds": 10,
+                    "timeoutSeconds": 1,
+                    "failureThreshold": 3
+                  }
+                ]
+              }
+            ],
+            "pullSecrets": [
+              "differently-check-pull"
+            ]
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        },
+        {
+          "kind": "Ingress",
+          "name": "check",
+          "role": "ingress",
+          "route": {
+            "paths": [
+              {
+                "host": "web.check.example.com",
+                "path": "/",
+                "pathType": "Prefix",
+                "service": "check-web",
+                "port": "http"
+              }
+            ],
+            "tls": true
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        },
+        {
+          "kind": "Job",
+          "name": "check-migrate",
+          "role": "migration",
+          "workload": {
+            "hook": "pre-install,pre-upgrade",
+            "containers": [
+              {
+                "name": "migrate",
+                "image": "registry.example.com/notes@sha256:4f2a8c1d9e3b7a6055c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2",
+                "args": [
+                  "migrate"
+                ],
+                "env": [
+                  {
+                    "name": "DATABASE_URL",
+                    "secret": "differently-check",
+                    "key": "DATABASE_URL"
+                  },
+                  {
+                    "name": "SESSION_SECRET",
+                    "secret": "differently-check",
+                    "key": "SESSION_SECRET"
+                  },
+                  {
+                    "name": "ENCRYPTION_KEY",
+                    "secret": "differently-check",
+                    "key": "ENCRYPTION_KEY"
+                  }
+                ]
+              }
+            ],
+            "pullSecrets": [
+              "differently-check-pull"
+            ]
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        },
+        {
+          "kind": "Secret",
+          "name": "differently-check",
+          "role": "secret",
+          "data": {
+            "keys": [
+              "DATABASE_URL",
+              "ENCRYPTION_KEY",
+              "SESSION_SECRET"
+            ],
+            "given": true,
+            "readBy": [
+              "Deployment check-web, as variables",
+              "Job check-migrate, as variables"
+            ]
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        },
+        {
+          "kind": "Secret",
+          "name": "differently-check-pull",
+          "role": "pull secret",
+          "data": {
+            "given": true,
+            "readBy": [
+              "Deployment check-web, to pull its images",
+              "Job check-migrate, to pull its images"
+            ]
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        },
+        {
+          "kind": "Service",
+          "name": "check-web",
+          "role": "address",
+          "address": {
+            "type": "ClusterIP",
+            "ports": [
+              {
+                "name": "http",
+                "port": 80,
+                "target": "http"
+              }
+            ],
+            "workloads": [
+              "Deployment check-web"
+            ]
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        }
+      ],
+      "platforms": [
+        {
+          "platform": "cluster",
+          "runs": true
+        },
+        {
+          "platform": "ecs",
+          "runs": true
+        },
+        {
+          "platform": "cloud-run",
+          "runs": true
+        },
+        {
+          "platform": "container-apps",
+          "runs": true
+        }
+      ]
+    },
+    "profile production and parts runner": {
+      "namespace": "check",
+      "objects": [
+        {
+          "kind": "Deployment",
+          "name": "check-runner",
+          "role": "service",
+          "workload": {
+            "replicas": 1,
+            "containers": [
+              {
+                "name": "runner",
+                "image": "registry.example.com/notes@sha256:4f2a8c1d9e3b7a6055c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2",
+                "args": [
+                  "runner"
+                ],
+                "ports": [
+                  8081
+                ],
+                "namedPorts": {
+                  "http": 8081
+                },
+                "env": [
+                  {
+                    "name": "DIFFERENTLY_URL",
+                    "value": "https://sandboxes.check.example.com"
+                  },
+                  {
+                    "name": "DIFFERENTLY_PROJECT",
+                    "value": "check-sandboxes-project"
+                  },
+                  {
+                    "name": "DIFFERENTLY_TEMPLATE",
+                    "value": "check-sandboxes-template"
+                  },
+                  {
+                    "name": "DIFFERENTLY_API_KEY",
+                    "secret": "differently-check-runner",
+                    "key": "DIFFERENTLY_API_KEY"
+                  },
+                  {
+                    "name": "RUNNER_TOKEN",
+                    "secret": "differently-check-runner",
+                    "key": "RUNNER_TOKEN"
+                  }
+                ],
+                "probes": [
+                  "readiness http /ready on http"
+                ],
+                "checks": [
+                  {
+                    "kind": "readiness",
+                    "how": "http",
+                    "path": "/ready",
+                    "scheme": "HTTP",
+                    "port": 8081,
+                    "initialDelaySeconds": 0,
+                    "periodSeconds": 5,
+                    "timeoutSeconds": 1,
+                    "failureThreshold": 3
+                  }
+                ]
+              }
+            ],
+            "pullSecrets": [
+              "differently-check-pull"
+            ]
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        },
+        {
+          "kind": "Deployment",
+          "name": "check-web",
+          "role": "service",
+          "workload": {
+            "replicas": 2,
+            "containers": [
+              {
+                "name": "web",
+                "image": "registry.example.com/notes@sha256:4f2a8c1d9e3b7a6055c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2",
+                "ports": [
+                  8080
+                ],
+                "namedPorts": {
+                  "http": 8080
+                },
+                "env": [
+                  {
+                    "name": "PUBLIC_URL",
+                    "value": "https://web.check.example.com"
+                  },
+                  {
+                    "name": "DATABASE_URL",
+                    "secret": "differently-check",
+                    "key": "DATABASE_URL"
+                  },
+                  {
+                    "name": "SESSION_SECRET",
+                    "secret": "differently-check",
+                    "key": "SESSION_SECRET"
+                  },
+                  {
+                    "name": "ENCRYPTION_KEY",
+                    "secret": "differently-check",
+                    "key": "ENCRYPTION_KEY"
+                  }
+                ],
+                "probes": [
+                  "readiness http /ready on http",
+                  "liveness http /health on http"
+                ],
+                "checks": [
+                  {
+                    "kind": "readiness",
+                    "how": "http",
+                    "path": "/ready",
+                    "scheme": "HTTP",
+                    "port": 8080,
+                    "initialDelaySeconds": 0,
+                    "periodSeconds": 5,
+                    "timeoutSeconds": 1,
+                    "failureThreshold": 3
+                  },
+                  {
+                    "kind": "liveness",
+                    "how": "http",
+                    "path": "/health",
+                    "scheme": "HTTP",
+                    "port": 8080,
+                    "initialDelaySeconds": 20,
+                    "periodSeconds": 10,
+                    "timeoutSeconds": 1,
+                    "failureThreshold": 3
+                  }
+                ]
+              }
+            ],
+            "pullSecrets": [
+              "differently-check-pull"
+            ]
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        },
+        {
+          "kind": "Ingress",
+          "name": "check",
+          "role": "ingress",
+          "route": {
+            "paths": [
+              {
+                "host": "web.check.example.com",
+                "path": "/",
+                "pathType": "Prefix",
+                "service": "check-web",
+                "port": "http"
+              }
+            ],
+            "tls": true
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        },
+        {
+          "kind": "Job",
+          "name": "check-migrate",
+          "role": "migration",
+          "workload": {
+            "hook": "pre-install,pre-upgrade",
+            "containers": [
+              {
+                "name": "migrate",
+                "image": "registry.example.com/notes@sha256:4f2a8c1d9e3b7a6055c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2",
+                "args": [
+                  "migrate"
+                ],
+                "env": [
+                  {
+                    "name": "DATABASE_URL",
+                    "secret": "differently-check",
+                    "key": "DATABASE_URL"
+                  },
+                  {
+                    "name": "SESSION_SECRET",
+                    "secret": "differently-check",
+                    "key": "SESSION_SECRET"
+                  },
+                  {
+                    "name": "ENCRYPTION_KEY",
+                    "secret": "differently-check",
+                    "key": "ENCRYPTION_KEY"
+                  }
+                ]
+              }
+            ],
+            "pullSecrets": [
+              "differently-check-pull"
+            ]
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        },
+        {
+          "kind": "Secret",
+          "name": "differently-check",
+          "role": "secret",
+          "data": {
+            "keys": [
+              "DATABASE_URL",
+              "ENCRYPTION_KEY",
+              "SESSION_SECRET"
+            ],
+            "given": true,
+            "readBy": [
+              "Deployment check-web, as variables",
+              "Job check-migrate, as variables"
+            ]
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        },
+        {
+          "kind": "Secret",
+          "name": "differently-check-pull",
+          "role": "pull secret",
+          "data": {
+            "given": true,
+            "readBy": [
+              "Deployment check-runner, to pull its images",
+              "Deployment check-web, to pull its images",
+              "Job check-migrate, to pull its images"
+            ]
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        },
+        {
+          "kind": "Secret",
+          "name": "differently-check-runner",
+          "role": "secret",
+          "data": {
+            "keys": [
+              "DIFFERENTLY_API_KEY",
+              "RUNNER_TOKEN"
+            ],
+            "given": true,
+            "readBy": [
+              "Deployment check-runner, as variables"
+            ]
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        },
+        {
+          "kind": "Service",
+          "name": "check-web",
+          "role": "address",
+          "address": {
+            "type": "ClusterIP",
+            "ports": [
+              {
+                "name": "http",
+                "port": 80,
+                "target": "http"
+              }
+            ],
+            "workloads": [
+              "Deployment check-web"
+            ]
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        }
+      ],
+      "platforms": [
+        {
+          "platform": "cluster",
+          "runs": true
+        },
+        {
+          "platform": "ecs",
+          "runs": true,
+          "notes": [
+            "Deployment check-runner, container runner: no Ingress reaches it, so on ECS its HTTP readiness probe becomes a container health check, which needs a program in the image to run; the chart gives none, so readiness falls back to the task staying up"
+          ]
+        },
+        {
+          "platform": "cloud-run",
+          "runs": true
+        },
+        {
+          "platform": "container-apps",
+          "runs": true
+        }
+      ]
+    },
+    "profile small": {
+      "namespace": "check",
+      "objects": [
+        {
+          "kind": "Deployment",
+          "name": "check-web",
+          "role": "service",
+          "workload": {
+            "replicas": 1,
+            "containers": [
+              {
+                "name": "web",
+                "image": "registry.example.com/notes@sha256:4f2a8c1d9e3b7a6055c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2",
+                "ports": [
+                  8080
+                ],
+                "namedPorts": {
+                  "http": 8080
+                },
+                "env": [
+                  {
+                    "name": "PUBLIC_URL",
+                    "value": "https://web.check.example.com"
+                  },
+                  {
+                    "name": "DATABASE_URL",
+                    "secret": "differently-check",
+                    "key": "DATABASE_URL"
+                  },
+                  {
+                    "name": "SESSION_SECRET",
+                    "secret": "differently-check",
+                    "key": "SESSION_SECRET"
+                  },
+                  {
+                    "name": "ENCRYPTION_KEY",
+                    "secret": "differently-check",
+                    "key": "ENCRYPTION_KEY"
+                  }
+                ],
+                "probes": [
+                  "readiness http /ready on http",
+                  "liveness http /health on http"
+                ],
+                "checks": [
+                  {
+                    "kind": "readiness",
+                    "how": "http",
+                    "path": "/ready",
+                    "scheme": "HTTP",
+                    "port": 8080,
+                    "initialDelaySeconds": 0,
+                    "periodSeconds": 5,
+                    "timeoutSeconds": 1,
+                    "failureThreshold": 3
+                  },
+                  {
+                    "kind": "liveness",
+                    "how": "http",
+                    "path": "/health",
+                    "scheme": "HTTP",
+                    "port": 8080,
+                    "initialDelaySeconds": 20,
+                    "periodSeconds": 10,
+                    "timeoutSeconds": 1,
+                    "failureThreshold": 3
+                  }
+                ]
+              }
+            ],
+            "pullSecrets": [
+              "differently-check-pull"
+            ]
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        },
+        {
+          "kind": "Ingress",
+          "name": "check",
+          "role": "ingress",
+          "route": {
+            "paths": [
+              {
+                "host": "web.check.example.com",
+                "path": "/",
+                "pathType": "Prefix",
+                "service": "check-web",
+                "port": "http"
+              }
+            ],
+            "tls": true
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        },
+        {
+          "kind": "Job",
+          "name": "check-migrate",
+          "role": "migration",
+          "workload": {
+            "hook": "pre-install,pre-upgrade",
+            "containers": [
+              {
+                "name": "migrate",
+                "image": "registry.example.com/notes@sha256:4f2a8c1d9e3b7a6055c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2",
+                "args": [
+                  "migrate"
+                ],
+                "env": [
+                  {
+                    "name": "DATABASE_URL",
+                    "secret": "differently-check",
+                    "key": "DATABASE_URL"
+                  },
+                  {
+                    "name": "SESSION_SECRET",
+                    "secret": "differently-check",
+                    "key": "SESSION_SECRET"
+                  },
+                  {
+                    "name": "ENCRYPTION_KEY",
+                    "secret": "differently-check",
+                    "key": "ENCRYPTION_KEY"
+                  }
+                ]
+              }
+            ],
+            "pullSecrets": [
+              "differently-check-pull"
+            ]
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        },
+        {
+          "kind": "Secret",
+          "name": "differently-check",
+          "role": "secret",
+          "data": {
+            "keys": [
+              "DATABASE_URL",
+              "ENCRYPTION_KEY",
+              "SESSION_SECRET"
+            ],
+            "given": true,
+            "readBy": [
+              "Deployment check-web, as variables",
+              "Job check-migrate, as variables"
+            ]
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        },
+        {
+          "kind": "Secret",
+          "name": "differently-check-pull",
+          "role": "pull secret",
+          "data": {
+            "given": true,
+            "readBy": [
+              "Deployment check-web, to pull its images",
+              "Job check-migrate, to pull its images"
+            ]
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        },
+        {
+          "kind": "Service",
+          "name": "check-web",
+          "role": "address",
+          "address": {
+            "type": "ClusterIP",
+            "ports": [
+              {
+                "name": "http",
+                "port": 80,
+                "target": "http"
+              }
+            ],
+            "workloads": [
+              "Deployment check-web"
+            ]
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        }
+      ],
+      "platforms": [
+        {
+          "platform": "cluster",
+          "runs": true
+        },
+        {
+          "platform": "ecs",
+          "runs": true
+        },
+        {
+          "platform": "cloud-run",
+          "runs": true
+        },
+        {
+          "platform": "container-apps",
+          "runs": true
+        }
+      ]
+    },
+    "profile small and parts runner": {
+      "namespace": "check",
+      "objects": [
+        {
+          "kind": "Deployment",
+          "name": "check-runner",
+          "role": "service",
+          "workload": {
+            "replicas": 1,
+            "containers": [
+              {
+                "name": "runner",
+                "image": "registry.example.com/notes@sha256:4f2a8c1d9e3b7a6055c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2",
+                "args": [
+                  "runner"
+                ],
+                "ports": [
+                  8081
+                ],
+                "namedPorts": {
+                  "http": 8081
+                },
+                "env": [
+                  {
+                    "name": "DIFFERENTLY_URL",
+                    "value": "https://sandboxes.check.example.com"
+                  },
+                  {
+                    "name": "DIFFERENTLY_PROJECT",
+                    "value": "check-sandboxes-project"
+                  },
+                  {
+                    "name": "DIFFERENTLY_TEMPLATE",
+                    "value": "check-sandboxes-template"
+                  },
+                  {
+                    "name": "DIFFERENTLY_API_KEY",
+                    "secret": "differently-check-runner",
+                    "key": "DIFFERENTLY_API_KEY"
+                  },
+                  {
+                    "name": "RUNNER_TOKEN",
+                    "secret": "differently-check-runner",
+                    "key": "RUNNER_TOKEN"
+                  }
+                ],
+                "probes": [
+                  "readiness http /ready on http"
+                ],
+                "checks": [
+                  {
+                    "kind": "readiness",
+                    "how": "http",
+                    "path": "/ready",
+                    "scheme": "HTTP",
+                    "port": 8081,
+                    "initialDelaySeconds": 0,
+                    "periodSeconds": 5,
+                    "timeoutSeconds": 1,
+                    "failureThreshold": 3
+                  }
+                ]
+              }
+            ],
+            "pullSecrets": [
+              "differently-check-pull"
+            ]
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        },
+        {
+          "kind": "Deployment",
+          "name": "check-web",
+          "role": "service",
+          "workload": {
+            "replicas": 1,
+            "containers": [
+              {
+                "name": "web",
+                "image": "registry.example.com/notes@sha256:4f2a8c1d9e3b7a6055c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2",
+                "ports": [
+                  8080
+                ],
+                "namedPorts": {
+                  "http": 8080
+                },
+                "env": [
+                  {
+                    "name": "PUBLIC_URL",
+                    "value": "https://web.check.example.com"
+                  },
+                  {
+                    "name": "DATABASE_URL",
+                    "secret": "differently-check",
+                    "key": "DATABASE_URL"
+                  },
+                  {
+                    "name": "SESSION_SECRET",
+                    "secret": "differently-check",
+                    "key": "SESSION_SECRET"
+                  },
+                  {
+                    "name": "ENCRYPTION_KEY",
+                    "secret": "differently-check",
+                    "key": "ENCRYPTION_KEY"
+                  }
+                ],
+                "probes": [
+                  "readiness http /ready on http",
+                  "liveness http /health on http"
+                ],
+                "checks": [
+                  {
+                    "kind": "readiness",
+                    "how": "http",
+                    "path": "/ready",
+                    "scheme": "HTTP",
+                    "port": 8080,
+                    "initialDelaySeconds": 0,
+                    "periodSeconds": 5,
+                    "timeoutSeconds": 1,
+                    "failureThreshold": 3
+                  },
+                  {
+                    "kind": "liveness",
+                    "how": "http",
+                    "path": "/health",
+                    "scheme": "HTTP",
+                    "port": 8080,
+                    "initialDelaySeconds": 20,
+                    "periodSeconds": 10,
+                    "timeoutSeconds": 1,
+                    "failureThreshold": 3
+                  }
+                ]
+              }
+            ],
+            "pullSecrets": [
+              "differently-check-pull"
+            ]
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        },
+        {
+          "kind": "Ingress",
+          "name": "check",
+          "role": "ingress",
+          "route": {
+            "paths": [
+              {
+                "host": "web.check.example.com",
+                "path": "/",
+                "pathType": "Prefix",
+                "service": "check-web",
+                "port": "http"
+              }
+            ],
+            "tls": true
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        },
+        {
+          "kind": "Job",
+          "name": "check-migrate",
+          "role": "migration",
+          "workload": {
+            "hook": "pre-install,pre-upgrade",
+            "containers": [
+              {
+                "name": "migrate",
+                "image": "registry.example.com/notes@sha256:4f2a8c1d9e3b7a6055c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2",
+                "args": [
+                  "migrate"
+                ],
+                "env": [
+                  {
+                    "name": "DATABASE_URL",
+                    "secret": "differently-check",
+                    "key": "DATABASE_URL"
+                  },
+                  {
+                    "name": "SESSION_SECRET",
+                    "secret": "differently-check",
+                    "key": "SESSION_SECRET"
+                  },
+                  {
+                    "name": "ENCRYPTION_KEY",
+                    "secret": "differently-check",
+                    "key": "ENCRYPTION_KEY"
+                  }
+                ]
+              }
+            ],
+            "pullSecrets": [
+              "differently-check-pull"
+            ]
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        },
+        {
+          "kind": "Secret",
+          "name": "differently-check",
+          "role": "secret",
+          "data": {
+            "keys": [
+              "DATABASE_URL",
+              "ENCRYPTION_KEY",
+              "SESSION_SECRET"
+            ],
+            "given": true,
+            "readBy": [
+              "Deployment check-web, as variables",
+              "Job check-migrate, as variables"
+            ]
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        },
+        {
+          "kind": "Secret",
+          "name": "differently-check-pull",
+          "role": "pull secret",
+          "data": {
+            "given": true,
+            "readBy": [
+              "Deployment check-runner, to pull its images",
+              "Deployment check-web, to pull its images",
+              "Job check-migrate, to pull its images"
+            ]
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        },
+        {
+          "kind": "Secret",
+          "name": "differently-check-runner",
+          "role": "secret",
+          "data": {
+            "keys": [
+              "DIFFERENTLY_API_KEY",
+              "RUNNER_TOKEN"
+            ],
+            "given": true,
+            "readBy": [
+              "Deployment check-runner, as variables"
+            ]
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        },
+        {
+          "kind": "Service",
+          "name": "check-web",
+          "role": "address",
+          "address": {
+            "type": "ClusterIP",
+            "ports": [
+              {
+                "name": "http",
+                "port": 80,
+                "target": "http"
+              }
+            ],
+            "workloads": [
+              "Deployment check-web"
+            ]
+          },
+          "on": {
+            "cloud-run": {
+              "runs": true
+            },
+            "cluster": {
+              "runs": true
+            },
+            "container-apps": {
+              "runs": true
+            },
+            "ecs": {
+              "runs": true
+            }
+          }
+        }
+      ],
+      "platforms": [
+        {
+          "platform": "cluster",
+          "runs": true
+        },
+        {
+          "platform": "ecs",
+          "runs": true,
+          "notes": [
+            "Deployment check-runner, container runner: no Ingress reaches it, so on ECS its HTTP readiness probe becomes a container health check, which needs a program in the image to run; the chart gives none, so readiness falls back to the task staying up"
+          ]
+        },
+        {
+          "platform": "cloud-run",
+          "runs": true
+        },
+        {
+          "platform": "container-apps",
+          "runs": true
+        }
+      ]
+    }
+  }
+}

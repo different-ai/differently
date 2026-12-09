@@ -689,6 +689,10 @@ func (p *practice) aws(ctx context.Context, args []string) (string, error) {
 	case hasArgs(args, "s3api"), hasArgs(args, "eks", "tag-resource"):
 		return "", nil
 	case hasArgs(args, "ec2", "describe-subnets"):
+		if flagValue(args, "--query") == "Subnets[].[SubnetId,AvailabilityZone]" {
+			// Each subnet with its zone, as ECS asks where its tasks run.
+			return `[["subnet-practice-a","` + flagValue(args, "--region") + `a"],["subnet-practice-b","` + flagValue(args, "--region") + `b"]]`, nil
+		}
 		return `{"Subnets":[{"SubnetId":"subnet-practice-a","VpcId":"vpc-practice"},{"SubnetId":"subnet-practice-b","VpcId":"vpc-practice"}]}`, nil
 	case hasArgs(args, "ec2", "describe-instances"):
 		return `{"Reservations":[]}`, nil

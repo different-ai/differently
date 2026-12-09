@@ -152,6 +152,12 @@ type planObservation struct {
 	Reason   string `json:"reason,omitempty"`
 	SignIn   string `json:"signIn,omitempty"`
 	Platform string `json:"platform,omitempty"`
+	// Connected says, for a stack on a container service, that this
+	// machine has the kubectl context of the target's cluster:
+	// `differently cloud apply` ends by making it, so the target's
+	// infrastructure was applied from here and the stack's review is
+	// next. A target with no cluster has no such sign.
+	Connected bool `json:"connected,omitempty"`
 	// read is what a container service said is deployed, and at where
 	// the stack was found on it.
 	read *serviceRead

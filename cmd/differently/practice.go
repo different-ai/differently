@@ -72,6 +72,9 @@ type practiceState struct {
 	// Needs are the stacks' managed databases and caches, by needs folder.
 	Needs  map[string]*practiceNeeds `json:"needs"`
 	Serial int                       `json:"serial"`
+	// Services are the stacks deployed to a container service, by the
+	// platform's name and the stack's (practice_services.go).
+	Services map[string]*practiceDeployed `json:"services,omitempty"`
 }
 
 // newPracticeState is a machine with one cluster of the person's own
@@ -117,8 +120,8 @@ type practice struct {
 	stop                 func()
 
 	// platforms are the container services' platforms, held in memory
-	// (stack_platform_fake.go). No rule chooses them and no screen shows
-	// them yet.
+	// (practice_services.go): where a stack on ECS, Cloud Run or Container
+	// Apps is deployed in a practice run.
 	platforms map[platform.Name]stackPlatform
 }
 
@@ -132,7 +135,7 @@ func practiceSleep(ctx context.Context, d time.Duration) error {
 }
 
 func newPractice(home string) *practice {
-	p := &practice{home: home, st: newPracticeState(), secrets: map[string]practiceSecret{}, now: time.Now, wait: practiceSleep, platforms: practicePlatforms()}
+	p := &practice{home: home, st: newPracticeState(), secrets: map[string]practiceSecret{}, now: time.Now, wait: practiceSleep}
 	if b, err := os.ReadFile(p.stateFile()); err == nil {
 		st := newPracticeState()
 		if json.Unmarshal(b, &st) == nil && st.SignedIn != nil && st.Expired != nil && st.Clusters != nil && st.Plans != nil {
@@ -142,6 +145,7 @@ func newPractice(home string) *practice {
 			p.st = st
 		}
 	}
+	p.platforms = p.newServices()
 	return p
 }
 
@@ -269,6 +273,12 @@ func practiceChartCheck(_ context.Context, o chart.Options) (*chart.Report, erro
 	if _, err := os.Stat(report.Description); err != nil {
 		return nil, errors.New("practice mode has no description for this chart: it needs a stack.yaml beside the setup file or in the chart folder")
 	}
+	// The notes example is the one chart with a check on record: the six
+	// items and where it can run are what the real check said of it, so a
+	// container service is offered for it.
+	if isPracticeNotes(o.Dir) {
+		return practiceNotesCheck(report.Description, o.Stack)
+	}
 	for i, title := range []string{"Secrets come from an existing Secret", "A bundled database or cache can be switched off", "The migration runs before the upgrade",
 		"Every service has a health check", "Images are pinned", "The description file says the rest"} {
 		report.Items = append(report.Items, chart.Item{Number: i + 1, Title: title, Status: chart.NotChecked,
@@ -374,6 +384,7 @@ func (p *practice) signIn(cloud string) {
 func (p *practice) reset() error {
 	p.mu.Lock()
 	p.st, p.secrets, p.asked, p.ran, p.missed = newPracticeState(), map[string]practiceSecret{}, practiceCluster{}, nil, nil
+	p.platforms = p.newServices()
 	p.saveLocked()
 	p.mu.Unlock()
 	p.jobMu.Lock()

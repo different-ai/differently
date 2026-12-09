@@ -8,11 +8,28 @@ import { paths, sandboxPath, setupPath, setupRoute } from "./routes.js";
 const $ = id => document.getElementById(id);
 const form = $("setup-form");
 const field = name => form.elements.namedItem(name);
+// The start only a practice run has: the notes example, whose chart is in
+// Differently's repository, so practice keeps its check on record and can
+// run it on a container service. It is made here and not in the page, so a
+// normal run's page holds nothing of it.
+const notesNote = practice ? el("p", "The example asks for nothing else. Its address is written as notes.example.com, which you can change under Configuration once the plan is saved.") : null;
+if (practice) {
+  const card = el("label", "", "choice-card");
+  const input = el("input");
+  input.type = "radio"; input.name = "start"; input.value = "notes";
+  const slot = el("span", "", "mark");
+  slot.dataset.icon = "app"; slot.setAttribute("aria-hidden", "true");
+  const title = el("strong", "Notes example ");
+  title.append(el("span", "Practice only", "tag-plain"));
+  card.append(input, slot, title, el("small", "A small web app with a MySQL database, from the example chart in Differently’s repository. Practice can run it on a container service as well as on a cluster."));
+  form.querySelector('input[name="start"][value="omarchy"]').closest("label").after(card);
+  $("advanced").before(notesNote);
+}
 const panels = { start: $("start-step"), sandboxes: $("sandboxes-step"), provider: $("provider-step"), configuration: $("configuration-step"), review: $("review-step") };
 const order = ["start", "provider", "configuration", "review"];
 const cli = { gcp: "gcloud", azure: "az", aws: "aws" };
 const defaults = { gcp: "us-central1", azure: "eastus", aws: "us-east-1" };
-const startTitles = { openwork: "Self-host OpenWork", android: "Android sandboxes", omarchy: "Omarchy sandboxes", sandboxes: "Run sandboxes", custom: "Custom environment" };
+const startTitles = { openwork: "Self-host OpenWork", notes: "Notes example", android: "Android sandboxes", omarchy: "Omarchy sandboxes", sandboxes: "Run sandboxes", custom: "Custom environment" };
 // The starts that are sandbox templates: the Differently template each names, and what one sandbox asks for.
 const sandboxTemplates = {
   android: ["gallery-android", "Each Android sandbox asks for 4 vCPU, 8 GiB of memory and 20 GiB of disk."],
@@ -66,17 +83,19 @@ function request() {
     return { ...(project ? { projectId: project.id, installation: server?.installation || "" } : {}), name: value("name"), preset: "sandboxes", template,
       destination, account: value("account"), location: value("location") };
   }
-  const advanced = !custom && value("edition") === "runner";
+  // The notes example is a template only practice offers.
+  const notes = value("start") === "notes";
+  const advanced = !custom && !notes && value("edition") === "runner";
   const computers = advanced && field("computers").checked;
   const runner = computers ? Object.fromEntries(["model", "protocol", "organization", "sandboxURL", "template"].map(key => [key, value(key)])) : {};
   return {
-    ...(project ? { projectId: project.id, installation: server?.installation || "" } : {}), name: value("name"), preset: custom ? "custom" : "openwork", destination, ...runner, computers,
+    ...(project ? { projectId: project.id, installation: server?.installation || "" } : {}), name: value("name"), preset: custom ? "custom" : notes ? "notes" : "openwork", destination, ...runner, computers,
     chartDir: advanced ? value("chartDir") : "", address: advanced ? value("address") : "",
     context: destination === "context" ? value("context") : "",
     account: destination === "context" ? "" : value("account"), location: destination === "context" ? "" : value("location"),
-    adminEmail: custom ? "" : value("adminEmail"),
+    adminEmail: custom || notes ? "" : value("adminEmail"),
     database: custom ? (field("mysql").checked ? "container" : "off") : value("database"),
-    cache: custom ? (field("redis").checked ? "container" : "off") : value("cache"),
+    cache: custom ? (field("redis").checked ? "container" : "off") : notes ? "off" : value("cache"),
   };
 }
 
@@ -115,6 +134,9 @@ const managedServices = {
   },
 };
 
+// appName is the application the chosen template deploys, as a sentence names it.
+const appName = () => field("start").value === "notes" ? "the example" : "OpenWork";
+
 function showManaged(set, kind, cloud, offered) {
   const [product, reason] = managedServices[kind][cloud] || [];
   const markBox = set.querySelector("[data-managed-mark]");
@@ -133,9 +155,10 @@ function showManaged(set, kind, cloud, offered) {
     : practice ? `${reason} Practice: simulated, so nothing is created or billed. In a normal run ${providerNames[cloud]} bills it to your account.`
     : `${reason} ${providerNames[cloud]} bills it to your account; the review shows the monthly estimate.`;
   const why = set.querySelector("[data-managed-why]");
+  const app = appName();
   if (why) why.textContent = cloud
-    ? `For people relying on it, use ${product}: OpenWork keeps its data there. In the cluster is quicker for trying it out.`
-    : "OpenWork keeps its data here.";
+    ? `For people relying on it, use ${product}: ${app} keeps its data there. In the cluster is quicker for trying it out.`
+    : `${app[0].toUpperCase()}${app.slice(1)} keeps its data here.`;
 }
 
 function controls() {
@@ -152,8 +175,14 @@ function controls() {
   $("account-label").textContent = { gcp: "Google Cloud project ID", azure: "Azure subscription ID", aws: "AWS account ID" }[dest] || "Account";
   field("account").placeholder = { gcp: "my-project", azure: "Subscription ID", aws: "12-digit account ID" }[dest] || "";
   const template = sandboxTemplates[start];
+  const notes = start === "notes";
   $("openwork-fields").hidden = custom || Boolean(template);
-  $("admin-field").hidden = custom || Boolean(template);
+  $("admin-field").hidden = custom || notes || Boolean(template);
+  // The notes example has a database and nothing else to choose.
+  form.querySelector('fieldset[data-kind="cache"]').hidden = notes;
+  $("advanced").hidden = notes;
+  if (notesNote) notesNote.hidden = !notes;
+  for (const span of form.querySelectorAll("[data-app]")) span.textContent = appName();
   $("custom-fields").hidden = !custom;
   $("sandbox-fields").hidden = !template;
   $("sandbox-note").textContent = template?.[1] || "";
@@ -210,7 +239,7 @@ function go(to, focus = true, record = "pushState") {
 function suggestName() {
   if (named) return;
   const base = (project?.name || field("projectName").value || "my").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^[^a-z]+|-+$/g, "") || "my";
-  const suffix = { custom: "-services", android: "-android", omarchy: "-omarchy" }[field("start").value] || "-openwork";
+  const suffix = { custom: "-services", android: "-android", omarchy: "-omarchy", notes: "-notes" }[field("start").value] || "-openwork";
   field("name").value = base.slice(0, 40 - suffix.length).replace(/-+$/, "") + suffix;
 }
 
@@ -351,10 +380,10 @@ function renderReview() {
     needs.push("Connect kubectl to " + preview.context + " before the services are reviewed.");
   }
   const refs = r.preset === "openwork" ? ["OPENWORK_REGISTRY_USERNAME", "OPENWORK_REGISTRY_TOKEN"] : [];
-  if (r.database === "existing") refs.push("OPENWORK_DATABASE_URL");
+  if (r.database === "existing") refs.push(r.preset === "notes" ? "NOTES_DATABASE_URL" : "OPENWORK_DATABASE_URL");
   if (r.cache === "existing") refs.push("OPENWORK_REDIS_URL");
   const missing = refs.filter(key => !local.references[key]);
-  if (missing.length) needs.push("Set " + missing.join(" and ") + " in the shell that starts the console, then restart it. The registry sign-in needs read access to the OpenWork chart and images.");
+  if (missing.length) needs.push("Set " + missing.join(" and ") + " in the shell that starts the console, then restart it." + (r.preset === "openwork" ? " The registry sign-in needs read access to the OpenWork chart and images." : ""));
   if (preview.address) {
     needs.push("Route " + preview.address + " and api." + preview.address + " to the cluster ingress with TLS, and the models hostname to the OpenWork gateway Service.");
     if (preview.computers) needs.push("Workbot needs its HTTPS route, a usable model and a reachable Differently project with the selected computer template.");
@@ -419,11 +448,15 @@ function showSaved(plan, focus = true) {
   const primary = button("", () => act(), "btn-primary");
   const backLink = link(owner ? "Back to project" : "Back to Summary", $("back").href, "btn");
   let stage = planStage(plan);
+  // settled says the infrastructure review found nothing left to change,
+  // or its practice apply finished: what a plan on a container service
+  // goes by, where no reading says the target's network exists.
+  let settled = false;
   const label = () => {
     primary.textContent = stage === "infrastructure" ? "Review infrastructure" : "Review services";
     primary.hidden = template && stage !== "infrastructure";
   };
-  const card = planCard(plan, { heading: "h2", action: false, onObserve(observation) { stage = planStage(plan, observation); label(); } });
+  const card = planCard(plan, { heading: "h2", action: false, onObserve(observation) { stage = settled ? "services" : planStage(plan, observation); label(); } });
   label();
   card.actions.append(primary, backLink);
 
@@ -443,6 +476,7 @@ function showSaved(plan, focus = true) {
           el("p", review.problem || count + (practice ? "Nothing has been created. In a normal run your cloud bills for these resources once you apply them, from a terminal. Here the apply is simulated and runs from this page."
             : "Nothing has been created. Your cloud bills for these resources once you apply them.")));
         if (expired) result.append(signInButton(plan.cloud, act));
+        if (!review.problem && review.actions === 0) { settled = true; stage = "services"; label(); }
         if (practice && !review.problem && review.actions > 0) result.append(practiceApply());
         result.append(raw);
         if (!practice) result.append(how);
@@ -490,8 +524,12 @@ function showSaved(plan, focus = true) {
           await new Promise(resolve => setTimeout(resolve, 700));
         }
         const done = el("div");
-        done.append(el("strong", "Practice: the simulated cluster is ready"), el("p", "Nothing was created or billed. This machine now has the cluster’s kubectl context, in the simulation only. Next, review the services."));
+        // A plan with no cluster made a network and nothing kubectl connects to.
+        const cluster = (plan.outline?.parts || []).some(part => part.id === "compute" && part.billable);
+        done.append(el("strong", cluster ? "Practice: the simulated cluster is ready" : "Practice: the simulated infrastructure is ready"),
+          el("p", "Nothing was created or billed. " + (cluster ? "This machine now has the cluster’s kubectl context, in the simulation only. " : "") + "Next, review the services."));
         result.replaceChildren(done, steps);
+        settled = true;
         await card.observe();
       } catch (e) {
         box.append(el("p", e.message));

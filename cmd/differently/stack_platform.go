@@ -178,6 +178,12 @@ func stackPlatformFor(c platform.Choice) (stackPlatform, error) {
 	if why := platform.Refusal(c, platformBuilt); why != "" {
 		return nil, fmt.Errorf("%s", why)
 	}
+	// A practice run of the local console deploys to nothing real: it holds
+	// its container services in memory (practice_services.go). Nil outside
+	// one.
+	if p := practicePlatformFor(c.Platform); p != nil {
+		return p, nil
+	}
 	return stackPlatforms[c.Platform], nil
 }
 

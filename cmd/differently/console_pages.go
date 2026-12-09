@@ -28,6 +28,8 @@ var setupStarts = map[string][]string{
 	// The sandbox templates: a cluster with the runtime, sized for one kind of sandbox.
 	"android": {"provider", "configuration", "review"},
 	"omarchy": {"provider", "configuration", "review"},
+	// The notes example, which only a practice run offers (practice_notes.go).
+	practiceNotesPreset: {"provider", "configuration", "review"},
 }
 
 // consolePage names the document that draws a path. Anything else is a file
@@ -72,6 +74,9 @@ func consolePage(p string) (string, bool) {
 // setupSteps reports whether the parts after /add name a start and one of
 // its steps, or stop before either.
 func setupSteps(parts []string) bool {
+	if len(parts) > 0 && parts[0] == practiceNotesPreset && practiceRun == nil {
+		return false
+	}
 	switch len(parts) {
 	case 0:
 		return true

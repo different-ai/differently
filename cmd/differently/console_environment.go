@@ -85,7 +85,9 @@ func planEnvironment(req environmentRequest) (environmentPlan, error) {
 	if req.Preset == "" {
 		req.Preset = "openwork"
 	}
-	if req.Preset != "openwork" && req.Preset != "custom" && req.Preset != "sandboxes" {
+	// The notes example is a practice run's alone: outside one it is no preset.
+	notes := req.Preset == practiceNotesPreset && practiceRun != nil
+	if req.Preset != "openwork" && req.Preset != "custom" && req.Preset != "sandboxes" && !notes {
 		return p, errors.New("choose an environment preset")
 	}
 	p.Preset, p.Namespace, p.Database, p.Cache = req.Preset, req.Name, req.Database, req.Cache
@@ -109,6 +111,9 @@ func planEnvironment(req environmentRequest) (environmentPlan, error) {
 	}
 	if req.Preset == "sandboxes" {
 		return planSandboxes(req, p, &m)
+	}
+	if notes {
+		return planPracticeNotes(req, p, &m)
 	}
 	if req.Preset == "custom" {
 		if req.ChartDir != "" || req.Computers {
@@ -301,6 +306,12 @@ func (a *localConsole) saveEnvironment(p environmentPlan) error {
 			_ = os.Remove(dir)
 			return err
 		}
+	} else if p.Preset == practiceNotesPreset {
+		// The example chart, beside the plan that names its folder.
+		if err := writePracticeNotes(dir); err != nil {
+			_ = os.RemoveAll(dir)
+			return err
+		}
 	}
 	if err := os.WriteFile(p.File, []byte(p.YAML), 0600); err != nil {
 		_ = os.RemoveAll(dir)
@@ -353,6 +364,9 @@ func savedEnvironment(file string) *environmentPlan {
 		if p := readSandboxPlan(file, m); p != nil {
 			return p
 		}
+		if p := readPracticeNotes(file, m); p != nil {
+			return p
+		}
 		return readEnvironmentServices(file, m)
 	}
 	supply := func(role string) string {
@@ -386,6 +400,12 @@ func savedEnvironment(file string) *environmentPlan {
 	if p.Namespace == "" {
 		p.Namespace = "openwork"
 	}
+	return planOnTarget(p, m, s)
+}
+
+// planOnTarget fills where a saved plan's stack runs: its target's cloud and
+// cluster, or the kubectl context it names. nil when it names neither.
+func planOnTarget(p environmentPlan, m *manifest.Manifest, s chart.Stack) *environmentPlan {
 	if s.Target != "" {
 		f, err := infraFromManifest(m)
 		if err != nil {

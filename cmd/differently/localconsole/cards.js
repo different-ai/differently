@@ -357,6 +357,13 @@ export function planCard(plan, { heading = "h3", action = true, onObserve } = {}
 // this machine has its context, the services are.
 export function planStage(plan, observation) {
   if (plan.outline?.next !== "infrastructure") return "services";
+  // A stack on a container service is read from its target's state, which
+  // does not say whether the target's network exists. This machine having
+  // the context of the target's cluster does: the infrastructure apply
+  // ends by making it. Without that sign, and until the stack is deployed,
+  // the infrastructure review comes first: it says when nothing is left to
+  // change, and the page that ran it moves on.
+  if (observation?.platform) return observation.connected || ["deployed", "failed", "in-progress"].includes(observation.deployment) ? "services" : "infrastructure";
   const connected = observation && (observation.deployment !== "unknown" || observation.reason === "unreachable");
   return connected ? "services" : "infrastructure";
 }
