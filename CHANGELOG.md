@@ -338,6 +338,18 @@ in a real cloud account.
   the services, and only then deletes the identity's other keys. A key
   left over by a failed step shows in `diff`, and the next `apply` deletes
   it.
+- **The first words a person reads say both jobs.** `differently --help`
+  opens with what Differently does for applications and for sandboxes, and
+  lists its commands in four groups. The help of `diff`, `apply` and the
+  `cloud` commands says what each does for a stack and for a target without
+  a cluster. The local console's tour and home page say what Differently
+  does, and New project says what a project holds. The home page's
+  first-project card shows until a project holds something. Each state in
+  the console says why in a sentence. Three sentences the command line and
+  the console say in the same words are reworded: no reading yet from a
+  health job, a reading gone stale, and the refusal of an updater that
+  needs a cluster. The README, the quickstart, the agents guide, the FAQ
+  and the website follow the same copy rules, with no claim changed.
 - A stack's bucket and the server's workspace storage read the same rules
   from one place: seven days of soft delete or old versions when nobody
   chose, and unfinished uploads removed after seven days. Workspace
