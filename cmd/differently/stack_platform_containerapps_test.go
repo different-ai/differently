@@ -30,6 +30,9 @@ import (
 type caFake struct {
 	t  *testing.T
 	mu sync.Mutex
+	// denyVault makes Key Vault refuse to list or show a secret, as it
+	// does an identity that may read everything else.
+	denyVault bool
 	// ran is every command, in order, one line each, with no file content.
 	ran []string
 	// states are the parts with a state, by folder; outputs what each
@@ -305,6 +308,11 @@ func (c *caFake) az(args []string) ([]byte, []byte, error) {
 		c.vault[argAfter(args, "--name")] = string(b)
 		c.versions[argAfter(args, "--name")]++
 		return nil, nil, nil
+	case c.denyVault && (strings.HasPrefix(words, "keyvault secret list") || strings.HasPrefix(words, "keyvault secret show")):
+		// Key Vault's own refusal, "Assignment: (not found)" included.
+		return nil, []byte("(Forbidden) Caller is not authorized to perform action on resource.\nIf role assignments, deny assignments or role definitions were changed recently, please observe propagation time.\n" +
+			"Caller: appid=11111111-1111-1111-1111-111111111111;oid=22222222-2222-2222-2222-222222222222\nAction: 'Microsoft.KeyVault/vaults/secrets/readMetadata/action'\n" +
+			"Resource: '/subscriptions/sub-1/resourcegroups/acme-prod/providers/microsoft.keyvault/vaults/" + argAfter(args, "--vault-name") + "'\nAssignment: (not found)\nDenyAssignmentId: null\nCode: Forbidden\nInner error: {\"code\": \"ForbiddenByRbac\"}"), errors.New("exit status 1")
 	case strings.HasPrefix(words, "keyvault secret list"):
 		names := []string{}
 		for n := range c.vault {
@@ -1342,5 +1350,158 @@ func TestStorageIsRefusedOnACluster(t *testing.T) {
 	out := mustCLI(t, "diff", "-f", file)
 	if !strings.Contains(out, "! stack/notes") || !strings.Contains(out, "storage is for a stack on a container service") {
 		t.Errorf("storage on a cluster:\n%s", out)
+	}
+}
+
+// The identity a pull request takes reads everything of a stack but its
+// secrets: Key Vault refuses it the list and every value. diff goes on
+// without them and names the stack after its list of changes, on the path
+// the CI job runs too; apply refuses before anything changes.
+func TestContainerAppsDiffGoesOnWithoutTheSecrets(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	c := newCAFake(t)
+	c.helm = execTool
+	oldRunner, oldSubnet, oldResolver := toolRunner, caSubnetOf, caResolver
+	toolRunner, caResolver = c, noDNS{}
+	caSubnetOf = func(context.Context, infraTarget, string) (string, error) {
+		return "/subscriptions/sub-1/resourceGroups/acme-prod/providers/Microsoft.Network/virtualNetworks/differently/subnets/container-apps", nil
+	}
+	t.Cleanup(func() { toolRunner, caSubnetOf, caResolver = oldRunner, oldSubnet, oldResolver })
+	t.Setenv("NOTES_DATABASE_URL", "mysql://notes:hunter2-secret@db.acme.internal:3306/notes")
+	chartDir := notesChart(t)
+	file := setup(t, "version: 2\ninstallation: acme\ntargets:\n  prod: {cloud: azure, account: sub-1, location: westeurope, resourceGroup: acme-prod}\n"+
+		"stacks:\n  notes:\n    target: prod\n    runsOn: container-apps\n    release: "+chartDir+"\n"+
+		"    profile: production\n    inputs: {address: notes.acme.com}\n    needs:\n      database: {existing: env:NOTES_DATABASE_URL}\n")
+	mustCLI(t, "apply", "-f", file)
+	if out := mustCLI(t, "diff", "-f", file); strings.Contains(out, "stack/notes") || strings.Contains(out, "were not compared") {
+		t.Fatalf("a diff after apply, as the identity that applied:\n%s", out)
+	}
+
+	// Only a secret differs: the stack is not a change, and diff says it
+	// did not look.
+	c.denyVault = true
+	t.Setenv("NOTES_DATABASE_URL", "mysql://notes:rotated-secret@db.acme.internal:3306/notes")
+	for _, args := range [][]string{{"diff", "-f", file}, {"diff", "-f", file, "--stack", "notes", "--no-state-lock"}} {
+		out := mustCLI(t, args...)
+		if strings.Contains(out, "stack/notes") || !strings.HasSuffix(out, secretsLine) {
+			t.Errorf("%v, with only a secret changed:\n%s", args[2:], out)
+		}
+	}
+
+	// With something else to change the stack is listed for that alone,
+	// and apply refuses before anything changes.
+	setChartVersion(t, chartDir, "1.5.0")
+	out := mustCLI(t, "diff", "-f", file)
+	if !strings.Contains(out, "~ stack/notes") || !strings.Contains(out, "1.5.0") || strings.Contains(out, "changed where they come from") || !strings.HasSuffix(out, secretsLine) {
+		t.Errorf("the update's diff:\n%s", out)
+	}
+	for _, leak := range []string{"hunter2-secret", "rotated-secret"} {
+		if strings.Contains(out, leak) {
+			t.Errorf("the diff holds %q", leak)
+		}
+	}
+	c.ran = nil
+	out, _, err := runCLI(t, "", "apply", "-f", file)
+	if err == nil || !strings.Contains(out, "may not read the secrets of stack notes on Azure Container Apps, and only differently diff goes on without them") {
+		t.Errorf("apply without the secrets: %v\n%s", err, out)
+	}
+	if changed := c.lines("tofu apply", "az keyvault secret set", "az containerapp job start", "az rest", "az storage blob upload"); len(changed) != 0 {
+		t.Errorf("apply without the secrets changed something: %v", changed)
+	}
+
+	// As an identity that may read them, diff compares them again.
+	c.denyVault = false
+	out = mustCLI(t, "diff", "-f", file)
+	if !strings.Contains(out, "changed where they come from") || strings.Contains(out, "were not compared") {
+		t.Errorf("the diff as an identity that reads the secrets:\n%s", out)
+	}
+}
+
+// As on ECS: how long the file share's backups are kept is no chart value,
+// and the record keeps the days applied so that diff shows a change.
+func TestContainerAppsDiffSeesTheBackupDaysChange(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	c := newCAFake(t)
+	c.helm = execTool
+	oldRunner, oldSubnet, oldResolver := toolRunner, caSubnetOf, caResolver
+	toolRunner, caResolver = c, noDNS{}
+	caSubnetOf = func(context.Context, infraTarget, string) (string, error) {
+		return "/subscriptions/sub-1/resourceGroups/acme-prod/providers/Microsoft.Network/virtualNetworks/differently/subnets/container-apps", nil
+	}
+	t.Cleanup(func() { toolRunner, caSubnetOf, caResolver = oldRunner, oldSubnet, oldResolver })
+	t.Setenv("NOTES_DATABASE_URL", "mysql://notes:hunter2@db.acme.internal:3306/notes")
+	chartDir := notesWithAVolume(t)
+	with := func(storage string) string {
+		return setup(t, "version: 2\ninstallation: acme\ntargets:\n  prod: {cloud: azure, account: sub-1, location: westeurope, resourceGroup: acme-prod}\n"+
+			"stacks:\n  notes:\n    target: prod\n    runsOn: container-apps\n    release: "+chartDir+"\n    parts: [disk]\n"+storage+
+			"    profile: production\n    inputs: {address: notes.acme.com}\n    needs:\n      database: {existing: env:NOTES_DATABASE_URL}\n")
+	}
+	file := with("")
+	mustCLI(t, "apply", "-f", file)
+	if out := mustCLI(t, "diff", "-f", file); strings.Contains(out, "stack/notes") {
+		t.Fatalf("a diff after apply:\n%s", out)
+	}
+	for _, days := range []struct{ days, line string }{
+		{"30", "storage.backupDays: 7 → 30"},
+		{"0", "storage.backupDays: 30 → 0 (no backups)"},
+	} {
+		changed := with("    storage: {backupDays: " + days.days + "}\n")
+		if out := mustCLI(t, "diff", "-f", changed); !strings.Contains(out, "~ stack/notes") || !strings.Contains(out, days.line) {
+			t.Errorf("backupDays %s, the diff lacks %q:\n%s", days.days, days.line, out)
+		}
+		mustCLI(t, "apply", "-f", changed)
+		if out := mustCLI(t, "diff", "-f", changed); strings.Contains(out, "stack/notes") {
+			t.Errorf("backupDays %s, a diff after apply:\n%s", days.days, out)
+		}
+	}
+}
+
+// As on ECS: the stack's vault keeps the registry's password, and a
+// rotated token is a change diff shows.
+func TestContainerAppsDiffSeesARotatedRegistryToken(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	c := newCAFake(t)
+	c.helm = execTool
+	oldRunner, oldSubnet, oldResolver := toolRunner, caSubnetOf, caResolver
+	toolRunner, caResolver = c, noDNS{}
+	caSubnetOf = func(context.Context, infraTarget, string) (string, error) {
+		return "/subscriptions/sub-1/resourceGroups/acme-prod/providers/Microsoft.Network/virtualNetworks/differently/subnets/container-apps", nil
+	}
+	t.Cleanup(func() { toolRunner, caSubnetOf, caResolver = oldRunner, oldSubnet, oldResolver })
+	t.Setenv("NOTES_DATABASE_URL", "mysql://notes:hunter2@db.acme.internal:3306/notes")
+	file := setup(t, "version: 2\ninstallation: acme\ntargets:\n  prod: {cloud: azure, account: sub-1, location: westeurope, resourceGroup: acme-prod}\n"+
+		"stacks:\n  notes:\n    target: prod\n    runsOn: container-apps\n    release: "+notesChart(t)+"\n    registry: {host: registry.example.com, username: env:REGISTRY_USER, password: env:REGISTRY_TOKEN}\n"+
+		"    profile: production\n    inputs: {address: notes.acme.com}\n    needs:\n      database: {existing: env:NOTES_DATABASE_URL}\n")
+
+	t.Setenv("REGISTRY_USER", "acme-bot")
+	t.Setenv("REGISTRY_TOKEN", "token-one")
+	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out, registryWritten) {
+		t.Errorf("the first diff lacks %q:\n%s", registryWritten, out)
+	}
+	mustCLI(t, "apply", "-f", file)
+	if out := mustCLI(t, "diff", "-f", file); strings.Contains(out, "stack/notes") {
+		t.Fatalf("a diff after apply:\n%s", out)
+	}
+
+	t.Setenv("REGISTRY_TOKEN", "token-two")
+	out := mustCLI(t, "diff", "-f", file)
+	if !strings.Contains(out, "~ stack/notes") || !strings.Contains(out, registryChanged) || strings.Contains(out, "token-") {
+		t.Errorf("the diff after the token was rotated:\n%s", out)
+	}
+	// An identity that may not read it says so, and the stack is no change.
+	c.denyVault = true
+	if out := mustCLI(t, "diff", "-f", file); strings.Contains(out, "stack/notes") || !strings.HasSuffix(out, secretsLine) {
+		t.Errorf("the diff without the right to read the sign-in:\n%s", out)
+	}
+	c.denyVault = false
+	mustCLI(t, "apply", "-f", file)
+	if kept := c.vault[containerapps.RegistrySecret]; !strings.Contains(kept, "token-two") {
+		t.Errorf("apply did not write the new token: %d bytes kept", len(kept))
+	}
+	if out := mustCLI(t, "diff", "-f", file); strings.Contains(out, "stack/notes") {
+		t.Errorf("a diff after the new token was applied:\n%s", out)
 	}
 }

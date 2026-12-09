@@ -295,12 +295,24 @@ check this, for example `TestRenderMySQLOnAWS` (no password attribute) and
 `TestRenderMySQLOnGoogleCloud` (write-only arguments only). They check the
 configuration that is written, not a state file from a real account.
 
-**On a container service, the diff job fails today.** `apply` compares the
-stack's stored secrets with where they come from, and `diff` does the same.
-The diff identity cannot read them, so the diff job fails there with the
-cloud's access-denied error. A change to `diff` is being made so that it
-says it did not compare them and compares everything else. That is by
-design: the apply job compares them.
+**On a container service, the diff job compares everything but the
+secrets.** `apply` compares the stack's stored secrets and its registry
+sign-in with where they come from, and so does `diff` when it may read
+them. The diff identity may not, so `diff` goes on without them: it lists a
+stack only for what else changes, and ends with one line that names the
+stacks it could not look into.
+
+```text
+The server matches /infra/differently.yaml.
+secrets of notes were not compared: this identity may not read them; apply compares them
+```
+
+The line is outside the list of changes, so a diff that found nothing reads
+differently from one that could not look, and `-o json` carries the same
+stacks as `secretsNotCompared`. The exit code and the count of changes are
+those of what was compared. Only the cloud's refusal of this identity is
+taken this way: any other failure to read a secret stops `diff`, and
+`apply` as an identity that may not read them changes nothing and says so.
 
 ### A target with a cluster
 

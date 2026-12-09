@@ -671,11 +671,24 @@ func (n *stackNeeds) noteApplied() {
 // its password from where the cloud keeps it. It changes nothing, and it
 // reads the password again each time: the cloud may have rotated it.
 func (n *stackNeeds) connections(ctx context.Context, wantsCertificate map[string]bool) (map[string]chart.Connection, error) {
+	connections, unread, err := n.connectionsForDiff(ctx, wantsCertificate)
+	if err == nil && unread != nil {
+		return nil, unread
+	}
+	return connections, err
+}
+
+// connectionsForDiff is connections for a caller that can go on without a
+// password the cloud refuses this identity (a pull request's): such a need
+// keeps the rest of its connection with no password, and unread is the
+// refusal, nil when every password was read. Nothing is ever deployed with
+// what it returns when unread is set (secretsRead).
+func (n *stackNeeds) connectionsForDiff(ctx context.Context, wantsCertificate map[string]bool) (connections map[string]chart.Connection, unread, err error) {
 	outputs, err := n.engine.Outputs(ctx, n.req)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	connections := map[string]chart.Connection{}
+	connections = map[string]chart.Connection{}
 	for role, c := range outputs {
 		if c.Path != nil {
 			if conn, ok := n.bucketPath(role, c); ok {
@@ -690,24 +703,28 @@ func (n *stackNeeds) connections(ctx context.Context, wantsCertificate map[strin
 		// Fail closed: a database or cache whose connection would not check
 		// the server's certificate is not handed to the application.
 		if err := c.CheckVerified(); err != nil {
-			return nil, fmt.Errorf("needs.%s: %w, so the stack is not deployed with it", role, err)
+			return nil, nil, fmt.Errorf("needs.%s: %w, so the stack is not deployed with it", role, err)
 		}
 		password := ""
 		if c.Password != "" {
-			if password, err = n.engine.Secret(ctx, n.req, c.Password); err != nil {
-				return nil, fmt.Errorf("needs.%s: reading its password: %w", role, err)
+			password, err = n.engine.Secret(ctx, n.req, c.Password)
+			switch {
+			case errors.Is(err, needs.ErrSecretDenied):
+				unread, password = fmt.Errorf("needs.%s: reading its password: %w", role, err), ""
+			case err != nil:
+				return nil, nil, fmt.Errorf("needs.%s: reading its password: %w", role, err)
 			}
 		}
 		conn := chart.Connection{URL: c.URL(password), Host: c.Host, Port: c.Port, Database: c.Database, Username: c.Username, Password: password, TLS: true,
 			TLSQuery: chart.VerifiedTLSQuery(n.typeOf(role))}
 		if wantsCertificate[role] {
 			if conn.CACertificate, err = n.certificateAuthorities(ctx, c); err != nil {
-				return nil, fmt.Errorf("needs.%s: reading its certificate authorities: %w", role, err)
+				return nil, nil, fmt.Errorf("needs.%s: reading its certificate authorities: %w", role, err)
 			}
 		}
 		connections[role] = conn
 	}
-	return connections, nil
+	return connections, unread, nil
 }
 
 // typeOf is a managed need's type: mysql, postgres, redis.

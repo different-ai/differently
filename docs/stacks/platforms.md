@@ -1078,8 +1078,9 @@ Building the Container Apps platform settled these:
   at most; the job's own timeout is an hour, as on ECS and Cloud Run.
   Scheduled jobs change with the apps, after the migration, so no
   scheduled run of the new image starts on the old schema. Container Apps
-  starts a scheduled run even while the last one runs, so a CronJob's
-  `concurrencyPolicy` is noted, not kept. It reads a schedule in UTC, so a
+  starts a scheduled run even while the last one runs, as every container
+  service does, so a CronJob's `concurrencyPolicy: Forbid` or `Replace` is
+  noted, not kept. It reads a schedule in UTC, so a
   CronJob's `timeZone` is noted too, and it cannot pause a schedule, so a
   suspended CronJob (`suspend: true`) has no job until the chart stops
   suspending it.

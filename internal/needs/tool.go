@@ -460,15 +460,59 @@ func (c Connection) URL(password string) string {
 
 const awsSecretPrefix = "aws-secretsmanager:"
 
+// ErrSecretDenied is in the error Secret gives when the cloud refuses the
+// signed-in identity a secret's value and nothing else is wrong. A pull
+// request's identity is given the right to read everything of a stack but
+// its secrets, so a diff run as one says the secrets were not compared
+// where another failure stops it.
+var ErrSecretDenied = errors.New("this identity may not read the secret")
+
+// AccessDenied reports whether what a cloud's CLI printed says the
+// identity is signed in and not allowed, and only that: not signed in, not
+// found and a service that is turned off are other answers.
+func AccessDenied(cloud, output string) bool {
+	has := func(words ...string) bool {
+		for _, w := range words {
+			if strings.Contains(output, w) {
+				return true
+			}
+		}
+		return false
+	}
+	switch cloud {
+	case "aws":
+		return has("AccessDenied", "is not authorized to perform")
+	case "gcp":
+		// A service that is off answers PERMISSION_DENIED too.
+		return has("PERMISSION_DENIED", "does not have permission", "IAM_PERMISSION_DENIED") && !has("SERVICE_DISABLED", "has not been used in project", "it is disabled")
+	case "azure":
+		// Not every Forbidden: a key vault's firewall answers it too, and
+		// that is the network's refusal, not the identity's.
+		return has("Caller is not authorized to perform action on resource", "ForbiddenByRbac", "AuthorizationFailed", "does not have authorization to perform action",
+			"does not have secrets get permission", "does not have secrets list permission")
+	}
+	return false
+}
+
+// secretProblem is why a secret's value could not be read: problem, marked
+// ErrSecretDenied when the cloud refused the identity.
+func secretProblem(req Request, stderr []byte, problem error) error {
+	if AccessDenied(req.Target.Cloud, string(stderr)) {
+		return fmt.Errorf("%w: %v", ErrSecretDenied, problem)
+	}
+	return problem
+}
+
 // Secret reads the value a Connection's Password refers to, with the cloud's
 // CLI as the target. The value is returned and nothing else: it is not
-// written to the cache, to Progress or into an error.
+// written to the cache, to Progress or into an error. A read the cloud
+// refuses this identity is ErrSecretDenied.
 func (e *Engine) Secret(ctx context.Context, req Request, ref string) (string, error) {
 	if name, ok := strings.CutPrefix(ref, gcpSecretPrefix); ok {
 		// projects/P/secrets/NAME
 		stdout, stderr, err := e.cli(ctx, req, "gcloud", "secrets", "versions", "access", "latest", "--secret", name[strings.LastIndex(name, "/")+1:])
 		if err != nil {
-			return "", gcpProblem(req, string(stderr), err)
+			return "", secretProblem(req, stderr, gcpProblem(req, string(stderr), err))
 		}
 		return strings.TrimRight(string(stdout), "\r\n"), nil
 	}
@@ -476,7 +520,7 @@ func (e *Engine) Secret(ctx context.Context, req Request, ref string) (string, e
 		vault, secret, _ := strings.Cut(name, "/")
 		stdout, stderr, err := e.cli(ctx, req, "az", "keyvault", "secret", "show", "--vault-name", vault, "--name", secret, "--query", "value", "--output", "tsv")
 		if err != nil {
-			return "", azureProblem(req, string(stderr), err)
+			return "", secretProblem(req, stderr, azureProblem(req, string(stderr), err))
 		}
 		return strings.TrimRight(string(stdout), "\r\n"), nil
 	}
@@ -487,7 +531,7 @@ func (e *Engine) Secret(ctx context.Context, req Request, ref string) (string, e
 		group, cache, _ := strings.Cut(name, "/")
 		stdout, stderr, err := e.cli(ctx, req, "az", "redisenterprise", "database", "list-keys", "--cluster-name", cache, "--resource-group", group, "--query", "primaryKey", "--output", "tsv")
 		if err != nil {
-			return "", azureProblem(req, string(stderr), err)
+			return "", secretProblem(req, stderr, azureProblem(req, string(stderr), err))
 		}
 		return nonEmptySecret(stdout, "Azure returned no access key for the cache "+cache)
 	}
@@ -497,7 +541,7 @@ func (e *Engine) Secret(ctx context.Context, req Request, ref string) (string, e
 	arn, key, _ := strings.Cut(strings.TrimPrefix(ref, awsSecretPrefix), "#")
 	stdout, stderr, err := e.cli(ctx, req, "aws", "secretsmanager", "get-secret-value", "--secret-id", arn, "--query", "SecretString", "--output", "text")
 	if err != nil {
-		return "", awsProblem(req, string(stderr), err)
+		return "", secretProblem(req, stderr, awsProblem(req, string(stderr), err))
 	}
 	value := strings.TrimRight(string(stdout), "\r\n")
 	if key == "" {
@@ -569,7 +613,7 @@ func (e *Engine) memorystoreToken(ctx context.Context, req Request, name string)
 		if strings.Contains(string(stderr), "Invalid choice") {
 			return "", refuse("Update it with `gcloud components update`, then try again.", "This `gcloud` cannot read a Memorystore token.")
 		}
-		return "", gcpProblem(req, string(stderr), err)
+		return "", secretProblem(req, stderr, gcpProblem(req, string(stderr), err))
 	}
 	return nonEmptySecret(stdout, "Google Cloud returned no token for the cache "+parts[5])
 }

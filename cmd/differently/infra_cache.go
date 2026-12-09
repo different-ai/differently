@@ -44,6 +44,9 @@ func loadInfra(path string, warn io.Writer) (infraFile, string, error) {
 		f.clusterNeed = func(ctx context.Context, t infraTarget) (bool, string) {
 			return targetClusterNeed(ctx, m, path, t)
 		}
+		f.offCluster = func(ctx context.Context, t infraTarget) string {
+			return targetOffCluster(ctx, m, path, t)
+		}
 		return f, manifest.FileName, err
 	}
 	if filepath.Base(manifest.RootFile(path)) == manifest.FileName {

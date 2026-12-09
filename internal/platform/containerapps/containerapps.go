@@ -37,6 +37,7 @@ import (
 	"strings"
 
 	"github.com/different-ai/differently/internal/chart"
+	"github.com/different-ai/differently/internal/platform"
 )
 
 // API versions of the resources written through azapi: the GA versions
@@ -376,6 +377,9 @@ func Translate(s Spec) (*Recipe, error) {
 	}
 	st := &stack{s: s, p: s.Portable, services: map[string]*service{}, deployments: map[string]*deployment{},
 		configs: map[string]map[string]string{}, secrets: map[string][]string{}, used: map[string]VaultSecret{}}
+	// What the chart's check notes for Container Apps, which a person who
+	// never ran chart check reads here.
+	st.notes = append(st.notes, s.Portable.Fit(platform.ContainerApps).Notes...)
 	for _, sec := range s.Secrets {
 		st.secrets[sec.Name] = sec.Keys
 	}
@@ -1333,9 +1337,6 @@ func (st *stack) writeJobs(w *hcl, r *Recipe) {
 		} else {
 			r.Schedules = append(r.Schedules, job)
 		}
-	}
-	if len(r.Schedules) > 0 {
-		st.notes = append(st.notes, "Container Apps starts a scheduled job's run even while the last one runs: a CronJob's concurrencyPolicy is not kept")
 	}
 }
 

@@ -192,3 +192,21 @@ spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 5Gi}}}
 		}
 	}
 }
+
+// A CronJob's concurrencyPolicy is noted when it says Forbid or Replace,
+// in the words every container service uses, and a CronJob that allows two
+// runs at once gets no note: before, Container Apps alone said it, and for
+// every CronJob.
+func TestAConcurrencyPolicyIsNotedOnlyWhenItForbids(t *testing.T) {
+	r := translate(t, specFor(t, cronJob("alone", "  concurrencyPolicy: Forbid\n")+cronJob("plain", "")))
+	notes := strings.Join(r.Notes, "\n")
+	if want := "CronJob alone: it says concurrencyPolicy: Forbid, and a container service starts a scheduled run whether or not the last one ended; only a cluster keeps the policy"; !strings.Contains(notes, want) {
+		t.Errorf("the notes lack %q:\n%s", want, notes)
+	}
+	if strings.Contains(notes, "CronJob plain") || strings.Contains(notes, "concurrencyPolicy is not kept") {
+		t.Errorf("a CronJob with no policy is noted:\n%s", notes)
+	}
+	if plain := translate(t, specFor(t, cronJob("plain", ""))); len(plain.Notes) != 0 {
+		t.Errorf("a plain CronJob has notes: %v", plain.Notes)
+	}
+}

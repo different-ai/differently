@@ -858,11 +858,20 @@ func (t *translation) renderLoadBalancer(w *hcl) {
 	for _, r := range routes {
 		byHost[r.host] = append(byHost[r.host], r)
 	}
+	// A URL map sends what it does not name to a service; a cluster's
+	// ingress answers 404. Said, because it publishes more than the chart
+	// routes.
+	t.r.OtherHosts = defaultService(byHost[t.r.Hosts[0]])
+	for _, host := range t.r.Hosts {
+		if rs := byHost[host]; !routesRoot(rs) {
+			t.r.Notes = append(t.r.Notes, fmt.Sprintf("host %s: the chart routes no path / for it, and a Cloud Run load balancer sends the paths it does not name to a service, where a cluster answers 404: they reach %s", host, defaultService(rs)))
+		}
+	}
 	w.blank()
 	w.comment("A request for a name no Ingress gives goes to the first host's service.")
 	w.open(fmt.Sprintf("resource %q %q", "google_compute_url_map", "lb"))
 	w.attr("name", lb)
-	w.attr("default_service", backend(defaultService(byHost[t.r.Hosts[0]])))
+	w.attr("default_service", backend(t.r.OtherHosts))
 	for _, host := range t.r.Hosts {
 		w.blank()
 		w.open("host_rule")
@@ -955,6 +964,11 @@ func (t *translation) renderLoadBalancer(w *hcl) {
 	t.r.ResourceTargets = append(t.r.ResourceTargets, "google_compute_url_map.lb", "google_compute_target_https_proxy.lb",
 		"google_compute_global_forwarding_rule.https", "google_compute_url_map.http", "google_compute_target_http_proxy.http",
 		"google_compute_global_forwarding_rule.http")
+}
+
+// routesRoot says the host's routes name "/" and everything under it.
+func routesRoot(rs []route) bool {
+	return slices.ContainsFunc(rs, func(r route) bool { return r.path == "/" && !r.exact })
 }
 
 // defaultService is the service a host's "/" goes to: its route without a

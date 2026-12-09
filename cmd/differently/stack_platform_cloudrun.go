@@ -18,6 +18,7 @@ import (
 
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/manifest"
+	"github.com/different-ai/differently/internal/needs"
 	"github.com/different-ai/differently/internal/platform"
 	"github.com/different-ai/differently/internal/platform/cloudrun"
 	"github.com/different-ai/differently/internal/tfrun"
@@ -394,6 +395,11 @@ func (c cloudRunStack) restore(secret string) string {
 func readSecretVersion(ctx context.Context, at stackPlace, id, version string) ([]byte, bool, error) {
 	out, err := toolRun(ctx, "gcloud", at.Cloud.gcloud("secrets", "versions", "access", version, "--secret="+id)...)
 	if err != nil {
+		// A refusal first: Google's says the secret "may not exist", which
+		// is not the secret missing.
+		if needs.AccessDenied("gcp", err.Error()) {
+			return nil, false, fmt.Errorf("%w: gcloud could not read the secret %s: %v", errSecretsDenied, id, err)
+		}
 		if googleNotFound(err) {
 			return nil, false, nil
 		}
@@ -571,7 +577,9 @@ func writeTFFiles(cfg tfrun.Config, main []byte) error {
 
 // cloudRunConnections are the connections Diff renders the chart with:
 // each need's as far as it can be read without changing anything, and a
-// stand-in, never a secret, for one that does not exist yet.
+// stand-in, never a secret, for one that does not exist yet. A password
+// the cloud refuses this identity is left out when the stack may be read
+// without its secrets (withoutSecrets): the chart's values hold none.
 func cloudRunConnections(ctx context.Context, w *stackWork) (map[string]chart.Connection, error) {
 	out := standInConnections(w.dep)
 	for _, n := range w.dep.Needs {
@@ -584,9 +592,14 @@ func cloudRunConnections(ctx context.Context, w *stackWork) (map[string]chart.Co
 		}
 	}
 	if w.needs.exists() {
-		managed, err := w.needs.connections(ctx, wantsCertificate(w.dep))
+		managed, unread, err := w.needs.connectionsForDiff(ctx, wantsCertificate(w.dep))
 		if err != nil {
 			return nil, fmt.Errorf("needs: %w", err)
+		}
+		if unread != nil {
+			if err := w.withoutSecrets(ctx, unread); err != nil {
+				return nil, err
+			}
 		}
 		for role, c := range managed {
 			out[role] = c
@@ -619,6 +632,21 @@ func (cloudRunPlatform) Diff(ctx context.Context, w *stackWork) ([]string, error
 	if err != nil {
 		return nil, err
 	}
+	// The registry's password, which Secret Manager keeps: the user name is
+	// in the configuration, and the plan shows a change to it.
+	for _, s := range recipe.Secrets {
+		if s.Registry == "" {
+			continue
+		}
+		registry, err := w.registryLines(ctx, func(ctx context.Context) (string, string, bool, error) {
+			kept, found, err := readSecretVersion(ctx, w.at, s.ID, "latest")
+			return "", string(kept), found, err
+		})
+		if err != nil {
+			return nil, err
+		}
+		needLines = append(needLines, registry...)
+	}
 	lines, err := w.diffInstalled(ctx, cloudRunStack{w: w, at: w.at, record: record}, needLines)
 	if err != nil {
 		return nil, err
@@ -641,7 +669,7 @@ func (cloudRunPlatform) Diff(ctx context.Context, w *stackWork) ([]string, error
 		lines = append(lines, "note: "+n)
 	}
 	if len(recipe.Hosts) > 0 && w.installed == "" {
-		lines = append(lines, fmt.Sprintf("addresses: %s, through one load balancer; apply prints the DNS records to make", strings.Join(recipe.Hosts, ", ")))
+		lines = append(lines, fmt.Sprintf("addresses: %s, through one load balancer; apply prints the DNS records to make. A request to it for any other name reaches %s, where a cluster answers 404", strings.Join(recipe.Hosts, ", "), recipe.OtherHosts))
 	}
 	return lines, nil
 }
@@ -669,6 +697,9 @@ func cloudRunPlanLines(plan tfrun.Plan) []string {
 // but the services on the new version, the migration run and waited for,
 // then the services. Only then are a bucket's old access keys retired.
 func (p cloudRunPlatform) Apply(ctx context.Context, w *stackWork) error {
+	if err := w.secretsRead(); err != nil {
+		return err
+	}
 	say := func(format string, a ...any) { fmt.Fprintf(stackProgress, "  "+format+"\n", a...) }
 	record, err := readCloudRunRecord(ctx, w.at)
 	if err != nil {

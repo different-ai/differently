@@ -44,6 +44,9 @@ type workload struct {
 	Schedule, TimeZone string
 	// Suspended says a CronJob is suspended: its schedule starts nothing.
 	Suspended bool
+	// Concurrency is a CronJob's concurrencyPolicy when it is Forbid or
+	// Replace, "" for Allow, which Kubernetes takes when none is said.
+	Concurrency string
 	// Recreate says a Deployment's strategy is Recreate: its pods stop
 	// before the new ones start.
 	Recreate bool
@@ -264,6 +267,9 @@ func (w *workload) readPod(o object, spec map[string]any) {
 		w.Schedule = asString(top["schedule"])
 		w.TimeZone = asString(top["timeZone"])
 		w.Suspended, _ = top["suspend"].(bool)
+		if policy := asString(top["concurrencyPolicy"]); policy == "Forbid" || policy == "Replace" {
+			w.Concurrency = policy
+		}
 	}
 	template := asMap(top["template"])
 	if o.Kind == "CronJob" {

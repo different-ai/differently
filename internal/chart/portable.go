@@ -135,6 +135,10 @@ type PortableWorkload struct {
 	// Suspended says a CronJob is suspended (suspend: true): it keeps its
 	// place and its schedule starts nothing, on every platform.
 	Suspended bool `json:"suspended,omitempty"`
+	// Concurrency is a CronJob's concurrencyPolicy when it is Forbid or
+	// Replace, "" for Allow. No container service keeps it: each starts a
+	// scheduled run whether or not the last one ended, and says so.
+	Concurrency string `json:"concurrency,omitempty"`
 	// Recreate says a Deployment's strategy is Recreate: its pods stop
 	// before the new ones start, so the old and the new never run
 	// together. A platform keeps that, as downtime, or says it cannot.
@@ -762,8 +766,11 @@ func (b *builder) claimUsers(claim string) []string {
 }
 
 func (b *builder) workload(w *workload) *PortableWorkload {
-	pw := &PortableWorkload{Replicas: w.Replicas, Autoscale: b.scales[w.String()], Hook: w.Hook, Schedule: w.Schedule, TimeZone: w.TimeZone, Suspended: w.Suspended, Recreate: w.Recreate, Identity: w.Identity, PullSecrets: w.PullSecrets,
+	pw := &PortableWorkload{Replicas: w.Replicas, Autoscale: b.scales[w.String()], Hook: w.Hook, Schedule: w.Schedule, TimeZone: w.TimeZone, Suspended: w.Suspended, Concurrency: w.Concurrency, Recreate: w.Recreate, Identity: w.Identity, PullSecrets: w.PullSecrets,
 		AzureWorkloadIdentity: w.Labels[AzureWorkloadIdentityLabel] == "true"}
+	if w.Concurrency != "" {
+		b.notes = append(b.notes, fmt.Sprintf("%s: it says concurrencyPolicy: %s, and a container service starts a scheduled run whether or not the last one ended; only a cluster keeps the policy", w, w.Concurrency))
+	}
 	sources := map[string]string{}
 	items := map[string][]volumeItem{}
 	for _, v := range w.PodVolumes {

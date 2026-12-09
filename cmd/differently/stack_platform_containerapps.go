@@ -189,8 +189,12 @@ type caRecord struct {
 	Notes map[string]string   `json:"notes,omitempty"`
 	Vault string              `json:"vault"`
 	Apps  map[string]caApp    `json:"apps,omitempty"`
-	// Storage is the volume's mount on the environment, "" for none.
-	Storage string `json:"storage,omitempty"`
+	// Storage is the volume's mount on the environment, "" for none, and
+	// BackupDays how many days its daily backups are kept as applied: the
+	// file's storage.backupDays is no chart value, and diff compares it
+	// here.
+	Storage    string `json:"storage,omitempty"`
+	BackupDays *int   `json:"backupDays,omitempty"`
 	// RouteConfigs are the route configurations that send a host's paths
 	// to their apps, which Rollback points back at the earlier revisions.
 	RouteConfigs []string `json:"routeConfigs,omitempty"`
@@ -271,6 +275,11 @@ func (c *caStack) vaultSecrets(ctx context.Context) (map[string]bool, error) {
 	}
 	out, err := c.f.az(ctx, "keyvault", "secret", "list", "--vault-name", c.rec.Vault, "--query", "[].name", "--output", "json")
 	if err != nil {
+		// A refusal first: Azure's says "Assignment: (not found)", which
+		// is not the vault missing.
+		if needs.AccessDenied("azure", err.Error()) {
+			return nil, fmt.Errorf("%w: az could not list the secrets of key vault %s: %v", errSecretsDenied, c.rec.Vault, err)
+		}
 		if caNotFound(err) {
 			c.vault = map[string]bool{}
 			return c.vault, nil
@@ -607,6 +616,24 @@ func (p containerAppsPlatform) Diff(ctx context.Context, w *stackWork) ([]string
 		lines = append(lines, caRecipeLines(recipe)...)
 		lines = append(lines, "before you apply: whoever applies needs "+caWriterRight(f.target.ResourceGroup))
 	}
+	if v := recipe.Volume; rec != nil && rec.Version != "" && v != nil {
+		lines = append(lines, backupDaysLines(rec.BackupDays, v.BackupDays)...)
+	}
+	// The registry's password, which the stack's vault keeps: the user
+	// name is in each app, and changes with it.
+	if w.dep.PullSecret != "" {
+		registry, err := w.registryLines(ctx, func(ctx context.Context) (string, string, bool, error) {
+			if rec == nil || rec.Vault == "" {
+				return "", "", false, nil
+			}
+			kept, found, err := f.vaultValue(ctx, rec.Vault, containerapps.RegistrySecret)
+			return "", kept, found, err
+		})
+		if err != nil {
+			return nil, err
+		}
+		lines = append(lines, registry...)
+	}
 	lines = append(lines, caBind(routes, hosts)...)
 	details, err := w.diffInstalled(ctx, &caStack{f: f, rec: rec, w: w}, append(needLines, lines...))
 	if err != nil || len(details) == 0 {
@@ -804,6 +831,9 @@ func readContainerAppsSubnet(ctx context.Context, t infraTarget, file string) (s
 // --- Apply.
 
 func (p containerAppsPlatform) Apply(ctx context.Context, w *stackWork) error {
+	if err := w.secretsRead(); err != nil {
+		return err
+	}
 	f, err := caFoundOf(w.at)
 	if err != nil {
 		return err
@@ -1101,7 +1131,7 @@ func (r *caRollout) steps() stackRollout {
 				if err := f.mountShare(ctx, v); err != nil {
 					return r.fail(ctx, err)
 				}
-				r.next.Storage = v.Storage
+				r.next.Storage, r.next.BackupDays = v.Storage, &v.BackupDays
 			}
 			if err := f.applyRecipe(ctx, recipe, recipe.ResourceTargets, "Resources", say); err != nil {
 				return r.fail(ctx, err)
@@ -1271,6 +1301,9 @@ func caLatest(outputs map[string]json.RawMessage) map[string]string {
 func (f *caFound) vaultValue(ctx context.Context, vault, name string) (string, bool, error) {
 	out, err := f.az(ctx, "keyvault", "secret", "show", "--vault-name", vault, "--name", name, "--query", "value", "--output", "json")
 	if err != nil {
+		if needs.AccessDenied("azure", err.Error()) {
+			return "", false, fmt.Errorf("%w: az could not read secret %s of key vault %s: %v", errSecretsDenied, name, vault, err)
+		}
 		if caNotFound(err) {
 			return "", false, nil
 		}

@@ -2,10 +2,17 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
+	"sort"
+	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/different-ai/differently/internal/chart"
+	"github.com/different-ai/differently/internal/needs"
+	"github.com/different-ai/differently/internal/platform"
 )
 
 // The half of a platform's Diff that does not depend on where the stack
@@ -34,6 +41,83 @@ type stackReader interface {
 	// restore says how to put back a key of a Secret that is lost, or start
 	// again: the end of the rotate: never refusal.
 	restore(secret string) string
+}
+
+// errSecretsDenied is in the error a container service's reader gives when
+// the cloud refuses the signed-in identity the values of the stack's
+// secrets and nothing else is wrong. The identity a pull request can take
+// reads everything of a stack but its secrets, so `differently diff` does
+// not fail on it: it compares the rest and names the stack after its list
+// of changes (secretsReport). Everything else that reads a stack needs the
+// secrets, and refuses.
+var errSecretsDenied = errors.New("this identity may not read the stack's secrets")
+
+// secretsReport collects, while one diff reads the stacks, those whose
+// secrets the cloud refused this identity. A stack whose secrets alone
+// differ is not in the list of changes, so diff names these after the
+// list: a reader must be able to tell a diff that found nothing from one
+// that could not look.
+type secretsReport struct {
+	mu     sync.Mutex
+	stacks []string
+}
+
+type secretsReportKey struct{}
+
+// withSecretsReport is ctx for a diff that goes on without the secrets it
+// is refused, and the report it fills. Only `differently diff` reads
+// stacks with it: with any other context a refused secret is an error.
+func withSecretsReport(ctx context.Context) (context.Context, *secretsReport) {
+	r := &secretsReport{}
+	return context.WithValue(ctx, secretsReportKey{}, r), r
+}
+
+// notCompared are the stacks whose secrets were not compared, by name.
+func (r *secretsReport) notCompared() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := slices.Clone(r.stacks)
+	sort.Strings(out)
+	return out
+}
+
+// line is what diff prints after its list of changes, "" when every
+// stack's secrets were compared.
+func (r *secretsReport) line() string {
+	stacks := r.notCompared()
+	if len(stacks) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("secrets of %s were not compared: this identity may not read them; apply compares them", strings.Join(stacks, ", "))
+}
+
+// withoutSecrets says whether the stack is read without its secrets after
+// the cloud refused them with err: it is, and the stack is noted, when ctx
+// is a diff's (withSecretsReport). Otherwise the refusal is the error.
+func (w *stackWork) withoutSecrets(ctx context.Context, err error) error {
+	r, ok := ctx.Value(secretsReportKey{}).(*secretsReport)
+	if !ok {
+		return fmt.Errorf("the identity signed in may not read the secrets of stack %s on %s, and only differently diff goes on without them: sign in as one that may. %s",
+			w.name, w.at.Platform.Title(), strings.TrimPrefix(err.Error(), errSecretsDenied.Error()+": "))
+	}
+	w.secretsDenied = true
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !slices.Contains(r.stacks, w.name) {
+		r.stacks = append(r.stacks, w.name)
+	}
+	return nil
+}
+
+// secretsRead refuses to deploy a stack that was read without its secrets
+// (withoutSecrets), before anything changes: a deployment compares and
+// writes them, and nothing is deployed with a connection that lacks its
+// password. Every container service's Apply starts with it.
+func (w *stackWork) secretsRead() error {
+	if w.secretsDenied {
+		return fmt.Errorf("stack %s was read without its secrets, which the identity signed in for %s may not read: nothing was changed. Apply as an identity that may read them", w.name, w.platform.Name().Title())
+	}
+	return nil
 }
 
 // diffNeeds reads what the cloud's own services would have to create or
@@ -78,6 +162,12 @@ func (w *stackWork) diffInstalled(ctx context.Context, r stackReader, needLines 
 	var annotations map[string]string
 	for i, secret := range w.dep.AllSecrets() {
 		data, notes, err := r.secret(ctx, secret.Name)
+		if errors.Is(err, errSecretsDenied) {
+			if err := w.withoutSecrets(ctx, err); err != nil {
+				return nil, err
+			}
+			break
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -87,8 +177,14 @@ func (w *stackWork) diffInstalled(ctx context.Context, r stackReader, needLines 
 			annotations = notes
 		}
 	}
-	if w.sandboxes, err = readSandboxes(ctx, w.srv, w, have, annotations); err != nil {
-		return nil, err
+	// Nothing below reads have, made or a sandboxes key when the secrets
+	// could not be read: what they hold is not known, so nothing is said
+	// to be missing, lost or changed.
+	denied := w.secretsDenied
+	if !denied {
+		if w.sandboxes, err = readSandboxes(ctx, w.srv, w, have, annotations); err != nil {
+			return nil, err
+		}
 	}
 	want, pending, err := w.staticValues()
 	if err != nil {
@@ -113,6 +209,9 @@ func (w *stackWork) diffInstalled(ctx context.Context, r stackReader, needLines 
 	// A key the chart says must never be replaced, and that is gone: a new
 	// value would start the services on data they can no longer read.
 	for i, secret := range w.dep.AllSecrets() {
+		if denied {
+			break
+		}
 		if i > 0 && have[secret.Name] == nil && !namedBy(now, w.dep, secret.Name) {
 			// A part's Secret the installed release never read, because the
 			// part is new: its keys are made, not lost.
@@ -177,8 +276,37 @@ func (w *stackWork) diffInstalled(ctx context.Context, r stackReader, needLines 
 			details = append(details, fmt.Sprintf("values.%s: %s → %s", path, a, b))
 		}
 	}
-	// A value that changed where it comes from: a password the cloud
-	// rotated, or the variable behind a supplied key. Names only.
+	if !denied {
+		secretLines, err := w.diffSecrets(ctx, r, have)
+		switch {
+		case (errors.Is(err, needs.ErrSecretDenied) || errors.Is(err, errSecretsDenied)) && w.at.Platform != platform.Cluster:
+			// A need's password the cloud refuses this identity: what the
+			// Secrets should hold is not known either. On a cluster the
+			// release itself is a Secret, and nothing is read without it.
+			if err := w.withoutSecrets(ctx, err); err != nil {
+				return nil, err
+			}
+		case err != nil:
+			return nil, err
+		default:
+			details = append(details, secretLines...)
+		}
+	}
+	details = append(details, w.needs.keyLines()...)
+	details = append(details, needLines...)
+	details = append(details, w.sandboxes.changes(true)...)
+	if w.sourceChanged || w.installed != w.chartVersion {
+		details = append(details, "migration: "+migrationWords(d))
+	}
+	return details, nil
+}
+
+// diffSecrets compares the stack's Secrets, as r read them into have, with
+// what they should hold now: a container need not started, a key that is
+// missing, and a value that changed where it comes from (a password the
+// cloud rotated, or the variable behind a supplied key). Names only.
+func (w *stackWork) diffSecrets(ctx context.Context, r stackReader, have map[string]map[string][]byte) ([]string, error) {
+	var details []string
 	known, err := w.knownConnections(ctx, r, have)
 	if err != nil {
 		return nil, err
@@ -217,12 +345,6 @@ func (w *stackWork) diffInstalled(ctx context.Context, r stackReader, needLines 
 		if len(replaced) > 0 {
 			details = append(details, fmt.Sprintf("%s: %s changed where they come from; the services restart to read them", label, strings.Join(replaced, ", ")))
 		}
-	}
-	details = append(details, w.needs.keyLines()...)
-	details = append(details, needLines...)
-	details = append(details, w.sandboxes.changes(true)...)
-	if w.sourceChanged || w.installed != w.chartVersion {
-		details = append(details, "migration: "+migrationWords(d))
 	}
 	return details, nil
 }
@@ -312,4 +434,54 @@ func (c clusterStack) unfinished(r *installedRelease) error {
 func (c clusterStack) restore(secret string) string {
 	return fmt.Sprintf("Put the old value back from a backup of the Secret (kubectl --context %s -n %s get secret %s shows what is there). If that data is gone for good, set a value of your own for the key, or helm uninstall the release and apply for a new installation",
 		c.kube, c.namespace, secret)
+}
+
+// backupDaysLines say that the days the volume's daily backups are kept
+// change. No chart value holds them, so the values' comparison cannot see
+// it: each container service records the days it applied. kept is nil when
+// the last apply recorded none (the stack had no volume), and then there is
+// nothing to compare with.
+func backupDaysLines(kept *int, want int) []string {
+	if kept == nil || *kept == want {
+		return nil
+	}
+	return []string{fmt.Sprintf("storage.backupDays: %s → %s", backupDaysWords(*kept), backupDaysWords(want))}
+}
+
+func backupDaysWords(days int) string {
+	if days == 0 {
+		return "0 (no backups)"
+	}
+	return strconv.Itoa(days)
+}
+
+// registryLines say that the registry sign-in a container service keeps
+// is not the one the file gives now. A cluster keeps it in an image pull
+// Secret and compares that; a container service keeps it in the cloud's
+// secret store, where kept reads it: found is false when nothing is
+// written there yet, and user "" where the platform keeps the name
+// elsewhere. Without this a rotated token changed nothing in diff, no
+// apply wrote it, and the next pull failed. The comparison is in memory,
+// and a line names the registry alone. A secret the cloud refuses this
+// identity is one more that was not compared.
+func (w *stackWork) registryLines(ctx context.Context, kept func(context.Context) (user, password string, found bool, err error)) ([]string, error) {
+	if w.stack.Registry == nil {
+		return nil, nil
+	}
+	host, user, password, err := registrySignIn(w.stack)
+	if err != nil {
+		return nil, err
+	}
+	hadUser, hadPassword, found, err := kept(ctx)
+	switch {
+	case errors.Is(err, errSecretsDenied):
+		return nil, w.withoutSecrets(ctx, err)
+	case err != nil:
+		return nil, err
+	case !found:
+		return []string{fmt.Sprintf("registry sign-in: written for %s from registry.username and registry.password", host)}, nil
+	case hadPassword != password || (hadUser != "" && hadUser != user):
+		return []string{fmt.Sprintf("registry sign-in: the sign-in to %s changed", host)}, nil
+	}
+	return nil, nil
 }
