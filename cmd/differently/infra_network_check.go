@@ -706,6 +706,18 @@ func checkAKSNetwork(ctx context.Context, c *networkCheck, f infraFile, t infraT
 			c.fail("Virtual network %s has no subnet %s (it has %s). Check network.%s.", n.VirtualNetwork, name, strings.Join(names, ", "), field)
 		})
 	}
+	if n.ContainerAppsSubnet != "" {
+		// A stack of the target may run on Container Apps beside the
+		// cluster, in an environment Differently puts in this subnet.
+		s, ok := find(n.ContainerAppsSubnet)
+		var delegated []string
+		for _, d := range s.Delegations {
+			delegated = append(delegated, d.ServiceName)
+		}
+		checkContainerAppsSubnet(c, t, ok, cmp.Or(s.AddressPrefix, firstOf(s.AddressPrefixes)), delegated, len(s.IPConfigurations), func(field, name string) {
+			c.fail("Virtual network %s has no subnet %s (it has %s). Check network.%s.", n.VirtualNetwork, name, strings.Join(names, ", "), field)
+		})
+	}
 	if len(c.problems) > 0 {
 		return
 	}

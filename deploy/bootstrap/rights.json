@@ -27,6 +27,7 @@
           {
             "scope": "subscription",
             "actions": [
+              "Microsoft.App/register/action",
               "Microsoft.Compute/register/action",
               "Microsoft.ContainerService/register/action",
               "Microsoft.ManagedIdentity/register/action",

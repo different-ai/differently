@@ -337,7 +337,7 @@ func infraGKENodeAccount(cluster string) string {
 // infraAKSProviders are the resource providers the configuration needs,
 // registered with az before the first apply. The azurerm provider is told to
 // register none itself, so a plan needs no permission on the subscription.
-var infraAKSProviders = []string{"Microsoft.ContainerService", "Microsoft.Network", "Microsoft.Compute", "Microsoft.ManagedIdentity", "Microsoft.Storage"}
+var infraAKSProviders = []string{"Microsoft.ContainerService", "Microsoft.Network", "Microsoft.Compute", "Microsoft.ManagedIdentity", "Microsoft.Storage", infraContainerAppsProvider}
 
 // infraAKSIdentity is the cluster's user-assigned identity, at most 128
 // characters.
@@ -354,6 +354,7 @@ func renderAKS(f infraFile, t infraTarget) string {
 	renderAzureProvider(w, f, t)
 
 	networkID, nodesID, endpointsID := "azurerm_virtual_network.network.id", "azurerm_subnet.nodes.id", "azurerm_subnet.endpoints.id"
+	appsID := "azurerm_subnet.container_apps.id"
 	// The cluster's identity may change only what it needs: its own network,
 	// or in an existing one, the subnet its nodes are in.
 	networkScope := networkID
@@ -365,6 +366,14 @@ func renderAKS(f infraFile, t infraTarget) string {
 		w.comment("outside it.")
 		w.open("locals")
 		pairs := []hclPair{hkv("network_id", hclString(vnet)), hkv("nodes_subnet_id", hclString(nodes)), hkv("endpoints_subnet_id", hclString(endpoints))}
+		if _, _, apps := containerAppsNetworkIDs(t.Account, t.ResourceGroup, n); apps != "" {
+			appsID = "local.container_apps_subnet_id"
+			pairs = append(pairs, hkv("container_apps_subnet_id", hclString(apps)))
+		} else {
+			// The file names no subnet for Container Apps: a stack that
+			// runs there is told the field (readContainerAppsSubnet).
+			appsID = "null"
+		}
 		if mysql := mysqlSubnetID(t.Account, t.ResourceGroup, n); mysql != "" {
 			pairs = append(pairs, hkv("mysql_subnet_id", hclString(mysql)))
 		}
@@ -384,6 +393,7 @@ func renderAKS(f infraFile, t infraTarget) string {
 		w.close()
 		w.blank()
 		renderAzureEndpointSubnet(w)
+		renderAzureContainerAppsSubnet(w)
 	}
 
 	w.comment("The names a stack's managed MySQL and storage accounts answer to inside this")
@@ -493,9 +503,9 @@ func renderAKS(f infraFile, t infraTarget) string {
 	w.close()
 	w.blank()
 	w.open(`output "network"`)
-	w.attrs(hkv("description", hclString("The cluster's private network, for a database or cache that joins it.")))
+	w.attrs(hkv("description", hclString("The cluster's private network, for a database or cache that joins it and for the stacks that run on Container Apps.")))
 	w.open("value =")
-	outputs := []hclPair{hkv("network_id", networkID), hkv("nodes_subnet_id", nodesID), hkv("private_endpoint_subnet_id", endpointsID)}
+	outputs := []hclPair{hkv("network_id", networkID), hkv("nodes_subnet_id", nodesID), hkv("private_endpoint_subnet_id", endpointsID), hkv("container_apps_subnet_id", appsID)}
 	if mysqlSubnetID(t.Account, t.ResourceGroup, t.Network) != "" {
 		outputs = append(outputs, hkv("mysql_subnet_id", "local.mysql_subnet_id"))
 	}
@@ -615,15 +625,61 @@ func azureZoneOutputs() []hclPair {
 	return out
 }
 
+// infraContainerAppsProvider is the resource provider of Container Apps.
+// Every Azure target registers it, with a cluster or without: its own
+// network has a subnet delegated to Microsoft.App/environments either way,
+// and Microsoft's pages do not say a delegation works before the
+// subscription has registered the service it names
+// (https://learn.microsoft.com/azure/azure-resource-manager/management/resource-providers-and-types:
+// "Before you use a resource provider, make sure your Azure subscription is
+// registered for the resource provider").
+const infraContainerAppsProvider = "Microsoft.App"
+
 // infraContainerAppsProviders are the resource providers an Azure target
 // without a cluster needs, registered before the first apply.
-var infraContainerAppsProviders = []string{"Microsoft.Network", "Microsoft.App", "Microsoft.Storage"}
+var infraContainerAppsProviders = []string{"Microsoft.Network", infraContainerAppsProvider, "Microsoft.Storage"}
 
 // infraContainerAppsSubnet is the range of the subnet Differently's own
 // network gives Container Apps: a /23, which every environment accepts
 // (workload profiles need a /27 at least, consumption-only environments a
-// /23), and outside the ranges a cluster added later takes.
+// /23), and outside the ranges a cluster's nodes and the private endpoints
+// take.
 const infraContainerAppsSubnet = "10.226.0.0/23"
+
+// infraContainerAppsSubnetName is that subnet's name.
+const infraContainerAppsSubnetName = "container-apps"
+
+// renderAzureContainerAppsSubnet writes the subnet of Differently's own
+// network that Container Apps uses. Every target with its own network has
+// it, with a cluster or without, from this one function: a target's stacks
+// may run on Container Apps beside a cluster (runsOn: container-apps), and
+// a target that gains a cluster or loses the last stack on Container Apps
+// keeps the subnet its environment runs in, because nothing about it
+// depends on either.
+func renderAzureContainerAppsSubnet(w *hclWriter) {
+	w.comment("Container Apps alone may use this subnet, so it holds nothing else: the")
+	w.comment("environment of the target's stacks that run on Azure Container Apps.")
+	w.open(`resource "azurerm_subnet" "container_apps"`)
+	w.attrs(
+		hkv("name", hclString(infraContainerAppsSubnetName)),
+		hkv("resource_group_name", "local.group"),
+		hkv("virtual_network_name", "azurerm_virtual_network.network.name"),
+		hkv("address_prefixes", `["`+infraContainerAppsSubnet+`"]`),
+	)
+	w.blank()
+	w.open("delegation")
+	w.attrs(hkv("name", hclString(infraContainerAppsSubnetName)))
+	w.blank()
+	w.open("service_delegation")
+	w.attrs(
+		hkv("name", hclString(containerAppsDelegation)),
+		hkv("actions", `["Microsoft.Network/virtualNetworks/subnets/join/action"]`),
+	)
+	w.close()
+	w.close()
+	w.close()
+	w.blank()
+}
 
 // renderAKSTargetNetwork writes an Azure target without a cluster: its
 // network with a subnet for private endpoints and one delegated to
@@ -660,27 +716,7 @@ func renderAKSTargetNetwork(f infraFile, t infraTarget) string {
 		w.comment("environment in this network.")
 		renderAzureOwnNetwork(w, f)
 		renderAzureEndpointSubnet(w)
-		w.comment("Container Apps alone may use this subnet, so it holds nothing else.")
-		w.open(`resource "azurerm_subnet" "container_apps"`)
-		w.attrs(
-			hkv("name", hclString("container-apps")),
-			hkv("resource_group_name", "local.group"),
-			hkv("virtual_network_name", "azurerm_virtual_network.network.name"),
-			hkv("address_prefixes", `["`+infraContainerAppsSubnet+`"]`),
-		)
-		w.blank()
-		w.open("delegation")
-		w.attrs(hkv("name", hclString("container-apps")))
-		w.blank()
-		w.open("service_delegation")
-		w.attrs(
-			hkv("name", hclString("Microsoft.App/environments")),
-			hkv("actions", `["Microsoft.Network/virtualNetworks/subnets/join/action"]`),
-		)
-		w.close()
-		w.close()
-		w.close()
-		w.blank()
+		renderAzureContainerAppsSubnet(w)
 	}
 
 	w.comment("The names a stack's managed MySQL and storage accounts answer to inside this")

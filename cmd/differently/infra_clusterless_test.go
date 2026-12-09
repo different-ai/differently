@@ -4,8 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -586,5 +590,219 @@ func TestCloudDiffSaysHowToStayOffAClusterAStackAsksFor(t *testing.T) {
 	writeSetupFile(t, dir, google)
 	if out, _ := cloudRun(t, dir, "diff"); !strings.Contains(out, "prod (gcp demo-project): no cluster") {
 		t.Errorf("without the part:\n%s", out)
+	}
+}
+
+// azureBlocks are the blocks of a rendered Azure configuration, by their
+// first line: `resource "azurerm_subnet" "endpoints"`, `output "network"`.
+func azureBlocks(t *testing.T, main string) map[string]string {
+	t.Helper()
+	blocks := map[string]string{}
+	lines := strings.Split(main, "\n")
+	for i := 0; i < len(lines); i++ {
+		if !strings.HasSuffix(lines[i], " {") || strings.HasPrefix(lines[i], " ") || strings.HasPrefix(lines[i], "#") {
+			continue
+		}
+		head := strings.TrimSuffix(lines[i], " {")
+		end := slices.Index(lines[i:], "}")
+		if end < 0 {
+			t.Fatalf("block %s does not close:\n%s", head, main)
+		}
+		blocks[head] = strings.Join(lines[i:i+end+1], "\n")
+		i += end
+	}
+	return blocks
+}
+
+// renderAzureBothWays renders one Azure target of a setup file with a
+// cluster and without.
+func renderAzureBothWays(t *testing.T, target string) (cluster, network string) {
+	t.Helper()
+	dir := setupFolder(t, "version: 2\ninstallation: acme\ntargets:\n  prod: "+target+"\n")
+	m, err := manifest.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := infraFromManifest(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := f.Targets[0]
+	at.clusterless = false
+	cluster = renderAKS(f, at)
+	at.clusterless = true
+	return cluster, renderAKSTargetNetwork(f, at)
+}
+
+// A target without a cluster whose stacks run on Container Apps may gain a
+// cluster: OpenSandbox is turned on, or a stack needs one. The two share
+// one state, so everything of the network the environment runs in must be
+// the same resource with the same arguments in both, or the plan would
+// change or remove it under the environment. The other way round is the
+// same test: a target with a cluster has the subnet a stack with runsOn:
+// container-apps needs.
+func TestAnAzureTargetKeepsItsNetworkWhenItGainsACluster(t *testing.T) {
+	cluster, network := renderAzureBothWays(t, `{cloud: azure, account: demo-subscription, location: eastus}`)
+	with, without := azureBlocks(t, cluster), azureBlocks(t, network)
+	for _, block := range []string{
+		`resource "azurerm_virtual_network" "network"`,
+		`resource "azurerm_subnet" "endpoints"`,
+		`resource "azurerm_subnet" "container_apps"`,
+		`resource "azurerm_private_dns_zone" "mysql"`,
+		`resource "azurerm_private_dns_zone_virtual_network_link" "mysql"`,
+		`resource "azurerm_private_dns_zone" "blob"`,
+		`resource "azurerm_private_dns_zone_virtual_network_link" "blob"`,
+	} {
+		switch {
+		case without[block] == "":
+			t.Errorf("a target without a cluster lacks %s:\n%s", block, network)
+		case with[block] != without[block]:
+			t.Errorf("%s differs once the target has a cluster, so the plan would change it under the environment:\nwithout a cluster:\n%s\nwith one:\n%s", block, without[block], with[block])
+		}
+	}
+	// Every resource of the target without a cluster is in the one with:
+	// gaining a cluster only adds.
+	for block := range without {
+		if strings.HasPrefix(block, "resource ") && with[block] == "" {
+			t.Errorf("gaining a cluster would remove %s", block)
+		}
+	}
+	// A stack reads the same subnet from either.
+	for name, main := range map[string]string{"with a cluster": cluster, "without one": network} {
+		for _, want := range []string{"container_apps_subnet_id   = azurerm_subnet.container_apps.id", "private_endpoint_subnet_id = azurerm_subnet.endpoints.id", `address_prefixes     = ["10.226.0.0/23"]`,
+			`name    = "Microsoft.App/environments"`} {
+			if !strings.Contains(main, want) {
+				t.Errorf("the target %s lacks %q:\n%s", name, want, main)
+			}
+		}
+	}
+	// The ranges are apart: the nodes, the private endpoints, Container Apps.
+	var ranges []netip.Prefix
+	for _, m := range regexp.MustCompile(`address_prefixes\s+= \["([^"]+)"\]`).FindAllStringSubmatch(cluster, -1) {
+		ranges = append(ranges, netip.MustParsePrefix(m[1]))
+	}
+	if len(ranges) != 3 {
+		t.Fatalf("a cluster's own network has three subnets: %v", ranges)
+	}
+	for i, a := range ranges {
+		for _, b := range ranges[i+1:] {
+			if a.Overlaps(b) {
+				t.Errorf("subnets %s and %s overlap", a, b)
+			}
+		}
+	}
+}
+
+// In an existing network the subnet is the one the file names, with a
+// cluster as without, and the configuration never creates one there. A
+// file that names none gives a stack on Container Apps no subnet, and the
+// refusal names the field.
+func TestAnAzureTargetWithAClusterUsesTheContainerAppsSubnetTheFileNames(t *testing.T) {
+	existing := `{cloud: azure, account: demo-subscription, location: eastus, resourceGroup: differently, network: {resourceGroup: network, virtualNetwork: corp-eastus, nodeSubnet: nodes, endpointSubnet: private-endpoints%s}}`
+	named, _ := renderAzureBothWays(t, fmt.Sprintf(existing, ", containerAppsSubnet: apps"))
+	for _, want := range []string{
+		`container_apps_subnet_id = "/subscriptions/demo-subscription/resourceGroups/network/providers/Microsoft.Network/virtualNetworks/corp-eastus/subnets/apps"`,
+		"container_apps_subnet_id   = local.container_apps_subnet_id",
+	} {
+		if !strings.Contains(named, want) {
+			t.Errorf("a cluster in an existing network lacks %q:\n%s", want, named)
+		}
+	}
+	unnamed, _ := renderAzureBothWays(t, fmt.Sprintf(existing, ""))
+	if !strings.Contains(unnamed, "container_apps_subnet_id   = null") {
+		t.Errorf("a file that names no Container Apps subnet gives none:\n%s", unnamed)
+	}
+	for _, main := range []string{named, unnamed} {
+		if strings.Contains(main, `resource "azurerm_subnet"`) || strings.Contains(main, `resource "azurerm_virtual_network"`) {
+			t.Errorf("an existing network is never changed:\n%s", main)
+		}
+	}
+
+	// Differently's own network: cloud apply adds the subnet, except to a
+	// cluster it does not manage, and the sentence says both.
+	at := infraTarget{Name: "prod"}
+	if got := noContainerAppsSubnet(at); got != "target prod has no Container Apps subnet in its network yet: run differently cloud apply for the target, which adds it. A cluster made with apply --add-only has a network cloud apply does not manage: run the stack on it (runsOn: cluster)" {
+		t.Errorf("Differently's own network: %s", got)
+	}
+	// An existing network that names the subnet: the file is enough, with
+	// no state to read, so a target whose cloud apply never ran answers too.
+	at = infraTarget{Name: "prod", Account: "demo-subscription", ResourceGroup: "differently",
+		Network: &manifest.Network{ResourceGroup: "network", VirtualNetwork: "corp-eastus", NodeSubnet: "nodes", EndpointSubnet: "private-endpoints", ContainerAppsSubnet: "apps"}}
+	subnet, err := readContainerAppsSubnet(t.Context(), at, filepath.Join(t.TempDir(), "no-such-file"))
+	if err != nil || subnet != "/subscriptions/demo-subscription/resourceGroups/network/providers/Microsoft.Network/virtualNetworks/corp-eastus/subnets/apps" {
+		t.Errorf("the subnet the file names: %q, %v", subnet, err)
+	}
+	// One that names none: the refusal names the field, and no command.
+	at.Network.ContainerAppsSubnet = ""
+	_, err = readContainerAppsSubnet(t.Context(), at, filepath.Join(t.TempDir(), "no-such-file"))
+	if err == nil {
+		t.Fatal("a network that names no Container Apps subnet has none to give")
+	}
+	for _, want := range []string{"names its own virtual network, corp-eastus", "network.containerAppsSubnet (a /27 or larger, delegated to Microsoft.App/environments)", "existing.containerAppsEnvironment"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("an existing network without the field: the refusal lacks %q: %v", want, err)
+		}
+	}
+	if strings.Contains(err.Error(), "cloud apply") {
+		t.Errorf("cloud apply adds no subnet to an existing network: %v", err)
+	}
+}
+
+// A target with a cluster made before its network had the Container Apps
+// subnet gains it at the next cloud apply. cloud diff says so in words:
+// what the subnet is for, its range, that nothing else changes, and the
+// provider that is registered first.
+func TestCloudDiffSaysTheSubnetAnOlderAzureClusterGains(t *testing.T) {
+	withPlatform(t, newFakePlatform(platform.ContainerApps))
+	clouds := newFakeClouds(t)
+	tf := newFakeTerraform(t, clouds)
+	t.Setenv("DIFFERENTLY_HOME", t.TempDir())
+	dir := setupFolder(t, "version: 2\ninstallation: acme\nruntime: {opensandbox: true}\ntargets:\n  prod: {cloud: azure, account: demo-subscription, location: eastus}\n")
+	out, err := cloudRun(t, dir, "apply", "--yes")
+	if err != nil || len(clouds.clusters) != 1 {
+		t.Fatalf("OpenSandbox gives the target a cluster: %v\n%s", err, out)
+	}
+	if !slices.Contains(clouds.ran, "az provider register --namespace Microsoft.App --subscription demo-subscription --wait --only-show-errors") {
+		t.Errorf("a new cluster's target registers Microsoft.App with its other providers: %v", clouds.ran)
+	}
+	if out, err := cloudRun(t, dir, "diff"); err != nil || strings.Contains(out, "container-apps") {
+		t.Fatalf("a target made with the subnet has nothing to gain: %v\n%s", err, out)
+	}
+
+	// The same target, made before the network had the subnet.
+	for key, state := range tf.states {
+		state.AppsSubnet = false
+		tf.states[key] = state
+	}
+	ran, applied := len(clouds.ran), tf.applied()
+	out, err = cloudRun(t, dir, "diff")
+	if err != nil {
+		t.Fatalf("diff: %v\n%s", err, out)
+	}
+	for _, want := range []string{
+		"> create subnet container-apps (10.226.0.0/23), the one Azure Container Apps uses: a stack of this target that runs there gets its environment in it; nothing else changes",
+		"Register the resource provider Microsoft.App, which the new subnet is delegated to (it stays registered)",
+		"az provider register --namespace Microsoft.App --subscription demo-subscription --wait --only-show-errors",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("diff lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "AKS cluster") || strings.Contains(out, "supporting resources") {
+		t.Errorf("only the subnet changes:\n%s", out)
+	}
+	if len(clouds.ran) != ran || tf.applied() != applied {
+		t.Fatalf("diff changed something: %v", clouds.ran[ran:])
+	}
+
+	out, err = cloudRun(t, dir, "apply", "--yes")
+	if err != nil || tf.applied() != applied+1 {
+		t.Fatalf("apply adds the subnet: %v %v\n%s", err, tf.ran, out)
+	}
+	if got := clouds.ran[ran:]; !slices.Contains(got, "az provider register --namespace Microsoft.App --subscription demo-subscription --wait --only-show-errors") {
+		t.Errorf("apply registers the provider the subnet is delegated to: %v", got)
+	}
+	if out, err := cloudRun(t, dir, "diff"); err != nil || strings.Contains(out, "container-apps") {
+		t.Fatalf("after the apply nothing is left: %v\n%s", err, out)
 	}
 }

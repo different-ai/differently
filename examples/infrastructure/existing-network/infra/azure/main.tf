@@ -167,11 +167,12 @@ output "cluster" {
 }
 
 output "network" {
-  description = "The cluster's private network, for a database or cache that joins it."
+  description = "The cluster's private network, for a database or cache that joins it and for the stacks that run on Container Apps."
   value = {
     network_id                 = local.network_id
     nodes_subnet_id            = local.nodes_subnet_id
     private_endpoint_subnet_id = local.endpoints_subnet_id
+    container_apps_subnet_id   = null
     # Private DNS zones already linked to the network, by zone name.
     private_dns_zones = {
       "privatelink.mysql.database.azure.com" = azurerm_private_dns_zone.mysql.id

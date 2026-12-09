@@ -799,9 +799,18 @@ func (f *caFound) checkEnvironment(ctx context.Context, make bool) ([]string, er
 	return nil, nil
 }
 
-// readContainerAppsSubnet reads the container_apps_subnet_id of the
-// target's network from the state differently cloud apply keeps.
+// readContainerAppsSubnet is the subnet a Container Apps environment
+// Differently creates goes in. In an existing network it is the one the
+// file names, known from the file alone; in Differently's own network it
+// is the container_apps_subnet_id of the state differently cloud apply
+// keeps.
 func readContainerAppsSubnet(ctx context.Context, t infraTarget, file string) (string, error) {
+	if n := t.Network; n != nil {
+		if _, _, apps := containerAppsNetworkIDs(t.Account, t.ResourceGroup, n); apps != "" {
+			return apps, nil
+		}
+		return "", errors.New(noContainerAppsSubnet(t))
+	}
 	m, err := manifest.Load(file)
 	if err != nil {
 		return "", err
@@ -820,9 +829,26 @@ func readContainerAppsSubnet(ctx context.Context, t infraTarget, file string) (s
 		return "", fmt.Errorf("target %s: could not read what differently cloud apply recorded about its network: %w", t.Name, err)
 	}
 	if !ok || out.Azure == nil || out.Azure.Network.ContainerAppsSubnetID == "" {
-		return "", fmt.Errorf("target %s has no Container Apps subnet in its network yet: run differently cloud apply for the target first, or name existing.containerAppsEnvironment", t.Name)
+		return "", errors.New(noContainerAppsSubnet(t))
 	}
 	return out.Azure.Network.ContainerAppsSubnetID, nil
+}
+
+// noContainerAppsSubnet says why target t has no subnet for a Container
+// Apps environment, and what gives it one. An existing network has the
+// subnet the file names, so a file that names none is the reason, and no
+// command changes that. Differently's own network has the subnet on every
+// target, with a cluster or without, so there differently cloud apply has
+// not run, or last ran before the network had it, and running it adds the
+// subnet; the one target it cannot add it to is a cluster made another way
+// (apply --add-only), whose network cloud apply does not manage, and the
+// sentence says the way on for that too.
+func noContainerAppsSubnet(t infraTarget) string {
+	if n := t.Network; n != nil {
+		return fmt.Sprintf("target %s names its own virtual network, %s, and no subnet of it for Container Apps: name one in network.containerAppsSubnet (a /%d or larger, delegated to %s), or name in existing.containerAppsEnvironment an environment that is in that network already",
+			t.Name, n.VirtualNetwork, containerAppsSmallestSubnet, containerAppsDelegation)
+	}
+	return fmt.Sprintf("target %s has no Container Apps subnet in its network yet: run differently cloud apply for the target, which adds it. A cluster made with apply --add-only has a network cloud apply does not manage: run the stack on it (runsOn: cluster)", t.Name)
 }
 
 // --- Apply.

@@ -158,14 +158,12 @@ func TestPracticeNotesOnAContainerService(t *testing.T) {
 			"target aws has no network yet. Run differently cloud apply for it first", ""},
 		{"gcp", practiceProject, "us-central1", platform.CloudRun, "Cloud Run service",
 			"target gcp has no network recorded for Cloud Run's Direct VPC egress. Run differently cloud apply for target gcp first", ""},
-		// On Azure a target with a cluster has no subnet for Container
-		// Apps: only a target without one gets it (renderAKSTargetNetwork),
-		// and this plan has a cluster, as every plan setup writes. The
-		// product refuses there after cloud apply too, so practice does,
-		// in the same words. When the cluster's network gains the subnet,
-		// practiceOutputs gains container_apps_subnet_id and after is "".
+		// On Azure a target with a cluster has the Container Apps subnet
+		// in its own network, as a target without one does: this plan has
+		// a cluster, as every plan setup writes, and cloud apply ends the
+		// refusal as on the other two clouds.
 		{"azure", practiceSubscription, "eastus", platform.ContainerApps, "container app",
-			"target azure has no Container Apps subnet in its network yet", "target azure has no Container Apps subnet in its network yet"},
+			"target azure has no Container Apps subnet in its network yet", ""},
 	} {
 		t.Run(c.cloud, func(t *testing.T) {
 			r := startPractice(t)

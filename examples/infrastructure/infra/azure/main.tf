@@ -63,6 +63,24 @@ resource "azurerm_subnet" "endpoints" {
   address_prefixes     = ["10.225.0.0/24"]
 }
 
+# Container Apps alone may use this subnet, so it holds nothing else: the
+# environment of the target's stacks that run on Azure Container Apps.
+resource "azurerm_subnet" "container_apps" {
+  name                 = "container-apps"
+  resource_group_name  = local.group
+  virtual_network_name = azurerm_virtual_network.network.name
+  address_prefixes     = ["10.226.0.0/23"]
+
+  delegation {
+    name = "container-apps"
+
+    service_delegation {
+      name    = "Microsoft.App/environments"
+      actions = ["Microsoft.Network/virtualNetworks/subnets/join/action"]
+    }
+  }
+}
+
 # The names a stack's managed MySQL and storage accounts answer to inside this
 # network. A resource group holds one zone of a name, so they belong to the
 # cluster, not to a stack.
@@ -182,11 +200,12 @@ output "cluster" {
 }
 
 output "network" {
-  description = "The cluster's private network, for a database or cache that joins it."
+  description = "The cluster's private network, for a database or cache that joins it and for the stacks that run on Container Apps."
   value = {
     network_id                 = azurerm_virtual_network.network.id
     nodes_subnet_id            = azurerm_subnet.nodes.id
     private_endpoint_subnet_id = azurerm_subnet.endpoints.id
+    container_apps_subnet_id   = azurerm_subnet.container_apps.id
     # Private DNS zones already linked to the network, by zone name.
     private_dns_zones = {
       "privatelink.mysql.database.azure.com" = azurerm_private_dns_zone.mysql.id

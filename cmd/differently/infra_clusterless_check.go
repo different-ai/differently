@@ -362,16 +362,25 @@ func checkContainerAppsNetwork(ctx context.Context, c *networkCheck, t infraTarg
 		return // an existing environment has its own (checkExistingPieces)
 	}
 	s, ok := find(n.ContainerAppsSubnet)
-	if !ok {
-		missing("containerAppsSubnet", n.ContainerAppsSubnet)
-		return
-	}
-	prefix := cmp.Or(s.AddressPrefix, firstOf(s.AddressPrefixes))
-	p, err := netip.ParsePrefix(prefix)
 	var delegated []string
 	for _, d := range s.Delegations {
 		delegated = append(delegated, d.ServiceName)
 	}
+	checkContainerAppsSubnet(c, t, ok, cmp.Or(s.AddressPrefix, firstOf(s.AddressPrefixes)), delegated, len(s.IPConfigurations), missing)
+	c.note("The stacks' network links a private DNS zone named %s to %s; a network already linked to a zone of that name (a hub's, say) refuses the link.", infraAKSMySQLZone, n.VirtualNetwork)
+}
+
+// checkContainerAppsSubnet checks the subnet an existing network gives a
+// Container Apps environment Differently creates: that it is there, large
+// enough, and delegated to Container Apps alone. A target with a cluster
+// that names one is checked the same way as a target without.
+func checkContainerAppsSubnet(c *networkCheck, t infraTarget, found bool, prefix string, delegated []string, used int, missing func(field, name string)) {
+	n := t.Network
+	if !found {
+		missing("containerAppsSubnet", n.ContainerAppsSubnet)
+		return
+	}
+	p, err := netip.ParsePrefix(prefix)
 	switch {
 	case err != nil || !p.Addr().Is4():
 		c.fail("Subnet %s has no IPv4 range az could report (%q).", n.ContainerAppsSubnet, prefix)
@@ -383,14 +392,13 @@ func checkContainerAppsNetwork(ctx context.Context, c *networkCheck, t infraTarg
 			have = "is delegated to " + strings.Join(delegated, ", ")
 		}
 		c.fail("Subnet %s %s, and a Container Apps environment needs its subnet delegated to %s alone. Its owner delegates it: az network vnet subnet update --resource-group %s --vnet-name %s --name %s --delegations %s --subscription %s",
-			n.ContainerAppsSubnet, have, containerAppsDelegation, group, n.VirtualNetwork, n.ContainerAppsSubnet, containerAppsDelegation, t.Account)
+			n.ContainerAppsSubnet, have, containerAppsDelegation, aksNetworkGroup(t.ResourceGroup, n), n.VirtualNetwork, n.ContainerAppsSubnet, containerAppsDelegation, t.Account)
 	default:
 		c.ok("subnet %s (%s) delegated to %s", n.ContainerAppsSubnet, p, containerAppsDelegation)
-		if len(s.IPConfigurations) > 0 {
-			c.note("Subnet %s already has %d addresses in use: if another environment is in it, a new one cannot be.", n.ContainerAppsSubnet, len(s.IPConfigurations))
+		if used > 0 {
+			c.note("Subnet %s already has %d addresses in use: if another environment is in it, a new one cannot be.", n.ContainerAppsSubnet, used)
 		}
 	}
-	c.note("The stacks' network links a private DNS zone named %s to %s; a network already linked to a zone of that name (a hub's, say) refuses the link.", infraAKSMySQLZone, n.VirtualNetwork)
 }
 
 // ---- Existing pieces ----
