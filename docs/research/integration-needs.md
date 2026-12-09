@@ -23,6 +23,9 @@ would be the first to implement it. Nothing in OpenWork was changed.
   is told.
 - The proposal is four need types, one new block (`registration`), a check
   for each type, and one rule for the application.
+- Model access has one more way to be met than the rest. Where the models
+  are the cloud's own (Amazon Bedrock, Vertex AI, Azure OpenAI), the stack
+  identity is granted them and no key exists.
 
 ## What OpenWork does today
 
@@ -76,7 +79,7 @@ is for.
 
 | `type` | `api` | The application is given | The other side is told |
 |---|---|---|---|
-| `modelGateway` | `openai`, `openai-responses`, `anthropic` | `url`, `api`, `key`\*, `models` | Nothing. |
+| `modelGateway` | `openai`, `openai-responses`, `anthropic`; a cloud's own: `bedrock`, `vertex`, `azure-openai` | `url`, `api`, `key`\*, `models`. With a cloud's own `api`: `region`, and no key. | Nothing. |
 | `identityProvider` | `oidc`, `saml` | With `oidc`: `issuer`, `clientId`, `clientSecret`\*. With `saml`: `metadataUrl`, or `issuer`, `entryPoint` and `certificate`. Either: `domains`. | With `oidc`: `redirectUri`. With `saml`: `entityId`, `acsUrl`, `metadataUrl`. Either: `signInUrl`, `attributes`. |
 | `provisioning` | `scim` | `token`\*, generated like any other key. | `baseUrl` and the token. |
 | `mail` | `smtp` | `host`, `port`, `username`, `password`\*, `tls`, `from` | Nothing. |
@@ -89,9 +92,9 @@ installation has, and the chart is handed that as the `api` field. Each
 name points at one public specification, so a model gateway or an identity
 provider either speaks it or does not.
 
-Every type is met by `existing:`, as a mapping. Differently creates none of
-them. A model gateway could later be met by another stack that runs one
-([phases](#phases)).
+Every type is met by `existing:`, as a mapping. Differently creates no
+model gateway, identity provider, directory or mail server. Model access
+alone can be met in two more ways ([below](#model-access-three-ways)).
 
 The type is `modelGateway` and not `gateway` because Differently already
 has a browser gateway and an S3 gateway, and writes the word with its
@@ -118,7 +121,9 @@ Each protocol has its own way to ask whether the other end is there.
 | `provisioning` | The application answers a SCIM request with the token and refuses one without it. | After the deployment |
 
 A check that cannot reach a private address from where the CLI runs says
-so. It does not count as a failure.
+so. It does not count as a failure. For a cloud's own model service the
+grant is in the plan like any other, and how to ask whether the account may
+use each model is still to choose.
 
 ### The application's part
 
@@ -138,10 +143,108 @@ connection.**
   the installation is for. Connections that customers of a hosted service
   make for themselves stay in its screens.
 
+### Model access, three ways
+
+| How | In the entry | What happens | The application is given |
+|---|---|---|---|
+| A model gateway you run | `existing:` with `url`, `api`, `key` and `models` | Nothing is created. | The address, the protocol, the key and the model names. |
+| The cloud's own model service | `provider: managed` | The stack identity is granted the models named. No key exists. | `api` naming the cloud's API, `region` and the model names. |
+| A model gateway that is another stack | `stack:` and its name | The need is pointed at that stack's address, with a key of its own there. | As with one you run. |
+
+### The cloud's own model service
+
+| Target | `api` | The stack identity is granted |
+|---|---|---|
+| AWS | `bedrock` | `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` on each model named and its inference profile |
+| Google Cloud | `vertex` | The Vertex AI User role (`roles/aiplatform.user`) on the project |
+| Azure | `azure-openai` | The Cognitive Services OpenAI User role on the resource |
+
+This is a bucket's `azure-blob` again. An application that lists the
+cloud's API in its `api` is handed the service itself and signs with the
+stack identity, which a container service attaches and a cluster federates
+to [the application's service account](../stacks/chart-contract.md#the-applications-service-account).
+An application that lists only wire protocols is never handed a cloud's
+API. It takes a model gateway, or on AWS the address in the second point
+below.
+
+```yaml
+# stack.yaml: the application speaks Amazon Bedrock's API as well
+needs:
+  models:
+    type: modelGateway
+    api: [anthropic, openai-responses, bedrock]
+```
+
+```yaml
+# differently.yaml, on an AWS target
+stacks:
+  notes:
+    needs:
+      models:
+        provider: managed
+        models: [MODEL_ID]         # the model's ID as Amazon Bedrock names it
+```
+
+- The grant names models, and a model taken out of the list loses its
+  grant at the next apply. On Google Cloud the role covers the project's
+  models, which is wider than the list.
+- Amazon Bedrock also serves OpenAI's Chat Completions and Responses at an
+  address of its own, with a Bedrock API key. That fits `existing:` with
+  `api: openai`. AWS's guidance for production is short-term keys, which
+  last at most 12 hours, so a key kept by reference there is a long-term
+  one, and the stack identity is the better answer.
+- On Azure the models live in a resource with deployments of its own.
+  Whether Differently makes that resource or is pointed at one is
+  [open](#open-questions).
+
+### A model gateway as a stack: LiteLLM
+
+LiteLLM is the model gateway used as the example here. Its proxy serves all
+three wire protocols (`/v1/chat/completions`, `/v1/responses` and
+`/v1/messages`), and makes keys with a master key, each limited to named
+models and a budget. Its keys need a Postgres database.
+
+Deployed as a stack, each of those is something the description already
+has, except the last line:
+
+```yaml
+# stack.yaml for a LiteLLM chart: a sketch
+needs:
+  database: {type: postgres, version: "17"}
+  upstream:
+    type: modelGateway
+    api: [bedrock, vertex, azure-openai, openai, anthropic]
+secret:
+  keys:
+    DATABASE_URL:       {need: database}
+    LITELLM_MASTER_KEY: {generate: 32-bytes, rotate: restart}
+provides:
+  models:
+    type: modelGateway
+    api: [openai, openai-responses, anthropic]
+    url: {address: web}
+```
+
+`provides` is new: what a stack offers to the needs of other stacks. With
+the `upstream` need met by Amazon Bedrock, the chain is the application,
+then LiteLLM, then Bedrock, and no cloud key exists anywhere in it. How the
+model names become LiteLLM's own list of models is its chart's business
+and is left out of the sketch.
+
+Issuing a key is what a stack that provides needs and no other stack does.
+LiteLLM makes one through its API with the master key. Either Differently
+makes that one call, as LiteLLM's description says how, or the chart runs a
+job that does. Until that is settled, a LiteLLM stack is met as
+`existing:`, with a key the person installing makes in it.
+
 ### Where Differently stops
 
 - It does not configure the model gateway: routes, budgets, model groups
   and a credential for each person stay its own or the application's.
+- It gives no person a sign-in to a model service (AWS IAM Identity Center,
+  a Google or Microsoft account). That stays the application's.
+- Which models an account may use, and its quotas, stay the account
+  owner's.
 - It does not configure the identity provider, and maps no group to a role.
 - It defines no format for usage until OpenTelemetry's is stable.
 - It defines no protocol. Each type names existing ones.
@@ -240,9 +343,14 @@ go-ahead, and none has been made.
 | Need | Works with OpenWork as it is | A change in OpenWork |
 |---|---|---|
 | `mail` | Everything. The example's six mail settings become one need, with the same chart. | None. |
-| `modelGateway` | The runner already takes a model and one of `anthropic`, `openai` and `openai-responses` from chart values. | Den reads one provider with an organization credential at start, as it reads three such settings for its sandboxes. The second `apply` the example needs today goes away only if the runner can then name a model without the alias the gateway generates. |
+| `modelGateway` | The runner already takes a model and one of `anthropic`, `openai` and `openai-responses` from chart values. | Den reads one provider with an organization credential at start, as it reads three such settings for its sandboxes. The second `apply` the example needs today goes away only if the runner can then name a model without the alias the gateway generates. Its guides give Amazon Bedrock access keys or a Bedrock API key; taking the stack identity would be a further change, not looked for in its code. |
 | `identityProvider` | Single-organization mode already names the organization at deployment (`config.tenancy`). | Den reads the connection at start, and the SAML address stops carrying the organization's generated ID. |
 | `provisioning` | The endpoint is a fixed path already. | Den accepts a token from the Secret beside the ones made in its dashboard. |
+
+OpenWork's gateway connects a LiteLLM proxy in three ways: one key for the
+organization, each person's own key, or keys OpenWork makes with an
+administrator's key. The need covers the first. The other two stay
+OpenWork's.
 
 ## Phases
 
@@ -251,16 +359,18 @@ go-ahead, and none has been made.
    need with no change in OpenWork. A second application that is not
    OpenWork takes a model gateway, so the type is not shaped by one
    application.
-2. **`registration`, `identityProvider` and `provisioning`.** These need
+2. **The cloud's own model service.** `api: bedrock` and the grant on the
+   stack identity on AWS first, then Vertex AI and Azure.
+3. **`registration`, `identityProvider` and `provisioning`.** These need
    the application's part, so they wait for the changes in OpenWork.
-3. **A stack that provides a need.** LiteLLM deployed as a stack, with
-   another stack's `modelGateway` need pointed at it.
-4. **The health job repeats the checks**, so an expiring SAML certificate
+4. **A stack that provides a need.** `provides`, LiteLLM deployed as a
+   stack, and a key issued to each stack that uses it.
+5. **The health job repeats the checks**, so an expiring SAML certificate
    is reported before sign-in breaks.
-5. **The application's outbound list in the description**, so a stack's
+6. **The application's outbound list in the description**, so a stack's
    [`egress`](../stacks/deploy.md#control-outbound-traffic-from-application-pods) can be proposed from it with the hosts
    of the needs it was given.
-6. **Configuring the identity provider itself**, with Terraform where its
+7. **Configuring the identity provider itself**, with Terraform where its
    vendor has a provider. Not examined for this page.
 
 To become something other vendors implement, the types need a page of
@@ -280,6 +390,13 @@ that take a model gateway, and two gateways that meet it.
   that a rotated certificate is followed and not pasted again.
 - A key for each project's sandboxes. Only some gateways can issue a
   scoped key, so this is a second step after a single key by reference.
+  LiteLLM can, which makes it the place to try it.
+- How a stack that provides a model gateway issues a key: a call
+  Differently makes, or a job of the chart.
+- On Azure, whether Differently makes the resource and its deployments or
+  is pointed at one.
+- On Google Cloud, whether the grant can be narrowed from the project to
+  the models named.
 
 ## What was not verified
 
@@ -293,6 +410,10 @@ that take a model gateway, and two gateways that meet it.
   models was not checked, so the check for that `api` is open.
 - OpenWork's code and guides were read at `cf47f55`. Nothing was run.
 - No Terraform provider for an identity provider was examined.
+- What AWS, Google Cloud, Microsoft and LiteLLM document is as search
+  results reported it on 2026-12-08. The pages were not read in full, and
+  no grant was applied in any account.
+- Whether LiteLLM's Helm chart meets the chart contract was not checked.
 
 ## Sources
 
@@ -312,6 +433,23 @@ Standards and proposals:
 - Its proposal for egress gateways: <https://github.com/kubernetes-sigs/ai-gateway/blob/main/proposals/10-egress-gateways.md>
 - Service Binding Specification for Kubernetes: <https://servicebinding.io/spec/core/1.1.0/>
 - OpenTelemetry GenAI conventions: <https://opentelemetry.io/docs/specs/semconv/gen-ai/gen-ai-spans/>
+
+Model services and LiteLLM:
+
+- Amazon Bedrock, Chat Completions API: <https://docs.aws.amazon.com/bedrock/latest/userguide/inference-chat-completions.html>
+- Amazon Bedrock, Responses API: <https://docs.aws.amazon.com/bedrock/latest/userguide/bedrock-mantle.html>
+- Amazon Bedrock, identity-based policy examples: <https://docs.aws.amazon.com/bedrock/latest/userguide/security_iam_id-based-policy-examples.html>
+- Amazon EKS, an identity for each agent with EKS Pod Identity: <https://docs.aws.amazon.com/eks/latest/userguide/agents-identity-agent.html>
+- AWS, a model gateway with Amazon Bedrock and LiteLLM on Fargate: <https://aws.amazon.com/blogs/machine-learning/building-a-self-service-llm-gateway-with-amazon-bedrock-and-litellm/>
+- AWS, short-term Bedrock API keys: <https://aws.amazon.com/blogs/machine-learning/run-nvidia-nemotron-and-openai-gpt-oss-models-on-amazon-bedrock-in-aws-govcloud-us/>
+- Google Cloud, authenticate to Vertex AI: <https://cloud.google.com/vertex-ai/docs/authentication>
+- Google Cloud, an application on GKE with Vertex AI: <https://docs.cloud.google.com/kubernetes-engine/docs/tutorials/agentic-adk-vertex>
+- Microsoft, keyless connections with Azure OpenAI: <https://learn.microsoft.com/en-us/azure/developer/ai/keyless-connections>
+- Microsoft, Azure OpenAI from AKS: <https://learn.microsoft.com/en-us/azure/aks/open-ai-secure-access-quickstart>
+- LiteLLM, virtual keys: <https://docs.litellm.ai/docs/proxy/virtual_keys>
+- LiteLLM, supported endpoints: <https://docs.litellm.ai/docs/supported_endpoints>
+- LiteLLM, `/v1/messages`: <https://docs.litellm.ai/docs/anthropic_unified/>
+- LiteLLM, Amazon Bedrock: <https://docs.litellm.ai/docs/providers/bedrock>
 
 OpenWork, in <https://github.com/different-ai/openwork> at `cf47f55`:
 
