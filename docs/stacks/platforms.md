@@ -596,23 +596,8 @@ Not built yet:
 
 ## Updates
 
-On a cluster the updater is a CronJob. On a container service it is the
-platform's scheduled job running the same `differently update` code:
-
-| | Started by | Runs as |
-|---|---|---|
-| ECS | EventBridge Scheduler | An ECS task with a task role |
-| Cloud Run | Cloud Scheduler | A Cloud Run job with a service account |
-| Container Apps | A schedule trigger | A Container Apps job with a managed identity |
-
-Its identity may change only that stack's resources, its needs and its
-state, under the rules the in-cluster updater's identity follows. That
-lets it update an application that uses a managed database, including the
-snapshot before an update. `updates.runner` names where it runs, and the
-in-cluster runner's name changes to fit both.
-
-**Built so far:** a stack on a container service is updated by a person
-with `differently update`, or by `differently update --due` with
+A stack on a container service is updated by a person with `differently
+update`, or by `differently update --due` with
 `updates.runner: external`, through the same steps as on a cluster: the
 signed feed, the window, the platform's own rollout, the health watch, and
 the platform's rollback when the chart has no migration or says its
@@ -627,16 +612,34 @@ on a cluster.
 Differently runs nothing in the account that updates a stack on a container
 service: a person takes an update with `differently update`, or a schedule
 of their own runs `differently update --due` with `runner: external` (a cron
-job, a CI schedule), with that person's or that CI's access. The scheduled
-updater with deploy rights of its own is not built. A stack on a container
-service with `updates.auto` and the default `runner: cluster` is refused,
-with the two ways on: `updates.runner: external`, or `runsOn: cluster`.
+job, a scheduled workflow), with that person's or that schedule's access. A
+stack on a container service with `updates.auto` and the default
+`runner: cluster` is refused, with the two ways on:
+`updates.runner: external`, or `runsOn: cluster`. Without `updates.auto`
+there is no updater to place, so the stack is accepted and a person updates
+it.
 
 What the account does run is [the health job](#the-health-job), which reads
 the signed feed of each stack with a version range and says when an update
 is ready, in `differently status` and the console. It has no right to
 deploy and takes nothing: the update is still a person's `differently
 update`, or their schedule's.
+
+**Designed, not built: the updater as the platform's scheduled job.** On a
+cluster the updater is a CronJob. On a container service it would be the
+platform's scheduled job running the same `differently update` code:
+
+| | Started by | Runs as |
+|---|---|---|
+| ECS | EventBridge Scheduler | An ECS task with a task role |
+| Cloud Run | Cloud Scheduler | A Cloud Run job with a service account |
+| Container Apps | A schedule trigger | A Container Apps job with a managed identity |
+
+Its identity would change only that stack's resources, its needs and its
+state, under the rules the in-cluster updater's identity follows, so that
+it could update an application that uses a managed database, including the
+snapshot before an update. `updates.runner` has no value for it yet: the
+two it takes are `cluster` and `external`.
 
 ## Trials
 
