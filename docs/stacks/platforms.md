@@ -462,6 +462,23 @@ console` does, through the platform, and writes it to the target's state
 bucket at `stacks/<stack>/health.json` with when it read it. It reports to
 nothing outside the account.
 
+For a stack with a version range it also says when an update is ready. It
+fetches the stack's signed feed and checks it as `differently update` does:
+the publisher's signature with the keys the setup file or the stack's
+update record trusts, the feed's expiry, and a sequence no older than the
+record's. Only then does it choose: the newest release within the range
+and the channel, newer than the version running, not held by an earlier
+failed update, and where the release's rollout has reached this
+installation. It writes that version in the same health record. It reads
+the stack's update record and never writes it, fetches no chart, and
+changes nothing: the chart's digest, its own update rules and any
+downtime are checked by the update that takes it. A feed it cannot fetch
+or trust is written as the reason, with no version, and never as up to
+date. The feed is the one place it calls outside the account: one host per
+stack, the address the setup file's `updates.feed` gives or else the one
+the chart's description names, over https, with no redirect off https and
+a 30-second timeout.
+
 `differently status` prints each stack's health: from that record on a
 container service, from the cluster on a cluster. It exits with an error
 when a stack is not healthy, so a script can use it, and `-o json` gives the
@@ -469,6 +486,14 @@ same as data. A record older than three of the job's runs means the job
 has stopped: `status` and the console say so, and where its runs are
 (the ECS cluster's stopped tasks and its CloudWatch log group, the Cloud
 Run job's executions, the Container Apps job's executions).
+
+When the job found an update ready, `status` adds a line such as
+`Update ready: 1.5.0 (1.4.2 runs), offered by its signed feed; differently
+update takes it, and nothing takes it on its own.`, and the console's
+Health tab says the same sentence under the job's reading. A feed it could
+not read is one sentence in both too, with the reason. Nothing in the account acts on
+it: a person or a schedule of theirs takes it with `differently update`
+([updates](#updates)).
 
 Its identity can read the platform and write only the stacks' records:
 
@@ -484,6 +509,16 @@ Its identity can read the platform and write only the stacks' records:
   Storage Blob Data Reader on each stack's release record; and a custom
   role that may only write blobs, on each stack's health record. Storage
   Blob Data Contributor would also let it delete the container.
+
+For each stack with a version range it may also read that stack's update
+record, `stacks/<stack>/updates.json`, for the versions held: `s3:GetObject`
+on ECS, Storage Object Viewer under a condition naming the object on Cloud
+Run, and Storage Blob Data Reader on the blob on Container Apps. Outside
+the account the job then calls one host per such stack, its feed's, and
+nothing else. A security group cannot name a host, so on ECS its task may
+reach port 443 anywhere, which also reaches the AWS APIs; Cloud Run and
+Container Apps jobs reach the internet by default. With no stack on a
+version range the job calls nothing outside the account.
 
 These are declared rights, like [the updater's](updates.md#when-the-updater-needs-more-rights):
 `apply` gives the identity exactly these grants and records them in the
@@ -516,9 +551,10 @@ Not built yet:
   `make infra-validate` validates with OpenTofu, and the job, `status` and
   the console with fake cloud CLIs. Not known yet: whether
   `roles/storage.objectUser` under a condition on one object is enough for
-  `gcloud storage cp`, and whether the Azure role that may only write blobs
-  is enough for `az storage blob upload --auth-mode login`. No run on a
-  real account is planned for this release.
+  `gcloud storage cp`, whether Storage Object Viewer under such a condition
+  is enough for `gcloud storage cat`, and whether the Azure role that may
+  only write blobs is enough for `az storage blob upload --auth-mode
+  login`. No run on a real account is planned for this release.
 
 ## Updates
 
@@ -557,6 +593,12 @@ job, a CI schedule), with that person's or that CI's access. The scheduled
 updater with deploy rights of its own is not built. A stack on a container
 service with `updates.auto` and the default `runner: cluster` is refused,
 with the two ways on: `updates.runner: external`, or `runsOn: cluster`.
+
+What the account does run is [the health job](#the-health-job), which reads
+the signed feed of each stack with a version range and says when an update
+is ready, in `differently status` and the console. It has no right to
+deploy and takes nothing: the update is still a person's `differently
+update`, or their schedule's.
 
 ## Trials
 
@@ -1106,7 +1148,7 @@ Building the Container Apps platform settled these:
 | Verified TLS to every managed database and cache, and their protection against deletion | Managed databases | Built for every platform's needs: strict TLS and the certificate authority file, protection on by default in small and production, an Azure MySQL server in a delegated subnet. The file reaches the application on a cluster, on ECS through a task volume written before the containers start, and on Container Apps as a secret volume; on Cloud Run it waits for that platform ([certificate authority files](#certificate-authority-files)). Checked with fakes, goldens and `validate`; not run on a real account |
 | The console: where a project runs, estimates, health, practice mode | Console | Partly built: the project page and the application editor say where a stack runs and why, in the rules' words; on ECS they plan its needs as ECS does, say the IAM role every task runs as, and name the ECS cluster and load balancer the target gives (`existing`). Checked in the tests with the real Helm, a fake AWS CLI and fake container services, and in practice mode with `runsOn: ecs` written in the file. On Container Apps the same lines use its words, the managed identity every app and job carries and the environment the target gives, checked in a unit test only. The project page's plan cards and costs describe it where it runs: on ECS the Fargate service, the load balancer (its own, or rules on the target's listener) and the managed needs, with no cluster or nodes unless the installation runs OpenSandbox, which keeps a cluster for the sandboxes alone. The managed needs, the Fargate tasks (from the chart rendered with Helm), a load balancer of the stack's own and a NAT gateway Differently creates are priced; CloudWatch Logs is billed by use and left out. On Container Apps the cards are the container apps in the environment apply creates or the target names, the environment's ingress for a public address, and the gateway app that serves a managed bucket over S3 when the chart does not speak Azure Blob; the details name the stack's Key Vault, and what the apps use, the Log Analytics workspace and Key Vault are named as unpriced. Checked in the tests and in practice mode with `runsOn: container-apps` written in the file. On ECS the status, Deployments, Health and the lock on where it runs come from the release record apply keeps beside the stack's state and each service's running tasks, read with the `aws` CLI; on Container Apps from the record apply keeps there and each app's serving revision, read with `az`; on Cloud Run from the stack's services and their revisions' versions, read with `gcloud`. Checked in the tests with fake AWS, Azure and Google Cloud CLIs. On Cloud Run the cards are the Cloud Run services and the external Application Load Balancer; the services are priced at the instance-based rates from the chart rendered with Helm (each service's fewest instances, all month, the free tier named and not subtracted) and the load balancer by its forwarding rules, checked in the tests with the real Helm. Not built: pricing Container Apps' own charges; the services' logs, CPU and memory, which are in CloudWatch, Azure Monitor and Cloud Monitoring. Practice mode renders no chart, so its check never fits a container service and rule 4 never chooses one there |
 | Images resolved to a digest for the platform's architecture, and downtime shown before apply | Safe updates | Built for every platform: the cluster shows the digests and still pulls by tag; each container service deploys `w.pinnedImage` and reports its own downtime when it is built. Tested against a fake registry and the fake platform |
-| A health job per target on a container service, read by `differently status` and the console | Health job | Built against fakes: an EventBridge Scheduler task on ECS, a Cloud Run job with Cloud Scheduler, a Container Apps job with a schedule trigger, each writing every stack's health to the target's state bucket, with declared rights that stop it when they grow ([the health job](#the-health-job)). Checked with goldens that `make infra-validate` validates and with fake AWS, Google Cloud and Azure CLIs; not run on any cloud. Not built: removing it, and making it from a bootstrap's runner |
+| A health job per target on a container service, read by `differently status` and the console | Health job | Built against fakes: an EventBridge Scheduler task on ECS, a Cloud Run job with Cloud Scheduler, a Container Apps job with a schedule trigger, each writing every stack's health to the target's state bucket, and for a stack with a version range the update its signed feed has ready, after checking the signature, with declared rights that stop it when they grow ([the health job](#the-health-job)). Checked with goldens that `make infra-validate` validates and with fake AWS, Google Cloud and Azure CLIs; not run on any cloud. Not built: removing it, and making it from a bootstrap's runner |
 | Updates of a stack on a container service by a person or an external runner, with the record beside its state | Updates on container services | Built against fakes: `differently update` and `update --due` with `runner: external` take a stack on a container service through its platform's rollout, watch and rollback, and keep the record in the target's state bucket ([updates](#updates)). Checked with the fake container service and a fake state bucket; not run on any cloud. A version range no longer holds a stack on a cluster; `updates.auto` with the default runner is refused there, never given a cluster |
 | The updater as the platform's scheduled job | Updater | Not built |
 | A run on a real account | Verification | Not run on any cloud |

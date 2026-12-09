@@ -164,6 +164,27 @@ resource "azurerm_role_assignment" "health_record_read_1" {
   EOT
 }
 
+# The container is shared with the stacks: the condition names the one blob. reads the versions stack notes holds back, to say whether an update is ready.
+resource "azurerm_role_assignment" "health_record_read_2" {
+  scope                = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/acme-prod/providers/Microsoft.Storage/storageAccounts/dfy0123456789abcdef01234/blobServices/default/containers/tfstate"
+  role_definition_name = "Storage Blob Data Reader"
+  principal_id         = azurerm_user_assigned_identity.health.principal_id
+  principal_type       = "ServicePrincipal"
+  description          = "reads the versions stack notes holds back, to say whether an update is ready"
+  condition_version    = "2.0"
+  condition            = <<-EOT
+    (
+     (
+      !(ActionMatches{'Microsoft.Storage/storageAccounts/blobServices/containers/blobs/read'})
+     )
+     OR
+     (
+      @Resource[Microsoft.Storage/storageAccounts/blobServices/containers/blobs:path] StringEquals 'stacks/notes/updates.json'
+     )
+    )
+  EOT
+}
+
 # Every 15 minutes, in UTC. It signs in as its identity and reads the platform through it.
 resource "azapi_resource" "health" {
   type      = "Microsoft.App/jobs@2025-01-01"
@@ -222,5 +243,5 @@ resource "azapi_resource" "health" {
       workloadProfileName = "Consumption"
     }
   }
-  depends_on = [azurerm_role_assignment.health_read, azurerm_role_assignment.health_record_write_0, azurerm_role_assignment.health_record_write_1, azurerm_role_assignment.health_record_read_0, azurerm_role_assignment.health_record_read_1]
+  depends_on = [azurerm_role_assignment.health_read, azurerm_role_assignment.health_record_write_0, azurerm_role_assignment.health_record_write_1, azurerm_role_assignment.health_record_read_0, azurerm_role_assignment.health_record_read_1, azurerm_role_assignment.health_record_read_2]
 }

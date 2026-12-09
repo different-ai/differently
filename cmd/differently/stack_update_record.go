@@ -9,6 +9,7 @@ import (
 
 	"github.com/different-ai/differently/internal/manifest"
 	"github.com/different-ai/differently/internal/platform"
+	"github.com/different-ai/differently/internal/platform/healthjob"
 )
 
 // updateRecord is where a stack's update record is kept, where the stack
@@ -22,9 +23,6 @@ type updateRecord struct {
 	// objects is the target's state bucket, on a container service.
 	objects *stateObjects
 }
-
-// updateRecordKey is the record's object in the target's state bucket.
-func updateRecordKey(stack string) string { return "stacks/" + stack + "/updates.json" }
 
 func updateRecordAt(m *manifest.Manifest, at stackPlace) (updateRecord, error) {
 	if at.Platform == "" || at.Platform == platform.Cluster {
@@ -44,7 +42,7 @@ func updateRecordAt(m *manifest.Manifest, at stackPlace) (updateRecord, error) {
 // name is the record as a person finds it.
 func (r updateRecord) name() string {
 	if r.objects != nil {
-		return r.objects.address(updateRecordKey(r.stack))
+		return r.objects.address(healthjob.UpdatesKey(r.stack))
 	}
 	return updateStoreName(r.stack)
 }
@@ -54,7 +52,7 @@ func (r updateRecord) read(ctx context.Context) (*updateStore, error) {
 	if r.objects == nil {
 		return readUpdateStore(ctx, r.kube, r.namespace, r.stack)
 	}
-	data, ok, err := r.objects.read(ctx, updateRecordKey(r.stack))
+	data, ok, err := r.objects.read(ctx, healthjob.UpdatesKey(r.stack))
 	if err != nil || !ok {
 		return nil, err
 	}
@@ -73,7 +71,7 @@ func (r updateRecord) write(ctx context.Context, st *updateStore) error {
 	if err != nil {
 		return err
 	}
-	return r.objects.write(ctx, updateRecordKey(r.stack), b)
+	return r.objects.write(ctx, healthjob.UpdatesKey(r.stack), b)
 }
 
 // seed spreads a release's rollout over the installations that take it:

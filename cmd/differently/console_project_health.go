@@ -189,7 +189,10 @@ type projectHealth struct {
 	NotMeasured []healthGap `json:"notMeasured"`
 	// Job is what the target's health job last wrote of a stack on a
 	// container service, beside its state; nil on a cluster.
-	Job      *pageState `json:"job,omitempty"`
+	Job *pageState `json:"job,omitempty"`
+	// Update is the update the health job found ready in the stack's
+	// signed feed, which nothing takes on its own.
+	Update   *pageState `json:"update,omitempty"`
 	Rules    []string   `json:"rules"`
 	Commands []string   `json:"commands"`
 	// Near is the percent at which a container or a node counts as near
@@ -568,7 +571,7 @@ func (a *localConsole) projectHealth(ctx context.Context, name string, p environ
 	if onService {
 		h.NotMeasured = gaps(nil)
 		h = containerHealth(cs, h, parts, o, workloads)
-		h.Job = healthJobLine(ctx, p.File, o.at, now)
+		h.Job, h.Update = healthJobLines(ctx, p.File, o.at, now)
 		return h
 	}
 	r := readHealth(ctx, p)

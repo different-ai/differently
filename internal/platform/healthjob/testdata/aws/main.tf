@@ -79,6 +79,10 @@ resource "aws_iam_role_policy" "health" {
       Effect   = "Allow"
       Action   = ["s3:PutObject"]
       Resource = ["arn:aws:s3:::differently-acme-prod-123456789012-state/stacks/notes/health.json"]
+      }, {
+      Effect   = "Allow"
+      Action   = ["s3:GetObject"]
+      Resource = ["arn:aws:s3:::differently-acme-prod-123456789012-state/stacks/notes/updates.json"]
     }]
   })
 }
@@ -107,7 +111,7 @@ resource "aws_cloudwatch_log_group" "health" {
   retention_in_days = 14
 }
 
-# Out to the AWS APIs only: nothing calls the job.
+# Out to the AWS APIs, and to the signed update feeds of the stacks with a version range: nothing calls the job.
 resource "aws_security_group" "health" {
   name        = "acme-prod-health"
   description = "The health job of target prod"
@@ -120,7 +124,7 @@ resource "aws_vpc_security_group_egress_rule" "health_out" {
   ip_protocol       = "tcp"
   from_port         = 443
   to_port           = 443
-  description       = "The AWS APIs over HTTPS"
+  description       = "The AWS APIs and the stacks' update feeds over HTTPS"
 }
 
 resource "aws_ecs_task_definition" "health" {

@@ -34,6 +34,11 @@ type stackStatus struct {
 	Text     string          `json:"text"`
 	Checked  string          `json:"checked,omitempty"`
 	Services []serviceHealth `json:"services,omitempty"`
+	// Update is an update the health job found ready in the stack's
+	// signed feed, which nothing takes on its own; UpdateProblem why the
+	// job could not read the feed.
+	Update        *healthUpdate `json:"update,omitempty"`
+	UpdateProblem string        `json:"updateProblem,omitempty"`
 }
 
 func statusCmd() *cobra.Command {
@@ -49,6 +54,10 @@ from what its target's health job last wrote beside the stack's state, in the
 target's state bucket: the job runs every ` + fmt.Sprint(healthjob.EveryMinutes) + ` minutes once differently apply
 made it. Reading it takes only read access to that bucket. A reading three runs
 old is called stale. A stack on a cluster is read from the cluster.
+
+For a stack with a version range the job also reads its signed feed, and
+status says when an update is ready. Nothing takes it on its own:
+differently update does.
 
 It changes nothing, and exits 1 when a stack is not healthy or could not be
 read.
@@ -143,6 +152,9 @@ func readStatus(ctx context.Context, m *manifest.Manifest, file, name string, no
 	s.Checked, s.Services = r.Checked, r.Services
 	age, stale := healthAge(r, now)
 	s.State, s.Text = recordState(*r), healthWords(*r)
+	if !stale {
+		s.Update, s.UpdateProblem = r.Update, r.UpdateProblem
+	}
 	if stale {
 		s.State = "stale"
 		s.Text = fmt.Sprintf("the last reading is %s old, and the health job runs every %d minutes: it has stopped writing (its runs are in %s). It said: %s",
@@ -207,36 +219,52 @@ func printStatuses(w io.Writer, out []stackStatus) {
 		for _, svc := range s.Services {
 			fmt.Fprintf(w, "  %s: %d of %d ready\n", svc.Name, min(svc.Ready, svc.Desired), svc.Desired)
 		}
+		if s.Update != nil {
+			fmt.Fprintf(w, "  %s\n", s.Update.words())
+		}
+		if s.UpdateProblem != "" {
+			fmt.Fprintf(w, "  %s\n", updateProblemWords(s.UpdateProblem))
+		}
 	}
 }
 
-// healthJobLine is what the target's health job last wrote of a stack, as
-// the project page's Health tab says it under its own reading: nil when
-// the stack could not be located or the bucket read.
-func healthJobLine(ctx context.Context, file string, at *stackPlace, now time.Time) *pageState {
+// healthJobLines are what the target's health job last wrote of a stack,
+// as the project page's Health tab says it under its own reading, and the
+// update it found ready in the stack's signed feed: nil when the stack
+// could not be located or the bucket read, and no update line when there
+// is none or the reading is stale.
+func healthJobLines(ctx context.Context, file string, at *stackPlace, now time.Time) (job, update *pageState) {
 	if at == nil || !onContainerService(at.Platform) {
-		return nil
+		return nil, nil
 	}
 	m, err := manifest.Load(file)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	r, err := readHealthRecord(ctx, m, *at)
 	switch {
 	case err != nil:
-		return &pageState{"idle", "What the health job last wrote could not be read: " + firstLine(err.Error())}
+		return &pageState{"idle", "What the health job last wrote could not be read: " + firstLine(err.Error())}, nil
 	case r == nil:
-		return &pageState{"idle", fmt.Sprintf("The health job of target %s has written nothing for this stack yet. differently apply makes it, and it reads every %d minutes.", at.Target, healthjob.EveryMinutes)}
+		return &pageState{"idle", fmt.Sprintf("The health job of target %s has written nothing for this stack yet. differently apply makes it, and it reads every %d minutes.", at.Target, healthjob.EveryMinutes)}, nil
 	}
 	age, stale := healthAge(r, now)
+	if !stale && r.Refused == "" {
+		switch {
+		case r.Update != nil:
+			update = &pageState{"idle", r.Update.words()}
+		case r.UpdateProblem != "":
+			update = &pageState{"warn", updateProblemWords(r.UpdateProblem)}
+		}
+	}
 	text := fmt.Sprintf("The health job read it %s ago: %s.", durationWords(age), healthWords(*r))
 	switch {
 	case stale:
-		return &pageState{"warn", fmt.Sprintf("The health job last wrote %s ago and runs every %d minutes: it has stopped. Its runs are in %s.", durationWords(age), r.EveryMinutes, jobRunsWhere(at.Platform))}
+		return &pageState{"warn", fmt.Sprintf("The health job last wrote %s ago and runs every %d minutes: it has stopped. Its runs are in %s.", durationWords(age), r.EveryMinutes, jobRunsWhere(at.Platform))}, nil
 	case r.Refused != "":
-		return &pageState{"bad", "The health job stopped: " + r.Refused}
+		return &pageState{"bad", "The health job stopped: " + r.Refused}, nil
 	case recordState(*r) == "healthy" || recordState(*r) == "none":
-		return &pageState{"good", text}
+		return &pageState{"good", text}, update
 	}
-	return &pageState{"warn", text}
+	return &pageState{"warn", text}, update
 }

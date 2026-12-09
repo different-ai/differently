@@ -338,7 +338,10 @@ nothing in the account that updates such a stack: a person runs
 `differently update`, or a schedule of theirs runs `differently update
 --due` as above. The scheduled updater with deploy rights of its own is not
 built, so `runner: cluster` is refused there
-([where a stack runs](platforms.md#updates)).
+([where a stack runs](platforms.md#updates)). The target's
+[health job](platforms.md#the-health-job) reads the stack's signed feed with
+the same checks and says when an update is ready, in `differently status`
+and the console, without deploy rights: it takes nothing.
 
 A stack that should change only when a pull request merges, instead of when
 its author publishes, is deployed from CI: [Deploy stacks from GitHub
@@ -494,7 +497,7 @@ new key alone.
 | A newer version in `diff` when nothing else changed | `diff` shows the line only beside another change; `differently update --check` always shows it. |
 | Pod restarts in the watch | The watch reads readiness only: a pod that restarts and comes back ready passes. |
 | Updating Differently itself | Covers stacks only. |
-| The updater as a container service's scheduled job, with deploy rights | A stack on ECS, Cloud Run or Container Apps is updated by a person or by `runner: external` on a schedule of theirs; `runner: cluster` is refused there, with those two ways on. |
+| The updater as a container service's scheduled job, with deploy rights | A stack on ECS, Cloud Run or Container Apps is updated by a person or by `runner: external` on a schedule of theirs; `runner: cluster` is refused there, with those two ways on. The health job says when an update is ready, and takes nothing. |
 
 ## How it was checked
 

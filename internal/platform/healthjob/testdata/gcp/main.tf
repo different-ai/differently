@@ -48,6 +48,18 @@ resource "google_storage_bucket_iam_member" "health_record_0" {
   }
 }
 
+# The bucket is shared with the stacks: the condition names the one object. reads the versions stack check holds back, to say whether an update is ready.
+resource "google_storage_bucket_iam_member" "health_record_1" {
+  bucket = "differently-example-prod-differently-example-state"
+  role   = "roles/storage.objectViewer"
+  member = "serviceAccount:${google_service_account.health.email}"
+  condition {
+    title       = "health-2"
+    description = "reads the versions stack check holds back, to say whether an update is ready"
+    expression  = "resource.name == \"projects/_/buckets/differently-example-prod-differently-example-state/objects/stacks/check/updates.json\""
+  }
+}
+
 # lists the stacks' Cloud Run services and whether each is ready.
 resource "google_project_iam_member" "health_run_viewer" {
   project = "differently-example"
