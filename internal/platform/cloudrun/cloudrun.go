@@ -712,7 +712,7 @@ func (t *translation) envOf(owner string, c chart.PortableContainer) []env {
 				t.problem("%s reads every key of Secret %s, and which keys it holds is not known", at, name)
 			}
 			for _, k := range keys {
-				set(env{name: k, secret: t.secret(name, k)})
+				set(env{name: c.EnvPrefix[from] + k, secret: t.secret(name, k)})
 			}
 		case "ConfigMap":
 			cm := t.objects["ConfigMap "+name]
@@ -721,7 +721,7 @@ func (t *translation) envOf(owner string, c chart.PortableContainer) []env {
 				continue
 			}
 			for _, k := range cm.Data.Keys {
-				set(env{name: k, value: t.value(fmt.Sprintf("ConfigMap %s, key %s", name, k), cm.Data.Values[k])})
+				set(env{name: c.EnvPrefix[from] + k, value: t.value(fmt.Sprintf("ConfigMap %s, key %s", name, k), cm.Data.Values[k])})
 			}
 		}
 	}

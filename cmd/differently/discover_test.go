@@ -388,9 +388,13 @@ func TestDiscoverSaysWhichContainerServicesCanBeUsed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"CONTAINER SERVICE", "Google Cloud Run", "project acme", "Amazon ECS on AWS Fargate", "account 123456789012, eu-west-1", "next: az provider register --namespace Microsoft.App", "once that platform is built"} {
+	for _, want := range []string{"CONTAINER SERVICE", "Google Cloud Run", "project acme", "Amazon ECS on AWS Fargate", "account 123456789012, eu-west-1", "next: az provider register --namespace Microsoft.App",
+		"A stack runs on its cloud's container service unless something needs a cluster: runsOn: cluster, OpenSandbox, or what the stack or its chart asks"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
+	}
+	if strings.Contains(out, "once that platform is built") {
+		t.Errorf("every container service is built:\n%s", out)
 	}
 }

@@ -168,15 +168,20 @@ type PortableContainer struct {
 	Digest  string   `json:"digest,omitempty"`
 	Command []string `json:"command,omitempty"`
 	Args    []string `json:"args,omitempty"`
-	Ports   []int    `json:"ports,omitempty"`
+	// WorkingDir is the directory the container starts in (workingDir),
+	// "" for the image's own.
+	WorkingDir string `json:"workingDir,omitempty"`
+	Ports      []int  `json:"ports,omitempty"`
 	// NamedPorts are the ports the container names, by name: what a
 	// Service's targetPort or a probe's port may say instead of a number.
 	NamedPorts map[string]int `json:"namedPorts,omitempty"`
 	Env        []PortableEnv  `json:"env,omitempty"`
 	// EnvFrom are the Secrets and ConfigMaps whose every key becomes a
-	// variable, as "Secret NAME" and "ConfigMap NAME".
-	EnvFrom []string `json:"envFrom,omitempty"`
-	Probes  []string `json:"probes,omitempty"`
+	// variable, as "Secret NAME" and "ConfigMap NAME", and EnvPrefix what
+	// an entry puts before each name (envFrom's prefix), by that entry.
+	EnvFrom   []string          `json:"envFrom,omitempty"`
+	EnvPrefix map[string]string `json:"envPrefix,omitempty"`
+	Probes    []string          `json:"probes,omitempty"`
 	// Checks are the same probes, field by field, for a platform to map.
 	Checks []PortableProbe `json:"checks,omitempty"`
 	// CPU and Memory are the requests, which are the limits when the chart
@@ -799,7 +804,7 @@ func (b *builder) workload(w *workload) *PortableWorkload {
 	convert := func(cs []container) []PortableContainer {
 		var out []PortableContainer
 		for _, c := range cs {
-			pc := PortableContainer{Name: c.Name, Image: c.Image, Command: c.Command, Args: c.Args, Probes: c.Probes, CPU: c.CPU, Memory: c.Memory, CPULimit: c.CPULimit, MemoryLimit: c.MemoryLimit}
+			pc := PortableContainer{Name: c.Name, Image: c.Image, Command: c.Command, Args: c.Args, WorkingDir: c.WorkingDir, EnvPrefix: c.Prefix, Probes: c.Probes, CPU: c.CPU, Memory: c.Memory, CPULimit: c.CPULimit, MemoryLimit: c.MemoryLimit}
 			for _, p := range c.Ports {
 				pc.Ports = append(pc.Ports, p.Port)
 				if p.Name != "" {
@@ -863,6 +868,9 @@ func (b *builder) workloadFit(w *workload) map[platform.Name]Fit {
 	for _, c := range w.all() {
 		if c.Privileged {
 			refuse(fmt.Sprintf("container %s asks for the node's privileges", c.Name))
+		}
+		if c.WorkingDir != "" {
+			refuse(fmt.Sprintf("container %s sets workingDir %s, and Container Apps has no setting for the directory a container starts in: set WORKDIR in the image", c.Name, c.WorkingDir), platform.ContainerApps)
 		}
 		for _, e := range c.Env {
 			if e.Field != "" {

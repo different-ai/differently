@@ -611,11 +611,6 @@ func cloudRunConnections(ctx context.Context, w *stackWork) (map[string]chart.Co
 // Diff is the shared half with what Cloud Run has of the stack, then what
 // OpenTofu or Terraform would change in the project.
 func (cloudRunPlatform) Diff(ctx context.Context, w *stackWork) ([]string, error) {
-	for _, n := range w.dep.Needs {
-		if n.How == chart.Container {
-			return nil, fmt.Errorf("needs.%s: a container need runs in a cluster, and a stack on Cloud Run has none. Give it provider: managed, or existing: with one you run", n.Name)
-		}
-	}
 	needLines, err := w.diffNeeds(ctx)
 	if err != nil {
 		return nil, err

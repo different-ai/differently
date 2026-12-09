@@ -1,10 +1,12 @@
 package containerapps
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/different-ai/differently/internal/chart"
+	"github.com/different-ai/differently/internal/platform"
 )
 
 // specFor is specOf for manifests given in the test.
@@ -209,4 +211,68 @@ func TestAConcurrencyPolicyIsNotedOnlyWhenItForbids(t *testing.T) {
 	if plain := translate(t, specFor(t, cronJob("plain", ""))); len(plain.Notes) != 0 {
 		t.Errorf("a plain CronJob has notes: %v", plain.Notes)
 	}
+}
+
+// starts is a pod whose container reads a Secret's and a ConfigMap's keys
+// under a prefix; the %s takes its other lines.
+const starts = `apiVersion: apps/v1
+kind: Deployment
+metadata: {name: web}
+spec:
+  selector: {matchLabels: {app: web}}
+  template:
+    metadata: {labels: {app: web}}
+    spec:
+      containers:
+        - name: web
+          image: ` + image + `
+%s          envFrom:
+            - {prefix: APP_, secretRef: {name: keys}}
+            - {prefix: CFG_, configMapRef: {name: settings}}
+---
+kind: ConfigMap
+apiVersion: v1
+metadata: {name: settings}
+data: {MODE: fast}
+`
+
+func startsSpec(t *testing.T, lines string) Spec {
+	t.Helper()
+	s := specFor(t, fmt.Sprintf(starts, lines))
+	s.Secrets = []Secret{{Name: "keys", Keys: []string{"TOKEN"}}}
+	return s
+}
+
+// An envFrom prefix goes before each name, as Kubernetes puts it.
+func TestAnEnvFromPrefixIsCarried(t *testing.T) {
+	main := squash(translate(t, startsSpec(t, "")).Main)
+	for _, want := range []string{`name = "APP_TOKEN"`, `name = "CFG_MODE"`} {
+		if !strings.Contains(main, want) {
+			t.Errorf("the app lacks %q:\n%s", want, main)
+		}
+	}
+	for _, not := range []string{`name = "TOKEN"`, `name = "MODE"`} {
+		if strings.Contains(main, not) {
+			t.Errorf("the name without its prefix, %q, is set too:\n%s", not, main)
+		}
+	}
+}
+
+// Container Apps has no setting for the directory a container starts in,
+// so a workingDir is refused, in the check (where rule 3 reads it, and
+// sends the stack to a cluster) and in the translation: dropped silently,
+// the container would start in the image's directory.
+func TestAWorkingDirectoryIsRefused(t *testing.T) {
+	s := startsSpec(t, "          workingDir: /srv/app\n")
+	const why = "container web sets workingDir /srv/app, and Container Apps has no setting for the directory a container starts in: set WORKDIR in the image"
+	fit := s.Portable.Fit(platform.ContainerApps)
+	if fit.Runs || !strings.Contains(strings.Join(fit.Reasons, "\n"), why) {
+		t.Errorf("the check lets it through: %+v", fit)
+	}
+	for _, n := range []platform.Name{platform.ECS, platform.CloudRun} {
+		if fit := s.Portable.Fit(n); !fit.Runs {
+			t.Errorf("%s carries a workingDir: %v", n, fit.Reasons)
+		}
+	}
+	refused(t, s, why)
 }

@@ -148,3 +148,35 @@ func TestAHostWithoutARootPathIsNoted(t *testing.T) {
 		t.Errorf("a chart with no Ingress has a default service: %q", none.OtherHosts)
 	}
 }
+
+// workingDir is the container's working_dir, and an envFrom prefix goes
+// before each name, as Kubernetes puts it.
+func TestTheWorkingDirectoryAndAPrefixAreCarried(t *testing.T) {
+	p := fromYAML(t, deployment("app", `          workingDir: /srv/app
+          envFrom:
+            - {prefix: APP_, secretRef: {name: keys}}
+            - {prefix: CFG_, configMapRef: {name: settings}}
+`, "")+`---
+kind: ConfigMap
+apiVersion: v1
+metadata: {name: settings}
+data: {MODE: fast}
+`)
+	s := pinned(t, p, settings("app"))
+	s.SecretKeys = map[string][]string{"keys": {"TOKEN"}}
+	r, err := Translate(p, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	main := string(r.Main)
+	for _, want := range []string{`working_dir = "/srv/app"`, `name = "APP_TOKEN"`, `google_secret_manager_secret.key["app-keys-TOKEN"].secret_id`, `name  = "CFG_MODE"`} {
+		if !strings.Contains(main, want) {
+			t.Errorf("the service lacks %q:\n%s", want, main)
+		}
+	}
+	for _, not := range []string{`name = "TOKEN"`, `name  = "MODE"`} {
+		if strings.Contains(main, not) {
+			t.Errorf("the name without its prefix, %q, is set too:\n%s", not, main)
+		}
+	}
+}

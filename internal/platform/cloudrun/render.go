@@ -487,6 +487,9 @@ func (t *translation) container(w *hcl, owner string, c chart.PortableContainer,
 		}
 		w.attr("args", args)
 	}
+	if c.WorkingDir != "" {
+		w.attr("working_dir", c.WorkingDir)
+	}
 	if service && port > 0 {
 		w.blank()
 		w.open("ports")

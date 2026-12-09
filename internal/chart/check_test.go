@@ -581,3 +581,17 @@ spec:
 		}
 	}
 }
+
+// A platform the chart was not checked for is named as a person knows it,
+// not by the word the file takes.
+func TestAPlatformNotCheckedIsNamedByItsTitle(t *testing.T) {
+	for n, want := range map[platform.Name]string{
+		platform.CloudRun:      "the chart was not checked for Google Cloud Run",
+		platform.ECS:           "the chart was not checked for Amazon ECS on AWS Fargate",
+		platform.ContainerApps: "the chart was not checked for Azure Container Apps",
+	} {
+		if fit := (&Report{}).Fit(n); fit.Runs || len(fit.Reasons) != 1 || fit.Reasons[0] != want {
+			t.Errorf("%s: %+v, want %q", n, fit, want)
+		}
+	}
+}

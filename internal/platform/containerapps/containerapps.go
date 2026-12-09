@@ -1020,6 +1020,9 @@ func (st *stack) containers(o *chart.PortableObject, initial bool) (out []obj, s
 		env, used := st.env(o, c)
 		secrets = mergeNames(secrets, used)
 		co := obj{{"name", c.Name}, {"image", c.Image}}
+		if c.WorkingDir != "" {
+			st.refuse("%s, container %s: sets workingDir %s, and Container Apps has no setting for the directory a container starts in; set WORKDIR in the image, or run the stack on a cluster", o, c.Name, c.WorkingDir)
+		}
 		if len(c.Command) > 0 {
 			co = co.with("command", st.rewriteAll(o, c, "command", c.Command))
 		}
@@ -1165,7 +1168,7 @@ func (st *stack) env(o *chart.PortableObject, c chart.PortableContainer) ([]obj,
 				continue
 			}
 			for _, k := range sortedKeys(values) {
-				set(k, entry{value: values[k]})
+				set(c.EnvPrefix[from]+k, entry{value: values[k]})
 			}
 		case "Secret":
 			keys, ok := st.secrets[name]
@@ -1174,7 +1177,7 @@ func (st *stack) env(o *chart.PortableObject, c chart.PortableContainer) ([]obj,
 				continue
 			}
 			for _, k := range keys {
-				set(k, entry{secret: ref(name, k)})
+				set(c.EnvPrefix[from]+k, entry{secret: ref(name, k)})
 			}
 		}
 	}
