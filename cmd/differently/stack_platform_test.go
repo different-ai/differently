@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -265,11 +266,25 @@ func TestAFailedMigrationStopsTheRollout(t *testing.T) {
 
 func TestTheClusterPlatformRunsHelm(t *testing.T) {
 	var ran []string
-	old := runInstallCommand
-	t.Cleanup(func() { runInstallCommand = old })
+	old, oldRead := runInstallCommand, toolRun
+	t.Cleanup(func() { runInstallCommand, toolRun = old, oldRead })
 	runInstallCommand = func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
 		ran = append(ran, name+" "+strings.Join(args, " "))
 		return nil, nil
+	}
+	// The release has two claims: one bound to a volume, one never bound.
+	toolRun = func(_ context.Context, name string, args ...string) (string, error) {
+		switch line := name + " " + strings.Join(args, " "); {
+		case line == "helm get manifest notes --kube-context lab --namespace apps":
+			return "---\nkind: Deployment\nmetadata: {name: notes-web}\n---\nkind: PersistentVolumeClaim\nmetadata: {name: notes-data}\n" +
+				"---\nkind: PersistentVolumeClaim\nmetadata: {name: notes-cache}\n", nil
+		case line == "kubectl --context lab --namespace apps get persistentvolumeclaim/notes-data --ignore-not-found -o jsonpath={.spec.volumeName}":
+			return "pvc-1f0c\n", nil
+		case line == "kubectl --context lab --namespace apps get persistentvolumeclaim/notes-cache --ignore-not-found -o jsonpath={.spec.volumeName}":
+			return "", nil
+		default:
+			return "", fmt.Errorf("unexpected %s", line)
+		}
 	}
 	at := stackPlace{Platform: platform.Cluster, Stack: "notes", Namespace: "apps", Kube: "lab"}
 	var p stackPlatform = clusterPlatform{}
@@ -279,12 +294,28 @@ func TestTheClusterPlatformRunsHelm(t *testing.T) {
 	if err := p.Rollback(t.Context(), at); err != nil {
 		t.Fatal(err)
 	}
+	// Remove keeps the data, as on every platform: helm uninstall deletes
+	// the chart's claims, so the bound volume is told to stay first.
 	want := []string{
+		`kubectl --context lab patch persistentvolume pvc-1f0c --type merge --patch {"spec":{"persistentVolumeReclaimPolicy":"Retain"}}`,
 		"helm uninstall notes --kube-context lab --namespace apps --wait --timeout 10m",
 		"helm rollback notes --kube-context lab --namespace apps --wait --timeout 10m",
 	}
 	if strings.Join(ran, "\n") != strings.Join(want, "\n") {
 		t.Errorf("ran:\n%s\nwant:\n%s", strings.Join(ran, "\n"), strings.Join(want, "\n"))
+	}
+
+	// A volume that cannot be told to stay stops the removal before helm.
+	ran = nil
+	runInstallCommand = func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
+		ran = append(ran, name+" "+args[0])
+		if name == "kubectl" {
+			return []byte("Error from server (Forbidden): persistentvolumes \"pvc-1f0c\" is forbidden"), errors.New("exit status 1")
+		}
+		return nil, nil
+	}
+	if err := p.Remove(t.Context(), at); err == nil || !strings.Contains(err.Error(), "nothing was removed") || strings.Join(ran, " ") != "kubectl --context" {
+		t.Errorf("a volume that cannot be kept: %v, ran %v", err, ran)
 	}
 }
 

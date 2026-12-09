@@ -125,8 +125,8 @@ resource "google_filestore_instance" "check_files" {
 }
 
 # Daily backups of every Filestore share, kept 7 days (storage.backupDays), in a
-# backup vault of the stack's own. Removing the stack leaves the vault and its
-# backups until they expire.
+# backup vault of the stack's own. Removing the stack leaves the shares and
+# their backups.
 resource "google_backup_dr_backup_vault" "files" {
   location                                   = "us-central1"
   backup_vault_id                            = "check-files"

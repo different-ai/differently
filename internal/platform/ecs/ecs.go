@@ -184,6 +184,9 @@ type Service struct {
 	Names []string
 	// Public says a load balancer sends to it.
 	Public bool
+	// Recreate says the Deployment's strategy is Recreate: its tasks stop
+	// before the new ones start.
+	Recreate bool
 }
 
 // Task is a task definition.
@@ -379,12 +382,13 @@ func build(in Input) (*Translation, *renderer, error) {
 			}
 		}
 	}
+	migration := ""
 	for _, o := range in.Portable.Objects {
 		w := o.Workload
 		switch o.Role {
 		case chart.RoleService:
 			key := label(o.Name)
-			svc := &Service{Key: key, Name: r.named(o.Name, 255), Workload: o.String(), Desired: 1, Scale: w.Autoscale}
+			svc := &Service{Key: key, Name: r.named(o.Name, 255), Workload: o.String(), Desired: 1, Scale: w.Autoscale, Recreate: w.Recreate}
 			if w.Replicas != nil {
 				svc.Desired = *w.Replicas
 			}
@@ -408,6 +412,11 @@ func build(in Input) (*Translation, *renderer, error) {
 			r.services[o.String()] = svc
 			r.t.Services = append(r.t.Services, *svc)
 		case chart.RoleMigration:
+			if migration != "" {
+				fail("%s: the chart has another migration, %s, and Differently runs one before an update", o, migration)
+				continue
+			}
+			migration = o.String()
 			task, err := r.task("migrate", o, "migration")
 			if err != nil {
 				fail("%s: %v", o, err)

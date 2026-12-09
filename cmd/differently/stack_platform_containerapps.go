@@ -1608,9 +1608,12 @@ func (f *caFound) pinRoutes(ctx context.Context, names []string, revisions map[s
 	return nil
 }
 
-// Remove takes away the stack's apps, jobs, vault, file share and backups,
-// and the share's mount: everything its own state holds. The environment,
-// Differently's or the customer's, and the needs are left alone.
+// Remove takes away the stack's apps and jobs, what gave them access, and
+// the share's mount on the environment. What holds the stack's data stays,
+// as on every platform: the vault with its secrets, the file share and its
+// backups leave the state and are left in the resource group. The
+// environment, Differently's or the customer's, and the needs are left
+// alone.
 func (containerAppsPlatform) Remove(ctx context.Context, at stackPlace) error {
 	f, err := caFoundOf(at)
 	if err != nil {
@@ -1626,13 +1629,16 @@ func (containerAppsPlatform) Remove(ctx context.Context, at stackPlace) error {
 	}
 	if exists {
 		part := f.part(containerapps.RemovalMain(at.Stack, f.spec()))
-		plan, err := f.engine.PlanPart(ctx, f.req, part, needs.PartOptions{Destroy: true})
+		plan, err := f.engine.PlanPart(ctx, f.req, part, needs.PartOptions{})
 		if err != nil {
 			return err
 		}
 		for _, c := range plan.Changes {
-			if c.Action != needs.ActionDestroy {
+			switch {
+			case c.Action != needs.ActionDestroy:
 				return fmt.Errorf("removing stack %s would %s %s, and a removal only deletes; nothing was changed", at.Stack, c.Action, c.Address)
+			case containerapps.HoldsData(c.Address):
+				return fmt.Errorf("removing stack %s would delete %s, which holds its data; nothing was changed", at.Stack, c.Address)
 			}
 		}
 		if err := f.engine.ApplyPart(ctx, f.req, plan); err != nil {

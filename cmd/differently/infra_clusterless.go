@@ -65,7 +65,7 @@ func stackFacts(ctx context.Context, m *manifest.Manifest, chartOf func(stack st
 		if err != nil {
 			return "its chart could not be read (" + firstLine(err.Error()) + ")"
 		}
-		if fit := w.report.Fit(service); !fit.Runs {
+		if fit := w.report.StackFit(service); !fit.Runs {
 			return fmt.Sprintf("its chart cannot run on %s: %s", service.Title(), strings.Join(fit.Reasons, "; "))
 		}
 		return ""

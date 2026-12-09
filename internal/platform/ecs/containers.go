@@ -170,6 +170,10 @@ func (r *renderer) task(key string, o chart.PortableObject, what string) (Task, 
 			volume, readOnly := "", false
 			switch {
 			case strings.HasPrefix(m.Source, "PersistentVolumeClaim "):
+				if claim := strings.TrimPrefix(m.Source, "PersistentVolumeClaim "); r.volume == nil || r.volume.Name != claim {
+					problems = append(problems, fmt.Sprintf("container %s mounts PersistentVolumeClaim %s at %s, which the chart does not render", pc.Name, claim, m.Path))
+					continue
+				}
 				volume = "data"
 			case m.Source == "emptyDir":
 				volume = "scratch-" + m.Volume

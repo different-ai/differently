@@ -39,10 +39,16 @@ type fakeGoogle struct {
 	record string
 	bucket bool
 	// applied is the last main.tf applied in full.
-	applied   string
-	services  map[string]*fakeRunService
-	jobs      map[string]string // job → version
-	revisions []fakeRevision
+	applied string
+	// state is what else the stack's state holds, by address: a plan
+	// destroys each one its configuration neither makes nor leaves (a
+	// removed block), and destroyed is what an apply took away of them.
+	state, destroyed []string
+	// keepsNothing makes the tool destroy even what a removed block leaves.
+	keepsNothing bool
+	services     map[string]*fakeRunService
+	jobs         map[string]string // job → version
+	revisions    []fakeRevision
 	// failMigration makes the next migration fail; notReady makes every
 	// service report it is not ready.
 	failMigration, notReady bool
@@ -433,6 +439,12 @@ func (f fakeTofu) Run(_ context.Context, cmd tfrun.Command) ([]byte, []byte, err
 				p.Changes = append(p.Changes, "google_cloud_run_v2_service."+s+".destroy")
 			}
 		}
+		for _, address := range g.state {
+			kind, name, _ := strings.Cut(address, ".")
+			if !strings.Contains(p.Main, fmt.Sprintf("resource %q %q", kind, name)) && (g.keepsNothing || !strings.Contains(p.Main, "from = "+address+"\n")) {
+				p.Changes = append(p.Changes, address+".destroy")
+			}
+		}
 		if p.Main != g.applied && len(p.Changes) == 0 {
 			p.Changes = append(p.Changes, "google_secret_manager_secret.key")
 		}
@@ -449,7 +461,8 @@ func (f fakeTofu) Run(_ context.Context, cmd tfrun.Command) ([]byte, []byte, err
 			if a, ok := strings.CutSuffix(c, ".destroy"); ok {
 				address, action = a, "delete"
 			}
-			changes = append(changes, fmt.Sprintf(`{"address":%q,"mode":"managed","type":"x","name":"x","change":{"actions":[%q]}}`, address, action))
+			kind, name, _ := strings.Cut(address, ".")
+			changes = append(changes, fmt.Sprintf(`{"address":%q,"mode":"managed","type":%q,"name":%q,"change":{"actions":[%q]}}`, address, kind, name, action))
 		}
 		return []byte(`{"resource_changes":[` + strings.Join(changes, ",") + `]}`), nil, nil
 	case "apply":
@@ -484,6 +497,12 @@ func (g *fakeGoogle) apply(p fakePlanFile) {
 	case !strings.Contains(p.Main, "google_cloud_run_v2"):
 		what = "remove"
 		g.services, g.jobs = map[string]*fakeRunService{}, map[string]string{}
+		for _, c := range p.Changes {
+			if address, ok := strings.CutSuffix(c, ".destroy"); ok && slices.Contains(g.state, address) {
+				g.destroyed = append(g.destroyed, address)
+			}
+		}
+		g.state = nil
 	case len(p.Targets) > 0 && !slices.ContainsFunc(p.Targets, func(t string) bool { return strings.HasPrefix(t, "google_cloud_run_v2_job.") }):
 		what = "apply secrets"
 	case len(p.Targets) > 0:
@@ -792,6 +811,49 @@ func TestCloudRunHealthRollbackAndRemove(t *testing.T) {
 	}
 }
 
+// Remove keeps the data, as on every platform: the Filestore share, the
+// bucket and what backs them up leave the state and stay in the project;
+// what gave access to them goes with the services.
+func TestCloudRunRemoveLeavesTheData(t *testing.T) {
+	g := newFakeGoogle(t)
+	ctx := context.Background()
+	at := cloudRunPlaceForTest()
+	g.bucket = true
+	g.services["notes-web"] = &fakeRunService{}
+	g.applied = "resource \"google_cloud_run_v2_service\""
+	data := []string{"google_backup_dr_backup_plan.files", "google_backup_dr_backup_plan_association.notes_data", "google_backup_dr_backup_vault.files",
+		"google_filestore_instance.notes_data", "google_secret_manager_secret.key", "google_storage_bucket.notes_shared"}
+	access := []string{"google_secret_manager_secret_iam_member.key", "google_storage_bucket_iam_member.notes_shared"}
+	g.state = append(slices.Clone(data), access...)
+
+	if err := (cloudRunPlatform{}).Remove(ctx, at); err != nil {
+		t.Fatal(err)
+	}
+	if len(g.services) != 0 {
+		t.Errorf("remove left the services %v", g.services)
+	}
+	if got := strings.Join(g.destroyed, " "); got != strings.Join(access, " ") {
+		t.Errorf("remove destroyed %s, want only %s", got, strings.Join(access, " "))
+	}
+	for _, address := range data {
+		if slices.Contains(g.destroyed, address) {
+			t.Errorf("remove destroyed %s, which holds the stack's data", address)
+		}
+	}
+
+	// A plan that would still destroy data is refused whole.
+	g.services["notes-web"] = &fakeRunService{}
+	g.state, g.destroyed = []string{"google_filestore_instance.notes_data"}, nil
+	g.keepsNothing = true
+	err := (cloudRunPlatform{}).Remove(ctx, at)
+	if err == nil || err.Error() != "removing the stack would destroy google_filestore_instance.notes_data, which holds its data: nothing was changed" {
+		t.Errorf("a removal that destroys data: %v", err)
+	}
+	if len(g.services) != 1 || len(g.destroyed) != 0 {
+		t.Errorf("a refused removal changed the project: services %v, destroyed %v", g.services, g.destroyed)
+	}
+}
+
 // TestCloudRunBackupDaysReachTheRecipe: storage.backupDays is what the
 // translation checks, so diff says a value Backup and DR cannot keep cannot
 // be applied, with the field's name, before anything is planned.
@@ -945,5 +1007,106 @@ func TestCloudRunASecretChangeAloneMakesANewRevision(t *testing.T) {
 	}
 	if strings.Contains(g.applied, `version = "latest"`) {
 		t.Error("a service or job reads the latest version, which a running revision never reads again")
+	}
+}
+
+// notesWithADiskPart is the example chart with one more part, "disk": a
+// Deployment that says strategy: Recreate and keeps its files on a volume,
+// which Cloud Run and Container Apps refuse.
+func notesWithADiskPart(t *testing.T) string {
+	t.Helper()
+	dir := notesChart(t)
+	write := func(name string, change func(string) string) {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		b, _ := os.ReadFile(path)
+		out := change(string(b))
+		if out == string(b) {
+			t.Fatalf("%s of the example chart is no longer what this test expects", name)
+		}
+		if err := os.WriteFile(path, []byte(out), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("values.yaml", func(s string) string { return s + "\ndisk:\n  enabled: false\n" })
+	write("stack.yaml", func(s string) string {
+		return strings.Replace(s, "\nparts:\n", "\nparts:\n  disk:\n    description: Keeps files on a disk.\n    values:\n      disk.enabled: true\n", 1)
+	})
+	write("templates/disk.yaml", func(string) string {
+		return `{{- if .Values.disk.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "notes.name" . }}-disk
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 1Gi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "notes.name" . }}-disk
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/component: disk}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/component: disk}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: disk
+          image: {{ include "notes.image" . | quote }}
+          args: [disk]
+          readinessProbe:
+            httpGet: {path: /ready, port: 8082}
+          volumeMounts:
+            - {name: files, mountPath: /files}
+      volumes:
+        - name: files
+          persistentVolumeClaim: {claimName: {{ include "notes.name" . }}-disk}
+{{- end }}
+`
+	})
+	return dir
+}
+
+// A part Cloud Run cannot run keeps from it the stacks that turn the part
+// on, and no other: a stack is judged with its own profile and parts, not
+// with every part its chart has.
+func TestCloudRunJudgesAStackByItsOwnParts(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	newFakeCluster(t)
+	g := newFakeGoogle(t)
+	t.Setenv("NOTES_DATABASE_URL", "mysql://notes:hunter2-secret@db.acme.internal:3306/notes")
+	chartDir := notesWithADiskPart(t)
+
+	// Without the part the stack is planned and deployed.
+	file := setup(t, cloudRunFile(chartDir))
+	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out, "+ stack/notes") || !strings.Contains(out, "runs on: cloud-run (runsOn)") {
+		t.Fatalf("the stack without the part is not planned on Cloud Run:\n%s", out)
+	}
+	mustCLI(t, "apply", "-f", file)
+
+	// With it the stack is refused, by the part's reason.
+	steps := len(g.steps)
+	withPart := setup(t, cloudRunFile(chartDir)+"    parts: [disk]\n")
+	out, _, err := runCLI(t, "", "apply", "-f", withPart)
+	for _, want := range []string{
+		"with this stack's profile and parts, cannot run on Google Cloud Run (runsOn), so this stack cannot run there:",
+		"- Deployment check-disk: says strategy: Recreate and mounts PersistentVolumeClaim check-disk, so its pods must stop before the new ones start; Cloud Run starts the new revision while the old one runs, and both would write the volume",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the refusal lacks %q:\n%s", want, out)
+		}
+	}
+	if err == nil || len(g.steps) != steps {
+		t.Errorf("a stack with the part was applied: %v, %v", err, g.steps[steps:])
 	}
 }

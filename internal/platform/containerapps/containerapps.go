@@ -894,6 +894,11 @@ func (st *stack) writeApp(w *hcl, r *Recipe, d *deployment) {
 	if raised {
 		st.notes = append(st.notes, fmt.Sprintf("%s: its HorizontalPodAutoscaler allows 0 replicas, and on Container Apps a CPU scale rule keeps at least 1", d.o))
 	}
+	if wl.Recreate {
+		// With the volume it is refused by the fit; without one the
+		// overlap is said.
+		st.notes = append(st.notes, fmt.Sprintf("%s: it says strategy: Recreate, and on Container Apps the old and the new revision run together while an update moves the traffic", d.o))
+	}
 	var rules []obj
 	if a := wl.Autoscale; a != nil {
 		rules = append(rules, obj{{"name", "cpu"}, {"custom", obj{
@@ -1037,7 +1042,7 @@ func (st *stack) containers(o *chart.PortableObject, initial bool) (out []obj, s
 		for _, m := range c.Mounts {
 			switch {
 			case st.volume != nil && m.Source == "PersistentVolumeClaim "+st.volume.Name:
-				mounts = append(mounts, obj{{"volumeName", "files"}, {"mountPath", m.Path}})
+				mounts = append(mounts, withSubPath(obj{{"volumeName", "files"}, {"mountPath", m.Path}}, m))
 				volumes = mergeVolumes(volumes, []obj{{{"name", "files"}, {"storageType", "AzureFile"}, {"storageName", fit("files-"+st.s.Stack, appNameLimit)}}})
 			case m.Source == "emptyDir":
 				// The pod's own name for the volume: an init container and
@@ -1051,7 +1056,7 @@ func (st *stack) containers(o *chart.PortableObject, initial bool) (out []obj, s
 						name = fmt.Sprintf("init-scratch-%d", scratch)
 					}
 				}
-				mounts = append(mounts, obj{{"volumeName", name}, {"mountPath", m.Path}})
+				mounts = append(mounts, withSubPath(obj{{"volumeName", name}, {"mountPath", m.Path}}, m))
 				volumes = mergeVolumes(volumes, []obj{{{"name", name}, {"storageType", "EmptyDir"}}})
 			case strings.HasPrefix(m.Source, "Secret "):
 				volume, mount, used, ok := st.secretVolume(o, c, m)
@@ -1723,6 +1728,15 @@ func (st *stack) secretVolume(o *chart.PortableObject, c chart.PortableContainer
 		mount = mount.with("subPath", sub)
 	}
 	return volume, mount, used, true
+}
+
+// withSubPath mounts one file or folder of a volume, when the chart asks
+// for one (subPath): the rest of the volume stays out of the container.
+func withSubPath(mount obj, m chart.PortableMount) obj {
+	if m.SubPath == "" {
+		return mount
+	}
+	return mount.with("subPath", m.SubPath)
 }
 
 func mergeVolumes(a, b []obj) []obj {

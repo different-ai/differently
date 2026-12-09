@@ -941,3 +941,54 @@ func TestECSHealthRollbackAndRemove(t *testing.T) {
 	keys := sortedKeysOf(f.serving)
 	sort.Strings(keys)
 }
+
+// recreateNotes is the example chart with its web Deployment's strategy
+// set to Recreate.
+func recreateNotes(t *testing.T) string {
+	t.Helper()
+	dir := notesChart(t)
+	path := filepath.Join(dir, "templates", "web.yaml")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := strings.Replace(string(b), "spec:\n  replicas: {{ .Values.replicas }}\n", "spec:\n  strategy: {type: Recreate}\n  replicas: {{ .Values.replicas }}\n", 1)
+	if out == string(b) {
+		t.Fatal("the example chart's web Deployment no longer starts as this test expects")
+	}
+	if err := os.WriteFile(path, []byte(out), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// strategy: Recreate is kept on ECS: the service's tasks stop before the
+// new ones start. A first install has nothing to stop; every change after
+// it says the downtime and waits for a person to accept it.
+func TestECSARecreateDeploymentIsDowntime(t *testing.T) {
+	f := ecsSetup(t)
+	chartDir := recreateNotes(t)
+	file := setup(t, ecsNotesFile(chartDir, ""))
+	if out := mustCLI(t, "diff", "-f", file); strings.Contains(out, "downtime:") {
+		t.Fatalf("a first install says downtime:\n%s", out)
+	}
+	mustCLI(t, "apply", "-f", file)
+	main := strings.Join(strings.Fields(f.main[ecs.StateKey("notes")]), " ")
+	if n := strings.Count(main, "deployment_minimum_healthy_percent = 0 deployment_maximum_percent = 100"); n != 1 {
+		t.Errorf("%d services stop their tasks first, want the web Deployment's alone:\n%s", n, f.main[ecs.StateKey("notes")])
+	}
+
+	setChartVersion(t, chartDir, "1.5.0")
+	want := "    downtime: Deployment notes-web says strategy: Recreate: when this change rolls it, its tasks stop before the new ones start, so it does not answer in between\n"
+	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out, want) {
+		t.Errorf("the update's diff lacks %q:\n%s", want, out)
+	}
+	events := len(f.events)
+	if _, _, err := runCLI(t, "", "apply", "-f", file); err == nil || !strings.Contains(err.Error(), "needs downtime") || len(f.events) != events {
+		t.Errorf("an update with downtime was applied unaccepted: %v, %v", err, f.events[events:])
+	}
+	mustCLI(t, "apply", "-f", file, "--accept-downtime")
+	if got := f.events[len(f.events)-1]; got != "record deployed 1.5.0" {
+		t.Errorf("accepted, and the rollout ended with %q", got)
+	}
+}

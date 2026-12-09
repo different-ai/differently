@@ -44,6 +44,9 @@ type workload struct {
 	Schedule, TimeZone string
 	// Suspended says a CronJob is suspended: its schedule starts nothing.
 	Suspended bool
+	// Recreate says a Deployment's strategy is Recreate: its pods stop
+	// before the new ones start.
+	Recreate bool
 	// Identity is the pod's serviceAccountName.
 	Identity string
 	// PodVolumes are every volume of the pod, in order.
@@ -113,6 +116,9 @@ type container struct {
 	Mounts                []mount
 	// Privileged says the container asks for the node's privileges.
 	Privileged bool
+	// Sidecar says an init container keeps running beside the others
+	// (restartPolicy: Always) instead of running to its end before them.
+	Sidecar bool
 }
 
 // envVar is one variable of a container. Exactly one of its sources is set,
@@ -253,6 +259,7 @@ func (w *workload) readPod(o object, spec map[string]any) {
 		if n, ok := asInt(top["replicas"]); ok {
 			w.Replicas = &n
 		}
+		w.Recreate = o.Kind == "Deployment" && asString(asMap(top["strategy"])["type"]) == "Recreate"
 	case "CronJob":
 		w.Schedule = asString(top["schedule"])
 		w.TimeZone = asString(top["timeZone"])
@@ -353,7 +360,8 @@ func itemKeys(secret map[string]any) []string {
 }
 
 func readContainer(c map[string]any) container {
-	out := container{Name: asString(c["name"]), Image: asString(c["image"]), Ready: c["readinessProbe"] != nil, Plain: map[string]string{}}
+	out := container{Name: asString(c["name"]), Image: asString(c["image"]), Ready: c["readinessProbe"] != nil, Plain: map[string]string{},
+		Sidecar: asString(c["restartPolicy"]) == "Always"}
 	for _, e := range asList(c["envFrom"]) {
 		if name := asString(asMap(asMap(e)["secretRef"])["name"]); name != "" {
 			out.EnvFrom = append(out.EnvFrom, name)

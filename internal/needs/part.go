@@ -36,8 +36,6 @@ type PartOptions struct {
 	// Targets limits the plan to these resource addresses and what they
 	// depend on; nil for all of it.
 	Targets []string
-	// Destroy plans removing everything the state holds.
-	Destroy bool
 }
 
 var partNameRE = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
@@ -167,9 +165,6 @@ func (e *Engine) PlanPart(ctx context.Context, req Request, p Part, opts PartOpt
 	var extra []string
 	for _, t := range opts.Targets {
 		extra = append(extra, "-target="+t)
-	}
-	if opts.Destroy {
-		extra = append(extra, "-destroy")
 	}
 	return e.planDir(ctx, req, tool, dir, opts.PlanOptions, Resolution{}, extra...)
 }

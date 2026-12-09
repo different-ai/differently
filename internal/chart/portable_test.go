@@ -669,3 +669,134 @@ spec:
 		t.Errorf("the suspended CronJob: %+v", p.Objects[0].Workload)
 	}
 }
+
+func reasonsOn(p *Portable, n platform.Name) string { return strings.Join(p.Fit(n).Reasons, "\n") }
+
+// strategy: Recreate says the old pods stop before the new ones start. ECS
+// keeps that as a setting. Cloud Run and Container Apps start the new
+// revision while the old one runs, so a Recreate Deployment that mounts a
+// claim is refused there, and one without a claim is a note of theirs.
+func TestRecreateIsKeptOrRefused(t *testing.T) {
+	deployment := func(strategy string, claim bool) string {
+		volumes := ""
+		if claim {
+			volumes = "      volumes: [{name: d, persistentVolumeClaim: {claimName: data}}]\n"
+		}
+		return "---\nkind: PersistentVolumeClaim\nmetadata: {name: data}\nspec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 5Gi}}}\n" +
+			"---\nkind: Deployment\nmetadata: {name: web}\nspec:\n  strategy: {type: " + strategy + "}\n  selector: {matchLabels: {app: w}}\n  template:\n    metadata: {labels: {app: w}}\n    spec:\n" +
+			volumes + "      containers: [{name: x, image: \"x:1.0\"}]\n"
+	}
+	of := func(manifest string) (*Portable, *PortableWorkload) {
+		p, err := PortableOf([]byte(manifest), "check")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range p.Objects {
+			if o.Workload != nil {
+				return p, o.Workload
+			}
+		}
+		t.Fatal("no workload")
+		return nil, nil
+	}
+	p, w := of(deployment("Recreate", true))
+	if !w.Recreate {
+		t.Error("strategy: Recreate is not read")
+	}
+	if !p.Fit(platform.ECS).Runs {
+		t.Errorf("ECS refuses it: %s", reasonsOn(p, platform.ECS))
+	}
+	for n, title := range map[platform.Name]string{platform.CloudRun: "Cloud Run", platform.ContainerApps: "Container Apps"} {
+		want := "Deployment web: says strategy: Recreate and mounts PersistentVolumeClaim data, so its pods must stop before the new ones start; " + title + " starts the new revision while the old one runs, and both would write the volume"
+		if got := reasonsOn(p, n); got != want {
+			t.Errorf("%s:\n got %s\nwant %s", n, got, want)
+		}
+	}
+	p, w = of(deployment("Recreate", false))
+	if !w.Recreate {
+		t.Error("strategy: Recreate is not read without a claim")
+	}
+	for _, n := range containerPlatforms() {
+		if !p.Fit(n).Runs {
+			t.Errorf("%s refuses a Recreate Deployment with no claim: %s", n, reasonsOn(p, n))
+		}
+	}
+	if p, w = of(deployment("RollingUpdate", true)); w.Recreate || !p.Fit(platform.CloudRun).Runs || !p.Fit(platform.ContainerApps).Runs {
+		t.Errorf("a rolling update with a claim: recreate %v, %s %s", w.Recreate, reasonsOn(p, platform.CloudRun), reasonsOn(p, platform.ContainerApps))
+	}
+}
+
+// One folder of a volume at a path (subPath) is something Container Apps
+// mounts. ECS and Cloud Run mount a volume whole, which would put the
+// container at another place in the volume, so they refuse.
+func TestASubPathOfAVolumeIsKeptOrRefused(t *testing.T) {
+	p, err := PortableOf([]byte(`kind: PersistentVolumeClaim
+metadata: {name: data}
+spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 5Gi}}}
+---
+kind: Deployment
+metadata: {name: web}
+spec:
+  selector: {matchLabels: {app: w}}
+  template:
+    metadata: {labels: {app: w}}
+    spec:
+      volumes:
+        - {name: d, persistentVolumeClaim: {claimName: data}}
+        - {name: tmp, emptyDir: {}}
+      containers:
+        - name: x
+          image: "x:1.0"
+          volumeMounts:
+            - {name: d, mountPath: /var/lib/app, subPath: app}
+            - {name: tmp, mountPath: /tmp}
+`), "check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for n, title := range map[platform.Name]string{platform.ECS: "ECS", platform.CloudRun: "Cloud Run"} {
+		want := "Deployment web: container x mounts app of volume d alone at /var/lib/app (subPath), and " + title + " mounts a volume whole: mount the volume, and read app in it"
+		if got := reasonsOn(p, n); got != want {
+			t.Errorf("%s:\n got %s\nwant %s", n, got, want)
+		}
+	}
+	if !p.Fit(platform.ContainerApps).Runs {
+		t.Errorf("Container Apps refuses a subPath: %s", reasonsOn(p, platform.ContainerApps))
+	}
+	var sub string
+	for _, o := range p.Objects {
+		if o.Workload != nil {
+			sub = o.Workload.Containers[0].Mounts[0].SubPath
+		}
+	}
+	if sub != "app" {
+		t.Errorf("the mount's subPath is %q in the portable form, want app", sub)
+	}
+}
+
+// A native sidecar is an init container that keeps running (restartPolicy:
+// Always). A container service runs an init container to its end before it
+// starts the others, so the pod would never start: refused on all three.
+func TestANativeSidecarIsRefused(t *testing.T) {
+	p, err := PortableOf([]byte(`kind: Deployment
+metadata: {name: web}
+spec:
+  selector: {matchLabels: {app: w}}
+  template:
+    metadata: {labels: {app: w}}
+    spec:
+      initContainers:
+        - {name: proxy, image: "p:1.0", restartPolicy: Always}
+      containers:
+        - {name: x, image: "x:1.0"}
+`), "check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "Deployment web: init container proxy keeps running beside the others (restartPolicy: Always), and a container service runs an init container to its end before it starts them: make it one of the pod's containers"
+	for _, n := range containerPlatforms() {
+		if got := reasonsOn(p, n); got != want {
+			t.Errorf("%s:\n got %s\nwant %s", n, got, want)
+		}
+	}
+}

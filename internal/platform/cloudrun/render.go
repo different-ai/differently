@@ -18,9 +18,10 @@ const (
 	registryResource     = "google_secret_manager_secret.registry"
 	registryAccess       = "google_secret_manager_secret_iam_member.registry"
 	serviceType          = "google_cloud_run_v2_service"
-	// VaultResource keeps the Filestore shares' backups. Removing the stack
-	// leaves it, and the backups in it, until they expire.
+	// VaultResource keeps the Filestore shares' backups, which planResource
+	// takes. Removing the stack leaves both, with the shares.
 	VaultResource = "google_backup_dr_backup_vault.files"
+	planResource  = "google_backup_dr_backup_plan.files"
 )
 
 // Annotations every revision and execution carries: what is deployed.
@@ -98,27 +99,61 @@ func prelude(w *hcl, s Settings) {
 	w.close()
 }
 
+// dataTypes are the resources that hold a stack's data or back it up: the
+// secrets, the volumes (a Filestore share or a bucket) and the backups with
+// their vault. Removing the stack leaves every one of them in the project.
+var dataTypes = []string{
+	"google_secret_manager_secret",
+	"google_filestore_instance",
+	"google_storage_bucket",
+	"google_backup_dr_backup_vault",
+	"google_backup_dr_backup_plan",
+	"google_backup_dr_backup_plan_association",
+}
+
+// HoldsData reports whether a resource of this type holds a stack's data
+// or backs it up, so that a removal leaves it.
+func HoldsData(resourceType string) bool { return slices.Contains(dataTypes, resourceType) }
+
 // Empty is what remove applies: the stack's configuration with nothing in
-// it, so the tool destroys what the stack made. The secrets and the backup
-// vault leave the state and stay in the project: the secrets hold what a
-// new installation of the stack needs to read the same data, as a stack's
-// Secrets stay on a cluster, and the vault holds the backups until they
-// expire. A removed block for what the state does not hold changes
-// nothing.
-func Empty(s Settings) []byte {
+// it, so the tool destroys what the stack made, all but its data. The
+// secrets, the volumes and their backups leave the state and stay in the
+// project: the secrets hold what a new installation of the stack needs to
+// read the same data, as a stack's Secrets stay on a cluster, and a volume
+// is the data. A volume's resource is named after its claim, so kept names
+// the ones the state holds (TYPE.NAME, as a plan of Empty with none finds
+// them); the secrets, the backup plan and the vault have one name each. A
+// removed block for what the state does not hold changes nothing.
+func Empty(s Settings, kept []string) []byte {
 	w := &hcl{}
 	w.raw(header)
 	w.raw(fmt.Sprintf("#\n# Stack %s of installation %s, removed from Google Cloud Run, target %s.\n\n", s.Stack, s.Installation, s.Target))
 	prelude(w, s)
-	for _, kept := range []struct{ address, why string }{
+	type keep struct{ address, why string }
+	keeps := []keep{
 		{secretResource, "The secrets stay: a new installation of the stack reads the same data with them."},
 		{registryResource, "So does the registry's password."},
 		{VaultResource, "The backups stay until they expire; the vault is left, not destroyed."},
-	} {
+		{planResource, "So is the plan that takes them, for as long as a share is left to back up."},
+	}
+	static := len(keeps)
+	kept = slices.Clone(kept)
+	sort.Strings(kept)
+	for _, address := range slices.Compact(kept) {
+		if !slices.ContainsFunc(keeps, func(k keep) bool { return k.address == address }) {
+			keeps = append(keeps, keep{address: address})
+		}
+	}
+	for i, k := range keeps {
 		w.blank()
-		w.comment(kept.why)
+		if i == static {
+			w.comment("The stack's volumes and what backs them up: they hold its data, and stay.")
+		}
+		if k.why != "" {
+			w.comment(k.why)
+		}
 		w.open("removed")
-		w.attr("from", expr(kept.address))
+		w.attr("from", expr(k.address))
 		w.blank()
 		w.open("lifecycle")
 		w.attr("destroy", false)
@@ -293,7 +328,7 @@ func (t *translation) renderVolumes(w *hcl) {
 	}
 	id := stackName(t.s.Stack, "files", resourceNameLimit)
 	w.blank()
-	w.comment(fmt.Sprintf("Daily backups of every Filestore share, kept %d days (storage.backupDays), in\na backup vault of the stack's own. Removing the stack leaves the vault and its\nbackups until they expire.", days))
+	w.comment(fmt.Sprintf("Daily backups of every Filestore share, kept %d days (storage.backupDays), in\na backup vault of the stack's own. Removing the stack leaves the shares and\ntheir backups.", days))
 	w.open(fmt.Sprintf("resource %q %q", "google_backup_dr_backup_vault", "files"))
 	w.attr("location", t.s.Region)
 	w.attr("backup_vault_id", id)
@@ -321,7 +356,7 @@ func (t *translation) renderVolumes(w *hcl) {
 	w.close()
 	w.close()
 	w.close()
-	t.r.ResourceTargets = append(t.r.ResourceTargets, VaultResource, "google_backup_dr_backup_plan.files")
+	t.r.ResourceTargets = append(t.r.ResourceTargets, VaultResource, planResource)
 	for _, v := range shares {
 		name := tfName(v.Name)
 		w.blank()

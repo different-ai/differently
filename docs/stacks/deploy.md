@@ -168,8 +168,11 @@ The reasons:
   deployment, not an update in place.
 - **A platform's own rollout** that cannot keep the old version serving
   until the new one is ready, or a service that starts scaling to zero.
-  Each platform reports these from its own plan; the cluster reports none,
-  because Helm keeps the old pods until the new ones are ready.
+  Each platform reports these from its own plan. On ECS a Deployment whose
+  `strategy` is `Recreate` is one: its tasks stop before the new ones
+  start. The cluster reports none: Helm keeps the old pods until the new
+  ones are ready, and a `Recreate` Deployment there stops its pods as the
+  chart asks, which `diff` does not report.
 
 `apply` makes such a change only when a person accepts it. At a terminal
 it shows the plan and asks. With no terminal, as in CI, it refuses and

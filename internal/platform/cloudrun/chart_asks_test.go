@@ -86,3 +86,16 @@ spec:
 	refused(t, chart+paths("ImplementationSpecific"),
 		"Ingress app routes web.example.com/hook to Service api, and its pathType, ImplementationSpecific, is read by each Ingress controller its own way; say Prefix or Exact")
 }
+
+// strategy: Recreate with no volume runs, and the note says what Cloud Run
+// does instead: the two revisions overlap. A rolling Deployment says nothing.
+func TestRecreateWithoutAVolumeIsANote(t *testing.T) {
+	recreate := strings.Replace(deployment("web", "", ""), "  replicas: 1\n", "  replicas: 1\n  strategy: {type: Recreate}\n", 1)
+	want := "Deployment web: it says strategy: Recreate, and on Cloud Run the old and the new revision run together while an update moves the traffic"
+	if notes := strings.Join(translate(t, recreate).Notes, "\n"); !strings.Contains(notes, want) {
+		t.Errorf("notes %q lack %q", notes, want)
+	}
+	if notes := strings.Join(translate(t, deployment("web", "", "")).Notes, "\n"); strings.Contains(notes, "Recreate") {
+		t.Errorf("a rolling Deployment has a note about Recreate: %s", notes)
+	}
+}

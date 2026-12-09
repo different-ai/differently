@@ -87,6 +87,17 @@ type Options struct {
 	// Description is the description file; empty means stack.yaml in Dir.
 	Description string
 	Render      Renderer
+	// Stack, when set, is the profile and the parts one stack deploys the
+	// chart with. The chart is then also rendered with exactly those, and
+	// Report.StackFit says where that render can run: a part only a
+	// cluster can run keeps there the stacks that turn it on, and no other.
+	Stack *Selection
+}
+
+// Selection is the profile and the parts a stack turns on.
+type Selection struct {
+	Profile string
+	Parts   []string
 }
 
 // The contract's six items, in the order the docs give them.
@@ -124,6 +135,20 @@ type Report struct {
 	Platforms []PlatformFit `json:"platforms"`
 	// Portable is each render in portable form, by its label in Renders.
 	Portable map[string]*Portable `json:"-"`
+	// StackRender is the label of the render made with Options.Stack's
+	// profile and parts, "" when the check was not made for a stack or
+	// the description has no such profile or part.
+	StackRender string `json:"-"`
+}
+
+// StackFit is where the stack the check was made for can run: the fit of
+// the one render with its profile and parts. A check made for no stack
+// answers for the chart, over every render.
+func (r *Report) StackFit(n platform.Name) PlatformFit {
+	if p := r.Portable[r.StackRender]; r.StackRender != "" && p != nil {
+		return p.Fit(n)
+	}
+	return r.Fit(n)
 }
 
 // Fit is the chart's fit on one platform over every render.
@@ -212,6 +237,9 @@ func Check(ctx context.Context, o Options) (*Report, error) {
 	r.Renders = k.rendered
 	c.total = len(k.rendered)
 	r.Platforms, r.Portable = k.platformFits(), k.forms
+	if slices.Contains(k.rendered, k.stackRender) {
+		r.StackRender = k.stackRender
+	}
 	for n := 1; n < len(titles); n++ {
 		it := Item{Number: n, Title: titles[n], Problems: c.texts(c.problems[n]), Notes: c.texts(c.notes[n])}
 		switch {
@@ -298,6 +326,9 @@ type checker struct {
 	forms      map[string]*Portable
 	fitReasons map[platform.Name]*findings
 	fitNotes   map[platform.Name]*findings
+	// stackRender is the label of the render with Options.Stack's profile
+	// and parts, "" when there is none.
+	stackRender string
 }
 
 // findings are what several renders found, each said once.
@@ -404,6 +435,46 @@ func (k *checker) withoutDescription() {
 	k.summaries()
 }
 
+// selected is a stack's profile and parts as the description has them:
+// the parts with what each requires, by name. ok is false when there is no
+// stack or the description has no such profile or part, which Plan reports.
+func (d *Description) selected(on *Selection) (Selection, bool) {
+	if on == nil {
+		return Selection{}, false
+	}
+	profile := on.Profile
+	if len(d.Profiles) == 0 {
+		// The chart has none: its default values are every profile's.
+		profile = ""
+	} else if _, known := d.Profiles[profile]; !known {
+		return Selection{}, false
+	}
+	seen := map[string]bool{}
+	var turnOn func(part string) bool
+	turnOn = func(part string) bool {
+		if seen[part] {
+			return true
+		}
+		def, known := d.Parts[part]
+		if !known {
+			return false
+		}
+		seen[part] = true
+		for _, r := range def.Requires {
+			if !turnOn(r) {
+				return false
+			}
+		}
+		return true
+	}
+	for _, part := range on.Parts {
+		if !turnOn(part) {
+			return Selection{}, false
+		}
+	}
+	return Selection{Profile: profile, Parts: sortedKeys(seen)}, true
+}
+
 func (k *checker) uncheckedRenders() {
 	for _, n := range []int{1, 2, 3, 4, 5} {
 		if k.c.unchecked[n] == "" {
@@ -432,6 +503,21 @@ func (k *checker) withDescription() {
 		plans = append(plans, plan{label, p, nil})
 		if len(parts) > 0 {
 			plans = append(plans, plan{label + " and parts " + strings.Join(parts, ", "), p, parts})
+		}
+	}
+	// The stack's own profile and parts, when the check is made for one:
+	// one of the renders above, or one more.
+	if on, ok := d.selected(k.o.Stack); ok {
+		label := "default values"
+		if on.Profile != "" {
+			label = "profile " + on.Profile
+		}
+		if len(on.Parts) > 0 {
+			label += " and parts " + strings.Join(on.Parts, ", ")
+		}
+		k.stackRender = label
+		if !slices.ContainsFunc(plans, func(p plan) bool { return p.label == label }) {
+			plans = append(plans, plan{label, on.Profile, on.Parts})
 		}
 	}
 

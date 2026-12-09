@@ -135,6 +135,10 @@ type PortableWorkload struct {
 	// Suspended says a CronJob is suspended (suspend: true): it keeps its
 	// place and its schedule starts nothing, on every platform.
 	Suspended bool `json:"suspended,omitempty"`
+	// Recreate says a Deployment's strategy is Recreate: its pods stop
+	// before the new ones start, so the old and the new never run
+	// together. A platform keeps that, as downtime, or says it cannot.
+	Recreate bool `json:"recreate,omitempty"`
 	// Identity is the service account the pod runs as, "" for the
 	// namespace's default one.
 	Identity string `json:"identity,omitempty"`
@@ -758,7 +762,7 @@ func (b *builder) claimUsers(claim string) []string {
 }
 
 func (b *builder) workload(w *workload) *PortableWorkload {
-	pw := &PortableWorkload{Replicas: w.Replicas, Autoscale: b.scales[w.String()], Hook: w.Hook, Schedule: w.Schedule, TimeZone: w.TimeZone, Suspended: w.Suspended, Identity: w.Identity, PullSecrets: w.PullSecrets,
+	pw := &PortableWorkload{Replicas: w.Replicas, Autoscale: b.scales[w.String()], Hook: w.Hook, Schedule: w.Schedule, TimeZone: w.TimeZone, Suspended: w.Suspended, Recreate: w.Recreate, Identity: w.Identity, PullSecrets: w.PullSecrets,
 		AzureWorkloadIdentity: w.Labels[AzureWorkloadIdentityLabel] == "true"}
 	sources := map[string]string{}
 	items := map[string][]volumeItem{}
@@ -881,6 +885,40 @@ func (b *builder) workloadFit(w *workload) map[platform.Name]Fit {
 		}
 	}
 	b.secretFilesFit(w, refuse)
+	kinds := map[string]podVolume{}
+	for _, v := range w.PodVolumes {
+		kinds[v.Name] = v
+	}
+	for _, c := range w.all() {
+		for _, m := range c.Mounts {
+			// One folder of a claim or an emptyDir: Container Apps mounts
+			// it; ECS and Cloud Run mount a volume whole, and the whole
+			// volume at the path is not what the chart asks.
+			if v := kinds[m.Volume]; m.SubPath != "" && (v.Kind == "persistentVolumeClaim" || v.Kind == "emptyDir") {
+				why := fmt.Sprintf("container %s mounts %s of volume %s alone at %s (subPath), and %%s mounts a volume whole: mount the volume, and read %s in it", c.Name, m.SubPath, m.Volume, m.Path, m.SubPath)
+				refuse(fmt.Sprintf(why, "ECS"), platform.ECS)
+				refuse(fmt.Sprintf(why, "Cloud Run"), platform.CloudRun)
+			}
+		}
+	}
+	for _, c := range w.Init {
+		if c.Sidecar {
+			refuse(fmt.Sprintf("init container %s keeps running beside the others (restartPolicy: Always), and a container service runs an init container to its end before it starts them: make it one of the pod's containers", c.Name))
+		}
+	}
+	if w.Recreate {
+		// Stopping the old before the new is a setting on ECS. Cloud Run
+		// and Container Apps start the new revision while the old one
+		// runs, which a claim written by one pod at a time cannot take.
+		for _, v := range w.PodVolumes {
+			if v.Kind == "persistentVolumeClaim" {
+				why := fmt.Sprintf("says strategy: Recreate and mounts PersistentVolumeClaim %s, so its pods must stop before the new ones start; %%s starts the new revision while the old one runs, and both would write the volume", v.Ref)
+				refuse(fmt.Sprintf(why, "Cloud Run"), platform.CloudRun)
+				refuse(fmt.Sprintf(why, "Container Apps"), platform.ContainerApps)
+				break
+			}
+		}
+	}
 	if len(w.Init) > 0 {
 		var names []string
 		for _, c := range w.Init {
