@@ -183,12 +183,15 @@ type caRecord struct {
 	// says its migration can be undone.
 	Reversible bool              `json:"reversible,omitempty"`
 	Values     map[string]string `json:"values,omitempty"`
-	// Made are the keys Differently generated in each Secret; Notes what a
-	// cluster keeps in a Secret's annotations.
-	Made  map[string][]string `json:"made,omitempty"`
-	Notes map[string]string   `json:"notes,omitempty"`
-	Vault string              `json:"vault"`
-	Apps  map[string]caApp    `json:"apps,omitempty"`
+	// Made are the keys Differently generated in each Secret, and Written
+	// those it wrote from the description (writtenAnnotation): a Secret
+	// it names, even with no key, has the record kept. Notes are what a
+	// cluster keeps in a Secret's other annotations.
+	Made    map[string][]string `json:"made,omitempty"`
+	Written map[string][]string `json:"written,omitempty"`
+	Notes   map[string]string   `json:"notes,omitempty"`
+	Vault   string              `json:"vault"`
+	Apps    map[string]caApp    `json:"apps,omitempty"`
 	// Storage is the volume's mount on the environment, "" for none, and
 	// BackupDays how many days its daily backups are kept as applied: the
 	// file's storage.backupDays is no chart value, and diff compares it
@@ -319,7 +322,9 @@ func (c *caStack) vaultSecrets(ctx context.Context) (map[string]bool, error) {
 }
 
 // secret reads one of the stack's Secrets from Key Vault: each key's value,
-// in memory only, and the record of the keys generated in it.
+// in memory only, and the records of the keys generated and written in
+// it. It reads the keys the description reads and those the records name,
+// which may be stale.
 func (c *caStack) secret(ctx context.Context, name string) (map[string][]byte, map[string]string, error) {
 	if c.rec == nil {
 		return nil, nil, nil
@@ -341,8 +346,11 @@ func (c *caStack) secret(ctx context.Context, name string) (map[string][]byte, m
 			keys = append(keys, caGatewayKey)
 		}
 	}
+	keys = append(keys, c.rec.Written[name]...)
+	keys = append(keys, c.rec.Made[name]...)
+	slices.Sort(keys)
 	var data map[string][]byte
-	for _, key := range keys {
+	for _, key := range slices.Compact(keys) {
 		kv := containerapps.SecretName(name, key)
 		if !have[kv] {
 			continue
@@ -362,6 +370,9 @@ func (c *caStack) secret(ctx context.Context, name string) (map[string][]byte, m
 	notes := map[string]string{}
 	if made := c.rec.Made[name]; len(made) > 0 {
 		notes[madeAnnotation] = strings.Join(made, ",")
+	}
+	if written, ok := c.rec.Written[name]; ok {
+		notes[writtenAnnotation] = strings.Join(written, ",")
 	}
 	if i := slices.IndexFunc(c.w.dep.AllSecrets(), func(s chart.SecretUse) bool { return s.Name == name }); i == 0 {
 		for k, v := range c.rec.Notes {
@@ -1023,7 +1034,7 @@ func (p containerAppsPlatform) Apply(ctx context.Context, w *stackWork) error {
 		connections[need] = c
 	}
 	next := &caRecord{Status: "deployed", Version: w.chartVersion, Attempt: w.chartVersion, Chart: w.chartName, Vault: recipe.Vault,
-		Made: map[string][]string{}, Notes: map[string]string{}, Apps: map[string]caApp{}, Environment: f.envID}
+		Made: map[string][]string{}, Written: map[string][]string{}, Notes: map[string]string{}, Apps: map[string]caApp{}, Environment: f.envID}
 	if strings.HasPrefix(w.stack.Release, "oci://") {
 		next.Source = w.stack.Release
 	}
@@ -1035,6 +1046,9 @@ func (p containerAppsPlatform) Apply(ctx context.Context, w *stackWork) error {
 		}
 	}
 	var changed []string
+	// stale are the Secrets whose keys the description no longer reads:
+	// they go once the apps run without them.
+	var stale []stackSecret
 	for i, secret := range dep.AllSecrets() {
 		have := now[secret.Name].data
 		if w.sandboxes != nil {
@@ -1049,6 +1063,11 @@ func (p containerAppsPlatform) Apply(ctx context.Context, w *stackWork) error {
 			return err
 		}
 		next.Made[secret.Name] = chart.Made(secret.Keys, data)
+		written, keys, _ := w.keysWritten(secret, data, have, now[secret.Name].notes, say)
+		next.Written[secret.Name] = append([]string{}, written...)
+		if len(keys) > 0 {
+			stale = append(stale, stackSecret{name: secret.Name, written: written, stale: keys})
+		}
 		if i == 0 && w.sandboxes != nil && len(keyIDs) > 0 {
 			b, err := json.Marshal(keyIDs)
 			if err != nil {
@@ -1107,8 +1126,60 @@ func (p containerAppsPlatform) Apply(ctx context.Context, w *stackWork) error {
 	if err := r.steps().run(ctx); err != nil {
 		return err
 	}
+	// The keys the description no longer reads go once the apps run
+	// without them, or, in an update, once they stayed healthy.
+	w.stale, w.staleAt = stale, caRolledOut(next)
+	if !w.holdStale {
+		if err := w.removeStaleKeys(ctx); err != nil {
+			return err
+		}
+	}
 	// A bucket's old access keys go once the apps run with the new one.
 	return w.needs.retireKeys(ctx, say)
+}
+
+// removeStaleFromContainerApps deletes the Key Vault secret of each stale
+// key that the record, read again, still names as written and not
+// generated, and records the keys that are left. The vault keeps a deleted
+// secret for its retention days, 7, and az keyvault secret recover brings
+// it back; setSecret recovers one a later version writes again.
+func (w *stackWork) removeStaleFromContainerApps(ctx context.Context) error {
+	f, err := caFoundOf(w.at)
+	if err != nil {
+		return err
+	}
+	rec, err := f.record(ctx)
+	if err != nil || rec == nil {
+		return err
+	}
+	if caRolledOut(rec) != w.staleAt {
+		sayChanged(w.stale)
+		return nil
+	}
+	removed := false
+	for _, s := range w.stale {
+		written, ok := rec.Written[s.name]
+		if !ok {
+			continue
+		}
+		gone := stillWritten(s.stale, map[string]string{writtenAnnotation: strings.Join(written, ","), madeAnnotation: strings.Join(rec.Made[s.name], ",")})
+		if len(gone) == 0 {
+			continue
+		}
+		sayTaking(s.name, gone)
+		for _, k := range gone {
+			name := containerapps.SecretName(s.name, k)
+			if _, err := f.az(ctx, "keyvault", "secret", "delete", "--vault-name", rec.Vault, "--name", name, "--output", "none"); err != nil && !caNotFound(err) {
+				return fmt.Errorf("az could not delete secret %s of key vault %s: %w", name, rec.Vault, err)
+			}
+		}
+		rec.Written[s.name] = without(written, gone)
+		removed = true
+	}
+	if !removed {
+		return nil
+	}
+	return f.writeRecord(ctx, rec)
 }
 
 // applyRecipe plans the stack's part, limited to targets when there are
@@ -1397,13 +1468,54 @@ func (f *caFound) setSecret(ctx context.Context, vault, name string, value []byt
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if _, err := f.az(ctx, "keyvault", "secret", "set", "--vault-name", vault, "--name", name, "--file", tmp.Name(), "--encoding", "utf-8", "--output", "none"); err != nil {
+	set := func() error {
+		_, err := f.az(ctx, "keyvault", "secret", "set", "--vault-name", vault, "--name", name, "--file", tmp.Name(), "--encoding", "utf-8", "--output", "none")
+		return err
+	}
+	err = set()
+	if err != nil && caDeletedButRecoverable(err) {
+		// A key an earlier apply took away, which this version reads
+		// again: its name is the deleted secret's until that is recovered
+		// or purged. Recovering it keeps its old versions; the value is
+		// set as a new one.
+		if _, rerr := f.az(ctx, "keyvault", "secret", "recover", "--vault-name", vault, "--name", name, "--output", "none"); rerr != nil {
+			return fmt.Errorf("az could not recover secret %s of key vault %s, deleted and still kept, to write it again: %w", name, vault, rerr)
+		}
+		// Key Vault may still refuse the name while the recovery
+		// finishes: tried again a few times, a little apart.
+		for try := 0; ; try++ {
+			if err = set(); err == nil || try == 5 || !strings.Contains(err.Error(), "Conflict") {
+				break
+			}
+			if serr := watchSleep(ctx, caEvery); serr != nil {
+				return serr
+			}
+		}
+	}
+	if err != nil {
 		if strings.Contains(err.Error(), "Forbidden") || strings.Contains(err.Error(), "does not have secrets set permission") {
 			return fmt.Errorf("az could not write secret %s to key vault %s: whoever applies needs %s: %w", name, vault, caWriterRight(f.target.ResourceGroup), err)
 		}
 		return fmt.Errorf("az could not write secret %s to key vault %s: %w", name, vault, err)
 	}
 	return nil
+}
+
+// caRolledOut is what the record says runs: the version, and each app's
+// revision, which another apply or a rollback changes.
+func caRolledOut(r *caRecord) string {
+	out := r.Status + " " + r.Version
+	for _, name := range sortedKeysOf(r.Apps) {
+		out += " " + name + "=" + r.Apps[name].Revision
+	}
+	return out
+}
+
+// caDeletedButRecoverable says Key Vault refused a name that a deleted
+// secret it still keeps holds.
+func caDeletedButRecoverable(err error) bool {
+	s := err.Error()
+	return strings.Contains(s, "ObjectIsDeletedButRecoverable") || strings.Contains(s, "deleted but recoverable state")
 }
 
 // mountShare gives the environment the file share's mount. Its body holds

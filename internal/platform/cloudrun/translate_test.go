@@ -456,6 +456,41 @@ stringData: {url: "mysql://root:hunter2-do-not-leak@db/app"}
 	}
 }
 
+// A key no container reads any more keeps its secret while Keep names it,
+// and no container is given it.
+func TestAKeptKeyKeepsItsSecret(t *testing.T) {
+	p := fromYAML(t, deployment("api", `          env: [{name: DB, valueFrom: {secretKeyRef: {name: db, key: url}}}]
+`, ""))
+	s := settings("app")
+	s.Keep = map[string][]string{"db": {"old_token"}}
+	r, err := Translate(p, pinned(t, p, s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, sec := range r.Secrets {
+		ids = append(ids, sec.ID)
+		// Only the key no container reads is kept, and nothing writes it.
+		if sec.Kept != (sec.Key == "old_token") {
+			t.Errorf("%s kept: %v", sec.ID, sec.Kept)
+		}
+	}
+	if !slices.Equal(ids, []string{"app-db-url", "app-db-old_token"}) {
+		t.Errorf("secrets %v", ids)
+	}
+	main := string(r.Main)
+	if !strings.Contains(main, `toset(["app-db-old_token", "app-db-url"])`) {
+		t.Errorf("the configuration does not keep the secret:\n%s", main)
+	}
+	if strings.Contains(main, `google_secret_manager_secret.key["app-db-old_token"].secret_id`) {
+		t.Error("a container is given a key it does not read")
+	}
+	s.Keep = nil
+	if r, err = Translate(p, pinned(t, p, s)); err != nil || strings.Contains(string(r.Main), "old_token") {
+		t.Errorf("without Keep the secret stays (%v)", err)
+	}
+}
+
 // Images on registries Cloud Run cannot pull from come through a remote
 // repository; the registry's password is a secret the repository reads.
 func TestImagesComeThroughARemoteRepository(t *testing.T) {

@@ -2,12 +2,19 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/different-ai/differently/internal/chart"
+	"github.com/different-ai/differently/internal/platform"
+	"github.com/different-ai/differently/internal/platform/cloudrun"
+	"github.com/different-ai/differently/internal/tfrun"
 )
 
 // withKeys is a file of the example chart with more keys in its Secret: in
@@ -236,5 +243,55 @@ func TestAnUpdateTakesStaleKeysOutOnceItStayedHealthy(t *testing.T) {
 	}
 	if got := f.notes["notes/notes"][writtenAnnotation]; got != "DATABASE_URL" {
 		t.Errorf("the record after the update: %q", got)
+	}
+}
+
+// shellWords are the arguments a POSIX shell makes of command, with no
+// command run: set -- puts them in "$@", and printf prints each.
+func shellWords(t *testing.T, command string) []string {
+	t.Helper()
+	out, err := exec.Command("/bin/sh", "-c", "set -- "+command+"\nprintf '%s\\000' \"$@\"").Output()
+	if err != nil {
+		t.Fatalf("sh could not read %q: %v", command, err)
+	}
+	return strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+}
+
+// The command a hint gives stays the arguments it names, whatever a name
+// holds: a quote cannot end the patch, nor a space split the context.
+func TestTheHintsCommandsAreQuotedForTheShell(t *testing.T) {
+	keys := []string{"it's", "SMTP_HOST"}
+	w := &stackWork{name: "notes", kube: "lab one", dep: &chart.Deployment{Namespace: "notes"}, at: stackPlace{Platform: platform.Cluster}}
+	hint := w.unreadHint("o'neil", keys)
+	command, ok := strings.CutPrefix(hint, "take them out with: ")
+	if !ok {
+		t.Fatalf("the hint: %s", hint)
+	}
+	patch, err := removalPatch(keys, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"kubectl", "--context", "lab one", "--namespace", "notes", "patch", "secret", "o'neil", "--type", "merge", "-p", patch}
+	if got := shellWords(t, command); !slices.Equal(got, want) {
+		t.Errorf("the shell reads\n%q\nwant\n%q", got, want)
+	}
+	var sent struct {
+		Data map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(want[len(want)-1]), &sent); err != nil || len(sent.Data) != 2 {
+		t.Errorf("the patch %s (%v)", want[len(want)-1], err)
+	}
+
+	w.at = stackPlace{Platform: platform.CloudRun, Cloud: &cloudPlace{Target: tfrun.Target{Name: "prod", Cloud: "gcp", Account: "acme prod"}}}
+	hint = w.unreadHint("notes", keys)
+	command, ok = strings.CutPrefix(hint, "take them out, every version for good, with: ")
+	if !ok {
+		t.Fatalf("the hint: %s", hint)
+	}
+	for i, one := range strings.Split(command, "; ") {
+		want := []string{"gcloud", "secrets", "delete", cloudrun.SecretID("notes", "notes", keys[i]), "--project=acme prod"}
+		if got := shellWords(t, one); !slices.Equal(got, want) {
+			t.Errorf("the shell reads %q, want %q", got, want)
+		}
 	}
 }

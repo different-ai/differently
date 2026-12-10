@@ -333,7 +333,9 @@ func (cloudRunPlatform) Render(ctx context.Context, w *stackWork, r *stackRender
 	if err != nil {
 		return err
 	}
-	recipe, _, _, err := cloudRunRecipe(ctx, w, connections, record)
+	// Every key the record names keeps its secret: the steps take no key
+	// away.
+	recipe, _, _, err := cloudRunRecipe(ctx, w, connections, record, cloudRunKeep(record, nil, nil))
 	if err != nil {
 		return err
 	}
