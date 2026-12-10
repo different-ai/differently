@@ -262,15 +262,12 @@ func renderMySQLGCP(w *hcl, c renderContext) {
 	w.attr("load_balancing_scheme", "")
 	w.close()
 	w.blank()
-	w.comment("The module returns no DNS name for a MySQL instance; the instance does.")
-	w.comment("The name is known before the instance exists, so without depends_on the plan")
-	w.comment("reads an instance that is not there yet and fails on the first apply.")
-	w.open(fmt.Sprintf("data \"google_sql_database_instance\" %q", c.role))
-	w.attr("name", expr("module."+c.role+".instance_name"))
-	w.attr("depends_on", []expr{expr("module." + c.role)})
-	w.close()
-	w.blank()
-	renderCloudSQLName(w, c, "data.google_sql_database_instance."+c.role+".dns_name")
+	// The MySQL module has no dns_name output, only the whole instance as the
+	// sensitive "primary". A data source would be read during the first plan,
+	// before the instance exists, and fail; with depends_on it would be read
+	// late on every change to the instance and replace the zone each time.
+	w.comment("The module returns no DNS name for a MySQL instance; the instance it returns has one.")
+	renderCloudSQLName(w, c, "nonsensitive(module."+c.role+".primary.dns_name)")
 
 	w.comment("Generated on each run and kept nowhere by Terraform. It is written only when a version below changes.")
 	w.open(fmt.Sprintf("ephemeral \"random_password\" %q", c.role))

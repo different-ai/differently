@@ -581,11 +581,16 @@ func TestRenderMySQLOnGoogleCloud(t *testing.T) {
 			t.Errorf("main.tf puts a password in state: %s", never)
 		}
 	}
-	// The instance's name is known at plan time, so a data source without
-	// depends_on is read during the first plan, before the instance exists,
-	// and the plan fails with "not found" (seen on Google Cloud, 2026-12-10).
-	if !regexp.MustCompile(`(?s)data "google_sql_database_instance" "database" \{[^}]*depends_on = \[module\.database\]`).MatchString(main) {
-		t.Error("the instance data source does not wait for the instance")
+	// A data source named by the instance is read during the first plan,
+	// before the instance exists, and the plan fails with "not found" (seen
+	// on Google Cloud, 2026-12-10); with depends_on it is read late on every
+	// change to the instance, which replaces the zone. The name comes from
+	// the module's instance instead.
+	if strings.Contains(main, `data "google_sql_database_instance"`) {
+		t.Error("main.tf reads the instance through a data source")
+	}
+	if !regexp.MustCompile(`dns_name\s+=\s+nonsensitive\(module\.database\.primary\.dns_name\)`).MatchString(main) {
+		t.Error("the private zone does not take the instance's DNS name from the module")
 	}
 	backend := regexp.MustCompile(` +=`).ReplaceAllString(string(files[backendFile]), " =")
 	if !strings.Contains(backend, `bucket = "differently-acme-gcp-prod-acme-prod-1234-state"`) || !strings.Contains(backend, `prefix = "stacks/openwork/needs"`) {
